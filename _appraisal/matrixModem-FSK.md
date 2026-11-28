@@ -2,6 +2,20 @@
 
 Draft for a standalone modem. The native ten-bit HF reference uses a configured calendar, hopping off and reproducible test schedules. Wire interoperability, field sensitivity and sustained service for the full search remain open. [Implementation status](algorithms-matrixModem/block-reception/README.md#implementation-status) · [Research and measured limits](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
 
+## Short-word airtime
+
+**Design target.** Use the shortest preconfigured block that meets the link's limits on missed words, wrong words and false admissions while the receiver keeps up. Near-minimum airtime for the complete receiver remains unqualified.
+
+| One ten-bit word | Scheduled airtime | From block start through two quiet blocks |
+| --- | ---: | ---: |
+| Shortest HF draft schedule, hopping off, 32 one-cell tones (`L = 1`) | 5.12 s | 15.36 s |
+| Native HF fixture, hopping off, 64 one-cell tones (`L = 2`) | 10.24 s | 30.72 s |
+| Reference 0.4 s hops, 64 one-cell tones (`L = 2`) | 12.80 s | 38.40 s |
+
+A word can be admitted at its block decision. The later quiet blocks confirm message completion. The times start at the scheduled block boundary. Waiting for that boundary and receiver processing add to end-to-end latency. A one-bit payload carried in the ten-bit format uses the same schedule. [Block geometry](#block-coding-and-calendar) · [Physical completion](#block-decision-and-completion)
+
+**Comparison with one bit.** An ideal weak-tone sizing model estimates **27.5% more airtime** for ten bits than one bit at the same `10⁻⁴` quiet-block false-admission budget. The gap falls to **5.9%** when the one-bit budget is `10⁻⁶` and ten bits are allowed `10⁻⁴`. Both estimates use 400 nuisance hypotheses per word and a `10⁻³` true-template miss probability. They model the detection cost before schedule rounding, wrong-word selection and channel losses. A finite-message limit depends on received power, bandwidth, channel knowledge and the required error probabilities. [Sizing assumptions, measured results and the one-bit limit](../_ref/algorithms-matrixModem/fsk-reconciliation.md#short-word-airtime)
+
 ## Reading the transmit format
 
 | Term | Matrix FSK meaning |
@@ -17,9 +31,9 @@ Draft for a standalone modem. The native ten-bit HF reference uses a configured 
 | **Coded symbol** | One internal 8-bit code label derived from the word. Each **copy** uses one tone slot and that slot's placement map. |
 | **Keyed phase** | One scheduled phase offset per tone, even when the tone spans several cells. Consecutive tones can receive the same offset. |
 
-![HF block waterfall with cell and block brackets, marked copies of coded symbol 15 and keyed phase annotations.](algorithms-matrixModem/block-reception/format-waterfall.svg)
+![Animated HF waterfall. The block fills in time order, then the animation highlights a row, a tone, two copies, interleaving and the full block.](algorithms-matrixModem/block-reception/format-waterfall.gif)
 
-The plot uses the native no-hop HF fixture. Each mark is the ideal on-grid FFT peak of a one-cell tone. The expanded view keeps the frequency scale and skips the intervening rows. Phase angles are schedule annotations. [Play the annotated waterfall](algorithms-matrixModem/block-reception/format-waterfall.gif) · [Reproduce the figure and animation](algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
+The plot uses the native no-hop HF fixture. Each mark is the ideal on-grid FFT peak of a one-cell tone. The expanded view keeps the frequency scale and skips the intervening rows. Phase angles are schedule annotations. [Static waterfall](algorithms-matrixModem/block-reception/format-waterfall.svg) · [Open the GIF](algorithms-matrixModem/block-reception/format-waterfall.gif) · [Reproduce both versions](algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
 
 ### Mandatory tone rules
 
