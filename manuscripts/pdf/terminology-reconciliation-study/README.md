@@ -2,6 +2,8 @@
 
 Read [the PDF article](terminology-reconciliation-study.pdf) or the [HTML rendition](article.html).
 
+The [main-chat transcript](main-chat-transcript.md) preserves the user prompts and main assistant replies that shaped the study, with progress updates in collapsible sections.
+
 The article evaluates five revisions of the Matrix Modem brief against the original instruction to reconcile terminology, preserve human-readable style, and minimize editing. Its central question is whether each change was appropriate. It identifies necessary quantity repairs, unnecessary substitutions, changed authorial guidance, and legitimate additional corrections. The qualified ordering and its sensitivity are supported by a complete passage audit. Each requested model route contributed one output at high reasoning effort. The evaluation was developed after generation and refined after the author's clarification.
 
 ## Sources and evidence
