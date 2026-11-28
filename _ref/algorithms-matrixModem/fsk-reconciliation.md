@@ -136,15 +136,17 @@ Operand precision and accumulation range need separate declarations. With `N=32L
 
 ## Choosing tone length and power constraints
 
-The current duration calculation uses the attended target on a block the transmitter can
-actually schedule. In the HF per-tone approximation at 400 nuisance hypotheses per word,
+The historical duration calculation uses the attended target with the former 32-hop
+minimum. In the HF per-tone approximation at 400 nuisance hypotheses per word,
 reserving half of 10⁻⁴ for the per-tone family gives a deflection requirement of 88.75.
 The isolated historical 10⁻⁶ calculation gives 99.98. This is an 11.2% difference before
 rounding. At +10 dB-Hz the 4 s hop still takes at least 128 s, even where the older
 one-cell table quoted 13–14 s. At −10 dB-Hz and 0.1 Hz full Doppler width, the same hop
 takes 58,428 s with one-cell tones and 3,712 s with held tones in this model. The 32-hop
 floor, actual active samples and exactly 32L transmitted tones enter both comparisons.
-These are estimated transmit periods for threshold crossing. An isolated word requires
+These are estimated transmit periods for threshold crossing under that rule. The current
+draft permits a one-copy word in two 4 s hops when its configured loss target is met.
+That 8 s calendar needs its own reception qualification. An isolated word requires
 another two scored quiet periods for physical closure. [Block calendar and physical completion](../../_appraisal/matrixModem-FSK.md#block-coding-and-calendar) · [Historical sizing calculations](fsk-design-study.md#10-sizing-and-expected-duration) · [Repetition, periods and per-tone metric](../../_appraisal/algorithms-matrixModem/fsk-lattice/results/attended_hf_durations.md)
 
 On the sixteen-position, 10.24 s tone profile below 9 kHz, ideal whole-block coherence at

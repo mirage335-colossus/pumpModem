@@ -4,17 +4,18 @@ Draft for a standalone modem. The native ten-bit HF reference uses a configured 
 
 ## Short-word airtime
 
-**Design target.** Use the shortest preconfigured block that meets the link's limits on missed words, wrong words and false admissions while the receiver keeps up. Near-minimum airtime for the complete receiver remains unqualified.
+**Use the shortest qualified preconfigured schedule for the link.** Compare the one-copy word at the available tone and hop settings. Add copies, longer tones or hops only when the link requires them. Once a schedule under 10 s meets the reception and loss targets, use it without extending it just to increase interleaver span. A resend is a separate transmission at a new public ordinal. Extra received-power margin can help when the link is weak and power headroom exists. A fully obscured block needs another opportunity to be received.
 
 | One ten-bit word | Scheduled airtime | From block start through two quiet blocks |
 | --- | ---: | ---: |
 | Shortest HF draft schedule, hopping off, 32 one-cell tones (`L = 1`) | 5.12 s | 15.36 s |
+| Shortest draft schedule with 0.4 s hops, 32 one-cell tones (`L = 1`) | 6.40 s | 19.20 s |
 | Native HF fixture, hopping off, 64 one-cell tones (`L = 2`) | 10.24 s | 30.72 s |
-| Reference 0.4 s hops, 64 one-cell tones (`L = 2`) | 12.80 s | 38.40 s |
+| Two-copy schedule with 0.4 s hops, 64 one-cell tones (`L = 2`) | 12.80 s | 38.40 s |
 
-A word can be admitted at its block decision. The later quiet blocks confirm message completion. The times start at the scheduled block boundary. Waiting for that boundary and receiver processing add to end-to-end latency. A one-bit payload carried in the ten-bit format uses the same schedule. [Block geometry](#block-coding-and-calendar) · [Physical completion](#block-decision-and-completion)
+A word can be admitted at its block decision. The later quiet blocks confirm message completion. The times start at the scheduled block boundary. Waiting for that boundary and receiver processing add to end-to-end latency. A one-bit payload carried in the ten-bit format uses the same schedule. The 5.12 s and 6.40 s schedules still need noisy receiver qualification. The one-copy codebook passed the exact position check on four fixed schedules. [Short hop check](algorithms-matrixModem/code-identifiability/README.md#short-hf-hop-check) · [Physical completion](#block-decision-and-completion)
 
-**Comparison with one bit.** An ideal weak-tone sizing model estimates **27.5% more airtime** for ten bits than one bit at the same `10⁻⁴` quiet-block false-admission budget. The gap falls to **5.9%** when the one-bit budget is `10⁻⁶` and ten bits are allowed `10⁻⁴`. Both estimates use 400 nuisance hypotheses per word and a `10⁻³` true-template miss probability. They model the detection cost before schedule rounding, wrong-word selection and channel losses. A finite-message limit depends on received power, bandwidth, channel knowledge and the required error probabilities. [Sizing assumptions, measured results and the one-bit limit](../_ref/algorithms-matrixModem/fsk-reconciliation.md#short-word-airtime)
+Select the minimum among schedules that meet the required rate of missed words, wrong words and quiet-block false admissions, plus the full receiver deadline and workspace limits. The one-bit model is a sizing reference for that comparison. [Short-word sizing and qualification](../_ref/algorithms-matrixModem/fsk-reconciliation.md#short-word-airtime)
 
 ## Reading the transmit format
 
@@ -31,9 +32,9 @@ A word can be admitted at its block decision. The later quiet blocks confirm mes
 | **Coded symbol** | One internal 8-bit code label derived from the word. Each **copy** uses one tone slot and that slot's placement map. |
 | **Keyed phase** | One scheduled phase offset per tone, even when the tone spans several cells. Consecutive tones can receive the same offset. |
 
-![Animated HF waterfall. The block fills in time order, then the animation highlights a row, a tone, two copies, interleaving and the full block.](algorithms-matrixModem/block-reception/format-waterfall.gif)
+![Animated HF waterfall. The block fills in time order, then the animation highlights a row, a tone, two copies, interleaving and the block. The view scrolls through a second block from the next ordinal.](algorithms-matrixModem/block-reception/format-waterfall.gif)
 
-The plot uses the native no-hop HF fixture. Each mark is the ideal on-grid FFT peak of a one-cell tone. The expanded view keeps the frequency scale and skips the intervening rows. Phase angles are schedule annotations. [Static waterfall](algorithms-matrixModem/block-reception/format-waterfall.svg) · [Open the GIF](algorithms-matrixModem/block-reception/format-waterfall.gif) · [Reproduce both versions](algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
+The plot uses the native no-hop HF fixture. Each mark is the ideal on-grid FFT peak of a one-cell tone. The expanded view keeps the frequency scale and skips the intervening rows. Phase angles are schedule annotations. After the first block fills, the live view scrolls through the next 64 tones with the original time axis. [Static waterfall](algorithms-matrixModem/block-reception/format-waterfall.svg) · [Open the GIF](algorithms-matrixModem/block-reception/format-waterfall.gif) · [Reproduce both versions](algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
 
 ### Mandatory tone rules
 
@@ -70,13 +71,29 @@ Draw a fresh byte-to-position map per tone. For `N ≥ 256`, use the first 256 e
 
 ### Interleaver span and lost hops
 
-Shuffle `L ≥ 1` copies of each label across the **whole block**. Individual copies can land close together, even in one hop. Increase block span and check the actual schedule against the expected burst lengths and loss patterns. With hopping off a block lasts `32LCT`. With hopping on, `q = floor(flat cells per hop / C)` whole tones fit per hop. Require `q ≥ 1` and `L ≥ q`. The interleaver spans `ceil(32L/q)` whole hops. Leave residual cells and unused final slots idle. Both ends use the configured profile and clock-derived calendar, with no length fields or feedback.
+With hopping off a block lasts `32LCT`. With hopping on, `q = floor(flat cells per hop / C)` whole tones fit per hop and must be at least one. The block occupies `H = ceil(32L/q)` whole hops. Leave residual cells and unused final slots idle. A hop may carry more tones than there are copies of a label. The required span comes from the loss budget below. Both ends use the configured profile and clock-derived calendar, with no length fields or feedback.
+
+**Spread the existing codeword across the full scheduled span.** For profiles designed to survive outages, balance a keyed, aperiodic placement across the span in time. Spread repeated labels across different hops or parts of the span when the geometry permits. Permutation alone adds no airtime. The acceptance test is the information and usable signal that survive, including when both copies of a label are lost.
+
+| Transmission | Mandatory interleaving and recovery target |
+| --- | --- |
+| Short exchange | Schedule only the tones the link needs. Use the declared channel loss and false-admission targets to decide whether a one-copy word suffices. |
+| Many hops or expected burst interference | Configure a positive lost-hop fraction `f` and the longest bursts to survive. With `H` actual hops, qualify at least `ceil(fH)` lost hops under the declared patterns. Include a loss cap per sliding window when recurring interference can cluster. For hopping off, express the same requirement in time or tone slots. |
+| Hours or intermittent contacts | Size for the shortest credible usable window `U` in the scheduled span `D`. If only that window can be received, the required discard fraction is `1 − U/D`. Spread information about the whole payload across the span and qualify recovery from every allowed window, including its minimum received power and losses inside it. |
+
+Establish that each required surviving footprint distinguishes all words, by a bound or a count, before testing noisy admission, sensitivity and full receiver service. If a candidate fails, compare different placements, hop patterns, codes or longer schedules against the same loss target. A random shuffle or an average lost fraction alone gives no recovery guarantee. [Sizing for burst and capture windows](../_ref/algorithms-matrixModem/fsk-code-identifiability.md#sizing-for-burst-and-capture-windows)
 
 ![All 32 coded symbols and their two copies across 32 hop groups. The middle 16 hops are erased.](algorithms-matrixModem/code-identifiability/hop-interleaving.svg)
 
 The diagram uses one of four tested 10-bit schedules with 16 positions and two tones per hop. The two copies of each symbol are **1–29 hops apart** in this schedule. Erasing the middle 16 hops leaves seven symbols with zero copies, 18 with one and seven with two. All **1,024 words** still have distinct surviving position sequences. [Reproduce this erasure pattern](algorithms-matrixModem/code-identifiability/README.md#interleaving-example)
 
 The exact distance and span bounds for these four codebooks allow **any 26 known hop erasures** or **one contiguous run of up to 29**. The first ambiguous patterns occur at 27 arbitrary losses and 30 contiguous losses. An ideal nearest-codeword decoder on hard hop labels also has the guarantee `2e + s < 27`, with `e` wrong hop labels and `s` erased hops. For example, with 16 known erasures it can correct up to five additional wrong labels. [Exact enumeration and assumptions](../_ref/algorithms-matrixModem/fsk-code-identifiability.md)
+
+### Interleaving across a long message
+
+A daily message with only one reliable skywave hour needs recovery from **any allowed one-hour capture in its 24-hour schedule**. That leaves about **4.2%** of equal transmitted exposure before losses within the hour. Require enough surviving code information and energy from that window. Include offsets across day boundaries if the link can open there.
+
+A single long coded word can span the window within one physical block. For a message of several words, distribute copies of the entire payload or outer-code redundancy across the configured interval. That assembly needs bounded state indexed by the configured calendar so it can retain useful observations across physical reception episodes. Each episode still closes on two scored quiet blocks. A day-long delivery window, EOF or exhausted quota gives no physical completion or recovered message. The daily and multiword cases require separate qualification. [Long-message constraints and candidates](../_ref/algorithms-matrixModem/fsk-code-identifiability.md#sizing-for-burst-and-capture-windows)
 
 ### When a loss can be budgeted in dB
 

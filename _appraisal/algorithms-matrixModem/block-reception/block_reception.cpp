@@ -739,25 +739,33 @@ bool compare_coherent(const FloatPlan& plan, const std::vector<Schedule>& fixtur
 #include "timing_experiment.hpp"
 
 // Export the on-grid tone centres for the waterfall in the format guide.
-bool format_example(const Schedule& schedule, const FloatPlan& plan) {
+bool format_example(std::span<const Schedule> schedules, const FloatPlan& plan) {
     constexpr int word = 173;
     constexpr double energy_db = 18., common_phase = .73;
-    std::vector<Sample> samples(nsamples);
-    transmit(samples, 0, schedule, word, energy_db, false, common_phase, 0.);
+    std::vector<Sample> samples(schedules.size() * nsamples);
+    for (size_t block = 0; block < schedules.size(); ++block) {
+        // Aligned on-grid tones end after an integer number of baseband cycles.
+        transmit(samples, static_cast<int>(block) * nsamples, schedules[block],
+                 word, energy_db, false, common_phase, 0.);
+    }
     const auto expected = std::polar(nfft * std::sqrt(mm::undb(energy_db) / nsamples), common_phase);
     std::cout << "tone,symbol,position,phase_deg\n";
-    for (int t = 0; t < tones; ++t) {
-        std::array<Sample, nfft> spectrum;
-        std::copy_n(samples.begin() + t * nfft, nfft, spectrum.begin());
-        fft(spectrum, false, plan);
-        const int p = schedule.position[t][word], q = schedule.quarter_phase[t];
-        const auto peak = std::max_element(spectrum.begin(), spectrum.end(),
-            [](Sample a, Sample b) { return std::norm(a) < std::norm(b); });
-        const Sample corrected = *peak * inverse_quarter_turn[q];
-        if (peak != spectrum.begin() + fft_bin(p) ||
-            !(std::abs(std::complex<double>(corrected) - expected) <= 1e-5 * std::abs(expected)))
-            return false;
-        std::cout << t << ',' << schedule.symbol_order[t] << ',' << p << ',' << 90 * q << '\n';
+    for (size_t block = 0; block < schedules.size(); ++block) {
+        const auto& schedule = schedules[block];
+        for (int t = 0; t < tones; ++t) {
+            const size_t tone = block * tones + t;
+            std::array<Sample, nfft> spectrum;
+            std::copy_n(samples.begin() + tone * nfft, nfft, spectrum.begin());
+            fft(spectrum, false, plan);
+            const int p = schedule.position[t][word], q = schedule.quarter_phase[t];
+            const auto peak = std::max_element(spectrum.begin(), spectrum.end(),
+                [](Sample a, Sample b) { return std::norm(a) < std::norm(b); });
+            const Sample corrected = *peak * inverse_quarter_turn[q];
+            if (peak != spectrum.begin() + fft_bin(p) ||
+                !(std::abs(std::complex<double>(corrected) - expected) <= 1e-5 * std::abs(expected)))
+                return false;
+            std::cout << tone << ',' << schedule.symbol_order[t] << ',' << p << ',' << 90 * q << '\n';
+        }
     }
     return true;
 }
@@ -771,7 +779,9 @@ int main(int argc, char** argv) {
         other.emplace_back(ordinal, 0xd3d65011);
     }
     if (argc == 2 && std::string_view(argv[1]) == "--format-example")
-        return format_example(fixtures.front(), plan) ? 0 : 1;
+        return format_example(std::span(fixtures).first(1), plan) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--format-stream-example")
+        return format_example(std::span(fixtures).first(2), plan) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--timing-checks")
         return timing_checks(plan, fixtures) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--timing-unrelated")

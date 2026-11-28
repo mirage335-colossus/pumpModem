@@ -22,6 +22,25 @@ g++ -O2 -std=c++20 -fopenmp fixed_schedule.cpp -o /tmp/matrix-fixed-schedule
 
 Compare stdout with [theory.txt](theory.txt) and [fixed_schedule.txt](fixed_schedule.txt). The [research note](../../../_ref/algorithms-matrixModem/fsk-code-identifiability.md) explains the decision and its limits.
 
+## Short HF hop check
+
+Model the 0.4 s HF calendar with two 160 ms tones per hop. One copy of each of 32 labels fills 16 hops in 6.40 s. Two copies fill 32 hops in 12.80 s. Use the existing generator at 256 positions with seeds 1 through 4 for each copy count. Each tone's byte-to-position map is injective. Relabeling those 256 positions into the 352-position HF grid preserves equality of labels and therefore the measured distances.
+
+The check requires all 1,024 full words to remain distinct for each schedule. It also enumerates all 523,776 unordered word pairs for each schedule to find the minimum number of differing hops and the minimum contiguous span that contains all differences of a pair. The fixtures use known timing and frequency, perfect surviving position labels and known erasures. The test covers codeword identifiability and leaves noisy receiver sensitivity and hop dynamics to receiver trials.
+
+```sh
+/tmp/matrix-fixed-schedule --short-hop-checks
+```
+
+All eight fixtures retained 1,024 distinct words before erasure. The distance pairs below give the minimum differing hops and minimum containing span, respectively.
+
+| Copies per label | Seed 1 | Seed 2 | Seed 3 | Seed 4 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 16 / 16 | 16 / 16 | 15 / 15 | 16 / 16 |
+| 2 | 31 / 32 | 31 / 32 | 32 / 32 | 32 / 32 |
+
+Across the four one-copy fixtures, any 14 erased hops preserve word identifiability. Across the four two-copy fixtures, any 30 erased hops or a single burst of 31 erased hops preserve it. These bounds assume exact position labels for all retained tones. They quantify the structural trade-off between the two airtimes on these schedules.
+
 ## Interleaving example
 
 The [hop interleaving figure](hop-interleaving.svg) shows the seed-2 schedule. It uses the 16-position, two-copy fixture above, with two successive tone slots grouped as each modeled hop. Each row links the two copies of one coded symbol. The copies are spaced 1 to 29 hop starts apart. The fixed mask erases hops 8 through 23, inclusive.

@@ -52,9 +52,30 @@ static void report_distances(const Keyed& schedule, int hops) {
     std::printf("  minimum differing hops / minimum containing span: %d / %d\n", min_distance, min_span);
 }
 
+static bool check_short_hop_schedules() {
+    bool all_distinct = true;
+    for (int copies : {1, 2}) {
+        const Format format{'x', "HF injective labels", 0, 1, 256, copies};
+        const int hops = NSYM * copies / tones_per_hop;
+        std::printf("L=%d: %d tones, %d two-tone hops, %.2f s\n",
+                    copies, NSYM * copies, hops, hops * 0.4);
+        for (unsigned seed = 1; seed <= 4; ++seed) {
+            const Keyed schedule(format, seed, false);
+            const int distinct = distinct_messages(schedule, retained_tones(schedule.nt, 0, 0));
+            std::printf("seed %u: %d of %d distinct 10-bit words\n", seed, distinct, NMSG);
+            report_distances(schedule, hops);
+            all_distinct &= distinct == NMSG;
+        }
+    }
+    return all_distinct;
+}
+
 int main(int argc, char** argv) {
     const Format format{'x', "P16 L2", 3, 8, 16, 2};
     constexpr int hops = 32;
+    if (argc == 2 && std::string_view(argv[1]) == "--short-hop-checks") {
+        return check_short_hop_schedules() ? 0 : 1;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--interleaving-example") {
         constexpr int first_erased = 8, lost = 16;
         const Keyed schedule(format, 2, false);

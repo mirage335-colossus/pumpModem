@@ -95,12 +95,14 @@ python3 _appraisal/algorithms-matrixModem/block-reception/plot_format_waterfall.
 
 The figure marks the verified bin for each of the 64 intervals. The enlargement labels each selected slot and its schedule, with breaks before and after slots 23–26. Its frequency scale matches the overview. Slots 0 and 23 carry copies of coded symbol 15 with independently drawn placements. The schematic uses equal peak power and no noise. The [orientation experiment](pointing-loss.md) shows received spectra on a noisy path.
 
-Render the [animated walkthrough](format-waterfall.gif) from the verified SVG with Python and ImageMagick 7 (`magick`). The first frames reveal the 64 scheduled tone marks in time order. The remaining frames annotate the row, tone, copies, interleaving and block. Display pacing is accelerated for the walkthrough. The full frame shows the native elapsed-time axis and holds for three seconds.
+Render the [animated walkthrough](format-waterfall.gif) from the verified SVG and two consecutive native block traces with Python and ImageMagick 7 (`magick`). The first frames reveal the 64 scheduled tone marks and annotate the row, tone, copies, interleaving and block. The remaining frames scroll through the 64 new tone marks of the next ordinal, preserving the elapsed-time axis. The block boundary is at 10.24 s and the trace ends at 20.48 s. Display pacing is accelerated.
 
 ```sh
+/tmp/matrix-block-reception --format-stream-example > /tmp/matrix-format-stream.csv
 python3 _appraisal/algorithms-matrixModem/block-reception/animate_format_waterfall.py \
   _appraisal/algorithms-matrixModem/block-reception/format-waterfall.svg \
-  _appraisal/algorithms-matrixModem/block-reception/format-waterfall.gif
+  _appraisal/algorithms-matrixModem/block-reception/format-waterfall.gif \
+  < /tmp/matrix-format-stream.csv
 ```
 
 ## Original six-hypothesis bank
