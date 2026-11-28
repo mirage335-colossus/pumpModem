@@ -14,6 +14,12 @@
 #include <string_view>
 #include <thread>
 
+#ifdef _WIN32
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 namespace {
 using Sample = std::complex<float>;
 using datapump::modem::detail::search_fft::FloatPlan;
@@ -738,36 +744,88 @@ bool compare_coherent(const FloatPlan& plan, const std::vector<Schedule>& fixtur
 
 #include "timing_experiment.hpp"
 
+constexpr int format_word = 173;
+constexpr double format_phase = .73;
+
 // Export the on-grid tone centres for the waterfall in the format guide.
-bool format_example(std::span<const Schedule> schedules, const FloatPlan& plan) {
-    constexpr int word = 173;
-    constexpr double energy_db = 18., common_phase = .73;
-    std::vector<Sample> samples(schedules.size() * nsamples);
-    for (size_t block = 0; block < schedules.size(); ++block) {
-        // Aligned on-grid tones end after an integer number of baseband cycles.
-        transmit(samples, static_cast<int>(block) * nsamples, schedules[block],
-                 word, energy_db, false, common_phase, 0.);
-    }
-    const auto expected = std::polar(nfft * std::sqrt(mm::undb(energy_db) / nsamples), common_phase);
+bool format_example(const Schedule& schedule, const FloatPlan& plan) {
+    constexpr double energy_db = 18.;
+    std::vector<Sample> samples(nsamples);
+    transmit(samples, 0, schedule, format_word, energy_db, false, format_phase, 0.);
+    const auto expected = std::polar(nfft * std::sqrt(mm::undb(energy_db) / nsamples), format_phase);
     std::cout << "tone,symbol,position,phase_deg\n";
-    for (size_t block = 0; block < schedules.size(); ++block) {
-        const auto& schedule = schedules[block];
-        for (int t = 0; t < tones; ++t) {
-            const size_t tone = block * tones + t;
-            std::array<Sample, nfft> spectrum;
-            std::copy_n(samples.begin() + tone * nfft, nfft, spectrum.begin());
-            fft(spectrum, false, plan);
-            const int p = schedule.position[t][word], q = schedule.quarter_phase[t];
-            const auto peak = std::max_element(spectrum.begin(), spectrum.end(),
-                [](Sample a, Sample b) { return std::norm(a) < std::norm(b); });
-            const Sample corrected = *peak * inverse_quarter_turn[q];
-            if (peak != spectrum.begin() + fft_bin(p) ||
-                !(std::abs(std::complex<double>(corrected) - expected) <= 1e-5 * std::abs(expected)))
-                return false;
-            std::cout << tone << ',' << schedule.symbol_order[t] << ',' << p << ',' << 90 * q << '\n';
-        }
+    for (int tone = 0; tone < tones; ++tone) {
+        std::array<Sample, nfft> spectrum;
+        std::copy_n(samples.begin() + tone * nfft, nfft, spectrum.begin());
+        fft(spectrum, false, plan);
+        const int p = schedule.position[tone][format_word], q = schedule.quarter_phase[tone];
+        const auto peak = std::max_element(spectrum.begin(), spectrum.end(),
+            [](Sample a, Sample b) { return std::norm(a) < std::norm(b); });
+        const Sample corrected = *peak * inverse_quarter_turn[q];
+        if (peak != spectrum.begin() + fft_bin(p) ||
+            !(std::abs(std::complex<double>(corrected) - expected) <= 1e-5 * std::abs(expected)))
+            return false;
+        std::cout << tone << ',' << schedule.symbol_order[tone] << ',' << p << ',' << 90 * q << '\n';
     }
     return true;
+}
+
+bool format_waterfall_spectrum(std::span<const Schedule, 2> schedules, const FloatPlan& plan) {
+    constexpr int quiet_rows = 8;
+    constexpr int quiet_samples = quiet_rows * nfft;
+    constexpr int rows = 2 * quiet_rows + 2 * tones;
+    constexpr int signal_start = pad + quiet_samples;
+    constexpr int signal_end = signal_start + 2 * nsamples;
+    constexpr double energy_db = 40.;  // Per-block E/N0 for this display fixture.
+    constexpr double min_db = -12., max_db = 28.;
+    mm::Rng rng(0x776174657266616c);
+    auto samples = noise(rows * nfft + 2 * pad, rng);
+    transmit(samples, signal_start, schedules[0], format_word, energy_db, false, format_phase, 0.);
+    transmit(samples, signal_start + nsamples, schedules[1], format_word, energy_db, false, format_phase, 0.);
+
+    // Calibrate the two displayed quiet segments using a full quiet conditioning window.
+    auto quiet = noise(nsamples + 2 * pad, rng);
+    std::copy_n(samples.begin() + pad, quiet_samples, quiet.begin() + pad);
+    std::copy_n(samples.begin() + signal_end, quiet_samples, quiet.begin() + pad + quiet_samples);
+    const auto quiet_codes = sample_codes(quiet);
+    const auto input = std::span<const Sample>(samples);
+    const auto first_codes = sample_codes(input.subspan(signal_start - pad, nsamples + 2 * pad));
+    const auto second_codes = sample_codes(input.subspan(signal_start + nsamples - pad, nsamples + 2 * pad));
+    if (quiet_codes.empty() || first_codes.empty() || second_codes.empty()) return false;
+
+    const auto quiet_view = std::span(quiet_codes).subspan(pad, nsamples);
+    const double quiet_power = std::accumulate(quiet_view.begin(), quiet_view.end(), 0.,
+        [](double sum, Sample x) { return sum + std::norm(x); }) / nsamples;
+    if (!(quiet_power > 0.)) return false;
+    const double bin_noise_mean = nfft * quiet_power;
+
+#ifdef _WIN32
+    if (_setmode(_fileno(stdout), _O_BINARY) == -1) return false;
+#endif
+    std::cout << "P5\n" << positions << ' ' << rows << "\n255\n";
+    const double min_power = bin_noise_mean * mm::undb(min_db);
+    const auto write_rows = [&](std::span<const Sample> codes) {
+        // Match the receiver's rectangular, nominal-time aperture before bin scoring.
+        for (size_t begin = 0; begin < codes.size(); begin += nfft) {
+            std::array<Sample, nfft> spectrum;
+            std::copy_n(codes.begin() + begin, nfft, spectrum.begin());
+            fft(spectrum, false, plan);
+            std::array<unsigned char, positions> pixels;
+            for (int p = 0; p < positions; ++p) {
+                const double power = std::max<double>(std::norm(spectrum[fft_bin(p)]), min_power);
+                const double db = 10. * std::log10(power / bin_noise_mean);
+                const double level = std::clamp((db - min_db) / (max_db - min_db), 0., 1.);
+                pixels[p] = static_cast<unsigned char>(std::lround(255. * level));
+            }
+            std::cout.write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+        }
+    };
+    write_rows(quiet_view.first(quiet_samples));
+    write_rows(std::span(first_codes).subspan(pad, nsamples));
+    write_rows(std::span(second_codes).subspan(pad, nsamples));
+    write_rows(quiet_view.subspan(quiet_samples, quiet_samples));
+    std::cout.flush();
+    return bool(std::cout);
 }
 } // namespace
 
@@ -779,9 +837,9 @@ int main(int argc, char** argv) {
         other.emplace_back(ordinal, 0xd3d65011);
     }
     if (argc == 2 && std::string_view(argv[1]) == "--format-example")
-        return format_example(std::span(fixtures).first(1), plan) ? 0 : 1;
-    if (argc == 2 && std::string_view(argv[1]) == "--format-stream-example")
-        return format_example(std::span(fixtures).first(2), plan) ? 0 : 1;
+        return format_example(fixtures.front(), plan) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--format-waterfall-spectrum")
+        return format_waterfall_spectrum(std::span(fixtures).first<2>(), plan) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--timing-checks")
         return timing_checks(plan, fixtures) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--timing-unrelated")

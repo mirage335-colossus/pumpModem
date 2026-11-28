@@ -95,14 +95,16 @@ python3 _appraisal/algorithms-matrixModem/block-reception/plot_format_waterfall.
 
 The figure marks the verified bin for each of the 64 intervals. The enlargement labels each selected slot and its schedule, with breaks before and after slots 23–26. Its frequency scale matches the overview. Slots 0 and 23 carry copies of coded symbol 15 with independently drawn placements. The schematic uses equal peak power and no noise. The [orientation experiment](pointing-loss.md) shows received spectra on a noisy path.
 
-Render the [animated walkthrough](format-waterfall.gif) from the verified SVG and two consecutive native block traces with Python and ImageMagick 7 (`magick`). The first frames reveal the 64 scheduled tone marks and annotate the row, tone, copies, interleaving and block. The remaining frames scroll through the 64 new tone marks of the next ordinal, preserving the elapsed-time axis. The block boundary is at 10.24 s and the trace ends at 20.48 s. Display pacing is accelerated.
+Render the [animated format and receiver illustration](format-waterfall.gif) with Python and ImageMagick 7 (`magick`). The native trace adds two contiguous HF blocks to continuous seeded complex Gaussian noise. The blocks start at 1.28 s and 11.52 s and transmission ends at 21.76 s. The signal level is 40 dB block energy over noise density for visibility. This is a simulated display example.
+
+The native exporter uses the reference receiver’s input quantizer and aligned 512-sample rectangular FFT at 3,200 complex samples/s. Its PGM contains 352 audio-frequency bins by 144 aligned 160 ms rows. Pixel codes span −12 to +28 dB relative to the quiet-bin power reference, before the receiver’s subsequent score normalization. The annotation data come from the first block’s keyed schedule. The receiver compares per-tone power evidence or adds corrected complex values from corresponding bins before taking window power. Playback advances quickly between callouts and gives each technical callout at least 3.5 s on screen.
 
 ```sh
-/tmp/matrix-block-reception --format-stream-example > /tmp/matrix-format-stream.csv
+/tmp/matrix-block-reception --format-waterfall-spectrum > /tmp/matrix-format-spectrum.pgm
 python3 _appraisal/algorithms-matrixModem/block-reception/animate_format_waterfall.py \
-  _appraisal/algorithms-matrixModem/block-reception/format-waterfall.svg \
-  _appraisal/algorithms-matrixModem/block-reception/format-waterfall.gif \
-  < /tmp/matrix-format-stream.csv
+  /tmp/matrix-format-spectrum.pgm \
+  /tmp/matrix-format-example.csv \
+  _appraisal/algorithms-matrixModem/block-reception/format-waterfall.gif
 ```
 
 ## Original six-hypothesis bank

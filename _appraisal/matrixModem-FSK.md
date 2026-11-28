@@ -13,7 +13,7 @@ Draft for a standalone modem. The native ten-bit HF reference uses a configured 
 | Native HF fixture, hopping off, 64 one-cell tones (`L = 2`) | 10.24 s | 30.72 s |
 | Two-copy schedule with 0.4 s hops, 64 one-cell tones (`L = 2`) | 12.80 s | 38.40 s |
 
-A word can be admitted at its block decision. The later quiet blocks confirm message completion. The times start at the scheduled block boundary. Waiting for that boundary and receiver processing add to end-to-end latency. A one-bit payload carried in the ten-bit format uses the same schedule. The 5.12 s and 6.40 s schedules still need noisy receiver qualification. The one-copy codebook passed the exact position check on four fixed schedules. [Short hop check](algorithms-matrixModem/code-identifiability/README.md#short-hf-hop-check) · [Physical completion](#block-decision-and-completion)
+A word can be admitted at its block decision. The later quiet blocks confirm message completion. The times start at the scheduled block boundary. Waiting for that boundary and receiver processing add to end-to-end latency. Payloads of one through ten bits use the ten-bit word format. The 5.12 s and 6.40 s schedules still need noisy receiver qualification. The one-copy codebook passed the exact position check on four fixed schedules. [Short hop check](algorithms-matrixModem/code-identifiability/README.md#short-hf-hop-check) · [Physical completion](#block-decision-and-completion)
 
 Select the minimum among schedules that meet the required rate of missed words, wrong words and quiet-block false admissions, plus the full receiver deadline and workspace limits. The one-bit model is a sizing reference for that comparison. [Short-word sizing and qualification](../_ref/algorithms-matrixModem/fsk-reconciliation.md#short-word-airtime)
 
@@ -23,18 +23,18 @@ Select the minimum among schedules that meet the required rate of missed words, 
 | --- | --- |
 | **Tone** | One FSK beep at one assigned frequency position, held for `C` cells. A **held tone** uses `C > 1`. |
 | **Cell** | Base time unit `T`. For spacing `Δf` in Hz, a cell lasts `1000/Δf` ms. At one cell per tone, that is also `1000 / tone rate` ms. |
-| **Row** | One cell of time on this format waterfall. A tone spans `C` rows. |
+| **Row** | One cell of observations in the aligned HF reference waterfall. Its FFT uses 512 samples at 3,200 complex samples/s, spanning 160 ms. A tone in the format drawing spans `C` cell rows. |
 | **Position** | One allowed tone centre. Positions are spaced `Δf = 1/T` apart when `T` is in seconds. |
 | **Block** | The full waterfall rectangle for one scheduled word, including all rows and any hop guards or unused slots. |
 | **Hop** | With frequency-hopping spread spectrum (FHSS), one stay at a temporary shift frequency, including its quiet edges. A hop can hold several tones. |
 | **Payload** | The useful message bits. A short command can carry a single bit. |
-| **Word** | The fixed-size input to the block code, after encryption. The smallest reference word is 10 bits. |
+| **Word** | The fixed-size input to the block code, after encryption. The minimum transmitted word is 10 bits. |
 | **Coded symbol** | One internal 8-bit code label derived from the word. Each **copy** uses one tone slot and that slot's placement map. |
 | **Keyed phase** | One scheduled phase offset per tone, even when the tone spans several cells. Consecutive tones can receive the same offset. |
 
-![Animated HF waterfall. The block fills in time order, then the animation highlights a row, a tone, two copies, interleaving and the block. The view scrolls through a second block from the next ordinal.](algorithms-matrixModem/block-reception/format-waterfall.gif)
+![Animated illustration of the HF transmission format and receiver. Noise and tones scroll upward in a single pane with callouts for FFT rows, tone positions, keyed phase, interleaved copies and the block decision.](algorithms-matrixModem/block-reception/format-waterfall.gif)
 
-The plot uses the native no-hop HF fixture. Each mark is the ideal on-grid FFT peak of a one-cell tone. The expanded view keeps the frequency scale and skips the intervening rows. Phase angles are schedule annotations. After the first block fills, the live view scrolls through the next 64 tones with the original time axis. [Static waterfall](algorithms-matrixModem/block-reception/format-waterfall.svg) · [Open the GIF](algorithms-matrixModem/block-reception/format-waterfall.gif) · [Reproduce both versions](algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
+This animation illustrates the **transmission format and receiver algorithm**. Each row uses the native HF reference receiver’s aligned 160 ms rectangular aperture. Its FFT bins are 6.25 Hz apart. Colors show bin power. Phase annotations come from the transmit schedule, and the coherent branch uses the complex bin values. The waveform is shown with simulated receiver noise at a level chosen to make the tones visible. [Annotated format drawing](algorithms-matrixModem/block-reception/format-waterfall.svg) · [Open the GIF](algorithms-matrixModem/block-reception/format-waterfall.gif) · [Reproduce both views](algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
 
 ### Mandatory tone rules
 
@@ -46,7 +46,7 @@ The plot uses the native no-hop HF fixture. Each mark is the ideal on-grid FFT p
 
 ### Payload and codeword
 
-The configured word width is `k ∈ {10,16,24}`. For a payload of **1–10 bits**, agree on its width or command alphabet in advance and carry it in a 10-bit word. For a fixed width, put the payload in the low bits and zero-fill the rest before encryption. The receiver searches the 10-bit codebook and interprets the agreed payload after admission and decryption. Direct `k < 10` profiles remain candidates for separate qualification. The existing one-bit comparison is a detection calculation. [One-bit and ten-bit comparison](algorithms-matrixModem/fsk-lattice/results/admission_tradeoff.md#19-ten-bit-and-one-bit-presence-at-selectable-null-block-budgets)
+**Transmit at least 10 bits per coded word.** The configured word width is `k ∈ {10,16,24}`. For a short payload of **1–10 bits**, agree on its width or command alphabet in advance and use the ten-bit format. Put the useful bits in the low positions and zero-fill before encryption. The receiver searches all 1,024 ten-bit candidates using the normal code and admission thresholds. It extracts the agreed payload after admission and decryption. The weak-tone sizing model estimates 27.5% more airtime for ten bits than one bit at the same quiet false-admission budget under its stated assumptions. [One-bit and ten-bit comparison](algorithms-matrixModem/fsk-lattice/results/admission_tradeoff.md#19-ten-bit-and-one-bit-presence-at-selectable-null-block-budgets)
 
 ```mermaid
 flowchart TD
@@ -150,7 +150,7 @@ An **aperture** is the receiver's sample interval for one projection. The aligne
 | Several rows are faint and their complex projections share a consistent phase after correction. | Gather at the predicted frequencies. Undo the keyed phases and correct timing, offset and drift. Try adding complex values over windows of different lengths. |
 | Multipath changes the phase from frequency to frequency. | Try shorter coherent windows and retain per-tone evidence. A deep fade can leave little energy for either branch. |
 
-In the close-up, slots 23–26 have keyed offsets **90°, 180°, 90°, 90°**. Rotate their captured projections by the opposite angles. On the flat test path they then point in the same direction. A four-tone window sums them before squaring the magnitude. The per-tone score uses each row's energy first. The receiver scores both branches on the same block, including when spread is plausible, and applies their separate calibrated cutoffs.
+In the annotated format drawing, slots 23–26 have keyed offsets **90°, 180°, 90°, 90°**. Rotate their captured projections by the opposite angles. On the flat test path they then point in the same direction. A four-tone window sums them before squaring the magnitude. The per-tone score uses each tone's energy first. The receiver scores both branches on the same block, including when spread is plausible, and applies their separate calibrated cutoffs.
 
 ```mermaid
 flowchart TD
