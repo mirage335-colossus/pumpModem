@@ -16,6 +16,7 @@ The original brief asks for a one-way modem that can keep up when reception is d
 | Assign ready transforms and scoring work to qualified CPU and GPU routes. Choose by completed work and backlog on difficult inputs, including quiet and unsuccessful searches. | [Receiver processing flow and rebalancing](../../_appraisal/matrixModem-FSK.md#processing-limits) · [Assignment evidence](#assigning-work-across-cpu-and-gpu) |
 
 The [waterfall and coding diagrams](../../_appraisal/matrixModem-FSK.md#reading-the-transmit-format) explain what happens to one transmitted word. The [native waterfall record](../../_appraisal/algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall) gives the signal, aperture, display assumptions and reproduction commands.
+The [detector-display analysis](fsk-detector-display.md) reconciles waterfall visibility, phase after a selected fit, branch decisions and receiver service. The [native display replay](../../_appraisal/algorithms-matrixModem/detector-ui/README.md) exercises these distinctions with the experimental receiver's actual observations and scores.
 
 ## Integration and profile selection
 

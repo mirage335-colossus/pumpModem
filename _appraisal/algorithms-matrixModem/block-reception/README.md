@@ -113,6 +113,10 @@ Tested on an AMD Ryzen 5 PRO 5650U with Debian GCC 14.2.0. Repository FFT and re
 
 ### Reproduce the transmit waterfall
 
+The [native detector UI replay](../detector-ui/README.md) uses this reference
+receiver's actual FFT, per-tone evidence, coherent window sums and decisions.
+It also demonstrates the oscilloscope, TX expectation and phase inspector.
+
 The [format guide](../../matrixModem-FSK.md#reading-the-transmit-format) shows the noiseless transmit fixture at seed `0xaa6218f2`, ordinal 0 and word 173. The fixture uses reproducible surrogate schedules. For each 160 ms tone, `--format-example` checks that the largest bin in the 512-sample FFT matches the scheduled frequency. It also checks the projection after removing the keyed phase against the expected complex amplitude. The experiment uses a centred complex band. Position `p` is signed FFT bin `p − 176` and is labelled at `450 + 6.25p` Hz on the audio grid.
 
 ```sh

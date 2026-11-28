@@ -1,0 +1,118 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace matrix_detector_mockup {
+
+inline constexpr std::size_t tone_count = 64;
+inline constexpr std::size_t position_count = 352;
+inline constexpr std::size_t grid_size = tone_count * position_count;
+inline constexpr std::size_t fft_size = 512;
+inline constexpr std::size_t sample_count = 32768;
+inline constexpr int sample_rate_hz = 3200;
+inline constexpr double tone_duration_seconds = 0.16;
+inline constexpr double first_frequency_hz = 450.0;
+inline constexpr double frequency_step_hz = 6.25;
+inline constexpr std::string_view threshold_provenance =
+    "Frozen coherent-branch comparison in block_reception.cpp, calibration seed 0x962ec1, "
+    "399 Gaussian quiet blocks, order statistic 398 for each branch (nominal 0.5% each). "
+    "This nominal budget applies to the reference calibration.";
+
+enum class Scenario {
+    TxLoopback,
+    CoherentWeak,
+    PhaseResetWeak,
+    Quiet,
+    Missing
+};
+
+enum class Decision {
+    TransmitExpectation,
+    PerToneAccepted,
+    CoherentAccepted,
+    ScoredAbsent,
+    Unscored
+};
+
+enum class TrackKind {
+    None,
+    TransmitTruth,
+    PerToneWinner,
+    CoherentWinner
+};
+
+struct Complex {
+    float i{};
+    float q{};
+};
+
+// Value-owned research telemetry. Callers should treat the returned snapshot as
+// immutable. Spectra are the native FFT output in detector input codes, expressed
+// as dB relative to that aperture's in-band median power. The nominal plane uses
+// the native zero-offset 512-sample FFT. Branch planes use the winning aperture
+// alignment. Energy evidence grids contain the receiver's exact 0..15 quantized
+// evidence for one-bin and five-bin hypotheses, row-major by tone then position.
+// Scope values are the quantized signed I codes from the same detector input
+// conversion, with a separate flag for each sample erased by its input guard.
+struct Snapshot {
+    Scenario scenario{Scenario::Missing};
+    Decision decision{Decision::Unscored};
+    Decision loopback_decision{Decision::Unscored};
+    TrackKind display_track{TrackKind::None};
+
+    std::array<float, grid_size> nominal_spectrum_db{};
+    std::array<float, grid_size> energy_spectrum_db{};
+    std::array<float, grid_size> coherent_spectrum_db{};
+    std::array<std::uint8_t, grid_size> energy_evidence{};
+    std::array<std::uint8_t, grid_size> energy_evidence_1bin{};
+    std::array<std::uint8_t, grid_size> energy_evidence_5bin{};
+    std::array<std::uint8_t, fft_size> input_erased{};
+    std::array<std::int16_t, tone_count> tx_position{};
+    std::array<std::int8_t, tone_count> tx_phase_quarter_turn{};
+    std::array<std::int16_t, tone_count> energy_position{};
+    std::array<std::int16_t, tone_count> coherent_position{};
+    std::array<Complex, tone_count> coherent_raw{};
+    std::array<Complex, tone_count> coherent_corrected{};
+    std::array<Complex, tone_count> coherent_window_sum{};
+    std::array<std::int8_t, fft_size> input_i_code{};
+
+    bool has_spectrum{};
+    bool has_energy_spectrum{};
+    bool has_coherent_spectrum{};
+    bool has_energy{};
+    bool has_tx{};
+    bool has_coherent{};
+    bool has_input{};
+    bool per_tone_available{};
+    bool coherent_available{};
+
+    double per_tone_score{};
+    double coherent_score{};
+    double cutoff_per_tone{};
+    double cutoff_coherent{};
+    double search_seconds{};
+    int winning_word{-1};
+    int loopback_word{-1};
+    int per_tone_word{-1};
+    int coherent_word{-1};
+    int energy_time_samples{};
+    int coherent_coarse_time_samples{};
+    int coherent_fine_time_samples{};
+    double frequency_cycles_per_block{};
+    double source_block_energy_db{};
+    unsigned window_width_tones{};
+    unsigned energy_aperture_width_bins{1};
+    std::uint64_t source_seed{};
+    std::uint32_t public_ordinal{};
+};
+
+// Runs one deterministic, bounded native-reference scenario. It does not open
+// audio devices or start a streaming receiver. Missing input has no spectral or
+// phase validity flags set.
+bool capture(Scenario scenario, Snapshot& snapshot, std::string* error = nullptr);
+
+} // namespace matrix_detector_mockup

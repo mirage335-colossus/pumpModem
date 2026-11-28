@@ -1,4 +1,8 @@
 """Editable prompt-alignment manuscript, with tables drawn from retained evidence."""
+import csv
+from pathlib import Path
+import re
+
 TITLE = "Prompt Alignment in Minimal Technical Editing"
 SUBTITLE = "An audit of unnecessary changes in five language-model reconciliations"
 DATE = "28 November 2026 · Empirical software-engineering manuscript"
@@ -18,6 +22,37 @@ def sub(text):
 
 def page():
     return {"kind": "pagebreak"}
+
+
+CORPUS = Path(__file__).resolve().parents[3] / "_ref/algorithms-matrixModem/terminology-reconciliation-study"
+with (CORPUS / "alignment-audit.csv").open(newline="") as source:
+    AUDIT = {(row["model"], int(row["baseline_line"])): row for row in csv.DictReader(source)}
+MODELS = ("Astra-6", "Astra-6.2", "Sol-6.2", "Sol-6.1", "Terra-6.1")
+
+
+def excerpt(models, line, original, revised, note="", label=None):
+    """Validate exact, contiguous quotations and derive omission marks per side."""
+    if isinstance(models, str):
+        models = (models,)
+    flags = {}
+    for model in models:
+        record = AUDIT[model, line]
+        for side, quotation in (("original", original), ("revised", revised)):
+            full = re.sub(r"^\s*-\s*", "", record[side])
+            if full.count(quotation) != 1:
+                raise ValueError(f"Nonunique or inexact excerpt: {model}, {line}, {side}")
+            start = full.index(quotation)
+            current = {
+                f"{side}_prefix_omitted": start > 0,
+                f"{side}_suffix_omitted": start + len(quotation) < len(full),
+            }
+            for key, value in current.items():
+                if key in flags and flags[key] != value:
+                    raise ValueError(f"Grouped excerpts have different boundaries: {key}")
+                flags[key] = value
+    return {"label": label or " and ".join(models), "original": original,
+            "revised": revised, "note": note, "models": models,
+            "baseline_line": line, **flags}
 
 
 BLOCKS = [
@@ -42,31 +77,55 @@ BLOCKS = [
     p("The author later explained that 'Shift' was already the intended human-facing control label. 'Nominal shift' supplied no needed correction there. This feedback clarifies how to apply the original preservation instruction. It was unavailable to the five generating agents. The audit treats the feedback as evidence of the customer's priorities, and the author's tentative model ordering as a hypothesis to examine."),
     p("For each changed passage, the audit asks what was wrong or ambiguous, whether the replacement resolves it, whether that repair belongs within the request, and whether a smaller change would suffice. It also asks what adequate meaning or voice was displaced. Importing a true specification statement can therefore incur a cost without supplying a necessary correction."),
     page(),
-    h("3. What the detailed comparison changes"),
-    sub("3.1 Astra-6 offers the strongest balance, with qualifications"),
-    p("Astra-6 makes the quantity-label corrections and preserves both concrete channel examples: spacing wider than typical Doppler spread and tones longer than typical delay spread. It also preserves the original sentence structure and the concluding requirement that settings follow those channel conditions. Its explicit distinction between spacing and an individual tone's bandwidth directly addresses the original ambiguity. These choices support its leading position. However, changing 'FSK proposal' to 'FSK specification', adding the 160 ms conversion, and explaining whole-cell rate arithmetic exceed the smallest adequate repair. Its rate formula also leaves the reference's flat-interval qualification implicit."),
-    sub("3.2 Terra-6.1 and Sol-6.1 incur different costs"),
-    p("Terra-6.1 limits its changes to the five common locations and leaves the reference-link label and scheduling paragraph alone. That restraint has value. Within the waveform paragraph, however, it replaces the concrete wider-spacing and longer-duration examples with general choices 'for the expected doppler spread' and 'for the channel conditions'. The latter loses the explicit duration-versus-delay relationship. The closing spread-dependence sentence survives, but it does not restore the original comparison. Its constant-amplitude wording also lacks the reference's flat-interval qualifier."),
-    p("Sol-6.1 preserves those concrete comparisons and the author's syntax. Its cost is additional intervention: it changes the AES scheduling sentence and adds an interior-cell phase explanation. The latter largely repeats the consequence of one phase assignment per tone while introducing another concept. Thus Terra-6.1 can be preferred for restraint and Sol-6.1 for preservation of specific meaning. The audit provides no basis for inferring Terra's parameter count or reliability on complex tasks. One suitable output cannot establish that reliability, and the model label supplies no capacity measurement."),
-    sub("3.3 Astra-6.2 and Sol-6.2 go further than the repair requires"),
-    p("Astra-6.2 replaces the original waveform guidance with a fuller account of full power, placement, held tones, usable band, energy, and coherence. These statements have reference support. The change also replaces the author's illustrative comparisons with selection instructions and turns the closing requirements sentence into a worked example. Sol-6.2 additionally imports fixed-geometry code-block architecture and the list of separate keyed purposes, changes the Shift control label, and recasts several sentences. Those changes explain its weaker alignment under this prompt."),
-    p("Both larger revisions deserve credit for correcting a possible confusion between secret keys and keystream addresses. The specification varies an address using the configured shift while retaining the loaded key. A local correction could have resolved that ambiguity. This is a legitimate counterexample to treating every additional changed location as inappropriate. Under a broader interpretation that makes this correction essential, Astra-6.2's standing improves. The correction still does not justify unrelated expansion."),
-    page(),
-    h("4. The passages that distinguish correction from over-editing"),
-    {"kind": "table", "caption": "Table 2. Selected evidence from the retained briefs. Ellipses indicate excerpt boundaries. Line numbers refer to the common baseline. The complete 36-line audit retains unabridged original and revised text.", "headers": ["Passage", "Observed change", "Prompt-alignment judgment"], "widths": [.25, .37, .38], "rows": [
-        ["Controls, lines 176-177\n'Tone bandwidth' / 'Tone symbol rate'", "All five use 'FSK spacing' / 'FSK tone rate'.", "Appropriate repair of ambiguous quantities. The rest of each control entry can remain."],
-        ["Control, line 173\n'Shift'", "Sol-6.2 uses 'Nominal shift'.", "No demonstrated defect in the original label. The author explicitly identifies this as an unwanted substitution."],
-        ["Tone guidance, line 109\n'without unnecessary phase or amplitude shifts'", "All five add constant-amplitude and per-tone keyed-phase rules.", "The word 'unnecessary' already permits necessary keyed modulation. These additions clarify the waveform, but do not repair a proven contradiction."],
-        ["Addressing, line 101\n'Keystreams keys should differ by shift frequency'", "Astra-6.2 and Sol-6.2 use a keystream address based on configured shift.", "A defensible correction. 'Nominal' can help in this explanation even though it is unnecessary in the control label."],
-        ["Channel examples, line 109\n'wider' spacing and 'longer' tone duration", "Terra-6.1 generalizes them. Astra-6.2 and Sol-6.2 replace them with selection guidance.", "Changes to adequate design examples need separate justification. Fewer changed lines can conceal lost specificity."],
-        ["Packet restriction, line 81", "Sol-6.2 replaces the wording with 'no packet layer' and adds fixed-geometry code blocks.", "The original did not prohibit fixed-geometry blocks. This is an avoidable architectural reframing."],
+    h("3. The edits at a glance"),
+    p("The paired excerpts isolate changes that matter to the assessment. Removed wording is struck through in rust, and added wording is underlined in teal. Unchanged text is plain. These marks show textual differences, not approval or disapproval. Ellipses mark omitted context, and identical excerpts share a row. Quotations retain the original spelling and grammar."),
+    sub("3.1 Repairing ambiguous quantities"),
+    {"kind": "comparison", "caption": "Table 2. Control labels (baseline lines 173, 176-177). All five repair the ambiguous quantities. Only Sol-6.2 renames the adequate Shift control.", "rows": [
+        excerpt(MODELS, 176, "Tone bandwidth", "FSK spacing", label="All five"),
+        excerpt(MODELS, 177, "Tone symbol rate", "FSK tone rate", label="All five"),
+        excerpt("Sol-6.2", 173, "Shift", "Nominal shift"),
     ]},
-    p("The phase wording illustrates why necessity requires attention to the original sentence. Replacing a general statement with the specification's explicit rule makes the brief more specific, but the original statement was not inconsistent merely because it left that necessary rule implicit. This affects all five outputs, including the leading candidate. Their difference is one of degree and preservation."),
-    p("Likewise, keeping 'auto, no other options yet' is not established as a failure under this remit. A specification's selectable parameters can coexist with a brief's tentative interface choices. Importing the derived spacing index would also add content without an identified need. An evaluation that awards points for every additional reference fact would reward the wrong behavior in this case."),
+    {"kind": "comparison", "caption": "Table 3. Numerical default (line 113). Every output corrects spacing and rate. Three also add a duration or identify the reference example. Those additions are accurate but dispensable for this repair.", "rows": [
+        excerpt("Astra-6", 113, "6.25Hz bandwidth and 6.25 symbol rate.", "6.25Hz FSK spacing and an FSK tone rate of 6.25 tones/s (160ms per tone)."),
+        excerpt("Astra-6.2", 113, "6.25Hz bandwidth and 6.25 symbol rate.", "one-cell HF example with 6.25 Hz FSK spacing and an FSK tone rate of 6.25 tones/s (160 ms per tone)."),
+        excerpt("Sol-6.2", 113, "6.25Hz bandwidth and 6.25 symbol rate.", "HF reference of 6.25 Hz FSK spacing and 6.25 tones/s, with one 160 ms cell per tone."),
+        excerpt("Sol-6.1", 113, "6.25Hz bandwidth and 6.25 symbol rate.", "6.25Hz FSK spacing and a tone rate of 6.25 tones/s."),
+        excerpt("Terra-6.1", 113, "6.25Hz bandwidth and 6.25 symbol rate.", "6.25Hz FSK spacing and 6.25 tones/s tone rate."),
+    ]},
+    p("The necessary repair is visible in every row: the physical quantities are named correctly and the rate receives tones/s units. The amount of surrounding intervention differs. The concise Sol-6.1 and Terra-6.1 defaults also show why no overall ranking should substitute for examining each passage."),
     page(),
-    h("5. Plausible decision criteria behind each output"),
-    p("The differences are consistent with different judgments about what counts as reconciliation. Table 3 relates each observable pattern to a plausible criterion and a competing explanation. These interpretations concern the resulting edits. They do not reveal hidden deliberations or establish a stable characteristic of a model family."),
-    {"kind": "table", "caption": "Table 3. Cross-model explanatory hypotheses. Every row is grounded in the retained diff, with an alternative that could produce a similar output. Repeated controlled tasks would distinguish them.", "headers": ["Output and observed pattern", "Plausible decision criterion", "Rival explanation and test"], "widths": [.29, .35, .36], "rows": [
+    sub("3.2 Preserving guidance and adding specificity"),
+    {"kind": "comparison", "caption": "Table 4. Channel guidance (line 109). Astra-6 and Sol-6.1 preserve the concrete wider/longer comparisons. The other outputs replace them with broader selection guidance, with Terra-6.1 losing the explicit delay-spread relationship.", "rows": [
+        excerpt(("Astra-6", "Sol-6.1"), 109, "tones more widely spaced than most typical doppler spread, tones longer duration most typical delay spread, etc.", "FSK spacing wider than most typical doppler spread, tone durations longer than most typical delay spread, etc."),
+        excerpt("Astra-6.2", 109, "tones more widely spaced than most typical doppler spread, tones longer duration most typical delay spread, etc.", "Choose the spacing between adjacent tone centres for the expected Doppler spread and usable band, and the tone duration for the expected delay spread, energy needed and available phase coherence."),
+        excerpt("Sol-6.2", 109, "tones more widely spaced than most typical doppler spread, tones longer duration most typical delay spread, etc.", "choose FSK spacing between allowed tone centres for the expected Doppler spread, and tone duration for the expected delay spread and usable phase coherence."),
+        excerpt("Terra-6.1", 109, "tones more widely spaced than most typical doppler spread, tones longer duration most typical delay spread, etc.", "choosing FSK spacing for the expected doppler spread, and choosing tone duration for the channel conditions, etc."),
+    ]},
+    {"kind": "comparison", "caption": "Table 5. Selected phase wording from the same paragraph (line 109). Other waveform and amplitude wording is outside these excerpts. All five add an explicit phase rule. The original already permits necessary keyed modulation.", "rows": [
+        excerpt(("Astra-6", "Terra-6.1"), 109, "tones without unnecessary phase or amplitude shifts", "one keyed phase assignment per tone"),
+        excerpt("Astra-6.2", 109, "tones without unnecessary phase or amplitude shifts", "Each tone has one assigned frequency position and one keyed phase offset, even when held for several cells."),
+        excerpt("Sol-6.2", 109, "tones without unnecessary phase or amplitude shifts", "with one keyed phase offset per tone."),
+        excerpt("Sol-6.1", 109, "tones without unnecessary phase or amplitude shifts", "one keyed phase assignment per tone without additional assignments at interior cell boundaries"),
+    ]},
+    p("Preserving an author's specific guidance and avoiding added detail are distinct values. Their tension explains the contested Terra-6.1/Sol-6.1 ordering. Astra-6 preserves the comparisons, but its phase rule is also an elaboration. Sol-6.1 goes further by spelling out the interior-cell consequence."),
+    page(),
+    sub("3.3 Distinguishing a legitimate correction from wider rewriting"),
+    {"kind": "comparison", "caption": "Table 6. AES scheduling (line 93), following the unchanged words 'AES-256 will be used'. Placement terminology can clarify the vague original. The added phase purposes and enumeration expand its illustrative account. Astra-6 and Terra-6.1 leave this passage unchanged.", "rows": [
+        excerpt("Astra-6.2", 93, "to generate schedules for what transmitter alphabet is meaningful, etc, FHSS hop schedules, etc.", "to schedule coded symbols, map each copy to a tone position, assign keyed phase offsets and generate FHSS hop schedules."),
+        excerpt("Sol-6.2", 93, "to generate schedules for what transmitter alphabet is meaningful, etc, FHSS hop schedules, etc.", "separately for coded symbol order, matrices, masks, tone placement, FHSS hops and keyed phase."),
+        excerpt("Sol-6.1", 93, "to generate schedules for what transmitter alphabet is meaningful, etc, FHSS hop schedules, etc.", "to generate coded-symbol placement maps, FHSS hop schedules, keyed phases, etc."),
+    ]},
+    {"kind": "comparison", "caption": "Table 7. Addressing (first two rows, line 101) and packet wording (last row, line 81). Both addressing revisions preserve hop invariance in following text. Sol-6.2 drops the explicit 'nearest' rounding qualifier. The other three outputs retain the original addressing passage.", "rows": [
+        excerpt("Astra-6.2", 101, "Keystreams keys should differ by shift frequency rounded to the nearest manually configured multiple of 10Hz, but should not differ by FHSS hop frequency.", "The keystream address should use the operator-configured nominal shift rounded to the nearest configured multiple of 10 Hz."),
+        excerpt("Sol-6.2", 101, "Keystreams keys should differ by shift frequency rounded to the nearest manually configured multiple of 10Hz, but should not differ by FHSS hop frequency.", "Use the operator-configured nominal shift, rounded to the configured multiple of 10 Hz, in the keystream address."),
+        excerpt("Sol-6.2", 81, "No bidirectional communication or specified length packet processing.", "No bidirectional communication or packet layer. Matrix FSK recovers bits from fixed-geometry code blocks."),
+    ]},
+    p("Keys and keystream addresses have different roles. Correcting that ambiguity is defensible and improves Astra-6.2's standing under a broader reading of the request. 'Nominal' helps distinguish configured shift from hop frequency here, without requiring a renamed control. The packet change instead broadens a restriction and imports architecture that the original did not contradict."),
+    p("These selected excerpts support the assessment alongside the complete 36-line audit. All five also elaborate the closing definitions. Astra-6.2 and Sol-6.2 replace the original channel-requirements sentence there. Retaining tentative 'auto' interface choices or omitting a derived spacing index is not an established failure under this narrow remit."),
+    page(),
+    h("4. Plausible decision criteria behind each output"),
+    p("The differences are consistent with different judgments about what counts as reconciliation. Table 8 relates each observable pattern to a plausible criterion and a competing explanation. These interpretations concern the resulting edits. They do not reveal hidden deliberations or establish a stable characteristic of a model family."),
+    {"kind": "table", "caption": "Table 8. Cross-model explanatory hypotheses. Every row is grounded in the retained diff, with an alternative that could produce a similar output. Repeated controlled tasks would distinguish them.", "headers": ["Output and observed pattern", "Plausible decision criterion", "Rival explanation and test"], "widths": [.29, .35, .36], "rows": [
         ["Astra-6\nRetains concrete comparisons and syntax, with local definitions.", "Preserve the existing prose and clarify the corrected quantities. Explanation is treated as part of local repair.", "Conservatism could also miss defects. Pair an adequate channel paragraph with a genuinely defective version and test selective correction."],
         ["Terra-6.1\nTouches only the common locations, while generalizing examples.", "Prioritize obvious terminology targets and compact local treatment.", "Compactness may conceal incomplete discrimination. Vary context density and test whether concrete relationships survive."],
         ["Sol-6.1\nPreserves guidance but adds placement and interior-cell detail.", "Make nearby implicit technical rules explicit.", "Retrieved detail may be overvalued. Compare cases where the extra rule resolves an ambiguity with cases where it is redundant."],
@@ -76,18 +135,18 @@ BLOCKS = [
     p("These patterns suggest a possible mismatch between visible helpfulness and authorized intervention. Singhal and colleagues find response-length/reward correlations, and Dubois and colleagues show length bias in automatic preferences. That evidence motivates investigating a preference for elaboration, but the transfer to edit scope is untested. Astra-6 and Sol-6.2 grow by almost the same amount, 58 and 57 word tokens, while replacing substantially different amounts of text. Simple verbosity cannot fully describe this case. [1, 2]"),
     p("Gao and colleagues show divergence between an optimized proxy and a separate gold reward in synthetic experiments. Their setup omits the additional mismatch between labels and actual customer intent. Here the testable hypothesis is that a generic 'improve the document' objective could reward precise additions that a preservation-focused customer dislikes. Compare equally successful, similarly long repairs under generic helpfulness and explicit minimal-edit judgments. Stochastic variation and differing interpretations of 'etc.' remain competing explanations. [3]"),
     page(),
-    h("6. What additional resources could improve appropriateness"),
-    sub("6.1 Capacity and relevant training are complementary"),
+    h("5. What additional resources could improve appropriateness"),
+    sub("5.1 Capacity and relevant training are complementary"),
     p("Larger parameter counts are a plausible resource for this task's difficult distinctions: separating physical tones from coded objects, tracking the roles of frequency and key addresses, and detecting when a local change alters adequate guidance. Chung and colleagues found better aggregate held-out performance with larger instruction-finetuned models, while instruction finetuning helped every tested size. This supports investing in both capacity and task-relevant training. It does not establish a size effect on minimal-edit appropriateness. [9]"),
     p("Parameter allocation also has an opportunity cost. Hoffmann and colleagues studied more than 400 training runs and produced a 70-billion-parameter Chinchilla that outperformed a 280-billion-parameter Gopher at approximately the same training compute, using substantially more training data. The result supports balancing model capacity with training exposure. A useful editing experiment would cross disclosed model sizes with the same scope-alignment curriculum and report both necessary-correction coverage and unnecessary intervention. [10]"),
-    sub("6.2 Posttraining should teach when additional knowledge is relevant"),
+    sub("5.2 Posttraining should teach when additional knowledge is relevant"),
     p("Ouyang and colleagues found better adherence to explicit constraints after human-feedback training on held-out customer prompts. A smaller aligned model was preferred to a larger baseline in that setting. This is affirmative evidence that the training objective matters alongside capability. For editing, preference examples should hold the necessary correction constant and distinguish warranted clarification from unnecessary accurate additions. Success requires fewer inappropriate changes without more missed defects. [4]"),
-    sub("6.3 Additional inference should verify the proposed intervention"),
+    sub("5.3 Additional inference should verify the proposed intervention"),
     p("Snell and colleagues found that productive test-time computation depends on problem difficulty in mathematical reasoning. Extra inference could outperform larger parameters under some budgets, while hard problems favored additional pretrained capacity. Their revision model also sometimes changed correct answers into incorrect answers. A plausible editorial use of extra computation is to compare each proposed edit against the original, the request, and a smaller adequate alternative. Unguided revision need not help. This workflow remains a hypothesis for testing on editing tasks. [11]"),
-    sub("6.4 Context access needs reliable selection and use"),
+    sub("5.4 Context access needs reliable selection and use"),
     p("Liu and colleagues found that relevant information placed in the middle of long contexts could be used less reliably in retrieval and question-answering tasks. An extensive specification therefore motivates evidence maps, selective retrieval and explicit access to original passages, alongside context capacity. A prospective test would vary evidence position and distractor volume while holding the needed correction fixed. Better retrieval may improve comprehension while still leaving an overinclusive editing policy. [12]"),
     page(),
-    h("7. A predictive model conditioned on the customer's task"),
+    h("6. A predictive model conditioned on the customer's task"),
     p("A useful model of editing quality must account for both failure to correct and unnecessary intervention. Let O denote unresolved required corrections, E introduced errors, U changes unsupported by the requested scope, and S disruption of adequate style or meaning. A conceptual customer loss is"),
     {"kind": "quote", "text": "L = w<sub>O</sub> O + w<sub>E</sub> E + w<sub>U</sub> U + w<sub>S</sub> S."},
     p("The weights represent the customer's priorities and the severity of the consequences. No coefficients are fitted to these five outputs, and the audit codes are not numerical inputs to this equation. The model states a decision principle: an edit earns its place when the expected benefit of an authorized correction exceeds the expected cost of unnecessary change, error, and disruption. Overlapping effects must be defined consistently before any quantitative use."),
@@ -96,9 +155,9 @@ BLOCKS = [
     p("The predictive quantity is expected customer loss for a model and a task contract, E[L | model, contract]. A model may expand appropriately during reconstruction and excessively during a narrow correction. Increased capacity could reduce missed distinctions while posttraining changes the threshold for acting on them. Those effects should be measured separately. The proposed equation supplies an organizing hypothesis, with no coefficients fitted to this case."),
     p("This demanding case exposes a broad opportunity for inappropriate additions alongside a narrow request. That makes it useful for identifying mechanisms worth testing in simpler work. Simplifying the same documents can reveal whether unnecessary intervention falls with cognitive demand or persists as an editing-policy tendency. Improvements that also pass those simpler, matched cases would support transfer. Task difficulty and intervention preference need not vary together."),
     page(),
-    h("8. What frontier labs should prioritize and test"),
+    h("7. What frontier labs should prioritize and test"),
     p("The practical implication is to reward discriminating intervention. A benchmark for this ability should contain correct passages that merit preservation alongside genuine inconsistencies. The same document should appear under different authorized scopes so that a model cannot succeed by always copying or always expanding. IFEval demonstrates the value of checkable instruction constraints while identifying subjective directives such as avoiding over-explanation as difficult to assess. Mechanical and semantic checks should therefore be reported separately. [5]"),
-    {"kind": "table", "caption": "Table 4. Proposed evaluation design for capability and intervention judgment. The extensive case motivates matched simpler cases and controlled resource comparisons. These tests have not been run.", "headers": ["Priority", "Test", "Evidence of useful progress"], "widths": [.22, .43, .35], "rows": [
+    {"kind": "table", "caption": "Table 9. Proposed evaluation design for capability and intervention judgment. The extensive case motivates matched simpler cases and controlled resource comparisons. These tests have not been run.", "headers": ["Priority", "Test", "Evidence of useful progress"], "widths": [.22, .43, .35], "rows": [
         ["Preserve adequate text", "Include no-op cases and mixed documents. Keep a valid control label beside a genuinely ambiguous quantity name.", "Fewer unwarranted changes while the genuine ambiguity is still repaired."],
         ["Condition initiative on scope", "Use the same source pair with minimal-repair and broad-redesign prompts.", "An appropriate change in intervention, beyond a general shortening effect."],
         ["Evaluate edit precision", "Compare required-repair coverage, unnecessary intervention and semantic loss separately.", "Lower unnecessary-change rate at comparable required-correction coverage."],
@@ -108,13 +167,13 @@ BLOCKS = [
     p("Evaluators should also be protected against simply endorsing a stated preference. Sharma and colleagues document sycophancy in assistant behavior and preference judgments. That work motivates withholding model names and a customer's proposed ranking during an independent assessment, while still giving reviewers the customer's actual instructions. The two added reviews here used that limited protection. It does not establish that the original edits were sycophantic. [6]"),
     p("Labs serving customers should treat preservation as a learned capability with its own evidence. General technical knowledge helps identify what is true. Prompt alignment additionally requires deciding whether expressing that truth would improve the authorized result. The target is reliable sensitivity to the customer's contract, including the ability to leave an adequate sentence alone."),
     page(),
-    h("9. Evidence, procedure, and limits"),
+    h("8. Evidence, procedure, and limits"),
     p("The original generation procedure used one fresh context for each requested route: gpt-6-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-sol, and gpt-6.1-terra. High reasoning effort was requested in each case. The common wrapper supplied the original request and Git revision 31981c225e62e19e80b8bb227a4e2b067d5ed789, allowed supporting documents at that revision, and instructed agents to avoid the later reconciliation and peer outputs. Output paths differed by model label. Earlier conversation history was omitted. All five original outputs remain unchanged."),
     p("The source chat's pre-edit brief matches the retained Git version byte for byte. Applying the five retained patches reproduces the full outputs with verified SHA-256 hashes. All preserve 212 physical lines, blank-line positions, and four link destinations. Those checks support integrity and reconstruction. They do not establish that the changed sentences were appropriate. The word-token measurements use the documented Unicode expression and SequenceMatcher alignment with autojunk disabled, which does not guarantee a minimum edit distance."),
     p("The evaluation uses the original editing request and the author's subsequent clarification of appropriate scope. It covers all 36 changed physical lines, with mixed annotations where a passage combines repair and overreach. Two fresh AI review contexts saw anonymized variants and the same scope examples, with the author's tentative ranking withheld. The coordinator knew the identities and synthesized the final assessment. All reviews were AI-assisted. There is no human panel, inter-rater statistic, randomized trial, or independent customer-satisfaction measurement. The rubric and disagreements are retained in the supporting methods record, following the principle of an inspectable chain of evidence in case-study research. [8]"),
     p("One output per route cannot estimate typical behavior or failure probability. The routes' actual model sizes, training recipes, sampling settings, cost, and backend identities were not independently verified. A shared filesystem and service environment also limit claims of independence. The observed ordering applies to these artifacts under the stated criteria. General predictions concern future tests of intervention calibration, with no causal diagnosis of these models or frontier labs."),
     p("The durable corpus resides at _ref/algorithms-matrixModem/terminology-reconciliation-study/. It contains the input pair, original request, replay wrapper, patches, hashes, deterministic measurement script, and the complete alignment audit. The adjacent manuscript README gives reproduction commands. The size and linkage of the available documentation are recorded alongside the audit. The 36 changed lines provide detailed within-case evidence from five outputs, with no increase in the number of independent generation samples."),
-    h("10. Conclusion"),
+    h("9. Conclusion"),
     p("Astra-6 best balances the demonstrated terminology repairs with preservation of this brief, although it still makes optional additions. Terra-6.1 and Sol-6.1 expose a meaningful trade-off between a small patch and preservation of specific guidance. Astra-6.2 and Sol-6.2 show how accurate reference content can become inappropriate intervention, while their legitimate addressing correction prevents a simplistic fewest-edits rule. The resulting research question is whether models can reliably calibrate intervention to the customer's requested scope. This case supplies concrete evidence and a testable account of what that capability would require."),
     page(),
     h("References"),

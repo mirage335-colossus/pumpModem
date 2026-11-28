@@ -1,6 +1,7 @@
 """Render the terminology study and its figures from the editable manuscript."""
 
 from pathlib import Path
+from difflib import SequenceMatcher
 import html
 import math
 import re
@@ -28,6 +29,8 @@ GOLD = colors.HexColor('#b77d39')
 GRAY = colors.HexColor('#5c6970')
 LIGHT = colors.HexColor('#e1e7eb')
 PALE = colors.HexColor('#f2f6f7')
+REMOVED_COLOR = '#8f3f29'
+INSERTED_COLOR = '#00695d'
 FONT_DIRECTORY = Path('/usr/share/fonts/truetype/liberation')
 
 
@@ -200,6 +203,120 @@ def build_table(block, styles):
     return table
 
 
+def marked_excerpts(original, revised):
+    """Return exact excerpt text with only changed word/punctuation spans marked."""
+    token_pattern = r"\s+|\w+(?:[-'’]\w+)*|[^\w\s]"
+    original_tokens = re.findall(token_pattern, original)
+    revised_tokens = re.findall(token_pattern, revised)
+    outputs = {'pdf_original': [], 'pdf_revised': [],
+               'html_original': [], 'html_revised': []}
+    matcher = SequenceMatcher(None, original_tokens, revised_tokens, autojunk=False)
+    for operation, original_start, original_end, revised_start, revised_end in matcher.get_opcodes():
+        left = html.escape(''.join(original_tokens[original_start:original_end]))
+        right = html.escape(''.join(revised_tokens[revised_start:revised_end]))
+        if operation in ('delete', 'replace'):
+            outputs['pdf_original'].append(
+                f'<font color="{REMOVED_COLOR}"><strike>{left}</strike></font>')
+            outputs['html_original'].append(f'<del>{left}</del>')
+        else:
+            outputs['pdf_original'].append(left)
+            outputs['html_original'].append(left)
+        if operation in ('insert', 'replace'):
+            outputs['pdf_revised'].append(
+                f'<font color="{INSERTED_COLOR}"><u>{right}</u></font>')
+            outputs['html_revised'].append(f'<ins>{right}</ins>')
+        else:
+            outputs['pdf_revised'].append(right)
+            outputs['html_revised'].append(right)
+    result = {key: ''.join(parts) for key, parts in outputs.items()}
+    for key, marked in result.items():
+        recovered = html.unescape(re.sub(r'<[^>]+>', '', marked))
+        expected = original if key.endswith('original') else revised
+        if recovered != expected:
+            raise ValueError(f'Highlighting changed the source excerpt in {key}')
+    return result
+
+
+def comparison_block(block, styles):
+    font_size = block.get('font_size', 9.3)
+    excerpt_style = ParagraphStyle(
+        'comparison_excerpt', parent=styles['cell'], fontName='Serif',
+        fontSize=font_size, leading=font_size + 3, spaceAfter=0)
+    label_style = ParagraphStyle(
+        'comparison_label', parent=styles['header'], fontSize=8.5, leading=11)
+    note_style = ParagraphStyle(
+        'comparison_note', parent=styles['cell'], fontSize=7.8, leading=10,
+        textColor=GRAY, spaceBefore=5)
+    headers = ['Model', 'Original excerpt', 'Model revision']
+    rows = [[Paragraph(text, styles['header']) for text in headers]]
+    html_rows = []
+    has_omission = False
+    for row in block['rows']:
+        marked = marked_excerpts(row['original'], row['revised'])
+        for side in ('original', 'revised'):
+            prefix_omitted = row.get(f'{side}_prefix_omitted', row.get('prefix_omitted', False))
+            suffix_omitted = row.get(f'{side}_suffix_omitted', row.get('suffix_omitted', False))
+            prefix = '… ' if prefix_omitted else ''
+            suffix = ' …' if suffix_omitted else ''
+            has_omission = has_omission or bool(prefix or suffix)
+            marked[f'pdf_{side}'] = (
+                f'<font color="#5c6970">{prefix}</font>'
+                + marked[f'pdf_{side}'].replace('\n', '<br/>')
+                + f'<font color="#5c6970">{suffix}</font>')
+            marked[f'html_{side}'] = (
+                f'<span class="omitted">{prefix}</span>'
+                + marked[f'html_{side}']
+                + f'<span class="omitted">{suffix}</span>')
+        label_content = [Paragraph(html.escape(row['label']), label_style)]
+        note = row.get('note', '')
+        if note:
+            label_content.append(Paragraph(html.escape(note), note_style))
+        rows.append([
+            label_content,
+            Paragraph(marked['pdf_original'], excerpt_style),
+            Paragraph(marked['pdf_revised'], excerpt_style),
+        ])
+        html_note = f'<span class="comparison-note">{html.escape(note)}</span>' if note else ''
+        html_rows.append(
+            f'<tr><th scope="row">{html.escape(row["label"])}{html_note}</th>'
+            f'<td class="comparison-text">{marked["html_original"]}</td>'
+            f'<td class="comparison-text">{marked["html_revised"]}</td></tr>')
+    legend_pdf = (f'<font color="{REMOVED_COLOR}"><strike>Removed from original</strike></font>'
+                  f' &nbsp;&nbsp; <font color="{INSERTED_COLOR}"><u>Added in revision</u></font>'
+                  ' &nbsp;&nbsp; Unchanged wording stays plain.')
+    legend_html = ('<del>Removed from original</del> &nbsp; <ins>Added in revision</ins>'
+                   ' &nbsp; Unchanged wording stays plain.')
+    if has_omission:
+        legend_pdf += ' … marks omitted context.'
+        legend_html += ' … marks omitted context.'
+    table = Table(rows, colWidths=[CONTENT_WIDTH * fraction for fraction in (0.16, 0.42, 0.42)],
+                  repeatRows=1, hAlign='LEFT')
+    table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), PALE),
+        ('LINEABOVE', (0, 0), (-1, 0), 0.9, BLUE),
+        ('LINEBELOW', (0, 0), (-1, 0), 0.7, BLUE),
+        ('LINEBELOW', (0, -1), (-1, -1), 0.7, BLUE),
+        ('LINEBELOW', (0, 1), (-1, -2), 0.4, LIGHT),
+        ('LINEBEFORE', (2, 0), (2, -1), 0.4, LIGHT),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 7),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 7),
+        ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+    ]))
+    caption = Paragraph(block['caption'], styles['caption'])
+    caption.keepWithNext = True
+    legend = Paragraph(legend_pdf, styles['caption'])
+    legend.keepWithNext = True
+    headings = ''.join(f'<th scope="col">{heading}</th>' for heading in headers)
+    html_table = (
+        f'<div class="comparison"><p class="comparison-caption">{html_inline(block["caption"])}</p>'
+        f'<p class="comparison-legend">{legend_html}</p><table>'
+        '<colgroup><col style="width:16%"><col style="width:42%"><col style="width:42%"></colgroup>'
+        f'<thead><tr>{headings}</tr></thead><tbody>{"".join(html_rows)}</tbody></table></div>')
+    return [caption, legend, table, Spacer(1, 10)], html_table
+
+
 def render(manuscript):
     register_fonts()
     styles = make_styles()
@@ -256,6 +373,10 @@ def render(manuscript):
                            for row in block['rows'])
             html_parts.append(f'<table><caption>{html_inline(block["caption"])}</caption>'
                               f'<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>')
+        elif kind == 'comparison':
+            comparison_flowables, comparison_html = comparison_block(block, styles)
+            story.extend(comparison_flowables)
+            html_parts.append(comparison_html)
         elif kind == 'figure':
             name = block['name']
             drawing = drawings[name]
@@ -284,6 +405,16 @@ table {width: 100%; border-collapse: collapse; margin: 1.2rem 0; font-size: .86r
 caption, figcaption {text-align: left; font-size: .86rem; line-height: 1.4; margin: .5rem 0;}
 th, td {padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid #e1e7eb;}
 th {background: #f2f6f7; color: #245d70; border-top: 1px solid #245d70; border-bottom: 1px solid #245d70;}
+.comparison table {table-layout: fixed; margin-top: .6rem;}
+.comparison tbody th {background: none; border-top: 0; border-bottom: 1px solid #e1e7eb;}
+.comparison td {font-family: Georgia, "Liberation Serif", serif; font-size: .98rem; line-height: 1.45;}
+.comparison td:last-child {border-left: 1px solid #e1e7eb;}
+.comparison-text {white-space: pre-wrap; overflow-wrap: anywhere;}
+.comparison-caption, .comparison-legend {font-family: Arial, "Liberation Sans", sans-serif; font-size: .86rem; line-height: 1.4;}
+.comparison-note {display: block; margin-top: .5rem; color: #5c6970; font-size: .78rem; font-weight: normal;}
+.comparison del {color: #8f3f29; background: #fdf2ed; text-decoration: line-through;}
+.comparison ins {color: #00695d; background: #edf8f5; text-decoration: underline; text-underline-offset: .14em;}
+.comparison .omitted {color: #5c6970;}
 figure {margin: 1.5rem 0;} figure img {width: 100%; height: auto;}
 .pagebreak {border: 0; border-top: 1px solid #e1e7eb; margin: 2rem 0;}
 @media print {body {margin: 0; max-width: none; font-size: 11pt;} .pagebreak {break-after: page; border: 0; margin: 0;}

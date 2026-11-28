@@ -1,5 +1,6 @@
 // Self-contained HF sample-domain research driver using the native modem FFT.
 #include "../calc/mm_common.hpp"
+#include "../detector-ui/replay.hpp"
 #include "search_fft.hpp"
 #include <array>
 #include <bit>
@@ -152,7 +153,8 @@ float quantile(std::span<float> scratch, size_t rank) {
     return scratch[rank];
 }
 
-std::vector<Sample> sample_codes(std::span<const Sample> samples) {
+std::vector<Sample> sample_codes(std::span<const Sample> samples,
+                                 std::vector<std::uint8_t>* erased = nullptr) {
     std::vector<float> power;
     if (samples.size() != nsamples + 2 * pad) return {};
     for (size_t i = 0; i < samples.size(); i += 16) {
@@ -162,6 +164,7 @@ std::vector<Sample> sample_codes(std::span<const Sample> samples) {
     if (power.empty()) return {};
     double sigma = std::sqrt(quantile(power, power.size() / 4) / (-2 * std::log(.75)));
     std::vector<Sample> codes(samples.size());
+    if (erased) erased->assign(samples.size(), 0);
     if (!(sigma > 0)) return {};
     bool observed = false;
     for (size_t i = 0; i < samples.size(); ++i) {
@@ -170,7 +173,7 @@ std::vector<Sample> sample_codes(std::span<const Sample> samples) {
         if (std::isfinite(re) && std::isfinite(im) && std::max(std::abs(re), std::abs(im)) <= 7) {
             codes[i] = {re, im};
             observed |= i >= pad && i < pad + nsamples;
-        }
+        } else if (erased) (*erased)[i] = 1;
     }
     return observed ? std::move(codes) : std::vector<Sample>{};
 }
@@ -178,6 +181,11 @@ std::vector<Sample> sample_codes(std::span<const Sample> samples) {
 struct Best {
     double score = -INFINITY;
     int word = -1;
+    int coarse_time{};
+    int fine_time{};
+    double cycles{};
+    unsigned width{};
+    unsigned aperture_width{};
 };
 
 struct BankResult {
@@ -200,8 +208,21 @@ Best standardized_best(const std::array<T, words>& scores) {
     return {z, int(winner - scores.begin())};
 }
 
+struct CoherentTelemetry {
+    std::array<matrix_detector_mockup::Complex, tones> raw{};
+    std::array<matrix_detector_mockup::Complex, tones> corrected{};
+    std::array<matrix_detector_mockup::Complex, tones> window_sum{};
+};
+
+struct ReplayTelemetry {
+    matrix_detector_mockup::Snapshot* snapshot{};
+    CoherentTelemetry coherent{};
+    std::vector<std::uint8_t> erased;
+};
+
 void coherent_search(const ProjectionBlock& bins, const Schedule& schedule,
-                     int coarse_time, int fine_time, Best& best) {
+                     int coarse_time, int fine_time, Best& best,
+                     CoherentTelemetry* telemetry = nullptr) {
     std::array<Sample, positions> timing;
     for (int p = 0; p < positions; ++p)
         timing[p] = static_cast<Sample>(std::polar(1., tau * fft_bin(p) * (fine_time - coarse_time) / nfft));
@@ -228,7 +249,28 @@ void coherent_search(const ProjectionBlock& bins, const Schedule& schedule,
                 }
             }
             auto winner = standardized_best(sums);
-            if (winner.score > best.score) best = winner;
+            if (winner.score > best.score) {
+                best = {winner.score, winner.word, coarse_time, fine_time, cycles,
+                        static_cast<unsigned>(width)};
+                if (telemetry) {
+                    for (int t = 0; t < tones; ++t) {
+                        const int position = schedule.position[t][winner.word];
+                        const Sample value = bins[t][position];
+                        const Sample phase_corrected = value * timing[position]
+                            * inverse_quarter_turn[schedule.quarter_phase[t]];
+                        const Sample frequency_corrected = phase_corrected * static_cast<Sample>(
+                            std::polar(1., -tau * cycles * (t + .5) / tones));
+                        telemetry->raw[t] = {value.real(), value.imag()};
+                        telemetry->corrected[t] = {frequency_corrected.real(), frequency_corrected.imag()};
+                    }
+                    for (int start = 0; start < tones; start += width) {
+                        const Sample sum = tree[start][winner.word];
+                        const int end = std::min(tones, start + int(width));
+                        for (int t = start; t < end; ++t)
+                            telemetry->window_sum[t] = {sum.real(), sum.imag()};
+                    }
+                }
+            }
         }
     }
 }
@@ -237,7 +279,9 @@ void coherent_search(const ProjectionBlock& bins, const Schedule& schedule,
 
 template <int held_cells, size_t rows, size_t bins>
 void score_energy(std::array<std::array<float, bins>, rows>& energy, const Schedule& schedule,
-                  bool include_pairs, BankResult& result) {
+                  bool include_pairs, BankResult& result,
+                  std::array<std::uint8_t, tones * positions>* saved_one_bin = nullptr,
+                  std::array<std::uint8_t, tones * positions>* saved_five_bin = nullptr) {
     constexpr int radius = 2 * held_cells;
     static_assert(rows * held_cells == tones);
     static_assert(bins == (positions - 1) * held_cells + 2 * radius + 1);
@@ -267,6 +311,10 @@ void score_energy(std::array<std::array<float, bins>, rows>& energy, const Sched
                 evidence[2][p] = code((row[i + radius] + row[i + 2 * radius]) * .5f);
                 evidence[3][p] = code((row[i + radius] + row[i]) * .5f);
             }
+            if (saved_one_bin)
+                (*saved_one_bin)[t * positions + p] = static_cast<std::uint8_t>(evidence[0][p]);
+            if (saved_five_bin)
+                (*saved_five_bin)[t * positions + p] = static_cast<std::uint8_t>(evidence[1][p]);
         }
         for (int h = 0; h < routes; ++h)
             for (int m = 0; m < words; ++m)
@@ -275,6 +323,7 @@ void score_energy(std::array<std::array<float, bins>, rows>& energy, const Sched
     for (int h = 0; h < routes; ++h) {
         const auto& scores = sums[h];
         Best candidate = standardized_best(scores);
+        candidate.aperture_width = h == 0 ? 1U : 5U;
         if (h < 2 && candidate.score > result.original.score) result.original = candidate;
         if (candidate.score > result.expanded.score) result.expanded = candidate;
     }
@@ -348,13 +397,13 @@ template <size_t orientations>
 std::array<BankResult, orientations> search_banks(std::span<const Sample> samples,
         const Schedule& schedule, const FloatPlan& plan, bool include_pairs, bool include_coherent,
         const FloatPlan* held_plan, double* waterfall, Ridge* ridge, RidgeEnergy* ridge_energy,
-        TimingCapture* timing_capture = nullptr) {
+        TimingCapture* timing_capture = nullptr, ReplayTelemetry* replay = nullptr) {
     static_assert(orientations == 1 || orientations == 2);
     // Include both guard bins on each side in each normalization.
     constexpr int bins = positions + 4;
     if (waterfall) *waterfall = -INFINITY;
     if (ridge) ridge->fill({});
-    const auto codes = sample_codes(samples);
+    const auto codes = sample_codes(samples, replay ? &replay->erased : nullptr);
     std::array<BankResult, orientations> result{};
     if (codes.empty()) {
         if (ridge_energy) ridge_energy->fill({});
@@ -366,6 +415,22 @@ std::array<BankResult, orientations> search_banks(std::span<const Sample> sample
     using Energy = std::array<std::array<float, bins>, tones>;
     std::array<Energy, orientations> energy{};
     std::array<Sample, nfft> spectrum{};
+    std::vector<float> offset_spectrum;
+    if (replay) offset_spectrum.resize(matrix_detector_mockup::grid_size);
+    std::unique_ptr<std::array<std::uint8_t, tones * positions>> energy_one_bin;
+    std::unique_ptr<std::array<std::uint8_t, tones * positions>> energy_five_bin;
+    if (replay) {
+        energy_one_bin = std::make_unique<std::array<std::uint8_t, tones * positions>>();
+        energy_five_bin = std::make_unique<std::array<std::uint8_t, tones * positions>>();
+    }
+    if (replay) {
+        for (int i = 0; i < nfft; ++i) {
+            replay->snapshot->input_i_code[i] = static_cast<std::int8_t>(
+                std::lround(codes[pad + i].real()));
+            replay->snapshot->input_erased[i] = replay->erased[pad + i];
+        }
+        replay->snapshot->has_input = true;
+    }
     for (int offset : offsets) {
         double waterfall_sum = 0.;
         for (int t = 0; t < tones; ++t) {
@@ -377,6 +442,16 @@ std::array<BankResult, orientations> search_banks(std::span<const Sample> sample
                 component_step = float(.45 * std::sqrt(squared / 2.));
             }
             fft(spectrum, false, plan);
+            if (replay) {
+                std::array<float, positions> power{};
+                for (int p = 0; p < positions; ++p)
+                    power[p] = std::norm(spectrum[fft_bin(p)]);
+                auto median_values = power;
+                const float reference = std::max(quantile(median_values, positions / 2), 1e-20f);
+                for (int p = 0; p < positions; ++p)
+                    offset_spectrum[t * positions + p] = 10.f * std::log10(
+                        std::max(power[p], 1e-20f) / reference);
+            }
             if ((waterfall || ridge || ridge_energy) && offset == 0)
                 observe_row(spectrum, waterfall ? &waterfall_sum : nullptr, ridge ? &(*ridge)[t] : nullptr,
                             ridge_energy ? &(*ridge_energy)[t] : nullptr);
@@ -405,18 +480,55 @@ std::array<BankResult, orientations> search_banks(std::span<const Sample> sample
                         energy[orientation][t][p] = std::norm(spectrum[bin_at(p - 2)]);
             }
         }
+        if (replay && offset == 0)
+            std::copy(offset_spectrum.begin(), offset_spectrum.end(),
+                      replay->snapshot->nominal_spectrum_db.begin());
         if (waterfall && offset == 0) *waterfall = waterfall_sum / tones;
         for (size_t orientation = 0; orientation < orientations; ++orientation) {
             auto& bank = result[orientation];
             if (include_coherent) {
                 const auto& projections = (*coherent_bins)[orientation];
-                coherent_search(projections, schedule, offset, offset, bank.coherent);
+                CoherentTelemetry* telemetry = replay && orientation == 0 ? &replay->coherent : nullptr;
+                double coherent_before = bank.coherent.score;
+                coherent_search(projections, schedule, offset, offset, bank.coherent, telemetry);
+                if (replay && orientation == 0 && bank.coherent.score > coherent_before) {
+                    std::copy(offset_spectrum.begin(), offset_spectrum.end(),
+                              replay->snapshot->coherent_spectrum_db.begin());
+                    replay->snapshot->coherent_coarse_time_samples = bank.coherent.coarse_time;
+                    replay->snapshot->coherent_fine_time_samples = bank.coherent.fine_time;
+                    replay->snapshot->frequency_cycles_per_block = bank.coherent.cycles;
+                    replay->snapshot->window_width_tones = bank.coherent.width;
+                }
                 if (offset == 0)
-                    for (int fine : {-32, 32})
-                        coherent_search(projections, schedule, 0, fine, bank.coherent);
+                    for (int fine : {-32, 32}) {
+                        coherent_before = bank.coherent.score;
+                        coherent_search(projections, schedule, 0, fine, bank.coherent, telemetry);
+                        if (replay && orientation == 0 && bank.coherent.score > coherent_before) {
+                            std::copy(offset_spectrum.begin(), offset_spectrum.end(),
+                                      replay->snapshot->coherent_spectrum_db.begin());
+                            replay->snapshot->coherent_coarse_time_samples = bank.coherent.coarse_time;
+                            replay->snapshot->coherent_fine_time_samples = bank.coherent.fine_time;
+                            replay->snapshot->frequency_cycles_per_block = bank.coherent.cycles;
+                            replay->snapshot->window_width_tones = bank.coherent.width;
+                        }
+                    }
             }
+            const double before = bank.original.score;
             if (held_plan) held_energy(codes, schedule, *held_plan, offset, bank);
-            else score_energy<1>(energy[orientation], schedule, include_pairs, bank);
+            else score_energy<1>(energy[orientation], schedule, include_pairs, bank,
+                replay && orientation == 0 ? energy_one_bin.get() : nullptr,
+                replay && orientation == 0 ? energy_five_bin.get() : nullptr);
+            if (replay && orientation == 0 && bank.original.score > before) {
+                std::copy(offset_spectrum.begin(), offset_spectrum.end(),
+                          replay->snapshot->energy_spectrum_db.begin());
+                replay->snapshot->energy_aperture_width_bins = bank.original.aperture_width;
+                replay->snapshot->energy_evidence_1bin = *energy_one_bin;
+                replay->snapshot->energy_evidence_5bin = *energy_five_bin;
+                replay->snapshot->energy_evidence = bank.original.aperture_width == 1
+                    ? *energy_one_bin : *energy_five_bin;
+                replay->snapshot->energy_time_samples = offset;
+                replay->snapshot->per_tone_word = bank.original.word;
+            }
         }
     }
     return result;
@@ -856,6 +968,150 @@ bool format_waterfall_spectrum(std::span<const Schedule, 2> schedules, const Flo
 }
 } // namespace
 
+#ifdef MATRIX_DETECTOR_MOCKUP
+namespace matrix_detector_mockup {
+namespace {
+constexpr double per_tone_cutoff = 5.4825679756065577;
+constexpr double coherent_cutoff = 12.971312488796894;
+}
+
+bool capture(Scenario scenario, Snapshot& snapshot, std::string* error) {
+    snapshot = {};
+    snapshot.scenario = scenario;
+    if (scenario == Scenario::Missing) {
+        snapshot.decision = Decision::Unscored;
+        return true;
+    }
+
+    constexpr Cutoffs cut{per_tone_cutoff, per_tone_cutoff, coherent_cutoff};
+    const int trial_index = scenario == Scenario::CoherentWeak ? 14 : 2;
+    Trial trial(0x3ab067, trial_index);
+    const unsigned ordinal =
+        scenario == Scenario::Quiet || scenario == Scenario::TxLoopback
+            ? 0U
+            : trial.ordinal;
+    const Schedule schedule(ordinal, 0xaa6218f2);
+    std::vector<Sample> samples;
+    if (scenario == Scenario::Quiet) {
+        mm::Rng rng(0x129e1f, 0);
+        samples = noise(nsamples + 2 * pad, rng);
+    } else if (scenario == Scenario::TxLoopback) {
+        mm::Rng rng(0x4d4154524958ULL, 0);
+        samples = noise(nsamples + 2 * pad, rng);
+        transmit(samples, pad, schedule, format_word, 40., false, format_phase, 0.);
+        snapshot.source_block_energy_db = 40.;
+    } else {
+        samples = trial.samples;
+        snapshot.source_block_energy_db = 18.;
+        mm::Rng rf(0x2ee71, trial_index);
+        const double cycles = rf.next() % 2 ? -.25 : .25;
+        if (scenario == Scenario::CoherentWeak) {
+            transmit(samples, pad + trial.alignment, schedule, trial.word, 18., false,
+                     trial.phase, trial.echo_phase, 2., cycles);
+        } else {
+            mm::Rng reset(0x29f14, trial_index);
+            transmit(samples, pad + trial.alignment, schedule, trial.word, 18., false,
+                     trial.phase, trial.echo_phase, 2., cycles, &reset);
+        }
+    }
+
+    const FloatPlan plan(nfft);
+    ReplayTelemetry replay{&snapshot, {}, {}};
+    const auto start = std::chrono::steady_clock::now();
+    const auto scores = search_banks<1>(samples, schedule, plan, false, true, nullptr,
+        nullptr, nullptr, nullptr, nullptr, &replay)[0];
+    snapshot.search_seconds = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - start).count();
+    snapshot.per_tone_score = scores.original.score;
+    snapshot.coherent_score = scores.coherent.score;
+    snapshot.per_tone_word = scores.original.word;
+    snapshot.coherent_word = scores.coherent.word;
+    snapshot.cutoff_per_tone = per_tone_cutoff;
+    snapshot.cutoff_coherent = coherent_cutoff;
+    snapshot.source_seed = scenario == Scenario::Quiet ? 0x129e1fULL :
+                           scenario == Scenario::TxLoopback ? 0x4d4154524958ULL : 0x3ab067ULL;
+    snapshot.public_ordinal = ordinal;
+    snapshot.per_tone_available = scores.original.word >= 0;
+    snapshot.coherent_available = scores.coherent.word >= 0;
+    snapshot.has_energy = snapshot.per_tone_available;
+    snapshot.has_energy_spectrum = snapshot.per_tone_available;
+    snapshot.has_coherent = snapshot.coherent_available;
+    snapshot.has_coherent_spectrum = snapshot.coherent_available;
+    snapshot.has_spectrum = snapshot.has_energy_spectrum || snapshot.has_coherent_spectrum;
+    snapshot.energy_position.fill(-1);
+    snapshot.coherent_position.fill(-1);
+    if (snapshot.per_tone_available)
+        for (int t = 0; t < tones; ++t)
+            snapshot.energy_position[t] = schedule.position[t][scores.original.word];
+    if (snapshot.coherent_available)
+        for (int t = 0; t < tones; ++t)
+            snapshot.coherent_position[t] = schedule.position[t][scores.coherent.word];
+
+    const auto joint = joint_word(scores, cut);
+    if (!joint) {
+        snapshot.decision = Decision::Unscored;
+        if (error) *error = "Native reference detector could not score the deterministic input.";
+        return false;
+    }
+    snapshot.winning_word = *joint;
+    if (scenario == Scenario::CoherentWeak &&
+        (*joint != int(trial.word) || scores.original.score > cut.per_tone ||
+         scores.coherent.score <= cut.coherent || scores.coherent.word != int(trial.word))) {
+        if (error) *error = "The fixed coherent scenario no longer exercises coherent-only correct admission.";
+        return false;
+    }
+    if (scenario == Scenario::PhaseResetWeak &&
+        (*joint != int(trial.word) || scores.original.score <= cut.per_tone ||
+         scores.coherent.score > cut.coherent || scores.original.word != int(trial.word))) {
+        if (error) *error = "The fixed phase-reset scenario no longer exercises the per-tone fallback.";
+        return false;
+    }
+    if (scenario == Scenario::TxLoopback) {
+        snapshot.loopback_word = *joint;
+        snapshot.loopback_decision = *joint >= 0
+            ? (scores.original.score > cut.per_tone ? Decision::PerToneAccepted : Decision::CoherentAccepted)
+            : Decision::ScoredAbsent;
+    }
+    if (*joint >= 0) {
+        if (snapshot.per_tone_available && scores.original.score > cut.per_tone) {
+            snapshot.decision = Decision::PerToneAccepted;
+            snapshot.display_track = TrackKind::PerToneWinner;
+        } else {
+            snapshot.decision = Decision::CoherentAccepted;
+            snapshot.display_track = TrackKind::CoherentWinner;
+        }
+    } else {
+        snapshot.decision = Decision::ScoredAbsent;
+        snapshot.display_track = TrackKind::None;
+    }
+
+    if (scenario == Scenario::TxLoopback) {
+        if (*joint != format_word) {
+            if (error) *error = "The local transmit reference did not pass its native loopback search.";
+            return false;
+        }
+        snapshot.decision = Decision::TransmitExpectation;
+        snapshot.display_track = TrackKind::TransmitTruth;
+        for (int t = 0; t < tones; ++t) {
+            snapshot.tx_position[t] = schedule.position[t][format_word];
+            snapshot.tx_phase_quarter_turn[t] = schedule.quarter_phase[t];
+        }
+        snapshot.has_tx = true;
+    }
+    snapshot.has_spectrum = true;
+    snapshot.has_energy_spectrum = snapshot.per_tone_available;
+    snapshot.has_coherent_spectrum = snapshot.coherent_available;
+    snapshot.has_energy = snapshot.per_tone_available;
+    snapshot.has_coherent = snapshot.coherent_available;
+    snapshot.coherent_raw = replay.coherent.raw;
+    snapshot.coherent_corrected = replay.coherent.corrected;
+    snapshot.coherent_window_sum = replay.coherent.window_sum;
+    return true;
+}
+} // namespace matrix_detector_mockup
+#endif
+
+#ifndef MATRIX_DETECTOR_MOCKUP
 int main(int argc, char** argv) {
     const FloatPlan plan(nfft);
     std::vector<Schedule> fixtures, other;
@@ -977,3 +1233,4 @@ int main(int argc, char** argv) {
     std::cout << "calendar assertions: " << (one && two ? "pass" : "fail") << '\n';
     return one && two ? 0 : 1;
 }
+#endif
