@@ -1,0 +1,64 @@
+diff --git a/_appraisal/matrixModem.md b/_appraisal/matrixModem.md
+--- a/_appraisal/matrixModem.md
++++ b/_appraisal/matrixModem.md
+@@ -2,7 +2,7 @@
+ 
+ Matrix Modem is a new standalone modem, attempting to learn from the lessons of Fast Modem, Robust Modem (single carrier), and triple Robust Modem.
+ 
+-**Research status.** This is the original design brief. Read the [FSK proposal](matrixModem-FSK.md) alongside the [receiver design review](../_ref/algorithms-matrixModem/fsk-reconciliation.md) for the measured limitations of four-bit processing, narrow-band fading, codeword recovery, false presence and complete receiver service.
++**Research status.** This is the original design brief. Read the [draft FSK specification](matrixModem-FSK.md) alongside the [receiver design review](../_ref/algorithms-matrixModem/fsk-reconciliation.md) for the measured limitations of four-bit processing, narrow-band fading, codeword recovery, false presence and complete receiver service.
+ 
+ As a standalone modem, Matrix Modem should be clearly seprated in the code, and development of Matrix Modem should not change the code of othe other modems.
+ 
+@@ -90,7 +90,7 @@
+ 
+ - System clock may be used to generate encryption keystreams.
+ 
+-- AES-256 will be used to generate schedules for what transmitter alphabet is meaningful, etc, FHSS hop schedules, etc.
++- AES-256 will be used to schedule coded symbols, map each copy to a tone position, assign keyed phase offsets and generate FHSS hop schedules.
+ 
+ - An AES-256 + Serpent cascade must be used for the confidentiality encryption, and must be provided with 512bits of entropy, preferably originating from such an independent source of randomness as separate audio transmission.
+ 
+@@ -98,7 +98,7 @@
+ 
+ 
+ 
+-- Keystreams keys should differ by shift frequency rounded to the nearest manually configured multiple of 10Hz, but should not differ by FHSS hop frequency. This is for possible use to filter interference as wrong-key admission.
++- The keystream address should use the operator-configured nominal shift rounded to the nearest configured multiple of 10 Hz. Every FHSS hop uses that same nominal shift. This is for possible use to filter interference as wrong-key admission.
+ 
+ 
+ 
+@@ -106,11 +106,11 @@
+ 
+ 
+ 
+-- To maximize computational ceiling and maximize sensitivity, underlying symbols should have straightforward tolerance to such deleterious conditions as doppler/delay spread, such as using tones without unnecessary phase or amplitude shifts, tones more widely spaced than most typical doppler spread, tones longer duration most typical delay spread, etc.
++- To maximize computational ceiling and maximize sensitivity, use one FSK tone at a time, at full power and constant amplitude during the flat interval. Each tone has one assigned frequency position and one keyed phase offset, even when held for several cells. Choose the spacing between adjacent tone centres for the expected Doppler spread and usable band, and the tone duration for the expected delay spread, energy needed and available phase coherence.
+ 
+ - Prefer tolerance for deleterious conditions somewhat worse than 50% failure rate, configuration options should preferably amount to a tolerance of a category of typical conditions, not a threshold set at 50% failure rate, but not necessarily tolerant of an entirely different category of conditions.
+ 
+-- Deleterious conditions tolerance should be configurable, maybe default to something similar to 6.25Hz bandwidth and 6.25 symbol rate.
++- Deleterious conditions tolerance should be configurable, maybe default to the one-cell HF example with 6.25 Hz FSK spacing and an FSK tone rate of 6.25 tones/s (160 ms per tone).
+ 
+ 
+ 
+@@ -173,8 +173,8 @@
+   - Shift
+   - Doppler
+ 
+-  - Tone bandwidth (ie. auto, no other options yet)
+-  - Tone symbol rate (ie. auto, no other options yet)
++  - FSK spacing (ie. auto, no other options yet)
++  - FSK tone rate (ie. auto, no other options yet)
+ 
+   - Total bandwidth (eg. 2.2kHz)
+ 
+@@ -182,7 +182,7 @@
+   - Live/Duplex
+ 
+ 
+-Tone bandwidth and symbol rate (if relevant - ie. if modem is actually FSK) should follow the doppler/delay spread requirements.
++FSK spacing sets the cell duration. At 6.25 Hz spacing, each cell lasts 160 ms. Holding a tone for two cells gives 3.125 tones/s during the flat interval at the same spacing.
+ 
+ 
+ 

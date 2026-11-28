@@ -42,6 +42,11 @@ to find channel studies, theoretical calculations, receiver experiments and thei
 The [original brief](../_appraisal/matrixModem.md) records the requested goals and
 constraints. The overview connects the dated research passes and later refinements;
 directory names alone do not indicate their chronological order.
+The [terminology reconciliation manuscript](../manuscripts/pdf/terminology-reconciliation-study/terminology-reconciliation-study.pdf)
+examines five model-generated revisions of the brief against a common historical
+specification. Its [retained corpus](../_ref/algorithms-matrixModem/terminology-reconciliation-study/README.md)
+preserves the exact source pair and revision patches for inspecting editorial
+scope, explanations and remaining ambiguities.
 These studies inform future design; their calculations and isolated experiments
 do not qualify a complete Matrix Modem. The current application's operating
 contracts and validation remain in the component guides below.

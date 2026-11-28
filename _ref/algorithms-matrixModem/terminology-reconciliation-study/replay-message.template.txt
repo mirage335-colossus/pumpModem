@@ -1,0 +1,9 @@
+Independently replay this past user request from pumpModem verbatim:
+
+Please reconcile terminology from the design brief matrixModem.md with the terminology that has been established by the FSK specification matrixModem-FSK.md .
+
+In particular, please revise matrixModem.md with the correct terminology for FSK tone characteristics, etc.
+
+Please keep matrixModem.md in the same human readable style, please minimize editing of matrixModem.md .
+
+Starting point: repository /home/user/___quick/p/_cur/dataPump/pumpModem, revision 31981c225e62e19e80b8bb227a4e2b067d5ed789. Read the brief and specification from that revision using git show 31981c22:_appraisal/matrixModem.md and git show 31981c22:_appraisal/matrixModem-FSK.md. You may consult relevant supporting material only at that revision. Treat the specification as the terminology reference and keep the scope to the original request. This is one independent run of a comparison. Use your own editorial judgment. Do not inspect the current checked-out brief, any later revisions, the source chat, or other variants. Do not delegate. You are not alone in the workspace and must preserve others' files. Your only owned deliverable and write target is /home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/matrixmodem-model-reconciliation/_appraisal/matrixModem.{model_label}.md. Seed it with the baseline brief, then write the full minimally revised brief, preserving the original relative Markdown links. Make no other changes to the repository or spec. Perform proportionate source/diff checks for fidelity, scope and formatting. No builds, external service use, commits or publication. In your final, briefly give the edit rationale, checks and any material ambiguities. The parent will deliver your unedited variant.

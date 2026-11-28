@@ -1,0 +1,270 @@
+{
+  "schema_version": 1,
+  "source_revision": "31981c225e62e19e80b8bb227a4e2b067d5ed789",
+  "definitions": {
+    "line_alignment": "difflib.SequenceMatcher on splitlines(keepends=True), autojunk=False. Line numbers are one-based original-source coordinates. Insert-only changes have no original line.",
+    "word_tokens": "Python re.findall(\"\\\\w+(?:['’\\\\-]\\\\w+)*\", text), Unicode-aware and case-sensitive. Tokens include numbers and identifiers. Punctuation is excluded except internal apostrophes and hyphens. This is a descriptive tokenizer, not a linguistic word count.",
+    "word_changes": "difflib.SequenceMatcher on the defined word tokens with autojunk=False. Replacements count as deletions plus insertions. Counts depend on this alignment and are not guaranteed minimum edit distances.",
+    "unchanged_line_fraction": "Unchanged matched original physical lines divided by the original line count, including blank lines.",
+    "links": "The preserved Markdown link destinations are checked for exact sequence equality. Relative targets retain their original repository-path context; this script does not resolve links inside frozen snapshots.",
+    "interpretation": "Measures describe text extent and preservation. They are not quality, correctness, readability, cost or model-performance scores."
+  },
+  "shared_edited_original_lines": [
+    109,
+    113,
+    176,
+    177,
+    185
+  ],
+  "strict_subset_pairs_of_edited_original_lines": [
+    {
+      "subset": "Astra-6",
+      "superset": "Astra-6.2"
+    },
+    {
+      "subset": "Astra-6",
+      "superset": "Sol-6.2"
+    },
+    {
+      "subset": "Astra-6",
+      "superset": "Sol-6.1"
+    },
+    {
+      "subset": "Astra-6.2",
+      "superset": "Sol-6.2"
+    },
+    {
+      "subset": "Sol-6.1",
+      "superset": "Astra-6.2"
+    },
+    {
+      "subset": "Sol-6.1",
+      "superset": "Sol-6.2"
+    },
+    {
+      "subset": "Terra-6.1",
+      "superset": "Astra-6"
+    },
+    {
+      "subset": "Terra-6.1",
+      "superset": "Astra-6.2"
+    },
+    {
+      "subset": "Terra-6.1",
+      "superset": "Sol-6.2"
+    },
+    {
+      "subset": "Terra-6.1",
+      "superset": "Sol-6.1"
+    }
+  ],
+  "runs": [
+    {
+      "model_label": "Astra-6",
+      "output_sha256": "ed2a639dc0e2cd8318dc0eafee8c82bf3f446e4d79a530007be875ad3bdbe5db",
+      "original_line_count": 212,
+      "revised_line_count": 212,
+      "edited_original_line_count": 6,
+      "edited_original_lines": [
+        5,
+        109,
+        113,
+        176,
+        177,
+        185
+      ],
+      "added_or_replacement_revised_lines": [
+        5,
+        109,
+        113,
+        176,
+        177,
+        185
+      ],
+      "unchanged_original_line_count": 206,
+      "unchanged_original_line_fraction": 0.9716981132075472,
+      "original_word_tokens": 1916,
+      "revised_word_tokens": 1974,
+      "word_tokens_deleted": 33,
+      "word_tokens_inserted": 91,
+      "net_word_token_change": 58,
+      "blank_line_positions_preserved": true,
+      "original_markdown_link_targets": [
+        "matrixModem-FSK.md",
+        "../_ref/algorithms-matrixModem/fsk-reconciliation.md",
+        "https://www.ecfr.gov/current/title-47/section-97.307",
+        "../_ref/algorithms-matrixModem/fsk-reconciliation.md#operating-assumptions"
+      ],
+      "markdown_link_targets_preserved": true,
+      "final_newline_preserved": true
+    },
+    {
+      "model_label": "Astra-6.2",
+      "output_sha256": "60c757d1399ac6e7133be27851a47889448de68a5b5d6167c7a1b743e644807b",
+      "original_line_count": 212,
+      "revised_line_count": 212,
+      "edited_original_line_count": 8,
+      "edited_original_lines": [
+        5,
+        93,
+        101,
+        109,
+        113,
+        176,
+        177,
+        185
+      ],
+      "added_or_replacement_revised_lines": [
+        5,
+        93,
+        101,
+        109,
+        113,
+        176,
+        177,
+        185
+      ],
+      "unchanged_original_line_count": 204,
+      "unchanged_original_line_fraction": 0.9622641509433962,
+      "original_word_tokens": 1916,
+      "revised_word_tokens": 1977,
+      "word_tokens_deleted": 91,
+      "word_tokens_inserted": 152,
+      "net_word_token_change": 61,
+      "blank_line_positions_preserved": true,
+      "original_markdown_link_targets": [
+        "matrixModem-FSK.md",
+        "../_ref/algorithms-matrixModem/fsk-reconciliation.md",
+        "https://www.ecfr.gov/current/title-47/section-97.307",
+        "../_ref/algorithms-matrixModem/fsk-reconciliation.md#operating-assumptions"
+      ],
+      "markdown_link_targets_preserved": true,
+      "final_newline_preserved": true
+    },
+    {
+      "model_label": "Sol-6.2",
+      "output_sha256": "c6b05f45c51c2855277d895808485d597119936a6f80b3c5a3adb68413070151",
+      "original_line_count": 212,
+      "revised_line_count": 212,
+      "edited_original_line_count": 10,
+      "edited_original_lines": [
+        5,
+        81,
+        93,
+        101,
+        109,
+        113,
+        173,
+        176,
+        177,
+        185
+      ],
+      "added_or_replacement_revised_lines": [
+        5,
+        81,
+        93,
+        101,
+        109,
+        113,
+        173,
+        176,
+        177,
+        185
+      ],
+      "unchanged_original_line_count": 202,
+      "unchanged_original_line_fraction": 0.9528301886792453,
+      "original_word_tokens": 1916,
+      "revised_word_tokens": 1973,
+      "word_tokens_deleted": 107,
+      "word_tokens_inserted": 164,
+      "net_word_token_change": 57,
+      "blank_line_positions_preserved": true,
+      "original_markdown_link_targets": [
+        "matrixModem-FSK.md",
+        "../_ref/algorithms-matrixModem/fsk-reconciliation.md",
+        "https://www.ecfr.gov/current/title-47/section-97.307",
+        "../_ref/algorithms-matrixModem/fsk-reconciliation.md#operating-assumptions"
+      ],
+      "markdown_link_targets_preserved": true,
+      "final_newline_preserved": true
+    },
+    {
+      "model_label": "Sol-6.1",
+      "output_sha256": "d2a4d6303942c0495d3d52be348b443f32f94139274186f16940ad8ede7d2577",
+      "original_line_count": 212,
+      "revised_line_count": 212,
+      "edited_original_line_count": 7,
+      "edited_original_lines": [
+        5,
+        93,
+        109,
+        113,
+        176,
+        177,
+        185
+      ],
+      "added_or_replacement_revised_lines": [
+        5,
+        93,
+        109,
+        113,
+        176,
+        177,
+        185
+      ],
+      "unchanged_original_line_count": 205,
+      "unchanged_original_line_fraction": 0.9669811320754716,
+      "original_word_tokens": 1916,
+      "revised_word_tokens": 1960,
+      "word_tokens_deleted": 40,
+      "word_tokens_inserted": 84,
+      "net_word_token_change": 44,
+      "blank_line_positions_preserved": true,
+      "original_markdown_link_targets": [
+        "matrixModem-FSK.md",
+        "../_ref/algorithms-matrixModem/fsk-reconciliation.md",
+        "https://www.ecfr.gov/current/title-47/section-97.307",
+        "../_ref/algorithms-matrixModem/fsk-reconciliation.md#operating-assumptions"
+      ],
+      "markdown_link_targets_preserved": true,
+      "final_newline_preserved": true
+    },
+    {
+      "model_label": "Terra-6.1",
+      "output_sha256": "68f6cc006319eeb29a218cd1528b4e1c03ca1493138e9444214655e8bd703202",
+      "original_line_count": 212,
+      "revised_line_count": 212,
+      "edited_original_line_count": 5,
+      "edited_original_lines": [
+        109,
+        113,
+        176,
+        177,
+        185
+      ],
+      "added_or_replacement_revised_lines": [
+        109,
+        113,
+        176,
+        177,
+        185
+      ],
+      "unchanged_original_line_count": 207,
+      "unchanged_original_line_fraction": 0.9764150943396226,
+      "original_word_tokens": 1916,
+      "revised_word_tokens": 1953,
+      "word_tokens_deleted": 37,
+      "word_tokens_inserted": 74,
+      "net_word_token_change": 37,
+      "blank_line_positions_preserved": true,
+      "original_markdown_link_targets": [
+        "matrixModem-FSK.md",
+        "../_ref/algorithms-matrixModem/fsk-reconciliation.md",
+        "https://www.ecfr.gov/current/title-47/section-97.307",
+        "../_ref/algorithms-matrixModem/fsk-reconciliation.md#operating-assumptions"
+      ],
+      "markdown_link_targets_preserved": true,
+      "final_newline_preserved": true
+    }
+  ]
+}

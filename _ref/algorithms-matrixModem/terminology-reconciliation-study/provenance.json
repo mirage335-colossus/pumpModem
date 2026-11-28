@@ -1,0 +1,100 @@
+{
+  "study": "Five model routes for minimal terminology reconciliation in the Matrix Modem brief",
+  "generation_date": "2026-11-28",
+  "source_revision": "31981c225e62e19e80b8bb227a4e2b067d5ed789",
+  "original_request_chat": {
+    "title": "Improve matrixModem-FSK specification",
+    "thread_id": "01a2219c-6ae0-7d50-882a-aa4beeefec4b",
+    "turn_id": "01a223f7-6c5f-7342-adc6-41af39e8990d"
+  },
+  "inputs": [
+    {
+      "repository_path": "_appraisal/matrixModem.md",
+      "corpus_path": "inputs/matrixModem.md",
+      "git_blob_sha1": "1f6a481ea88e9beefbd4e750ae29330b81938cc6",
+      "sha256": "96cfb4accc282d73f46d879d6c0a6c56e098e1c90c4be394cc0913a090f2f354",
+      "bytes": 13328
+    },
+    {
+      "repository_path": "_appraisal/matrixModem-FSK.md",
+      "corpus_path": "inputs/matrixModem-FSK.md",
+      "git_blob_sha1": "bb5ea05481a186f13465d3c7befef352da719fc2",
+      "sha256": "a360a2b7f039eb9d00e76e5bc6df0dec41576de9630d605ed2c7b4e236d0a097",
+      "bytes": 36643
+    }
+  ],
+  "request": {
+    "original_path": "original-request.txt",
+    "original_sha256": "cfdbb9f197a19d30aa296cae4595e0d231b4c53f5b08c3b7fe217add4cebc7be",
+    "replay_template_path": "replay-message.template.txt",
+    "replay_template_sha256": "d5c6279b48aeac497bf837310510c621074c6e69f5a40dfd04308d1edfd28e18",
+    "normalization": "The replay preserved the three request paragraphs word for word, removed the original message backslash line continuations and used blank lines between paragraphs. The template otherwise reproduces the recorded spawn message, with only {model_label} substituted in the output filename."
+  },
+  "runs": [
+    {
+      "model_label": "Astra-6",
+      "requested_model_route": "gpt-6-astra",
+      "requested_reasoning_effort": "high",
+      "fork_turns": "none",
+      "patch_path": "patches/Astra-6.patch",
+      "patch_sha256": "b87c5e5f302f5726cddc94b611a4893512f4701a6b0987e6b6e937eb8eb827eb",
+      "output_sha256": "ed2a639dc0e2cd8318dc0eafee8c82bf3f446e4d79a530007be875ad3bdbe5db",
+      "output_bytes": 13608,
+      "replay_message_sha256": "6408c249c6eb23a7dd469faed5649cd25683753a8c41168fa141acbf58d106da"
+    },
+    {
+      "model_label": "Astra-6.2",
+      "requested_model_route": "gpt-6.2-astra",
+      "requested_reasoning_effort": "high",
+      "fork_turns": "none",
+      "patch_path": "patches/Astra-6.2.patch",
+      "patch_sha256": "81f0abbc6d7a11e315d5c98ae2a72348df491205d6bf6af60ca1dc2fbb91e8ae",
+      "output_sha256": "60c757d1399ac6e7133be27851a47889448de68a5b5d6167c7a1b743e644807b",
+      "output_bytes": 13564,
+      "replay_message_sha256": "704e00aa90374ebca1d0c9a27267b4c69bb0f8941588e96450fa69870d6a72ec"
+    },
+    {
+      "model_label": "Sol-6.2",
+      "requested_model_route": "gpt-6.2-sol",
+      "requested_reasoning_effort": "high",
+      "fork_turns": "none",
+      "patch_path": "patches/Sol-6.2.patch",
+      "patch_sha256": "c41bc2def9b36be3005ff21ecaa4d5abf51c9a8e7cf453e597e0ee8994fd1cf7",
+      "output_sha256": "c6b05f45c51c2855277d895808485d597119936a6f80b3c5a3adb68413070151",
+      "output_bytes": 13571,
+      "replay_message_sha256": "91960bdce91157ae44ef041531c11debbf9e12940cca14f6ab518cb0cdd5a7cd"
+    },
+    {
+      "model_label": "Sol-6.1",
+      "requested_model_route": "gpt-6.1-sol",
+      "requested_reasoning_effort": "high",
+      "fork_turns": "none",
+      "patch_path": "patches/Sol-6.1.patch",
+      "patch_sha256": "c71a3fe83bdf3374ed686009326e95d08fc5fc773ffab99c5c74d6ccabc3aa0b",
+      "output_sha256": "d2a4d6303942c0495d3d52be348b443f32f94139274186f16940ad8ede7d2577",
+      "output_bytes": 13573,
+      "replay_message_sha256": "e7066c53d2633bef40fa9d1e0eb0ef12d8cbd0d197c82ca2aa82915b1d28cd86"
+    },
+    {
+      "model_label": "Terra-6.1",
+      "requested_model_route": "gpt-6.1-terra",
+      "requested_reasoning_effort": "high",
+      "fork_turns": "none",
+      "patch_path": "patches/Terra-6.1.patch",
+      "patch_sha256": "9d9df79509fef1c1a986fd6aea7e00383cf55c4d101e0d44aa8819528509f182",
+      "output_sha256": "68f6cc006319eeb29a218cd1528b4e1c03ca1493138e9444214655e8bd703202",
+      "output_bytes": 13514,
+      "replay_message_sha256": "acb466d25d79f8c1b08858cf309f83ea6dad13d1710b60586a88c646822c0ce1"
+    }
+  ],
+  "procedure": {
+    "sample_size": 5,
+    "runs_per_route": 1,
+    "context": "Fresh child context. Earlier conversation history and the completed reconciliation were omitted. The same explicit replay instructions and pinned document references were provided to each route. Additional relevant material at the pinned revision was permitted.",
+    "route_evidence": "Requested model and reasoning values appear in accepted spawn calls. Separate backend execution telemetry is unavailable.",
+    "uncontrolled_settings": "Complete platform/developer instruction stack, effective backend model revision, random seed, sampling parameters, hidden service configuration and actual tool-read sequences are not frozen in this corpus.",
+    "repetition": "No repeated generations or human participant study were conducted.",
+    "measurement_timing": "Descriptive measures and qualitative analysis were developed after generation."
+  },
+  "retention": "These snapshots, patches and reproduction files are retained research material supporting the manuscript. The exact wording of each revision is necessary to audit editorial classifications and recompute measurements. Reproduction requires neither local-evidence nor a Git object database."
+}

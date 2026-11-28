@@ -1,0 +1,37 @@
+diff --git a/_appraisal/matrixModem.md b/_appraisal/matrixModem.md
+--- a/_appraisal/matrixModem.md
++++ b/_appraisal/matrixModem.md
+@@ -106,11 +106,11 @@
+ 
+ 
+ 
+-- To maximize computational ceiling and maximize sensitivity, underlying symbols should have straightforward tolerance to such deleterious conditions as doppler/delay spread, such as using tones without unnecessary phase or amplitude shifts, tones more widely spaced than most typical doppler spread, tones longer duration most typical delay spread, etc.
++- To maximize computational ceiling and maximize sensitivity, FSK tones should have straightforward tolerance to such deleterious conditions as doppler/delay spread, such as using constant-amplitude tones with one keyed phase assignment per tone, choosing FSK spacing for the expected doppler spread, and choosing tone duration for the channel conditions, etc.
+ 
+ - Prefer tolerance for deleterious conditions somewhat worse than 50% failure rate, configuration options should preferably amount to a tolerance of a category of typical conditions, not a threshold set at 50% failure rate, but not necessarily tolerant of an entirely different category of conditions.
+ 
+-- Deleterious conditions tolerance should be configurable, maybe default to something similar to 6.25Hz bandwidth and 6.25 symbol rate.
++- Deleterious conditions tolerance should be configurable, maybe default to something similar to 6.25Hz FSK spacing and 6.25 tones/s tone rate.
+ 
+ 
+ 
+@@ -173,8 +173,8 @@
+   - Shift
+   - Doppler
+ 
+-  - Tone bandwidth (ie. auto, no other options yet)
+-  - Tone symbol rate (ie. auto, no other options yet)
++  - FSK spacing (ie. auto, no other options yet)
++  - FSK tone rate (ie. auto, no other options yet)
+ 
+   - Total bandwidth (eg. 2.2kHz)
+ 
+@@ -182,7 +182,7 @@
+   - Live/Duplex
+ 
+ 
+-Tone bandwidth and symbol rate (if relevant - ie. if modem is actually FSK) should follow the doppler/delay spread requirements.
++FSK spacing and tone rate should follow the doppler/delay spread requirements. Spacing is the frequency gap between adjacent allowed tone centres; tone rate is the number of tones per second during the flat interval. Tone duration can be one or more cells, where a cell lasts the reciprocal of the spacing.
+ 
+ 
+ 
