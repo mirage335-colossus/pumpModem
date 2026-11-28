@@ -2,7 +2,7 @@
 
 Matrix Modem is a new standalone modem, attempting to learn from the lessons of Fast Modem, Robust Modem (single carrier), and triple Robust Modem.
 
-**Research status.** This is the original design brief. Read the [FSK proposal](matrixModem-FSK.md) alongside the [receiver design review](../_ref/algorithms-matrixModem/fsk-reconciliation.md) for the measured limitations of four-bit processing, narrow-band fading, codeword recovery, false presence and complete receiver service.
+**Research status.** This is the original design brief. Read the [FSK specification](matrixModem-FSK.md) for the established terminology and format, alongside the [receiver design review](../_ref/algorithms-matrixModem/fsk-reconciliation.md) for the measured limitations of four-bit processing, narrow-band fading, codeword recovery, false presence and complete receiver service.
 
 As a standalone modem, Matrix Modem should be clearly seprated in the code, and development of Matrix Modem should not change the code of othe other modems.
 
@@ -106,11 +106,11 @@ Both transmitter and receiver must be designed to maximize computational ceiling
 
 
 
-- To maximize computational ceiling and maximize sensitivity, underlying symbols should have straightforward tolerance to such deleterious conditions as doppler/delay spread, such as using tones without unnecessary phase or amplitude shifts, tones more widely spaced than most typical doppler spread, tones longer duration most typical delay spread, etc.
+- To maximize computational ceiling and maximize sensitivity, FSK tones should have straightforward tolerance to such deleterious conditions as doppler/delay spread, such as using one keyed phase assignment per tone without additional data-dependent phase or amplitude modulation, frequency positions more widely spaced than most typical doppler spread, tones longer duration than most typical delay spread, etc.
 
 - Prefer tolerance for deleterious conditions somewhat worse than 50% failure rate, configuration options should preferably amount to a tolerance of a category of typical conditions, not a threshold set at 50% failure rate, but not necessarily tolerant of an entirely different category of conditions.
 
-- Deleterious conditions tolerance should be configurable, maybe default to something similar to 6.25Hz bandwidth and 6.25 symbol rate.
+- Deleterious conditions tolerance should be configurable, maybe default to something similar to 6.25Hz FSK spacing and 6.25 tones/s FSK tone rate (160ms per tone).
 
 
 
@@ -141,7 +141,7 @@ Both transmitter and receiver must be designed to maximize computational ceiling
 
 - Some of these configuration options may be relevant, as may be others.
 
-  - FHSS
+  - FHSS (temporary shift-frequency stays, each potentially containing several FSK tones)
 
   - Wrong Key Admission Filtering
 
@@ -173,8 +173,8 @@ Both transmitter and receiver must be designed to maximize computational ceiling
   - Shift
   - Doppler
 
-  - Tone bandwidth (ie. auto, no other options yet)
-  - Tone symbol rate (ie. auto, no other options yet)
+  - FSK spacing (eg. 6.25Hz)
+  - FSK tone rate (eg. 6.25 tones/s)
 
   - Total bandwidth (eg. 2.2kHz)
 
@@ -182,7 +182,7 @@ Both transmitter and receiver must be designed to maximize computational ceiling
   - Live/Duplex
 
 
-Tone bandwidth and symbol rate (if relevant - ie. if modem is actually FSK) should follow the doppler/delay spread requirements.
+FSK spacing and tone rate should follow the doppler/delay spread requirements. Spacing is the frequency gap between adjacent allowed positions; tone duration is 1/tone rate during the flat interval. A cell lasts 1/spacing seconds, and a tone lasts one or more whole cells. The spacing index `j` is derived from the selected spacing, not a separate setting; the tone rate can be slowed while keeping spacing fixed.
 
 
 
