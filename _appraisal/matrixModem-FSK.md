@@ -4,7 +4,11 @@ Draft for a standalone modem. The native ten-bit HF reference uses a configured 
 
 ## Short-word airtime
 
-**Use the shortest qualified preconfigured schedule for the link.** Compare the one-copy word at the available tone and hop settings. Add copies, longer tones or hops only when the link requires them. Once a schedule under 10 s meets the reception and loss targets, use it without extending it just to increase interleaver span. A resend is a separate transmission at a new public ordinal. Extra received-power margin can help when the link is weak and power headroom exists. A fully obscured block needs another opportunity to be received.
+**Prioritize getting the first ten-bit word through on the weakest intended links.** A word can carry enough information for the operators to arrange a faster link. When a single attempt can take hours, size it for the required first-attempt delivery probability before minimizing airtime.
+
+1. **Choose spacing and tone rate for the link.** Select the FSK spacing for the expected spread and usable band, then select the tone rate for the energy and phase coherence the receiver can use. [Waveform settings](#choose-spacing-and-tone-rate)
+2. **Size the copies and interleaver.** Use the ten-bit word of the existing code and the fewest copies that meet the delivery target at the expected received power and loss pattern. Compare qualified tone and hop settings if another geometry can deliver the word sooner. Configure the chosen profile at both ends in advance. [Interleaver and loss targets](#interleaver-span-and-lost-hops)
+3. **Use the shortest qualified schedule.** Require the missed-word, wrong-word and quiet false-admission targets, plus complete receiver service within the deadline and workspace limits. Once a schedule under 10 s meets those targets, use it without extending it just to increase interleaver span. A resend uses a new public ordinal. A fully obscured block needs another reception opportunity. [Short-word sizing and qualification](../_ref/algorithms-matrixModem/fsk-reconciliation.md#short-word-airtime)
 
 | One ten-bit word | Scheduled airtime | From block start through two quiet blocks |
 | --- | ---: | ---: |
@@ -14,8 +18,6 @@ Draft for a standalone modem. The native ten-bit HF reference uses a configured 
 | Two-copy schedule with 0.4 s hops, 64 one-cell tones (`L = 2`) | 12.80 s | 38.40 s |
 
 A word can be admitted at its block decision. The completion column includes the required trailing quiet. The times start at the scheduled block boundary. Waiting for that boundary and receiver processing add to end-to-end latency. Payloads of one through ten bits use the same ten-bit word format, so at a fixed schedule and power they take the same airtime and transmit energy. The 5.12 s and 6.40 s schedules still need noisy receiver qualification. The one-copy codebook passed the exact position check on four fixed schedules. [Short hop check](algorithms-matrixModem/code-identifiability/README.md#short-hf-hop-check) · [Physical completion](#block-decision-and-completion)
-
-Select the minimum among schedules that meet the required rate of missed words, wrong words and quiet-block false admissions, plus the full receiver deadline and workspace limits. The one-bit model is a sizing reference for that comparison. [Short-word sizing and qualification](../_ref/algorithms-matrixModem/fsk-reconciliation.md#short-word-airtime)
 
 ## Reading the transmit format
 
@@ -46,7 +48,9 @@ This animation illustrates the **transmission format and receiver algorithm**. T
 
 ### Payload and codeword
 
-**Use at least 10 input bits per transmitted word.** The configured word width is `k ∈ {10,16,24}`. For a short payload of **1–10 bits**, agree on its width or command alphabet in advance and use the ten-bit format. Put the useful bits in the low positions and zero-fill before encryption. The receiver searches all 1,024 ten-bit candidates using the normal code and admission thresholds. It extracts the agreed payload after admission and decryption. The weak-tone sizing model estimates 27.5% more airtime for ten bits than one bit at the same quiet false-admission budget. At equal transmit power this gives the same relative increase in transmit energy. [Model assumptions and comparison](algorithms-matrixModem/fsk-lattice/results/admission_tradeoff.md#19-ten-bit-and-one-bit-presence-at-selectable-null-block-budgets)
+**Use one coding construction and qualify ten-bit delivery first.** The configured word widths are `k ∈ {10,16,24}`, with ten bits as the minimum. For a short payload of **1–10 bits**, agree on its width or command alphabet in advance and use the ten-bit format. Put the useful bits in the low positions and zero-fill before encryption. The receiver searches all 1,024 ten-bit candidates using the normal code and admission thresholds. It extracts the agreed payload after admission and decryption. Set the short-word payload rate with tone duration and copies. Qualify wider words separately. [Rate and receiver cost](../_ref/algorithms-matrixModem/fsk-coding-gain.md#choosing-an-effective-rate)
+
+The weak-tone sizing model estimates **27.5% more airtime** for a ten-bit word than for a hypothetical one-bit word when both use 400 nuisance hypotheses per word, a quiet false-admission budget of 10⁻⁴ per block and a true-template miss target of 10⁻³. At equal transmit power the modeled transmit-energy increase is also 27.5%. Use this as a sizing reference when qualifying an actual link. [Model assumptions and comparison](algorithms-matrixModem/fsk-lattice/results/admission_tradeoff.md#19-ten-bit-and-one-bit-presence-at-selectable-null-block-budgets)
 
 ```mermaid
 flowchart TD
