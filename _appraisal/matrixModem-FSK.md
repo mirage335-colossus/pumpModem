@@ -1,6 +1,6 @@
 # Matrix Modem FSK specification
 
-Draft for a standalone modem. The native ten-bit HF reference uses a configured calendar, hopping off and reproducible test schedules. Wire interoperability, field sensitivity and sustained service for the full search remain open. [Implementation status](algorithms-matrixModem/block-reception/README.md#implementation-status) · [Research and measured limits](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
+Draft for a standalone modem. The native ten-bit HF reference uses a configured calendar, hopping off and reproducible test schedules. Wire interoperability, field sensitivity and sustained service for the full search remain open. [Implementation status](algorithms-matrixModem/block-reception/README.md#implementation-status) · [Coding gain and throughput](#coding-gain-and-throughput) · [Research and measured limits](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
 
 ## Short-word airtime
 
@@ -68,6 +68,21 @@ flowchart TD
 Each label is `vₛ = Gₛc XOR mₛ`, with a keyed binary `8 × k` matrix and byte mask. The 32 internal code labels give **256 masked XOR equations** in the same `k` input bits. For example, the least significant bit of symbol 15 in this fixture is `c₀ XOR c₁ XOR c₃ XOR c₅ XOR 1`, numbering the input bits from the least significant bit. The physical codeword is the sequence of `32L` tone positions.
 
 Draw a fresh byte-to-position map per tone. For `N ≥ 256`, use the first 256 entries of a keyed permutation. For smaller grids use an agreed pool of `P = 2^floor(log₂ N)` positions, with `256/P` labels per position and `L ≥ ceil(8/log₂ P)`. The receiver scores candidate **words** using all surviving tone evidence. Several labels can share a position in one slot, so error correction depends on which complete sequences the surviving positions distinguish. [Codeword and placement checks](../_ref/algorithms-matrixModem/fsk-code-identifiability.md)
+
+### Coding gain and throughput
+
+**The redundant tone pattern lets the receiver recover a word from individually unreliable tone observations.** In eight native ten-bit HF schedules, any two different words differ in at least **58 of 64 tone positions**. Matrix uses the same error-control principle as LDPC. Its short block code lets the receiver score all 1,024 candidate words directly using soft evidence. [Code distance and LDPC comparison](../_ref/algorithms-matrixModem/fsk-coding-gain.md)
+
+The calculation quantifies the energy saving from the larger tone alphabet and joint word decoding at fixed payload, airtime and allocated bandwidth. It uses 64 equal-energy tones, a transmitted-word error target of **10⁻³**, and a baseline that sends each bit independently with repeated binary FSK and combines its repeats optimally. At fixed airtime, the reduction in required mean received energy is an equal increase in tolerable path loss. [Calculation and baseline](../_ref/algorithms-matrixModem/fsk-coding-gain.md#equal-resource-comparison-on-the-native-hf-codebook)
+
+| Ideal channel | Link-budget gain over repeated binary FSK, at least | Gap to the model's finite-word energy limit, at most |
+| --- | ---: | ---: |
+| White Gaussian noise with known phase | **7.92 dB** | **0.76 dB** |
+| Independent flat Rayleigh fading per tone | **8.42 dB** | **0.62 dB** |
+
+Both bounds assume known alignment, full-precision soft evidence and signal energy confined to one bin per tone. The Rayleigh limit fixes 64 equal-energy, independently fading tones, and both comparisons concern the decoding of active words. In a separate steady-path sub-9 kHz simulation with known timing, frequency and drift, the ten-bit code reached about 1% word error within **0.13 dB** of an ideal orthogonal whole-word reference. Searching frequency and drift raised the required block energy by about **1.6 dB**. In the native HF simulations with the same 22 dB block `E/N₀` and quiet-admission setting, correct admissions were **115/120 at 0.5 Hz** Doppler spread and **46/120 at 20 Hz**. [Receiver evidence and conditions](../_ref/algorithms-matrixModem/fsk-coding-gain.md#where-the-existing-measurements-get-close)
+
+The 64-tone HF schedule carries ten bits in 10.24 s, about **0.98 payload bit/s** in consecutive active blocks. An isolated full ten-bit word takes 30.72 s through the two scored quiet blocks, about **0.33 payload bit/s** before errors, start wait and receiver latency. Practical link-budget gain and proximity to the spread-limited throughput ceiling remain open. Measure them against a matched baseline at the required spread, power, word-error and quiet-admission targets, including synchronization and full receiver service. [Channel limits and payload rate](../_ref/algorithms-matrixModem/fsk-coding-gain.md#which-limit-is-relevant)
 
 ### Interleaver span and lost hops
 

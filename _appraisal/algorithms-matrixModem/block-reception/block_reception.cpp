@@ -773,6 +773,30 @@ bool format_schedule(std::span<const Schedule> schedules, const FloatPlan& plan)
     return true;
 }
 
+// An affine byte map followed by an injective placement makes equality at a
+// tone depend only on the input XOR difference, even after interleaving.
+bool coding_distance(std::span<const Schedule> schedules) {
+    std::cout << "ordinal,differing_tones,count\n";
+    for (size_t ordinal = 0; ordinal < schedules.size(); ++ordinal) {
+        std::array<int, tones + 1> counts{};
+        for (int difference = 1; difference < words; ++difference) {
+            int distance = 0;
+            for (const auto& position : schedules[ordinal].position)
+                distance += position[0] != position[difference];
+            ++counts[distance];
+        }
+        if (counts[0] != 0) {
+            std::cerr << "Non-injective codebook at ordinal " << ordinal << '\n';
+            return false;
+        }
+        for (int distance = 1; distance <= tones; ++distance) {
+            if (counts[distance] != 0)
+                std::cout << ordinal << ',' << distance << ',' << counts[distance] << '\n';
+        }
+    }
+    return bool(std::cout);
+}
+
 bool format_waterfall_spectrum(std::span<const Schedule, 2> schedules, const FloatPlan& plan) {
     constexpr int quiet_rows = 8;
     constexpr int quiet_samples = quiet_rows * nfft;
@@ -845,6 +869,8 @@ int main(int argc, char** argv) {
         return format_schedule(std::span(fixtures).first<2>(), plan) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--format-waterfall-spectrum")
         return format_waterfall_spectrum(std::span(fixtures).first<2>(), plan) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--coding-distance")
+        return coding_distance(fixtures) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--timing-checks")
         return timing_checks(plan, fixtures) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--timing-unrelated")

@@ -108,6 +108,17 @@ python3 _appraisal/algorithms-matrixModem/block-reception/animate_format_waterfa
   _appraisal/algorithms-matrixModem/block-reception/format-waterfall.gif
 ```
 
+## Theoretical coding gain
+
+Enumerate the eight native HF position codebooks and calculate word-error bounds under aligned coherent AWGN and independent flat Rayleigh fading. The comparison uses 64 active slots and ten information bits for both Matrix and a binary FSK repetition baseline. The analytical calculator uses all 1,023 nonzero input differences per schedule. It compares the Matrix union bound, the exact repetition error and finite-word converses at a 10⁻³ word-error target. The bounds use known alignment and full-precision observations. [Assumptions, results and scope](../../../_ref/algorithms-matrixModem/fsk-coding-gain.md#equal-resource-comparison-on-the-native-hf-codebook)
+
+Build the native executable as above, then run from the repository root.
+
+```sh
+/tmp/matrix-block-reception --coding-distance > /tmp/matrix-coding-distance.csv
+python3 _appraisal/algorithms-matrixModem/block-reception/coding_gain.py /tmp/matrix-coding-distance.csv
+```
+
 ## Original six-hypothesis bank
 
 The 396th calibration score was 5.3561. A correct admission requires the threshold crossing and the correct word on the same block. For the two null rows every acceptance is false. The 95% intervals condition on the frozen calibration and the eight-schedule mixture. Rows at different energies or on different channels are paired, and margins are pointwise.
