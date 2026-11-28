@@ -58,6 +58,7 @@ PALETTE = (
 class Cue:
     card: int
     tones: tuple[int, ...] = ()
+    highlight_phase: bool = False
 
 
 def read_spectrum(path):
@@ -109,7 +110,7 @@ def read_schedule(path):
 
 def guide_cards(schedule):
     _, symbol, first_position, first_phase = schedule[0]
-    _, _, copy_position, copy_phase = schedule[23]
+    _, _, copy_position, _ = schedule[23]
     first_hz = FREQUENCY_ORIGIN + first_position * BIN_HZ
     copy_hz = FREQUENCY_ORIGIN + copy_position * BIN_HZ
     return (
@@ -124,7 +125,7 @@ def guide_cards(schedule):
          "The lane shows scheduled phase offsets. Colour is power.",
          f"Slot 0 uses {first_phase}°. Adjacent slots 2 and 3 use {schedule[2][3]}° and {schedule[3][3]}°."),
         (f"Interleaving · two copies of symbol {symbol}",
-         f"Slot 0 is {first_hz:g} Hz / {first_phase}°. Slot 23 is {copy_hz:g} Hz / {copy_phase}°.",
+         f"Slot 0 uses {first_hz:g} Hz. Slot 23 uses {copy_hz:g} Hz.",
          "Other coded symbols fall between them over 3.68 s."),
         ("Per-tone score",
          "Predict one frequency per row for a word candidate.",
@@ -145,10 +146,10 @@ def cue_points():
     return {
         0: Cue(0),
         14: Cue(1, SPACING_PAIR),
-        15: Cue(2, (0, 2, 3)),
+        15: Cue(2, (0, 2, 3), highlight_phase=True),
         32: Cue(3, (0, 23)),
         35: Cue(4, (23, 24, 25, 26)),
-        36: Cue(5, (23, 24, 25, 26)),
+        36: Cue(5, (23, 24, 25, 26), highlight_phase=True),
         42: Cue(6),
         137: Cue(7),
     }
@@ -299,6 +300,7 @@ def frame_pacing():
     delays = [9 if count < QUIET_ROWS else 5 for count in range(ROWS + 1)]
     delays[0] = 65
     delays[QUIET_ROWS + 1] = 160
+    delays[ROWS - QUIET_ROWS] = 500
     delays[ROWS] = 500
     starts = sorted(cues)
     hold_at = {0: QUIET_ROWS + 1, starts[-1]: ROWS}
@@ -358,14 +360,17 @@ def frame(background, rows, count, cue, schedule, stripes):
                     fill(pixels, edge, y, 1, Y_SCALE, orange)
                     fill(pixels, cap, y, 3, 1, orange)
                     fill(pixels, cap, y + Y_SCALE - 1, 3, 1, orange)
-            outline(pixels, PHASE_LEFT, y, PHASE_WIDTH, Y_SCALE, orange, 1)
+            if cue.highlight_phase:
+                outline(pixels, PHASE_LEFT, y, PHASE_WIDTH, Y_SCALE, orange, 1)
     if cue.card == 0 and active_tones:
         # The plot brackets and tone box cap the same first and last pixel rows.
         y = TOP + PLOT_HEIGHT - Y_SCALE
-        for x, cap in ((LEFT - 8, LEFT - 8), (LEFT + PLOT_WIDTH + 7, LEFT + PLOT_WIDTH)):
-            fill(pixels, x, y, 1, Y_SCALE, orange)
-            fill(pixels, cap, y, 8, 1, orange)
-            fill(pixels, cap, y + Y_SCALE - 1, 8, 1, orange)
+        plot_right = LEFT + PLOT_WIDTH
+        for cap, width, edge in ((LEFT - 8, 8, LEFT - 8),
+                                 (plot_right, PHASE_LEFT - plot_right, PHASE_LEFT - 1)):
+            fill(pixels, edge, y, 1, Y_SCALE, orange)
+            fill(pixels, cap, y, width, 1, orange)
+            fill(pixels, cap, y + Y_SCALE - 1, width, 1, orange)
         fill(pixels, LEFT - 10, y - 6, 1, 7, orange)
         fill(pixels, LEFT - 10, y, 3, 1, orange)
 
