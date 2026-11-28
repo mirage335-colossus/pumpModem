@@ -36,7 +36,7 @@ A word can be admitted at its block decision. The completion column includes the
 
 ![Animated illustration of the HF transmission format and receiver. Tones and their keyed phases scroll together. The guides mark one tone and its FFT row, the gap between two adjacent tone centres, interleaved copies, receiver scores and trailing quiet.](algorithms-matrixModem/block-reception/format-waterfall.gif)
 
-This animation illustrates the **transmission format and receiver algorithm**. The explanations stay visible as the waterfall scrolls. In this one-cell HF example, one **160 ms** tone fills exactly one FFT row, giving **6.25 tones/s**. The spacing detail compares two tone centres in different rows and marks their **6.25 Hz** horizontal gap. Colors show received bin power. The side column shows the scheduled transmit phase offset of each tone, and the coherent branch uses the complex bin values. Playback holds after all **1.28 s** of the simulated trailing-quiet excerpt are visible. The receiver needs two full scored quiet blocks to close the message. [Annotated format drawing](algorithms-matrixModem/block-reception/format-waterfall.svg) · [Open the GIF](algorithms-matrixModem/block-reception/format-waterfall.gif) · [Reproduce both views](algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
+This animation illustrates the **transmission format and receiver algorithm**. The explanations stay visible as the waterfall scrolls. In this one-cell HF example, one **160 ms** tone fills exactly one FFT row, giving **6.25 tones/s**. The spacing detail compares two tone centres in different rows and marks their **6.25 Hz** horizontal gap. Colors show received bin power. The side column shows the scheduled transmit phase offset of each tone, and the coherent branch uses the complex bin values. Playback holds after all **1.28 s** of the simulated trailing-quiet excerpt are visible. The receiver needs two full scored quiet blocks to close the message. [Static annotated format drawing](algorithms-matrixModem/block-reception/format-waterfall.svg) · [Open the GIF](algorithms-matrixModem/block-reception/format-waterfall.gif) · [Reproduce both views](algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
 
 ### Mandatory tone rules
 
@@ -64,8 +64,8 @@ flowchart TD
     v0 --> order["Repeat each label L times<br/>Shuffle all 32L tone slots"]
     v15 --> order
     rest --> order
-    order --> a["Slot 0 · one copy of v₁₅<br/>Its map puts the tone at 812.5 Hz"]
-    order --> b["Slot 23 · another copy of v₁₅<br/>Its map puts the tone at 1243.75 Hz"]
+    order --> a["Slot 0 · one copy of v₁₅<br/>Mapped tone 812.5 Hz · keyed offset 270°"]
+    order --> b["Slot 23 · another copy of v₁₅<br/>Mapped tone 1243.75 Hz · keyed offset 90°"]
     order --> other["62 other slots<br/>One mapped position per tone"]
 ```
 
@@ -75,7 +75,7 @@ Draw a fresh byte-to-position map per tone. For `N ≥ 256`, use the first 256 e
 
 ### Coding gain and throughput
 
-**The redundant tone pattern lets the receiver recover a word from individually unreliable tone observations.** In eight native ten-bit HF schedules, any two different words differ in at least **58 of 64 tone positions**. Matrix uses the same error-control principle as LDPC. Its short block code lets the receiver score all 1,024 candidate words directly using soft evidence. [Code distance and LDPC comparison](../_ref/algorithms-matrixModem/fsk-coding-gain.md)
+**The redundant tone pattern lets the receiver recover a word from individually unreliable tone observations.** In eight native ten-bit HF schedules, any two different words select different frequencies in at least **58 of the 64 tone slots**. Matrix uses the same error-control principle as LDPC. Its short block code lets the receiver score all 1,024 candidate words directly using soft evidence. [Code distance and LDPC comparison](../_ref/algorithms-matrixModem/fsk-coding-gain.md)
 
 The calculation quantifies the energy saving from the larger tone alphabet and joint word decoding at fixed payload, airtime and allocated bandwidth. It uses 64 equal-energy tones, a transmitted-word error target of **10⁻³**, and a baseline that sends each bit independently with repeated binary FSK and combines its repeats optimally. At fixed airtime, the reduction in required mean received energy is an equal increase in tolerable path loss. [Calculation and baseline](../_ref/algorithms-matrixModem/fsk-coding-gain.md#equal-resource-comparison-on-the-native-hf-codebook)
 
@@ -201,7 +201,7 @@ Search every word and every applicable configured timing, frequency-offset, drif
 
 ## Block decision and completion
 
-**Trailing quiet is the only end-of-message indicator.** After the last scheduled code block, the transmitter goes quiet. The receiver closes an open message after two consecutive full blocks score as absent. The modem uses fixed-geometry code blocks to recover bits and excludes packet framing, packet processing, packet-length headers and in-band end markers. The local profile fixes DSP geometry and resource bounds. Keeping received content inert and restricting how it is presented or saved supports Data Pump’s goal of preventing automatic malware spread. [Matrix design requirements](matrixModem.md) · [Received-content restrictions](../docs/security.md#received-content-presentation)
+**Trailing quiet is the only end-of-message indicator.** After the last scheduled code block, the transmitter goes quiet. The receiver closes an open message after two consecutive full blocks score as absent. The Matrix FSK layer recovers bits from fixed-geometry code blocks and has no packet layer, packet-length header or in-band end marker. The local profile fixes DSP geometry and resource bounds. Data Pump’s received-content restrictions serve its goal of preventing automatic malware spread. Received data stays inert and cannot select commands, file paths or network endpoints. [Matrix design requirements](matrixModem.md) · [Security boundaries](../docs/security.md)
 
 The reference standardizes the word scores **within each hypothesis** before comparing maxima. Give each branch half the block's false-admission budget and calibrate a separate cutoff for its maximum over the entire configured search. Use deterministic ties and strict exceedance. Recalibrate changes to conditioning, searched hypotheses, truncated apertures or the decision rule. The provisional ten-bit target is `10⁻⁴` false admissions per quiet block. In the tested HF fixture one of 30,000 fresh quiet blocks was admitted. Its one-sided 95% upper bound, `1.58 × 10⁻⁴`, still exceeds the target. [Quiet-block measurements](algorithms-matrixModem/block-reception/README.md#one-false-admission-per-ten-thousand-quiet-blocks)
 

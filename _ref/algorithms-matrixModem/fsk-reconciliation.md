@@ -4,12 +4,18 @@ The original brief asks for a one-way modem that can keep up when reception is d
 
 | Decision | Evidence and scope |
 | --- | --- |
-| Use a sample-domain reference for shifted windows. Keep the fast cell simulator for the subset whose means and joint noise covariance it reproduces. | [Finite windows and multipath](fsk-lattice-validity.md) |
+| Make reliable first-attempt delivery of a ten-bit word the first qualification priority. Choose spacing and tone duration for the link, then use the shortest schedule whose copies and interleaving meet the delivery target. | [Profile selection](../../_appraisal/matrixModem-FSK.md#short-word-airtime) · [First-attempt qualification](../../_appraisal/algorithms-matrixModem/block-reception/README.md#receiver-qualification-requirements) |
+| Keep one coding construction. Copy count and tone duration set the short-word rate. Increasing word width increases the candidate count and needs its own qualification. | [Coding gain, rate and receiver cost](fsk-coding-gain.md#choosing-an-effective-rate) · [Ten-bit format](../../_appraisal/matrixModem-FSK.md#payload-and-codeword) |
+| Use a sample-domain reference for shifted windows. Keep the fast cell simulator for the subset whose means and joint noise covariance it reproduces. Preserve per-tone evidence for channels where strong projections can cancel in a coherent sum. | [Finite windows and multipath](fsk-lattice-validity.md) · [Static two-ray cancellation](fsk-lattice-validity.md#when-the-tones-survive-but-their-coherent-sum-vanishes) |
 | Specify the search in physical frequency and drift units. Check a transmitter trajectory derived independently of receiver templates and include off-grid boundaries. | [Search geometry and benchmark corrections](fsk-search-validity.md) |
-| Count distinct received codewords after placement and erasures. A minimum number of tone slots is a length constraint. The arrangement of symbols across lost hops matters. | [Finite code and burst losses](fsk-code-identifiability.md) |
+| Count distinct received codewords after placement and erasures. A minimum number of tone slots is a length constraint. For long deliveries, qualify the shortest usable receive window and losses within it. | [Finite code and burst losses](fsk-code-identifiability.md) · [Daily-window design](../../_appraisal/matrixModem-FSK.md#interleaving-across-a-long-message) |
 | Give the per-tone and coherent families half the block’s false-word budget each. Calibrate the maximum within each family separately. An admitted per-tone word takes priority. Evaluate the combined rule on quiet, active words and sequences through physical completion. | [Presence and quiet decisions](fsk-presence-calibration.md) · [native block experiment](../../_appraisal/algorithms-matrixModem/block-reception/README.md) |
 | For operator-read short words, size initially to 10⁻⁴ raw false admissions per quiet block. Express the achieved rate per listening day and measure wrong active words separately. | [Listening exposure and interpretation of decrypted words](fsk-presence-calibration.md#how-often-an-operator-sees-a-false-word) · [one-bit and ten-bit sizing](../../_appraisal/algorithms-matrixModem/fsk-lattice/results/admission_tradeoff.md) · [frozen-threshold experiment](../../_appraisal/algorithms-matrixModem/block-reception/README.md#one-false-admission-per-ten-thousand-quiet-blocks) |
 | For an intact signal weakened by antenna mispointing, size the profile for off-axis received power. Compare waterfall visibility and ordinary word recovery on the same samples. Keep distortion searches opt-in so weak or quiet blocks retain the full ordinary receiver budget. | [Receiver search](../../_appraisal/matrixModem-FSK.md#receiver-search) · [Pointing-loss research and historical §8.1 method](fsk-visible-signal-recovery.md) · [Paired pointing-loss test](../../_appraisal/algorithms-matrixModem/block-reception/pointing-loss.md) · [Optional fault experiments](../../_appraisal/algorithms-matrixModem/block-reception/fault-tests.md) |
+| Score two consecutive full quiet blocks to close an open message. Configure geometry and resource limits locally. | [Physical completion and received-content boundary](../../_appraisal/matrixModem-FSK.md#block-decision-and-completion) · [Observed outage and missing-input controls](#receiver-evidence) |
+| Assign ready transforms and scoring work to qualified CPU and GPU routes. Choose by completed work and backlog on difficult inputs, including quiet and unsuccessful searches. | [Receiver processing flow and rebalancing](../../_appraisal/matrixModem-FSK.md#processing-limits) · [Assignment evidence](#assigning-work-across-cpu-and-gpu) |
+
+The [waterfall and coding diagrams](../../_appraisal/matrixModem-FSK.md#reading-the-transmit-format) explain what happens to one transmitted word. The [native waterfall record](../../_appraisal/algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall) gives the signal, aperture, display assumptions and reproduction commands.
 
 ## Integration and profile selection
 
@@ -19,6 +25,14 @@ The length-preserving confidentiality construction combines AES-256-CTR and
 Serpent-256-CTR keystreams before coding. Matrix address serialization, rounding ties
 and interoperability vectors remain open. The raw 24-bit word stream also leaves
 final-byte framing and file integrity unspecified. [Key and stream design](Opus-5.5/09-keys-schedules-spectrum-and-stream-contract.md)
+
+Hours-long transmissions make retries costly. Qualify a single ten-bit word at
+the weakest required received power and loss conditions before optimizing a
+longer payload. A delivered short command can let operators arrange a faster
+link. Choose spacing and tone duration for the expected spread and coherence,
+then size copies and interleaving for one scheduled attempt. A shorter format
+earns its reduced airtime when the complete receiver still meets the delivery
+and quiet-admission targets. [Short-word specification](../../_appraisal/matrixModem-FSK.md#short-word-airtime) · [Effective-rate trade-offs](fsk-coding-gain.md#choosing-an-effective-rate)
 
 Choose the tone length and repeats for ordinary recovery of intact signals visible
 on the receiving station's waterfall after antenna pointing loss. Use the expected
@@ -42,7 +56,9 @@ specification.
 - **Scientific reasoning and interpretation:** extend the relevant topic note in
   `_ref/algorithms-matrixModem/`. Keep the mechanism, assumptions, literature
   citations, theoretical counterexamples, competing explanations and applicability
-  limits together. Record why an alternative was rejected or remains conditional,
+  limits together. Cross-check new findings against the existing evidence and
+  relevant primary literature, including recent results that change an assumption.
+  Record why an alternative was rejected or remains conditional,
   and what evidence would justify reconsidering it. The [topic notes and literature
   reviews](Fable-5.2/README.md#notes) and [broader research evidence map](Sol-6.2/research-pass-index.md#evidence-map)
   provide homes for waveform, coding, interference, propagation and computation
@@ -70,6 +86,11 @@ beside its losses, computational cost, failed checks and untested regimes. The
 [experiment record](../../_appraisal/algorithms-matrixModem/block-reception/timing-coverage.md)
 illustrate this division: the former explains phase coverage and aperture limits;
 the latter retains paired outcomes, calibration, controls and provenance.
+
+Use exact or bounded checks for theoretical failure cases, then measure the
+smallest receiver experiment that distinguishes the candidate responses. Compare
+complete service on difficult inputs before accepting a shortcut that improves
+an easy case. [Preparation and compute guidance](../../_appraisal/algorithms-matrixModem/block-reception/README.md#experiment-compute)
 
 ## Receiver evidence
 

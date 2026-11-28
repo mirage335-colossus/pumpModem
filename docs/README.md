@@ -16,9 +16,19 @@ only at the user's explicit request.
 ## Matrix Modem research
 
 The [Matrix FSK specification](../_appraisal/matrixModem-FSK.md) gives the
-concise format and receiver requirements. The [receiver design review](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
-links those requirements to measurements, calculations and known limits. The
-[dated FSK design study](../_ref/algorithms-matrixModem/fsk-design-study.md)
+concise format and receiver requirements, starting with
+[first-attempt ten-bit delivery](../_appraisal/matrixModem-FSK.md#short-word-airtime).
+The [receiver design review](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
+links decisions to measurements, calculations and known limits. The
+[coding-gain and rate study](../_ref/algorithms-matrixModem/fsk-coding-gain.md)
+compares the tested short code with theoretical limits and explains the
+one-copy and two-copy trade-off.
+The [waterfall experiment](../_appraisal/algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
+provides the animated and static illustrations and their native reproduction.
+The native experiment guide also records
+[receiver qualification](../_appraisal/algorithms-matrixModem/block-reception/README.md#receiver-qualification-requirements)
+and [compute guidance](../_appraisal/algorithms-matrixModem/block-reception/README.md#experiment-compute).
+The [dated FSK design study](../_ref/algorithms-matrixModem/fsk-design-study.md)
 preserves the calculations and alternatives
 from the former specification draft.
 The [fractional-timing study](../_ref/algorithms-matrixModem/fsk-timing-coverage.md)

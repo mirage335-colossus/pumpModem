@@ -24,6 +24,18 @@ executed. [FSK requirements](../../matrixModem-FSK.md) · [Timing coverage](timi
 These requirements govern qualification of the receiver design and its accelerated
 routes. The bounded experiments below supply evidence for their recorded subsets.
 
+- Qualify first-attempt ten-bit delivery on the weakest required links. Declare
+  the received power, spread, outage patterns, start and calendar knowledge,
+  deadline, correct-delivery probability target and test budget before comparing
+  schedules. Plant one scheduled word per attempt. Count all attempts, including
+  misses after incomplete searches or lost observations within the declared
+  conditions. Count success when the receiver admits the exact word for its
+  scheduled opportunity by the declared deadline. Report correct and wrong
+  admissions and misses per transmitted attempt. Report quiet false admissions
+  per listening interval. Record time to correct word admission and time through
+  two scored quiet blocks separately.
+  Compare airtime among the profiles that meet the stated targets.
+  [Short-word profile selection](../../matrixModem-FSK.md#short-word-airtime)
 - Check distinguishability on the surviving whole-word position sequences. Qualify
   public decisions, sensitivity and executed arithmetic before service comparisons.
   Freeze branch cutoffs before checking fresh quiet, active, interfered and
@@ -44,6 +56,23 @@ routes. The bounded experiments below supply evidence for their recorded subsets
   matrix-product DFT routes at actual batch sizes. These are candidate routes whose
   decisions and complete service require qualification for the intended configuration.
   [Route evidence and assumptions](../../../_ref/algorithms-matrixModem/fsk-design-study.md#13-computation-and-simulation)
+
+### Experiment compute
+
+Start with the smallest native calculation or bounded paired trial that can test
+the claim. Use RunPod first when renting accelerates the required test, especially
+for runs shorter than an hour. The Matrix appraisal preferred its short-job
+billing and retained a 256-CPU Linode as an alternative. The recorded allowance
+for that work was up to eight hours at up to $30 per hour. Aim to keep source
+uploads to a few minutes. Build on the remote host. Cache large reusable builds
+on a low-cost persistent RunPod volume when repeated transfers of several hundred
+megabytes would dominate turnaround. [Recorded allowance and local runs](pointing-loss.md#protocol-fixed-before-sampling)
+
+Record the source revision, binary hash, test geometry, actual CPU share, GPU
+edition and allocation, arithmetic executed, wall time and limiting stage.
+Check the current quote and authorization before allocating resources. Record
+transfer and cache costs with the run. Retire compute after use and retain
+caches for a stated experiment with a cleanup trigger. [Deployment, device and lifecycle guidance](../../../docs/triad-performance.md#run-a-native-simulation-on-runpod)
 
 ## Fixed protocol before sampling
 
@@ -97,7 +126,9 @@ The figure marks the verified bin for each of the 64 intervals. The enlargement 
 
 Render the [animated format and receiver illustration](format-waterfall.gif) with Python and ImageMagick 7 (`magick`). The native trace adds two contiguous HF blocks to continuous seeded complex Gaussian noise. The blocks start at 1.28 s and 11.52 s and transmission ends at 21.76 s. The capture shows the first 1.28 s of trailing quiet. At this geometry the message would close after two full 10.24 s blocks had scored as absent. The signal level is 40 dB block energy over noise density for visibility. This is a simulated display example.
 
-The native exporter uses the reference receiver’s input quantizer and aligned 512-sample rectangular FFT at 3,200 complex samples/s. Its PGM contains 352 audio-frequency bins by 144 aligned 160 ms rows. Pixel codes span −12 to +28 dB relative to the quiet-bin power reference, before the receiver’s subsequent score normalization. The animation uses the keyed schedules from both blocks to label transmit phase beside the matching FFT rows. The receiver compares per-tone power evidence or adds corrected complex values from corresponding bins before taking window power. The guides stay visible and highlight the active example. The row guide marks one actual tone aperture, the spacing detail compares two actual tone centres, and playback pauses on the full quiet excerpt.
+The native exporter uses the reference receiver’s input quantizer and aligned 512-sample rectangular FFT at 3,200 complex samples/s. Its PGM contains 352 audio-frequency bins by 144 aligned 160 ms rows. Pixel codes span −12 to +28 dB relative to the quiet-bin power reference, before the receiver’s subsequent score normalization. The receiver compares per-tone power evidence or adds corrected complex values from corresponding bins before taking window power.
+
+The pane fills with noise from below before tones arrive, then scrolls through both blocks. The guides stay visible and highlight the active example. The spacing detail magnifies actual slots 0 and 5 at 812.50 and 818.75 Hz, with centres 6.25 Hz apart. The outlined tone and FFT row share the same 160 ms edges. The keyed schedules from both blocks supply the scrolling phase offsets, with blank labels during quiet. All 1.28 s of the trailing-quiet excerpt stay on screen for five seconds. The 145-frame GIF includes one empty startup frame and one frame per native row. Its validation matched the 128 active row peaks to their scheduled positions and reproduced the asset byte for byte. Use the [static format drawing](format-waterfall.svg) in previews that display a single GIF frame.
 
 ```sh
 /tmp/matrix-block-reception --format-waterfall-spectrum > /tmp/matrix-format-spectrum.pgm
@@ -118,6 +149,8 @@ Build the native executable as above, then run from the repository root.
 /tmp/matrix-block-reception --coding-distance > /tmp/matrix-coding-distance.csv
 python3 _appraisal/algorithms-matrixModem/block-reception/coding_gain.py /tmp/matrix-coding-distance.csv
 ```
+
+The 32-tone comparison reuses this histogram and halves the distances for injective placement with one copy per label. Its separate calculations compare the ideal received-power cost of halving airtime at the same tone duration. [One-copy calculation and assumptions](../../../_ref/algorithms-matrixModem/fsk-coding-gain.md#one-copy-versus-two-at-the-same-tone-duration)
 
 ## Original six-hypothesis bank
 
