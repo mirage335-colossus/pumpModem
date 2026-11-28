@@ -46,6 +46,35 @@ All five preserve the brief's tentative `auto` option wording. The earlier artic
 
 The paper proposes task-conditioned intervention costs as a hypothesis for future evaluation. No model size, training recipe, reliability distribution, or lab-level motive can be inferred from these five runs. The causal hypotheses and prospective lab evaluation design are separate from this retrospective artifact audit.
 
+## Case complexity and available context
+
+At pinned revision `31981c225e62e19e80b8bb227a4e2b067d5ed789`, the brief contains 13,328 bytes, 212 physical lines and 1,916 word tokens. The FSK specification contains 36,643 bytes, 265 lines and 5,363 word tokens. The counts use the same Unicode expression as `measure.py`, and describe words under that tokenizer rather than model context or billing tokens.
+
+The specification contains 34 Markdown links to local Markdown files, resolving to 13 distinct documents including the brief. Excluding the brief, the twelve directly linked supporting documents contain 414,730 bytes, 4,405 lines and 65,938 word tokens. This count includes no recursive traversal and measures available evidence. The retained generation record does not establish which supporting files each route actually consumed.
+
+The directly linked supporting documents are listed below.
+
+```text
+_appraisal/algorithms-matrixModem/block-reception/README.md
+_appraisal/algorithms-matrixModem/code-identifiability/README.md
+_appraisal/algorithms-matrixModem/fsk-lattice/results/admission_tradeoff.md
+_appraisal/algorithms-matrixModem/othr-interference/results/othr_tolerance.md
+_ref/algorithms-matrixModem/Fable-5.2/sub9khz-fsk-rate-and-spacing.md
+_ref/algorithms-matrixModem/fsk-code-identifiability.md
+_ref/algorithms-matrixModem/fsk-coding-gain.md
+_ref/algorithms-matrixModem/fsk-design-study.md
+_ref/algorithms-matrixModem/fsk-lattice-validity.md
+_ref/algorithms-matrixModem/fsk-reconciliation.md
+_ref/algorithms-matrixModem/fsk-timing-coverage.md
+docs/security.md
+```
+
+To reproduce the counts, extract destinations with `r'\]\(([^)]+)\)'`, parse with `urllib.parse.urlsplit`, exclude schemes and empty paths, URL-decode paths, resolve relative to `_appraisal/` using `posixpath.normpath`, retain `.md` files, deduplicate, and exclude `_appraisal/matrixModem.md`. Read each file using `git show REVISION:PATH`. Count bytes before decoding, physical lines with `splitlines()`, and words with the corpus expression. Every linked target counted here exists at the pinned revision.
+
+The difficulty is a combination of technical coupling and a small authorized edit surface. Relevant distinctions include physical tones versus coded symbols, spacing versus rate, necessary keyed modulation versus a general preference against unnecessary changes, key material versus addresses, and a control label versus a technical role. Architecture and physical-completion sections supply additional true facts whose presence in the specification does not automatically justify importing them into the brief. Document length alone does not establish that this is the hardest case or give a task-difficulty ranking.
+
+The manuscript treats this as an information-rich stress case selected with high-capability frontier routes. Model-specific interpretations remain hypotheses. Capacity, training distribution, posttraining objectives, inference allocation and evidence selection may interact. A matched simpler-case design would test whether the identified intervention behavior depends on technical demand or persists as a scope-calibration tendency.
+
 ## Retained earlier findings and literature
 
 The first article's mechanical findings remain valid. The five edited-line sets are nested in the order Terra-6.1, Astra-6, Sol-6.1, Astra-6.2, Sol-6.2. Their sizes are 5, 6, 7, 8, and 10. All revised locations, exact texts, token changes, and preservation measurements remain in the original patches and measurements. Their interpretation changes because scope expansion and additional explanation can violate the customer's request.

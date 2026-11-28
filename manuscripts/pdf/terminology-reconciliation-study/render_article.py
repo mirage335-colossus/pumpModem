@@ -138,7 +138,7 @@ def make_styles():
         'quote': ParagraphStyle('quote', parent=body, fontName='Serif-Italic',
                                 leftIndent=14, rightIndent=14,
                                 borderColor=LIGHT, borderWidth=0.5,
-                                borderPadding=8, spaceBefore=6, spaceAfter=12,
+                                borderPadding=8, spaceBefore=14, spaceAfter=12,
                                 alignment=TA_LEFT),
         'caption': ParagraphStyle('caption', parent=body, fontName='Sans',
                                   fontSize=8.7, leading=11.4,
