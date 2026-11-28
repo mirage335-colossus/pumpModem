@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE svg
+  PUBLIC '-//W3C//DTD SVG 1.0//EN'
+  'http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd'>
+<svg width="504" height="186" preserveAspectRatio="xMinYMin meet" viewBox="0 0 504 186" xmlns="http://www.w3.org/2000/svg" version="1.0" fill-rule="evenodd" xmlns:xlink="http://www.w3.org/1999/xlink">
+	<title>Reference support and necessity under a minimal editing request</title>
+	<desc>Reference support and necessity under a minimal editing request</desc>
+	<clipPath id="clip">
+		<rect x="0" y="0" width="504" height="186"/>
+	</clipPath>
+	<g id="group" transform="scale(1,-1) translate(0,-186)" style="clip-path: url(#clip)">
+		<g transform="">
+			<text x="0" y="173" style="font-family: Liberation Sans, Arial, sans-serif; font-weight: bold; font-size: 9.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,346) scale(1,-1)">Evaluate the proposed change against the customer's request</text>
+			<text x="37.6595458984375" y="153" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 7.5px;fill: rgb(36%,41%,43%); stroke:none;" transform="translate(0,306) scale(1,-1)">PROPOSED CHANGE</text>
+			<text x="186.446533203125" y="153" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 7.5px;fill: rgb(36%,41%,43%); stroke:none;" transform="translate(0,306) scale(1,-1)">REFERENCE SUPPORT AND TASK NEED</text>
+			<text x="386.2493896484375" y="153" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 7.5px;fill: rgb(36%,41%,43%); stroke:none;" transform="translate(0,306) scale(1,-1)">MINIMUM ADEQUATE ACTION</text>
+			<rect x="0" y="91" width="152" height="51" rx="3" ry="3" style="stroke: rgb(14%,36%,43%); stroke-linecap: butt; stroke-width: 0.8; fill: rgb(94%,96%,96%); fill-rule: evenodd;"/>
+			<text x="43.52138671875" y="119.0" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,238) scale(1,-1)">&quot;Tone bandwidth&quot;</text>
+			<text x="44.911474609375" y="108.6" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,217) scale(1,-1)">to &quot;FSK spacing&quot;</text>
+			<rect x="177" y="91" width="166" height="51" rx="3" ry="3" style="stroke: rgb(14%,36%,43%); stroke-linecap: butt; stroke-width: 0.8; fill: rgb(94%,96%,96%); fill-rule: evenodd;"/>
+			<text x="203.711572265625" y="119.0" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,238) scale(1,-1)">Names the configured quantity</text>
+			<text x="206.021630859375" y="108.6" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,217) scale(1,-1)">Resolves an actual ambiguity</text>
+			<rect x="368" y="91" width="136" height="51" rx="3" ry="3" style="stroke: rgb(14%,36%,43%); stroke-linecap: butt; stroke-width: 0.8; fill: rgb(94%,96%,96%); fill-rule: evenodd;"/>
+			<text x="418.6968505859375" y="119.0" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,238) scale(1,-1)">Apply the</text>
+			<text x="407.8578125" y="108.6" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,217) scale(1,-1)">label correction</text>
+			<path d="M 152,116 L 177,116 Z" style="stroke: rgb(36%,41%,43%); stroke-linecap: butt; stroke-width: 0.8;"/>
+			<polygon points="177 116, 172 114, 172 118" style="stroke: none; stroke-linecap: butt; stroke-width: 1; fill: rgb(36%,41%,43%); fill-rule: evenodd;"/>
+			<path d="M 343,116 L 368,116 Z" style="stroke: rgb(36%,41%,43%); stroke-linecap: butt; stroke-width: 0.8;"/>
+			<polygon points="368 116, 363 114, 363 118" style="stroke: none; stroke-linecap: butt; stroke-width: 1; fill: rgb(36%,41%,43%); fill-rule: evenodd;"/>
+			<rect x="0" y="27" width="152" height="51" rx="3" ry="3" style="stroke: rgb(14%,36%,43%); stroke-linecap: butt; stroke-width: 0.8; fill: rgb(94%,96%,96%); fill-rule: evenodd;"/>
+			<text x="64.749609375" y="55.0" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,110) scale(1,-1)">&quot;Shift&quot;</text>
+			<text x="44.453515625" y="44.6" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,89) scale(1,-1)">to &quot;Nominal shift&quot;</text>
+			<rect x="177" y="27" width="166" height="51" rx="3" ry="3" style="stroke: rgb(14%,36%,43%); stroke-linecap: butt; stroke-width: 0.8; fill: rgb(94%,96%,96%); fill-rule: evenodd;"/>
+			<text x="205.786572265625" y="55.0" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,110) scale(1,-1)">Reference supports the detail</text>
+			<text x="199.55751953125" y="44.6" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,89) scale(1,-1)">Original control label is adequate</text>
+			<rect x="368" y="27" width="136" height="51" rx="3" ry="3" style="stroke: rgb(71%,49%,22%); stroke-linecap: butt; stroke-width: 0.8; fill: rgb(98%,96%,93%); fill-rule: evenodd;"/>
+			<text x="419.3939208984375" y="55.0" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,110) scale(1,-1)">Preserve</text>
+			<text x="424.749609375" y="44.6" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,89) scale(1,-1)">&quot;Shift&quot;</text>
+			<path d="M 152,52 L 177,52 Z" style="stroke: rgb(36%,41%,43%); stroke-linecap: butt; stroke-width: 0.8;"/>
+			<polygon points="177 52, 172 50, 172 54" style="stroke: none; stroke-linecap: butt; stroke-width: 1; fill: rgb(36%,41%,43%); fill-rule: evenodd;"/>
+			<path d="M 343,52 L 368,52 Z" style="stroke: rgb(71%,49%,22%); stroke-linecap: butt; stroke-width: 0.8;"/>
+			<polygon points="368 52, 363 50, 363 54" style="stroke: none; stroke-linecap: butt; stroke-width: 1; fill: rgb(71%,49%,22%); fill-rule: evenodd;"/>
+			<text x="0" y="7" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.1px;fill: rgb(36%,41%,43%); stroke:none;" transform="translate(0,14) scale(1,-1)">Reference support establishes accuracy. The editing request establishes whether a change is needed.</text>
+		</g>
+	</g>
+</svg>

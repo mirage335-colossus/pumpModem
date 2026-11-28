@@ -12,10 +12,12 @@ The original request asked for minimal edits to the human-written `matrixModem.m
 - `replay-message.template.txt` preserves the common replay message with the model label parameterized in the output filename. The recorded replay removed the request's backslash line continuations and retained its wording and paragraph order.
 - `provenance.json` records source Git blob identifiers, SHA-256 hashes, requested model routes and reasoning settings, source-chat identifiers and limits of the available execution record.
 - `measure.py` reconstructs the outputs, verifies their hashes and writes `measurements.json`.
+- `alignment-audit.csv` evaluates all 36 changed lines against the minimal-edit request, preserving exact original/revised passages and the reason for each judgment.
+- `alignment-method.md` records the author's later clarification, the corrected evaluation framework, two additional reviews with identities withheld, and the sensitivity of the resulting output ordering.
 
 The snapshots retain original Markdown link strings. Their original location was `_appraisal/` at the pinned repository revision. Relative links in the frozen `inputs/` directory therefore require that original path context. The measurement reports preservation of link destinations. It does not claim that those relative links resolve from the snapshot directory.
 
-The accepted spawn calls establish the requested model routes and settings. Separate backend telemetry, seed and sampling parameters are unavailable. The full platform instruction stack and actual supporting-file reads are outside this corpus. The template records the explicit common instructions and permitted input scope. One output per route is retained, and the manuscript's analysis was developed after generation.
+The accepted spawn calls establish the requested model routes and settings. Separate backend telemetry, seed and sampling parameters are unavailable. The full platform instruction stack and actual supporting-file reads are outside this corpus. The template records the explicit common instructions and permitted input scope. One output per route is retained, and the manuscript's analysis was developed after generation. The later prompt-alignment reassessment changes the evaluation of these fixed artifacts. It adds no new generation samples.
 
 ## Reproduction
 

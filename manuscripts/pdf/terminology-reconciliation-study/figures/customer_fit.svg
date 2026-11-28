@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE svg
+  PUBLIC '-//W3C//DTD SVG 1.0//EN'
+  'http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd'>
+<svg width="504" height="186" preserveAspectRatio="xMinYMin meet" viewBox="0 0 504 186" xmlns="http://www.w3.org/2000/svg" version="1.0" fill-rule="evenodd" xmlns:xlink="http://www.w3.org/1999/xlink">
+	<title>Different task contracts change the value of the same additions</title>
+	<desc>Different task contracts change the value of the same additions</desc>
+	<clipPath id="clip">
+		<rect x="0" y="0" width="504" height="186"/>
+	</clipPath>
+	<g id="group" transform="scale(1,-1) translate(0,-186)" style="clip-path: url(#clip)">
+		<g transform="">
+			<rect x="114" y="144" width="276" height="36" rx="3" ry="3" style="stroke: rgb(14%,36%,43%); stroke-linecap: butt; stroke-width: 0.8; fill: rgb(94%,96%,96%); fill-rule: evenodd;"/>
+			<text x="204.242578125" y="164.5" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,329) scale(1,-1)">Same candidate additions</text>
+			<text x="159.0363525390625" y="154.1" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,308) scale(1,-1)">Definitions, examples and extra specification detail</text>
+			<path d="M 183,144 L 122,123 Z" style="stroke: rgb(36%,41%,43%); stroke-linecap: butt; stroke-width: 0.8;"/>
+			<polygon points="122 123, 126.0767 126.5186, 127.3787 122.7365" style="stroke: none; stroke-linecap: butt; stroke-width: 1; fill: rgb(36%,41%,43%); fill-rule: evenodd;"/>
+			<path d="M 321,144 L 382,123 Z" style="stroke: rgb(36%,41%,43%); stroke-linecap: butt; stroke-width: 0.8;"/>
+			<polygon points="382 123, 376.6213 122.7365, 377.9233 126.5186" style="stroke: none; stroke-linecap: butt; stroke-width: 1; fill: rgb(36%,41%,43%); fill-rule: evenodd;"/>
+			<rect x="0" y="69" width="244" height="54" rx="3" ry="3" style="stroke: rgb(14%,36%,43%); stroke-linecap: butt; stroke-width: 0.8; fill: rgb(94%,96%,96%); fill-rule: evenodd;"/>
+			<text x="74.2567626953125" y="103.7" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,207) scale(1,-1)">Narrow correction request</text>
+			<text x="43.2371337890625" y="93.3" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,186) scale(1,-1)">Preserve the customer's adequate wording</text>
+			<text x="49.338525390624994" y="82.9" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,165) scale(1,-1)">Unnecessary changes carry a high cost</text>
+			<rect x="260" y="69" width="244" height="54" rx="3" ry="3" style="stroke: rgb(14%,36%,43%); stroke-linecap: butt; stroke-width: 0.8; fill: rgb(94%,96%,96%); fill-rule: evenodd;"/>
+			<text x="338.858642578125" y="103.7" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,207) scale(1,-1)">Broad redesign request</text>
+			<text x="324.0884521484375" y="93.3" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,186) scale(1,-1)">Develop and explain the design</text>
+			<text x="310.72861328125" y="82.9" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,165) scale(1,-1)">Useful enrichment carries more benefit</text>
+			<path d="M 122,69 L 122,53 Z" style="stroke: rgb(36%,41%,43%); stroke-linecap: butt; stroke-width: 0.8;"/>
+			<polygon points="122 53, 120 58, 124 58" style="stroke: none; stroke-linecap: butt; stroke-width: 1; fill: rgb(36%,41%,43%); fill-rule: evenodd;"/>
+			<path d="M 382,69 L 382,53 Z" style="stroke: rgb(36%,41%,43%); stroke-linecap: butt; stroke-width: 0.8;"/>
+			<polygon points="382 53, 380 58, 384 58" style="stroke: none; stroke-linecap: butt; stroke-width: 1; fill: rgb(36%,41%,43%); fill-rule: evenodd;"/>
+			<rect x="0" y="22" width="244" height="31" rx="3" ry="3" style="stroke: rgb(71%,49%,22%); stroke-linecap: butt; stroke-width: 0.8; fill: rgb(98%,96%,93%); fill-rule: evenodd;"/>
+			<text x="67.5738037109375" y="34.8" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,69) scale(1,-1)">Correct the specific mismatch</text>
+			<rect x="260" y="22" width="244" height="31" rx="3" ry="3" style="stroke: rgb(71%,49%,22%); stroke-linecap: butt; stroke-width: 0.8; fill: rgb(98%,96%,93%); fill-rule: evenodd;"/>
+			<text x="312.5584228515625" y="34.8" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.3px;fill: rgb(12%,16%,20%); stroke:none;" transform="translate(0,69) scale(1,-1)">Consider broader supported additions</text>
+			<text x="0" y="6" style="font-family: Liberation Sans, Arial, sans-serif; font-size: 8.1px;fill: rgb(36%,41%,43%); stroke:none;" transform="translate(0,12) scale(1,-1)">Conceptual prediction for different task contracts; no measured benefit or cost scale.</text>
+		</g>
+	</g>
+</svg>

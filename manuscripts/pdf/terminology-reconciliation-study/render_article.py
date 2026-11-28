@@ -68,79 +68,56 @@ def box(drawing, x, y, width, height, lines, accent=BLUE, fill=PALE):
               text, anchor='middle')
 
 
-def study_design():
-    drawing = Drawing(504, 264)
-    box(drawing, 0, 216, 244, 42,
-        ['Human-origin design brief', 'Pinned revision 31981c22'])
-    box(drawing, 260, 216, 244, 42,
-        ['FSK reference specification', 'Same pinned revision'])
-    arrow(drawing, 122, 216, 180, 194)
-    arrow(drawing, 382, 216, 324, 194)
-    box(drawing, 70, 151, 364, 43,
-        ['Common reconciliation request and replay instructions',
-         'Minimal editing; original human-readable style'])
-    label(drawing, 252, 134, 'Fresh contexts; earlier conversation omitted',
-          size=8, color=GRAY, anchor='middle')
-    drawing.add(Line(44, 121, 460, 121, strokeColor=GRAY, strokeWidth=0.8))
-    drawing.add(Line(252, 151, 252, 141, strokeColor=GRAY, strokeWidth=0.8))
-    drawing.add(Line(252, 130, 252, 121, strokeColor=GRAY, strokeWidth=0.8))
-    names = ['Astra-6', 'Astra-6.2', 'Sol-6.2', 'Sol-6.1', 'Terra-6.1']
-    for index, name in enumerate(names):
-        x = index * 104
-        arrow(drawing, x + 44, 121, x + 44, 108)
-        box(drawing, x, 69, 88, 39, [name, 'One run; high effort'])
-        arrow(drawing, x + 44, 69, x + 44, 50)
-    drawing.add(Line(44, 50, 460, 50, strokeColor=GRAY, strokeWidth=0.8))
-    arrow(drawing, 252, 50, 252, 36)
-    box(drawing, 20, 0, 464, 36,
-        ['Five preserved revisions', 'Retrospective measurements and semantic analysis'],
+def edit_decision():
+    drawing = Drawing(504, 186)
+    label(drawing, 0, 173, "Evaluate the proposed change against the customer's request",
+          size=9.3, font='Sans-Bold')
+    label(drawing, 76, 153, 'PROPOSED CHANGE', size=7.5, color=GRAY, anchor='middle')
+    label(drawing, 260, 153, 'REFERENCE SUPPORT AND TASK NEED',
+          size=7.5, color=GRAY, anchor='middle')
+    label(drawing, 440, 153, 'MINIMUM ADEQUATE ACTION',
+          size=7.5, color=GRAY, anchor='middle')
+    box(drawing, 0, 91, 152, 51, ['"Tone bandwidth"', 'to "FSK spacing"'])
+    box(drawing, 177, 91, 166, 51,
+        ['Names the configured quantity', 'Resolves an actual ambiguity'])
+    box(drawing, 368, 91, 136, 51, ['Apply the', 'label correction'])
+    arrow(drawing, 152, 116, 177, 116)
+    arrow(drawing, 343, 116, 368, 116)
+    box(drawing, 0, 27, 152, 51, ['"Shift"', 'to "Nominal shift"'])
+    box(drawing, 177, 27, 166, 51,
+        ['Reference supports the detail', 'Original control label is adequate'])
+    box(drawing, 368, 27, 136, 51, ['Preserve', '"Shift"'],
         accent=GOLD, fill=colors.HexColor('#faf6ef'))
+    arrow(drawing, 152, 52, 177, 52)
+    arrow(drawing, 343, 52, 368, 52, color=GOLD)
+    label(drawing, 0, 7,
+          'Reference support establishes accuracy. The editing request establishes whether a change is needed.',
+          size=8.1, color=GRAY)
     return drawing
 
 
-def tone_geometry():
-    drawing = Drawing(504, 220)
-    label(drawing, 0, 209, 'A. Adjacent allowed frequency positions',
-          size=9.3, font='Sans-Bold')
-    arrow(drawing, 20, 183, 484, 183)
-    positions = [108, 252, 396]
-    for x, text in zip(positions, ['f0', 'f0 + 6.25 Hz', 'f0 + 12.50 Hz']):
-        drawing.add(Line(x, 178, x, 192, strokeColor=BLUE, strokeWidth=1.5))
-        label(drawing, x, 166, text, anchor='middle')
-    drawing.add(Line(108, 198, 252, 198, strokeColor=GOLD, strokeWidth=1))
-    for x in [108, 252]:
-        drawing.add(Line(x, 195, x, 201, strokeColor=GOLD, strokeWidth=1))
-    label(drawing, 180, 202, 'Spacing = 6.25 Hz', size=8, anchor='middle', color=GOLD)
-
-    label(drawing, 0, 145, 'B. Whole-cell tone duration at the same spacing',
-          size=9.3, font='Sans-Bold')
-    left, cell_width = 184, 69
-    lanes = [(105, 1, 'C = 1', '6.25 tones/s'),
-             (65, 2, 'C = 2', '3.125 tones/s')]
-    for y, cells_per_tone, title, rate in lanes:
-        label(drawing, 0, y + 14, title, size=9, font='Sans-Bold')
-        label(drawing, 0, y, rate, size=8.7)
-        for start in range(0, 4, cells_per_tone):
-            x = left + start * cell_width
-            drawing.add(Rect(x, y - 1, cell_width * cells_per_tone, 27,
-                             fillColor=PALE, strokeColor=BLUE, strokeWidth=0.8))
-            label(drawing, x + cell_width * cells_per_tone / 2, y + 8,
-                  'One tone', size=8, anchor='middle')
-            drawing.add(Polygon([x, y + 34, x - 3, y + 29, x + 3, y + 29],
-                                fillColor=GOLD, strokeColor=None))
-        for boundary in range(1, 4):
-            x = left + boundary * cell_width
-            for bottom, top in [(y - 1, y + 5), (y + 19, y + 26)]:
-                drawing.add(Line(x, bottom, x, top, strokeColor=GRAY,
-                                 strokeWidth=0.5, strokeDashArray=[2, 2]))
-    for index, time in enumerate(['0', '160', '320', '480', '640 ms']):
-        label(drawing, left + index * cell_width, 48, time, size=7.7, anchor='middle')
-    label(drawing, 0, 32, 'Triangle = keyed phase assignment at a tone start',
-          size=8, color=GRAY)
-    label(drawing, 0, 18, 'The interior cell boundary of a held tone adds no phase assignment.',
-          size=8, color=GRAY)
-    label(drawing, 0, 3, 'T = 1 / spacing       D = C x T       tone rate = spacing / C       C = 1, 2, ...',
-          size=9, font='Sans-Bold')
+def customer_fit():
+    drawing = Drawing(504, 186)
+    box(drawing, 114, 144, 276, 36,
+        ['Same candidate additions', 'Definitions, examples and extra specification detail'])
+    arrow(drawing, 183, 144, 122, 123)
+    arrow(drawing, 321, 144, 382, 123)
+    box(drawing, 0, 69, 244, 54,
+        ['Narrow correction request', "Preserve the customer's adequate wording",
+         'Unnecessary changes carry a high cost'])
+    box(drawing, 260, 69, 244, 54,
+        ['Broad redesign request', 'Develop and explain the design',
+         'Useful enrichment carries more benefit'])
+    arrow(drawing, 122, 69, 122, 53)
+    arrow(drawing, 382, 69, 382, 53)
+    box(drawing, 0, 22, 244, 31,
+        ['Correct the specific mismatch'], accent=GOLD,
+        fill=colors.HexColor('#faf6ef'))
+    box(drawing, 260, 22, 244, 31,
+        ['Consider broader supported additions'], accent=GOLD,
+        fill=colors.HexColor('#faf6ef'))
+    label(drawing, 0, 6, 'Conceptual prediction for different task contracts; no measured benefit or cost scale.',
+          size=8.1, color=GRAY)
     return drawing
 
 
@@ -191,7 +168,7 @@ def page_furniture(canvas, document):
     canvas.line(MARGIN, PAGE_HEIGHT - 34, PAGE_WIDTH - MARGIN, PAGE_HEIGHT - 34)
     canvas.setFont('Sans', 8)
     canvas.setFillColor(GRAY)
-    canvas.drawString(MARGIN, PAGE_HEIGHT - 26, 'Terminology reconciliation in a technical design brief')
+    canvas.drawString(MARGIN, PAGE_HEIGHT - 26, 'Prompt alignment in minimal technical editing')
     canvas.drawString(MARGIN, 28, 'Exploratory case study | 28 November 2026')
     canvas.drawRightString(PAGE_WIDTH - MARGIN, 28, str(document.page))
     canvas.restoreState()
@@ -228,7 +205,9 @@ def render(manuscript):
     styles = make_styles()
     figure_directory = HERE / 'figures'
     figure_directory.mkdir(parents=True, exist_ok=True)
-    drawings = {'study_design': study_design(), 'tone_geometry': tone_geometry()}
+    figure_builders = {'edit_decision': edit_decision, 'customer_fit': customer_fit}
+    referenced = {block['name'] for block in manuscript.BLOCKS if block['kind'] == 'figure'}
+    drawings = {name: figure_builders[name]() for name in sorted(referenced)}
     for name, drawing in drawings.items():
         renderPDF.drawToFile(drawing, str(figure_directory / f'{name}.pdf'))
         svg_path = figure_directory / f'{name}.svg'
@@ -238,8 +217,8 @@ def render(manuscript):
                           'font-family: Liberation Sans, Arial, sans-serif; font-weight: bold;')
         svg = svg.replace('font-family: Sans;',
                           'font-family: Liberation Sans, Arial, sans-serif;')
-        description = {'study_design': 'Common inputs and five independent model revisions',
-                       'tone_geometry': 'FSK spacing, cell duration and held-tone timing'}[name]
+        description = {'edit_decision': 'Reference support and necessity under a minimal editing request',
+                       'customer_fit': 'Different task contracts change the value of the same additions'}[name]
         svg = svg.replace('<title>...</title>', f'<title>{description}</title>')
         svg = svg.replace('<desc>...</desc>', f'<desc>{description}</desc>')
         svg_path.write_text(svg)
