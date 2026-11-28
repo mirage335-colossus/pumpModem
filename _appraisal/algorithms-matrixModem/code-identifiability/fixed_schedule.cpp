@@ -5,7 +5,19 @@
 
 #include <cassert>
 #include <set>
+#include <string_view>
 #include <utility>
+
+constexpr int tones_per_hop = 2;
+
+static std::vector<int> retained_tones(int tone_count, int first_erased, int lost) {
+    std::vector<int> keep;
+    for (int tone = 0; tone < tone_count; ++tone) {
+        const int hop = tone / tones_per_hop;
+        if (hop < first_erased || hop >= first_erased + lost) keep.push_back(tone);
+    }
+    return keep;
+}
 
 static int distinct_messages(const Keyed& schedule, const std::vector<int>& keep) {
     std::set<std::vector<uint8_t>> seen;
@@ -40,10 +52,28 @@ static void report_distances(const Keyed& schedule, int hops) {
     std::printf("  minimum differing hops / minimum containing span: %d / %d\n", min_distance, min_span);
 }
 
-int main() {
+int main(int argc, char** argv) {
     const Format format{'x', "P16 L2", 3, 8, 16, 2};
     constexpr int hops = 32;
-    constexpr int tones_per_hop = 2;
+    if (argc == 2 && std::string_view(argv[1]) == "--interleaving-example") {
+        constexpr int first_erased = 8, lost = 16;
+        const Keyed schedule(format, 2, false);
+        assert(schedule.nt == hops * tones_per_hop);
+        const int distinct = distinct_messages(
+            schedule, retained_tones(schedule.nt, first_erased, lost));
+        if (distinct != NMSG) {
+            std::fprintf(stderr, "Interleaving example retained only %d distinct words\n", distinct);
+            return 1;
+        }
+        std::printf("# distinct_words=%d\nslot,hop,symbol,erased\n", distinct);
+        for (int tone = 0; tone < schedule.nt; ++tone) {
+            const int hop = tone / tones_per_hop;
+            const bool erased = hop >= first_erased && hop < first_erased + lost;
+            std::printf("%d,%d,%d,%d\n", tone, hop, schedule.symof[tone], int(erased));
+        }
+        return 0;
+    }
+    if (argc != 1) return 2;
     for (unsigned seed = 1; seed <= 4; ++seed) {
         const Keyed schedule(format, seed, false);
         assert(schedule.nt == hops * tones_per_hop);
@@ -52,12 +82,7 @@ int main() {
             int lowest = NMSG, highest = 0;
             const int starts = lost == 0 ? 1 : hops - lost + 1;
             for (int start = 0; start < starts; ++start) {
-                std::vector<int> keep;
-                for (int t = 0; t < schedule.nt; ++t) {
-                    const int hop = t / tones_per_hop;
-                    if (hop < start || hop >= start + lost) keep.push_back(t);
-                }
-                int count = distinct_messages(schedule, keep);
+                int count = distinct_messages(schedule, retained_tones(schedule.nt, start, lost));
                 lowest = std::min(lowest, count);
                 highest = std::max(highest, count);
             }

@@ -12,12 +12,14 @@ Draft for a standalone modem. The native ten-bit HF reference uses a configured 
 | **Position** | One allowed tone centre. Positions are spaced `Δf = 1/T` apart when `T` is in seconds. |
 | **Block** | The full waterfall rectangle for one scheduled word, including all rows and any hop guards or unused slots. |
 | **Hop** | With frequency-hopping spread spectrum (FHSS), one stay at a temporary shift frequency, including its quiet edges. A hop can hold several tones. |
-| **Coded symbol** | One of 32 bytes computed from the word. Each **copy** uses one tone slot and that slot's placement map. |
+| **Payload** | The useful message bits. A short command can carry a single bit. |
+| **Word** | The fixed-size input to the block code, after encryption. The smallest reference word is 10 bits. |
+| **Coded symbol** | One internal 8-bit code label derived from the word. Each **copy** uses one tone slot and that slot's placement map. |
 | **Keyed phase** | One scheduled phase offset per tone, even when the tone spans several cells. Consecutive tones can receive the same offset. |
 
 ![HF block waterfall with cell and block brackets, marked copies of coded symbol 15 and keyed phase annotations.](algorithms-matrixModem/block-reception/format-waterfall.svg)
 
-The plot uses the native no-hop HF fixture. Each mark is the ideal on-grid FFT peak of a one-cell tone. The expanded view keeps the frequency scale and skips the intervening rows. Phase angles are schedule annotations. [Reproduce the figure](algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
+The plot uses the native no-hop HF fixture. Each mark is the ideal on-grid FFT peak of a one-cell tone. The expanded view keeps the frequency scale and skips the intervening rows. Phase angles are schedule annotations. [Play the annotated waterfall](algorithms-matrixModem/block-reception/format-waterfall.gif) · [Reproduce the figure and animation](algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
 
 ### Mandatory tone rules
 
@@ -27,23 +29,61 @@ The plot uses the native no-hop HF fixture. Each mark is the ideal on-grid FFT p
 
 ## Block coding and calendar
 
-1. **Code the word.** Form 32 bytes from the encrypted word `c` of `k ∈ {10,16,24}` bits. Each byte is `vₛ = Gₛc XOR mₛ` using a keyed binary `8 × k` matrix and byte mask. This provides coding redundancy across the block. The receiver scores each candidate using the available tone evidence.
-2. **Repeat and interleave.** Shuffle exactly `L ≥ 1` copies of each coded byte into `32L` tone slots. The green pair in the figure carries symbol 15 at 812.5 and 1243.75 Hz, 3.68 s apart. Either copy can contribute evidence if the other is lost.
-3. **Place each copy.** Draw a fresh byte-to-position map per tone. For `N ≥ 256` positions, use the first 256 entries of a keyed permutation. For smaller grids use an agreed pool of `P = 2^floor(log₂ N)` positions, with `256/P` bytes per position and `L ≥ ceil(8/log₂ P)`. The receiver distinguishes words by their complete position patterns. Recovery after a fade depends on whether the surviving positions still distinguish the words. [Codeword and burst-loss checks](../_ref/algorithms-matrixModem/fsk-code-identifiability.md)
-4. **Fix the calendar.** Both ends agree on the profile and clock-derived schedule. With hopping off a block lasts `32LCT`. With hopping on, `q = floor(flat cells per hop / C)` whole tones fit per hop. Require `q ≥ 1` and `L ≥ q`. A block occupies `ceil(32L/q)` whole hops. Leave residual cells and unused final slots idle. Transmission uses no feedback or length fields.
+### Payload and codeword
+
+The configured word width is `k ∈ {10,16,24}`. For a payload of **1–10 bits**, agree on its width or command alphabet in advance and carry it in a 10-bit word. For a fixed width, put the payload in the low bits and zero-fill the rest before encryption. The receiver searches the 10-bit codebook and interprets the agreed payload after admission and decryption. Direct `k < 10` profiles remain candidates for separate qualification. The existing one-bit comparison is a detection calculation. [One-bit and ten-bit comparison](algorithms-matrixModem/fsk-lattice/results/admission_tradeoff.md#19-ten-bit-and-one-bit-presence-at-selectable-null-block-budgets)
+
+```mermaid
+flowchart TD
+    c["One encrypted word c<br/>10 input bits · value 173 in this fixture"]
+    c --> g0["G₀<br/>8 masked XOR equations"]
+    c --> g15["G₁₅<br/>8 masked XOR equations"]
+    c --> all["30 other matrices<br/>8 equations each"]
+    g0 --> v0["8-bit label v₀"]
+    g15 --> v15["8-bit label v₁₅<br/>Value 172 in this fixture"]
+    all --> rest["30 other 8-bit labels"]
+    v0 --> order["Repeat each label L times<br/>Shuffle all 32L tone slots"]
+    v15 --> order
+    rest --> order
+    order --> a["Slot 0 · one copy of v₁₅<br/>Its map puts the tone at 812.5 Hz"]
+    order --> b["Slot 23 · another copy of v₁₅<br/>Its map puts the tone at 1243.75 Hz"]
+    order --> other["62 other slots<br/>One mapped position per tone"]
+```
+
+Each label is `vₛ = Gₛc XOR mₛ`, with a keyed binary `8 × k` matrix and byte mask. The 32 internal code labels give **256 masked XOR equations** in the same `k` input bits. For example, the least significant bit of symbol 15 in this fixture is `c₀ XOR c₁ XOR c₃ XOR c₅ XOR 1`, numbering the input bits from the least significant bit. The physical codeword is the sequence of `32L` tone positions.
+
+Draw a fresh byte-to-position map per tone. For `N ≥ 256`, use the first 256 entries of a keyed permutation. For smaller grids use an agreed pool of `P = 2^floor(log₂ N)` positions, with `256/P` labels per position and `L ≥ ceil(8/log₂ P)`. The receiver scores candidate **words** using all surviving tone evidence. Several labels can share a position in one slot, so error correction depends on which complete sequences the surviving positions distinguish. [Codeword and placement checks](../_ref/algorithms-matrixModem/fsk-code-identifiability.md)
+
+### Interleaver span and lost hops
+
+Shuffle `L ≥ 1` copies of each label across the **whole block**. Individual copies can land close together, even in one hop. Increase block span and check the actual schedule against the expected burst lengths and loss patterns. With hopping off a block lasts `32LCT`. With hopping on, `q = floor(flat cells per hop / C)` whole tones fit per hop. Require `q ≥ 1` and `L ≥ q`. The interleaver spans `ceil(32L/q)` whole hops. Leave residual cells and unused final slots idle. Both ends use the configured profile and clock-derived calendar, with no length fields or feedback.
+
+![All 32 coded symbols and their two copies across 32 hop groups. The middle 16 hops are erased.](algorithms-matrixModem/code-identifiability/hop-interleaving.svg)
+
+The diagram uses one of four tested 10-bit schedules with 16 positions and two tones per hop. The two copies of each symbol are **1–29 hops apart** in this schedule. Erasing the middle 16 hops leaves seven symbols with zero copies, 18 with one and seven with two. All **1,024 words** still have distinct surviving position sequences. [Reproduce this erasure pattern](algorithms-matrixModem/code-identifiability/README.md#interleaving-example)
+
+The exact distance and span bounds for these four codebooks allow **any 26 known hop erasures** or **one contiguous run of up to 29**. The first ambiguous patterns occur at 27 arbitrary losses and 30 contiguous losses. An ideal nearest-codeword decoder on hard hop labels also has the guarantee `2e + s < 27`, with `e` wrong hop labels and `s` erased hops. For example, with 16 known erasures it can correct up to five additional wrong labels. [Exact enumeration and assumptions](../_ref/algorithms-matrixModem/fsk-code-identifiability.md)
+
+### When a loss can be budgeted in dB
+
+Losing 16 of 32 equal-exposure hops removes half the collected signal energy, **3.01 dB**. A link can budget for that loss when the surviving labels still distinguish the word and their scores are reliable at the remaining SNR. Burst duration and the loss pattern matter as much as the mean lost fraction. A complete block outage supplies zero word evidence.
+
+Over-the-horizon radar can leave corrupted evidence as well as flagged erasures. In the modeled 10 kHz, 50-sweep/s case at +60 dB interference-to-noise ratio, the best tested conditioning chain consumed **0.5 dB** with coherent sweeps and **22.7 dB** with random phase per sweep. These are weak-tone power equivalents. Qualify weighting, erasure detection, word recovery and quiet-block admission on the expected interference before budgeting it as a margin. [Loss and margin models](../_ref/algorithms-matrixModem/fsk-design-study.md#9-margin-interference-and-lost-hops) · [Swept-radar results](algorithms-matrixModem/othr-interference/results/othr_tolerance.md)
 
 ## Waveform profiles
 
 ### Choose spacing and tone rate
 
+**Configure FSK spacing `Δf` and flat-interval tone rate `r`.** In the draft preset family, `j = log₂(6.25 Hz / Δf)` is derived from the chosen spacing. The receiver derives the cell duration `T = 1/Δf` and the whole-cell hold `C = Δf/r`. Choose a rate that gives integer `C ≥ 1`.
+
 | Control | Effect and selection |
 | --- | --- |
-| **FSK spacing `Δf`** | Pick a position grid for expected Doppler spread, offset uncertainty and usable passband. A tighter grid fits more positions into a narrow band. A wider spacing separates adjacent alternatives when spread blurs them. The draft grids use `Δf = 6.25/2^j` Hz, integer `j ≥ 0`. The lattice scale `j` indexes these spacing presets. It also fixes the cell duration. |
+| **FSK spacing `Δf`** | Pick a position grid for expected Doppler spread, offset uncertainty and usable passband. The draft spacings are 6.25 Hz and successive halvings. A tighter grid fits more choices into a narrow band. A wider grid spacing separates adjacent alternatives under spread. |
 | **FSK tone rate `Δf/C`** | At a fixed spacing, choose `Δf`, `Δf/2`, `Δf/3`, … tones/s by holding each tone for `C` whole cells. At 6.25 Hz spacing, 160 ms tones give 6.25 tones/s and 320 ms tones give 3.125 tones/s. These are rates during the flat interval. |
 | **Grid origin `f₀` and position count `N`** | Use `N ≥ 2` centres `f₀ + nΔf` for `n = 0 … N−1`. At fixed spacing, `N` changes the total grid span and the number of distinct labels a slot can carry. Budget passband for offset, spread and filter transitions. |
 | **Copies per symbol `L`** | More copies add tones and airtime at the same FSK rate. Size them for received power, loss duration, diversity and deadline. |
 
-**Choose spacing for the channel, then set the tone rate.** Increase `C` to slow the tones on the same grid. At fixed power this collects more energy per tone. Faster phase variation can favor shorter observation windows, even inside a held tone. Change `j` to change the grid itself, for example to fit the same number of positions in a narrower passband. The reciprocal cell duration aligns positions with rectangular FFT bins. The power-of-two presets also let those cells use 512 samples at a correspondingly decimated rate where the passband permits. [Lattice and sample rates](../_ref/algorithms-matrixModem/fsk-design-study.md#3-lattice) · [Tone length comparisons](../_ref/algorithms-matrixModem/fsk-reconciliation.md#choosing-tone-length-and-power-constraints)
+Choose spacing for the channel, then set the tone rate. A slower rate on the same grid collects more energy per tone at fixed power. Faster phase variation can favor shorter observation windows, even inside a held tone. The reciprocal cell duration aligns positions with rectangular FFT bins. Where the passband permits, the spacing presets allow a 512-sample transform at the corresponding decimated rate. [Lattice and sample rates](../_ref/algorithms-matrixModem/fsk-design-study.md#3-lattice) · [Tone length comparisons](../_ref/algorithms-matrixModem/fsk-reconciliation.md#choosing-tone-length-and-power-constraints)
 
 Spacing measures adjacent grid positions. Successive tones can skip bins or repeat the same position. A wider-spaced placement pool at the same cell duration is also a candidate for strong spread. It gives up frequency choices in a fixed passband, so check the surviving codewords and receiver sensitivity for that pool. [Adjacent and spaced-bin comparisons](../_ref/algorithms-matrixModem/fsk-lattice-validity.md#adjacent-tones-under-diffuse-doppler)
 

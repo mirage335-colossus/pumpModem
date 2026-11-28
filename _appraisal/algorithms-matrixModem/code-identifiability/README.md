@@ -21,3 +21,22 @@ g++ -O2 -std=c++20 -fopenmp fixed_schedule.cpp -o /tmp/matrix-fixed-schedule
 ```
 
 Compare stdout with [theory.txt](theory.txt) and [fixed_schedule.txt](fixed_schedule.txt). The [research note](../../../_ref/algorithms-matrixModem/fsk-code-identifiability.md) explains the decision and its limits.
+
+## Interleaving example
+
+The [hop interleaving figure](hop-interleaving.svg) shows the seed-2 schedule. It uses the 16-position, two-copy fixture above, with two successive tone slots grouped as each modeled hop. Each row links the two copies of one coded symbol. The copies are spaced 1 to 29 hop starts apart. The fixed mask erases hops 8 through 23, inclusive.
+
+| Copies retained per coded symbol | Coded symbols |
+| ---: | ---: |
+| 0 | 7 |
+| 1 | 18 |
+| 2 | 7 |
+
+All 1,024 ten-bit words still produce distinct sequences across the 32 retained tone slots. This checks identifiability given known erasures and exact position observations. Sensitivity and thresholds depend on the receiver's noisy decisions, including cases where contaminated observations retain weight.
+
+After compiling from this directory with the command above, export the exact schedule and render the figure.
+
+```sh
+/tmp/matrix-fixed-schedule --interleaving-example > /tmp/matrix-interleaving-example.csv
+python3 plot_hop_interleaving.py hop-interleaving.svg < /tmp/matrix-interleaving-example.csv
+```
