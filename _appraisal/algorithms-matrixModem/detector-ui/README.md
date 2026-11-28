@@ -10,9 +10,9 @@ resizing, selection and whether the phase and boxes refer to the same
 observation as the receiver's score.
 
 The current source is the [native HF reference experiment](../block-reception/README.md#implementation-status).
-It uses a configured block/ordinal, surrogate schedules, a flat-path or
-phase-reset fixture with generated complex baseband, FHSS off, and a finite
-search. The experimental target opens no audio devices. Production Matrix
+It uses a configured block/ordinal, surrogate schedules, deterministic
+complex-baseband fixtures, FHSS off, and a finite search. The experimental
+target opens no audio devices. Production Matrix
 operating profiles, unknown-start acquisition, interoperable framing, field
 sensitivity and sustained service have separate qualification requirements.
 
@@ -33,27 +33,123 @@ cmake --build /tmp/matrix-detector-ui-build
 /tmp/matrix-detector-ui-build/matrix-detector-mockup
 ```
 
-`--scenario weak|phase-reset|quiet|missing|tx` selects the opening case.
-`--size 960x740` opens the minimum layout and `--evidence` opens the per-tone
-plane when available. Click a waterfall row to inspect the cell. Use Up and
-Down to move through cells while the plot has keyboard focus.
+The default opens the RX weak-tone fixture. `--scenario
+weak|phase-reset|quiet|missing` selects an RX fixture. `--scenario tx` opens
+Transmit preview with Full amplitude output. `--tx-modeled` opens
+the Transmit preview with the modeled receiver source. `--simulate` computes a
+complete modeled trace on a native background worker, then starts source-time
+playback. `--profile flat|moderate|stressed` selects its named channel profile.
+The default simulation profile is HF moderate. `--size 960x740` opens the
+minimum layout and `--evidence` opens the per-tone plane when available. Click
+a waterfall row to inspect the cell. Use Up and Down to move through cells
+while the plot has keyboard focus.
 
-## Replay dropdowns
+## Modes and dropdowns
+
+`Operating mode` selects `Receive fixture`, `Transmit preview`, or `Simulation
+(fastest)`. Receive fixture runs one deterministic input and search, selected
+with the `RX fixture` dropdown. Transmit preview and Simulation use a bounded
+continuous native trace. It contains two transmitted 10.24 s blocks followed
+by scored quiet blocks. The trace adds enough quiet blocks to include the
+configured delayed path tail and two scored quiet observations, within a
+four-to-seven-block bound. Simulation computes the bounded, complete trace on
+a native worker at full CPU speed. Playback speed controls only its display
+clock.
+
+In Transmit preview, `TX waterfall source` selects `Full amplitude output` or
+`Modeled receiver (real time)`. Full amplitude output is the default. It shows
+the emitted baseband waveform at unit peak complex amplitude against a
+configured virtual mean FFT noise-bin reference. Its score panel reports the
+native direct reference receiver's decision and evidence from a separate
+flat, noisy local receiver stream: the coherent `|Σz|²` rail when that route
+applies, while preserving per-tone fallback when that route decides. The
+emitted waveform pixels and receiver scores therefore have distinct source
+provenance. Full amplitude output does not apply the selected channel
+impairments.
+
+Modeled receiver applies the active channel profile to continuous input,
+including its declared oscillator offset and drift, arrival and sample-clock
+effects, delayed ray and Doppler separation where configured. A native worker
+computes the preview, then the window releases it on the source clock at 1×.
+`Real time` describes replay pacing. Simulation
+uses this modeled-receiver path. `Channel profile` is active in both trace
+modes.
+The current named profile values come from the
+native `settings_for()` implementation:
+
+| Profile | Block E/N₀ | Complex-sample noise variance | Oscillator offset | Oscillator drift | Arrival offset | Sample-clock error | Delayed ray | Ray Doppler separation |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Flat | 26 dB | 0.02 | 0 Hz | 0 Hz/s | 0 samples | 0 ppm | 0 ms | 0 Hz |
+| HF moderate | 26 dB | 0.05 | +0.015 Hz | +0.0002 Hz/s | +24 samples | +30 ppm | 2.5 ms | 1.5625 Hz |
+| HF stressed | 20 dB | 0.1 | +0.04 Hz | +0.001 Hz/s | −40 samples | −100 ppm | 6 ms | 6.25 Hz |
+
+Arrival is measured in 3,200-sample/s input samples. The Doppler value is the
+two-ray separation in this illustrative model, not RMS spread or a qualified
+Watterson profile. For Full amplitude output, the selected profile supplies
+the configured virtual noise reference. The emitted waveform stays at unit
+peak and its local receiver comparison uses the native direct reference
+receiver with seeded AWGN and the same virtual noise reference. The simulation
+derives block E/N₀ from that unity waveform and noise variance. Other profile
+impairments apply only to Modeled receiver. `Edit...` opens a custom copy of
+the selected profile with fields for nominal block E/N₀, receiver-noise
+reference in dBFS/bin, oscillator offset and drift, arrival adjustment in ms,
+sample-clock error in ppm, delayed-ray excess delay and ray Doppler separation.
+Save validates the complete settings snapshot. Invalid values leave it
+unchanged. In Full amplitude output, only the noise-reference field is enabled
+and used; channel-effect fields remain visible but disabled. The emitted
+waveform stays at unit peak. The displayed floor is an approximate
+normalization from the configured reference, not a measured live noise floor.
+Selecting a named profile restores its preset. These settings remain bounded
+experimental inputs, not live modem controls.
+
+Simulation defaults to `Fit to 3 seconds`, which replays the complete trace
+in three seconds after full-speed computation. Other choices are `Real time
+(1x)`, `2x`, `4x`, `0.5x`, and `0.25x`. Changing speed preserves source
+position. `Pause` freezes source time; `Play` resumes; `Replay` restarts a
+finished trace. The vertical history scrollbar selects rows in source time.
+Manual scroll holds the selected history location at row granularity.
+`Follow` resumes tracking the current playback tail. TX output marks can
+appear when their source samples are available. The modeled-receiver waterfall
+plane appears only after the full public block has arrived and the native
+receiver has produced its quantized FFT. TX marks and source IQ use their
+actual source sample times. Branch scores, phase and decisions appear only
+when the corresponding native search receipt is ready. The full simulation
+trace is precomputed, but playback does not reveal future samples or decisions
+early.
+
+The controls are conditional. `RX fixture` is active only in Receive fixture.
+`TX waterfall source` is active only in Transmit preview. `Channel profile`
+and `Edit...` are active in Simulation and Transmit preview. Playback speed is
+active after the Simulation trace is ready. Pause/Play and Follow are
+available during a trace when their action applies. Plane, track and phase
+choices affect presentation only.
 
 | Control | Choices | Effect |
 | --- | --- | --- |
-| **Replay case** | RX weak tones, RX phase resets, RX quiet input, RX missing input, TX local expectation | Run one seeded native reference fixture. TX shows scheduled marks from the locally generated signal and the local detector result. |
-| **Detector plane** | FFT bin power, Per-tone evidence | Switch the main plot between captured transform power and the per-tone branch's exact 0–15 evidence codes. The FFT follows the selected branch aperture. The evidence plane uses the per-tone winner's aperture. |
-| **Track** | Block decision or TX planned marks, Per-tone maximum, Coherent maximum | Follow the admitted word or inspect either branch's best candidate. An exploratory maximum is dotted and labelled by its cutoff status. Quiet starts with no track. TX opens on its planned marks and can inspect either actual local receiver branch. |
-| **Phase reference** | Corrected, Raw projection | Inspect the selected coherent candidate's phase with or without its keyed, timing and carrier corrections. The sum always corresponds to corrected contributions. TX planned marks show the keyed phase offset for the selected cell. |
+| **RX fixture** | RX weak tones, RX phase resets, RX quiet input, RX missing input | Available in Receive fixture. Run one seeded native reference fixture. TX expectation is selected by entering Transmit preview. |
+| **Detector plane** | Joint detector, FFT bin power, Per-tone evidence | Joint detector follows the native admitted route, showing coherent window evidence when it supports the decision and preserving per-tone fallback when that route decides. FFT power and exact 0–15 per-tone evidence remain selectable diagnostics. Per-tone evidence uses the winning energy aperture. |
+| **Track** | Automatic, Per-tone maximum, Coherent maximum | Automatic follows the admitted decision and can show local TX planned marks. An explicit branch maximum can inspect an alternate hypothesis, dotted and labelled with its cutoff status. Quiet has no track unless a branch maximum is selected. TX permits inspection of both local receiver branches. |
+| **Phase reference** | Corrected, Raw projection | Inspect phase with keyed, timing and carrier corrections or inspect the raw projection. The displayed sum always uses corrected contributions. An FFT view of planned TX marks can also show the selected cell's keyed phase offset. |
+| **TX waterfall source** | Full amplitude output, Modeled receiver (real time) | Active in Transmit preview. Full amplitude output is the default. Modeled receiver is prepared offline, then advances on its source clock at 1×. |
+| **Channel profile** | Flat, HF moderate, HF stressed, Custom | Active for Simulation and Transmit preview. Custom appears after Edit saves a validated settings copy. Parameter values appear in the source status and detail tooltip. |
+| **Replay speed** | Fit to 3 seconds, Real time (1x), 2x, 4x, 0.5x, 0.25x | Active for a completed Simulation trace. Speed changes preserve current source position. |
+
+The window also provides `Pause`/`Play`/`Replay`, `Follow`, and a vertical
+source-time history scrollbar. Manual scrolling suspends following until
+`Follow` is selected. These controls do not change detector execution.
 
 The evidence plane and coherent track use different statistics and can use
 different sample intervals. Picking the coherent track switches the plane to
 FFT bin power. Switching to per-tone evidence clears an explicit coherent
 track. The decision view suppresses an overlay when the current plane uses
 a different branch. In TX, per-tone evidence selects the local per-tone track.
-Missing observations disable the three display choices.
-Only the replay-case choice runs the scorer.
+Missing observations disable plane, track and phase choices. Selecting an RX
+case or entering a TX/Simulation mode triggers a native search. Display
+choices never re-score an observation. Corrected phase requires keyed coherent
+operands from a completed native score. Raw projection is the uncorrected phase view. Label it `Exploratory — below
+cutoff` when showing below-threshold candidates; it is not an independent
+decision or admission measurement. Missing observations disable phase because no signal
+projection exists.
 
 ## Geometry and data meanings
 
@@ -66,14 +162,32 @@ Only the replay-case choice runs the scorer.
 - **One detector waterfall.** The native 512-point FFT supplies 64 time
   rows, top to bottom, and 352 audio-grid columns. Bin `p` is
   `450 + 6.25p Hz` through 2643.75 Hz. A row is 160 ms and the block lasts
-  10.24 s. Label the actual coarse FFT start relative to the nominal public
-  block. The time axis is relative to the first aperture shown. Fine coherent
-  timing in this fixture is a phase correction of that coarse projection.
-- **Color.** FFT pixels are power in dB relative to the same row's in-band
-  median power, displayed with fixed endpoints −12 and +18 dB. That median
-  is a display reference and can change with interference or band occupancy.
-  It does not calibrate absolute level, receiver word confidence or SNR. The
-  energy plane uses the scorer's separate normalization and fixed 0–15 codes.
+  10.24 s. Label the selected FFT aperture start relative to the nominal
+  public block. During trace playback, the vertical axis uses source-time
+  coordinates from the beginning of the actual four-to-seven-block trace. The
+  Full amplitude output projection is the native FFT of the clean emitted samples. The
+  Modeled receiver projection comes from the native search's nominal coded FFT
+  aperture, using the actual input quantizer step to express its power on the
+  configured reference scale. It does not compute an extra receiver FFT for
+  display. Fine coherent timing in this fixture is a phase correction of its
+  selected coarse projection.
+- **Color.** A single-fixture FFT view displays power in dB relative to that
+  row's in-band median, with fixed endpoints −12 and +18 dB. This reference can
+  move with interference or band occupancy and does not calibrate absolute
+  level, word confidence or SNR. Trace FFTs instead use a fixed configured
+  virtual mean-noise reference. For unit-peak complex input its normalized
+  mean noise-bin power is `σ²/NFFT`, equivalent to `NFFT·σ²` against the
+  unnormalized FFT output. The source status shows the equivalent floor in
+  dBFS/bin. Full amplitude output shows the emitted waveform's actual FFT
+  power relative to this reference, so its tones appear above it without
+  per-row normalization. The Modeled receiver plane is derived from the
+  receiver's native quantized FFT using its exact quantizer step and the same
+  configured noise reference. The trace palette maps −12 to +18 dB above
+  the reference to the first 75% of the gradient and +18 to +73 dB to the rest.
+  The selected candidate bin's value appears numerically in the caption.
+  The energy plane uses the scorer's own
+  normalization and exact 0–15 codes. These simulated references are not
+  calibrated live input levels.
 - **Boxes.** The center represents the candidate's scored bin on its row.
   The outline has a minimum visible width on screen. The inspector gives the
   actual selected aperture width and code where applicable. Solid green is
@@ -81,6 +195,11 @@ Only the replay-case choice runs the scorer.
   planned mark, and amber identifies the selected cell. A box identifies
   a contribution to the word hypothesis. A tone need not produce an
   individually resolved peak.
+- **Joint detector rail.** Joint detector view groups each coherent window
+  and shows its native complex-sum power `|Σz|²` at the right edge in projection
+  code squared. Its color scale is −10 to +55 dB relative to one code squared.
+  Amber widths encode 0–15 contributions for the per-tone fallback. The rail
+  shares the temporal axis with the waterfall and uses its own evidence scale.
 - **Phase beside the plot.** For the current coherent window plot one
   wrapped phase angle per nonzero projection, in cell order. Dot size
   follows magnitude within that window. Select a cell to read its exact
@@ -88,72 +207,109 @@ Only the replay-case choice runs the scorer.
   complex tree sum with the cells that contributed to it, and show its I/Q,
   magnitude, angle, width and selected corrections. Angles of absent or
   zero-valued projections are unavailable. Small magnitudes can carry little
-  phase information. The corrected angle describes the searched fit.
+  phase information. The corrected angle describes the searched fit. Include
+  source block/ordinal, row time, tone index, selected aperture, carrier cycles
+  per block (frequency offset is cycles/block ÷ 10.24 s) and equivalent Hz,
+  and explicit validity flags for input, FFT,
+  energy, phase and score. Missing input has no valid spectrum or phase; a
+  quiet received block has valid observations and a scored below-cutoff result.
+  Every box, phase point and score refers to the same observation generation
+  and identifies planned TX, received data or an exploratory branch view.
 - **Decision.** Show both native branch maxima and their own frozen cutoffs.
   Indicate which branch admitted the word. The per-tone winner has priority
   when both pass. Use **Scored absence** for a completed below-cutoff search
-  and **Unscored** for a missing observation. The replay addresses one block
-  at a time. The live completion rule requires two consecutive full scored
-  absences after the last admitted block. Unscored input breaks that count.
+  and **Unscored** for a missing observation. A modeled active slot that
+  scores absent identifies the scheduled TX separately. The native
+  completion rule requires two consecutive full scored absences after the
+  last admitted block. Unscored input breaks that count. A missed word can
+  contribute one scored absence.
 
 The prototype captures bin power from the FFT already used by the native
-search. It also captures actual quantized energy evidence, complex operands,
-winning window sums and branch results. Changing either display plane or
-overlay does not compute a transform or re-score any observation.
+single-block reference search. It also captures actual quantized energy
+evidence, complex operands, winning window sums and branch results. In
+continuous traces, clean TX output has a separate emitted-waveform FFT.
+Modeled RX rows reuse the receiver's nominal coded FFT projection, with no
+second receiver transform. Changing the display plane or overlay does not
+compute another transform or re-score an observation.
 
 ## Controls for an integrated Matrix modem
 
-The reference profile is read-only. Its 6.25 Hz spacing, 160 ms cells,
+The HF reference experiment supplies seeds, detector cases and stress ideas;
+it does not provide a live profile or qualify this modeled channel. The
+reference profile is read-only. Its 6.25 Hz spacing, 160 ms cells,
 352 positions, 64 tones and no hopping are experimental settings.
 Offer product controls when a controller owns the corresponding supported
 setting and declares eligibility.
 
 | Proposed dropdown | Options when implemented | Apply boundary |
 | --- | --- | --- |
-| **Modem** | Matrix FSK alongside the existing modems | Shared application mode switch and session lifecycle. |
-| **Operating source** | Live audio, Simulation, and an explicit test loopback if supported | Start the selected service with a new configuration generation. Send and Listen follow ordinary actions. |
+| **Modem** | Matrix FSK alongside the existing modems | Reuse the shared modem radio/control and session lifecycle. |
+| **Operating source** | Live audio, Simulation, and an explicit test loopback if supported | Reuse shared Live/Simulation and eligible key/audio input/output radios/settings. Start the service with a new configuration generation. Send and Listen follow ordinary actions. |
 | **Profile** | Qualified named waveform profiles with compatible geometry and channel assumptions | Validate the whole setting for both peers before applying. Show spacing, tone hold, occupied band, repeats and hopping as profile facts. |
 | **Key** and **Audio input / output** | Validated loaded key choices and enumerated devices | Use existing shared key handling and negotiated device capabilities. |
 | **Calendar / link settings** | Qualified configured schedule and sideband choices, with numeric frequency/address where needed | Validate and apply together with profile and key. Preserve a stable public interpretation through the observation window. |
-| **Detector plane / Track / Phase reference / History** | The display choices above plus available live history lengths | Presentation state only. |
+| **Detector plane / Track / Phase reference / History** | The display choices above plus available live history lengths | Presentation state only; changing these must not narrow search hypotheses or alter detection. |
 
 Path loss, simulated transmit power, channel effects and Helper settings
 belong to the applicable simulation or research surfaces. Receiver search
 grid, cutoffs, worker budget and arithmetic follow the qualified profile and
-runtime policy. Display choices leave all configured hypotheses active.
+runtime policy. Profile, key and link/calendar settings apply together at an
+explicit session/configuration boundary after whole-profile validation, while
+preserving a stable public interpretation through the observation window.
+Display plane, track, phase and history apply immediately as presentation-only
+state. Neither these controls nor any low-level choice may silently remove
+configured detector hypotheses or change detection gates.
+In Live mode, reuse shared audio input/output selectors and show supported
+devices only. In Simulation, disable physical-device selectors unless an
+explicit test loopback needs them; expose simulation channel/seed controls.
+Disable key-dependent start actions until a valid key is selected. Apply
+calendar/profile changes atomically at a safe session boundary, with the
+active configuration generation visible in the inspector.
 [Original tentative options](../../matrixModem.md)
 · [FSK waveform and receiver specification](../../matrixModem-FSK.md)
 · [Application GUI control contract](../../../docs/gui-contract.md)
 
 ## Search service and native handoff
 
-The replay reports elapsed time for one native search with its snapshot
-observer and the duration of that input block. Live backlog is unavailable.
-For live keep-up diagnosis, export these quantities from the session using
-one observation generation and capture clock.
+The replay reports elapsed native per-block search time with its snapshot
+observer, block duration and receipt time. It does not measure live keep-up.
+A completed precomputed simulation has no live backlog verdict. For a live
+session, expose the following counters on one observation generation and
+monotonic capture clock; distinguish service time from arrival time and
+decision latency:
 
-- **Capture frontier.** End of the latest continuously available input,
-  capture time and any discontinuity. Distinguish sample loss from quantizer
-  erasures and from an observed quiet interval.
-- **Ready frontier.** End of the newest public block for which required
-  right-hand sample support has arrived. Measure ready, running and ordered
-  commit progress independently when workers can finish out of order.
-- **Ready backlog.** Public time between the ready and contiguous scored
-  frontiers, with ready/running counts and age of the oldest unfinished
-  block. Show captured but not yet ready input separately. Use capture and
-  decision timestamps to diagnose service rate and latency against arrivals.
-- **Display receipt.** Observation time, decision age, snapshot sequence
-  and coalesced display frames. A missing display update has its own
-  indication, independent of receive input drops or incomplete search.
+- **Input clock and capture frontier.** Monotonic acquisition time and sample
+  index for the end of continuously available input; report capture
+  discontinuities/sample drops. Distinguish missing samples from quantizer
+  erasures and from observed quiet.
+- **Received frontier.** Latest input sample received by the receiver, plus
+  captured-but-not-yet-consumed samples and their age.
+- **Searchable frontier.** Latest public block whose required right-hand
+  support has arrived. Keep this separate from received input because future
+  support can delay searchability.
+- **Scored/committed frontier.** Latest contiguous ordered public block with a
+  completed score/decision receipt. Report received, searchable and scored
+  frontiers as block index, source-time coordinate and capture time.
+- **Work remaining.** Ready, running and completed-out-of-order block counts;
+  oldest uncommitted block age; pending jobs and a bounded remaining-work
+  estimate where available. Keep work count separate from elapsed service time.
+- **Next deadline and latency.** Next required block/quiet-slot deadline,
+  capture-to-searchable delay, search service duration and capture-to-score
+  latency. Compare service with arrivals to diagnose receiver keep-up.
+- **Display versus receiver drops.** Snapshot sequence, display observation
+  time, decision age and coalesced/dropped display frames. Count receiver
+  input discontinuities and incomplete searches separately; a dropped GUI
+  refresh is not a receiver drop.
 
 Publish bounded immutable snapshots on the shared C++ application path.
 Capture the wanted detector plane and candidate operands where the receiver
 already owns them. Keep allocation and formatting off the audio callback,
 and transfer the selected planes with bounded, discardable ownership.
-Coalesce stale display frames when busy. Measure observer overhead against
-complete difficult service, including misses and quiet blocks, before
-enabling such telemetry by default. The renderer has no authority over
-search, branch calibration, admission, completion or the worker budget.
+Use a bounded post-score observer and capped display payloads; coalesce stale
+frames when busy. Measure observer overhead against complete difficult
+service, including misses and quiet blocks, before enabling telemetry by
+default. The renderer has no authority over search, branch calibration,
+admission, completion, detector coverage or the worker budget.
 
 Use the existing shared control declarations, presentation state and opaque
 bitmap boundary so the FLTK and Rev frontends agree on the observation,
@@ -170,22 +326,35 @@ ctest --test-dir /tmp/matrix-detector-ui-build --output-on-failure
 xvfb-run -a /tmp/matrix-detector-ui-build/matrix-detector-mockup --check-ui
 ```
 
-Use the headless replay test for the weak coherent admission, phase-reset
-per-tone admission, scored quiet, missing input and TX expectation. The native
-widget smoke checks dropdown transitions, phase availability, resizing and
-score immutability across display changes. Inspect the default and 960×740
-layouts with a native display. Capture the window named
-`Matrix FSK detector mockup` at 1280×850 for the [reference image](reference.png).
-An X11 capture command is `import -window 'Matrix FSK detector mockup' /tmp/matrix-detector.png`.
-The timing readout varies by run and host.
+The Release build passed the five reference replay cases, native simulation,
+and source-time playback checks. Simulation checks preserved the unity
+source peak, frequency/phase through fractional timing at the center and
+both band edges, receipt order, and two full post-tail blocks in a seven-block
+custom trace. An isolated-effect probe changed each configured channel
+parameter individually and verified that all seven changes affected the
+modeled receiver plane. The original `--format-example` and `--timing-checks`
+outputs matched `ed0628ae` byte for byte.
 
-The Release build passed all five replay cases, exact coherent tree-sum
-checks, selected energy-plane checks, and alignment of all 64 local TX
-FFT peaks. A separate bounded probe matched both branch scores, winning
-words and the joint decision with and without the observer. The existing
-`--format-example` and `--timing-checks` outputs matched baseline
-`1cafffd3` byte for byte. Native Xvfb checks passed at 1280×850 and
-960×740, including selection of the local TX coherent maximum.
+The native Xvfb check exercised RX and both TX sources, score availability,
+accelerated playback, custom apply and left history controls. The default
+replay took about 3.04 s including display refresh. Visual checks covered
+1280×850 and 960×740. A native pointer drag scrolled to the opening block
+after replay. The channel dialog rejected non-numeric input, accepted Cancel,
+and saved a signed custom RF offset of +0.03125 Hz. The final settings line
+reported the applied value.
+
+| Modeled profile | Native decisions in public block order |
+| --- | --- |
+| Flat | 173, 173, absent, absent with closure |
+| HF moderate | 173, 173, absent, absent with closure, absent |
+| HF stressed | 173, active slot scored absent, absent with closure, absent |
+
+These are deterministic cases on the same configured surrogate schedule
+and seeded noise. The stressed trace demonstrates that scored closure
+can occur despite an unrecovered word. Its matched earlier linear
+interpolation lost both active words. The analytic sampler corrects the
+timing model and preserves the frozen native decision rule.
+[Timing and detector-display research](../../../_ref/algorithms-matrixModem/fsk-detector-display.md#fractional-timing-and-apparent-fading)
 
 The replay uses the full-precision branch cutoffs 5.4825679756065577 and
 12.971312488796894. The original calibration used order statistic 398 of
@@ -200,15 +369,15 @@ a separate provisional target of 10⁻⁴ per quiet block.
 | Phase resets | Seed `0x3ab067`, row 2, ordinal 1, 18 dB | Word 306 by per-tone admission. Per-tone 6.930, coherent 10.652. |
 | Quiet input | Gaussian complex noise, seed `0x129e1f`, ordinal 0 | Scored absence. Per-tone 4.574, coherent 10.745. |
 | Missing input | No samples | Unscored. |
-| TX local expectation | Flat local path with seeded noise, seed `0x4d4154524958`, ordinal 0, 40 dB | Planned word 173 and a matching local receiver admission. |
+| Pinned TX replay | Flat local path with seeded noise, seed `0x4d4154524958`, ordinal 0, 40 dB | Planned word 173 and a matching local receiver admission. |
 
 All run on the configured surrogate schedule family `0xaa6218f2`. The two
 18 dB cases were selected to demonstrate different branch outcomes. They
 are reproducible fixtures and supply no independent reception-rate estimate.
 
-The [RX reference image](reference.png) and [TX reference image](transmit-reference.png)
-serve as layout targets while this prototype remains the native integration
-handoff. Refresh them when the agreed layout or data meaning changes.
+The 1280×850 [RX](reference.png), [TX](transmit-reference.png), and
+[scrolled simulation](simulation-reference.png) images record the native
+layout. Refresh them when the agreed layout or data meaning changes.
 The replay provides no receiver throughput claim, and the
 retained [Matrix calibration](../../../_ref/algorithms-matrixModem/fsk-presence-calibration.md)
 depends on its measured input and search bank. The separate

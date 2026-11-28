@@ -1,19 +1,28 @@
 #include "replay.hpp"
+#include "playback.hpp"
+#include "channel-dialog.hpp"
 
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
+#include <FL/Fl_Button.H>
 #include <FL/Fl_Choice.H>
 #include <FL/Fl_Double_Window.H>
+#include <FL/Fl_Scrollbar.H>
 #include <FL/fl_draw.H>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -42,6 +51,11 @@ const Fl_Color amber = fl_rgb_color(255, 213, 137);
 
 struct Rect { int x, y, w, h; };
 using Rgb = std::array<unsigned char, 3>;
+enum class DetectorPlane { Joint, Fft, Energy };
+
+double clock_seconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 template <class... Args>
 std::string format(const char* spec, Args... args) {
@@ -115,45 +129,137 @@ public:
     DetectorView(int x, int y, int w, int h) : Fl_Widget(x, y, w, h) {}
 
     void show_snapshot(const Snapshot& snapshot) {
+        trace_ = nullptr;
         snapshot_ = &snapshot;
         selected_tone_ = 23;
-        evidence_ = raw_phase_ = false;
-        track_choice_ = 0;
-        redraw();
+        selected_row_ = selected_tone_;
+        first_row_ = 0;
+        reached_rows_ = snapshot.has_spectrum ? tone_count : 0;
+        manual_cell_ = false;
     }
 
-    void show_options(bool evidence, int track_choice, bool raw_phase) {
-        evidence_ = evidence;
+    void show_frame(const Trace& trace, std::size_t first, std::size_t reached, double source_seconds) {
+        if (trace_ != &trace) manual_cell_ = false;
+        trace_ = &trace;
+        first_row_ = first;
+        reached_rows_ = reached;
+        source_seconds_ = source_seconds;
+        const std::size_t end = std::min(first_row_ + tone_count, reached_rows_);
+        if (!manual_cell_ || selected_row_ < first_row_ || selected_row_ >= end) {
+            manual_cell_ = false;
+            selected_row_ = end > first_row_ ? end - 1 : first_row_;
+            for (std::size_t row = end; row > first_row_; --row) {
+                if (cell(row - 1).scored) {
+                    selected_row_ = row - 1;
+                    break;
+                }
+            }
+        }
+        inspect_selected();
+    }
+
+    void show_options(DetectorPlane plane, int track_choice, bool raw_phase) {
+        plane_ = plane;
         track_choice_ = track_choice;
         raw_phase_ = raw_phase;
         redraw();
     }
 
     TrackKind track() const {
-        if (track_choice_ == 1 && snapshot_->per_tone_available) return TrackKind::PerToneWinner;
-        if (track_choice_ == 2 && snapshot_->coherent_available) return TrackKind::CoherentWinner;
-        if (snapshot_->has_tx) return TrackKind::TransmitTruth;
-        if (evidence_ && snapshot_->display_track != TrackKind::PerToneWinner) return TrackKind::None;
-        return snapshot_->display_track;
+        return track_for(cell(selected_row_));
+    }
+
+    bool phase_available() const {
+        return snapshot_ && snapshot_->has_coherent && phase_track(cell(selected_row_));
+    }
+
+    bool score_available() const {
+        return snapshot_ && snapshot_->has_spectrum;
+    }
+
+    Rect history_rect() const {
+        return {x() + 9, y() + scope_height + gap + 62, 15,
+                h() - scope_height - gap - 129};
     }
 
 private:
     static constexpr std::size_t tone_values = tone_count;
+    static constexpr int scope_height = 112;
+    static constexpr int gap = 14;
+    struct Cell {
+        const Snapshot* detector{};
+        const TraceBlock* block{};
+        std::size_t tone{};
+        bool scored{};
+    };
+
     const Snapshot* snapshot_{};
+    const Trace* trace_{};
     std::vector<Rgb> pixels_;
     std::size_t selected_tone_ = 23;
-    bool evidence_{};
+    std::size_t selected_row_ = 23;
+    std::size_t first_row_{};
+    std::size_t reached_rows_{};
+    double source_seconds_{};
+    bool manual_cell_{};
+    DetectorPlane plane_{DetectorPlane::Joint};
     bool raw_phase_{};
     int track_choice_{};
     Rect heat_{};
 
+    Cell cell(std::size_t row) const {
+        if (row >= reached_rows_) return {};
+        if (!trace_) return {snapshot_, nullptr, row, snapshot_ && snapshot_->has_spectrum};
+        const auto& block = trace_->blocks[row / tone_count];
+        return {&block.detector, &block, row % tone_count, source_seconds_ >= block.score_ready_seconds};
+    }
+
+    void inspect_selected() {
+        const auto selected = cell(selected_row_);
+        snapshot_ = selected.scored ? selected.detector : nullptr;
+        selected_tone_ = selected.tone;
+    }
+
+    bool full_output() const {
+        return trace_ && trace_->source == TransmissionSource::FullOutput;
+    }
+
+    static Decision reception(const Snapshot& data) {
+        return data.has_tx ? data.loopback_decision : data.decision;
+    }
+
+    static int received_word(const Snapshot& data) {
+        return data.has_tx ? data.loopback_word : data.winning_word;
+    }
+
+    static bool coherent_support(const Snapshot& data) {
+        return received_word(data) >= 0 && received_word(data) == data.coherent_word
+            && data.coherent_available && data.coherent_score > data.cutoff_coherent;
+    }
+
+    TrackKind track_for(Cell value) const {
+        if (!value.detector) return TrackKind::None;
+        const auto& data = *value.detector;
+        if (track_choice_ == 0 && data.has_tx) return TrackKind::TransmitTruth;
+        if (!value.scored) return TrackKind::None;
+        if (track_choice_ == 1 && data.per_tone_available) return TrackKind::PerToneWinner;
+        if (track_choice_ == 2 && data.coherent_available) return TrackKind::CoherentWinner;
+        if (plane_ == DetectorPlane::Energy)
+            return data.display_track == TrackKind::PerToneWinner ? data.display_track : TrackKind::None;
+        if (plane_ == DetectorPlane::Joint && coherent_support(data)) return TrackKind::CoherentWinner;
+        return data.display_track;
+    }
+
+    bool phase_track(Cell value) const {
+        return value.scored && value.detector->has_coherent
+            && (track_for(value) == TrackKind::CoherentWinner
+                || (plane_ == DetectorPlane::Joint && track_for(value) == TrackKind::TransmitTruth));
+    }
+
     void draw() override {
-        if (!snapshot_) return;
-        constexpr int scope_h = 138;
-        constexpr int gap = 16;
         constexpr int side_w = 328;
-        const Rect scope{x(), y(), w(), scope_h};
-        const Rect detector{x(), y() + scope_h + gap, w() - gap - side_w, h() - scope_h - gap};
+        const Rect scope{x(), y(), w(), scope_height};
+        const Rect detector{x(), y() + scope_height + gap, w() - gap - side_w, h() - scope_height - gap};
         const Rect inspector{x() + w() - side_w, detector.y, side_w, detector.h};
         draw_scope(scope);
         draw_detector(detector);
@@ -165,26 +271,36 @@ private:
             redraw();
             return 1;
         }
-        if (!snapshot_ || !snapshot_->has_spectrum) return Fl_Widget::handle(event);
+        if (!reached_rows_) return Fl_Widget::handle(event);
         if (event == FL_PUSH && Fl::event_inside(heat_.x, heat_.y, heat_.w, heat_.h)) {
             take_focus();
-            selected_tone_ = std::min(tone_values - 1,
+            const auto row = first_row_ + std::min(tone_values - 1,
                 std::size_t((Fl::event_y() - heat_.y) * tone_values / heat_.h));
+            if (row >= reached_rows_) return 1;
+            selected_row_ = row;
+            manual_cell_ = true;
+            if (trace_) inspect_selected();
+            else selected_tone_ = row;
             redraw();
+            do_callback();
             return 1;
         }
         if (event == FL_KEYDOWN) {
             switch (Fl::event_key()) {
             case FL_Up:
-                if (selected_tone_ > 0) --selected_tone_;
+                if (selected_row_ > first_row_) --selected_row_;
                 break;
             case FL_Down:
-                selected_tone_ = std::min(tone_values - 1, selected_tone_ + 1);
+                selected_row_ = std::min(std::min(first_row_ + tone_count, reached_rows_) - 1, selected_row_ + 1);
                 break;
             default:
                 return Fl_Widget::handle(event);
             }
+            manual_cell_ = true;
+            if (trace_) inspect_selected();
+            else selected_tone_ = selected_row_;
             redraw();
+            do_callback();
             return 1;
         }
         return Fl_Widget::handle(event);
@@ -193,8 +309,9 @@ private:
     void draw_scope(Rect area) const {
         card(area);
         text("Detector input scope", area.x + 16, area.y + 22, title, 15, FL_HELVETICA_BOLD);
-        const auto erasures = std::count(snapshot_->input_erased.begin(), snapshot_->input_erased.end(), 1);
-        right_text(snapshot_->has_input
+        const bool has_input = snapshot_ && snapshot_->has_input;
+        const auto erasures = has_input ? std::count(snapshot_->input_erased.begin(), snapshot_->input_erased.end(), 1) : 0;
+        right_text(has_input
                        ? format("Baseband I codes  |  3.2 ksample/s  |  nominal cell 1  |  %td erased", erasures)
                        : "Baseband I codes  |  3.2 ksample/s  |  nominal cell 1",
                    area.x + area.w - 16, area.y + 22);
@@ -211,8 +328,8 @@ private:
         text("+7", area.x + 20, scope.y + 5, muted, 11);
         text("0", area.x + 25, zero + 4, muted, 11);
         text("-7", area.x + 21, scope.y + scope.h, muted, 11);
-        if (!snapshot_->has_input) {
-            text("Input unavailable", scope.x + 16, zero - 8, amber);
+        if (!has_input) {
+            text(trace_ ? "Waiting for detector input receipt" : "Input unavailable", scope.x + 16, zero - 8, amber);
             return;
         }
         bool in_trace = false;
@@ -235,69 +352,82 @@ private:
         if (in_trace) fl_end_line();
     }
 
-    const std::array<float, grid_size>& spectrum() const {
-        if (track() == TrackKind::PerToneWinner && snapshot_->has_energy_spectrum)
-            return snapshot_->energy_spectrum_db;
-        if (track() == TrackKind::CoherentWinner && snapshot_->has_coherent_spectrum)
-            return snapshot_->coherent_spectrum_db;
-        return snapshot_->nominal_spectrum_db;
+    static const std::array<float, grid_size>& spectrum(const Snapshot& data, TrackKind track) {
+        if (track == TrackKind::PerToneWinner && data.has_energy_spectrum) return data.energy_spectrum_db;
+        if (track == TrackKind::CoherentWinner && data.has_coherent_spectrum) return data.coherent_spectrum_db;
+        return data.nominal_spectrum_db;
     }
 
-    const std::array<std::int16_t, tone_count>* positions() const {
-        switch (track()) {
-        case TrackKind::TransmitTruth: return &snapshot_->tx_position;
-        case TrackKind::PerToneWinner: return &snapshot_->energy_position;
-        case TrackKind::CoherentWinner: return &snapshot_->coherent_position;
+    const std::array<std::int16_t, tone_count>* positions(Cell value) const {
+        switch (track_for(value)) {
+        case TrackKind::TransmitTruth: return &value.detector->tx_position;
+        case TrackKind::PerToneWinner: return &value.detector->energy_position;
+        case TrackKind::CoherentWinner: return &value.detector->coherent_position;
         case TrackKind::None: return nullptr;
         }
         return nullptr;
     }
 
-    int aperture_start() const {
-        if (evidence_ || track() == TrackKind::PerToneWinner) return snapshot_->energy_time_samples;
-        if (track() == TrackKind::CoherentWinner) return snapshot_->coherent_coarse_time_samples;
-        return 0;
-    }
-
-    bool admitted_track() const {
-        const auto decision = snapshot_->has_tx ? snapshot_->loopback_decision : snapshot_->decision;
-        return (decision == Decision::PerToneAccepted && track() == TrackKind::PerToneWinner)
-            || (decision == Decision::CoherentAccepted && track() == TrackKind::CoherentWinner);
+    static bool admitted(TrackKind kind, const Snapshot& data) {
+        const auto decision = reception(data);
+        return (decision == Decision::PerToneAccepted && kind == TrackKind::PerToneWinner)
+            || (decision == Decision::CoherentAccepted && kind == TrackKind::CoherentWinner);
     }
 
     std::string track_label() const {
-        if (track() == TrackKind::TransmitTruth) return "TX planned marks";
-        if (track() == TrackKind::None) return "No selected track";
-        if (admitted_track()) return snapshot_->has_tx ? "Local admitted track" : "Admitted track";
-        const bool per_tone = track() == TrackKind::PerToneWinner;
-        const bool passed = per_tone ? snapshot_->per_tone_score > snapshot_->cutoff_per_tone
-                                     : snapshot_->coherent_score > snapshot_->cutoff_coherent;
-        return passed ? "Alternate passing maximum" : "Below-cutoff candidate";
+        const Cell selected = cell(selected_row_);
+        const auto kind = track_for(selected);
+        if (kind == TrackKind::TransmitTruth) return "TX planned marks";
+        if (!selected.scored) return {};
+        const auto& data = *selected.detector;
+        if (kind == TrackKind::None) return "No selected track";
+        if (admitted(kind, data)) return "Admitted track";
+        if (kind == TrackKind::CoherentWinner && coherent_support(data)) return "Coherent support";
+        const bool passed = kind == TrackKind::PerToneWinner
+            ? data.per_tone_score > data.cutoff_per_tone : data.coherent_score > data.cutoff_coherent;
+        return passed ? "Alternate passing candidate" : "Below-cutoff candidate";
     }
 
     void draw_detector(Rect area) {
         card(area);
         text("Detector waterfall", area.x + 16, area.y + 24, title, 16, FL_HELVETICA_BOLD);
-        right_text(track_label(), area.x + area.w - 16, area.y + 24,
-                   admitted_track() ? green : blue);
-        const double offset_ms = aperture_start() * 1000. / sample_rate_hz;
-        const bool available = evidence_ ? snapshot_->has_energy : snapshot_->has_spectrum;
-        std::string caption = "No aperture evaluated";
-        if (available)
-            caption = evidence_
-                ? format("Per-tone evidence  |  %u-bin aperture  |  FFT at %+.0f ms",
-                         snapshot_->energy_aperture_width_bins, offset_ms)
-                : format("Native FFT bin power  |  aperture at %+.0f ms from nominal", offset_ms);
+        right_text(track_label(), area.x + area.w - 16, area.y + 24, blue);
+        const bool available = reached_rows_ > 0;
+        std::string caption = trace_ ? "Waiting for the first aperture" : "No aperture evaluated";
+        if (available && plane_ == DetectorPlane::Energy) {
+            caption = "Native per-tone evidence";
+            if (snapshot_) caption += format("  |  Selected %u-bin aperture", snapshot_->energy_aperture_width_bins);
+        } else if (available && trace_) {
+            caption = full_output() ? "Emitted full-scale output  |  Receiver reference"
+                                     : "Modeled detector FFT  |  Configured noise reference";
+            const auto selected = cell(selected_row_);
+            if (const auto* marks = positions(selected)) {
+                const int position = (*marks)[selected.tone];
+                if (selected.block && position >= 0 && position < int(position_count)) {
+                    const auto& power = full_output() ? selected.block->tx_power_above_noise_db
+                                                      : selected.block->receiver_power_above_noise_db;
+                    caption += format("  |  Bin %+.1f dB", power[selected.tone * position_count + position]);
+                }
+            }
+        } else if (available) {
+            int offset = 0;
+            if (track() == TrackKind::PerToneWinner) offset = snapshot_->energy_time_samples;
+            if (track() == TrackKind::CoherentWinner) offset = snapshot_->coherent_coarse_time_samples;
+            caption = format("Native FFT bin power  |  aperture at %+.0f ms from nominal",
+                             offset * 1000. / sample_rate_hz);
+        }
         text(caption, area.x + 16, area.y + 45);
 
-        heat_ = {area.x + 56, area.y + 62, area.w - 74, area.h - 129};
+        const int margin = trace_ ? 76 : 56;
+        heat_ = {area.x + margin, area.y + 62, area.w - margin - 54, area.h - 129};
         if (available) {
             draw_heat();
-            draw_track();
+            draw_tracks();
         } else {
             fl_color(background);
             fl_rectf(heat_.x, heat_.y, heat_.w, heat_.h);
-            text("Detector data unavailable", heat_.x + 13, heat_.y + 26, amber);
+            text(trace_ ? "Source time starts at 0 s" : "Detector data unavailable",
+                 heat_.x + 13, heat_.y + 26, amber);
         }
         fl_color(Fl::focus() == this ? blue : border_color);
         fl_rect(heat_.x, heat_.y, heat_.w, heat_.h);
@@ -305,18 +435,38 @@ private:
         draw_legend(area, available);
     }
 
+    static double fixed_power_color(double db) {
+        if (!std::isfinite(db)) return 0.;
+        if (db <= 18.) return .75 * std::clamp((db + 12.) / 30., 0., 1.);
+        return .75 + .25 * std::clamp((db - 18.) / 55., 0., 1.);
+    }
+
     void draw_heat() {
         pixels_.resize(std::size_t(heat_.w) * heat_.h);
-        const auto& bins = spectrum();
         for (int y = 0; y < heat_.h; ++y) {
-            const auto row = std::min(tone_values - 1, std::size_t(y) * tone_values / heat_.h);
+            const auto row = std::size_t(y) * tone_values / heat_.h;
+            const auto value = cell(first_row_ + row);
+            const float* bins = nullptr;
+            const std::uint8_t* energy = nullptr;
+            if (value.detector) {
+                if (plane_ == DetectorPlane::Energy) {
+                    if (value.scored && value.detector->has_energy) energy = value.detector->energy_evidence.data();
+                } else if (value.block && (full_output() || value.scored)) {
+                    bins = (full_output() ? value.block->tx_power_above_noise_db
+                                          : value.block->receiver_power_above_noise_db).data();
+                } else if (!value.block) bins = spectrum(*value.detector, track_for(value)).data();
+            }
             for (int x = 0; x < heat_.w; ++x) {
-                const auto pos = std::min(position_count - 1, std::size_t(x) * position_count / heat_.w);
-                const std::size_t index = row * position_count + pos;
-                const double db = bins[index];
-                const double unit = evidence_ ? snapshot_->energy_evidence[index] / 15.
-                    : (std::isfinite(db) ? (db + 12.) / 30. : 0.);
-                pixels_[std::size_t(y) * heat_.w + x] = heat_color(unit);
+                const auto pos = std::size_t(x) * position_count / heat_.w;
+                const std::size_t index = value.tone * position_count + pos;
+                Rgb color{13, 21, 30};
+                if (energy) color = heat_color(energy[index] / 15.);
+                if (bins) {
+                    const double db = bins[index];
+                    color = heat_color(value.block ? fixed_power_color(db)
+                        : (std::isfinite(db) ? (db + 12.) / 30. : 0.));
+                }
+                pixels_[std::size_t(y) * heat_.w + x] = color;
             }
         }
         static_assert(sizeof(Rgb) == 3);
@@ -327,38 +477,78 @@ private:
         return heat_.y + static_cast<int>((row * heat_.h + tone_values - 1) / tone_values);
     }
 
-    void draw_track() const {
-        if (track() == TrackKind::CoherentWinner && snapshot_->window_width_tones > 0) {
-            const auto width = snapshot_->window_width_tones;
-            const auto start = selected_tone_ / width * width;
-            const int top = row_y(start);
-            const int bottom = row_y(std::min(tone_values, start + width)) - 1;
-            line(heat_.x - 6, top, heat_.x - 6, bottom, blue);
-            line(heat_.x - 6, top, heat_.x - 1, top, blue);
-            line(heat_.x - 6, bottom, heat_.x - 1, bottom, blue);
-        }
-        const int row_center = (row_y(selected_tone_) + row_y(selected_tone_ + 1)) / 2;
-        line(heat_.x, row_center, heat_.x + heat_.w - 1, row_center, border_color);
-        const auto* marks = positions();
-        if (!marks) return;
-        const auto regular_color = admitted_track() ? green : blue;
-        const bool provisional = track() != TrackKind::TransmitTruth && !admitted_track();
+    void draw_tracks() const {
         fl_push_clip(heat_.x, heat_.y, heat_.w, heat_.h);
         for (std::size_t row = 0; row < tone_values; ++row) {
-            const int position = (*marks)[row];
+            const auto absolute = first_row_ + row;
+            const auto value = cell(absolute);
+            const auto* marks = positions(value);
+            const int top = row_y(row);
+            if (absolute == selected_row_ && value.detector) {
+                const int center_y = (top + row_y(row + 1)) / 2;
+                line(heat_.x, center_y, heat_.x + heat_.w - 1, center_y, border_color);
+            }
+            if (!marks) continue;
+            const int position = (*marks)[value.tone];
             if (position < 0 || position >= static_cast<int>(position_count)) continue;
             const int center = heat_.x + (position * 2 + 1) * heat_.w / (2 * int(position_count));
-            const int top = row_y(row);
             const int height = std::max(3, row_y(row + 1) - top);
-            const auto color = row == selected_tone_ ? amber : regular_color;
-            const int aperture = track() == TrackKind::PerToneWinner ? snapshot_->energy_aperture_width_bins : 1;
+            const auto kind = track_for(value);
+            const auto& data = *value.detector;
+            const bool accepted = value.scored && (admitted(kind, data)
+                || (kind == TrackKind::CoherentWinner && coherent_support(data)));
+            const auto color = absolute == selected_row_ ? amber : (accepted ? green : blue);
+            const int aperture = kind == TrackKind::PerToneWinner ? data.energy_aperture_width_bins : 1;
             const int box_width = std::max(7, (aperture * heat_.w + int(position_count) - 1) / int(position_count));
-            if (provisional) fl_line_style(FL_DOT);
+            if (kind != TrackKind::TransmitTruth && !accepted) fl_line_style(FL_DOT);
             fl_color(color);
             fl_rect(center - box_width / 2, top, box_width, height);
             fl_line_style(0);
         }
         fl_pop_clip();
+        if (plane_ == DetectorPlane::Joint || track_choice_ == 2) draw_receipts();
+    }
+
+    void draw_receipts() const {
+        const int x = heat_.x + heat_.w + 8;
+        const int w = 26;
+        text("Sum", x, heat_.y - 8, muted, 11);
+        fl_color(border_color);
+        fl_rect(x, heat_.y, w, heat_.h);
+        std::size_t row = 0;
+        while (row < tone_values) {
+            const auto value = cell(first_row_ + row);
+            if (!value.scored) {
+                ++row;
+                continue;
+            }
+            const auto& data = *value.detector;
+            if (phase_track(value) && data.window_width_tones) {
+                const auto sum = data.coherent_window_sum[value.tone];
+                const double power = double(sum.i) * sum.i + double(sum.q) * sum.q;
+                const auto rgb = heat_color(power > 0 ? (10. * std::log10(power) + 10.) / 65. : 0.);
+                const std::size_t extent = data.window_width_tones - value.tone % data.window_width_tones;
+                const std::size_t end = std::min(tone_values, row + extent);
+                fl_color(fl_rgb_color(rgb[0], rgb[1], rgb[2]));
+                fl_rectf(x + 1, row_y(row) + 1, w - 2, std::max(1, row_y(end) - row_y(row) - 2));
+                if (selected_row_ >= first_row_ + row && selected_row_ < first_row_ + end) {
+                    fl_color(amber);
+                    fl_rect(x, row_y(row), w, row_y(end) - row_y(row));
+                }
+                row = end;
+            } else {
+                if (track_for(value) == TrackKind::PerToneWinner) {
+                    const int position = data.energy_position[value.tone];
+                    if (position >= 0 && position < int(position_count)) {
+                        const auto code = data.energy_evidence[value.tone * position_count + position];
+                        const auto width = 1 + code * (w - 3) / 15;
+                        fl_color(amber);
+                        fl_rectf(x + 1, row_y(row) + 1, width, std::max(1, row_y(row + 1) - row_y(row) - 2));
+                    }
+                }
+                ++row;
+            }
+        }
     }
 
     void draw_axes() const {
@@ -376,11 +566,11 @@ private:
         for (auto row : time_ticks) {
             const int y_tick = row_y(row);
             line(heat_.x - 4, y_tick, heat_.x, y_tick, muted);
-            const double t = row * tone_duration_seconds;
+            const double t = (first_row_ + row) * tone_duration_seconds;
             right_text(format("%.2f", t), heat_.x - 10, y_tick + 4, muted, 11);
         }
         text("s", heat_.x - 42, heat_.y - 9, muted, 11);
-        text("Time from aperture start", heat_.x, heat_.y + heat_.h + 34, muted, 11);
+        text(trace_ ? "Source time (s)" : "Time from aperture start", heat_.x, heat_.y + heat_.h + 34, muted, 11);
         right_text("Audio-grid frequency (Hz)", heat_.x + heat_.w, heat_.y + heat_.h + 34, muted, 11);
     }
 
@@ -393,18 +583,30 @@ private:
             const auto color = heat_color(dx / double(width - 1));
             line(x + dx, y - 8, x + dx, y, fl_rgb_color(color[0], color[1], color[2]));
         }
-        text(evidence_ ? "0 to 15 evidence code" : "-12 to +18 dB vs row median",
+        text(plane_ == DetectorPlane::Energy ? "0 to 15 evidence code"
+             : trace_ ? format("dB vs %.1f dBFS/bin noise", trace_->noise_floor_bin_dbfs)
+                      : "-12 to +18 dB vs row median",
              x + width + 8, y, muted, 11);
-        right_text("64 cells  |  160 ms each", area.x + area.w - 16, y, muted, 11);
+        right_text(plane_ == DetectorPlane::Joint ? "Sum power (codes^2) or per-tone code" : "64 cells  |  160 ms each",
+                   area.x + area.w - 16, y, muted, 11);
     }
 
     void draw_inspector(Rect area) const {
         card(area);
-        const auto& data = *snapshot_;
         const int left = area.x + 16;
         const int right = area.x + area.w - 16;
         const int top = area.y;
         text("Block decision", left, top + 24, title, 16, FL_HELVETICA_BOLD);
+        if (!snapshot_) {
+            const auto selected = cell(selected_row_);
+            text(selected.detector ? "Awaiting native score" : "Awaiting input", left, top + 49, amber, 16);
+            if (selected.block)
+                text(format("Block %zu  |  receipt at %.2f s", selected_row_ / tone_count + 1,
+                            selected.block->score_ready_seconds), left, top + 74);
+            draw_service(area);
+            return;
+        }
+        const auto& data = *snapshot_;
         if (data.has_spectrum) right_text("Nominal 1% per block", right, top + 24, muted, 11);
         const bool accepted = data.decision == Decision::CoherentAccepted
                               || data.decision == Decision::PerToneAccepted;
@@ -412,30 +614,51 @@ private:
         text(accepted ? label + format("  %03d", data.winning_word) : label,
              left, top + 49, accepted ? green : (data.decision == Decision::Unscored ? amber : blue),
              16, FL_HELVETICA_BOLD);
-        const int branch_top = data.has_tx ? top + 94 : top + 74;
+        const auto selected = cell(selected_row_);
+        const bool model_miss = selected.block && selected.block->transmitted
+            && data.decision == Decision::ScoredAbsent;
+        const int branch_top = data.has_tx || model_miss ? top + 94 : top + 74;
         if (data.has_tx)
             text(format("Local detector: %s %03d", decision_label(data.loopback_decision).c_str(), data.loopback_word),
                  left, top + 73);
+        else if (model_miss)
+            text("TX schedule active  |  receiver missed word", left, top + 73, amber, 12);
         draw_score("Per-tone", data.per_tone_available, data.per_tone_score, data.cutoff_per_tone,
                    left, right, branch_top);
         draw_score("Coherent", data.coherent_available, data.coherent_score, data.cutoff_coherent,
                    left, right, branch_top + 20);
         line(left, branch_top + 31, right, branch_top + 31, border_color);
 
-        const bool coherent = track() == TrackKind::CoherentWinner && data.has_coherent
-            && data.window_width_tones != 0;
+        const bool coherent = phase_available() && data.window_width_tones != 0;
         if (coherent) draw_phase(area, branch_top + 54);
         else draw_other_selection(area, branch_top + 54);
+        draw_service(area);
+    }
 
-        const int service_y = top + area.h - 65;
+    void draw_service(Rect area) const {
+        const int left = area.x + 16;
+        const int right = area.x + area.w - 16;
+        const int service_y = area.y + area.h - 65;
         line(left, service_y - 12, right, service_y - 12, border_color);
-        text("Search service", left, service_y + 3, title, 14, FL_HELVETICA_BOLD);
-        if (data.has_spectrum)
-            text(format("%.2f ms search + capture  /  10.24 s input", data.search_seconds * 1000.),
+        text(trace_ ? "Source timeline" : "Search service", left, service_y + 3, title, 14, FL_HELVETICA_BOLD);
+        if (trace_) {
+            text(format("%.2f / %.2f s source  |  %.1f ms compute", source_seconds_,
+                        trace_->duration_seconds, trace_->compute_seconds * 1000.), left, service_y + 23);
+            const auto completion = std::find_if(trace_->blocks.begin(), trace_->blocks.end(), [this](const auto& block) {
+                return block.completed_message && source_seconds_ >= block.score_ready_seconds;
+            });
+            if (completion != trace_->blocks.end())
+                text("Message closed after two scored absences", left, service_y + 44, green, 12);
+            else if (snapshot_)
+                text(format("%.2f ms native search for selected block", snapshot_->search_seconds * 1000.),
+                     left, service_y + 44, muted, 12);
+        } else if (snapshot_ && snapshot_->has_spectrum) {
+            text(format("%.2f ms search + capture  /  10.24 s input", snapshot_->search_seconds * 1000.),
                  left, service_y + 23);
-        else
+            text("Live backlog unavailable in this replay", left, service_y + 44);
+        } else {
             text("Input missing  |  block unscored", left, service_y + 23, amber);
-        text("Live backlog unavailable in this replay", left, service_y + 44);
+        }
     }
 
     static void draw_score(const char* name, bool available, double score, double cutoff,
@@ -448,7 +671,7 @@ private:
     void draw_other_selection(Rect area, int y) const {
         const int left = area.x + 16;
         text("Selected cell", left, y, title, 15, FL_HELVETICA_BOLD);
-        const auto* marks = positions();
+        const auto* marks = positions(cell(selected_row_));
         if (!marks) {
             const char* hint = snapshot_->decision == Decision::ScoredAbsent
                 ? "Choose a branch maximum to inspect a candidate." : "No tone track for this observation.";
@@ -494,7 +717,7 @@ private:
         text(format("I %+.2f / Q %+.2f  |  magnitude %.2f codes", z.i, z.q, std::hypot(z.i, z.q)),
              left, y + 55, muted, 12);
 
-        const int phase_height = std::min(100, area.h - (data.has_tx ? 394 : 374));
+        const int phase_height = std::min(100, area.y + area.h - y - 246);
         const Rect plot{left + 32, y + 70, right - left - 36, phase_height};
         const int bottom = plot.y + plot.h;
         for (int i = 0; i <= 2; ++i) {
@@ -529,17 +752,34 @@ private:
     }
 };
 
+enum class OperatingMode { Receive, Transmit, Simulate };
+constexpr std::array profile_labels{"Flat", "HF moderate", "HF stressed"};
+constexpr std::array speeds{PlaybackSpeed::FitToThreeSeconds, PlaybackSpeed::Normal,
+                            PlaybackSpeed::Double, PlaybackSpeed::Quadruple,
+                            PlaybackSpeed::Half, PlaybackSpeed::Quarter};
+constexpr std::array speed_labels{"Fit to 3 seconds", "Real time (1x)", "2x", "4x", "0.5x", "0.25x"};
+
 class Mockup final : public Fl_Double_Window {
 public:
-    Mockup(int w, int h, int scenario, bool evidence)
+    Mockup(int w, int h, int scenario, bool evidence, OperatingMode mode,
+           TransmissionSource tx_source, SimulationProfile profile)
         : Fl_Double_Window(w, h, "Matrix FSK detector mockup"),
-          heading_(24, 11, 560, 34, "Matrix FSK detector"),
-          caption_(440, 16, w - 464, 24, "Seeded HF reference replay  |  6.25 Hz  |  FHSS off"),
-          cases_(24, 65, 226, 31, "Replay case"),
-          planes_(266, 65, 208, 31, "Detector plane"),
-          tracks_(490, 65, 198, 31, "Track"),
-          phases_(704, 65, 186, 31, "Phase reference"),
-          canvas_(24, 112, w - 48, h - 132) {
+          heading_(24, 11, 450, 34, "Matrix FSK detector"),
+          caption_(440, 16, w - 464, 24, "Seeded HF reference  |  6.25 Hz  |  FHSS off"),
+          mode_(24, 65, 215, 27, "Operating mode"),
+          cases_(253, 65, 205, 27, "RX fixture"),
+          tx_source_(472, 65, 225, 27, "TX waterfall source"),
+          channel_(711, 65, 151, 27, "Channel profile"),
+          edit_(874, 65, 62, 27, "Edit..."),
+          planes_(24, 113, 166, 27, "Detector plane"),
+          tracks_(203, 113, 174, 27, "Track"),
+          phases_(390, 113, 136, 27, "Phase reference"),
+          speed_(539, 113, 140, 27, "Replay speed"),
+          play_(692, 113, 100, 27, "Pause"),
+          follow_(804, 113, 92, 27, "Follow"),
+          status_(24, 144, w - 48, 20),
+          canvas_(24, 169, w - 48, h - 189),
+          history_(0, 0, 1, 1) {
         color(background);
         size_range(960, 740);
         heading_.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
@@ -548,35 +788,71 @@ public:
         heading_.labelcolor(title);
         caption_.align(FL_ALIGN_RIGHT | FL_ALIGN_INSIDE);
         caption_.labelcolor(muted);
-        for (auto* choice : {&cases_, &planes_, &tracks_, &phases_}) {
+        status_.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
+        status_.labelsize(12);
+        status_.labelcolor(muted);
+        for (auto* choice : {&mode_, &cases_, &tx_source_, &channel_, &planes_, &tracks_, &phases_, &speed_}) {
             choice->align(FL_ALIGN_TOP_LEFT);
             choice->labelcolor(muted);
             choice->labelsize(12);
-            choice->textsize(14);
+            choice->textsize(13);
             choice->textcolor(title);
             choice->color(panel);
             choice->selection_color(border_color);
-            choice->callback(handle_choice, this);
+            choice->callback(handle_control, this);
         }
-        for (auto* label : case_labels) cases_.add(label);
+        for (auto* button : {&edit_, &play_, &follow_}) {
+            button->color(panel);
+            button->labelcolor(title);
+            button->labelsize(13);
+            button->callback(handle_control, this);
+        }
+        history_.type(FL_VERTICAL);
+        history_.callback(handle_control, this);
+        canvas_.callback(handle_control, this);
+        mode_.add("Receive fixture");
+        mode_.add("Transmit preview");
+        mode_.add("Simulation (fastest)");
+        for (std::size_t i = 0; i + 1 < case_labels.size(); ++i) cases_.add(case_labels[i]);
+        tx_source_.add("Full amplitude output");
+        tx_source_.add("Modeled receiver (real time)");
+        for (auto* label : profile_labels) channel_.add(label);
+        channel_.add("Custom", 0, nullptr, nullptr, FL_MENU_INACTIVE);
+        planes_.add("Joint detector");
         planes_.add("FFT bin power");
         planes_.add("Per-tone evidence");
-        tracks_.add("Block decision");
+        tracks_.add("Automatic");
         tracks_.add("Per-tone maximum");
         tracks_.add("Coherent maximum");
         phases_.add("Corrected");
         phases_.add("Raw projection");
-        planes_.tooltip("View the native transform power or the exact quantized energy scoring inputs.");
-        tracks_.tooltip("Inspect the admitted track or either branch's highest scoring candidate.");
-        phases_.tooltip("Corrected projections remove scheduled phase and apply the selected timing and frequency fit.");
-        cases_.value(scenario);
+        for (auto* label : speed_labels) speed_.add(label);
+        planes_.tooltip("Joint detector shows the receiver's contributing track and window sums, or per-tone fallback. FFT and evidence are diagnostic planes.");
+        tx_source_.tooltip("Full output is the emitted complex waveform with a fixed noise reference. The modeled view applies the selected channel and advances at 1x.");
+        speed_.tooltip("Changing speed preserves the current source time. Fit to 3 seconds plays the complete simulation including decision receipts.");
+        history_.tooltip("Scroll source-time rows. Manual scrolling suspends automatic following.");
+        mode_.value(static_cast<int>(mode));
+        cases_.value(std::min(scenario, static_cast<int>(case_labels.size()) - 2));
+        tx_source_.value(static_cast<int>(tx_source));
+        channel_.value(static_cast<int>(profile));
+        speed_.value(0);
         load();
-        if (evidence && snapshot_.has_energy) {
-            planes_.value(1);
-            update(&planes_);
+        if (evidence && operating_mode() == OperatingMode::Receive && snapshot_.has_energy) {
+            planes_.value(static_cast<int>(DetectorPlane::Energy));
+            update_controls(&planes_);
         }
         resizable(canvas_);
         end();
+        Fl::add_timeout(tick_interval, tick, this);
+    }
+
+    ~Mockup() override {
+        Fl::remove_timeout(tick, this);
+    }
+
+    void resize(int x, int y, int w, int h) override {
+        Fl_Double_Window::resize(x, y, w, h);
+        layout_history();
     }
 
     bool loaded() const { return error_.empty(); }
@@ -584,90 +860,299 @@ public:
     bool check_view() {
         const auto entry_decision = snapshot_.decision;
         const auto entry_score = snapshot_.coherent_score;
-        bool ok = loaded() && canvas_.track() == TrackKind::CoherentWinner && phases_.active();
-        planes_.value(1);
+        bool ok = loaded() && canvas_.track() == TrackKind::CoherentWinner && phases_.active()
+            && plane() == DetectorPlane::Joint;
+        planes_.value(static_cast<int>(DetectorPlane::Energy));
         planes_.do_callback();
         ok &= canvas_.track() == TrackKind::None && !phases_.active();
-        Fl::check();
         tracks_.value(1);
         tracks_.do_callback();
-        ok &= canvas_.track() == TrackKind::PerToneWinner && planes_.value() == 1;
+        ok &= canvas_.track() == TrackKind::PerToneWinner && plane() == DetectorPlane::Energy;
         tracks_.value(2);
         tracks_.do_callback();
-        ok &= canvas_.track() == TrackKind::CoherentWinner && planes_.value() == 0 && phases_.active();
+        ok &= canvas_.track() == TrackKind::CoherentWinner && plane() == DetectorPlane::Fft && phases_.active();
         phases_.value(1);
         phases_.do_callback();
         ok &= snapshot_.decision == entry_decision && snapshot_.coherent_score == entry_score;
-        Fl::check();
+        cases_.value(1);
+        cases_.do_callback();
+        ok &= canvas_.track() == TrackKind::PerToneWinner && plane() == DetectorPlane::Joint;
         size(960, 740);
         Fl::check();
         ok &= canvas_.w() == w() - 48;
         cases_.value(3);
         cases_.do_callback();
-        Fl::check();
         ok &= loaded() && snapshot_.decision == Decision::Unscored && canvas_.track() == TrackKind::None
             && !phases_.active() && !planes_.active() && !tracks_.active();
-        cases_.value(4);
-        cases_.do_callback();
-        ok &= loaded() && canvas_.track() == TrackKind::TransmitTruth && !phases_.active();
-        tracks_.value(2);
-        tracks_.do_callback();
-        Fl::check();
-        ok &= snapshot_.decision == Decision::TransmitExpectation
-            && canvas_.track() == TrackKind::CoherentWinner && phases_.active();
+
+        mode_.value(static_cast<int>(OperatingMode::Transmit));
+        mode_.do_callback();
+        if (!wait_for_trace()) return false;
+        auto now = clock_seconds();
+        ok &= trace_.source == TransmissionSource::FullOutput && timeline_->speed() == PlaybackSpeed::Normal
+            && !speed_.active() && tx_source_.active();
+        timeline_->restart(now);
+        sync(now + tone_duration_seconds * 1.5);
+        ok &= canvas_.track() == TrackKind::TransmitTruth && !canvas_.score_available() && !phases_.active();
+        sync(now + trace_.blocks.front().score_ready_seconds + .1);
+        ok &= canvas_.score_available() && phases_.active();
+
+        tx_source_.value(static_cast<int>(TransmissionSource::ModeledReceiver));
+        tx_source_.do_callback();
+        if (!wait_for_trace()) return false;
+        ok &= trace_.source == TransmissionSource::ModeledReceiver
+            && timeline_->speed() == PlaybackSpeed::Normal && channel_.active();
+
+        mode_.value(static_cast<int>(OperatingMode::Simulate));
+        mode_.do_callback();
+        if (!wait_for_trace()) return false;
+        now = clock_seconds();
+        timeline_->restart(now);
+        sync(now);
+        ok &= timeline_->speed() == PlaybackSpeed::FitToThreeSeconds && speed_.active();
+        while (playing_last_tick_ && clock_seconds() - now < 5.) Fl::wait(.02);
+        const double ended = clock_seconds();
+        std::printf("Native default replay elapsed %.2f s\n", ended - now);
+        ok &= ended - now >= 3. && ended - now < 5.
+            && timeline_->state(ended) == PlaybackState::Finished && history_.active()
+            && timeline_->first_row(ended) > 0;
+        history_.value(0);
+        history_.do_callback();
+        ok &= history_.value() == 0 && !timeline_->following() && canvas_.score_available();
+        follow_.do_callback();
+        ok &= history_.value() > 0 && timeline_->following() && canvas_.score_available();
+
+        auto custom = settings_for(SimulationProfile::Moderate);
+        custom.noise_variance_per_complex_sample *= 1.5;
+        save_channel(custom);
+        if (!wait_for_trace()) return false;
+        ok &= channel_.value() == int(profile_labels.size())
+            && trace_.settings.noise_variance_per_complex_sample == custom.noise_variance_per_complex_sample;
         return ok;
     }
 
 private:
-    Fl_Box heading_, caption_;
-    Fl_Choice cases_, planes_, tracks_, phases_;
-    DetectorView canvas_;
-    Snapshot snapshot_;
-    std::string error_;
+    static constexpr double tick_interval = 1. / 30.;
+    struct TraceJob {
+        Trace trace;
+        std::string error;
+        std::atomic<bool> done{};
+        std::jthread thread;
+    };
 
-    static void handle_choice(Fl_Widget* widget, void* context) {
+    Fl_Box heading_, caption_;
+    Fl_Choice mode_, cases_, tx_source_, channel_;
+    Fl_Button edit_;
+    Fl_Choice planes_, tracks_, phases_, speed_;
+    Fl_Button play_, follow_;
+    Fl_Box status_;
+    DetectorView canvas_;
+    Fl_Scrollbar history_;
+    Snapshot snapshot_;
+    Trace trace_;
+    std::optional<PlaybackTimeline> timeline_;
+    std::unique_ptr<TraceJob> job_;
+    std::string error_;
+    std::optional<SimulationSettings> custom_channel_;
+    SimulationProfile custom_base_{SimulationProfile::Moderate};
+
+    OperatingMode operating_mode() const { return static_cast<OperatingMode>(mode_.value()); }
+    DetectorPlane plane() const { return static_cast<DetectorPlane>(planes_.value()); }
+
+    bool is_custom() const { return channel_.value() == int(profile_labels.size()); }
+
+    SimulationProfile selected_profile() const {
+        return is_custom() ? custom_base_ : static_cast<SimulationProfile>(channel_.value());
+    }
+
+    SimulationSettings selected_channel() const {
+        return is_custom() && custom_channel_ ? *custom_channel_ : settings_for(selected_profile());
+    }
+
+    void save_channel(const SimulationSettings& settings) {
+        custom_base_ = selected_profile();
+        custom_channel_ = settings;
+        channel_.mode(int(profile_labels.size()), 0);
+        channel_.value(int(profile_labels.size()));
+        load();
+    }
+
+    static void enable(Fl_Widget& widget, bool available) {
+        if (available) widget.activate();
+        else widget.deactivate();
+    }
+
+    static void tick(void* context) {
         auto& app = *static_cast<Mockup*>(context);
-        if (widget == &app.cases_) app.load();
-        else app.update(widget);
+        const double now = clock_seconds();
+        if (app.job_) app.finish_trace(now);
+        else if (app.timeline_ && app.playing_last_tick_) app.sync(now);
+        Fl::repeat_timeout(tick_interval, tick, context);
+    }
+
+    bool playing_last_tick_{};
+
+    static void handle_control(Fl_Widget* widget, void* context) {
+        auto& app = *static_cast<Mockup*>(context);
+        if (widget == &app.edit_) {
+            const bool full = app.operating_mode() == OperatingMode::Transmit
+                && app.tx_source_.value() == static_cast<int>(TransmissionSource::FullOutput);
+            if (const auto settings = edit_channel(app, app.selected_channel(), full))
+                app.save_channel(*settings);
+            return;
+        }
+        if (widget == &app.mode_ || widget == &app.cases_ || widget == &app.tx_source_ || widget == &app.channel_) {
+            app.load();
+            return;
+        }
+        if (app.timeline_) {
+            const double now = clock_seconds();
+            auto& timeline = *app.timeline_;
+            if (widget == &app.speed_) timeline.set_speed(speeds[app.speed_.value()], now);
+            else if (widget == &app.follow_) timeline.follow(now);
+            else if (widget == &app.history_) timeline.scroll_to_first_row(app.history_.value(), now);
+            else if (widget == &app.play_) {
+                switch (timeline.state(now)) {
+                case PlaybackState::Playing: timeline.pause(now); break;
+                case PlaybackState::Paused: timeline.play(now); break;
+                case PlaybackState::Finished: timeline.restart(now); break;
+                }
+            } else {
+                app.update_controls(widget);
+                return;
+            }
+            app.sync(now);
+        } else app.update_controls(widget);
     }
 
     void load() {
+        if (job_) return;
         error_.clear();
-        if (!capture(scenarios[cases_.value()], snapshot_, &error_)) {
-            if (error_.empty()) error_ = "No native snapshot was returned.";
-            std::fprintf(stderr, "%s\n", error_.c_str());
-        }
-        if (snapshot_.has_input) {
-            auto source = format("Seed 0x%llx, ordinal %u. Generated complex baseband.",
-                                 static_cast<unsigned long long>(snapshot_.source_seed), snapshot_.public_ordinal);
-            if (snapshot_.source_block_energy_db > 0)
-                source += format(" Block E/N0 %.0f dB.", snapshot_.source_block_energy_db);
-            source += "\n";
-            source += threshold_provenance;
-            cases_.copy_tooltip(source.c_str());
-        } else cases_.tooltip("Missing input fixture. No samples supplied.");
+        timeline_.reset();
+        playing_last_tick_ = false;
+        snapshot_ = {};
         canvas_.show_snapshot(snapshot_);
-        tracks_.replace(0, snapshot_.has_tx ? "TX planned marks" : "Block decision");
-        planes_.value(0);
+        history_.hide();
+        planes_.value(static_cast<int>(DetectorPlane::Joint));
         tracks_.value(0);
         phases_.value(0);
-        update(nullptr);
+
+        if (operating_mode() == OperatingMode::Receive) {
+            if (!capture(scenarios[cases_.value()], snapshot_, &error_) && error_.empty())
+                error_ = "No native snapshot was returned.";
+            canvas_.show_snapshot(snapshot_);
+            std::string source = snapshot_.has_input
+                ? format("Observed fixture  |  Generated IQ seed 0x%llx  |  Ordinal %u",
+                         static_cast<unsigned long long>(snapshot_.source_seed), snapshot_.public_ordinal)
+                : "Missing input fixture";
+            if (snapshot_.source_block_energy_db > 0)
+                source += format("  |  Block E/N0 %.0f dB", snapshot_.source_block_energy_db);
+            status_.copy_label(error_.empty() ? source.c_str() : error_.c_str());
+            cases_.copy_tooltip(std::string(threshold_provenance).c_str());
+        } else {
+            const auto source = operating_mode() == OperatingMode::Transmit
+                ? static_cast<TransmissionSource>(tx_source_.value()) : TransmissionSource::ModeledReceiver;
+            const auto profile = selected_profile();
+            const auto settings = selected_channel();
+            status_.label(operating_mode() == OperatingMode::Simulate
+                ? "Computing native simulation at full speed" : "Preparing the 1x transmit preview");
+            job_ = std::make_unique<TraceJob>();
+            auto* job = job_.get();
+            job->thread = std::jthread([job, source, profile, settings] {
+                try {
+                    if (!simulate(source, profile, settings, job->trace, &job->error) && job->error.empty())
+                        job->error = "The native simulation returned no trace.";
+                } catch (const std::exception& e) {
+                    job->error = e.what();
+                }
+                job->done.store(true, std::memory_order_release);
+            });
+        }
+        update_controls(nullptr);
     }
 
-    void update(const Fl_Widget* changed) {
-        if (planes_.value() == 1 && tracks_.value() == 2) {
+    void finish_trace(double now) {
+        if (!job_->done.load(std::memory_order_acquire)) return;
+        trace_ = std::move(job_->trace);
+        error_ = std::move(job_->error);
+        job_.reset();
+        if (!error_.empty() || trace_.blocks.empty()) {
+            if (error_.empty()) error_ = "The native simulation returned no trace.";
+            status_.copy_label(error_.c_str());
+            update_controls(nullptr);
+            return;
+        }
+        timeline_.emplace(trace_.duration_seconds, trace_.blocks.size() * tone_count, tone_count,
+                          3.0, tone_duration_seconds);
+        timeline_->set_speed(operating_mode() == OperatingMode::Transmit ? PlaybackSpeed::Normal
+                                                                        : speeds[speed_.value()], now);
+        timeline_->restart(now);
+        const auto& s = trace_.settings;
+        const std::string context = trace_.source == TransmissionSource::FullOutput
+            ? format("Full-scale emitted IQ  |  Peak %.3f  |  Reference floor %.1f dBFS/bin  |  Flat receiver comparison",
+                     trace_.tx_peak, trace_.noise_floor_bin_dbfs)
+            : format("Model  |  RF %+.4g Hz / %+.4g Hz/s  |  Clock %+.1f ms / %+.0f ppm  |  Echo %.1f ms / %.2f Hz separation  |  E/N0 %.0f dB  |  Floor %.1f dBFS/bin",
+                     s.oscillator_offset_hz, s.oscillator_drift_hz_per_second, s.arrival_offset_samples * 1000. / sample_rate_hz,
+                     s.sample_clock_error_ppm, s.delayed_path_seconds * 1000., s.doppler_separation_hz,
+                     s.block_energy_over_noise_db, trace_.noise_floor_bin_dbfs);
+        status_.copy_label(context.c_str());
+        channel_.copy_tooltip(context.c_str());
+        history_.show();
+        sync(now);
+    }
+
+    void layout_history() {
+        const Rect rect = canvas_.history_rect();
+        history_.resize(rect.x, rect.y, rect.w, rect.h);
+    }
+
+    void sync(double now) {
+        if (!timeline_) return;
+        auto& timeline = *timeline_;
+        const auto first = timeline.first_row(now);
+        const auto reached = timeline.reached_rows(now);
+        canvas_.show_frame(trace_, first, reached, timeline.source_seconds(now));
+        layout_history();
+        history_.value(static_cast<int>(first), static_cast<int>(tone_count), 0,
+                       static_cast<int>(std::max(tone_count, reached)));
+        enable(history_, timeline.maximum_first_row(now) != 0);
+        enable(follow_, !timeline.following());
+        const auto state = timeline.state(now);
+        playing_last_tick_ = state == PlaybackState::Playing;
+        play_.label(playing_last_tick_ ? "Pause" : (state == PlaybackState::Finished ? "Replay" : "Play"));
+        update_controls(nullptr);
+    }
+
+    void update_controls(const Fl_Widget* changed) {
+        const bool rx = operating_mode() == OperatingMode::Receive;
+        const bool tx = operating_mode() == OperatingMode::Transmit;
+        const bool ready = !job_;
+        enable(mode_, ready);
+        enable(cases_, ready && rx);
+        enable(tx_source_, ready && tx);
+        enable(channel_, ready && !rx);
+        enable(edit_, ready && !rx);
+        enable(speed_, ready && operating_mode() == OperatingMode::Simulate && timeline_.has_value());
+        enable(play_, timeline_.has_value());
+        if (!timeline_) follow_.deactivate();
+
+        const bool available = timeline_.has_value() || (rx && snapshot_.has_spectrum);
+        enable(planes_, available);
+        enable(tracks_, available);
+        if (plane() == DetectorPlane::Energy && tracks_.value() == 2) {
             if (changed == &planes_) tracks_.value(0);
-            else planes_.value(0);
+            else planes_.value(static_cast<int>(DetectorPlane::Fft));
         }
-        if (snapshot_.has_tx && planes_.value() == 1 && tracks_.value() == 0) {
-            if (changed == &planes_) tracks_.value(1);
-            else planes_.value(0);
-        }
-        if (snapshot_.has_energy) planes_.activate(); else planes_.deactivate();
-        if (snapshot_.has_spectrum) tracks_.activate(); else tracks_.deactivate();
-        canvas_.show_options(planes_.value() == 1, tracks_.value(), phases_.value() == 1);
-        if (canvas_.track() == TrackKind::CoherentWinner && snapshot_.has_coherent) phases_.activate();
-        else phases_.deactivate();
+        if (timeline_ && trace_.source == TransmissionSource::FullOutput
+            && plane() == DetectorPlane::Energy && tracks_.value() == 0) tracks_.value(1);
+        canvas_.show_options(plane(), tracks_.value(), phases_.value() == 1);
+        enable(phases_, available && canvas_.phase_available());
+    }
+
+    bool wait_for_trace() {
+        const double end_time = clock_seconds() + 5.;
+        while (job_ && clock_seconds() < end_time) Fl::wait(.01);
+        return !job_ && timeline_.has_value() && loaded();
     }
 };
 
@@ -721,6 +1206,96 @@ bool check_capture() {
     return passed;
 }
 
+bool check_simulation() {
+    const bool correct_sampling = check_analytic_sampling();
+    std::printf("Fractional arrival and clock sampling at center and band edges: %s\n",
+                correct_sampling ? "PASS" : "FAIL");
+    Trace full, flat, moderate, stressed, long_tail;
+    std::string error;
+    constexpr double block_seconds = tone_count * tone_duration_seconds;
+    auto tail_settings = settings_for(SimulationProfile::Flat);
+    tail_settings.delayed_path_seconds = block_seconds;
+    tail_settings.arrival_offset_samples = sample_count;
+    tail_settings.sample_clock_error_ppm = 10'000.;
+    if (!simulate(TransmissionSource::FullOutput, SimulationProfile::Stressed, full, &error)
+        || !simulate(TransmissionSource::ModeledReceiver, SimulationProfile::Flat, flat, &error)
+        || !simulate(TransmissionSource::ModeledReceiver, SimulationProfile::Moderate, moderate, &error)
+        || !simulate(TransmissionSource::ModeledReceiver, SimulationProfile::Stressed, stressed, &error)
+        || !simulate(TransmissionSource::ModeledReceiver, SimulationProfile::Flat, tail_settings, long_tail, &error)) {
+        std::fprintf(stderr, "Native simulation failed: %s\n", error.c_str());
+        return false;
+    }
+    bool passed = correct_sampling && full.source == TransmissionSource::FullOutput
+        && full.settings.oscillator_offset_hz == 0. && full.settings.oscillator_drift_hz_per_second == 0.
+        && full.settings.arrival_offset_samples == 0. && full.settings.sample_clock_error_ppm == 0.
+        && full.settings.delayed_path_seconds == 0. && full.settings.doppler_separation_hz == 0.
+        && moderate.settings.oscillator_drift_hz_per_second != 0.
+        && moderate.settings.sample_clock_error_ppm != 0.
+        && moderate.settings.doppler_separation_hz > 0.
+        && moderate.noise_floor_bin_dbfs != stressed.noise_floor_bin_dbfs
+        && full.blocks.size() == 4 && flat.blocks.size() == 4 && moderate.blocks.size() == 5
+        && stressed.blocks.size() == 4 && long_tail.blocks.size() == 7;
+    for (const auto* trace : {&full, &flat, &moderate, &stressed, &long_tail}) {
+        bool ok = trace->blocks.size() >= 4 && trace->blocks.size() <= 7
+            && std::abs(trace->tx_peak - 1.) < 1e-6
+            && trace->compute_seconds > 0.
+            && std::abs(trace->noise_floor_bin_dbfs
+                - 10. * std::log10(trace->settings.noise_variance_per_complex_sample / fft_size)) < 1e-9;
+        double previous_receipt = 0.;
+        bool open_message = false;
+        int absences = 0;
+        for (std::size_t k = 0; k < trace->blocks.size(); ++k) {
+            const auto& block = trace->blocks[k];
+            const auto& data = block.detector;
+            ok &= block.row_start_seconds == k * block_seconds
+                && block.score_ready_seconds >= std::max(previous_receipt, (k + 1) * block_seconds)
+                        + data.search_seconds - 1e-9
+                && block.score_ready_seconds <= trace->duration_seconds;
+            previous_receipt = block.score_ready_seconds;
+            ok &= block.transmitted == (k < 2)
+                && data.has_tx == (trace->source == TransmissionSource::FullOutput && block.transmitted);
+            const auto decision = data.has_tx ? data.loopback_decision : data.decision;
+            const int word = data.has_tx ? data.loopback_word : data.winning_word;
+            const bool accepted = decision == Decision::PerToneAccepted || decision == Decision::CoherentAccepted;
+            bool finished = false;
+            if (accepted) {
+                open_message = true;
+                absences = 0;
+            } else if (decision == Decision::ScoredAbsent && open_message) {
+                ++absences;
+                finished = absences == 2;
+                if (finished) open_message = false;
+            } else absences = 0;
+            ok &= block.completed_message == finished;
+            if (trace == &full || trace == &flat) {
+                ok &= block.transmitted ? accepted && word == 173 : decision == Decision::ScoredAbsent;
+                ok &= block.completed_message == (k == 3);
+            }
+            const auto& power = block.tx_power_above_noise_db;
+            if (block.transmitted) {
+                for (std::size_t row = 0; row < tone_count; ++row) {
+                    const auto begin = power.begin() + row * position_count;
+                    const auto peak = std::max_element(begin, begin + position_count);
+                    ok &= std::abs(*peak + trace->noise_floor_bin_dbfs) < .01;
+                    if (trace == &full) ok &= peak - begin == data.tx_position[row];
+                }
+            } else {
+                ok &= *std::max_element(power.begin(), power.end()) < -60.;
+            }
+        }
+        std::printf("%s channel %d: %s (%zu blocks, %.2f s source, floor %.2f dBFS/bin)\n",
+                    trace == &full ? "Full output" : (trace == &long_tail ? "Custom long tail" : "Modeled"),
+                    static_cast<int>(trace->profile), ok ? "PASS" : "FAIL", trace->blocks.size(),
+                    trace->duration_seconds, trace->noise_floor_bin_dbfs);
+        passed &= ok;
+    }
+    if (!flat.blocks.empty() && !moderate.blocks.empty() && !stressed.blocks.empty()) {
+        passed &= flat.blocks[0].receiver_power_above_noise_db != moderate.blocks[0].receiver_power_above_noise_db
+            && moderate.blocks[0].receiver_power_above_noise_db != stressed.blocks[0].receiver_power_above_noise_db;
+    }
+    return passed;
+}
+
 bool parse_size(std::string_view value, int& width, int& height) {
     const auto separator = value.find('x');
     if (separator == std::string_view::npos) return false;
@@ -736,30 +1311,53 @@ bool parse_size(std::string_view value, int& width, int& height) {
 int main(int argc, char** argv) {
     bool evidence = false;
     int scenario = 0, width = 1280, height = 850;
+    OperatingMode mode = OperatingMode::Receive;
+    auto tx_source = TransmissionSource::FullOutput;
+    auto profile = SimulationProfile::Moderate;
     if (argc == 2 && std::string_view(argv[1]) == "--check") return check_capture() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-simulation") return check_simulation() ? 0 : 1;
     const bool check_ui = argc == 2 && std::string_view(argv[1]) == "--check-ui";
     for (int i = check_ui ? argc : 1; i < argc; ++i) {
         const std::string_view arg{argv[i]};
         if (arg == "--evidence") evidence = true;
+        else if (arg == "--simulate") mode = OperatingMode::Simulate;
+        else if (arg == "--tx-modeled") {
+            mode = OperatingMode::Transmit;
+            tx_source = TransmissionSource::ModeledReceiver;
+        }
+        else if (arg == "--profile" && i + 1 < argc) {
+            constexpr std::array<std::string_view, 3> ids{"flat", "moderate", "stressed"};
+            const auto id = std::find(ids.begin(), ids.end(), std::string_view(argv[++i]));
+            if (id == ids.end()) {
+                std::fprintf(stderr, "Expected a flat, moderate or stressed channel profile.\n");
+                return 2;
+            }
+            profile = static_cast<SimulationProfile>(id - ids.begin());
+        }
         else if (arg == "--scenario" && i + 1 < argc) {
             const auto id = std::find(case_ids.begin(), case_ids.end(), std::string_view(argv[++i]));
-            if (id == case_ids.end()) return 2;
+            if (id == case_ids.end()) {
+                std::fprintf(stderr, "Unknown replay fixture.\n");
+                return 2;
+            }
             scenario = static_cast<int>(id - case_ids.begin());
+            if (scenarios[scenario] == Scenario::TxLoopback) mode = OperatingMode::Transmit;
         } else if (arg == "--size" && i + 1 < argc && parse_size(argv[++i], width, height)) {
             continue;
         } else {
-            std::fprintf(stderr, "Usage: %s [--check | --check-ui | --scenario weak|phase-reset|quiet|missing|tx] [--size WIDTHxHEIGHT] [--evidence]\n",
+            std::fprintf(stderr, "Usage: %s [--check | --check-simulation | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate] "
+                         "[--profile flat|moderate|stressed] [--size WIDTHxHEIGHT] [--evidence]\n",
                          argv[0]);
             return 2;
         }
     }
     Fl::scheme("gtk+");
-    Mockup window(width, height, scenario, evidence);
+    Mockup window(width, height, scenario, evidence, mode, tx_source, profile);
     if (!window.loaded()) return 1;
     window.show();
     if (check_ui) {
         const bool ok = window.check_view();
-        std::printf("Native dropdowns, resizing, and unavailable states: %s\n", ok ? "PASS" : "FAIL");
+        std::printf("Native RX, TX, accelerated replay and history controls: %s\n", ok ? "PASS" : "FAIL");
         return ok ? 0 : 1;
     }
     return Fl::run();

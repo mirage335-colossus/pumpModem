@@ -1,6 +1,7 @@
 // Self-contained HF sample-domain research driver using the native modem FFT.
 #include "../calc/mm_common.hpp"
 #include "../detector-ui/replay.hpp"
+#include "../../../src/channel_spread.hpp"
 #include "search_fft.hpp"
 #include <array>
 #include <bit>
@@ -8,6 +9,7 @@
 #include <chrono>
 #include <optional>
 #include <iomanip>
+#include <limits>
 #include <iostream>
 #include <numeric>
 #include <memory>
@@ -154,7 +156,8 @@ float quantile(std::span<float> scratch, size_t rank) {
 }
 
 std::vector<Sample> sample_codes(std::span<const Sample> samples,
-                                 std::vector<std::uint8_t>* erased = nullptr) {
+                                 std::vector<std::uint8_t>* erased = nullptr,
+                                 double* quantizer_step = nullptr) {
     std::vector<float> power;
     if (samples.size() != nsamples + 2 * pad) return {};
     for (size_t i = 0; i < samples.size(); i += 16) {
@@ -163,6 +166,7 @@ std::vector<Sample> sample_codes(std::span<const Sample> samples,
     }
     if (power.empty()) return {};
     double sigma = std::sqrt(quantile(power, power.size() / 4) / (-2 * std::log(.75)));
+    if (quantizer_step) *quantizer_step = .45 * sigma;
     std::vector<Sample> codes(samples.size());
     if (erased) erased->assign(samples.size(), 0);
     if (!(sigma > 0)) return {};
@@ -218,7 +222,27 @@ struct ReplayTelemetry {
     matrix_detector_mockup::Snapshot* snapshot{};
     CoherentTelemetry coherent{};
     std::vector<std::uint8_t> erased;
+    std::array<float, matrix_detector_mockup::grid_size>* receiver_power_above_noise_db{};
+    double noise_bin_power{};
 };
+
+#ifdef MATRIX_DETECTOR_MOCKUP
+void fill_fft_power(std::span<const Sample> samples, const FloatPlan& plan,
+                    double noise_variance,
+                    std::array<float, matrix_detector_mockup::grid_size>& output) {
+    std::array<Sample, nfft> aperture{};
+    const double noise_bin_power = nfft * noise_variance;
+    for (int tone = 0; tone < tones; ++tone) {
+        std::copy_n(samples.begin() + pad + tone * nfft, nfft, aperture.begin());
+        fft(aperture, false, plan);
+        for (int position = 0; position < positions; ++position) {
+            const double power = std::norm(aperture[fft_bin(position)]);
+            output[tone * positions + position] = static_cast<float>(
+                10. * std::log10(std::max(power, std::numeric_limits<double>::min()) / noise_bin_power));
+        }
+    }
+}
+#endif
 
 void coherent_search(const ProjectionBlock& bins, const Schedule& schedule,
                      int coarse_time, int fine_time, Best& best,
@@ -403,7 +427,9 @@ std::array<BankResult, orientations> search_banks(std::span<const Sample> sample
     constexpr int bins = positions + 4;
     if (waterfall) *waterfall = -INFINITY;
     if (ridge) ridge->fill({});
-    const auto codes = sample_codes(samples, replay ? &replay->erased : nullptr);
+    double quantizer_step = 0.;
+    const auto codes = sample_codes(samples, replay ? &replay->erased : nullptr,
+                                    replay ? &quantizer_step : nullptr);
     std::array<BankResult, orientations> result{};
     if (codes.empty()) {
         if (ridge_energy) ridge_energy->fill({});
@@ -446,6 +472,14 @@ std::array<BankResult, orientations> search_banks(std::span<const Sample> sample
                 std::array<float, positions> power{};
                 for (int p = 0; p < positions; ++p)
                     power[p] = std::norm(spectrum[fft_bin(p)]);
+                if (replay->receiver_power_above_noise_db && replay->noise_bin_power > 0 && offset == 0) {
+                    const double scale_power = quantizer_step * quantizer_step;
+                    for (int p = 0; p < positions; ++p)
+                        (*replay->receiver_power_above_noise_db)[t * positions + p] = static_cast<float>(
+                            10. * std::log10(std::max(double(power[p]) * scale_power,
+                                                       std::numeric_limits<double>::min()) /
+                                             replay->noise_bin_power));
+                }
                 auto median_values = power;
                 const float reference = std::max(quantile(median_values, positions / 2), 1e-20f);
                 for (int p = 0; p < positions; ++p)
@@ -973,6 +1007,66 @@ namespace matrix_detector_mockup {
 namespace {
 constexpr double per_tone_cutoff = 5.4825679756065577;
 constexpr double coherent_cutoff = 12.971312488796894;
+
+std::complex<double> emitted_at(std::span<const Sample> samples,
+                                std::span<const Schedule, 2> schedules, double position) {
+    const double relative = position - pad;
+    if (!(relative >= 0. && relative < 2 * nsamples)) return {};
+    const int whole = static_cast<int>(position);
+    if (position == whole) return samples[whole];
+    // Rectangular FSK has an analytic carrier within each cell. Sample that
+    // carrier at the displaced coordinate rather than mix adjacent IQ values.
+    const int block = static_cast<int>(relative) / nsamples;
+    const int cell = (static_cast<int>(relative) - block * nsamples) / nfft;
+    const double within = relative - block * nsamples - cell * nfft;
+    const auto& schedule = schedules[block];
+    const int bin = int(schedule.position[cell][format_word]) - positions / 2;
+    const double keyed_phase = format_phase + tau * schedule.quarter_phase[cell] / 4.;
+    return std::polar(1., keyed_phase + tau * bin * within / nfft);
+}
+}
+
+bool check_analytic_sampling() {
+    std::array schedules{Schedule(0, 0xaa6218f2), Schedule(1, 0xaa6218f2)};
+    constexpr std::array<int, 3> bins{0, -176, 175};
+    for (std::size_t cell = 0; cell < bins.size(); ++cell) {
+        schedules[0].position[cell][format_word] = bins[cell] + positions / 2;
+        schedules[0].quarter_phase[cell] = static_cast<int>(cell);
+    }
+    schedules[1].position[0][format_word] = positions / 2;
+    schedules[1].quarter_phase[0] = 3;
+    std::vector<Sample> emitted(2 * nsamples + 2 * pad);
+    for (int block = 0; block < 2; ++block)
+        transmit(emitted, pad + block * nsamples, schedules[block], format_word,
+                 10. * std::log10(double(nsamples)), false, format_phase, 0.);
+
+    bool valid = true;
+    for (std::size_t cell = 0; cell < bins.size(); ++cell) {
+        const auto cell_start = pad + cell * nfft;
+        const double phase_start = format_phase + tau * double(cell) / 4.;
+        const double angular = tau * bins[cell] / nfft;
+        valid &= emitted_at(emitted, schedules, cell_start + 5.) == std::complex<double>(emitted[cell_start + 5]);
+        for (const auto& [offset, rate] : {std::pair{.5, 1.}, std::pair{0., 1. / 1.0001}}) {
+            std::complex<double> projection{};
+            for (int n = 1; n < nfft; ++n) {
+                const double within = n * rate - offset;
+                projection += emitted_at(emitted, schedules, cell_start + within)
+                    * std::polar(1., -angular * n * rate);
+            }
+            valid &= std::abs(projection / double(nfft - 1)
+                - std::polar(1., phase_start - angular * offset)) < 1e-10;
+        }
+    }
+    const double transition = pad + nfft;
+    valid &= std::abs(emitted_at(emitted, schedules, transition - .25) - std::polar(1., format_phase)) < 1e-10;
+    valid &= std::abs(emitted_at(emitted, schedules, transition + .25)
+        - std::polar(1., format_phase + tau / 4. - tau * 176 * .25 / nfft)) < 1e-10;
+    valid &= std::abs(emitted_at(emitted, schedules, pad + nsamples + .25)
+        - std::polar(1., format_phase + 3. * tau / 4.)) < 1e-10;
+    valid &= emitted_at(emitted, schedules, pad - .25) == std::complex<double>{}
+        && std::abs(emitted_at(emitted, schedules, pad + 2 * nsamples - .25)) > .99999
+        && emitted_at(emitted, schedules, pad + 2 * nsamples) == std::complex<double>{};
+    return valid;
 }
 
 bool capture(Scenario scenario, Snapshot& snapshot, std::string* error) {
@@ -1106,6 +1200,232 @@ bool capture(Scenario scenario, Snapshot& snapshot, std::string* error) {
     snapshot.coherent_raw = replay.coherent.raw;
     snapshot.coherent_corrected = replay.coherent.corrected;
     snapshot.coherent_window_sum = replay.coherent.window_sum;
+    return true;
+}
+
+SimulationSettings settings_for(SimulationProfile profile) {
+    // Named, bounded exploratory settings. The delayed path is an illustrative
+    // equal-gain two-ray model; its Doppler value is ray separation, not RMS spread.
+    switch (profile) {
+    case SimulationProfile::Flat:
+        return {26., .02, 0., 0., 0., 0., 0., 0.};
+    case SimulationProfile::Moderate:
+        return {26., .05, .015, .0002, 24., 30., .0025, 1.5625};
+    case SimulationProfile::Stressed:
+        return {20., .1, .04, .001, -40., -100., .006, 6.25};
+    }
+    return {};
+}
+
+bool simulate(TransmissionSource source, SimulationProfile profile, Trace& trace,
+              std::string* error) {
+    return simulate(source, profile, settings_for(profile), trace, error);
+}
+
+bool simulate(TransmissionSource source, SimulationProfile profile,
+              const SimulationSettings& settings, Trace& trace, std::string* error) {
+    trace = {};
+    trace.source = source;
+    trace.profile = profile;
+    trace.settings = settings;
+    if (!(std::isfinite(trace.settings.noise_variance_per_complex_sample) &&
+          trace.settings.noise_variance_per_complex_sample >= minimum_simulation_noise_variance &&
+          trace.settings.noise_variance_per_complex_sample <= 1.)) {
+        if (error) *error = "Simulation noise variance must be in [1e-30, 1] complex sample-power units.";
+        return false;
+    }
+
+    // FullOutput models the ideal direct receiver reference for the generated
+    // full-amplitude waveform. Its receiver has reference AWGN, but never the
+    // selected profile's path impairments. ModeledReceiver applies the profile.
+    SimulationSettings channel = trace.settings;
+    if (source == TransmissionSource::FullOutput) {
+        channel.block_energy_over_noise_db = 10. * (std::log10(double(nsamples)) -
+            std::log10(channel.noise_variance_per_complex_sample));
+        channel.oscillator_offset_hz = 0.;
+        channel.oscillator_drift_hz_per_second = 0.;
+        channel.arrival_offset_samples = 0.;
+        channel.sample_clock_error_ppm = 0.;
+        channel.delayed_path_seconds = 0.;
+        channel.doppler_separation_hz = 0.;
+    }
+    if (!(std::isfinite(channel.block_energy_over_noise_db) &&
+          std::isfinite(channel.oscillator_offset_hz) &&
+          std::isfinite(channel.oscillator_drift_hz_per_second) &&
+          std::isfinite(channel.arrival_offset_samples) &&
+          std::isfinite(channel.sample_clock_error_ppm) &&
+          std::isfinite(channel.delayed_path_seconds) &&
+          std::isfinite(channel.doppler_separation_hz) &&
+          channel.delayed_path_seconds >= 0. && channel.doppler_separation_hz >= 0.)) {
+        if (error) *error = "Simulation channel settings must be finite and physically bounded.";
+        return false;
+    }
+    trace.settings = channel;
+
+    constexpr int right_guard = pad;
+    constexpr double block_seconds = nsamples / double(matrix_detector_mockup::sample_rate_hz);
+    const double delay_samples = channel.delayed_path_seconds * matrix_detector_mockup::sample_rate_hz;
+    const double clock_fraction = channel.sample_clock_error_ppm * 1e-6;
+    if ((source == TransmissionSource::ModeledReceiver &&
+         std::abs(channel.block_energy_over_noise_db) > 80.) ||
+        std::abs(channel.oscillator_offset_hz) > matrix_detector_mockup::sample_rate_hz / 2. ||
+        std::abs(channel.oscillator_drift_hz_per_second) > 100. ||
+        std::abs(clock_fraction) > .01 || delay_samples > nsamples ||
+        channel.doppler_separation_hz > matrix_detector_mockup::sample_rate_hz / 2. ||
+        std::abs(channel.arrival_offset_samples) > nsamples) {
+        if (error) *error = "Simulation timing effects exceed the bounded experimental profile.";
+        return false;
+    }
+    const double receiver_sample_rate = matrix_detector_mockup::sample_rate_hz * (1. + clock_fraction);
+    const double source_step = 1. / (1. + clock_fraction);
+    double modeled_endpoint = 2. * nsamples;
+    if (source == TransmissionSource::ModeledReceiver) {
+        modeled_endpoint = (2. * nsamples + channel.arrival_offset_samples + delay_samples) / source_step;
+        modeled_endpoint = std::max(2. * nsamples, modeled_endpoint);
+    }
+    const auto blocks = static_cast<std::size_t>(std::ceil(modeled_endpoint / nsamples)) + 2;
+    if (blocks < 4 || blocks > 7) {
+        if (error) *error = "Simulation channel tail exceeds the supported 4–7 public-block trace.";
+        return false;
+    }
+    const auto wall_start = std::chrono::steady_clock::now();
+
+    // Keep the whole continuous source and receive stream, including enough
+    // delayed-path tail and guard for the final score aperture.
+    const size_t count = blocks * nsamples + 2 * pad + 2;
+    std::vector<Sample> emitted(count), received(count);
+    const FloatPlan plan(nfft);
+    const double energy_db = channel.block_energy_over_noise_db;
+    const std::array schedules{Schedule(0, 0xaa6218f2), Schedule(1, 0xaa6218f2)};
+    const double source_energy_db = 10. * std::log10(double(nsamples));
+    for (int block = 0; block < 2; ++block)
+        transmit(emitted, pad + block * nsamples, schedules[block], format_word, source_energy_db,
+                 false, format_phase, 0.);
+    double peak = 0.;
+    for (auto sample : emitted) peak = std::max(peak, double(std::abs(sample)));
+    trace.tx_peak = peak;
+
+    const double variance = channel.noise_variance_per_complex_sample;
+    mm::Rng noise_rng(0x6d61747269785458ULL, 0);
+    std::vector<Sample> awgn = noise(count, noise_rng);
+    datapump::modem::detail::SpreadRay spread(
+        receiver_sample_rate, channel.doppler_separation_hz, 0x7261792d74726163ULL);
+    const double receive_gain = source == TransmissionSource::FullOutput ? 1. :
+        std::sqrt(variance * mm::undb(channel.block_energy_over_noise_db) / nsamples);
+    for (size_t i = 0; i < count; ++i) {
+        const double elapsed = (double(i) - pad) / receiver_sample_rate;
+        std::complex<double> value;
+        if (source == TransmissionSource::FullOutput) {
+            value = emitted[i];
+        } else {
+            const double position = pad + source_step * (double(i) - pad) - channel.arrival_offset_samples;
+            const auto direct = emitted_at(emitted, schedules, position);
+            const auto delayed = delay_samples > 0.
+                ? emitted_at(emitted, schedules, position - delay_samples) : direct;
+            value = (delay_samples > 0. || channel.doppler_separation_hz > 0.)
+                ? spread.process(direct, delayed) : direct;
+            const double phase = tau * (channel.oscillator_offset_hz * elapsed +
+                .5 * channel.oscillator_drift_hz_per_second * elapsed * elapsed);
+            value *= std::polar(1., phase);
+        }
+        received[i] = static_cast<Sample>(receive_gain * value +
+            std::sqrt(variance) * std::complex<double>(awgn[i]));
+    }
+
+    trace.noise_floor_bin_dbfs = 10. * (std::log10(variance) - std::log10(double(nfft)));
+
+    constexpr Cutoffs cut{per_tone_cutoff, per_tone_cutoff, coherent_cutoff};
+    Calendar calendar;
+    trace.blocks.reserve(blocks);
+    double last_receipt = 0.;
+    for (std::size_t block = 0; block < blocks; ++block) {
+        trace.blocks.emplace_back();
+        TraceBlock& row = trace.blocks.back();
+        row.transmitted = block < 2;
+        row.row_start_seconds = block * block_seconds;
+        row.detector.scenario = row.transmitted ? Scenario::TxLoopback : Scenario::Quiet;
+        row.detector.public_ordinal = static_cast<std::uint32_t>(block);
+        row.detector.source_seed = 0x6d61747269785458ULL;
+        row.detector.source_block_energy_db = row.transmitted ? energy_db : 0.;
+        row.detector.received_noise_variance = variance;
+        fill_fft_power(std::span(emitted).subspan(block * nsamples, nsamples + 2 * pad),
+                       plan, variance, row.tx_power_above_noise_db);
+        const Schedule schedule(block, 0xaa6218f2);
+        const auto input = std::span(received).subspan(block * nsamples, nsamples + 2 * pad);
+        ReplayTelemetry replay{&row.detector, {}, {}};
+        replay.receiver_power_above_noise_db = &row.receiver_power_above_noise_db;
+        replay.noise_bin_power = nfft * variance;
+        const auto score_start = std::chrono::steady_clock::now();
+        const auto scores = search_banks<1>(input, schedule, plan, false, true, nullptr,
+            nullptr, nullptr, nullptr, nullptr, &replay)[0];
+        row.detector.search_seconds = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - score_start).count();
+        row.detector.per_tone_score = scores.original.score;
+        row.detector.coherent_score = scores.coherent.score;
+        row.detector.per_tone_word = scores.original.word;
+        row.detector.coherent_word = scores.coherent.word;
+        row.detector.cutoff_per_tone = per_tone_cutoff;
+        row.detector.cutoff_coherent = coherent_cutoff;
+        row.detector.per_tone_available = scores.original.word >= 0;
+        row.detector.coherent_available = scores.coherent.word >= 0;
+        row.detector.has_energy = row.detector.per_tone_available;
+        row.detector.has_energy_spectrum = row.detector.per_tone_available;
+        row.detector.has_coherent = row.detector.coherent_available;
+        row.detector.has_coherent_spectrum = row.detector.coherent_available;
+        row.detector.has_spectrum = true;
+        row.detector.has_input = true;
+        row.detector.energy_position.fill(-1);
+        row.detector.coherent_position.fill(-1);
+        if (row.detector.per_tone_available)
+            for (int t = 0; t < tones; ++t)
+                row.detector.energy_position[t] = schedule.position[t][scores.original.word];
+        if (row.detector.coherent_available)
+            for (int t = 0; t < tones; ++t)
+                row.detector.coherent_position[t] = schedule.position[t][scores.coherent.word];
+        row.detector.coherent_raw = replay.coherent.raw;
+        row.detector.coherent_corrected = replay.coherent.corrected;
+        row.detector.coherent_window_sum = replay.coherent.window_sum;
+        const auto joint = joint_word(scores, cut);
+        if (!joint) {
+            if (error) *error = "Native detector did not produce a score for a simulated block.";
+            return false;
+        }
+        row.detector.winning_word = *joint;
+        row.detector.loopback_word = *joint;
+        const int prior_completions = calendar.completions;
+        if (*joint >= 0) {
+            row.detector.loopback_decision = scores.original.score > cut.per_tone
+                ? Decision::PerToneAccepted : Decision::CoherentAccepted;
+            row.detector.decision = row.detector.loopback_decision;
+            row.detector.display_track = scores.original.score > cut.per_tone
+                ? TrackKind::PerToneWinner : TrackKind::CoherentWinner;
+            calendar.accept(true);
+        } else {
+            row.detector.loopback_decision = Decision::ScoredAbsent;
+            row.detector.decision = Decision::ScoredAbsent;
+            row.detector.display_track = TrackKind::None;
+            calendar.accept(false);
+        }
+        row.completed_message = calendar.completions > prior_completions;
+        if (source == TransmissionSource::FullOutput && row.transmitted) {
+            row.detector.decision = Decision::TransmitExpectation;
+            row.detector.display_track = TrackKind::TransmitTruth;
+            row.detector.has_tx = true;
+            for (int t = 0; t < tones; ++t) {
+                row.detector.tx_position[t] = schedule.position[t][format_word];
+                row.detector.tx_phase_quarter_turn[t] = schedule.quarter_phase[t];
+            }
+        }
+        const double support_ready = (block + 1) * block_seconds +
+            double(right_guard) / matrix_detector_mockup::sample_rate_hz;
+        const double search_elapsed = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - score_start).count();
+        row.score_ready_seconds = std::max(last_receipt, support_ready) + search_elapsed;
+        last_receipt = row.score_ready_seconds;
+    }
+    trace.compute_seconds = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - wall_start).count();
+    trace.duration_seconds = std::max(blocks * block_seconds, last_receipt);
     return true;
 }
 } // namespace matrix_detector_mockup

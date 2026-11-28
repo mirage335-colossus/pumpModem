@@ -137,8 +137,137 @@ full configured Matrix search if aid is missing or unqualified, and compare
 assisted and unaided service including failed acquisition. [Ma et al. (2025),
 sections 2.2, 3.2–3.3](https://www.mdpi.com/2226-4310/12/7/629)
 
-Evaluate real-time service using the receiver's actual work and input clocks. Label
-sample time, processing-completion time, oldest queued observation, current
+## Transmit preview, receiver simulation, and replay
+
+Keep three observations distinct in the operator view. The emitted waveform
+preview shows the complete configured transmitter output. A receiver simulation
+feeds that waveform through the selected channel, oscillator, timing, and noise
+assumptions, then runs the ordinary receiver. Live reception shows measured
+input samples and the receiver's actual decision. In the transmit view, a
+detector response driven by a modeled path is a prediction. Identify its
+profile and seed separately from measured receiver input.
+
+For output power, calibrate FFT-bin values to a fixed reference and preserve the
+full configured digital transmit amplitude. Put the reference noise spectral
+density or calibrated input noise on that same power axis, with its source,
+bandwidth, and reference gain shown. A configured noise floor supports an
+estimated output-to-noise margin. A receiver measurement supports a measured
+margin only at that input, gain, and time. When none is available, label the
+noise level as unspecified. The earlier native plot scales each row by its own
+median noise-bin power. That helps find marks. Row-by-row scaling removes
+changes in absolute received level, so it cannot compare full transmitter
+amplitude with a stable floor. FFT-bin power, total signal power,
+and a noise density also have different bandwidths. Define the equivalent
+noise bandwidth or the reference used to convert between them.
+[Reference waterfall geometry and normalization](../../_appraisal/algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
+
+“Full amplitude” should identify the generated digital waveform's configured
+peak and average power. The sound device, mixer, transmitter gain, feed line,
+and antenna affect analog output and radiated power. State those only from a
+calibrated output monitor. Likewise, an output waveform over a reference
+receiver noise density predicts a link comparison under that reference. It
+does not measure the remote receiver's local noise floor.
+
+The detector response must report the receiver's calibrated search result on
+the same modeled or captured samples. “Strongest strategy” should mean the
+receiver's full admitted decision rule, including its hypothesis search,
+per-tone fallback, coherent windows, and family cutoffs. The current design
+calibrates branch maxima separately, then prioritizes an admitted per-tone
+word when both branches pass. Raw branch scores cannot be compared as if they
+were a common SNR scale. A display may emphasize the coherent sum when that
+branch admits the word and retain per-tone evidence for a phase-varying path.
+When neither admits a word, display the searched candidate and both cutoff
+comparisons as diagnostic evidence.
+
+A coherent sum combines complex projections from the selected candidate's
+frequency bins over a time window. Its value is candidate-specific accumulated
+evidence, while the FFT plane represents input power. Map the receiver
+conclusion to the candidate's contributing cells, and show the actual complex
+window sum and its branch score as a linked time-window receipt. Label its
+hypothesis, correction, interval, and units. Keep the integrated statistic
+visually distinct from the input-power color scale so it cannot be read as a
+new transmitter tone amplitude. This preserves one waterfall while giving the
+detector result the same time/frequency context as its source cells.
+The receipt belongs to the decision's completion time even when it references
+an earlier source interval. If the receiver only exposes a completed block
+result, do not animate that result as though each earlier cell had already been
+decided; show the pending interval until the complete search is ready.
+
+Support two simulation schedules. An integrated **on-air prediction** can
+advance input, channel state and receiver processing at transmission time.
+The laboratory prototype prepares the bounded trace and shows its receipts
+on the 1× source clock. **Simulation (fastest)** computes the same modeled
+trace without pacing and plays it over a default three seconds. Report simulation
+computation time separately from playback duration. Preserve source timestamps
+and acquisition order during time compression. Reveal each cell only after
+its samples exist and show a block decision only after all samples and
+processing required by its search are ready. Simulating future outcomes early
+must not expose them before their source interval reaches playback.
+
+The left scrollbar selects the displayed history interval after samples become
+available. Following playback advances the viewport with the newly ready
+frontier. Scrolling to older time holds the selected interval and suspends
+following until the operator resumes it. Mark missing samples, unscored blocks,
+and pending work separately from scored quiet. End-of-message still requires
+two consecutive scored quiet blocks. Preserve source time in the axis and
+timestamp selected candidates. These playback choices do not shorten the
+receiver search or alter branch thresholds.
+
+Channel controls should distinguish physical effects that can look similar in
+a picture. Relative transmitter/receiver oscillator frequency offset rotates
+phase and moves the carrier. A time-varying Doppler channel changes path phase
+and frequency over time and can blur projections across a spread spectrum.
+Sample-clock or symbol-clock rate error moves aperture and tone boundaries.
+Arrival-time error shifts the beginning of the waveform. Delayed paths add
+frequency-selective phase and amplitude, while thermal or measured noise sets
+the comparison floor. Keep these settings separately named, with explicit
+units, defaults and seed. In a live observation, net phase/frequency evolution
+alone may not identify whether oscillator error or channel Doppler caused it;
+the simulation can report injected causes because it controls them, while live
+diagnostics should report estimates and their ambiguity. A simplified
+oscillator ramp is not a sampled Watterson fading path. ITU-R F.1487's
+Gaussian-scatter model sums delayed paths with time-varying complex tap gains,
+Doppler shifts, and spread. The current Matrix single-delay/two-ray fixture and
+any compact replay profile have narrower coverage. Label a preview with its
+configured scenario; HF link qualification needs representative channel
+evidence. [ITU-R F.1487, sections 2–3](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf)
+
+### Fractional timing and apparent fading
+
+Two-point interpolation at a half-sample delay has gain
+`|cos(π f/Fs)|` for a complex tone at frequency `f`. At the HF reference
+band edge of −1,100 Hz with `Fs = 3,200 Hz`, that is −6.53 dB, while the
+center retains 0 dB. A start-time adjustment or clock-rate error could
+therefore introduce artificial frequency-selective attenuation. The
+preview evaluates its generated rectangular tone at the actual fractional
+coordinate using the signed bin and keyed cell phase. Integer coordinates
+retain the original samples. A faster receive clock at fractional error
+`ε` advances the source coordinate by `1/(1+ε)` samples per receive
+sample. A band-limited device waveform or recorded input would require a
+sampled resampler with a qualified passband and delay response.
+[Smith, Fractional Delay Filtering by Linear Interpolation](https://www.dsprelated.com/freebooks/pasp/Fractional_Delay_Filtering_Linear.html)
+· [Existing native channel implementation](../../docs/channel-models.md)
+
+The deterministic check exercises the center and both signed edges,
+half-sample arrival, a clock-rate offset, keyed transitions and the end of
+emitted support. The corrected stressed profile accepts the first word,
+misses the second and closes after the next scored absence. The earlier
+linear model missed both words on these same settings and noise. The change
+corrects the modeled evidence and leaves the receiver's threshold and
+completion rule in force. Two scored absences can include a missed active
+block. The simulation labels the scheduled emission separately in that case.
+[Prototype results and channel settings](../../_appraisal/algorithms-matrixModem/detector-ui/README.md)
+
+Recent BeiDou acquisition results show how extra independently measured
+frequency assistance can support longer coherent integration. That gain
+depends on an available pilot channel and a useful cross-frequency Doppler
+relation. Matrix cannot claim the same bound from a phase fit selected out of
+the same unknown message. Show whether a correction is configured, measured
+by an independent aid, or jointly searched from this candidate.
+[Ma et al. (2025)](https://www.mdpi.com/2226-4310/12/7/629)
+
+Evaluate real-time service using the receiver's actual work and input clocks.
+Label sample time, processing-completion time, oldest queued observation, current
 search interval, and queue/backlog duration from the actual receiver. Report
 completed receiver decisions per wall-clock time over an explicit interval.
 Startup, fill and drain should be identifiable separately from sustained

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace matrix_detector_mockup {
 
@@ -17,6 +18,7 @@ inline constexpr int sample_rate_hz = 3200;
 inline constexpr double tone_duration_seconds = 0.16;
 inline constexpr double first_frequency_hz = 450.0;
 inline constexpr double frequency_step_hz = 6.25;
+inline constexpr double minimum_simulation_noise_variance = 1e-30;
 inline constexpr std::string_view threshold_provenance =
     "Frozen coherent-branch comparison in block_reception.cpp, calibration seed 0x962ec1, "
     "399 Gaussian quiet blocks, order statistic 398 for each branch (nominal 0.5% each). "
@@ -43,6 +45,28 @@ enum class TrackKind {
     TransmitTruth,
     PerToneWinner,
     CoherentWinner
+};
+
+enum class TransmissionSource {
+    FullOutput,
+    ModeledReceiver
+};
+
+enum class SimulationProfile {
+    Flat,
+    Moderate,
+    Stressed
+};
+
+struct SimulationSettings {
+    double block_energy_over_noise_db{}; // received block energy / complex-sample noise variance
+    double noise_variance_per_complex_sample{}; // complex sample power, I and Q combined
+    double oscillator_offset_hz{}; // positive offset advances carrier phase
+    double oscillator_drift_hz_per_second{};
+    double arrival_offset_samples{}; // positive means later arrival
+    double sample_clock_error_ppm{}; // positive means faster receive sampling clock
+    double delayed_path_seconds{}; // excess delay of the equal-gain second ray
+    double doppler_separation_hz{}; // ray frequency separation; not RMS Doppler spread
 };
 
 struct Complex {
@@ -104,6 +128,7 @@ struct Snapshot {
     int coherent_fine_time_samples{};
     double frequency_cycles_per_block{};
     double source_block_energy_db{};
+    double received_noise_variance{};
     unsigned window_width_tones{};
     unsigned energy_aperture_width_bins{1};
     std::uint64_t source_seed{};
@@ -114,5 +139,34 @@ struct Snapshot {
 // audio devices or start a streaming receiver. Missing input has no spectral or
 // phase validity flags set.
 bool capture(Scenario scenario, Snapshot& snapshot, std::string* error = nullptr);
+bool check_analytic_sampling();
+
+struct TraceBlock {
+    Snapshot detector;
+    std::array<float, grid_size> tx_power_above_noise_db{};
+    std::array<float, grid_size> receiver_power_above_noise_db{};
+    bool transmitted{};
+    double row_start_seconds{};
+    double score_ready_seconds{};
+    bool completed_message{};
+};
+
+struct Trace {
+    std::vector<TraceBlock> blocks;
+    TransmissionSource source{TransmissionSource::FullOutput};
+    SimulationProfile profile{SimulationProfile::Flat};
+    SimulationSettings settings;
+    double duration_seconds{};
+    double compute_seconds{};
+    double noise_floor_bin_dbfs{};
+    double tx_peak{};
+};
+
+SimulationSettings settings_for(SimulationProfile profile);
+bool simulate(TransmissionSource source, SimulationProfile profile, Trace& trace,
+              std::string* error = nullptr);
+bool simulate(TransmissionSource source, SimulationProfile profile,
+              const SimulationSettings& settings, Trace& trace,
+              std::string* error = nullptr);
 
 } // namespace matrix_detector_mockup
