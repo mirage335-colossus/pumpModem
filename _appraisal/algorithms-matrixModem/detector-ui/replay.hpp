@@ -143,7 +143,10 @@ bool check_analytic_sampling();
 
 struct TraceBlock {
     Snapshot detector;
-    std::array<float, grid_size> tx_power_above_noise_db{};
+    // FullOutput projects the ideal emitted rectangular tone together with
+    // the direct receiver's seeded reference AWGN. The native detector still
+    // scores the sampled IQ. ModeledReceiver leaves this plane unused.
+    std::array<float, grid_size> tx_monitor_power_above_noise_db{};
     std::array<float, grid_size> receiver_power_above_noise_db{};
     bool transmitted{};
     double row_start_seconds{};

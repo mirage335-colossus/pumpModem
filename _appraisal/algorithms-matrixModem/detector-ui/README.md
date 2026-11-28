@@ -57,23 +57,26 @@ a native worker at full CPU speed. Playback speed controls only its display
 clock.
 
 In Transmit preview, `TX waterfall source` selects `Full amplitude output` or
-`Modeled receiver (real time)`. Full amplitude output is the default. It shows
-the emitted baseband waveform at unit peak complex amplitude against a
-configured virtual mean FFT noise-bin reference. Its score panel reports the
-native direct reference receiver's decision and evidence from a separate
-flat, noisy local receiver stream: the coherent `|Σz|²` rail when that route
-applies, while preserving per-tone fallback when that route decides. The
-emitted waveform pixels and receiver scores therefore have distinct source
-provenance. Full amplitude output does not apply the selected channel
-impairments.
+`Modeled receiver (real time)`. Full amplitude output is the default. Its
+Joint view projects the emitted unit-peak rectangular tones together with
+the configured virtual receiver noise. The emission is clean. The display
+uses the native FFT of the reference AWGN and adds the ideal aligned tone
+coefficient at its scheduled bin before taking power. This preserves the
+modeled noise beneath full-scale tones. The native receiver scores the
+sampled input generated from the same waveform schedule and noise samples.
+Select `FFT bin power` to inspect the detector's actual coded FFT after the
+receiver receipt. The waterfall reports the selected bin's numeric level
+even when its color saturates. Full amplitude output uses a direct path.
 
 Modeled receiver applies the active channel profile to continuous input,
 including its declared oscillator offset and drift, arrival and sample-clock
 effects, delayed ray and Doppler separation where configured. A native worker
-computes the preview, then the window releases it on the source clock at 1×.
-`Real time` describes replay pacing. Simulation
-uses this modeled-receiver path. `Channel profile` is active in both trace
-modes.
+computes the bounded monitor trace, then Transmit preview advances once at 1×
+source time. Changing the view or channel reference preserves that clock.
+The operator can inspect history or use `Follow` during or after the
+preview. Replay transport belongs to Simulation, which uses this
+modeled-receiver path, computes its trace unpaced, then plays it for diagnosis.
+`Channel profile` is active in both trace modes.
 The current named profile values come from the
 native `settings_for()` implementation:
 
@@ -87,8 +90,9 @@ Arrival is measured in 3,200-sample/s input samples. The Doppler value is the
 two-ray separation in this illustrative model, not RMS spread or a qualified
 Watterson profile. For Full amplitude output, the selected profile supplies
 the configured virtual noise reference. The emitted waveform stays at unit
-peak and its local receiver comparison uses the native direct reference
-receiver with seeded AWGN and the same virtual noise reference. The simulation
+peak. The monitor projects the known rectangular waveform and the same
+seeded noise realization used by the sampled receiver. The detector FFT,
+coherent evidence, and decision come from actual receiver processing. The simulation
 derives block E/N₀ from that unity waveform and noise variance. Other profile
 impairments apply only to Modeled receiver. `Edit...` opens a custom copy of
 the selected profile with fields for nominal block E/N₀, receiver-noise
@@ -97,16 +101,17 @@ sample-clock error in ppm, delayed-ray excess delay and ray Doppler separation.
 Save validates the complete settings snapshot. Invalid values leave it
 unchanged. In Full amplitude output, only the noise-reference field is enabled
 and used; channel-effect fields remain visible but disabled. The emitted
-waveform stays at unit peak. The displayed floor is an approximate
-normalization from the configured reference, not a measured live noise floor.
+waveform stays at unit peak. The displayed floor is the configured reference
+used for this seeded virtual receiver input, not a measured live noise floor.
 Selecting a named profile restores its preset. These settings remain bounded
 experimental inputs, not live modem controls.
 
-Simulation defaults to `Fit to 3 seconds`, which replays the complete trace
-in three seconds after full-speed computation. Other choices are `Real time
-(1x)`, `2x`, `4x`, `0.5x`, and `0.25x`. Changing speed preserves source
-position. `Pause` freezes source time; `Play` resumes; `Replay` restarts a
-finished trace. The vertical history scrollbar selects rows in source time.
+Simulation defaults to `3 s`, which plays the entire trace including the final
+receipt in three seconds after full-speed computation. Its exact speed choices
+are `0.20×`, `1×`, `5×`, `3 s`, and `30 s`. The duration choices fit the full
+trace to that elapsed playback duration. Changing speed preserves source
+position. `Pause` freezes source time, `Play` resumes it, and `Replay` restarts a
+finished simulation. The vertical history scrollbar selects rows in source time.
 Manual scroll holds the selected history location at row granularity.
 `Follow` resumes tracking the current playback tail. TX output marks can
 appear when their source samples are available. The modeled-receiver waterfall
@@ -119,24 +124,26 @@ early.
 
 The controls are conditional. `RX fixture` is active only in Receive fixture.
 `TX waterfall source` is active only in Transmit preview. `Channel profile`
-and `Edit...` are active in Simulation and Transmit preview. Playback speed is
-active after the Simulation trace is ready. Pause/Play and Follow are
-available during a trace when their action applies. Plane, track and phase
-choices affect presentation only.
+and `Edit...` are active in Simulation and Transmit preview. Replay speed and
+Pause/Play/Replay are Simulation-only, after its trace is ready. `Follow` and
+history inspection remain available in either trace mode. Plane, track and
+phase choices affect presentation only.
 
 | Control | Choices | Effect |
 | --- | --- | --- |
 | **RX fixture** | RX weak tones, RX phase resets, RX quiet input, RX missing input | Available in Receive fixture. Run one seeded native reference fixture. TX expectation is selected by entering Transmit preview. |
 | **Detector plane** | Joint detector, FFT bin power, Per-tone evidence | Joint detector follows the native admitted route, showing coherent window evidence when it supports the decision and preserving per-tone fallback when that route decides. FFT power and exact 0–15 per-tone evidence remain selectable diagnostics. Per-tone evidence uses the winning energy aperture. |
 | **Track** | Automatic, Per-tone maximum, Coherent maximum | Automatic follows the admitted decision and can show local TX planned marks. An explicit branch maximum can inspect an alternate hypothesis, dotted and labelled with its cutoff status. Quiet has no track unless a branch maximum is selected. TX permits inspection of both local receiver branches. |
-| **Phase reference** | Corrected, Raw projection | Inspect phase with keyed, timing and carrier corrections or inspect the raw projection. The displayed sum always uses corrected contributions. An FFT view of planned TX marks can also show the selected cell's keyed phase offset. |
-| **TX waterfall source** | Full amplitude output, Modeled receiver (real time) | Active in Transmit preview. Full amplitude output is the default. Modeled receiver is prepared offline, then advances on its source clock at 1×. |
+| **Phase reference** | Corrected, Raw projection | Inspect phase with keyed, timing and carrier corrections or inspect the raw projection. The displayed sum always uses corrected contributions. |
+| **TX waterfall source** | Full amplitude output, Modeled receiver (real time) | Active in Transmit preview. The default shows the ideal emitted tones against seeded reference noise. Modeled receiver applies the configured effects. Both views advance once at 1×. |
 | **Channel profile** | Flat, HF moderate, HF stressed, Custom | Active for Simulation and Transmit preview. Custom appears after Edit saves a validated settings copy. Parameter values appear in the source status and detail tooltip. |
-| **Replay speed** | Fit to 3 seconds, Real time (1x), 2x, 4x, 0.5x, 0.25x | Active for a completed Simulation trace. Speed changes preserve current source position. |
+| **Replay speed** | 0.20×, 1×, 5×, 3 s, 30 s | Simulation only. The default is `3 s`. Fixed-duration options play the whole trace in that duration, including its final receipt. Speed changes preserve current source position. |
 
-The window also provides `Pause`/`Play`/`Replay`, `Follow`, and a vertical
-source-time history scrollbar. Manual scrolling suspends following until
-`Follow` is selected. These controls do not change detector execution.
+The window provides `Pause`/`Play`/`Replay` only for Simulation, plus `Follow`
+and a vertical source-time history scrollbar. Manual scrolling suspends
+following until `Follow` is selected. Transmit preview advances once at real
+time and has no replay-on-completion behavior. These controls do not change
+detector execution.
 
 The evidence plane and coherent track use different statistics and can use
 different sample intervals. Picking the coherent track switches the plane to
@@ -165,8 +172,10 @@ projection exists.
   10.24 s. Label the selected FFT aperture start relative to the nominal
   public block. During trace playback, the vertical axis uses source-time
   coordinates from the beginning of the actual four-to-seven-block trace. The
-  Full amplitude output projection is the native FFT of the clean emitted samples. The
-  Modeled receiver projection comes from the native search's nominal coded FFT
+  Full amplitude monitor projects the ideal emitted tones with the
+  direct receiver's seeded AWGN. Its coherent response and decision come
+  from the separate sampled receiver. The FFT bin power plane in either
+  transmit view comes from the native search's nominal coded FFT
   aperture, using the actual input quantizer step to express its power on the
   configured reference scale. It does not compute an extra receiver FFT for
   display. Fine coherent timing in this fixture is a phase correction of its
@@ -178,13 +187,18 @@ projection exists.
   virtual mean-noise reference. For unit-peak complex input its normalized
   mean noise-bin power is `σ²/NFFT`, equivalent to `NFFT·σ²` against the
   unnormalized FFT output. The source status shows the equivalent floor in
-  dBFS/bin. Full amplitude output shows the emitted waveform's actual FFT
-  power relative to this reference, so its tones appear above it without
-  per-row normalization. The Modeled receiver plane is derived from the
+  dBFS/bin. Full amplitude output shows the noisy monitor FFT relative to this
+  reference, so tones can be extremely bright while the noise floor remains
+  visible. For trace power planes, use a fixed calibrated color interval from
+  12 dB below through 12 dB above the configured mean noise-bin floor. Saturate
+  bright tone pixels at the top; show the selected bin's actual numeric level
+  in its inspector. Do not rescale individual rows to fit bright marks. The
+  Modeled receiver plane is derived from the
   receiver's native quantized FFT using its exact quantizer step and the same
-  configured noise reference. The trace palette maps −12 to +18 dB above
-  the reference to the first 75% of the gradient and +18 to +73 dB to the rest.
-  The selected candidate bin's value appears numerically in the caption.
+  configured noise reference. The trace palette does not stretch to show
+  arbitrarily bright marks: clipping is a presentation limit only, never a
+  detector or data limit. The selected candidate bin's value appears
+  numerically in the caption.
   The energy plane uses the scorer's own
   normalization and exact 0–15 codes. These simulated references are not
   calibrated live input levels.
@@ -227,9 +241,9 @@ projection exists.
 The prototype captures bin power from the FFT already used by the native
 single-block reference search. It also captures actual quantized energy
 evidence, complex operands, winning window sums and branch results. In
-continuous traces, clean TX output has a separate emitted-waveform FFT.
-Modeled RX rows reuse the receiver's nominal coded FFT projection, with no
-second receiver transform. Changing the display plane or overlay does not
+continuous traces, the ideal TX monitor projects the seeded noise and adds
+the scheduled tone coefficient. Detector power reuses the receiver's
+nominal coded FFT projection. Changing the display plane or overlay does not
 compute another transform or re-score an observation.
 
 ## Controls for an integrated Matrix modem
@@ -326,6 +340,19 @@ ctest --test-dir /tmp/matrix-detector-ui-build --output-on-failure
 xvfb-run -a /tmp/matrix-detector-ui-build/matrix-detector-mockup --check-ui
 ```
 
+The noise-floor and playback refinement passed all three CTest groups. At
+both 0.1 and `1e-30` reference sample variance, the ideal monitor's mean
+off-tone bin powers were 1.004, 0.987, 1.010, and 0.995 times the configured
+mean floor over its two active and two quiet blocks. The noise texture
+and scheduled bright peaks remained visible. Transmit peak, native scores,
+words, coherent window sums, and closure matched `eb5fdb9e` in six matched
+traces. Xvfb verified that TX's native FFT waits for its receipt, TX hides the
+replay controls and cannot restart through their callbacks, and changing
+TX source preserves the source clock. The five Simulation options were
+present. Deterministic timeline checks covered both duration endpoints and
+the final receipt. Native default playback took about 3.04 s including
+display refresh.
+
 The Release build passed the five reference replay cases, native simulation,
 and source-time playback checks. Simulation checks preserved the unity
 source peak, frequency/phase through fractional timing at the center and
@@ -375,9 +402,10 @@ All run on the configured surrogate schedule family `0xaa6218f2`. The two
 18 dB cases were selected to demonstrate different branch outcomes. They
 are reproducible fixtures and supply no independent reception-rate estimate.
 
-The 1280×850 [RX](reference.png), [TX](transmit-reference.png), and
-[scrolled simulation](simulation-reference.png) images record the native
-layout. Refresh them when the agreed layout or data meaning changes.
+The refreshed 1280×850 [RX](reference.png), [TX](transmit-reference.png), and
+[scrolled simulation](simulation-reference.png) images record the current
+native layout, noise-floor scale and Simulation-only replay controls.
+The 960×740 layout was also checked under Xvfb.
 The replay provides no receiver throughput claim, and the
 retained [Matrix calibration](../../../_ref/algorithms-matrixModem/fsk-presence-calibration.md)
 depends on its measured input and search bank. The separate

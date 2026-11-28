@@ -138,12 +138,14 @@ public:
         manual_cell_ = false;
     }
 
-    void show_frame(const Trace& trace, std::size_t first, std::size_t reached, double source_seconds) {
+    void show_frame(const Trace& trace, std::size_t first, std::size_t reached, double source_seconds,
+                    bool transmit_preview) {
         if (trace_ != &trace) manual_cell_ = false;
         trace_ = &trace;
         first_row_ = first;
         reached_rows_ = reached;
         source_seconds_ = source_seconds;
+        transmit_preview_ = transmit_preview;
         const std::size_t end = std::min(first_row_ + tone_count, reached_rows_);
         if (!manual_cell_ || selected_row_ < first_row_ || selected_row_ >= end) {
             manual_cell_ = false;
@@ -201,6 +203,7 @@ private:
     std::size_t first_row_{};
     std::size_t reached_rows_{};
     double source_seconds_{};
+    bool transmit_preview_{};
     bool manual_cell_{};
     DetectorPlane plane_{DetectorPlane::Joint};
     bool raw_phase_{};
@@ -220,8 +223,12 @@ private:
         selected_tone_ = selected.tone;
     }
 
-    bool full_output() const {
-        return trace_ && trace_->source == TransmissionSource::FullOutput;
+    bool tx_monitor() const {
+        return trace_ && trace_->source == TransmissionSource::FullOutput && plane_ == DetectorPlane::Joint;
+    }
+
+    const std::array<float, grid_size>& trace_power(const TraceBlock& block) const {
+        return tx_monitor() ? block.tx_monitor_power_above_noise_db : block.receiver_power_above_noise_db;
     }
 
     static Decision reception(const Snapshot& data) {
@@ -240,13 +247,18 @@ private:
     TrackKind track_for(Cell value) const {
         if (!value.detector) return TrackKind::None;
         const auto& data = *value.detector;
-        if (track_choice_ == 0 && data.has_tx) return TrackKind::TransmitTruth;
+        if (track_choice_ == 0 && data.has_tx && tx_monitor()) return TrackKind::TransmitTruth;
         if (!value.scored) return TrackKind::None;
         if (track_choice_ == 1 && data.per_tone_available) return TrackKind::PerToneWinner;
         if (track_choice_ == 2 && data.coherent_available) return TrackKind::CoherentWinner;
         if (plane_ == DetectorPlane::Energy)
             return data.display_track == TrackKind::PerToneWinner ? data.display_track : TrackKind::None;
         if (plane_ == DetectorPlane::Joint && coherent_support(data)) return TrackKind::CoherentWinner;
+        if (data.has_tx) {
+            if (data.loopback_decision == Decision::PerToneAccepted) return TrackKind::PerToneWinner;
+            if (data.loopback_decision == Decision::CoherentAccepted) return TrackKind::CoherentWinner;
+            return TrackKind::None;
+        }
         return data.display_track;
     }
 
@@ -398,15 +410,14 @@ private:
             caption = "Native per-tone evidence";
             if (snapshot_) caption += format("  |  Selected %u-bin aperture", snapshot_->energy_aperture_width_bins);
         } else if (available && trace_) {
-            caption = full_output() ? "Emitted full-scale output  |  Receiver reference"
-                                     : "Modeled detector FFT  |  Configured noise reference";
+            caption = tx_monitor() ? "Ideal full-scale TX + modeled reference noise"
+                                    : "Native detector FFT  |  Configured noise reference";
             const auto selected = cell(selected_row_);
             if (const auto* marks = positions(selected)) {
                 const int position = (*marks)[selected.tone];
                 if (selected.block && position >= 0 && position < int(position_count)) {
-                    const auto& power = full_output() ? selected.block->tx_power_above_noise_db
-                                                      : selected.block->receiver_power_above_noise_db;
-                    caption += format("  |  Bin %+.1f dB", power[selected.tone * position_count + position]);
+                    const auto& power = trace_power(*selected.block);
+                    caption += format("  |  Bin %+.1f dB vs floor", power[selected.tone * position_count + position]);
                 }
             }
         } else if (available) {
@@ -436,9 +447,7 @@ private:
     }
 
     static double fixed_power_color(double db) {
-        if (!std::isfinite(db)) return 0.;
-        if (db <= 18.) return .75 * std::clamp((db + 12.) / 30., 0., 1.);
-        return .75 + .25 * std::clamp((db - 18.) / 55., 0., 1.);
+        return std::isfinite(db) ? (db + 12.) / 24. : 0.;
     }
 
     void draw_heat() {
@@ -451,9 +460,8 @@ private:
             if (value.detector) {
                 if (plane_ == DetectorPlane::Energy) {
                     if (value.scored && value.detector->has_energy) energy = value.detector->energy_evidence.data();
-                } else if (value.block && (full_output() || value.scored)) {
-                    bins = (full_output() ? value.block->tx_power_above_noise_db
-                                          : value.block->receiver_power_above_noise_db).data();
+                } else if (value.block && (tx_monitor() || value.scored)) {
+                    bins = trace_power(*value.block).data();
                 } else if (!value.block) bins = spectrum(*value.detector, track_for(value)).data();
             }
             for (int x = 0; x < heat_.w; ++x) {
@@ -584,7 +592,7 @@ private:
             line(x + dx, y - 8, x + dx, y, fl_rgb_color(color[0], color[1], color[2]));
         }
         text(plane_ == DetectorPlane::Energy ? "0 to 15 evidence code"
-             : trace_ ? format("dB vs %.1f dBFS/bin noise", trace_->noise_floor_bin_dbfs)
+             : trace_ ? "-12 to +12 dB vs noise floor"
                       : "-12 to +18 dB vs row median",
              x + width + 8, y, muted, 11);
         right_text(plane_ == DetectorPlane::Joint ? "Sum power (codes^2) or per-tone code" : "64 cells  |  160 ms each",
@@ -640,7 +648,17 @@ private:
         const int right = area.x + area.w - 16;
         const int service_y = area.y + area.h - 65;
         line(left, service_y - 12, right, service_y - 12, border_color);
-        text(trace_ ? "Source timeline" : "Search service", left, service_y + 3, title, 14, FL_HELVETICA_BOLD);
+        std::string heading = trace_ ? "Simulation timeline" : "Search service";
+        if (trace_ && transmit_preview_) {
+            const auto last_tx = std::find_if(trace_->blocks.rbegin(), trace_->blocks.rend(),
+                                              [](const auto& block) { return block.transmitted; });
+            const bool emitting = last_tx != trace_->blocks.rend()
+                && source_seconds_ < last_tx->row_start_seconds + tone_count * tone_duration_seconds;
+            heading = emitting ? "Transmit preview (1x)"
+                : source_seconds_ < trace_->duration_seconds ? "TX ended | receiving reference tail"
+                                                             : "Transmit preview finished";
+        }
+        text(heading, left, service_y + 3, title, 14, FL_HELVETICA_BOLD);
         if (trace_) {
             text(format("%.2f / %.2f s source  |  %.1f ms compute", source_seconds_,
                         trace_->duration_seconds, trace_->compute_seconds * 1000.), left, service_y + 23);
@@ -754,10 +772,10 @@ private:
 
 enum class OperatingMode { Receive, Transmit, Simulate };
 constexpr std::array profile_labels{"Flat", "HF moderate", "HF stressed"};
-constexpr std::array speeds{PlaybackSpeed::FitToThreeSeconds, PlaybackSpeed::Normal,
-                            PlaybackSpeed::Double, PlaybackSpeed::Quadruple,
-                            PlaybackSpeed::Half, PlaybackSpeed::Quarter};
-constexpr std::array speed_labels{"Fit to 3 seconds", "Real time (1x)", "2x", "4x", "0.5x", "0.25x"};
+constexpr std::array speeds{PlaybackSpeed::OneFifth, PlaybackSpeed::Normal, PlaybackSpeed::Fivefold,
+                            PlaybackSpeed::FitToThreeSeconds, PlaybackSpeed::FitToThirtySeconds};
+constexpr std::array speed_labels{"0.20×", "1×", "5×", "3 s", "30 s"};
+constexpr int default_speed = 3;
 
 class Mockup final : public Fl_Double_Window {
 public:
@@ -828,14 +846,14 @@ public:
         phases_.add("Raw projection");
         for (auto* label : speed_labels) speed_.add(label);
         planes_.tooltip("Joint detector shows the receiver's contributing track and window sums, or per-tone fallback. FFT and evidence are diagnostic planes.");
-        tx_source_.tooltip("Full output is the emitted complex waveform with a fixed noise reference. The modeled view applies the selected channel and advances at 1x.");
-        speed_.tooltip("Changing speed preserves the current source time. Fit to 3 seconds plays the complete simulation including decision receipts.");
+        tx_source_.tooltip("Full output monitors the emitted waveform with seeded reference noise. Both transmit views advance once at 1×.");
+        speed_.tooltip("3 s and 30 s fit the complete simulation, including decision receipts. Changing speed keeps the current source time.");
         history_.tooltip("Scroll source-time rows. Manual scrolling suspends automatic following.");
         mode_.value(static_cast<int>(mode));
         cases_.value(std::min(scenario, static_cast<int>(case_labels.size()) - 2));
         tx_source_.value(static_cast<int>(tx_source));
         channel_.value(static_cast<int>(profile));
-        speed_.value(0);
+        speed_.value(default_speed);
         load();
         if (evidence && operating_mode() == OperatingMode::Receive && snapshot_.has_energy) {
             planes_.value(static_cast<int>(DetectorPlane::Energy));
@@ -890,18 +908,39 @@ public:
         if (!wait_for_trace()) return false;
         auto now = clock_seconds();
         ok &= trace_.source == TransmissionSource::FullOutput && timeline_->speed() == PlaybackSpeed::Normal
-            && !speed_.active() && tx_source_.active();
+            && !speed_.visible() && !play_.visible() && tx_source_.active();
         timeline_->restart(now);
         sync(now + tone_duration_seconds * 1.5);
         ok &= canvas_.track() == TrackKind::TransmitTruth && !canvas_.score_available() && !phases_.active();
+        planes_.value(static_cast<int>(DetectorPlane::Fft));
+        planes_.do_callback();
+        ok &= canvas_.track() == TrackKind::None && !canvas_.score_available();
+
         sync(now + trace_.blocks.front().score_ready_seconds + .1);
+        ok &= canvas_.track() == TrackKind::PerToneWinner && canvas_.score_available();
+        planes_.value(static_cast<int>(DetectorPlane::Joint));
+        planes_.do_callback();
         ok &= canvas_.score_available() && phases_.active();
+
+        now = clock_seconds();
+        transmit_started_at_ = now - trace_.duration_seconds - 1.;
+        timeline_->restart(*transmit_started_at_);
+        sync(now);
+        ok &= timeline_->state(now) == PlaybackState::Finished && history_.active();
+        const double finished_at = timeline_->source_seconds(now);
+        speed_.value(static_cast<int>(speeds.size()) - 1);
+        speed_.do_callback();
+        play_.do_callback();
+        ok &= timeline_->speed() == PlaybackSpeed::Normal
+            && timeline_->source_seconds(clock_seconds()) == finished_at;
+        speed_.value(default_speed);
 
         tx_source_.value(static_cast<int>(TransmissionSource::ModeledReceiver));
         tx_source_.do_callback();
         if (!wait_for_trace()) return false;
         ok &= trace_.source == TransmissionSource::ModeledReceiver
-            && timeline_->speed() == PlaybackSpeed::Normal && channel_.active();
+            && timeline_->speed() == PlaybackSpeed::Normal && channel_.active()
+            && !speed_.visible() && !play_.visible() && timeline_->source_seconds(clock_seconds()) >= finished_at;
 
         mode_.value(static_cast<int>(OperatingMode::Simulate));
         mode_.do_callback();
@@ -909,7 +948,11 @@ public:
         now = clock_seconds();
         timeline_->restart(now);
         sync(now);
-        ok &= timeline_->speed() == PlaybackSpeed::FitToThreeSeconds && speed_.active();
+        ok &= timeline_->speed() == PlaybackSpeed::FitToThreeSeconds && speed_.active() && play_.visible();
+        constexpr std::array<std::string_view, 5> expected_speeds{"0.20×", "1×", "5×", "3 s", "30 s"};
+        ok &= speed_.size() == int(expected_speeds.size()) + 1;
+        for (int i = 0; i < static_cast<int>(expected_speeds.size()); ++i)
+            ok &= speed_.text(i) && expected_speeds[i] == speed_.text(i);
         while (playing_last_tick_ && clock_seconds() - now < 5.) Fl::wait(.02);
         const double ended = clock_seconds();
         std::printf("Native default replay elapsed %.2f s\n", ended - now);
@@ -951,6 +994,7 @@ private:
     Snapshot snapshot_;
     Trace trace_;
     std::optional<PlaybackTimeline> timeline_;
+    std::optional<double> transmit_started_at_;
     std::unique_ptr<TraceJob> job_;
     std::string error_;
     std::optional<SimulationSettings> custom_channel_;
@@ -1002,12 +1046,14 @@ private:
             return;
         }
         if (widget == &app.mode_ || widget == &app.cases_ || widget == &app.tx_source_ || widget == &app.channel_) {
-            app.load();
+            app.load(widget == &app.mode_);
             return;
         }
         if (app.timeline_) {
             const double now = clock_seconds();
             auto& timeline = *app.timeline_;
+            if ((widget == &app.speed_ || widget == &app.play_) && app.operating_mode() != OperatingMode::Simulate)
+                return;
             if (widget == &app.speed_) timeline.set_speed(speeds[app.speed_.value()], now);
             else if (widget == &app.follow_) timeline.follow(now);
             else if (widget == &app.history_) timeline.scroll_to_first_row(app.history_.value(), now);
@@ -1025,8 +1071,9 @@ private:
         } else app.update_controls(widget);
     }
 
-    void load() {
+    void load(bool new_mode = false) {
         if (job_) return;
+        if (new_mode || operating_mode() != OperatingMode::Transmit) transmit_started_at_.reset();
         error_.clear();
         timeline_.reset();
         playing_last_tick_ = false;
@@ -1055,7 +1102,7 @@ private:
             const auto profile = selected_profile();
             const auto settings = selected_channel();
             status_.label(operating_mode() == OperatingMode::Simulate
-                ? "Computing native simulation at full speed" : "Preparing the 1x transmit preview");
+                ? "Computing native simulation at full speed" : "Preparing transmit monitoring");
             job_ = std::make_unique<TraceJob>();
             auto* job = job_.get();
             job->thread = std::jthread([job, source, profile, settings] {
@@ -1082,14 +1129,15 @@ private:
             update_controls(nullptr);
             return;
         }
+        const bool tx = operating_mode() == OperatingMode::Transmit;
         timeline_.emplace(trace_.duration_seconds, trace_.blocks.size() * tone_count, tone_count,
-                          3.0, tone_duration_seconds);
-        timeline_->set_speed(operating_mode() == OperatingMode::Transmit ? PlaybackSpeed::Normal
-                                                                        : speeds[speed_.value()], now);
-        timeline_->restart(now);
+                          tone_duration_seconds);
+        timeline_->set_speed(tx ? PlaybackSpeed::Normal : speeds[speed_.value()], now);
+        if (tx && !transmit_started_at_) transmit_started_at_ = now;
+        timeline_->restart(tx ? *transmit_started_at_ : now);
         const auto& s = trace_.settings;
         const std::string context = trace_.source == TransmissionSource::FullOutput
-            ? format("Full-scale emitted IQ  |  Peak %.3f  |  Reference floor %.1f dBFS/bin  |  Flat receiver comparison",
+            ? format("Transmit peak %.3f  |  Direct receiver reference floor %.1f dBFS/bin",
                      trace_.tx_peak, trace_.noise_floor_bin_dbfs)
             : format("Model  |  RF %+.4g Hz / %+.4g Hz/s  |  Clock %+.1f ms / %+.0f ppm  |  Echo %.1f ms / %.2f Hz separation  |  E/N0 %.0f dB  |  Floor %.1f dBFS/bin",
                      s.oscillator_offset_hz, s.oscillator_drift_hz_per_second, s.arrival_offset_samples * 1000. / sample_rate_hz,
@@ -1111,7 +1159,8 @@ private:
         auto& timeline = *timeline_;
         const auto first = timeline.first_row(now);
         const auto reached = timeline.reached_rows(now);
-        canvas_.show_frame(trace_, first, reached, timeline.source_seconds(now));
+        const bool tx = operating_mode() == OperatingMode::Transmit;
+        canvas_.show_frame(trace_, first, reached, timeline.source_seconds(now), tx);
         layout_history();
         history_.value(static_cast<int>(first), static_cast<int>(tone_count), 0,
                        static_cast<int>(std::max(tone_count, reached)));
@@ -1119,21 +1168,31 @@ private:
         enable(follow_, !timeline.following());
         const auto state = timeline.state(now);
         playing_last_tick_ = state == PlaybackState::Playing;
-        play_.label(playing_last_tick_ ? "Pause" : (state == PlaybackState::Finished ? "Replay" : "Play"));
+        if (!tx) play_.label(playing_last_tick_ ? "Pause" : (state == PlaybackState::Finished ? "Replay" : "Play"));
         update_controls(nullptr);
     }
 
     void update_controls(const Fl_Widget* changed) {
         const bool rx = operating_mode() == OperatingMode::Receive;
         const bool tx = operating_mode() == OperatingMode::Transmit;
+        const bool replay = operating_mode() == OperatingMode::Simulate;
         const bool ready = !job_;
         enable(mode_, ready);
         enable(cases_, ready && rx);
         enable(tx_source_, ready && tx);
         enable(channel_, ready && !rx);
         enable(edit_, ready && !rx);
-        enable(speed_, ready && operating_mode() == OperatingMode::Simulate && timeline_.has_value());
-        enable(play_, timeline_.has_value());
+        enable(speed_, ready && replay && timeline_.has_value());
+        enable(play_, replay && timeline_.has_value());
+        if (replay) {
+            speed_.show();
+            play_.show();
+        } else {
+            speed_.hide();
+            play_.hide();
+        }
+        if (rx) follow_.hide();
+        else follow_.show();
         if (!timeline_) follow_.deactivate();
 
         const bool available = timeline_.has_value() || (rx && snapshot_.has_spectrum);
@@ -1210,14 +1269,17 @@ bool check_simulation() {
     const bool correct_sampling = check_analytic_sampling();
     std::printf("Fractional arrival and clock sampling at center and band edges: %s\n",
                 correct_sampling ? "PASS" : "FAIL");
-    Trace full, flat, moderate, stressed, long_tail;
+    Trace full, low_floor, flat, moderate, stressed, long_tail;
     std::string error;
     constexpr double block_seconds = tone_count * tone_duration_seconds;
     auto tail_settings = settings_for(SimulationProfile::Flat);
+    auto low_settings = tail_settings;
+    low_settings.noise_variance_per_complex_sample = minimum_simulation_noise_variance;
     tail_settings.delayed_path_seconds = block_seconds;
     tail_settings.arrival_offset_samples = sample_count;
     tail_settings.sample_clock_error_ppm = 10'000.;
     if (!simulate(TransmissionSource::FullOutput, SimulationProfile::Stressed, full, &error)
+        || !simulate(TransmissionSource::FullOutput, SimulationProfile::Flat, low_settings, low_floor, &error)
         || !simulate(TransmissionSource::ModeledReceiver, SimulationProfile::Flat, flat, &error)
         || !simulate(TransmissionSource::ModeledReceiver, SimulationProfile::Moderate, moderate, &error)
         || !simulate(TransmissionSource::ModeledReceiver, SimulationProfile::Stressed, stressed, &error)
@@ -1233,9 +1295,10 @@ bool check_simulation() {
         && moderate.settings.sample_clock_error_ppm != 0.
         && moderate.settings.doppler_separation_hz > 0.
         && moderate.noise_floor_bin_dbfs != stressed.noise_floor_bin_dbfs
-        && full.blocks.size() == 4 && flat.blocks.size() == 4 && moderate.blocks.size() == 5
+        && full.blocks.size() == 4 && low_floor.blocks.size() == 4 && flat.blocks.size() == 4 && moderate.blocks.size() == 5
         && stressed.blocks.size() == 4 && long_tail.blocks.size() == 7;
-    for (const auto* trace : {&full, &flat, &moderate, &stressed, &long_tail}) {
+    for (const auto* trace : {&full, &low_floor, &flat, &moderate, &stressed, &long_tail}) {
+        const bool full_output = trace->source == TransmissionSource::FullOutput;
         bool ok = trace->blocks.size() >= 4 && trace->blocks.size() <= 7
             && std::abs(trace->tx_peak - 1.) < 1e-6
             && trace->compute_seconds > 0.
@@ -1253,7 +1316,7 @@ bool check_simulation() {
                 && block.score_ready_seconds <= trace->duration_seconds;
             previous_receipt = block.score_ready_seconds;
             ok &= block.transmitted == (k < 2)
-                && data.has_tx == (trace->source == TransmissionSource::FullOutput && block.transmitted);
+                && data.has_tx == (full_output && block.transmitted);
             const auto decision = data.has_tx ? data.loopback_decision : data.decision;
             const int word = data.has_tx ? data.loopback_word : data.winning_word;
             const bool accepted = decision == Decision::PerToneAccepted || decision == Decision::CoherentAccepted;
@@ -1271,20 +1334,38 @@ bool check_simulation() {
                 ok &= block.transmitted ? accepted && word == 173 : decision == Decision::ScoredAbsent;
                 ok &= block.completed_message == (k == 3);
             }
-            const auto& power = block.tx_power_above_noise_db;
-            if (block.transmitted) {
+            if (full_output) {
+                const auto& power = block.tx_monitor_power_above_noise_db;
+                double noise_power = 0.;
+                std::size_t noise_bins = 0;
+                std::size_t below_floor = 0;
+                std::size_t above_floor = 0;
                 for (std::size_t row = 0; row < tone_count; ++row) {
                     const auto begin = power.begin() + row * position_count;
-                    const auto peak = std::max_element(begin, begin + position_count);
-                    ok &= std::abs(*peak + trace->noise_floor_bin_dbfs) < .01;
-                    if (trace == &full) ok &= peak - begin == data.tx_position[row];
+                    const auto end = begin + position_count;
+                    const auto tone = block.transmitted ? std::max_element(begin, end) : end;
+                    if (block.transmitted) {
+                        ok &= tone - begin == data.tx_position[row];
+                        ok &= std::abs(*tone + trace->noise_floor_bin_dbfs) < .75;
+                    }
+                    for (auto bin = begin; bin != end; ++bin) {
+                        if (bin == tone) continue;
+                        ok &= std::isfinite(*bin);
+                        noise_power += std::pow(10., *bin / 10.);
+                        below_floor += *bin < -3.f;
+                        above_floor += *bin > 3.f;
+                        ++noise_bins;
+                    }
                 }
-            } else {
-                ok &= *std::max_element(power.begin(), power.end()) < -60.;
+                const double mean_noise = noise_power / noise_bins;
+                ok &= mean_noise > .9 && mean_noise < 1.1
+                    && below_floor > noise_bins / 5 && above_floor > noise_bins / 20;
+                std::printf("TX monitor %s block %zu mean noise %.3f relative to reference\n",
+                            block.transmitted ? "active" : "quiet", k + 1, mean_noise);
             }
         }
         std::printf("%s channel %d: %s (%zu blocks, %.2f s source, floor %.2f dBFS/bin)\n",
-                    trace == &full ? "Full output" : (trace == &long_tail ? "Custom long tail" : "Modeled"),
+                    full_output ? "Full output" : (trace == &long_tail ? "Custom long tail" : "Modeled"),
                     static_cast<int>(trace->profile), ok ? "PASS" : "FAIL", trace->blocks.size(),
                     trace->duration_seconds, trace->noise_floor_bin_dbfs);
         passed &= ok;

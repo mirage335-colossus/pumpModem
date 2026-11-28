@@ -8,11 +8,10 @@ namespace matrix_detector_mockup {
 
 enum class PlaybackSpeed {
     FitToThreeSeconds,
-    Quarter,
-    Half,
+    FitToThirtySeconds,
+    OneFifth,
     Normal,
-    Double,
-    Quadruple
+    Fivefold
 };
 
 enum class PlaybackState {
@@ -28,12 +27,10 @@ public:
     PlaybackTimeline(double source_duration_seconds,
                      std::size_t source_rows,
                      std::size_t visible_rows = 64,
-                     double fit_duration_seconds = 3.0,
                      double row_duration_seconds = 0.0)
         : duration_(std::max(0.0, source_duration_seconds)),
           total_rows_(source_rows),
           visible_rows_(std::max<std::size_t>(1, visible_rows)),
-          fit_duration_(std::max(0.001, fit_duration_seconds)),
           row_duration_(row_duration_seconds > 0
                             ? row_duration_seconds
                             : source_rows > 0
@@ -129,7 +126,6 @@ private:
     double duration_{};
     std::size_t total_rows_{};
     std::size_t visible_rows_{};
-    double fit_duration_{};
     double row_duration_{};
     PlaybackSpeed speed_{};
     double source_position_{};
@@ -140,12 +136,11 @@ private:
 
     double rate() const {
         switch (speed_) {
-        case PlaybackSpeed::FitToThreeSeconds: return duration_ / fit_duration_;
-        case PlaybackSpeed::Quarter: return 0.25;
-        case PlaybackSpeed::Half: return 0.5;
+        case PlaybackSpeed::FitToThreeSeconds: return duration_ / 3.0;
+        case PlaybackSpeed::FitToThirtySeconds: return duration_ / 30.0;
+        case PlaybackSpeed::OneFifth: return 0.20;
         case PlaybackSpeed::Normal: return 1.0;
-        case PlaybackSpeed::Double: return 2.0;
-        case PlaybackSpeed::Quadruple: return 4.0;
+        case PlaybackSpeed::Fivefold: return 5.0;
         }
         return 1.0;
     }
@@ -153,6 +148,13 @@ private:
     double source_position(double now_seconds) const {
         if (!playing_) return source_position_;
         const double elapsed = std::max(0.0, now_seconds - anchor_time_);
+        if (speed_ == PlaybackSpeed::FitToThreeSeconds
+            || speed_ == PlaybackSpeed::FitToThirtySeconds) {
+            const double remaining = std::max(0.0, duration_ - source_position_);
+            const double finish_after = remaining / rate();
+            const double endpoint_tolerance = 1e-12 * std::max(1.0, finish_after);
+            if (elapsed + endpoint_tolerance >= finish_after) return duration_;
+        }
         return std::min(duration_, source_position_ + elapsed * rate());
     }
 

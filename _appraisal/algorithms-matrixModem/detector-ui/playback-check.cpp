@@ -39,19 +39,19 @@ int main() {
                      !timeline.following()
                          && timeline.first_row(12) == 10);
 
-    timeline.set_speed(PlaybackSpeed::Half, 12);
+    timeline.set_speed(PlaybackSpeed::OneFifth, 12);
     passed &= verify("speed change preserves source position",
                      near(timeline.source_seconds(12), 20.48)
-                         && near(timeline.source_seconds(14), 21.48));
+                         && near(timeline.source_seconds(14), 20.88));
 
     timeline.pause(14);
     passed &= verify("pause holds source time and stops the clock",
-                     near(timeline.source_seconds(25), 21.48)
+                     near(timeline.source_seconds(25), 20.88)
                          && timeline.state(25) == PlaybackState::Paused);
 
     timeline.play(25);
     passed &= verify("resume continues from the paused source position",
-                     near(timeline.source_seconds(27), 22.48));
+                     near(timeline.source_seconds(27), 21.28));
 
     timeline.follow(27);
     passed &= verify("follow moves the view to the acquired tail",
@@ -76,17 +76,43 @@ int main() {
                      near(timeline.source_seconds(33), 0)
                          && timeline.state(33) == PlaybackState::Playing);
 
-    timeline.set_speed(PlaybackSpeed::Double, 33);
-    passed &= verify("faster replay uses source seconds per wall second",
-                     near(timeline.source_seconds(34), 2));
+    timeline.set_speed(PlaybackSpeed::Fivefold, 33);
+    passed &= verify("fivefold replay uses source seconds per wall second",
+                     near(timeline.source_seconds(34), 5));
 
-    PlaybackTimeline with_trailing_receipt(2.24, 12, 64, 3.0, 0.16);
+    PlaybackTimeline with_trailing_receipt(2.24, 12, 64, 0.16);
     with_trailing_receipt.play(0);
-    const double before_receipt_wall_seconds = 3.0 * 1.92 / 2.24 + 0.01;
-    passed &= verify("all source rows appear before trailing receiver receipt ends",
-                     with_trailing_receipt.reached_rows(before_receipt_wall_seconds) == 12
-                         && with_trailing_receipt.source_seconds(before_receipt_wall_seconds) < 2.24
-                         && with_trailing_receipt.state(before_receipt_wall_seconds) == PlaybackState::Playing);
+    passed &= verify("three-second replay shows rows before final receipt",
+                     with_trailing_receipt.reached_rows(2.99) == 12
+                         && with_trailing_receipt.source_seconds(2.99) < 2.24
+                         && with_trailing_receipt.state(2.99) == PlaybackState::Playing);
+    passed &= verify("three-second replay ends exactly at final receipt",
+                     near(with_trailing_receipt.source_seconds(3.0), 2.24)
+                         && with_trailing_receipt.reached_rows(3.0) == 12
+                         && with_trailing_receipt.state(3.0) == PlaybackState::Finished);
+
+    with_trailing_receipt.restart(4.0);
+    with_trailing_receipt.set_speed(PlaybackSpeed::FitToThirtySeconds, 4.0);
+    passed &= verify("thirty-second replay shows rows before final receipt",
+                     with_trailing_receipt.reached_rows(33.99) == 12
+                         && with_trailing_receipt.source_seconds(33.99) < 2.24
+                         && with_trailing_receipt.state(33.99) == PlaybackState::Playing);
+    passed &= verify("thirty-second replay ends exactly at final receipt",
+                     near(with_trailing_receipt.source_seconds(34.0), 2.24)
+                         && with_trailing_receipt.reached_rows(34.0) == 12
+                         && with_trailing_receipt.state(34.0) == PlaybackState::Finished);
+
+    with_trailing_receipt.restart(40.0);
+    with_trailing_receipt.set_speed(PlaybackSpeed::OneFifth, 40.0);
+    passed &= verify("one-fifth replay is 0.20 source seconds per second",
+                     near(with_trailing_receipt.source_seconds(41.0), 0.20));
+    with_trailing_receipt.set_speed(PlaybackSpeed::Normal, 41.0);
+    passed &= verify("normal replay is one source second per second",
+                     near(with_trailing_receipt.source_seconds(42.0), 1.20));
+    with_trailing_receipt.set_speed(PlaybackSpeed::Fivefold, 42.0);
+    passed &= verify("fivefold speed change keeps the source position",
+                     near(with_trailing_receipt.source_seconds(42.0), 1.20)
+                         && near(with_trailing_receipt.source_seconds(42.1), 1.70));
 
     return passed ? 0 : 1;
 }

@@ -148,8 +148,8 @@ detector response driven by a modeled path is a prediction. Identify its
 profile and seed separately from measured receiver input.
 
 For output power, calibrate FFT-bin values to a fixed reference and preserve the
-full configured digital transmit amplitude. Put the reference noise spectral
-density or calibrated input noise on that same power axis, with its source,
+full configured digital transmit amplitude. Put a configured receiver-noise
+reference or calibrated input noise on that same power axis, with its source,
 bandwidth, and reference gain shown. A configured noise floor supports an
 estimated output-to-noise margin. A receiver measurement supports a measured
 margin only at that input, gain, and time. When none is available, label the
@@ -159,6 +159,35 @@ changes in absolute received level, so it cannot compare full transmitter
 amplitude with a stable floor. FFT-bin power, total signal power,
 and a noise density also have different bandwidths. Define the equivalent
 noise bandwidth or the reference used to convert between them.
+
+In the experimental full-amplitude monitor, the generated transmitter samples
+remain clean at unit peak. The monitor FFT projects the direct receiver's
+seeded AWGN at unit variance and scales it to the configured sample variance.
+It then adds the ideal rectangular carrier coefficient at its exact scheduled
+bin using the emitted aperture-start complex sample times the FFT size.
+The complex sum precedes the magnitude square, preserving the cross term
+at the carrier bin. Both views share the waveform schedule and noise
+realization. The detector FFT, coherent evidence and decision still come
+from the actual sampled and quantized receiver input. The ideal monitor's
+power describes the calibrated source model. Actual detector arithmetic is
+available in the native FFT plane after its receipt.
+
+The first monitor implementation instead transformed the stored
+single-precision sum of signal and noise. In two deterministic active blocks
+at noise variance `0.02`, the mean off-tone powers were 1.004 and 0.987
+times the expected noise-bin power. At `1e-16` they rose to 62.96 and
+61.07, with about 14% of off-tone bins above +12 dB. At `1e-30` they
+rose to about `6e15`, with about 17% of bins above +12 dB. The two quiet
+blocks remained near the expected floor at all three levels. The
+failure comes from representing and transforming the dominant waveform
+alongside tiny noise in finite precision. The ideal projection avoids
+that limitation in the monitor. The actual native FFT remains available
+to show the receiver's numerical behavior.
+[FFTW authors' FFT accuracy discussion](https://fftw.org/accuracy/comments.html)
+
+The fixed palette spans −12 to +12 dB around the virtual mean FFT
+noise-bin power. A bright tone can saturate the palette and retains its
+numeric level. This scale affects only the display.
 [Reference waterfall geometry and normalization](../../_appraisal/algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall)
 
 “Full amplitude” should identify the generated digital waveform's configured
@@ -193,16 +222,22 @@ an earlier source interval. If the receiver only exposes a completed block
 result, do not animate that result as though each earlier cell had already been
 decided; show the pending interval until the complete search is ready.
 
-Support two simulation schedules. An integrated **on-air prediction** can
-advance input, channel state and receiver processing at transmission time.
-The laboratory prototype prepares the bounded trace and shows its receipts
-on the 1× source clock. **Simulation (fastest)** computes the same modeled
-trace without pacing and plays it over a default three seconds. Report simulation
-computation time separately from playback duration. Preserve source timestamps
-and acquisition order during time compression. Reveal each cell only after
-its samples exist and show a block decision only after all samples and
-processing required by its search are ready. Simulating future outcomes early
-must not expose them before their source interval reaches playback.
+Keep actual transmission and accelerated simulation as distinct schedules.
+Actual transmission advances the emitted samples and receiver at real time for
+one pass. It has no replay after completion. History inspection and `Follow`
+can remain available during transmission. Do not describe the current monitor
+as an integrated on-air prediction unless it actually advances channel state
+and processing with transmission. **Simulation (fastest)** computes its full
+modeled trace unpaced, then plays it for diagnosis. The replay choices are
+`0.20×`, `1×`, `5×`, `3 s`, and `30 s`. The default is `3 s`. Either
+fixed-duration choice fits the entire simulation, including its final receipt, into
+that elapsed duration. Changing speed preserves the current source position.
+Report simulation computation time separately from playback duration. Preserve
+source timestamps and acquisition order during time compression. Reveal each
+cell only after its samples exist and show a block decision only after all
+samples and processing required by its search are ready. Simulating future
+outcomes early must not expose them before their source interval reaches
+playback.
 
 The left scrollbar selects the displayed history interval after samples become
 available. Following playback advances the viewport with the newly ready

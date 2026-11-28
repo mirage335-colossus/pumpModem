@@ -227,18 +227,27 @@ struct ReplayTelemetry {
 };
 
 #ifdef MATRIX_DETECTOR_MOCKUP
-void fill_fft_power(std::span<const Sample> samples, const FloatPlan& plan,
-                    double noise_variance,
-                    std::array<float, matrix_detector_mockup::grid_size>& output) {
+void fill_tx_monitor_power(std::span<const Sample> noise, std::span<const Sample> emitted,
+                           const Schedule* schedule, int word, const FloatPlan& plan,
+                           double noise_variance,
+                           std::array<float, matrix_detector_mockup::grid_size>& output) {
     std::array<Sample, nfft> aperture{};
+    const double noise_gain = std::sqrt(noise_variance);
     const double noise_bin_power = nfft * noise_variance;
     for (int tone = 0; tone < tones; ++tone) {
-        std::copy_n(samples.begin() + pad + tone * nfft, nfft, aperture.begin());
+        const int start = pad + tone * nfft;
+        std::copy_n(noise.begin() + start, nfft, aperture.begin());
         fft(aperture, false, plan);
+        // A nominal rectangular tone has one exact DFT bin. Form the noisy
+        // monitor with that coefficient and the same seeded receiver noise so
+        // full-scale float roundoff cannot bury a small configured floor.
+        const int mark = schedule ? schedule->position[tone][word] : -1;
+        const auto carrier = double(nfft) * std::complex<double>(emitted[start]);
         for (int position = 0; position < positions; ++position) {
-            const double power = std::norm(aperture[fft_bin(position)]);
+            auto value = noise_gain * std::complex<double>(aperture[fft_bin(position)]);
+            if (position == mark) value += carrier;
             output[tone * positions + position] = static_cast<float>(
-                10. * std::log10(std::max(power, std::numeric_limits<double>::min()) / noise_bin_power));
+                10. * std::log10(std::max(std::norm(value), std::numeric_limits<double>::min()) / noise_bin_power));
         }
     }
 }
@@ -1348,10 +1357,15 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         row.detector.source_seed = 0x6d61747269785458ULL;
         row.detector.source_block_energy_db = row.transmitted ? energy_db : 0.;
         row.detector.received_noise_variance = variance;
-        fill_fft_power(std::span(emitted).subspan(block * nsamples, nsamples + 2 * pad),
-                       plan, variance, row.tx_power_above_noise_db);
         const Schedule schedule(block, 0xaa6218f2);
         const auto input = std::span(received).subspan(block * nsamples, nsamples + 2 * pad);
+        if (source == TransmissionSource::FullOutput) {
+            const auto span_size = nsamples + 2 * pad;
+            fill_tx_monitor_power(std::span(awgn).subspan(block * nsamples, span_size),
+                                  std::span(emitted).subspan(block * nsamples, span_size),
+                                  row.transmitted ? &schedule : nullptr, format_word, plan,
+                                  variance, row.tx_monitor_power_above_noise_db);
+        }
         ReplayTelemetry replay{&row.detector, {}, {}};
         replay.receiver_power_above_noise_db = &row.receiver_power_above_noise_db;
         replay.noise_bin_power = nfft * variance;
