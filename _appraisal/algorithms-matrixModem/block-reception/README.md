@@ -97,13 +97,14 @@ The figure marks the verified bin for each of the 64 intervals. The enlargement 
 
 Render the [animated format and receiver illustration](format-waterfall.gif) with Python and ImageMagick 7 (`magick`). The native trace adds two contiguous HF blocks to continuous seeded complex Gaussian noise. The blocks start at 1.28 s and 11.52 s and transmission ends at 21.76 s. The capture shows the first 1.28 s of trailing quiet. At this geometry the message would close after two full 10.24 s blocks had scored as absent. The signal level is 40 dB block energy over noise density for visibility. This is a simulated display example.
 
-The native exporter uses the reference receiver’s input quantizer and aligned 512-sample rectangular FFT at 3,200 complex samples/s. Its PGM contains 352 audio-frequency bins by 144 aligned 160 ms rows. Pixel codes span −12 to +28 dB relative to the quiet-bin power reference, before the receiver’s subsequent score normalization. The annotation data come from the first block’s keyed schedule. The receiver compares per-tone power evidence or adds corrected complex values from corresponding bins before taking window power. The explanations stay visible throughout the loop while a marker follows the illustrated step. A time bracket marks one received row, and a magnified frequency ruler shows the spacing of adjacent allowed centres.
+The native exporter uses the reference receiver’s input quantizer and aligned 512-sample rectangular FFT at 3,200 complex samples/s. Its PGM contains 352 audio-frequency bins by 144 aligned 160 ms rows. Pixel codes span −12 to +28 dB relative to the quiet-bin power reference, before the receiver’s subsequent score normalization. The animation uses the keyed schedules from both blocks to label transmit phase beside the matching FFT rows. The receiver compares per-tone power evidence or adds corrected complex values from corresponding bins before taking window power. The guides stay visible and highlight the active example. The row guide marks one actual tone aperture, the spacing detail compares two actual tone centres, and playback pauses on the full quiet excerpt.
 
 ```sh
 /tmp/matrix-block-reception --format-waterfall-spectrum > /tmp/matrix-format-spectrum.pgm
+/tmp/matrix-block-reception --format-waterfall-schedule > /tmp/matrix-format-waterfall-schedule.csv
 python3 _appraisal/algorithms-matrixModem/block-reception/animate_format_waterfall.py \
   /tmp/matrix-format-spectrum.pgm \
-  /tmp/matrix-format-example.csv \
+  /tmp/matrix-format-waterfall-schedule.csv \
   _appraisal/algorithms-matrixModem/block-reception/format-waterfall.gif
 ```
 

@@ -747,25 +747,28 @@ bool compare_coherent(const FloatPlan& plan, const std::vector<Schedule>& fixtur
 constexpr int format_word = 173;
 constexpr double format_phase = .73;
 
-// Export the on-grid tone centres for the waterfall in the format guide.
-bool format_example(const Schedule& schedule, const FloatPlan& plan) {
+// Export the tone positions and keyed phases after verifying each native projection.
+bool format_schedule(std::span<const Schedule> schedules, const FloatPlan& plan) {
     constexpr double energy_db = 18.;
-    std::vector<Sample> samples(nsamples);
-    transmit(samples, 0, schedule, format_word, energy_db, false, format_phase, 0.);
     const auto expected = std::polar(nfft * std::sqrt(mm::undb(energy_db) / nsamples), format_phase);
     std::cout << "tone,symbol,position,phase_deg\n";
-    for (int tone = 0; tone < tones; ++tone) {
-        std::array<Sample, nfft> spectrum;
-        std::copy_n(samples.begin() + tone * nfft, nfft, spectrum.begin());
-        fft(spectrum, false, plan);
-        const int p = schedule.position[tone][format_word], q = schedule.quarter_phase[tone];
-        const auto peak = std::max_element(spectrum.begin(), spectrum.end(),
-            [](Sample a, Sample b) { return std::norm(a) < std::norm(b); });
-        const Sample corrected = *peak * inverse_quarter_turn[q];
-        if (peak != spectrum.begin() + fft_bin(p) ||
-            !(std::abs(std::complex<double>(corrected) - expected) <= 1e-5 * std::abs(expected)))
-            return false;
-        std::cout << tone << ',' << schedule.symbol_order[tone] << ',' << p << ',' << 90 * q << '\n';
+    int row = 0;
+    for (const auto& schedule : schedules) {
+        std::vector<Sample> samples(nsamples);
+        transmit(samples, 0, schedule, format_word, energy_db, false, format_phase, 0.);
+        for (int tone = 0; tone < tones; ++tone) {
+            std::array<Sample, nfft> spectrum;
+            std::copy_n(samples.begin() + tone * nfft, nfft, spectrum.begin());
+            fft(spectrum, false, plan);
+            const int p = schedule.position[tone][format_word], q = schedule.quarter_phase[tone];
+            const auto peak = std::max_element(spectrum.begin(), spectrum.end(),
+                [](Sample a, Sample b) { return std::norm(a) < std::norm(b); });
+            const Sample corrected = *peak * inverse_quarter_turn[q];
+            if (peak != spectrum.begin() + fft_bin(p) ||
+                !(std::abs(std::complex<double>(corrected) - expected) <= 1e-5 * std::abs(expected)))
+                return false;
+            std::cout << row++ << ',' << schedule.symbol_order[tone] << ',' << p << ',' << 90 * q << '\n';
+        }
     }
     return true;
 }
@@ -837,7 +840,9 @@ int main(int argc, char** argv) {
         other.emplace_back(ordinal, 0xd3d65011);
     }
     if (argc == 2 && std::string_view(argv[1]) == "--format-example")
-        return format_example(fixtures.front(), plan) ? 0 : 1;
+        return format_schedule(std::span(fixtures).first(1), plan) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--format-waterfall-schedule")
+        return format_schedule(std::span(fixtures).first<2>(), plan) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--format-waterfall-spectrum")
         return format_waterfall_spectrum(std::span(fixtures).first<2>(), plan) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--timing-checks")
