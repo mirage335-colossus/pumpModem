@@ -192,7 +192,11 @@ def phase_stripes():
             for index, phase in enumerate(PHASES)}
 
 
-def figure_background(schedule, rows, *, show_row_label=False):
+def tone_x(position):
+    return LEFT + position * X_SCALE + X_SCALE // 2
+
+
+def figure_background(schedule, rows, *, show_row_label=False, show_spacing_bracket=False):
     bottom = TOP + PLOT_HEIGHT
     svg = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}">',
@@ -225,6 +229,9 @@ def figure_background(schedule, rows, *, show_row_label=False):
         x = LEFT + (hz - FREQUENCY_ORIGIN) * X_SCALE / BIN_HZ
         rect(x, bottom + 1, 1, 5, "#92a9b8")
         label(x, bottom + 23, str(hz), anchor="middle")
+    if show_spacing_bracket:
+        center = sum(tone_x(schedule[tone][2]) for tone in SPACING_PAIR) / 2
+        label(center, bottom + 29, f"{BIN_HZ:g} Hz", 13, anchor="middle", fill=FOCUS)
     label(LEFT, bottom + 50, "Audio frequency (Hz)", 15)
     label(LEFT + 258, bottom + 50, "Relative power (dB)")
 
@@ -352,7 +359,7 @@ def frame(background, rows, count, cue, schedule, stripes):
         absolute_row = QUIET_ROWS + tone
         if oldest <= absolute_row < count:
             y = first_y + (absolute_row - oldest) * Y_SCALE
-            center = LEFT + schedule[tone][2] * X_SCALE + X_SCALE // 2
+            center = tone_x(schedule[tone][2])
             x0, x1 = max(LEFT, center - 7), min(LEFT + PLOT_WIDTH - 1, center + 7)
             # The tone's measured centre stays visible through its entire FFT row.
             for edge, cap in ((x0, x0), (x1, x1 - 2)):
@@ -373,6 +380,13 @@ def frame(background, rows, count, cue, schedule, stripes):
             fill(pixels, cap, y + Y_SCALE - 1, width, 1, orange)
         fill(pixels, LEFT - 10, y - 6, 1, 7, orange)
         fill(pixels, LEFT - 10, y, 3, 1, orange)
+    if cue.card == 1:
+        first, second = sorted(tone_x(schedule[tone][2]) for tone in SPACING_PAIR)
+        bottom = TOP + PLOT_HEIGHT
+        for edge in (first, second):
+            fill(pixels, edge, bottom + 1, 1, 7, orange)
+        fill(pixels, first, bottom + 7, second - first + 1, 1, orange)
+        fill(pixels, (first + second) // 2, bottom + 8, 1, 6, orange)
 
     x, y, width, height = card_rect(cue.card)
     outline(pixels, x, y, width, height, orange, 2)
@@ -408,13 +422,18 @@ def main():
     schedule = read_schedule(args.schedule)
     background = figure_background(schedule, rows)
     labelled_background = figure_background(schedule, rows, show_row_label=True)
+    spacing_background = figure_background(schedule, rows, show_spacing_bracket=True)
     stripes = phase_stripes()
     with tempfile.TemporaryDirectory(prefix="matrix-waterfall-") as directory:
         work = Path(directory)
         images = []
         for count, cue, delay in frame_pacing():
             picture = work / f"{count:03}.ppm"
-            panel = labelled_background if cue.card == 0 and count > QUIET_ROWS else background
+            panel = background
+            if cue.card == 0 and count > QUIET_ROWS:
+                panel = labelled_background
+            if cue.card == 1:
+                panel = spacing_background
             picture.write_bytes(frame(panel, rows, count, cue, schedule, stripes))
             images.extend(("-delay", str(delay), str(picture)))
 
