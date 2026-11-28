@@ -19,10 +19,14 @@ ROW_SECONDS = 0.160
 FREQUENCY_ORIGIN = 450
 BIN_HZ = 6.25
 X_SCALE, Y_SCALE = 2, 6
-WIDTH, HEIGHT = 780, 470
+WIDTH, HEIGHT = 780, 670
 LEFT, TOP = 58, 56
 PLOT_WIDTH, PLOT_HEIGHT = BINS * X_SCALE, VIEW_ROWS * Y_SCALE
-TIMELINE_TOP, TIMELINE_HEIGHT = 407, 27
+TIMELINE_TOP, TIMELINE_HEIGHT = 315, 25
+GUIDE_TOP = 363
+GUIDE_ROW_HEIGHTS = (92, 62, 62, 65)
+GUIDE_GAP = 7
+CARD_WIDTH = (PLOT_WIDTH - GUIDE_GAP) // 2
 INK = "#dfe9f2"
 FOCUS = "#f0875c"
 
@@ -46,9 +50,8 @@ PALETTE = (
 
 
 @dataclass(frozen=True)
-class Guide:
-    title: str
-    lines: tuple[str, str]
+class Cue:
+    card: int
     tones: tuple[int, ...] = ()
 
 
@@ -95,61 +98,60 @@ def read_schedule(path):
     return rows
 
 
-def story(schedule):
+def guide_cards(schedule):
     _, symbol, first_position, first_phase = schedule[0]
     _, _, copy_position, copy_phase = schedule[23]
     first_hz = FREQUENCY_ORIGIN + first_position * BIN_HZ
     copy_hz = FREQUENCY_ORIGIN + copy_position * BIN_HZ
-    scoring_slots = (23, 24, 25, 26)
-    phases = ", ".join(f"{schedule[slot][3]}°" for slot in scoring_slots)
+    return (
+        ("One FFT row and the FSK rate",
+         "512 complex samples at 3,200/s give 160 ms per row.",
+         "One tone holds one chosen frequency for C rows.",
+         "C = 1 gives 160 ms per tone and 6.25 tones/s.",
+         "C = 2 gives 320 ms and 3.125 tones/s on the same grid."),
+        ("FSK spacing · adjacent allowed centres",),
+        ("Keyed phase",
+         f"Slot 0 uses {first_phase}°. Slots 25–26 use {schedule[25][3]}° and {schedule[26][3]}°.",
+         "Colours show power. Complex bins retain phase."),
+        (f"Interleaving · two copies of symbol {symbol}",
+         f"Slot 0 is {first_hz:g} Hz / {first_phase}°. Slot 23 is {copy_hz:g} Hz / {copy_phase}°.",
+         "Other coded symbols fall between them over 3.68 s."),
+        ("Per-tone score",
+         "Predict one frequency per row for a word candidate.",
+         "Add the bin powers at those positions."),
+        ("Coherent score · same predicted bins",
+         "Align timing and frequency. Undo the keyed phases.",
+         "Add complex bins, then take the squared magnitude."),
+        ("One word per block · 10-bit minimum",
+         "10 bits → 32 coded bytes → two copies of each.",
+         "64 tone rows fill 10.24 s in this example."),
+        ("Only scored quiet ends the message",
+         "Two whole consecutive scored quiet blocks close.",
+         "Each spans 10.24 s here. The 1.28 s tail is an excerpt."),
+    )
+
+
+def cue_points():
     return {
-        0: Guide("Waiting for samples",
-                 ("Newest FFT rows enter at the bottom and move upward.",
-                  "Black is unwritten display history.")),
-        1: Guide("Quiet before the first word",
-                 ("Blue rows show FFT power from simulated receiver noise.",
-                  "The shaded timeline marks the two scheduled blocks.")),
-        8: Guide("One row = one 512-sample FFT",
-                 ("At 3,200 complex samples/s that aperture lasts 160 ms.",
-                  "It matches one cell of this aligned HF profile.")),
-        9: Guide("One tone, one frequency",
-                 (f"Slot 0 puts the tone at {first_hz:g} Hz. The centre spacing is 6.25 Hz.",
-                  "The 352 displayed FFT bins cover the configured HF audio grid."), (0,)),
-        10: Guide("Keyed phase comes from the schedule",
-                  (f"Slot 0 uses {first_phase}°. Colours show power. Complex FFT values retain phase.",
-                   f"Adjacent offsets may coincide. Slots 25 and 26 use {schedule[25][3]}° and {schedule[26][3]}°."),
-                  (0,)),
-        13: Guide("The first block fills the view",
-                  ("The placement map selects a frequency from the coded byte and slot.",
-                   "Older cells leave the top when the history reaches 28 rows.")),
-        32: Guide(f"Interleaving · two copies of symbol {symbol}",
-                  (f"Slot 0 at {first_hz:g} Hz / {first_phase}° and slot 23 at {copy_hz:g} Hz / {copy_phase}°.",
-                   f"The copies start {23 * ROW_SECONDS:.2f} s apart, with other coded symbols between them."),
-                  (0, 23)),
-        35: Guide("Per-tone scoring · candidate slots 23–26",
-                  ("For this word candidate, predict one frequency per row.",
-                   "Add the bin-power evidence, with no need to align the tone phases."),
-                  scoring_slots),
-        36: Guide("Coherent scoring · the same candidate bins",
-                  (f"Undo the keyed phases ({phases}) and apply timing and frequency correction.",
-                   "Add the complex values first, then take the squared magnitude of the sum."),
-                  scoring_slots),
-        42: Guide("One block encodes one word",
-                  ("10 encrypted bits produce 32 coded bytes. Two copies of each byte make 64 tones.",
-                   "The capture timeline follows the whole block as the waterfall scrolls.")),
-        72: Guide("Block 0 · 64 tone rows · 10.24 s",
-                  ("All coded positions in the block contribute to the word decision.",
-                   "The next ordinal follows immediately in this no-hopping example.")),
-        77: Guide("Block 1 continues in the same pane",
-                  ("The new ordinal uses a fresh keyed schedule, even with the same input word.",
-                   "The two blocks are contiguous at 11.52 s on the capture timeline.")),
-        137: Guide("Trailing quiet",
-                   ("Both 64-tone blocks have passed through the view.",
-                    "The last 1.28 s are noise-only input.")),
+        0: Cue(0),
+        10: Cue(1, (0,)),
+        11: Cue(2, (0,)),
+        32: Cue(3, (0, 23)),
+        35: Cue(4, (23, 24, 25, 26)),
+        36: Cue(5, (23, 24, 25, 26)),
+        42: Cue(6),
+        137: Cue(7),
     }
 
 
-def figure_background(guide):
+def card_rect(index):
+    row, column = divmod(index, 2)
+    return (LEFT + column * (CARD_WIDTH + GUIDE_GAP),
+            GUIDE_TOP + sum(GUIDE_ROW_HEIGHTS[:row]) + row * GUIDE_GAP,
+            CARD_WIDTH, GUIDE_ROW_HEIGHTS[row])
+
+
+def figure_background(schedule):
     bottom = TOP + PLOT_HEIGHT
     svg = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}">',
@@ -166,7 +168,7 @@ def figure_background(guide):
 
     rect(0, 0, WIDTH, HEIGHT, "#141e29")
     label(LEFT, 29, "HF FSK · format and receiver", 21, bold=True)
-    label(LEFT + PLOT_WIDTH, 29, "512 samples / 160 ms per row · guide pauses", anchor="end")
+    label(LEFT + PLOT_WIDTH, 29, "Aligned HF · 352 bins · guide pauses", anchor="end")
     label(LEFT - 7, TOP - 12, "Age (s)", 12, anchor="end")
     rect(LEFT - 1, TOP - 1, PLOT_WIDTH + 2, PLOT_HEIGHT + 2, "#557083")
     rect(LEFT, TOP, PLOT_WIDTH, PLOT_HEIGHT, "#000000")
@@ -174,6 +176,7 @@ def figure_background(guide):
         y = bottom - age_rows * Y_SCALE
         rect(LEFT - 5, y, 4, 1, "#92a9b8")
         label(LEFT - 8, y + 5, f"{age_rows * ROW_SECONDS:g}", 12, anchor="end")
+    label(LEFT - 9, bottom - 11, "160 ms", 11, anchor="end", fill=FOCUS)
     for hz in (450, 1000, 1500, 2000, 2650):
         x = LEFT + (hz - FREQUENCY_ORIGIN) * X_SCALE / BIN_HZ
         rect(x, bottom + 1, 1, 5, "#92a9b8")
@@ -189,13 +192,8 @@ def figure_background(guide):
     for db in (-12, 0, 12, 28):
         label(ramp_left + (db + 12) * ramp_width / 40, 290, db, 12, anchor="middle")
 
-    rect(LEFT, 303, PLOT_WIDTH, 76, "#1c2d3a")
-    label(LEFT + 13, 327, guide.title, 18, bold=True, fill=FOCUS)
-    for y, line in zip((347, 367), guide.lines):
-        label(LEFT + 13, y, line, 14)
-
-    label(LEFT, 398, "Capture time (s)", 13)
-    label(LEFT + PLOT_WIDTH, 398, "Orange marker follows the newest row", 13, anchor="end")
+    label(LEFT, 307, "Capture time (s)", 13)
+    label(LEFT + PLOT_WIDTH, 307, "Black is empty history. Blue shows receiver noise.", 13, anchor="end")
     boundaries = (0, QUIET_ROWS, QUIET_ROWS + BLOCK_ROWS, ROWS - QUIET_ROWS, ROWS)
     for i, (start, end) in enumerate(zip(boundaries, boundaries[1:])):
         x = LEFT + PLOT_WIDTH * start / ROWS
@@ -203,11 +201,33 @@ def figure_background(guide):
         quiet = i in (0, 3)
         rect(x, TIMELINE_TOP, width - 1, TIMELINE_HEIGHT,
              "#294052" if quiet else "#254553" if i == 1 else "#315869")
-        label(x + width / 2, TIMELINE_TOP + 19, "Quiet" if quiet else f"Block {i - 1}",
+        label(x + width / 2, TIMELINE_TOP + 18, "Quiet" if quiet else f"Block {i - 1}",
               12 if quiet else 14, anchor="middle", bold=True)
     for boundary in boundaries:
         x = LEFT + PLOT_WIDTH * boundary / ROWS
-        label(x, 455, f"{boundary * ROW_SECONDS:.2f}", 12, anchor="middle")
+        label(x, 354, f"{boundary * ROW_SECONDS:.2f}", 12, anchor="middle")
+
+    for i, (heading, *lines) in enumerate(guide_cards(schedule)):
+        x, y, width, height = card_rect(i)
+        rect(x, y, width, height, "#1c2d3a")
+        label(x + 10, y + 20, heading, 15, bold=True)
+        for line_number, line in enumerate(lines):
+            label(x + 10, y + 37 + line_number * 15, line, 12.5)
+
+    x, y, _, _ = card_rect(1)
+    ruler_x = (x + 44, x + 140, x + 236)
+    center = max(1, min(BINS - 2, schedule[0][2]))
+    for index, tick_x in enumerate(ruler_x):
+        hz = FREQUENCY_ORIGIN + (center + index - 1) * BIN_HZ
+        rect(tick_x - 1, y + 53, 2, 9, FOCUS if index == 1 else "#92a9b8")
+        label(tick_x, y + 74, f"{hz:g} Hz", 12, anchor="middle")
+    rect(ruler_x[0] - 12, y + 57, ruler_x[-1] - ruler_x[0] + 24, 1, "#92a9b8")
+    left, right = ruler_x[:2]
+    rect(left, y + 43, right - left + 1, 1, FOCUS)
+    rect(left, y + 43, 1, 5, FOCUS)
+    rect(right, y + 43, 1, 5, FOCUS)
+    label((left + right) / 2, y + 38, "6.25 Hz", 12, anchor="middle")
+    label(x + 10, y + 88, "Zoomed grid. Successive tones may jump many steps.", 12)
 
     svg.extend(("</g>", "</svg>"))
     result = subprocess.run(
@@ -219,15 +239,18 @@ def figure_background(guide):
     return result.stdout
 
 
-def frame_pacing(guides):
-    """Yield each arriving row, a caption, and a GIF delay in centiseconds."""
+def frame_pacing():
+    """Yield each arriving row, its active cue and its delay in centiseconds."""
+    cues = cue_points()
     delays = [9 if count < QUIET_ROWS else 5 for count in range(ROWS + 1)]
-    starts = sorted(guides)
+    delays[0] = 65
+    delays[QUIET_ROWS + 1] = 160
+    starts = sorted(cues)
+    hold_at = {0: QUIET_ROWS + 1, starts[-1]: ROWS}
     for start, end in zip(starts, starts[1:] + [ROWS + 1]):
-        minimum = 65 if start == 0 else 350
-        delays[start] += max(0, minimum - sum(delays[start:end]))
+        delays[hold_at.get(start, start)] += max(0, 350 - sum(delays[start:end]))
         for count in range(start, end):
-            yield count, guides[start], delays[count]
+            yield count, cues[start], delays[count]
 
 
 def fill(pixels, x, y, width, height, color):
@@ -237,7 +260,7 @@ def fill(pixels, x, y, width, height, color):
         pixels[start:start + len(stripe)] = stripe
 
 
-def frame(background, rows, count, guide, schedule):
+def frame(background, rows, count, cue, schedule):
     pixels = bytearray(background)
     oldest = max(0, count - VIEW_ROWS)
     history = rows[oldest:count]
@@ -249,7 +272,7 @@ def frame(background, rows, count, guide, schedule):
             pixels[start:start + PLOT_WIDTH * 3] = powers
 
     orange = bytes.fromhex(FOCUS[1:])
-    for tone in guide.tones:
+    for tone in cue.tones:
         absolute_row = QUIET_ROWS + tone
         if oldest <= absolute_row < count:
             y = first_y + (absolute_row - oldest) * Y_SCALE
@@ -260,11 +283,21 @@ def frame(background, rows, count, guide, schedule):
             for x in (x0, x1 - 2):
                 fill(pixels, x, y, 3, 1, orange)
                 fill(pixels, x, y + Y_SCALE - 1, 3, 1, orange)
-    if count == QUIET_ROWS:
+    if cue.card == 0 and count:
+        # Cap both edges at the exact interval of the latest FFT row.
         y = TOP + PLOT_HEIGHT - Y_SCALE
-        fill(pixels, LEFT - 5, y, 1, Y_SCALE, orange)
-        fill(pixels, LEFT - 5, y, 4, 1, orange)
-        fill(pixels, LEFT - 5, y + Y_SCALE - 1, 4, 1, orange)
+        for x, cap in ((LEFT - 8, LEFT - 8), (LEFT + PLOT_WIDTH + 7, LEFT + PLOT_WIDTH)):
+            fill(pixels, x, y, 1, Y_SCALE + 1, orange)
+            fill(pixels, cap, y, 8, 1, orange)
+            fill(pixels, cap, y + Y_SCALE, 8, 1, orange)
+        fill(pixels, LEFT - 10, y - 3, 1, 4, orange)
+        fill(pixels, LEFT - 10, y, 3, 1, orange)
+
+    x, y, width, height = card_rect(cue.card)
+    fill(pixels, x, y, width, 2, orange)
+    fill(pixels, x, y + height - 2, width, 2, orange)
+    fill(pixels, x, y, 2, height, orange)
+    fill(pixels, x + width - 2, y, 2, height, orange)
 
     cursor = LEFT + round(PLOT_WIDTH * count / ROWS)
     fill(pixels, cursor - 1, TIMELINE_TOP - 4, 3, TIMELINE_HEIGHT + 8, orange)
@@ -281,15 +314,13 @@ def main():
         parser.error("output needs a .gif extension")
     rows = read_spectrum(args.spectrum)
     schedule = read_schedule(args.schedule)
-    guides = story(schedule)
+    background = figure_background(schedule)
     with tempfile.TemporaryDirectory(prefix="matrix-waterfall-") as directory:
         work = Path(directory)
-        images, backgrounds = [], {}
-        for count, guide, delay in frame_pacing(guides):
-            if guide not in backgrounds:
-                backgrounds[guide] = figure_background(guide)
+        images = []
+        for count, cue, delay in frame_pacing():
             picture = work / f"{count:03}.ppm"
-            picture.write_bytes(frame(backgrounds[guide], rows, count, guide, schedule))
+            picture.write_bytes(frame(background, rows, count, cue, schedule))
             images.extend(("-delay", str(delay), str(picture)))
 
         # The first frame includes the complete spectrum palette and annotation color.
@@ -299,9 +330,16 @@ def main():
              "-unique-colors", str(palette)],
             check=True,
         )
-        # Full frames preserve exact palette indices when scrolling noise fills the pane.
+        # Encode the exact palette first. Then crop with OptimizeFrame to preserve
+        # the decoded colours.
+        full_frames = work / "full.gif"
         subprocess.run(
             ["magick", *images, "+dither", "-remap", str(palette), "-loop", "0",
+             "-strip", str(full_frames)],
+            check=True,
+        )
+        subprocess.run(
+            ["magick", str(full_frames), "-layers", "OptimizeFrame", "-loop", "0",
              "-strip", str(args.output)],
             check=True,
         )
