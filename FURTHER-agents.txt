@@ -18,6 +18,24 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
+Memory Encryption
+=======================================
+
+If the DSP workspace memory is not large enough, then any temporary files used must be encrypted with a temporary key.
+
+-
+
+If practical and not drastically affecting computational ceiling, if AES NI is available, it may be worth encrypting at least most of the DSP workspace. This would help prevent third-party transmissions from getting to as much of the OS to potentially cause malware infection.
+
+Could this be done without serious computational ceiling impact?
+
+-
+
+Temporary random keys should encrypt the message/file buffer, to prevent third-party transmissions from getting to as much of the OS to potentially cause malware infection.
+
+
+
+
 
 
 
@@ -59,6 +77,8 @@ Please use the high fidelity test results and tests, etc, to implement appropria
 RunPod GPUs remain available. Please deploy RunPod instances, upload, etc, as reasonably needed, preferably keeping upload times less than a few minutes, building and caching on RunPod cheap persistent volumes if uploads get much larger than a few hundred megabytes and thus slower, etc.
 
 The limits on RunPod hours and budget are somewhat relaxed for this work. Although being able to run such tests reasonably quickly in future testing remains important, up to 8hours and $20 per hour spend on RunPod usage is reasonable for this work.
+
+
 
 
 
