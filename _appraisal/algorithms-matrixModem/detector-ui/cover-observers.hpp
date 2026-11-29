@@ -64,4 +64,35 @@ bool measure_cover_observers(std::span<const std::complex<float>> reference,
                              CoverObservers& result,
                              std::string* error = nullptr);
 
+struct RadioObserverContrast {
+    unsigned calibration_streams{};
+    unsigned null_trials{};
+    unsigned energy_null_hits{};
+    unsigned tone_null_hits{};
+    unsigned active_trials{};
+    unsigned energy_active_hits{};
+    unsigned tone_active_hits{};
+};
+
+struct RadioObservers {
+    // Welch measurement of the selected emitted waveform over the full span.
+    CoverSpectrum emitted_spectrum;
+    RadioObserverContrast emission;     // Quiet versus selected emission.
+    RadioObserverContrast fsk_activity; // Beacon/cover versus the same waveform plus FSK.
+    double fsk_block_e_over_n0_db{};
+    unsigned observer_exposure_samples{};
+    std::string method;
+};
+
+// Both hypotheses share the same additive noise within each paired trial and
+// the receive gain implied by the configured FSK reference power. Sample
+// norm is emitted mW. FSK activity uses the with_fsk waveform as its active
+// arm even when the selected emission is the beacon-only background. Its
+// scores use bins in [fsk_lower_baseband_hz, fsk_upper_baseband_hz).
+bool measure_radio_observers(std::span<const std::complex<float>> beacon_background,
+                             std::span<const std::complex<float>> with_fsk,
+                             bool sends_fsk, double fsk_reference_mw, double block_e_over_n0_db,
+                             double fsk_lower_baseband_hz, double fsk_upper_baseband_hz,
+                             RadioObservers& result, std::string* error = nullptr);
+
 } // namespace matrix_detector_mockup

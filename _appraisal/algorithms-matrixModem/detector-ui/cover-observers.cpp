@@ -55,38 +55,59 @@ struct ToneFeatures {
     double blind_statistic{};
     double mean_prominence_db{};
     double floor{};
+    double energy{};
 };
 
-ToneFeatures tone_features(std::span<const std::complex<float>> x, const FloatPlan& plan) {
-    std::array<unsigned, fft_size> in_band{};
-    unsigned bin_count = 0;
+struct FrequencyBins {
+    std::array<unsigned, fft_size> indexes{};
+    unsigned count{};
+};
+
+FrequencyBins frequency_bins(double lower_hz, double upper_hz) {
+    FrequencyBins selected;
     for (unsigned bin = 0; bin < fft_size; ++bin) {
-        const int signed_bin = bin <= fft_size / 2 ? static_cast<int>(bin)
-                                                   : static_cast<int>(bin) - static_cast<int>(fft_size);
+        const int signed_bin = bin < fft_size / 2 ? static_cast<int>(bin)
+                                                  : static_cast<int>(bin) - static_cast<int>(fft_size);
         const double frequency = static_cast<double>(signed_bin) * sample_rate_hz / fft_size;
-        if (std::abs(frequency) <= in_band_edge_hz) in_band[bin_count++] = bin;
+        if (frequency >= lower_hz && frequency < upper_hz) selected.indexes[selected.count++] = bin;
     }
-    double prominence_sum = 0.0;
-    double prominence_db_sum = 0.0;
-    double floor_sum = 0.0;
+    return selected;
+}
+
+template<std::size_t N>
+std::array<ToneFeatures, N> tone_features(std::span<const std::complex<float>> x, const FloatPlan& plan,
+                                          const std::array<FrequencyBins, N>& bands) {
+    std::array<ToneFeatures, N> features{};
+    constexpr double min_power = std::numeric_limits<double>::min();
     for (std::size_t slot = 0; slot < slots; ++slot) {
         std::array<std::complex<float>, fft_size> spectrum{};
         std::copy_n(x.begin() + static_cast<std::ptrdiff_t>(slot * fft_size), fft_size, spectrum.begin());
         fft(spectrum, false, plan, {}, Kernel::automatic);
-        double sum = 0.0;
-        double peak = 0.0;
-        for (unsigned i = 0; i < bin_count; ++i) {
-            const double power = std::norm(spectrum[in_band[i]]) / fft_size;
-            sum += power;
-            peak = std::max(peak, power);
+        for (std::size_t band = 0; band < N; ++band) {
+            const auto& bins = bands[band];
+            auto& feature = features[band];
+            double sum = 0.0;
+            double peak = 0.0;
+            for (unsigned i = 0; i < bins.count; ++i) {
+                const double power = std::norm(spectrum[bins.indexes[i]]) / fft_size;
+                sum += power;
+                peak = std::max(peak, power);
+            }
+            const double mean = sum / bins.count;
+            const double floor = std::max((sum - peak) / (bins.count - 1), min_power);
+            feature.blind_statistic += peak / std::max(mean, min_power);
+            feature.mean_prominence_db += 10.0 * (std::log10(std::max(peak, min_power)) - std::log10(floor));
+            feature.floor += floor;
+            feature.energy += sum / fft_size;
         }
-        const double mean = sum / bin_count;
-        prominence_sum += peak / std::max(mean, std::numeric_limits<double>::min());
-        const double floor = std::max((sum - peak) / (bin_count - 1), std::numeric_limits<double>::min());
-        floor_sum += floor;
-        prominence_db_sum += 10.0 * std::log10(peak / floor);
     }
-    return {prominence_sum / slots, prominence_db_sum / slots, floor_sum / slots};
+    for (auto& feature : features) {
+        feature.blind_statistic /= slots;
+        feature.mean_prominence_db /= slots;
+        feature.floor /= slots;
+        feature.energy /= slots;
+    }
+    return features;
 }
 
 struct DetectionStatistics {
@@ -95,8 +116,24 @@ struct DetectionStatistics {
     ToneFeatures features{};
 };
 
+struct ObserverScores {
+    double energy{};
+    double tone{};
+};
+
+struct RadioScores {
+    ObserverScores emission;
+    ObserverScores activity;
+};
+
+ObserverScores score_shift(const ObserverScores& observation, const ObserverScores& center) {
+    return {std::abs(observation.energy - center.energy), std::abs(observation.tone - center.tone)};
+}
+
 DetectionStatistics score(std::span<const std::complex<float>> x, const FloatPlan& plan) {
-    const auto f = tone_features(x, plan);
+    static const std::array bands{frequency_bins(-in_band_edge_hz,
+        std::nextafter(in_band_edge_hz, std::numeric_limits<double>::infinity()))};
+    const auto f = tone_features(x, plan, bands).front();
     return {energy_stat(x), f.blind_statistic, f};
 }
 
@@ -187,6 +224,27 @@ CoverSpectrum spectrum_measure(std::span<const std::complex<float>> x, const Flo
     return {occupied, oob_db, occupied <= 2800.0 && oob_db <= -26.0};
 }
 
+bool valid_observer_inputs(std::size_t a, std::size_t b, double block_e_over_n0_db,
+                           std::string* error) {
+    if (a != b) {
+        fail(error, "paired observer waveforms must have equal sample counts");
+        return false;
+    }
+    if (a < exposure_samples || a > 2 * exposure_samples) {
+        fail(error, "observer waveforms must contain 10.24 to 20.48 seconds at 3200 Hz");
+        return false;
+    }
+    if (a % fft_size != 0) {
+        fail(error, "observer waveform length must be an integer number of 160 ms slots");
+        return false;
+    }
+    if (!std::isfinite(block_e_over_n0_db) || block_e_over_n0_db < -80.0 || block_e_over_n0_db > 80.0) {
+        fail(error, "configured block E/N0 must be finite and within -80 to 80 dB");
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool measure_cover_observers(std::span<const std::complex<float>> reference,
@@ -195,23 +253,8 @@ bool measure_cover_observers(std::span<const std::complex<float>> reference,
                              CoverObservers& result,
                              std::string* error) {
     try {
-        if (reference.size() != cover_combined.size()) {
-            fail(error, "paired observer waveforms must have equal sample counts");
+        if (!valid_observer_inputs(reference.size(), cover_combined.size(), configured_block_e_over_n0_db, error))
             return false;
-        }
-        if (reference.size() < exposure_samples || reference.size() > 2 * exposure_samples) {
-            fail(error, "observer waveforms must contain 10.24 to 20.48 seconds at 3200 Hz");
-            return false;
-        }
-        if (reference.size() % fft_size != 0) {
-            fail(error, "observer waveform length must be an integer number of 160 ms slots");
-            return false;
-        }
-        if (!std::isfinite(configured_block_e_over_n0_db) ||
-            configured_block_e_over_n0_db < -80.0 || configured_block_e_over_n0_db > 80.0) {
-            fail(error, "configured block E/N0 must be finite and within -80 to 80 dB");
-            return false;
-        }
         const auto reference_exposure = reference.first(exposure_samples);
         const auto cover_exposure = cover_combined.first(exposure_samples);
         const FloatPlan tone_plan(fft_size);
@@ -286,6 +329,145 @@ bool measure_cover_observers(std::span<const std::complex<float>> reference,
             "overlap, centered zero padding at both boundaries, equal-tail 99% width, and a "
             "single-bin OOB comparison outside +/-1400 Hz versus mean bins inside +/-1100 Hz. "
             "The 2800 Hz / -26 dB flag is only this configured baseband diagnostic.";
+        result = std::move(output);
+        if (error) error->clear();
+        return true;
+    } catch (const std::exception& exception) {
+        fail(error, exception.what());
+        return false;
+    }
+}
+
+bool measure_radio_observers(std::span<const std::complex<float>> beacon_background,
+                             std::span<const std::complex<float>> with_fsk,
+                             bool sends_fsk, double fsk_reference_mw, double block_e_over_n0_db,
+                             double fsk_lower_baseband_hz, double fsk_upper_baseband_hz,
+                             RadioObservers& result, std::string* error) {
+    try {
+        if (!valid_observer_inputs(beacon_background.size(), with_fsk.size(), block_e_over_n0_db, error))
+            return false;
+        if (!std::isfinite(fsk_reference_mw) || fsk_reference_mw <= 0.0) {
+            fail(error, "observer FSK reference power must be finite and positive");
+            return false;
+        }
+        constexpr double nyquist_hz = sample_rate_hz / 2.0;
+        const auto activity_bins = frequency_bins(fsk_lower_baseband_hz, fsk_upper_baseband_hz);
+        if (!(fsk_lower_baseband_hz >= -nyquist_hz && fsk_upper_baseband_hz <= nyquist_hz) || activity_bins.count < 2) {
+            fail(error, "observer FSK band must be within the sampled baseband and include at least two bins");
+            return false;
+        }
+
+        using Sample = std::complex<float>;
+        const double gain = std::sqrt(std::pow(10.0, block_e_over_n0_db / 10.0) / exposure_samples)
+                          / std::sqrt(fsk_reference_mw);
+        // Leave room for coherent summation into one FFT bin and its float norm.
+        const double max_amplitude = std::sqrt(std::numeric_limits<float>::max()) / (2.0 * fft_size);
+        const auto receive = [gain, max_amplitude](std::span<const Sample> source) {
+            std::vector<Sample> received;
+            received.reserve(exposure_samples);
+            for (const auto sample : source) {
+                const auto value = gain * std::complex<double>(sample);
+                if (!(std::abs(value) <= max_amplitude))
+                    throw std::runtime_error("radio observer samples exceed the floating-point measurement range");
+                if (received.size() < exposure_samples) received.push_back(static_cast<Sample>(value));
+            }
+            return received;
+        };
+        const auto received_beacon = receive(beacon_background);
+        const auto received_with_fsk = receive(with_fsk);
+        const FloatPlan tone_plan(fft_size);
+        const FloatPlan spectrum_plan(spectrum_size);
+        const std::array bands{frequency_bins(-nyquist_hz, nyquist_hz), activity_bins};
+        std::vector<Sample> observed(exposure_samples);
+        const auto score_radio = [&](std::span<const Sample> input) {
+            const auto features = tone_features(input, tone_plan, bands);
+            return RadioScores{{features[0].energy, features[0].blind_statistic},
+                               {features[1].energy, features[1].blind_statistic}};
+        };
+        const auto superposed_score = [&](const std::vector<Sample>& signal, const std::vector<Sample>& noise) {
+            for (std::size_t n = 0; n < exposure_samples; ++n) observed[n] = signal[n] + noise[n];
+            return score_radio(observed);
+        };
+
+        RadioObservers output;
+        output.fsk_block_e_over_n0_db = block_e_over_n0_db;
+        output.observer_exposure_samples = exposure_samples;
+        const auto emitted = sends_fsk ? with_fsk : beacon_background;
+        // The Welch outputs are ratios and energy quantiles. Scaling the peak
+        // to one first preserves both and covers even a very small emission.
+        double emitted_peak = 0.0;
+        for (const auto sample : emitted) emitted_peak = std::max(emitted_peak, std::abs(std::complex<double>(sample)));
+        std::vector<Sample> spectrum_input(emitted.size());
+        if (emitted_peak > 0.0) {
+            for (std::size_t n = 0; n < emitted.size(); ++n)
+                spectrum_input[n] = static_cast<Sample>(std::complex<double>(emitted[n]) / emitted_peak);
+        }
+        output.emitted_spectrum = spectrum_measure(spectrum_input, spectrum_plan);
+
+        // An observer can test how much the features change in either direction
+        // when there is already a carrier or shaped cover. Train the center
+        // independently so the maximum-calibration rank retains its meaning.
+        ObserverScores activity_center;
+        constexpr unsigned center_trials = 16;
+        for (unsigned i = 0; i < center_trials; ++i) {
+            mm::Rng rng(rng_seed, 0x52414443454e0000ULL + i);
+            const auto baseline = superposed_score(received_beacon, complex_noise(rng, exposure_samples)).activity;
+            activity_center.energy += baseline.energy / center_trials;
+            activity_center.tone += baseline.tone / center_trials;
+        }
+
+        ObserverScores emission_threshold;
+        ObserverScores activity_threshold;
+        constexpr unsigned calibration_trials = 127;
+        for (unsigned i = 0; i < calibration_trials; ++i) {
+            mm::Rng rng(rng_seed, 0x52414443414c0000ULL + i);
+            const auto noise = complex_noise(rng, exposure_samples);
+            const auto quiet = score_radio(noise).emission;
+            const auto activity = score_shift(superposed_score(received_beacon, noise).activity, activity_center);
+            emission_threshold.energy = std::max(emission_threshold.energy, quiet.energy);
+            emission_threshold.tone = std::max(emission_threshold.tone, quiet.tone);
+            activity_threshold.energy = std::max(activity_threshold.energy, activity.energy);
+            activity_threshold.tone = std::max(activity_threshold.tone, activity.tone);
+        }
+
+        constexpr unsigned null_trials = 128;
+        constexpr unsigned active_trials = 32;
+        for (auto* contrast : {&output.emission, &output.fsk_activity}) {
+            contrast->calibration_streams = calibration_trials;
+            contrast->null_trials = null_trials;
+            contrast->active_trials = active_trials;
+        }
+        for (unsigned i = 0; i < null_trials; ++i) {
+            mm::Rng rng(rng_seed, 0x5241445445530000ULL + i);
+            const auto noise = complex_noise(rng, exposure_samples);
+            const auto quiet = score_radio(noise).emission;
+            const auto baseline = superposed_score(received_beacon, noise);
+            const auto baseline_shift = score_shift(baseline.activity, activity_center);
+            output.emission.energy_null_hits += quiet.energy > emission_threshold.energy;
+            output.emission.tone_null_hits += quiet.tone > emission_threshold.tone;
+            output.fsk_activity.energy_null_hits += baseline_shift.energy > activity_threshold.energy;
+            output.fsk_activity.tone_null_hits += baseline_shift.tone > activity_threshold.tone;
+            if (i < active_trials) {
+                const auto fsk = superposed_score(received_with_fsk, noise);
+                const auto& active_emission = sends_fsk ? fsk.emission : baseline.emission;
+                const auto activity_shift = score_shift(fsk.activity, activity_center);
+                output.emission.energy_active_hits += active_emission.energy > emission_threshold.energy;
+                output.emission.tone_active_hits += active_emission.tone > emission_threshold.tone;
+                output.fsk_activity.energy_active_hits += activity_shift.energy > activity_threshold.energy;
+                output.fsk_activity.tone_active_hits += activity_shift.tone > activity_threshold.tone;
+            }
+        }
+        output.method =
+            "Direct complex AWGN with one FSK-referenced gain shared by the complete waveforms. "
+            "Observers use the first 10.24 seconds and the known nominal slot grid. Both statistics "
+            "use the complete sampled band for emission and the resolved FSK bins for activity. "
+            "They measure energy and mean per-slot peak/mean. Emission tests upper-tail values "
+            "against quiet. FSK activity tests two-sided deviations from a fixed beacon/cover "
+            "background whose score center uses 16 independent draws. Each "
+            "threshold is a maximum from 127 calibration draws. The first 32 of 128 independent "
+            "null holdouts share their ambient noise draws with the corresponding active trials. "
+            "Active trials repeat the same sampled transmit waveforms. Welch diagnostics use "
+            "the complete selected emission and the experiment's baseband spectrum definition.";
         result = std::move(output);
         if (error) error->clear();
         return true;

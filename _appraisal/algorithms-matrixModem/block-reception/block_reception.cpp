@@ -2,6 +2,7 @@
 #include "../calc/mm_common.hpp"
 #include "../detector-ui/replay.hpp"
 #ifdef MATRIX_DETECTOR_MOCKUP
+#include "../detector-ui/helper-beacon.hpp"
 #include "../detector-ui/noise-cover.hpp"
 #endif
 #include "../../../src/channel_spread.hpp"
@@ -53,8 +54,10 @@ struct Schedule {
     std::array<std::array<uint16_t, words>, tones> position{};
     std::array<int, tones> quarter_phase{};
     std::array<int, tones> symbol_order{};
-    explicit Schedule(uint64_t ordinal, uint64_t key, int held_cells = 1) {
+    explicit Schedule(uint64_t ordinal, uint64_t key, int held_cells = 1,
+                      int first_position = 0, int available_positions = positions) {
         mm::Rng rng(key, ordinal);
+        const unsigned label_mask = std::min(available_positions - 1, 255);
         std::array<std::array<uint8_t, words>, symbols> values{};
         for (auto& table : values) {
             unsigned mask = rng.next() & 255;
@@ -63,7 +66,7 @@ struct Schedule {
             for (unsigned m = 0; m < words; ++m) {
                 unsigned v = mask;
                 for (int i = 0; i < 8; ++i) v ^= (std::popcount(rows[i] & m) % 2) << i;
-                table[m] = static_cast<uint8_t>(v);
+                table[m] = static_cast<uint8_t>(v & label_mask);
             }
         }
         const int active_tones = tones / held_cells;
@@ -71,8 +74,8 @@ struct Schedule {
         shuffle<int>(std::span(symbol_order).first(active_tones), rng);
         for (int t = 0; t < active_tones; ++t) {
             std::array<int, positions> map{};
-            std::iota(map.begin(), map.end(), 0);
-            shuffle<int>(map, rng);
+            std::iota(map.begin(), map.end(), first_position);
+            shuffle<int>(std::span(map).first(available_positions), rng);
             const int start = t * held_cells;
             quarter_phase[start] = rng.next() % 4;
             for (int m = 0; m < words; ++m) position[start][m] = map[values[symbol_order[t]][m]];
@@ -1020,6 +1023,7 @@ namespace {
 constexpr double per_tone_cutoff = 5.4825679756065577;
 constexpr double coherent_cutoff = 12.971312488796894;
 constexpr int cover_interpolation_radius = 24;
+constexpr int data_filter_radius = 64;
 
 std::complex<double> emitted_at(std::span<const Sample> samples,
                                 std::span<const Schedule, 2> schedules, double position) {
@@ -1057,10 +1061,86 @@ std::complex<double> shaped_at(std::span<const Sample> samples, double relative)
     return value;
 }
 
-void record_cover_word(CoverRecovery& recovery, int word) {
-    if (word == format_word) ++recovery.correct;
+void record_cover_word(CoverRecovery& recovery, int word, bool expects_data = true) {
+    if (word == format_word && expects_data) ++recovery.correct;
     else if (word < 0) ++recovery.absent;
     else ++recovery.wrong;
+}
+
+double matched_cover_db(const CoverWaveforms& cover, std::span<const Schedule, 2> schedules,
+                        const FloatPlan& plan) {
+    double tone_power = 0.;
+    double noise_power = 0.;
+    for (int block = 0; block < 2; ++block) {
+        for (int cell = 0; cell < tones; ++cell) {
+            const auto begin = block * nsamples + cell * nfft;
+            const auto bin = fft_bin(schedules[block].position[cell][format_word]);
+            std::array<Sample, nfft> aperture;
+            std::copy_n(cover.reference.begin() + begin, nfft, aperture.begin());
+            fft(aperture, false, plan);
+            tone_power += std::norm(aperture[bin]);
+            std::copy_n(cover.cover.begin() + begin, nfft, aperture.begin());
+            fft(aperture, false, plan);
+            noise_power += std::norm(aperture[bin]);
+        }
+    }
+    return 10. * std::log10(noise_power / tone_power);
+}
+
+void isolate_radio_data(std::span<Sample> received, std::array<std::vector<Sample>, 3>& comparisons,
+                        const RadioCoverBand& band) {
+    const auto length = std::bit_ceil(received.size() + 2 * data_filter_radius);
+    const FloatPlan plan(length);
+    std::vector<Sample> kernel(length), scratch(length);
+    const double center = (band.flat_lower_hz + band.flat_upper_hz) / 2. - 1550.;
+    const double low_pass = ((band.flat_upper_hz - band.flat_lower_hz) / 2. + 60.) / sample_rate_hz;
+    double normalization = 0.;
+    for (int tap = -data_filter_radius; tap <= data_filter_radius; ++tap) {
+        const double window_phase = mm::kPi * tap / data_filter_radius;
+        const double window = .42 + .5 * std::cos(window_phase) + .08 * std::cos(2. * window_phase);
+        const double sinc = tap ? std::sin(tau * low_pass * tap) / (mm::kPi * tap) : 2. * low_pass;
+        const double weight = window * sinc;
+        normalization += weight;
+        const auto i = tap >= 0 ? std::size_t(tap) : length - std::size_t(-tap);
+        kernel[i] = static_cast<Sample>(weight * std::polar(1., tau * center * tap / sample_rate_hz));
+    }
+    for (auto& bin : kernel) bin /= static_cast<float>(normalization);
+    fft(kernel, false, plan);
+
+    const auto apply = [&](std::span<Sample> stream) {
+        if (stream.empty()) return;
+        std::copy(stream.begin(), stream.end(), scratch.begin());
+        std::fill(scratch.begin() + stream.size(), scratch.end(), Sample{});
+        fft(scratch, false, plan);
+        for (std::size_t i = 0; i < length; ++i) scratch[i] *= kernel[i];
+        fft(scratch, true, plan);
+        std::copy_n(scratch.begin(), stream.size(), stream.begin());
+    };
+    apply(received);
+    for (auto& branch : comparisons) apply(branch);
+}
+
+bool check_data_isolation() {
+    constexpr std::array audio_hz{550., 950., 1475., 2268.75, 2800.};
+    std::array<Sample, 2 * nfft> samples{};
+    const auto tone = [](double f, int i) {
+        return std::polar(1., tau * (f - 1550.) * i / sample_rate_hz);
+    };
+    for (int i = 0; i < 2 * nfft; ++i)
+        for (const double f : audio_hz) samples[i] += static_cast<Sample>(tone(f, i));
+    std::array<std::vector<Sample>, 3> no_comparisons;
+    isolate_radio_data(samples, no_comparisons, shared_radio_cover_band);
+
+    bool accepted = true;
+    for (const double f : audio_hz) {
+        std::complex<double> projection{};
+        for (int i = nfft / 2; i < 3 * nfft / 2; ++i)
+            projection += std::complex<double>(samples[i]) * std::conj(tone(f, i));
+        const double magnitude = std::abs(projection) / nfft;
+        const bool data = f >= shared_radio_cover_band.flat_lower_hz && f < shared_radio_cover_band.flat_upper_hz;
+        accepted &= data ? std::abs(magnitude - 1.) < .02 : magnitude < 1e-4;
+    }
+    return accepted;
 }
 }
 
@@ -1104,7 +1184,7 @@ bool check_analytic_sampling() {
     valid &= emitted_at(emitted, schedules, pad - .25) == std::complex<double>{}
         && std::abs(emitted_at(emitted, schedules, pad + 2 * nsamples - .25)) > .99999
         && emitted_at(emitted, schedules, pad + 2 * nsamples) == std::complex<double>{};
-    return valid;
+    return valid && check_data_isolation();
 }
 
 bool capture(Scenario scenario, Snapshot& snapshot, std::string* error) {
@@ -1267,11 +1347,22 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     trace.profile = profile;
     trace.settings = settings;
     const double cover_fraction = settings.cover_fraction;
+    const auto* radio = settings.radio_power ? &*settings.radio_power : nullptr;
+    const bool shaped_source = cover_fraction > 0. || radio;
     if (!(cover_fraction >= 0. && cover_fraction < 1.) ||
-        (cover_fraction > 0. && source != TransmissionSource::ModeledReceiver)) {
-        if (error) *error = "Keyed noise cover requires a power share below 100% and the modeled receiver.";
+        (shaped_source && source != TransmissionSource::ModeledReceiver) || (radio && cover_fraction != 0.)) {
+        if (error) *error = "Use one power model at a time with the modeled receiver.";
         return false;
     }
+    RadioPowerPlan power_plan;
+    const auto layout = radio ? radio_layout(*radio) : RadioLayout{};
+    const auto& band = layout.cover_band;
+    if (radio && !resolve_radio_power(*radio, power_plan, error, band.observer_bins())) return false;
+    const bool expects_data = !radio || radio_sends_data(radio->beacon);
+    const bool emits_fsk = !radio || radio_sends_fsk(radio->beacon);
+    const bool shared_band = radio && power_plan.helper_mw > 0.;
+    const int first_position = shared_band ? static_cast<int>((band.flat_lower_hz - first_frequency_hz) / frequency_step_hz) : 0;
+    const int available_positions = static_cast<int>((band.flat_upper_hz - band.flat_lower_hz) / frequency_step_hz);
     if (!(std::isfinite(trace.settings.noise_variance_per_complex_sample) &&
           trace.settings.noise_variance_per_complex_sample >= minimum_simulation_noise_variance &&
           trace.settings.noise_variance_per_complex_sample <= 1.)) {
@@ -1306,7 +1397,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     }
     trace.settings = channel;
 
-    constexpr int right_guard = pad;
+    const int filter_guard = shared_band ? data_filter_radius : 0;
+    const int right_guard = pad + filter_guard;
     constexpr double block_seconds = nsamples / double(matrix_detector_mockup::sample_rate_hz);
     const double delay_samples = channel.delayed_path_seconds * matrix_detector_mockup::sample_rate_hz;
     const double clock_fraction = channel.sample_clock_error_ppm * 1e-6;
@@ -1322,13 +1414,14 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     }
     const double receiver_sample_rate = matrix_detector_mockup::sample_rate_hz * (1. + clock_fraction);
     const double source_step = 1. / (1. + clock_fraction);
-    const bool interpolate_cover = cover_fraction > 0. && (clock_fraction != 0. ||
+    const bool interpolate_cover = shaped_source && (clock_fraction != 0. ||
         std::floor(channel.arrival_offset_samples) != channel.arrival_offset_samples ||
         std::floor(delay_samples) != delay_samples);
     double modeled_endpoint = 2. * nsamples;
     if (source == TransmissionSource::ModeledReceiver) {
         const double support = interpolate_cover ? cover_interpolation_radius : 0.;
-        modeled_endpoint = (2. * nsamples + channel.arrival_offset_samples + delay_samples + support) / source_step;
+        modeled_endpoint = (2. * nsamples + channel.arrival_offset_samples + delay_samples + support) / source_step
+            + filter_guard;
         modeled_endpoint = std::max(2. * nsamples, modeled_endpoint);
     }
     const auto blocks = static_cast<std::size_t>(std::ceil(modeled_endpoint / nsamples)) + 2;
@@ -1340,20 +1433,46 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
 
     // Keep the whole continuous source and receive stream, including enough
     // delayed-path tail and guard for the final score aperture.
-    const size_t count = blocks * nsamples + 2 * pad + 2;
+    const size_t count = blocks * nsamples + pad + right_guard + 2;
+    const size_t comparison_count = 2 * nsamples + pad + right_guard;
     std::vector<Sample> emitted(count), received(count);
     const FloatPlan plan(nfft);
     const double energy_db = channel.block_energy_over_noise_db;
-    const std::array schedules{Schedule(0, 0xaa6218f2), Schedule(1, 0xaa6218f2)};
+    constexpr std::uint64_t receiver_key = 0xaa6218f2;
+    const std::uint64_t waveform_key = radio && radio->beacon == BeaconMode::WithIdleFsk
+        ? 0x69646c652d66736bULL : receiver_key;
+    const std::array emitted_schedules{Schedule(0, waveform_key, 1, first_position, available_positions),
+                                       Schedule(1, waveform_key, 1, first_position, available_positions)};
     const double source_energy_db = 10. * std::log10(double(nsamples));
     for (int block = 0; block < 2; ++block)
-        transmit(emitted, pad + block * nsamples, schedules[block], format_word, source_energy_db,
+        transmit(emitted, pad + block * nsamples, emitted_schedules[block], format_word, source_energy_db,
                  false, format_phase, 0.);
+    auto active = std::span(emitted).subspan(pad, 2 * nsamples);
     CoverWaveforms cover;
+    std::vector<Sample> beacon_background;
     std::array<std::vector<Sample>, 3> comparison;
     double tone_gain = 1.;
-    if (cover_fraction > 0.) {
-        auto active = std::span(emitted).subspan(pad, 2 * nsamples);
+    if (radio) {
+        const NoiseCoverBand cover_band{(band.flat_lower_hz + band.flat_upper_hz) / 2. - 1550.,
+                                       (band.flat_upper_hz - band.flat_lower_hz) / 2., band.transition_hz};
+        if (!make_calibrated_noise_cover(active, power_plan.fsk_reference_mw, power_plan.cover_mw,
+                                         cover, error, nullptr, cover_band) ||
+            !make_helper_beacon(active.size(), power_plan.helper_mw, beacon_background, error)) return false;
+        for (std::size_t i = 0; i < active.size(); ++i) {
+            cover.combined[i] += beacon_background[i];
+            beacon_background[i] += cover.cover[i];
+            active[i] = emits_fsk ? cover.combined[i] : beacon_background[i];
+        }
+        for (auto& branch : comparison) branch.resize(comparison_count);
+        auto& report = trace.radio_power.emplace();
+        report.plan = power_plan;
+        report.first_fsk_hz = first_frequency_hz + first_position * frequency_step_hz;
+        report.fsk_positions = available_positions;
+        report.helper_placement_ok = layout.helper_placement_ok;
+        report.mean_mw = std::accumulate(active.begin(), active.end(), 0.,
+            [](double sum, Sample sample) { return sum + std::norm(std::complex<double>(sample)); }) / active.size();
+        if (power_plan.cover_mw > 0.) report.matched_cover_db = matched_cover_db(cover, emitted_schedules, plan);
+    } else if (cover_fraction > 0.) {
         if (!make_noise_cover(active, cover_fraction, cover, error)) return false;
         std::copy(cover.combined.begin(), cover.combined.end(), active.begin());
         auto& report = trace.noise_cover.emplace();
@@ -1363,11 +1482,12 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         report.cover_power = cover.cover_mean_power;
         report.peak_to_mean_db = 10. * std::log10(cover.peak_magnitude * cover.peak_magnitude / cover.combined_mean_power);
         tone_gain = std::sqrt(cover.tone_mean_power / cover.reference_mean_power);
-        for (auto& branch : comparison) branch.resize(2 * nsamples + 2 * pad);
+        for (auto& branch : comparison) branch.resize(comparison_count);
     }
     double peak = 0.;
     for (auto sample : emitted) peak = std::max(peak, double(std::abs(sample)));
     trace.tx_peak = peak;
+    if (trace.radio_power) trace.radio_power->peak_mw = peak * peak;
 
     const double variance = channel.noise_variance_per_complex_sample;
     mm::Rng noise_rng(0x6d61747269785458ULL, 0);
@@ -1379,7 +1499,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     const auto cancellation_mismatch = std::polar(1., mm::kPi / 18.);
     const double noise_gain = std::sqrt(variance);
     const double receive_gain = source == TransmissionSource::FullOutput ? 1. :
-        std::sqrt(variance * mm::undb(channel.block_energy_over_noise_db) / nsamples);
+        std::sqrt(variance * mm::undb(channel.block_energy_over_noise_db) /
+                  (nsamples * (radio ? power_plan.fsk_reference_mw : 1.)));
     for (size_t i = 0; i < count; ++i) {
         const double elapsed = (double(i) - pad) / receiver_sample_rate;
         std::complex<double> value;
@@ -1391,10 +1512,10 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
             const double phase = tau * (channel.oscillator_offset_hz * elapsed +
                 .5 * channel.oscillator_drift_hz_per_second * elapsed * elapsed);
             const auto rotation = std::polar(1., phase);
-            if (cover_fraction > 0.) {
+            if (shaped_source) {
                 const double relative = position - pad;
-                const auto direct = shaped_at(cover.combined, relative);
-                const auto delayed = delay_samples > 0. ? shaped_at(cover.combined, relative - delay_samples) : direct;
+                const auto direct = shaped_at(active, relative);
+                const auto delayed = delay_samples > 0. ? shaped_at(active, relative - delay_samples) : direct;
                 value = rotation * (two_rays ? spread.process(direct, delayed) : direct);
                 if (i < comparison[0].size()) {
                     const auto direct_cover = shaped_at(cover.cover, relative);
@@ -1406,8 +1527,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
                     comparison[2][i] = static_cast<Sample>(receive_gain * (value - known_cover * cancellation_mismatch) + thermal);
                 }
             } else {
-                const auto direct = emitted_at(emitted, schedules, position);
-                const auto delayed = delay_samples > 0. ? emitted_at(emitted, schedules, position - delay_samples) : direct;
+                const auto direct = emitted_at(emitted, emitted_schedules, position);
+                const auto delayed = delay_samples > 0. ? emitted_at(emitted, emitted_schedules, position - delay_samples) : direct;
                 value = (two_rays ? spread.process(direct, delayed) : direct) * rotation;
             }
         }
@@ -1417,6 +1538,21 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     trace.noise_floor_bin_dbfs = 10. * (std::log10(variance) - std::log10(double(nfft)));
 
     constexpr Cutoffs cut{per_tone_cutoff, per_tone_cutoff, coherent_cutoff};
+    if (shared_band) {
+        for (int block = 0; block < 2; ++block) {
+            const Schedule schedule(block, receiver_key, 1, first_position, available_positions);
+            const auto input = std::span(received).subspan(block * nsamples, nsamples + 2 * pad);
+            const auto unfiltered = joint_word(score_banks(input, schedule, plan, false, true), cut);
+            if (!unfiltered) {
+                if (error) *error = "Native detector did not score the whole-band DATA comparison.";
+                return false;
+            }
+            record_cover_word(trace.radio_power->wideband_input, *unfiltered, expects_data);
+        }
+        // Center the finite filter on these recorded samples. Account for its
+        // right support before exposing a receiver receipt in replay time.
+        isolate_radio_data(received, comparison, band);
+    }
     Calendar calendar;
     trace.blocks.reserve(blocks);
     double last_receipt = 0.;
@@ -1430,7 +1566,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         row.detector.source_seed = 0x6d61747269785458ULL;
         row.detector.source_block_energy_db = row.transmitted ? energy_db : 0.;
         row.detector.received_noise_variance = variance;
-        const Schedule schedule(block, 0xaa6218f2);
+        const Schedule schedule(block, receiver_key, 1, first_position, available_positions);
         const auto input = std::span(received).subspan(block * nsamples, nsamples + 2 * pad);
         if (source == TransmissionSource::FullOutput) {
             const auto span_size = nsamples + 2 * pad;
@@ -1480,6 +1616,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         row.detector.winning_word = *joint;
         row.detector.loopback_word = *joint;
         if (trace.noise_cover && row.transmitted) record_cover_word(trace.noise_cover->received, *joint);
+        if (trace.radio_power && row.transmitted) record_cover_word(trace.radio_power->received, *joint, expects_data);
         const int prior_completions = calendar.completions;
         if (*joint >= 0) {
             row.detector.loopback_decision = scores.original.score > cut.per_tone
@@ -1511,21 +1648,28 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         row.score_ready_seconds = std::max(last_receipt, support_ready) + search_elapsed;
         last_receipt = row.score_ready_seconds;
     }
-    if (trace.noise_cover) {
-        auto& report = *trace.noise_cover;
-        const std::array results{&report.reference, &report.exact_subtraction, &report.phase_error};
-        for (std::size_t branch = 0; branch < comparison.size(); ++branch) {
-            for (int block = 0; block < 2; ++block) {
+    if (shaped_source) {
+        const auto results = trace.radio_power ? std::array{&trace.radio_power->no_cover,
+            &trace.radio_power->exact_subtraction, &trace.radio_power->phase_error}
+            : std::array{&trace.noise_cover->reference, &trace.noise_cover->exact_subtraction, &trace.noise_cover->phase_error};
+        for (int block = 0; block < 2; ++block) {
+            const Schedule schedule(block, receiver_key, 1, first_position, available_positions);
+            for (std::size_t branch = 0; branch < comparison.size(); ++branch) {
                 const auto input = std::span(comparison[branch]).subspan(block * nsamples, nsamples + 2 * pad);
-                const auto word = joint_word(score_banks(input, schedules[block], plan, false, true), cut);
+                const auto word = joint_word(score_banks(input, schedule, plan, false, true), cut);
                 if (!word) {
                     if (error) *error = "Native detector did not score a noise-cover comparison.";
                     return false;
                 }
-                record_cover_word(*results[branch], *word);
+                record_cover_word(*results[branch], *word, expects_data);
             }
         }
-        if (!measure_cover_observers(cover.reference, cover.combined, energy_db, report.observers, error)) return false;
+        if (trace.radio_power) {
+            if (!measure_radio_observers(beacon_background, cover.combined, emits_fsk, power_plan.fsk_reference_mw,
+                                          energy_db, band.flat_lower_hz - 1550., band.flat_upper_hz - 1550.,
+                                          trace.radio_power->observers, error)) return false;
+        } else if (!measure_cover_observers(cover.reference, cover.combined, energy_db,
+                                            trace.noise_cover->observers, error)) return false;
     }
     trace.compute_seconds = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - wall_start).count();

@@ -11,10 +11,16 @@ namespace matrix_detector_mockup {
 using IqSample = std::complex<float>;
 using CoverKey = std::array<unsigned char, 32>;
 
+struct NoiseCoverBand {
+    double center_hz{}; // Relative to the Matrix IQ center at 1550 Hz audio.
+    double flat_half_width_hz{1100.};
+    double transition_hz{200.};
+};
+
 // Matched floating-point waveforms for a single accelerated simulation.
-// `reference` is the shaped no-cover signal, `cover` is the actual additive
-// keyed noise component, and `combined` is their emitted sum at the reference
-// mean power. These arrays are analysis inputs, not an audio/playback API.
+// `reference` is the shaped no-cover signal and `cover` is the emitted keyed
+// component. `combined` includes the sum in the selected power model. These
+// arrays are analysis inputs for the simulated transmitter.
 struct CoverWaveforms {
     std::vector<IqSample> reference;
     std::vector<IqSample> combined;
@@ -36,5 +42,14 @@ struct CoverWaveforms {
 bool make_noise_cover(std::span<const IqSample> tones, double fraction,
                       CoverWaveforms& output, std::string* error = nullptr,
                       const CoverKey* fixture_key = nullptr);
+
+// Independently calibrate the shaped FSK and noise components to mean powers
+// in mW, with |IQ|^2 expressed in mW. Finite-realization cross terms are
+// retained in the composite. A zero cover level emits the shaped FSK alone.
+bool make_calibrated_noise_cover(std::span<const IqSample> tones, double fsk_mw,
+                                 double cover_mw, CoverWaveforms& output,
+                                 std::string* error = nullptr,
+                                 const CoverKey* fixture_key = nullptr,
+                                 const NoiseCoverBand& band = {});
 
 } // namespace matrix_detector_mockup

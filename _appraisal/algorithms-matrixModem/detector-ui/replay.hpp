@@ -2,6 +2,7 @@
 
 #ifdef MATRIX_DETECTOR_MOCKUP
 #include "cover-observers.hpp"
+#include "radio-power.hpp"
 #include <optional>
 #endif
 
@@ -73,6 +74,9 @@ struct SimulationSettings {
     double delayed_path_seconds{}; // excess delay of the equal-gain second ray
     double doppler_separation_hz{}; // ray frequency separation; not RMS Doppler spread
     double cover_fraction{}; // share of transmit power assigned to keyed cover in Simulation
+#ifdef MATRIX_DETECTOR_MOCKUP
+    std::optional<RadioPowerSettings> radio_power;
+#endif
 };
 
 struct Complex {
@@ -176,6 +180,18 @@ struct NoiseCoverReport {
     CoverRecovery reference, received, exact_subtraction, phase_error;
     CoverObservers observers;
 };
+
+struct RadioPowerReport {
+    RadioPowerPlan plan;
+    double mean_mw{};
+    double peak_mw{};
+    double first_fsk_hz{};
+    int fsk_positions{};
+    bool helper_placement_ok{};
+    std::optional<double> matched_cover_db;
+    CoverRecovery no_cover, received, wideband_input, exact_subtraction, phase_error;
+    RadioObservers observers;
+};
 #endif
 
 struct Trace {
@@ -189,6 +205,7 @@ struct Trace {
     double tx_peak{};
 #ifdef MATRIX_DETECTOR_MOCKUP
     std::optional<NoiseCoverReport> noise_cover;
+    std::optional<RadioPowerReport> radio_power;
 #endif
 };
 

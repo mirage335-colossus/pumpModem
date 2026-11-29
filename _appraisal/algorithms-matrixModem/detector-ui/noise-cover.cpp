@@ -13,17 +13,17 @@
 #include <memory>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace matrix_detector_mockup {
 namespace {
 
 constexpr double sample_rate_hz = 3200.0;
-constexpr double flat_edge_hz = 1100.0;
-constexpr double stop_edge_hz = 1300.0;
 constexpr std::size_t maximum_samples = 1U << 20;
 constexpr std::size_t taper_samples = 64; // 20 ms at 3200 complex samples/s.
 
 using CipherContext = std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)>;
+using datapump::modem::detail::search_fft::FloatPlan;
 
 void set_error(std::string* error, const char* message) {
     if (error) *error = message;
@@ -50,16 +50,15 @@ bool finite_samples(std::span<const IqSample> samples) {
     });
 }
 
-double band_gain(double frequency_hz) {
-    const double absolute = std::abs(frequency_hz);
-    if (absolute <= flat_edge_hz) return 1.0;
-    if (absolute >= stop_edge_hz) return 0.0;
-    const double position = (absolute - flat_edge_hz) / (stop_edge_hz - flat_edge_hz);
+double band_gain(double frequency_hz, const NoiseCoverBand& band) {
+    const double distance = std::abs(frequency_hz - band.center_hz);
+    if (distance <= band.flat_half_width_hz) return 1.0;
+    if (distance >= band.flat_half_width_hz + band.transition_hz) return 0.0;
+    const double position = (distance - band.flat_half_width_hz) / band.transition_hz;
     return 0.5 * (1.0 + std::cos(std::numbers::pi * position));
 }
 
-void shape_band(std::vector<IqSample>& samples,
-                const datapump::modem::detail::search_fft::FloatPlan& plan) {
+void shape_band(std::vector<IqSample>& samples, const FloatPlan& plan, const NoiseCoverBand& band) {
     using datapump::modem::detail::search_fft::fft;
     fft(samples, false, plan);
     const auto count = samples.size();
@@ -68,7 +67,7 @@ void shape_band(std::vector<IqSample>& samples,
             ? static_cast<std::int64_t>(bin)
             : static_cast<std::int64_t>(bin) - static_cast<std::int64_t>(count);
         const double frequency_hz = static_cast<double>(signed_bin) * sample_rate_hz / count;
-        samples[bin] *= static_cast<float>(band_gain(frequency_hz));
+        samples[bin] *= static_cast<float>(band_gain(frequency_hz, band));
     }
     fft(samples, true, plan);
 
@@ -147,68 +146,100 @@ void scale_samples(std::vector<IqSample>& samples, double gain) {
     for (auto& sample : samples) sample *= scale;
 }
 
+bool valid_tones(std::span<const IqSample> tones, std::string* error) {
+    if (tones.size() < 4096 || tones.size() > maximum_samples ||
+        (tones.size() & (tones.size() - 1)) != 0) {
+        set_error(error, "noise cover requires 4096 to 1048576 power-of-two samples");
+        return false;
+    }
+    if (!finite_samples(tones)) {
+        set_error(error, "tone waveform contains a non-finite sample");
+        return false;
+    }
+    return true;
+}
+
+bool shape_reference(std::span<const IqSample> tones, const FloatPlan& plan,
+                     double target_power, const NoiseCoverBand& band,
+                     CoverWaveforms& result, std::string* error) {
+    result.reference.assign(tones.begin(), tones.end());
+    shape_band(result.reference, plan, band);
+    const double power = mean_power(result.reference);
+    if (!(power > 0.0) || !std::isfinite(power)) {
+        set_error(error, "tone waveform has no energy in the noise-cover passband");
+        return false;
+    }
+    scale_samples(result.reference, std::sqrt(target_power / power));
+    result.reference_mean_power = mean_power(result.reference);
+    return true;
+}
+
+bool make_shaped_noise(std::size_t count, const FloatPlan& plan, double target_power,
+                       const NoiseCoverBand& band, std::vector<IqSample>& noise, std::string* error,
+                       const CoverKey* fixture_key) {
+    if (target_power == 0.0) {
+        noise.assign(count, IqSample{});
+        return true;
+    }
+    if (!gaussian_cover(count, noise, fixture_key)) {
+        set_error(error, "OpenSSL private ChaCha20 noise generation failed");
+        return false;
+    }
+    shape_band(noise, plan, band);
+    const double power = mean_power(noise);
+    if (!(power > 0.0) || !std::isfinite(power)) {
+        set_error(error, "shaped noise cover has zero or invalid power");
+        return false;
+    }
+    scale_samples(noise, std::sqrt(target_power / power));
+    return true;
+}
+
+bool finish_cover(CoverWaveforms& result, CoverWaveforms& output, std::string* error) {
+    result.combined_mean_power = mean_power(result.combined);
+    result.cover_mean_power = mean_power(result.cover);
+    result.peak_magnitude = peak_magnitude(result.combined);
+    if (!finite_samples(result.reference) || !finite_samples(result.combined) ||
+        !finite_samples(result.cover) || !std::isfinite(result.combined_mean_power) ||
+        !std::isfinite(result.peak_magnitude) || !std::isfinite(result.tone_mean_power)) {
+        set_error(error, "noise-cover construction produced non-finite output");
+        return false;
+    }
+    output = std::move(result);
+    if (error) error->clear();
+    return true;
+}
+
 } // namespace
 
 bool make_noise_cover(std::span<const IqSample> tones, double fraction,
                       CoverWaveforms& output, std::string* error,
                       const CoverKey* fixture_key) {
     try {
-        if (tones.size() < 4096 || tones.size() > maximum_samples ||
-            (tones.size() & (tones.size() - 1)) != 0) {
-            set_error(error, "noise cover requires 4096 to 1048576 power-of-two samples");
-            return false;
-        }
         if (!std::isfinite(fraction) || fraction < 0.0 || fraction >= 1.0) {
             set_error(error, "noise-cover fraction must be in [0, 1)");
             return false;
         }
-        if (!finite_samples(tones)) {
-            set_error(error, "tone waveform contains a non-finite sample");
-            return false;
-        }
+        if (!valid_tones(tones, error)) return false;
         const double input_power = mean_power(tones);
         if (!(input_power > std::numeric_limits<double>::min()) || !std::isfinite(input_power)) {
             set_error(error, "tone waveform must have finite, nonzero mean power");
             return false;
         }
 
-        using datapump::modem::detail::search_fft::FloatPlan;
         CoverWaveforms result;
-        result.reference.assign(tones.begin(), tones.end());
-        result.cover.assign(tones.size(), IqSample{});
         const FloatPlan plan(tones.size());
-        shape_band(result.reference, plan);
-        const double shaped_reference_power = mean_power(result.reference);
-        if (!(shaped_reference_power > 0.0) || !std::isfinite(shaped_reference_power)) {
-            set_error(error, "tone waveform has no energy in the noise-cover passband");
-            return false;
-        }
-        scale_samples(result.reference, std::sqrt(input_power / shaped_reference_power));
-        result.reference_mean_power = mean_power(result.reference);
+        const NoiseCoverBand band;
+        if (!shape_reference(tones, plan, input_power, band, result, error) ||
+            !make_shaped_noise(tones.size(), plan, fraction * input_power, band, result.cover, error, fixture_key)) return false;
 
         result.combined = result.reference;
         if (fraction > 0.0) {
-            std::vector<IqSample> noise;
-            if (!gaussian_cover(tones.size(), noise, fixture_key)) {
-                set_error(error, "OpenSSL private ChaCha20 noise generation failed");
-                return false;
-            }
-            shape_band(noise, plan);
-            const double noise_power = mean_power(noise);
-            if (!(noise_power > 0.0) || !std::isfinite(noise_power)) {
-                set_error(error, "shaped noise cover has zero or invalid power");
-                return false;
-            }
-
             // Allocate the requested powers before accounting for the finite
             // realization's cross-term, then normalize the *sum* to the
             // matched Off reference power. Both components receive the same
             // joint gain, so the returned cover remains exactly additive.
-            const double tone_gain = std::sqrt(1.0 - fraction);
-            const double cover_gain = std::sqrt(fraction * input_power / noise_power);
-            scale_samples(result.combined, tone_gain);
-            scale_samples(noise, cover_gain);
-            result.cover = std::move(noise);
+            scale_samples(result.combined, std::sqrt(1.0 - fraction));
             for (std::size_t i = 0; i < result.combined.size(); ++i)
                 result.combined[i] += result.cover[i];
 
@@ -222,24 +253,50 @@ bool make_noise_cover(std::span<const IqSample> tones, double fraction,
             scale_samples(result.cover, joint_gain);
         }
 
-        result.combined_mean_power = mean_power(result.combined);
-        result.cover_mean_power = mean_power(result.cover);
-        result.tone_mean_power = 0.0;
         for (std::size_t i = 0; i < result.combined.size(); ++i) {
             const auto tone_component = result.combined[i] - result.cover[i];
             result.tone_mean_power += std::norm(tone_component);
         }
         result.tone_mean_power /= result.combined.size();
-        result.peak_magnitude = peak_magnitude(result.combined);
-        if (!finite_samples(result.reference) || !finite_samples(result.combined) ||
-            !finite_samples(result.cover) || !std::isfinite(result.combined_mean_power) ||
-            !std::isfinite(result.peak_magnitude)) {
-            set_error(error, "noise-cover construction produced non-finite output");
+        return finish_cover(result, output, error);
+    } catch (const std::exception& exception) {
+        set_error(error, exception.what());
+        return false;
+    } catch (...) {
+        set_error(error, "noise-cover construction failed unexpectedly");
+        return false;
+    }
+}
+
+bool make_calibrated_noise_cover(std::span<const IqSample> tones, double fsk_mw,
+                                 double cover_mw, CoverWaveforms& output,
+                                 std::string* error, const CoverKey* fixture_key,
+                                 const NoiseCoverBand& band) {
+    try {
+        if (!std::isfinite(fsk_mw) || fsk_mw <= 0.0 || !std::isfinite(cover_mw) || cover_mw < 0.0) {
+            set_error(error, "calibrated FSK power must be positive and cover power must be nonnegative");
             return false;
         }
-        output = std::move(result);
-        if (error) error->clear();
-        return true;
+        if (!valid_tones(tones, error)) return false;
+        if (!(band.flat_half_width_hz > 0. && band.transition_hz > 0. &&
+              std::abs(band.center_hz) + band.flat_half_width_hz + band.transition_hz <= sample_rate_hz / 2.)) {
+            set_error(error, "cover passband and transition must fit inside the Matrix IQ Nyquist interval");
+            return false;
+        }
+
+        CoverWaveforms result;
+        const FloatPlan plan(tones.size());
+        if (!shape_reference(tones, plan, fsk_mw, band, result, error) ||
+            !make_shaped_noise(tones.size(), plan, cover_mw, band, result.cover, error, fixture_key)) return false;
+        result.combined = result.reference;
+        for (std::size_t i = 0; i < result.combined.size(); ++i)
+            result.combined[i] += result.cover[i];
+        result.tone_mean_power = result.reference_mean_power;
+        if (result.reference_mean_power <= 0.0 || (cover_mw > 0.0 && mean_power(result.cover) <= 0.0)) {
+            set_error(error, "calibrated component power is below floating-point support");
+            return false;
+        }
+        return finish_cover(result, output, error);
     } catch (const std::exception& exception) {
         if (error) *error = exception.what();
         return false;

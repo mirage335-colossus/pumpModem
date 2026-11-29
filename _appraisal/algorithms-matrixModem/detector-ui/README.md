@@ -137,7 +137,7 @@ phase choices affect presentation only.
 | **Phase reference** | Corrected, Raw projection | Inspect phase with keyed, timing and carrier corrections or inspect the raw projection. The displayed sum always uses corrected contributions. |
 | **TX waterfall source** | Full amplitude output, Modeled receiver (real time) | Active in Transmit preview. The default shows the ideal emitted tones against seeded reference noise. Modeled receiver applies the configured effects. Both views advance once at 1×. |
 | **Channel profile** | Flat, HF moderate, HF stressed, Custom | Active for Simulation and Transmit preview. Custom appears after Edit saves a validated settings copy. Parameter values appear in the source status and detail tooltip. |
-| **Keyed noise cover** | Off, 25% power, 50% power, 75% power | Simulation only. The default is Off. A selection starts a new simulation with that share of fixed mean transmit power allocated to cover. `Cover results` becomes available after its first complete replay. |
+| **TX power…** | FSK only, Beacon only, Beacon + FSK, Beacon + idle FSK. Cover Off, absolute, relative to FSK, or observer-bin target | Simulation only. Set the radio reference and the active FSK power. Apply starts an unpaced run. `Power results` becomes available after its first complete replay. |
 | **Replay speed** | 0.20×, 1×, 5×, 3 s, 30 s | Simulation only. The default is `3 s`. Fixed-duration options play the whole trace in that duration, including its final receipt. Speed changes preserve current source position. |
 
 The window provides `Pause`/`Play`/`Replay` only for Simulation, plus `Follow`
@@ -159,8 +159,76 @@ cutoff` when showing below-threshold candidates; it is not an independent
 decision or admission measurement. Missing observations disable phase because no signal
 projection exists.
 
+## Radio-referenced transmit power
+
+**TX power…** sets the calibrated single-tone output reference in watts,
+the active FSK component in milliwatts, and the optional three-tone Helper
+beacon. The reference is an explicit linear model of the radio output. The
+beacon uses the canonical two pilots and auxiliary timecode at 550, 950 and
+2,800 Hz. Its requested average power equals the full-output reference. The
+prototype measures the sampled composite mean and peak and flags excursions
+above that reference. It preserves the requested component powers in the
+simulation. Full-output mean power for a multitone Helper can already exceed
+the reference at the envelope peak, and adding cover or FSK consumes further
+power. Digital spectrum feasibility and radio power headroom are separate.
+
+The **Keyed noise cover** selector offers these methods in the dialog.
+
+| Method | Presets and interpretation |
+| --- | --- |
+| Off | Zero integrated cover power. |
+| Absolute cover power | `1 nW` is `0.000001 mW`. Enter a custom value in milliwatts. Hardware audibility and the converter floor depend on the measured chain and bandwidth. |
+| Relative to FSK tone | 25%, 50%, or 75% of the configured mean power of one active tone. FSK power stays fixed. Enter a custom percentage if needed. |
+| Observer-bin cover target | `10 dB above tone` uses a nominal aligned 160 ms rectangular bin. Convert the integrated cover PSD to its contribution in that bin. The report compares the achieved average projected ratio against the selected goal. |
+
+With Helper off the original 352 positions at 450–2,643.75 Hz remain available.
+Helper modes choose the widest of 128, 64, 32 or 16 contiguous positions whose
+FSK and cover skirts pass the canonical power-dependent Helper guard, centered
+on 1,875 Hz with 6.25 Hz spacing. The 128-position geometry starts at 1,475 Hz,
+ends at 2,268.75 Hz, and keeps the cover flat through 2,275 Hz with a 50 Hz
+rolloff at each side. The resulting minimum nominal guard is 475 Hz. If none
+passes, the 128-position shared geometry is available for the linear experiment
+and shows an explicit failed guard. The selected geometry determines cover power
+for a dB goal. For 1 mW of FSK and +10 dB, the ideal integrated cover is 3,760 mW
+on the wide profile, 1,340 mW with 128 shared positions, and 700 mW with 64.
+
+The narrowed schedules keep all 1,024 word hypotheses. A smaller per-cell map
+fits the selected grid. Shared-band runs isolate DATA in complex samples before
+signed 4-bit conversion, using a 129-tap centered Blackman-windowed FIR and the
+native FFT for bounded linear convolution. Its 64-sample right support is
+included in receiver readiness and tail coverage. The waterfall shows the
+actual isolated detector input. A matched comparison scores the original
+whole-band input using the same detector and schedule. All diagnostic arms use
+the same modeled stream, with cover-off and exact or mismatched subtraction
+as separate comparisons. The narrowed geometry and filtered noise use the
+wide-profile cutoffs provisionally. A quiet or idle admission counts as a false
+admit. Hardware front-end linearity, measured Helper leakage and cutoffs need
+independent qualification. Beacon only transmits zero FSK and retains its
+reference for sizing the cover and for the FSK-present observer comparison.
+Beacon + idle FSK uses a separate fixed fixture schedule with no expected word.
+
+Power results estimate two distinct direct-path observations, whole-band selected
+emission against quiet and activity in the resolved FSK bins against the same
+beacon and cover. Both retain the same FSK-referenced gain and compare with
+ambient noise on the first 10.24 s.
+Each test uses nominal known timing and grid, maxima from 127 calibration draws,
+128 holdout nulls and 32 paired active noise draws on a fixed waveform.
+Activity can move the energy or tone statistic either way. The seeded model
+also uses a separate 16-draw set to estimate its no-FSK center. These are direct
+AWGN detection measurements for the declared receiver features. Perceived
+interference, measured radio watts, and decoder performance outside the fixture
+require hardware and channel evidence.
+
+The modeled capture uses only the native C++ sample-domain path and runs on a
+local worker. The calibrated settings apply within accelerated Simulation.
+[Native power dialog](radio-power-reference.png) ·
+[Power, Helper placement, and receiver research](../../../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md)
+
 ## Keyed noise cover experiment
 
+The earlier fixed-total comparison remains available through `--check-cover`.
+This held total FSK-plus-cover power constant. Its percentages describe shares of
+that total. The new radio setting uses percentages of the FSK component instead.
 The native experiment generates fresh temporary key and nonce bytes for each
 covered run, uses OpenSSL ChaCha20 to generate the Gaussian input, and discards
 the key after generation. The same frequency shaping applies to the tones and
@@ -174,8 +242,8 @@ peak uncompressed.
 The waterfall uses the covered samples as received through the configured
 channel, before any cover subtraction, on the same fixed ambient-noise scale.
 The paired **Shaped Off** comparator uses the experiment's identical tone shaping
-and taper at full mean power. The dropdown's ordinary **Off** setting still uses
-the original rectangular FSK fixture. Native word counts cover two active blocks
+and taper at full mean power. The ordinary simulation before applying TX power
+uses the original rectangular FSK fixture. Native word counts cover two active blocks
 per condition with shared ambient noise. The subtraction comparisons are receiver
 diagnostics supplied with the actual scaled cover, modeled time and channel. The
 fixed 10° phase error illustrates mismatch. Live acquisition would also have to
@@ -390,14 +458,39 @@ ctest --test-dir /tmp/matrix-detector-ui-build --output-on-failure
 xvfb-run -a /tmp/matrix-detector-ui-build/matrix-detector-mockup --check-ui
 ```
 
+The calibrated-power Release build passed all five CTest groups. It covered
+the absolute 1 nW request, FSK-relative settings, wide and narrowed dB targets,
+all four waveform modes, and the 128, 64, 32 and 16-position placement choices.
+A digital isolation test retained both DATA edge tones within 2% amplitude and
+rejected the three Helper centers by at least 80 dB on the flat aligned fixture.
+The receiver check exercised common sampled input before and after isolation,
+bounded filter support, and final scored quiet. A standalone observer check uses a
+half-open bin range, with the exact upper-edge test falling outside DATA until
+that band is extended by one bin.
+
+In one flat 26 dB run, the 100 W Helper / 1 mW FSK / 1.34 W cover request
+produced a 101.34 W mean and 378.2 W sampled peak. The burst passed the defined
+digital mask with 2,253 Hz occupied width and about −35 dB peak out of band.
+The shared radio budget and all four tested Helper placement layouts failed.
+At that resolved 128-position fallback geometry, the measured cover ratio was
+10.9 dB in the scheduled bins for the +10 dB nominal setting. The native
+receiver got 0/2 words from the covered burst before or after DATA isolation.
+After isolation it got 2/2 with cover off, 2/2 with supplied exact subtraction,
+and 2/2 with the modeled 10° subtraction error. Each word count is illustrative.
+Both whole-band observer statistics detected 32/32 bursts. Both resolved-band
+FSK-activity statistics detected 0/32 over the same ongoing beacon and cover,
+with holdout counts of 0/128 for energy and 2/128 for the tone statistic.
+These are paired thermal draws for one transmit waveform, not a field ROC.
+
 The Release build passed all four CTest groups with the cover experiment. The
 cover check validates repeatable explicit fixture keys, different waveforms for
 different fixture keys, exact component reconstruction within float rounding,
 power matching, observer trial counts, the digital spectrum check and final
 scored quiet input. It exercises 25% cover on Flat at 26 dB block E/N₀, 50% on HF
 moderate at 26 dB, and 75% on Flat at 20 dB. A native Xvfb check exercised changing
-cover while in Simulation, result availability after replay, and resetting to Off.
-The [results dialog](cover-results-reference.png) records an interactive 50% run.
+cover in the initial implementation, result availability after replay, and
+resetting to Off. The [fixed-total results dialog](cover-results-reference.png)
+records an interactive 50% run of that configuration.
 The standalone block-reception driver's signed-frequency and timing checks passed
 with its ordinary build.
 
