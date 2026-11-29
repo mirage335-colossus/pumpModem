@@ -86,26 +86,15 @@ void shape_band(std::vector<IqSample>& samples, const FloatPlan& plan, const Noi
 }
 
 bool gaussian_cover(std::size_t count, std::vector<IqSample>& samples,
-                    const CoverKey* fixture_key) {
+                    const CoverKey& key, const CoverNonce& nonce) {
     samples.resize(count);
     std::vector<unsigned char> zeros(count * 16, 0);
     std::vector<unsigned char> bytes(count * 16, 0);
     CipherContext context(EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free);
 
     // EVP's raw ChaCha20 IV places a 64-bit counter before the 64-bit nonce.
-    // A fixed key and zero IV are reserved for explicit deterministic fixtures.
-    CoverKey key{};
     std::array<unsigned char, 16> iv{};
-    if (fixture_key) {
-        key = *fixture_key;
-    } else {
-        if (RAND_priv_bytes(key.data(), static_cast<int>(key.size())) != 1 ||
-            RAND_priv_bytes(iv.data() + 8, 8) != 1) {
-            OPENSSL_cleanse(key.data(), key.size());
-            OPENSSL_cleanse(iv.data(), iv.size());
-            return false;
-        }
-    }
+    std::copy(nonce.begin(), nonce.end(), iv.begin() + 8);
 
     bool ok = context &&
         EVP_EncryptInit_ex(context.get(), EVP_chacha20(), nullptr, key.data(), iv.data()) == 1;
@@ -115,7 +104,6 @@ bool gaussian_cover(std::size_t count, std::vector<IqSample>& samples,
                                static_cast<int>(zeros.size())) == 1 &&
              produced == static_cast<int>(bytes.size());
     }
-    OPENSSL_cleanse(key.data(), key.size());
     OPENSSL_cleanse(iv.data(), iv.size());
     if (!ok) {
         OPENSSL_cleanse(bytes.data(), bytes.size());
@@ -146,14 +134,27 @@ void scale_samples(std::vector<IqSample>& samples, double gain) {
     for (auto& sample : samples) sample *= scale;
 }
 
-bool valid_tones(std::span<const IqSample> tones, std::string* error) {
-    if (tones.size() < 4096 || tones.size() > maximum_samples ||
-        (tones.size() & (tones.size() - 1)) != 0) {
+bool valid_sample_count(std::size_t count, std::string* error) {
+    if (count < 4096 || count > maximum_samples || (count & (count - 1)) != 0) {
         set_error(error, "noise cover requires 4096 to 1048576 power-of-two samples");
         return false;
     }
+    return true;
+}
+
+bool valid_tones(std::span<const IqSample> tones, std::string* error) {
+    if (!valid_sample_count(tones.size(), error)) return false;
     if (!finite_samples(tones)) {
         set_error(error, "tone waveform contains a non-finite sample");
+        return false;
+    }
+    return true;
+}
+
+bool valid_cover_band(const NoiseCoverBand& band, std::string* error) {
+    if (!(band.flat_half_width_hz > 0. && band.transition_hz > 0. &&
+          std::abs(band.center_hz) + band.flat_half_width_hz + band.transition_hz <= sample_rate_hz / 2.)) {
+        set_error(error, "cover passband and transition must fit inside the Matrix IQ Nyquist interval");
         return false;
     }
     return true;
@@ -176,12 +177,12 @@ bool shape_reference(std::span<const IqSample> tones, const FloatPlan& plan,
 
 bool make_shaped_noise(std::size_t count, const FloatPlan& plan, double target_power,
                        const NoiseCoverBand& band, std::vector<IqSample>& noise, std::string* error,
-                       const CoverKey* fixture_key) {
+                       const CoverKey& key, const CoverNonce& nonce) {
     if (target_power == 0.0) {
         noise.assign(count, IqSample{});
         return true;
     }
-    if (!gaussian_cover(count, noise, fixture_key)) {
+    if (!gaussian_cover(count, noise, key, nonce)) {
         set_error(error, "OpenSSL private ChaCha20 noise generation failed");
         return false;
     }
@@ -212,6 +213,56 @@ bool finish_cover(CoverWaveforms& result, CoverWaveforms& output, std::string* e
 
 } // namespace
 
+CoverSession::~CoverSession() {
+    OPENSSL_cleanse(key_.data(), key_.size());
+    OPENSSL_cleanse(nonce_.data(), nonce_.size());
+}
+
+bool new_cover_session(CoverSession& session, std::string* error) {
+    if (RAND_priv_bytes(session.key_.data(), static_cast<int>(session.key_.size())) != 1 ||
+        RAND_priv_bytes(session.nonce_.data(), static_cast<int>(session.nonce_.size())) != 1) {
+        OPENSSL_cleanse(session.key_.data(), session.key_.size());
+        OPENSSL_cleanse(session.nonce_.data(), session.nonce_.size());
+        session.initialized_ = false;
+        set_error(error, "OpenSSL could not generate fresh cover session material");
+        return false;
+    }
+    session.initialized_ = true;
+    if (error) error->clear();
+    return true;
+}
+
+bool new_cover_session(CoverSession& session, const CoverKey& key, const CoverNonce& nonce,
+                       std::string* error) {
+    session.key_ = key;
+    session.nonce_ = nonce;
+    session.initialized_ = true;
+    if (error) error->clear();
+    return true;
+}
+
+bool regenerate_cover_reference(std::size_t count, const NoiseCoverBand& band,
+                                const CoverSession& session, std::vector<IqSample>& reference,
+                                std::string* error) {
+    if (!session.initialized_) {
+        set_error(error, "cover session has no initialized key and nonce");
+        return false;
+    }
+    if (!valid_sample_count(count, error) || !valid_cover_band(band, error)) return false;
+    try {
+        const FloatPlan plan(count);
+        std::vector<IqSample> regenerated;
+        if (!make_shaped_noise(count, plan, 1.0, band, regenerated, error, session.key_, session.nonce_))
+            return false;
+        reference = std::move(regenerated);
+        if (error) error->clear();
+        return true;
+    } catch (const std::exception& exception) {
+        set_error(error, exception.what());
+        return false;
+    }
+}
+
 bool make_noise_cover(std::span<const IqSample> tones, double fraction,
                       CoverWaveforms& output, std::string* error,
                       const CoverKey* fixture_key) {
@@ -230,8 +281,13 @@ bool make_noise_cover(std::span<const IqSample> tones, double fraction,
         CoverWaveforms result;
         const FloatPlan plan(tones.size());
         const NoiseCoverBand band;
+        const double cover_power = fraction * input_power;
+        CoverSession session;
+        if (cover_power > 0.0 && !(fixture_key ? new_cover_session(session, *fixture_key, {}, error)
+                                              : new_cover_session(session, error))) return false;
         if (!shape_reference(tones, plan, input_power, band, result, error) ||
-            !make_shaped_noise(tones.size(), plan, fraction * input_power, band, result.cover, error, fixture_key)) return false;
+            !make_shaped_noise(tones.size(), plan, cover_power, band, result.cover, error,
+                               session.key_, session.nonce_)) return false;
 
         result.combined = result.reference;
         if (fraction > 0.0) {
@@ -270,24 +326,29 @@ bool make_noise_cover(std::span<const IqSample> tones, double fraction,
 
 bool make_calibrated_noise_cover(std::span<const IqSample> tones, double fsk_mw,
                                  double cover_mw, CoverWaveforms& output,
-                                 std::string* error, const CoverKey* fixture_key,
+                                 std::string* error, const CoverSession* session,
                                  const NoiseCoverBand& band) {
     try {
         if (!std::isfinite(fsk_mw) || fsk_mw <= 0.0 || !std::isfinite(cover_mw) || cover_mw < 0.0) {
             set_error(error, "calibrated FSK power must be positive and cover power must be nonnegative");
             return false;
         }
-        if (!valid_tones(tones, error)) return false;
-        if (!(band.flat_half_width_hz > 0. && band.transition_hz > 0. &&
-              std::abs(band.center_hz) + band.flat_half_width_hz + band.transition_hz <= sample_rate_hz / 2.)) {
-            set_error(error, "cover passband and transition must fit inside the Matrix IQ Nyquist interval");
-            return false;
-        }
+        if (!valid_tones(tones, error) || !valid_cover_band(band, error)) return false;
 
         CoverWaveforms result;
         const FloatPlan plan(tones.size());
-        if (!shape_reference(tones, plan, fsk_mw, band, result, error) ||
-            !make_shaped_noise(tones.size(), plan, cover_mw, band, result.cover, error, fixture_key)) return false;
+        if (!shape_reference(tones, plan, fsk_mw, band, result, error)) return false;
+        if (cover_mw > 0.0) {
+            CoverSession local;
+            if (!session) {
+                if (!new_cover_session(local, error)) return false;
+                session = &local;
+            }
+            if (!regenerate_cover_reference(tones.size(), band, *session, result.cover, error)) return false;
+            scale_samples(result.cover, std::sqrt(cover_mw / mean_power(result.cover)));
+        } else {
+            result.cover.resize(tones.size());
+        }
         result.combined = result.reference;
         for (std::size_t i = 0; i < result.combined.size(); ++i)
             result.combined[i] += result.cover[i];

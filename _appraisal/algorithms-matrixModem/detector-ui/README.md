@@ -222,9 +222,10 @@ signed 4-bit conversion, using a 129-tap centered Blackman-windowed FIR and the
 native FFT for bounded linear convolution. Its 64-sample right support is
 included in receiver readiness and tail coverage. The waterfall shows the
 actual isolated detector input. A matched comparison scores the original
-whole-band input using the same detector and schedule. All diagnostic arms use
-the same modeled stream, with cover-off and exact or mismatched subtraction
-as separate comparisons. The narrowed geometry and filtered noise use the
+whole-band input using the same detector and schedule. When cover is enabled,
+the normal waterfall and decisions come from the receive-sample cancellation
+path described below. The comparison also reports a DATA input observation with
+cover intact. The narrowed geometry and the filtered or fitted input use the
 wide-profile cutoffs provisionally. A quiet or idle admission counts as a false
 admit. Hardware front-end linearity, measured Helper leakage and cutoffs need
 independent qualification. Beacon only transmits zero FSK and retains its
@@ -249,6 +250,46 @@ local worker. The calibrated settings apply within accelerated Simulation.
 [Strong pilots and the independent auxiliary](../../../_ref/algorithms-matrixModem/fsk-strong-helper-pilots.md) ·
 [Earlier fixed-split power and placement study](../../../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md)
 
+## Keyed cover cancellation in the receiver
+
+The calibrated simulation uses a fresh temporary cover key and nonce per
+normal run. A second native generation from that session and the public burst
+shape supplies the receiver's unit-power reference. The receiver knows the
+configured nominal two-block burst calendar. It estimates delay and complex
+scale from the received IQ. The modeled channel parameters, cover power,
+transmitted word and actual propagated cover samples are outside the fit.
+The experiment keeps the key and nonce in the local session, clears them at
+the end of generation, and leaves key distribution and wire-format agreement
+for future protocol work.
+
+In Helper modes the same DATA isolation FIR filters the observation and the
+local reference before fitting. Acquisition searches ±256 samples around the
+public calendar over 2,048-sample groups, screening both absolute correlation
+and contrast over competing lags. The two halves of each group must corroborate
+an acquired path. The fit uses up to two paths, fractional-delay taps and
+changing complex gains. A 512-sample adjacent interval provides a phase-rate
+estimate. The coefficient fit uses up to 512 samples on each side of the
+64-sample output tile, with an 8-sample gap. The output tile is withheld from
+the phase-rate and fine-coefficient fits. Coarse acquisition can use the tile.
+Subtraction requires predictive energy reduction on that tile. Unadmitted tiles
+keep their original samples. Subtraction precedes signed four-bit DATA input.
+There is one deciding receiver input, with cancellation applied where admitted.
+This avoids selecting the more favorable native DATA word after scoring a
+second bank. The channel-known exact and mismatch comparisons are diagnostics
+outside that decision. Scored physical quiet remains responsible for closure.
+
+The replay waits for up to 2,047 samples of fit support, about 0.64 s at 3.2 kHz,
+in addition to existing filter support. The replay charges the measured burst
+fit time once to the first receiver receipt. Results show admitted and rejected
+fit windows, reduction in total receive energy across all searched samples,
+and timed native fit work. The simulation also measures true suppression by comparing
+the selected trace with the same observation after exact cover subtraction.
+The observer measurements still use the emitted waveform and their independent
+direct-path noise. This experiment covers a configured calendar and bounded
+delay search. Cross-platform sample parity, acquisition without a calendar,
+hardware dynamic range and the full detector false-admission rate require
+independent qualification. [Channel estimation and suppression budget](../../../_ref/algorithms-matrixModem/fsk-cover-channel-estimation.md)
+
 ## Keyed noise cover experiment
 
 The earlier fixed-total comparison remains available through `--check-cover`.
@@ -264,7 +305,7 @@ The report includes the crest factor because the higher peak can reduce the
 usable mean power in a peak-limited transmitter. The linear model leaves that
 peak uncompressed.
 
-The waterfall uses the covered samples as received through the configured
+The fixed-total comparison uses the covered samples as received through the configured
 channel, before any cover subtraction, on the same fixed ambient-noise scale.
 The paired **Shaped Off** comparator uses the experiment's identical tone shaping
 and taper at full mean power. The ordinary simulation before applying TX power
@@ -482,6 +523,80 @@ inspector labels directly to demonstrate their placement.
 ctest --test-dir /tmp/matrix-detector-ui-build --output-on-failure
 xvfb-run -a /tmp/matrix-detector-ui-build/matrix-detector-mockup --check-ui
 ```
+
+### Keyed cancellation checks
+
+`--check-keyed-cover` compares the same two keyed FSK words, Helper budget and
+nominal +10 dB cover target within each paired run. The 128-position FSK grid
+uses 1 mW FSK and 1.34 W integrated cover at a 100 W radio peak reference.
+Four fixed development seeds per channel select cover sessions and ambient
+noise draws. The paired receiver reports decisions with cover intact,
+received-sample cancellation, and supplied exact subtraction. The Flat and HF
+moderate profiles use 26 dB block E/N₀. HF stressed uses 20 dB and a faster,
+longer delayed ray. Each observer sees 32 active and 128 no-FSK exposures per
+emitted waveform, with shared direct-path noise draws between paired hypotheses.
+The seeded observer draw families repeat across emitted waveform sessions.
+
+The receiver test also exercises a wrong key, a wrong nonce and a calendar
+offset outside the keyed lag search. It compares their receiver fallback
+decisions, observer counts and emitted spectrum with the matching reference
+case. Beacon-only nulls test for wrong native admissions when a correct cover
+session is active. The −50 dB DATA stray setting exercises a 64-position grid
+with a matching and mismatched cover reference. The final slot still undergoes
+a physical scored quiet check in every active run. These fixtures establish
+paired behavior for this waveform and configured calendar. Use broader null
+and word draws before setting operational thresholds.
+
+| Receiver profile | Cover intact | Received-sample cancellation | Exact subtraction | Measured cover suppression |
+| --- | ---: | ---: | ---: | ---: |
+| Flat | 0/8 | 8/8 | 8/8 | 31.1–32.6 dB |
+| HF moderate | 0/8 | 8/8 | 8/8 | 28.5–29.2 dB |
+| HF stressed | 0/8 | 4/8 | 5/8 | 25.6–25.9 dB |
+
+These runs produced zero wrong DATA words. Each Flat and HF moderate observer
+group yielded 2/128 activity hits by energy and 1/128 by tone, with 3/512 and
+4/512 no-FSK hits respectively. The complete beacon yielded 128/128 hits by
+each statistic. HF stressed used a different direct-path signal level and
+yielded 1/128 activity hits for each statistic. The mismatched-reference
+controls gave the same observer outputs as the matching-reference run. They
+admitted no cover fits. Both beacon-only nulls yielded two scored absences,
+and the 64-position fixture recovered 2/2 with the correct reference. A local
+Release test measured about 0.15–0.38 s of fit compute for one 20.48 s active
+burst with quiet tail. This is a bounded prototype measurement.
+
+`--confirm-keyed-cover` used two untouched cover and channel-noise seeds per
+profile after the fit was fixed. Flat and HF moderate each recovered 4/4 words
+with received-sample cancellation and with exact subtraction. HF stressed
+recovered 1/4 with the estimated fit and 0/4 with exact subtraction. All three
+profiles recovered 0/4 with cover intact and reported zero wrong words with
+the estimated fit. Each group saw 0/64 FSK-activity hits by either statistic
+and 64/64 whole-beacon hits by both.
+
+The initial 512-sample acquisition and unrotated fits recovered 1/8 on HF
+stressed at about 16 dB suppression. A synthetic narrowband mismatch probe
+also found occasional admitted tiles at narrower widths. The longer correlation
+screen, competing-lag contrast and per-path phase rate reduced these issues
+in the checked cases. Using 512 samples per fine-fit flank reduced the
+stressed residual further and recovered four words. Doubling the separate
+phase history produced the same recovery and suppression to the reported
+precision. The current stressed result has one miss that the exact-subtraction
+comparator recovered, plus three misses in that comparator. Channel equalization,
+empirical false-admission calibration and hardware tests remain distinct
+qualification questions.
+
+The remaining extra stressed miss in the development fixtures moved the
+native energy margin from +0.31 with exact subtraction to −0.39 with the fit.
+Both coherent margins were below cutoff. The residual at the scheduled bins
+was −16.3 dB relative to the exact observation, within the −18.0 to −14.7 dB
+range across the stressed development slots. In the separate confirmation,
+one stressed word crossed the energy cutoff in the opposite direction,
+from −0.40 with exact subtraction to +0.07 with the fit. These are small
+native score changes at the admission boundary. Neither outcome identifies a
+general cause of the remaining misses.
+
+The final Release CTest run and the native GUI check covered the +10 dB
+configuration. The [Power results dialog](keyed-cover-results.png) records a
+moderate-HF run selected through the native 960×740 interface.
 
 ### Independent pilot and auxiliary checks
 

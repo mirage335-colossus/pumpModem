@@ -1087,8 +1087,28 @@ double matched_cover_db(const CoverWaveforms& cover, std::span<const Schedule, 2
     return 10. * std::log10(noise_power / tone_power);
 }
 
+double residual_at_scheduled_bins(std::span<const Sample> received, std::span<const Sample> exact,
+                                  const Schedule& schedule, const FloatPlan& plan) {
+    double residual_power = 0., exact_power = 0.;
+    std::array<Sample, nfft> residual_fft, exact_fft;
+    for (int cell = 0; cell < tones; ++cell) {
+        const int begin = cell * nfft;
+        for (int i = 0; i < nfft; ++i) {
+            exact_fft[i] = exact[begin + i];
+            residual_fft[i] = received[begin + i] - exact_fft[i];
+        }
+        fft(residual_fft, false, plan);
+        fft(exact_fft, false, plan);
+        const auto bin = fft_bin(schedule.position[cell][format_word]);
+        residual_power += std::norm(residual_fft[bin]);
+        exact_power += std::norm(exact_fft[bin]);
+    }
+    return 10. * (std::log10(residual_power) - std::log10(exact_power));
+}
+
 void isolate_radio_data(std::span<Sample> received, std::array<std::vector<Sample>, 3>& comparisons,
-                        const RadioCoverBand& band, std::span<Sample> received_helper = {}) {
+                        const RadioCoverBand& band, std::span<Sample> received_helper = {},
+                        std::span<Sample> cover_reference = {}) {
     const auto length = std::bit_ceil(received.size() + 2 * data_filter_radius);
     const FloatPlan plan(length);
     std::vector<Sample> kernel(length), scratch(length);
@@ -1119,6 +1139,7 @@ void isolate_radio_data(std::span<Sample> received, std::array<std::vector<Sampl
     apply(received);
     for (auto& branch : comparisons) apply(branch);
     apply(received_helper);
+    apply(cover_reference);
 }
 
 bool check_data_isolation() {
@@ -1342,7 +1363,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile, Trace& trace
 }
 
 bool simulate(TransmissionSource source, SimulationProfile profile,
-              const SimulationSettings& settings, Trace& trace, std::string* error) {
+              const SimulationSettings& settings, Trace& trace, std::string* error,
+              const CoverRecoveryFixture* fixture) {
     trace = {};
     trace.source = source;
     trace.profile = profile;
@@ -1359,6 +1381,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     const auto layout = radio ? radio_layout(*radio) : RadioLayout{};
     const auto& band = layout.cover_band;
     if (radio && !resolve_radio_power(*radio, power_plan, error, band.observer_bins())) return false;
+    const bool keyed_cover = radio && power_plan.cover_mw > 0.;
     const bool expects_data = !radio || radio_sends_data(radio->beacon);
     const bool emits_fsk = !radio || radio_sends_fsk(radio->beacon);
     const bool shared_band = radio && power_plan.pilot_reference_mw > 0.;
@@ -1399,7 +1422,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     trace.settings = channel;
 
     const int filter_guard = shared_band ? data_filter_radius : 0;
-    const int right_guard = pad + filter_guard;
+    const int fit_guard = keyed_cover ? static_cast<int>(cover_cancellation_lookahead_samples) : 0;
+    const int right_guard = pad + filter_guard + fit_guard;
     constexpr double block_seconds = nsamples / double(matrix_detector_mockup::sample_rate_hz);
     const double delay_samples = channel.delayed_path_seconds * matrix_detector_mockup::sample_rate_hz;
     const double clock_fraction = channel.sample_clock_error_ppm * 1e-6;
@@ -1450,6 +1474,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
                  false, format_phase, 0.);
     auto active = std::span(emitted).subspan(pad, 2 * nsamples);
     CoverWaveforms cover;
+    std::vector<Sample> local_cover;
     HelperBeacon helper;
     std::vector<Sample> beacon_background;
     std::array<std::vector<Sample>, 3> comparison;
@@ -1457,8 +1482,34 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     if (radio) {
         const NoiseCoverBand cover_band{(band.flat_lower_hz + band.flat_upper_hz) / 2. - 1550.,
                                        (band.flat_upper_hz - band.flat_lower_hz) / 2., band.transition_hz};
+        CoverSession session;
+        CoverKey fixture_key{};
+        CoverNonce fixture_nonce{};
+        if (keyed_cover) {
+            if (fixture) {
+                mm::Rng bytes(fixture->seed, 0x636f7665722d6b65ULL);
+                for (auto& byte : fixture_key) byte = static_cast<unsigned char>(bytes.next());
+                for (auto& byte : fixture_nonce) byte = static_cast<unsigned char>(bytes.next());
+                if (!new_cover_session(session, fixture_key, fixture_nonce, error)) return false;
+            } else if (!new_cover_session(session, error)) return false;
+        }
         if (!make_calibrated_noise_cover(active, power_plan.fsk_reference_mw, power_plan.cover_mw,
-                                         cover, error, nullptr, cover_band)) return false;
+                                         cover, error, keyed_cover ? &session : nullptr, cover_band)) return false;
+        if (keyed_cover) {
+            CoverSession wrong_session;
+            const CoverSession* receive_session = &session;
+            if (fixture && (fixture->fault == CoverFixtureFault::WrongKey || fixture->fault == CoverFixtureFault::WrongNonce)) {
+                if (fixture->fault == CoverFixtureFault::WrongKey) fixture_key[0] ^= 1U;
+                else fixture_nonce[0] ^= 1U;
+                if (!new_cover_session(wrong_session, fixture_key, fixture_nonce, error)) return false;
+                receive_session = &wrong_session;
+            }
+            std::vector<Sample> reference;
+            if (!regenerate_cover_reference(active.size(), cover_band, *receive_session, reference, error)) return false;
+            const auto reference_start = pad + (fixture && fixture->fault == CoverFixtureFault::WrongCalendar ? 1024 : 0);
+            local_cover.resize(count);
+            std::copy(reference.begin(), reference.end(), local_cover.begin() + reference_start);
+        }
         const auto& base = emits_fsk ? cover.combined : cover.cover;
         if (!make_helper_beacon(base, power_plan, helper, error)) return false;
         beacon_background.resize(active.size());
@@ -1506,7 +1557,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     if (trace.radio_power) trace.radio_power->peak_mw = peak * peak;
 
     const double variance = channel.noise_variance_per_complex_sample;
-    mm::Rng noise_rng(0x6d61747269785458ULL, 0);
+    const auto noise_seed = fixture ? fixture->seed : 0x6d61747269785458ULL;
+    mm::Rng noise_rng(noise_seed, 0);
     std::vector<Sample> awgn = noise(count, noise_rng);
     datapump::modem::detail::SpreadRay spread(
         receiver_sample_rate, channel.doppler_separation_hz, 0x7261792d74726163ULL);
@@ -1575,12 +1627,41 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         }
         // Center the finite filter on these recorded samples. Account for its
         // right support before exposing a receiver receipt in replay time.
-        isolate_radio_data(received, comparison, band, received_helper);
+        isolate_radio_data(received, comparison, band, received_helper, local_cover);
         const double helper_energy = std::accumulate(received_helper.begin(), received_helper.end(), 0.,
             [](double sum, Sample sample) { return sum + std::norm(std::complex<double>(sample)); });
         const double nominal_data_energy = receive_gain * receive_gain * power_plan.fsk_reference_mw * (2. * nsamples);
         trace.radio_power->received_stray_db = helper_energy > 0. ? 10. * std::log10(helper_energy / nominal_data_energy)
                                                                  : -std::numeric_limits<double>::infinity();
+    }
+    if (keyed_cover) {
+        auto& report = *trace.radio_power;
+        for (int block = 0; block < 2; ++block) {
+            const Schedule schedule(block, receiver_key, 1, first_position, available_positions);
+            const auto input = std::span(received).subspan(block * nsamples, nsamples + 2 * pad);
+            const auto raw_word = joint_word(score_banks(input, schedule, plan, false, true), cut);
+            if (!raw_word) {
+                if (error) *error = "Native detector did not score the uncancelled IQ comparison.";
+                return false;
+            }
+            record_cover_word(report.uncancelled, *raw_word, expects_data);
+        }
+        const auto difference_energy = [&] {
+            double energy = 0.;
+            for (int i = pad; i < pad + 2 * nsamples; ++i)
+                energy += std::norm(std::complex<double>(received[i]) - std::complex<double>(comparison[1][i]));
+            return energy;
+        };
+        const double raw_cover_energy = difference_energy();
+        const auto fit_start = std::chrono::steady_clock::now();
+        auto& fit = report.cancellation.emplace();
+        if (!cancel_received_cover(received, local_cover, fit)) {
+            if (error) *error = "Keyed cover fit received invalid IQ or reference samples.";
+            return false;
+        }
+        report.cancellation_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fit_start).count();
+        const double residual = difference_energy();
+        if (raw_cover_energy > 0.) report.measured_cancellation_db = 10. * (std::log10(raw_cover_energy) - std::log10(residual));
     }
     Calendar calendar;
     trace.blocks.reserve(blocks);
@@ -1592,7 +1673,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         row.row_start_seconds = block * block_seconds;
         row.detector.scenario = row.transmitted ? Scenario::TxLoopback : Scenario::Quiet;
         row.detector.public_ordinal = static_cast<std::uint32_t>(block);
-        row.detector.source_seed = 0x6d61747269785458ULL;
+        row.detector.source_seed = noise_seed;
         row.detector.source_block_energy_db = row.transmitted ? energy_db : 0.;
         row.detector.received_noise_variance = variance;
         const Schedule schedule(block, receiver_key, 1, first_position, available_positions);
@@ -1674,7 +1755,10 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
             double(right_guard) / matrix_detector_mockup::sample_rate_hz;
         const double search_elapsed = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - score_start).count();
-        row.score_ready_seconds = std::max(last_receipt, support_ready) + search_elapsed;
+        // This is a burst experiment. Charge the measured full fit once, at
+        // the first receipt, so precomputation cannot hide receiver work.
+        const double fit_elapsed = keyed_cover && block == 0 ? trace.radio_power->cancellation_seconds : 0.;
+        row.score_ready_seconds = std::max(last_receipt, support_ready) + search_elapsed + fit_elapsed;
         last_receipt = row.score_ready_seconds;
     }
     if (shaped_source) {
@@ -1685,12 +1769,21 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
             const Schedule schedule(block, receiver_key, 1, first_position, available_positions);
             for (std::size_t branch = 0; branch < comparison.size(); ++branch) {
                 const auto input = std::span(comparison[branch]).subspan(block * nsamples, nsamples + 2 * pad);
-                const auto word = joint_word(score_banks(input, schedule, plan, false, true), cut);
+                const auto scores = score_banks(input, schedule, plan, false, true);
+                const auto word = joint_word(scores, cut);
                 if (!word) {
                     if (error) *error = "Native detector did not score a noise-cover comparison.";
                     return false;
                 }
                 record_cover_word(*results[branch], *word, expects_data);
+                if (fixture && keyed_cover && expects_data && branch == 1) {
+                    auto& diagnostic = trace.radio_power->fixture_slots[block];
+                    diagnostic.exact_recovered = *word == format_word;
+                    diagnostic.exact_energy_score = scores.original.score;
+                    diagnostic.exact_coherent_score = scores.coherent.score;
+                    const auto fitted = std::span(received).subspan(block * nsamples + pad, nsamples);
+                    diagnostic.bin_residual_db = residual_at_scheduled_bins(fitted, input.subspan(pad, nsamples), schedule, plan);
+                }
             }
         }
         if (trace.radio_power) {

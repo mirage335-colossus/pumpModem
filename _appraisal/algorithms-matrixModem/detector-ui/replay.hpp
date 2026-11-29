@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef MATRIX_DETECTOR_MOCKUP
+#include "cover-cancellation.hpp"
 #include "cover-observers.hpp"
 #include "radio-power.hpp"
 #include <optional>
@@ -181,6 +182,13 @@ struct NoiseCoverReport {
     CoverObservers observers;
 };
 
+struct CoverSlotComparison {
+    bool exact_recovered{};
+    double exact_energy_score{};
+    double exact_coherent_score{};
+    double bin_residual_db{};
+};
+
 struct RadioPowerReport {
     RadioPowerPlan plan;
     double mean_mw{};
@@ -199,7 +207,11 @@ struct RadioPowerReport {
     double legacy_aux_stray_db{};
     double received_stray_db{};
     std::optional<double> matched_cover_db;
-    CoverRecovery no_cover, received, wideband_input, exact_subtraction, phase_error;
+    std::optional<CoverCancellationReport> cancellation;
+    std::optional<double> measured_cancellation_db;
+    std::array<CoverSlotComparison, 2> fixture_slots{};
+    double cancellation_seconds{};
+    CoverRecovery no_cover, received, uncancelled, wideband_input, exact_subtraction, phase_error;
     RadioObservers observers;
 };
 #endif
@@ -222,8 +234,21 @@ struct Trace {
 SimulationSettings settings_for(SimulationProfile profile);
 bool simulate(TransmissionSource source, SimulationProfile profile, Trace& trace,
               std::string* error = nullptr);
+#ifdef MATRIX_DETECTOR_MOCKUP
+enum class CoverFixtureFault { None, WrongKey, WrongNonce, WrongCalendar };
+
+struct CoverRecoveryFixture {
+    std::uint64_t seed;
+    CoverFixtureFault fault{CoverFixtureFault::None};
+};
+
+bool simulate(TransmissionSource source, SimulationProfile profile,
+              const SimulationSettings& settings, Trace& trace, std::string* error = nullptr,
+              const CoverRecoveryFixture* fixture = nullptr);
+#else
 bool simulate(TransmissionSource source, SimulationProfile profile,
               const SimulationSettings& settings, Trace& trace,
               std::string* error = nullptr);
+#endif
 
 } // namespace matrix_detector_mockup

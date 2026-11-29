@@ -24,6 +24,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -856,6 +857,16 @@ std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSe
             result += format("Cover goal %+.1f dB in the nominal 160 ms tone bin.\n", settings.cover_value);
         result += format("Measured cover vs FSK in the scheduled tone bins %+.1f dB.\n", *report.matched_cover_db);
     }
+    if (report.cancellation) {
+        const auto& fit = *report.cancellation;
+        result += format("Keyed cover fit   |   %u accepted / %u rejected windows   |   %.3f s compute\n",
+            fit.fitted_windows, fit.rejected_windows, report.cancellation_seconds);
+        if (fit.fitted_windows)
+            result += format("Receive energy reduction %.1f dB   |   acquired lag %d samples\n",
+                fit.predicted_suppression_db, fit.acquisition_delay_samples);
+        if (report.measured_cancellation_db)
+            result += format("Cover suppression by simulated comparison %+.1f dB\n", *report.measured_cancellation_db);
+    }
     const auto& mask = report.observers.emitted_spectrum;
     result += format("Composite digital spectrum %.0f Hz / %+.1f dB peak OOB (%s).\n\n",
         mask.occupied_99_hz, mask.peak_oob_db, mask.pass_2800_26 ? "passes target" : "exceeds target");
@@ -867,11 +878,15 @@ std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSe
     };
     recovery("Cover off, same tone power", report.no_cover);
     if (helper) recovery("Selected input before isolation", report.wideband_input);
-    recovery(helper ? "Selected input after isolation" : "With selected emission", report.received);
+    if (report.cancellation) {
+        recovery("Uncancelled DATA input", report.uncancelled);
+        recovery("Receiver with keyed fit", report.received);
+    } else recovery(helper ? "Selected input after isolation" : "With selected emission", report.received);
     recovery("Exact modeled cover subtraction", report.exact_subtraction);
     recovery("Subtract with 10 deg error", report.phase_error);
-    result += helper ? "Two active slots. Band isolation precedes 4-bit DATA input.\n"
-        "Narrowed detector cutoffs are provisional.\n\n" : "Two active slots.\n\n";
+    result += "Two active slots. The waterfall shows the actual receiver input.\n";
+    if (helper || report.cancellation) result += "Detector cutoffs for this input path are provisional.\n";
+    result += "\n";
 
     result += "Unkeyed observer                      Energy hits     Tone hits\n";
     const auto observer = [&result](const char* label, const RadioObserverContrast& value) {
@@ -1114,13 +1129,14 @@ public:
             && power_.visible() && power_.active() && !trace_.radio_power && !power_results_.active();
         radio_power_ = RadioPowerSettings{};
         radio_power_->beacon = BeaconMode::WithFsk;
-        radio_power_->cover_mode = CoverPowerMode::RelativeToFsk;
-        radio_power_->cover_value = .5;
+        radio_power_->cover_mode = CoverPowerMode::ObserverGoal;
+        radio_power_->cover_value = 10.;
         load();
         ok &= !power_.active() && !power_results_.active();
         if (!wait_for_trace()) return false;
         ok &= trace_.radio_power && trace_.radio_power->fsk_positions == 128
-            && trace_.radio_power->plan.cover_mw == .5 && !power_results_.active();
+            && trace_.radio_power->plan.cover_mw == 1340. && trace_.radio_power->cancellation
+            && trace_.radio_power->cancellation->fitted_windows > 0 && !power_results_.active();
         now = clock_seconds();
         timeline_->set_speed(PlaybackSpeed::FitToThreeSeconds, now);
         timeline_->restart(now);
@@ -1732,6 +1748,136 @@ bool check_radio_power() {
     return ok;
 }
 
+bool check_keyed_cover(bool confirmation = false) {
+    constexpr auto flat = SimulationProfile::Flat;
+    constexpr auto moderate = SimulationProfile::Moderate;
+    constexpr auto stressed = SimulationProfile::Stressed;
+    constexpr std::array<std::uint64_t, 4> development_seeds{
+        0xc5ea336722c4181dULL, 0x9bf04d21ac3eea53ULL, 0x17c79cb82e5d0957ULL, 0x45879df19b9289efULL};
+    // These draws are separate from the fixtures used to choose the tracking and fit widths.
+    constexpr std::array<std::uint64_t, 2> confirmation_seeds{0xd85b73f0bf08c0a9ULL, 0x7288b81437dca9c5ULL};
+    const std::span<const std::uint64_t> seeds = confirmation
+        ? std::span<const std::uint64_t>(confirmation_seeds) : std::span<const std::uint64_t>(development_seeds);
+    const auto run = [](SimulationProfile profile, BeaconMode beacon, const CoverRecoveryFixture& fixture, Trace& trace,
+                        double stray_limit_db = -30.) {
+        auto settings = settings_for(profile);
+        RadioPowerSettings radio;
+        radio.beacon = beacon;
+        radio.cover_mode = CoverPowerMode::ObserverGoal;
+        radio.cover_value = 10.;
+        radio.fsk_stray_limit_db = stray_limit_db;
+        settings.radio_power = radio;
+        std::string error;
+        if (!simulate(TransmissionSource::ModeledReceiver, profile, settings, trace, &error, &fixture)
+            || !trace.radio_power || !trace.radio_power->cancellation) {
+            std::fprintf(stderr, "Keyed cover fixture failed: %s\n", error.c_str());
+            return false;
+        }
+        return true;
+    };
+    const auto same_outcome = [](const CoverRecovery& a, const CoverRecovery& b) {
+        return a.correct == b.correct && a.absent == b.absent && a.wrong == b.wrong;
+    };
+    const auto same_detection = [](const RadioObserverContrast& a, const RadioObserverContrast& b) {
+        return a.energy_null_hits == b.energy_null_hits && a.tone_null_hits == b.tone_null_hits
+            && a.energy_active_hits == b.energy_active_hits && a.tone_active_hits == b.tone_active_hits
+            && a.null_trials == b.null_trials && a.active_trials == b.active_trials;
+    };
+    bool ok = true;
+    RadioObservers same_transmitter;
+    for (const auto profile : {flat, moderate, stressed}) {
+        unsigned raw_correct = 0, fit_correct = 0, exact_correct = 0, fit_wrong = 0;
+        unsigned energy_hits = 0, tone_hits = 0, exposure_count = 0, emission_energy = 0, emission_tone = 0;
+        unsigned null_energy_hits = 0, null_tone_hits = 0, null_count = 0;
+        for (std::size_t draw = 0; draw < seeds.size(); ++draw) {
+            const auto seed = seeds[draw];
+            Trace trace;
+            if (!run(profile, BeaconMode::WithFsk, CoverRecoveryFixture{seed}, trace)) return false;
+            const auto& report = *trace.radio_power;
+            const auto& activity = report.observers.fsk_activity;
+            if (profile == flat && seed == seeds.front()) same_transmitter = report.observers;
+            raw_correct += report.uncancelled.correct;
+            fit_correct += report.received.correct;
+            fit_wrong += report.received.wrong;
+            exact_correct += report.exact_subtraction.correct;
+            energy_hits += activity.energy_active_hits;
+            tone_hits += activity.tone_active_hits;
+            emission_energy += report.observers.emission.energy_active_hits;
+            emission_tone += report.observers.emission.tone_active_hits;
+            exposure_count += activity.active_trials;
+            null_energy_hits += activity.energy_null_hits;
+            null_tone_hits += activity.tone_null_hits;
+            null_count += activity.null_trials;
+            ok &= report.plan.cover_mw == 1340. && report.fsk_positions == 128
+                && report.measured_cancellation_db.has_value()
+                && trace.blocks.front().score_ready_seconds >=
+                    double(sample_count + cover_cancellation_lookahead_samples) / sample_rate_hz + report.cancellation_seconds
+                && trace.blocks.back().detector.decision == Decision::ScoredAbsent;
+            std::printf("Profile %d, fixture %zu: raw %u/2, estimated %u/2, exact %u/2, residual reduction %.1f dB, %u fit windows, %.3f s fit\n",
+                static_cast<int>(profile), draw, report.uncancelled.correct, report.received.correct,
+                report.exact_subtraction.correct, report.measured_cancellation_db.value_or(0.),
+                report.cancellation->fitted_windows, report.cancellation_seconds);
+            if (profile == stressed) {
+                for (std::size_t slot = 0; slot < report.fixture_slots.size(); ++slot) {
+                    const auto& comparison = report.fixture_slots[slot];
+                    const auto& data = trace.blocks[slot].detector;
+                    std::printf("  Slot %zu exact %s, selected word %d, margin fit/exact energy %+.2f/%+.2f "
+                                "coherent %+.2f/%+.2f, residual at scheduled bins %+.1f dB vs exact observation\n",
+                        slot, comparison.exact_recovered ? "correct" : "miss", data.winning_word,
+                        data.per_tone_score - data.cutoff_per_tone, comparison.exact_energy_score - data.cutoff_per_tone,
+                        data.coherent_score - data.cutoff_coherent, comparison.exact_coherent_score - data.cutoff_coherent,
+                        comparison.bin_residual_db);
+                }
+            }
+        }
+        const auto minimum_recovery = profile == flat ? 7u : (profile == moderate ? 6u : 3u);
+        if (!confirmation) ok &= fit_correct >= minimum_recovery && fit_correct > raw_correct && fit_wrong == 0;
+        const auto words = 2 * seeds.size();
+        std::printf("Profile %d aggregate: raw %u/%zu, estimated %u/%zu (%u wrong), exact %u/%zu; "
+                    "activity hits energy %u/%u, tone %u/%u; null hits energy %u/%u, tone %u/%u; "
+                    "emission hits energy %u/%u, tone %u/%u\n",
+            static_cast<int>(profile), raw_correct, words, fit_correct, words, fit_wrong, exact_correct, words,
+            energy_hits, exposure_count, tone_hits, exposure_count, null_energy_hits, null_count, null_tone_hits, null_count,
+            emission_energy, exposure_count, emission_tone, exposure_count);
+    }
+    if (confirmation) return ok;
+    for (const auto fault : {CoverFixtureFault::WrongKey, CoverFixtureFault::WrongNonce, CoverFixtureFault::WrongCalendar}) {
+        Trace trace;
+        if (!run(flat, BeaconMode::WithFsk, CoverRecoveryFixture{seeds.front(), fault}, trace)) return false;
+        const auto& report = *trace.radio_power;
+        const auto& activity = report.observers.fsk_activity;
+        ok &= report.cancellation->fitted_windows == 0 && same_outcome(report.received, report.uncancelled)
+            && same_detection(activity, same_transmitter.fsk_activity)
+            && same_detection(report.observers.emission, same_transmitter.emission)
+            && report.observers.emitted_spectrum.occupied_99_hz == same_transmitter.emitted_spectrum.occupied_99_hz
+            && report.observers.emitted_spectrum.peak_oob_db == same_transmitter.emitted_spectrum.peak_oob_db;
+        std::printf("Cover fault %d: %u accepted windows, %u recovered words, observer activity %u/%u energy and %u/%u tone\n",
+            static_cast<int>(fault), report.cancellation->fitted_windows, report.received.correct, activity.energy_active_hits,
+            activity.active_trials, activity.tone_active_hits, activity.active_trials);
+    }
+    for (const auto profile : {flat, moderate}) {
+        Trace trace;
+        if (!run(profile, BeaconMode::BeaconOnly, CoverRecoveryFixture{seeds.back()}, trace)) return false;
+        const auto& report = *trace.radio_power;
+        ok &= report.cancellation->fitted_windows > 0 && report.received.absent == 2 && report.received.wrong == 0;
+        std::printf("Cover-only DATA null, profile %d: %u absent, %u false words\n",
+            static_cast<int>(profile), report.received.absent, report.received.wrong);
+    }
+    for (const auto fault : {CoverFixtureFault::None, CoverFixtureFault::WrongKey}) {
+        Trace trace;
+        if (!run(flat, BeaconMode::WithFsk, CoverRecoveryFixture{seeds.back(), fault}, trace, -50.)) return false;
+        const auto& report = *trace.radio_power;
+        ok &= report.fsk_positions == 64 && report.plan.cover_mw == 700.;
+        if (fault == CoverFixtureFault::None)
+            ok &= report.cancellation->fitted_windows > 0 && report.received.correct == 2;
+        else
+            ok &= report.cancellation->fitted_windows == 0 && same_outcome(report.received, report.uncancelled);
+        std::printf("64-position fixture, fault %d: %u accepted windows, %u/2 words\n",
+            static_cast<int>(fault), report.cancellation->fitted_windows, report.received.correct);
+    }
+    return ok;
+}
+
 bool parse_size(std::string_view value, int& width, int& height) {
     const auto separator = value.find('x');
     if (separator == std::string_view::npos) return false;
@@ -1754,6 +1900,8 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--check-simulation") return check_simulation() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-cover") return check_noise_cover() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-radio-power") return check_radio_power() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-keyed-cover") return check_keyed_cover() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--confirm-keyed-cover") return check_keyed_cover(true) ? 0 : 1;
     const bool check_ui = argc == 2 && std::string_view(argv[1]) == "--check-ui";
     for (int i = check_ui ? argc : 1; i < argc; ++i) {
         const std::string_view arg{argv[i]};
@@ -1783,7 +1931,7 @@ int main(int argc, char** argv) {
         } else if (arg == "--size" && i + 1 < argc && parse_size(argv[++i], width, height)) {
             continue;
         } else {
-            std::fprintf(stderr, "Usage: %s [--check | --check-simulation | --check-cover | --check-radio-power | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate] "
+            std::fprintf(stderr, "Usage: %s [--check | --check-simulation | --check-cover | --check-radio-power | --check-keyed-cover | --confirm-keyed-cover | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate] "
                          "[--profile flat|moderate|stressed] [--size WIDTHxHEIGHT] [--evidence]\n",
                          argv[0]);
             return 2;
