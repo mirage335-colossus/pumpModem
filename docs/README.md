@@ -15,8 +15,10 @@ only at the user's explicit request.
 
 ## Matrix Modem research
 
-The [Matrix FSK specification](../_appraisal/matrixModem-FSK.md) gives the
-concise format and receiver requirements, starting with
+The [Matrix FSK specification](../_appraisal/matrixModem-FSK.md) is the current
+design contract where later decisions refine the original brief. It distinguishes
+general receiver requirements from scoped reference algorithms and prototype
+qualification, starting with
 [first-attempt ten-bit delivery](../_appraisal/matrixModem-FSK.md#short-word-airtime).
 It also defines [independent DATA timing and optional Helper assistance](../_appraisal/matrixModem-FSK.md#independent-data-acquisition-and-helper-assistance),
 [power and noise cover](../_appraisal/matrixModem-FSK.md#transmit-power-helper-and-cover),

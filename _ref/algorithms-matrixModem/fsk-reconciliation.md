@@ -9,7 +9,7 @@ The original brief asks for a one-way modem that can keep up when reception is d
 | Use a sample-domain reference for shifted windows. Keep the fast cell simulator for the subset whose means and joint noise covariance it reproduces. Preserve per-tone evidence for channels where strong projections can cancel in a coherent sum. | [Finite windows and multipath](fsk-lattice-validity.md) · [Static two-ray cancellation](fsk-lattice-validity.md#when-the-tones-survive-but-their-coherent-sum-vanishes) |
 | Specify the search in physical frequency and drift units. Check a transmitter trajectory derived independently of receiver templates and include off-grid boundaries. | [Search geometry and benchmark corrections](fsk-search-validity.md) |
 | Count distinct received codewords after placement and erasures. A minimum number of tone slots is a length constraint. For long deliveries, qualify the shortest usable receive window and losses within it. | [Finite code and burst losses](fsk-code-identifiability.md) · [Daily-window design](../../_appraisal/matrixModem-FSK.md#interleaving-across-a-long-message) |
-| Give the per-tone and coherent families half the block’s false-word budget each. Calibrate the maximum within each family separately. An admitted per-tone word takes priority. Evaluate the combined rule on quiet, active words and sequences through physical completion. | [Presence and quiet decisions](fsk-presence-calibration.md) · [native block experiment](../../_appraisal/algorithms-matrixModem/block-reception/README.md) |
+| In the two-family reference, give the per-tone and coherent families half the block’s false-word budget each. Calibrate the maximum within each family separately. An admitted per-tone word takes priority. Evaluate the combined rule on quiet, active words and sequences through physical completion. | [Presence and quiet decisions](fsk-presence-calibration.md) · [native block experiment](../../_appraisal/algorithms-matrixModem/block-reception/README.md) |
 | For operator-read short words, size initially to 10⁻⁴ raw false admissions per quiet block. Express the achieved rate per listening day and measure wrong active words separately. | [Listening exposure and interpretation of decrypted words](fsk-presence-calibration.md#how-often-an-operator-sees-a-false-word) · [one-bit and ten-bit sizing](../../_appraisal/algorithms-matrixModem/fsk-lattice/results/admission_tradeoff.md) · [frozen-threshold experiment](../../_appraisal/algorithms-matrixModem/block-reception/README.md#one-false-admission-per-ten-thousand-quiet-blocks) |
 | For an intact signal weakened by antenna mispointing, size the profile for off-axis received power. Compare waterfall visibility and ordinary word recovery on the same samples. Keep distortion searches opt-in so weak or quiet blocks retain the full ordinary receiver budget. | [Receiver search](../../_appraisal/matrixModem-FSK.md#receiver-search) · [Pointing-loss research and historical §8.1 method](fsk-visible-signal-recovery.md) · [Paired pointing-loss test](../../_appraisal/algorithms-matrixModem/block-reception/pointing-loss.md) · [Optional fault experiments](../../_appraisal/algorithms-matrixModem/block-reception/fault-tests.md) |
 | Score two consecutive full quiet blocks to close an open message. Configure geometry and resource limits locally. | [Physical completion and received-content boundary](../../_appraisal/matrixModem-FSK.md#block-decision-and-completion) · [Observed outage and missing-input controls](#receiver-evidence) |
@@ -73,7 +73,11 @@ specification.
 - **Current design consequences.** Reconcile the result with the native implementation,
   this review and its topic guide. Update the specification when the waveform, receiver
   requirement, selected algorithm or configuration changes, linking the changed requirement
-  to its supporting explanation. Record implementation status and qualification procedures
+  to its supporting explanation. State the scope of reference algorithms and keep backend
+  choices, such as cache object identity, transfer padding or host refinement, with their
+  implementation contract. A different implementation can qualify against the same
+  reception and complete-service requirements; its existence does not waive the current
+  implementation's checks. Record implementation status and qualification procedures
   in the experiment documentation. Keep unresolved alternatives
   and their evidence in the research note. Update the existing indexes when a new topic needs a
   discovery path. New research documents belong under
@@ -95,6 +99,16 @@ complete service on difficult inputs before accepting a shortcut that improves
 an easy case. [Preparation and compute guidance](../../_appraisal/algorithms-matrixModem/block-reception/README.md#experiment-compute)
 
 ## Receiver evidence
+
+The two-family configured-calendar reference and the later blind soft receiver
+have distinct decision rules and qualification boundaries. The former's branch
+budget, per-tone priority and quiet-admission results cannot calibrate the latter's
+unknown-arrival search. End-to-end qualification still requires DATA-owned timing,
+independent DATA evidence with Helper enabled, explicit false-admission budgets
+and physical completion. Display each algorithm's actual decision and label supporting
+evidence separately. [Soft-combining research](fsk-soft-combining.md) ·
+[Blind acquisition and its limits](fsk-blind-helper-acquisition.md) ·
+[Decision-display interpretation](fsk-detector-display.md)
 
 **Timing coverage is separate from an offset relative to the central FFT.** The
 original coherent and pointing trials use ±32-sample arrivals, both present in

@@ -206,15 +206,25 @@ receiver noise density predicts a link comparison under that reference. It
 does not measure the remote receiver's local noise floor.
 
 The detector response must report the receiver's calibrated search result on
-the same modeled or captured samples. “Strongest strategy” should mean the
-receiver's full admitted decision rule, including its hypothesis search,
-per-tone fallback, coherent windows, and family cutoffs. The current design
-calibrates branch maxima separately, then prioritizes an admitted per-tone
-word when both branches pass. Raw branch scores cannot be compared as if they
-were a common SNR scale. A display may emphasize the coherent sum when that
-branch admits the word and retain per-tone evidence for a phase-varying path.
-When neither admits a word, display the searched candidate and both cutoff
-comparisons as diagnostic evidence.
+the same modeled or captured samples. “Strongest strategy” means the full
+qualified decision rule, including its hypothesis search and fallback paths.
+The two-family reference calibrates branch maxima separately, then prioritizes
+an admitted per-tone word when both branches pass. Raw branch scores cannot be
+compared as if they were a common SNR scale. A display may emphasize coherent
+evidence that passes for the same admitted word, while identifying whether
+the per-tone or coherent branch actually admitted it. When neither admits a
+word, display the searched candidate and both cutoff comparisons as diagnostic
+evidence. The later blind soft receiver has its own energy, covariance and
+Helper-aided selection and calibration; the two-family thresholds and priority
+do not describe that algorithm. [Soft receiver rules](fsk-soft-combining.md) ·
+[Blind receiver scope](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#blind-fsk-acquisition)
+
+The native display labels an admitted track, coherent support for that same
+word, an alternate passing candidate, and a below-cutoff candidate distinctly.
+Each track retains its own aperture and correction. Inspecting a track does
+not change the receiver decision or its receipt time. This distinction lets
+the operator diagnose coherence without promoting a display choice into a new,
+uncalibrated detector. [Track selection and labels](../../_appraisal/algorithms-matrixModem/detector-ui/mockup.cpp)
 
 A coherent sum combines complex projections from the selected candidate's
 frequency bins over a time window. Its value is candidate-specific accumulated
