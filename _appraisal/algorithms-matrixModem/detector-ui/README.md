@@ -32,6 +32,14 @@ cmake --build /tmp/matrix-detector-ui-build
 /tmp/matrix-detector-ui-build/matrix-detector-mockup
 ```
 
+`-DMATRIX_VULKAN=AUTO` builds the Vulkan scorer when the native Linux or
+Windows development dependencies are available. Set `ON` to require those
+dependencies, or `OFF` to test a CPU-only build. The optional build uses
+Vulkan headers, glslang and SPIRV-Tools. The repository's prepared Linux
+Vulkan SDK cache is discovered automatically. A build with Vulkan still
+needs a compatible physical device, loader and driver at execution time.
+[Native GPU requirements](#blind-word-search-on-cpu-and-gpu)
+
 The default opens the RX weak-tone fixture. `--scenario
 weak|phase-reset|quiet|missing` selects an RX fixture. `--scenario tx` opens
 Transmit preview with Full amplitude output. `--tx-modeled` opens
@@ -60,8 +68,8 @@ and allows two full scored quiet observations at the same word length. Radio
 shaping bounds the trace to 16 constituent blocks. The 64-copy clean setting
 allows up to 131 constituent blocks, including padding for delayed tails and
 quiet scoring. Simulation computes the bounded, complete trace on
-a native worker at full CPU speed. Playback speed controls only its display
-clock. In normal Simulation, the DATA detector acquires its time and ordinal
+a native worker as fast as the assigned routes finish. Playback speed controls
+only its display clock. In normal Simulation, the DATA detector acquires its time and ordinal
 from the received waveform. `Helper Off` is the default and uses the wide DATA
 allocation. An enabled Helper may begin ahead of DATA and contribute measured
 frequency and phase. See [Blind FSK acquisition](#blind-fsk-acquisition).
@@ -608,11 +616,10 @@ active configuration generation visible in the inspector.
 ## Processing assignments and utilization
 
 Open **Processing…** while a simulation computes or during its replay. The
-nonmodal window keeps the detector view available. Its assignment table ranks
-the stages by measured wall time and identifies the active assignment. Work
-counts describe each native instrumented region. The serial prototype runs
-these assignments inline. A configured-calendar score can combine projection
-and search in one timed region, so its fused time belongs to that region.
+nonmodal window keeps the detector view available. Its assignment table
+lists active routes first, then ranks the measured wall times. A
+configured-calendar score can combine projection and search in one timed
+region, so its fused time belongs to that region.
 
 | Region | Work unit in the blind simulation |
 | --- | --- |
@@ -620,29 +627,152 @@ and search in one timed region, so its fused time belongs to that region.
 | Helper | Pilot surveys and fits |
 | Input filter | Newly filtered sample positions |
 | Coarse projection | 512-sample apertures zero-padded to 1,024 points for FP32 CPU FFT and row power normalization |
-| Word search | Keyed candidate scores across the searched timing, frequency and ordinal grid |
+| CPU energy gather | Keyed candidate scores across the CPU portion of the searched timing, frequency and ordinal grid |
+| Vulkan FP32 gather | Keyed candidate scores across the Vulkan portion of that grid, including host preparation, device completion, readback and CPU max/tie refinement |
 | Fine acquisition | Timing refinement and block score calls, including the unaided and eligible aided checks |
 | Diagnostic readout | Display preparation passes |
 
 The panel reports completed assignments, work count, last duration, total
-wall time and share of elapsed run time. The total includes the time already
-spent in a running assignment. The last duration and completed work cover
-finished calls. The simulation finishes the report on the compute clock,
-and replay retains it at
-every playback speed. The whole process CPU percentage measures CPU time
-against elapsed time and effective logical-CPU capacity after the available
-affinity and quota limits. The current host samples are separate from the run
-average. Neither the process CPU percentage nor the ranked assignment times
-establish sustained receiver capacity.
+wall time, average duration per completed unit and share of elapsed run time.
+The total includes time already spent in a running assignment. The last
+duration, average and work count cover finished calls. CPU and Vulkan wall
+times can overlap. Replay keeps the report on the compute clock at every
+playback speed. Run process CPU percentage uses process CPU time divided by
+elapsed wall time and effective logical-CPU capacity under affinity and quota.
+The current host samples are separate from the run average. Sustained receiver
+capacity requires complete-stream service measurements.
 
 The existing native resource sampler polls at about 500 ms. Where available,
 GPU device samples identify NVIDIA NVML or AMD Linux `gpu_busy_percent`.
 These are whole-device readings. The NVIDIA value describes intervals with
 one or more active GPU kernels. The AMD driver reports aggregate activity
 from firmware. Individual counters can be unavailable even when a device is
-visible. This mockup executes Matrix DSP on the CPU. It reports zero Matrix
-GPU assignments independently of the live GPU reading, which can include
-other workloads on the host. [NVIDIA utilization API](https://docs.nvidia.com/deploy/nvml-api/620/api/structnvmlUtilization__t.html) · [Linux amdgpu counters](https://docs.kernel.org/gpu/amdgpu/thermal.html#busy-percent)
+visible. Where the available Vulkan queue supports timestamps, the view also
+reports accumulated Matrix command time and its fraction of run elapsed time.
+These timestamps bracket receiver commands on the selected queue. They measure
+a different interval from the complete Vulkan assignment and the whole-device
+busy samples, which can include other applications. An Intel device can
+provide Matrix command timestamps even without a live whole-device counter.
+[Vulkan timestamp rules](https://docs.vulkan.org/spec/latest/chapters/queries.html#queries-timestamps) · [NVIDIA utilization API](https://docs.nvidia.com/deploy/nvml-api/620/api/structnvmlUtilization__t.html) · [Linux amdgpu counters](https://docs.kernel.org/gpu/amdgpu/thermal.html#busy-percent)
+
+### Blind word search on CPU and GPU
+
+In **Simulation (fastest)** with the blind FSK path active, **Blind FSK
+compute** offers **Default (fastest)**, **CPU**, and **Vulkan GPU**. The
+choice applies to coarse keyed word scoring. The CPU computes the aperture
+FFTs, power scaling, Helper acquisition, fine DATA refinement and physical
+quiet-slot decisions. Configured-calendar simulation, transmit previews and
+receive fixtures use their own instrumented CPU paths. The separate GPU FFT
+and matrix DFT probes below measured synthetic transform workloads.
+
+**Default (fastest)** measures the complete CPU, Vulkan and overlapping
+CPU/Vulkan word assignments on repeated search shapes. In a mixed assignment
+each route scores a disjoint portion of that group's public timing, ordinal
+and frequency hypotheses. Elapsed cost includes Vulkan preparation, work,
+synchronization and host refinement. The scheduler updates the split from
+observed route rates. It uses the median of three recent complete assignments
+for each route and periodically measures a qualified alternative. Small
+tracked groups go directly to CPU. The native executor allows `W = 2H` workers,
+where `H` is the effective logical-CPU capacity. The GPU submission takes one
+lane during overlap. Worker permits and operating-system utilization have
+separate denominators.
+
+**CPU** bypasses device initialization. **Vulkan GPU** requires the device
+route and reports initialization or execution failure. On first use, Default
+starts Vulkan setup in the background and scores available work on the CPU.
+It can assign a subsequent group to Vulkan as soon as the device and pipeline
+are ready. The process retains one healthy session for subsequent receives,
+with an exclusive lease during use and a 64 MiB maximum device workspace.
+The processing view distinguishes reported setup time from assignment wall
+time and device command time. If device work becomes
+unavailable in Default, the CPU completes the affected group before its
+decision commits. The search commits in fixed public order, including exact
+host tie resolution. The device computes all 1,024 candidates per assigned
+hypothesis and returns a conservative mask that includes every possible host
+winner. The CPU then uses the ordinary ordered FP32 sums and FP64 uncapped
+tie-break. [Score bound and route evidence](../../../_ref/algorithms-matrixModem/fsk-gpu-routing.md)
+
+The prototype uses Data Pump's native Vulkan runtime and a portable FP32
+compute shader. It requires Vulkan 1.2, a compute queue, support for at least
+256 workgroup invocations, and admissible host-visible coherent memory. A
+device runtime needs to expose physical discrete or integrated graphics.
+Qualify NVIDIA RTX 4090, RTX 5090 and RTX PRO 6000 and representative Intel
+Core i9-13900H Iris Xe or newer and AMD Radeon iGPU systems independently.
+Software Vulkan and CPU fallback cannot establish GPU execution. A compatible
+build and physical device name establish eligibility. The required-device check
+exercises the actual shader and verifies the result against CPU scoring.
+
+```sh
+/tmp/matrix-detector-ui-build/matrix-detector-mockup --check-word-search
+/tmp/matrix-detector-ui-build/matrix-detector-mockup --require-word-search-gpu
+/tmp/matrix-detector-ui-build/matrix-detector-mockup --require-word-search-reception-gpu
+```
+
+Use the first command for CPU builds and runtime fallback checks. The second
+requires physical GPU scoring and compares exact word maxima and tie masks.
+The third also requires physical GPU execution and compares complete same-IQ
+receives across routes. It includes DATA and quiet completion with Helper
+off, a broad acquisition miss, an initial automatic receive, warm automatic
+and forced-GPU receives, and repeat CPU controls.
+
+### Hardware qualification
+
+November 29, 2026. The two 71.68 s captures use 32 initial ordinal hypotheses
+and the receiver's blind timing and frequency search, with Helper off. Active
+DATA contains two known words followed by two scored quiet slots. The separate
+noise-only capture keeps the broad acquisition search active and must neither
+acquire nor close. Each route processes the same IQ. Agreement includes DATA
+timing, ordinal, words, score, physical quiet decisions and total word scores
+(102,276,096 active, 212,992,000 noise-only). The required-device component
+check also covers zero and rounding-sensitive ties, packed bin wrap and
+nonzero partition offsets.
+
+| Physical device | Capture | CPU wall | Warm Vulkan wall | Warm automatic wall |
+| --- | --- | ---: | ---: | ---: |
+| RTX PRO 6000 Blackwell Server Edition | Active | 0.381–0.397 s | 0.268–0.270 s | 0.280–0.283 s |
+| RTX PRO 6000 Blackwell Server Edition | Noise only | 0.629–0.717 s | 0.398–0.399 s | 0.410–0.411 s |
+| RTX 4090 | Active | 0.734–0.773 s | 0.388 s | 0.475 s |
+| RTX 4090 | Noise only | 1.315–1.395 s | 0.602 s | 0.698 s |
+| RTX 5090 | Active | 0.421–0.507 s | 0.367 s | 0.372 s |
+| RTX 5090 | Noise only | 0.715–0.755 s | 0.530 s | 0.545 s |
+| Ryzen 5 PRO 5650U Radeon Graphics | Active | 1.128–1.171 s | 1.133–1.230 s | 1.048–1.265 s |
+| Ryzen 5 PRO 5650U Radeon Graphics | Noise only | 2.198–2.302 s | 2.111–2.205 s | 1.937–2.216 s |
+
+The RTX PRO 6000 and Radeon ranges cover two fresh processes, with an initial
+and repeat CPU control in each process. Each GeForce check used one fresh process
+with two CPU controls. Times are complete receiver wall time with telemetry and
+without waveform generation or GUI drawing. The RunPod RTX PRO 6000 allocation
+had 97,887 MiB GPU RAM with MIG disabled, driver 595.112.07, and a measured
+27.2 CPU quota against a nominal 32 vCPU quote. Its first automatic active
+receive took 0.382–0.390 s while preparing Vulkan in the background. The
+Blackwell runs used the earlier single-observation calibration with identical
+shader, CPU rescoring and session ownership. Its executable SHA-256 was
+`4b24e1ad96c3b186ea8ef88a4edafc95284466df93fb5594b1a8254251253a8e`.
+
+The RunPod RTX 4090 reported SM 8.9, 24,564 MiB GPU RAM, driver 595.112.07
+and a measured 7.65 CPU quota. It used the current three-observation calibration.
+Automatic assigned 77,814,784 active and 158,279,680 noise-only scores to Vulkan.
+Its executable SHA-256 was
+`3cd102f0a6dc8c4f2fd4cbc12fae759129d320ac2653f0be46e953602518f820`.
+
+The RunPod RTX 5090 used the same executable and NVIDIA driver. It reported
+SM 12.0, 32,607 MiB GPU RAM and a measured 12.75 CPU quota. Both GeForce checks
+executed the shader, matched the CPU decisions and closed normally.
+
+The local Radeon runs used RADV RENOIR with Mesa 25.0.7 on the 12-logical-CPU
+5650U system with the three-observation calibration. First automatic active reception took
+1.132–1.205 s. Warm automatic executed both CPU and Vulkan assignments in
+every tested capture. The relative time varied on that integrated device,
+where CPU and GPU can contend for package and memory resources. The tested
+executable SHA-256 was
+`302ccd928a28a84d9ee6ce22264dd1b72712691f4ae3474c39c244e840fb3b24`.
+The warning-clean rebuild (`dcba45b1b4c603f7b14683c0d0c5bf467d19ce309467f62da3fd1fa773c1a039`)
+also passed the required-device and receiver checks locally.
+
+These measurements cover two fixed captures per device and report
+implementation agreement and observed service times. Sustained backlog,
+receive sensitivity, and a distribution of different channels need separate
+qualification.
 
 ### Reference strategy timings
 
@@ -669,7 +799,7 @@ describe their synthetic workload sizes and transfer boundaries. The native
 mockup has its own acquisition geometry, word count and complete work.
 [Benchmark implementation and provenance](../fsk-lattice/README.md#gpu-run) · [Transform batches](../fsk-lattice/results/gpu/chunks.out) · [Concurrent search](../fsk-lattice/results/gpu/contend.out) · [Decode scheduling](../fsk-lattice/results/gpu/schedule.out)
 
-### Local processing checks
+### CPU-only processing baseline
 
 The native blind receiver check uses identical IQ with and without the timing
 sink and requires identical DATA, scored absence, sample support and completion

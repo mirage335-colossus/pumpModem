@@ -13,6 +13,7 @@ namespace matrix_detector_mockup {
 
 struct BlindReceiverConfig {
     BlindHelperConfig helper;
+    BlindCompute compute{BlindCompute::Automatic};
     bool enable_helper_assistance{true};
     RadioCoverBand band{shared_radio_cover_band};
     std::uint64_t key{0xaa6218f2};

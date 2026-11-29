@@ -3,8 +3,10 @@
 #include "processing-telemetry.hpp"
 #include "replay.hpp"
 #include "search_fft.hpp"
+#include "word-search.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -23,13 +25,8 @@ constexpr std::size_t word_count = 1024;
 constexpr float ln_two = 0.69314718055994530942f;
 static_assert(fft_size % timing_step == 0 && tone_count * fft_size == sample_count);
 
-struct PowerRow {
-    std::array<float, transform_size> capped{};
-    std::array<float, transform_size> raw{};
-};
-
-PowerRow data_row_power(std::span<const IqSample, fft_size> iq, const FloatPlan& plan,
-                        std::span<const std::size_t> native_data_bins) {
+BlindPowerRow data_row_power(std::span<const IqSample, fft_size> iq, const FloatPlan& plan,
+                             std::span<const std::size_t> native_data_bins) {
     std::array<IqSample, transform_size> aperture{};
     float component_peak = 0.f;
     for (const auto sample : iq) {
@@ -43,7 +40,7 @@ PowerRow data_row_power(std::span<const IqSample, fft_size> iq, const FloatPlan&
     }
     fft(aperture, false, plan);
 
-    PowerRow power;
+    BlindPowerRow power;
     for (std::size_t i = 0; i < aperture.size(); ++i) power.raw[i] = std::norm(aperture[i]);
     std::array<float, fft_size> floor_samples;
     for (std::size_t i = 0; i < native_data_bins.size(); ++i) {
@@ -59,7 +56,7 @@ PowerRow data_row_power(std::span<const IqSample, fft_size> iq, const FloatPlan&
     return power;
 }
 
-void compensate_persistent_energy(std::span<PowerRow> power, std::span<const std::size_t> data_bins) {
+void compensate_persistent_energy(std::span<BlindPowerRow> power, std::span<const std::size_t> data_bins) {
     std::vector<float> column(power.size());
     const auto midpoint = column.begin() + column.size() / 2;
     for (auto bin : data_bins) {
@@ -73,7 +70,7 @@ void compensate_persistent_energy(std::span<PowerRow> power, std::span<const std
     }
 }
 
-void bound_row_energy(std::span<PowerRow> power, std::span<const std::size_t> data_bins) {
+void bound_row_energy(std::span<BlindPowerRow> power, std::span<const std::size_t> data_bins) {
     for (auto& row : power) {
         // Reduce the leverage of leakage from an exceptional peak. Use only
         // searched DATA bins so the out-of-band Helper cannot set the scale.
@@ -89,7 +86,8 @@ void bound_row_energy(std::span<PowerRow> power, std::span<const std::size_t> da
 std::optional<BlindDataPeak> search_blind_data(std::span<const IqSample> iq,
                                                std::span<const BlindToneMap> maps,
                                                std::size_t first, std::size_t last,
-                                               double maximum_cfo_hz, ProcessingTelemetry* processing) {
+                                               double maximum_cfo_hz, ProcessingTelemetry* processing,
+                                               BlindWordSearch* word_search) {
     if (maps.empty() || maps.size() > std::numeric_limits<unsigned>::max() || iq.size() < sample_count ||
         first > last || last > iq.size() - sample_count || !std::isfinite(maximum_cfo_hz) ||
         maximum_cfo_hz < 0. || maximum_cfo_hz >= sample_rate_hz / 2.) return {};
@@ -121,7 +119,7 @@ std::optional<BlindDataPeak> search_blind_data(std::span<const IqSample> iq,
 
     const auto start_count = (last - first) / timing_step + 1;
     const auto row_count = start_count + (tone_count - 1) * rows_per_tone;
-    std::vector<PowerRow> power;
+    std::vector<BlindPowerRow> power;
     {
         ProcessingAssignment assignment(processing, ProcessingStage::Transform, row_count);
         const FloatPlan plan(transform_size);
@@ -133,40 +131,41 @@ std::optional<BlindDataPeak> search_blind_data(std::span<const IqSample> iq,
         bound_row_energy(power, data_bins);
     }
 
-    const auto candidate_count = std::uint64_t(start_count) * maps.size() * (radius + highest_shift + 1) * word_count;
-    ProcessingAssignment assignment(processing, ProcessingStage::WordSearch, candidate_count);
+    const auto task_count = start_count * maps.size() * (radius + highest_shift + 1);
+    const BlindWordBatch batch{power, maps, start_count, -radius, highest_shift};
+    std::vector<BlindWordMaximum> maxima(task_count);
+    if (word_search) {
+        if (!word_search->score(batch, maxima)) return {};
+    } else {
+        ProcessingAssignment assignment(processing, ProcessingStage::WordSearch, task_count * word_count);
+        score_blind_words_cpu(batch, 0, maxima);
+    }
     BlindDataPeak best{.score = -std::numeric_limits<double>::infinity()};
     double best_uncapped = 0.;
+    std::size_t task = 0;
     for (std::size_t start = 0; start < start_count; ++start) {
         for (unsigned ordinal_index = 0; ordinal_index < maps.size(); ++ordinal_index) {
             const auto& map = maps[ordinal_index];
             for (int shift = -radius; shift <= highest_shift; ++shift) {
-                std::array<float, word_count> totals{};
+                const auto& maximum = maxima[task++];
                 const auto wrapped_shift = static_cast<unsigned>(shift + int(transform_size));
-                for (std::size_t tone = 0; tone < tone_count; ++tone) {
-                    const auto& row = power[start + tone * rows_per_tone];
-                    const auto& bins = map.bins[tone];
-                    for (std::size_t word = 0; word < word_count; ++word) {
-                        const auto bin = (2 * bins[word] + wrapped_shift) % transform_size;
-                        totals[word] += row.capped[bin];
-                    }
-                }
-                const auto peak = std::max_element(totals.begin(), totals.end());
-                const double score = (*peak - double(tone_count)) / std::sqrt(double(tone_count));
-                if (score < best.score) continue;
-                for (auto candidate = peak; candidate != totals.end(); ++candidate) {
-                    if (*candidate != *peak || (score == best.score && *candidate == 0.f)) continue;
-                    const auto word = static_cast<int>(candidate - totals.begin());
-                    // Resolve saturated plateaus using the same rows, without
-                    // retaining another set of sums for every candidate.
-                    double uncapped = 0.;
-                    for (std::size_t tone = 0; tone < tone_count; ++tone) {
-                        const auto bin = (2 * map.bins[tone][word] + wrapped_shift) % transform_size;
-                        uncapped += power[start + tone * rows_per_tone].raw[bin];
-                    }
-                    if (score > best.score || uncapped > best_uncapped) {
-                        best = {first + start * timing_step, ordinal_index, word, shift * carrier_step, score};
-                        best_uncapped = uncapped;
+                const double score = (maximum.capped - double(tone_count)) / std::sqrt(double(tone_count));
+                if (score < best.score || (score == best.score && maximum.capped == 0.f)) continue;
+                for (std::size_t chunk = 0; chunk < maximum.ties.size(); ++chunk) {
+                    for (auto bits = maximum.ties[chunk]; bits; bits &= bits - 1) {
+                        if (score == best.score && maximum.capped == 0.f) break;
+                        const auto word = chunk * 32 + std::countr_zero(bits);
+                        // Both scoring routes use this raw FP64 tie-break in
+                        // the same chronological and word order.
+                        double uncapped = 0.;
+                        for (std::size_t tone = 0; tone < tone_count; ++tone) {
+                            const auto bin = (2 * map.bins[tone][word] + wrapped_shift) % transform_size;
+                            uncapped += power[start + tone * rows_per_tone].raw[bin];
+                        }
+                        if (score > best.score || uncapped > best_uncapped) {
+                            best = {first + start * timing_step, ordinal_index, static_cast<int>(word), shift * carrier_step, score};
+                            best_uncapped = uncapped;
+                        }
                     }
                 }
             }

@@ -4,10 +4,12 @@
 #include "blind-source.hpp"
 #include "helper-beacon.hpp"
 #include "processing-telemetry.hpp"
+#include "word-search.hpp"
 #include "../block-reception/long-receiver.hpp"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -285,7 +287,9 @@ bool check_processing_assignments(const BlindCapture& capture, const BlindReceiv
                                   const BlindReception& unmonitored) {
     ProcessingTelemetry processing;
     BlindReception measured;
-    if (!receive_blind_fsk(capture.iq, config, measured, nullptr, nullptr, &processing)) return false;
+    auto cpu = config;
+    cpu.compute = BlindCompute::Cpu;
+    if (!receive_blind_fsk(capture.iq, cpu, measured, nullptr, nullptr, &processing)) return false;
     processing.finish();
     const auto snapshot = processing.snapshot();
     const auto row = [&](ProcessingStage stage) -> const auto& {
@@ -295,10 +299,11 @@ bool check_processing_assignments(const BlindCapture& capture, const BlindReceiv
     for (const auto& item : snapshot.rows) assigned_seconds += item.total_seconds;
     const auto& fft = row(ProcessingStage::Transform);
     const auto& search = row(ProcessingStage::WordSearch);
-    const bool ok = snapshot.finished && !snapshot.active && assigned_seconds > 0.
+    const bool ok = snapshot.finished && !snapshot.any_active() && assigned_seconds > 0.
         && assigned_seconds <= snapshot.elapsed_seconds && row(ProcessingStage::Helper).assignments == 1
         && row(ProcessingStage::Filter).work_units > 0 && fft.assignments > 0 && fft.work_units > 0
         && search.assignments == fft.assignments && search.work_units > 0 && search.work_units % 1024 == 0
+        && row(ProcessingStage::WordSearchGpu).assignments == 0
         && row(ProcessingStage::Fine).assignments >= measured.receipts.size()
         && row(ProcessingStage::Readout).assignments == 0
         && measured.first_ordinal == unmonitored.first_ordinal
@@ -665,6 +670,123 @@ bool measure_blind_fsk() {
     linear.report();
     nonlinear.report();
     return passed;
+}
+
+
+namespace {
+
+struct RouteReceipt {
+    BlindReception reception;
+    ProcessingSnapshot processing;
+};
+
+bool receive_word_search_route(std::string_view fixture, const char* route, const BlindCapture& capture,
+                               const BlindReceiverConfig& config, BlindCompute compute, RouteReceipt& result) {
+    auto selected = config;
+    selected.compute = compute;
+    ProcessingTelemetry monitor;
+    std::string error;
+    const auto started = std::chrono::steady_clock::now();
+    if (!receive_blind_fsk(capture.iq, selected, result.reception, nullptr, &error, &monitor))
+        return expectation(false, fixture, error.c_str());
+    const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    monitor.finish();
+    result.processing = monitor.snapshot();
+    const auto stage = [&](ProcessingStage value) -> const ProcessingRow& {
+        return result.processing.rows[static_cast<std::size_t>(value)];
+    };
+    const auto& fft = stage(ProcessingStage::Transform);
+    const auto& cpu = stage(ProcessingStage::WordSearch);
+    const auto& gpu = stage(ProcessingStage::WordSearchGpu);
+    const auto& fine = stage(ProcessingStage::Fine);
+    std::printf("Matrix word-search receiver %.*s %s ordinals=%u samples=%zu wall=%.6fs "
+                "cpu-fft=%" PRIu64 "/%" PRIu64 "/%.6fs cpu-words=%" PRIu64 "/%" PRIu64 "/%.6fs "
+                "gpu-words=%" PRIu64 "/%" PRIu64 "/%.6fs fine=%" PRIu64 "/%" PRIu64 "/%.6fs",
+                static_cast<int>(fixture.size()), fixture.data(), route, config.first_ordinal_hypotheses,
+                capture.iq.size(), elapsed, fft.assignments, fft.work_units, fft.total_seconds,
+                cpu.assignments, cpu.work_units, cpu.total_seconds, gpu.assignments, gpu.work_units,
+                gpu.total_seconds, fine.assignments, fine.work_units, fine.total_seconds);
+    if (result.processing.process_cpu_seconds)
+        std::printf(" process-cpu=%.6fs", *result.processing.process_cpu_seconds);
+    if (result.processing.word_search_gpu_setup_seconds)
+        std::printf(" gpu-setup=%.6fs", *result.processing.word_search_gpu_setup_seconds);
+    if (result.processing.word_search_gpu_command_seconds)
+        std::printf(" gpu-command=%.6fs", *result.processing.word_search_gpu_command_seconds);
+    if (!result.processing.word_search_device.empty())
+        std::printf(" device=%s", result.processing.word_search_device.c_str());
+    if (!result.processing.word_search_detail.empty())
+        std::printf(" detail=%s", result.processing.word_search_detail.c_str());
+    std::putchar('\n');
+
+    return expectation(check_support(fixture, result.reception, capture.iq.size())
+        && result.processing.finished && !result.processing.any_active()
+        && fft.work_units > 0 && cpu.work_units + gpu.work_units > 0
+        && (compute != BlindCompute::Cpu || (cpu.work_units > 0 && gpu.work_units == 0))
+        && (compute != BlindCompute::Vulkan || (gpu.work_units > 0 && cpu.work_units == 0))
+        && (std::string_view(route) != "auto-warm" || (cpu.work_units > 0 && gpu.work_units > 0)),
+        fixture, "receive counters did not match the requested CPU/GPU route");
+}
+
+bool equal_route_receipts(const RouteReceipt& baseline, const RouteReceipt& changed, std::size_t limit) {
+    const auto& a = baseline.reception;
+    const auto& b = changed.reception;
+    const auto words = [](const ProcessingSnapshot& processing) {
+        return processing.rows[static_cast<std::size_t>(ProcessingStage::WordSearch)].work_units
+            + processing.rows[static_cast<std::size_t>(ProcessingStage::WordSearchGpu)].work_units;
+    };
+    return a.data_onset_samples == b.data_onset_samples && a.data_ready_sample == b.data_ready_sample
+        && a.first_ordinal == b.first_ordinal && a.maximum_acquisition_score == b.maximum_acquisition_score
+        && a.maximum_score_ratio == b.maximum_score_ratio && a.ordinal_trials == b.ordinal_trials
+        && a.receipts.size() == b.receipts.size() && prefix_receipts_match(a, b, limit)
+        && words(baseline.processing) == words(changed.processing);
+}
+
+bool receive_word_search_fixture(std::string_view fixture, const BlindScenario& scenario,
+                                const BlindReceiverConfig& config, bool active) {
+    BlindCapture capture;
+    RouteReceipt cpu;
+    if (!render(fixture, scenario, capture) ||
+        !receive_word_search_route(fixture, "cpu", capture, config, BlindCompute::Cpu, cpu)) return false;
+    const auto actual = evaluate(scenario, capture, 0, cpu.reception);
+    if (active) {
+        const auto quiet = [&](std::size_t slot, bool completed) {
+            return std::any_of(cpu.reception.receipts.begin(), cpu.reception.receipts.end(), [&](const auto& receipt) {
+                return receipt.slot == slot && receipt.decision == Decision::ScoredAbsent && receipt.completed == completed;
+            });
+        };
+        if (!expectation(actual.full && !actual.helper && quiet(2, false) && quiet(3, true),
+                         fixture, "CPU baseline did not recover both known words and both physical quiet slots")) return false;
+    } else if (!expectation(!actual.helper && !actual.data && !has_closure(cpu.reception) && actual.accepted_slots == 0
+                         && !cpu.reception.first_ordinal, fixture, "CPU baseline admitted DATA in the noise-only capture")) {
+        return false;
+    }
+    RouteReceipt automatic_first, forced, automatic_warm, cpu_repeat;
+    if (!receive_word_search_route(fixture, "auto-first", capture, config, BlindCompute::Automatic, automatic_first)
+        || !receive_word_search_route(fixture, "vulkan-warm", capture, config, BlindCompute::Vulkan, forced)
+        || !receive_word_search_route(fixture, "auto-warm", capture, config, BlindCompute::Automatic, automatic_warm)
+        || !receive_word_search_route(fixture, "cpu-repeat", capture, config, BlindCompute::Cpu, cpu_repeat)) return false;
+    return expectation(equal_route_receipts(cpu, automatic_first, capture.iq.size())
+        && equal_route_receipts(cpu, forced, capture.iq.size())
+        && equal_route_receipts(cpu, automatic_warm, capture.iq.size())
+        && equal_route_receipts(cpu, cpu_repeat, capture.iq.size()), fixture,
+        "same-IQ CPU, Vulkan and automatic routes disagreed on receiver receipts or total search work");
+}
+
+} // namespace
+
+int check_word_search_reception() {
+    auto config = receiver_config(0., 0., BeaconMode::Off);
+    config.first_ordinal_hypotheses = 32;
+    config.enable_helper_assistance = false;
+    auto active = source_scenario(off_draw, 42., 0., 0.);
+    active.radio.beacon = BeaconMode::Off;
+    active.emission = BlindEmission::DataWithoutHelper;
+    auto noise = active;
+    noise.seed = smoke_null_seeds.front();
+    noise.emission = BlindEmission::Silent;
+    const bool active_passed = receive_word_search_fixture("unassisted DATA", active, config, true);
+    const bool noise_passed = receive_word_search_fixture("noise-only broad miss", noise, config, false);
+    return active_passed && noise_passed ? 0 : 1;
 }
 
 } // namespace matrix_detector_mockup

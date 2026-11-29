@@ -11,6 +11,8 @@
 #include "unassisted-link-check.hpp"
 #include "long-link-check.hpp"
 #include "processing-telemetry.hpp"
+#include "word-search.hpp"
+#include "word-search-check.hpp"
 #include "../block-reception/long-capture.hpp"
 #include "gui/resource_monitor.hpp"
 
@@ -1094,6 +1096,8 @@ constexpr std::array speeds{PlaybackSpeed::OneFifth, PlaybackSpeed::Normal, Play
                             PlaybackSpeed::FitToThreeSeconds, PlaybackSpeed::FitToThirtySeconds};
 constexpr std::array speed_labels{"0.20×", "1×", "5×", "3 s", "30 s"};
 constexpr int default_speed = 3;
+constexpr std::array compute_labels{"Default (fastest)", "CPU", "Vulkan GPU"};
+static_assert(compute_labels.size() == static_cast<std::size_t>(BlindCompute::Vulkan) + 1);
 
 struct ProcessingLabel {
     const char* stage;
@@ -1107,6 +1111,7 @@ constexpr std::array processing_labels{
     ProcessingLabel{"Input filtering", "CPU FFT filter", "samples"},
     ProcessingLabel{"Coarse projections", "CPU FFT / scale", "apertures"},
     ProcessingLabel{"Keyed word search", "CPU energy gather", "scores"},
+    ProcessingLabel{"Keyed word search", "Vulkan FP32 gather", "scores"},
     ProcessingLabel{"Fine DATA search", "CPU refine / score", "fine passes"},
     ProcessingLabel{"Diagnostics", "CPU reports", "passes"},
 };
@@ -1140,14 +1145,26 @@ std::string processing_text(const ProcessingSnapshot& run, bool failed,
     } else {
         result += "  No supported GPU device counters available\n";
     }
-    result += "\nMatrix GPU assignments 0 | GPU FFT and GPU DFT are unavailable in this receiver.\n"
-              "Work runs inline on the simulation worker. No separate assignment queue is used.\n\n";
+    if (!run.word_search_device.empty()) result += "\nWord search device | " + run.word_search_device + "\n";
+    if (!run.word_search_detail.empty()) result += run.word_search_detail + "\n";
+    if (run.word_search_gpu_setup_seconds)
+        result += format("Vulkan device and pipeline setup %.3f s\n", *run.word_search_gpu_setup_seconds);
+    if (run.word_search_gpu_command_seconds && run.elapsed_seconds > 0.) {
+        const auto gpu_seconds = *run.word_search_gpu_command_seconds;
+        result += format("Matrix GPU command time %.3f s | %.1f%% of wall for %llu timed assignments\n",
+            gpu_seconds, 100. * gpu_seconds / run.elapsed_seconds,
+            static_cast<unsigned long long>(run.word_search_gpu_timed_assignments));
+    } else if (!run.word_search_device.empty()) {
+        result += run.finished ? "Matrix GPU command timing unavailable for this run\n"
+                               : "Matrix GPU command timing awaiting a timestamp sample\n";
+    }
+    result += "\n";
     result += format("%-20s %-18s %-8s %6s %-20s %9s %9s %11s %7s\n",
         "Stage", "Route", "State", "Calls", "Completed work", "Last ms", "Total ms", "Avg us/unit", "Wall %");
 
-    const auto active = [&](std::size_t index) { return run.active == static_cast<ProcessingStage>(index); };
+    const auto active = [&](std::size_t index) { return run.active_seconds[index].has_value(); };
     const auto elapsed = [&](std::size_t index) {
-        return run.rows[index].total_seconds + (active(index) ? run.active_seconds : 0.);
+        return run.rows[index].total_seconds + run.active_seconds[index].value_or(0.);
     };
     std::array<std::size_t, processing_labels.size()> order{};
     for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
@@ -1170,6 +1187,7 @@ std::string processing_text(const ProcessingSnapshot& run, bool failed,
             run.elapsed_seconds > 0. ? 100. * seconds / run.elapsed_seconds : 0.);
     }
     result += "\nTotal includes time in the active call. Last, average and work count cover finished calls.\n"
+              "CPU and GPU assignments can overlap. Wall percentages can sum to more than 100%.\n"
               "Run timings use execution time. The replay speed controls the waterfall only.\n";
     return result;
 }
@@ -1261,6 +1279,7 @@ public:
           power_(253, 65, 130, 27, "TX power..."),
           power_results_(391, 65, 110, 27, "Power results"),
           tx_source_(472, 65, 225, 27, "TX waterfall source"),
+          compute_(515, 65, 182, 27, "Blind FSK compute"),
           channel_(711, 65, 151, 27, "Channel profile"),
           edit_(874, 65, 62, 27, "Edit..."),
           planes_(24, 113, 166, 27, "Detector plane"),
@@ -1283,7 +1302,7 @@ public:
         status_.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
         status_.labelsize(12);
         status_.labelcolor(muted);
-        for (auto* choice : {&mode_, &cases_, &tx_source_, &channel_, &planes_, &tracks_, &phases_, &speed_}) {
+        for (auto* choice : {&mode_, &cases_, &tx_source_, &compute_, &channel_, &planes_, &tracks_, &phases_, &speed_}) {
             choice->align(FL_ALIGN_TOP_LEFT);
             choice->labelcolor(muted);
             choice->labelsize(12);
@@ -1309,6 +1328,7 @@ public:
         for (std::size_t i = 0; i + 1 < case_labels.size(); ++i) cases_.add(case_labels[i]);
         tx_source_.add("Full amplitude output");
         tx_source_.add("Modeled receiver (real time)");
+        for (const auto* label : compute_labels) compute_.add(label);
         for (auto* label : profile_labels) channel_.add(label);
         channel_.add("Custom", 0, nullptr, nullptr, FL_MENU_INACTIVE);
         planes_.add("Receiver detector");
@@ -1323,6 +1343,7 @@ public:
         mode_.tooltip("Simulation (fastest) acquires FSK timing from the noisy capture. The configured-calendar comparison uses a supplied schedule.");
         planes_.tooltip("Receiver detector shows the active detection route and its evidence. FFT and per-tone evidence are diagnostic planes.");
         tx_source_.tooltip("Full output monitors the emitted waveform with seeded reference noise. Both transmit views advance once at 1×.");
+        compute_.tooltip("Default measures CPU and Vulkan assignment costs. CPU keeps scoring on the host. Vulkan GPU requires a compatible device for the blind FSK word search.");
         power_.tooltip("Set the calibrated radio and FSK power, optional Helper beacon, and cover power.");
         power_results_.tooltip("Available after replay. Inspect transmit power and the modeled radio PEP with Helper off.");
         processing_.tooltip("Inspect measured work assignments, live CPU and GPU utilization, and reference timings.");
@@ -1331,6 +1352,7 @@ public:
         mode_.value(static_cast<int>(mode));
         cases_.value(std::min(scenario, static_cast<int>(case_labels.size()) - 2));
         tx_source_.value(static_cast<int>(tx_source));
+        compute_.value(static_cast<int>(BlindCompute::Automatic));
         channel_.value(static_cast<int>(profile));
         speed_.value(default_speed);
         load();
@@ -1364,6 +1386,20 @@ public:
         const auto configured_mode = mode_.text(static_cast<int>(OperatingMode::SimulateConfigured));
         ok &= blind_mode && std::string_view(blind_mode) == "Simulation (fastest)"
             && configured_mode && std::string_view(configured_mode) == "Simulation (configured calendar)";
+        ok &= !compute_.visible() && compute_.value() == static_cast<int>(BlindCompute::Automatic);
+        ProcessingTelemetry overlap;
+        {
+            ProcessingAssignment cpu(&overlap, ProcessingStage::WordSearch, 1024);
+            ProcessingAssignment gpu(&overlap, ProcessingStage::WordSearchGpu, 2048);
+            const auto running = processing_text(overlap.snapshot(), false, nullptr);
+            const auto cpu_route = running.find("CPU energy gather");
+            const auto gpu_route = running.find("Vulkan FP32 gather");
+            ok &= cpu_route != std::string::npos && gpu_route != std::string::npos
+                && std::string_view(running).substr(cpu_route, 30).find("RUNNING") != std::string_view::npos
+                && std::string_view(running).substr(gpu_route, 30).find("RUNNING") != std::string_view::npos;
+        }
+        overlap.finish();
+        ok &= !overlap.snapshot().any_active();
         planes_.value(static_cast<int>(DetectorPlane::Energy));
         planes_.do_callback();
         ok &= canvas_.track() == TrackKind::None && !phases_.active();
@@ -1555,7 +1591,7 @@ private:
     Fl_Button processing_;
     Fl_Choice mode_, cases_;
     Fl_Button power_, power_results_;
-    Fl_Choice tx_source_, channel_;
+    Fl_Choice tx_source_, compute_, channel_;
     Fl_Button edit_;
     Fl_Choice planes_, tracks_, phases_, speed_;
     Fl_Button play_, follow_;
@@ -1648,7 +1684,8 @@ private:
                 app.save_channel(*settings);
             return;
         }
-        if (widget == &app.mode_ || widget == &app.cases_ || widget == &app.tx_source_ || widget == &app.channel_) {
+        if (widget == &app.mode_ || widget == &app.cases_ || widget == &app.tx_source_
+            || widget == &app.compute_ || widget == &app.channel_) {
             app.load(widget == &app.mode_);
             return;
         }
@@ -1734,6 +1771,7 @@ private:
                 settings.radio_power = blind_radio_power_;
                 settings.receiver_strategy = ReceiverStrategy::Automatic;
                 settings.label_copies = 2;
+                settings.blind_compute = static_cast<BlindCompute>(compute_.value());
             } else if (mode == OperatingMode::SimulateConfigured) settings.radio_power = radio_power_;
             status_.label(blind ? "Computing blind FSK simulation at full speed"
                 : is_simulation(mode) ? "Computing configured-calendar simulation at full speed"
@@ -1858,6 +1896,7 @@ private:
         const auto mode = operating_mode();
         const bool rx = mode == OperatingMode::Receive;
         const bool tx = mode == OperatingMode::Transmit;
+        const bool blind = mode == OperatingMode::SimulateBlind;
         const bool replay = is_simulation(mode);
         const bool ready = !job_;
         enable(mode_, ready);
@@ -1865,6 +1904,9 @@ private:
         enable(power_, ready && replay);
         enable(power_results_, ready && replay && power_results_ready_);
         enable(tx_source_, ready && tx);
+        enable(compute_, ready && blind);
+        if (blind) compute_.show();
+        else compute_.hide();
         enable(channel_, ready && !rx);
         enable(edit_, ready && !rx);
         enable(speed_, ready && replay && timeline_.has_value());
@@ -1918,10 +1960,12 @@ private:
         blind_radio_power_.beacon = beacon;
         blind_radio_power_.cover_mode = helper ? CoverPowerMode::Off : CoverPowerMode::Absolute;
         blind_radio_power_.cover_value = helper ? 0. : .5;
+        compute_.value(static_cast<int>(BlindCompute::Cpu));
         mode_.value(static_cast<int>(OperatingMode::SimulateBlind));
         const auto previous_processing = processing_run_;
         mode_.do_callback();
-        bool processing_ok = job_ && processing_.active() && processing_run_ != previous_processing;
+        bool processing_ok = job_ && processing_.active() && processing_run_ != previous_processing
+            && compute_.visible() && !compute_.active();
         if (!helper) {
             processing_.do_callback();
             processing_ok &= processing_window_ && processing_window_->shown();
@@ -1937,6 +1981,7 @@ private:
             && blind.first_ordinal.has_value() == has_fsk
             && timeline_->speed() == PlaybackSpeed::FitToThreeSeconds
             && speed_.active() && play_.visible() && power_.active() && !tx_source_.visible()
+            && compute_.active() && trace_.settings.blind_compute == BlindCompute::Cpu
             && bool(trace_.radio_drive) == !helper && !power_results_.active()
             && bool(power_results_.visible()) == !helper;
         constexpr double replay_epoch = 100.;
@@ -1947,9 +1992,10 @@ private:
         const auto at_normal_speed = processing_run_->snapshot();
         const auto& transforms = recorded.rows[static_cast<std::size_t>(ProcessingStage::Transform)];
         const auto& search = recorded.rows[static_cast<std::size_t>(ProcessingStage::WordSearch)];
-        processing_ok &= recorded.finished && !recorded.active && recorded.elapsed_seconds > 0.
+        processing_ok &= recorded.finished && !recorded.any_active() && recorded.elapsed_seconds > 0.
             && transforms.assignments > 0 && transforms.work_units > transforms.assignments
-            && search.assignments == transforms.assignments && search.work_units > transforms.work_units
+            && search.assignments > 0 && search.work_units > transforms.work_units
+            && !recorded.rows[static_cast<std::size_t>(ProcessingStage::WordSearchGpu)].assignments
             && recorded.elapsed_seconds == at_normal_speed.elapsed_seconds
             && search.total_seconds == at_normal_speed.rows[static_cast<std::size_t>(ProcessingStage::WordSearch)].total_seconds;
         ok &= processing_ok;
@@ -2578,6 +2624,7 @@ bool parse_size(std::string_view value, int& width, int& height) {
 } // namespace
 
 int main(int argc, char** argv) {
+    const BlindWordRuntime gpu_runtime;
     bool evidence = false;
     int scenario = 0, width = 1280, height = 850;
     OperatingMode mode = OperatingMode::Receive;
@@ -2588,6 +2635,10 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--check-simulation") return check_simulation() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-blind-fsk") return check_blind_fsk() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--measure-blind-fsk") return measure_blind_fsk() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-word-search") return check_word_search(false);
+    if (argc == 2 && std::string_view(argv[1]) == "--require-word-search-gpu") return check_word_search(true);
+    if (argc == 2 && std::string_view(argv[1]) == "--require-word-search-reception-gpu")
+        return check_word_search_reception();
     if (argc == 2 && std::string_view(argv[1]) == "--check-cover") return check_noise_cover() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-radio-power") return check_radio_power() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-keyed-cover") return check_keyed_cover() ? 0 : 1;
@@ -2673,6 +2724,7 @@ int main(int argc, char** argv) {
                          "Usage: %s [--help | --check | --check-simulation | --check-cover | --check-radio-power | --check-keyed-cover | --confirm-keyed-cover | --sweep-diffuse-cover | --check-diffuse-cover | --confirm-diffuse-cover | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate | --simulate-blind | --simulate-configured] "
                          "[--profile flat|moderate|stressed|diffuse-moderate|diffuse-disturbed] [--size WIDTHxHEIGHT] [--evidence] "
                          "[--check-blind-fsk | --measure-blind-fsk] "
+                         "[--check-word-search | --require-word-search-gpu | --require-word-search-reception-gpu] "
                          "[--check-soft-cover | --measure-soft-cover | --confirm-soft-cover | --measure-high-cover"
                          " | --confirm-high-cover | --confirm-disturbed-high-cover]"
                          " [--check-unassisted-link | --measure-unassisted-link | --measure-long-unassisted"

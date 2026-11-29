@@ -11,6 +11,7 @@
 namespace matrix_detector_mockup {
 
 class ProcessingTelemetry;
+class BlindWordSearch;
 
 inline constexpr std::size_t blind_data_timing_step = 128;
 
@@ -32,6 +33,7 @@ struct BlindDataPeak {
 std::optional<BlindDataPeak> search_blind_data(std::span<const IqSample> iq,
                                                std::span<const BlindToneMap> maps,
                                                std::size_t first, std::size_t last,
-                                               double maximum_cfo_hz, ProcessingTelemetry* processing = nullptr);
+                                               double maximum_cfo_hz, ProcessingTelemetry* processing = nullptr,
+                                               BlindWordSearch* word_search = nullptr);
 
 } // namespace matrix_detector_mockup

@@ -4,6 +4,7 @@
 #ifdef MATRIX_DETECTOR_MOCKUP
 #include "../detector-ui/blind-data-search.hpp"
 #include "../detector-ui/blind-reception.hpp"
+#include "../detector-ui/word-search.hpp"
 #include "../detector-ui/blind-source.hpp"
 #include "../detector-ui/processing-telemetry.hpp"
 #include "../detector-ui/diffuse-channel.hpp"
@@ -2036,6 +2037,14 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
         return false;
     }
 
+    BlindWordSearch word_search(config.compute, processing);
+    const auto search_failed = [&] {
+        if (word_search.failure().empty()) return false;
+        if (error) *error = word_search.failure();
+        return true;
+    };
+    if (search_failed()) return false;
+
     {
         ProcessingAssignment assignment(processing, ProcessingStage::Helper);
         result.helper = acquire_blind_helper(observed, config.helper);
@@ -2231,7 +2240,8 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
         const auto work_started = std::chrono::steady_clock::now();
         append_blind_filtered(observed, config.band, end, filtered, processing);
         result.ordinal_trials += maps.size();
-        const auto peak = search_blind_data(filtered, maps, first, last, config.maximum_data_carrier_hz, processing);
+        const auto peak = search_blind_data(filtered, maps, first, last, config.maximum_data_carrier_hz, processing, &word_search);
+        if (search_failed()) return false;
         if (peak && (!result.maximum_acquisition_score || peak->score > *result.maximum_acquisition_score))
             result.maximum_acquisition_score = peak->score;
         if (!peak || peak->score < blind_coarse_cutoff) {
@@ -2269,7 +2279,8 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
             const auto map = blind_tone_map(Schedule(ordinal, config.key, 1, geometry->first, geometry->count));
             ++result.ordinal_trials;
             const auto candidate = search_blind_data(filtered, std::span(&map, 1), expected, expected,
-                                                     config.maximum_data_carrier_hz, processing);
+                                                     config.maximum_data_carrier_hz, processing, &word_search);
+            if (search_failed()) return false;
             if (candidate && candidate->score >= blind_coarse_cutoff)
                 fit = refine_blind_data(filtered, map, *candidate, processing);
             charge_search(ready, work_started);
@@ -2301,6 +2312,7 @@ bool simulate_blind_fsk(SimulationProfile profile, const SimulationSettings& set
     const auto layout = radio_layout(*settings.radio_power);
     const auto reference = settings_for(profile);
     BlindReceiverConfig receiver;
+    receiver.compute = settings.blind_compute;
     receiver.band = layout.cover_band;
     receiver.assumed_delay_seconds = reference.delayed_path_seconds;
     receiver.assumed_diffuse_width_hz = reference.diffuse_doppler_width_hz;

@@ -1,0 +1,97 @@
+# Matrix FSK coarse word-search routing
+
+The native blind short-burst receiver starts with unknown DATA arrival and
+ordinal. At each public timing, ordinal and residual frequency hypothesis it
+evaluates 1,024 keyed words using 64 capped, normalized tone powers per word.
+The CPU constructs 1,024-bin power rows from zero-padded 512-sample apertures.
+The route responsible for a hypothesis receives its row indices and keyed tone
+map. The alternative GPU route uses the same power rows and maps, returns a
+maximum and candidate mask per hypothesis, and leaves raw powers on the host.
+Every admitted hypothesis reaches the same host decision rule in public timing,
+ordinal, frequency and word order. [Native receiver and processing view](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#blind-word-search-on-cpu-and-gpu) · [Blind waveform and decision boundaries](fsk-blind-helper-acquisition.md)
+
+## Numerical bound for candidate selection
+
+Let `S(w)` be the exact sum of the 64 binary32 input powers for word `w`.
+Each term is finite in `[0,8]`, so `0 ≤ S(w) ≤ 512`. The CPU and device both
+add in tone order. The shader uses GLSL `precise` for the sums and emits
+SPIR-V `NoContraction`. Vulkan's FP32 add and subtract are correctly rounded
+with the applicable rounding mode, and unrequested denormal handling can
+flush tiny terms or intermediates. For a bound that permits directed rounding,
+use `u = 2^-23`, one binary32 significand spacing relative to 1. For each
+ordered sum, `E = 512 × 64u/(1−64u) ≈ 0.00390628` bounds accumulated rounding
+error. A conservative additive term for flushing both inputs and outputs is
+`128 × 2^-126/(1−64u)`, which is negligible at this scale. This calculation
+uses nonnegative inputs and preserves the detector's original order.
+[Higham, *The Accuracy of Floating Point Summation*](https://epubs.siam.org/doi/10.1137/0914050) · [Khronos SPIR-V arithmetic requirements](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#spirvenv-precision-operation)
+
+For any CPU maximizer `c` and the GPU maximizer `g`, the CPU's reported
+value at `c` is at least its value at `g`. The exact gap `S(g)−S(c)` can
+therefore be at most `2E`, and the GPU can increase the reported gap by a
+further `2E`. This gives `4E ≈ 0.01562512`, with room in the shader's
+`0.016` margin for the threshold subtraction's rounding. The returned
+1,024-bit mask therefore includes every CPU maximizer under these assumptions.
+The host recomputes FP32 sums for that mask, uses the normal full CPU scorer
+for a dense mask, and resolves equal capped scores using the original raw FP64
+sum and stable public order. The margin constrains device-to-host evidence
+selection. Detector thresholds and received powers continue to use their
+original units and values. [Shader and mask](../../_appraisal/algorithms-matrixModem/detector-ui/word-search.comp) · [Host scorer and exact refinement](../../_appraisal/algorithms-matrixModem/detector-ui/word-search.cpp)
+
+## When overlap helps
+
+For one ready group, let `T_CPU` and `T_GPU` be the elapsed costs for their
+assigned slices. Mixed-route service is bounded by the slower slice plus
+dispatch and host merge costs. Measure the host-to-device preparation, queue
+and fence wait, compact readback, and exact host refinement together. The
+measured mixed-route cost can be worse than both single-device routes when
+they contend for shared memory bandwidth or either slice is too small to hide
+fixed costs. A dense candidate mask, such as a saturated plateau, also moves
+more exact work to the CPU. These are reasons to time actual assignments per
+search shape and revisit the choice as costs change.
+
+On the first full RTX PRO 6000 Blackwell Server Edition prototype, repeated
+device and pipeline construction took 0.226–0.233 s and destruction took
+0.075–0.076 s. The first creation and destruction in a fresh process took
+0.400 s combined. This companion probe linked the native detector objects
+and timed the real Vulkan session factory and destructor. That cost outweighed
+the faster keyed search in short complete captures. The current route starts
+initialization in the background for automatic receives and reuses one
+exclusive prepared session across jobs. Cold service and warm assignment
+service require separate measurements. The first cached build's Blackwell
+receiver decisions agreed through the last receipt, then the driver crashed
+in Vulkan buffer destruction during process exit. The cache now releases its
+resources after receiver jobs join and before platform driver finalizers run.
+Both required-device checks include clean executable exit in qualification.
+
+In their 2025 author manuscript, Li et al. compared pinned memory, unified virtual
+memory and asynchronous internal GPU copies on four CUDA platforms. Overlap
+helped many workloads, while their irregular k-nearest-neighbor case included
+a 20% slowdown with asynchronous copies. The mechanisms and workload differ
+from Vulkan FSK. Their result motivates a local round-trip comparison and
+explicit accounting for memory movement under overlap. [Li et al., *Performance Implications of Pipelining the Data Transfer in CPU-GPU Heterogeneous Systems*](https://lca.ece.utexas.edu/pubs/Li_TACO_2025_UVM.pdf)
+
+The earlier Matrix Blackwell probes used resident synthetic transform inputs
+and prepared evidence as their output. They found that cuFFT was faster
+for a 4,096-row batch, while a matrix DFT led at 32,768 rows with nearly all
+its lead lost during concurrent direct scoring. Those comparisons used
+different apertures and candidate geometry. The current blind receiver also
+needs column medians, capped energies and host decisions. A transform route
+therefore needs a matched test through normalization and keyed scoring before
+it can qualify as an automatic option. [Synthetic transform and contention results](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#reference-strategy-timings) · [Earlier assignment evidence](fsk-reconciliation.md#assigning-work-across-cpu-and-gpu)
+
+## Hardware evidence
+
+The same optional native Vulkan path targets physical NVIDIA, Intel and AMD
+devices. It shares the application runtime's Vulkan 1.2 admission and uses
+general FP32 compute and a portable memory layout. A successful compile alone
+establishes build support. A named device and a successful required-device
+test establish execution and agreement for the tested fixture. For receiver
+qualification, compare active DATA, two scored quiet intervals and unsuccessful
+acquisition on the same IQ, with matched worker allocation and timing boundary.
+Sustained live backlog needs its own observation. [Test entry points and scope](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#blind-word-search-on-cpu-and-gpu)
+
+Intel lists the Core i9-13900H as Iris Xe eligible. AMD identifies the existing
+Ryzen 5 PRO 5650U test system as Radeon Graphics. Use the actual product and
+driver identifiers when reporting qualification. The requested wording
+“Radeon 5060u” has no verified vendor product identifier in this record.
+[Intel Core i9-13900H specifications](https://www.intel.com/content/www/us/en/products/sku/232135/intel-core-i913900h-processor-24m-cache-up-to-5-40-ghz/specifications.html) · [AMD Ryzen 5 PRO 5650U specifications](https://www.amd.com/en/support/downloads/drivers.html/processors/ryzen-pro/ryzen-pro-5000-series/amd-ryzen-5-pro-5650u.html)

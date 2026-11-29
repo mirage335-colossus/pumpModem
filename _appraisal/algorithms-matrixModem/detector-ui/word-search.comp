@@ -1,0 +1,82 @@
+#version 450
+layout(local_size_x = 128) in;
+layout(std430, binding = 0) readonly buffer PowerRows { float power[]; };
+layout(std430, binding = 1) readonly buffer ToneBins { uint bins[]; };
+struct Maximum {
+    float capped;
+    uint ties[32];
+};
+layout(std430, binding = 2) writeonly buffer Maxima { Maximum maxima[]; };
+
+layout(push_constant) uniform Batch {
+    uint first;
+    uint count;
+    uint ordinals;
+    uint shifts;
+    int lowest_shift;
+} batch;
+
+shared float lane_maxima[128];
+shared uint lane_ties[128];
+
+float tone_power(uint row, uint map, uint word, uint shift) {
+    uint pair = bins[map + word / 2];
+    uint bin = (pair >> (16 * (word & 1))) & 65535;
+    return power[row + ((2 * bin + shift) & 1023)];
+}
+
+vec4 lane_powers(uint row, uint map, uint word, uint shift) {
+    return vec4(tone_power(row, map, word, shift),
+                tone_power(row, map, word + 128, shift),
+                tone_power(row, map, word + 256, shift),
+                tone_power(row, map, word + 384, shift));
+}
+
+uint pack_mask(bvec4 matches) {
+    uvec4 bits = uvec4(matches);
+    return bits.x | (bits.y << 1) | (bits.z << 2) | (bits.w << 3);
+}
+
+void main() {
+    uint output_index = gl_WorkGroupID.x + gl_WorkGroupID.y * gl_NumWorkGroups.x;
+    if (output_index >= batch.count) return;
+    uint task = batch.first + output_index;
+    uint start = task / (batch.ordinals * batch.shifts);
+    uint ordinal = task / batch.shifts % batch.ordinals;
+    uint shift = uint(batch.lowest_shift + int(task % batch.shifts));
+    uint lane = gl_LocalInvocationID.x;
+    precise vec4 low = vec4(0.0);
+    precise vec4 high = vec4(0.0);
+    for (uint tone = 0; tone < 64; ++tone) {
+        uint row = (start + 4 * tone) * 1024;
+        uint map = (ordinal * 64 + tone) * 512;
+        low += lane_powers(row, map, lane, shift);
+        high += lane_powers(row, map, lane + 512, shift);
+    }
+
+    vec4 lane_maximum = max(low, high);
+    lane_maxima[lane] = max(max(lane_maximum.x, lane_maximum.y),
+                            max(lane_maximum.z, lane_maximum.w));
+    barrier();
+    for (uint stride = 64; stride > 0; stride /= 2) {
+        if (lane < stride) lane_maxima[lane] = max(lane_maxima[lane], lane_maxima[lane + stride]);
+        barrier();
+    }
+    float maximum = lane_maxima[0];
+    // Keep every possible CPU winner despite floating-point rounding.
+    // Both reductions add 64 nonnegative binary32 inputs bounded by 8.
+    // The host scores this shortlist in its normal exact order.
+    vec4 minimum_candidate = vec4(maximum - 0.016);
+    lane_ties[lane] = pack_mask(greaterThanEqual(low, minimum_candidate)) |
+                     (pack_mask(greaterThanEqual(high, minimum_candidate)) << 4);
+    barrier();
+    if (lane == 0) maxima[output_index].capped = maximum;
+    if (lane < 32) {
+        uint first_word_lane = (lane % 4) * 32;
+        uint group_bit = lane / 4;
+        uint mask = 0;
+        for (uint bit = 0; bit < 32; ++bit)
+            mask |= ((lane_ties[first_word_lane + bit] >> group_bit) & 1) << bit;
+        maxima[output_index].ties[lane] = mask;
+    }
+}

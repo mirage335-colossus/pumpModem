@@ -74,6 +74,7 @@ enum class SimulationProfile {
 
 enum class ReceiverStrategy { Automatic, ToneEnergy, Joint, Soft };
 enum class SoftDetector { Energy, Covariance, Flat, Helper, ArrivalCovariance, ClockArrivalCovariance };
+enum class BlindCompute { Automatic, Cpu, Vulkan };
 
 struct SimulationSettings {
     double block_energy_over_noise_db{}; // received block energy / complex-sample noise variance
@@ -92,6 +93,7 @@ struct SimulationSettings {
 #endif
     ReceiverStrategy receiver_strategy{ReceiverStrategy::Automatic};
     unsigned label_copies{2};
+    BlindCompute blind_compute{BlindCompute::Automatic};
 };
 
 struct Complex {
