@@ -6,6 +6,8 @@
 #include "diffuse-cover-sweep.hpp"
 #include "soft-cover-check.hpp"
 #include "unassisted-link-check.hpp"
+#include "long-link-check.hpp"
+#include "../block-reception/long-capture.hpp"
 
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
@@ -2122,6 +2124,18 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--check-unassisted-clock") return check_unassisted_clock() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--measure-unassisted-clock") return measure_unassisted_clock_link() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--screen-unassisted-clock") return screen_unassisted_clock() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-long-fsk-link") return check_long_fsk_link() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-long-fsk-link") return measure_long_fsk_link() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--confirm-long-fsk-link") return confirm_long_fsk_link() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-long-fsk-day") return measure_long_fsk_day() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-long-fsk-profiles") return measure_long_fsk_profiles() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-long-fsk-slow-profile") return measure_long_fsk_slow_profile() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--qualify-long-fsk-cutoff") return qualify_long_fsk_cutoff() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-long-capture") return check_long_capture() ? 0 : 1;
+    if (argc >= 2 && std::string_view(argv[1]) == "--receive-long-fsk") {
+        const std::vector<std::string_view> arguments(argv + 2, argv + argc);
+        return receive_long_fsk(arguments);
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--calibrate-wide-unassisted-clock") return calibrate_wide_unassisted_clock() ? 0 : 1;
     if (argc == 3 && (std::string_view(argv[1]) == "--qualify-unassisted-arrival" ||
                      std::string_view(argv[1]) == "--qualify-wide-unassisted-clock")) {
@@ -2174,7 +2188,10 @@ int main(int argc, char** argv) {
                          " | --measure-unassisted-arrival | --check-unassisted-clock | --measure-unassisted-clock"
                          " | --calibrate-unassisted-arrival | --qualify-unassisted-arrival MULTIPLIER"
                          " | --screen-unassisted-clock | --calibrate-wide-unassisted-clock"
-                         " | --qualify-wide-unassisted-clock MULTIPLIER]\n",
+                         " | --qualify-wide-unassisted-clock MULTIPLIER]"
+                         " [--check-long-fsk-link | --measure-long-fsk-link | --confirm-long-fsk-link | --measure-long-fsk-day"
+                         " | --measure-long-fsk-profiles | --measure-long-fsk-slow-profile | --qualify-long-fsk-cutoff"
+                         " | --check-long-capture | --receive-long-fsk PATH OPTIONS]\n",
                          argv[0]);
             return 2;
         }

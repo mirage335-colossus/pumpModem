@@ -10,6 +10,11 @@ for independent measurements.
 [Native unassisted measurements](../../_appraisal/algorithms-matrixModem/detector-ui/unassisted-link-check.md) ·
 [Previous sensitivity analysis](fsk-weak-link-sensitivity.md)
 
+The native follow-up accumulates hours and days of sampled IQ with bounded
+state. Its research extends the conditional bounds to 180 dB and examines
+fading, bandwidth, calibrated timing and quiet decisions over those horizons.
+[Long-duration receiver and physical limits](fsk-long-duration.md)
+
 ## Link conditions and the relevant metric
 
 Use net loss to the input reference plane, including gains and other losses

@@ -1,0 +1,311 @@
+# Long-duration unassisted Matrix FSK
+
+Long observations need a receiver that carries soft evidence across public
+slots, changes in the path, and temporary outages. Extending the previous
+receiver's word duration alone multiplies its timing search and retained
+samples. Extending the observation time also changes the physical admission
+test and the meaning of a receiver quiet interval.
+
+The existing measurements give two useful anchors at 2 mW and 150 dB net
+loss into −140 dBm/Hz. Moderate diffuse fading closed 1/6 records at
+1,310.72 s per word under the then-native policy. Quiet diffuse fading closed
+6/8 at 655.36 s per word with the longer covariance lag, versus 0/8 with
+eight lags at the same native cutoff. A separately calibrated cutoff gave
+both lag choices 6/8 with one silent admission each. The observations used
+configured calendars and small holdouts. They leave operational sensitivity
+at multi-hour durations open. [Prior link measurements](../../_appraisal/algorithms-matrixModem/detector-ui/unassisted-link-check.md) ·
+[Prior physical model and finite-word bound](fsk-unassisted-hf.md)
+
+The native streaming follow-up closed a one-day 2 mW word at 180 dB net
+loss in the stationary 0.1 Hz/0.5 ms model at −160 dBm/Hz. It used a
+supplied calendar, aligned timebase and carrier, and a single nominal
+aperture. This is one feasibility trial with a separate silent control.
+The sustained mean loss, changing diffuse taps, and noise density belong
+to that simulated input. [Native long-link measurement](../../_appraisal/algorithms-matrixModem/detector-ui/long-link-check.md)
+
+## Time and energy at 150–180 dB
+
+Use net terminal-to-terminal loss `L`, including the chosen antenna gains and
+losses once, and input-referred disturbance density `N₀` at the same plane.
+For 2 mW of DATA only, received power is `3.0103 − L` dBm, so `C/N₀ =
+3.0103 − L − N₀` in dB-Hz and its linear value `ρ` has units of hertz. The
+data below use ten equiprobable bits, one permitted word decision per
+opportunity, at least 90% correct delivery, and at most 1/64 probability
+of a DATA admission in the entire silent opportunity. They are necessary
+times for idealized alternatives.
+
+| Net loss | `C/N₀` at −140 dBm/Hz | Known waveform phase, flat AWGN | Unknown Gaussian spread 0.1 Hz | Unknown Gaussian spread 0.5 Hz | Unknown Gaussian spread 1 Hz |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 150 dB | −6.99 dB-Hz | 74.3 s | 85.6 s | 7.13 min | 14.25 min |
+| 160 dB | −16.99 dB-Hz | 12.38 min | 2.38 h | 11.88 h | 23.76 h |
+| 165 dB | −21.99 dB-Hz | 39.15 min | 23.77 h | 4.95 d | 9.90 d |
+| 170 dB | −26.99 dB-Hz | 2.06 h | 9.90 d | 49.51 d | 98.99 d |
+| 180 dB | −36.99 dB-Hz | 20.64 h | 2.71 yr | 13.55 yr | 27.10 yr |
+
+For the flat reference, give a mathematical test the transmitted word index
+under both the signal-present and noise-only distributions, drawn uniformly.
+The actual correct-word event has noise probability at most `q = 1/(64 ×
+1024)`. In complex AWGN with known deterministic phase and equal received
+energy per word, the best test of these two laws is the real matched projection
+for the given index. Its standardized signal mean shift is `sqrt(2E)` for
+noise-normalized energy `E`. To obtain correct probability `p = 0.90`, the
+Neyman–Pearson condition is `E ≥ [Φ⁻¹(1−q) + Φ⁻¹(p)]²/2 = 14.85736` and
+`T ≥ E/ρ`. This use of the word index is for a converse. An operational
+decoder still has to distinguish all the words. At 180 dB a full day supplies
+`E = 17.28`, about 0.66 dB above this ideal reference. Using that reference
+requires propagation phase information as well as a repeatable oscillator.
+[Finite-message energy and hypothesis-testing methods](https://people.lids.mit.edu/yp/homepage/data/journal_eneff.pdf)
+
+In the diffuse reference, the receiver knows the calendar and the fading
+law while the realized proper Gaussian paths are latent. Tap powers sum to
+one, the waveform is peak limited to the stated power, and the temporal
+spectral shape is Gaussian with full width `D = 2σ`. For complex sample rate
+`F_s = 3200` Hz, the prior derivation gives the time lower bound
+
+```
+T ≥ 2 d_Bernoulli(0.90 || 1/(64×1024)) / [ρ² (1/F_s + 1/(D√π))]
+d_Bernoulli(0.90 || 1/(64×1024)) = 9.65623795 nats
+```
+
+A lost dB costs about one dB of additional airtime in the flat reference
+and two dB in this diffuse converse. The 30 dB jump from 150 to 180 dB
+multiplies the diffuse lower bound by one million. These inequalities use
+received energy and sample support. Achievable rates, receiver convergence,
+transmitter duty constraints, and extra elapsed time for quiet completion
+need separate evidence. Wider diffuse spectra and untracked oscillator
+variation cannot be represented as extra constant loss alone. The bound
+uses the ideal stationary covariance. The simulator's finite filters
+approximate that law. [Peak-limited correlated fading](https://hajek.ece.illinois.edu/Papers/SethuramanHajek05.pdf) ·
+[Low-SNR peak and average power limits](https://arxiv.org/abs/cs/0604049) ·
+[Finite-energy fading and receive diversity](https://arxiv.org/abs/1507.03843) ·
+[Prior Matrix comparison of spectral shapes](Sol-6.2/fading-limit-and-mfsk-alternatives.md)
+
+The earlier asymptotic rate study writes the unknown diffuse scaling as
+`ρ²/(2 B_eff)` nats per second, with `B_eff = 1/∫S(f)²df` for a unit-integral,
+square-integrable Doppler spectrum. The Gaussian value is `B_eff = D√π`.
+This is the continuum term in the finite-word bound above. The earlier
+100-bit examples used a rate bound and a different information target.
+The times here use a 10-bit correct-word event and a whole-opportunity
+silent-admission limit. The comparison of a Gaussian spectrum with other
+shapes requires keeping their width definitions explicit. A stable spectral
+line or a singular spectrum can change the low-SNR expansion.
+[Fading-coherence rate and assumptions](Sol-6.2/fading-limit-and-mfsk-alternatives.md#the-bound-and-what-it-assumes) ·
+[Spectral-shape and ergodic limits](Sol-6.2/fading-limit-and-mfsk-alternatives.md#is-it-a-worst-case)
+
+At 180 dB a one-day, 0.5 Hz diffuse result is compatible with the converse
+when `N₀ ≤ −158.47 dBm/Hz`. At −140 dBm/Hz the corresponding necessary spread
+is at most about 0.000101 Hz for this Gaussian model. At the same 180 dB
+loss with −160 dBm/Hz noise, the 0.5 and 1 Hz lower bounds are 11.88 and
+23.76 hours. A quieter receive environment can therefore matter as much as
+the quoted path loss. −160 dBm/Hz here is an input scenario. Measure the
+actual antenna noise, feed loss and receiver floor before selecting the link
+budget. In the 2024 McMurdo campaign, HF noise differed between measurement
+sites, including the Black Island site 32 km from the station.
+[ITU-R P.372-18 radio noise](https://www.itu.int/rec/R-REC-P.372-18-202609-I/en) ·
+[NTIA TR-25-579 field measurements](https://its.ntia.gov/publications/details?pub=4563)
+
+A stable path known well enough to use coherently changes the divergence.
+With known mean waveform and independent zero-mean Gaussian diffuse
+components in white noise, the divergence from pure noise is the sum of
+mean-waveform energy and the covariance divergence. With coherent power
+fraction `f`, the contribution of the mean waveform is `fρT`, and the
+diffuse quadratic bound uses `(1−f)ρ` in place of `ρ`. A strong coherent
+component can change the low-power scaling, while a weak one still has
+limited energy in a day. At 180 dB and −140 dBm/Hz, a path using the known
+component alone would need it to supply at least 86% of the nominal receive
+power to clear the one-day flat converse. This is a conditional calculation
+for a known component. Unknown specular phase, phase wandering,
+uncorrelated receive diversity, and waveform peak power need their own models.
+
+## Changing propagation and other bands
+
+For nonstationary proper Gaussian paths in Gaussian noise, whiten at the
+input reference plane and write the signal covariance as
+`A[i,j] = sqrt(ρ[i]ρ[j]) R[i,j]/F_s`, where `R` contains the unit-normalized
+motion and waveform covariance. The finite divergence is at most
+`tr(A²)/2 = Σᵢⱼ ρ[i]ρ[j] |R[i,j]|²/(2F_s²)`. Independent regime blocks add
+their divergences. When each regime is much longer than its correlation
+time and the thermal sampling correction is negligible, its diffuse
+contribution is bounded approximately by `Tⱼ ρⱼ²/(2 Dⱼ√π)` for Gaussian
+spread `Dⱼ`. Retained cross-boundary correlations require the full sum.
+Known-phase energy instead adds in linear `ρ`.
+
+For example, at a fixed noise density and spread, a scheduled path with
+180 dB loss 90% of the time and 170 dB loss 10% of the time has about 3.02
+times the diffuse divergence coefficient of a constant path having the
+same *linear* average received power. This follows from `(0.9+0.1×10²) /
+(0.9+0.1×10)²`. It describes the available covariance evidence under known
+regime statistics. It assumes the stronger periods occur and their
+statistics are available to the receiver. Use the constant-path coefficient
+for a continuously weak link. Estimate usable time and use a distribution
+of geometry, power, delay, spread, and noise across the observation instead
+of substituting a daily mean in dB. Recent 10 MHz WWV observations found
+distinct day/night Doppler regimes. Alaska beacon measurements found range
+and Doppler spreads varying with path and frequency. Convert their Gaussian
+FWHM to the `2σ` convention by dividing by `sqrt(2 ln 2)`.
+[ITU-R P.533-14 circuit reliability](https://www.itu.int/rec/R-REC-P.533-14-201908-I/en) ·
+[Fernandes et al., 2026](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full) ·
+[Aricoche et al., 2026](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1848834/full)
+
+For other bands, effective antenna height and terrain can change loss
+without setting Doppler spread. Low-aperture VHF/UHF sensor field studies
+observed shadowing and strong site-height differences. A 2026 terrain
+campaign found large loss differences near mountain obstructions, and its
+5.8 GHz receiver detection limit censored deep non-line-of-sight data.
+Use deployments or controlled trials to obtain the channel parameters.
+The RF carrier scale, motion or moving scatterers determine the frequency
+distribution. As an example, a directly radial 3 m/s motion at 450 MHz
+gives about 4.5 Hz of single-route Doppler shift, with a spread requiring
+multiple time-varying routes. Estimate the spread from the distribution of
+those route shifts.
+[Wright and Ball low-height VHF/UHF field study](https://ietresearch.onlinelibrary.wiley.com/doi/10.1049/mia2.12101) ·
+[Liu et al., 2026 terrain measurements](https://www.mdpi.com/2073-4433/17/10/965)
+
+Use a profile with explicit dwell, tone spacing, band, delay support, Doppler
+spectrum, clock uncertainty and word horizon. The useful parameters include
+`D × dwell` for phase loss within a tone and occupied span times delay
+spread for correlation across tones. For the Gaussian example the normalized
+expected matched-sinusoid power over a dwell `τ` is
+`2∫₀¹ (1−u) exp[−(πDτu)²/2] du`. It tends to one for short dwells. At
+10 Hz and a 160 ms dwell it is about 0.42, leaving appreciable power in
+offset projections. Shorter dwells, a bank of subapertures, and longer
+stable-path coherent integration represent different receiver and transmit
+choices. Compare them at equal transmitted power, total airtime and full
+decision endpoints. F.1487 provides reproducible HF test cases. Other bands
+need their own noise, trajectory, and Doppler parameters.
+[ITU-R F.1487](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I!!PDF-E.pdf) ·
+[FT4/FT8 finite-spread comparisons](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf)
+
+## Sensitivity cost of finite covariance memory
+
+The native covariance model applies a Bartlett taper and bounds pair work by
+lag. With `M = 352` uniform IID tone choices on the 6.25 Hz grid, dwell
+`τ = 0.16 s`, and two equal-power taps with differential delay `δ`, the
+average squared frequency factor for a pair of distinct dwell rows is
+`g = (1 + |mean_k exp(2πif_k δ)|²)/2`. The Gaussian temporal correlation is
+`r_l = exp[−(πDτl)²/2]`. For lag limit `L`, use taper `b_l = 1 − l/(L+1)`
+for `1 ≤ l ≤ L` and zero above it. In the long-record, low-SNR limit, the
+ratio of the tapered score's expected signal mean shift per null standard
+deviation to that of the full matched covariance score is
+
+```
+η = (1 + 2g Σ r_l² b_l) / sqrt[(1 + 2g Σ r_l² b_l²)(1 + 2g Σ r_l²)]
+```
+
+The numerator is the expected inner product of the tapered and full
+covariance matrices per dwell. The factors in the denominator are their
+expected squared norms. This calculation assumes aligned, whitened,
+independent Gaussian noise and enough rows that start and end corrections
+vanish. The IID hop approximation averages the frequency-pair weights
+over the grid. Actual schedule patterns can have different correlations.
+The calculation holds the projection input and transmit waveform fixed. A
+power penalty `−10 log₁₀ η` or time factor `1/η²` restores the same
+predicted deflection in this model.
+
+| Gaussian `2σ` | Differential delay | Tapered lag limit | Required-power penalty | Fixed-power time factor |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.5 Hz | 1.0 ms | 8 | 0.133 dB | 1.063× |
+| 0.1 Hz | 0.5 ms | 32 | 0.284 dB | 1.140× |
+| 0.01 Hz | 0.5 ms | 32 | 4.251 dB | 7.084× |
+| 0.001 Hz | 0.5 ms | 32 | 9.233 dB | 70.230× |
+
+The fixed-lag option is close to the full pair statistic for the two tested
+HF spreads under these assumptions. The same memory ceiling can lose most
+of the available evidence on a much narrower path. Longer dwells can
+concentrate more energy in each observation on such a path. Tone spacing,
+occupied bandwidth and the number of positions constrain that choice. A
+timing-disciplined coherent branch or bounded coherent segments with soft
+combination can retain further evidence while keeping work per sample
+bounded. Qualify the configured alternatives with all word hypotheses
+and the same silent-admission budget. These numbers compare one quadratic
+score with another on identical tone projections. The earlier long-dwell
+MFSK calculations varied waveform and receiver jointly against a capacity
+bound. End-to-end and over-the-air performance require separate evidence.
+[Native covariance model](../../_appraisal/algorithms-matrixModem/block-reception/statistical-combining.hpp) ·
+[Prior long-dwell and spread-weighted FSK study](Sol-6.2/fading-limit-and-mfsk-alternatives.md#practical-receivers-against-the-bound)
+
+Reproduce the airtime and lag calculations from the repository root.
+
+```sh
+python3 _appraisal/algorithms-matrixModem/block-reception/long-bounds.py
+```
+
+## Receiver implications
+
+- **Keep work and state independent of total airtime.** One day at 3,200
+  complex samples/s is 276,480,000 samples or 2.06 GiB for one complex
+  float32 stream. A continuous implementation needs a bounded IQ ring,
+  bounded FFT and covariance history, and checked long-lived absolute
+  ordinals. Score every configured word across the useful samples and
+  retain the evidence and its null variance. Release old samples and
+  decimate operator history independently of detection. Track timing,
+  misses, quiet work, sustained backlog and resident bytes on one stream.
+  Old offline playback and concurrent independent records measure
+  different work. [Existing Matrix operating aperture and costs](../../_appraisal/algorithms-matrixModem/detector-ui/unassisted-link-check.md#wider-receive-clock-grid)
+- **Bound the timing uncertainty over the coherence interval.** An
+  uncorrected 30 ppm produces about 8,294 samples of displacement in one
+  day. Keeping the worst rate-grid residual within half a sample of each
+  word edge over a day would need at least 8,849 equally spaced hypotheses
+  around the word midpoint over ±32 ppm, assuming a constant rate. The
+  prior 17-rate coefficient layout would need about 142 GiB of coefficients
+  at that grid size. An untracked carrier residual of even `1/(2T)`
+  (5.79 µHz for a day) costs 3.92 dB at a rectangular coherent projection.
+  Short local searches with transition constraints, independently disciplined
+  time, and soft trajectory likelihoods address different uncertainty.
+  At low SNR a timing winner chosen separately in every short segment can
+  select noise. Preserve timing alternatives through the gain-bearing
+  accumulation or charge for the search. Carlin and Melatos show the
+  effect of frequency wandering on long coherent and hidden-Markov searches
+  in a different physical measurement problem. Applying that comparison to
+  Matrix requires its own signal and trajectory statistics.
+  [NIST oscillator stability](https://doi.org/10.6028/NIST.SP.1065) ·
+  [Carlin and Melatos, 2025](https://doi.org/10.1103/PhysRevD.111.083016)
+- **Prevent systematic noise bias.** At 180 dB and −140 dBm/Hz the on-bin
+  mean signal change at 160 ms is `ρτ = 3.2×10⁻⁵`, or 0.0032% of matched
+  noise power. An error that small and persistent can dominate an absolute
+  energy statistic. A simple reference subtracts the mean of the other
+  351 simultaneous bins from each selected bin. Under iid equal-variance
+  complex Gaussian bins this has zero null mean and adds a variance factor
+  `352/351`, about 0.006 dB in required mean signal power. For the native
+  pure row-normalized variant, the centered statistic is `M X_k/ΣX_j − 1`.
+  Under iid exponential powers its Dirichlet null variance is
+  `(M−1)/(M+1)`. A weak variance increase in the chosen bin changes its mean
+  locally at the same rate, from differentiating
+  `M(1+s)U/(1+sU)` at zero with `U = X_k/ΣX_j`. Relative to ideal known
+  noise, this costs `5 log₁₀[(M+1)/(M−1)] ≈ 0.0123 dB` in required mean
+  signal power for the diagonal score at `M = 352`. The subtraction and
+  pure division statistics have different variances and sensitivities.
+  Colored noise,
+  common lines, front-end gain variation, wrong schedules and noisy
+  adaptive weights still require controls. Retain valid simultaneous
+  references or noise adaptation trained on disjoint information, and
+  include cross-frequency and time dependence in the null variance.
+  [Noise uncertainty and SNR walls](https://people.eecs.berkeley.edu/~sahai/Papers/tandra_sahai_revised_submission.jstsp.final.pdf)
+- **Calibrate across the full public listening horizon.** Under a daily
+  false-admission budget of 1/64, 527 complete 163.84 s admission looks
+  would need a per-look budget of at most about `2.96×10⁻⁵` by a simple
+  union bound. Count starts, words and timing/channel hypotheses at their
+  actual decision layer. For an adaptive sequential policy, a normalized
+  likelihood-ratio mixture is a nonnegative null martingale under its exact
+  law, and an all-time threshold of `1/α` then controls crossing
+  probability `α`. Data-selected weights and model mismatch require valid
+  conditional calibration. Scored absence is also a physical observation.
+  At very weak power, a short gap may remain statistically indistinguishable
+  from a transmitting fade. Two quiet slots of the same opportunity length
+  can add twice the word time to delivery. Missing input, cancellation,
+  configured quotas or transport end carry no silence evidence.
+  [Time-uniform sequential tests](https://doi.org/10.1214/20-AOS1991) ·
+  [Project physical completion contract](../../docs/robust-manual-capacity.md#physical-completion-and-security)
+
+Qualification should compare an aligned and whitened reference, timing
+and channel mismatch holdouts, and a noise/impaired signal campaign with
+the same number of public opportunities. Record active RF time as well as
+elapsed time through quiet closure. Short deterministic oracle comparisons
+can qualify score equivalence, memory ownership, 64-bit progression and
+work per sample before extended statistics. A native sufficient-statistic
+generator can accelerate an idealized duration experiment after it agrees
+with sampled-IQ projection and scoring on overlapping cases. An IQ-free
+run qualifies only the strata and impairments represented in its joint
+statistics. FT8 and WSPR comparison requires the same payload, power,
+noise, sync knowledge, deadline and false-admission opportunity.
+[Prior Matrix normalization and mode comparisons](fsk-weak-link-sensitivity.md)

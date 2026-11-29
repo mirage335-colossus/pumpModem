@@ -620,6 +620,59 @@ uses the two-word sampled waveform and the documented observer window.
 · [Unassisted HF link budget and diffuse observation bound](../../../_ref/algorithms-matrixModem/fsk-unassisted-hf.md)
 · [FHSS observer and interference measurements](../../../_ref/algorithms-matrixModem/fsk-fhss-interference.md)
 
+## Long-duration native reception
+
+`--receive-long-fsk` reads little-endian interleaved complex float32 IQ
+from a file or `-` for stdin. The input starts 64 real samples before
+the first configured physical block. Each block contains 64 tones of
+512 samples. Set the first keyed ordinal, blocks per ten-bit word, and
+the admission cutoff for the configured observation model. For example,
+the 60-minute Moderate experiment uses the following settings.
+
+```sh
+/tmp/matrix-detector-ui-build/matrix-detector-mockup --receive-long-fsk capture.iq \
+  --first-ordinal 0 --blocks 351 --cutoff 6.5 --dwell-ms 160 \
+  --doppler-hz 0.5 --delay-ms 1 --evidence covariance
+```
+
+The same native scorer supports 32, 64, 128, 256 and 352 centered tone
+positions and a configurable dwell. Match the sample cadence to the dwell
+at 512 samples per tone. A 40 ms dwell with 64 positions gives a nominal
+1,600 Hz tone grid, while a 160 ms dwell with 256 positions gives the same
+nominal width with finer spacing. Choose diagonal energy, bounded
+covariance, full-word coherent evidence, or segmented coherent evidence.
+`--evidence segmented-coherent --coherent-blocks N` preserves coherent
+gain inside each configured segment and accumulates powers for every word
+across segments. The default row reference removes common FFT-row scale
+bias in white noise. Select `--normalization robust-reference` when the
+input contains persistent lines or a colored noise floor. This adds
+bounded adaptive whitening and uses a cutoff calibrated with those
+disturbances present.
+`--apertures 1` chooses the nominal aperture for independently aligned
+IQ. The default `--apertures 3` retains all three residual apertures until
+the logical receipt.
+
+A supplied capture reference can use `--clock-ppm` and optional fractional
+`--clock-phase` to correct the actual sample stream with the native
+resampler. This uses 64 additional corrected preroll samples and real
+filter lookahead beyond the final right guard. Tune the complex baseband
+to the configured carrier, or supply its measured constant offset with
+`--frequency-offset-hz`. The receiver retains one
+guarded physical block, bounded covariance history and fixed all-word
+state, independent of the duration. Physical completion follows two
+consecutive scored absences for the configured word length. A word with
+missing samples retains its fully observed blocks, and covariance history
+restarts after a gap. `--partial-cutoff` can admit DATA from that evidence
+using a cutoff calibrated for the observed coverage. Scored absence
+requires a fully observed word. The receipt reports the number of observed
+blocks, and EOF leaves unfinished words pending. Long records use compact
+receipts through this entry point. The graphical replay keeps its bounded
+short captures.
+
+[Native long-link methods and measurements](long-link-check.md) ·
+[Long-duration channel limits and timing research](../../../_ref/algorithms-matrixModem/fsk-long-duration.md) ·
+[Native receiver interface](../block-reception/long-receiver.hpp)
+
 ### Direct FSK under diffuse HF fading
 
 `--sweep-diffuse-cover` compares the keyed tone-energy branch, the existing

@@ -4,6 +4,7 @@
 #include "statistical-combining.hpp"
 #include "../detector-ui/helper-pilot-channel.hpp"
 
+#include <cstdint>
 #include <memory>
 
 // Include after the native Schedule and FFT definitions.
@@ -13,7 +14,18 @@ struct SoftWordBank {
     std::array<matrix_fsk::CandidateEvidence, words> energy{}, correlated{};
     std::array<std::complex<double>, words> flat{}, pilot{};
     std::array<double, words> pilot_weight{};
-    unsigned tone_count{}, pilot_tone_count{};
+    std::uint64_t tone_count{}, pilot_tone_count{};
+};
+
+// Each aperture keeps only its latest usable rows from the current word.
+struct SoftCovarianceHistory {
+    static constexpr std::size_t capacity = matrix_fsk::CovarianceModel::maximum_supported_lag;
+    using WordPositions = std::array<std::uint16_t, words>;
+    std::array<Projection, capacity> projections;
+    std::array<WordPositions, capacity> positions;
+    std::size_t size{};
+
+    void clear() { size = 0; }
 };
 
 constexpr int soft_arrival_oversampling = 4;
@@ -244,12 +256,19 @@ double soft_word_score(const SoftWordBank& bank, SoftRoute route, int word) {
         const matrix_detector_mockup::HelperPilotChannel* helper = nullptr, std::size_t input_origin = 0,
         double known_sample_variance = 0., SoftProjectionCapture* capture = nullptr,
         SoftArrivalBank* arrival = nullptr, std::span<SoftClockArrivalBank> clock = {},
-        double word_midpoint_sample = 0.) {
+        double word_midpoint_sample = 0., bool row_reference = false,
+        SoftCovarianceHistory* history = nullptr, bool robust_row_reference = false) {
     const int aperture = pad + offset;
     if (aperture < 0 || static_cast<std::size_t>(aperture + nsamples) > input.size()) return false;
     const int lower = schedule.first_position;
     const int upper = lower + schedule.position_count;
     if (lower < 0 || upper > positions || upper <= lower) return false;
+    if (row_reference && (schedule.position_count < 32 || helper || known_sample_variance != 0.))
+        return false;
+    if (robust_row_reference && !row_reference) return false;
+    if (history && (helper || arrival || !clock.empty() || history->size > SoftCovarianceHistory::capacity))
+        return false;
+    const bool direct_reference = row_reference && !robust_row_reference;
 
     ProjectionBlock observations{};
     std::array<float, tones> row_floor{};
@@ -262,6 +281,24 @@ double soft_word_score(const SoftWordBank& bank, SoftRoute route, int word) {
         fft(spectrum, false, plan);
         std::array<float, positions> power{};
         const auto phase = inverse_quarter_turn[schedule.quarter_phase[t]];
+        if (direct_reference) {
+            // Under white noise the bin powers divided by their sum have a
+            // Dirichlet(1, ..., 1) law. Conditioning on the row cancels a
+            // common noise gain. Colored or contaminated bins can still bias
+            // the reference. Clipping after normalization would break centering.
+            double total = 0.;
+            for (int p = lower; p < upper; ++p)
+                total += std::norm(std::complex<double>(spectrum[fft_bin(p)]));
+            if (!(total > 0.) || !std::isfinite(total)) return false;
+            const double inverse_rms = std::sqrt(schedule.position_count / total);
+            if (capture && schedule.position_count != positions) capture->fft_power[t].fill(0.f);
+            for (int p = lower; p < upper; ++p) {
+                const auto value = std::complex<double>(spectrum[fft_bin(p)]) * inverse_rms;
+                observations[t][p] = static_cast<Sample>(value) * phase * correction[p];
+                if (capture) capture->fft_power[t][p] = static_cast<float>(std::norm(value));
+            }
+            continue;
+        }
         for (int p = lower; p < upper; ++p) {
             const auto value = spectrum[fft_bin(p)];
             power[p - lower] = std::norm(value);
@@ -271,108 +308,145 @@ double soft_word_score(const SoftWordBank& bank, SoftRoute route, int word) {
         row_floor[t] = quantile(std::span(power).first(schedule.position_count), schedule.position_count / 2);
     }
 
-    // Use a common floor for a sparsely occupied DATA band. Estimate local
-    // scales for pronounced persistent lines and broadband impulsive rows.
-    double floor = known_sample_variance * nfft;
-    const bool estimate_floor = !(floor > 0.);
-    if (estimate_floor) {
-        auto scratch = row_floor;
-        floor = quantile(scratch, tones / 2) / std::log(2.);
-    }
-    if (!(floor > 0.) || !std::isfinite(floor)) return false;
-    std::array<float, positions> frequency_floor{};
-    Projection delayed_gain{};
-    for (int p = lower; p < upper; ++p) {
-        if (estimate_floor) {
-            std::array<float, tones> column{};
-            for (int t = 0; t < tones; ++t) column[t] = std::norm(observations[t][p]);
-            frequency_floor[p] = quantile(column, tones / 2) / std::log(2.f);
-        }
-        if (helper) {
-            const double hz = (p - positions / 2) * matrix_detector_mockup::frequency_step_hz;
-            delayed_gain[p] = static_cast<Sample>(std::polar(1., -tau * hz * helper->excess_delay_seconds()));
-        }
-    }
     ProjectionBlock pilot_weights{};
     std::array<bool, tones> pilot_rows{};
-    std::vector<float> gain_power, received_power;
-    if (helper && estimate_floor) {
-        gain_power.reserve(tones * schedule.position_count);
-        received_power.reserve(tones * schedule.position_count);
-    }
-    for (int t = 0; t < tones; ++t) {
-        const auto paths = helper ? helper->paths_at(input_origin + aperture + (t + .5) * nfft) : std::nullopt;
-        if (!paths) continue;
-        pilot_rows[t] = true;
+    if (!direct_reference) {
+        // Use a common floor for a sparsely occupied DATA band. Estimate local
+        // scales for pronounced persistent lines and broadband impulsive rows.
+        double floor = known_sample_variance * nfft;
+        const bool estimate_floor = !(floor > 0.);
+        if (estimate_floor) {
+            auto scratch = row_floor;
+            floor = quantile(scratch, tones / 2) / std::log(2.);
+        }
+        if (!(floor > 0.) || !std::isfinite(floor)) return false;
+        std::array<float, positions> frequency_floor{};
+        Projection delayed_gain{};
         for (int p = lower; p < upper; ++p) {
-            const auto gain = (*paths)[0] + (*paths)[1] * std::complex<double>(delayed_gain[p]);
-            pilot_weights[t][p] = static_cast<Sample>(std::conj(gain));
             if (estimate_floor) {
-                gain_power.push_back(std::norm(pilot_weights[t][p]));
-                received_power.push_back(std::norm(observations[t][p]));
+                std::array<float, tones> column{};
+                for (int t = 0; t < tones; ++t) column[t] = std::norm(observations[t][p]);
+                frequency_floor[p] = quantile(column, tones / 2) / std::log(2.f);
+            }
+            if (helper) {
+                const double hz = (p - positions / 2) * matrix_detector_mockup::frequency_step_hz;
+                delayed_gain[p] = static_cast<Sample>(std::polar(1., -tau * hz * helper->excess_delay_seconds()));
             }
         }
-    }
-    const auto fading_floor = matrix_fsk::fit_fading_noise(gain_power, received_power, floor);
-    // When pilot taps are unavailable, look for a resolved spectral shape
-    // in the DATA-band noise itself. Overlapping 32-bin medians resist sparse
-    // tones and resolve a broad fade. Keep the common estimate on white-like
-    // input, where local estimates would add variance without information.
-    constexpr int tile_bins = 16;
-    std::array<std::array<float, (positions + tile_bins - 1) / tile_bins>, tones> local_noise{};
-    const int groups = (schedule.position_count + tile_bins - 1) / tile_bins;
-    bool local_shape = false;
-    if (estimate_floor && (!fading_floor || std::find(pilot_rows.begin(), pilot_rows.end(), false) != pilot_rows.end())) {
-        unsigned colored_rows = 0;
+        std::vector<float> gain_power, received_power;
+        if (helper && estimate_floor) {
+            gain_power.reserve(tones * schedule.position_count);
+            received_power.reserve(tones * schedule.position_count);
+        }
         for (int t = 0; t < tones; ++t) {
-            auto& row = local_noise[t];
-            for (int group = 0; group < groups; ++group) {
-                std::array<float, 2 * tile_bins> power{};
-                const int width = std::min(2 * tile_bins, schedule.position_count);
-                const int begin = std::clamp(lower + group * tile_bins - tile_bins / 2, lower, upper - width);
-                for (int j = 0; j < width; ++j)
-                    power[j] = std::norm(observations[t][begin + j]);
-                row[group] = quantile(std::span(power).first(width), width / 2) / std::log(2.f);
+            const auto paths = helper ? helper->paths_at(input_origin + aperture + (t + .5) * nfft) : std::nullopt;
+            if (!paths) continue;
+            pilot_rows[t] = true;
+            for (int p = lower; p < upper; ++p) {
+                const auto gain = (*paths)[0] + (*paths)[1] * std::complex<double>(delayed_gain[p]);
+                pilot_weights[t][p] = static_cast<Sample>(std::conj(gain));
+                if (estimate_floor) {
+                    gain_power.push_back(std::norm(pilot_weights[t][p]));
+                    received_power.push_back(std::norm(observations[t][p]));
+                }
             }
-            const auto [min_bin, max_bin] = std::minmax_element(row.begin(), row.begin() + groups);
-            colored_rows += *max_bin > 4. * std::max<double>(*min_bin, floor / 16.);
         }
-        local_shape = colored_rows >= tones / 4;
-    }
-    for (int t = 0; t < tones; ++t) {
-        const double broadband = row_floor[t] / std::log(2.);
-        for (int p = lower; p < upper; ++p) {
-            double local_floor = floor;
-            if (pilot_rows[t] && fading_floor) {
-                local_floor = fading_floor->floor(std::norm(pilot_weights[t][p]));
-            } else if (local_shape) {
-                const double position = std::clamp((p - lower + .5) / tile_bins - .5, 0., double(groups - 1));
-                const int first_group = static_cast<int>(position);
-                const int next_group = std::min(first_group + 1, groups - 1);
-                const auto& row = local_noise[t];
-                const double projected = std::lerp<double>(row[first_group], row[next_group], position - first_group);
-                local_floor = .875 * projected + .125 * floor;
+        const auto fading_floor = matrix_fsk::fit_fading_noise(gain_power, received_power, floor);
+        // When pilot taps are unavailable, look for a resolved spectral shape
+        // in the DATA-band noise itself. Overlapping 32-bin medians resist sparse
+        // tones and resolve a broad fade. Keep the common estimate on white-like
+        // input, where local estimates would add variance without information.
+        constexpr int tile_bins = 16;
+        std::array<std::array<float, (positions + tile_bins - 1) / tile_bins>, tones> local_noise{};
+        const int groups = (schedule.position_count + tile_bins - 1) / tile_bins;
+        bool local_shape = false;
+        if (estimate_floor && (!fading_floor || std::find(pilot_rows.begin(), pilot_rows.end(), false) != pilot_rows.end())) {
+            unsigned colored_rows = 0;
+            for (int t = 0; t < tones; ++t) {
+                auto& row = local_noise[t];
+                for (int group = 0; group < groups; ++group) {
+                    std::array<float, 2 * tile_bins> power{};
+                    const int width = std::min(2 * tile_bins, schedule.position_count);
+                    const int begin = std::clamp(lower + group * tile_bins - tile_bins / 2, lower, upper - width);
+                    for (int j = 0; j < width; ++j)
+                        power[j] = std::norm(observations[t][begin + j]);
+                    row[group] = quantile(std::span(power).first(width), width / 2) / std::log(2.f);
+                }
+                const auto [min_bin, max_bin] = std::minmax_element(row.begin(), row.begin() + groups);
+                colored_rows += *max_bin > 4. * std::max<double>(*min_bin, floor / 16.);
             }
-            double scale = local_floor;
-            if (estimate_floor && frequency_floor[p] > 4. * std::max(floor, local_floor))
-                scale = frequency_floor[p];
-            if (estimate_floor && broadband > 4. * scale) scale = broadband;
-            const float inverse_rms = static_cast<float>(1. / std::sqrt(scale));
-            auto& observation = observations[t][p];
-            observation *= inverse_rms;
-            const float power = std::norm(observation);
-            if (capture) capture->fft_power[t][p] = power;
-            // An isolated bright tone crossing a searched aperture boundary
-            // must not carry a new word by itself. Bound its influence while
-            // preserving the unbounded FFT reading and the projection phase.
-            constexpr float maximum_bin_evidence = 16.f;
-            if (power > maximum_bin_evidence) observation *= std::sqrt(maximum_bin_evidence / power);
-            pilot_weights[t][p] *= inverse_rms;
+            local_shape = colored_rows >= tones / 4;
+        }
+        for (int t = 0; t < tones; ++t) {
+            const double broadband = row_floor[t] / std::log(2.);
+            for (int p = lower; p < upper; ++p) {
+                double local_floor = floor;
+                if (pilot_rows[t] && fading_floor) {
+                    local_floor = fading_floor->floor(std::norm(pilot_weights[t][p]));
+                } else if (local_shape) {
+                    const double position = std::clamp((p - lower + .5) / tile_bins - .5, 0., double(groups - 1));
+                    const int first_group = static_cast<int>(position);
+                    const int next_group = std::min(first_group + 1, groups - 1);
+                    const auto& row = local_noise[t];
+                    const double projected = std::lerp<double>(row[first_group], row[next_group], position - first_group);
+                    local_floor = .875 * projected + .125 * floor;
+                }
+                double scale = local_floor;
+                if (estimate_floor && frequency_floor[p] > 4. * std::max(floor, local_floor))
+                    scale = frequency_floor[p];
+                if (estimate_floor && broadband > 4. * scale) scale = broadband;
+                const float inverse_rms = static_cast<float>(1. / std::sqrt(scale));
+                auto& observation = observations[t][p];
+                observation *= inverse_rms;
+                const float power = std::norm(observation);
+                if (capture) capture->fft_power[t][p] = power;
+                // An isolated bright tone crossing a searched aperture boundary
+                // must not carry a new word by itself. Bound its influence while
+                // preserving the unbounded FFT reading and the projection phase.
+                constexpr float maximum_bin_evidence = 16.f;
+                if (power > maximum_bin_evidence) observation *= std::sqrt(maximum_bin_evidence / power);
+                pilot_weights[t][p] *= inverse_rms;
+            }
+        }
+    }
+    if (robust_row_reference) {
+        // Estimate the spectral shape and limit outlier influence before
+        // centering each row. Adaptive whitening and clipping change the null
+        // distribution; the white-reference variance is a nominal scale here.
+        for (int t = 0; t < tones; ++t) {
+            auto band = std::span(observations[t]).subspan(lower, schedule.position_count);
+            double total = 0.;
+            for (const auto value : band) total += std::norm(std::complex<double>(value));
+            if (!(total > 0.) || !std::isfinite(total)) return false;
+            const double inverse_rms = std::sqrt(schedule.position_count / total);
+            if (capture && schedule.position_count != positions) {
+                auto& power = capture->fft_power[t];
+                std::fill(power.begin(), power.begin() + lower, 0.f);
+                std::fill(power.begin() + upper, power.end(), 0.f);
+            }
+            for (int p = lower; p < upper; ++p) {
+                const auto value = std::complex<double>(observations[t][p]) * inverse_rms;
+                observations[t][p] = static_cast<Sample>(value);
+                if (capture) capture->fft_power[t][p] = static_cast<float>(std::norm(value));
+            }
         }
     }
     const auto coefficients = arrival ? std::span(arrival->coefficients) : std::span<Sample>{};
+    const double diagonal_variance = row_reference
+        ? (schedule.position_count - 1.) / (schedule.position_count + 1.) : 1.;
+    const auto previous_projections = history ? std::span(history->projections).first(history->size)
+        : std::span<Projection>{};
+    const auto previous_positions = history ? std::span(history->positions).first(history->size)
+        : std::span<SoftCovarianceHistory::WordPositions>{};
     if (!matrix_fsk::accumulate_covariance(observations, schedule.position, model,
-                                         bank.energy, bank.correlated, coefficients)) return false;
+                                         bank.energy, bank.correlated, coefficients, diagonal_variance,
+                                         previous_projections, previous_positions)) return false;
+    if (history) {
+        static_assert(SoftCovarianceHistory::capacity <= tones);
+        history->size = model.maximum_lag();
+        std::copy(observations.end() - history->size, observations.end(), history->projections.begin());
+        std::copy(schedule.position.end() - history->size, schedule.position.end(), history->positions.begin());
+    }
     if (!clock.empty()) {
         const double first_sample_from_midpoint = static_cast<double>(input_origin) + offset - word_midpoint_sample;
         const auto corrected = std::make_unique<ProjectionBlock>();
@@ -402,6 +476,161 @@ double soft_word_score(const SoftWordBank& bank, SoftRoute route, int word) {
     if (capture) {
         capture->bins = observations;
         capture->pilot_weights = pilot_weights;
+    }
+    return true;
+}
+
+[[maybe_unused]] bool check_soft_row_reference() {
+    constexpr int strong_bin = 56;
+    constexpr double diagonal_variance = (positions - 1.) / (positions + 1.);
+    const FloatPlan fft_plan(nfft);
+    const matrix_fsk::CovarianceModel model(.16, 6.25, .5, .001, positions);
+    const Schedule schedule(173, 0xc1ab27ULL);
+    mm::Rng rng(0x2d77ab97fbc914fULL, 0);
+    const auto background = noise(nsamples + 2 * pad, rng);
+    const auto original_capture = std::make_unique<SoftProjectionCapture>();
+    const auto scaled_capture = std::make_unique<SoftProjectionCapture>();
+    for (const int offset : offsets) {
+        auto original = background;
+        const int aperture = pad + offset;
+        for (int i = 0; i < nfft; ++i)
+            original[aperture + i] += static_cast<Sample>(std::polar(8., tau * fft_bin(strong_bin) * i / nfft));
+        auto scaled = original;
+        for (int t = 0; t < tones; ++t) {
+            const float gain = std::ldexp(1.f, (t % 7 - 3) * 8);
+            for (auto& sample : std::span(scaled).subspan(aperture + t * nfft, nfft)) sample *= gain;
+        }
+
+        SoftWordBank original_scores, scaled_scores;
+        if (!accumulate_soft_words(original, schedule, fft_plan, model, offset, original_scores,
+                                   nullptr, 0, 0., original_capture.get(), nullptr, {}, 0., true) ||
+            !accumulate_soft_words(scaled, schedule, fft_plan, model, offset, scaled_scores,
+                                   nullptr, 0, 0., scaled_capture.get(), nullptr, {}, 0., true)) return false;
+        if (original_capture->fft_power[0][strong_bin] < 16.f ||
+            std::norm(original_capture->bins[0][strong_bin]) < 16.f) return false;
+        for (int t = 0; t < tones; ++t) {
+            double observed_power = 0.;
+            for (int p = 0; p < positions; ++p) {
+                observed_power += std::norm(std::complex<double>(original_capture->bins[t][p]));
+                if (std::abs(original_capture->bins[t][p] - scaled_capture->bins[t][p]) > 2e-6)
+                    return false;
+            }
+            if (std::abs(observed_power - positions) > 1e-4) return false;
+        }
+        for (int word = 0; word < words; ++word) {
+            if (std::abs(original_scores.energy[word].variance - tones * diagonal_variance) > 1e-12 ||
+                original_scores.correlated[word].variance != scaled_scores.correlated[word].variance)
+                return false;
+            for (const auto route : {SoftRoute::Energy, SoftRoute::Correlated, SoftRoute::Flat})
+                if (std::abs(soft_word_score(original_scores, route, word) -
+                             soft_word_score(scaled_scores, route, word)) > 2e-6) return false;
+        }
+    }
+    constexpr int narrow_count = 32;
+    constexpr int narrow_start = positions - narrow_count;
+    const Schedule narrow_schedule(174, 0xc1ab27ULL, 1, narrow_start, narrow_count);
+    SoftWordBank narrow_scores;
+    if (!accumulate_soft_words(background, narrow_schedule, fft_plan, model, 0, narrow_scores,
+                               nullptr, 0, 0., original_capture.get(), nullptr, {}, 0., true)) return false;
+    for (int t = 0; t < tones; ++t) {
+        double total = 0.;
+        for (int p = 0; p < positions; ++p) {
+            if (p < narrow_start && (original_capture->bins[t][p] != Sample{} ||
+                                     original_capture->fft_power[t][p] != 0.f)) return false;
+            total += std::norm(std::complex<double>(original_capture->bins[t][p]));
+        }
+        if (std::abs(total - narrow_count) > 1e-5) return false;
+    }
+    for (const auto& score : narrow_scores.energy)
+        if (std::abs(score.variance - tones * (narrow_count - 1.) / (narrow_count + 1.)) > 1e-12) return false;
+    const Schedule too_narrow(174, 0xc1ab27ULL, 1, narrow_start, narrow_count - 1);
+    if (accumulate_soft_words(background, too_narrow, fft_plan, model, 0, narrow_scores,
+                              nullptr, 0, 0., nullptr, nullptr, {}, 0., true) || narrow_scores.tone_count != tones)
+        return false;
+    const std::vector<Sample> zero(background.size());
+    SoftWordBank zero_scores;
+    return !accumulate_soft_words(zero, schedule, fft_plan, model, 0, zero_scores,
+                                  nullptr, 0, 0., nullptr, nullptr, {}, 0., true) && zero_scores.tone_count == 0;
+}
+
+[[maybe_unused]] bool check_soft_covariance_history() {
+    constexpr int band = 128;
+    constexpr int blocks = 2;
+    constexpr double variance = (band - 1.) / (band + 1.);
+    const FloatPlan fft_plan(nfft);
+    const matrix_fsk::CovarianceModel model(.16, 6.25, .2, .001, positions, SoftCovarianceHistory::capacity);
+    const auto history = std::make_unique<SoftCovarianceHistory>();
+    const auto capture = std::make_unique<SoftProjectionCapture>();
+    const auto joined_projections = std::make_unique<std::array<Projection, blocks * tones>>();
+    const auto joined_positions = std::make_unique<std::array<SoftCovarianceHistory::WordPositions, blocks * tones>>();
+    mm::Rng rng(0xbb1094aa0d13b23ULL, 0);
+    SoftWordBank streamed, tiled;
+    for (int block = 0; block < blocks; ++block) {
+        const Schedule schedule(77 + block, 0xc1ab27ULL, 1, 43, band);
+        auto input = noise(nsamples + 2 * pad, rng);
+        for (auto& sample : input) sample *= block == 0 ? 1.f : 8.f;
+        if (!accumulate_soft_words(input, schedule, fft_plan, model, 0, streamed,
+                                   nullptr, 0, 0., capture.get(), nullptr, {}, 0., true, history.get()) ||
+            history->size != model.maximum_lag()) return false;
+        const auto first_row = block * tones;
+        std::copy(capture->bins.begin(), capture->bins.end(), joined_projections->begin() + first_row);
+        std::copy(schedule.position.begin(), schedule.position.end(), joined_positions->begin() + first_row);
+        if (!matrix_fsk::accumulate_covariance(capture->bins, schedule.position, model,
+                                              tiled.energy, tiled.correlated, {}, variance)) return false;
+    }
+    SoftWordBank monolithic;
+    if (!matrix_fsk::accumulate_covariance(*joined_projections, *joined_positions, model,
+                                          monolithic.energy, monolithic.correlated, {}, variance)) return false;
+    for (int word = 0; word < words; ++word) {
+        const auto& streamed_energy = streamed.energy[word];
+        const auto& monolithic_energy = monolithic.energy[word];
+        const auto& streamed_cov = streamed.correlated[word];
+        const auto& monolithic_cov = monolithic.correlated[word];
+        if (streamed_energy.excess != monolithic_energy.excess || streamed_energy.variance != monolithic_energy.variance ||
+            std::abs(streamed_cov.excess - monolithic_cov.excess) > 1e-9 ||
+            std::abs(streamed_cov.variance - monolithic_cov.variance) > 1e-9 ||
+            !(streamed_cov.variance > tiled.correlated[word].variance)) return false;
+    }
+    // A new word must match a fresh detector even though the old rows remain
+    // allocated. Abrupt changes in the code schedule never join across it.
+    history->clear();
+    const Schedule next(79, 0xc1ab27ULL, 1, 43, band);
+    const auto input = noise(nsamples + 2 * pad, rng);
+    SoftWordBank reset, fresh;
+    if (!accumulate_soft_words(input, next, fft_plan, model, 0, reset,
+                               nullptr, 0, 0., nullptr, nullptr, {}, 0., true, history.get()) ||
+        !accumulate_soft_words(input, next, fft_plan, model, 0, fresh,
+                               nullptr, 0, 0., nullptr, nullptr, {}, 0., true)) return false;
+    for (int word = 0; word < words; ++word)
+        if (reset.correlated[word].excess != fresh.correlated[word].excess ||
+            reset.correlated[word].variance != fresh.correlated[word].variance) return false;
+    return true;
+}
+
+[[maybe_unused]] bool check_soft_robust_row_reference() {
+    constexpr int band = 128, lower = 43, line = 54;
+    const Schedule schedule(174, 0xc1ab27ULL, 1, lower, band);
+    const FloatPlan fft_plan(nfft);
+    const matrix_fsk::CovarianceModel model(.16, 6.25, .5, .001, positions);
+    mm::Rng rng(0xcd77ab97fbc814fULL, 0);
+    auto contaminated = noise(nsamples + 2 * pad, rng);
+    for (std::size_t i = 0; i < contaminated.size(); ++i)
+        contaminated[i] += static_cast<Sample>(std::polar(8., tau * fft_bin(line) * (i % nfft) / nfft));
+    const auto capture = std::make_unique<SoftProjectionCapture>();
+    SoftWordBank direct, robust;
+    if (!accumulate_soft_words(contaminated, schedule, fft_plan, model, 0, direct,
+                               nullptr, 0, 0., capture.get(), nullptr, {}, 0., true) ||
+        capture->fft_power.front()[line] < .9 * band ||
+        !accumulate_soft_words(contaminated, schedule, fft_plan, model, 0, robust,
+                               nullptr, 0, 0., capture.get(), nullptr, {}, 0., true, nullptr, true)) return false;
+    for (int t = 0; t < tones; ++t) {
+        double total = 0.;
+        for (int p = 0; p < positions; ++p) {
+            if ((p < lower || p >= lower + band) && (capture->bins[t][p] != Sample{} ||
+                                                     capture->fft_power[t][p] != 0.f)) return false;
+            total += std::norm(std::complex<double>(capture->bins[t][p]));
+        }
+        if (std::abs(total - band) > 5e-5 || capture->fft_power[t][line] > 2.f) return false;
     }
     return true;
 }

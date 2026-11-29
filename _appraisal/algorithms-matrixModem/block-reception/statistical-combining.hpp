@@ -97,21 +97,28 @@ private:
 };
 
 // For whitened z and candidate covariance R, the low-SNR likelihood
-// derivative is z^H R z - tr(R). The null variance is tr(R^2) for independent
-// unit-variance proper complex Gaussian noise. Timing, keyed phase and any
-// common carrier correction are applied to observations before this call.
+// derivative is z^H R z - tr(R). Independent unit-power circular projections
+// contribute 2 |R_ij|^2 per off-diagonal pair. The diagonal power variance is
+// one for Gaussian noise and changes when normalizing by the same row's power.
+// Timing, keyed phase and carrier correction are applied before this call.
 // The diagonal score remains useful under phase or channel-model mismatch.
 // The optional per-word signed-difference rows keep the complex off-diagonal
 // terms for evaluating a residual arrival phase over the completed word.
 // A phase-only hypothesis can share both nominal diagonal and variance,
 // accumulating just the signed differences with empty score spans.
+// Preceding rows extend pair support; only current rows contribute a diagonal
+// or serve as the later member of a pair.
 template<class ProjectionRows, class PositionRows>
 bool accumulate_covariance(const ProjectionRows& projections, const PositionRows& positions,
                            const CovarianceModel& model, std::span<CandidateEvidence> diagonal,
                            std::span<CandidateEvidence> correlated,
-                           std::span<std::complex<float>> arrival_coefficients = {}) {
+                           std::span<std::complex<float>> arrival_coefficients = {},
+                           double diagonal_variance = 1.,
+                           std::span<const typename ProjectionRows::value_type> previous_projections = {},
+                           std::span<const typename PositionRows::value_type> previous_positions = {}) {
     if (projections.empty() || projections.size() != positions.size() || diagonal.size() != correlated.size()
-        || (diagonal.empty() && arrival_coefficients.empty())) return false;
+        || (diagonal.empty() && arrival_coefficients.empty())
+        || !std::isfinite(diagonal_variance) || !(diagonal_variance > 0.)) return false;
     const std::less<const CandidateEvidence*> precedes;
     if (!diagonal.empty() && precedes(diagonal.data(), correlated.data() + correlated.size())
         && precedes(correlated.data(), diagonal.data() + diagonal.size())) return false;
@@ -119,26 +126,37 @@ bool accumulate_covariance(const ProjectionRows& projections, const PositionRows
     const auto bins = model.positions();
     const auto differences = 2 * bins - 1;
     const auto words = positions[0].size();
+    const auto preceding = previous_projections.size();
+    if (preceding != previous_positions.size() || preceding > model.maximum_lag() ||
+        rows > std::numeric_limits<std::size_t>::max() - preceding) return false;
     if (!words || (!diagonal.empty() && diagonal.size() != words)) return false;
     if (!arrival_coefficients.empty() && (arrival_coefficients.size() / differences != words
                                           || arrival_coefficients.size() % differences != 0)) return false;
-    for (std::size_t row = 0; row < rows; ++row) {
-        if (projections[row].size() != bins || positions[row].size() != words) return false;
-        if (std::any_of(positions[row].begin(), positions[row].end(),
+    const auto valid_row = [&](const auto& iq, const auto& candidates) {
+        if (iq.size() != bins || candidates.size() != words) return false;
+        if (std::any_of(candidates.begin(), candidates.end(),
                         [bins](auto bin) { return static_cast<std::size_t>(bin) >= bins; })) return false;
-        if (std::any_of(projections[row].begin(), projections[row].end(), [](auto value) {
+        return std::none_of(iq.begin(), iq.end(), [](auto value) {
             return !std::isfinite(value.real()) || !std::isfinite(value.imag());
-        })) return false;
-    }
+        });
+    };
+    for (std::size_t row = 0; row < rows; ++row)
+        if (!valid_row(projections[row], positions[row])) return false;
+    for (std::size_t row = 0; row < preceding; ++row)
+        if (!valid_row(previous_projections[row], previous_positions[row])) return false;
 
     const auto accumulate_pairs = [&]<bool keep_nominal, bool keep_arrival>() {
-        for (std::size_t lag = 1; lag <= std::min(model.maximum_lag(), rows - 1); ++lag) {
+        const auto all_rows = preceding + rows;
+        for (std::size_t lag = 1; lag <= std::min(model.maximum_lag(), all_rows - 1); ++lag) {
             const auto weights = model.lag_weights(lag);
-            for (std::size_t row = lag; row < rows; ++row) {
-                const auto& current = projections[row];
-                const auto& previous = projections[row - lag];
-                const auto& current_bins = positions[row];
-                const auto& previous_bins = positions[row - lag];
+            for (std::size_t row = std::max(lag, preceding); row < all_rows; ++row) {
+                const auto& current = projections[row - preceding];
+                const auto& current_bins = positions[row - preceding];
+                const auto earlier_row = row - lag;
+                const auto& previous = earlier_row < preceding ? previous_projections[earlier_row]
+                    : projections[earlier_row - preceding];
+                const auto& previous_bins = earlier_row < preceding ? previous_positions[earlier_row]
+                    : positions[earlier_row - preceding];
                 for (std::size_t word = 0; word < words; ++word) {
                     const auto bin = static_cast<std::size_t>(current_bins[word]);
                     const auto earlier = static_cast<std::size_t>(previous_bins[word]);
@@ -172,9 +190,9 @@ bool accumulate_covariance(const ProjectionRows& projections, const PositionRows
             const auto value = static_cast<std::complex<double>>(projections[row][bin]);
             const double power = std::norm(value) - 1.;
             diagonal[word].excess += power;
-            diagonal[word].variance += 1.;
+            diagonal[word].variance += diagonal_variance;
             correlated[word].excess += power;
-            correlated[word].variance += 1.;
+            correlated[word].variance += diagonal_variance;
         }
     if (arrival_coefficients.empty()) accumulate_pairs.template operator()<true, false>();
     else accumulate_pairs.template operator()<true, true>();

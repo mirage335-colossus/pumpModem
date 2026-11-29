@@ -13,10 +13,13 @@ add_executable(matrix-detector-mockup
     diffuse-cover-sweep.cpp
     soft-cover-check.cpp
     unassisted-link-check.cpp
+    long-link-check.cpp
     helper-beacon.cpp
     noise-cover.cpp
     ../block-reception/block_reception.cpp
+    ../block-reception/long-capture.cpp
     "${repo_root}/src/search_fft.cpp"
+    "${repo_root}/src/resampler.cpp"
     "${repo_root}/src/helper_carrier.cpp"
     "${repo_root}/src/helper_metadata.cpp"
     "${repo_root}/src/crypto.cpp"
@@ -39,6 +42,8 @@ add_test(NAME matrix-detector-keyed-cover COMMAND matrix-detector-mockup --check
 add_test(NAME matrix-detector-diffuse-cover COMMAND matrix-detector-mockup --check-diffuse-cover)
 add_test(NAME matrix-detector-soft-cover COMMAND matrix-detector-mockup --check-soft-cover)
 add_test(NAME matrix-detector-unassisted-link COMMAND matrix-detector-mockup --check-unassisted-link)
+add_test(NAME matrix-detector-long-link COMMAND matrix-detector-mockup --check-long-fsk-link)
+add_test(NAME matrix-detector-long-capture COMMAND matrix-detector-mockup --check-long-capture)
 add_test(NAME matrix-detector-unassisted-arrival COMMAND matrix-detector-mockup --check-unassisted-arrival)
 add_test(NAME matrix-detector-unassisted-clock COMMAND matrix-detector-mockup --check-unassisted-clock)
 add_executable(matrix-playback-check playback-check.cpp)

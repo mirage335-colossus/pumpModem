@@ -654,7 +654,8 @@ void print(std::string_view label, const Outcomes& out) {
 // A new accepted payload after a completed pair opens another episode.
 struct Calendar {
     bool active{};
-    int pending{}, gap{}, completions{}, erasures{};
+    int pending{};
+    std::uint64_t gap{}, completions{}, erasures{};
     void unscored() {
         if (active) ++gap;
         pending = 0;
@@ -700,7 +701,7 @@ bool stream_check(bool two_extinguished, const std::vector<Schedule>& fixtures,
         }
         bool present = r.score > threshold;
         matches &= present ? truth[i] == r.word : truth[i] < 0;
-        const int previous = calendar.completions;
+        const auto previous = calendar.completions;
         calendar.accept(present);
         std::cout << (two_extinguished ? "two" : "one") << " | " << i << " | "
                   << truth[i] << " | " << r.score << " | " << (present ? r.word : -1)
@@ -708,8 +709,8 @@ bool stream_check(bool two_extinguished, const std::vector<Schedule>& fixtures,
         const bool expected_completion = i + 1 == truth.size() || (two_extinguished && i == 2);
         matches &= (calendar.completions > previous) == expected_completion;
     }
-    return matches && calendar.completions == (two_extinguished ? 2 : 1)
-        && calendar.erasures == (two_extinguished ? 0 : 1);
+    return matches && calendar.completions == (two_extinguished ? 2U : 1U)
+        && calendar.erasures == (two_extinguished ? 0U : 1U);
 }
 struct Comparison {
     Outcomes original, expanded;
@@ -1021,6 +1022,337 @@ bool format_waterfall_spectrum(std::span<const Schedule, 2> schedules, const Flo
 } // namespace
 
 #include "soft-receiver.hpp"
+#include "long-receiver.hpp"
+
+namespace {
+
+std::size_t diffuse_covariance_lags(double width, double tone_seconds) {
+    using Covariance = matrix_fsk::CovarianceModel;
+    if (width == 0.) return Covariance::default_lag;
+    // The Gaussian tap correlation is exp(-2) at this separation.
+    const double support = std::ceil(2. / (std::numbers::pi * width * tone_seconds));
+    return static_cast<std::size_t>(std::clamp(support, double(Covariance::default_lag),
+                                              double(Covariance::maximum_supported_lag)));
+}
+
+SoftRoute long_soft_route(matrix_detector_mockup::LongEvidence evidence) {
+    using matrix_detector_mockup::LongEvidence;
+    switch (evidence) {
+    case LongEvidence::Energy: return SoftRoute::Energy;
+    case LongEvidence::Covariance: return SoftRoute::Correlated;
+    case LongEvidence::Coherent: return SoftRoute::Flat;
+    case LongEvidence::SegmentedCoherent: return SoftRoute::Flat;
+    }
+    throw std::invalid_argument("Invalid Matrix FSK long receiver evidence.");
+}
+
+bool long_tone_count_supported(std::size_t count) {
+    return count == positions || (count >= 32 && count <= 256 && std::has_single_bit(count));
+}
+
+Schedule long_schedule(std::uint64_t ordinal, std::uint64_t key, std::size_t count) {
+    const auto bandwidth = static_cast<int>(count);
+    return Schedule(ordinal, key, 1, (positions - bandwidth) / 2, bandwidth);
+}
+
+} // namespace
+
+namespace matrix_detector_mockup {
+
+static_assert(long_block_samples == nsamples && long_guard_samples == pad && long_tones == tones &&
+              long_words == words && long_full_positions == positions);
+
+#if defined(__GNUC__) && !defined(__clang__)
+// The audit executables also include this driver directly. The opaque
+// implementation and its internal scorer types stay in one translation unit.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsubobject-linkage"
+#endif
+struct LongReceiver::State {
+    using SegmentScores = std::array<std::array<matrix_fsk::CandidateEvidence, words>, offsets.size()>;
+
+    explicit State(const LongReceiverConfig& input)
+        : config(input), route(long_soft_route(config.evidence)), plan(nfft),
+          model(config.tone_seconds, 1. / config.tone_seconds, config.doppler_width_hz,
+                config.excess_delay_seconds, positions,
+                route == SoftRoute::Correlated ? (config.covariance_lags ? config.covariance_lags :
+                    diffuse_covariance_lags(config.doppler_width_hz, config.tone_seconds)) : 0),
+          histories(config.cross_block_covariance && route == SoftRoute::Correlated
+              ? (config.search_apertures ? offsets.size() : 1) : 0),
+          segments(config.evidence == LongEvidence::SegmentedCoherent ? std::make_unique<SegmentScores>() : nullptr),
+          ordinal(config.first_ordinal), first(config.first_ordinal) {}
+
+    LongReceiverConfig config;
+    SoftRoute route;
+    FloatPlan plan;
+    matrix_fsk::CovarianceModel model;
+    std::array<SoftWordBank, offsets.size()> banks{};
+    std::array<std::uint64_t, offsets.size()> observed{};
+    std::vector<SoftCovarianceHistory> histories;
+    std::unique_ptr<SegmentScores> segments;
+    std::array<Sample, nsamples + 2 * pad> window{};
+    std::size_t fill{};
+    std::optional<std::size_t> last_invalid;
+    std::uint64_t ordinal{}, first{}, blocks{};
+    bool exhausted{};
+    Calendar calendar;
+
+    void add_coherent_segment() {
+        // For N independent circular projections with unit power, the
+        // white row reference gives Var(|sum|²) = N² - 2N/(M+1).
+        // Preserve both the excess and its variance across segments.
+        const double fourth_moment_correction = config.row_reference && !config.whiten_reference
+            ? 2. / (config.tone_positions + 1.) : 0.;
+        for (std::size_t i = 0; i < offsets.size(); ++i) {
+            const double rows = static_cast<double>(banks[i].tone_count);
+            const double variance = rows * (rows - fourth_moment_correction);
+            for (int word = 0; word < words; ++word) {
+                auto& evidence = (*segments)[i][word];
+                evidence.excess += std::norm(banks[i].flat[word]) - rows;
+                evidence.variance += variance;
+            }
+        }
+        banks = {};
+    }
+
+    Best best_at(std::size_t aperture) const {
+        if (!segments) return best_soft_word(banks[aperture], route);
+        Best best;
+        for (int word = 0; word < words; ++word) {
+            const double value = (*segments)[aperture][word].standardized();
+            if (value > best.score) best = {value, word};
+        }
+        return best;
+    }
+
+    std::optional<LongReceipt> score_window() {
+        if (last_invalid) {
+            for (auto& history : histories) history.clear();
+        } else {
+            const auto schedule = long_schedule(ordinal, config.key, config.tone_positions);
+            for (std::size_t i = 0; i < offsets.size(); ++i) {
+                if (!config.search_apertures && offsets[i] != 0) continue;
+                auto* history = histories.empty() ? nullptr : &histories[config.search_apertures ? i : 0];
+                const bool scored = accumulate_soft_words(window, schedule, plan, model, offsets[i], banks[i],
+                    nullptr, 0, 0., nullptr, nullptr, {}, 0., config.row_reference, history, config.whiten_reference);
+                if (scored) ++observed[i];
+                else if (history) history->clear();
+            }
+        }
+
+        const auto scored = ordinal;
+        exhausted = ordinal == std::numeric_limits<std::uint64_t>::max();
+        if (!exhausted) ++ordinal;
+        ++blocks;
+        const bool word_end = blocks == config.blocks_per_word;
+        if (segments && (word_end || blocks % config.coherent_segment_blocks == 0))
+            add_coherent_segment();
+        if (!word_end) return {};
+
+        LongReceipt receipt;
+        receipt.first_ordinal = first;
+        receipt.blocks = blocks;
+        const auto old_completions = calendar.completions;
+        Best diagnostic, accepted;
+        std::uint64_t diagnostic_observed{}, accepted_observed{};
+        double accepted_ratio = 1.;
+        bool fully_observed = true;
+        for (std::size_t i = 0; i < offsets.size(); ++i) {
+            if (!config.search_apertures && offsets[i] != 0) continue;
+            const bool full = observed[i] == blocks;
+            fully_observed &= full;
+            if (observed[i] == 0) continue;
+            auto candidate = best_at(i);
+            candidate.coarse_time = offsets[i];
+            if (candidate.score > diagnostic.score) {
+                diagnostic = candidate;
+                diagnostic_observed = observed[i];
+            }
+            const auto cutoff = full ? std::optional<double>{config.cutoff} : config.partial_cutoff;
+            if (!cutoff || candidate.word < 0 || !(candidate.score > *cutoff)) continue;
+            const double ratio = candidate.score / *cutoff;
+            if (accepted.word >= 0 && ratio <= accepted_ratio) continue;
+            accepted = candidate;
+            accepted_observed = observed[i];
+            accepted_ratio = ratio;
+        }
+        const bool present = accepted.word >= 0;
+        const auto winner = present ? accepted : diagnostic;
+        receipt.observed_blocks = present ? accepted_observed : diagnostic_observed;
+        receipt.candidate_word = winner.word;
+        receipt.aperture_samples = winner.coarse_time;
+        receipt.score = winner.score;
+        if (present) receipt.outcome = LongOutcome::Present;
+        else if (fully_observed && winner.word >= 0) receipt.outcome = LongOutcome::Absent;
+        if (receipt.outcome == LongOutcome::Unavailable) calendar.unscored();
+        else calendar.accept(present);
+        receipt.completions = calendar.completions;
+        receipt.erasures = calendar.erasures;
+        receipt.completed = calendar.completions > old_completions;
+        banks = {};
+        observed = {};
+        for (auto& history : histories) history.clear();
+        if (segments) *segments = {};
+        blocks = 0;
+        first = exhausted ? scored : ordinal;
+        return receipt;
+    }
+
+    LongIngest ingest(std::span<const Sample> samples, std::size_t count, bool missing) {
+        LongIngest result;
+        if (exhausted && count) throw std::overflow_error("Matrix FSK public block ordinal exhausted.");
+        while (result.consumed < count && !exhausted) {
+            const auto take = std::min(count - result.consumed, window.size() - fill);
+            auto destination = std::span(window).subspan(fill, take);
+            if (missing) {
+                std::fill(destination.begin(), destination.end(), Sample{});
+                last_invalid = fill + take - 1;
+            } else {
+                const auto source = samples.subspan(result.consumed, take);
+                std::copy(source.begin(), source.end(), destination.begin());
+                const auto invalid = std::find_if(source.rbegin(), source.rend(), [](Sample sample) {
+                    return !std::isfinite(sample.real()) || !std::isfinite(sample.imag());
+                });
+                if (invalid != source.rend()) last_invalid = fill + (invalid.base() - source.begin()) - 1;
+            }
+            fill += take;
+            result.consumed += take;
+            if (fill < window.size()) continue;
+            result.receipt = score_window();
+            std::copy(window.begin() + nsamples, window.end(), window.begin());
+            fill = 2 * pad;
+            if (last_invalid && *last_invalid >= nsamples) *last_invalid -= nsamples;
+            else last_invalid.reset();
+            if (result.receipt) break;
+        }
+        return result;
+    }
+};
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
+LongReceiver::LongReceiver(const LongReceiverConfig& config) {
+    if (config.blocks_per_word == 0 || config.blocks_per_word > std::numeric_limits<std::uint64_t>::max() / tones ||
+        config.blocks_per_word - 1 > std::numeric_limits<std::uint64_t>::max() - config.first_ordinal ||
+        !(config.tone_seconds > 0.) || !std::isfinite(config.tone_seconds) ||
+        !(config.doppler_width_hz >= 0.) || !std::isfinite(config.doppler_width_hz) ||
+        !(config.excess_delay_seconds >= 0.) || !std::isfinite(config.excess_delay_seconds) ||
+        !(config.cutoff > 0.) || !std::isfinite(config.cutoff) ||
+        !long_tone_count_supported(config.tone_positions) ||
+        (config.whiten_reference && !config.row_reference) ||
+        (config.partial_cutoff && (!std::isfinite(*config.partial_cutoff) || !(*config.partial_cutoff > 0.))) ||
+        config.coherent_segment_blocks == 0 ||
+        config.covariance_lags > matrix_fsk::CovarianceModel::maximum_supported_lag)
+        throw std::invalid_argument("Invalid Matrix FSK long receiver geometry or cutoff.");
+    state_ = std::make_unique<State>(config);
+}
+
+LongReceiver::~LongReceiver() = default;
+
+LongIngest LongReceiver::push(std::span<const Sample> samples) {
+    return state_->ingest(samples, samples.size(), false);
+}
+
+LongIngest LongReceiver::push_missing(std::size_t samples) { return state_->ingest({}, samples, true); }
+
+std::size_t LongReceiver::buffered_samples() const { return state_->fill; }
+
+void render_long_fsk_block(std::uint64_t ordinal, std::uint64_t key, int word,
+                          std::span<Sample> output, std::size_t tone_positions) {
+    if (output.size() != nsamples || word < -1 || word >= words || !long_tone_count_supported(tone_positions))
+        throw std::invalid_argument("Invalid Matrix FSK waveform block.");
+    std::fill(output.begin(), output.end(), Sample{});
+    if (word >= 0) transmit(output, 0, long_schedule(ordinal, key, tone_positions), word,
+                            mm::db(nsamples), false, format_phase, 0.);
+}
+
+bool check_long_fsk_oracles() {
+    if (!check_soft_row_reference() || !check_soft_covariance_history() || !check_soft_robust_row_reference()) return false;
+    LongReceiverConfig config;
+    config.first_ordinal = (std::uint64_t{1} << 32) + 37;
+    config.row_reference = false;
+    const Schedule schedule(config.first_ordinal, config.key);
+    mm::Rng rng(0x9766a37403fb5fd9ULL);
+    auto samples = noise(nsamples + 2 * pad, rng);
+    transmit(samples, pad + 42, schedule, format_word, 32., false, format_phase, 0.);
+    const FloatPlan plan(nfft);
+    const matrix_fsk::CovarianceModel model(config.tone_seconds, 1. / config.tone_seconds,
+        config.doppler_width_hz, config.excess_delay_seconds, positions,
+        diffuse_covariance_lags(config.doppler_width_hz, config.tone_seconds));
+    Best expected;
+    for (int offset : offsets) {
+        SoftWordBank bank;
+        if (!accumulate_soft_words(samples, schedule, plan, model, offset, bank)) return false;
+        auto result = best_soft_word(bank, SoftRoute::Correlated);
+        if (result.score > expected.score) {
+            result.coarse_time = offset;
+            expected = result;
+        }
+    }
+    LongReceiver receiver(config);
+    const auto actual = receiver.push(samples);
+    if (!(actual.consumed == samples.size() && actual.receipt &&
+        actual.receipt->first_ordinal == config.first_ordinal && actual.receipt->candidate_word == expected.word &&
+        actual.receipt->aperture_samples == expected.coarse_time && actual.receipt->score == expected.score &&
+        receiver.buffered_samples() == 2 * pad)) return false;
+
+    config.blocks_per_word = 2;
+    config.search_apertures = false;
+    config.row_reference = true;
+    auto phase_reset = noise(2 * nsamples + 2 * pad, rng);
+    std::array<Sample, nsamples> signal;
+    for (int block = 0; block < 2; ++block) {
+        render_long_fsk_block(config.first_ordinal + block, config.key, format_word, signal);
+        const float amplitude = block == 0 ? .6f : -.6f;
+        for (int i = 0; i < nsamples; ++i)
+            phase_reset[pad + block * nsamples + i] += amplitude * signal[i];
+    }
+    config.evidence = LongEvidence::Coherent;
+    config.cutoff = 14.;
+    LongReceiver whole_phase(config);
+    const auto whole = whole_phase.push(phase_reset);
+    config.evidence = LongEvidence::SegmentedCoherent;
+    config.cutoff = 6.5;
+    LongReceiver segmented(config);
+    const auto partial = segmented.push(std::span(phase_reset).first(nsamples + 2 * pad));
+    const auto combined = segmented.push(std::span(phase_reset).subspan(partial.consumed));
+    if (!(whole.receipt && (whole.receipt->outcome != LongOutcome::Present || whole.receipt->candidate_word != format_word) &&
+        !partial.receipt && combined.receipt && combined.receipt->outcome == LongOutcome::Present &&
+        combined.receipt->candidate_word == format_word)) return false;
+
+    // Only one block in each two-block coherent segment has valid input.
+    // Compare the resulting variance and excess against the two measured sums.
+    config.blocks_per_word = 4;
+    config.coherent_segment_blocks = 2;
+    config.partial_cutoff = config.cutoff;
+    auto interrupted = noise(4 * nsamples + 2 * pad, rng);
+    matrix_fsk::CandidateEvidence reference;
+    const matrix_fsk::CovarianceModel diagonal(config.tone_seconds, 1. / config.tone_seconds,
+        config.doppler_width_hz, config.excess_delay_seconds, positions, 0);
+    for (int block : {0, 2}) {
+        const Schedule valid(config.first_ordinal + block, config.key);
+        transmit(interrupted, pad + block * nsamples, valid, format_word, 42., false, format_phase, 0.);
+        SoftWordBank bank;
+        if (!accumulate_soft_words(std::span(interrupted).subspan(block * nsamples, nsamples + 2 * pad),
+                valid, plan, diagonal, 0, bank, nullptr, 0, 0., nullptr, nullptr, {}, 0., true)) return false;
+        reference.excess += std::norm(bank.flat[format_word]) - tones;
+        reference.variance += tones * (tones - 2. / (positions + 1.));
+    }
+    LongReceiver with_gaps(config);
+    std::size_t consumed = 0;
+    for (const std::size_t gap : {pad + nsamples + 256, pad + 3 * nsamples + 256}) {
+        const auto prefix = with_gaps.push(std::span(interrupted).subspan(consumed, gap - consumed));
+        const auto missing = with_gaps.push_missing(1);
+        if (prefix.consumed != gap - consumed || prefix.receipt || missing.consumed != 1 || missing.receipt) return false;
+        consumed = gap + 1;
+    }
+    const auto resumed = with_gaps.push(std::span(interrupted).subspan(consumed));
+    return resumed.receipt && resumed.receipt->observed_blocks == 2 && resumed.receipt->candidate_word == format_word &&
+        resumed.receipt->outcome == LongOutcome::Present && resumed.receipt->score == reference.standardized();
+}
+
+} // namespace matrix_detector_mockup
 
 #ifdef MATRIX_DETECTOR_MOCKUP
 namespace matrix_detector_mockup {
@@ -1917,10 +2249,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         using Covariance = matrix_fsk::CovarianceModel;
         std::size_t lags = Covariance::default_lag;
         if (!shaped_source && source == TransmissionSource::ModeledReceiver && channel.diffuse_doppler_width_hz > 0.) {
-            // The Gaussian tap correlation is exp(-2) at this separation.
-            const double support = std::ceil(2. / (std::numbers::pi * width * tone_duration_seconds));
-            lags = static_cast<std::size_t>(std::clamp(support, double(Covariance::default_lag),
-                                                              double(Covariance::maximum_supported_lag)));
+            lags = diffuse_covariance_lags(width, tone_duration_seconds);
         }
         if (fixture && fixture->receiver_covariance_lag) {
             lags = *fixture->receiver_covariance_lag;
@@ -2139,7 +2468,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
                 record_cover_word(report.coherent_only, scores.coherent.score > cut.coherent ? scores.coherent.word : -1, expects_data);
             }
         }
-        const int prior_completions = calendar.completions;
+        const auto prior_completions = calendar.completions;
         if (!word) {
             if (!row.detector.word_pending) calendar.unscored();
         } else if (*word >= 0) {
@@ -2266,6 +2595,8 @@ int main(int argc, char** argv) {
         return check_soft_arrival() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--soft-clock-checks")
         return check_soft_clock_arrival() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--long-fsk-oracles")
+        return matrix_detector_mockup::check_long_fsk_oracles() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--timing-unrelated")
         return timing_unrelated(plan, fixtures, other);
     if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--timing-pilot") {
