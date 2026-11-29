@@ -88,11 +88,11 @@ No four-OFF diffuse or HF condition is qualified by these controls. Hardware
 and complete-receiver capacity remain unqualified. The clean timing cases and
 matched union-window timing cases pass the 31-sample component bound; broader
 clock/CFO timing remains open.
-The **HF Typical · 0.5 Hz / 1 ms**, **HF disturbed · 1 Hz / 2 ms**, and
-**HF high-latitude moderate · 10 Hz / 3 ms** points are physical comparison
-conditions. The 10 Hz / 3 ms high-latitude moderate point is now the SSB
-default; the prior 1 Hz / 2 ms entry remains available. FT8 is a protocol, not
-a propagation label; its decoder results do not transfer to Fast. See [channel models](channel-models.md) and the
+The independent Doppler/delay dropdown orders **HF typical 0.5Hz 1ms**,
+**HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. HF common 1Hz 2ms is the
+SSB default. The published 10 Hz / 3 ms high-latitude-moderate comparison
+point is no longer a Fast preset. FT8 is a protocol, not a propagation label;
+its decoder results do not transfer to Fast. See [channel models](channel-models.md) and the
 [diffuse-FSK research record](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md).
 
 All QAM SNR, baud, sensitivity and spread-admission figures in the remainder of
@@ -104,17 +104,16 @@ but do not authorize nonzero-spread QAM after this rule.
 
 Acoustic capacity single-carrier presets transmit public training and recurring
 pilot words; these remain receiver protections for clean acoustic operation.
-Speakers/microphone and Speakers/mic · short default Doppler/delay and
-selective AM to None. IC-7100 SSB defaults to **HF high-latitude moderate ·
-10 Hz / 3 ms** with physical diffuse fading; **HF Typical · 0.5 Hz / 1 ms** and
-**HF disturbed · 1 Hz / 2 ms** remain available. The diffuse-fading choice adds
-no synthetic AM percentage. Other
-nonzero percentage-based selective-AM controls remain unsupported pending a
-defined propagation model. At the 20 dB IC-7100 SSB default with 10 Hz / 3 ms
-diffuse bounds, 100 ppm, 0.5 degree phase assumptions and zero RF shift, the
-earlier partial-Gram calculation selected 4-62.5spacing_6.25rate-FSK with J=2,
+Speakers/microphone and Speakers/mic · short default to **None 0Hz 0ms** for
+Doppler/delay and **None** for selective AM. IC-7100 SSB defaults to
+**HF common 1Hz 2ms** with selective AM set to **None**. The separate
+selective-AM dropdown retains its existing None, slow, fast and Each percentage
+choices. In the historical calculation at the then-current
+20 dB IC-7100 SSB default with 10 Hz / 3 ms diffuse bounds, 100 ppm, 0.5 degree
+phase assumptions and zero RF shift, the earlier partial-Gram calculation
+selected 4-62.5spacing_6.25rate-FSK with J=2,
 rank 10, R≈0.783 and C≈0.100. An earlier shared-reference Auto calculation
-selected 16-62.5spacing_6.25rate-FSK with J=1/rank 6 at RF 0 and 30 MHz. The
+selected 16-62.5spacing_6.25rate-FSK with J=1/rank 6 at RF 0 and 30 MHz.
 An intermediate work-cap preflight then proposed 4-wide FSK at the RF 30 MHz,
 48 kHz point, but the final frozen cap rejects that tuple before PCM. Neither
 calculation establishes admitted RF30 reception. The

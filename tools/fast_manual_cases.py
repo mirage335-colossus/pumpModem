@@ -40,6 +40,8 @@ SHIFT_OSCILLATORS = {
 SPREAD = {
     "off": "none",
     "none": "none",
+    "none 0hz 0ms": "none",
+    "none - 0 hz 0 ms": "none",
     "none — 0 hz 0 ms": "none",
     "sub9 best 0.001hz 0.005ms": "sub9-best",
     "sub9 moderate 0.005hz 0.05ms": "sub9-moderate",

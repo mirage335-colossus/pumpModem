@@ -213,8 +213,8 @@ The compatibility executable was
 `2fd5c290692137a5d098209e4ca3bfb77f09f5ee1509265d65cb833137a138ee`.
 The earlier 20 dB SSB Auto result selected 16 tones at 62.5 Hz spacing under
 the previous 1 Hz / 2 ms declaration and local 16 kHz floor; retain it as
-historical. The current 20 dB default is HF high-latitude moderate, 10 Hz /
-3 ms. An earlier shared-reference pure check selected 16 tones at 62.5 Hz
+historical. The current 20 dB default is HF common 1Hz 2ms. An earlier
+shared-reference pure check selected 16 tones at 62.5 Hz
 spacing at RF 0 and 30 MHz; it was not complete preflight or reception evidence
 and is superseded by the bounded work policy below. A rejected configuration is
 an engineering support decision, not a proof of physical impossibility.
@@ -244,8 +244,9 @@ Preserve the earlier 29.5-second overrun on the old implementation as a
 separate failure: runtime context was not controlled, so this is not a matched
 capacity comparison. The original seven-second failure remains prioritized by
 receiver design. The current `xvfb-run -a build/dev/test_gui_fast` check passes
-with the fresh 10 Hz / 3 ms SSB default and saved old 1 Hz / 2 ms draft
-restoration. Its log and binary/source identity are in
+with the then-current 10 Hz / 3 ms SSB preset and saved 1 Hz / 2 ms draft
+restoration. This historical check predates removal of that preset. Its log and
+binary/source identity are in
 `local-evidence/fast-gui-hf-high-default-check.txt` and
 `local-evidence/fast-adjacent-knot-hf-default-hashes.txt`. This GUI unit result is separate from the earlier live failure above; the
 latest full GUI run passes below.
@@ -743,11 +744,13 @@ Auto-preset and idle-monitor assumptions. These outcomes are kept distinct from
 the focused unit and FLTK smoke results; GUI live transfer and the full CLI
 group remain unresolved.
 
-The visible channel names are **HF Typical · 0.5 Hz / 1 ms**,
-**HF disturbed · 1 Hz / 2 ms**, and **HF high-latitude moderate · 10 Hz / 3 ms**.
-The high-latitude-moderate point is now the SSB default; the former 1 Hz / 2 ms
-default remains available. **Diffuse channel fading** adds no independent
-percentage AM. Acoustic defaults remain None/off with existing acoustic
+The current Fast Doppler/delay dropdown orders **HF typical 0.5Hz 1ms**,
+**HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. HF common 1Hz 2ms is the
+SSB default. The published high-latitude-moderate 10 Hz / 3 ms point was
+removed from the Fast presets on 29 November 2026. Earlier trial results at
+that point remain limited to their recorded input, geometry and execution
+scope. Selective AM is a separate dropdown, starts at **None** for SSB and
+retains its slow, fast and Each percentage choices. Acoustic defaults remain None/off with existing acoustic
 protections and the short-message duration objective. The FT8 paper's 10 Hz /
 3 ms point remains only a physical comparison condition, not a Fast sensitivity
 guarantee or a representation of all FT8-tested conditions. The existing
@@ -773,11 +776,10 @@ sources are under `_appraisal/algorithms-fastModem/`; the
 and [marker-null experiments](../_ref/algorithms-fastModem/fast-marker-null-screen.md)
 retain assumptions, literature, failed alternatives and provenance.
 
-Fast now exposes the existing HF Typical Gaussian model and the published
-FT8 disturbed midlatitude test point, 1 Hz (2σ) / 2 ms. Acoustic profiles default
-to no declared spread or extra selective AM; SSB defaults to that FT8 test
-point, whose multipath supplies fading without an unrelated synthetic AM
-percentage. Shared admission checks apply to all channel profiles. The GUI
+At the time of this investigation, Fast exposed the HF typical 0.5Hz 1ms and
+HF common 1Hz 2ms Gaussian models. Acoustic profiles defaulted to no declared
+spread or extra selective AM; SSB defaulted to HF common 1Hz 2ms. Shared
+admission checks apply to all channel profiles. The GUI
 shows the resolved OFDM choice in Modem details and makes **Sim / live** a
 Developer-mode tab. Both receiver sink APIs enter the same native dispatcher.
 

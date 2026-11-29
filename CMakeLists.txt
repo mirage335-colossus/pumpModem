@@ -356,6 +356,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_include_directories(test_fast_fsk_schedule_contract PRIVATE src)
   target_link_libraries(test_fast_fsk_schedule_contract PRIVATE datapump_fast datapump)
   add_test(NAME fast_fsk_schedule_contract COMMAND test_fast_fsk_schedule_contract)
+  # Spread compatibility matrices are appraisals run explicitly when requested.
   add_executable(test_fast_fsk_compatibility
     _appraisal/algorithms-fastModem/fast_fsk_compatibility.cpp)
   add_executable(test_fast_fsk_acquisition_prefix_contract
@@ -425,8 +426,6 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   set_tests_properties(fast_coherent_clock_interval PROPERTIES TIMEOUT 30)
   target_include_directories(test_fast_fsk_compatibility PRIVATE src)
   target_link_libraries(test_fast_fsk_compatibility PRIVATE datapump_fast datapump)
-  add_test(NAME fast_fsk_compatibility COMMAND test_fast_fsk_compatibility)
-  set_tests_properties(fast_fsk_compatibility PROPERTIES TIMEOUT 120)
   add_executable(test_fast_resampler_certificate
     _appraisal/algorithms-fastModem/fast_resampler_certificate.cpp)
   target_link_libraries(test_fast_resampler_certificate PRIVATE datapump)

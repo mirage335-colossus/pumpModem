@@ -498,6 +498,17 @@ component checks. Keep their contracts distinct from Robust performance
 estimation. Documentation edits need proportionate link and consistency checks,
 not modem benchmarks.
 
+### Fast modem
+
+Normal Fast tests assure functionality across supported configurations, using
+explicit fixtures where needed. Configuration admission and rejection checks
+may validate declarations before generating channel samples. Dedicated
+performance testing of Doppler/delay spread, selective AM, or modulation
+against spread levels requires an explicit user request. The standalone
+`test_fast_fsk_compatibility` executable is an appraisal and is not part of
+default CTest groups. Its no-argument run sweeps FSK modes against spread
+levels, so build and run it only after that explicit request.
+
 ### CI package downloads
 
 Container jobs use [`tools/ci-apt.sh`](../tools/ci-apt.sh) for their Debian/Ubuntu

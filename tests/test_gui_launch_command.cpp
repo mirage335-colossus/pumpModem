@@ -368,6 +368,10 @@ void parsing_and_formatting() {
         auto model=settings;model.spread_preset=spread.id;model.selective_perturbation="fast-25";
         check(launch_command::parse(launch_command::format(model))==model,"spread and perturbation must round-trip");
     }
+    check(datapump::tuning::parse_spread_preset("none").name=="None 0Hz 0ms",
+          "No-spread selection must use the compact display label");
+    for(const auto* label:{"None 0Hz 0ms","None — 0 Hz 0 ms","None - 0 Hz 0 ms"})
+        check(datapump::tuning::parse_spread_preset(label).id=="none","no-spread labels must import as none");
     const auto historical_hf=datapump::tuning::parse_spread_preset("hf-moderate");
     const auto midlatitude=datapump::tuning::parse_spread_preset("hf-midlatitude-moderate");
     check(historical_hf.delay_ms==6&&historical_hf.doppler_hz==10&&historical_hf.default_perturbation&&

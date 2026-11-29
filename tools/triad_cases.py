@@ -120,6 +120,8 @@ def _parse_value(name: str, raw: str, line: int) -> tuple[object, list[str]]:
         return preset, [option, preset]
     if name == "Doppler/delay spread":
         spreads = {
+            "none 0hz 0ms": "none",
+            "none - 0 hz 0 ms": "none",
             "none — 0 hz 0 ms": "none",
             "sub9 best 0.001hz 0.005ms": "sub9-best",
             "sub9 moderate 0.005hz 0.05ms": "sub9-moderate",

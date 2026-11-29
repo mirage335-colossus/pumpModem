@@ -118,14 +118,16 @@ receiver-input units: link power and path loss set the equivalent received level
 relative to independent receiver noise. Noise is added at the simulated receiver
 boundary after propagation. These values do not attenuate audio-DAC playback or
 change a physical receiver's gain.
-HF Typical (0.5 Hz / 1 ms) and FT8 tested disturbed mid-latitude (1 Hz / 2 ms)
-select the Gaussian two-path fading model. Gaussian receiver admission and
-simulation band checks both reserve ±3B for spectral tails, where B = 2σ.
-FT8 channel fading indicates that this multipath already supplies the fading;
-it adds no independent synthetic selective-AM percentage. The percentage
-controls remain available as additional stresses and have no calibrated FT8
-equivalent. Other waveform and profile declarations are validated by the same
-profile-specific receiver bounds.
+The independent Doppler/delay dropdown declares expected diffuse spread and
+receiver bounds. In software Simulation it selects a corresponding simplified
+channel model and bounds. Its presets are ordered **HF typical 0.5Hz 1ms**,
+**HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. Typical and common select
+the Gaussian two-path fading model. Gaussian receiver admission and simulation
+band checks reserve ±3B for spectral tails, where B = 2σ. The separate
+selective-AM dropdown starts at **None** for IC-7100 SSB and retains its
+existing None, slow, fast and Each percentage choices. Other waveform and
+profile declarations are validated by the same profile-specific receiver
+bounds.
 
 Profile and waveform changes revalidate the retained receiver declarations.
 Invalid receiver declarations keep their fields editable but block new listening,

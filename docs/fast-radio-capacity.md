@@ -35,10 +35,12 @@ group, with expected canonical counts 448/606/896/1792 and nominal throughput
 quiet groups takes 22.4 s; the 24.96 s anchor leaves 7.04 s inside the
 unchanged 32 s physical guard. Alarm dimensions are N=3220 normally and
 N=5004 for M=64. These are not diffuse HF or hardware qualification. SSB now
-defaults to **HF high-latitude moderate · 10 Hz / 3 ms** with
-diffuse fading; **HF disturbed · 1 Hz / 2 ms** and **HF Typical · 0.5 Hz / 1 ms**
-remain selectable. These are physical comparison conditions, not promises of
-communication success. FT8 is a protocol, not a channel label, and its decoder
+defaults to **HF common 1Hz 2ms** with selective AM set to **None**. The
+independent Doppler/delay dropdown orders **HF typical 0.5Hz 1ms**, **HF common
+1Hz 2ms**, then **HF moderate 10Hz 6ms**. These are physical comparison
+conditions, not promises of communication success. The published
+high-latitude-moderate 10 Hz / 3 ms point is no longer a Fast preset. FT8 is a
+protocol, not a channel label, and its decoder
 results do not qualify this modem. See [channel models](channel-models.md) and the
 [diffuse-FSK research record](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md).
 
@@ -49,9 +51,10 @@ conditions. The compatibility calculation uses the actual native finite
 projector and its input-conversion response; its detailed assumptions and
 certificates are recorded in the
 [native FSK compatibility note](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
-At the 20 dB SSB default under 10 Hz / 3 ms diffuse bounds, 100 ppm, 0.5 degree
-phase uncertainty and zero RF shift, the earlier partial-Gram calculation
-selected 4-wide FSK with J=2/rank 10 and R≈0.783/C≈0.100. The earlier
+In the historical calculation at the then-current 20 dB SSB default under
+10 Hz / 3 ms diffuse bounds, 100 ppm, 0.5 degree phase uncertainty and zero RF
+shift, the partial-Gram calculation selected 4-wide FSK with J=2/rank 10 and
+R≈0.783/C≈0.100. The earlier
 shared-reference Auto calculation selected 16-62.5spacing_6.25rate-FSK with
 J=1/rank 6 at RF 0 and 30 MHz. An intermediate work-cap preflight proposed 4-wide at the RF 30 MHz,
 48 kHz point, but the final frozen cap rejects that tuple before PCM. The old

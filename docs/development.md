@@ -436,6 +436,8 @@ frontend services.
 A Robust architecture or protocol change does not change their compatibility
 contracts. Keep shared UI and audio changes covered by the applicable frontend
 and hardware-independent checks in [building.md](building.md#testing-stages).
+Follow the [Fast testing scope](building.md#fast-modem) for functional checks
+and explicitly requested channel appraisals.
 
 ## Simulation and precision
 

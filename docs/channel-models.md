@@ -28,15 +28,18 @@ assembles its own waveform, channel effects and receiver. It preserves delayed a
 filter-decay tails and supplies a quiet interval for Fast completion. Simulation
 runs entirely in software.
 
-Fast exposes physical channel points **HF Typical · 0.5 Hz / 1 ms**,
-**HF disturbed · 1 Hz / 2 ms**, and **HF high-latitude moderate · 10 Hz / 3 ms**.
-The first two are ITU-R F.1487 mid-latitude examples. The 10 Hz / 3 ms
-selection is the published high-latitude-moderate FT8 comparison point:
-the Doppler width is B = 2σ and delay is the stated differential delay. The
-labels describe example conditions, not a complete channel distribution or
-reception guarantee. The high-latitude condition is now the IC-7100 SSB default;
-the earlier 1 Hz / 2 ms setting remains selectable. FT8 is a protocol and waveform, not an atmospheric
-condition; its measured rows remain comparison evidence in the
+Fast channel labels use the compact `label #Hz #ms` format to preserve GUI
+space. Fast's independent Doppler/delay dropdown lists **HF typical 0.5Hz 1ms**,
+**HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. Typical and
+common are ITU-R F.1487 mid-latitude examples. This dropdown declares expected
+diffuse spread and receiver bounds. Fast Simulation uses the selected values
+in its simplified two-ray model.
+The published high-latitude-moderate FT8 comparison point at 10 Hz / 3 ms is no
+longer a Fast preset. Its Doppler width was B = 2σ and delay was the stated
+differential delay. These labels describe example conditions, not a complete
+channel distribution or reception guarantee. The IC-7100 SSB default is now
+HF common 1Hz 2ms. FT8 is a protocol and waveform, not an atmospheric
+condition; its historical measured rows remain comparison evidence in the
 [research synthesis](../_ref/algorithms-fastModem/fast-channel-defaults-2026-11.md)
 and [diffuse-FSK policy](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md).
 
@@ -50,7 +53,8 @@ roundtrips for all seven modes through both receiver APIs, three strict clean
 timing controls, and public/keyed source-codec controls. Seed-461 stationary,
 interior white/colored, and terminal-noise-rise controls also completed on
 actual quiet, while the weak sections retained errors/erasures. These remain
-scoped results. Two earlier default-point simulated FSK trials recovered
+scoped results. Two earlier simulated FSK trials at the then-current default
+point recovered
 exact text and physical quiet at RF 0 and 30 MHz under 10 Hz / 3 ms, but used
 the prior 16-wide geometry; the 30 MHz case incurred a 76.944-second receiver
 push and is not real-time. They do not qualify the current 4-wide Auto
@@ -76,7 +80,10 @@ the original failure are retained in the
 Nonzero spread may not be used to enable or test existing QAM,
 phase, amplitude or OFDM waveforms. Nonzero synthetic selective-AM percentages also lack a defined
 compatible propagation bandwidth and remain unsupported pending that model.
-The physical diffuse-fading selection adds no extra AM percentage.
+The selective-AM dropdown is independent of Doppler/delay. Its existing None,
+slow, fast and Each percentage choices retain their behavior. Diffuse channel
+effects are specified by the Doppler/delay selection, and the initial SSB
+selective-AM value is None.
 
 The required FSK choices all use 6.25 baud: 256, 64, 16 or 4 tones at 6.25 Hz
 spacing, and 64, 16 or 4 tones at 62.5 Hz spacing. The wider 64-tone choice

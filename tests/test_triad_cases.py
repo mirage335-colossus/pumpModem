@@ -192,6 +192,16 @@ class TriadCasesTests(unittest.TestCase):
             self.assertEqual(args[args.index("--spread-preset") + 1], preset)
         self.assertEqual(current["configuration_hash"], previous["configuration_hash"])
 
+    def test_compact_and_previous_zero_spread_labels_normalize_to_none(self):
+        labels = ("None 0Hz 0ms", "None - 0 Hz 0 ms", "None — 0 Hz 0 ms")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "manual.md"
+            path.write_text("\n".join(FIXTURE.replace("Sub9 best 0.001Hz 0.005ms", label, 1)
+                                      for label in labels), encoding="utf-8")
+            parsed = load_cases(path)["cases"]
+        self.assertEqual([case["fields"]["Doppler/delay spread"] for case in parsed],
+                         ["none", "none", "none"])
+
     def test_unknown_duplicate_and_invalid_values_fail_with_line_numbers(self):
         original = FIXTURE
         mutations = (

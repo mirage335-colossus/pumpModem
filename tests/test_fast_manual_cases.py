@@ -62,6 +62,15 @@ class FastManualCaseParserTests(unittest.TestCase):
         self.assertTrue(all(row["encryption"] and row["selective_slow_depth"] == row["selective_fast_depth"] == .65
                             for row in parsed))
 
+    def test_compact_and_previous_zero_spread_labels_are_accepted(self):
+        labels = ("None 0Hz 0ms", "None - 0 Hz 0 ms", "None — 0 Hz 0 ms")
+        for label in labels:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "cases.md"
+                path.write_text(HF.replace("HF worst 30Hz 7ms", label, 1), encoding="utf-8")
+                parsed = cases.load_cases(path)
+            self.assertEqual(parsed[0]["spread"], "none")
+
     def test_duplicate_field_is_rejected(self):
         text = HF.replace("130 dB\tPath loss", "130 dB\tTransmit Power", 1)
         with tempfile.TemporaryDirectory() as temp:

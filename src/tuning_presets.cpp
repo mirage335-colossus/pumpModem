@@ -18,7 +18,7 @@ constexpr std::array oscillator_models{
     OscillatorPreset{"gpsdo-tcxo","GPSDO: TCXO (no oven)",.0001,.05},
     OscillatorPreset{"gpsdo-ocxo","GPSDO: OCXO",.0001,.005}};
 constexpr std::array spread_models{
-    SpreadPreset{"none","None — 0 Hz 0 ms",0,0,false},
+    SpreadPreset{"none","None 0Hz 0ms",0,0,false},
     SpreadPreset{"sub9-best","Sub9 best 0.001Hz 0.005ms",.005,.001,false},
     SpreadPreset{"sub9-moderate","Sub9 moderate 0.005Hz 0.05ms",.05,.005,false},
     SpreadPreset{"sub9-worst","Sub9 worst 0.05Hz 5ms",5,.05,false},
@@ -54,6 +54,7 @@ OscillatorPreset parse_oscillator_preset(std::string_view name) {
 std::span<const SpreadPreset> spread_presets(){return spread_models;}
 SpreadPreset parse_spread_preset(std::string_view name) {
     auto wanted=normalized(name);
+    if(wanted==normalized("None — 0 Hz 0 ms") || wanted==normalized("None - 0 Hz 0 ms"))wanted="none";
     if(wanted==normalized("HF midlatitude moderate 0.5 Hz 1 ms"))wanted="hf-midlatitude-moderate";
     for(const auto& preset:spread_models)
         if(normalized(preset.id)==wanted || normalized(preset.name)==wanted)return preset;

@@ -36,6 +36,9 @@ constexpr std::array declaration_choices{F::fast_sim_baseband_oscillator,F::fast
     F::fast_sim_spread,F::fast_sim_selective};
 constexpr std::array declaration_numbers{F::fast_sim_margin,F::fast_sim_shift_hz};
 constexpr std::array simulation_budget_fields{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise};
+// Fast's midlatitude Gaussian-ray preset uses a full 2-sigma Doppler width.
+constexpr tuning::SpreadPreset hf_common_spread{"ft8-disturbed","HF common 1Hz 2ms",2.,1.,false,
+    tuning::SpreadPreset::DopplerLaw::gaussian_rays};
 
 std::string number(double value,int precision=1) {
     std::ostringstream out;out<<std::fixed<<std::setprecision(precision)<<value;return out.str();
@@ -166,13 +169,12 @@ struct Controller::Impl {
             {"off","Off · no oscillator error"});
         f(F::fast_sim_shift_oscillator).options.insert(f(F::fast_sim_shift_oscillator).options.begin(),
             {"baseband-clock","Same Baseband reference"});
-        for(const auto& preset:tuning::spread_presets())
-            f(F::fast_sim_spread).options.push_back({std::string(preset.id),
-                preset.id=="hf-midlatitude-moderate"?"HF Typical · 0.5 Hz / 1 ms":std::string(preset.name)});
-        f(F::fast_sim_spread).options.push_back({"hf-highlatitude-moderate","HF high-latitude moderate · 10 Hz / 3 ms"});
-        f(F::fast_sim_spread).options.push_back({"ft8-disturbed","HF disturbed · 1 Hz / 2 ms"});
+        for(const auto& preset:tuning::spread_presets()) {
+            f(F::fast_sim_spread).options.push_back({std::string(preset.id),std::string(preset.name)});
+            if(preset.id=="hf-midlatitude-moderate")
+                f(F::fast_sim_spread).options.push_back({std::string(hf_common_spread.id),std::string(hf_common_spread.name)});
+        }
         f(F::fast_sim_selective).options.push_back({"off","None"});
-        f(F::fast_sim_selective).options.push_back({"ft8","Diffuse channel fading"});
         for(const auto* kind:{"slow","fast","each"}) for(const auto depth:{1,5,10,25,65}) {
             const std::string prefix=kind;
             f(F::fast_sim_selective).options.push_back({prefix+"-"+std::to_string(depth),
@@ -321,7 +323,7 @@ struct Controller::Impl {
         const bool radio=channel==fast::Channel::ssb;
         const bool acoustic_short=channel==fast::Channel::acoustic_short;
         const DeclarationDraft initial{{"crystal",radio||acoustic_short?"ic-7100":"crystal",
-            radio?"hf-highlatitude-moderate":"none",radio?"ft8":"off"},{"1","0"}};
+            std::string(radio?hf_common_spread.id:"none"),"off"},{"1","0"}};
         const auto& draft=retained==declarations.end()?initial:retained->second;
         for(std::size_t i=0;i<declaration_choices.size();++i)
             f(declaration_choices[i]).selected=draft.choices[i];
@@ -603,28 +605,14 @@ struct Controller::Impl {
         value.shift_ppm=value.shared_reference?baseband.clock_error_ppm:shift.clock_error_ppm;
         value.shift_phase_rad_sqrt_s=value.shared_reference?0.:
             shift.phase_noise_degrees_per_sqrt_second*std::numbers::pi/180.;
-        // These Fast-local physical points share the Gaussian diffuse-ray
-        // law, with the listed Doppler width interpreted as 2 sigma.
         const auto spread_id=f(F::fast_sim_spread).selected;
-        const auto spread=spread_id=="ft8-disturbed"?
-            tuning::SpreadPreset{"ft8-disturbed","HF disturbed",2.,1.,false,
-                tuning::SpreadPreset::DopplerLaw::gaussian_rays}:
-            spread_id=="hf-highlatitude-moderate"?
-                tuning::SpreadPreset{"hf-highlatitude-moderate","HF high-latitude moderate",3.,10.,false,
-                    tuning::SpreadPreset::DopplerLaw::gaussian_rays}:
-                tuning::parse_spread_preset(spread_id);
+        const auto spread=spread_id==hf_common_spread.id?hf_common_spread:tuning::parse_spread_preset(spread_id);
         value.delay_ms=spread.delay_ms;value.doppler_hz=spread.doppler_hz;
         value.spread_evolution=spread.doppler_law==tuning::SpreadPreset::DopplerLaw::gaussian_rays?
             fast::SpreadEvolution::gaussian:fast::SpreadEvolution::fixed;
         value.selective_slow_depth=0;value.selective_fast_depth=0;
         const auto selective=f(F::fast_sim_selective).selected;
-        if(selective=="ft8") {
-            // Frequency-selective fading is already produced by the two
-            // Gaussian paths. A separate synthetic AM percentage is not part
-            // of the configured diffuse-channel model.
-            if(value.spread_evolution!=fast::SpreadEvolution::gaussian||value.delay_ms<=0.)
-                throw Error("Diffuse channel fading requires HF Typical, HF disturbed, or HF high-latitude moderate Doppler / delay spread");
-        } else if(selective!="off") {
+        if(selective!="off") {
             const auto dash=selective.find('-');if(dash==std::string::npos)throw Error("Unknown selective AM option");
             const auto depth=std::stod(selective.substr(dash+1))/100.;
             if(selective.starts_with("slow-")||selective.starts_with("each-"))value.selective_slow_depth=depth;

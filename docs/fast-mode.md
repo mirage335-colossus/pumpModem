@@ -88,21 +88,27 @@ profile in Live mode; they do not inject synthetic effects into the audio.
 Simulation sends the Console message or file through the native Fast sampled
 channel and receiver entirely in software, without opening hardware audio.
 Its results are labeled separately from live audio.
+Normal Fast tests cover functionality across supported configurations, using
+explicit fixtures where appropriate. Dedicated performance studies of
+Doppler/delay spread, selective AM, or modulation versus spread require an
+explicit user request. See [Fast testing scope](building.md#fast-modem).
 
 The compact Console row declares baseband and shift oscillators, Doppler and
 delay spread, selective AM, receiver search margin, and RF shift coordinate.
 The initial **Speakers / microphone** and **Speakers / mic · short** declarations
-select **None** for Doppler/delay and selective AM. Acoustic equalization,
+select **None 0Hz 0ms** for Doppler/delay and **None** for selective AM. Acoustic equalization,
 synchronization and other receiver concessions remain enabled. **IC-7100 SSB**
-starts at **HF high-latitude moderate · 10 Hz / 3 ms** with physical diffuse
-fading. **HF Typical · 0.5 Hz / 1 ms** and the earlier
-**HF disturbed · 1 Hz / 2 ms** remain available. These are named comparison
-conditions, not complete channel distributions or guarantees. The QEX paper
-also reports a 0.66 no-AP decoder plateau at 10 Hz / 3 ms; this is not a Fast
-receiver sensitivity claim. FT8 is a protocol and waveform, not an atmospheric
-condition. The physical diffuse-fading selection adds no separate AM percentage. Nonzero
-synthetic slow, fast and Each selective-AM percentages remain unsupported
-because they do not define a propagation bandwidth. Each profile retains its
+starts at **HF common 1Hz 2ms** with selective AM set to **None**. The independent
+Doppler/delay dropdown orders **HF typical 0.5Hz 1ms**, **HF common 1Hz 2ms**,
+then **HF moderate 10Hz 6ms**. It declares the expected diffuse spread and
+receiver bounds. Software Simulation uses a corresponding simplified channel
+model and bounds. These are named conditions, not complete channel
+distributions or guarantees. The QEX paper also reports a
+0.66 no-AP decoder plateau at its 10 Hz / 3 ms point; this is not a Fast
+receiver sensitivity claim, and that point is no longer a Fast preset. FT8 is
+a protocol and waveform, not an atmospheric condition. Selective AM remains a
+separate control with its existing **None**, slow, fast and Each percentage
+choices. Each profile retains its
 own declaration draft. See the [channel-model guide](channel-models.md) and
 [diffuse-FSK policy](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md).
 
@@ -237,9 +243,10 @@ overran at 7.09573 seconds after all 439,289 samples were delivered, with no
 completed text. That is historical failure evidence, superseded for current GUI
 functional status by the latest full `gui_fast_live` pass described below. The
 old implementation's 29.5-second overrun is a separate, uncontrolled failure
-and not a matched capacity comparison. The latest GUI isolation unit passes
-with the fresh 10 Hz / 3 ms SSB default and restoration of the saved 1 Hz / 2 ms
-draft. The mathematical
+and not a matched capacity comparison. The latest GUI isolation unit passed
+with the then-current 10 Hz / 3 ms SSB preset and restoration of the saved
+1 Hz / 2 ms draft. This historical GUI check predates removal of that preset.
+The mathematical
 derivation and receipts are in the
 [native FSK compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
 Earlier sparse-path and high-rate spread results remain historical research only.

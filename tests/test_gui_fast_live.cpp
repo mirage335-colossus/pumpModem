@@ -653,6 +653,9 @@ void application_loopback() {
     Application app(Launch{});
     app.enable_service_completions(true);
     app.toggle(F::developer_mode,true);
+    app.select(F::fast_profile,"acoustic-short");
+    app.select(F::fast_sim_spread,"none");
+    app.select(F::fast_sim_selective,"off");
     app.edit(F::fast_device,"fixture");
     app.start();
     const auto pump=[&] {app.tick();std::this_thread::sleep_for(5ms);};
@@ -810,29 +813,8 @@ void application_loopback() {
                     app.bitmap(waterfall).title.find("Live RX")!=std::string::npos;},
          "Fast plots stopped advancing when switching Application tabs",10s);
 
-    // Additional synthetic AM has no qualified fading model. Apply that
-    // rejection first so the later Gaussian-spread edit cannot queue a valid
-    // intermediate Auto preset; the admitted monitor must remain untouched.
-    const auto spread_opens=fixture::capture_opens.load();
-    const auto spread_samples=fixture::capture_samples.load();
-    app.select_page(ui::Page::fast_simulation);
-    app.select(F::fast_sim_selective,"each-65");
-    app.select(F::fast_sim_spread,"ft8-disturbed");
-    const auto spread_error=app.field(F::fast_sim_status).text;
-    check(spread_error.starts_with("Fast diffuse channel selective amplitude modulation needs "),
-          "Unsupported synthetic fading did not retain the native Auto diagnostic");
-    app.select_page(ui::Page::console);
-    wait([&]{return fixture::capture_active==1&&fixture::capture_opens==spread_opens&&
-                    fixture::capture_samples>spread_samples&&
-                    app.field(F::fast_sim_status).text==spread_error;},
-         "Unsupported fading settings started a receiver or discarded the admitted capture",5s);
-    check_monitor(fixture::capture_active==1&&fixture::capture_opens==spread_opens&&!fixture::capture_overlap&&
-          !app.enabled(C::fast_transmit)&&!app.enabled(C::fast_listen),
-          "Unsupported fading settings did not preserve the active receiver and block new starts",spread_opens);
-
-    // A manually selected rate remains a draft while the declared spread is
-    // invalid; clearing spread admits the draft and each receiver restart is
-    // allowed to complete before the next declaration change.
+    // Exercise an ordinary manual-rate edit and automatic-rate restoration
+    // with the explicit clean receiver configuration selected above.
     const auto valid_snr=app.field(F::fast_expected_snr).selected;
     const auto waveform_opens=fixture::capture_opens.load();
     const auto waveform_samples=fixture::capture_samples.load();
@@ -842,22 +824,14 @@ void application_loopback() {
     app.select(F::fast_symbol_rate,"sc:125");
     check_monitor(app.field(F::fast_symbol_rate).selected=="sc:125"&&
           app.field(F::fast_expected_snr).selected=="manual"&&
-          app.field(F::fast_status).text.starts_with("Fast QAM and OFDM are not qualified for a diffuse channel")&&
-          !app.enabled(C::fast_transmit)&&!app.enabled(C::fast_listen),
-          "Unsupported manual timing did not retain its draft and block new starts",waveform_opens);
+          app.enabled(C::fast_transmit),
+          "A valid manual-rate selection did not remain available",waveform_opens);
     app.select_page(ui::Page::console);
-    wait([&]{return fixture::capture_samples>waveform_samples&&app.bitmap(waterfall).revision>waveform_plot;},
-         "Unsupported manual timing stopped existing PCM or waterfall updates",3s);
-    check_monitor(fixture::capture_active==1&&fixture::capture_opens==waveform_opens&&!fixture::capture_overlap,
-          "Invalid spread/rate drafts discarded or reopened the valid monitor",waveform_opens);
-    app.select_page(ui::Page::fast_simulation);
-    app.select(F::fast_sim_spread,"none");
-    app.select(F::fast_sim_selective,"off");
-    app.select_page(ui::Page::console);
-    const auto clean_rate_samples=fixture::capture_samples.load();
     wait([&]{return fixture::capture_active==1&&fixture::capture_opens==waveform_opens+1&&
-                    fixture::capture_samples>clean_rate_samples;},
-         "Clearing invalid spread did not restart the admitted manual-rate receiver",5s);
+                    fixture::capture_samples>waveform_samples&&app.bitmap(waterfall).revision>waveform_plot;},
+         "Manual-rate selection did not restart and continue the live monitor",5s);
+    check_monitor(fixture::capture_active==1&&fixture::capture_opens==waveform_opens+1&&!fixture::capture_overlap,
+          "Manual-rate selection did not preserve serial audio ownership",waveform_opens+1);
     app.select(F::fast_expected_snr,valid_snr);
     check(app.enabled(C::fast_transmit)&&app.field(F::fast_symbol_rate).selected=="auto",
           "Restoring automatic timing did not re-enable transfers");
