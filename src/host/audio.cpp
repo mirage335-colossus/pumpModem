@@ -32,7 +32,7 @@ struct AudioEndpoint::Impl {
     execution::StopCondition changed;
     std::uint64_t generation=0,next_stream=0,capture_stream=0,input_position=0;
     std::uint32_t rate=0;
-    bool closed=false,capturing=false,input_seen=false,retiring=false;
+    bool closed=false,capturing=false,capture_started=false,input_seen=false,retiring=false;
     std::string failure,playback_failure;
     std::deque<std::vector<float>> capture_queue;
     std::size_t capture_frames=0,event_frames=0;
@@ -86,7 +86,7 @@ void AudioEndpoint::capture_samples(std::uint64_t generation,std::uint64_t strea
     if(!stream || stream>p.next_stream)throw Error("invalid capture stream");
     // Retired subscriptions may still have bounded PCM in flight. Never join
     // their timeline to a new receiver, or interpret the pause as silence.
-    if(!p.capturing || stream!=p.capture_stream)return;
+    if(!p.capturing || !p.capture_started || stream!=p.capture_stream)return;
     try {
         check_pcm(samples);
         if(samples.size()>std::numeric_limits<std::uint64_t>::max()-position)throw Error("host audio position overflow");
@@ -143,25 +143,47 @@ std::vector<AudioEndpoint::Event> AudioEndpoint::take_events() {
     p.event_frames=0;p.changed.notify_all();return result;
 }
 void AudioEndpoint::close(){auto& p=*impl_;std::lock_guard lock(p.mutex);p.closed=true;p.changed.notify_all();}
-void AudioEndpoint::capture(std::uint32_t logical,const audio::CaptureCallback& callback,std::stop_token stop,audio::StreamFormatCallback format,audio::CaptureMonitor monitor,audio::CaptureMonitor fresh_input_monitor) {
+void AudioEndpoint::capture(std::uint32_t logical,const audio::CaptureCallback& callback,std::stop_token stop,audio::StreamFormatCallback format,audio::CaptureMonitor monitor,audio::CaptureMonitor fresh_input_monitor,audio::Options options) {
+    audio::validate_capture_options(options);
+    if(!callback)throw Error("capture callback is required");
+    if(logical<64||logical>120000000)throw Error("invalid logical sample rate");
+    const bool native=options.capture_rate_mode==audio::CaptureRateMode::native;
+    bool started=false;
     auto& p=*impl_;std::uint64_t generation,stream;std::uint32_t rate;
     {
         std::unique_lock lock(p.mutex);
         p.changed.wait(lock,stop,[&]{return p.closed || p.rate!=0;});
         generation=p.generation;p.valid(generation,stop);rate=p.rate;
+        if(native && (rate<options.minimum_hardware_rate || (options.maximum_hardware_rate && rate>options.maximum_hardware_rate)))
+            throw Error("browser audio rate is outside the requested hardware range");
+        if(native)logical=rate;
         if(p.capturing)throw Error("host capture is already in use");
-        p.capturing=true;stream=++p.next_stream;p.capture_stream=stream;
-        p.fresh_input_monitor=std::move(fresh_input_monitor);
+        p.capturing=true;p.capture_started=false;stream=++p.next_stream;p.capture_stream=stream;
         p.input_seen=false;p.input_position=0;p.capture_queue.clear();p.capture_frames=0;
-        p.event({Kind::capture_start,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{}});
+        // Preserve the established logical-mode subscription lifecycle. Native
+        // capture instead defers provider startup until actual-rate preparation.
+        if(!native) {
+            p.event({Kind::capture_start,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{}});
+            p.fresh_input_monitor=std::move(fresh_input_monitor);p.capture_started=started=true;
+        }
     }
-    const auto finish=[&]{std::lock_guard lock(p.mutex);p.capturing=false;p.fresh_input_monitor={};p.capture_queue.clear();p.capture_frames=0;
-        if(!p.closed && p.events.size()<128)p.event({Kind::capture_stop,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{}});
+    const auto finish=[&]{std::lock_guard lock(p.mutex);p.capturing=false;p.capture_started=false;p.fresh_input_monitor={};p.capture_queue.clear();p.capture_frames=0;
+        if(started && !p.closed && p.events.size()<128)p.event({Kind::capture_stop,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{}});
         if(!p.closed)p.retired();};
     try {
+        if(rate<options.minimum_hardware_rate || (options.maximum_hardware_rate && rate>options.maximum_hardware_rate))
+            throw Error("browser audio rate is outside the requested hardware range");
         audio::Resampler converter(rate,logical);std::vector<float> output(std::max<std::size_t>(1,std::min<std::size_t>(4096,logical/20)));
         if(format)format({logical,rate,converter.passband_hz(),converter.workspace_bytes()+output.capacity()*sizeof(float)+max_queue_frames*sizeof(float),
             audio::TimingQuality::unavailable,0,converter.capture_transport()});
+        if(native) {
+            std::lock_guard lock(p.mutex);p.valid(generation,stop);
+            // Receiver preparation and actual-rate admission finish before the
+            // provider can start collecting a bounded queue of input samples.
+            p.event({Kind::capture_start,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{}});
+            p.fresh_input_monitor=std::move(fresh_input_monitor);
+            p.capture_started=started=true;
+        }
         bool more=true;
         auto delivery=execution::Clock::now();
         while(more) {
@@ -215,6 +237,8 @@ void AudioEndpoint::playback(std::uint32_t logical,const audio::PlaybackCallback
         generation=p.generation;p.valid(generation,stop);rate=p.rate;
         if(rate<options.minimum_hardware_rate)
             throw Error("browser audio rate is below the requested minimum hardware rate");
+        if(options.maximum_hardware_rate && rate>options.maximum_hardware_rate)
+            throw Error("browser audio rate is above the requested maximum hardware rate");
         if(p.playback_stream || p.cancelling_stream)throw Error("host playback is in use or awaits a flush acknowledgment");
         stream=++p.next_stream;p.playback_stream=stream;p.sent=p.played=0;p.ready=p.ending=p.drained=false;
         p.scheduled_epoch=0;p.playback_failure.clear();
@@ -281,21 +305,16 @@ std::vector<Device> devices(){return {{"default",default_device_description()}};
 namespace {void device_check(const std::string& id){if(!id.empty()&&id!="default")throw Error("unavailable host audio device");}}
 void capture(std::uint32_t rate,const std::string& id,const CaptureCallback& cb,std::stop_token stop,StreamFormatCallback format){capture(rate,id,cb,stop,std::move(format),{});}
 void capture(std::uint32_t rate,const std::string& id,const CaptureCallback& cb,std::stop_token stop,StreamFormatCallback format,Options options){
-    device_check(id);validate_options(options);
-    if(options.minimum_hardware_rate) {
-        format=[minimum=options.minimum_hardware_rate,notify=std::move(format)](const StreamFormat& value) {
-            if(value.hardware_rate<minimum)throw Error("browser audio rate is below the requested minimum hardware rate");
-            if(notify)notify(value);
-        };
-    }
+    device_check(id);validate_capture_options(options);
+    auto monitor=std::move(options.capture_monitor);
 #ifdef DATAPUMP_AUDIO_ENTROPY_ENABLED
     detail::CaptureEntropyRegistration entropy(id,options.entropy_capture_owner,options.exclusive);
     // Existing observers retain their serialized pre-resampling delivery.
     // Only the supplementary entropy tap runs at fresh host-packet ingress.
-    try {host::audio_endpoint().capture(rate,cb,stop,std::move(format),std::move(options.capture_monitor),entropy.monitor());}
+    try {host::audio_endpoint().capture(rate,cb,stop,std::move(format),std::move(monitor),entropy.monitor(),std::move(options));}
     catch(...) {entropy.failed(std::current_exception());throw;}
 #else
-    host::audio_endpoint().capture(rate,cb,stop,std::move(format),std::move(options.capture_monitor));
+    host::audio_endpoint().capture(rate,cb,stop,std::move(format),std::move(monitor),{},std::move(options));
 #endif
 }
 void playback(std::uint32_t rate,const std::string& id,const PlaybackCallback& cb,std::stop_token stop,StreamFormatCallback format,bool mono){playback(rate,id,cb,stop,std::move(format),output_channels(mono),{});}
@@ -305,5 +324,24 @@ void play(std::span<const float> samples,std::uint32_t rate,const std::string& i
 void play(std::span<const float> samples,std::uint32_t rate,const std::string& id,std::stop_token stop,StreamFormatCallback format,ChannelMode channels){play(samples,rate,id,stop,std::move(format),channels,{});}
 void play(std::span<const float> samples,std::uint32_t rate,const std::string& id,std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options){std::size_t at=0;playback(rate,id,[&](std::span<float> out){const auto n=std::min(out.size(),samples.size()-at);std::copy_n(samples.begin()+static_cast<std::ptrdiff_t>(at),n,out.begin());at+=n;return n;},stop,std::move(format),channels,options);}
 std::vector<float> record(double seconds,std::uint32_t rate,const std::string& id,std::size_t limit,std::stop_token stop,StreamFormatCallback format){return record(seconds,rate,id,limit,stop,std::move(format),{});}
-std::vector<float> record(double seconds,std::uint32_t rate,const std::string& id,std::size_t limit,std::stop_token stop,StreamFormatCallback format,Options options){if(!std::isfinite(seconds)||seconds<=0||rate<64||rate>120000000||seconds*rate>static_cast<double>(limit/sizeof(float)))throw Error("recording exceeds audio memory limit");const auto size=static_cast<std::size_t>(seconds*rate);std::vector<float> out;out.reserve(size);capture(rate,id,[&](std::span<const float> in){const auto n=std::min(in.size(),size-out.size());out.insert(out.end(),in.begin(),in.begin()+static_cast<std::ptrdiff_t>(n));return out.size()!=size;},stop,std::move(format),options);return out;}
+std::vector<float> record(double seconds,std::uint32_t rate,const std::string& id,std::size_t limit,std::stop_token stop,StreamFormatCallback format,Options options) {
+    validate_capture_options(options);
+    if(!std::isfinite(seconds)||seconds<=0||rate<64||rate>120000000)
+        throw Error("invalid recording duration or requested sample rate");
+    const auto count_at=[&](std::uint32_t actual) {
+        if(seconds*actual>static_cast<double>(limit/sizeof(float)))throw Error("recording exceeds audio memory limit");
+        return static_cast<std::size_t>(seconds*actual);
+    };
+    const bool native=options.capture_rate_mode==CaptureRateMode::native;
+    auto size=native?std::size_t{0}:count_at(rate);
+    std::vector<float> out;out.reserve(size);
+    capture(rate,id,[&](std::span<const float> in) {
+        const auto n=std::min(in.size(),size-out.size());
+        out.insert(out.end(),in.begin(),in.begin()+static_cast<std::ptrdiff_t>(n));return out.size()!=size;
+    },stop,[&](const StreamFormat& actual) {
+        if(native){size=count_at(actual.logical_rate);out.reserve(size);}
+        if(format)format(actual);
+    },std::move(options));
+    return out;
+}
 }

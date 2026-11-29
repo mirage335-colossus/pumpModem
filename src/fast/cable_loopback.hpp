@@ -9,7 +9,9 @@
 
 namespace datapump::fast::detail {
 
-inline std::uint32_t cable_capture_preroll(std::uint32_t rate) noexcept {return rate/4;}
+inline std::uint32_t cable_capture_preroll(std::uint32_t rate) noexcept {
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(rate)+3)/4);
+}
 
 struct CableOptions {
     Profile profile;
@@ -35,6 +37,7 @@ enum class CablePhase { opening_capture, opening_playback, sending, waiting_comp
 struct CableProgress {
     CablePhase phase=CablePhase::opening_capture;
     std::uint64_t transmitted_samples=0,captured_samples=0,consumed_samples=0;
+    std::uint32_t capture_sample_rate=0;
 };
 struct CableCallbacks {
     std::function<CableProduced(std::span<float>)> produce;
@@ -46,6 +49,9 @@ struct CableCallbacks {
     std::function<void()> publish_display;
     std::function<void(const CableProgress&)> publish_progress;
     std::function<void()> playback_ready;
+    // Called after capture format validation and before the first PCM callback.
+    // Receivers and sample-rate-dependent state must be ready before returning.
+    std::function<void(const audio::StreamFormat&)> capture_ready;
 };
 enum class CableEnd { receiver, capture_eof, capture_timeout, playback_eof, no_completion, audio_limit, wall_limit, cancelled, audio_error };
 struct CableResult {
@@ -53,6 +59,7 @@ struct CableResult {
     std::size_t capacity_samples=0,peak_samples=0,pending_samples=0,workspace_bytes=0;
     std::uint64_t consumed_samples=0;
     std::uint64_t transmitted_samples=0,captured_samples=0;
+    std::uint32_t capture_sample_rate=0;
     std::optional<audio::StreamFormat> capture_format,playback_format;
     bool capture_discontinuity=false;
     std::string error;
@@ -60,6 +67,13 @@ struct CableResult {
 
 double cable_upper_hz(const Profile&,const SimulationReport&);
 std::string_view cable_end_name(CableEnd) noexcept;
+// Converts support/count endpoints between wire and actual capture clocks.
+// Rounding is always upward so sample bounds cannot truncate physical support.
+std::uint64_t cable_rescale_samples_ceil(std::uint64_t samples,std::uint32_t from_rate,
+                                         std::uint32_t to_rate);
+// Floors hard quota limits so rate conversion can never admit an extra frame.
+std::uint64_t cable_rescale_samples_floor(std::uint64_t samples,std::uint32_t from_rate,
+                                          std::uint32_t to_rate);
 // Non-receiver terminal results retain their cause and cancel pending DSP
 // before the caller closes its receiver stream.
 CableResult run_cable_loopback(const CableOptions&,const CableCallbacks&,std::stop_source& receiver_stop);

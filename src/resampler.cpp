@@ -3,6 +3,7 @@
 #include "audio_rates.hpp"
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <limits>
 #include <numbers>
 
@@ -20,6 +21,23 @@ std::uint32_t intermediate_rate(std::uint32_t input, std::uint32_t output) {
 std::size_t filter_radius(std::uint32_t input, std::uint32_t output) {
     const double ratio=std::min(1.,static_cast<double>(output)/input);
     return static_cast<std::size_t>(std::ceil(48/ratio));
+}
+// The response certificate does not rely on a platform libm error claim.
+// Its angles have magnitude <= pi. The 48-term exponential Taylor remainder
+// is < 1e-35; the explicit roundoff allowance below also covers evaluation,
+// pi/angle formation, recurrent phasors, dot products and final conversions.
+using ResponseReal=long double;
+using ResponseComplex=std::complex<ResponseReal>;
+ResponseComplex response_unit_phasor(ResponseReal angle) {
+    ResponseComplex term(1,0),sum(1,0);
+    for(unsigned n=1;n<48;++n) {
+        term*=ResponseComplex(0,angle/static_cast<ResponseReal>(n));
+        sum+=term;
+    }
+    return sum;
+}
+double response_upper(ResponseReal value) {
+    return std::nextafter(static_cast<double>(value),std::numeric_limits<double>::infinity());
 }
 }
 Resampler::Resampler(std::uint32_t input_rate,std::uint32_t output_rate,bool adjustable)
@@ -64,12 +82,17 @@ double Resampler::source_support_seconds(std::uint32_t input, std::uint32_t outp
     // The integer index can be one sample earlier than the fractional time.
     return static_cast<double>(filter_radius(input,output)+1)/input;
 }
-std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate) {
+std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate,
+    std::uint32_t minimum_hardware_rate) {
+    return native_roundtrip_filter_halo_samples(logical_rate,minimum_hardware_rate,minimum_hardware_rate);
+}
+std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate,
+    std::uint32_t tx_minimum_hardware_rate,std::uint32_t rx_minimum_hardware_rate) {
     double playback=0, capture=0;
-    for(const auto hardware:detail::rate_candidates(logical_rate)) {
+    for(const auto hardware:detail::rate_candidates(logical_rate,tx_minimum_hardware_rate))
         playback=std::max(playback,Resampler::source_support_seconds(logical_rate,hardware,true));
+    for(const auto hardware:detail::rate_candidates(logical_rate,rx_minimum_hardware_rate))
         capture=std::max(capture,Resampler::source_support_seconds(hardware,logical_rate,true));
-    }
     // Both corrected sample clocks can stretch the support relative to the
     // logical calendar. Device and analog response are outside this bound.
     const auto minimum_scale=1-Resampler::maximum_rate_correction;
@@ -160,6 +183,175 @@ Resampler::Progress Resampler::process_stages(std::span<const float> input,std::
 }
 double Resampler::passband_hz() const noexcept {
     return (input_rate_==output_rate_ && !adjustable_?.5:.42)*std::min(input_rate_,output_rate_);
+}
+Resampler::ResponseBound Resampler::response_bound(double low_hz,double high_hz) const {
+    ResponseBound result;
+    if(!std::isfinite(low_hz) || !std::isfinite(high_hz) || low_hz>high_hz ||
+       std::max(std::abs(low_hz),std::abs(high_hz))>.5*std::min(input_rate_,output_rate_)) {
+        result.reason="frequency interval must be finite, ordered and inside both Nyquist limits";
+        return result;
+    }
+    constexpr std::uint64_t work_limit=1000000000;
+    const auto width=static_cast<ResponseReal>(high_hz)-low_hz;
+    const auto target_segments=static_cast<std::uint64_t>(std::ceil(width/2));
+    const auto cost=[&](const auto& self,const Resampler& converter)->std::uint64_t {
+        if(converter.output_gain_ || converter.output_transform_)return work_limit+1;
+        if(converter.first_stage_) {
+            const auto first=self(self,*converter.first_stage_);
+            const auto last=self(self,*converter.last_stage_);
+            return first>work_limit || last>work_limit || first>work_limit-last?work_limit+1:first+last;
+        }
+        if(!converter.taps_)return 0;
+        return static_cast<std::uint64_t>(phases+1)*converter.taps_;
+    };
+    const auto terms_per_point=cost(cost,*this);
+    if(terms_per_point>work_limit || (width>0 && terms_per_point>work_limit/2)) {
+        result.reason="output callback or response-certificate work limit prevents a bound";
+        return result;
+    }
+    // All stages use this same grid. Choosing separate stage grids could make
+    // the sum exceed the whole-converter work budget even when each stage fits.
+    const auto maximum_segments=terms_per_point?work_limit/terms_per_point-1:target_segments;
+    return response_bound_grid(low_hz,high_hz,std::min(target_segments,maximum_segments));
+}
+Resampler::ResponseBound Resampler::response_bound_grid(double low_hz,double high_hz,std::uint64_t segments) const {
+    ResponseBound result;
+    const auto width=static_cast<ResponseReal>(high_hz)-low_hz;
+    const auto points=segments+1;
+    result.support_seconds=source_support_seconds(input_rate_,output_rate_,adjustable_);
+    if(first_stage_) {
+        const auto first=first_stage_->response_bound_grid(low_hz,high_hz,segments);
+        const auto last=last_stage_->response_bound_grid(low_hz,high_hz,segments);
+        if(!first.bounded || !last.bounded) {
+            result.reason="unbounded stage: "+(!first.bounded?first.reason:last.reason);
+            return result;
+        }
+        // The first stage is fixed-rate. Its ideal tone is at the intermediate
+        // clock, even when the last stage has an affine source-time mapping.
+        // Actual phase sequences need not factor into two scalar responses:
+        // telescope the interpolation error through the last stage's L1 gain.
+        const ResponseReal k1=first.l1_gain_bound,k2=last.l1_gain_bound;
+        result.l1_gain_bound=response_upper(k1*k2);
+        result.ideal_error_bound=response_upper(k2*first.ideal_error_bound+last.ideal_error_bound);
+        result.absolute_lag_moment_seconds=response_upper(
+            k2*first.absolute_lag_moment_seconds+k1*last.absolute_lag_moment_seconds);
+        result.frequency_lipschitz_per_hz=response_upper(
+            k2*first.frequency_lipschitz_per_hz+k1*last.frequency_lipschitz_per_hz);
+        result.frequency_curvature_per_hz2=response_upper(
+            k2*first.frequency_curvature_per_hz2+
+            2*static_cast<ResponseReal>(first.frequency_lipschitz_per_hz)*last.frequency_lipschitz_per_hz+
+            k1*last.frequency_curvature_per_hz2);
+        result.frequency_grid_step_hz=std::max(first.frequency_grid_step_hz,last.frequency_grid_step_hz);
+        result.frequency_grid_remainder=response_upper(k2*first.frequency_grid_remainder+last.frequency_grid_remainder);
+        result.phase_interpolation_remainder=response_upper(k2*first.phase_interpolation_remainder+last.phase_interpolation_remainder);
+        result.arithmetic_allowance=response_upper(k2*first.arithmetic_allowance+last.arithmetic_allowance);
+        result.coefficient_terms=first.coefficient_terms+last.coefficient_terms;
+        result.frequency_grid_points=first.frequency_grid_points+last.frequency_grid_points;
+        result.filter_taps=first.filter_taps+last.filter_taps;
+        result.phase_rows=first.phase_rows+last.phase_rows;
+        result.stages=first.stages+last.stages;
+        result.bounded=true;
+        result.reason="uniform kernel bound relative to actual source map; cascaded L1 telescoping";
+        return result;
+    }
+    if(!taps_) {
+        result.bounded=true;
+        result.reason="exact identity kernel";
+        return result;
+    }
+    constexpr ResponseReal pi=std::numbers::pi_v<ResponseReal>;
+    constexpr auto eps=std::numeric_limits<ResponseReal>::epsilon();
+    ResponseReal gain=0,moment=0,second_moment=0;
+    for(unsigned phase=0;phase<=phases;++phase) {
+        ResponseReal row_gain=0,row_moment=0,row_second_moment=0;
+        const auto fraction=static_cast<ResponseReal>(phase)/phases;
+        for(std::size_t tap=0;tap<taps_;++tap) {
+            const auto coefficient=std::abs(static_cast<ResponseReal>(coefficients_[phase*taps_+tap]));
+            const auto distance=std::abs(static_cast<ResponseReal>(tap)-radius_-fraction);
+            row_gain+=coefficient;
+            row_moment+=coefficient*distance;
+            row_second_moment+=coefficient*distance*distance;
+        }
+        gain=std::max(gain,row_gain);
+        moment=std::max(moment,row_moment);
+        second_moment=std::max(second_moment,row_second_moment);
+    }
+    // interpolate() computes (b-a) in float, then the blend in double.
+    // Charge subtraction at every tap, including subnormal absolute error;
+    // double multiply/add rounding is covered by the larger numeric allowance.
+    const auto blend_error=2*std::numeric_limits<float>::epsilon()*gain+
+        64*std::numeric_limits<double>::epsilon()*static_cast<ResponseReal>(taps_)*(gain+1)+
+        static_cast<ResponseReal>(taps_)*std::numeric_limits<float>::denorm_min();
+    // Each computed phasor uses < 48 complex Taylor steps, at most 3*radius
+    // tap-root products and 256 phase-root products. Taylor partial sums are
+    // bounded by exp(pi)<24. 65536*(4*radius+4*phases+256) real-rounding units
+    // exceeds those operation/error propagation counts, including the dot
+    // product and moment sums (taps=2*radius+1). eps is twice unit roundoff.
+    // This allowance is deliberately larger than the derived first-order bound;
+    // the largest admitted radius is 192, keeping the higher-order factor <2
+    // on every supported double-or-better long-double implementation.
+    const auto numeric_error=65536*eps*(4*static_cast<ResponseReal>(radius_)+4*phases+256)*(gain+1)+1e-30L;
+    const auto kernel_gain=gain+blend_error+numeric_error;
+    const auto first_moment=moment+gain/phases+(blend_error+numeric_error)*(radius_+1);
+    const auto lipschitz=2*pi/input_rate_*first_moment;
+    // A blended tap is at most 1/phases farther from either endpoint's
+    // source coordinate. Expand (|d|+1/phases)^2 and use the endpoint
+    // absolute moments; the last term covers coefficient arithmetic.
+    const auto second_moment_bound=second_moment+2*moment/phases+gain/(phases*phases)+
+        (blend_error+numeric_error)*(radius_+1)*(radius_+1);
+    const auto radians_per_hz=2*pi/input_rate_;
+    const auto curvature=radians_per_hz*radians_per_hz*second_moment_bound;
+    const auto grid_step=segments?width/segments:ResponseReal(0);
+    // Complex chord interpolation has error <= sup|G''|*step^2/8.
+    // Convexity bounds the interpolated endpoint error by the larger endpoint
+    // norm. Keep the first derivative above for arbitrary spectral offsets.
+    const auto grid_remainder=curvature*grid_step*grid_step/8;
+    const auto maximum_omega=2*pi/input_rate_*std::max(std::abs(low_hz),std::abs(high_hz));
+    // Interpolate the endpoint errors in the UNNORMALIZED response, then
+    // subtract the ideal phase. The ideal exponential's chord error is at
+    // most omega^2/(8*phases^2); it does not require an assumed flat kernel.
+    const auto phase_remainder=maximum_omega*maximum_omega/(8*phases*phases);
+    ResponseReal sampled_error=0;
+    std::vector<ResponseComplex> tap_phasors(taps_);
+    for(std::uint64_t point=0;point<points;++point) {
+        const auto frequency=static_cast<ResponseReal>(low_hz)+(segments?width*point/segments:0);
+        const auto omega=2*pi*frequency/input_rate_;
+        const auto tap_step=response_unit_phasor(omega);
+        ResponseComplex value(1,0);
+        for(std::size_t tap=0;tap<radius_;++tap)value*=std::conj(tap_step);
+        for(std::size_t tap=0;tap<taps_;++tap) {
+            tap_phasors[tap]=value;
+            value*=tap_step;
+        }
+        const auto phase_step=response_unit_phasor(-omega/phases);
+        ResponseComplex phase_factor(1,0);
+        for(unsigned phase=0;phase<=phases;++phase) {
+            ResponseComplex sum(0,0);
+            for(std::size_t tap=0;tap<taps_;++tap)
+                sum+=static_cast<ResponseReal>(coefficients_[phase*taps_+tap])*tap_phasors[tap];
+            const auto error=phase_factor*sum-ResponseComplex(1,0);
+            // The complex 1-norm bounds magnitude without a libm sqrt claim.
+            sampled_error=std::max(sampled_error,std::abs(error.real())+std::abs(error.imag()));
+            phase_factor*=phase_step;
+        }
+    }
+    result.l1_gain_bound=response_upper(kernel_gain);
+    result.ideal_error_bound=response_upper(sampled_error+grid_remainder+phase_remainder+blend_error+numeric_error);
+    result.absolute_lag_moment_seconds=response_upper(first_moment/input_rate_);
+    result.frequency_lipschitz_per_hz=response_upper(lipschitz);
+    result.frequency_curvature_per_hz2=response_upper(curvature);
+    result.frequency_grid_step_hz=response_upper(grid_step);
+    result.frequency_grid_remainder=response_upper(grid_remainder);
+    result.phase_interpolation_remainder=response_upper(phase_remainder);
+    result.arithmetic_allowance=response_upper(blend_error+numeric_error);
+    result.coefficient_terms=points*(phases+1)*taps_;
+    result.frequency_grid_points=points;
+    result.filter_taps=taps_;
+    result.phase_rows=phases+1;
+    result.stages=1;
+    result.bounded=true;
+    result.reason="uniform kernel bound relative to actual source map; bounded-work grid plus analytic remainders";
+    return result;
 }
 float Resampler::interpolate() const {
     const double phase_position=(adjustable_?fraction_:static_cast<double>(remainder_)/output_rate_)*phases;

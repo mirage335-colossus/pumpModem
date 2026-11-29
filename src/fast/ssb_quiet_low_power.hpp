@@ -4,6 +4,10 @@
 
 namespace datapump::fast::detail {
 
+// Keep caller-derived public-unit bounds inside the same fixed native
+// observation capacity used by the local FIR receiver.
+inline constexpr std::size_t ssb_low_power_maximum_observation_centers = 32768;
+
 struct SsbLowPowerQuietReceipt {
     SsbCenterRange range{};
     SsbPublicPresence presence = SsbPublicPresence::unscored;
@@ -21,11 +25,21 @@ struct SsbLowPowerQuietDecision {
 // receiver supplies complete public-word scores and owns physical duration.
 class SsbLowPowerQuiet {
 public:
-    SsbLowPowerQuiet(std::uint32_t input_rate, std::size_t center_stride, std::size_t fir_radius);
+    // maximum_observation_centers bounds a locally derived public-unit span.
+    // Zero retains the original quarter-second bound for existing callers.
+    SsbLowPowerQuiet(std::uint32_t input_rate, std::size_t center_stride, std::size_t fir_radius,
+        std::size_t maximum_observation_centers = 0);
 
     // Called only for a committed predictive payload. Both units must be
     // disjoint, genuinely supported, and chosen by the fixed public schedule.
     bool verified_signal(SsbAcquisitionView, SsbCenterRange first_unit, SsbCenterRange last_unit);
+
+    // The caller may supply a complete public marker core only after its
+    // independent channel-bank score certifies a joint null. Calibration is
+    // frozen from this core; first_following_tick begins the next scored unit.
+    // This path uses measured noise statistics and never needs a signal anchor.
+    bool calibrate_marker_null(SsbAcquisitionView, SsbCenterRange calibration_core,
+        std::uint64_t first_following_tick);
     void interrupt() noexcept;
     bool waiting() const noexcept { return pending_.has_value(); }
     std::optional<double> ceiling() const noexcept { return ceiling_; }
@@ -47,10 +61,12 @@ private:
         Power power;
     };
 
-    std::optional<std::span<const std::complex<double>>> samples(SsbAcquisitionView, SsbCenterRange) const;
+    std::optional<std::span<const std::complex<double>>> samples(SsbAcquisitionView, SsbCenterRange,
+        std::size_t maximum_centers) const;
     std::optional<Power> measure(std::span<const std::complex<double>>, bool need_core) const;
 
-    std::size_t stride_, core_trim_, block_centers_, maximum_centers_;
+    std::size_t stride_, fir_radius_, core_trim_, block_centers_;
+    std::size_t maximum_core_centers_, maximum_observation_centers_;
     std::uint32_t input_rate_;
     std::optional<std::uint64_t> anchor_end_, next_center_;
     double hard_cap_ = 0.;

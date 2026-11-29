@@ -429,6 +429,10 @@ source restrictions or creating a separate receive policy.
 Fast and Legacy are independent modem implementations. Preserve their documented
 formats, exact input/output handling, and distinct validation limits in
 [Fast guidance](indexes/fast.md) and the [Legacy reference](legacy-modem.md).
+Fast's native core is under `src/fast`, with public interfaces under
+`include/datapump/fast`. Fast Modem and Matrix Modem have independent modem
+source trees and build targets. The application supplies shared audio and
+frontend services.
 A Robust architecture or protocol change does not change their compatibility
 contracts. Keep shared UI and audio changes covered by the applicable frontend
 and hardware-independent checks in [building.md](building.md#testing-stages).

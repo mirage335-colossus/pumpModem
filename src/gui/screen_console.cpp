@@ -234,7 +234,7 @@ const std::vector<PageDefinition>& pages() {
         {Page::flow,"flow","Modem flow",true,114,true},
         {Page::transmission,"transmission","Transmission layout",true,204,true},
         {Page::fast_modem,"fast-modem","Modem details",false,142,true},
-        {Page::fast_simulation,"fast-simulation","Simulation / live testing",false,190}
+        {Page::fast_simulation,"fast-simulation","Sim / live",false,108,true}
     };
     return definitions;
 }

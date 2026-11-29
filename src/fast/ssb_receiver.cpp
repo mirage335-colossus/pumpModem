@@ -5,15 +5,18 @@
 #include "ssb_local_fir.hpp"
 #include "ssb_quiet.hpp"
 #include "ssb_quiet_low_power.hpp"
+#include "fsk_compatibility.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/execution_resources.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -50,6 +53,30 @@ std::uint64_t quiet_guard_ticks(const Profile& profile,const SsbFrontendGeometry
        center_steps>=double(std::numeric_limits<std::uint64_t>::max()/geometry.decimation))
         throw std::length_error("Fast SSB quiet guard exceeds the native center grid");
     return static_cast<std::uint64_t>(center_steps)*geometry.decimation;
+}
+
+std::size_t low_power_observation_bound(const Profile& profile,const SsbFrontendGeometry& geometry) {
+    const SingleCarrierSchedule schedule(profile);
+    std::size_t maximum_symbols=0;
+    // Ordinals zero and one cover marker-bearing and marker-free geometry.
+    // Include both joint-marker and legacy group partitions, because the
+    // acquired model chooses its applicable public scorer independently.
+    for(const auto ordinal:{0U,1U}) {
+        const auto groups=ssb_public_group_symbols(schedule,ordinal);
+        const auto include=[&](std::size_t first,std::size_t end) {
+            maximum_symbols=std::max(maximum_symbols,groups[end-1].past_last-groups[first].first);
+        };
+        for(const auto unit:ssb_quiet_units(groups.size()))include(unit.first,unit.end);
+        if(schedule.marker_symbols(ordinal)) {
+            include(0,2);
+            for(const auto unit:ssb_quiet_units(groups.size()-2))include(unit.first+2,unit.end+2);
+        }
+    }
+    const auto centers=std::ceil(maximum_symbols*double(geometry.input_rate)/profile.symbol_rate/
+        geometry.decimation/(1.-ssb_maximum_tracking_clock_ratio))+1.;
+    if(!std::isfinite(centers)||centers<1.||centers>=double(std::numeric_limits<std::size_t>::max()))
+        throw std::length_error("Fast SSB low-power unit exceeds native timing");
+    return static_cast<std::size_t>(centers);
 }
 
 bool supported(SsbAcquisitionView view,SsbCenterRange range) {
@@ -97,6 +124,10 @@ struct SsbReceiver::Impl {
     DelayDopplerFit fitter;
     SsbCandidateSearch search;
     std::unique_ptr<SsbFitWorkers> fit_workers;
+    std::shared_ptr<SsbWorkPool> numerical_workers;
+    bool numerical_pool_requested=false;
+    std::size_t numerical_shared_reservation=0,numerical_lane_scratch=0;
+    std::optional<execution::HostResources> worker_host;
     SsbAcquisitionWorkerProgress worker_progress;
     std::size_t fit_stack_bytes=0;
     SsbFrontend frontend;
@@ -105,8 +136,13 @@ struct SsbReceiver::Impl {
     const std::uint64_t quiet_guard;
     std::optional<Equalizer> equalizer;
     std::optional<SsbLocalFir> local_candidate;
+    std::optional<SsbLocalFir> quiet_model;
     const std::size_t intervals_per_cycle;
     const SsbReceiverModelPolicy model_policy;
+    const double declared_delay_ticks;
+    const double admitted_clock_ratio;
+    const bool allow_joint_markers;
+    const bool qualified_joint_marker_geometry;
     const std::size_t input_observation_stride;
     ModemProgress state;
     SsbAcquisitionDiagnostics acquisition_diagnostics;
@@ -120,11 +156,12 @@ struct SsbReceiver::Impl {
     std::vector<SsbCenterRange> groups;
     std::size_t next_group=0;
     bool payload_checked=false;
+    bool public_timing_checked=false;
     bool observed_presence=false;
 
     Impl(const Profile& p,SsbFrontendGeometry g,SsbAcquisitionRequest limits,double coherence,
          IntervalSink callback,std::stop_token cancel,SsbReceiverModelPolicy policy,
-         SymbolObserver observed_symbols,SymbolObserver observed_input)
+         SymbolObserver observed_symbols,SymbolObserver observed_input,double physical_delay_ticks,bool marker_policy)
         : profile(p),geometry(std::move(g)),schedule(p),stop(cancel),sink(std::move(callback)),
           symbol_observer(std::move(observed_symbols)),input_observer(std::move(observed_input)),
           fitter(profile,geometry),
@@ -134,24 +171,74 @@ struct SsbReceiver::Impl {
               }),
           frontend(geometry,[this](const SsbFrontendOutput& block){ observe(block); },frontend_chunk),
           quiet(geometry.input_rate,geometry.decimation),quiet_guard(quiet_guard_ticks(profile,geometry,limits)),
-          intervals_per_cycle(cycle_intervals(profile)),model_policy(policy),
+          intervals_per_cycle(cycle_intervals(profile)),model_policy(policy),declared_delay_ticks(physical_delay_ticks),
+          admitted_clock_ratio(limits.max_abs_clock_ratio),
+          allow_joint_markers(marker_policy),
+          qualified_joint_marker_geometry(marker_policy&&SsbLocalFir::supports_joint_marker_geometry(profile,geometry)),
           input_observation_stride(std::max<std::size_t>(1,std::llround(geometry.output_rate()/(2.*profile.symbol_rate)))) {
         if(!sink)throw std::invalid_argument("Fast SSB receiver requires an interval sink");
+        if(!std::isfinite(declared_delay_ticks)||declared_delay_ticks<0.)
+            throw std::invalid_argument("Fast SSB receiver requires a finite declared delay");
+        model_progress.declared_delay_ticks=declared_delay_ticks;
         if(symbol_observer)display_points=std::make_unique<SsbDisplayPoints>(schedule.data_symbols);
+        resolve_worker_resources();
         measure_workspace();
         if(supports_modeled_ssb_receiver(profile) && model_policy==SsbReceiverModelPolicy::validate_local_fir)
             configure_workers(limits);
     }
 
+    void resolve_worker_resources() {
+        try {worker_host=execution::host_resources();}
+        catch(const Error&) {return;}
+        if(!worker_host->hardware_threads||worker_host->hardware_threads>std::numeric_limits<unsigned>::max()/2)
+            throw std::length_error("Fast SSB worker budget overflow");
+        worker_progress.hardware_threads=worker_host->hardware_threads;
+        worker_progress.worker_budget=2*worker_host->hardware_threads;
+        if(worker_host->available_memory_bytes) {
+            try {fit_stack_bytes=execution::worker_stack_bytes();}
+            catch(const Error&) {worker_host->available_memory_bytes.reset();}
+        }
+    }
+
+    void configure_numerical_workers(std::size_t per_lane_scratch,std::size_t shared_scratch) {
+        numerical_pool_requested=true;
+        numerical_lane_scratch=per_lane_scratch;
+        if(numerical_workers||!worker_host||!worker_host->available_memory_bytes||!fit_stack_bytes)return;
+        const auto available=*worker_host->available_memory_bytes;
+        const auto headroom=std::clamp(available/10,std::uint64_t{512}*mib,std::uint64_t{2048}*mib);
+        const auto retained=retained_workspace_bytes();
+        const auto selected_centers=std::visit([](const auto& model){return model.maximum_observation_centers();},*equalizer);
+        const auto candidate_centers=local_candidate?local_candidate->maximum_observation_centers():0;
+        const auto quiet_centers=quiet_model?quiet_model->maximum_observation_centers():0;
+        const auto history=std::max({selected_centers,candidate_centers,quiet_centers})+frontend_chunk;
+        // Constructor-time availability excludes its then-live baseline.
+        // Subtract the complete current retained charge again conservatively,
+        // plus future common numerical work and both sides of history growth.
+        numerical_shared_reservation=retained+shared_scratch+2*history*sizeof(std::complex<double>);
+        auto remaining=available;
+        for(const auto charge:{std::uint64_t(headroom),std::uint64_t(numerical_shared_reservation)}) {
+            if(remaining<=charge)return;
+            remaining-=charge;
+        }
+        if(per_lane_scratch>std::numeric_limits<std::size_t>::max()-fit_stack_bytes)return;
+        const auto per_lane=fit_stack_bytes+per_lane_scratch;
+        const auto lanes=static_cast<unsigned>(std::min<std::uint64_t>(worker_progress.worker_budget,
+            remaining/per_lane));
+        if(lanes>1)try {numerical_workers=std::make_shared<SsbWorkPool>(lanes);}
+        catch(const std::bad_alloc&) {} // Preserve the same serial numerical work.
+        catch(const std::system_error&) {}
+    }
+
+    void configure_public_model_workers(SsbLocalFir& model) {
+        const auto sparse_serial=std::get<SsbEqualizer>(*equalizer).serial_workspace_bound();
+        configure_numerical_workers(model.quiet_word_workspace_bound(),model.shared_workspace_bound()+sparse_serial);
+        model.set_work_pool(numerical_workers);
+    }
+
     void configure_workers(const SsbAcquisitionRequest& limits) {
 #ifndef DATAPUMP_EXECUTION_FIBERS
-        execution::HostResources host{};
-        try { host=execution::host_resources(); }
-        catch(const Error&) {return;} // Unverified resources only admit the existing serial path.
-        if(!host.hardware_threads || host.hardware_threads>std::numeric_limits<unsigned>::max()/2)
-            throw std::length_error("Fast SSB worker budget overflow");
-        worker_progress.hardware_threads=host.hardware_threads;
-        worker_progress.worker_budget=2*host.hardware_threads;
+        if(!worker_host)return;
+        const auto& host=*worker_host;
         if(!host.available_memory_bytes)return;
         // Observed available memory already excludes the process's current
         // footprint. Reserve operating headroom and every new owner's full
@@ -159,7 +246,6 @@ struct SsbReceiver::Impl {
         const auto available=*host.available_memory_bytes;
         const auto headroom=std::clamp(available/10,std::uint64_t{512}*mib,std::uint64_t{2048}*mib);
         if(available<=headroom)return;
-        fit_stack_bytes=execution::worker_stack_bytes();
         const auto snapshot=search.fit_view_capacity()*sizeof(std::complex<double>);
         const auto fit=fitter.fit_workspace_bound(limits)+snapshot;
         const auto owner_bytes=fit+SsbFitWorkers::result_lease_bytes()+fit_stack_bytes+2*snapshot;
@@ -195,19 +281,51 @@ struct SsbReceiver::Impl {
         measure_workspace(bytes);
     }
 
-    void measure_workspace(std::size_t temporary=0) {
-        const auto retained=sizeof(*this)+geometry.taps.capacity()*sizeof(double)+
+    std::size_t retained_workspace_bytes() const {
+        return sizeof(*this)+geometry.taps.capacity()*sizeof(double)+
             search.workspace_bytes()-sizeof(search)+frontend.workspace_bytes()-sizeof(frontend)+
             groups.capacity()*sizeof(SsbCenterRange)+fitter.workspace_bytes()-sizeof(fitter)+
             (equalizer?std::visit([](const auto& model){return model.workspace_bytes();},*equalizer):0)+
-            (local_candidate?local_candidate->workspace_bytes():0)+(display_points?sizeof(SsbDisplayPoints):0);
-        peak_workspace=std::max(peak_workspace,retained+temporary);
+            (local_candidate?local_candidate->workspace_bytes():0)+(quiet_model?quiet_model->workspace_bytes():0)+
+            (numerical_workers?numerical_workers->reserved_bytes(fit_stack_bytes):0)+
+            (display_points?sizeof(SsbDisplayPoints):0);
+    }
+
+    void measure_workspace(std::size_t temporary=0) {
+        peak_workspace=std::max(peak_workspace,retained_workspace_bytes()+temporary);
     }
 
     SsbFitResult score_fit(SsbAcquisitionView view,const SsbAcquisitionRequest& request,std::stop_token token) const {
         SsbFitResult result;
         const auto started=std::chrono::steady_clock::now();
         result.lock=fitter.fit(view,request,token,&result.diagnostics);
+        const auto original_workspace=result.diagnostics.workspace_bound_bytes;
+        if(!result.lock && !token.stop_requested() && request.training_words>=16 &&
+           result.diagnostics.status==SsbAcquisitionDiagnostics::Status::no_verified_marker) {
+            // Keep the long coherent fit for sensitivity. A diffuse path can
+            // change between that fit and the marker despite an excellent
+            // training residual. Refit only the final eight already observed
+            // public words, leaving the marker and its decoys held out.
+            auto recent=request;
+            recent.training_words=8;
+            const auto skip=static_cast<std::uint64_t>(std::llround(
+                (request.training_words-recent.training_words)*sync_symbols*
+                profile.sample_rate/(profile.symbol_rate*view.stride)))*view.stride;
+            if(skip<=std::numeric_limits<std::uint64_t>::max()-recent.training_first_center_tick) {
+                result.shortened_attempted=true;
+                recent.training_first_center_tick+=skip;
+                recent.earliest_epoch_from_training_ticks-=double(skip);
+                recent.latest_epoch_from_training_ticks-=double(skip);
+                SsbAcquisitionDiagnostics diagnostics;
+                if(auto lock=fitter.fit(view,recent,token,&diagnostics)) {
+                    result.lock=std::move(lock);
+                    result.diagnostics=diagnostics;
+                    result.accepted_request=recent;
+                }
+                result.diagnostics.workspace_bound_bytes=std::max(original_workspace,
+                    diagnostics.workspace_bound_bytes);
+            }
+        }
         result.wall_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
         return result;
     }
@@ -284,29 +402,60 @@ struct SsbReceiver::Impl {
                     const SsbFitResult& result,std::stop_token token) {
         if(token.stop_requested())return false;
         const auto& diagnostics=result.diagnostics;
+        const auto& fitted_request=result.accepted_request.value_or(request);
         acquisition_diagnostics=diagnostics;
         ++worker_progress.committed_fits;
         if(acquisition_attempt_count<acquisition_attempts.size()) {
-            acquisition_attempts[acquisition_attempt_count++]={request.training_first_center_tick,
-                past_last,request.earliest_epoch_from_training_ticks,
-                request.latest_epoch_from_training_ticks,result.wall_seconds,diagnostics.training_nmse,diagnostics.status,
+            acquisition_attempts[acquisition_attempt_count++]={fitted_request.training_first_center_tick,
+                past_last,fitted_request.earliest_epoch_from_training_ticks,
+                fitted_request.latest_epoch_from_training_ticks,result.wall_seconds,diagnostics.training_nmse,diagnostics.status,
                 diagnostics.marker_evaluations,diagnostics.marker_primary_rejections,diagnostics.marker_decoy_banks,
                 diagnostics.marker_primary_seconds,diagnostics.marker_decoy_seconds,diagnostics.marker_row_seconds,
-                diagnostics.marker_gram_seconds,diagnostics.marker_factor_seconds};
+                diagnostics.marker_gram_seconds,diagnostics.marker_factor_seconds,fitted_request.training_words,
+                result.shortened_attempted};
         }
         if(!fit_workers)measure_workspace(diagnostics.workspace_bound_bytes);
         const auto& lock=result.lock;
         if(!lock)return false;
+        if(lock->atoms.empty())throw std::invalid_argument("Fast SSB acquisition supplied no channel paths");
+        model_progress.acquired_clock_ratio_error=lock->clock_ratio_error;
+        const auto strongest=std::ranges::max_element(lock->atoms,{},[](const auto& atom) {
+            return std::norm(atom.gain);
+        });
+        auto first_delay=strongest->delay_ticks,last_delay=first_delay;
+        const auto threshold=.025*std::abs(strongest->gain);
+        for(const auto& atom:lock->atoms)if(std::abs(atom.gain)>=threshold) {
+            first_delay=std::min(first_delay,atom.delay_ticks);
+            last_delay=std::max(last_delay,atom.delay_ticks);
+        }
+        model_progress.observed_delay_span_ticks=last_delay-first_delay;
+        model_progress.observed_support_exceeds_declaration=declared_delay_ticks>0.&&
+            model_progress.observed_delay_span_ticks>declared_delay_ticks;
         discard_fits();
         if(token.stop_requested())return false;
         equalizer.emplace(std::in_place_type<SsbEqualizer>,profile,geometry,*lock,token);
         if(token.stop_requested())return false;
         if(model_policy==SsbReceiverModelPolicy::validate_local_fir &&
-           SsbLocalFir::eligible(profile,geometry,*lock)) {
+           SsbLocalFir::eligible(profile,geometry,*lock,declared_delay_ticks)) {
             model_progress.local_eligible=true;
-            local_candidate.emplace(profile,geometry,*lock,token);
+            local_candidate.emplace(profile,geometry,*lock,token,declared_delay_ticks,allow_joint_markers);
+            configure_public_model_workers(*local_candidate);
+            const auto support=local_candidate->path_support();
+            model_progress.local_first_delay_ticks=support.first;
+            model_progress.local_taps=support.second;
             if(token.stop_requested())return false;
-        } else model_progress.selected=SsbReceiverModel::sparse_delay_doppler;
+        } else {
+            model_progress.selected=SsbReceiverModel::sparse_delay_doppler;
+            if(SsbLocalFir::eligible_quiet(profile,geometry,*lock,declared_delay_ticks)&&
+               SsbLocalFir::supports_joint_marker_geometry(profile,geometry)) {
+                quiet_model.emplace(profile,geometry,*lock,token,declared_delay_ticks,allow_joint_markers,true);
+                if(!quiet_model->supports_joint_markers())quiet_model.reset();
+                else configure_public_model_workers(*quiet_model);
+            }
+            low_power.emplace(geometry.input_rate,geometry.decimation,geometry.radius(),
+                low_power_observation_bound(profile,geometry));
+            if(token.stop_requested())return false;
+        }
         state.acquired=true;
         state.clock_error_ppm=(1./(1.+lock->clock_ratio_error)-1.)*1e6;
         const auto dominant=std::ranges::max_element(lock->atoms,{},[](const auto& atom) {
@@ -320,7 +469,8 @@ struct SsbReceiver::Impl {
         const auto previous=search.workspace_bytes();
         const auto selected_centers=std::visit([](const auto& model){return model.maximum_observation_centers();},*equalizer);
         const auto candidate_centers=local_candidate?local_candidate->maximum_observation_centers():0;
-        search.reserve_history(std::max(selected_centers,candidate_centers)+frontend_chunk);
+        const auto quiet_centers=quiet_model?quiet_model->maximum_observation_centers():0;
+        search.reserve_history(std::max({selected_centers,candidate_centers,quiet_centers})+frontend_chunk);
         if(search.workspace_bytes()>previous)measure_workspace(previous);
     }
 
@@ -408,6 +558,7 @@ struct SsbReceiver::Impl {
         groups.clear();
         next_group=0;
         payload_checked=false;
+        public_timing_checked=false;
         observed_presence=false;
     }
 
@@ -439,7 +590,36 @@ struct SsbReceiver::Impl {
     }
 
     template<class Model>
-    bool score_groups(Model& model,SsbAcquisitionView view) {
+    void update_public_timing(Model& model,SsbAcquisitionView view) {
+        if(public_timing_checked||stop.stop_requested())return;
+        SsbLocalFir* local=nullptr;
+        if constexpr(std::is_same_v<Model,SsbLocalFir>)local=&model;
+        else if(quiet_model) {
+            quiet_model->synchronize_quiet_timing(model.channel_model(),stop);
+            local=&*quiet_model;
+        }
+        if(!local) {public_timing_checked=true;return;}
+        const auto refinement=local->refine_public_timing(view,ordinal,admitted_clock_ratio,stop);
+        if(!refinement||stop.stop_requested())return;
+        public_timing_checked=true;
+        ++quiet_progress.public_timing_tests;
+        measure_workspace(refinement->workspace_bytes);
+        if(refinement->geometry_changed) {
+            ++quiet_progress.public_timing_updates;
+            quiet_progress.public_rate_updates+=refinement->rate_changed;
+            groups.clear();next_group=0;
+            quiet.interrupt();quiet_progress.current_quiet_run.reset();
+            if(low_power)low_power->interrupt();
+            quiet_progress.low_power_ceiling.reset();
+        }
+        if(refinement->present&&refinement->verified_public_range) {
+            quiet_progress.latest_public_clock_ratio=refinement->clock_ratio;
+            mark_present(refinement->verified_public_range->past_last);
+        }
+    }
+
+    template<class Model>
+    bool score_groups_with(Model& model,SsbAcquisitionView view) {
         if(groups.empty())groups=model.quiet_groups(ordinal);
         while(next_group<groups.size() && !stop.stop_requested()) {
             const auto range=groups[next_group];
@@ -448,12 +628,75 @@ struct SsbReceiver::Impl {
                 throw Error("Fast SSB input history lost a required public group");
             if(!supported(view,range))return false;
             SsbQuietUnitDiagnostics diagnostics;
-            const auto score=model.score_group(view,ordinal,next_group,stop,{},&diagnostics);
+            auto score=model.score_group(view,ordinal,next_group,stop,{},&diagnostics);
+            measure_workspace(diagnostics.workspace_bytes);
             if(!score || stop.stop_requested())return false;
+            if(diagnostics.joint_marker) {
+                ++quiet_progress.joint_marker_tests;
+                quiet_progress.joint_marker_unobservable+=!diagnostics.joint_marker_observable;
+                quiet_progress.last_joint_marker_fraction=diagnostics.joint_marker_fraction;
+                quiet_progress.last_joint_noise_reference=diagnostics.joint_noise_reference;
+                quiet_progress.last_joint_normalized_excess=diagnostics.joint_normalized_excess;
+                quiet_progress.last_marker_minimum_retained_fraction=diagnostics.minimum_retained_fraction;
+                quiet_progress.joint_marker_nulls+=*score==SsbPublicPresence::absent;
+            }
+            bool timing_blocked=false;
+            if constexpr(std::is_same_v<Model,SsbLocalFir>) {
+                if(*score==SsbPublicPresence::absent||*score==SsbPublicPresence::no_detection) {
+                    ++quiet_progress.timing_family_tests;
+                    const auto anchor=model.public_timing_anchor();
+                    SsbQuietUnitDiagnostics family_diagnostics;
+                    const auto family=anchor?model.timing_family_veto(view,ordinal,next_group,*anchor,
+                        admitted_clock_ratio,stop,{},&family_diagnostics):
+                        std::optional(SsbPublicPresence::unscored);
+                    measure_workspace(family_diagnostics.workspace_bytes);
+                    if(!family||stop.stop_requested())return false;
+                    if(*family!=SsbPublicPresence::absent) {
+                        timing_blocked=true;score=family;
+                        ++quiet_progress.timing_family_blocks;
+                        quiet_progress.timing_family_unscored+=*family==SsbPublicPresence::unscored;
+                    }
+                }
+            } else if(*score==SsbPublicPresence::absent||*score==SsbPublicPresence::no_detection) {
+                // A sparse DATA model is not an authorization to bypass the
+                // public timing family. Its qualified quiet shadow is scored
+                // through the local-FIR branch above; missing support fails closed.
+                ++quiet_progress.timing_family_tests;
+                ++quiet_progress.timing_family_blocks;
+                ++quiet_progress.timing_family_unscored;
+                timing_blocked=true;score=SsbPublicPresence::unscored;
+            }
             quiet_progress.pending_observation.reset();
             record_score(quiet_progress,range,*score,diagnostics);
             observed_presence|=*score==SsbPublicPresence::present;
             ++next_group;
+            if(timing_blocked) {
+                if(low_power)low_power->interrupt();
+                quiet_progress.low_power_ceiling.reset();
+                if(record_quiet(view,range,*score))return true;
+                continue;
+            }
+            if(diagnostics.joint_marker) {
+                if(*score==SsbPublicPresence::absent) {
+                    if(low_power) {
+                        auto core=range;
+                        core.first=std::max(core.first,quiet_progress.quiet_eligible_after_tick.value_or(0));
+                        const auto gap=(2*geometry.radius()/geometry.decimation+1)*geometry.decimation;
+                        if(core.past_last>gap)core.past_last-=gap;
+                        const auto max_core=geometry.input_rate/4/geometry.decimation*geometry.decimation;
+                        if(core.past_last>core.first&&core.past_last-core.first>max_core)
+                            core.first=core.past_last-max_core;
+                        if(core.first<core.past_last)
+                            (void)low_power->calibrate_marker_null(view,core,range.past_last);
+                        quiet_progress.low_power_ceiling=low_power->ceiling();
+                    }
+                    if(record_quiet(view,range,*score))return true;
+                } else {
+                    if(low_power)low_power->interrupt();
+                    if(record_quiet(view,range,*score))return true;
+                }
+                continue;
+            }
             if(low_power) {
                 const auto decision=low_power->observe(view,range,*score,diagnostics,
                     quiet_progress.quiet_eligible_after_tick.value_or(0));
@@ -471,9 +714,22 @@ struct SsbReceiver::Impl {
     }
 
     template<class Model>
+    bool score_groups(Model& model,SsbAcquisitionView view) {
+        if constexpr(std::is_same_v<Model,SsbEqualizer>) {
+            if(quiet_model) {
+                quiet_model->synchronize_quiet_timing(model.channel_model(),stop);
+                return score_groups_with(*quiet_model,view);
+            }
+        }
+        return score_groups_with(model,view);
+    }
+
+    template<class Model>
     void process_ready(Model& model,SsbAcquisitionView view) {
         const std::array<float,physical_interval_bits> erasure{};
         while(!stop.stop_requested() && !state.physical_complete) {
+            update_public_timing(model,view);
+            if(stop.stop_requested())return;
             if(!payload_checked) {
                 const auto range=model.required_centers(ordinal);
                 quiet_progress.pending_observation=range;
@@ -556,11 +812,19 @@ struct SsbReceiver::Impl {
             model_progress.local_prospective_present=receipt->prospective_present;
             measure_workspace(receipt->workspace_bytes);
             if(receipt->accepts()) {
+                // A configured geometry does not qualify every acquired
+                // channel. A strong first sparse estimate failed to protect
+                // continuing audio, so it cannot authorize another quiet path.
+                if(qualified_joint_marker_geometry&&!local_candidate->supports_joint_markers())
+                    throw Error("Fast observed channel is outside qualified physical completion support");
                 equalizer->emplace<SsbLocalFir>(std::move(*local_candidate));
                 model_progress.selected=SsbReceiverModel::local_fir;
-                low_power.emplace(geometry.input_rate,geometry.decimation,geometry.radius());
             }
         }
+        if(model_progress.selected==SsbReceiverModel::sparse_delay_doppler&&local_candidate->supports_joint_markers())
+            quiet_model.emplace(std::move(*local_candidate));
+        low_power.emplace(geometry.input_rate,geometry.decimation,geometry.radius(),
+            low_power_observation_bound(profile,geometry));
         local_candidate.reset();
         return true;
     }
@@ -568,9 +832,10 @@ struct SsbReceiver::Impl {
 
 SsbReceiver::SsbReceiver(const Profile& p,SsbFrontendGeometry geometry,SsbAcquisitionRequest limits,
                          double minimum_coherence,IntervalSink sink,std::stop_token stop,SsbReceiverModelPolicy policy,
-                         SymbolObserver symbol_observer,SymbolObserver input_observer)
+                         SymbolObserver symbol_observer,SymbolObserver input_observer,double declared_delay_ticks,
+                         bool allow_joint_markers)
     : impl_(std::make_unique<Impl>(p,std::move(geometry),limits,minimum_coherence,std::move(sink),stop,policy,
-        std::move(symbol_observer),std::move(input_observer))) {}
+        std::move(symbol_observer),std::move(input_observer),declared_delay_ticks,allow_joint_markers)) {}
 SsbReceiver::~SsbReceiver()=default;
 SsbReceiver::SsbReceiver(SsbReceiver&&) noexcept=default;
 SsbReceiver& SsbReceiver::operator=(SsbReceiver&&) noexcept=default;
@@ -588,6 +853,13 @@ const ModemProgress& SsbReceiver::progress() const noexcept { return impl_->stat
 const SsbCandidateSearchProgress& SsbReceiver::acquisition_progress() const noexcept { return impl_->search.progress(); }
 const SsbAcquisitionWorkerProgress& SsbReceiver::acquisition_worker_progress() const noexcept {
     return impl_->worker_progress;
+}
+SsbNumericalWorkerProgress SsbReceiver::numerical_worker_progress() const {
+    const auto& p=*impl_;
+    if(!p.numerical_workers)return {1,0,0,p.numerical_shared_reservation,p.numerical_lane_scratch,p.numerical_pool_requested};
+    return {p.numerical_workers->worker_budget(),p.numerical_workers->started_helpers(),
+        p.numerical_workers->reserved_bytes(p.fit_stack_bytes),p.numerical_shared_reservation,
+        p.numerical_lane_scratch,p.numerical_workers->serial_fallback()};
 }
 const SsbAcquisitionDiagnostics& SsbReceiver::last_acquisition_diagnostics() const noexcept {
     return impl_->acquisition_diagnostics;
@@ -624,7 +896,7 @@ bool supports_delay_doppler_receiver(const Profile& p) noexcept {
 
 SsbReceiver make_delay_doppler_receiver(const Profile& profile,ValidatedIntervalSink sink,std::stop_token stop,
                                        SymbolObserver symbol_observer,SymbolObserver input_observer,
-                                       std::optional<ChannelBounds> admitted) {
+                                       std::optional<ChannelBounds> admitted,double declared_delay_ms,double declared_doppler_hz) {
     SsbAcquisitionRequest bounds{};
     const auto extent=admitted.value_or(ChannelBounds{baseline_clock_ppm,acquisition_offset_hz(profile),baseline_delay_ms});
     bounds.max_excess_delay_ticks=extent.delay_ms*.001*profile.sample_rate;
@@ -633,24 +905,97 @@ SsbReceiver make_delay_doppler_receiver(const Profile& profile,ValidatedInterval
     auto geometry=receiver_geometry(profile,bounds.max_abs_doppler_hz);
     return SsbReceiver(profile,std::move(geometry),
         bounds,.10,std::move(sink),stop,SsbReceiverModelPolicy::validate_local_fir,
-        std::move(symbol_observer),std::move(input_observer));
+        std::move(symbol_observer),std::move(input_observer),declared_delay_ms*.001*profile.sample_rate,
+        declared_doppler_hz<=1.);
 }
 
 } // namespace datapump::fast::detail
 
 namespace datapump::fast {
-ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const ChannelAssumptions& a) {
+namespace {
+std::optional<detail::FskCompatibility> checked_waveform_assumptions(
+    const Profile& p,const ChannelAssumptions& a) {
     validate(p);
     validate(a);
+    const bool selective=a.selective_slow_depth>0.||a.selective_fast_depth>0.;
+    const bool spread=a.delay_ms>0.||a.doppler_hz>0.;
+    if(p.modulation==ModulationFamily::qam) {
+        if(spread||selective)
+            throw Error("Fast QAM and OFDM are not qualified for a diffuse channel with delay, Doppler or selective amplitude modulation; choose a compatible FSK waveform");
+        // Common CFO does not cover Wiener phase diffusion. Limit QAM to the
+        // exercised crystal + IC-7100 RF phase envelope while a route-specific
+        // post-filter phase/ISI qualification remains open. This is an
+        // engineering applicability limit, not a Brownian support certificate.
+        constexpr double reference_base=.5*std::numbers::pi/180.;
+        constexpr double reference_rf=.05*std::numbers::pi/180.;
+        constexpr long double reference_variance=(
+            static_cast<long double>(reference_base)*reference_base+
+            static_cast<long double>(reference_rf)*reference_rf)/(1.L-100.L*.5e-6L);
+        const long double rf=a.shift_hz>0.&&!a.shared_reference?a.shift_phase_rad_sqrt_s:0.;
+        const auto variance=static_cast<long double>(a.margin)*a.margin*(
+            static_cast<long double>(a.baseband_phase_rad_sqrt_s)*a.baseband_phase_rad_sqrt_s+rf*rf)/
+            (1.L-static_cast<long double>(a.baseband_ppm)*.5e-6L);
+        if(variance>reference_variance)
+            throw Error("Fast QAM phase diffusion exceeds the exercised oscillator envelope; reduce phase noise or search margin");
+        return {};
+    }
+    if(selective)
+        throw Error("Fast FSK selective amplitude modulation has no qualified temporal and frequency model");
+    // This normalized wire-Fs raw reference admits the prospective waveform,
+    // independently of a local capture-floor hint. Actual delivered input
+    // geometry must receive its own certificate before receiver DSP setup.
+    auto receipt=detail::fsk_waveform_reference(p,a);
+    if(!receipt.admitted)throw Error(receipt.reason);
+    detail::validate_fsk_operational_work(p,receipt);
+    return receipt;
+}
+
+struct RequestedReceiverGeometry {
+    double center,clock_ppm,rf_offset;
+    ChannelBounds requested;
+};
+RequestedReceiverGeometry requested_receiver_geometry(const Profile& p,const ChannelAssumptions& a) {
     const auto center=(occupied_lower_hz(p)+occupied_upper_hz(p))*.5;
     const auto clock_scale=1.-a.baseband_ppm*.5e-6;
     const auto clock_ppm=a.baseband_ppm*a.margin/clock_scale;
     const auto shift_ppm=a.shared_reference?a.baseband_ppm:a.shift_ppm;
     const auto rf_offset=a.shift_hz*shift_ppm*a.margin*1e-6/clock_scale;
+    return {center,clock_ppm,rf_offset,
+        {clock_ppm,rf_offset+center*clock_ppm*1e-6,a.delay_ms*a.margin}};
+}
+std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const RequestedReceiverGeometry& geometry) {
+    constexpr double clock_limit=300./(1.-300.*.5e-6);
+    const bool tracked_wire=p.channel==Channel::wire&&p.capacity_mode&&p.constellation<=256&&p.symbol_rate>=4000.;
+    const auto maximum_delay=tracked_wire?.5:0.;
+    const auto frequency_reserve=tracked_wire?.1:0.;
+    const auto maximum_rf=tracked_wire?30.01:0.;
+    if(geometry.clock_ppm>clock_limit||geometry.rf_offset>maximum_rf)return {};
+    return ChannelBounds{clock_limit,maximum_rf+geometry.center*clock_limit*1e-6+frequency_reserve,maximum_delay};
+}
+} // namespace
+
+void validate_waveform_assumptions(const Profile& p,const ChannelAssumptions& a) {
+    (void)checked_waveform_assumptions(p,a);
+}
+
+std::optional<ChannelBounds> detail::coherent_receiver_bounds(const Profile& p,const ChannelAssumptions& a) {
+    (void)checked_waveform_assumptions(p,a);
+    if(p.modulation!=ModulationFamily::qam||p.acoustic_ofdm)return {};
+    return coherent_admitted_bounds(p,requested_receiver_geometry(p,a));
+}
+
+ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const ChannelAssumptions& a) {
+    if(const auto receipt=checked_waveform_assumptions(p,a)) {
+        const ChannelBounds bounds{receipt->requested_clock_ppm,receipt->common_frequency_hz,receipt->delay_ms};
+        return {bounds,bounds,false};
+    }
+    const auto geometry=requested_receiver_geometry(p,a);
+    const auto center=geometry.center,clock_ppm=geometry.clock_ppm,rf_offset=geometry.rf_offset;
     const auto doppler=a.doppler_hz*a.margin;
-    const bool selective=a.selective_slow_depth>0||a.selective_fast_depth>0;
-    const auto am_offset=selective?std::max(.1,doppler):0.;
-    const ChannelBounds requested{clock_ppm,rf_offset+center*clock_ppm*1e-6+doppler+am_offset,a.delay_ms*a.margin};
+    // This is an engineering audio-band budget, never a bounded Doppler
+    // support claim. All nonzero spread has diffuse B = 2 RMS semantics.
+    const auto spread_offset=3.*doppler;
+    const auto requested=geometry.requested;
     const auto reject=[&](std::string_view backend,std::string_view adjustment) {
         std::ostringstream message;
         message << "Fast receiver assumptions exceed " << backend << " ("
@@ -658,13 +1003,22 @@ ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const Chann
             << requested.delay_ms << " ms). " << adjustment;
         throw Error(message.str());
     };
-    if(occupied_lower_hz(p)<=requested.frequency_hz||
-       occupied_upper_hz(p)+requested.frequency_hz>=p.sample_rate*.5)
+    if(occupied_lower_hz(p)<=requested.frequency_hz+spread_offset||
+       occupied_upper_hz(p)+requested.frequency_hz+spread_offset>=p.sample_rate*.5)
         reject("the sampled audio band","Reduce shift frequency, oscillator error or spread.");
     if(dense_acoustic_framing(p)) {
         if(clock_ppm>300.||requested.delay_ms>22.||requested.frequency_hz>160.)
             reject("the dense acoustic search","Reduce the oscillator, spread or search margin.");
         return {requested,{300.,std::max(100.,requested.frequency_hz),22.},true};
+    }
+    if(detail::supports_modeled_ssb_receiver(p)) {
+        // Fixed SSB now uses only the synchronous coherent path. Apply its
+        // complete envelope here so waveform, GUI and Simulation preflight
+        // reject unsupported requests before source preparation or DSP setup.
+        const auto coherent=coherent_admitted_bounds(p,geometry);
+        if(!coherent)reject("the fixed SSB coherent receiver",
+            "Reduce oscillator error or choose a supported FSK waveform.");
+        return {requested,*coherent,false};
     }
     if(detail::supports_delay_doppler_receiver(p)) {
         const ChannelBounds admitted{std::max(detail::baseline_clock_ppm,clock_ppm),
@@ -679,6 +1033,14 @@ ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const Chann
         if(admitted.clock_ppm>1000.||admitted.delay_ms>24.||admitted.frequency_hz>500.||
            fit_bins>1024.||(!fixed_frontend&&half_band>=std::min(p.carrier_hz,p.sample_rate*.5-p.carrier_hz)))
             reject("the bounded delay/Doppler search","Reduce the oscillator, spread or search margin, or choose a faster supported symbol rate.");
+        const auto geometry=detail::receiver_geometry(p,admitted.frequency_hz);
+        // Configured QAM spread was rejected before reaching a backend.
+        // Its retained acquisition/equalization reserves still need a scorer
+        // for the fixed public waveform when the local model can be selected.
+        const bool local_may_win=detail::SsbLocalFir::eligible_geometry(p,geometry);
+        if(local_may_win&&!detail::SsbLocalFir::supports_joint_marker_geometry(p,geometry))
+            reject("qualified physical completion for this waveform",
+                "Choose a supported Auto preset or a different waveform.");
         return {requested,admitted,true};
     }
     // Other backends retain their established fixed acquisition geometry.
@@ -688,19 +1050,13 @@ ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const Chann
         // ratio convention used for requests.
         constexpr double clock_limit=100./(1.-100.*.5e-6);
         const auto prefix_ms=1000.*p.ofdm_prefix_samples/p.sample_rate;
-        if(clock_ppm>clock_limit||rf_offset>0.||doppler>0.||selective||requested.delay_ms>=prefix_ms)
-            reject("the acoustic OFDM receiver","Choose a supported single-carrier profile for oscillator shift or dynamic spread.");
+        if(clock_ppm>clock_limit||rf_offset>0.)
+            reject("the acoustic OFDM receiver","Choose a waveform with supported oscillator coverage.");
         return {requested,{clock_limit,center*clock_limit*1e-6,prefix_ms},false};
     }
-    constexpr double clock_limit=300./(1.-300.*.5e-6);
-    const bool tracked_wire=p.channel==Channel::wire&&p.capacity_mode&&p.constellation<=256&&p.symbol_rate>=4000.;
-    const auto maximum_delay=tracked_wire?.5:0.;
-    const auto maximum_doppler=tracked_wire?.1:0.;
-    const auto maximum_rf=tracked_wire?30.01:0.;
-    if(clock_ppm>clock_limit||requested.delay_ms>maximum_delay||doppler>maximum_doppler||
-       rf_offset>maximum_rf||selective)
-        reject("the coherent receiver","Choose a supported delay/Doppler profile, or reduce the declared channel effects.");
-    return {requested,{clock_limit,maximum_rf+center*clock_limit*1e-6+maximum_doppler,maximum_delay},false};
+    const auto coherent=coherent_admitted_bounds(p,geometry);
+    if(!coherent)reject("the coherent receiver","Choose a waveform with supported oscillator coverage.");
+    return {requested,*coherent,false};
 }
 
 void validate_receiver_assumptions(const Profile& p,const ChannelAssumptions& a) {

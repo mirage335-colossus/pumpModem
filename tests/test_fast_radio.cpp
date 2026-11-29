@@ -29,21 +29,22 @@ void defaults_and_codec() {
             "radio constellation/LDPC defaults changed");
         require(std::abs(occupied_lower_hz(p)-300)<1e-9&&std::abs(occupied_upper_hz(p)-2700)<1e-9,
             "radio must occupy its audio passband rather than the FM IF bandwidth");
-        require(p.marker_spacing_intervals==4&&p.pilot_spacing_symbols==(ssb?16U:64U),"radio tracking cadence changed");
+        require(p.marker_spacing_intervals==(ssb?1U:4U)&&p.pilot_spacing_symbols==(ssb?16U:64U),"radio tracking cadence changed");
         const fast::detail::SingleCarrierSchedule schedule(p);
-        require(schedule.training_count==2048 && schedule.marker_symbols(0)==64 &&
-                schedule.marker_symbols(1)==0 && schedule.marker_symbols(4)==64,
+        const auto marker=ssb?ssb_capacity_marker_symbols:sync_symbols;
+        require(schedule.training_count==2048 && schedule.marker_symbols(0)==marker &&
+                schedule.marker_symbols(1)==(ssb?marker:0) && schedule.marker_symbols(4)==marker,
                 "radio preamble or marker geometry changed");
         require(schedule.pilot_count==capacity_pilot_symbols,"radio profile lost its common capacity pilot word");
         for(std::size_t j=0;j<schedule.pilot_count;++j) {
-            const auto pilot=schedule.position(0,64+schedule.pilot_stride+j);
+            const auto pilot=schedule.position(0,marker+schedule.pilot_stride+j);
             require(pilot.kind==fast::detail::SingleCarrierSchedule::Kind::pilot &&
                     pilot.known_value==sync_symbol(11+13*j),"radio pilot sequence differs from its wire definition");
         }
         const auto id=profile_id(p);
         const std::string_view domain(reinterpret_cast<const char*>(id.data()),16);
-        require(domain==(ssb?"datapump/fast/v3":"datapump/fast/v4") &&
-                id.size()==(ssb?129U:104U) && id.back()==capacity_pilot_symbols,
+        require(domain==(ssb?"datapump/fast/v6":"datapump/fast/v4") &&
+                id.size()==(ssb?137U:104U) && id.back()==capacity_pilot_symbols,
                 "radio wire identity omitted its pilot revision");
         const auto parity=2*capacity_parity_symbols(p);
         const auto data=capacity_information_bytes(p)-parity;
@@ -55,7 +56,7 @@ void defaults_and_codec() {
         for(const bool encrypted:{false,true}) {
             const auto next=estimate_transmission(p,encrypted,50000000);
             const auto previous=estimate_transmission(legacy,encrypted,50000000);
-            if(ssb)require(next.source_bps>890 && next.source_bps<930,
+            if(ssb)require(next.source_bps>800 && next.source_bps<820,
                            "Short dense-pilot SSB bulk estimate changed");
             else require(next.source_bps>previous.source_bps*3.5,
                          "FM capacity profile lost its bulk throughput improvement");
@@ -79,7 +80,18 @@ void defaults_and_codec() {
     }
     require(profile_id(profile(Channel::ssb))!=profile_id(profile(Channel::fm)),"radio channel domains must remain distinct");
 }
-void sampled_radio(Channel channel,double snr_db,bool impaired=false) {
+void rejects_radio_spread() {
+    const auto p=profile(Channel::ssb);
+    ChannelAssumptions assumptions;
+    assumptions.delay_ms=1000.*24/p.sample_rate;
+    bool rejected=false;
+    try { validate_waveform_assumptions(p,assumptions); }
+    catch(const Error& error) {
+        rejected=std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos;
+    }
+    require(rejected,"Radio QAM accepted a delayed-path test before waveform generation");
+}
+void sampled_radio(Channel channel,double snr_db,double common_offset_hz=0) {
     auto p=profile(channel);
     if(channel==Channel::ssb)p.ldpc_frame_bits=64800;
     // One frame instead of four keeps this sampled regression bounded; the
@@ -88,19 +100,13 @@ void sampled_radio(Channel channel,double snr_db,bool impaired=false) {
     const auto source=source_bytes();const auto crypto=fast_test::key(Bytes(32,0x36));
     auto encoder=fast::testing::deterministic_encoder(p,crypto,byte_source(source),7100);
     auto transmit_profile=p;
-    if(impaired)transmit_profile.carrier_hz+=3;
+    transmit_profile.carrier_hz+=common_offset_hz;
     Transmitter tx(transmit_profile,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);});
     std::vector<float> pcm;std::array<float,1024> block{};
     while(!tx.finished()) {
         const auto count=tx.read(block);pcm.insert(pcm.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
     }
     require(tx.samples_generated()==transmission_samples(p,encoder.intervals_emitted()),"radio sample estimate differs from waveform");
-    if(impaired) {
-        // A bounded static echo and carrier offset exercise the production
-        // equalizer/tracker; this is not a complete HF fading-channel model.
-        const auto nominal=pcm;
-        for(std::size_t n=24;n<pcm.size();++n)pcm[n]+=.15F*nominal[n-24];
-    }
     double power=0;for(const auto sample:pcm) {require(std::abs(sample)<1,"radio PCM clipped");power+=sample*sample;}
     power/=pcm.size();
     // Real white PCM noise has the fraction 2B/Fs of its total power in a
@@ -120,7 +126,7 @@ void sampled_radio(Channel channel,double snr_db,bool impaired=false) {
         rx.push(std::span<const float>(block).first(std::min<std::uint64_t>(block.size(),tail-at)));
     rx.finish();decoder.finish(rx.progress().physical_complete);
     const auto state=decoder.snapshot();
-    std::cout<<channel_name(channel)<<" input_snr_db="<<snr_db<<" impaired="<<impaired<<" complete="<<state.complete
+    std::cout<<channel_name(channel)<<" input_snr_db="<<snr_db<<" common_offset_hz="<<common_offset_hz<<" complete="<<state.complete
         <<" intervals="<<state.intervals<<" ldpc_failed="<<state.ldpc_failed_frames
         <<" evm="<<rx.progress().evm<<" status="<<state.status<<'\n';
     require(state.complete&&decoder.result(),"radio capacity waveform failed with in-band AWGN");
@@ -130,7 +136,8 @@ void sampled_radio(Channel channel,double snr_db,bool impaired=false) {
 }
 int main() {try {
     defaults_and_codec();
-    sampled_radio(Channel::ssb,20,true);
+    rejects_radio_spread();
+    sampled_radio(Channel::ssb,20,3.);
     sampled_radio(Channel::fm,20);
     std::cout<<"Fast radio capacity tests passed\n";
 }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}}

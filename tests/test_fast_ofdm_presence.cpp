@@ -21,19 +21,41 @@ using namespace datapump::fast;
 namespace {
 void require(bool ok,const char* message) {if(!ok)throw std::runtime_error(message);}
 
+Profile fixture_profile(double reference_snr) {
+    auto p=resolve_snr_preset(Channel::acoustic,reference_snr).profile;
+    // Preserve the original depth-eight public geometry for the retained
+    // no-spread timing and physical-completion tests.
+    p.interleave_depth=8;
+    require(p.acoustic_ofdm&&p.constellation==4&&p.code_rate==CodeRate::two_thirds&&
+        p.ofdm_fft_size==32768&&p.ofdm_prefix_samples==4096,
+        "OFDM presence regression no longer exercises its fixed public profile");
+    return p;
+}
+
+void reject_diffuse_echo(double reference_snr) {
+    const auto p=fixture_profile(reference_snr);
+    ChannelAssumptions effects;
+    effects.delay_ms=5.;
+    const auto rejects=[&](auto&& action) {
+        try {action();}
+        catch(const datapump::Error& error) {
+            require(std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos,
+                "OFDM echo rejected for an unrelated reason");
+            return;
+        }
+        throw std::runtime_error("OFDM diffuse echo reached waveform processing");
+    };
+    rejects([&]{validate_waveform_assumptions(p,effects);});
+    rejects([&]{Receiver receiver(p,[](std::span<const float>,bool)->std::optional<ValidatedCapacityCycle>{return {};},{},{},{},effects);});
+    std::cout<<"auto"<<reference_snr<<"_echo_rejected delay_ms=5 generated_samples=0\n";
+}
+
 struct Fixture {
     Profile profile;
     std::vector<std::uint8_t> bits;
     std::vector<float> pcm;
     double noise_sigma;
-    explicit Fixture(double reference_snr):profile(resolve_snr_preset(Channel::acoustic,reference_snr).profile) {
-        // Reproduce the originally reported Auto 0/3 dB geometry. Shallower
-        // future Auto defaults must not shorten this historical regression;
-        // manually selected depth eight remains a supported physical profile.
-        profile.interleave_depth=8;
-        require(profile.acoustic_ofdm&&profile.constellation==4&&profile.code_rate==CodeRate::two_thirds&&
-            profile.interleave_depth==8&&profile.ofdm_fft_size==32768&&profile.ofdm_prefix_samples==4096,
-            "OFDM presence regression no longer exercises the reported Auto preset");
+    explicit Fixture(double reference_snr):profile(fixture_profile(reference_snr)) {
         bits.resize(cycle_intervals(profile)*physical_interval_bits);
         std::mt19937 random(947311);
         for(auto& bit:bits)bit=static_cast<std::uint8_t>(random()&1);
@@ -53,7 +75,6 @@ struct Fixture {
         // The menu's SNR reference is the ORIGINAL 17.5 kHz band. White real
         // PCM noise has half its two-sided density in each positive-frequency
         // bin. Keep this same noise floor through the entire trailing absence.
-        // Echo changes increase received signal power; they do not reduce noise.
         const auto power=std::pow(profile.amplitude/4.5,2);
         noise_sigma=std::sqrt(power*profile.sample_rate/(2*17500*std::pow(10.,reference_snr/10)));
     }
@@ -66,7 +87,8 @@ struct Fixture {
     }
 };
 
-struct Change {double echo=0,delay_samples=0,clock_ppm=0;};
+// A common timing step is an arrival-clock change, not multipath delay spread.
+struct Change {double delay_samples=0,clock_ppm=0;};
 
 void continuing_signal(const Fixture& f,Change change,const char* name) {
     const auto& p=f.profile;
@@ -91,7 +113,6 @@ void continuing_signal(const Fixture& f,Change change,const char* name) {
             const auto position=at+i;
             const auto x=position<event?double(position):event+(position-event)/ratio-change.delay_samples;
             auto value=f.sample(x);
-            if(position>=event)value+=change.echo*f.sample(x-240);
             chunk[i]=static_cast<float>(value)+noise(random);
         }
         rx.push(std::span<const float>(chunk).first(count));at+=count;
@@ -228,7 +249,7 @@ void rejected_acquisition(const Fixture& f) {
     std::cout<<"corrupted_acquisition_marker rejected=1\n";
 }
 
-void current_preset_keyed_file(double reference_snr,unsigned expected_depth) {
+void current_preset_keyed_file_no_spread(double reference_snr,unsigned expected_depth) {
     const auto p=resolve_snr_preset(Channel::acoustic,reference_snr).profile;
     require(p.acoustic_ofdm&&p.constellation==4&&p.code_rate==CodeRate::two_thirds&&
         p.interleave_depth==expected_depth,
@@ -262,23 +283,13 @@ void current_preset_keyed_file(double reference_snr,unsigned expected_depth) {
         (2*17500*std::pow(10.,reference_snr/10)));
     std::mt19937 random(133831);
     std::normal_distribution<float> noise(0,static_cast<float>(sigma));
-    const auto event=static_cast<std::uint64_t>(20)*p.sample_rate;
-    constexpr std::size_t echo_delay=240; // Five milliseconds at 48 kHz.
-    require(p.sample_rate==48000&&pcm.size()>event,"coded OFDM echo fixture is too short");
-    // Retain the causal echo of the final source samples. The noise floor is
-    // unchanged during transmission, the echo tail, and actual signal absence.
-    const auto signal_end=pcm.size()+echo_delay;
-    for(std::size_t at=0;at<signal_end;) {
-        const auto count=std::min(chunk.size(),signal_end-at);
-        for(std::size_t i=0;i<count;++i) {
-            const auto position=at+i;
-            double value=position<pcm.size()?pcm[position]:0;
-            if(position>=event&&position>=echo_delay&&position-echo_delay<pcm.size())
-                value+=.5*pcm[position-echo_delay];
-            chunk[i]=static_cast<float>(value)+noise(random);
-        }
+    // This is the no-spread coding/noise regression. The former changing-echo
+    // geometry is checked separately for rejection before waveform generation.
+    for(std::size_t at=0;at<pcm.size();) {
+        const auto count=std::min(chunk.size(),pcm.size()-at);
+        for(std::size_t i=0;i<count;++i)chunk[i]=pcm[at+i]+noise(random);
         rx.push(std::span<const float>(chunk).first(count));at+=count;
-        require(!rx.progress().physical_complete,"coded OFDM transfer ended while transmitter/echo continued");
+        require(!rx.progress().physical_complete,"coded OFDM transfer ended while transmitter continued");
         require(!decoder.snapshot().complete&&!decoder.result(),"keyed source escaped before physical completion");
     }
     require(rx.progress().acquired,"coded OFDM preset never acquired its valid training");
@@ -300,7 +311,7 @@ void current_preset_keyed_file(double reference_snr,unsigned expected_depth) {
     rx.finish();decoder.finish(rx.progress().physical_complete);
     const auto state=decoder.snapshot();const auto result=decoder.result();
     require(rx.progress().physical_complete&&state.physical_end&&state.complete&&state.authenticated&&result,
-        "current acoustic preset failed the complete keyed file under noise and changing echo");
+        "current acoustic preset failed the complete keyed file under noise without spread");
     require(result->size()==original.size()&&std::equal(original.begin(),original.end(),result->bytes().begin()),
         "current acoustic preset recovered different keyed source bytes");
     require(intervals==estimate.intervals&&state.intervals==estimate.intervals&&
@@ -308,7 +319,7 @@ void current_preset_keyed_file(double reference_snr,unsigned expected_depth) {
         state.ldpc_frames==estimate.intervals/cycle_intervals(p)*p.interleave_depth,
         "coded OFDM file lost fixed positions or failed an LDPC frame");
     require(state.ldpc_changed_bits>0,"coded OFDM noise fixture did not exercise LDPC correction");
-    std::cout<<"current_auto"<<reference_snr<<"_keyed_file bytes="<<result->size()
+    std::cout<<"current_auto"<<reference_snr<<"_keyed_file_no_spread bytes="<<result->size()
         <<" depth="<<p.interleave_depth<<" intervals="<<intervals<<" ldpc_frames="<<state.ldpc_frames
         <<" changed_bits="<<state.ldpc_changed_bits<<" failed_frames="<<state.ldpc_failed_frames<<'\n';
 }
@@ -331,7 +342,6 @@ void noise_only(const Fixture& f) {
 }
 
 int main(int argc,char** argv) {try {
-    const Fixture zero(0),three(3);
     unsigned failed=0,executed=0;
     const auto run=[&](const char* name,const std::function<void()>& test) {
         if(argc>1&&std::string_view(argv[1])!=name)return;
@@ -339,14 +349,15 @@ int main(int argc,char** argv) {try {
         try {test();}
         catch(const std::exception& error) {++failed;std::cerr<<name<<": "<<error.what()<<'\n';}
     };
-    run("auto0_echo",[&]{continuing_signal(zero,{.5,0,0},"auto0_echo");});
-    run("auto3_delay",[&]{continuing_signal(three,{0,16,0},"auto3_delay");});
-    run("auto0_clock",[&]{continuing_signal(zero,{0,0,100},"auto0_clock");});
-    run("muted_block_positions",[&]{muted_block_positions(three);});
-    run("corrupted_acquisition",[&]{rejected_acquisition(three);});
-    run("noise_only",[&]{noise_only(zero);});
-    run("current_auto3_keyed_file",[&]{current_preset_keyed_file(3,2);});
-    run("current_auto0_keyed_file",[&]{current_preset_keyed_file(0,1);});
+    run("auto0_echo_rejected",[]{reject_diffuse_echo(0);});
+    run("auto3_echo_rejected",[]{reject_diffuse_echo(3);});
+    run("auto3_common_timing_step",[]{const Fixture three(3);continuing_signal(three,{16,0},"auto3_common_timing_step");});
+    run("auto0_clock",[]{const Fixture zero(0);continuing_signal(zero,{0,100},"auto0_clock");});
+    run("muted_block_positions",[]{const Fixture three(3);muted_block_positions(three);});
+    run("corrupted_acquisition",[]{const Fixture three(3);rejected_acquisition(three);});
+    run("noise_only",[]{const Fixture zero(0);noise_only(zero);});
+    run("current_auto3_keyed_file_no_spread",[]{current_preset_keyed_file_no_spread(3,2);});
+    run("current_auto0_keyed_file_no_spread",[]{current_preset_keyed_file_no_spread(0,1);});
     require(executed>0,"unknown OFDM presence test case");
     if(failed){std::cerr<<failed<<" of "<<executed<<" OFDM presence cases failed\n";return 1;}
     std::cout<<"Fast OFDM presence tests passed ("<<executed<<" cases)\n";return 0;

@@ -1,8 +1,8 @@
 #include "datapump/fast/simulation.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/resampler.hpp"
-#include "../channel_perturbation.hpp"
-#include "../channel_spread.hpp"
+#include "fsk_compatibility.hpp"
+#include "../channel_random_process.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,9 +20,7 @@ namespace datapump::fast {
 namespace {
 
 using Complex = std::complex<double>;
-using modem::detail::DispersiveSelectivePerturbation;
-using modem::detail::SpreadRay;
-using triad::v3::detail::FixedGaussianRay;
+using channel_model::detail::FixedGaussianRay;
 constexpr double tau = 2 * std::numbers::pi;
 constexpr std::size_t chunk_samples = 1024;
 
@@ -35,14 +33,8 @@ double relative_shift_ppm(const ChannelAssumptions& settings) {
     return settings.shared_reference ? settings.baseband_ppm : settings.shift_ppm;
 }
 
-double selective_rate(const ChannelAssumptions& settings) {
-    if (settings.selective_slow_depth == 0 && settings.selective_fast_depth == 0) return 0;
-    return settings.doppler_hz > 0 ? settings.doppler_hz * settings.margin : .1;
-}
-
 double propagation_frequency_allowance(const SimulationSettings& settings) {
-    const double spread_factor = settings.spread_evolution == SpreadEvolution::gaussian ? 3. : 1.;
-    return spread_factor * settings.doppler_hz * settings.margin + selective_rate(channel_assumptions(settings));
+    return 3. * settings.doppler_hz * settings.margin;
 }
 
 double relative_clock_bound(const ChannelAssumptions& settings) {
@@ -59,12 +51,18 @@ std::uint64_t random_seed() {
 } // namespace
 
 ChannelAssumptions channel_assumptions(const SimulationSettings& settings) noexcept {
+    auto law=settings.spread_evolution;
+    if(law==SpreadEvolution::fixed&&(settings.delay_ms>0.||settings.doppler_hz>0.))
+        law=SpreadEvolution::gaussian;
     return {settings.baseband_ppm, settings.baseband_phase_rad_sqrt_s, settings.shift_ppm,
         settings.shift_phase_rad_sqrt_s, settings.shared_reference, settings.shift_hz, settings.delay_ms,
-        settings.doppler_hz, settings.selective_slow_depth, settings.selective_fast_depth, settings.margin};
+        settings.doppler_hz, settings.selective_slow_depth, settings.selective_fast_depth, settings.margin,
+        law};
 }
 
 void validate(const ChannelAssumptions& settings) {
+    if (settings.spread_evolution != SpreadEvolution::fixed && settings.spread_evolution != SpreadEvolution::gaussian)
+        throw Error("Unknown Fast spread evolution model");
     // The shared adjustable resampler supports at most 1000 ppm of relative
     // rate error. The per-end ratio remains within that bound at 999 ppm.
     if (!in_range(settings.baseband_ppm, 0, 999) ||
@@ -81,16 +79,19 @@ void validate(const ChannelAssumptions& settings) {
 }
 
 void validate(const Profile& profile, const SimulationSettings& settings, ChannelPurpose purpose) {
-    validate(profile);
     const auto assumptions=channel_assumptions(settings);
-    validate(assumptions);
-    if (settings.spread_evolution != SpreadEvolution::fixed && settings.spread_evolution != SpreadEvolution::gaussian)
-        throw Error("Unknown Fast spread evolution model");
+    (void)receiver_assumption_bounds(profile,assumptions);
     if (purpose == ChannelPurpose::receiver_simulation &&
         (!in_range(settings.transmit_watts, 1e-9, 1e9) ||
          !in_range(settings.path_loss_db, 0, 300) ||
          (settings.noise_dbm_hz && !in_range(*settings.noise_dbm_hz, -250, 0))))
         throw Error("Fast simulated link budget is outside the supported ranges");
+
+    // This service screen applies only to a known simulated carrier/noise ratio.
+    if (profile.modulation == ModulationFamily::fsk &&
+        purpose == ChannelPurpose::receiver_simulation && settings.noise_dbm_hz)
+        detail::validate_fsk_supported_cn0(30 + 10 * std::log10(settings.transmit_watts) -
+            settings.path_loss_db - *settings.noise_dbm_hz);
 
     const double clock = relative_clock_bound(assumptions) * 1e-6;
     const double shift = settings.shift_hz * relative_shift_ppm(assumptions) * 1e-6 /
@@ -109,6 +110,33 @@ void validate(const Profile& profile, const SimulationSettings& settings, Channe
     }
 }
 
+ChannelAssumptions receiver_assumptions_for_effects(const Profile& profile,const SimulationSettings& effects,
+    const std::optional<ChannelAssumptions>& declaration,ChannelPurpose purpose) {
+    validate(profile,effects,purpose);
+    const auto injected=channel_assumptions(effects);
+    const auto actual=receiver_assumption_bounds(profile,injected).requested;
+    if(!declaration)return injected;
+    const auto declared=receiver_assumption_bounds(profile,*declaration).requested;
+    const auto phase_bound=[](const ChannelAssumptions& a) {
+        const auto shifted=a.shift_hz>0.&&!a.shared_reference?a.shift_phase_rad_sqrt_s:0.;
+        return a.margin*std::hypot(a.baseband_phase_rad_sqrt_s,shifted)/
+            std::sqrt(1.-a.baseband_ppm*.5e-6);
+    };
+    const auto doppler_bound=[](const ChannelAssumptions& a) {
+        return a.margin*a.doppler_hz/(1.-a.baseband_ppm*.5e-6);
+    };
+    const auto delay_bound=[](const ChannelAssumptions& a) {
+        return a.margin*a.delay_ms*(1.+a.baseband_ppm*.5e-6);
+    };
+    if(actual.clock_ppm>declared.clock_ppm||actual.frequency_hz>declared.frequency_hz||
+       actual.delay_ms>declared.delay_ms||
+       delay_bound(injected)>delay_bound(*declaration)||
+       doppler_bound(injected)>doppler_bound(*declaration)||
+       phase_bound(injected)>phase_bound(*declaration))
+        throw Error("Fast injected channel effects exceed declared receiver coverage");
+    return *declaration;
+}
+
 struct SimulationChannel::Impl {
     Source source;
     SimulationReport report;
@@ -119,10 +147,9 @@ struct SimulationChannel::Impl {
     std::size_t resampler_padding = 0;
     bool source_ended = false;
 
-    std::optional<SpreadRay> ray;
     std::optional<FixedGaussianRay> gaussian_direct, gaussian_delayed;
+    std::optional<std::array<Complex,2>> stationary_diffuse;
     double physical_sample_rate = 1;
-    std::optional<DispersiveSelectivePerturbation> selective;
     std::vector<Complex> delay_history;
     std::array<std::size_t, 4> delay_lags{};
     std::array<double, 4> delay_coefficients{};
@@ -137,14 +164,12 @@ struct SimulationChannel::Impl {
 
     Impl(const Profile& profile, const SimulationSettings& settings, Source read, ChannelPurpose purpose)
         : source(std::move(read)) {
-        validate(profile, settings, purpose);
         const auto assumptions=channel_assumptions(settings);
-        if (!source) throw Error("Fast simulation requires an emitted source");
 
         const auto sample_rate = profile.sample_rate;
         report.link_budget_applied = purpose == ChannelPurpose::receiver_simulation;
         report.seed = settings.seed ? *settings.seed : random_seed();
-        report.spread_evolution = settings.spread_evolution;
+        report.spread_evolution = assumptions.spread_evolution;
         report.propagation_frequency_allowance_hz = propagation_frequency_allowance(settings);
         // These are the emitted PCM power references for unit-energy mapper
         // symbols. Receiver noise is normalized to this reference; link loss
@@ -209,12 +234,16 @@ struct SimulationChannel::Impl {
         report.spread_delay_ms = settings.delay_ms * settings.margin;
         report.spread_doppler_hz = settings.doppler_hz * settings.margin;
         if (report.spread_delay_ms > 0 || report.spread_doppler_hz > 0) {
-            if (settings.spread_evolution == SpreadEvolution::gaussian && report.spread_doppler_hz > 0) {
+            if (report.spread_doppler_hz > 0) {
                 report.gaussian_doppler_width_hz = report.spread_doppler_hz;
                 gaussian_direct.emplace(report.gaussian_doppler_width_hz, report.seed ^ 0x4741555353444952ULL);
                 gaussian_delayed.emplace(report.gaussian_doppler_width_hz, report.seed ^ 0x474155535344454cULL);
             } else {
-                ray.emplace(physical_sample_rate, report.spread_doppler_hz, report.seed ^ 0x325449415443484eULL);
+                std::mt19937_64 fading_rng(report.seed ^ 0x5354415444494646ULL);
+                std::normal_distribution<double> fading(0.,.7071067811865475244);
+                stationary_diffuse=std::array<Complex,2>{
+                    Complex{fading(fading_rng),fading(fading_rng)},
+                    Complex{fading(fading_rng),fading(fading_rng)}};
             }
             const auto samples = report.spread_delay_ms * .001 * physical_sample_rate;
             const auto integral = static_cast<std::size_t>(std::floor(samples));
@@ -244,15 +273,6 @@ struct SimulationChannel::Impl {
             tail_remaining = last_lag;
         }
 
-        const double am_rate = selective_rate(assumptions);
-        if (am_rate > 0) {
-            // Keep the same synthetic frequency correlation when selecting a
-            // narrower symbol rate or constellation inside this channel.
-            report.selective_spacing_hz = occupied_bandwidth_hz(capacity_profile(profile.channel)) / 3;
-            selective.emplace(physical_sample_rate, audio_center, report.selective_spacing_hz, am_rate,
-                settings.selective_slow_depth, settings.selective_fast_depth, report.seed ^ 0x3254494154504552ULL);
-            tail_remaining += DispersiveSelectivePerturbation::tail_samples(physical_sample_rate, report.selective_spacing_hz);
-        }
         report.propagation_tail_samples = tail_remaining;
         quiet_remaining = end_silence_samples(profile);
     }
@@ -309,7 +329,7 @@ struct SimulationChannel::Impl {
     }
 
     Complex propagate(Complex value) {
-        if (ray || gaussian_direct) {
+        if (gaussian_direct || stationary_diffuse) {
             delay_history[delay_cursor] = value;
             Complex delayed{};
             for (std::size_t tap = 0; tap < delay_taps; ++tap) {
@@ -318,16 +338,15 @@ struct SimulationChannel::Impl {
                 delayed += delay_coefficients[tap] * delay_history[index];
             }
             if (++delay_cursor == delay_history.size()) delay_cursor = 0;
-            if (gaussian_direct) {
-                // Physical-time random fields remain continuous across caller
-                // chunks and delayed/quiet tails. No window-wise gain or SNR
-                // normalization removes their actual fades.
-                const auto seconds = static_cast<long double>(report.output_samples) / physical_sample_rate;
-                constexpr double gain = .7071067811865475244;
-                value = gain * (gaussian_direct->value(seconds) * value + gaussian_delayed->value(seconds) * delayed);
-            } else value = ray->process(value, delayed);
+            // This two-path Gaussian realization is a simulation approximation,
+            // not qualification over arbitrary diffuse power-delay profiles.
+            // Fixed physical-time fields preserve actual fades across chunks.
+            const auto seconds = static_cast<long double>(report.output_samples) / physical_sample_rate;
+            const auto direct=gaussian_direct?gaussian_direct->value(seconds):(*stationary_diffuse)[0];
+            const auto reflected=gaussian_delayed?gaussian_delayed->value(seconds):(*stationary_diffuse)[1];
+            constexpr double gain = .7071067811865475244;
+            value = gain * (direct * value + reflected * delayed);
         }
-        if (selective) value = selective->process(value);
         if (rotate) {
             value *= rotation;
             rotation *= rotation_step;
@@ -367,7 +386,6 @@ struct SimulationChannel::Impl {
 
     std::size_t workspace_bytes() const {
         return sizeof(*this) + delay_history.capacity() * sizeof(Complex) +
-            (selective ? selective->working_bytes() - sizeof(*selective) : 0) +
             (real_resampler ? real_resampler->workspace_bytes() + imag_resampler->workspace_bytes() -
                 2 * sizeof(audio::Resampler) : 0);
     }
@@ -375,7 +393,11 @@ struct SimulationChannel::Impl {
 
 SimulationChannel::SimulationChannel(const Profile& profile, const SimulationSettings& settings, Source source,
                                      ChannelPurpose purpose)
-    : impl_(std::make_unique<Impl>(profile, settings, std::move(source), purpose)) {}
+{
+    validate(profile,settings,purpose);
+    if(!source)throw Error("Fast simulation requires an emitted source");
+    impl_=std::make_unique<Impl>(profile,settings,std::move(source),purpose);
+}
 SimulationChannel::~SimulationChannel() = default;
 SimulationChannel::SimulationChannel(SimulationChannel&&) noexcept = default;
 SimulationChannel& SimulationChannel::operator=(SimulationChannel&&) noexcept = default;

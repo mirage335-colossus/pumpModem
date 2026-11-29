@@ -330,18 +330,22 @@ def run_cases(*, probe: Path = DEFAULT_PROBE, case_list: Path = DEFAULT_CASES,
         if retain_capture is not None:
             args.extend(("--retain-capture", str(retain_capture.resolve())))
         report = _run_probe(args, max_wall_seconds + 5, case["encryption"], live)
-        expects_resilient = bootstrap_gate or (case["channel"] == "ssb" and not profile_overrides)
-        if (expects_resilient and report.get("status") == "complete"
-                and report.get("receiver_backend") != "resilient-ssb"):
+        expected_backend = None
+        if bootstrap_gate:
+            expected_backend = "standard-ssb"
+        elif case["channel"] == "ssb" and not profile_overrides:
+            expected_backend = "standard-ssb" if case["spread"] == "none" else "noncoherent-fsk"
+        if (expected_backend and report.get("status") == "complete"
+                and report.get("receiver_backend") != expected_backend):
             report["status"] = "receiver_mismatch"
-            report["reason"] = "native probe did not report the requested resilient SSB receiver"
+            report["reason"] = f"native probe did not report the requested {expected_backend} receiver"
         if (bootstrap_gate and report.get("status") == "complete"
                 and report.get("bootstrap_validated") is not True):
             report["status"] = "bootstrap_mismatch"
             report["reason"] = "native probe did not report a verified first coding cycle"
         if bootstrap_only and report.get("status") in ("complete", "bootstrap_verified"):
             if not (report.get("status") == "bootstrap_verified" and report.get("returncode") == 0
-                    and report.get("receiver_backend") == "resilient-ssb"
+                    and report.get("receiver_backend") == "standard-ssb"
                     and report.get("live") is False and report.get("encrypted") is case["encryption"]
                     and report.get("bootstrap_only") is True and report.get("bootstrap_validated") is True
                     and report.get("intervals") == 8 and report.get("ldpc_frames") == 1

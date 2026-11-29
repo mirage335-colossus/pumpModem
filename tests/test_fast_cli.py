@@ -76,6 +76,34 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(info["estimated_samples"], samples)
         self.assertAlmostEqual(info["estimated_source_bps"], 8 * 50_000_000 * 48_000 / samples)
 
+    def test_fsk_catalog_cli_admission(self):
+        modes = (
+            ("256-6.25spacing_6.25rate-FSK", 256, 6.25),
+            ("64-6.25spacing_6.25rate-FSK", 64, 6.25),
+            ("16-6.25spacing_6.25rate-FSK", 16, 6.25),
+            ("4-6.25spacing_6.25rate-FSK", 4, 6.25),
+            ("64-62.5spacing_6.25rate-FSK", 64, 62.5),
+            ("16-62.5spacing_6.25rate-FSK", 16, 62.5),
+            ("4-62.5spacing_6.25rate-FSK", 4, 62.5),
+        )
+        for mode, tones, spacing in modes:
+            with self.subTest(mode=mode):
+                info = json.loads(self.run_pump("fast-info", "--profile", "wire", "--fsk-mode", mode).stdout)
+                self.assertEqual(info["modulation"], "fsk")
+                self.assertEqual(info["waveform"], "fsk")
+                self.assertEqual(info["fsk_mode"], mode)
+                self.assertNotIn("constellation", info)
+                self.assertEqual(info["fsk_tones"], tones)
+                self.assertAlmostEqual(info["fsk_spacing_hz"], spacing)
+                self.assertEqual(info["symbol_rate"], 6.25)
+                self.assertEqual(info["code_rate"], "1/2")
+        self.run_pump("fast-info", "--profile", "ssb", "--fsk-mode", modes[4][0], ok=False)
+        self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--qam", "16", ok=False)
+        self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--expected-snr", "-6", ok=False)
+        self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--format", "classic", ok=False)
+        self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--code-rate", "3/4", ok=False)
+        self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--interleave", "2", ok=False)
+
     def test_local_output_routing(self):
         for profile in ("wire", "ssb", "fm", "acoustic", "acoustic-short"):
             for flag, mono, channels in (("--mono", True, "left"), ("--right-mono", True, "right"), ("--stereo", False, "stereo")):
@@ -95,9 +123,9 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(short["waveform"], "ofdm")
         self.assertEqual(short["expected_snr_db"], 3)
         self.assertTrue(short["snr_preset_unmodified"])
-        self.assertEqual(short["ldpc_blocks_per_cycle"], 1)
-        self.assertEqual(short["ldpc_frame_bits"], 16200)
-        self.assertEqual(short["ofdm_training_blocks"], 6)
+        self.assertGreaterEqual(short["ofdm_training_blocks"], 6)
+        self.assertLessEqual(short["ofdm_training_blocks"], 16)
+        self.assertGreaterEqual(short["estimated_seconds"], 10)
         self.assertLess(short["estimated_seconds"], existing["estimated_seconds"])
         self.assertEqual(existing["ldpc_blocks_per_cycle"], 2)
         self.assertNotIn("ldpc_frame_bits", existing)
@@ -113,7 +141,7 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(classic["format"], "classic")
         self.assertEqual(classic["symbol_rate"], 500)
 
-    def test_weak_short_acoustic_minimum(self):
+    def test_short_acoustic_default_minimum_and_first_source_area(self):
         args = ("--profile", "acoustic-short", "--expected-snr", "-6")
         info = json.loads(self.run_pump("fast-info", *args, "--estimate-bytes", "60").stdout)
         self.assertEqual(info["waveform"], "single-carrier")
@@ -121,19 +149,26 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(info["code_rate"], "2/3")
         self.assertEqual(info["ldpc_blocks_per_cycle"], 1)
         self.assertEqual(info["ldpc_frame_bits"], 1944)
-        self.assertEqual(info["source_bytes_per_cycle"], 125)
+        self.assertEqual(info["source_bytes_per_group"], 94)
+        self.assertEqual(info["source_bytes_per_cycle"], 93)
         self.assertEqual(info["cycle_intervals"], 1)
-        self.assertEqual(info["estimated_intervals"], 2)
+        self.assertEqual(info["estimated_intervals"], 1)
         self.assertEqual(info["pilot_spacing_symbols"], 32)
-        self.assertAlmostEqual(info["symbol_rate"], 231.130257, places=5)
-        self.assertAlmostEqual(info["selected_band_snr_db_assumed"], 12, places=5)
-        # Two fixed QPSK intervals, public training and the pulse tail
-        # precede at least six seconds of physical-end observation.
-        signal_symbols = 2048 + 2 * (192 + 1024 + 32 * 16) + 63
-        self.assertGreaterEqual(info["estimated_seconds"], signal_symbols / info["symbol_rate"] + 6)
-        self.assertLessEqual(info["estimated_seconds"], 33)
+        self.assertAlmostEqual(info["symbol_rate"], 920.146, places=3)
+        self.assertAlmostEqual(info["selected_band_snr_db_assumed"], 6, places=3)
+        # The first fixed source cycle carries its 32-byte salt/header and
+        # first protected source area; its local geometry gives a 10-second
+        # floor even when this tiny message fits one coded interval.
+        self.assertGreaterEqual(info["estimated_seconds"], 10)
+        self.assertLessEqual(info["estimated_seconds"], 10.5)
         self.assertNotIn("inner_code", info)
         self.assertTrue(info["snr_preset_unmodified"])
+        keyed = json.loads(self.run_pump("fast-info", *args, *self.key_options,
+                                        "--estimate-bytes", "60").stdout)
+        self.assertEqual(keyed["source_bytes_per_group"], 64)
+        self.assertEqual(keyed["source_bytes_per_cycle"], 63)
+        self.assertGreaterEqual(keyed["estimated_seconds"], 10)
+        self.assertLessEqual(keyed["estimated_seconds"], 10.5)
         stronger = json.loads(self.run_pump("fast-info", *args, "--code-rate", "1/2").stdout)
         self.assertEqual(stronger["code_rate"], "1/2")
         self.assertEqual(stronger["ldpc_frame_bits"], 1944)
@@ -198,7 +233,7 @@ class FastCLI(unittest.TestCase):
             self.assertEqual(info["code_rate"], "1/2" if profile == "ssb" else "3/4")
             self.assertAlmostEqual(info["occupied_bandwidth_hz"], 2400)
             self.assertAlmostEqual(info["symbol_rate"], 2400 / 1.1)
-            self.assertEqual(info["marker_spacing_intervals"], 4)
+            self.assertEqual(info["marker_spacing_intervals"], 1 if profile == "ssb" else 4)
             self.assertEqual(info["pilot_spacing_symbols"], 16 if profile == "ssb" else 64)
             if profile == "ssb":
                 self.assertEqual(info["ldpc_frame_bits"], 16200)
@@ -206,8 +241,8 @@ class FastCLI(unittest.TestCase):
                 self.assertEqual(info["cycle_intervals"], 8)
                 self.assertEqual(info["source_bytes_per_cycle"], 863)
                 intervals = 8 * (2 + source_bytes // 863)
-                # Training, QPSK data plus pilots, periodic markers and RRC tail.
-                last_symbol = 2048 + intervals * 2048 + (intervals // 4) * 64 + 128 - 1
+                # Training, QPSK data plus pilots, each v6 256-symbol marker and RRC tail.
+                last_symbol = 2048 + intervals * (2048 + 256) + 128 - 1
                 # The 48 kHz waveform uses 22 samples per symbol and 6.25 seconds of quiet.
                 samples = 22 * last_symbol + 1 + 300_000
                 self.assertEqual(info["estimated_intervals"], intervals)

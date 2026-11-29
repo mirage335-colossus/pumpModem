@@ -79,6 +79,35 @@ bool HermitianBand::solve_in_place(std::span<Complex> rhs,std::stop_token stop) 
     return true;
 }
 
+bool HermitianBand::whiten_in_place(std::span<Complex> rhs,double positive_scale,std::stop_token stop) const {
+    if(state_!=State::factored||rhs.size()!=rows_)
+        throw std::logic_error("Fast SSB whitening requires a matching factored matrix");
+    if(!std::isfinite(positive_scale)||positive_scale<=0.)
+        throw std::invalid_argument("Invalid Fast SSB whitening scale");
+    if(stop.stop_requested())return false;
+    for(const auto value:rhs)
+        if(!std::isfinite(value.real())||!std::isfinite(value.imag()))return false;
+    for(std::size_t row=0;row<rows_;++row) {
+        const auto diagonal=lower_[index(row,row)].real();
+        const auto ratio=positive_scale/diagonal;
+        if(!(std::isfinite(diagonal)&&diagonal>0.&&std::isfinite(ratio)&&ratio>0.))return false;
+    }
+    for(std::size_t row=0;row<rows_;++row) {
+        if(stop.stop_requested())return false;
+        for(std::size_t col=first_column(row);col<row;++col)
+            rhs[row]-=lower_[index(row,col)]*rhs[col];
+        if(!std::isfinite(rhs[row].real())||!std::isfinite(rhs[row].imag()))return false;
+        if(row%32==0)execution::checkpoint();
+    }
+    for(std::size_t row=0;row<rows_;++row) {
+        if(stop.stop_requested())return false;
+        rhs[row]*=std::sqrt(positive_scale/lower_[index(row,row)].real());
+        if(!std::isfinite(rhs[row].real())||!std::isfinite(rhs[row].imag()))return false;
+        if(row%32==0)execution::checkpoint();
+    }
+    return true;
+}
+
 HermitianBand::Complex HermitianBand::selected_value(std::size_t row,std::size_t column) const noexcept {
     if(row<column)return std::conj(selected_[index(column,row)]);
     return selected_[index(row,column)];

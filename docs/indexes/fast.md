@@ -6,6 +6,15 @@
 Fast has its own formats and signal paths. Study results retain their original
 settings, source revisions, hardware and limitations; earlier defaults and
 negative results remain relevant when investigating related behavior.
+Its native implementation lives in `src/fast`, with public interfaces in
+`include/datapump/fast`. Fast and Matrix are separate modem implementations.
+
+Fast has dedicated [research notes](../../_ref/algorithms-fastModem/) and
+[appraisals and experiment code](../../_appraisal/algorithms-fastModem/). The
+[design bounds note](../../_appraisal/algorithms-fastModem/fastModem-bounds.md)
+records user-stated constraints and historical requests. Maintained operating
+behavior and current qualification remain defined by the reference documents
+and evidence indexed here.
 
 ## Formats and operating controls
 

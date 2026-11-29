@@ -1,0 +1,75 @@
+#pragma once
+
+#include "datapump/fast/profile.hpp"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace datapump::fast::fsk {
+
+// These are public wire constants. A change requires a new FSK profile identity.
+inline constexpr std::size_t leading_off_symbols=2;
+inline constexpr std::size_t preamble_on_symbols=16;
+inline constexpr std::size_t group_off_symbols=4;
+inline constexpr std::size_t sync_on_symbols=8;
+inline constexpr std::size_t data_per_group=16;
+inline constexpr std::size_t maximum_group_symbols=group_off_symbols+sync_on_symbols+data_per_group;
+inline constexpr unsigned ramp_milliseconds=2;
+inline constexpr double ramp_seconds=.002;
+inline constexpr std::array<std::uint8_t,preamble_on_symbols> preamble_pattern{
+    0x00,0xff,0x25,0xd3,0x68,0x92,0x4f,0xba,
+    0xe1,0x17,0x86,0x5c,0xa9,0x3e,0xf4,0x7b};
+inline constexpr std::array<std::uint8_t,sync_on_symbols> sync_pattern{
+    0x00,0xff,0x55,0xaa,0xe0,0x20,0x80,0x60};
+
+// The 6.25 baud clock has exact period 4/25 seconds. Absolute positions avoid
+// repeated symbol rounding at local sample rates not divisible by 25.
+std::uint64_t symbol_tick(std::uint32_t sample_rate,std::uint64_t symbol);
+unsigned tone_to_label(unsigned tone) noexcept;
+unsigned label_to_tone(unsigned label) noexcept;
+
+class Schedule {
+public:
+    enum class Kind { off,preamble,sync,data };
+    struct Position {
+        Kind kind;
+        // Data-symbol index within the fixed 2048-bit interval, or the known
+        // pattern index for preamble/sync. OFF has index zero.
+        std::size_t index;
+        unsigned tone;
+        bool ramp_up,ramp_down;
+    };
+
+    explicit Schedule(const Profile&);
+    const unsigned bits_per_symbol;
+    const std::size_t data_symbols;
+    const std::size_t groups_per_interval;
+    std::size_t interval_symbols() const noexcept;
+    std::size_t total_interval_symbols(std::size_t count) const;
+    static constexpr std::size_t preamble_symbols() noexcept {
+        return leading_off_symbols+preamble_on_symbols;
+    }
+    std::size_t total_symbols(std::size_t intervals) const;
+    std::size_t group_symbols(std::size_t group) const;
+    std::size_t group_start(std::size_t group) const;
+    Position position(std::size_t interval_ordinal,std::size_t symbol_within) const;
+    Position preamble_position(std::size_t symbol_within) const;
+    double tone_frequency(unsigned tone) const;
+    unsigned tones() const noexcept {return tones_;}
+
+private:
+    unsigned tones_;
+    double carrier_hz_,spacing_hz_;
+};
+
+// Canonical ON/OFF envelope at an actual sample inside one symbol. The offset
+// must be in [0,symbol_sample_count). Timing projectors use this same function;
+// there is no frequency-transition ramp between adjacent ON symbols.
+double amplitude_envelope(const Schedule::Position&,std::uint64_t sample_offset,
+    std::uint64_t symbol_sample_count,std::uint32_t sample_rate);
+
+std::size_t interval_symbols(const Profile&,std::size_t interval=0);
+std::size_t preamble_symbols(const Profile&);
+std::uint64_t transmission_samples(const Profile&,std::size_t intervals);
+
+} // namespace datapump::fast::fsk

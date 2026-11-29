@@ -5,6 +5,8 @@
 #include "datapump/fast/session.hpp"
 #include "datapump/fast/simulation.hpp"
 #include "fast_test_key.hpp"
+#include "fast/ssb_receiver.hpp"
+#include "fast/single_carrier_waveform.hpp"
 
 #include <algorithm>
 #include <array>
@@ -29,6 +31,31 @@ void require(bool value, const char* message) {
     if (!value) throw Error(message);
 }
 
+void rejects_spread_before_source(const Profile& profile, const SimulationSettings& settings) {
+    bool declared_rejected = false;
+    try { validate_receiver_assumptions(profile, channel_assumptions(settings)); }
+    catch (const Error& error) {
+        declared_rejected = std::string_view(error.what()).find("diffuse channel") != std::string_view::npos;
+    }
+    require(declared_rejected, "Fast accepted a QAM receiver with declared diffuse spread");
+    for (const auto purpose : {ChannelPurpose::receiver_simulation, ChannelPurpose::live_playback}) {
+        std::size_t source_calls = 0;
+        bool rejected = false;
+        try {
+            SimulationChannel channel(profile, settings, [&](std::span<std::complex<float>>) {
+                ++source_calls;
+                return std::size_t{0};
+            }, purpose);
+            std::array<float, 1> output{};
+            (void)channel.read(output);
+        } catch (const Error& error) {
+            rejected = std::string_view(error.what()).find("diffuse channel") != std::string_view::npos;
+        }
+        require(rejected && !source_calls,
+            "Fast injected diffuse spread bypassed admission or consumed source samples before rejection");
+    }
+}
+
 IntervalReader intervals(std::size_t count) {
     return [count, n=std::size_t{0}](std::span<std::uint8_t> bits) mutable {
         if (n == count) return false;
@@ -44,21 +71,20 @@ void simulation_audio_bounds() {
     config.baseband_ppm = 100;
     config.shift_ppm = 1;
     config.shift_hz = 30e6;
-    config.delay_ms = 7;
-    config.doppler_hz = 30;
-    config.selective_slow_depth = config.selective_fast_depth = .65;
-    validate(p, config); // The reported screenshot: RF uncertainty is about 30 Hz.
+    validate(p, config); // Common RF uncertainty is about 30 Hz; spread is Off.
     config.shift_hz = 200e6;
     validate(p, config); // Modeled energy may extend beyond the nominal occupied band.
 
     config.shift_hz = 30e6;
     config.shift_ppm = 100;
-    const auto rejected = [&](const Profile& profile, std::string_view shift) {
+    const auto rejected = [&](const Profile& profile, std::string_view frequency) {
         try { validate(profile, config); }
         catch (const Error& error) {
             const std::string_view message = error.what();
-            require(message.find("sampled audio allows 0..24000.0 Hz") != message.npos &&
-                    message.find("RF oscillator +/-" + std::string(shift)) != message.npos,
+            // Shared receiver admission now rejects before the simulator's
+            // band check. Its Hz bound includes RF and audio-clock error.
+            require(message.find("Fast receiver assumptions exceed the sampled audio band") != message.npos &&
+                    message.find("±" + std::string(frequency)) != message.npos,
                     "Fast invalid channel did not explain its actual Hz and sampled-audio bounds");
             return;
         }
@@ -76,7 +102,7 @@ void simulation_audio_bounds() {
     config.shift_ppm = 100;
     config.shift_hz = 40e6;
     validate(p); // Nominal waveform fits; only the modeled upper bound aliases.
-    rejected(p, "4000.");
+    rejected(p, "4002."); // 4 kHz RF uncertainty plus the 21 kHz audio-clock term.
 }
 
 void analytic_parity(Profile p) {
@@ -131,24 +157,12 @@ void channel_tails() {
 
     config.delay_ms = .5;
     config.doppler_hz = 6;
-    SimulationChannel spread(p, config, impulse());
-    const auto delayed = collect(spread, 1023);
-    const auto& spread_report = spread.report();
-    require(spread_report.propagation_tail_samples == 24 && spread_report.quiet_start_sample == 25,
-            "Fast channel dropped its delayed ray or started quiet scoring early");
-    require(std::abs(delayed[24]) > .001f && delayed[25] == 0,
-            "Fast channel did not emit the selected delayed ray");
+    rejects_spread_before_source(p, config);
 
     config.selective_slow_depth = config.selective_fast_depth = .65;
-    SimulationChannel selective(p, config, impulse());
-    const auto disturbed = collect(selective, 187);
-    const auto& selective_report = selective.report();
-    require(selective_report.selective_spacing_hz > 0 && selective_report.propagation_tail_samples > 24,
-            "Selected Fast frequency selective amplitude modulation did not reserve its filter tail");
-    require(disturbed.front() != delayed.front() &&
-            std::any_of(disturbed.begin() + 25, disturbed.begin() + *selective_report.quiet_start_sample,
-                [](float x) { return std::abs(x) > .001f; }),
-            "Selected Fast amplitude modulation did not change the signal and emit its dispersive tail");
+    rejects_spread_before_source(p, config);
+    config.delay_ms = config.doppler_hz = 0;
+    rejects_spread_before_source(p, config);
 }
 
 void gaussian_spread_continuity() {
@@ -164,49 +178,15 @@ void gaussian_spread_continuity() {
 
     config.delay_ms = 7;
     config.doppler_hz = 30;
-    const auto source = [] {
-        return [left=std::size_t{24000}](std::span<std::complex<float>> output) mutable {
-            const auto count = std::min(left, output.size());
-            std::fill_n(output.begin(), count, std::complex<float>{1, 0});
-            left -= count;
-            return count;
-        };
-    };
-    SimulationChannel whole(p, config, source());
-    SimulationChannel fragments(p, config, source());
-    const auto reference = collect(whole, 4096);
-    require(reference == collect(fragments, 137),
-        "Gaussian diffuse channel depends on caller chunk boundaries");
-    const auto& report = whole.report();
-    require(report.spread_evolution == SpreadEvolution::gaussian &&
-            report.gaussian_doppler_width_hz == 30 && report.propagation_frequency_allowance_hz == 90 &&
-            report.propagation_tail_samples == 336 && report.quiet_start_sample == 24336,
-        "Gaussian diffuse channel lost its width convention, engineering allowance or delayed tail");
-    require(std::all_of(reference.begin() + *report.quiet_start_sample, reference.end(),
-                [](float sample) { return sample == 0; }),
-        "Gaussian channel fabricated signal after its complete finite propagation tail");
-    const auto signal = std::span(reference).subspan(336, 23664);
-    const auto extremes = std::minmax_element(signal.begin(), signal.end());
-    require(*extremes.second - *extremes.first > .1f,
-        "Gaussian diffuse gain did not evolve through physical time");
-
-    auto different_seed = config;
-    different_seed.seed = 713;
-    SimulationChannel independent(p, different_seed, source());
-    require(reference != collect(independent, 137), "Gaussian ray seed did not select an independent realization");
+    rejects_spread_before_source(p, config);
     config.spread_evolution = SpreadEvolution::fixed;
-    SimulationChannel fixed(p, config, source());
-    require(reference != collect(fixed, 137) && fixed.report().gaussian_doppler_width_hz == 0 &&
-            fixed.report().propagation_frequency_allowance_hz == 30,
-        "Fixed-ray diagnostic was replaced by or mislabeled as diffuse fading");
+    rejects_spread_before_source(p, config);
 }
 
 void live_playback_excludes_synthetic_link_budget() {
     const auto p = profile(Channel::ssb);
     SimulationSettings config;
     config.seed = 711;
-    config.delay_ms = .5;
-    config.doppler_hz = 6;
 
     auto varied = config;
     varied.transmit_watts = std::numeric_limits<double>::quiet_NaN();
@@ -225,10 +205,10 @@ void live_playback_excludes_synthetic_link_budget() {
                 report.received_power_dbm == 0,
             "Live playback published a synthetic receiver link budget");
     }
-    require(ordinary.report().propagation_tail_samples > 0 &&
+    require(ordinary.report().propagation_tail_samples == 0 &&
             ordinary.report().quiet_start_sample == ignored.report().quiet_start_sample &&
-            ordinary.report().spread_delay_ms == .5 && ordinary.report().spread_doppler_hz == 6,
-        "Live playback bypassed explicit propagation effects, tails or quiet timing");
+            ordinary.report().spread_delay_ms == 0 && ordinary.report().spread_doppler_hz == 0,
+        "Live playback changed the effects-Off tail or quiet timing");
 
     auto off = config;
     off.delay_ms = 0;
@@ -249,17 +229,29 @@ void live_playback_excludes_synthetic_link_budget() {
 }
 
 void continuous_noise_and_oscillators() {
-    const auto p = profile(Channel::ssb);
+    auto p = profile(Channel::ssb);
     SimulationSettings config;
     config.seed = 701;
     config.baseband_ppm = 100;
-    config.baseband_phase_rad_sqrt_s = .01;
+    // Nonzero channel-continuity stress inside the exercised receiver phase
+    // envelope, even at margin three. This is not a phase-tolerance trial.
+    config.baseband_phase_rad_sqrt_s = .1 * std::numbers::pi / 180.;
     config.shared_reference = true;
     config.shift_hz = 1e6;
-    config.delay_ms = 7;
-    config.doppler_hz = 30;
     config.margin = 3;
-    config.selective_slow_depth = config.selective_fast_depth = .65;
+    bool rejected=false;
+    try { validate(p,config); }
+    catch(const Error& error) {
+        const std::string_view message(error.what());
+        rejected=message.find("receiver assumptions exceed")!=std::string_view::npos&&
+            message.find("300.")!=std::string_view::npos&&message.find(" Hz")!=std::string_view::npos;
+    }
+    require(rejected,"Fast simulation did not reject and report the oversized common oscillator bound");
+    // Keep the SSB rejection above. Exercise the channel's continuity and
+    // shared-reference physics on the existing tracked wire envelope instead;
+    // fixed SSB no longer admits the historical broad common-CFO search.
+    p=profile(Channel::wire);p.constellation=4;
+    config.shift_hz = 50e3; // 15 Hz RF bound after the declared margin.
     SimulationChannel first(p, config, impulse());
     SimulationChannel second(p, config, impulse());
     const auto whole = collect(first, 4096);
@@ -278,8 +270,9 @@ void continuous_noise_and_oscillators() {
     require(report.shift_error_hz != 0 &&
             std::abs(report.shift_error_hz - config.shift_hz * report.sample_clock_error_ppm * 1e-6) < 1e-12,
             "Fast shared oscillator must use the same fractional reference at RF and baseband");
-    require(report.spread_delay_ms == 21 && report.spread_doppler_hz == 90,
-            "Fast margin did not expand the selected spread model");
+    require(std::abs(report.clock_bound_ppm-300.0150007500375)<1e-10 &&
+            report.spread_delay_ms == 0 && report.spread_doppler_hz == 0,
+            "Fast margin changed the clean oscillator or spread-Off envelope");
     require(report.quiet_start_sample && *report.quiet_start_sample > 1 + report.propagation_tail_samples,
             "Fast clock interpolation filter did not drain before quiet scoring");
     const auto quiet = std::span(whole).subspan(*report.quiet_start_sample);
@@ -302,11 +295,11 @@ void continuous_noise_and_oscillators() {
 }
 
 void measured_clock_and_shift() {
-    const auto p = profile(Channel::ssb);
+    auto p = profile(Channel::wire);p.constellation=4;
     SimulationSettings config;
     config.noise_dbm_hz.reset();
     config.baseband_ppm = 100;
-    config.shift_hz = 1e6;
+    config.shift_hz = 200e3; // 20 Hz RF bound inside the tracked wire envelope.
     config.shared_reference = true;
     config.seed = 702;
     const double step = 2 * std::numbers::pi * p.carrier_hz / p.sample_rate;
@@ -329,7 +322,8 @@ void measured_clock_and_shift() {
     const auto measured = (crossings - 1.) * p.sample_rate / (last - first);
     const auto& report = channel.report();
     const auto expected = p.carrier_hz * (1 + report.sample_clock_error_ppm * 1e-6) + report.shift_error_hz;
-    require(std::abs(measured - expected) < .01 && std::abs(measured - p.carrier_hz) > 1,
+    require(report.shift_error_hz!=0 && std::abs(measured - expected) < .01 &&
+            std::abs(measured - p.carrier_hz) > .1,
             "Fast clock/shift error was not realized at the predicted audio frequency");
 }
 
@@ -354,7 +348,7 @@ void encrypted_session() {
     require(!result.active && result.simulated && result.complete && result.physical_complete &&
             result.encrypted && result.authenticated && result.file,
             "Fast simulated receive did not complete and authenticate the protected source");
-    require(result.receiver_backend=="resilient-ssb" && result.simulation && result.simulation->quiet_start_sample &&
+    require(result.receiver_backend=="standard-ssb" && result.simulation && result.simulation->quiet_start_sample &&
             result.physical_completion_input_tick &&
             *result.physical_completion_input_tick >= *result.simulation->quiet_start_sample+6ULL*settings.profile.sample_rate,
             "Fast simulated receive did not observe six seconds of quiet through the modeled receiver");
@@ -404,13 +398,56 @@ void public_receiver_dispatch() {
         if(++input_points==1)throw std::runtime_error("Display observer failure");
     },stop.get_token());
     const std::array<float,4096> pcm{};
-    require(modeled.uses_resilient_ssb() && modeled.consume(pcm)==pcm.size() && input_points>0,
+    require(modeled.backend_name()=="standard-ssb" && !modeled.uses_delay_doppler() &&
+            modeled.consume(pcm)==pcm.size() && input_points>0,
         "Public typed SSB receiver did not consume actual PCM and report input I/Q");
     stop.request_stop();
-    require(modeled.consume(pcm)==0,"Stopped modeled SSB receiver reported additional consumed input");
+    require(modeled.consume(pcm)==0,"Stopped standard SSB receiver reported additional consumed input");
     modeled.finish();
     require(!modeled.progress().physical_complete && !modeled.physical_completion_input_tick(),
-        "Modeled SSB EOF or cancellation fabricated an end");
+        "Standard SSB EOF or cancellation fabricated an end");
+
+    const IntervalSink ordinary_sink=[](std::span<const float>) {
+        throw std::runtime_error("Quiet Fast receiver emitted a coding interval");
+    };
+    Receiver ordinary(p,ordinary_sink);
+    require(ordinary.backend_name()==modeled.backend_name() && !ordinary.uses_delay_doppler() &&
+            ordinary.consume(pcm)==pcm.size(),
+        "Plain interval sink bypassed the standard SSB receiver");
+    ordinary.finish();
+    require(!ordinary.progress().acquired && !ordinary.progress().physical_complete,
+        "Plain interval sink manufactured acquisition or completion from quiet input");
+    bool empty_rejected=false;
+    try { Receiver empty(p,IntervalSink{}); }
+    catch(const std::invalid_argument&) {empty_rejected=true;}
+    require(empty_rejected,"Canonical interval adapter accepted an empty sink");
+
+    ChannelAssumptions wider;wider.baseband_ppm=500.;
+    bool wider_rejected=false;
+    try {Receiver unsupported(p,sink,{},{},{},wider);}
+    catch(const Error& e) {
+        wider_rejected=std::string_view(e.what()).find("fixed SSB coherent receiver")!=std::string_view::npos;
+    }
+    require(wider_rejected,"Fixed SSB clipped a wider request or entered historical sparse search");
+    wider_rejected=false;
+    try {validate_receiver_assumptions(p,wider);}
+    catch(const Error& e) {
+        wider_rejected=std::string_view(e.what()).find("fixed SSB coherent receiver")!=std::string_view::npos;
+    }
+    require(wider_rejected,"Fixed SSB shared preflight accepted a wider coherent request");
+    SimulationSettings wider_effects;wider_effects.baseband_ppm=500.;
+    std::size_t unsupported_source_reads=0;wider_rejected=false;
+    try {
+        SimulationChannel unsupported(p,wider_effects,[&](std::span<std::complex<float>>) {
+            ++unsupported_source_reads;
+            throw std::runtime_error("Unsupported fixed SSB accessed its source");
+            return std::size_t{0};
+        });
+    } catch(const Error& e) {
+        wider_rejected=std::string_view(e.what()).find("fixed SSB coherent receiver")!=std::string_view::npos;
+    }
+    require(wider_rejected&&unsupported_source_reads==0,
+        "Fixed SSB Simulation did not reject a wider request before source access");
 
     p.sample_rate=44100;
     Receiver fallback(p,sink,{},{},{});
@@ -418,13 +455,23 @@ void public_receiver_dispatch() {
         "Unsupported native input rate did not report the standard SSB receiver");
     p.sample_rate=48000;p.constellation=4096;p.code_rate=CodeRate::eight_ninths;p.ldpc_frame_bits=64800;
     Receiver high_rate(p,sink,{},{},{});
-    require(high_rate.uses_resilient_ssb(),"The exact high-rate SSB profile lost the qualified typed receiver");
+    require(high_rate.backend_name()=="standard-ssb" && !high_rate.uses_delay_doppler(),
+        "The exact high-rate SSB profile entered historical sparse search");
     p.pilot_spacing_symbols=64;
     Receiver custom(p,sink,{},{},{});
     require(custom.backend_name()=="standard-ssb","An unqualified high-rate variant inherited modeled dispatch");
 
     std::stop_source compact_stop;
-    const auto compact=resolve_snr_preset(Channel::acoustic_short,-6).profile;
+    auto compact=capacity_profile(Channel::acoustic_short);
+    compact.acoustic_ofdm=false;
+    compact.ofdm_training_blocks=16;
+    compact.ldpc_frame_bits=1944;
+    compact.constellation=4;
+    compact.symbol_rate=231.;
+    compact.carrier_hz=1800.;
+    compact.rolloff=.20;
+    compact.marker_spacing_intervals=1;
+    compact.pilot_spacing_symbols=32;
     Receiver compact_startup(compact,sink,{},[&](std::complex<float>) {compact_stop.request_stop();},
         compact_stop.get_token());
     require(compact_startup.backend_name()=="single-carrier-acquisition" && !compact_startup.uses_delay_doppler(),
@@ -436,26 +483,28 @@ void public_receiver_dispatch() {
     require(!compact_startup.progress().acquired && !compact_startup.progress().physical_complete &&
             !compact_startup.physical_completion_input_tick(),
         "Cancelled compact startup or EOF fabricated acquisition or physical end");
+
+    auto dense=compact;
+    dense.symbol_rate=1000.;
+    dense.pilot_spacing_symbols=4;
+    for(const auto& candidate:{compact,dense,capacity_profile(Channel::wire),capacity_profile(Channel::acoustic)}) {
+        Receiver plain(candidate,ordinary_sink);
+        Receiver typed(candidate,sink,{},{},{});
+        require(plain.backend_name()==typed.backend_name() &&
+                plain.uses_delay_doppler()==typed.uses_delay_doppler() &&
+                plain.uses_resilient_ssb()==typed.uses_resilient_ssb(),
+            "Fast receiver model selection depends on the callback signature");
+        require(plain.consume(pcm)==typed.consume(pcm) &&
+                plain.progress().acquired==typed.progress().acquired &&
+                plain.progress().physical_complete==typed.progress().physical_complete,
+            "Canonical receiver callbacks disagree on quiet PCM consumption");
+    }
 }
 
-void compact_fading_stream() {
-    const auto p = resolve_snr_preset(Channel::acoustic_short, -6).profile;
-    constexpr auto quota = 1024 * 1024;
-    std::mt19937 generator(0x66617374);
-    Bytes source(640);
-    for (auto& byte : source) byte = static_cast<std::uint8_t>(' ' + generator() % 95);
-    const auto prepared = prepare_xz_source(byte_source(source), quota);
-    const auto expected_intervals = estimate_transmission(p, false, prepared.encoded.size()).intervals;
-    require(cycle_intervals(p) == 1 && expected_intervals >= 6,
-        "Compact recurring channel fixture no longer exercises multiple fixed one-interval cycles");
-    auto encoder = fast::testing::deterministic_encoder(p, std::nullopt, byte_source(prepared.encoded), 417,
-        SourceEncoding::xz);
-    Transmitter tx(p, [&](std::span<std::uint8_t> bits) { return encoder.next_interval(bits); });
+void compact_fading_rejection() {
+    const auto p = resolve_snr_preset(Channel::acoustic_short, -6, ChannelAssumptions{}).profile;
     SimulationSettings config;
     config.seed = 418;
-    config.transmit_watts = 40;
-    config.path_loss_db = 130;
-    config.noise_dbm_hz = -174;
     config.baseband_ppm = 100;
     config.baseband_phase_rad_sqrt_s = .5 * std::numbers::pi / 180.;
     config.shift_ppm = 1;
@@ -464,31 +513,7 @@ void compact_fading_stream() {
     config.delay_ms = 7;
     config.doppler_hz = 30;
     config.selective_slow_depth = config.selective_fast_depth = .65;
-    SimulationChannel channel(p, config, [&](std::span<std::complex<float>> out) { return tx.read_analytic(out); });
-    StreamDecoder decoder(p, std::nullopt, quota, SourceEncoding::xz);
-    std::size_t intervals = 0;
-    Receiver receiver(p, [&](std::span<const float> soft, bool feedback) {
-        ++intervals;
-        return decoder.push_interval(soft, feedback);
-    }, {}, {}, {});
-    std::array<float,1201> chunk{};
-    while (!receiver.progress().physical_complete) {
-        const auto count = channel.read(chunk);
-        if (!count) break;
-        receiver.push(std::span(chunk).first(count));
-        require(!decoder.result(), "Compact Fast source escaped before scored physical quiet");
-    }
-    receiver.finish();
-    const auto quiet = channel.report().quiet_start_sample;
-    const auto complete = receiver.physical_completion_input_tick();
-    require(quiet && complete && *complete >= *quiet + 6ULL * p.sample_rate && receiver.uses_delay_doppler(),
-        "Compact fading receiver failed its modeled acquisition or full quiet requirement");
-    decoder.finish(receiver.progress().physical_complete);
-    const auto stats = decoder.snapshot();
-    const auto output = decoder.result();
-    require(intervals == expected_intervals && stats.ldpc_frames == intervals && !stats.ldpc_failed_frames &&
-        !stats.failed_cycles && output && std::ranges::equal(output->bytes(), source),
-        "Compact recurring channel tracking lost exact source bytes or a fixed interval");
+    rejects_spread_before_source(p, config);
 }
 
 } // namespace
@@ -508,7 +533,7 @@ int main() try {
     measured_clock_and_shift();
     encrypted_session();
     cancel_simulation();
-    compact_fading_stream();
+    compact_fading_rejection();
     public_receiver_dispatch();
     std::cout << "Fast simulation tests passed\n";
 } catch (const std::exception& error) {

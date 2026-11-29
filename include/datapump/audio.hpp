@@ -17,7 +17,14 @@ struct Device {std::string id,description;};
 std::vector<Device> devices();
 // Largest combined digital playback and capture FIR half support, in logical
 // PCM rows. Endpoints may negotiate different native rates independently.
-std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate);
+// A nonzero minimum selects the same native-rate candidate set as Options;
+// zero preserves the unrestricted bound. Callers must enforce any chosen floor.
+std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate,
+    std::uint32_t minimum_hardware_rate=0);
+// Independent endpoint floors; a local capture floor must not implicitly
+// restrict the remote transmitter's permitted hardware rates.
+std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate,
+    std::uint32_t tx_minimum_hardware_rate,std::uint32_t rx_minimum_hardware_rate);
 // Modem callbacks and supplied/returned PCM use logical_rate. The sound card
 // may run at another supported rate; conversion is automatic and bounded.
 // usable_passband_hz describes the converter's flat passband, not a promise
@@ -103,6 +110,7 @@ struct TimingStatus {
     double modeled_uncertainty_seconds=0;
     std::string reason;
 };
+enum class CaptureRateMode { logical, native };
 struct Options {
     double transmit_gain=1.0;
     bool exclusive=false;
@@ -226,6 +234,13 @@ struct Options {
     // gain/headroom; the output stage does not infer or rescale it.
     background_noise::Config background_noise{};
     std::function<void(const BackgroundNoiseReport&)> background_noise_report={};
+    // Native capture delivers the selected mono hardware samples unchanged;
+    // its operating callback and StreamFormat.logical_rate use hardware_rate.
+    // CaptureMonitor remains a separate observer. Playback ignores this mode.
+    CaptureRateMode capture_rate_mode=CaptureRateMode::logical;
+    // Zero leaves the native provider rate uncapped. Both bounds apply before
+    // opening a candidate; an already configured host rejects an invalid rate.
+    std::uint32_t maximum_hardware_rate=0;
 };
 // Capabilities belong to the selected audio provider, not the UI or target OS.
 bool exclusive_supported();
@@ -251,6 +266,12 @@ inline void validate_options_impl(const Options& options) {
     if(options.minimum_hardware_rate!=0 &&
        (options.minimum_hardware_rate<64 || options.minimum_hardware_rate>120000000))
         throw Error("minimum hardware audio rate must be zero or 64..120000000 Hz");
+    if(options.maximum_hardware_rate!=0 &&
+       (options.maximum_hardware_rate<64 || options.maximum_hardware_rate>120000000 ||
+        options.maximum_hardware_rate<options.minimum_hardware_rate))
+        throw Error("maximum hardware audio rate must be zero or 64..120000000 Hz and at least the minimum");
+    if(options.capture_rate_mode!=CaptureRateMode::logical && options.capture_rate_mode!=CaptureRateMode::native)
+        throw Error("invalid audio capture rate mode");
     if(options.clock_timing)options.clock_timing->validate();
     if constexpr(CheckProvider) {
         if(options.capture_sample_map && !utc_follow_supported())
@@ -307,6 +328,14 @@ inline void validate_options_impl(const Options& options) {
 // Pure allocation/value checks cannot establish selected-provider capability.
 inline void validate_option_values(const Options& options) {detail::validate_options_impl<false>(options);}
 inline void validate_options(const Options& options) {detail::validate_options_impl<true>(options);}
+// The native identity restriction belongs to capture. Playback may reuse the
+// same Options while applying its own clocked output policy.
+inline void validate_capture_options(const Options& options) {
+    validate_options(options);
+    if(options.capture_rate_mode==CaptureRateMode::native &&
+       (options.continuous_clock || options.follow_system_clock || options.maximum_timing_rate_correction>0))
+        throw Error("native-rate capture cannot use adjustable sample-clock conversion");
+}
 // Compatibility callers can still disable mono with the existing boolean.
 constexpr ChannelMode output_channels(bool mono, ChannelMode selected=ChannelMode::left_mono) {
     return mono ? selected : ChannelMode::stereo;

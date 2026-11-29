@@ -1,6 +1,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
+#include "fsk_compatibility.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -100,7 +101,7 @@ double parse_rate(std::string_view text) {
         throw Error("Invalid Fast symbol-rate selection");
     return result;
 }
-Profile search_short_acoustic(double expected,double minimum_target_seconds,bool include_small=true) {
+Profile search_short_acoustic(double expected,double target_seconds,bool include_small=true) {
     Profile best;double best_minimum=std::numeric_limits<double>::infinity(),best_rate=-1;
     bool within_target=false;
     for(const unsigned frame:{16200U,0U,648U,1296U,1944U})for(const bool ofdm:{true,false})for(const unsigned order:{4U,16U})
@@ -138,12 +139,21 @@ Profile search_short_acoustic(double expected,double minimum_target_seconds,bool
                 auto candidate=base;candidate.interleave_depth=depth;
                 if(ofdm)candidate.ofdm_fft_size=fft;
                 if(!valid(candidate))continue;
+                // Small clipboard transfers have a ten-second base duration.
+                // Extra OFDM time is public training, fixed by this profile;
+                // it never depends on a received length or a final flag.
+                if(ofdm) {
+                    while(candidate.ofdm_training_blocks<16&&
+                          estimate_transmission(candidate,true,0).seconds<10.)
+                        ++candidate.ofdm_training_blocks;
+                }
+                if(estimate_transmission(candidate,true,0).seconds<10.)continue;
                 // Sixty encoded bytes fit a minimal XZ UTF-8 source in both
                 // public and keyed modes. Framing always comes from this local
                 // profile, never from a transmitted or decoded source length.
                 const auto minimum=estimate_transmission(candidate,true,60).seconds;
                 const auto throughput=estimate_transmission(candidate,false,50000000).source_bps;
-                const bool meets_target=minimum<=minimum_target_seconds;
+                const bool meets_target=minimum<=target_seconds;
                 if((meets_target&&!within_target)||
                    (meets_target==within_target&&(meets_target?
                     (throughput>best_rate||(throughput==best_rate&&minimum<best_minimum)):
@@ -156,12 +166,11 @@ Profile search_short_acoustic(double expected,double minimum_target_seconds,bool
     if(best_rate<0)throw Error("No short acoustic waveform fits the requested SNR");
     return best;
 }
-Profile short_acoustic_preset(double expected,bool reserve_for_fades,bool require_single_carrier) {
+Profile short_acoustic_preset(double expected,bool require_single_carrier) {
     Profile selected;
     if(require_single_carrier) {
-        // The adverse declaration requires a backend that searches the
-        // received delay and frequency envelope. The compact SC waveform
-        // stays usable where a clean-link OFDM candidate would win.
+        // A declared common RF oscillator offset needs the single-carrier
+        // frequency search. Diffuse declarations use the separate FSK selector.
         selected=single_carrier_base(Channel::acoustic_short);
         selected.constellation=4;selected.ldpc_frame_bits=1944;
         selected.code_rate=CodeRate::three_quarters;selected.interleave_depth=1;
@@ -169,32 +178,16 @@ Profile short_acoustic_preset(double expected,bool reserve_for_fades,bool requir
         const auto band=reference_bandwidth(Channel::acoustic_short)*std::pow(10.,(expected-6.)/10.);
         selected.symbol_rate=canonical_frequency(std::min(1000.,band/(1.+selected.rolloff)));
     } else {
-        const auto previous=search_short_acoustic(expected,10.5,false);
-        auto quick=search_short_acoustic(expected,10.5);
-        // Avoid changing a qualified OFDM format for a marginal modeled gain.
-        if(estimate_transmission(quick,false,50000000).source_bps<
-           1.10*estimate_transmission(previous,false,50000000).source_bps)quick=previous;
-        const auto extended=search_short_acoustic(expected,12.5);
-        // Spend the extra startup time only for a material steady-throughput gain.
-        const auto quick_rate=estimate_transmission(quick,false,50000000).source_bps;
-        const auto extended_rate=estimate_transmission(extended,false,50000000).source_bps;
-        selected=extended_rate>=1.20*quick_rate?extended:quick;
+        // Retain the established coding families when they meet the small-
+        // message target. A marginal bulk-rate gain is not worth replacing
+        // their longer-code sensitivity with a less robust short QC block.
+        const auto established=search_short_acoustic(expected,10.5,false);
+        selected=estimate_transmission(established,true,60).seconds<=10.5?
+            established:search_short_acoustic(expected,10.5);
     }
     if(!selected.acoustic_ofdm&&small_ldpc_frame(selected.ldpc_frame_bits)&&selected.constellation==4) {
-        // Joint acoustic noise and moving fades need more bandwidth
-        // headroom than the flat-noise candidate selection assumes.
-        const auto reference_band = reference_bandwidth(Channel::acoustic_short);
-        if(reserve_for_fades) {
-            constexpr double default_selected_snr = 12.;
-            const auto band = reference_band *
-                std::pow(10., (default_expected_snr(Channel::acoustic_short) - default_selected_snr) / 10.);
-            selected.symbol_rate = std::min(selected.symbol_rate, canonical_frequency(band / (1. + selected.rolloff)));
-        }
-
-        // Favor fade tolerance when the stronger code keeps the short keyed
-        // fixture in the same number of fixed transmit intervals.
-        const auto selected_snr = expected + 10. * std::log10(reference_band / occupied_bandwidth_hz(selected));
-        const auto resilient_rate = reserve_for_fades && selected_snr < 9. ? CodeRate::half : CodeRate::two_thirds;
+        // Retain stronger coding when it preserves the small-message allocation.
+        constexpr auto resilient_rate=CodeRate::two_thirds;
         auto resilient=selected;
         resilient.code_rate=resilient_rate;
         if(code_rate_value(resilient_rate)<code_rate_value(selected.code_rate)&&valid(resilient)&&
@@ -225,7 +218,7 @@ std::vector<double> expected_snr_options(Channel c) {
     values.erase(std::unique(values.begin(),values.end()),values.end());return values;
 }
 namespace {
-SnrPreset resolve_snr_preset_impl(Channel c,double expected,bool reserve_for_fades,bool require_single_carrier) {
+SnrPreset resolve_snr_preset_impl(Channel c,double expected,bool require_single_carrier) {
     const auto nominal=maximum_expected_snr(c),band=reference_bandwidth(c);
     if(!std::isfinite(expected)||expected>nominal||expected<nominal-40)
         throw Error("Expected Fast SNR must be within the channel's supported 40 dB range");
@@ -234,9 +227,7 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,bool reserve_for_fad
         "Narrowing assumes unchanged total received signal power and flat noise density. "
         "All capacity presets transmit public training and recurring pilots."};
     if(c==Channel::acoustic_short) {
-        result.profile=short_acoustic_preset(expected,reserve_for_fades,require_single_carrier);
-        if(reserve_for_fades)
-            result.note+=" Short single-carrier presets reserve bandwidth margin for fades, which can extend minimum transfer time.";
+        result.profile=short_acoustic_preset(expected,require_single_carrier);
         return result;
     }
     // The nominal point uses each channel's standard waveform.
@@ -298,30 +289,99 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,bool reserve_for_fad
 }
 
 SnrPreset resolve_snr_preset(Channel c,double expected) {
-    return resolve_snr_preset_impl(c,expected,true,false);
+    // Match the clean acoustic defaults used by the GUI. Fade margin is an
+    // explicit channel declaration, not a hidden cost of the CLI/API route.
+    return resolve_snr_preset_impl(c,expected,false);
 }
 
 SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions& assumptions) {
     validate(assumptions);
+    const auto top=maximum_expected_snr(c);
+    if(!std::isfinite(expected)||expected>top||expected<top-40.)
+        throw Error("Expected Fast SNR must be within the channel's supported 40 dB range");
     const bool reserve_for_fades=assumptions.delay_ms>0.||assumptions.doppler_hz>0.||
         assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.;
+    if(reserve_for_fades) {
+        if(assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)
+            throw Error("Fast diffuse channel selective amplitude modulation needs a qualified temporal and frequency model; choose None or diffuse channel fading");
+        detail::validate_fsk_supported_expected_snr(expected,reference_bandwidth(c));
+        SnrPreset result{profile(c),expected,reference_bandwidth(c),
+            "Diffuse declarations select noncoherent FSK using the actual finite-window compatibility bound. "
+            "Expected SNR uses a conservative Gaussian-noise screen at the configured wire sample rate; it is not a coded fading-success guarantee. "
+            "Both ends must use the same waveform settings; the local input format is certified separately."};
+        double best_bits=0.,best_spacing=std::numeric_limits<double>::infinity();
+        double lowest_noise_snr=std::numeric_limits<double>::infinity();
+        std::string physical_reason;
+        for(const auto& mode:fsk_modes()) {
+            auto candidate=profile(c);
+            apply_fsk_mode(candidate,mode.id);
+            try {
+                validate(candidate);
+            } catch(const Error& error) {physical_reason=error.what();continue;}
+            try {
+                // Both peers use the same configured reference, never the
+                // receiver-only device rate or converter choice. Actual input
+                // geometry is admitted separately before samples are accepted.
+                const auto bound=detail::fsk_waveform_reference(candidate,assumptions);
+                if(!bound.admitted) {physical_reason=bound.reason;continue;}
+                const auto work=detail::fsk_operational_work(candidate,bound);
+                if(!work.admitted) {physical_reason=work.reason;continue;}
+                // Sufficient reference screens, not necessary physical SNR
+                // limits: a noise-bucket union bound and a Gaussian-channel
+                // lower-tail screen. Deterministic filtering preserves the
+                // Gaussian reference; charge phase and rounding by Markov,
+                // rather than calling the phase-mixed signal Gaussian.
+                // This is not a joint decision-error or LDPC success bound.
+                constexpr double alpha=1e-3,signal_tail=.1,perturbation_tail=.025;
+                const double rank=bound.projection_rank;
+                const auto x=std::log(mode.tones/alpha);
+                const auto noise_bound=rank+2.*std::sqrt(rank*x)+2.*x;
+                const auto core_fraction=bound.core_seconds*candidate.symbol_rate;
+                const auto signal_fraction=detail::fsk_reference_signal_fraction(bound,signal_tail);
+                if(!(signal_fraction>0.)||bound.total_perturbation_energy_upper>perturbation_tail*signal_fraction) {
+                    physical_reason="The phase and rounding uncertainty is outside the conservative Auto signal-energy screen";
+                    continue;
+                }
+                const auto required_snr=10.*std::log10(noise_bound*candidate.symbol_rate/
+                    (2.*signal_fraction*core_fraction*result.reference_bandwidth_hz));
+                lowest_noise_snr=std::min(lowest_noise_snr,required_snr);
+                if(expected<required_snr)continue;
+                const auto bits=gross_bitrate(candidate);
+                if(bits>best_bits||(bits==best_bits&&mode.spacing_hz<best_spacing)) {
+                    result.profile=candidate;best_bits=bits;best_spacing=mode.spacing_hz;
+                }
+            } catch(const Error& error) {physical_reason=error.what();}
+        }
+        if(best_bits==0.) {
+            if(std::isfinite(lowest_noise_snr))
+                throw Error("No Fast FSK waveform is covered by the conservative Auto noise screen for this diffuse channel and Expected SNR; it requires at least "+
+                    number(lowest_noise_snr,4)+" dB in the original channel bandwidth");
+            throw Error("No Fast FSK waveform is supported for this configuration: "+physical_reason);
+        }
+        return result;
+    }
     const bool shifted_rf=assumptions.shift_hz>0.&&
         (assumptions.shared_reference?assumptions.baseband_ppm:assumptions.shift_ppm)>0.;
-    return resolve_snr_preset_impl(c,expected,reserve_for_fades,reserve_for_fades||shifted_rf);
+    auto result=resolve_snr_preset_impl(c,expected,shifted_rf);
+    validate_waveform_assumptions(result.profile,assumptions);
+    return result;
 }
 
 Profile normalize_ssb_frame_size(Profile p) noexcept {
-    if(ssb_capacity_framing(p) && p.ldpc_frame_bits==16200 && !supports_short_ssb_frame(p))
+    if(p.modulation==ModulationFamily::qam&&ssb_capacity_framing(p) && p.ldpc_frame_bits==16200 && !supports_short_ssb_frame(p))
         p.ldpc_frame_bits=64800;
     return p;
 }
 std::string symbol_rate_option_id(const Profile& p) {
     validate(p);
+    if(p.modulation==ModulationFamily::fsk)return "fsk:6.25";
     return p.acoustic_ofdm?"ofdm:"+std::to_string(p.ofdm_fft_size):
         "sc:"+number(p.symbol_rate,std::numeric_limits<double>::max_digits10);
 }
 std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
     validate(p);
+    if(p.modulation==ModulationFamily::fsk)
+        return {{"auto","Auto · 6.25 symbols/s"},{"fsk:6.25","6.25 symbols/s"}};
     const auto current_baud=p.acoustic_ofdm?double(p.sample_rate)/(p.ofdm_fft_size+p.ofdm_prefix_samples):p.symbol_rate;
     const auto auto_label="Auto · "+number(current_baud,5)+(p.acoustic_ofdm?
         " /s/tone · "+number(1000./current_baud,5)+" ms":" symbols/s");
@@ -357,6 +417,11 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
 }
 Profile apply_symbol_rate_option(Profile p,std::string_view id) {
     validate(p);
+    if(p.modulation==ModulationFamily::fsk) {
+        if(id!="auto"&&id!="fsk:6.25")
+            throw Error("The selected Fast FSK mode has a fixed 6.25-symbol/s rate");
+        return p;
+    }
     if(id=="auto") {
         const auto base=compact_acoustic_framing(p)&&!p.acoustic_ofdm?resolve_snr_preset(p.channel,-6).profile:
             !p.capacity_mode?classic_profile(p.channel):

@@ -136,6 +136,7 @@ class CaptureSink {
     void install_sample_map() {
         if(!options_ || !options_->capture_sample_map)return;
         sample_map_.reserve(output_.size());
+        if(options_->capture_rate_mode==CaptureRateMode::native)return;
         converter_->set_output_transform([this](float sample,long double seconds,std::uint32_t) {
             const auto frame=seconds*hardware_;
             if(!std::isfinite(frame) || frame<0 ||
@@ -259,6 +260,10 @@ public:
                 if(progress.produced>std::numeric_limits<std::uint64_t>::max()-produced_)
                     throw Error("capture corrected sample counter overflow");
                 if(options_ && options_->capture_sample_map) {
+                    if(options_->capture_rate_mode==CaptureRateMode::native) {
+                        sample_map_origin_=produced_;
+                        for(std::size_t i=0;i<progress.produced;++i)sample_map_.push_back(static_cast<double>(i));
+                    }
                     if(sample_map_.size()!=progress.produced)throw Error("capture PCM/sample-map size mismatch");
                     options_->capture_sample_map({produced_,sample_map_origin_,hardware_,sample_map_});
                 }
@@ -579,7 +584,8 @@ struct Stream {
             ~CloseOnFailure(){if(!committed && pcm)api.close(pcm);}
         } cleanup{api,pcm};
         check_cancelled(stop);
-        const auto rates=rate_candidates(rate,options?options->minimum_hardware_rate:0);
+        const auto rates=rate_candidates(rate,options?options->minimum_hardware_rate:0,
+            options?options->maximum_hardware_rate:0);
         const std::array<unsigned,2> playback_channel_order{2,1},capture_channel_order{1,2};
         const auto& channel_order=direction!=0?capture_channel_order:playback_channel_order;
         const auto requested=device.empty()?std::string("default"):device;
@@ -960,6 +966,8 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
             const auto required_rate=std::max(rate,options->minimum_hardware_rate);
             if(required_rate>192000)throw Error("required audio rate exceeds native shared-server timing support");
             const auto native_rate=required_rate<=48000?48000u:required_rate<=96000?96000u:192000u;
+            if(options->maximum_hardware_rate && native_rate>options->maximum_hardware_rate)
+                throw Error("native shared-server timing rate exceeds the requested maximum");
             graph=std::make_unique<detail::PipeWirePlayback>(native_rate,target,stop,options->reported_xrun_budget_seconds,options->reported_xrun_window_seconds,rate);
             api.close(stream.pcm);stream.pcm=nullptr;
             stream.hardware_rate=native_rate;stream.channels=graph->channels();
@@ -1533,7 +1541,8 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
             strict_timing=false;timed=observation_requested;
         }
     }
-    CaptureSink sink(rate,stream.hardware_rate,on_chunk,stop,options);
+    const auto operating_rate=options && options->capture_rate_mode==CaptureRateMode::native?stream.hardware_rate:rate;
+    CaptureSink sink(operating_rate,stream.hardware_rate,on_chunk,stop,options);
     if(!strict_timing)sink.disable_steering();
     if(!timed){sink.disable_timing();if(!continuous)timing.reset();}
     std::uint64_t received=0;
@@ -1541,9 +1550,10 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
     const auto chunk_limit=std::min<std::size_t>(maximum_capture_frames,stream.hardware_rate/20);
     std::vector<std::int16_t> block(chunk_limit*stream.channels);
     std::vector<float> converted(chunk_limit);
-    report_format(rate,stream.hardware_rate,sink.workspace_bytes()+block.capacity()*sizeof(std::int16_t)+converted.capacity()*sizeof(float)+
+    report_format(operating_rate,stream.hardware_rate,sink.workspace_bytes()+block.capacity()*sizeof(std::int16_t)+converted.capacity()*sizeof(float)+
         ((timed || continuous)?sizeof(AlsaTimeline):0),on_format,continuous || (timed && !options->frame_timestamp),
         (timed || continuous)?timing->allowance():0,continuous,TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u);
+    check_cancelled(stop);
     unsigned failures=0;
     const auto lose_observation=[&](const Error& error) {
         sink.lose_observation(error);timed=false;timing.reset();
@@ -1656,8 +1666,9 @@ struct WaveSession {
     std::array<std::array<std::int16_t,block_frames*2>,2> pcm{};
     std::array<WAVEHDR,2> headers{};
     std::array<bool,2> prepared{};
-    WaveSession(bool recording,std::uint32_t rate,const std::string& device,std::uint32_t minimum_rate=0) {
-        const auto rates=rate_candidates(rate,minimum_rate);
+    WaveSession(bool recording,std::uint32_t rate,const std::string& device,std::uint32_t minimum_rate=0,
+        std::uint32_t maximum_rate=0) {
+        const auto rates=rate_candidates(rate,minimum_rate,maximum_rate);
         const auto id=device_id(device);
         event=CreateEventA(nullptr,FALSE,FALSE,nullptr);
         if(!event) throw Error("cannot create audio completion event");
@@ -1744,7 +1755,8 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
     check_cancelled(stop);
     if(options && options->follow_system_clock)throw TimingPreflightUnavailable(std::numeric_limits<double>::infinity(),"Windows audio provider has no UTC presentation timestamps");
     if(!next_samples)throw Error("playback callback is required");
-    WaveSession session(false,rate,device,options?options->minimum_hardware_rate:0);
+    WaveSession session(false,rate,device,options?options->minimum_hardware_rate:0,
+        options?options->maximum_hardware_rate:0);
     PlaybackSource source(rate,session.hardware_rate,next_samples,stop,false,
         options?options->playback_output_gain:std::function<double(long double)>{},
         options?options->playback_output_transform:std::function<float(float,long double,std::uint32_t)>{});
@@ -1818,13 +1830,16 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
             "Windows audio provider has no physical capture timestamps; ordinary capture retained"});
     check_cancelled(stop);
     if(!on_chunk) throw Error("capture callback is required");
-    WaveSession session(true,rate,device,options?options->minimum_hardware_rate:0);
-    CaptureSink sink(rate,session.hardware_rate,on_chunk,stop);
+    WaveSession session(true,rate,device,options?options->minimum_hardware_rate:0,
+        options?options->maximum_hardware_rate:0);
+    const auto operating_rate=options && options->capture_rate_mode==CaptureRateMode::native?session.hardware_rate:rate;
+    CaptureSink sink(operating_rate,session.hardware_rate,on_chunk,stop);
     session.prepare();
     const auto chunk_samples=std::min<std::size_t>(WaveSession::block_frames,session.hardware_rate/20);
     std::vector<float> converted(chunk_samples);
-    report_format(rate,session.hardware_rate,sink.workspace_bytes()+sizeof(session)+converted.capacity()*sizeof(float),on_format,
+    report_format(operating_rate,session.hardware_rate,sink.workspace_bytes()+sizeof(session)+converted.capacity()*sizeof(float),on_format,
         false,0,false,TimingQuality::unavailable,sink.capture_transport(),session.channels,0u);
+    check_cancelled(stop);
     for(auto& header:session.headers) {
         header.dwBufferLength=static_cast<DWORD>(chunk_samples*sizeof(std::int16_t));
         mm_check(waveInAddBuffer(session.input,&header,sizeof(WAVEHDR)),"waveIn queue failed");
@@ -1871,7 +1886,7 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
 #endif
 }
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& on_chunk,std::stop_token stop,StreamFormatCallback on_format,Options options) {
-    check_cancelled(stop);validate_options(options);
+    check_cancelled(stop);validate_capture_options(options);
 #ifdef DATAPUMP_AUDIO_ENTROPY_ENABLED
     detail::CaptureEntropyRegistration entropy(device,options.entropy_capture_owner,options.exclusive);
     options.capture_monitor=entropy.monitor(std::move(options.capture_monitor));
@@ -1927,7 +1942,21 @@ void play(std::span<const float> samples,std::uint32_t rate,const std::string& d
     },stop,std::move(on_format),channels,options);
 }
 std::vector<float> record(double seconds,std::uint32_t rate,const std::string& device,std::size_t memory_limit,std::stop_token stop,StreamFormatCallback on_format,Options options) {
-    check_cancelled(stop);validate_options(options);
+    check_cancelled(stop);validate_capture_options(options);
+    if(options.capture_rate_mode==CaptureRateMode::native) {
+        if(!std::isfinite(seconds)||seconds<=0||rate<64||rate>120000000)
+            throw Error("invalid native recording duration or requested sample rate");
+        std::vector<float> samples;std::size_t offset=0;
+        capture(rate,device,[&](std::span<const float> chunk) {
+            const auto count=std::min(chunk.size(),samples.size()-offset);
+            std::copy_n(chunk.begin(),count,samples.begin()+static_cast<std::ptrdiff_t>(offset));
+            offset+=count;return offset<samples.size();
+        },stop,[&](const StreamFormat& format) {
+            samples.resize(sample_count(seconds,format.logical_rate,memory_limit));
+            if(on_format)on_format(format);
+        },std::move(options));
+        return samples;
+    }
     std::vector<float> samples(sample_count(seconds,rate,memory_limit));
     if(samples.empty())return samples;
     std::size_t offset=0;

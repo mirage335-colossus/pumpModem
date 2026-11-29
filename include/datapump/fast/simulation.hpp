@@ -16,11 +16,6 @@ namespace datapump::fast {
 // Select whether modeled link budget/noise describes a receiver simulation or
 // whether only explicit waveform impairments are included in playback.
 enum class ChannelPurpose { receiver_simulation, live_playback };
-// Fixed retains the illustrative two constant-frequency rays. Gaussian uses
-// two independent diffuse gains centered at zero, each with Doppler width
-// B=2 sigma. Its finite native process has spectral tails, not hard support.
-enum class SpreadEvolution { fixed, gaussian };
-
 struct SimulationSettings {
     double transmit_watts = 40;
     double path_loss_db = 130;
@@ -34,12 +29,14 @@ struct SimulationSettings {
     bool shared_reference = false;
     // The modeled translation oscillator frequency is never an audio carrier.
     double shift_hz = 0;
-    double delay_ms = 0;
-    double doppler_hz = 0;
+    double delay_ms = 0; // Maximum differential-delay support, not RMS delay.
+    double doppler_hz = 0; // Diffuse B = 2 RMS width about separate carrier offset.
     double selective_slow_depth = 0;
     double selective_fast_depth = 0;
     double margin = 1;
     std::optional<std::uint64_t> seed;
+    // Legacy saved choices remain readable; every nonzero Fast spread now
+    // uses a zero-mean diffuse Gaussian realization rather than a specular ray.
     SpreadEvolution spread_evolution = SpreadEvolution::fixed;
 };
 
@@ -75,13 +72,20 @@ struct SimulationReport {
 
 void validate(const Profile& profile, const SimulationSettings& settings,
               ChannelPurpose purpose = ChannelPurpose::receiver_simulation);
+// Preflight both injected effects and receiver coverage. Without an explicit
+// declaration, use the injected bounds; a weaker declaration is an error.
+ChannelAssumptions receiver_assumptions_for_effects(const Profile&,const SimulationSettings&,
+    const std::optional<ChannelAssumptions>& declaration = {},
+    ChannelPurpose purpose = ChannelPurpose::receiver_simulation);
 
 // The source supplies the whole analytic audio waveform, including its pulse
 // tail. Its real part is the modem's ordinary PCM. A zero read ends the source.
 // Receiver simulation adds link-budget noise at the receiver boundary after
 // propagation. Live playback applies only selected waveform impairments: it
 // adds no synthetic path loss or receiver noise. Both modes preserve channel
-// tails and a separately sampled quiet interval.
+// tails and a separately sampled quiet interval. Its two-path Gaussian model
+// is an approximation; waveform admission covers a larger arbitrary diffuse
+// power-delay/support and Doppler-moment class independently of a sampled fit.
 class SimulationChannel {
 public:
     using Source = std::function<std::size_t(std::span<std::complex<float>>)>;

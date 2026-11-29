@@ -463,6 +463,7 @@ std::vector<SsbCenterRange> SsbEqualizer::quiet_groups(std::uint64_t ordinal) co
 
 std::size_t SsbEqualizer::maximum_observation_centers() const noexcept { return impl_->observation_bound; }
 double SsbEqualizer::reference_power() const noexcept { return impl_->signal_power; }
+const SsbChannelModel& SsbEqualizer::channel_model() const noexcept { return impl_->model; }
 
 std::size_t SsbEqualizer::workspace_bytes() const noexcept {
     auto bytes = sizeof(Impl) + impl_->model.workspace_bytes();
@@ -851,6 +852,43 @@ std::size_t cache_storage(std::span<const SsbPulseCache> caches) {
 }
 
 } // namespace
+
+std::size_t SsbEqualizer::serial_workspace_bound() const {
+    const auto& p=*impl_;
+    constexpr auto columns=maximum_interval_columns;
+    constexpr auto band=SsbChannelModel::maximum_row_symbols;
+    constexpr auto atoms=DelayDopplerFit::maximum_atoms;
+    const auto rows=p.observation_bound;
+    const auto cache=p.model.path_cache_storage_bound();
+    // Retained feedback can fill after worker admission. The model itself is
+    // also included here so this bound remains safe independently of whether
+    // the receiver has already charged its constructor-time retained state.
+    const auto retained=sizeof(Impl)+p.model.workspace_bytes()+
+        feedback_context_count*rows*sizeof(Complex);
+    // The serial payload inverse retains both its factored lower band and
+    // selected inverse. Its six tracker sensitivities coexist with that band,
+    // posterior and public-window metadata; project()'s four RHS vectors are
+    // included even though some retire before tracker preparation.
+    const auto estimate=2*columns*band*sizeof(Complex)+
+        (4+ssb_tracker_parameters)*columns*sizeof(Complex)+columns*sizeof(double)+
+        columns*(sizeof(WindowSymbol)+sizeof(DataPosition)+sizeof(PilotPosition)+sizeof(PilotFit))+
+        sizeof(RowScratch)+2*ssb_tracker_parameters*ssb_tracker_parameters*sizeof(Complex)+
+        sizeof(SsbIntervalEvidence);
+    const auto train=2*rows,held=rows;
+    // A rate trial can retain the control holdout, previous winning design
+    // and fit, and the new trial design/fit. Reserve a second holdout as well
+    // as rate_step's derivative bank, conservatively summing their peaks.
+    const auto designs=(2*(1+2*atoms)*train+2*(1+atoms)*held+
+        2*(train+atoms)+atoms*train)*sizeof(Complex);
+    // Control, previous winning trial and current trial path caches may all
+    // coexist on the second iteration. Cache construction is sequential.
+    const auto caches=3*atoms*cache.retained+cache.temporary;
+    const auto metadata=feedback_context_count*columns*sizeof(Complex)+
+        2*(train+held)*sizeof(VerifiedRow)+feedback_context_count*sizeof(VerifiedWindow)+
+        4*atoms*sizeof(SsbAcquisitionAtom)+4*atoms*sizeof(Complex)+
+        4*atoms*sizeof(std::size_t)+6*atoms*atoms*sizeof(Complex);
+    return retained+std::max(estimate,designs+caches+metadata);
+}
 
 SsbCycleRefinement SsbEqualizer::finish_coding_cycle(std::uint64_t wire_ordinal,
         const std::optional<ValidatedCapacityCycle>& cycle, std::stop_token stop) {

@@ -9,6 +9,7 @@
 #include <numbers>
 #include <random>
 #include <stdexcept>
+#include <string_view>
 using namespace datapump::fast;
 using Bits=std::array<std::uint8_t,physical_interval_bits>;
 static void require(bool v,const char* m){if(!v)throw std::runtime_error(m);}
@@ -94,6 +95,19 @@ void sampled(unsigned order,unsigned sample_rate,double rolloff=.2,double ppm=0,
     p.rolloff=rolloff;p.symbol_rate=18000/(1+rolloff);
     require(interval_symbols(p,0)-interval_symbols(p,1)==sync_symbols,"sparse marker geometry");
     require(total_interval_symbols(p,37)==37*interval_symbols(p,1)+((36/marker_period)+1)*sync_symbols,"aggregate geometry");
+    if(echo) {
+        // Even the former one-sample echo is a nonzero diffuse declaration.
+        // Its QAM trial must be rejected before constructing a transmitter.
+        ChannelAssumptions assumptions;
+        assumptions.delay_ms=1000./sample_rate;
+        bool rejected=false;
+        try { validate_waveform_assumptions(p,assumptions); }
+        catch(const datapump::Error& error) {
+            rejected=std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos;
+        }
+        require(rejected,"High-rate QAM admitted a diffuse one-sample echo trial");
+        return;
+    }
     std::mt19937 rng(312);std::vector<Bits> input(ppm?40:12),output;
     const bool coded=order>=1048576;
     datapump::Bytes source,coded_bits;
@@ -142,7 +156,7 @@ void sampled(unsigned order,unsigned sample_rate,double rolloff=.2,double ppm=0,
         }
     }
     std::normal_distribution<float> gaussian(0,static_cast<float>(noise));
-    if(echo||noise)for(std::size_t i=pcm.size()-1;i>0;--i)pcm[i]+=static_cast<float>(echo)*pcm[i-1]+gaussian(rng);
+    if(noise)for(std::size_t i=pcm.size()-1;i>0;--i)pcm[i]+=gaussian(rng);
     std::size_t erasures=0;
     Receiver rx(p,[&](std::span<const float>b){Bits got{};for(std::size_t i=0;i<b.size();++i){got[i]=b[i]>0;erasures+=b[i]==0;}output.push_back(got);if(coded)received_soft.insert(received_soft.end(),b.begin(),b.end());});
     const auto rx_workspace=rx.workspace_bytes();

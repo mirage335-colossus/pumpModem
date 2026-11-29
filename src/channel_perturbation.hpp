@@ -1,6 +1,6 @@
 #pragma once
 #include "datapump/types.hpp"
-#include "triad_random_process.hpp"
+#include "channel_random_process.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -42,7 +42,7 @@ class DispersiveSelectivePerturbation {
     std::array<Complex,2> step_{};
     std::array<double,2> depth_{};
     std::array<std::array<Complex,3>,3> dft_{};
-    std::array<std::array<std::unique_ptr<triad::v3::detail::FixedGaussianProcess>,2>,3> random_{};
+    std::array<std::array<std::unique_ptr<channel_model::detail::FixedGaussianProcess>,2>,3> random_{};
     double sample_rate_ = 1;
     bool random_coefficients_ = false;
     std::vector<Complex> history_;
@@ -82,12 +82,12 @@ public:
         return static_cast<std::uint64_t>(std::floor(lag_samples(sample_rate,spacing)))-1;
     }
     static constexpr std::size_t maximum_random_working_bytes() {
-        return 6*sizeof(triad::v3::detail::FixedGaussianProcess);
+        return 6*sizeof(channel_model::detail::FixedGaussianProcess);
     }
     std::size_t working_bytes() const {
         std::size_t bytes=sizeof(*this)+history_.capacity()*sizeof(Complex);
         for(const auto& band:random_)for(const auto& component:band)
-            if(component)bytes+=sizeof(triad::v3::detail::FixedGaussianProcess);
+            if(component)bytes+=sizeof(channel_model::detail::FixedGaussianProcess);
         return bytes;
     }
     // The random law's band excursions depend on physical time alone. An
@@ -95,7 +95,7 @@ public:
     // a worker can evaluate any times ahead of the filter that consumes them.
     using Excursions=std::array<double,3>;
     class RandomExcursions {
-        std::array<std::array<std::unique_ptr<triad::v3::detail::FixedGaussianProcess>,2>,3> random_{};
+        std::array<std::array<std::unique_ptr<channel_model::detail::FixedGaussianProcess>,2>,3> random_{};
         std::array<double,2> depth_{};
         friend class DispersiveSelectivePerturbation;
     public:
@@ -111,7 +111,7 @@ public:
         RandomExcursions reader;reader.depth_=depth_;
         for(std::size_t band=0;band<3;++band)for(std::size_t component=0;component<2;++component)
             if(random_[band][component])reader.random_[band][component]=
-                std::make_unique<triad::v3::detail::FixedGaussianProcess>(*random_[band][component]);
+                std::make_unique<channel_model::detail::FixedGaussianProcess>(*random_[band][component]);
         return reader;
     }
     DispersiveSelectivePerturbation(double sample_rate,double center_hz,double spacing,
@@ -155,7 +155,7 @@ public:
                 initial_phases[band][component]=tau*(static_cast<double>(bits>>11)+.5)/9007199254740992.;
                 phase_[band][component]=std::polar(1.,initial_phases[band][component]);
                 if(random_coefficients_ && rates_hz[component]>0 && depth_[component]>0)
-                    random_[band][component]=std::make_unique<triad::v3::detail::FixedGaussianProcess>(
+                    random_[band][component]=std::make_unique<channel_model::detail::FixedGaussianProcess>(
                         rates_hz[component],seed^mix(2*band+component+0x52414e444f4dULL));
             }
         }

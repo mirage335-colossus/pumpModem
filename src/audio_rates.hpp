@@ -5,7 +5,8 @@
 #include <vector>
 
 namespace datapump::audio::detail {
-inline std::vector<std::uint32_t> rate_candidates(std::uint32_t logical_rate, std::uint32_t minimum_rate=0) {
+inline std::vector<std::uint32_t> rate_candidates(std::uint32_t logical_rate, std::uint32_t minimum_rate=0,
+    std::uint32_t maximum_rate=0) {
     if(logical_rate<64 || logical_rate>120000000)throw Error("invalid logical sample rate");
     constexpr std::array<std::uint32_t,13> common{8000,11025,16000,22050,24000,32000,44100,48000,88200,96000,176400,192000,384000};
     // Sound-card interfaces stay within actual audio clock ranges. SDR-rate
@@ -18,6 +19,10 @@ inline std::vector<std::uint32_t> rate_candidates(std::uint32_t logical_rate, st
     if(minimum_rate) {
         std::erase_if(result,[&](const auto rate){return rate<minimum_rate;});
         if(result.empty())throw Error("no native audio sample rate meets the requested minimum of "+std::to_string(minimum_rate)+" Hz");
+    }
+    if(maximum_rate) {
+        std::erase_if(result,[&](const auto rate){return rate>maximum_rate;});
+        if(result.empty())throw Error("no native audio sample rate meets the requested maximum of "+std::to_string(maximum_rate)+" Hz");
     }
     return result;
 }

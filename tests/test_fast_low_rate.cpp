@@ -171,7 +171,9 @@ int main() {try {
     p.marker_spacing_intervals=1;p.pilot_spacing_symbols=16;
     p.symbol_rate=5;sampled(p);
     p.symbol_rate=15;p.sample_rate=44100;
-    p.marker_spacing_intervals=4;p.pilot_spacing_symbols=64;sampled(p);
+    // Keep the current v6 public marker every interval while exercising the
+    // low-rate receiver with sparse pilots at a second device sample rate.
+    p.marker_spacing_intervals=1;p.pilot_spacing_symbols=64;sampled(p);
     // Sparse pilots at the earlier 100-baud processing boundary need more
     // real absence than the original fixed 6.25 seconds. Both this boundary
     // and manually selected 500 baud must remain practical to stream.

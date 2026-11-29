@@ -1,6 +1,6 @@
 #pragma once
 
-#include "triad_random_process.hpp"
+#include "channel_random_process.hpp"
 
 #include <array>
 #include <complex>
@@ -24,7 +24,7 @@ public:
     }
 
 private:
-    datapump::triad::v3::detail::FixedGaussianRay direct_, delayed_;
+    datapump::channel_model::detail::FixedGaussianRay direct_, delayed_;
 };
 
 } // namespace matrix_detector_mockup

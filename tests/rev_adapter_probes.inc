@@ -142,8 +142,16 @@
                     require(!encryption->value&&application.enabled(ui::Command::fast_listen)&&application.field(ui::Field::fast_source).selected=="text"&&
                         !by_field(ui::Field::fast_text).element->resolved.hidden&&by_field(ui::Field::fast_file).element->resolved.hidden,
                         "Rev Fast did not default to plain text and keyless receive");
-                    require(!tabs.at(ui::Page::console)->resolved.hidden&&!tabs.at(ui::Page::fast_simulation)->resolved.hidden&&
+                    require(!tabs.at(ui::Page::console)->resolved.hidden&&tabs.at(ui::Page::fast_simulation)->resolved.hidden&&
                         tabs.at(ui::Page::fast_modem)->resolved.hidden,"Rev Fast default tabs are incorrect");
+                    auto& modulation_binding=by_field(ui::Field::fast_constellation);
+                    auto* modulation=modulation_binding.choice;
+                    for(const auto& option:application.field(ui::Field::fast_constellation).options)if(option.id.ends_with("-FSK")) {
+                        const bool native_contains=modulation&&std::any_of(modulation->params.options.begin(),modulation->params.options.end(),
+                            [&](const auto& item){return item.value==option.id&&item.name==option.label;});
+                        require(native_contains,
+                            "Rev Modulation / QAM dropdown omitted an explicit FSK catalog choice");
+                    }
                     auto* brightness=by_field(ui::Field::fast_qr_brightness).choice;
                     require(brightness&&allows_input(brightness),"Rev Fast QR brightness is unavailable");
                     for(const auto* value:{"normal","dim","dark","off"}) {
@@ -156,6 +164,28 @@
                     application.toggle(ui::Field::developer_mode,true);application.select_page(ui::Page::fast_modem);settle();
                     for(const auto* channel:{"wire","acoustic","ssb","fm","acoustic-short"}) {
                         application.select(ui::Field::fast_profile,channel);settle();
+                        auto& ofdm_binding=by_field(ui::Field::fast_ofdm);
+                        auto* ofdm=ofdm_binding.choice;
+                        const auto verify_ofdm=[&] {
+                            const auto& state=application.field(ui::Field::fast_ofdm);
+                            const auto selected=std::find_if(state.options.begin(),state.options.end(),[&](const auto& option) {
+                                return option.id==state.selected;
+                            });
+                            bool native_matches=false;
+                            if(ofdm) {
+                                const auto native=std::find_if(ofdm->params.options.begin(),ofdm->params.options.end(),[&](const auto& option) {
+                                    return option.value==state.selected;
+                                });
+                                native_matches=native!=ofdm->params.options.end()&&selected!=state.options.end()&&
+                                    native->name==selected->label&&ofdm->dropdownText&&
+                                    ofdm->dropdownText->content.get()==selected->label;
+                            }
+                            require(ofdm&&ofdm->dropdownText&&!ofdm_binding.element->resolved.hidden&&!allows_input(ofdm)&&
+                                selected!=state.options.end()&&ofdm->params.value==state.selected&&
+                                native_matches,
+                                "Rev Modem details did not display the resolved read-only OFDM choice");
+                        };
+                        verify_ofdm();
                         for(const auto field:{ui::Field::fast_profile,ui::Field::fast_expected_snr,ui::Field::fast_symbol_rate,ui::Field::fast_mono}) {
                             auto* choice=by_field(field).choice;
                             require(choice&&allows_input(choice)&&choice->dropdownText,
@@ -167,7 +197,7 @@
                         const auto nominal=application.field(ui::Field::fast_expected_snr).options.at(1).id;
                         const auto low=application.field(ui::Field::fast_expected_snr).options.back().id;
                         for(const auto& target:{nominal,low,std::string(channel==std::string_view("acoustic-short")?"-6":"manual"),std::string("manual")}) {
-                            application.select(ui::Field::fast_expected_snr,target);settle();
+                            application.select(ui::Field::fast_expected_snr,target);settle();verify_ofdm();
                             auto* text=by_field(ui::Field::fast_detail).label;
                             require(text,"Rev Fast detail lacks its native label");text->layoutText();
                             require(text->width<=text->rect.w&&text->height<=text->rect.h,
@@ -178,6 +208,9 @@
                     application.select(ui::Field::fast_profile,"wire");application.toggle(ui::Field::developer_mode,false);settle();
                     require(application.page()==ui::Page::console,"Rev hiding details did not return to Console");
                     application.select_page(ui::Page::fast_simulation);settle();
+                    require(application.page()==ui::Page::console&&tabs.at(ui::Page::fast_simulation)->resolved.hidden,
+                        "Rev Fast selected the hidden Sim / live page outside Developer mode");
+                    application.toggle(ui::Field::developer_mode,true);application.select_page(ui::Page::fast_simulation);settle();
                     require(application.page()==ui::Page::fast_simulation&&
                             !by_field(ui::Field::fast_simulation).element->resolved.hidden&&
                             allows_input(by_field(ui::Field::fast_simulation).choice),
@@ -221,6 +254,13 @@
                     require(application.field(ui::Field::fast_text).text=="Rev fast café\nSecond line"&&
                         application.field(ui::Field::fast_file).text=="/tmp/rev-fast-source.bin"&&application.command_label(ui::Command::fast_transmit)=="Transmit text",
                         "Rev source switching discarded independent drafts");
+                    application.toggle(ui::Field::developer_mode,false);settle();
+                    require(application.page()==ui::Page::console&&
+                        !application.field(ui::Field::developer_mode).checked&&
+                        !tabs.at(ui::Page::console)->resolved.hidden&&
+                        tabs.at(ui::Page::fast_modem)->resolved.hidden&&
+                        tabs.at(ui::Page::fast_simulation)->resolved.hidden,
+                        "Rev Fast did not restore Console and hide both developer tabs after each viewport pass");
                 }
                 for(auto& b:bindings) {
                     if(b.control.scope==ui::ScreenScope::fast) {
@@ -246,7 +286,8 @@
                         require(b.element->resolved.hidden,"Rev Fast retained a regular native control");
                 }
                 if(fast)for(const auto& [id,button]:tabs)require(button->resolved.hidden==
-                    (id!=ui::Page::console&&id!=ui::Page::fast_simulation),"Rev Fast tab visibility is inconsistent");
+                    (id!=ui::Page::console&&!(application.field(ui::Field::developer_mode).checked&&
+                        (id==ui::Page::fast_modem||id==ui::Page::fast_simulation))),"Rev Fast tab visibility is inconsistent");
                 require(application.field(ui::Field::binary).text=="001"&&application.take_services().empty(),
                     "Rev mode switching or stale callbacks changed the regular source or opened a service");
             }
@@ -401,7 +442,8 @@
             for(const auto& [element,bounds]:visible_bounds)if(!element->resolved.hidden)require(frame(element)==bounds,
                 "Rev developer mode changed the rendered position of a visible control or tab");
         }
-        for(const auto& definition:ui::pages())if(definition.developer_only&&definition.id!=ui::Page::fast_modem) {
+        for(const auto& definition:ui::pages())if(definition.developer_only&&
+            definition.id!=ui::Page::fast_modem&&definition.id!=ui::Page::fast_simulation) {
             set_mode(true);re::Event click;tabs.at(definition.id)->click(click);settle();
             require(application.page()==definition.id&&displayed_page==definition.id,
                 "Rev enabled advanced tab could not be selected");

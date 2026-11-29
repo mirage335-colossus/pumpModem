@@ -51,6 +51,36 @@ public:
     std::size_t workspace_bytes() const noexcept;
     // Approximately flat passband; the transition rolls off before Nyquist.
     double passband_hz() const noexcept;
+    // Read-only certificate of the actual stored interpolation kernels. G(f)
+    // is normalized to an ideal tone at the ACTUAL mapped source coordinate,
+    // not the nominal output calendar. The bounds hold for every table blend:
+    // |G| <= K, |G-1| <= e0 on [low_hz,high_hz], and |dG/df| <= L globally.
+    // For an input spectrum with RMS offset sigma, interpolation RMS error is
+    // at most e0+L*sigma. This does not qualify a changing clock trajectory,
+    // boundary zero extension, PCM quantization, or an attached output callback.
+    // No input samples are processed. The target frequency grid is 2 Hz; it
+    // coarsens, with a larger analytic remainder, to cap all stages together
+    // at 10^9 coefficient terms.
+    struct ResponseBound {
+        bool bounded=false;
+        double support_seconds=0;
+        double l1_gain_bound=1;
+        double ideal_error_bound=0;
+        // Uniform sum |h(tap)|*|tap_source_time-mapped_source_time|.
+        // Keep this absolute moment distinct from derivative bounds, which a
+        // future implementation could tighten using signed cancellation.
+        double absolute_lag_moment_seconds=0;
+        double frequency_lipschitz_per_hz=0;
+        double frequency_curvature_per_hz2=0;
+        double frequency_grid_step_hz=0;
+        double frequency_grid_remainder=0;
+        double phase_interpolation_remainder=0;
+        double arithmetic_allowance=0;
+        std::uint64_t coefficient_terms=0,frequency_grid_points=0;
+        std::size_t filter_taps=0,phase_rows=0,stages=0;
+        std::string reason;
+    };
+    ResponseBound response_bound(double low_hz,double high_hz) const;
     // Immutable construction/history evidence, not rate_correction()==0.
     // An initially adjustable or ever transformed/enveloped converter remains
     // unknown, even after its current correction/callback returns to zero.
@@ -80,5 +110,6 @@ private:
     std::uint64_t final_count() const;
     float interpolate() const;
     void discard_history();
+    ResponseBound response_bound_grid(double low_hz,double high_hz,std::uint64_t segments) const;
 };
 }

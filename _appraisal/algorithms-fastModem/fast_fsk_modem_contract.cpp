@@ -1,0 +1,257 @@
+#include "datapump/fast/modem.hpp"
+#include "fast/fsk_receiver.hpp"
+#include "fast/fsk_compatibility.hpp"
+#include "fast/ssb_receiver.hpp"
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <random>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+using namespace datapump;
+using namespace datapump::fast;
+namespace {
+using Bits=std::array<std::uint8_t,physical_interval_bits>;
+using Soft=std::array<float,physical_interval_bits>;
+void check(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
+enum class Tail {zero,noise};
+
+std::size_t case_index(std::string_view value) {
+    for(std::size_t i=0;i<fsk_modes().size();++i)if(fsk_modes()[i].id==value)return i;
+    std::size_t index=0;
+    const auto parsed=std::from_chars(value.data(),value.data()+value.size(),index);
+    if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||index>=fsk_modes().size())
+        throw Error("FSK contract case must be a catalog ID or index 0..6");
+    return index;
+}
+Channel case_channel(std::size_t index) {
+    if(index==4)return Channel::wire; // The complete wide 64-tone bank exceeds SSB.
+    return index==3||index==6?Channel::acoustic_short:Channel::ssb;
+}
+Bits payload(std::size_t index) {
+    Bits bits{};
+    std::uint32_t state=0x7159a2d3U^static_cast<std::uint32_t>(index*0x9e3779b9U);
+    for(auto& bit:bits) {
+        state^=state<<13;state^=state>>17;state^=state<<5;
+        bit=static_cast<std::uint8_t>(state&1U);
+    }
+    return bits;
+}
+struct Captured {
+    Soft values{};
+    std::size_t count=0;
+    void accept(std::span<const float> soft,const Bits& expected) {
+        check(soft.size()==physical_interval_bits,"FSK receiver changed its fixed physical interval size");
+        check(count==0,"FSK receiver manufactured an extra physical interval");
+        for(std::size_t i=0;i<soft.size();++i) {
+            check(std::isfinite(soft[i])&&soft[i]!=0.F,"Clean FSK data contains missing or nonfinite soft evidence");
+            check((soft[i]>0.F)==bool(expected[i]),"FSK receiver changed a fixed-interval payload bit");
+            values[i]=soft[i];
+        }
+        ++count;
+    }
+};
+void quiet_diagnostics(std::string_view label,const fsk::QuietProgress& q) {
+    std::cerr<<"fsk_quiet_receiver="<<label<<" received="<<q.received_tick<<" next_required="<<q.next_required_tick
+        <<" groups="<<q.groups<<" sync_present="<<q.sync_present<<" data_present="<<q.data_present
+        <<" stale_timing="<<q.stale_timing<<" last_group_first="<<q.last_group_first<<" last_group_past="<<q.last_group_past
+        <<" last_sync="<<q.last_verified_sync_tick<<" quiet_eligible="<<q.quiet_eligible_tick
+        <<" off_count="<<q.prior_off_count<<" off_departures="<<q.off_departures
+        <<" off_raw_departures="<<q.off_raw_departures<<" off_color_departures="<<q.off_color_departures
+        <<" last_departure_group="<<q.last_departure_group<<" last_departure_raw_ratio="<<q.last_departure_raw_ratio
+        <<" last_departure_color_ratio="<<q.last_departure_color_ratio
+        <<" off_raw_ratio="<<q.off_raw_ratio<<" off_color_ratio="<<q.off_color_ratio
+        <<" episodes_started="<<q.episodes_started<<" current_episode_groups="<<q.episode_groups
+        <<" reference_not_ready="<<q.reference_not_ready<<" invalid_reference="<<q.invalid_reference
+        <<" discontinuities="<<q.discontinuities<<" raw_vetoes="<<q.raw_vetoes<<" body_vetoes="<<q.body_vetoes
+        <<" ratio_vetoes="<<q.ratio_vetoes<<" accepted_episodes="<<q.accepted_episodes<<" exact_zero_units="<<q.exact_zero_units
+        <<" sync_wanted_background="<<q.sync_wanted_background<<" sync_wanted_winner="<<q.sync_wanted_winner
+        <<" raw_ratio="<<q.raw_ratio<<" body_ratio="<<q.body_ratio<<" wanted="<<q.wanted<<" matched_reference="<<q.matched_reference
+        <<" ratio="<<q.ratio<<" cutoff="<<q.cutoff<<" last_episode_ticks="<<q.last_episode_ticks
+        <<" reference_lower_ratio="<<q.reference_lower_ratio<<" reference_upper_ratio="<<q.reference_upper_ratio
+        <<" reference_per_tail_budget="<<q.reference_per_tail_budget<<" reference_checks_per_hour="<<q.reference_checks_per_hour
+        <<" ideal_reference_model_assumed="<<q.timing_reference_model_assumed
+        <<" ledger_ticks="<<q.ledger_ticks<<" longest_ledger_ticks="<<q.longest_ledger_ticks<<'\n';
+}
+void quiet_diagnostics(std::string_view label,const Receiver& receiver) {
+    if(const auto* native=detail::ReceiverDiagnostics::fsk(receiver))quiet_diagnostics(label,native->quiet_progress());
+}
+
+void run(std::size_t index,Tail tail) {
+    auto p=profile(case_channel(index));
+    apply_fsk_mode(p,fsk_modes()[index].id);
+    const ChannelAssumptions clean;
+    // No source is requested and no PCM is generated before shared admission.
+    // Root must separately clear the theoretical certificate before executing
+    // this operating fixture. Success here cannot expand its admitted envelope.
+    validate_receiver_assumptions(p,clean);
+    if(tail==Tail::noise) {
+        constexpr double sigma=.0005;
+        detail::validate_fsk_supported_cn0(10*std::log10(p.amplitude*p.amplitude*p.sample_rate/(4*sigma*sigma)));
+    }
+    const auto emitted=transmission_samples(p,1),quiet=end_silence_samples(p);
+    check(emitted>0&&quiet>=std::uint64_t{6}*p.sample_rate,
+        "FSK fixed framing omitted the required physical quiet");
+    // Four public OFF symbols allow two groups to refresh eight references.
+    // A one-group quarantine, those two groups, and two quiet groups require
+    // 5*4.48=22.4 seconds before support/clock lookahead. The longest four-tone
+    // interval is 289.6 seconds, so this explicit input bound remains above
+    // its roughly 312.4-second complete observation without changing CPU time.
+    check(emitted+quiet<=std::uint64_t{360}*p.sample_rate,
+        "FSK one-interval appraisal exceeds its predeclared 360-second input budget");
+    const auto expected=payload(index);
+    std::size_t source_calls=0;
+    Transmitter tx(p,[&](std::span<std::uint8_t> output) {
+        check(output.size()==physical_interval_bits,"FSK transmitter changed its fixed interval request");
+        if(source_calls++)return false;
+        std::ranges::copy(expected,output.begin());return true;
+    });
+    check(source_calls==0,"FSK transmitter pulled source during construction");
+    Captured plain_result,typed_result;
+    // Synthetic input and recordings use the same synchronous receiver.
+    constexpr auto reference_model=ReceiverInputModel::unknown;
+    Receiver plain(p,IntervalSink([&](std::span<const float> soft){plain_result.accept(soft,expected);}),{},{},{},reference_model);
+    Receiver typed(p,ValidatedIntervalSink([&](std::span<const float> soft,bool) -> std::optional<ValidatedCapacityCycle> {
+        typed_result.accept(soft,expected);return {};
+    }),{},{},{},clean,{},reference_model);
+    check(plain.backend_name()=="noncoherent-fsk"&&typed.backend_name()==plain.backend_name(),
+        "Canonical Fast receiver APIs selected different FSK operating paths");
+    // A short independent acquired prefix checks that transport EOF cannot
+    // authorize physical completion. It is released after eight input seconds,
+    // keeping its extra receiver work separate from the full interval replay.
+    auto eof=std::make_unique<Receiver>(p,IntervalSink([](std::span<const float>) {
+        throw std::runtime_error("FSK prefix unexpectedly delivered a complete physical interval");
+    }),SymbolObserver{},SymbolObserver{},std::optional<NativeReceiverInput>{},reference_model);
+    const auto eof_limit=std::uint64_t{8}*p.sample_rate;
+    std::uint64_t eof_samples=0;
+    bool eof_checked=false;
+    std::array<float,4093> block{};
+    constexpr std::array<std::size_t,7> chunks{4093,127,997,2048,31,811,1};
+    std::size_t next_chunk=0;
+    std::mt19937_64 random(0x46534b524f554e44ULL+index);
+    // The explicit later noise gate has stationary AWGN throughout ON, OFF and
+    // trailing observations. It does not change signal power only at EOF.
+    std::normal_distribution<float> gaussian(0.F,.0005F);
+    const auto add_noise=[&](std::span<float> samples) {
+        if(tail==Tail::noise)for(auto& value:samples)value+=gaussian(random);
+    };
+    const auto start=std::chrono::steady_clock::now();
+    const auto deadline=[&] {
+        if(std::chrono::steady_clock::now()-start>std::chrono::seconds(180))
+            throw Error("FSK contract exceeded its bounded 180-second local wall budget");
+    };
+    std::uint64_t delivered=0;
+    while(const auto count=tx.read(std::span(block).first(chunks[next_chunk++%chunks.size()]))) {
+        deadline();
+        auto samples=std::span(block).first(count);add_noise(samples);
+        check(plain.consume(samples)==count&&typed.consume(samples)==count,
+            "FSK receiver stopped consuming a continuing transmission");
+        check(!plain.progress().physical_complete&&!typed.progress().physical_complete,
+            "FSK receiver completed during continuing fixed-interval data");
+        if(eof) {
+            const auto part=static_cast<std::size_t>(std::min<std::uint64_t>(eof_limit-eof_samples,count));
+            check(eof->consume(samples.first(part))==part,"FSK prefix receiver stopped before its input EOF");
+            eof_samples+=part;
+            if(eof_samples==eof_limit) {
+                check(eof->progress().acquired,"FSK clean prefix did not acquire its public preamble and independent sync");
+                eof->finish();
+                check(!eof->progress().physical_complete&&!eof->physical_completion_input_tick(),
+                    "FSK input EOF fabricated physical quiet completion");
+                eof_checked=true;eof.reset();
+            }
+        }
+        delivered+=count;
+        check(delivered<=emitted,"FSK transmitter exceeded its fixed public sample estimate");
+    }
+    check(source_calls==2&&tx.finished()&&tx.samples_generated()==emitted&&delivered==emitted,
+        "FSK transmitter source or exact sample count changed");
+    check(eof_checked&&!plain.progress().physical_complete&&!typed.progress().physical_complete,
+        "FSK source endpoint was confused with scored physical completion");
+
+    std::uint64_t quiet_delivered=0;
+    std::array<fsk::QuietProgress,5> tail_snapshots{};std::size_t snapshot_count=0;
+    const auto capture_quiet=[&] {
+        const auto* native=detail::ReceiverDiagnostics::fsk(plain);if(!native)return;
+        const auto snapshot=native->quiet_progress();
+        if(!snapshot_count||snapshot.groups!=tail_snapshots[snapshot_count-1].groups) {
+            if(snapshot_count<tail_snapshots.size())tail_snapshots[snapshot_count++]=snapshot;
+            else tail_snapshots.back()=snapshot;
+        }
+    };
+    capture_quiet();
+    while(quiet_delivered<quiet&&(!plain.progress().physical_complete||!typed.progress().physical_complete)) {
+        deadline();
+        const auto count=static_cast<std::size_t>(std::min<std::uint64_t>(quiet-quiet_delivered,block.size()));
+        auto samples=std::span(block).first(count);std::ranges::fill(samples,0.F);add_noise(samples);
+        for(auto* receiver:{&plain,&typed})if(!receiver->progress().physical_complete) {
+            const auto consumed=receiver->consume(samples);
+            check(consumed<=count&&(consumed==count||receiver->progress().physical_complete),
+                "FSK receiver stalled without completing observed quiet");
+        }
+        quiet_delivered+=count;
+        capture_quiet();
+        if(quiet_delivered<std::uint64_t{6}*p.sample_rate)
+            check(!plain.progress().physical_complete&&!typed.progress().physical_complete,
+                "FSK receiver completed before six seconds of observed post-source quiet");
+    }
+    plain.finish();typed.finish();
+    check(plain_result.count==1&&typed_result.count==1&&plain_result.values==typed_result.values,
+        "Canonical FSK receiver APIs disagree on their fixed payload evidence");
+    if(!plain.progress().physical_complete||!typed.progress().physical_complete) {
+        for(std::size_t i=0;i<snapshot_count;++i)quiet_diagnostics("plain-tail-"+std::to_string(i),tail_snapshots[i]);
+        quiet_diagnostics("plain",plain);quiet_diagnostics("typed",typed);
+    }
+    check(plain.progress().acquired&&typed.progress().acquired&&
+          plain.progress().physical_complete&&typed.progress().physical_complete,
+          tail==Tail::zero?"FSK zero-tail physical completion failed":"FSK stationary-noise physical completion gate failed");
+    const auto plain_tick=plain.physical_completion_input_tick(),typed_tick=typed.physical_completion_input_tick();
+    check(plain_tick&&plain_tick==typed_tick&&*plain_tick>=emitted+std::uint64_t{6}*p.sample_rate&&
+          *plain_tick<=emitted+quiet_delivered,"FSK completion tick escaped actual observed quiet or differs by API");
+    check(plain.progress().intervals==1&&typed.progress().intervals==1&&
+          plain.progress().erased_intervals==0&&typed.progress().erased_intervals==0,
+          "FSK clean interval callback or erasure accounting changed");
+    const auto* plain_native=detail::ReceiverDiagnostics::fsk(plain);
+    const auto* typed_native=detail::ReceiverDiagnostics::fsk(typed);
+    check(plain_native&&typed_native&&plain_native->started_helpers()<plain_native->worker_budget()&&
+          typed_native->started_helpers()<typed_native->worker_budget(),
+          "FSK operating helpers exceeded their caller-inclusive budget");
+    std::cout<<"fsk_case="<<index<<" mode="<<fsk_modes()[index].id<<" channel="<<channel_name(p.channel)
+        <<" tail="<<(tail==Tail::zero?"zero":"stationary-noise")
+        <<" source_bits="<<expected.size()<<" tx_samples="<<emitted<<" observed_quiet_samples="<<quiet_delivered
+        <<" ideal_reference_model_assumed=0"
+        <<" completion_tick="<<*plain_tick<<" plain_workspace="<<plain.workspace_bytes()
+        <<" typed_workspace="<<typed.workspace_bytes()<<" wall_seconds="
+        <<std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()
+        <<" plain_worker_budget="<<plain_native->worker_budget()<<" plain_started_helpers="<<plain_native->started_helpers()
+        <<" typed_worker_budget="<<typed_native->worker_budget()<<" typed_started_helpers="<<typed_native->started_helpers()<<'\n';
+}
+}
+
+int main(int argc,char** argv) try {
+    std::size_t selected=3;Tail tail=Tail::zero;
+    for(int i=1;i<argc;++i) {
+        const std::string_view argument(argv[i]);
+        if(argument=="--list") {
+            for(std::size_t index=0;index<fsk_modes().size();++index)
+                std::cout<<index<<' '<<fsk_modes()[index].id<<' '<<channel_name(case_channel(index))<<'\n';
+            return 0;
+        }
+        if(argument.starts_with("--case="))selected=case_index(argument.substr(7));
+        else if(argument=="--tail=zero")tail=Tail::zero;
+        else if(argument=="--tail=noise")tail=Tail::noise;
+        else if(argument=="--ideal-timing-reference")
+            throw Error("Operating ideal timing references are unsupported; use the common synchronous receiver");
+        else throw Error("Use --case=0..6 or a catalog ID, --tail=zero|noise, --ideal-timing-reference, or --list");
+    }
+    run(selected,tail);
+    std::cout<<"Fast FSK canonical roundtrip and physical-completion contract passed\n";
+} catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

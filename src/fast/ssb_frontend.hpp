@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <vector>
@@ -26,6 +27,19 @@ struct SsbFrontendGeometry {
 
 SsbFrontendGeometry make_ssb_frontend_geometry(std::uint32_t input_rate,
     double carrier_hz = 1500, double cutoff_hz = 1200, std::size_t decimation = 0);
+
+// Normalized positive-lag covariance C[i,i+lag] of native frontend output
+// for unit-variance white real input, including the requested residual
+// baseband derotation. Lag zero is exactly one.
+std::vector<std::complex<double>> ssb_frontend_noise_covariance(
+    const SsbFrontendGeometry&, double derotation_hz);
+
+// Evaluate x^H C x from normalized positive-lag covariance coefficients.
+// Invalid/nonfinite data, materially negative energy, or a requested stop
+// returns no value. Tiny negative roundoff is clamped to zero; downstream
+// statistical consumers must separately reject numerically unreliable ratios.
+std::optional<double> ssb_noise_covariance_energy(std::span<const std::complex<double>> x,
+    std::span<const std::complex<double>> lag_covariance, std::stop_token stop = {});
 
 struct SsbFrontendOutput {
     std::uint64_t first_center_input_sample;

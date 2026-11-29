@@ -102,6 +102,28 @@ fast::SimulationSettings channel_settings(std::string_view name) {
 void run(std::string_view name) {
     const auto p = fast::capacity_profile(fast::Channel::ssb);
     const auto settings = channel_settings(name);
+    if(name != "clean") {
+        bool rejected=false;
+        try { fast::validate_waveform_assumptions(p,fast::channel_assumptions(settings)); }
+        catch(const datapump::Error& error) {
+            rejected=std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos;
+        }
+        require(rejected,"Fast SSB acquisition fixture admitted incompatible diffuse spread");
+        std::size_t source_calls=0;
+        rejected=false;
+        try {
+            fast::SimulationChannel channel(p,settings,[&](std::span<Iq>) {
+                ++source_calls;
+                return std::size_t{0};
+            });
+            std::array<float,1> output{};
+            (void)channel.read(output);
+        } catch(const datapump::Error& error) {
+            rejected=std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos;
+        }
+        require(rejected&&!source_calls,"Fast SSB rejected spread only after source generation");
+        return;
+    }
     const auto frontend_geometry = make_ssb_frontend_geometry(p.sample_rate, p.carrier_hz);
     const DelayDopplerFit fitter(p, frontend_geometry);
     const auto fixed_training_start = p.sample_rate * 147 / 1000;

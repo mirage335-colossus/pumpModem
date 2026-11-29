@@ -36,6 +36,10 @@ struct SsbQuietGroupProjection {
 };
 
 struct SsbQuietUnitDiagnostics {
+    bool joint_marker = false, joint_marker_observable = false;
+    double joint_marker_fraction = 1., minimum_retained_fraction = 0.;
+    double joint_noise_reference = 0., joint_normalized_excess = 0.;
+    std::size_t workspace_bytes = 0;
     struct Group {
         std::size_t centers = 0;
         double raw_template_energy = 0.;

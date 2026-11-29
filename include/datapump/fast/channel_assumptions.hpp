@@ -3,6 +3,10 @@
 namespace datapump::fast {
 struct Profile;
 
+// Doppler width is B = 2 sigma of diffuse fading about a separately searched
+// carrier offset. A legacy law selector never grants specular-channel credit.
+enum class SpreadEvolution { fixed, gaussian };
+
 // Locally declared worst-case link conditions. No observed or realized
 // channel values enter this declaration or select transmitter geometry.
 struct ChannelAssumptions {
@@ -17,11 +21,16 @@ struct ChannelAssumptions {
     double selective_slow_depth = 0;
     double selective_fast_depth = 0;
     double margin = 1;
+    SpreadEvolution spread_evolution = SpreadEvolution::fixed;
 
     bool operator==(const ChannelAssumptions&) const = default;
 };
 
 void validate(const ChannelAssumptions&);
+// Fixed local waveform compatibility, before source reads or DSP allocation.
+// Delay is maximum differential support for an arbitrary diffuse power-delay
+// profile; Doppler is its RMS-moment width, not a bounded frequency offset.
+void validate_waveform_assumptions(const Profile&, const ChannelAssumptions&);
 struct ChannelBounds {
     double clock_ppm;
     double frequency_hz;

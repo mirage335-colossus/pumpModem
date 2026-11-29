@@ -90,13 +90,17 @@ explicit anchor and numeric noise density.
 See [current architecture](robust-current.md) and
 [current validation](validation.md#native-gui-integration).
 
-Fast Modem's **Simulation** page offers **Live audio** (the default),
-**Simulation**, and **Live loopback test**. Ordinary Live uses the selected audio
-device and clean application PCM. The compact Console row declares Baseband and
-Shift oscillator bounds, Doppler/delay spread, selective AM, receiver search
-margin, and RF Shift coordinate. These declarations always bound the receiver
-and inform deterministic Auto profile selection, regardless of mode. They are
-not physical measurements or radio controls. The Simulation page configures
+Fast Modem opens to **Console**. The developer-only **Sim / live** page and
+**Modem details** are hidden unless Developer mode is checked. Sim / live offers
+**Live audio** (the default), **Simulation**, and **Live loopback test**. Modem details includes
+a read-only **OFDM** dropdown that shows the single-carrier or OFDM geometry
+resolved from the channel and Expected SNR presets; it does not override that
+selection. Ordinary Live uses the selected audio device and clean application
+PCM. The compact Console row declares Baseband and Shift oscillator bounds,
+Doppler/delay spread, selective AM, receiver search margin, and RF Shift
+coordinate. These declarations always bound the receiver and inform
+deterministic Auto profile selection, regardless of mode. They are not physical
+measurements or radio controls. Sim / live configures
 assumed transmit power (W), path loss (dB), and receiver noise density (dBm/Hz
 or Off); only software Simulation injects those link-budget effects. In
 Simulation, the locally emitted Fast waveform passes through the Fast native
@@ -114,6 +118,15 @@ receiver-input units: link power and path loss set the equivalent received level
 relative to independent receiver noise. Noise is added at the simulated receiver
 boundary after propagation. These values do not attenuate audio-DAC playback or
 change a physical receiver's gain.
+HF Typical (0.5 Hz / 1 ms) and FT8 tested disturbed mid-latitude (1 Hz / 2 ms)
+select the Gaussian two-path fading model. Gaussian receiver admission and
+simulation band checks both reserve ±3B for spectral tails, where B = 2σ.
+FT8 channel fading indicates that this multipath already supplies the fading;
+it adds no independent synthetic selective-AM percentage. The percentage
+controls remain available as additional stresses and have no calibrated FT8
+equivalent. Other waveform and profile declarations are validated by the same
+profile-specific receiver bounds.
+
 Profile and waveform changes revalidate the retained receiver declarations.
 Invalid receiver declarations keep their fields editable but block new listening,
 transmission, Simulation, and loopback start in every mode. Separately, invalid

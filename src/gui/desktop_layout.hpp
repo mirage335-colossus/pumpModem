@@ -33,7 +33,7 @@ enum class Slot {
     fast_profile, fast_expected_snr, fast_symbol_rate, fast_constellation, fast_coding, fast_fec, fast_depth, fast_device, fast_mono, fast_encryption,
     fast_key, fast_open_key, fast_generate_key, fast_text, fast_file, fast_choose_file,
     fast_transmit, fast_cancel, fast_save, fast_progress, fast_rate, fast_tracking,
-    fast_correction, fast_auth, fast_detail, fast_history, fast_status, fast_volume, fast_exclusive,
+    fast_correction, fast_auth, fast_detail, fast_ofdm, fast_history, fast_status, fast_volume, fast_exclusive,
     fast_waveform, fast_waterfall, fast_constellation_plot, fast_airtime, fast_diagnostics, fast_snr, fast_files, fast_use_text, fast_copy_signal, fast_paste_signal, fast_qr, fast_qr_brightness,
     fast_baseband_oscillator, fast_shift_oscillator, fast_spread, fast_selective, fast_margin, fast_shift_hz,
     legacy_profile, legacy_carrier, legacy_squelch, legacy_transcript, legacy_text, legacy_transmit, legacy_waterfall, legacy_status, legacy_device, legacy_volume, legacy_exclusive, legacy_mono,
@@ -155,7 +155,8 @@ struct DesktopLayout {
         out[Slot::fast_constellation]={margin+fast_wide_column+fast_gap,118,fast_wide_column,field_height};
         out[Slot::fast_coding]={margin+2*(fast_wide_column+fast_gap),118,fast_width-2*(fast_wide_column+fast_gap),field_height};
         out[Slot::fast_depth]={margin,172,fast_wide_column,field_height};
-        out[Slot::fast_fec]={margin+fast_wide_column+fast_gap,172,fast_width-fast_wide_column-fast_gap,field_height};
+        out[Slot::fast_fec]={margin+fast_wide_column+fast_gap,172,fast_wide_column,field_height};
+        out[Slot::fast_ofdm]={margin+2*(fast_wide_column+fast_gap),172,fast_width-2*(fast_wide_column+fast_gap),field_height};
         out[Slot::fast_progress]={margin,218,fast_width,48};
         out[Slot::fast_rate]={margin,compact_fast_page?268:280,fast_width,48};
         out[Slot::fast_tracking]={margin,compact_fast_page?318:342,fast_width,48};

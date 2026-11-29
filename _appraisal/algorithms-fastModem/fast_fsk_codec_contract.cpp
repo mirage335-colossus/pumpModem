@@ -1,0 +1,398 @@
+#include "../../tests/fast_test_key.hpp"
+#include "datapump/fast/codec.hpp"
+#include "datapump/fast/modem.hpp"
+#include "datapump/fast/simulation.hpp"
+#include "fast/fsk_compatibility.hpp"
+#include "fast/fsk_receiver.hpp"
+#include "fast/ssb_receiver.hpp"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+
+using namespace datapump;
+using namespace datapump::fast;
+namespace {
+void check(bool value,const char* message) { if(!value) throw Error(message); }
+
+double number(std::string_view value,const char* name) {
+    double result=0;
+    const auto parsed=std::from_chars(value.data(),value.data()+value.size(),result);
+    if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!std::isfinite(result))
+        throw Error(std::string("Invalid ")+name);
+    return result;
+}
+
+std::size_t select_mode(std::string_view value) {
+    const auto& modes=fsk_modes();
+    for(std::size_t i=0;i<modes.size();++i) if(modes[i].id==value) return i;
+    std::size_t index=0;
+    const auto parsed=std::from_chars(value.data(),value.data()+value.size(),index);
+    if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||index>=modes.size())
+        throw Error("Mode must be a catalog ID or index 0..6");
+    return index;
+}
+
+struct Options {
+    std::size_t mode=3; // Four tones, 6.25 Hz spacing and rate.
+    std::uint32_t sample_rate=48000;
+    std::optional<double> noise_dbm_hz;
+    std::optional<double> snr_2500_db;
+    double delay_ms=0,doppler_hz=0,selective_slow=0,selective_fast=0;
+    std::uint64_t seed=417;
+    enum class Encryption { both,public_only,keyed_only } encryption=Encryption::both;
+};
+
+Options options(int argc,char** argv) {
+    Options out;
+    for(int i=1;i<argc;++i) {
+        const std::string_view arg(argv[i]);
+        const auto value=[&](std::string_view prefix) { return arg.substr(prefix.size()); };
+        if(arg.starts_with("--mode=")) out.mode=select_mode(value("--mode="));
+        else if(arg.starts_with("--sample-rate=")) {
+            unsigned rate=0;const auto v=value("--sample-rate=");
+            const auto parsed=std::from_chars(v.data(),v.data()+v.size(),rate);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=v.data()+v.size()||rate>192000)
+                throw Error("Invalid sample rate");
+            out.sample_rate=rate;
+        } else if(arg.starts_with("--noise-dbm-hz=")) out.noise_dbm_hz=number(value("--noise-dbm-hz="),"noise reference power");
+        else if(arg.starts_with("--snr-2500-db=")) out.snr_2500_db=number(value("--snr-2500-db="),"2500 Hz reference SNR");
+        else if(arg.starts_with("--encrypted=")) {
+            const auto selected=value("--encrypted=");
+            if(selected=="both")out.encryption=Options::Encryption::both;
+            else if(selected=="public")out.encryption=Options::Encryption::public_only;
+            else if(selected=="keyed")out.encryption=Options::Encryption::keyed_only;
+            else throw Error("--encrypted must be public, keyed, or both");
+        }
+        else if(arg.starts_with("--delay-ms=")) out.delay_ms=number(value("--delay-ms="),"delay spread");
+        else if(arg.starts_with("--doppler-hz=")) out.doppler_hz=number(value("--doppler-hz="),"Doppler spread");
+        else if(arg.starts_with("--selective-slow=")) out.selective_slow=number(value("--selective-slow="),"slow selective amplitude");
+        else if(arg.starts_with("--selective-fast=")) out.selective_fast=number(value("--selective-fast="),"fast selective amplitude");
+        else if(arg=="--ideal-timing-reference")
+            throw Error("--ideal-timing-reference is unsupported: the operating Fast FSK receiver uses unknown input only");
+        else if(arg.starts_with("--seed=")) {
+            const auto v=value("--seed=");const auto parsed=std::from_chars(v.data(),v.data()+v.size(),out.seed);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=v.data()+v.size()) throw Error("Invalid random seed");
+        } else throw Error("Options: --mode=ID|0..6 --sample-rate=Hz --noise-dbm-hz=dBm/Hz OR --snr-2500-db=dB --encrypted=public|keyed|both --delay-ms=ms --doppler-hz=Hz --selective-slow=fraction --selective-fast=fraction --seed=N (input model: unknown)");
+    }
+    if(out.noise_dbm_hz&&out.snr_2500_db)
+        throw Error("Use either --noise-dbm-hz or --snr-2500-db, not both");
+    return out;
+}
+
+void run(const Options& option,bool encrypted) {
+    auto p=capacity_profile(Channel::acoustic_short);
+    apply_fsk_mode(p,fsk_modes()[option.mode].id);
+    p.sample_rate=option.sample_rate;
+    // Keep the bounded weak-SNR fixture below local audio headroom before
+    // either effect admission or SimulationChannel noise normalization.
+    p.amplitude=.001;
+    validate(p);
+    check(cycle_intervals(p)==1,"FSK bootstrap must fit one fixed coding cycle");
+
+    SimulationSettings settings;
+    settings.seed=option.seed;
+    settings.noise_dbm_hz=option.noise_dbm_hz;
+    if(option.snr_2500_db) {
+        constexpr double reference_bandwidth_hz=2500.;
+        const auto cn0=*option.snr_2500_db+10*std::log10(reference_bandwidth_hz);
+        const auto received_power=30+10*std::log10(settings.transmit_watts)-settings.path_loss_db;
+        settings.noise_dbm_hz=received_power-cn0;
+    }
+    settings.delay_ms=option.delay_ms;
+    settings.doppler_hz=option.doppler_hz;
+    settings.selective_slow_depth=option.selective_slow;
+    settings.selective_fast_depth=option.selective_fast;
+    if(settings.delay_ms>0||settings.doppler_hz>0) settings.spread_evolution=SpreadEvolution::gaussian;
+
+    // Preflight the declared and injected effects before the encoder can read
+    // source bytes and before the transmitter or channel can generate PCM.
+    validate(p,settings,ChannelPurpose::receiver_simulation);
+    const auto assumptions=receiver_assumptions_for_effects(
+        p,settings,{},ChannelPurpose::receiver_simulation);
+    const auto zero_effects=[](const auto& effects) {
+        return effects.baseband_ppm==0&&effects.baseband_phase_rad_sqrt_s==0&&
+            effects.shift_ppm==0&&effects.shift_phase_rad_sqrt_s==0&&effects.shift_hz==0&&
+            effects.delay_ms==0&&effects.doppler_hz==0&&
+            effects.selective_slow_depth==0&&effects.selective_fast_depth==0;
+    };
+    const bool zero_timing_effects=zero_effects(settings)&&zero_effects(assumptions);
+    // Controlled generation supplies no special operating timing authority.
+    // Historical ideal-reference evidence remains research, not a receiver path.
+    constexpr auto input_model=ReceiverInputModel::unknown;
+
+    const Bytes plaintext{'F','S','K'};
+    check(plaintext.size()<=capacity_source_bytes_per_cycle(p,encrypted),
+          "Tiny raw source does not fit the one-interval source bootstrap");
+    auto key=encrypted?std::optional<Crypto>(fast_test::sequence_key()):std::nullopt;
+    std::size_t source_position=0,source_reads=0;
+    SourceReader source=[&](std::span<std::uint8_t> output) {
+        ++source_reads;
+        const auto count=std::min(output.size(),plaintext.size()-source_position);
+        std::ranges::copy(std::span(plaintext).subspan(source_position,count),output.begin());
+        source_position+=count;
+        return count;
+    };
+    auto encoder=fast::testing::deterministic_encoder(p,key,std::move(source),option.seed,SourceEncoding::raw);
+    check(source_reads==0,"StreamEncoder read the source before waveform/channel setup");
+    StreamDecoder decoder(p,key,1U<<20,SourceEncoding::raw);
+    StreamDecoder eof_decoder(p,key,1U<<20,SourceEncoding::raw);
+    Transmitter transmitter(p,[&](std::span<std::uint8_t> bits) {
+        if(bits.size()!=physical_interval_bits) throw Error("FSK requested variable interval geometry");
+        return encoder.next_interval(bits);
+    });
+    SimulationChannel channel(p,settings,[&](std::span<std::complex<float>> output) {
+        return transmitter.read_analytic(output);
+    },ChannelPurpose::receiver_simulation);
+    check(source_reads==0,"Source was read during transmitter/channel setup before PCM streaming");
+
+    Receiver receiver(p,ValidatedIntervalSink([&](std::span<const float> soft,bool request) {
+        eof_decoder.push_interval(soft);
+        return decoder.push_interval(soft,request);
+    }),{},{},{},assumptions,{},input_model);
+    const auto* native=detail::ReceiverDiagnostics::fsk(receiver);
+    check(native,"FSK codec timing diagnostic selected another receiver backend");
+    check(receiver.input_model()==input_model&&native->quiet_progress().input_model==input_model&&
+          !native->quiet_progress().timing_reference_model_assumed,
+          "FSK codec receiver granted an unsupported input reference assumption");
+    const auto compatibility=detail::fsk_waveform_reference(p,assumptions);
+    const auto timing_limit=static_cast<long double>(compatibility.timing_error_seconds)*p.sample_rate;
+    std::optional<std::int64_t> first_origin,final_origin,minimum_origin,maximum_origin;
+    long double maximum_absolute_origin=0.;
+    std::uint64_t first_origin_observed_tick=0,maximum_origin_observed_tick=0;
+    std::size_t maximum_origin_completed_groups=0;
+    std::optional<std::uint64_t> first_origin_exit_observed_tick;
+    std::optional<std::size_t> first_origin_exit_completed_groups;
+    struct IntervalExclusion {
+        std::uint64_t observed_tick;
+        std::size_t qualified_publications,unqualified_publications;
+    };
+    std::optional<IntervalExclusion> first_observed_interval_exclusion;
+    const auto observe_timing_intervals=[&](const auto& progress,std::uint64_t observed_tick) {
+        // Each qualified publication uses absolute input ticks at its nominal
+        // public reference. With zero timing effects, the true input reference
+        // is that nominal tick. The native extrema cover EVERY inner update,
+        // so a later interval cannot hide an earlier exclusion inside consume().
+        // This oracle is read-only and never enters the receiver.
+        if(zero_timing_effects&&progress.timing_qualified_publications&&
+           (progress.timing_relative_lower_max>0||progress.timing_relative_upper_min<0)&&
+           !first_observed_interval_exclusion)
+            first_observed_interval_exclusion=IntervalExclusion{observed_tick,
+                progress.timing_qualified_publications,progress.timing_unqualified_publications};
+    };
+    struct OriginSample {std::uint64_t observed;std::size_t completed_groups;std::int64_t origin;};
+    // Public one-interval bounds: at most64 DATA groups plus the fixed tail.
+    // This is diagnostic storage, independent of received content.
+    std::array<OriginSample,128> origin_samples{};std::size_t origin_sample_count=0;
+    const auto transmitted=transmission_samples(p,1);
+    const auto quiet=end_silence_samples(p);
+    const auto propagation_allowance=static_cast<std::uint64_t>(std::ceil(
+        settings.delay_ms*.001*settings.margin*p.sample_rate));
+    // Four OFF + eight sync + up to sixteen data symbols per group makes
+    // the longest single interval 1,792 body symbols at 6.25 baud. Including
+    // the 18-symbol preamble and 22.4-second five-maximum-groups quiet tail,
+    // the one-interval audio bound is about 312.4 seconds.
+    const auto sample_budget=std::uint64_t{360}*p.sample_rate;
+    check(transmitted+quiet<=sample_budget&&
+          transmitted+quiet+propagation_allowance<=sample_budget,
+          "One-interval FSK fixture exceeds its declared 360-second audio budget");
+
+    std::array<float,2048> pcm{};
+    const auto started=std::chrono::steady_clock::now();
+    std::uint64_t samples=0,receiver_observed=0;
+    while(const auto count=channel.read(pcm)) {
+        if(std::chrono::steady_clock::now()-started>std::chrono::seconds(180))
+            throw Error("FSK codec fixture exceeded its 180-second wall budget");
+        check(count<=sample_budget-samples,"Simulation exceeded the declared 360-second audio budget");
+        if(!receiver.progress().physical_complete) {
+            const auto consumed=receiver.consume(std::span(pcm).first(count));
+            check(consumed<=count,"Native FSK receiver consumed beyond the available PCM");
+            receiver_observed+=consumed;
+            const auto timing_progress=native->quiet_progress();
+            observe_timing_intervals(timing_progress,receiver_observed);
+            if(receiver.progress().acquired) {
+                // Read-only state: configured zero clock/delay has true epoch
+                // zero. No source bits or timing oracle enter the receiver.
+                const auto observed_origin=native->timing_origin_input_tick();
+                const auto absolute=std::abs(static_cast<long double>(observed_origin));
+                if(!first_origin) {
+                    first_origin=observed_origin;minimum_origin=maximum_origin=observed_origin;
+                    first_origin_observed_tick=receiver_observed;
+                }
+                final_origin=observed_origin;
+                minimum_origin=std::min(*minimum_origin,observed_origin);
+                maximum_origin=std::max(*maximum_origin,observed_origin);
+                const auto completed_groups=timing_progress.groups;
+                if(!origin_sample_count||origin_samples[origin_sample_count-1].completed_groups!=completed_groups) {
+                    check(origin_sample_count<origin_samples.size(),"FSK timing diagnostics exceeded fixed public storage");
+                    origin_samples[origin_sample_count++]={receiver_observed,completed_groups,observed_origin};
+                }
+                if(absolute>maximum_absolute_origin||maximum_origin_observed_tick==0) {
+                    maximum_absolute_origin=absolute;maximum_origin_observed_tick=receiver_observed;
+                    maximum_origin_completed_groups=completed_groups;
+                }
+                if(absolute>timing_limit&&!first_origin_exit_observed_tick) {
+                    first_origin_exit_observed_tick=receiver_observed;
+                    first_origin_exit_completed_groups=completed_groups;
+                }
+            }
+            check(consumed==count||receiver.progress().physical_complete,
+                  "Native FSK receiver stopped before physical quiet");
+        }
+        samples+=count;
+    }
+    receiver.finish();
+    const auto timing_progress=native->quiet_progress();
+    observe_timing_intervals(timing_progress,receiver_observed);
+    const bool qualified_intervals_contain_truth=timing_progress.timing_qualified_publications>0&&
+        std::isfinite(timing_progress.timing_relative_lower_max)&&
+        std::isfinite(timing_progress.timing_relative_upper_min)&&
+        timing_progress.timing_relative_lower_max<=0&&timing_progress.timing_relative_upper_min>=0;
+    const auto quiet_start=channel.report().quiet_start_sample;
+    const auto completion=receiver.physical_completion_input_tick();
+    const auto stream_snapshot=decoder.snapshot();
+    const auto& stream_report=channel.report();
+    std::cout<<"fsk_trial_progress mode="<<fsk_modes()[option.mode].id
+        <<" scenario_seed="<<option.seed<<" encrypted="<<encrypted
+        <<" input_model=unknown model_assumed=0 model_scope=unknown"
+        <<" model_is_float_pcm_distribution_proof=0"
+        <<" acquired="<<receiver.progress().acquired
+        <<" physical_complete="<<receiver.progress().physical_complete
+        <<" receiver_observed_samples="<<receiver_observed
+        <<" simulation_samples="<<samples
+        <<" completion_tick="<<(completion?std::to_string(*completion):"none")
+        <<" quiet_start="<<(quiet_start?std::to_string(*quiet_start):"none")
+        <<" decoder_intervals="<<stream_snapshot.intervals
+        <<" ldpc_frames="<<stream_snapshot.ldpc_frames
+        <<" ldpc_failed_frames="<<stream_snapshot.ldpc_failed_frames
+        <<" erased_bytes="<<stream_snapshot.erased_bytes
+        <<" failed_cycles="<<stream_snapshot.failed_cycles;
+    std::cout<<" first_origin="<<(first_origin?std::to_string(*first_origin):"none")
+        <<" final_origin="<<(final_origin?std::to_string(*final_origin):"none")
+        <<" minimum_origin="<<(minimum_origin?std::to_string(*minimum_origin):"none")
+        <<" maximum_origin="<<(maximum_origin?std::to_string(*maximum_origin):"none")
+        <<" maximum_absolute_origin_ticks="<<maximum_absolute_origin
+        <<" first_origin_observed_tick="<<first_origin_observed_tick
+        <<" maximum_origin_observed_tick="<<maximum_origin_observed_tick
+        <<" maximum_origin_completed_groups="<<maximum_origin_completed_groups
+        <<" first_origin_budget_exit_tick="<<(first_origin_exit_observed_tick?std::to_string(*first_origin_exit_observed_tick):"none")
+        <<" first_origin_budget_exit_groups="<<(first_origin_exit_completed_groups?std::to_string(*first_origin_exit_completed_groups):"none")
+        <<" timing_limit_ticks="<<timing_limit<<" zero_effect_timing_asserted="<<zero_timing_effects
+        <<" origin_within_timing_budget="<<(first_origin&&maximum_absolute_origin<=timing_limit);
+    if(settings.noise_dbm_hz&&stream_report.cn0_db_hz) {
+        std::cout<<" noise_reference_dbm_hz="<<*settings.noise_dbm_hz
+            <<" cn0_db_hz="<<*stream_report.cn0_db_hz
+            <<" esn0_db="<<(*stream_report.cn0_db_hz-10*std::log10(p.symbol_rate));
+        if(option.snr_2500_db)
+            std::cout<<" snr_reference_hz=2500 snr_2500_db="<<*option.snr_2500_db;
+    } else std::cout<<" noise=off snr_2500_db=off";
+    std::cout<<'\n';
+    const auto previous_precision=std::cout.precision();
+    std::cout<<std::setprecision(std::numeric_limits<long double>::max_digits10)
+        <<"fsk_timing_intervals mode="<<fsk_modes()[option.mode].id<<" encrypted="<<encrypted
+        <<" zero_effect_truth_checked="<<zero_timing_effects
+        <<" qualified_publications="<<timing_progress.timing_qualified_publications
+        <<" unqualified_publications="<<timing_progress.timing_unqualified_publications
+        <<" all_qualified_intervals_contain_truth="
+        <<(zero_timing_effects?(qualified_intervals_contain_truth?"true":"false"):"not_applicable");
+    if(timing_progress.timing_qualified_publications)
+        std::cout<<" relative_lower_max_ticks="<<timing_progress.timing_relative_lower_max
+            <<" relative_upper_min_ticks="<<timing_progress.timing_relative_upper_min
+            <<" width_min_ticks="<<timing_progress.timing_width_min
+            <<" width_max_ticks="<<timing_progress.timing_width_max
+            <<" lower_extremum_publication="<<timing_progress.timing_lower_extremum_publication
+            <<" lower_extremum_reference_tick="<<timing_progress.timing_lower_extremum_reference_tick
+            <<" lower_extremum_observed_tick="<<timing_progress.timing_lower_extremum_observed_tick
+            <<" upper_extremum_publication="<<timing_progress.timing_upper_extremum_publication
+            <<" upper_extremum_reference_tick="<<timing_progress.timing_upper_extremum_reference_tick
+            <<" upper_extremum_observed_tick="<<timing_progress.timing_upper_extremum_observed_tick;
+    else std::cout<<" relative_lower_max_ticks=none relative_upper_min_ticks=none"
+        <<" width_min_ticks=none width_max_ticks=none"
+        <<" lower_extremum_publication=none lower_extremum_reference_tick=none lower_extremum_observed_tick=none"
+        <<" upper_extremum_publication=none upper_extremum_reference_tick=none upper_extremum_observed_tick=none";
+    // A consume() call can publish several references. This is the first
+    // observation of an exclusion, not necessarily the first inner publication.
+    // The extrema above identify exact witness publications, not their order of failure.
+    if(first_observed_interval_exclusion)
+        std::cout<<" first_observed_exclusion_tick="<<first_observed_interval_exclusion->observed_tick
+            <<" first_observed_exclusion_qualified_publications="<<first_observed_interval_exclusion->qualified_publications
+            <<" first_observed_exclusion_unqualified_publications="<<first_observed_interval_exclusion->unqualified_publications;
+    else std::cout<<" first_observed_exclusion_tick=none first_observed_exclusion_qualified_publications=none"
+        <<" first_observed_exclusion_unqualified_publications=none";
+    std::cout<<'\n'<<std::setprecision(previous_precision);
+    check(transmitter.finished()&&transmitter.samples_generated()==transmitted&&
+          encoder.intervals_emitted()==1&&encoder.source_bytes()==plaintext.size()&&source_position==plaintext.size(),
+          "FSK source encoder changed its fixed one-interval bootstrap");
+    check(receiver.progress().acquired&&receiver.progress().physical_complete,
+          "Native FSK detector did not complete after SimulationChannel quiet");
+    check(quiet_start&&completion&&*completion>=*quiet_start+std::uint64_t{6}*p.sample_rate&&
+          *completion<=receiver_observed&&receiver_observed<=samples,
+          "FSK physical completion was not scored from observed quiet while the channel drained to EOF");
+    check(!decoder.result(),"Source became visible before physical completion authorization");
+    eof_decoder.finish(false);
+    check(!eof_decoder.result()&&!eof_decoder.snapshot().physical_end,
+          "Decoder EOF manufactured physical completion or published valid source bytes");
+    decoder.finish(receiver.progress().physical_complete);
+    const auto decoded=decoder.result();
+    const auto snapshot=decoder.snapshot();
+    check(snapshot.complete&&decoded&&std::ranges::equal(decoded->bytes(),plaintext),
+          "Native FSK codec did not recover exact original plaintext");
+    check(snapshot.encrypted==encrypted&&snapshot.authenticated==encrypted&&
+          (encrypted?snapshot.authenticated_groups>0:snapshot.checksum_groups>0),
+          "Native FSK source bootstrap did not verify its public checksum/keyed authentication");
+    check(snapshot.intervals==1&&snapshot.ldpc_frames==1&&snapshot.ldpc_failed_frames==0,
+          "FSK source bootstrap changed its fixed LDPC interval geometry");
+
+    const auto& report=channel.report();
+    std::cout<<"mode="<<fsk_modes()[option.mode].id<<" sample_rate="<<p.sample_rate
+        <<" amplitude="<<p.amplitude<<" scenario_seed="<<option.seed
+        <<" seed_pairing="<<(option.encryption==Options::Encryption::both?"public-keyed-paired":"single-key-mode")
+        <<" encrypted="<<encrypted<<" intervals="<<snapshot.intervals
+        <<" plaintext_bytes="<<decoded->bytes().size()<<" authenticated="<<snapshot.authenticated
+        <<" physical_complete="<<receiver.progress().physical_complete
+        <<" quiet_samples="<<samples-*quiet_start<<" total_samples="<<samples
+        <<" delay_ms="<<settings.delay_ms<<" doppler_hz="<<settings.doppler_hz;
+    if(settings.noise_dbm_hz&&report.cn0_db_hz) {
+        const auto esn0=*report.cn0_db_hz-10*std::log10(p.symbol_rate);
+        std::cout<<" noise_reference_dbm_hz="<<*settings.noise_dbm_hz
+            <<" received_power_dbm="<<report.received_power_dbm
+            <<" cn0_db_hz="<<*report.cn0_db_hz<<" esn0_db="<<esn0;
+        if(option.snr_2500_db)
+            std::cout<<" snr_reference_hz=2500 snr_2500_db="<<*option.snr_2500_db;
+    } else std::cout<<" noise=off";
+    std::cout<<" wall_seconds="<<std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count()<<'\n';
+    if(zero_timing_effects&&maximum_absolute_origin>timing_limit)
+        for(const auto& sample:std::span(origin_samples).first(origin_sample_count))
+            std::cout<<"fsk_origin_trace observed="<<sample.observed<<" completed_groups="<<sample.completed_groups
+                <<" accepted_origin="<<sample.origin<<'\n';
+    if(zero_timing_effects)check(first_origin&&maximum_absolute_origin<=timing_limit,
+        "Noisy FSK native origin exceeded the independent zero-effect timing budget");
+    if(zero_timing_effects) {
+        check(qualified_intervals_contain_truth,
+            "FSK qualified timing intervals did not all contain the independent zero-effect true reference");
+        check(std::isfinite(timing_progress.timing_width_min)&&std::isfinite(timing_progress.timing_width_max)&&
+              timing_progress.timing_width_min>=0&&timing_progress.timing_width_max>=timing_progress.timing_width_min,
+              "FSK qualified timing interval widths were not finite and ordered");
+    }
+}
+}
+
+int main(int argc,char** argv) try {
+    const auto selected=options(argc,argv);
+    if(selected.encryption!=Options::Encryption::keyed_only)run(selected,false);
+    if(selected.encryption!=Options::Encryption::public_only)run(selected,true);
+    std::cout<<"Fast FSK source-codec physical roundtrip passed\n";
+    return 0;
+} catch(const std::exception& error) {
+    std::cerr<<error.what()<<'\n';return 1;
+}

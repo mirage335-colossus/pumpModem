@@ -8,6 +8,7 @@
 #include <iostream>
 #include <random>
 #include <stdexcept>
+#include <string_view>
 
 using namespace datapump;
 using namespace datapump::fast;
@@ -210,19 +211,18 @@ int main() {try {
         const auto bridged_result=receive(link,bridged);
         require(bridged_result.codec.complete&&bridged_result.bytes==exact,"44.1 kHz hardware bridge changed source bytes");
         if(channel==Channel::acoustic) {
-            const auto clean=waveform(link,exact);
             for(const auto delay:{48u,120u,216u}) {
-                auto echoed=clean;echoed.resize(clean.size()+delay*2);
-                std::mt19937 echo_rng(19);std::normal_distribution<float> noise(0,.001f);
-                for(std::size_t i=0;i<echoed.size();++i) {
-                    const auto direct=i<clean.size()?clean[i]:0.f;
-                    const auto reflection=i>=delay&&i-delay<clean.size()?.6f*clean[i-delay]:0.f;
-                    const auto second=i>=2*delay&&i-2*delay<clean.size()?.2f*clean[i-2*delay]:0.f;
-                    echoed[i]=.6f*(direct+reflection+second)+noise(echo_rng);
+                // The former fixture also had a path at twice this delay.
+                // Declare that full support and reject before generating any
+                // waveform for the incompatible diffuse-channel trial.
+                ChannelAssumptions assumptions;
+                assumptions.delay_ms=2000.*delay/link.sample_rate;
+                bool rejected=false;
+                try { validate_waveform_assumptions(link,assumptions); }
+                catch(const Error& error) {
+                    rejected=std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos;
                 }
-                const auto result=receive(link,echoed);
-                if(!result.codec.complete)std::cerr<<"echo delay "<<delay<<" acquired "<<result.modem.acquired<<" EVM "<<result.modem.evm<<" "<<result.codec.status<<'\n';
-                require(result.codec.complete&&result.bytes==exact,"acoustic echoes defeated exact file recovery");
+                require(rejected,"Classic acoustic QAM admitted a diffuse multipath transfer trial");
             }
         }
     }

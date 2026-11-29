@@ -31,6 +31,9 @@ public:
 
     explicit ReceivePcmQueue(std::size_t capacity);
     bool push(std::span<const float>);
+    // Used only when StreamFormat advertises that its provider can safely
+    // wait for downstream capacity without dropping live input samples.
+    bool push_wait(std::span<const float>,std::stop_token stop);
     std::size_t pop(std::span<float>,std::stop_token stop={},Clock::time_point deadline=Clock::time_point::max());
     void close(std::string error={});
     Status status() const;
@@ -40,7 +43,7 @@ public:
 private:
     std::vector<float> samples_;
     mutable execution::Mutex mutex_;
-    execution::StopCondition ready_;
+    execution::StopCondition ready_,space_;
     std::size_t head_=0, size_=0, peak_=0;
     bool closed_=false, overflow_=false;
     std::string error_;

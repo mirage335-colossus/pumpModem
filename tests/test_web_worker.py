@@ -173,7 +173,11 @@ def check_fast_simulation(process, state):
     assert catalog()["selected"] == "robust"
     event(2, catalog()["id"], "fast")
     assert catalog()["selected"] == "fast" and simulation_ready(state)
-    open_tab("Simulation / live testing")
+    developer = control("Developer mode")
+    assert not developer["checked"]
+    sequence = send_simulation_event(process, state, 3, developer["id"], checked=True)
+    state = wait_for_simulation_state(process, lambda updated: int(updated["ack"]) >= sequence)
+    open_tab("Sim / live")
     route = control("Mode")
     assert route["selected"] == "simulation" and not route["enabled"], route
     for unavailable in ("live", "loopback"):

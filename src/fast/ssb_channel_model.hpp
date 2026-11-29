@@ -54,6 +54,7 @@ public:
     double symbols_per_tick() const noexcept { return beta_; }
     double input_rate() const noexcept { return input_rate_; }
     double reference_clock() const noexcept { return clock_; }
+    std::uint64_t reference_tick() const noexcept { return reference_tick_; }
     double clock() const noexcept { return clock_ + adjustment_.clock_slope; }
     const SsbChannelAdjustment& adjustment() const noexcept { return adjustment_; }
     std::span<const SsbAcquisitionAtom> atoms() const noexcept { return atoms_; }
@@ -74,6 +75,7 @@ public:
         std::span<const Complex> symbols, const SsbAcquisitionAtom&, const SsbPulseCache&,
         double reference_time) const;
     SsbPulseCache make_path_cache(double frequency_hz, std::stop_token stop = {}) const;
+    SsbPulse::CacheStorage path_cache_storage_bound() const;
     Complex effective_gain(const SsbAcquisitionAtom&, double reference_time) const;
     bool replace_paths(std::vector<SsbAcquisitionAtom>, std::vector<SsbPulseCache>, std::stop_token stop = {});
     std::size_t workspace_bytes() const noexcept;

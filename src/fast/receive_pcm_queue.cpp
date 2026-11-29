@@ -44,8 +44,29 @@ bool ReceivePcmQueue::push(std::span<const float> input) {
         overflow_=true;
         closed_=true;
         ready_.notify_all();
+        space_.notify_all();
         return false;
     }
+    const auto write=(head_+size_)%samples_.size();
+    const auto first=std::min(input.size(),samples_.size()-write);
+    std::ranges::copy(input.first(first),samples_.begin()+static_cast<std::ptrdiff_t>(write));
+    std::ranges::copy(input.subspan(first),samples_.begin());
+    size_+=input.size();
+    peak_=std::max(peak_,size_);
+    ready_.notify_one();
+    return true;
+}
+
+bool ReceivePcmQueue::push_wait(std::span<const float> input,std::stop_token stop) {
+    std::unique_lock lock(mutex_);
+    if(closed_||stop.stop_requested())return false;
+    if(input.size()>samples_.size()) {
+        overflow_=true;closed_=true;
+        ready_.notify_all();space_.notify_all();
+        return false;
+    }
+    space_.wait(lock,stop,[&]{return closed_||input.size()<=samples_.size()-size_;});
+    if(closed_||stop.stop_requested())return false;
     const auto write=(head_+size_)%samples_.size();
     const auto first=std::min(input.size(),samples_.size()-write);
     std::ranges::copy(input.first(first),samples_.begin()+static_cast<std::ptrdiff_t>(write));
@@ -69,6 +90,7 @@ std::size_t ReceivePcmQueue::pop(std::span<float> output,std::stop_token stop,Cl
     std::ranges::copy(readable.first(count-first),output.begin()+static_cast<std::ptrdiff_t>(first));
     head_=(head_+count)%samples_.size();
     size_-=count;
+    space_.notify_all();
     return count;
 }
 
@@ -76,7 +98,7 @@ void ReceivePcmQueue::close(std::string error) {
     const std::lock_guard lock(mutex_);
     if(error_.empty())error_=std::move(error);
     closed_=true;
-    ready_.notify_all();
+    ready_.notify_all();space_.notify_all();
 }
 
 ReceivePcmQueue::Status ReceivePcmQueue::status() const {

@@ -87,7 +87,8 @@ struct DecodeSnapshot {
 enum class CapacityCycleValidation { authenticated, checksummed };
 
 struct ValidatedCapacityCycle {
-    // Zero is the bootstrap. Each timed capacity cycle advances the ordinal,
+    // Zero carries the bootstrap (and the first source area in the revised
+    // short format). Each timed capacity cycle advances the ordinal,
     // including rejected cycles and cycles that contain erased intervals.
     std::uint64_t wire_ordinal;
     CapacityCycleValidation validation;

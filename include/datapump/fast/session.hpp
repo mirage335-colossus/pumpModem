@@ -5,6 +5,7 @@
 #include "datapump/fast/telemetry.hpp"
 #include "datapump/crypto.hpp"
 #include <cstddef>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -13,7 +14,19 @@
 
 namespace datapump::fast {
 class ReceivedFile;
+struct TransmitEstimate;
 inline constexpr std::size_t text_byte_limit=32768;
+struct LoopbackBudget {
+    std::uint64_t audio_limit_samples=0;
+    double wall_limit_seconds=0;
+    double estimated_seconds=0;
+    // Local monotonic request deadline, including GUI source preparation.
+    // Zero retains the session-relative budget for existing callers.
+    std::chrono::steady_clock::time_point deadline{};
+};
+// Uses a local prepared-source estimate, including the waveform's quiet tail.
+// The session independently recomputes this budget before transmitting.
+LoopbackBudget loopback_budget(const Profile&,const SimulationSettings&,const TransmitEstimate&);
 struct Settings {
     Profile profile;
     // Local choice: no key means public, checksum-protected transmission.
@@ -35,7 +48,9 @@ struct Snapshot {
     bool encrypted=false,authenticated=false,simulated=false;
     bool loopback_test=false;
     std::string loopback_stage;
+    double loopback_audio_limit_seconds=0,loopback_wall_limit_seconds=0;
     std::uint64_t transmitted_samples=0,captured_samples=0;
+    std::uint32_t capture_sample_rate=0;
     bool decoding_stopped=false;
     std::uint64_t revision=0,source_bytes=0,intervals=0,authenticated_groups=0;
     std::uint64_t checksum_groups=0;
@@ -69,8 +84,10 @@ public:
     // loss/noise and selected audio gain replace the simulated link budget.
     // Only exact, physically
     // complete reception is reported and exposed in Snapshot::file.
-    void test_loopback_text(const SimulationSettings& channel,const std::string& text);
-    void test_loopback_file(const SimulationSettings& channel,const std::filesystem::path& source);
+    void test_loopback_text(const SimulationSettings& channel,const std::string& text,
+        std::optional<LoopbackBudget> budget={});
+    void test_loopback_file(const SimulationSettings& channel,const std::filesystem::path& source,
+        std::optional<LoopbackBudget> budget={});
     void cancel();
     Snapshot poll() const;
     void save(const std::filesystem::path& destination) const;

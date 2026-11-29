@@ -3,55 +3,143 @@
 Select **Speakers / mic · short** for speaker/microphone transfers with smaller
 coding blocks. In the CLI, use
 `--profile acoustic-short --expected-snr -6`. This is the initial GUI channel
-profile, with a default expected SNR of −6 dB. Its single-carrier waveform uses
-the same public startup training and pilot-word length as other capacity
-profiles; short OFDM retains its six-block startup.
+profile, with a default expected SNR of −6 dB. Its ordinary clean-channel
+single-carrier preset uses QPSK, rate-2/3 QC LDPC, interleave depth one and
+920.146 baud. The current first-source format puts salt and the first protected
+source area in the same coding cycle, so a 60-byte keyed fixture fits one
+physical interval. The first-source integrity accounting is recorded in the
+[source-integrity note](../_ref/algorithms-fastModem/fast-short-source-integrity.md).
+
+## Current diffuse-channel rule and qualification status
+
+The 6.25-baud FSK family is the required path for configurations with declared
+Doppler/delay spread, subject to a shared physical compatibility calculation.
+All nonzero declared or injected spread is considered diffuse. Existing
+high-rate QAM and OFDM spread trials documented below are historical
+experiments; their successes against particular Gaussian/two-ray fixtures do
+not qualify or permit QAM/OFDM with nonzero spread now. Tests that inject spread
+without declaring it are also invalid.
+
+The required catalog is 256/64/16/4 tones at 6.25 Hz spacing plus 64/16/4 tones
+at 62.5 Hz spacing, all at 6.25 baud. The 64-tone wider-spaced bank cannot fit
+the 2.4 kHz SSB profile. The shared finite-window calculation and native FSK
+receiver are implemented. All seven modes pass clean fixed-interval roundtrips
+through both native receiver APIs under the four-OFF schedule, including
+EOF-without-completion and completion only after observed quiet. Three strict
+clean timing cases pass at 0/17/1 samples against the 31-sample component
+bound; source-codec public/keyed cases also pass. Seed-461 stationary,
+interior white/colored and terminal-noise-rise controls complete on actual
+quiet, while weak intervals retain errors/erasures. Four −10 dB wide-spaced
+source-codec trials pass at zero prefix. A separate fresh noisy-prefix 16-wide
+case initially failed timing by 343 samples because the local window excluded
+the true origin; the matched union-window repair now passes at 17 samples.
+Clean zero-prefix and noisy 7679-sample-prefix controls also pass within the
+31-sample bound. Exact provenance and the original failure are in the
+[native FSK compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
+These are scoped controls, not diffuse, hardware or low-SNR qualification. The
+separate clean interval case 6 also passes on zero-spread four-wide FSK with
+2,048 source bits, 13,900,800 transmitted samples and completion after 433,858
+observed quiet samples (`local-evidence/fast-fsk-interval-clean6.txt`). This is
+a clean acoustic-short control, not evidence for the diffuse FSK path. The
+integrated rerun preserves the same transmitted and quiet counts while both
+receiver APIs use 24 workers and 23 helpers (354,723,055 bytes workspace); its
+single 3.41049-second elapsed time is not a throughput comparison. Separate
+zero-spread −10 dB white/None public-codec intervals pass for four-wide seed
+503 and 16-wide seed 509. Point-origin budget checks do not yet establish
+interval containment. These are additional clean/no-spread cases only.
+current calendar uses four OFF, eight sync and up to sixteen DATA symbols per
+group, with expected fixed-interval counts 448/606/896/1792 and nominal
+throughput 25/28 of the former schedule. One quarantined group plus two
+reference and two quiet groups takes 22.4 s; the 24.96 s anchor leaves 7.04 s
+inside the unchanged 32 s physical guard. Alarm dimensions are N=3220 normally
+and N=5004 for M=64. Read the
+[diffuse-FSK research record](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md)
+for the assumptions, literature and scope limits.
+
+The ordinary acoustic short profile still defaults spread and selective AM to
+None, retains its acoustic receiver concessions, and targets a ten-second
+minimum transmit duration for small QAM messages. That floor is not an FSK
+airtime target; the fixed 2048-bit FSK interval and revised public schedule
+take substantially longer. The four-OFF calendar change applies to FSK; normal
+acoustic OFDM and the short-profile QAM duration behavior are unchanged. The
+previous QAM airtime values
+below describe that clean-channel profile revision only; they do not qualify
+the required FSK schedule or diffuse reception. Nonzero percentage-based
+selective-AM controls remain unsupported pending a channel model with defined
+spectral/time behavior.
 
 ## Airtime and throughput across SNR settings
 
-Every Expected SNR selection compares convolutional coding, 16,200-bit DVB LDPC,
-and 648/1,296/1,944-bit QC LDPC with locally fixed coding blocks and interleave
-depth. The historical 10.5- and 12.5-second transfer targets remain family
-selection heuristics; they are not latency bounds. The automatic compact
-single-carrier preset now applies a selected-band fade margin, which can dominate
-those airtime heuristics. Its 60-byte keyed fixture determines whether a stronger
-code keeps the same physical interval count. Public training, pilot density,
-coding and fade margin all contribute to the actual airtime.
+Automatic short profiles set a **10-second minimum transmission duration**
+for ordinary small-message settings; the 60-byte keyed estimate at −6 dB is
+10.4222 seconds, including 6.25 seconds of supplied physical quiet. Native
+public/keyed `fox` fixtures compressed to 56 bytes and exercised the same
+one-interval duration with exact source recovery. These observations establish the configured floor for those
+source/profile cases, not a physical-room sensitivity guarantee. Auto settings
+at expected SNR −6 dB and higher normally estimate 10–10.5 seconds for small
+sources. Larger sources require more coding cycles and take longer. At −10 dB,
+the selected rate is 366.317 baud and the 60-byte keyed estimate is
+18.2977 seconds; the 10-second floor does not imply every SNR can fit a message
+within ten seconds.
+Explicit manual waveforms retain their chosen geometry and can be shorter;
+the automatic floor is obtained from fixed waveform/source geometry, not a
+received length or a receiver completion timer.
 
-The −6 dB preset caps automatic compact single carrier at about 231.130 baud,
-occupying about 277 Hz around the 1,800 Hz carrier. With the 17.5 kHz reference
-band, this provides a modeled 12 dB selected-band fade margin. It uses QPSK, one
-1,944-bit rate-2/3 QC LDPC frame and interleave depth one. At −10 dB it keeps the
-same baud cap and selects rate 1/2, with about 8 dB selected-band SNR; −13 dB
-uses about 183 baud and −16 dB about 92 baud, both at rate 1/2. Those lower
-settings have less than 9 dB selected-band SNR after the cap. The 60-byte keyed
-fixture strengthens coding only when doing so leaves the number of physical
-intervals unchanged. At the capped −6 dB rate, the estimated short `fox` transfer
-is about 32.67 seconds. Use the GUI estimate or
+The −6 dB default is a clean channel declaration: Doppler/delay spread and
+selective AM are None. This leaves the modem's clock assumptions, public
+training, pilots and acoustic equalization in place. Declared spread now selects an FSK mode through the shared compatibility
+preflight and conservative Auto noise screen. The estimate must be read for the
+actual compressed source because this fixed 2048-bit schedule is much longer
+than the clean acoustic QAM mode. Use the GUI estimate or
 `pump fast-info --profile acoustic-short --expected-snr -6 --estimate-bytes 60`
-for current source airtime. Earlier airtimes and the 920-baud −6 dB waveform
-describe superseded geometries. The −10 dB half-keyed-attachment estimate is
-about 40 seconds; larger files can cross another frame interval.
+for the current source/profile estimate.
 
-The current QPSK choice uses rate 2/3 when the canonical 60-byte keyed fixture
-keeps the same interval count: versus the former 3/4 code, estimated bulk rate
-falls 13.7% for public data and 25% for keyed data, while `fox` and that keyed
-fixture keep their airtime. Larger attachments can need an additional interval.
+The legacy clean-channel short OFDM profile also observed the minimum using
+6–16 fixed public training blocks. Any nonzero declared or injected spread
+makes OFDM inadmissible under the current policy. Its old training/airtime
+results do not qualify it for diffuse operation.
 
-The profile's initial HF-worst spread and 65% selective-AM settings are always-
-active receiver declarations that guide deterministic Auto selection. Choosing
-clean spread/AM declarations can restore the pre-cap family and throughput.
-Only Simulation and an explicitly started loopback test inject the declared
-effects; Live PCM and idle loopback monitoring remain clean. Mode changes do not
-change the locally selected waveform, so peers must match its profile settings.
+A bounded 3 dB selection check also shows why the duration estimate is not the
+only criterion: a proposed small-QC-LDPC OFDM profile failed one frame on a
+2,560-byte public attachment, while the restored established family passed that
+same fixture in 11.7939 seconds over 24 intervals. All seven focused cases passed
+after the correction. These sampled waveform checks are not packet-error or
+physical-room qualification; the candidate comparison and limits are recorded
+in the [selection research note](../_ref/algorithms-fastModem/fast-short-transfer-selection.md).
 
-Estimates include training, bootstrap, complete coding cycles, tracking, pulse
-tails and sufficient scored physical absence, always at least six seconds.
-Audio device startup can add delay. The minimum fixture is not a time limit for
-arbitrary messages. Expected bitrate counts FEC, integrity and recurring framing
-overhead, but excludes compression
-gains, startup and final silence. The composer separately estimates each actual
-compressed message, filename envelope and final padding.
+The 10.5-second target is an optimizer target for selecting among profiles; it
+is not a maximum transfer time. The older 10.5- and 12.5-second values were
+family-selection heuristics. The earlier fade-capped 231.130-baud, 12 dB-margin
+configuration and its 32.67-second `fox` estimate belong to the prior two-cycle
+source format and are historical measurements, not the current clean −6 dB
+default. The earlier −10 dB half-keyed-attachment estimate of about 40 seconds
+also belongs to that configuration. Keep these results as historical evidence;
+they do not predict the current first-source format's airtime.
+
+In the prior two-cycle format, rate 2/3 was selected over 3/4 when the canonical
+60-byte keyed fixture kept the same interval count. Its modeled bulk rate fell
+13.7% for public data and 25% for keyed data while `fox` and that fixture kept
+their airtime. This is a historical code comparison; the current first-source
+format has different bootstrap overhead. Larger attachments can require
+additional intervals.
+
+Doppler/delay declarations apply to compatibility even when no synthetic
+effect is injected. Simulation and explicitly started loopback may inject
+effects, but omission of the declaration cannot bypass the diffuse rule.
+Ordinary Live PCM and idle loopback remain free of synthetic propagation.
+
+Estimates include public training, source framing, complete coding cycles,
+tracking, pulse tails and scored physical absence. The short-profile minimum is
+10 seconds; the 60-byte keyed estimate is 10.4222 seconds, of which
+6.25 seconds is quiet. Audio-device startup can add delay, and additional source
+cycles increase total duration. Expected bitrate counts FEC, integrity and
+recurring framing overhead, but excludes compression gains, startup and final
+silence. The composer separately estimates each actual compressed message,
+filename envelope and final padding.
+
+The following results are historical measurements for earlier formats and
+receiver iterations. Their use of “current” describes the code/profile at the
+time of each measurement, not the first-source format above.
 
 The earlier compact-waveform comparison motivated the small LDPC choice: its
 keyed 2.5 KiB attachment took 39.057 seconds versus 76.986 seconds for the
@@ -60,38 +148,40 @@ historical attachment result to 36.136 seconds but increased minimum latency.
 These findings explain the code/depth tradeoff; they are not airtime or link
 qualification for the revised waveform. Both peers must use the same depth.
 
-Under the former 920-baud −6 dB geometry, the seed-421 3/4-rate bootstrap failed
-under distortion with 140 hard errors out of 1,944; tracking and ridge changes
-did not resolve it. At that same baud and bandwidth, 2/3-rate coding passed the
+Under the former two-cycle 920-baud −6 dB geometry, the seed-421 3/4-rate
+bootstrap failed under distortion with 140 hard errors out of 1,944; tracking
+and ridge changes did not resolve it. At that same baud and bandwidth, 2/3-rate coding passed the
 physical `fox` transfer, and an encrypted seed-420 attachment completed in
 14.4 seconds over three frames. Protected-cycle observed-residual inverse
 calibration also recovers the original post-bootstrap 3/4-rate seed-420 PCM
-without another DSP solve. The former 920-baud geometry passed its original GUI
-checks but failed the joint −6 dB noise/HF-worst/65%-AM condition. A 9 dB margin
-at 461 baud passed only the original case and failed holdouts; an 8 dB margin at
+without another DSP solve. The former two-cycle 920-baud geometry passed its
+original GUI checks but failed the joint −6 dB noise/HF-worst/65%-AM condition.
+A 9 dB margin at 461 baud passed only the original case and failed holdouts; an 8 dB margin at
 580 baud failed, as did a diagnostic 1/2-rate, depth-two 920-baud preset on
-holdouts. Those prototypes were removed. The current fade-capped 231-baud stock
-gate passes all three fixed joint −6 dB cases at rate 2/3, and all three fixed
-joint −10 dB cases at rate 1/2. The scoped API, GUI and simulation contract
-checks pass 3/3. The current ordinary Live acoustic `fox` check and default
-explicit loopback checks for public/keyed text and a keyed binary attachment
-pass at measured strong signal levels. An earlier −10 dB-preset physical
-alignment failure has not been causally resolved; later strong-signal passes
+holdouts. Those prototypes were removed. In the subsequent fade-capped
+231-baud iteration, stock gates passed all three fixed joint −6 dB cases at
+rate 2/3 and all three fixed joint −10 dB cases at rate 1/2. Its scoped API,
+GUI and simulation contract checks passed 3/3. Ordinary Live acoustic `fox` and
+default explicit-loopback checks for public/keyed text and a keyed binary
+attachment passed at measured strong signal levels. An earlier −10 dB-preset
+physical alignment failure has not been causally resolved; later strong-signal passes
 do not qualify that failure or actual weak acoustic sensitivity. No joint
 HF-worst claim is made below −10 dB.
 
 SNR uses the original 17.5 kHz reference band. Narrowing assumes unchanged total
 received power and flat noise density. The local preset jointly selects
 constellation, coding and symbol rate; it does not adjust transmit power in
-response to measured link conditions. Higher-SNR wide OFDM and explicit manual
-settings retain their existing geometry. The compact delay/Doppler receiver
-path covers acoustic-short QPSK at 48 kHz from 180 baud to below 800 baud, with
-up to ±100 Hz frequency offset. Below 180 baud, a separate coherent path has
-targeted reference-AWGN checks at about 90 baud; this does not qualify physical
-HF-worst reception. The existing modeled path covers 800–2,500 baud under its
-documented waveform bounds. These are receiver eligibility bounds, not room
-performance guarantees. The model does not account for room resonances or
-non-white interference.
+response to measured link conditions. The historical QAM Auto profiles and receiver paths described in this document
+are not valid choices under any nonzero declared or injected spread. Their
+prior baud and impairment bounds do not qualify diffuse reception. The required
+6.25-baud FSK detector has clean fixed-interval synchronization and physical
+completion controls under the four-OFF calendar. The strict clean and matched
+union-window timing checks report errors 0/17/1 samples, each below the
+31-sample component bound. A separate noisy-prefix 16-wide test first failed
+at 343 samples and now passes at 17 after the matched repair. See the
+[compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
+Diffuse/noisy communication, clock-error coverage and hardware qualification
+remain unresolved.
 
 ## Coding and physical completion
 
@@ -104,8 +194,8 @@ bootstrap salt and XZ compression. See the [LDPC comparison and independent
 fixtures](https://github.com/mirage335-colossus/pumpModem/blob/5b343de5ac5a3e33ac404b796c9ade0ba90d9409/docs/validation-data/fast/short-ldpc-20260922/README.md) for exact geometry,
 error-rate measurements, alternatives and rejected candidates.
 
-All capacity single carriers use 2,048 public startup symbols and sixteen-symbol
-pilot words. Small LDPC and compact convolutional single carrier retain their
+Acoustic capacity single carriers use 2,048 public startup symbols and
+sixteen-symbol pilot words. Small LDPC and compact convolutional single carrier retain their
 192-symbol marker: only the first 64 marker symbols fit tracking/equalization;
 the remaining 128 are held out for acquisition verification. Automatic short
 single carrier uses one marker per fixed interval and sixteen pilots per
@@ -142,13 +232,26 @@ observed absent symbols covering a complete physical quiet unit (including its
 inverse-interval bound) and at least six seconds can finish reception;
 EOF, cancellation and successful correction or integrity checks cannot replace
 that event. Missing data retain their positions. Both peers need matching
-software, channel profiles and settings. Revised non-SSB capacity single carriers
-use a v4 profile context that binds the sixteen-symbol pilot words and selected
-LDPC rate, so older single-carrier peers must be updated together. SSB v3,
-acoustic OFDM and explicit classic Fast keep their existing wire identities.
-Their physical-end rules and ordinary modem transport are unchanged.
+software, channel profiles and settings. The first-source acoustic-short
+single-carrier framing uses a v5 profile context; older peers must be updated
+together. SSB capacity uses v6 for its 256-symbol every-interval marker;
+other revised capacity single carriers use a v4 context that binds
+the sixteen-symbol pilot words and selected LDPC rate. Acoustic OFDM and
+explicit classic Fast retain separate wire identities.
 
-## Validation scope
+An earlier raw-marker cutoff incorrectly declared physical completion during
+more than six seconds of weaker continuing audio in an acquired 1,000-baud
+acoustic echo case. The revised geometry-normalized criterion has passed that
+fixed seed-431 continuation regression and the matched 920-baud one-path
+control: damaged cycles retain their positions, strong resumption is processed,
+and actual trailing quiet completes reception. These bounded checks do not
+establish a general false-completion probability. The original failures and
+rejected fixed marker cutoffs are retained in the
+[quiet investigation](../_ref/algorithms-fastModem/fast-marker-null-screen.md).
+Current quiet-safety and complete-receiver CPU qualification remain pending;
+the fixed source format and airtime estimates alone do not establish them.
+
+## Earlier validation evidence
 
 The sampled regression fixtures cover public/keyed UTF-8 text and incompressible
 files with fixed noise density, a 5 ms echo at amplitude 0.30 and clock errors
@@ -172,13 +275,13 @@ seconds; measured physical reference SNR was 30.9 dB at −10 and 27.9 dB at
 −13. Separate physical `fox` transfers passed in 22.668 and 40.220 seconds.
 GUI telemetry on the earlier −6 dB geometry reported 30.5, 34.4 and 33.2 dB
 across three runs. These high measured levels do not qualify weak acoustic
-reception or the current fade-capped waveform. Deterministic reference-AWGN
-checks passed all five checks, including flat and 30%-echo cases at both menu
-settings with +100 ppm clock error. The −16 dB/90-baud coherent path also passed
+reception or the fade-capped waveform from that iteration. Deterministic
+reference-AWGN checks passed all five checks, including flat and 30%-echo cases
+at both menu settings with +100 ppm clock error. The −16 dB/90-baud coherent path also passed
 reference-AWGN checks with flat and 30%-echo channels at +100 ppm. Eight focused
-checks, quiet-tail chunk-grace check and current stock gate checks passed. The
-scoped API, GUI and simulation contract checks pass 3/3. An earlier −10 dB
-physical alignment failure remains unresolved; later strong-signal captures do
+checks, quiet-tail chunk-grace check and stock gate checks in that iteration
+passed. Its scoped API, GUI and simulation contract checks passed 3/3. An earlier
+−10 dB physical alignment failure remains unresolved; later strong-signal captures do
 not establish its cause or qualify weak-signal sensitivity.
 
 In a separate strong-signal comparison, the 231-baud profile acquired and

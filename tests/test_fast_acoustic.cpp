@@ -9,6 +9,7 @@
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 using namespace datapump;
 using namespace datapump::fast;
@@ -45,19 +46,35 @@ std::vector<float> resample(const std::vector<float>& input,double ppm) {
     }
     return output;
 }
-void raw_case(double echo=0,double noise=0,double ppm=0,std::size_t echo_delay=1703,Profile p=config()) {
+void reject_diffuse_echo(Profile p,std::size_t echo_delay) {
+    ChannelAssumptions effects;
+    effects.delay_ms=1000.*echo_delay/p.sample_rate;
+    const auto rejects=[&](auto&& action) {
+        try {action();}
+        catch(const Error& error) {
+            require(std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos,
+                "OFDM echo rejected for an unrelated reason");
+            return;
+        }
+        throw std::runtime_error("OFDM diffuse echo reached waveform processing");
+    };
+    rejects([&]{validate_waveform_assumptions(p,effects);});
+    rejects([&]{Receiver rx(p,[](std::span<const float>,bool)->std::optional<ValidatedCapacityCycle>{return {};},{},{},{},effects);});
+    std::cout<<"OFDM echo admission delay_ms="<<effects.delay_ms<<" rejected=1 generated_samples=0\n";
+}
+void raw_case(double noise=0,double ppm=0,Profile p=config()) {
     std::mt19937 rng(9817);
     std::vector<Bytes> input(cycle_intervals(p),Bytes(physical_interval_bits));
     for(auto& interval:input)for(auto& bit:interval)bit=static_cast<std::uint8_t>(rng()&1);
     auto signal=transmit(p,input);std::vector<float> pcm(1371,0);pcm.insert(pcm.end(),signal.begin(),signal.end());
     pcm.resize(pcm.size()+48000*8);
     std::normal_distribution<float> gaussian(0,static_cast<float>(noise));
-    for(std::size_t i=pcm.size();i-->0;)pcm[i]+=static_cast<float>(i>=echo_delay?echo*pcm[i-echo_delay]:0)+gaussian(rng);
+    for(auto& sample:pcm)sample+=gaussian(rng);
     pcm=resample(pcm,ppm);
     std::vector<Bytes> received;Receiver rx(p,[&](std::span<const float> llr){Bytes out;for(auto v:llr)out.push_back(v>0);received.push_back(std::move(out));});
     for(std::size_t i=0;i<pcm.size();i+=1201)rx.push(std::span(pcm).subspan(i,std::min<std::size_t>(1201,pcm.size()-i)));
     std::size_t errors=0;for(std::size_t i=0;i<std::min(input.size(),received.size());++i)for(std::size_t j=0;j<physical_interval_bits;++j)errors+=input[i][j]!=received[i][j];
-    std::cout<<"OFDM raw echo="<<echo<<" noise="<<noise<<" ppm="<<ppm<<" acquired="<<rx.progress().acquired<<" intervals="<<received.size()<<" errors="<<errors<<" clock="<<rx.progress().clock_error_ppm<<" EVM="<<rx.progress().evm<<'\n';
+    std::cout<<"OFDM raw spread=none noise="<<noise<<" ppm="<<ppm<<" acquired="<<rx.progress().acquired<<" intervals="<<received.size()<<" errors="<<errors<<" clock="<<rx.progress().clock_error_ppm<<" EVM="<<rx.progress().evm<<'\n';
     require(rx.progress().acquired,"OFDM acquisition");require(rx.progress().physical_complete,"OFDM physical completion");
     require(received.size()==input.size(),"OFDM spurious or missing intervals");require(errors==0,"OFDM raw recovery");
 }
@@ -89,7 +106,7 @@ void coded_and_absence() {
     require(!truncated.progress().physical_complete,"OFDM EOF fabricated absence");
     std::cout<<"OFDM codec64QAM peak="<<peak<<" exact bytes="<<source.size()<<'\n';
 }
-void changing_gain_and_noisy_refresh() {
+void flat_gain_and_noisy_refresh() {
     auto p=config();
     Bytes source(20000);std::mt19937 rng(0x6d756c74);
     for(auto& byte:source)byte=static_cast<std::uint8_t>(rng());
@@ -101,11 +118,10 @@ void changing_gain_and_noisy_refresh() {
     std::vector<float> pcm(1371,0);pcm.insert(pcm.end(),signal.begin(),signal.end());
     pcm.resize(pcm.size()+48000*8);
     std::normal_distribution<float> noise(0,.006F);
-    // Long delayed reflection, slowly varying gain, and one noisy full-band
-    // refresh exercise maintained estimation beyond the initial preamble.
+    // Flat gain variation and one noisy full-band refresh exercise maintained
+    // estimation beyond the initial preamble. No delayed reflection is injected.
     for(std::size_t i=pcm.size();i-->0;) {
-        const auto echo=i>=1703?.45*pcm[i-1703]:0.;
-        pcm[i]=static_cast<float>((pcm[i]+echo)*(1+.08*std::sin(double(i)/48000*.7)));
+        pcm[i]=static_cast<float>(pcm[i]*(1+.08*std::sin(double(i)/48000*.7)));
         if(i>=1371+refresh_start&&i<1371+refresh_start+block)pcm[i]+=noise(rng);
     }
     StreamDecoder decoder(p,std::nullopt);Receiver receiver(p,[&](std::span<const float> soft){decoder.push_interval(soft);});
@@ -113,7 +129,7 @@ void changing_gain_and_noisy_refresh() {
     decoder.finish(receiver.progress().physical_complete);
     require(decoder.snapshot().complete&&decoder.result()&&
         Bytes(decoder.result()->bytes().begin(),decoder.result()->bytes().end())==source,
-        "OFDM changing gain/echo and noisy refresh lost the multi-cycle source");
+        "OFDM flat gain and noisy refresh lost the multi-cycle source");
 }
 void startup_gain_and_capture_offsets() {
     auto p=config();std::mt19937 rng(711);
@@ -144,7 +160,7 @@ void startup_gain_and_capture_offsets() {
             delivered==bits.size()&&!wrong,"OFDM startup gain/capture-prefix recovery");
     }
 }
-void noisy_startup_gain() {
+void noisy_startup_gain_without_spread() {
     auto p=config();p.constellation=64;p.interleave_depth=4;
     Bytes source(30000);std::mt19937 rng(712);
     for(auto& byte:source)byte=static_cast<std::uint8_t>(rng());
@@ -164,10 +180,9 @@ void noisy_startup_gain() {
     std::vector<float> pcm(1371,0);pcm.insert(pcm.end(),signal.begin(),signal.end());
     pcm.resize(pcm.size()+48000*8);
     std::mt19937 noise_rng(714);std::normal_distribution<float> gaussian(0,.006F);
-    // Fixed additive noise and a 35.5 ms reflection: weak startup blocks have
-    // much noisier normalized channel estimates than the later settled blocks.
-    for(std::size_t i=pcm.size();i-->0;)
-        pcm[i]+=static_cast<float>(i>=1703?.45*pcm[i-1703]:0)+gaussian(noise_rng);
+    // Fixed additive noise without spread: weak startup blocks have noisier
+    // normalized channel estimates than the later settled blocks.
+    for(auto& sample:pcm)sample+=gaussian(noise_rng);
     StreamDecoder decoder(p,crypto);
     Receiver receiver(p,[&](std::span<const float> soft){decoder.push_interval(soft);});
     for(std::size_t i=0;i<pcm.size();i+=1201)
@@ -208,4 +223,12 @@ void missing_block() {
     require(rx.progress().physical_complete&&intervals==bits.size(),"OFDM missing block deleted fixed positions");
     require(erased>2048&&!wrong,"OFDM missing block corrupted later fixed coordinates");
 }
-int main(){try{raw_case();raw_case(.6,.0001);raw_case(.45,.0001,0,3360);raw_case(0,0,100);raw_case(0,0,-100);coded_and_absence();changing_gain_and_noisy_refresh();startup_gain_and_capture_offsets();noisy_startup_gain();bad_training();missing_block();auto sparse=config();sparse.ofdm_fft_size=16384;sparse.ofdm_pilot_stride=16;sparse.constellation=64;raw_case(.45,.0001,100,3360,sparse);std::cout<<"acoustic OFDM tests passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{
+    reject_diffuse_echo(config(),1703);reject_diffuse_echo(config(),3360);
+    raw_case();raw_case(.0001);raw_case(0,100);raw_case(0,-100);
+    coded_and_absence();flat_gain_and_noisy_refresh();startup_gain_and_capture_offsets();
+    noisy_startup_gain_without_spread();bad_training();missing_block();
+    auto sparse=config();sparse.ofdm_fft_size=16384;sparse.ofdm_pilot_stride=16;sparse.constellation=64;
+    reject_diffuse_echo(sparse,3360);raw_case(.0001,100,sparse);
+    std::cout<<"acoustic OFDM tests passed\n";return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

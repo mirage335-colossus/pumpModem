@@ -10,6 +10,8 @@
 #include "fast/cable_loopback.hpp"
 #include "fast/receive_pcm_queue.hpp"
 #include "fast/ssb_receiver.hpp"
+#include "fast/fsk_receiver.hpp"
+#include "fast/fsk_compatibility.hpp"
 
 #include <algorithm>
 #include <array>
@@ -425,6 +427,10 @@ Options parse(int argc, char** argv) {
     o.channel.doppler_hz = spread.doppler_hz;
     o.channel.delay_ms = spread.delay_ms;
     o.channel.seed = o.seed;
+    // Injected effects independently constrain the waveform, even when the
+    // caller supplied no receiver declaration. Reject before constructing
+    // the encoder/transmitter or requesting any source samples.
+    validate_waveform_assumptions(o.profile,channel_assumptions(o.channel));
     // Captured PCM already includes the actual audio environment and any
     // selected TX-side stress. The report must not imply a second modeled
     // receive link budget/noise stage was applied during replay.
@@ -643,6 +649,45 @@ struct Probe {
             result->is_attachment() && result->filename()==filename;
     }
 };
+
+void write_fsk_acquisition_json(const Receiver& receiver) {
+    std::cout<<",\"fsk_acquisition\":";
+    const auto* native=datapump::fast::detail::ReceiverDiagnostics::fsk(receiver);
+    if(!native){std::cout<<"null";return;}
+    const auto& a=native->acquisition_timing_progress();
+    std::cout<<"{\"coarse_candidates\":"<<a.coarse_candidates<<",\"coarse_origins\":"<<a.coarse_origins
+        <<",\"frequency_cells\":"<<a.frequency_cells<<",\"frequency_hypotheses\":"<<a.frequency_hypotheses
+        <<",\"tone_bin_pair_evaluations\":"<<a.tone_bin_pair_evaluations
+        <<",\"initial_reference_work_units\":"<<a.initial_reference_work_units
+        <<",\"initial_reference_work_limit\":"<<datapump::fast::detail::fsk_initial_work_limit
+        <<",\"work_reference_sample_rate\":"<<datapump::fast::detail::fsk_initial_work_reference_rate
+        <<",\"plan_constructions\":"<<a.plan_constructions<<",\"bank_constructions\":"<<a.bank_constructions
+        <<",\"evaluated_pairs\":"<<a.evaluated_pairs
+        <<",\"origins_at_selected_frequency\":"<<a.evaluated_origins
+        <<",\"union_first_origin\":"<<a.union_first_origin<<",\"union_last_origin\":"<<a.union_last_origin
+        <<",\"selected_origin\":"<<a.selected_origin<<",\"selected_frequency_hz\":"<<a.selected_frequency_hz
+        <<",\"pattern_calls\":"<<a.pattern_calls<<",\"projected_windows\":"<<a.projected_windows
+        <<",\"projected_tones\":"<<a.projected_tones<<",\"projection_sample_products\":"<<a.projection_sample_products
+        <<",\"prefix_blocks\":"<<a.prefix_blocks<<",\"prefix_frequency_jobs\":"<<a.prefix_frequency_jobs
+        <<",\"prefix_unique_queries\":"<<a.prefix_unique_queries<<",\"prefix_endpoint_max\":"<<a.prefix_endpoint_max
+        <<",\"prefix_sample_products\":"<<a.prefix_sample_products<<",\"prefix_edge_products\":"<<a.prefix_edge_products
+        <<",\"prefix_raw_products\":"<<a.prefix_raw_products
+        <<",\"central_positive_but_numerically_unqualified_pairs\":"<<a.numerical_ambiguous_pairs
+        <<",\"maximum_energy_error\":"<<a.maximum_energy_error
+        <<",\"winner_score_lower\":"<<a.winner_score_lower<<",\"winner_score_upper\":"<<a.winner_score_upper
+        <<",\"competing_score_upper\":"<<a.competing_score_upper
+        <<",\"winner_numerically_separated\":"<<a.winner_numerically_separated
+        <<",\"winner_interval_scope\":\"qualified_pairs_only\""
+        <<",\"plan_preparation_wall_seconds\":"<<a.plan_preparation_wall_seconds
+        <<",\"candidate_scoring_wall_seconds\":"<<a.candidate_scoring_wall_seconds
+        <<",\"post_selection_wall_seconds\":"<<a.post_selection_wall_seconds
+        <<",\"work_scope\":\"last_completed_fine_neighborhood_excludes_spectral_and_earlier_neighborhoods\""
+        <<",\"projection_sample_unit\":\"logical_direct_equivalent_sinusoid_sample_pair_iterations_not_FLOPs\""
+        <<",\"numeric_policy\":\"same_central_gates_outward_positive_qualification_central_order_no_rescan_or_bitwise_argmax_claim\""
+        <<",\"timing_scope\":\"preparation_includes_Gram_factorization_scoring_includes_correlations_and_Gram_quadratics\""
+        <<",\"worker_budget\":"<<native->worker_budget()<<",\"started_helpers\":"<<native->started_helpers()
+        <<",\"receiver_peak_workspace_bytes\":"<<receiver.workspace_bytes()<<'}';
+}
 
 struct RetainedCapture {
     std::uint64_t observed_samples = 0;
@@ -1245,8 +1290,9 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         memory_json(reading.memory);
         std::cout << '}';
     }
-    std::cout << "]}"
-        << ",\"profile\":{\"channel\":" << json_string(channel_name(p.channel))
+    std::cout << "]}";
+    write_fsk_acquisition_json(probe.receiver);
+    std::cout << ",\"profile\":{\"channel\":" << json_string(channel_name(p.channel))
         << ",\"identity_sha256\":" << json_string(digest(profile_id(p)))
         << ",\"overridden\":" << o.profile_override << ",\"capacity_mode\":" << p.capacity_mode
         << ",\"ofdm\":" << p.acoustic_ofdm << ",\"ofdm_fft_size\":" << p.ofdm_fft_size
@@ -1320,7 +1366,8 @@ int main(int argc, char** argv) try {
     Probe probe(options, source, key, prepared,
                 receiver_stop);
     std::jthread watchdog;
-    if (!options.live && (probe.resilient() || options.replay_paced)) watchdog=std::jthread([&](std::stop_token stop) {
+    if (!options.live && (probe.resilient() || options.profile.modulation==ModulationFamily::fsk ||
+                         options.replay_paced)) watchdog=std::jthread([&](std::stop_token stop) {
         std::mutex mutex;
         std::condition_variable_any condition;
         std::unique_lock lock(mutex);

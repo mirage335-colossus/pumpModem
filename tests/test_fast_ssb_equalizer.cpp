@@ -271,12 +271,27 @@ void run(bool complete_cycle, bool group_control, bool dense_calibration) {
             require(!receiver.estimate(partial, i), "Fast equalizer used unobserved lookahead");
             const auto groups = receiver.quiet_groups(i);
             const auto short_group = groups.back().past_last - groups.back().first;
-            const auto total_groups = (schedule.data_symbols + schedule.pilot_stride - 1) / schedule.pilot_stride + 2;
-            const auto tail_groups = ssb_quiet_minimum_groups + total_groups % ssb_quiet_minimum_groups;
-            const auto last_data = (schedule.data_symbols - 1) % schedule.pilot_stride + 1;
-            const auto tail_symbols = last_data + schedule.pilot_count +
-                (tail_groups - 1) * (schedule.pilot_stride + schedule.pilot_count);
-            require(std::abs(double(short_group) - tail_symbols * p.sample_rate / p.symbol_rate) <= 2. * view.stride,
+            const auto marker_groups = schedule.marker_symbols(i) ? std::size_t{2} : std::size_t{0};
+            const auto data_groups = (schedule.data_symbols + schedule.pilot_stride - 1) / schedule.pilot_stride;
+            const auto total_groups = marker_groups + data_groups;
+            const auto quiet_units = ssb_quiet_units(total_groups);
+            const auto tail = quiet_units.back();
+            const auto final_data = (schedule.data_symbols - 1) % schedule.pilot_stride + 1;
+            std::size_t tail_symbols = 0;
+            for (auto group = tail.first; group < tail.end; ++group) {
+                if (group < marker_groups) {
+                    const auto marker = schedule.marker_symbols(i);
+                    tail_symbols += group == 0 ? marker / 2 : marker - marker / 2;
+                } else {
+                    const auto data_group = group - marker_groups;
+                    const auto data_count = std::min(schedule.pilot_stride,
+                        schedule.data_symbols - data_group * schedule.pilot_stride);
+                    tail_symbols += data_count + schedule.pilot_count;
+                }
+            }
+            require(tail.end == total_groups && tail.first < total_groups &&
+                    tail_symbols >= final_data + schedule.pilot_count &&
+                    std::abs(double(short_group) - tail_symbols * p.sample_rate / p.symbol_rate) <= 2. * view.stride,
                 "Fast quiet unit omitted the short final public data group or pilots");
         }
         const auto evidence = receiver.estimate(view, i);

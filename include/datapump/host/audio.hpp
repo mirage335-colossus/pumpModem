@@ -45,7 +45,7 @@ public:
     void close();
     void capture(std::uint32_t logical_rate,const audio::CaptureCallback& callback,
                  std::stop_token stop,audio::StreamFormatCallback format,audio::CaptureMonitor monitor={},
-                 audio::CaptureMonitor fresh_input_monitor={});
+                 audio::CaptureMonitor fresh_input_monitor={},audio::Options options={});
     void playback(std::uint32_t logical_rate,const audio::PlaybackCallback& callback,
                   std::stop_token stop,audio::StreamFormatCallback format,
                   audio::ChannelMode channels,audio::Options options);

@@ -16,6 +16,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/received_text.hpp"
+#include "../../fast/fsk_compatibility.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -69,7 +70,7 @@ struct Controller::Impl {
     fast::Session session;
     fast::Settings settings;
     fast::SimulationSettings declared_effects,simulation_settings;
-    std::string declaration_error,simulation_validation_error;
+    std::string declaration_error,preset_error,simulation_validation_error;
     struct DeclarationDraft {
         std::array<std::string,declaration_choices.size()> choices;
         std::array<std::string,declaration_numbers.size()> numbers;
@@ -104,8 +105,22 @@ struct Controller::Impl {
         bool text_source=false;
         std::string text;
         std::filesystem::path path;
+        std::optional<fast::LoopbackBudget> budget;
+    };
+    struct LoopbackPreflightResult {
+        std::uint64_t generation=0;
+        std::optional<PendingLoopback> request;
+        std::string error;
+        std::chrono::steady_clock::time_point completed_at;
     };
     std::optional<PendingLoopback> pending_loopback;
+    // The mutex outlives both worker Tasks that publish into these slots.
+    execution::Mutex mutex;
+    std::optional<LoopbackPreflightResult> loopback_result;
+    execution::Task loopback_worker;
+    bool loopback_preflighting=false,loopback_deadline_expired=false;
+    std::uint64_t loopback_generation=0;
+    std::chrono::steady_clock::time_point loopback_deadline;
     // An admitted receive handoff retains the validated settings that caused
     // it. A later invalid editor draft must not replace them or strand capture.
     std::optional<fast::Settings> pending_monitor_settings;
@@ -118,7 +133,6 @@ struct Controller::Impl {
     struct Loaded {std::vector<KeyEntry> keys;std::filesystem::path path;std::string error,warning;bool saved=false,generated=false,created=false;std::uint64_t completion_id=0;};
     std::optional<Loaded> pending_generated;
     execution::Task worker;
-    execution::Mutex mutex;
     std::optional<Loaded> loaded;
     std::optional<std::string> key_progress;
     struct Pending {C command;std::shared_ptr<const fast::ReceivedFile> file;};
@@ -153,9 +167,12 @@ struct Controller::Impl {
         f(F::fast_sim_shift_oscillator).options.insert(f(F::fast_sim_shift_oscillator).options.begin(),
             {"baseband-clock","Same Baseband reference"});
         for(const auto& preset:tuning::spread_presets())
-            if(preset.doppler_law==tuning::SpreadPreset::DopplerLaw::bounded)
-                f(F::fast_sim_spread).options.push_back({std::string(preset.id),std::string(preset.name)});
-        f(F::fast_sim_selective).options.push_back({"off","Off"});
+            f(F::fast_sim_spread).options.push_back({std::string(preset.id),
+                preset.id=="hf-midlatitude-moderate"?"HF Typical · 0.5 Hz / 1 ms":std::string(preset.name)});
+        f(F::fast_sim_spread).options.push_back({"hf-highlatitude-moderate","HF high-latitude moderate · 10 Hz / 3 ms"});
+        f(F::fast_sim_spread).options.push_back({"ft8-disturbed","HF disturbed · 1 Hz / 2 ms"});
+        f(F::fast_sim_selective).options.push_back({"off","None"});
+        f(F::fast_sim_selective).options.push_back({"ft8","Diffuse channel fading"});
         for(const auto* kind:{"slow","fast","each"}) for(const auto depth:{1,5,10,25,65}) {
             const std::string prefix=kind;
             f(F::fast_sim_selective).options.push_back({prefix+"-"+std::to_string(depth),
@@ -167,6 +184,8 @@ struct Controller::Impl {
         f(F::fast_coding).options={{"half","Rate 1/2 · strongest"},{"three-quarters","Rate 3/4"},{"seven-eighths","Rate 7/8 · highest rate"}};
         f(F::fast_depth).options={{"1","1 · short messages"},{"4","4"},{"5","5 · acoustic"},{"16","16 · radio"},{"62","62 · long cable transfers"},{"64","64"}};
         f(F::fast_fec).options={{"robust","RS(128,112) · robust"},{"high-rate","RS(128,120) · high rate"}};
+        f(F::fast_ofdm).options={{"single-carrier","Single carrier"},{"ofdm","OFDM"}};
+        f(F::fast_ofdm).enabled=false;
         f(F::fast_device).text="default";
         f(F::fast_device).selected="default";
         f(F::fast_device).options={{"default","Default audio device"}};
@@ -188,7 +207,24 @@ struct Controller::Impl {
     }
     void sync_coding_options() {
         const bool capacity=settings.profile.capacity_mode;
-        if(settings.profile.compact_convolutional) {
+        if(settings.profile.modulation==fast::ModulationFamily::fsk) {
+            // FSK fixes its source-bootstrap LDPC geometry. Keep the QAM
+            // choices visible so a manual family switch remains possible,
+            // while exposing only coding/depth options admitted for FSK.
+            const auto qam=fast::profile(settings.profile.channel);
+            if(qam.capacity_mode) {
+                f(F::fast_constellation).options={{"4","4-QAM"},{"16","16-QAM"},{"64","64-QAM"},
+                    {"256","256-QAM"},{"1024","1024-QAM"},{"4096","4096-QAM"},
+                    {"16384","16384-QAM"},{"65536","65536-QAM"},{"262144","262144-QAM"},
+                    {"1048576","1048576-QAM"},{"4194304","4194304-QAM"}};
+                if(qam.ldpc_frame_bits!=64800&&!qam.acoustic_ofdm)
+                    f(F::fast_constellation).options={{"4","4-QAM"}};
+            } else f(F::fast_constellation).options={{"4","QPSK (4 points)"},{"16","16-APSK"},
+                {"64","64-APSK"},{"256","256-APSK"}};
+            f(F::fast_coding).options={{"half","LDPC 1/2 · fixed for FSK"}};
+            f(F::fast_depth).options={{"1","1 LDPC block · fixed for FSK"}};
+            f(F::fast_fec).options={{"sparse","RS · fixed FSK source-bootstrap"}};
+        } else if(settings.profile.compact_convolutional) {
             f(F::fast_constellation).options={{"4","QPSK (4 points)"}};
             if(settings.profile.acoustic_ofdm)
                 for(const auto order:{16U,64U,256U,1024U,4096U,16384U,65536U,262144U,1048576U,4194304U})
@@ -220,11 +256,22 @@ struct Controller::Impl {
             f(F::fast_depth).options={{"1","1 · short messages"},{"4","4"},{"5","5 · acoustic"},{"16","16 · radio"},{"62","62 · long transfers"},{"64","64"}};
             f(F::fast_fec).options={{"robust","RS(128,112) · robust"},{"high-rate","RS(128,120) · high rate"}};
         }
+        for(const auto& mode:fast::fsk_modes()) {
+            const auto tones=std::to_string(mode.tones);
+            const auto spacing=number(mode.spacing_hz,2);
+            f(F::fast_constellation).options.push_back({std::string(mode.id),
+                tones+"-FSK · "+spacing+" Hz spacing · 6.25 baud"});
+        }
     }
     void sync_profile_fields() {
         sync_coding_options();
         f(F::fast_depth).selected=std::to_string(settings.profile.interleave_depth);
-        f(F::fast_constellation).selected=std::to_string(settings.profile.constellation);
+        if(settings.profile.modulation==fast::ModulationFamily::fsk) {
+            const auto mode=std::find_if(fast::fsk_modes().begin(),fast::fsk_modes().end(),[&](const auto& candidate) {
+                return candidate.tones==settings.profile.fsk_tones&&candidate.spacing_hz==settings.profile.fsk_spacing_hz;
+            });
+            f(F::fast_constellation).selected=mode==fast::fsk_modes().end()?std::string{}:std::string(mode->id);
+        } else f(F::fast_constellation).selected=std::to_string(settings.profile.constellation);
         f(F::fast_coding).selected=coding_id(settings.profile.code_rate);
         f(F::fast_fec).selected=settings.profile.capacity_mode?"sparse":settings.profile.robust?"robust":"high-rate";
     }
@@ -257,6 +304,7 @@ struct Controller::Impl {
             for(auto& existing:rate.options)if(existing.id=="auto")existing.label=option.label;
     }
     void make_manual() {
+        preset_error.clear();
         f(F::fast_expected_snr).selected="manual";
         f(F::fast_symbol_rate).selected=fast::symbol_rate_option_id(settings.profile);
     }
@@ -270,9 +318,10 @@ struct Controller::Impl {
                 saved.numbers[i]=f(declaration_numbers[i]).text;
         }
         const auto retained=declarations.find(channel);
-        const bool adverse=channel==fast::Channel::acoustic_short||channel==fast::Channel::ssb;
-        const DeclarationDraft initial{{"crystal",adverse?"ic-7100":"crystal",
-            adverse?"hf-worst":"none",adverse?"each-65":"off"},{"1","0"}};
+        const bool radio=channel==fast::Channel::ssb;
+        const bool acoustic_short=channel==fast::Channel::acoustic_short;
+        const DeclarationDraft initial{{"crystal",radio||acoustic_short?"ic-7100":"crystal",
+            radio?"hf-highlatitude-moderate":"none",radio?"ft8":"off"},{"1","0"}};
         const auto& draft=retained==declarations.end()?initial:retained->second;
         for(std::size_t i=0;i<declaration_choices.size();++i)
             f(declaration_choices[i]).selected=draft.choices[i];
@@ -283,7 +332,14 @@ struct Controller::Impl {
         // Profile selection and receiver declarations change independently of
         // whether the current mode injects those effects into a test.
         read_declaration();
-        commit_profile(resolved_preset(channel,snr).profile);
+        try {commit_profile(resolved_preset(channel,snr).profile);}
+        catch(const std::exception& error) {
+            // Retain an unsupported declaration as an editable, blocked draft.
+            // Its display still needs a valid waveform from the newly selected
+            // channel; the clean preset never grants admission to this draft.
+            preset_error=error.what();
+            commit_profile(fast::resolve_snr_preset(channel,snr).profile);
+        }
         f(F::fast_expected_snr).selected=number(snr,0);
         f(F::fast_symbol_rate).selected="auto";
         const auto saved=profile_routing.find(channel);
@@ -294,7 +350,7 @@ struct Controller::Impl {
         for(const auto snr:fast::expected_snr_options(channel)) {
             const auto id=number(snr,0);
             const auto label=channel==fast::Channel::ssb?
-                "Resilient · "+id+" dB SNR":
+                "Preset · "+id+" dB SNR":
                 "Auto: "+id+" dB SNR";
             f(F::fast_expected_snr).options.push_back({id,label+reference});
         }
@@ -306,7 +362,7 @@ struct Controller::Impl {
     bool editable() const {
         // The worker can release audio between UI polls. Keep controls locked
         // until the cancelled loopback's terminal result has been observed.
-        return !closing&&!key_loading&&!stopping_loopback&&pending_start!=C::fast_transmit&&!session.poll().transmitting;
+        return !closing&&!key_loading&&!loopback_preflighting&&!stopping_loopback&&pending_start!=C::fast_transmit&&!session.poll().transmitting;
     }
     bool live_audio_mode() const {return f(F::fast_simulation).selected!="simulation";}
     bool receiver_ready() const {return declaration_error.empty()&&settings.receiver_assumptions.has_value();}
@@ -453,8 +509,72 @@ struct Controller::Impl {
         const bool text_source=f(F::fast_source).selected=="text";
         const auto& source=f(text_source?F::fast_text:F::fast_file).text;
         if(source.empty())throw Error("Loopback test requires nonempty Console text or a selected file");
-        return {std::move(effective),simulation_settings,text_source,
+        PendingLoopback request{std::move(effective),simulation_settings,text_source,
             text_source?source:std::string(),text_source?std::filesystem::path{}:path_from_text(source)};
+        if(request.settings.profile.modulation==fast::ModulationFamily::fsk) {
+            if(text_source) {
+                if(source.size()>fast::text_byte_limit||source.size()>request.settings.quota_bytes)
+                    throw Error("Fast loopback text exceeds its local source limit");
+            } else {
+                const auto& path=request.path;
+                std::error_code file_error;
+                const auto content_size=std::filesystem::file_size(path,file_error);
+                if(file_error||!std::filesystem::is_regular_file(path))
+                    throw Error("Fast source must be a readable regular file");
+                if(content_size>request.settings.quota_bytes)
+                    throw Error("Fast source exceeds local storage quota");
+            }
+        }
+        return request;
+    }
+    static void preflight_loopback(PendingLoopback& request,std::stop_token stop,
+                                   std::chrono::steady_clock::time_point request_started,
+                                   std::chrono::steady_clock::time_point deadline) {
+        const auto checked_source=[&](fast::SourceReader source) {
+            return fast::SourceReader([source=std::move(source),stop,deadline](std::span<std::uint8_t> output) mutable {
+                if(stop.stop_requested())throw Error("Fast loopback preflight cancelled");
+                if(std::chrono::steady_clock::now()>=deadline)
+                    throw Error("Fast loopback source preparation exceeded the 1200-second deadline");
+                return source(output);
+            });
+        };
+        fast::TransmitEstimate estimate;
+        if(request.text_source) {
+            estimate=fast::estimate_xz_transmission(request.settings.profile,request.settings.key.has_value(),
+                checked_source(fast::byte_source(Bytes(request.text.begin(),request.text.end()))),
+                request.settings.quota_bytes,stop);
+        } else {
+            const auto filename=fast::attachment::filename_from_path(request.path);
+            auto attachment_source=fast::attachment::source(fast::file_source(request.path),filename,request.settings.quota_bytes);
+            estimate=fast::estimate_xz_transmission(request.settings.profile,request.settings.key.has_value(),
+                checked_source(std::move(attachment_source)),fast::attachment::source_limit(request.settings.quota_bytes),stop);
+        }
+        if(stop.stop_requested())throw Error("Fast loopback preflight cancelled");
+        if(std::chrono::steady_clock::now()>=deadline)
+            throw Error("Fast loopback source preparation exceeded the 1200-second deadline");
+        request.budget=fast::loopback_budget(request.settings.profile,request.channel,estimate);
+        const auto derived_deadline=request_started+
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(request.budget->wall_limit_seconds));
+        request.budget->deadline=std::min(deadline,derived_deadline);
+        if(std::chrono::steady_clock::now()>=request.budget->deadline)
+            throw Error("Fast loopback source-derived wall deadline expired before audio handoff");
+    }
+    void start_loopback_preflight(PendingLoopback request,std::chrono::steady_clock::time_point request_started) {
+        if(loopback_preflighting)throw Error("A Fast loopback source preflight is already running");
+        if(loopback_worker.joinable())loopback_worker.join();
+        const auto generation=++loopback_generation;
+        const auto deadline=request_started+std::chrono::seconds(1200);
+        loopback_deadline=deadline;loopback_deadline_expired=false;
+        execution::Task task([this,generation,request_started,deadline,request=std::move(request)](std::stop_token stop) mutable {
+            LoopbackPreflightResult result;result.generation=generation;result.request=std::move(request);
+            try {preflight_loopback(*result.request,stop,request_started,deadline);}
+            catch(const std::exception& error) {result.error=error.what();}
+            result.completed_at=std::chrono::steady_clock::now();
+            std::lock_guard lock(mutex);loopback_result=std::move(result);
+        });
+        loopback_worker=std::move(task);
+        loopback_preflighting=true;
     }
     void configure_session(const fast::Settings* captured=nullptr) {
         session.configure(captured?*captured:effective_settings(!live_audio_mode()));
@@ -483,11 +603,28 @@ struct Controller::Impl {
         value.shift_ppm=value.shared_reference?baseband.clock_error_ppm:shift.clock_error_ppm;
         value.shift_phase_rad_sqrt_s=value.shared_reference?0.:
             shift.phase_noise_degrees_per_sqrt_second*std::numbers::pi/180.;
-        const auto spread=tuning::parse_spread_preset(f(F::fast_sim_spread).selected);
+        // These Fast-local physical points share the Gaussian diffuse-ray
+        // law, with the listed Doppler width interpreted as 2 sigma.
+        const auto spread_id=f(F::fast_sim_spread).selected;
+        const auto spread=spread_id=="ft8-disturbed"?
+            tuning::SpreadPreset{"ft8-disturbed","HF disturbed",2.,1.,false,
+                tuning::SpreadPreset::DopplerLaw::gaussian_rays}:
+            spread_id=="hf-highlatitude-moderate"?
+                tuning::SpreadPreset{"hf-highlatitude-moderate","HF high-latitude moderate",3.,10.,false,
+                    tuning::SpreadPreset::DopplerLaw::gaussian_rays}:
+                tuning::parse_spread_preset(spread_id);
         value.delay_ms=spread.delay_ms;value.doppler_hz=spread.doppler_hz;
+        value.spread_evolution=spread.doppler_law==tuning::SpreadPreset::DopplerLaw::gaussian_rays?
+            fast::SpreadEvolution::gaussian:fast::SpreadEvolution::fixed;
         value.selective_slow_depth=0;value.selective_fast_depth=0;
         const auto selective=f(F::fast_sim_selective).selected;
-        if(selective!="off") {
+        if(selective=="ft8") {
+            // Frequency-selective fading is already produced by the two
+            // Gaussian paths. A separate synthetic AM percentage is not part
+            // of the configured diffuse-channel model.
+            if(value.spread_evolution!=fast::SpreadEvolution::gaussian||value.delay_ms<=0.)
+                throw Error("Diffuse channel fading requires HF Typical, HF disturbed, or HF high-latitude moderate Doppler / delay spread");
+        } else if(selective!="off") {
             const auto dash=selective.find('-');if(dash==std::string::npos)throw Error("Unknown selective AM option");
             const auto depth=std::stod(selective.substr(dash+1))/100.;
             if(selective.starts_with("slow-")||selective.starts_with("each-"))value.selective_slow_depth=depth;
@@ -501,6 +638,7 @@ struct Controller::Impl {
         resolved_presets.clear();
         settings.receiver_assumptions.reset();
         declaration_error.clear();
+        preset_error.clear();
         try {
             auto value=read_effects();
             auto assumptions=fast::channel_assumptions(value);
@@ -514,11 +652,15 @@ struct Controller::Impl {
     void revalidate_channel_settings() {
         simulation_validation_error.clear();
         if(settings.receiver_assumptions) {
-            declaration_error.clear();
-            try {
-                fast::validate_receiver_assumptions(settings.profile,*settings.receiver_assumptions);
-            } catch(const std::exception& e) {
-                declaration_error=e.what();
+            // A still-valid previous waveform cannot clear an Auto rejection
+            // for the current declaration merely because the test mode changed.
+            declaration_error=preset_error;
+            if(declaration_error.empty()) {
+                try {
+                    fast::validate_receiver_assumptions(settings.profile,*settings.receiver_assumptions);
+                } catch(const std::exception& e) {
+                    declaration_error=e.what();
+                }
             }
         }
         if(!receiver_ready()||f(F::fast_simulation).selected=="live")return;
@@ -545,8 +687,12 @@ struct Controller::Impl {
     void declaration_changed() {
         read_declaration();
         if(settings.receiver_assumptions&&f(F::fast_expected_snr).selected!="manual") {
-            commit_profile(automatic_profile());
-            sync_profile_fields();sync_rate_options();
+            try {
+                commit_profile(automatic_profile());
+                sync_profile_fields();sync_rate_options();
+            } catch(const std::exception& error) {
+                preset_error=error.what();
+            }
         }
         revalidate_channel_settings();
         if(receiver_ready())settings_changed();
@@ -567,9 +713,12 @@ struct Controller::Impl {
         }
     }
     bool loopback_start() const {
-        return pending_start==C::fast_transmit&&pending_loopback.has_value();
+        return pending_start==C::fast_transmit&&(pending_loopback.has_value()||loopback_preflighting);
     }
     void discard_pending_start() {
+        if(loopback_preflighting) {
+            ++loopback_generation;loopback_worker.request_stop();loopback_deadline_expired=false;
+        }
         pending_start=C::none;
         pending_loopback.reset();
         pending_monitor_settings.reset();
@@ -600,7 +749,12 @@ struct Controller::Impl {
         auto& status=f(F::fast_status).text;
         const auto& validation_error=declaration_error.empty()?simulation_validation_error:declaration_error;
         status=validation_error.empty()?status_message:validation_error;
-        if(pending_start==C::fast_transmit)
+        if(loopback_preflighting)
+            status=loopback_deadline_expired?
+                "Cancelling FSK source preflight at the 1200-second preparation limit…":pending_start==C::fast_transmit?
+                "Preparing the exact local FSK source and estimating its bounded airtime…":
+                "Cancelling local FSK source preflight…";
+        else if(pending_start==C::fast_transmit)
             status=snapshot.active&&snapshot.listening&&!snapshot.transmitting?
                 "Pausing reception for transmission…":"Waiting for the audio device…";
         else if(stopping_loopback)status="Stopping loopback test…";
@@ -610,7 +764,8 @@ struct Controller::Impl {
             status+="Last loopback: "+last_loopback_status;
         }
         auto& test=f(F::fast_sim_status).text;
-        if(loopback_start())test="LOOPBACK TEST · "+status;
+        if(loopback_preflighting)test="LOOPBACK TEST · "+status;
+        else if(loopback_start())test="LOOPBACK TEST · "+status;
         else if(snapshot.loopback_test&&snapshot.active)test="LOOPBACK TEST · "+status;
         else if(!validation_error.empty())test=validation_error;
         else if(mode=="loopback") {
@@ -648,8 +803,12 @@ struct Controller::Impl {
         f(F::fast_file).visible=!f(F::fast_text).visible;
         update_qr();
         const auto& p=settings.profile;
+        f(F::fast_ofdm).selected=p.acoustic_ofdm?"ofdm":"single-carrier";
+        f(F::fast_ofdm).enabled=false;
         const double gross=fast::gross_bitrate(p);
-        const auto waveform=p.acoustic_ofdm?
+        const auto waveform=p.modulation==fast::ModulationFamily::fsk?
+            std::to_string(p.fsk_tones)+"-FSK · "+number(p.fsk_spacing_hz,2)+" Hz tone spacing · "+
+                number(p.symbol_rate,4)+" symbols/s":p.acoustic_ofdm?
             "OFDM · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · "+
                 number(1000.*p.ofdm_prefix_samples/p.sample_rate)+" ms echo guard · "+
                 number(1000.*(p.ofdm_fft_size+p.ofdm_prefix_samples)/p.sample_rate)+" ms blocks":
@@ -659,11 +818,15 @@ struct Controller::Impl {
         if(!declaration_error.empty()&&mode!="loopback")f(F::fast_detail).text+="\nReceiver assumptions need correction before starting.";
         else if(mode=="live")f(F::fast_detail).text+="\nLive audio · Uses declared receiver bounds with captured audio.";
         else if(mode=="simulation")f(F::fast_detail).text+="\nSimulation applies the declared channel effects.";
-        if(mode=="loopback")f(F::fast_detail).text+=std::string("\nLOOPBACK TEST")+
-            (declaration_error.empty()?"":" blocked")+" · sends the selected Console "+
-            std::string(f(F::fast_source).selected=="text"?"text":"file")+
-            " exactly with declared effects; a nonempty source is required; draft preserved."
-            "\nUses TX volume · limits: 75 s audio / 110 s wall time · oversized sources are rejected without truncation.";
+        if(mode=="loopback") {
+            f(F::fast_detail).text+=std::string("\nLOOPBACK TEST")+
+                (declaration_error.empty()?"":" blocked")+" · sends the selected Console "+
+                std::string(f(F::fast_source).selected=="text"?"text":"file")+
+                " exactly with declared effects; a nonempty source is required; draft preserved.\nUses TX volume · ";
+            f(F::fast_detail).text+=p.modulation==fast::ModulationFamily::fsk?
+                "preflights the exact local XZ source and tail · 1200 s audio cap · source-derived wall deadline up to 1200 s.":
+                "limits: 75 s audio / 110 s wall time · oversized sources are rejected without truncation.";
+        }
         if(p.capacity_mode)f(F::fast_detail).text+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+" bits · Expected modem payload: "+
             number(expected_modem_bitrate(p,f(F::fast_encryption).checked)/1000,2)+" kbit/s";
         const bool active_loopback=snapshot.active&&snapshot.loopback_test;
@@ -674,7 +837,8 @@ struct Controller::Impl {
         f(F::fast_progress).text+=" · "+std::to_string(snapshot.source_bytes)+" source bytes · "+std::to_string(snapshot.intervals)+" intervals · "+number(snapshot.elapsed_seconds)+" s";
         if(active_loopback&&receiving_profile.sample_rate)f(F::fast_progress).text+="\nTX queued "+
             number(static_cast<double>(snapshot.transmitted_samples)/receiving_profile.sample_rate)+" s · RX captured "+
-            number(static_cast<double>(snapshot.captured_samples)/receiving_profile.sample_rate)+" s";
+            number(static_cast<double>(snapshot.captured_samples)/(snapshot.capture_sample_rate?
+                snapshot.capture_sample_rate:receiving_profile.sample_rate))+" s";
         f(F::fast_rate).text="Gross: "+number(gross/1000)+" kbit/s\n"+
             (snapshot.simulated||snapshot.loopback_test?"Replay processing: ":"Measured source: ")+
             number(snapshot.goodput_bps/1000)+" kbit/s";
@@ -724,15 +888,15 @@ struct Controller::Impl {
         } else f(F::fast_snr).text="Receive level —";
         if(f(F::fast_expected_snr).selected=="manual") {
             f(F::fast_detail).text+="\nManual settings · occupied bandwidth "+number(bandwidth,1)+" Hz · no expected-SNR target.";
-            f(F::fast_detail).text+="\nBoth peers must match profile, symbol rate, constellation, coding and encryption.";
+            f(F::fast_detail).text+="\nBoth peers must match profile, modulation, symbol rate, coding and encryption.";
             f(F::fast_detail).text+="\nShannon-Hartley: C = B log2(1 + S/N). Manual settings have no measured or guaranteed SNR margin.";
         } else {
             const auto snr=std::stod(f(F::fast_expected_snr).selected);
             const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
-            f(F::fast_detail).text+="\nResilient transmission · "+
+            f(F::fast_detail).text+="\nAuto preset · "+
                 number(snr,0)+" dB SNR (assumed) over "+number(reference,0)+
                 " Hz reference bandwidth · occupied "+number(bandwidth,1)+" Hz";
-            f(F::fast_detail).text+="\nResilient public training and recurring pilots support SC and OFDM acquisition.";
+            f(F::fast_detail).text+="\nWaveform-specific synchronization symbols and tracking are selected with the modulation family.";
             f(F::fast_detail).text+="\nBoth peers must match all settings. Auto uses assumed SNR; it does not measure or negotiate the link.";
             const auto capacity=reference*std::log2(1+std::pow(10.,snr/10.));
             f(F::fast_detail).text+="\nShannon-Hartley ideal in reference band: "+number(capacity/1000,3)+" kbit/s.";
@@ -765,7 +929,13 @@ struct Controller::Impl {
         std::optional<PendingLoopback> loopback;
         if(command==C::fast_transmit&&pending_loopback) {
             loopback=std::move(pending_loopback);pending_loopback.reset();
-        } else if(command==C::fast_transmit&&f(F::fast_simulation).selected=="loopback")loopback=loopback_request();
+        } else if(command==C::fast_transmit&&f(F::fast_simulation).selected=="loopback") {
+            loopback=loopback_request();
+            if(loopback->settings.profile.modulation==fast::ModulationFamily::fsk)
+                throw Error("Fast FSK loopback requires its completed local source preflight");
+        }
+        if(loopback&&loopback->settings.profile.modulation==fast::ModulationFamily::fsk&&!loopback->budget)
+            throw Error("Fast FSK loopback requires a validated local source budget");
         std::optional<fast::Settings> monitor;
         if(command==C::fast_listen) {
             monitor=std::move(pending_monitor_settings);pending_monitor_settings.reset();
@@ -778,8 +948,8 @@ struct Controller::Impl {
         if(command==C::fast_transmit) {
             if(loopback) {
                 last_loopback_snr.reset();
-                if(loopback->text_source)session.test_loopback_text(loopback->channel,loopback->text);
-                else session.test_loopback_file(loopback->channel,loopback->path);
+                if(loopback->text_source)session.test_loopback_text(loopback->channel,loopback->text,loopback->budget);
+                else session.test_loopback_file(loopback->channel,loopback->path,loopback->budget);
             }
             else if(f(F::fast_source).selected=="text")session.transmit_text(f(F::fast_text).text);
             else session.transmit(path_from_text(f(F::fast_file).text));
@@ -845,8 +1015,38 @@ Controller::~Controller() {close();}
 void Controller::poll() {
     auto& p=*impl_;
     std::optional<Impl::Loaded> loaded;
+    std::optional<Impl::LoopbackPreflightResult> loopback_result;
     std::optional<std::string> key_progress;
-    {std::lock_guard lock(p.mutex);loaded.swap(p.loaded);key_progress.swap(p.key_progress);}
+    {std::lock_guard lock(p.mutex);loaded.swap(p.loaded);loopback_result.swap(p.loopback_result);key_progress.swap(p.key_progress);}
+    const bool preflight_completed_in_time=loopback_result&&loopback_result->completed_at<p.loopback_deadline;
+    if(p.loopback_preflighting&&!preflight_completed_in_time&&
+       std::chrono::steady_clock::now()>=p.loopback_deadline&&!p.loopback_deadline_expired) {
+        p.loopback_deadline_expired=true;p.loopback_worker.request_stop();
+        p.status_message="Fast loopback source preparation reached its 1200-second limit; cancelling.";
+        ++p.revision;
+    }
+    if(loopback_result) {
+        if(p.loopback_worker.joinable())p.loopback_worker.join();
+        const auto current_generation=loopback_result->generation==p.loopback_generation;
+        const bool timed_out=p.loopback_deadline_expired;
+        p.loopback_preflighting=false;p.loopback_deadline_expired=false;
+        ++p.revision;
+        if(current_generation&&!p.closing&&p.pending_start==C::fast_transmit) {
+            if(timed_out) p.fail_start(C::fast_transmit,"Fast loopback source preparation exceeded the 1200-second deadline");
+            else if(!loopback_result->error.empty())p.fail_start(C::fast_transmit,loopback_result->error);
+            else if(!loopback_result->request||!loopback_result->request->budget)
+                p.fail_start(C::fast_transmit,"Fast loopback preflight did not produce a bounded source estimate");
+            else if(std::chrono::steady_clock::now()>=loopback_result->request->budget->deadline)
+                p.fail_start(C::fast_transmit,"Fast loopback source-derived wall deadline expired before audio handoff");
+            else {
+                p.pending_loopback=std::move(loopback_result->request);
+                p.acquire_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+                // Keep an existing receiver until the bounded local source is
+                // ready; the hardware handoff begins only after preflight.
+                if(p.session.active())p.session.cancel();
+            }
+        }
+    }
     if(loaded) {
         p.key_loading=false;if(p.worker.joinable())p.worker.join();
         if(loaded->completion_id) {
@@ -888,11 +1088,11 @@ void Controller::poll() {
         p.status_message=*key_progress+"…";++p.revision;
     }
     const auto now=std::chrono::steady_clock::now();
-    if(!p.closing&&p.loopback_start()&&now>=p.acquire_deadline) {
+    if(!p.closing&&p.loopback_start()&&!p.loopback_preflighting&&now>=p.acquire_deadline) {
         p.fail_start(C::fast_transmit,snapshot.active?
             "Timed out waiting for the previous audio capture to stop.":
             "Timed out waiting for the audio device.");
-    } else if(!p.closing&&p.pending_start!=C::none&&!snapshot.active&&!p.key_loading) {
+    } else if(!p.closing&&!p.loopback_preflighting&&p.pending_start!=C::none&&!snapshot.active&&!p.key_loading) {
         const auto command=p.pending_start;
         try {
             if(!p.live_audio_mode()) {
@@ -945,9 +1145,9 @@ void Controller::set_shellcode_mode(bool enabled) {
     }
     p.refresh_history();++p.revision;p.refresh();
 }
-void Controller::close() {auto& p=*impl_;if(p.closing)return;p.closing=true;p.discard_pending_start();p.worker.request_stop();p.session.close();p.pending_generated.reset();p.pending.clear();p.services.clear();p.refresh();}
-bool Controller::ready_to_close() const {return impl_->closing&&!impl_->key_loading&&impl_->session.ready_to_close();}
-bool Controller::active() const {return impl_->session.active()||impl_->pending_start!=C::none;}
+void Controller::close() {auto& p=*impl_;if(p.closing)return;p.closing=true;p.discard_pending_start();p.worker.request_stop();p.loopback_worker.request_stop();p.session.close();p.pending_generated.reset();p.pending.clear();p.services.clear();p.refresh();}
+bool Controller::ready_to_close() const {return impl_->closing&&!impl_->key_loading&&!impl_->loopback_preflighting&&impl_->session.ready_to_close();}
+bool Controller::active() const {return impl_->session.active()||impl_->pending_start!=C::none||impl_->loopback_preflighting;}
 ui::SimulationStartup Controller::simulation_startup() const {
     const auto& error=impl_->declaration_error.empty()?impl_->simulation_validation_error:impl_->declaration_error;
     return {!impl_->live_audio_mode()&&error.empty(),error};
@@ -1028,6 +1228,7 @@ void Controller::select(F field,std::string id) {
             if(id=="manual")p.make_manual();
             else {
                 p.commit_profile(p.resolved_preset(p.settings.profile.channel,std::stod(id)).profile);
+                p.preset_error.clear();
                 p.f(F::fast_symbol_rate).selected="auto";
             }
             p.f(field).selected=id;p.sync_profile_fields();p.sync_rate_options();
@@ -1042,7 +1243,29 @@ void Controller::select(F field,std::string id) {
             p.sync_profile_fields();p.sync_rate_options();
         }
         else if(field==F::fast_constellation) {
-            auto candidate=p.settings.profile;candidate.constellation=static_cast<unsigned>(std::stoul(id));
+            const auto fsk_mode=std::find_if(fast::fsk_modes().begin(),fast::fsk_modes().end(),[&](const auto& mode) {
+                return mode.id==id;
+            });
+            auto candidate=p.settings.profile;
+            if(fsk_mode!=fast::fsk_modes().end()) {
+                candidate=fast::profile(candidate.channel);
+                fast::apply_fsk_mode(candidate,id);
+                // An explicit FSK choice inherits the currently selected
+                // numeric SNR assumption for admission. Manual/unknown SNR
+                // stays unknown; selecting the FSK waveform then switches to
+                // Manual below and does not invent a C/N0 value.
+                if(p.f(F::fast_expected_snr).selected!="manual") {
+                    const auto expected=std::stod(p.f(F::fast_expected_snr).selected);
+                    const auto bandwidth=fast::expected_snr_reference_band(candidate.channel).bandwidth_hz();
+                    fast::detail::validate_fsk_supported_expected_snr(expected,bandwidth);
+                }
+            }
+            else {
+                if(candidate.modulation==fast::ModulationFamily::fsk)candidate=fast::profile(candidate.channel);
+                candidate.modulation=fast::ModulationFamily::qam;
+                candidate.fsk_tones=4;candidate.fsk_spacing_hz=6.25;
+                candidate.constellation=static_cast<unsigned>(std::stoul(id));
+            }
             p.commit_profile(std::move(candidate));p.make_manual();p.sync_rate_options();
         }
         else if(field==F::fast_coding) {
@@ -1127,15 +1350,28 @@ void Controller::activate(C command) {
         case C::fast_save:p.request(command,ui::ServiceKind::save_file,"Save received attachment",received_text(p.selected_file()->filename()));break;
         case C::fast_cancel: {
             const auto current=p.session.poll();
+            const bool preflighting=p.loopback_preflighting;
             p.stopping_loopback=current.active&&current.loopback_test&&!current.complete;
-            p.cancel_pending_start();p.session.cancel();break;
+            p.cancel_pending_start();
+            if(!preflighting)p.session.cancel();
+            break;
         }
         case C::fast_transmit:case C::fast_listen:
             fast::validate(p.settings.profile);
             if(command==C::fast_listen)p.pending_monitor_settings=p.effective_settings(false);
             else p.pending_monitor_settings.reset();
-            if(command==C::fast_transmit&&p.f(F::fast_simulation).selected=="loopback")
-                p.pending_loopback=p.loopback_request();
+            if(command==C::fast_transmit&&p.f(F::fast_simulation).selected=="loopback") {
+                const auto request_started=std::chrono::steady_clock::now();
+                auto request=p.loopback_request();
+                if(request.settings.profile.modulation==fast::ModulationFamily::fsk) {
+                    p.pending_start=command;
+                    p.start_loopback_preflight(std::move(request),request_started);
+                    p.status_message="Preparing the exact local FSK source and bounded loopback airtime.";
+                    ++p.revision;
+                    break;
+                }
+                p.pending_loopback=std::move(request);
+            }
             p.acquire_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
             p.pending_start=command;
             if(p.session.active()) {

@@ -24,7 +24,7 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
     switch(slot) {
     case Slot::fast_symbol_rate:case Slot::fast_constellation:case Slot::fast_coding:
     case Slot::fast_depth:case Slot::fast_fec:case Slot::fast_progress:case Slot::fast_rate:
-    case Slot::fast_tracking:case Slot::fast_correction:case Slot::fast_auth:case Slot::fast_detail:
+    case Slot::fast_tracking:case Slot::fast_correction:case Slot::fast_auth:case Slot::fast_detail:case Slot::fast_ofdm:
         c.page=Page::fast_modem;c.developer_only=true;break;
     case Slot::clear:case Slot::fast_airtime:case Slot::fast_device:case Slot::fast_profile:
     case Slot::fast_expected_snr:case Slot::fast_mono:case Slot::fast_volume:case Slot::fast_exclusive:case Slot::fast_diagnostics:
@@ -48,12 +48,16 @@ const std::vector<Control>& screen() {
         placed(Kind::action,Field::count,Command::fast_clear_received,"Clear received",Slot::clear),
         placed(Kind::label,Field::fast_airtime,Command::none,"",Slot::fast_airtime),
         placed(Kind::choice,Field::fast_profile,Command::none,"Channel profile",Slot::fast_profile,"Both ends must use identical local profile, constellation and coding selections."),
-        placed(Kind::choice,Field::fast_expected_snr,Command::none,"Expected SNR",Slot::fast_expected_snr,"Auto selects local modulation, coding and symbol timing for an assumed SNR. It does not measure the link or negotiate with the receiver. Both peers must match. SNR refers to the original channel bandwidth; narrower presets assume unchanged total received signal power and flat noise density. Fast uses resilient public training and recurring pilots for SC and OFDM; estimated rates do not qualify receiver performance, which requires link testing. Manual rate or coding changes switch this choice to Manual."),
+        placed(Kind::choice,Field::fast_expected_snr,Command::none,"Expected SNR",Slot::fast_expected_snr,"Auto selects local modulation, coding and symbol timing for an assumed SNR. It does not measure the link or negotiate with the receiver. Both peers must match. SNR refers to the original channel bandwidth; narrower presets assume unchanged total received signal power and flat noise density. Waveform-specific synchronization and tracking follow the selected modulation family. Estimated rates do not qualify receiver performance, which requires link testing. Selecting a preset resolves its waveform and may replace a manually selected FSK mode. Manual rate, coding or modulation changes switch this choice to Manual."),
         placed(Kind::choice,Field::fast_symbol_rate,Command::none,"Symbol rate",Slot::fast_symbol_rate,"Auto uses the expected-SNR preset's timing, or the channel default when SNR is Manual. OFDM values are symbols per second per tone, including the echo guard; a block carries many tones simultaneously. An explicit rate switches expected SNR to Manual. Both peers must match."),
-        placed(Kind::choice,Field::fast_constellation,Command::none,"Constellation",Slot::fast_constellation,"Denser constellations require a cleaner, more linear audio path."),
+        placed(Kind::choice,Field::fast_constellation,Command::none,"Modulation / QAM",Slot::fast_constellation,
+            "Choose a QAM order or one of the seven fixed 6.25-baud FSK catalog modes. FSK choices set tone count and spacing together; the shared channel preflight rejects combinations outside the selected profile. Both peers must use the same mode."),
         placed(Kind::choice,Field::fast_coding,Command::none,"Inner error correction",Slot::fast_coding),
         placed(Kind::choice,Field::fast_depth,Command::none,"Interleave depth",Slot::fast_depth,"More blocks spread brief disturbances; fewer blocks reduce short-message latency. Both peers must match."),
         placed(Kind::choice,Field::fast_fec,Command::none,"Interleaved Reed–Solomon",Slot::fast_fec),
+        [] {auto c=placed(Kind::choice,Field::fast_ofdm,Command::none,"OFDM",Slot::fast_ofdm,
+            "Shows the waveform selected by the current channel and Expected SNR preset. OFDM and single-carrier settings use different coupled geometry; select a preset to change waveform.");
+            c.read_only=true;return c;}(),
         placed(Kind::choice,Field::fast_device,Command::none,"Audio device",Slot::fast_device),
         placed(Kind::choice,Field::fast_mono,Command::none,"",Slot::fast_mono,"Choose Left mono (default), Right mono, or Stereo. Mono devices use their sole channel."),
         placed(Kind::choice,Field::fast_volume,Command::none,"TX volume",Slot::fast_volume,transmit_volume_help),
@@ -106,9 +110,9 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::fast_sim_shift_oscillator,Command::none,"Shift oscillator",Slot::fast_shift_oscillator,
             "Declared RF translation oscillator bound, using an independent reference or the Baseband reference. This informs receiver search and automatic transmission settings. Test modes can inject the model; it does not tune a radio."),
         placed(Kind::choice,Field::fast_sim_spread,Command::none,"Doppler / delay",Slot::fast_spread,
-            "Worst-case Doppler and delay spread the receiver is expected to tolerate. Automatic transmission settings use this declaration. Only Simulation and explicit loopback testing add the selected effects to the test signal."),
+            "Declared Doppler width and differential delay used to check waveform compatibility; every nonzero spread assumes diffuse fading. Default (fastest) selects a compatible waveform. HF Typical is 0.5 Hz (2σ) / 1 ms; HF disturbed is the mid-latitude 1 Hz (2σ) / 2 ms test point; HF high-latitude moderate is the published 10 Hz (2σ) / 3 ms comparison point. These are channel configurations, not Fast sensitivity guarantees or universal limits. Only Simulation and explicit loopback inject the selected effects."),
         placed(Kind::choice,Field::fast_sim_selective,Command::none,"Selective AM",Slot::fast_selective,
-            "Worst-case additional frequency-selective amplitude modulation. Automatic transmission settings use this declaration. Only Simulation and explicit loopback testing inject the selected fading; ordinary Live transmission does not."),
+            "Diffuse channel fading is supplied by HF Typical, HF disturbed, or HF high-latitude moderate Gaussian spread; this choice adds no separate synthetic AM percentage. Slow, fast and Each percentages are separate synthetic stress controls without a matched HF severity. Only Simulation and explicit loopback inject these effects."),
         placed(Kind::text,Field::fast_sim_margin,Command::none,"Search margin (x)",Slot::fast_margin,
             "Expands the declared oscillator and spread bounds for receiver search only. One leaves the selected bounds unchanged. Larger bounds can require more receiver processing; the margin does not change the transmitted waveform or injected test severity."),
         placed(Kind::text,Field::fast_sim_shift_hz,Command::none,"Shift frequency (Hz)",Slot::fast_shift_hz,

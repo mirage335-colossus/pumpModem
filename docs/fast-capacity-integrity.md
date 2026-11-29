@@ -9,10 +9,11 @@ candidate event, and it is not an authentication claim for public mode.
 ## Three different decisions
 
 1. The selected DSP proposes waveform timing using locally fixed training.
-   Single-carrier capacity uses the full 64-symbol QPSK word and requires
-   agreement with all 128 quadrant sign bits after fitting a common phase.
-   Acoustic OFDM uses 16 training blocks: two repeated blocks seed the sample
-   clock, 13 independently phased full-band blocks fit the channel and noise,
+   Single-carrier acquisition uses locally fixed public training and independent
+   marker verification; the marker length and gate depend on the configured
+   waveform and receiver model. Acoustic OFDM uses a locally fixed training
+   count, normally 16 and 6–16 for automatic short profiles: two repeated blocks seed the sample
+   clock, `training_blocks - 3` independently phased full-band blocks fit the channel and noise,
    and a separately seeded final block verifies the fitted channel. Its 128
    verification tones supply 256 sign bits, allowing at most 16 disagreements
    plus an energy residual check. The final block's other tones fit common
@@ -30,8 +31,14 @@ candidate event, and it is not an authentication claim for public mode.
    These provisional locks select only already configured, fixed 2,048-bit
    interval coordinates. They do not expose decoded bytes or authorize source
    completion.
+   The current SSB capacity waveform has a 256-symbol public marker at every
+   interval, bound by its v6 local profile. Frozen-preamble acquisition still
+   verifies only its original first 64 symbols; the additional public symbols
+   do not enlarge that prediction gap or change the independent acquisition
+   gate. Continuing channel fits must preserve their own excluded marker
+   witnesses; the longer word alone is not proof of reliable absence scoring.
 2. Before the codec retains any source area, its first complete fixed coding
-   cycle must decode and pass the bootstrap check: a 32-byte salt, a full
+   cycle must decode and pass the bootstrap check. Most formats use a 32-byte salt, a full
    32-byte SHA-256 or keyed tag binding the local profile and salt, and canonical
    zero fill. Every later fixed cycle must pass its own full 32-byte digest or
    HMAC binding the profile, transfer salt, local cycle ordinal and complete
@@ -43,6 +50,13 @@ candidate event, and it is not an authentication claim for public mode.
    internal processing errors stop decoding. There is no second bootstrap
    attempt, scan through alternate byte offsets or alternate decoded source
    interpretation after a failure.
+   The revised acoustic-short 1,944-bit single-carrier format instead carries
+   its first fixed source area beside the salt in that first cycle. One full
+   SHA-256 or HMAC-SHA256 binds the salt, profile-v5 context, source encoding,
+   ordinal zero and source body together. Its first source position is charged
+   before FEC/integrity work; a failed first check is still fatal, and it cannot
+   start another bootstrap. Later fixed headers are canonical zero and later
+   source failures retain charged holes. See the [fixed layout](fast-capacity-codec.md#first-source-short-single-carrier).
 3. Even integrity-confirmed source areas remain opaque and unavailable as a
    completed file until the DSP observes six seconds of fully scored absence.
    Only then does the codec interpret continuation/final flags and padding.
@@ -61,6 +75,17 @@ or HMAC does not improve the claimed probability of the raw waveform detector;
 it supplies an additional acceptance condition before a putative alignment can
 produce accepted bytes. See the [capacity coding format](fast-capacity-codec.md)
 for exact source, cryptographic and FEC geometry.
+
+These are separate requirements, not a claim that current DSP revisions meet
+the third requirement in every channel. A canonical acquired acoustic echo
+case exposed premature physical completion during weaker continuing audio
+with an earlier raw-marker cutoff. The revised geometry-normalized criterion
+has passed that fixed continuation regression and its matched one-path control.
+The codec can correctly withhold an incomplete file while the DSP still
+incorrectly stops reception, so these remain separate acceptance conditions.
+The [component and continuation evidence](../_ref/algorithms-fastModem/fast-marker-null-screen.md)
+preserves that failure. The conditional byte-integrity bound below does not
+bound physical false completion or establish complete-receiver CPU capacity.
 
 ## Modeled accidental acceptance bound
 
@@ -81,7 +106,7 @@ new search counter:
 - There is exactly one bootstrap attempt. A failed bootstrap stops decoding;
   subsequent intervals do not initiate another bootstrap or another alignment.
 - The retained source-area quota is capped at 256 MiB (`2^28` bytes).
-- Across all supported rates, depths 1–16 and public/keyed modes, the smallest
+- Across the **64,800-bit LDPC family** at supported rates, depths 1–16 and public/keyed modes, the smallest
   retained source area is 3,984 bytes: keyed 1/2 with one LDPC frame.
 - Before decoding each source cycle, the receiver checks its fixed area width
   against the remaining quota, allocates that position and charges its full
@@ -93,13 +118,31 @@ new search counter:
   area. The next cycle fails its quota check before FEC or source-integrity
   verification. Include the one bootstrap check, but no extra source check.
 
-There are therefore at most **67,379 integrity checks per capacity decoder**,
+There are therefore at most **67,379 integrity checks per 64,800-bit-family capacity decoder**,
 fewer than `2^17`. Under the stated model, accidental acceptance of any incorrect protected
 area is bounded by **less than `2^-239` per decoder**. Acceptance of a completed
 wrong file requires such an acceptance and also the final-format checks, so its
 bound is no larger. This is comfortably below the requested `2^-80` target for
 an **accepted binary alignment**, without claiming that provisional marker
 correlation alone meets that target.
+
+That historical 64,800-bit calculation does not bound the smaller QC-LDPC
+families. Across all current capacity formats the smallest fixed source area
+is **16 bytes**, reached by a keyed 648-bit rate-1/2 depth-two profile or a
+keyed 1,296-bit rate-1/2 depth-one profile. The quota therefore permits at most
+`floor(2^28 / 16) = 2^24` charged source positions. Adding one separate bootstrap
+attempt gives at most `2^24 + 1 < 2^25` integrity checks and a conditional
+accidental-accept bound **below `2^-231` per capacity decoder** under the same
+256-bit verification model. This is a conservative bound over the current
+supported families, not a statistical characterization of decoder errors.
+
+For the first-source acoustic-short family, the minimum area is 32 bytes
+(keyed rate 1/2, depth one). Its first bootstrap/source check is already one of
+the charged positions: there is no additional bootstrap check. Consequently
+it permits at most `2^23` checks and has a conditional bound at most `2^-233`.
+At the default rate-2/3 depth-one keyed width of 64 bytes, the corresponding
+counts are `2^22` and `2^-234`. The [calculation and assumptions](../_ref/algorithms-fastModem/fast-short-source-integrity.md)
+preserve the family distinction and reproduction recipe.
 
 For a separately bounded collection of at most `2^32` checks, the same model
 would give `2^-224`. The application does not impose that number as a lifetime
@@ -127,7 +170,7 @@ corruption, rather than local resource failures or post-end source syntax.
 
 ## What is not established by this bound
 
-The 128 transmitted marker sign bits do not automatically provide 128 bits of
+The 128 sign bits in a 64-symbol verification aperture do not automatically provide 128 bits of
 receiver-wide false-lock evidence. A common phase is fitted; timing and clock
 coordinates are selected from the waveform; and payload windows can contain
 known pilots and correlated coded bits. The implementation has no separately

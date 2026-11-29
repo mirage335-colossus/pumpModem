@@ -64,19 +64,25 @@ Coherence coherent_word(const SsbQuietUnitDiagnostics& diagnostics) {
 
 } // namespace
 
-SsbLowPowerQuiet::SsbLowPowerQuiet(std::uint32_t rate, std::size_t stride, std::size_t fir_radius)
-    : stride_(stride), core_trim_(0), block_centers_(0), maximum_centers_(0), input_rate_(rate) {
+SsbLowPowerQuiet::SsbLowPowerQuiet(std::uint32_t rate, std::size_t stride, std::size_t fir_radius,
+        std::size_t maximum_observation_centers)
+    : stride_(stride), fir_radius_(fir_radius), core_trim_(0), block_centers_(0),
+      maximum_core_centers_(0), maximum_observation_centers_(0), input_rate_(rate) {
     if (!stride_ || stride_ > rate / 1000 || fir_radius > rate / 20)
         throw std::invalid_argument("Invalid Fast SSB low-power quiet geometry");
     // Opposite full-unit samples can extend one FIR radius across their
     // center boundary. A core begins two radii inside its own unit.
     core_trim_ = (2 * fir_radius + stride_ - 1) / stride_;
     block_centers_ = (rate + 100 * stride_ - 1) / (100 * stride_);
-    maximum_centers_ = rate / (4 * stride_);
+    maximum_core_centers_ = rate / (4 * stride_);
+    maximum_observation_centers_ = maximum_observation_centers ? maximum_observation_centers : maximum_core_centers_;
+    if (maximum_observation_centers_ < block_centers_ ||
+        maximum_observation_centers_ > ssb_low_power_maximum_observation_centers)
+        throw std::invalid_argument("Invalid Fast SSB low-power observation bound");
 }
 
 std::optional<std::span<const Complex>> SsbLowPowerQuiet::samples(SsbAcquisitionView view,
-                                                                  SsbCenterRange range) const {
+        SsbCenterRange range, std::size_t maximum_centers) const {
     if (view.stride != stride_ || range.first < view.first_center_input_tick ||
         range.past_last <= range.first) return {};
     const auto offset = range.first - view.first_center_input_tick;
@@ -84,7 +90,7 @@ std::optional<std::span<const Complex>> SsbLowPowerQuiet::samples(SsbAcquisition
     if (offset % stride_ || extent % stride_) return {};
     const auto first = offset / stride_;
     const auto count = extent / stride_;
-    if (count > maximum_centers_ || first > view.samples.size() || count > view.samples.size() - first)
+    if (count > maximum_centers || first > view.samples.size() || count > view.samples.size() - first)
         return {};
     return view.samples.subspan(static_cast<std::size_t>(first), static_cast<std::size_t>(count));
 }
@@ -118,8 +124,8 @@ std::optional<SsbLowPowerQuiet::Power> SsbLowPowerQuiet::measure(std::span<const
 bool SsbLowPowerQuiet::verified_signal(SsbAcquisitionView view, SsbCenterRange first, SsbCenterRange last) {
     interrupt();
     if (first.past_last > last.first || last.first - first.past_last < core_trim_ * stride_) return false;
-    const auto first_samples = samples(view, first);
-    const auto last_samples = samples(view, last);
+    const auto first_samples = samples(view, first, maximum_observation_centers_);
+    const auto last_samples = samples(view, last, maximum_observation_centers_);
     if (!first_samples || !last_samples || first_samples->size() < block_centers_ ||
         last_samples->size() < block_centers_) return false;
     const auto early = mean_power(*first_samples);
@@ -128,6 +134,43 @@ bool SsbLowPowerQuiet::verified_signal(SsbAcquisitionView view, SsbCenterRange f
     hard_cap_ = std::min(absolute_power_ceiling, reference_power_fraction * std::min(*early, *late));
     if (!(hard_cap_ > 0.)) return false;
     anchor_end_ = last.past_last;
+    return true;
+}
+
+bool SsbLowPowerQuiet::calibrate_marker_null(SsbAcquisitionView view, SsbCenterRange core,
+        std::uint64_t first_following_tick) {
+    // Do not alter an existing calibration unless the new certified core has
+    // complete native support, enough independent blocks, and disjoint FIR
+    // support from every center that may be scored after it.
+    if (view.stride != stride_ || !stride_ || core.first < view.first_center_input_tick ||
+        core.first >= core.past_last ||
+        core.past_last - core.first < stride_ ||
+        (core.first - view.first_center_input_tick) % stride_ != 0 ||
+        (core.past_last - core.first) % stride_ != 0 ||
+        first_following_tick < core.past_last - stride_)
+        return false;
+    const auto core_view = samples(view, core, maximum_core_centers_);
+    if (!core_view) return false;
+    const auto last_core_center = core.past_last - stride_;
+    const auto separation = first_following_tick - last_core_center;
+    if (separation <= 2 * fir_radius_ ||
+        (first_following_tick - view.first_center_input_tick) % stride_ != 0)
+        return false;
+    const auto measured = measure(*core_view, true);
+    if (!measured || !(measured->core_mean > 0.) || !(measured->peak_block_mean > 0.))
+        return false;
+    const auto frozen_ceiling = noise_multiplier * measured->core_mean;
+    const auto frozen_hard_cap = noise_multiplier * measured->peak_block_mean;
+    if (!(std::isfinite(frozen_ceiling) && frozen_ceiling > 0. &&
+          std::isfinite(frozen_hard_cap) && frozen_hard_cap > 0.))
+        return false;
+
+    anchor_end_ = first_following_tick;
+    next_center_ = first_following_tick;
+    hard_cap_ = frozen_hard_cap;
+    ceiling_ = frozen_ceiling;
+    pending_.reset();
+    calibration_closed_ = true;
     return true;
 }
 
@@ -144,7 +187,7 @@ SsbLowPowerQuietDecision SsbLowPowerQuiet::observe(SsbAcquisitionView view, SsbC
         SsbPublicPresence presence, const SsbQuietUnitDiagnostics& diagnostics, std::uint64_t guard) {
     SsbLowPowerQuietDecision result;
     const SsbLowPowerQuietReceipt original{range, presence, {}};
-    const auto current = samples(view, range);
+    const auto current = samples(view, range, maximum_observation_centers_);
     const auto coherence = current && presence != SsbPublicPresence::unscored ?
         coherent_word(diagnostics) : Coherence{};
     if (presence == SsbPublicPresence::present || coherence.veto) {
@@ -215,7 +258,7 @@ SsbLowPowerQuietDecision SsbLowPowerQuiet::observe(SsbAcquisitionView view, SsbC
     const auto a = *pending_;
     pending_.reset();
     calibration_closed_ = true;
-    const auto retained = samples(view, a.receipt.range);
+    const auto retained = samples(view, a.receipt.range, maximum_observation_centers_);
     const auto a_ceiling = std::min(hard_cap_, noise_multiplier * a.power.core_mean);
     const auto b_ceiling = bounded ? std::min(hard_cap_, noise_multiplier * power->core_mean) : 0.;
     if (retained && bounded && a.power.mean <= b_ceiling && power->mean <= a_ceiling) {

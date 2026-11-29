@@ -104,6 +104,13 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   add_executable(test_host_audio tests/test_host_audio.cpp)
   target_link_libraries(test_host_audio PRIVATE datapump_host_audio datapump)
   add_test(NAME host_audio COMMAND test_host_audio)
+  add_executable(test_fast_native_capture_host_contract
+    _appraisal/algorithms-fastModem/fast_native_capture_host_contract.cpp)
+  target_include_directories(test_fast_native_capture_host_contract PRIVATE src)
+  target_link_libraries(test_fast_native_capture_host_contract PRIVATE
+    datapump_host_audio datapump Threads::Threads)
+  add_test(NAME fast_native_capture_host_contract COMMAND test_fast_native_capture_host_contract)
+  set_tests_properties(fast_native_capture_host_contract PROPERTIES LABELS "fast;audio;web" TIMEOUT 30)
   add_executable(test_web_bridge tests/test_web_bridge.cpp)
   target_link_libraries(test_web_bridge PRIVATE datapump_web_bridge datapump_host_audio datapump)
   add_test(NAME web_bridge COMMAND test_web_bridge)

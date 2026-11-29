@@ -4,6 +4,7 @@
 #include "datapump/fast/compression.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
+#include "datapump/fast/simulation.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -58,8 +59,7 @@ Profile short_profile() {
     require(p.channel==Channel::acoustic_short&&p.capacity_mode&&
         p.compact_convolutional==legacy_convolutional&&p.interleave_depth==(ldpc_depth?ldpc_depth:1),
         "weak short acoustic regression no longer uses the separate short profile");
-    require(p.sample_rate==48000&&(!p.acoustic_ofdm||p.ofdm_prefix_samples>echo_delay_samples),
-        "short acoustic echo must remain inside the cyclic prefix");
+    require(p.sample_rate==48000,"short acoustic fixture changed its sample rate");
     const auto selected_snr=reference_snr_db+10*std::log10(reference_bandwidth_hz/occupied_bandwidth_hz(p));
     require(std::abs(selected_snr-6)<.01&&!p.acoustic_ofdm&&p.constellation==4&&
         (legacy_convolutional||p.ldpc_frame_bits==1944),
@@ -70,7 +70,7 @@ Profile short_profile() {
 double noise_sigma(const Profile& p) {
     // This is SNR over the ORIGINAL 17.5 kHz channel, not the narrowed
     // occupied band. Real white PCM noise contributes 2B/Fs of its power in
-    // that band. Keep its density fixed through startup, echo and absence.
+    // that band. Keep its density fixed through startup and absence.
     const auto nominal_power=p.acoustic_ofdm?std::pow(p.amplitude/4.5,2):p.amplitude*p.amplitude/2;
     return std::sqrt(nominal_power*p.sample_rate/
         (2*reference_bandwidth_hz*std::pow(10.,reference_snr_db/10)));
@@ -83,7 +83,8 @@ Bytes random_content(bool short_message) {
     return bytes;
 }
 
-Bytes text_content(bool short_message) {
+Bytes text_content(bool short_message,std::string_view message={}) {
+    if(!message.empty())return Bytes(message.begin(),message.end());
     if(short_message) {
         const std::string text="é";
         return Bytes(text.begin(),text.end());
@@ -123,15 +124,17 @@ struct Fixture {
     std::string filename;
     std::optional<Crypto> key;
     TransmitEstimate estimate;
+    std::size_t encoded_bytes=0;
     std::vector<float> waveform;
     Bytes expected_bits;
-    Fixture(bool encrypted,bool attachment,bool short_text=false):
-        source(attachment?random_content(short_text):text_content(short_text)),
+    Fixture(bool encrypted,bool attachment,bool short_text=false,std::string_view message={}):
+        source(attachment?random_content(short_text):text_content(short_text,message)),
         filename(attachment?"café.bin":""),
         key(encrypted?std::optional<Crypto>(fast_test::key(Bytes(32,0x69))):std::nullopt) {
         const auto prepared=attachment?
             prepare_xz_attachment(byte_source(source),filename,memory_quota):
             prepare_xz_source(byte_source(source),memory_quota);
+        encoded_bytes=prepared.encoded.size();
         require(prepared.source_bytes==source.size(),"XZ source accounting included its attachment envelope");
         if(attachment&&!short_text)require(prepared.encoded.size()>target_source_bytes,
             "short acoustic target fixture stopped exercising an incompressible 2.5 KiB file");
@@ -163,22 +166,47 @@ struct Fixture {
     }
 };
 
-std::vector<float> channel_signal(const Fixture& fixture,double echo,double ppm) {
+void reject_diffuse_echo() {
+    const auto p=short_profile();
+    ChannelAssumptions effects;
+    effects.delay_ms=1000.*echo_delay_samples/p.sample_rate;
+    const auto rejects=[&](auto&& action) {
+        try {action();}
+        catch(const Error& error) {
+            require(std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos,
+                "short acoustic echo rejected for an unrelated reason");
+            return;
+        }
+        throw std::runtime_error("short acoustic diffuse echo reached waveform processing");
+    };
+    rejects([&]{validate_waveform_assumptions(p,effects);});
+    rejects([&]{Receiver receiver(p,[](std::span<const float>,bool)->std::optional<ValidatedCapacityCycle>{return {};},{},{},{},effects);});
+    SimulationSettings injected;
+    injected.delay_ms=effects.delay_ms;
+    std::size_t source_calls=0;
+    rejects([&]{SimulationChannel channel(p,injected,[&](std::span<std::complex<float>>) {
+        ++source_calls;return std::size_t{0};
+    });});
+    require(source_calls==0,"short acoustic rejected echo consumed its source");
+    std::cout<<"echo_rejected delay_ms="<<effects.delay_ms<<" generated_samples=0 source_calls=0\n";
+}
+
+std::vector<float> channel_signal(const Fixture& fixture,double ppm) {
     constexpr std::size_t startup_samples=1371;
-    std::vector<float> input(startup_samples+fixture.waveform.size()+(echo?echo_delay_samples:0));
-    for(std::size_t i=0;i<fixture.waveform.size();++i) {
-        input[startup_samples+i]+=fixture.waveform[i];
-        if(echo)input[startup_samples+i+echo_delay_samples]+=static_cast<float>(echo)*fixture.waveform[i];
-    }
-    // Retain the complete causal echo and resample only the clean channel.
-    // Receiver noise is added afterward, so clock drift cannot color it.
+    std::vector<float> input(startup_samples+fixture.waveform.size());
+    std::copy(fixture.waveform.begin(),fixture.waveform.end(),input.begin()+startup_samples);
+    // Clock drift is applied before receiver noise so it cannot color the noise.
+    // These retained reception fixtures declare and inject no diffuse spread.
     return resample(input,ppm);
 }
 
 void sampled_completion(const char* label,bool encrypted,bool attachment,bool short_text,
-                        double echo,double ppm,std::uint32_t seed) {
-    const Fixture f(encrypted,attachment,short_text);
-    const auto signal=channel_signal(f,echo,ppm);
+                        double ppm,std::uint32_t seed,std::string_view message={}) {
+    const Fixture f(encrypted,attachment,short_text,message);
+    if(!message.empty()&&source_bootstrap_framing(f.profile))require(f.encoded_bytes<=60&&f.estimate.intervals==1&&
+        f.estimate.seconds>=10.&&f.estimate.seconds<=10.5,
+        "default clipboard fox did not fit its first ten-second fixed allocation");
+    const auto signal=channel_signal(f,ppm);
     StreamDecoder decoder(f.profile,f.key,memory_quota,SourceEncoding::xz);
     std::uint64_t intervals=0,hard_errors=0,unknown_bits=0;
     Receiver receiver(f.profile,[&](std::span<const float> soft) {
@@ -197,7 +225,7 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
         for(std::size_t i=0;i<count;++i)chunk[i]=signal[at+i]+gaussian(random);
         receiver.push(std::span<const float>(chunk).first(count));at+=count;
         require(!receiver.progress().physical_complete,
-            std::string(label)+": continuing signal or its causal echo was classified complete");
+            std::string(label)+": continuing signal was classified complete");
         require(!decoder.snapshot().complete&&!decoder.result()&&!decoder.snapshot().source_bytes,
             "short acoustic source or metadata escaped before physical completion");
     }
@@ -223,10 +251,12 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
     receiver.finish();decoder.finish(receiver.progress().physical_complete);
     const auto state=decoder.snapshot();const auto result=decoder.result();
     std::cout<<label<<" source_bytes="<<f.source.size()<<" air_seconds="<<f.estimate.seconds
-        <<" echo="<<echo<<" ppm="<<ppm<<" acquired="<<receiver.progress().acquired
+        <<" encoded_bytes="<<f.encoded_bytes
+        <<" spread=none ppm="<<ppm<<" acquired="<<receiver.progress().acquired
         <<" complete="<<state.complete<<" intervals="<<intervals
         <<" hard_errors="<<hard_errors<<" unknown_bits="<<unknown_bits
         <<" changed_bits="<<state.ldpc_changed_bits<<" failed_frames="<<state.ldpc_failed_frames
+        <<" receiver_workspace_bytes="<<receiver.workspace_bytes()
         <<" status="<<state.status<<'\n';
     require(receiver.progress().physical_complete&&state.physical_end&&state.complete&&result,
         std::string(label)+": noisy short acoustic source did not complete exactly");
@@ -244,7 +274,10 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
     require(hard_errors>0,"weak short acoustic noisy case did not exercise error correction");
     if(legacy_convolutional)require(!state.ldpc_frames&&!state.ldpc_iterations&&!state.ldpc_changed_bits,
         "compact convolutional correction was mislabeled as LDPC evidence");
-    require(datapump::testing::benchmark_below(receiver.workspace_bytes(),std::size_t{8*1024*1024},"test_fast_acoustic_short_weak.receiver_workspace_bytes","workspace_bytes"),"short acoustic receiver retained unbounded PCM");
+    // Both callback interfaces now exercise the production competing model
+    // acquisition, whose established bound is 64 MiB. The retired coherent-only
+    // test route's 8 MiB target did not cover that native acquisition workspace.
+    require(datapump::testing::benchmark_below(receiver.workspace_bytes(),std::size_t{64*1024*1024},"test_fast_acoustic_short_weak.receiver_workspace_bytes","workspace_bytes"),"short acoustic receiver exceeded canonical workspace bound");
 }
 
 void incomplete_controls() {
@@ -334,7 +367,7 @@ void noise_only() {
         !decoder.snapshot().complete&&!decoder.result(),
         "short acoustic noise-only recording invented acquisition, intervals or a source");
     require(datapump::testing::benchmark_below(receiver.workspace_bytes(),std::size_t{8*1024*1024},"test_fast_acoustic_short_weak.receiver_workspace_bytes","workspace_bytes"),"short acoustic noise-only PCM grew without bound");
-    std::cout<<"noise_only acquired=0 intervals=0 complete=0\n";
+    std::cout<<"noise_only acquired=0 intervals=0 complete=0 receiver_workspace_bytes="<<receiver.workspace_bytes()<<'\n';
 }
 }
 
@@ -353,13 +386,16 @@ int main(int argc,char** argv) {try {
         ++executed;
         try{test();}catch(const std::exception& error){++failed;std::cerr<<name<<": "<<error.what()<<'\n';}
     };
-    run("flat_text",[]{sampled_completion("flat_text",false,false,true,0,0,7607);});
-    run("public_text",[]{sampled_completion("public_text",false,false,true,.30,100,7601);});
-    run("keyed_text",[]{sampled_completion("keyed_text",true,false,true,.30,-100,7602);});
-    run("public_attachment",[]{sampled_completion("public_attachment",false,true,true,.30,0,7603);});
-    run("keyed_attachment",[]{sampled_completion("keyed_attachment",true,true,true,.30,100,7604);});
-    run("long_text",[]{sampled_completion("long_text",false,false,false,.30,0,7605);});
-    run("long_attachment",[]{sampled_completion("long_attachment",true,true,false,.30,-100,7606);});
+    run("echo_rejected",reject_diffuse_echo);
+    run("flat_text",[]{sampled_completion("flat_text",false,false,true,0,7607);});
+    run("public_text_no_spread",[]{sampled_completion("public_text_no_spread",false,false,true,100,7601);});
+    run("keyed_text_no_spread",[]{sampled_completion("keyed_text_no_spread",true,false,true,-100,7602);});
+    run("clipboard_public_no_spread",[]{sampled_completion("clipboard_public_no_spread",false,false,true,100,7608,"fox");});
+    run("clipboard_keyed_no_spread",[]{sampled_completion("clipboard_keyed_no_spread",true,false,true,-100,7609,"fox");});
+    run("public_attachment_no_spread",[]{sampled_completion("public_attachment_no_spread",false,true,true,0,7603);});
+    run("keyed_attachment_no_spread",[]{sampled_completion("keyed_attachment_no_spread",true,true,true,100,7604);});
+    run("long_text_no_spread",[]{sampled_completion("long_text_no_spread",false,false,false,0,7605);});
+    run("long_attachment_no_spread",[]{sampled_completion("long_attachment_no_spread",true,true,false,-100,7606);});
     run("incomplete_controls",incomplete_controls);
     run("marker_holdout_control",marker_holdout_control);
     run("noise_only",noise_only);

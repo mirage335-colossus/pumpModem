@@ -26,6 +26,10 @@ Each - 65%\tAdditional frequency selective amplitude modulation
 30 MHz\tShift
 Channel profile IC-7100 SSB 2.4 kHz
 """
+FIXED_SSB = (HF.replace("HF worst 30Hz 7ms", "None")
+             .replace("Each - 65%", "Off")
+             .replace("3x\tMargin", "1x\tMargin")
+             .replace("30 MHz\tShift", "0 Hz\tShift"))
 EME = """Yes\tEncryption
 150 kW\tTransmit Power
 180 dB\tPath loss
@@ -88,7 +92,7 @@ class FastManualCaseParserTests(unittest.TestCase):
     def test_process_timeout_preserves_other_case_outcome(self):
         good = {"schema": "fast_channel_probe.v1", "status": "complete", "live": False,
                 "complete": True, "physical_complete": True, "encrypted": True,
-                "authenticated": True, "exact_bytes": True, "receiver_backend": "resilient-ssb"}
+                "authenticated": True, "exact_bytes": True, "receiver_backend": "noncoherent-fsk"}
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "cases.md"
             output = Path(temp) / "report.json"
@@ -181,7 +185,7 @@ class FastManualCaseParserTests(unittest.TestCase):
     def test_short_ssb_gate_checks_geometry_and_validated_receipt(self):
         with tempfile.TemporaryDirectory() as temp:
             case_list = Path(temp) / "cases.md"
-            case_list.write_text(HF, encoding="utf-8")
+            case_list.write_text(FIXED_SSB, encoding="utf-8")
             settings = {"probe": Path(sys.executable), "case_list": case_list,
                         "output": Path(temp) / "report.json", "bootstrap_gate": True}
             with self.assertRaises(cases.CaseParseError):
@@ -189,7 +193,7 @@ class FastManualCaseParserTests(unittest.TestCase):
             with self.assertRaises(cases.CaseParseError):
                 cases.run_cases(**settings, profile_overrides={"ldpc_bits": 1944})
             with patch.object(cases, "_run_probe", return_value={"status": "complete",
-                              "receiver_backend": "resilient-ssb"}):
+                              "receiver_backend": "standard-ssb"}):
                 report = cases.run_cases(**settings, profile_overrides={"ldpc_bits": 16200})
         row = report["results"][0]
         self.assertTrue(report["bootstrap_gate"])
@@ -222,12 +226,12 @@ class FastManualCaseParserTests(unittest.TestCase):
     def test_verified_bootstrap_is_a_diagnostic_result(self):
         with tempfile.TemporaryDirectory() as temp:
             case_list = Path(temp) / "cases.md"
-            case_list.write_text(HF, encoding="utf-8")
+            case_list.write_text(FIXED_SSB, encoding="utf-8")
             settings = {"probe": Path(sys.executable), "case_list": case_list,
                         "output": Path(temp) / "report.json", "bootstrap_gate": True,
                         "bootstrap_only": True}
             receipt = {"status": "bootstrap_verified", "returncode": 0, "live": False, "encrypted": True,
-                       "receiver_backend": "resilient-ssb", "bootstrap_only": True, "bootstrap_validated": True,
+                       "receiver_backend": "standard-ssb", "bootstrap_only": True, "bootstrap_validated": True,
                        "intervals": 8, "ldpc_frames": 1, "ldpc_failed_frames": 0, "bootstrap_nonfinite_llrs": 0,
                        "capture_nonfinite_samples": 0, "digital_nonfinite_samples": 0,
                        "complete": False, "physical_complete": False}

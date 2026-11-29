@@ -51,6 +51,828 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Fast channel defaults and receiver consolidation — 29 November 2026
+
+The later diffuse-channel requirement supersedes the high-rate spread admission
+described in the historical results below. Those waveform trials have stopped;
+their successes do not qualify the revised operating envelope. The failed fresh
+sparse fallback has been removed after it declared completion during continuing
+weak traffic. Its exact failure remains in the Gaussian observability record.
+
+The current revision adds seven FSK choices at **6.25 symbols/s**, with
+6.25 Hz or 62.5 Hz spacing. Shared preflight must reject every incompatible
+declared or injected condition before waveform generation. Phase/amplitude and
+OFDM modes receive no sparse-path or equalizer credit for diffuse declarations.
+The shared admission gate now uses the native finite-window FSK compatibility
+receipt. The earlier one-OFF results remain source-bound historical evidence.
+The four-OFF calendar passes all seven clean real-PCM roundtrips of one fixed
+2048-bit interval through both receiver APIs, with identical soft evidence.
+Transport EOF does not complete; completion requires observed physical quiet
+(433,858 supplied samples, about 9.04 seconds). Public/keyed source-codec
+controls and all three strict clean timing cases also pass. These are bounded
+component results, not diffuse reception, hardware or complete-receiver
+capacity qualification. The revision provides four reference-silence symbols
+per group, with expected canonical fixed-interval counts 448/606/896/1792 for
+256/64/16/4 tones. A noise-epoch reset quarantines the triggering group and
+rebuilds eight prior reference cores before quiet scoring resumes. Two rebuild
+groups and two quiet groups after the trigger require a 22.4-second tail at
+the longest geometry. With the last valid sync near EOF, the last decision is
+24.96 seconds after that sync, inside the unchanged 32-second timing horizon.
+An older anchor after a long terminal fade is not covered by this calculation.
+The four-OFF calendar now passes all seven clean real-PCM roundtrips through
+both receiver APIs, all three strict prefix-timing cases (0/17/1 sample maximum
+errors against 31 allowed), and the three-byte public/keyed source-codec
+roundtrips. Completion followed actual quiet; transport EOF did not complete.
+The new native archive is
+`32a3a603c3635f6310a6e3013aed1cd4c69b295723955215104f425bcd9f3388`,
+and the seven-mode executable is
+`db501e5d2ae13bc63b043e0b4d137d1f4d4b79eeb1d87aa3a15cfb360935e7e0`.
+Compact case receipts are `local-evidence/fast-four-off-clean-*.txt`,
+`fast-four-off-timing-*.txt` and `fast-four-off-codec-clean.txt`; exact binary
+hashes are in `local-evidence/fast-four-off-binary-hashes.txt`.
+Profile identity, schedule and revised alarm-budget checks also pass. No
+four-OFF diffuse reception or complete capacity result is claimed yet. The
+seed-461 stationary-white and terminal noise-increase controls pass; the latter
+resets one noise epoch and completes 22.4 seconds after the source endpoint.
+Interior white and AR(1) noise controls also pass the predeclared quarantine at
+groups 2 and 5, preserve all 1952 non-quarantined strong bits, and finish on
+actual quiet. The quarantined group erases its 32 strong bits; the four-OFF
+weak sections show 34 errors/erasures for white noise and 36 for colored noise.
+These are recovery controls, not successful coded transfer through those
+episodes.
+
+Four public source-codec trials at −10 dB in 2500 Hz (4/16 wide-spaced tones,
+seeds 503/509) recover the exact three-byte source and finish on actual quiet.
+Matched step-one timing checks for both modes retain origin zero and pass. A
+separate fresh 16-wide noisy case at seed 521 initially failed: expected origin
+137, but the receiver selected 480 (343-sample error), because its local
+480–1440 search window excluded the true 137/120 candidates. The matched
+timing-window union repair now passes this exact case at origin 120 (17-sample
+error); the clean origin-zero control remains zero, and the 4-wide noisy prefix
+case at seed 523 passes at one-sample error. The original 343-sample failure
+remains preserved as the reason for the correction. These three cases pass the
+31-sample component bound; they do not qualify residual clock error or the full
+admitted frequency-offset range. Source/header/appraisal/binary hashes for the
+matched repair are retained in `local-evidence/fast-fsk-union-timing-hashes.txt`;
+the original failure remains in `fast-fsk-noisy-prefix-16wide-521.txt`.
+Weaker-SNR and diffuse communication qualification remain open.
+
+The coherent absence search has separate mathematical and service limits. An
+earlier fixed 1024-cell screen covered only 2.17% of the target domain and was
+unscored. The later scalar probe passed 11,339 checks with full matched-quiet
+coverage, but preparation cost was about 0.19 s for identity and 4.45 s for a
+dense case under contention. The subsequent root-isolated sweep passed 21,834
+checks across the 5/5/11/9-cell strata and vetoed an off-center positive.
+The generic coherent-quiet reference-reuse counter contract separately passes
+55 assertions; this is component evidence only.
+Before the bookkeeping repair, fresh identity-word and dense-21 preparation
+took 17.774 ms and 143.165 ms, above the roughly 6.25 ms per-unit service
+budget at 160 units/s.
+An independently balanced SSB covariance probe passed 116,974 checks, resolved
+all 146 cells over ±280 Hz, and closed its quiet-union and positive-cell checks.
+These are component/math results only: no clock/timing continuum or native
+floating-point certificate is established, and there is no complete-service
+qualification. In addition, the scalar fixture covers only ±2.79 Hz against
+the admitted ±32.9004 Hz frequency search (30.01 + 2.7904 + 0.1 Hz), so the wider CFO envelope remains
+unqualified. No live receiver rerun is claimed. Compact logs are retained in
+`local-evidence/fast-coherent-quiet-sweep-first.txt` and
+`local-evidence/fast-local-fir-covariance-balanced.txt`. The SSB builder
+preparation measured 0.954 s, versus an 11.1 ms fine-evaluation target; neither
+pure probe qualifies the intended complete-service rate.
+
+A batch-bookkeeping repair was then matched against the same 21,834-check
+quiet sweep and the 21,836-check native-CFO sweep. Both retain full quiet-family
+coverage and the off-center-positive veto. For the same arithmetic counts and
+cap, recurring dense-21 cost fell from 143.165 ms to 20.198 ms and identity
+from 17.774 ms to 4.270 ms. Identity is below the point budget in this probe;
+dense-21 remains above it. This is still component timing, not canonical
+receiver-service qualification; the integration has not been completed and
+the real-audio FIFO overrun has not been retested. The native-CFO probe does
+not validate the separate public 44.1 kHz / Fs-bound v2 math, whose peer
+contract is still underway. Receipts and source hashes are in
+`local-evidence/fast-sweep-covariance-balanced-hashes.txt` and
+`local-evidence/fast-batch-raw-tail-hashes.txt`.
+
+The balanced SSB pure probe was rerun with a seven-coefficient raw-tail model
+and a 25-coefficient comparison. Both close the full 146-cell ±280 Hz quiet
+union and positive-cell checks; they pass 117,008 and 117,620 assertions,
+respectively. Preparation is 0.959233 s for seven coefficients and 0.725973 s
+for 25, against an 11.1 ms fine-evaluation target. These remain ideal-builder
+math results: native roundoff, timing-continuum and receiver-service
+qualification are absent. The comparison is retained in
+`local-evidence/fast-local-fir-raw-tail-comparison.txt`.
+The first revised native
+deterministic gate passed both checks
+in 0.23 seconds: all seven catalog geometries, profile identities, public/keyed
+source-codec round trips and rejection of incompatible declarations/injected
+effects before source reads. Its first build found an ambiguous test-only
+namespace; qualifying `datapump::fast::testing` repaired that compile failure.
+No waveform was generated by this gate. The
+[current policy and literature reconciliation](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md)
+defines this scope. The 64-tone, 62.5 Hz choice cannot fit the SSB passband.
+The earlier six-check preflight/configuration group passes at the prior
+geometry; no waveform was generated. It predates the public FSK v2 peer/rate
+contract, whose separate pure checks are recorded next. Its receipt is
+`local-evidence/fast-current-preflight-checks.txt`.
+The current public FSK v2 pure checks pass profile/rate identity, timing
+arithmetic, the 47-assertion asymmetric halo bound, WAV-rate mismatch rejection,
+the full finite-window compatibility suite and partial-Gram controls. Public
+peer identity binds nominal processing Fs and a 44.1 kHz minimum native
+hardware floor; native capture reports `actualFs` separately from immutable
+wire `wireFs`, and local hints stay local. FSK WAV input requires the exact
+nominal `wireFs`; QAM remains
+unchanged. The earlier partial-Gram Auto20/B=10 Hz/D=3 ms configuration
+selected 4-tone, 62.5-Hz-spaced FSK with J=2/rank 10 and R≈0.783/C≈0.100. A
+later shared-reference pure check selected 16-tone, 62.5-Hz-spaced FSK at both
+RF 0 and 30 MHz, with J=1/rank 6. An intermediate `2^19` cap calculation then
+proposed 4-wide FSK at RF30/48 kHz; the final `2^17` cap rejects that tuple
+before PCM. Neither selection is a current RF30 reception result. These are
+modulation calculations, not timing or receiver qualification. The earlier generic
+integration gate failed at the 25 boundary for a nonrepresentable interior.
+The source-reviewed adjacent-knot correction now passes its isolated component
+check (337 assertions), but canonical receiver integration remains pending.
+The saved SSB draft restoration check remains preserved. Technical
+details and citations are in the [native FSK compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
+An additional 600 negative public-API checks pass at the frozen pre-public-floor
+dependency archive. Across all five channels, incompatible calls returned the
+matching admission errors with zero progress/session samples and no output
+files. An independent asymmetric TX/RX halo pure check passed 47 assertions.
+Those earlier checks alone do not validate the later public 44.1 kHz / Fs-bound
+v2 contract. Receipts and hashes are in
+`local-evidence/fast-negative-public-api-checks.txt` and
+`local-evidence/fast-negative-api-independent-halo-hashes.txt`.
+
+The clean FSK executable had SHA-256
+`25e529e0a26c9b8b308008ec08ab8d57e3bde956e46827361cb0a78a95feae7e`;
+its native archive was
+`d0d3f175c349aa267c4d3671138c3617719bc41ee3ed4ac40b131197a7aaf9f7`.
+The subsequent five-check mathematical/budget gate passed in 60.09 seconds:
+finite-window compatibility, actual resampler response bounds, exact white-noise
+reference-law quiet thresholds, loopback budgets, and dense-marker reentry.
+The compatibility executable was
+`2fd5c290692137a5d098209e4ca3bfb77f09f5ee1509265d65cb833137a138ee`.
+The earlier 20 dB SSB Auto result selected 16 tones at 62.5 Hz spacing under
+the previous 1 Hz / 2 ms declaration and local 16 kHz floor; retain it as
+historical. The current 20 dB default is HF high-latitude moderate, 10 Hz /
+3 ms. An earlier shared-reference pure check selected 16 tones at 62.5 Hz
+spacing at RF 0 and 30 MHz; it was not complete preflight or reception evidence
+and is superseded by the bounded work policy below. A rejected configuration is
+an engineering support decision, not a proof of physical impossibility.
+
+Subsequent scalar matched-quiet and actual-CFO sweeps pass 21,834 and 21,836
+checks on the canonical curve. These are bounded mathematical/component
+results, not continuous-clock, native floating-point, complete receiver-service
+or communication qualification. A new bounded-rotation `FskTimingProjector`
+recipe has partial pure checks exiting successfully; source/header prefixes are
+`4313…` / `d10…`, with the receipt in
+`local-evidence/fast-fsk-bounded-rotation-projector.txt`. It does not qualify
+timing under a channel, clocks, coded delivery or the production receiver.
+Current RX commonword integration remains pending and deliberately unqualified;
+the first bounded default-declaration diffuse trials are recorded below.
+
+The current `test_gui_fast_live --loopback` check passes application
+Signals/Files, monitoring, tab-switch and cancellation behavior. It does not
+exercise the original `continuous_console` live scenario. An earlier default
+`continuous_console` run on a canonical-curve build failed: it acquired
+1.80632 seconds of the 9.1-second relisten interval, then capture overran at
+7.09573 seconds. It delivered all 439,289 expected samples but produced no
+completed text. This remains historical failure evidence; the current full GUI
+run passes below. The log is
+`local-evidence/fast-gui-live-continuous-canonical-curve.txt`; source and binary
+hashes are in `local-evidence/fast-adjacent-knot-hf-default-hashes.txt`.
+Preserve the earlier 29.5-second overrun on the old implementation as a
+separate failure: runtime context was not controlled, so this is not a matched
+capacity comparison. The original seven-second failure remains prioritized by
+receiver design. The current `xvfb-run -a build/dev/test_gui_fast` check passes
+with the fresh 10 Hz / 3 ms SSB default and saved old 1 Hz / 2 ms draft
+restoration. Its log and binary/source identity are in
+`local-evidence/fast-gui-hf-high-default-check.txt` and
+`local-evidence/fast-adjacent-knot-hf-default-hashes.txt`. This GUI unit result is separate from the earlier live failure above; the
+latest full GUI run passes below.
+
+A full default `test_gui_fast_live` run passed (exit 0) on the V1
+bounded-terminal-retain family, bundle `a7d7…`. The latest full run passes in
+127.09 s under observer `5694db82`; it includes `continuous_console`, audio
+reconfiguration, deselection, completion between polls, incomplete history and
+wire/acoustic/acoustic-short live scenarios. Its receipt is
+`local-evidence/fast-final-observer-functional-check.txt`. The earlier
+canonical-curve 7.09573-second overrun and old 29.5-second overrun remain
+historical failures from different runtime contexts, not current GUI functional
+failures or matched capacity comparisons. The separate `gui_loopback` check
+passes in 40.5 s, and key generation passes in 8.87 s. These are GUI/software
+results and do not qualify physical hardware. Earlier suite identity remains
+in `local-evidence/fast-gui-live-small-ambiguity-hashes.txt` and its receipt.
+
+On the same-input plateau discriminator, matched pure cost fell from 65,536
+evaluations / 0.93175 CPU seconds to 7 / 0.001448 seconds while retaining the
+same `[0,7]` hull. A strong-fringe case fell from 15 to 5 and produced a wider
+unscored hull, so strong-fringe classification equivalence is not established.
+The 337-assertion adjacent-knot contract also passes. These are component and
+cost checks, not FSK communication or receiver-capacity results.
+
+An earlier preliminary FSK geometry check at 10/20 ms and RF 0/30 MHz is
+superseded by the rate-specific raw/converted routes below; it was admission
+math, not received-waveform evidence. Two default-point simulated diffuse PCM
+trials now pass exact source and physical completion, but do not qualify general
+diffuse sensitivity or real-time service. The OFF-helper mathematical contract
+passed 162 assertions; this does not qualify quiet completion or communication.
+Weak-noise maintenance, near-plateau reception and long continuing traffic
+remain unqualified.
+
+### Bounded Fast receiver and platform checks — 29 November 2026
+
+The pure FSK timing-word calculation passes 474 algebra assertions, with 10
+point comparisons, 28 continuous comparisons and 76 dense Gram solves. It is
+fixed-CFO algebra; physical-model coverage is external and communication trial
+count is zero (`local-evidence/fast-fsk-word-pure-check.txt`). The diffuse API
+contract passes 700 zero-source rejection checks, 110 metadata checks and 40
+throwing-source controls (`fast-phase-diffuse-api-check.txt`). The FSK energy
+window check (1,325 assertions) and Windows audio contract stub pass, as does
+the ALSA minimum-rate check. The host-audio check passes in 7.89 seconds. These
+are API/platform contract checks, not channel reception qualification.
+
+New clean interval case 6 passes for zero-spread, four-wide FSK on the
+acoustic-short profile: 2,048 source bits, 13,900,800 transmitted samples,
+433,858 observed quiet samples, completion at sample 14,330,880, and 138,023,191
+bytes workspace in both plain and typed routes. See
+`local-evidence/fast-fsk-interval-clean6.txt`. This clean case does not test
+diffuse FSK. An earlier physical-reserve check rejected the 20 dB,
+B=10 Hz/D=3 ms setting on a converted-48-kHz/rank-one reference route,
+requiring 20.5 dB in the original bandwidth
+(`fast-fsk-ordered-auto-hf-check.txt`). This is historical route evidence, not
+the current raw-wire public default gate. Default-point trials using the newer
+raw-reference geometry appear below; they do not retroactively validate the
+older route.
+
+The coherent quiet helper's 347-assertion contract and a seven-cell
+near-threshold partition check pass. In the latter, cells are retained as
+ambiguous/unscored where the upper bound straddles the strong threshold; this
+does not establish strong-fringe classification equivalence. The bounded weak-
+continuation component check fails its predeclared width bound: maximum anchor
+width 191.1798956 exceeds 190.8304 at observation 387,353. The run used
+acquisition/tracking hint oracles and is component-only, not PCM or whole-
+receiver evidence. Preserve the failure. A later same-leaf joint-threshold
+diagnostic places that leaf below threshold, but does not fix the original
+width result or qualify receiver operation. Receipts are
+`fast-coherent-complete-partition-check.txt`,
+`fast-coherent-near-threshold-check.txt` and
+`fast-coherent-weak-continuation-check.txt`.
+
+### FSK word ownership and interval follow-up — 29 November 2026
+
+An explicit immutable timing-word-weight ownership contract now passes 479
+assertions; the earlier 474-assertion algebra check remains historical. The
+inventory is unchanged at 10 point comparisons, 28 continuous comparisons and
+76 dense Gram solves. Exact code/appraisal provenance and the result are in
+`local-evidence/fast-fsk-word-owner-check.txt`,
+`local-evidence/fast-word-owner-scalar-second-hashes.txt` and
+`local-evidence/fast-fsk-word-pure-hashes.txt`. The contract retains weighted
+and plain full-symbol owners, validates sample rate/count/ramp shape, and shares
+immutable weights with clipped plans. It demonstrates math and bounded
+allocation only; receiver capacity restoration and sensitivity are not
+established.
+
+Integrated clean interval case 6 now passes under the same interval counts on
+both APIs with 24 workers and 23 helpers, using 354,723,055 bytes workspace.
+The interval remains 13,900,800 TX samples, 433,858 observed quiet samples and
+completion at 14,330,880; the single-run 3.41049 seconds is not a speedup claim.
+The prior one-worker result remains the baseline. Receipt:
+`local-evidence/fast-fsk-word-owner-clean6.txt`. Separate public-codec
+zero-spread −10 dB white/None interval cases pass for 4-wide seed 503 and
+16-wide seed 509 (`fast-fsk-interval-coded-*-minus10-*.txt`). Initial
+point-origin budget checks alone did not establish interval containment; the
+separate bounded trace results below establish zero-epoch containment only for
+those two cases. None of these cases is diffuse FSK reception.
+
+The Gaussian pure selectors and reference-bound check pass. For the examined
+20 ms geometry at RF 0/30 MHz, retain the old noise-gate requirements 20.4996 /
+20.5019 and the proposed eigen-based values 11.3709 / 11.3765 as alternative
+pure calculations, not as permission to change Auto or its preset. Actual Auto
+and the preset remain unchanged; variable-clock trace correction is pending.
+The coherent centered diagnostic excludes one unchanged affine leaf only under
+the combined recenter/local bound (0.06233 mean / 0.25352 fragment); the original
+weak-continuation width failure remains. A newly recognized variable-clock
+family gap prevents production qualification. SSB second-order pure margins
+close except for `q40`, which remains open. Detailed coherent and SSB research
+is being maintained in its owning research notes.
+
+### Input-model, raw-clock and live-cancellation follow-up — 29 November 2026
+
+The earlier shared-reference selector calculation selected 16-wide FSK for
+20 dB, B=10 Hz/D=3 ms at RF 0 and 30 MHz. An intermediate `2^19` work-cap
+calculation then proposed 4-wide at RF 30 MHz/48 kHz; the final `2^17` cap
+rejects that tuple before PCM. These successive geometries and the converted-
+route rejection are distinct results, not a matched before/after comparison.
+With an unconverted raw reference, 20 ms/J=1
+is admitted at 44.1, 48 and 96 kHz. For converted 48 kHz input, only the 5 ms/J=2
+route is admitted; there is no 20 ms route. The raw-clock pure sweep passes
+1,690 assertions, including the frequency-dependent input-filter cases. This
+does not establish native clock or waveform support for all routes. These pure
+results are in `fast-fsk-auto-shared-reference-check.txt` and
+`fast-fsk-clock-raw-check.txt`. Earlier provisional 10/20 ms admission wording
+must be read with this raw-versus-converted distinction.
+
+### Frozen bounded synchronous operating policy — 29 November 2026
+
+The seven catalog modes remain physically/configurationally defined and in the
+catalog; operational work admission is separate and does not prune those
+choices. Shared prospective Auto, public preflight and native receive checks
+use the same work ceiling before plans or batches are built, then check the
+exact retained runtime count without truncating hypotheses. For tone count
+`M`, selected bins per tone `b`, admitted fine-pair count `Fmax`, `Tmax` and
+actual processing rate `actualFs`, the earlier permissive trial used
+`ceil(M*b*Fmax*Tmax*actualFs/48000) <= 2^19` (524,288 reference units). RF30
+service evidence showed this work ceiling was too loose. The finish review
+froze a shared cap of `2^17` weighted 48 kHz reference units. The exact runtime count is checked before batch execution without
+hypothesis truncation; Auto/common preflight checks the prospective count before
+plans or PCM. The per-process neighborhood allowance is debited once from the
+shared acquisition allowance, so failed candidates cannot reset it. `Tmax` is 147 only when
+`Fs % 800 == 0`, and 323 otherwise; this conservative branch retains
+half-sample rounding ties. At RF 30 MHz and 48 kHz, prospective Auto proposes 4-wide, but that tuple
+exceeds `2^17` and is rejected before PCM. Broad-CFO 44.1/96 kHz routes exceed the
+supported work policy; None-spread 44.1/48/96 kHz routes remain valid. These are
+engineering support limits, not a universal CPU ceiling or proof of physical
+impossibility.
+
+Known FSK C/N0 must be at least `20 + 10 log10(2400) = 53.8021124 dB Hz`.
+The 16-epsilon FP64 allowance (about 1.9e-13 dB at the boundary) only closes
+numeric reconstruction. Numeric Expected SNR is converted using the selected
+reference bandwidth; known simulated and explicit known-SNR GUI values are
+checked before source access. Unknown live/manual SNR is not inferred or
+invented. This is an engineering service boundary, not a universal sensitivity
+threshold. It does not alter coherent acoustic operation: the acoustic −6 dB
+profile and 10-second short-message duration remain unchanged.
+
+Operating input models default to unknown, including the shared Session path.
+There is no operating ideal-ON path; public non-unknown input-model opt-ins are
+rejected. Prior ideal-ON runs remain conditional research evidence only. The
+four-OFF calendar remains as implemented, including immediate fixed erasures
+for invalid groups. It does not replay 32 seconds of DATA or add a new
+group-recovery mode. Input retention is limited to the most recent 10 seconds
+plus one symbol.
+
+The operating coherent quiet search checks geometry before construction against
+1,024 cells and depth 24, with a 500,000,000 counted-preparation quota over
+new raw/filtered curves; reused frozen curves cost zero in this count. With
+`Q` unique nonzero half-symbol positions, `T` nonzero symbol/tap terms and
+geometry block bound `B`, its checked reserve is `B*(258*Q + 40*T + 3134)`
+when the half-symbol period is integral; otherwise it is
+`B*(712*Q + 432*T + 3134)`.
+Exhaustion of the current 1,024-cell/depth-24 search unit interrupts quiet
+and commits one fixed erasure. It retains the positive causal guard, blocks
+back-credit across the gap, preserves the clock-expanded anchor without
+refreshing it, pops once and returns; it does not drain 64 units or replay.
+Exhaustion of the separate 500,000,000 preparation quota is terminal and cannot
+score physical absence. This corrects the earlier blanket terminal handling,
+which broke ordinary telemetry near transfer-to-tail: the first point had mean
+0.030833 and family value 0.031147, neither classified as strong. Only an
+actual strong point refreshes timing; a moderate point can veto quiet but
+cannot refresh the anchor. These restrictions are not universal CPU proofs.
+Weak-clock and interior-white/noise-rise appraisals remain research material, are not registered as standard CTest work, and do not authorize a
+new campaign. The pooled-OFF experiment was not run and remains stopped.
+
+The 8,410-assertion prefix pure check passes; this does not establish service.
+The bounded RF30 Auto 4-wide service check fails the one-second push budget:
+acquisition succeeds, but maximum push is 1.874422377 s and total receiver work
+is 1.958 s. Peak workspace is 1.15 GB; scoring took 0.556 s. That scoring
+timer covers only the last completed fine neighborhood. Other subphase timers
+likewise cover only that neighborhood and exclude earlier neighborhoods and
+spectral proposal work, so the remaining elapsed time is not independently
+attributed. The frozen `2^17` work cap rejects RF30 before PCM.
+This differs from the older 16-wide RF30 trial (76.944-second burst); neither
+result transfers across geometries. Receipts are
+`fast-supported-auto4-rf30m-service-check.txt` and
+`fast-supported-final-hashes.txt`. The frozen public admission check also passes
+RF30 rejection before PCM (`fast-final-auto-admission-check.txt`).
+
+The normal 7.074 MHz Auto 4-wide SSB point now passes one modeled
+functional/service smoke: 6.25 baud, 20 dB / 2400 Hz, B=10 Hz/D=3 ms Gaussian,
+seed 417, three-byte `fox` source; exact text and physical completion in two
+intervals, zero LDPC failures. The 585.344 seconds of modeled audio completed
+in 20.347 seconds wall time; receiver total was 2.309 seconds, maximum push
+0.531888 seconds, work 43,776 / 131,072, 24 workers, and peak workspace
+352,238,126 bytes. This is one simulated point, not hardware or universal
+service qualification; the host was a Ryzen 5 PRO 5650U, 6 cores / 12 logical
+CPUs and about 15 GiB RAM, with 24 software workers. This is not representative
+hardware qualification. See `fast-supported-auto4-7074k-full-check.txt` and
+`fast-supported-restricted-hashes.txt`.
+
+The final native Session checks pass five cases: three-byte XZ transfers at
+44.1/48/96 kHz complete in two intervals with physical quiet (11 assertions
+per rate), and EOF/cancellation controls remain incomplete (4/6 assertions).
+These use a mock provider, not physical hardware or capacity. Logs are
+`fast-final-native-session-{44100,48000,96000,eof,cancel}.txt`.
+
+The earlier ordinary functional batch passed 21/24 tests in 160.01 s. Its
+remaining failures were two coherent checks under work-cap repair and a preset
+fixture using 230 MHz instead of 280 MHz. The current focused run passes Session
+(60.77 s), telemetry (1.56 s), presets (0.33 s), prefix (8,410 assertions in
+2.42 s), `gui_fast` (61.02 s) and `gui_fast_live` (127.09 s) under the reviewed
+observer. The preset fixture now uses 280 MHz, and the GUI catalog selects
+Manual for below-floor explicit modes while retaining the correct rejection.
+After backend admission fix `f89cfb24`, both −6 dB flat/keyed fixtures recover
+exact text and physical completion with zero failed frames. The corrected RAM
+assertion reruns pass in 6.41 s and 53.58 s; the stale measured/expected pair
+235,834,040 / 235,302,296 bytes is preserved as the original fixture failure.
+These fixture results do not qualify every acoustic profile.
+
+Fixed SSB now uses only the existing `standard-ssb` receiver within the full
+coherent envelope. Shared preflight rejects unsupported requests before source
+access; there is no forced sparse/search fallback or clipping. The original
+public tail is restored, with no 12-second retry window. The earlier retry-tail
+attempt failed its 60-second deadline and is superseded
+(`fast-final-ssb-tail-check.txt`). The earlier 0.33-second simulation rejection
+was a stale positive fixture using 300.015 ppm / ±150.458 Hz; the unsupported
+SSB rejection remains, while positive channel-effect checks now use supported
+wire geometry. The corrected existing `fast_simulation` regression passes in
+14.84 s, including encrypted Session exact content/authentication, at least six
+seconds of physical quiet, call routing, cancellation and source-zero negative
+admission. See `fast-final-synchronous-simulation-check.txt`. Source identities
+include modem
+`47433d5f0dca9626eda19300d83eca979934a685f63e76a9b97fb175a84255ff`, SSB
+admission `9b5039ce863da0b82137fb91f61376b1f422a114d8b55d61eaa902b7ec7d78c9`,
+and simulation fixture
+`d0b1a3d2a07b36c391468d1ed52f7496ef3b4d7b72e1dcbfa8e4de9197f4cfde`.
+
+`fast_files` passes in 6.70 s. The legacy classic 500-baud whole-symbol quiet
+failure was corrected with a classic-only derived tail window: the
+`public_window` duration is followed by six scored seconds, plus fragment-step
+and pulse/clock/preparation/support guards. The short acoustic duration
+remains 10.422 seconds. The same `fast_modem` run advances farther under
+hostile forced tails. The final contract check passes for both wire and
+acoustic using the same five-interval bit payload but distinct channel
+waveforms. Wire uses the classic 48 kHz / 15 kbaud, 16-APSK profile at
+amplitude 0.5, followed by seven seconds of seed-317 Gaussian noise (σ=0.2)
+plus `0.3*cos(0.179*i)`. Acoustic uses classic 48 kHz / 500-baud QPSK at
+amplitude 0.35 and a 1,800 Hz carrier, followed by seven seconds of Gaussian
+noise (σ=0.2) plus a 0.3-amplitude tone at that carrier frequency. Both cases
+report `physicalComplete=0`, no completion tick, no EOF upgrade, and no phantom
+DATA. The precise reason quiet
+was withheld remains unmeasured. The final `fast_modem` run passed in 59.76 s.
+This verifies safe incomplete handling; it
+does not restore hostile noisy-tail liveness or resolve ambiguity, EVM, or
+extreme-weak reception. The test does not force completion under interference.
+The actual six-second physical-quiet certificate remains required when a
+receiver reports completion and is exercised by separate positive completion
+checks; the hostile-tail check itself does not certify the start of such a
+quiet tail. The prior unconditional must-complete-under-interference assertions
+were retired. The check is recorded in
+`local-evidence/fast-final-hostile-tail-contract-check.txt` and
+`fast-final-hostile-tail-contract-details.txt`; it uses test source
+`c5824f1e`, observer `106bc030`, and curve `25127b41`. The mock-only final manual-validator
+unit also passes with the None SSB versus diffuse-FSK backend selection fixed;
+it does not qualify hardware. No new campaign is authorized. The three obsolete
+standalone diagnostic binaries for the stopped prototype campaign and closed
+SSB quiet-search diagnosis were removed after retaining source, research and
+the `fast-retired-diagnostic-binary-hashes.txt` provenance record; current
+native, web and Wasm build/cache artifacts remain in use. The current GUI
+loopback regression passes in 40.5 s and key generation in 8.87 s. Final
+artifact checks pass `web_bridge` in 0.41 s, `web_worker` in 3.94 s, and the
+current Wasm bundle/runtime in 2.49 s; the mock-only manual validator passes in
+0.15 s. The final hosted `gui_fast` regression passes in 58.92 s, closing the
+stale FSK-fixture failure in the hosted run. Receipts are
+`fast-final-current-web-check.txt`, `fast-final-current-wasm-check.txt`, and
+`fast-final-current-hosted-gui-check.txt`. These artifact checks add no FSK audio or
+reception qualification. Final source/binary identities are recorded in
+`fast-final-source-binary-hashes.txt` (118 entries). This is not release
+certification. Earlier same-tree checks passed `host_audio` in 7.9 s and
+native-host audio in 0.02 s. The fixed-SSB and GUI checks do not qualify
+physical hardware or every acoustic profile.
+
+The 20 ms Gaussian reference comparison retains converted-route noise-gate
+values 20.4996/20.5019 dB and shows proposed raw-reference eigen values
+11.3709/11.3765 dB. These are not a same-path, matched before/after experiment.
+The eigen calculation has not changed the preset; variable-clock trace
+correction remains pending. The historical 20.5 dB rejection is scoped to its
+converted route and is not the current raw-wire gate.
+
+`ReceiverInputModel` and Session input default to **unknown**. There is no
+operating ideal-ON path; public non-unknown input-model opt-ins are rejected.
+Prior ideal-ON experiments remain conditional research evidence and do not
+qualify ordinary WAV, live audio or Session input. The older 33-assertion native-input
+check predates this model API. The later integration batch passes 43 native
+metadata assertions, 16 capture-rate/queue checks, and 178 timing-interval
+assertions. It also passes 1,337 energy-prefix checks, 64 long-double checks and
+the executed x87 reduced-precision controls; binary64 FTZ was not applicable.
+The native 44.1/48/96 kHz Session checks, GUI checks, and mock-provider
+transport checks pass as described above. Broader physical-device and upstream
+resampler/presentation qualification remains unestablished. These pure/API
+checks do not establish production floating-point behavior or operating
+timing. Provider-backend (6 checks) and host (2 checks) checks pass for
+stubs/transport, not physical hardware.
+
+The unknown-input −10 dB four-wide seed-503 case acquires, but its timing hull
+is 3,840 ticks against a 961-tick radius; it emits no DATA and does not complete
+(`fast-fsk-unknown-4wide-minus10-503.txt`). The clean unknown-input 256-tone
+case does pass physical completion (`fast-fsk-unknown-clean0.txt`). The earlier
+ideal-ON result at −10 dB remains conditional on its synthetic model and does
+not negate the unknown-input failure. The −10 dB unknown-input case is outside
+the intended cheap synchronous operating scope. The implemented known-FSK C/N0
+service gate is `20+10log10(2400)=53.8021124 dB Hz`; it rejects known numeric
+SNR requests below that boundary before source access. The observed unknown-
+input result does not supply an SNR estimate. It is not an ongoing weak-signal
+research campaign. The experimental ideal-ON operating path has been removed
+and public non-unknown opt-ins reject; historical ideal-ON evidence remains
+conditional. Keep the clean unknown-input
+success scoped to that separate condition.
+
+The two zero-spread −10 dB white/None interval checks have 131 qualified
+publications for 4-wide seed 503 and 67 for 16-wide seed 509, each containing
+the zero epoch; each also has one unqualified publication. They do not qualify
+general clock drift or diffuse timing. The OFF-support pure table passes 169
+assertions across 21 rows/receipts with zero obstructions
+(`fast-fsk-off-support-check.txt`). Its tight-mode raw/reference base is 10 ms,
+wide-mode base is 20 ms, and the zero-tail OFF plateau is about 2.26 ms. The
+earlier tiny-reserve concern is stale for this geometry; no current catalog
+restriction follows. Information discarded by the algorithm is not physical
+impossibility. The coherent interval primitive passes 120 assertions. A joint
+threshold diagnostic now places the same variable-clock leaf below threshold
+(words 6/7 `F_upper−1.20893242/−0.01163059`, strict fragments, mean 0.218665),
+but this is diagnostic evidence only: the original component width failure
+remains and production design is under review. Generalized coherent-clock
+diagnostics add a same-leaf mathematical bound (A) and 25 controlled checks
+(B; first/rolling costs 0.205/0.033 s); the broader 65-second C run timed out
+before producing case output. These do not repair the original width failure,
+qualify physical carrier/clock/Wiener variation, or authorize production
+dispatch. The pooled-OFF experiment was not run and is stopped. No expanded
+campaign or experimental feature follows from these results. See
+`fast-coherent-joint-threshold-check.txt` and
+`fast-coherent-generalized-{A,B,C}-check.txt`.
+
+The cable baseline Session check initially failed because explicit cancellation
+after source EOF was overwritten when pending receiver work returned. The
+focused forced-cancellation reproducer now passes with `end=cancelled` and
+`active=0`, and the original `fast_session` regression passes in 60.54 seconds
+after the reviewed correction (`fast-cable-cancel-order-repair-check.txt`,
+`fast-model-integration-check.txt`). This validates cancellation ordering on
+the tested path, not physical cable reception or hardware.
+
+The native Session transport controls also pass 117 assertions, including
+three deterministic pending-EOF/partial-consume status cases
+(`fast-native-session-controls-check.txt`; current build/hash are in
+`fast-native-session-model-*`). This is transport-state coverage, not modem
+reception or actual-device validation.
+
+A native Session mock passes a public three-byte XZ transfer in two intervals
+with exact text and physical completion at all tested device rates:
+
+| Actual capture rate | Captured samples | Completion | Minimum quiet |
+|---:|---:|---:|---:|
+| 44.1 kHz | 25,857,658 | 25,821,873 | 25,691,287 |
+| 48 kHz | 28,156,640 | 28,105,440 | 27,963,360 |
+| 96 kHz | 56,266,080 | 56,210,880 | 55,926,622 |
+
+The 48 kHz case transmitted 28,160,000 samples. Provider backlog stayed within
+the tested bounds at all rates. This is functional mock transport coverage, not
+physical hardware or capacity qualification. Logs are
+`fast-native-session-44100-check.txt`, `fast-native-session-48000-check.txt`,
+and `fast-native-session-96000-check.txt`; source/hash is in
+`fast-native-session-model-hashes.txt`. Separate 8-second EOF and cancellation
+controls pass 4 and 6 assertions respectively and correctly remain incomplete
+(`fast-native-session-eof-check.txt`, `fast-native-session-cancel-check.txt`).
+The current public default-declaration diffuse trials pass exact-text recovery
+and physical quiet for a two-interval XZ source at 20 dB, 10 Hz / 3 ms Gaussian
+spread, base crystal / IC-7100 shift oscillators, margin 1, seed 417, at both
+RF 0 and 30 MHz. Logs are `fast-default-diffuse-rf0-check.txt` and
+`fast-default-diffuse-rf30m-check.txt`; build identity is in
+`fast-native-session-model-hashes.txt`. These are simulated default-point
+results, not physical hardware trials or real-time qualification.
+
+They also expose a serious receiver-service failure. Both sampled about 298.624
+seconds of channel output. At RF 0, total receiver work was 2.357 s and maximum
+push 0.974 s (wall 12.468 s). At RF 30 MHz, total receiver work was 78.303 s,
+with one push taking 76.944 s (wall 88.260 s). The aggregate 0.262 s/s ratio
+at RF 30 MHz conceals that initial burst, which exceeds a one-second live FIFO
+by a wide margin. The RF 0 maximum push is also close to that limit. Therefore
+the exact-message functional passes do not qualify live reception or real-time
+service. The logged simulated input exceeded unit peak for 117 / 93 samples
+at RF 0 / 30 MHz; this is additional fixture context, not physical transmit
+qualification. This was the prior 16-wide RF 30 MHz tuple; its service failure
+does not qualify the separate 4-wide tuple, which has its own failed service
+check below.
+
+A separate 8-second RF 30 MHz acquisition diagnostic exits at its audio limit
+with acquired=true but complete=false. The last completed fine neighborhood
+alone reports 264 frequency cells, 792 plans, 10,824 evaluated pairs, 294,512
+projected windows, 4,712,192 projected tones and 108,568,903,680 complex
+sample-pair iterations. Preparation took 0.095974 s; candidate scoring took
+76.60964 s, with a 76.8172 s maximum push, 24 workers / 23 helpers and
+203,798,183 bytes workspace. It excludes prior spectral and earlier-neighborhood
+work, so it is a lower-scope diagnostic, not full acquisition or performance
+qualification. See `fast-fsk-acquisition-rf30m-prefix-check.txt` and its
+instrumented hashes. The candidate kernel batch has no performance pass;
+source-hook disposition is pending review. Fast is intended to remain a cheap
+synchronous modem, not a historical search or extremely weak-signal receiver.
+This service failure belongs to the prior 16-wide tuple. The frozen work and
+known-C/N0 gates are recorded above; the bounded RF30 4-wide service check and
+its rejection are recorded below. The normal 7.074 MHz Auto 4-wide smoke has now completed with the scoped pass
+recorded above; no expanded acquisition campaign is authorized.
+
+Strict clean timing checks then exposed errors of 33, 76 and 61 input samples
+against the independent 31-sample timing allowance. An older assertion had
+incorrectly combined that allowance with the transmitter ramp allowance.
+The matched-ramp timing projector subsequently passed those same three cases
+with maximum errors of 0, 17 and 1 samples against the unchanged 31-sample
+allowance. Its actual-ramp finite-vector algebra and schedule checks also
+passed. The timing executable was
+`1a35fef86967c6f65370926b9bed4bf8f99d2416d57def915d1ea5758352c661`;
+the native archive was
+`f4ed084e3d1dae5590b0c4302dec4c3e9c03096a0b5898b42f7c57e2db1954ad`.
+These clean timing cases do not establish accuracy under noise or fading. The
+[FSK compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md)
+preserves the finite-window, filtering, clock, phase and quiet-law assumptions,
+earlier failed gates and their source provenance.
+
+A revised clean Fast subset passed 59 of 64 checks. Four failures were resolved
+by correcting an early-rejection expectation, a carrier fixture that had changed
+the public framing, a marker fixture missing 10 ms of required lookahead, and
+workspace accounting that omitted started worker stacks. The fifth exposed a
+real short-acoustic clock-tracking defect: at −3 dB, the receiver completed
+during a continuing 43-interval keyed message. On the identical PCM, supplying
+the exact clock recovered all 43 intervals and completed only on actual quiet.
+A first production public-pilot timing repair recovered all 43 intervals and
+the exact keyed plaintext, with no erasures or failed LDPC frames, and completed
+only on actual quiet. Its executable was
+`1455ac27305e1d772cc965eb517cfea2520f622f008388f4eb21381f3b6fa91a`
+with the same archive as the timing rerun above. Subsequent marker-based
+refinement and quiet-only shadow integration also recovered all 43 intervals
+and the exact keyed plaintext. The current six component strata pass 292
+assertions, including clock extremes, frozen-clock disagreement, public timing
+refinement, noisy quiet and exhausted/unavailable observations. Full residual-CFO
+coverage and the separate generic coherent completion integration remain under
+qualification;
+the [clock diagnosis](../_ref/algorithms-fastModem/fast-clean-short-clock.md)
+retains the original failure and oracle evidence. No final full-suite pass is
+claimed. Temporary logs in `local-evidence/fast-*` remain for these unresolved
+checks and are retired after the corresponding findings and acceptance
+provenance are retained. The two obsolete diagnosis implementations have been
+removed; their findings and source-bound evidence remain in the research notes.
+
+The generic coherent observer's first nonzero-noise cost probe exhausts 1024
+timing/clock/frequency cells without certifying absence, despite a maximum
+sampled mean coherence of 0.098. Exact identity-filter reuse reduces its
+interpolations from 2,883,584 to 131,072 without removing any hypothesis, but does
+not resolve liveness. Full generic PCM qualification remains pending. The
+[public-quiet research note](../_ref/algorithms-fastModem/fast-coherent-public-quiet.md)
+retains the review corrections, rejected criteria and cost evidence.
+
+The first stationary-noise FSK control recovered its fixed payload through both
+APIs and did not complete on continuing data or transport EOF, but failed to
+complete within the supplied noisy quiet tail. The noise standard deviation was
+0.0005 throughout the signal and tail, with the predeclared seed. The executable
+was `9807068c9d53005fd098353c2ee67fad38ddebd9b67768a198dc47fbe2a9db35`.
+The failure was traced to repeated uncalibrated spectral-change alarms clearing
+the eight reference cores. Actual-Gram Chernoff alarm bounds repaired the same
+control without changing the white-reference quiet threshold. On the earlier
+one-OFF calendar, stationary white noise and two-group interior white/AR(1)
+noise episodes at seed 461 subsequently completed only on actual quiet and
+recovered all strong-section signs. The weak sections had 9 and 19 bit errors
+or erasures respectively; these were not coded-reception trials. The later
+source audit found that a noise increase at EOF could exhaust the timing horizon
+before eight new references arrived, motivating the four-OFF revision above.
+Its alarm budget uses 3220 nominal looks per hour, or 5004 for 64 tones.
+These controls do not establish uniform discrimination between deep diffuse
+fading and physical absence; see the compatibility record for their assumptions,
+binary provenance and retained limitations.
+
+The current GUI isolation/semantics unit passes, and the FLTK `--fast-mode`
+smoke passes. A separate live real-audio run still reports a FIFO capture
+overrun and an incomplete zero-byte transfer. A broader CLI run timed out after
+1500 seconds; two GUI tests in that broad invocation also failed on stale
+Auto-preset and idle-monitor assumptions. These outcomes are kept distinct from
+the focused unit and FLTK smoke results; GUI live transfer and the full CLI
+group remain unresolved.
+
+The visible channel names are **HF Typical · 0.5 Hz / 1 ms**,
+**HF disturbed · 1 Hz / 2 ms**, and **HF high-latitude moderate · 10 Hz / 3 ms**.
+The high-latitude-moderate point is now the SSB default; the former 1 Hz / 2 ms
+default remains available. **Diffuse channel fading** adds no independent
+percentage AM. Acoustic defaults remain None/off with existing acoustic
+protections and the short-message duration objective. The FT8 paper's 10 Hz /
+3 ms point remains only a physical comparison condition, not a Fast sensitivity
+guarantee or a representation of all FT8-tested conditions. The existing
+[research synthesis](../_ref/algorithms-fastModem/fast-channel-defaults-2026-11.md)
+records the distinction and does not transfer FT8 decoder sensitivity to Fast.
+Current GUI isolation/semantics tests pass and the FLTK `--fast-mode` smoke
+passes. A separate live real-audio run still reports FIFO capture overrun and
+an incomplete zero-byte transfer. A broader CLI run timed out after 1500 s;
+two GUI tests in that broad invocation failed on stale Auto-preset and
+idle-monitor assumptions. These results are distinct; the full CLI group and
+physical live transfer remain unresolved. The current source is newer than the
+binaries cited below.
+
+### Earlier scoped checks
+
+This investigation uses the working tree based on
+`5b18e000a359911e5a40a777cd8ffccdb35be145`, GCC 14.2 and the native Release
+configuration on a Ryzen 5 PRO 5650U with 12 logical CPUs. New investigative
+sources are under `_appraisal/algorithms-fastModem/`; the
+[channel reference](../_ref/algorithms-fastModem/fast-channel-defaults-2026-11.md),
+[short-source integrity analysis](../_ref/algorithms-fastModem/fast-short-source-integrity.md),
+[Gaussian observability analysis](../_ref/algorithms-fastModem/fast-ssb-gaussian-observability.md)
+and [marker-null experiments](../_ref/algorithms-fastModem/fast-marker-null-screen.md)
+retain assumptions, literature, failed alternatives and provenance.
+
+Fast now exposes the existing HF Typical Gaussian model and the published
+FT8 disturbed midlatitude test point, 1 Hz (2σ) / 2 ms. Acoustic profiles default
+to no declared spread or extra selective AM; SSB defaults to that FT8 test
+point, whose multipath supplies fading without an unrelated synthetic AM
+percentage. Shared admission checks apply to all channel profiles. The GUI
+shows the resolved OFDM choice in Modem details and makes **Sim / live** a
+Developer-mode tab. Both receiver sink APIs enter the same native dispatcher.
+
+The default short acoustic source-bootstrap format uses one fixed interval
+for up to 60 encoded keyed source bytes in the checked fixture, taking
+500,264 samples at 48 kHz, or 10.4222 seconds including scored quiet.
+The v5 profile identity separates this format from older acoustic framing;
+the v6 SSB identity separates its 256-symbol public marker every interval.
+Both peers need matching profiles. Neither framing uses a received length
+to choose DSP geometry or successful completion.
+
+Validation is still in progress. The first broad Fast run passed 60/74 tests;
+the failures included stale interval/workspace assertions, missing channel
+declarations in injected-channel fixtures, a coalesced GUI handoff, and real
+receiver quiet-decision failures. Subsequent focused runs passed the source
+bootstrap contract, codec, CLI, seven short-acoustic fixtures, twelve weak
+acoustic trials, marker contract, radio, presets and GUI loopback. A low-power
+boundary-test failure was traced to a one-center observation mistakenly called
+an over-limit observation; the corrected runtime check passed. These separate
+results are not a final full-suite pass.
+
+The raw marker-fraction thresholds 0.55 and 0.40 were rejected. Although 0.40
+separated its bounded component holdouts, a canonical strong–weak–strong echo
+replay declared physical completion during the continuing weak section. The
+same replay without the modeled echo retained the subsequent exact cycles.
+The frontend-covariance-normalized candidate uses a common Z cutoff of 0.15,
+frozen from the original calibration and an actual-v6 theoretical calculation.
+All eight fresh noise controls and 24 continuing component controls passed
+without retuning. These are paired component controls, not 32 independent
+communication trials or arbitrary colored-noise CFAR.
+
+The original seed-431 canonical echo failure and the corresponding default
+continuation regression now pass. A focused integrated run passed all nine
+DSP checks: those two replays, the affected −3 dB public/keyed acoustic cases,
+low-power observation bounds, inverse/whitening, frontend covariance, dual
+projection and invalid-numerical marker handling. The tenth check, GUI Fast,
+failed because the newly expanded profile loop repaired a saved SSB draft to
+None/off before an older test expected FT8 fading to remain selected; the
+fixture now selects that precondition explicitly and passed in the next broad run.
+The native archive for this focused run has SHA-256
+`a4b6c3e28363258a7525ddde04b5e9d05a72d879d5ff5eba60980604e67be045`.
+Its continuation executable has SHA-256
+`7cf243d20c54dcabec8d60ace30db3dc340b03decdb45898fafda0ff57a685a3`.
+
+That next broad run passed 73/80 checks. Its seven failures separated stale
+low-rate, marker-span, CLI and keyed-fixture assumptions from three receiver
+issues: an inappropriate auxiliary quiet scorer on broad fixed spread,
+incomplete observation/cache handling, and an insufficient public quiet tail
+for sparse pilot schedules. Focused repairs retain the stronger payload
+receiver, require full immutable observation coverage and derive the tail from
+the longest public quiet unit, frontend support and admitted clock error.
+The next integrated run passed all 13 selected checks in 162.60 seconds,
+including those seven repairs, both continuation cases, tail-clock bounds,
+parallel numerical parity, worker shutdown and GUI Fast. The configuration
+contract completed its public and keyed FT8/HF reference round trips. This
+functional run used native archive SHA-256
+`3a4cdabb25898a92b1026eef5994f0f6c38e42c0ace7e71d2e44398194f79400`;
+it is not a full-suite or capacity pass. A separate seed-431 continuation
+control changes only the receiver's declaration to 30 Hz: it preserves all
+six resumed cycles and avoids early completion, but cannot finish on actual
+silence when local FIR wins and the joint marker model is inapplicable. This
+was a complete-path admission issue, not a payload success claim. The shared
+configuration check and canonical receiver construction now reject that exact
+case before processing any audio. A clean sweep admits all 68 menu rows; with
+actual default declarations and oscillators, 59 are accepted and nine lower-SNR
+SSB combinations retain their pre-existing coherent-receiver rejection. Every
+channel's default Expected SNR is accepted, with no new completion-gate conflict
+in the ordinary menu. Boundary regression checks remain in progress.
+
+The marker-only 0 dB weakest-direction limitation remains recorded. One-interval
+native body controls for the complete 25-tap union and a 12-tap support within
+the declared delay both vetoed quiet through body energy above the frozen
+marker ceiling. The [body-veto calculation](../_ref/algorithms-fastModem/fast-weak-direction-body.md)
+records these theoretical channel realizations with synthetic
+acquisition state, not acquired-stream sensitivity or success-probability
+qualification; see the retained research for the normalization and scope.
+
+Exact dual ridge projection preserves the original projection inner products
+in paired checks and reduces native work. Row batching and a shared native
+worker pool preserve serial decisions while parallelizing independent QR
+columns, covariance energies and per-path body scores. The seed-424 scoped
+replay with production flags completes reception: 16.013 seconds of active
+audio take 13.640 seconds of processing, and 6.105 seconds of quiet audio take
+10.227 seconds. The quiet section therefore still exceeds real time; complete
+receiver service remains unresolved. Worker admission now explicitly reserves
+shared retained state and public QR/history bounds before allocating per-lane
+scratch and stacks, including coexisting serial local/sparse refinement peaks.
+Independent source review of those reservations passed. No hardware HF, delivery
+probability, GPU, broad CPU-capacity, or release-certification claim follows.
+No cloud resources have been provisioned for this investigation. Temporary
+logs and comparison objects in `local-evidence/` support these unresolved
+checks; remove redundant generated artifacts after the failures are resolved
+and the final concise findings are retained. Research and theoretical
+calculators remain retained research material.
+
 ## Shared zLab simulation and Linux portable worker — 26 November 2026
 
 The working tree based on `d547b69b` built the Linux x86-64 FLTK portable

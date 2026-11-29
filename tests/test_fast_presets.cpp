@@ -17,7 +17,7 @@ void check_single_carrier_training(const Profile& p) {
     const auto bits=std::countr_zero(p.constellation);
     const auto data=(physical_interval_bits+bits-1)/bits;
     const auto groups=(data+p.pilot_spacing_symbols-1)/p.pilot_spacing_symbols;
-    const auto marker=compact_acoustic_framing(p)?192:sync_symbols;
+    const auto marker=ssb_capacity_framing(p)?ssb_capacity_marker_symbols:compact_acoustic_framing(p)?192:sync_symbols;
     require(preamble_symbols(p)==2048 && interval_symbols(p)==marker+data+groups*capacity_pilot_symbols,
         "Capacity preset dropped common single-carrier training or tracking");
 }
@@ -140,20 +140,16 @@ int main() {try {
         require(p.code_rate==CodeRate::half||p.code_rate==CodeRate::three_quarters||
             (!p.compact_convolutional&&p.code_rate==CodeRate::two_thirds),
             "short preset selected an unsupported coding rate");
-        require(p.ofdm_training_blocks==(p.acoustic_ofdm?6U:16U),"short preset training count mismatch");
+        require(p.acoustic_ofdm?(p.ofdm_training_blocks>=6&&p.ofdm_training_blocks<=16):p.ofdm_training_blocks==16,
+            "short preset training count is outside its locally fixed geometry");
         require(occupied_bandwidth_hz(p)<=17500,"short acoustic preset escaped reference band");
         if(snr<13&&!p.acoustic_ofdm)
             require(snr+10*std::log10(17500/occupied_bandwidth_hz(p))>=(compact_acoustic_framing(p)?5.99:12.99),
                 "short SC fallback ignores marker SNR requirement");
         const auto in_band_snr=snr+10*std::log10(selection.reference_bandwidth_hz/occupied_bandwidth_hz(p));
         if(snr==-10||snr==-13||snr==-16) {
-            const auto expected_in_band=snr==-10?8.:6.;
-            const auto expected_rate=17500*std::pow(10.,(snr-expected_in_band)/10.)/1.2;
-            require(!p.acoustic_ofdm&&p.constellation==4&&
-                std::abs(p.symbol_rate-expected_rate)<1e-5&&p.code_rate==CodeRate::half,
-                "weak acoustic-short preset changed its resilient QPSK baud or coding");
-            require(std::abs(in_band_snr-expected_in_band)<.01,
-                "weak acoustic-short QPSK preset no longer meets its selected-band noise budget");
+            require(!p.acoustic_ofdm&&p.constellation==4&&compact_acoustic_framing(p)&&in_band_snr>=5.99,
+                "weak clean acoustic-short preset lost its locally supported QPSK marker budget");
         }
         const auto rate=symbol_rate_option_id(p);
         require(profile_id(apply_symbol_rate_option(p,rate))==profile_id(p),"short rate roundtrip changed identity");
@@ -161,8 +157,10 @@ int main() {try {
         require(automatic.code_rate==p.code_rate&&automatic.compact_convolutional==p.compact_convolutional&&
             automatic.interleave_depth==p.interleave_depth,"short Auto rate discarded fixed coding choices");
         require(estimate_transmission(p,false,2800).seconds>=6,"short estimate omitted physical absence");
-        if(snr>-6)require(estimate_transmission(p,true,60).seconds<=12.5,
-            "short preset failed its minimum-airtime target at a supported SNR");
+        require(estimate_transmission(p,true,0).seconds>=10.0,
+            "short preset does not preserve the 10-second minimum transmit time");
+        if(snr>=-6)require(estimate_transmission(p,true,60).seconds<=10.5,
+            "small keyed short transfer missed its 10.5-second target at a supported SNR");
         if(p.compact_convolutional)require(capacity_information_bytes(p)==p.interleave_depth*(p.code_rate==CodeRate::half?126U:190U),
             "compact preset source geometry is not locally fixed");
         if(compact_acoustic_framing(p)&&!p.acoustic_ofdm)require(p.symbol_rate<=1000,
@@ -173,25 +171,31 @@ int main() {try {
             <<occupied_bandwidth_hz(p)<<"Hz predicted_inband="<<in_band_snr<<"dB\n";
     }
     const auto weak_short=resolve_snr_preset(Channel::acoustic_short,-6).profile;
-    require(!weak_short.compact_convolutional&&weak_short.ldpc_frame_bits==1944&&!weak_short.acoustic_ofdm&&
-        weak_short.constellation==4&&weak_short.code_rate==CodeRate::two_thirds&&
-        weak_short.interleave_depth==1&&cycle_intervals(weak_short)==1,
-        "weak short preset lost its compact fixed-cycle format");
+    require(source_bootstrap_framing(weak_short)&&!weak_short.compact_convolutional&&
+        weak_short.ldpc_frame_bits==1944&&!weak_short.acoustic_ofdm&&weak_short.constellation==4&&
+        weak_short.code_rate==CodeRate::two_thirds&&weak_short.interleave_depth==1&&
+        cycle_intervals(weak_short)==1,
+        "clean -6 dB short preset lost its fixed single-carrier source-bootstrap format");
     const auto weak_estimate=estimate_transmission(weak_short,true,60);
     require(preamble_symbols(weak_short)==2048&&weak_short.pilot_spacing_symbols==32&&
-        std::abs(weak_short.symbol_rate-231.130257)<1e-5&&
-        weak_estimate.intervals==2&&std::abs(weak_estimate.seconds-32.671)<.01&&
+        std::abs(weak_short.symbol_rate-920.146)<.001&&weak_estimate.intervals==1&&
+        std::abs(weak_estimate.seconds-10.4222)<.01&&
         end_silence_samples(weak_short)>=6ULL*weak_short.sample_rate,
-        "weak short preset lost its extended training, tracking cadence or bounded airtime");
+        "clean short preset lost its 10-second one-cycle transfer or scored quiet tail");
+    require(source_bytes_per_group(weak_short,false)==94&&capacity_source_bytes_per_cycle(weak_short,false)==93&&
+            source_bytes_per_group(weak_short,true)==64&&capacity_source_bytes_per_cycle(weak_short,true)==63,
+        "first short source cycle no longer carries the 32-byte salt/header beside its source area");
     auto weak_previous=weak_short;weak_previous.code_rate=CodeRate::three_quarters;
     require(estimate_transmission(weak_short,true,60).samples==
             estimate_transmission(weak_previous,true,60).samples&&
             profile_id(weak_short)!=profile_id(weak_previous),
-        "stronger weak short coding lost short keyed airtime or integrity binding");
+        "stronger short coding lost minimum airtime or integrity binding");
     const auto lower=resolve_snr_preset(Channel::acoustic_short,-10).profile;
-    require(estimate_transmission(lower,true,60).samples==weak_estimate.samples&&
+    require(!lower.acoustic_ofdm&&lower.constellation==4&&lower.code_rate==CodeRate::two_thirds&&
+            std::abs(lower.symbol_rate-366.317)<.001&&
+            estimate_transmission(lower,true,0).seconds>=weak_estimate.seconds&&
             profile_id(lower)!=profile_id(weak_short),
-        "lower short preset did not retain short keyed airtime with stronger coding");
+        "lower clean short preset failed to narrow its supported waveform while retaining the minimum");
     auto weak_altered=weak_short;weak_altered.ldpc_frame_bits=1296;
     require(profile_id(weak_short)!=profile_id(weak_altered),"small LDPC size missing from profile identity");
     for(const auto channel:{Channel::wire,Channel::ssb,Channel::fm,Channel::acoustic}) {
@@ -210,52 +214,74 @@ int main() {try {
     const auto short_default=resolve_snr_preset(Channel::acoustic_short,3).profile;
     ChannelAssumptions clean;
     clean.baseband_ppm=100.;
-    auto adverse=clean;
-    adverse.shift_ppm=1.;
-    adverse.shift_hz=30e6;
-    adverse.delay_ms=7.;
-    adverse.doppler_hz=30.;
-    adverse.selective_slow_depth=adverse.selective_fast_depth=.65;
     const auto clear_short=resolve_snr_preset(Channel::acoustic_short,-6,clean).profile;
+    const auto clean_bounds=receiver_assumption_bounds(clear_short,clean);
     require(clear_short.symbol_rate>900.&&clear_short.constellation==4&&
             clear_short.code_rate==CodeRate::two_thirds&&
-            receiver_assumption_bounds(clear_short,clean).sparse_search,
+            clean_bounds.sparse_search&&clean_bounds.requested.clock_ppm>99.9&&
+            clean_bounds.requested.clock_ppm<100.1,
         "Clean short declaration discarded its qualified faster waveform");
-    for(const auto snr:{13.,3.,-6.,-10.,-13.}) {
-        const auto p=resolve_snr_preset(Channel::acoustic_short,snr,adverse).profile;
-        const auto bounds=receiver_assumption_bounds(p,adverse);
-        require(!p.acoustic_ofdm&&p.constellation==4&&p.ldpc_frame_bits==1944&&
-                p.symbol_rate<=weak_short.symbol_rate&&bounds.sparse_search&&
-                bounds.requested.frequency_hz>90.&&bounds.admitted.frequency_hz==100.&&
-                bounds.requested.delay_ms==7.&&bounds.admitted.delay_ms==22.&&
-                bounds.requested.clock_ppm>100.&&bounds.admitted.clock_ppm==300.,
-            "Adverse short declaration escaped the bounded QPSK receiver");
-    }
     require(profile_id(resolve_snr_preset(Channel::acoustic_short,3,clean).profile)==profile_id(short_default)&&
-            profile_id(resolve_snr_preset(Channel::ssb,20,adverse).profile)==profile_id(capacity_profile(Channel::ssb)),
-        "Channel assumptions changed clean OFDM or nominal resilient SSB geometry");
-    auto widened=adverse;widened.margin=1.5;
-    const auto admitted=receiver_assumption_bounds(weak_short,widened);
-    require(profile_id(resolve_snr_preset(Channel::acoustic_short,-6,widened).profile)==profile_id(weak_short)&&
-            admitted.admitted.frequency_hz>admitted.requested.frequency_hz&&admitted.admitted.frequency_hz>135.,
-        "Search margin changed the fixed waveform or failed to expand the admitted frequency range");
-    widened.margin=3.;
-    rejects([&]{validate_receiver_assumptions(weak_short,widened);});
-    auto fixed_ssb_excess=adverse;
-    fixed_ssb_excess.shift_hz=230e6;
+            profile_id(resolve_snr_preset(Channel::ssb,20,clean).profile)==profile_id(capacity_profile(Channel::ssb)),
+        "Clean oscillator declarations changed acoustic or nominal SSB geometry");
+    for(const auto channel:{Channel::wire,Channel::ssb,Channel::fm,Channel::acoustic,Channel::acoustic_short}) {
+        auto qam=resolve_snr_preset(channel,channel==Channel::acoustic_short?-6.:default_expected_snr(channel)).profile;
+        const auto manual=capacity_profile(channel);
+        for(const auto effect:{0,1,2,3,4}) {
+            ChannelAssumptions diffuse;
+            if(effect==0)diffuse.delay_ms=.5;
+            if(effect==1)diffuse.doppler_hz=.5;
+            if(effect==2){diffuse.delay_ms=1.;diffuse.doppler_hz=.5;} // HF Typical point.
+            if(effect==3)diffuse.selective_slow_depth=.1;
+            if(effect==4)diffuse.selective_fast_depth=.1;
+            rejects([&]{validate_waveform_assumptions(qam,diffuse);});
+            rejects([&]{validate_receiver_assumptions(qam,diffuse);});
+            rejects([&]{validate_waveform_assumptions(manual,diffuse);});
+            rejects([&]{validate_receiver_assumptions(manual,diffuse);});
+            // Delay/Doppler Auto may resolve to a compatible FSK profile once
+            // the shared diffuse detector certificate is available. Percentage
+            // selective-AM controls remain unsupported for automatic selection.
+            if(effect>=3)
+                rejects([&]{resolve_snr_preset(channel,channel==Channel::acoustic_short?-6.:default_expected_snr(channel),diffuse);});
+        }
+    }
+    auto fixed_ssb_excess=clean;
+    fixed_ssb_excess.shift_ppm=1.;
+    // This offset remains inside the audio band but exceeds the fixed SSB
+    // synchronous receiver's supported envelope; no search fallback is allowed.
+    fixed_ssb_excess.shift_hz=280e6;
     bool fixed_rejected=false;
     try {validate_receiver_assumptions(capacity_profile(Channel::ssb),fixed_ssb_excess);}
-    catch(const Error& error) {fixed_rejected=std::string_view(error.what()).find("fixed SSB frontend")!=std::string_view::npos;}
-    require(fixed_rejected,"Fixed SSB frontend admitted an unqualified search expansion");
-    auto excessive=adverse;excessive.shift_hz=5.8e9;
+    catch(const Error& error) {fixed_rejected=std::string_view(error.what()).find("fixed SSB coherent receiver")!=std::string_view::npos;}
+    require(fixed_rejected,"Fixed SSB coherent receiver admitted an unqualified search expansion");
+    auto excessive=clean;excessive.shift_ppm=1.;excessive.shift_hz=5.8e9;
     rejects([&]{validate_receiver_assumptions(weak_short,excessive);});
-    rejects([&]{validate_receiver_assumptions(short_default,adverse);});
+
+    for(const auto& mode:fsk_modes()) {
+        auto fsk=capacity_profile(Channel::wire);apply_fsk_mode(fsk,mode.id);validate(fsk);
+        const auto identity=profile_id(fsk);
+        const auto options=symbol_rate_options(fsk);
+        require(symbol_rate_option_id(fsk)=="fsk:6.25"&&options.size()==2&&
+                options[0].id=="auto"&&options[1].id=="fsk:6.25",
+                "Fixed FSK rate helper offered non-FSK timing choices");
+        for(const auto id:{std::string_view("auto"),std::string_view("fsk:6.25")}) {
+            const auto selected=apply_symbol_rate_option(fsk,id);
+            require(selected.modulation==ModulationFamily::fsk&&selected.fsk_tones==mode.tones&&
+                    selected.fsk_spacing_hz==mode.spacing_hz&&selected.symbol_rate==6.25&&
+                    profile_id(selected)==identity,
+                    "FSK timing helper changed the selected family, constellation or identity");
+        }
+        rejects([&]{apply_symbol_rate_option(fsk,"sc:6.25");});
+    }
 
     const auto long_default=resolve_snr_preset(Channel::acoustic,3).profile;
-    require(short_default.acoustic_ofdm&&short_default.ofdm_training_blocks==6,
-        "default short profile is not OFDM with compact training");
-    require(preamble_symbols(short_default)==6&&preamble_symbols(long_default)==16,
-        "OFDM training does not follow local profile geometry");
+    require(short_default.acoustic_ofdm&&short_default.ofdm_training_blocks>=6&&
+            short_default.ofdm_training_blocks<=16,
+        "default 3 dB short profile lost its locally fixed OFDM waveform");
+    require(preamble_symbols(short_default)==short_default.ofdm_training_blocks&&
+            preamble_symbols(long_default)==16&&estimate_transmission(short_default,true,0).seconds>=10.&&
+            estimate_transmission(short_default,true,60).seconds<=10.5,
+        "OFDM training did not satisfy fixed-geometry minimum airtime and the small-message target");
     require(estimate_transmission(short_default,false,2800).seconds<
         estimate_transmission(long_default,false,2800).seconds,"short profile did not reduce complete airtime");
     auto short_altered=short_default;short_altered.ofdm_training_blocks=8;

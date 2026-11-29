@@ -26,6 +26,9 @@ public:
     // Reset the matrix after an unsuccessful factorization.
     FactorResult factor(double ridge,std::stop_token stop={});
     bool solve_in_place(std::span<Complex> rhs,std::stop_token stop={}) const;
+    // Applies sqrt(scale) D^-1/2 L^-1 to rhs for the factored LDL^H matrix.
+    // Its inner products equal scale * rhs^H (A + ridge I)^-1 rhs.
+    bool whiten_in_place(std::span<Complex> rhs,double positive_scale,std::stop_token stop={}) const;
     // Computes diag((A + ridge I)^-1) using the selected inverse of the
     // factor band. A false return leaves the output unusable.
     bool inverse_diagonal(std::span<double> diagonal,std::stop_token stop={});

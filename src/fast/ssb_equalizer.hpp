@@ -61,6 +61,10 @@ public:
     std::size_t maximum_observation_centers() const noexcept;
     double reference_power() const noexcept;
     std::size_t workspace_bytes() const noexcept;
+    // Retained feedback plus the largest serial estimate/refinement work,
+    // reserved while an associated quiet worker pool keeps idle stacks.
+    std::size_t serial_workspace_bound() const;
+    const SsbChannelModel& channel_model() const noexcept;
 
     // Runs against the current frozen tracker. Missing context or
     // cancellation yields no estimate. A nonpresent result has zero LLRs

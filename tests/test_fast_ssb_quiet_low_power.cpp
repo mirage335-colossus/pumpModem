@@ -230,6 +230,200 @@ void check_relative_cap(const Fixture& fixture) {
     require(expected < 2.5e-5 && std::abs(*quiet.hard_ceiling() - expected) < 1e-15,
         "Fast SSB low-power ceiling lost its independent relative cap");
 }
+
+SsbQuietUnitDiagnostics quiet_diagnostics(bool coherent = false) {
+    SsbQuietUnitDiagnostics diagnostics;
+    diagnostics.count = ssb_quiet_minimum_groups;
+    for (auto& group : std::span(diagnostics.groups).first(diagnostics.count))
+        group = {1, 1., 1., 1., coherent ? 1. : 0., 0., 0., true, coherent};
+    return diagnostics;
+}
+
+void check_certified_marker_null(const Fixture& fixture) {
+    const auto noise = make_noise(fixture.geometry, fixture.pcm_count, Interference::white);
+    const auto view = view_for(fixture.geometry, noise);
+    const auto stride = fixture.geometry.decimation;
+    const auto radius = fixture.geometry.radius();
+    const auto block_centers = (fixture.geometry.input_rate + 100 * stride - 1) / (100 * stride);
+    const auto trim = (2 * radius + stride - 1) / stride;
+    const auto core_count = 2 * trim + 4 * block_centers;
+    const SsbCenterRange core{view.first_center_input_tick,
+        view.first_center_input_tick + core_count * stride};
+    const auto minimum_gap = ((2 * radius + 1 + stride - 1) / stride) * stride;
+    const auto first_following = core.past_last + minimum_gap;
+    const auto unit_centers = 2 * block_centers;
+    const SsbCenterRange first{first_following, first_following + unit_centers * stride};
+    const SsbCenterRange second{first.past_last, first.past_last + unit_centers * stride};
+    require(second.past_last <= view.first_center_input_tick + view.samples.size() * stride,
+        "Fast SSB certified-null fixture lacks complete following observations");
+
+    SsbLowPowerQuiet certified(fixture.geometry.input_rate, stride, radius);
+    const auto overlapping_gap = (2 * radius / stride) * stride;
+    require(!certified.calibrate_marker_null(view, core,
+        core.past_last - stride + overlapping_gap),
+        "Fast SSB accepted overlapping marker-core and scored-body FIR support");
+    require(!certified.calibrate_marker_null(view, core, core.past_last),
+        "Fast SSB accepted an adjacent marker core without disjoint FIR support");
+    const SsbCenterRange partial{core.first, core.first + 16 * stride};
+    require(!certified.calibrate_marker_null(view, partial, first_following),
+        "Fast SSB calibrated from an incomplete marker-core observation");
+    auto zero = noise;
+    std::fill(zero.begin(), zero.end(), 0.F);
+    const auto zero_view = view_for(fixture.geometry, zero);
+    require(!certified.calibrate_marker_null(zero_view, core, first_following),
+        "Fast SSB accepted a zero-power core with no measurable noise ceiling");
+
+    require(certified.calibrate_marker_null(view, core, first_following) && certified.ceiling(),
+        "Fast SSB rejected a complete disjoint certified marker-null core");
+    const auto initial_frozen = *certified.ceiling();
+    require(!certified.calibrate_marker_null(view, partial, first_following) &&
+        certified.ceiling() == initial_frozen,
+        "Fast SSB invalid recalibration discarded its safe frozen ceiling");
+    double core_power = 0.;
+    const auto core_samples = view.samples.first(core_count);
+    for (const auto sample : core_samples.subspan(trim, core_count - 2 * trim))
+        core_power += std::norm(sample);
+    const auto expected_ceiling = 3. * core_power / (core_count - 2 * trim);
+    require(std::abs(*certified.ceiling() - expected_ceiling) <= expected_ceiling * 1e-12 &&
+        certified.hard_ceiling() && *certified.hard_ceiling() > expected_ceiling,
+        "Fast SSB certified-null calibration did not freeze its measured core statistics");
+
+    const auto quiet = quiet_diagnostics();
+    const auto initial = certified.observe(view, first, SsbPublicPresence::no_detection, quiet,
+        first_following);
+    require(initial.count == 1 && initial.receipts[0].power_ceiling == certified.ceiling(),
+        "Fast SSB failed to apply the certified marker-null ceiling to its next body unit");
+    const auto frozen = *certified.ceiling();
+
+    auto louder = noise;
+    for (auto& sample : louder) sample *= 4.F;
+    const auto loud_view = view_for(fixture.geometry, louder);
+    const auto raised = certified.observe(loud_view, second, SsbPublicPresence::no_detection, quiet,
+        first_following);
+    require(raised.count == 1 && !raised.receipts[0].power_ceiling &&
+        certified.ceiling() == frozen,
+        "Fast SSB raised or replaced the certified frozen noise ceiling after a power rise");
+
+    auto coherent = SsbLowPowerQuiet(fixture.geometry.input_rate, stride, radius);
+    require(coherent.calibrate_marker_null(view, core, first_following),
+        "Fast SSB coherent-veto fixture failed marker-null calibration");
+    const auto veto = coherent.observe(view, first, SsbPublicPresence::no_detection,
+        quiet_diagnostics(true), first_following);
+    require(veto.coherent_veto && veto.count == 1 &&
+        veto.receipts[0].presence == SsbPublicPresence::present && !coherent.ceiling(),
+        "Fast SSB certified-null quiet route dropped its coherent presence veto");
+}
+
+void check_certified_long_unit(const Fixture& fixture) {
+    const auto noise = make_noise(fixture.geometry, fixture.pcm_count, Interference::white);
+    const auto view = view_for(fixture.geometry, noise);
+    const auto stride = fixture.geometry.decimation;
+    const auto radius = fixture.geometry.radius();
+    const auto block_centers = (fixture.geometry.input_rate + 100 * stride - 1) / (100 * stride);
+    const auto trim = (2 * radius + stride - 1) / stride;
+    const auto core_count = 2 * trim + 4 * block_centers;
+    const SsbCenterRange core{view.first_center_input_tick,
+        view.first_center_input_tick + core_count * stride};
+    const auto gap = ((2 * radius + 1 + stride - 1) / stride) * stride;
+    const auto first_following = core.past_last + gap;
+    // The low-power acoustic decoder has a fixed maximum public unit of
+    // 18,440 native ticks (about 384 ms), independent of source length.
+    constexpr std::uint64_t long_unit_ticks = 18440;
+    const auto long_unit_centers = static_cast<std::size_t>((long_unit_ticks + stride - 1) / stride);
+    const SsbCenterRange long_unit{first_following, first_following + long_unit_centers * stride};
+    const SsbCenterRange over_bound{long_unit.first, long_unit.past_last + stride};
+    const SsbCenterRange last_anchor{long_unit.past_last + trim * stride,
+        long_unit.past_last + (trim + long_unit_centers) * stride};
+    require(over_bound.past_last <= view.first_center_input_tick + view.samples.size() * stride,
+        "Fast SSB long-unit fixture lacks complete native observations");
+    require(last_anchor.past_last <= view.first_center_input_tick + view.samples.size() * stride,
+        "Fast SSB long-anchor fixture lacks complete native observations");
+    const auto diagnostics = quiet_diagnostics();
+
+    SsbLowPowerQuiet exact_anchor(fixture.geometry.input_rate, stride, radius, long_unit_centers);
+    require(exact_anchor.verified_signal(view, long_unit, last_anchor) && exact_anchor.hard_ceiling(),
+        "Fast SSB rejected verified signal anchors at the exact public observation bound");
+    SsbLowPowerQuiet over_anchor(fixture.geometry.input_rate, stride, radius, long_unit_centers);
+    require(!over_anchor.verified_signal(view, over_bound, last_anchor),
+        "Fast SSB accepted a verified signal anchor one center over its public observation bound");
+    const SsbCenterRange short_anchor{long_unit.first, long_unit.first + (block_centers - 1) * stride};
+    SsbLowPowerQuiet partial_anchor(fixture.geometry.input_rate, stride, radius, long_unit_centers);
+    require(!partial_anchor.verified_signal(view, short_anchor, last_anchor),
+        "Fast SSB accepted a partial verified signal anchor");
+    auto zero = noise;
+    std::fill(zero.begin(), zero.end(), Complex{});
+    SsbLowPowerQuiet zero_anchor(fixture.geometry.input_rate, stride, radius, long_unit_centers);
+    require(!zero_anchor.verified_signal(view_for(fixture.geometry, zero), long_unit, last_anchor),
+        "Fast SSB accepted zero-power verified signal anchors");
+
+    SsbLowPowerQuiet legacy(fixture.geometry.input_rate, stride, radius);
+    require(legacy.calibrate_marker_null(view, core, first_following),
+        "Fast SSB legacy-bound fixture failed its marker-null calibration");
+    const auto legacy_result = legacy.observe(view, long_unit, SsbPublicPresence::no_detection,
+        diagnostics, first_following);
+    require(legacy_result.count == 1 && !legacy_result.receipts[0].power_ceiling && !legacy.ceiling(),
+        "Fast SSB silently expanded the default observation bound");
+
+    SsbLowPowerQuiet extended(fixture.geometry.input_rate, stride, radius, long_unit_centers);
+    require(extended.calibrate_marker_null(view, core, first_following),
+        "Fast SSB extended-bound fixture failed its marker-null calibration");
+    const auto accepted = extended.observe(view, long_unit, SsbPublicPresence::no_detection,
+        diagnostics, first_following);
+    require(accepted.count == 1 && accepted.receipts[0].power_ceiling == extended.ceiling(),
+        "Fast SSB rejected a complete 384 ms public quiet unit within its fixed geometry bound");
+    SsbLowPowerQuiet bounded(fixture.geometry.input_rate, stride, radius, long_unit_centers);
+    require(bounded.calibrate_marker_null(view, core, first_following),
+        "Fast SSB over-bound fixture failed marker-null calibration");
+    const auto rejected = bounded.observe(view, over_bound, SsbPublicPresence::no_detection,
+        diagnostics, first_following);
+    require(rejected.count == 1 && !rejected.receipts[0].power_ceiling && !bounded.ceiling(),
+        "Fast SSB accepted a body unit just beyond the declared public geometry bound");
+}
+
+void check_observation_capacity() {
+    constexpr std::uint32_t input_rate = 48000;
+    constexpr std::size_t stride = 10;
+    constexpr std::size_t radius = 5;
+    SsbLowPowerQuiet capacity(input_rate, stride, radius,
+        ssb_low_power_maximum_observation_centers);
+    require(!capacity.waiting(), "Fast SSB rejected the maximum native observation capacity");
+    bool rejected_over_capacity = false;
+    try {
+        SsbLowPowerQuiet over(input_rate, stride, radius,
+            ssb_low_power_maximum_observation_centers + 1);
+    } catch (const std::invalid_argument&) {
+        rejected_over_capacity = true;
+    }
+    require(rejected_over_capacity,
+        "Fast SSB low-power bound exceeded the fixed native observation capacity");
+
+    // A supported manual geometry can exceed one second after decimation:
+    // 1,200 public symbols at 800 baud and 48 kHz / 10 yields 7,200 centers.
+    constexpr std::size_t public_symbols = 1200;
+    constexpr std::size_t supported_centers = public_symbols * input_rate / 800 / stride;
+    constexpr std::size_t declared_centers = supported_centers;
+    SsbLowPowerQuiet extended(input_rate, stride, radius, declared_centers);
+    std::vector<Complex> samples(100 + 3 + declared_centers + 1, Complex{.01, 0.});
+    const SsbAcquisitionView view{0, stride, samples};
+    const SsbCenterRange core{0, 100 * stride};
+    const auto following = core.past_last + 3 * stride;
+    require(extended.calibrate_marker_null(view, core, following),
+        "Fast SSB failed calibration for a supported >1 second public unit");
+    const SsbCenterRange unit{following, following + declared_centers * stride};
+    const auto accepted = extended.observe(view, unit, SsbPublicPresence::no_detection,
+        quiet_diagnostics(), following);
+    require(accepted.count == 1 && accepted.receipts[0].power_ceiling == extended.ceiling(),
+        "Fast SSB rejected the longest supported derived public-unit example");
+
+    SsbLowPowerQuiet bounded(input_rate, stride, radius, declared_centers);
+    require(bounded.calibrate_marker_null(view, core, following),
+        "Fast SSB failed calibration for the over-bound control");
+    const SsbCenterRange over_unit{unit.first, unit.past_last + stride};
+    const auto rejected = bounded.observe(view, over_unit, SsbPublicPresence::no_detection,
+        quiet_diagnostics(), following);
+    require(rejected.count == 1 && !rejected.receipts[0].power_ceiling && !bounded.ceiling(),
+        "Fast SSB accepted one center beyond the locally declared public-unit bound");
+}
 } // namespace
 
 int main() {
@@ -239,4 +433,7 @@ int main() {
     check_calibration(fixture, Interference::white, "white");
     check_calibration(fixture, Interference::tone, "tone");
     check_calibration(fixture, Interference::colored, "colored");
+    check_certified_marker_null(fixture);
+    check_certified_long_unit(fixture);
+    check_observation_capacity();
 }

@@ -1,5 +1,6 @@
 #include "fast/ssb_inverse.hpp"
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <limits>
 #include <random>
@@ -113,6 +114,73 @@ void check_recovery(HermitianBand& band) {
     }
     throw std::runtime_error("Overflowing matrix geometry was admitted");
 }
+
+void check_whitening() {
+    HermitianBand band;
+    constexpr std::size_t size=3;
+    constexpr double ridge=.003;
+    constexpr double scale=.17;
+    Matrix matrix(size,std::vector<Complex>(size));
+    const std::array<std::array<Complex,size>,size> columns{{
+        {Complex{1.,0.},Complex{1.,1e-5},Complex{.2,.1}},
+        {Complex{},Complex{1e-5,0.},Complex{.1,-.1}},
+        {Complex{},Complex{},Complex{.7,0.}}
+    }};
+    for(std::size_t row=0;row<size;++row)
+        for(std::size_t col=0;col<size;++col)
+            for(std::size_t k=0;k<size;++k)
+                matrix[row][col]+=std::conj(columns[k][row])*columns[k][col];
+    band.reset(size,size-1);
+    for(std::size_t row=0;row<size;++row) {
+        auto lower=band.lower_row(row);
+        const auto first=band.first_column(row);
+        for(std::size_t col=first;col<=row;++col)lower[col-first]=matrix[row][col];
+    }
+    check(band.factor(ridge)==FactorResult::complete,"Near-collinear whitening matrix did not factor");
+    for(std::size_t i=0;i<size;++i)matrix[i][i]+=ridge;
+
+    const std::vector<Complex> input{{.7,.2},{-.3,.8},{1.1,-.4}};
+    const std::vector<Complex> second{{-.2,.6},{.9,.1},{.4,.7}};
+    const auto solved=dense_solve(matrix,input);
+    const auto solved_second=dense_solve(matrix,second);
+    auto whitened=input;
+    auto whitened_second=second;
+    check(band.whiten_in_place(whitened,scale)&&band.whiten_in_place(whitened_second,scale),
+        "Finite positive-scale whitening failed");
+    const auto inner=[](const auto& a,const auto& b) {
+        Complex result{};
+        for(std::size_t i=0;i<a.size();++i)result+=std::conj(a[i])*b[i];
+        return result;
+    };
+    const auto expected=scale*inner(input,solved);
+    const auto expected_cross=scale*inner(input,solved_second);
+    check(std::abs(inner(whitened,whitened)-expected)<1e-10*std::max(1.,std::abs(expected)),
+        "Whitened norm differs from scaled inverse quadratic form");
+    check(std::abs(inner(whitened,whitened_second)-expected_cross)<
+        1e-10*std::max(1.,std::abs(expected_cross)),
+        "Whitening changed the dual inverse cross product");
+
+    for(const auto invalid:{0.,-1.,std::numeric_limits<double>::infinity(),
+            std::numeric_limits<double>::quiet_NaN()}) {
+        auto unchanged=input;
+        bool rejected=false;
+        try { (void)band.whiten_in_place(unchanged,invalid); }
+        catch(const std::invalid_argument&) { rejected=true; }
+        check(rejected&&unchanged==input,"Invalid whitening scale was not rejected before mutation");
+    }
+    auto nonfinite=input;
+    nonfinite[1]={std::numeric_limits<double>::infinity(),0.};
+    check(!band.whiten_in_place(nonfinite,scale),"Non-finite whitening input was accepted");
+    auto stopped=input;
+    std::stop_source stop;
+    stop.request_stop();
+    check(!band.whiten_in_place(stopped,scale,stop.get_token())&&stopped==input,
+        "Stopped whitening changed its input");
+    bool wrong_size=false;
+    try { std::vector<Complex> wrong(1); (void)band.whiten_in_place(wrong,scale); }
+    catch(const std::logic_error&) { wrong_size=true; }
+    check(wrong_size,"Whitening admitted a mismatched right-hand-side size");
+}
 }
 
 int main() {
@@ -124,6 +192,7 @@ int main() {
         check_matrix(band,5,0,.05);
         check_matrix(band,1,12,0.);
         check_recovery(band);
+        check_whitening();
         std::cout<<"Fast SSB complex band solves and selected inverse match dense references\n";
         return 0;
     }catch(const std::exception& error) {

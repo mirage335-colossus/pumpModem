@@ -107,7 +107,8 @@ struct Reader {
     }
 };
 void check_settings(const Settings& s) {
-    validate(s.profile);
+    if(s.simulation)(void)receiver_assumptions_for_effects(s.profile,*s.simulation,s.receiver_assumptions);
+    else validate_receiver_assumptions(s.profile,s.receiver_assumptions.value_or(ChannelAssumptions{}));
     if(s.quota_bytes<65536||s.quota_bytes>256ULL*1024*1024)
         throw Error("Fast storage quota must be 64 KiB..256 MiB");
 }
@@ -144,10 +145,21 @@ Snapshot transmit_text_wave(const Settings& s,const std::string& text,const std:
     return transmit_source_wave(s,prepare_xz_source(byte_source(Bytes(text.begin(),text.end())),s.quota_bytes,stop),wave,std::move(progress),stop);
 }
 Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
-    Reader input(wave);auto s=settings;s.profile.sample_rate=input.rate;check_settings(s);
+    check_settings(settings);
+    Reader input(wave);
+    // FSK v2 binds the nominal processing rate into the peer identity. Input
+    // WAVs must already use that configured rate; a recorded hardware rate
+    // cannot silently select a different identity or receiver geometry.
+    if(settings.profile.modulation==ModulationFamily::fsk&&input.rate!=settings.profile.sample_rate)
+        throw Error("Fast FSK WAV sample rate must match the configured nominal peer rate (expected "+
+            std::to_string(settings.profile.sample_rate)+" Hz, got "+std::to_string(input.rate)+" Hz)");
+    auto s=settings;
+    if(s.profile.modulation!=ModulationFamily::fsk)s.profile.sample_rate=input.rate;
+    check_settings(s);
+    if(s.simulation&&!s.receiver_assumptions)s.receiver_assumptions=channel_assumptions(*s.simulation);
     StreamDecoder codec(s.profile,s.key,s.quota_bytes,SourceEncoding::xz);
     Receiver modem(s.profile,[&](std::span<const float> bits,bool feedback){
-        return codec.push_interval(bits,feedback);},{},{},stop);
+        return codec.push_interval(bits,feedback);},{},{},stop,s.receiver_assumptions);
     Snapshot result;result.listening=true;result.encrypted=s.key.has_value();std::array<float,4096> block{};std::uint64_t samples=0;
     result.receiver_backend=modem.backend_name();
     while(!stop.stop_requested()) {

@@ -1,4 +1,4 @@
-# Fast capacity codec, version 2
+# Fast capacity codec and wire-profile revisions
 
 The cable/acoustic-default capacity format replaces Fast v1's convolutional code, frequent
 integrity groups, and nine-bit source cells. It uses compact bytes, one protected
@@ -6,20 +6,36 @@ source flag per fixed coding cycle, shortened GF(65536) Reed–Solomon, and stan
 64,800-bit DVB-S2/S2X LDPC frames. The classic Fast and Regular transport paths
 retain their existing wire formats. This document specifies coding geometry;
 actual modem throughput and physical-link reliability require separate tests.
+The capacity cryptographic domains still contain `capacity/v2`; that domain
+name is distinct from the current local waveform contexts: v5 for the revised
+1,944-bit acoustic-short single carrier, v6 for SSB capacity, and v4 for other
+capacity single carriers. Acoustic OFDM retains its v2 context with the
+`/ofdm/v3` suffix; explicit classic Fast retains v1.
 
-Production text and file APIs now place an [XZ stream](fast-xz.md) in these
-source slots and decode it only after physical completion. The raw coding API
-and its independent layout vectors below are unchanged.
+Production text and file APIs place an [XZ stream](fast-xz.md) in these
+source slots and decode it only after physical completion. The current 1,944-bit
+short single-carrier family uses the first-source revision below. Other
+capacity families and the classic independent vectors retain their formats.
 
 All dimensions come from matching local settings. No transmitted length, source
 flag, checksum, or decoded content changes physical framing, allocation, or
 completion. The only completion event remains six seconds of scored physical
 absence. EOF and cancellation do not complete a file.
 
-## Fixed cycle geometry
+SSB capacity uses profile context `datapump/fast/v6`, binding a fixed
+256-symbol public marker at every physical interval along with the existing
+sixteen-symbol fine pilot words. Its marker cadence is explicitly one;
+incompatible manual cadences are rejected. The acquisition fit retains its
+original independent first-64-symbol verification aperture, while the remaining
+public marker supports continuing channel refresh and separately held-out
+observations. This changes the SSB wire format and requires updating both peers;
+it adds no received header or format negotiation. Acoustic, FM and classic
+marker geometry is unchanged.
+
+## 64,800-bit cycle geometry
 
 The capacity `interleave_depth` is the number of LDPC frames per coding cycle,
-from 1 through 16; the cable default is four. Every LDPC frame has 64,800 coded
+from 1 through 16; the cable default is four. In this bulk family every LDPC frame has 64,800 coded
 bits. Supported information widths are 32,400 bits (1/2), 43,200 (2/3), 48,600 (3/4), 50,400
 (7/9), 57,600 (8/9), and 58,320 (9/10). The 7/9 matrix is DVB-S2X; the other
 five are DVB-S2. The same fixed-cycle codec is usable by cable or explicitly
@@ -54,13 +70,15 @@ cycle, then `floor(source_bytes / source_slots) + 1` source cycles. An empty fil
 therefore has two cycles, and an exact source-slot boundary has an additional
 empty final source cycle. This costs negligible overhead on a large file while
 making loss of the final cycle detectable.
+The first-source short family instead carries source in its first cycle and
+uses `floor(source_bytes / source_slots) + 1` total cycles.
 
 Four frames produce 259,200 coded bits. Fixed 2,048-bit modem intervals require
 127 intervals, adding 896 fixed padding bits per cycle. These padding bits are
 whitened along with the rest of the cycle. Physical markers and pilots are
 configured separately by the modem and are not included in these bit counts.
 
-## Compact source and integrity
+## Source and integrity for separate-bootstrap families
 
 The bootstrap RS data area contains a fresh 32-byte salt, a 32-byte SHA-256 or
 keyed bootstrap tag, and fixed zero fill. It uses the same local coding geometry
@@ -96,6 +114,67 @@ because the integrity-protected final area ends with exactly that delimiter and
 canonical zero fill. No source length is transmitted. Invalid flags, absent
 padding, an early final flag, or a missing final cycle fail closed.
 
+### First-source short single carrier
+
+The current **acoustic-short, capacity, single-carrier, 1,944-bit QC-LDPC**
+family carries the first source area beside the transfer salt. This applies to
+its supported rates and depths, including the dense-pilot waveform. It excludes
+OFDM, the 648/1,296-bit families and compact convolutional coding. Its profile
+context is `datapump/fast/v5/source-bootstrap/v1`, followed by the existing
+locally fixed waveform parameters. Both peers must update together; there is
+no old-format fallback or received format selector.
+
+Every fixed coding cycle reserves a 32-byte header. The first header is a fresh
+32-byte salt; later headers must be zero. The remaining fixed body contains a
+public source area and SHA-256, or a 16-byte random IV, fixed Serpent/AES CBC
+ciphertext, HMAC-SHA256 and canonical zero alignment fill. First and later
+source widths are identical. The first full group tag protects the salt and
+first source area together; there is no separate empty bootstrap cycle or
+second bootstrap tag. Key derivation retains the capacity cascade with the new
+profile context, separating its keys from the preceding short format.
+
+The tag domains are `DataPump/fast/short-source/v1/public/group` and
+`DataPump/fast/short-source/v1/serpent-aes-v4/group`. They append
+`/source/raw/v1` or `/source/xz/v1`, the complete local profile, salt, an
+eight-byte big-endian source ordinal starting at zero, and the complete
+plaintext area or IV/ciphertext body. Source interpretation is therefore bound
+in every tag. Local source and physical-cycle ordinals both start at zero.
+The first authenticated/checksummed cycle can supply the ordinary validated
+cycle-zero receiver feedback; that receipt cannot complete reception.
+
+At rate 2/3 and depth one, 162 information bytes leave 158 systematic bytes
+after outer RS parity. Reserving the header leaves a 126-byte body: keyed mode
+has 64 plaintext bytes, or 63 source positions after its flag; public mode has
+94 plaintext bytes, or 93 source positions. A final area consumes another
+position for its `0x80` delimiter, so a 60-byte encoded source fits the first
+cycle in both modes. This saves one physical interval while preserving the
+2,048-symbol startup, recurring pilots, LDPC code and scored physical absence.
+At the clean default −6 dB short preset, the 60-byte keyed estimate is
+10.4222 seconds including 6.25 seconds of supplied quiet. A native public/keyed
+`fox` fixture (56 encoded XZ bytes) has exercised that one-interval waveform;
+these observations do not qualify every source codeword or channel condition.
+
+This convenience costs bulk source capacity in the short family. The keyed
+rate-2/3 depth-one area decreases from 96 to 64 bytes; the rate-1/2 area decreases
+from 64 to 32 bytes. A larger short transfer can require more cycles. These are
+fixed format costs, not measured receiver sensitivity or throughput results.
+
+The decoder charges and allocates the first source slot before FEC and integrity
+work, just as for later slots. A failed first salt/tag/alignment/FEC check stops
+decoding after that single bootstrap attempt. Later corruption retains its
+charged fixed hole and ordinal while subsequent cycles can still verify. The
+first source flag, delimiter and compressed bytes remain opaque until the same
+physical completion event as every other format.
+
+The codec's integrity and withholding rules do not prove that a DSP absence
+event is correct. An earlier raw-marker cutoff declared completion during
+weaker continuing audio. The revised geometry-normalized criterion has passed
+that fixed acoustic continuation regression and its matched one-path control;
+this is bounded DSP evidence, separate from the codec's integrity bound.
+General quiet-safety and complete-receiver CPU qualification remain pending;
+see the [scoped investigation](../_ref/algorithms-fastModem/fast-marker-null-screen.md).
+
+
 ## Interleaving and spectral whitening
 
 Each LDPC frame uses the frozen code-bit permutation defined in `ldpc.cpp`.
@@ -107,7 +186,8 @@ wire[column * depth + (frame + rotation[column]) % depth]
 ```
 
 The fixed local depth and constellation select the rotation schedule. Start
-per-frame/per-QAM-bit-plane counters at zero. For each of the 64,800 columns,
+per-frame/per-QAM-bit-plane counters at zero. For each configured frame column
+(64,800 in the bulk family),
 inspect candidate rotations in order `(column + offset) % depth`, with offsets
 zero through `depth - 1`. A candidate's cost is the sum of existing counters for
 the frame/plane pairs it would assign. Choose the first minimum, then increment
@@ -115,7 +195,7 @@ those assigned counters. The plane for wire position `i` is
 `(i % 2048) % bits_per_symbol`: QAM labels restart at every fixed interval.
 
 This greedy schedule minimizes the increase in squared plane imbalance at each
-column. Exhaustive checks of all 176 supported depth/order pairs (depth 1–16,
+column. For the 64,800-bit family, exhaustive checks of all 176 supported depth/order pairs (depth 1–16,
 even label widths 2–22) give at most five bits of spread among frames on any
 plane, and at most 0.1127% deviation from equal shares. Every D-bit column still
 contains exactly one bit from each frame. A contiguous burst of L bits therefore
@@ -192,9 +272,15 @@ locally fixed area width against the remaining quota and allocates that slot.
 Rejected areas remain zero-filled holes with explicit validity metadata; their
 full width still consumes the quota. Thus a stream of bad cycles cannot obtain
 unbounded decoding or integrity attempts by avoiding successful retention.
-In capacity mode the smallest supported area is 3,984 bytes, so the 256 MiB
-quota admits at most 67,378 source positions plus one bootstrap integrity check.
-The next source cycle stops before decoding or checking its digest. See the
+For the 64,800-bit LDPC family, the smallest supported area is 3,984 bytes, so
+the 256 MiB quota admits at most 67,378 source positions plus one bootstrap
+integrity check. Compact QC-LDPC profiles have smaller fixed areas; across
+current capacity formats the minimum is 16 bytes, giving at most `2^24`
+source positions plus one separate bootstrap check where that format uses one.
+The revised first-source family charges its bootstrap-bearing area as a source
+position and has no extra bootstrap check. Its minimum area is 32 bytes, so
+at most `2^23` checks fit. The next source cycle stops before decoding or
+checking its digest. See the
 [conditional integrity bound](fast-capacity-integrity.md) for the arithmetic
 and probability-model limits.
 
@@ -221,12 +307,21 @@ Frame outputs, diagnostics and exceptions are aggregated in input order;
 parallel scheduling changes no codeword or acceptance rule. Single-carrier
 cable decoding retains the sequential path and one decoder's scratch lifetime.
 Graphs, field tables, and interleave schedules are immutable shared data. Each
-used depth/constellation pair retains a 64,800-byte rotation schedule; the entire
-finite 176-profile cache is bounded at about 10.9 MiB. Decode work is synchronous
+used frame/depth/constellation tuple retains one frame-length byte schedule.
+The finite five-frame-family, 16-depth, 11-order cache is bounded below 15 MiB;
+normal use initializes only selected tuples before audio. Decode work is synchronous
 and bounded by local frame count and iteration limit; real-time scheduling and
 capture FIFO headroom must be verified at high symbol rates and noisy thresholds.
 
 ## Verification
+
+The [first-source contract test](../_appraisal/algorithms-fastModem/fast_source_bootstrap_contract.cpp)
+checks the revised short family at rates 1/2, 2/3 and 3/4, depths one and two,
+in public and keyed modes. It covers empty/exact-boundary sources, independent
+public byte layout and SHA-256 input, first-cycle-zero validated feedback,
+physical-end withholding, source-encoding/profile/salt/key rejection, quota
+admission before the first LDPC decode, fatal first corruption, later charged
+holes and integrity-bound ordinals with valid destination FEC/whitening.
 
 `test_fast_codec` retains its independent v1 wire vectors and tests the new
 format with all six rates, public and keyed sources, empty sources, exact cycle

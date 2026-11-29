@@ -17,12 +17,8 @@ namespace datapump::fast::detail {
 #else
 #define DATAPUMP_FAST_INLINE inline
 #endif
-DATAPUMP_FAST_INLINE std::complex<double> cubic_history(std::span<const std::complex<double>> history,
-                                         std::uint64_t sample,double time) {
-    if(time<2 || time+2>=static_cast<double>(sample))return 0;
-    const auto i=static_cast<std::uint64_t>(time);
-    if(sample-i+2>history.size())return 0;
-    const auto f=time-static_cast<double>(i);
+DATAPUMP_FAST_INLINE std::complex<double> cubic_history_point(std::span<const std::complex<double>> history,
+                                         std::uint64_t i,double f) {
     const auto size=history.size(),center=static_cast<std::size_t>(i%size);
     const auto previous=center?center-1:size-1;
     const auto next=center+1==size?0:center+1;
@@ -45,5 +41,12 @@ DATAPUMP_FAST_INLINE std::complex<double> cubic_history(std::span<const std::com
     const auto c=points[next],d=points[next2];
     return b+.5*f*(c-a+f*(2.*a-5.*b+4.*c-d+f*(3.*(b-c)+d-a)));
 #endif
+}
+DATAPUMP_FAST_INLINE std::complex<double> cubic_history(std::span<const std::complex<double>> history,
+                                         std::uint64_t sample,double time) {
+    if(time<2 || time+2>=static_cast<double>(sample))return 0;
+    const auto i=static_cast<std::uint64_t>(time);
+    if(sample-i+2>history.size())return 0;
+    return cubic_history_point(history,i,time-static_cast<double>(i));
 }
 }

@@ -1,10 +1,14 @@
-# Check source dependencies, including headers. Fixed cryptography, RS and audio
-# are permitted; neither engine may call the other's signal-processing paths.
-file(GLOB_RECURSE fast_sources "${ROOT}/src/fast/*.cpp" "${ROOT}/include/datapump/fast/*.hpp")
+# Fast may use shared primitives such as cryptography, RS, audio and channel
+# models. Its modem implementation must stay independent of other modems.
+file(GLOB_RECURSE fast_sources "${ROOT}/src/fast/*.cpp" "${ROOT}/src/fast/*.hpp"
+  "${ROOT}/include/datapump/fast/*.hpp")
 foreach(path IN LISTS fast_sources)
   file(READ "${path}" source)
   if(source MATCHES "#[ \t]*include[ \t]*[\"<]datapump/(pattern_[^\">]*|recovery|tuning|simulation_estimate|lpi_estimate|streaming_modem|transfer|live|channel|modem)\\.hpp")
     message(FATAL_ERROR "Fast engine imports regular signal processing: ${path}")
+  endif()
+  if(source MATCHES "#[ \t]*include[ \t]*[\"<]([^\"<>]*/)?(triad_[^\"<>]+|robust_[^\"<>]+|(triad|robust|algorithms-matrixModem)/[^\"<>]+)[\">]")
+    message(FATAL_ERROR "Fast engine imports Robust or Matrix internals: ${path}")
   endif()
   if(source MATCHES "Crypto::stream|StreamPurpose::|StreamDomain::")
     message(FATAL_ERROR "Fast engine uses regular epoch streams: ${path}")
@@ -21,4 +25,4 @@ foreach(path IN LISTS regular_sources)
     message(FATAL_ERROR "Regular engine depends on fast mode: ${path}")
   endif()
 endforeach()
-message(STATUS "Regular/fast DSP dependency boundary passed")
+message(STATUS "Fast modem DSP dependency boundary passed")

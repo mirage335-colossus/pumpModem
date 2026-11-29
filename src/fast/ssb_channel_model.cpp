@@ -257,4 +257,8 @@ std::size_t SsbChannelModel::workspace_bytes() const noexcept {
     return bytes;
 }
 
+SsbPulse::CacheStorage SsbChannelModel::path_cache_storage_bound() const {
+    return pulse_.cache_storage_bound(maximum_clock);
+}
+
 } // namespace datapump::fast::detail

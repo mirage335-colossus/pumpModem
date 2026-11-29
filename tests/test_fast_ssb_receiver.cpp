@@ -13,7 +13,6 @@
 #include <numbers>
 #include <random>
 #include <stdexcept>
-#include <tuple>
 #include <utility>
 
 namespace {
@@ -24,8 +23,31 @@ void check(bool condition,const char* message) {
     if(!condition)throw std::runtime_error(message);
 }
 
+void check_spread_rejected(const fast::Profile& profile,const fast::SimulationSettings& settings) {
+    bool rejected=false;
+    try { fast::validate_receiver_assumptions(profile,fast::channel_assumptions(settings)); }
+    catch(const datapump::Error& error) {
+        rejected=std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos;
+    }
+    check(rejected,"Fast accepted declared diffuse spread for a QAM waveform");
+    std::size_t source_calls=0;
+    rejected=false;
+    try {
+        fast::SimulationChannel channel(profile,settings,[&](std::span<std::complex<float>>) {
+            ++source_calls;
+            return std::size_t{0};
+        });
+        std::array<float,1> output{};
+        (void)channel.read(output);
+    } catch(const datapump::Error& error) {
+        rejected=std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos;
+    }
+    check(rejected&&!source_calls,"Fast injected spread consumed source samples before rejection");
+}
+
 using Interval=std::array<std::uint8_t,fast::physical_interval_bits>;
 using Soft=std::array<float,fast::physical_interval_bits>;
+void print_quiet(const SsbReceiver& receiver);
 
 struct RawTransmission {
     std::vector<Interval> bits;
@@ -48,7 +70,7 @@ RawTransmission render(const fast::Profile& profile,std::size_t count,unsigned s
     return result;
 }
 
-void check_encrypted_stream() {
+void check_encrypted_stream(double quiet_clock_ratio=0.) {
     auto profile=fast::capacity_profile(fast::Channel::ssb);
     // Keep the full clean integration fixture short with a local higher-order
     // override. It still uses the canonical SSB pilot sequence and identity.
@@ -114,13 +136,25 @@ void check_encrypted_stream() {
             samples-=count;
         }
     };
+    // Test the TX quiet budget at both relative-clock endpoints separately
+    // from waveform clock tracking: actual received zeros must suffice even
+    // when their transmitted nominal duration is compressed.
+    const auto tail_samples=static_cast<std::uint64_t>(std::floor(
+        fast::end_silence_samples(profile)*(1.+quiet_clock_ratio)));
     const auto short_tail=profile.sample_rate*11/2;
+    check(tail_samples>=short_tail,"Fast SSB tail budget cannot supply its partial-quiet control");
     quiet(short_tail);
     check(!receiver.progress().physical_complete && !decoder.result(),
           "Fast SSB counted fewer than six seconds of physical quiet");
-    quiet(fast::end_silence_samples(profile)-short_tail);
+    quiet(tail_samples-short_tail);
     const auto physical_end=receiver.progress().physical_complete;
     receiver.finish();
+    std::cout<<"encrypted_tail acquired="<<receiver.progress().acquired<<" physical_complete="<<physical_end
+        <<" intervals="<<decoder.snapshot().intervals<<" emitted_intervals="<<encoder.intervals_emitted()
+        <<" failed_frames="<<decoder.snapshot().ldpc_failed_frames
+        <<" quiet_clock_ratio="<<quiet_clock_ratio<<" supplied_tail_samples="<<tail_samples
+        <<" consumed_input_samples="<<receiver.consumed_input_samples()<<' ';
+    print_quiet(receiver);
     check(physical_end && receiver.completion_tick(),"Fast SSB did not score the observed physical tail");
     check(!decoder.result(),"Fast SSB decoder published before DSP completion was delivered");
     decoder.finish(physical_end);
@@ -229,27 +263,6 @@ double colored_interference(std::span<float> pcm,const fast::Profile& profile,un
     return peak;
 }
 
-double low_level_noise(std::span<float> pcm,unsigned seed) {
-    std::mt19937 random(seed);
-    std::normal_distribution<float> normal(0.F,.00535F);
-    double peak=0.;
-    for(auto& sample:pcm) {
-        sample=normal(random);
-        peak=std::max(peak,std::abs(double(sample)));
-    }
-    return peak;
-}
-
-std::vector<float> one_symbol_echo(std::span<const float> waveform,const fast::Profile& profile) {
-    const auto delay=static_cast<std::size_t>(std::round(profile.sample_rate/profile.symbol_rate));
-    std::vector<float> echo(waveform.size()+delay);
-    for(std::size_t i=0;i<waveform.size();++i) {
-        echo[i]+=.65F*waveform[i];
-        echo[i+delay]+=.23F*waveform[i];
-    }
-    return echo;
-}
-
 void print_quiet(const SsbReceiver& receiver) {
     const auto& quiet=receiver.quiet_progress();
     const auto range=[](const auto& span) {
@@ -284,65 +297,13 @@ void print_quiet(const SsbReceiver& receiver) {
 
 void check_hf_quiet() {
     const auto profile=fast::capacity_profile(fast::Channel::ssb);
-    constexpr std::size_t count=2;
-    std::array<Interval,count> bits{};
-    std::mt19937 random(4109);
-    for(auto& interval:bits)
-        for(auto& bit:interval)bit=static_cast<std::uint8_t>(random()&1U);
-    std::size_t sent=0;
-    fast::Transmitter tx(profile,[&](std::span<std::uint8_t> out) {
-        if(sent==count)return false;
-        std::ranges::copy(bits[sent++],out.begin());
-        return true;
-    });
-    const auto base=datapump::tuning::parse_oscillator_preset("crystal");
-    const auto shift=datapump::tuning::parse_oscillator_preset("ic-7100");
-    const auto spread=datapump::tuning::parse_spread_preset("hf-worst");
-    constexpr auto radians=std::numbers::pi/180.;
     fast::SimulationSettings settings;
-    settings.transmit_watts=40.;
-    settings.path_loss_db=130.;
-    settings.noise_dbm_hz=-174.;
-    settings.baseband_ppm=base.clock_error_ppm;
-    settings.baseband_phase_rad_sqrt_s=base.phase_noise_degrees_per_sqrt_second*radians;
-    settings.shift_ppm=shift.clock_error_ppm;
-    settings.shift_phase_rad_sqrt_s=shift.phase_noise_degrees_per_sqrt_second*radians;
-    settings.shift_hz=30e6;
-    settings.delay_ms=spread.delay_ms;
-    settings.doppler_hz=spread.doppler_hz;
-    settings.selective_slow_depth=.65;
-    settings.selective_fast_depth=.65;
+    settings.delay_ms=7.;
+    settings.doppler_hz=30.;
+    settings.selective_slow_depth=settings.selective_fast_depth=.65;
     settings.margin=3.;
     settings.seed=417;
-    fast::SimulationChannel channel(profile,settings,[&](auto samples){return tx.read_analytic(samples);});
-    SsbAcquisitionRequest bounds{};
-    bounds.max_excess_delay_ticks=.022*profile.sample_rate;
-    std::size_t received=0,hard_errors=0;
-    SsbReceiver receiver(profile,make_ssb_frontend_geometry(profile.sample_rate,profile.carrier_hz),bounds,.10,
-        [&](std::span<const float> soft,bool feedback)->std::optional<fast::ValidatedCapacityCycle> {
-            check(!feedback && received<count,"HF quiet control committed a phantom interval");
-            for(std::size_t i=0;i<soft.size();++i)hard_errors+=(soft[i]>0.F)!=bool(bits[received][i]);
-            ++received;
-            return {};
-        });
-    std::array<float,4096> pcm{};
-    while(!receiver.progress().physical_complete) {
-        const auto samples=channel.read(pcm);
-        if(!samples)break;
-        const auto consumed=receiver.push(std::span(pcm).first(samples));
-        check(consumed==samples || receiver.progress().physical_complete,"HF quiet control dropped real PCM");
-    }
-    receiver.finish();
-    const auto start=channel.report().quiet_start_sample;
-    const auto end=receiver.completion_tick();
-    std::cout<<"hf_seed=417 raw_intervals="<<received<<" hard_bit_errors="<<hard_errors
-             <<" actual_output_ticks="<<channel.report().output_samples<<" physical_tail_origin="<<start.value_or(0)
-             <<" physical_completion_tick="<<end.value_or(0)<<'\n';
-    print_quiet(receiver);
-    check(receiver.progress().acquired && received==count && !receiver.progress().erased_intervals,
-          "HF quiet control lacked its two tracked source intervals");
-    check(start && end && *end>=*start+6ULL*profile.sample_rate,
-          "HF quiet control lacked six observed seconds after the propagated waveform");
+    check_spread_rejected(profile,settings);
 }
 
 void check_narrow_acoustic() {
@@ -359,67 +320,26 @@ void check_narrow_acoustic() {
     below.symbol_rate=179.;
     check(!supports_delay_doppler_receiver(below),"Narrow acoustic fit exceeded its bounded rate range");
 
-    constexpr std::uint64_t quota=1ULL<<20;
-    const datapump::Bytes source{'f','o','x'};
-    auto encoded=fast::prepare_xz_source(fast::byte_source(source),quota);
-    auto encoder=fast::testing::deterministic_encoder(profile,std::nullopt,
-        fast::byte_source(std::move(encoded.encoded)),0x439a,fast::SourceEncoding::xz);
-    fast::Transmitter transmitter(profile,[&](auto bits){return encoder.next_interval(bits);});
-    const auto base=datapump::tuning::parse_oscillator_preset("crystal");
-    const auto shift=datapump::tuning::parse_oscillator_preset("ic-7100");
-    constexpr auto radians=std::numbers::pi/180.;
     fast::SimulationSettings settings;
-    settings.baseband_ppm=base.clock_error_ppm;
-    settings.baseband_phase_rad_sqrt_s=base.phase_noise_degrees_per_sqrt_second*radians;
-    settings.shift_ppm=shift.clock_error_ppm;
-    settings.shift_phase_rad_sqrt_s=shift.phase_noise_degrees_per_sqrt_second*radians;
-    settings.shift_hz=30e6;
     settings.delay_ms=7.;
     settings.doppler_hz=30.;
-    settings.selective_slow_depth=.65;
-    settings.selective_fast_depth=.65;
+    settings.selective_slow_depth=settings.selective_fast_depth=.65;
     settings.seed=419;
-    // A white receive floor referred to the nominal 17.5 kHz acoustic band.
-    // Use a moderate noise holdout in addition to the modeled moving rays.
-    constexpr double cn0_db_hz=40.;
-    settings.noise_dbm_hz=-174.;
-    settings.path_loss_db=30.+10.*std::log10(settings.transmit_watts)-*settings.noise_dbm_hz-cn0_db_hz;
-    fast::SimulationChannel channel(profile,settings,[&](auto pcm){return transmitter.read_analytic(pcm);});
-    fast::StreamDecoder decoder(profile,std::nullopt,quota,fast::SourceEncoding::xz);
-    fast::Receiver receiver(profile,[&](auto bits,bool feedback) {
-        return decoder.push_interval(bits,feedback);
-    },{},{},{});
-    std::array<float,4093> pcm{};
-    while(!receiver.progress().physical_complete) {
-        const auto count=channel.read(pcm);
-        if(!count)break;
-        receiver.push(std::span(pcm).first(count));
-        check(!decoder.result(),"Narrow acoustic decoder published before physical completion");
-    }
-    receiver.finish();
-    const auto completion=receiver.physical_completion_input_tick();
-    const auto quiet=channel.report().quiet_start_sample;
-    decoder.finish(receiver.progress().physical_complete);
-    const auto result=decoder.result();
-    const auto decoded=decoder.snapshot();
-    std::cout<<"narrow_acoustic rate="<<profile.symbol_rate<<" cn0_db_hz="<<cn0_db_hz
-             <<" backend="<<receiver.backend_name()<<" intervals="<<decoded.intervals
-             <<" ldpc_failed="<<decoded.ldpc_failed_frames<<" physical="<<receiver.progress().physical_complete
-             <<" workspace_bytes="<<receiver.workspace_bytes()<<" quiet_start="<<quiet.value_or(0)
-             <<" completion="<<completion.value_or(0)<<" generated="<<channel.report().output_samples<<'\n';
-    if(const auto* sparse=ReceiverDiagnostics::ssb(receiver))print_quiet(*sparse);
-    check(receiver.uses_delay_doppler()&&completion&&quiet&&*completion>=*quiet+6ULL*profile.sample_rate,
-          "Narrow acoustic waveform did not score the actual six-second tail");
-    check(result&&std::ranges::equal(result->bytes(),source)&&decoded.ldpc_frames==2&&!decoded.ldpc_failed_frames,
-          "Narrow acoustic delay/Doppler reception lost the protected source");
-    check(receiver.workspace_bytes()<64U*1024U*1024U,"Narrow acoustic receiver exceeded bounded workspace");
+    check_spread_rejected(profile,settings);
 
+    // Keep the independent noise-only acquisition control on an admitted
+    // effects-Off profile. No impaired QAM waveform is generated.
+    fast::SimulationSettings clean;
+    constexpr double cn0_db_hz=40.;
+    clean.path_loss_db=30.+10.*std::log10(clean.transmit_watts)-*clean.noise_dbm_hz-cn0_db_hz;
+    fast::SimulationChannel clean_channel(profile,clean,[](auto) {return std::size_t{0};});
+    std::array<float,4093> pcm{};
     unsigned intervals=0;
     fast::Receiver noise_only(profile,[&](auto,bool) -> std::optional<fast::ValidatedCapacityCycle> {
         ++intervals;return {};
     },{},{},{});
     std::mt19937 random(479);
-    std::normal_distribution<float> noise(0.F,static_cast<float>(std::sqrt(channel.report().noise_variance)));
+    std::normal_distribution<float> noise(0.F,static_cast<float>(std::sqrt(clean_channel.report().noise_variance)));
     for(auto left=10ULL*profile.sample_rate;left;) {
         const auto count=std::min<std::uint64_t>(left,pcm.size());
         const auto input=std::span(pcm).first(count);
@@ -458,16 +378,19 @@ void check_narrow_acoustic_acquisition_grace() {
     waveform.pcm.resize(waveform.pcm.size()+profile.sample_rate/4,0.F);
     const auto pcm=std::span(waveform.pcm);
     std::vector<Soft> reference_intervals;
-    fast::Receiver coherent(profile,[&](auto soft) {
+    fast::Receiver reference(profile,[&](auto soft) {
         reference_intervals.emplace_back();
         std::ranges::copy(soft,reference_intervals.back().begin());
     });
-    std::size_t lock=0;
-    while(lock<pcm.size()&&!coherent.progress().acquired)coherent.push(pcm.subspan(lock++,1));
-    check(coherent.progress().acquired,"Narrow grace fixture could not acquire the coherent marker");
-    const auto switch_at=lock+static_cast<std::size_t>(std::ceil(4.*fast::sync_symbols*sps));
+    check(reference.backend_name()=="single-carrier-acquisition",
+          "Plain interval sink bypassed the canonical competing acquisition");
+    std::size_t switch_at=0;
+    while(switch_at<pcm.size()&&reference.backend_name()=="single-carrier-acquisition")
+        reference.push(pcm.subspan(switch_at++,1));
+    check(reference.backend_name()=="standard-fast"&&reference.progress().acquired&&reference_intervals.empty(),
+          "Narrow grace fixture did not select the verified coherent model before interval commitment");
     check(switch_at<pcm.size(),"Narrow grace boundary lies outside the fixture");
-    coherent.push(pcm.subspan(lock));
+    reference.push(pcm.subspan(switch_at));
     check(reference_intervals.size()==1,"Narrow grace reference did not emit one interval");
 
     for(const std::size_t chunk:{1U,4093U}) {
@@ -539,21 +462,46 @@ void check_dense_acoustic_carrier_edges() {
     const auto profile=dense_acoustic_profile();
     constexpr std::uint64_t quota=1<<20;
     const datapump::Bytes source{'f','o','x'};
-    const fast::ChannelAssumptions assumptions{};
+    fast::ChannelAssumptions assumptions;
+    assumptions.shift_ppm=1.;
+    assumptions.shift_hz=100e6;
+    assumptions.baseband_phase_rad_sqrt_s=std::numbers::pi/3600.;
     const auto admitted=fast::receiver_assumption_bounds(profile,assumptions).admitted.frequency_hz;
-    for(const auto [seed,shift_hz,sign]:std::array{
-            std::tuple{420U,112000000.,-1.},std::tuple{419U,332000000.,1.}}) {
+    check(admitted==100.,"Dense Fast baseline carrier envelope changed");
+    fast::SimulationSettings unsupported;
+    unsupported.shift_ppm=1.;
+    unsupported.shift_hz=332e6;
+    bool rejected=false;
+    try { fast::validate(profile,unsupported); }
+    catch(const datapump::Error& error) {
+        rejected=std::string_view(error.what()).find("the dense acoustic search")!=std::string_view::npos;
+    }
+    check(rejected,"Dense Fast admitted a 332 Hz oscillator declaration before waveform generation");
+
+    for(const auto [seed,sign]:std::array{std::pair{420U,-1.},std::pair{419U,1.}}) {
+        // Use a fixed common translation inside the declared envelope. A
+        // favorable random draw from an unsupported wider declaration cannot
+        // authorize a carrier-edge trial.
+        const auto offset=sign*.995*admitted;
+        fast::SimulationSettings settings;
+        settings.seed=seed;
+        settings.baseband_phase_rad_sqrt_s=assumptions.baseband_phase_rad_sqrt_s;
+        (void)fast::receiver_assumptions_for_effects(profile,settings,assumptions);
         auto encoded=fast::prepare_xz_source(fast::byte_source(source),quota);
         auto encoder=fast::testing::deterministic_encoder(profile,{},fast::byte_source(std::move(encoded.encoded)),
             seed^0x4267e23dba723f99ULL,fast::SourceEncoding::xz);
         fast::Transmitter tx(profile,[&](auto bits){return encoder.next_interval(bits);});
-        fast::SimulationSettings settings;
-        settings.seed=seed;
-        settings.shift_ppm=1.;
-        settings.shift_phase_rad_sqrt_s=std::numbers::pi/3600.;
-        settings.shift_hz=shift_hz;
-        fast::SimulationChannel channel(profile,settings,[&](auto pcm){return tx.read_analytic(pcm);});
-        const auto offset=channel.report().shift_error_hz;
+        std::uint64_t translated_samples=0;
+        fast::SimulationChannel channel(profile,settings,[&](auto pcm) {
+            const auto count=tx.read_analytic(pcm);
+            for(std::size_t i=0;i<count;++i) {
+                const auto phase=std::remainder(2.*std::numbers::pi*offset*
+                    static_cast<double>(translated_samples+i)/profile.sample_rate,2.*std::numbers::pi);
+                pcm[i]*=std::polar(1.F,static_cast<float>(phase));
+            }
+            translated_samples+=count;
+            return count;
+        });
         check(sign*offset>.99*admitted&&sign*offset<=admitted,
             "Dense Fast carrier-edge fixture is outside its declared edge region");
         fast::StreamDecoder decoder(profile,{},quota,fast::SourceEncoding::xz);
@@ -585,6 +533,11 @@ void check_dense_acoustic_carrier_edges() {
 void check_dense_acoustic_contract() {
     check_dense_marker_clock();
     const auto profile=dense_acoustic_profile();
+    fast::SimulationSettings spread;
+    spread.delay_ms=7.;
+    spread.doppler_hz=30.;
+    spread.spread_evolution=fast::SpreadEvolution::gaussian;
+    check_spread_rejected(profile,spread);
 
     constexpr std::uint64_t quota=1<<20;
     const datapump::Bytes source{'f','o','x'};
@@ -594,9 +547,6 @@ void check_dense_acoustic_contract() {
     fast::Transmitter tx(profile,[&](auto bits){return encoder.next_interval(bits);});
     fast::SimulationSettings settings;
     settings.seed=421;
-    settings.delay_ms=7.;
-    settings.doppler_hz=30.;
-    settings.spread_evolution=fast::SpreadEvolution::gaussian;
     settings.transmit_watts=40.;
     settings.path_loss_db=130.;
     settings.noise_dbm_hz=-174.;
@@ -700,99 +650,30 @@ void check_dense_acoustic_contract() {
 
 void check_dense_acoustic_transitions() {
     const auto profile=dense_acoustic_profile();
-    constexpr std::uint64_t quota=1<<20;
-    const auto key=fast_test::sequence_key();
-    const datapump::Bytes source{'f','o','x'};
-    auto encoded=fast::prepare_xz_source(fast::byte_source(source),quota);
-    auto encoder=fast::testing::deterministic_encoder(profile,key,fast::byte_source(std::move(encoded.encoded)),
-        419,fast::SourceEncoding::xz);
-    fast::Transmitter tx(profile,[&](auto bits){return encoder.next_interval(bits);});
-    const auto start_of_switch=static_cast<std::uint64_t>(profile.sample_rate/profile.symbol_rate*
-        (fast::preamble_symbols(profile)+fast::interval_symbols(profile)/2));
-    const auto end_of_switch=start_of_switch+profile.sample_rate/10;
-    const auto input_samples=fast::transmission_samples(profile,2);
-    std::vector<std::complex<float>> analytic(static_cast<std::size_t>(input_samples));
-    check(tx.read_analytic(analytic)==analytic.size(),"Dense transition fixture did not render two native intervals");
     fast::SimulationSettings settings;
-    settings.seed=419;
     settings.delay_ms=7.;
     settings.doppler_hz=30.;
     settings.spread_evolution=fast::SpreadEvolution::gaussian;
-    settings.transmit_watts=40.;
-    settings.path_loss_db=130.;
-    settings.noise_dbm_hz.reset();
-    const auto assumptions=fast::channel_assumptions(settings);
-    std::size_t read=0;
-    fast::SimulationChannel channel(profile,settings,[&](auto pcm) {
-        const auto n=std::min(analytic.size()-read,pcm.size());
-        std::ranges::copy(std::span(analytic).subspan(read,n),pcm.begin());
-        read+=n;
-        return n;
-    });
-    std::vector<float> faded;
-    std::array<float,2053> chunk{};
-    while(const auto n=channel.read(chunk))faded.insert(faded.end(),chunk.begin(),chunk.begin()+n);
-    const auto tail_start=channel.report().quiet_start_sample;
-    check(tail_start.has_value(),"Dense transition fixture lacked a real propagation drain");
-    for(bool initially_faded:{false,true}) {
-        fast::StreamDecoder decoder(profile,key,quota,fast::SourceEncoding::xz);
-        std::size_t display_points=0;
-        bool finite_display=true;
-        fast::Receiver receiver(profile,[&](auto llrs,bool feedback)->std::optional<fast::ValidatedCapacityCycle> {
-            check(!feedback,"Dense model arbitration consulted the decoder for candidate selection");
-            decoder.push_interval(llrs);
-            return {};
-        },[&](auto point) {
-            finite_display&=std::isfinite(point.real())&&std::isfinite(point.imag());
-            ++display_points;
-        },{},{},assumptions);
-        std::size_t offset=0;
-        while(offset<faded.size()&&!receiver.progress().physical_complete) {
-            const auto n=std::min(chunk.size(),faded.size()-offset);
-            for(std::size_t i=0;i<n;++i) {
-                const auto tick=offset+i;
-                const auto fraction=std::clamp((double(tick)-start_of_switch)/(end_of_switch-start_of_switch),0.,1.);
-                const auto weight=initially_faded?1.-fraction:fraction;
-                const auto clean=tick<analytic.size()?analytic[tick].real():0.F;
-                chunk[i]=static_cast<float>((1.-weight)*clean+weight*faded[tick]);
-            }
-            const auto used=receiver.consume(std::span(chunk).first(n));
-            check(used==n||receiver.progress().physical_complete,"Dense transition receiver lost input support");
-            offset+=used;
-        }
-        const auto end=receiver.physical_completion_input_tick();
-        receiver.finish();
-        decoder.finish(receiver.progress().physical_complete);
-        std::cout<<"dense_transition_initially_faded="<<initially_faded
-                 <<" intervals="<<receiver.progress().intervals<<" frames="<<decoder.snapshot().ldpc_frames
-                 <<" failed="<<decoder.snapshot().ldpc_failed_frames<<" completion="<<end.value_or(0)<<'\n';
-        check(end&&*end>=*tail_start+6ULL*profile.sample_rate&&decoder.result()&&decoder.snapshot().authenticated&&
-              std::ranges::equal(decoder.result()->bytes(),source)&&decoder.snapshot().intervals==2,
-              "Dense model arbitration lost exact keyed bytes across a channel change within one interval");
-        check(finite_display&&display_points>1024&&display_points<=2*dense_points_per_interval&&
-              receiver.progress().last_present_signal&&receiver.progress().last_present_signal->past_last<*tail_start,
-              "Dense model arbitration displayed missing or non-payload constellation samples");
-    }
+    settings.seed=419;
+    check_spread_rejected(profile,settings);
 }
 
 void check_dense_marker_reentry() {
     const auto p=dense_acoustic_profile();
-    const auto waveform=render(p,2,419);
-    std::size_t intervals=0;
-    fast::Transmitter tx(p,[&](auto bits) {
-        if(intervals>=waveform.bits.size())return false;
-        std::ranges::copy(waveform.bits[intervals++],bits.begin());
-        return true;
-    });
-    fast::SimulationSettings s;
-    s.seed=419;
-    s.spread_evolution=fast::SpreadEvolution::gaussian;
-    s.delay_ms=7.;
-    s.doppler_hz=30.;
-    s.noise_dbm_hz.reset();
-    fast::SimulationChannel ch(p,s,[&](auto pcm){return tx.read_analytic(pcm);});
+    fast::SimulationSettings settings;
+    settings.delay_ms=7.;
+    settings.doppler_hz=30.;
+    settings.spread_evolution=fast::SpreadEvolution::gaussian;
+    settings.seed=419;
+    check_spread_rejected(p,settings);
     const auto first=static_cast<std::uint64_t>(p.sample_rate/p.symbol_rate*
         (fast::preamble_symbols(p)+fast::interval_symbols(p)));
+    std::array<float,2053> block{};
+
+    // Borrowed timing is only a proposal. Restore the positive clean-channel
+    // control without applying any delayed path or Doppler spread.
+    fast::validate_waveform_assumptions(p,{});
+    const auto waveform=render(p,2,419);
     constexpr std::size_t hint_tick=144000;
     std::size_t emitted=0,known=0,errors=0;
     bool timing_verified=false;
@@ -813,9 +694,10 @@ void check_dense_marker_reentry() {
     };
     DenseAcousticReceiver receiver(p,{}, {},{}, {},fast::ChannelBounds{300.,100.,22.},std::move(observers));
     std::size_t consumed=0;
-    std::array<float,2053> block{};
-    while(const auto n=ch.read(std::span(block).first(consumed<hint_tick?
-        std::min(hint_tick-consumed,block.size()):block.size()))) {
+    while(consumed<waveform.pcm.size()) {
+        const auto limit=consumed<hint_tick?hint_tick:waveform.pcm.size();
+        const auto n=std::min(block.size(),limit-consumed);
+        std::ranges::copy(std::span(waveform.pcm).subspan(consumed,n),block.begin());
         if(consumed<hint_tick&&consumed+n==hint_tick) {
             std::ranges::fill(std::span(block).first(n),0.F);
             check(receiver.consume(std::span(block).first(n))==n&&!receiver.progress().acquired,
@@ -830,10 +712,16 @@ void check_dense_marker_reentry() {
         if(emitted)break;
         check(used==n,"Dense marker reentry stopped before an observed resumed interval");
     }
+    // The final centered tile needs observations beyond the transmitter's
+    // pulse tail. Supply 12 ms of actual quiet for that lookahead; transport
+    // EOF supplies no samples and cannot complete either the tile or message.
+    std::vector<float> lookahead(static_cast<std::size_t>(std::ceil(.012*p.sample_rate)));
+    check(receiver.consume(lookahead)==lookahead.size()&&!receiver.progress().physical_complete,
+        "Dense marker reentry confused its short observation tail with physical completion");
     receiver.finish();
     std::cout<<"dense_reentry_authorized="<<timing_verified<<" known="<<known<<" errors="<<errors<<'\n';
     check(timing_verified&&emitted==1&&known>1900&&errors<70,
-        "Dense model did not independently resolve the adopted marker's delayed path and resume evidence");
+        "Dense model did not verify the clean adopted marker and recover its original-ordinal payload");
 
     DenseReceiverObservers control;
     control.interval=[](const DenseIntervalReceipt& receipt) {
@@ -939,12 +827,14 @@ void check_noisy_tail(bool resume,bool short_echo=false) {
     check(profile.constellation==4 && profile.code_rate==fast::CodeRate::half &&
           profile.pilot_spacing_symbols==16 && fast::ssb_capacity_framing(profile),
           "Noisy-tail fixture requires the canonical dense-pilot SSB format");
+    if(short_echo) {
+        fast::SimulationSettings settings;
+        settings.delay_ms=1000.*std::round(profile.sample_rate/profile.symbol_rate)/profile.sample_rate;
+        check_spread_rejected(profile,settings);
+        return;
+    }
     const std::size_t count=resume?9:1;
     auto [source,waveform]=render(profile,count,4109);
-    if(short_echo)
-        // A one-symbol physical echo exercises the selected local multipath
-        // model. Neither the delay nor the noise level is given to reception.
-        waveform=one_symbol_echo(waveform,profile);
     const auto tail_samples=fast::end_silence_samples(profile);
     std::vector<float> tail(static_cast<std::size_t>(tail_samples));
     const auto short_noise_samples=static_cast<std::size_t>(profile.sample_rate*11/2);
@@ -954,10 +844,9 @@ void check_noisy_tail(bool resume,bool short_echo=false) {
             std::ceil(6.4/profile.rolloff)+24;
         const auto gap_start=static_cast<std::size_t>(boundary*profile.sample_rate/profile.symbol_rate);
         const auto gap=std::span(waveform).subspan(gap_start,short_noise_samples);
-        peak=short_echo?low_level_noise(gap,547):colored_interference(gap,profile,547);
+        peak=colored_interference(gap,profile,547);
     }
-    if(short_echo)peak=std::max(peak,low_level_noise(tail,613));
-    else if(!resume)peak=colored_interference(tail,profile,547);
+    if(!resume)peak=colored_interference(tail,profile,547);
     check(peak<.999,"Noisy-tail fixture exceeded the PCM range");
 
     const auto geometry=make_ssb_frontend_geometry(profile.sample_rate,profile.carrier_hz);
@@ -969,7 +858,7 @@ void check_noisy_tail(bool resume,bool short_echo=false) {
             check(!feedback&&received.size()<count,"Noise became a phantom source interval");
             std::ranges::copy(interval,received.emplace_back().begin());
             return {};
-        },{},short_echo?SsbReceiverModelPolicy::validate_local_fir:SsbReceiverModelPolicy::sparse_delay_doppler);
+        },{},SsbReceiverModelPolicy::sparse_delay_doppler);
     const auto feed=[&](std::span<const float> pcm,bool allow_end) {
         constexpr std::size_t chunk=1023;
         for(std::size_t offset=0;offset<pcm.size() && !receiver.progress().physical_complete;offset+=chunk) {
@@ -989,20 +878,10 @@ void check_noisy_tail(bool resume,bool short_echo=false) {
     std::cout<<"noisy_resume="<<resume<<" short_echo="<<short_echo<<" clipped_start="<<crop<<" interference_peak="<<peak
              <<" intervals="<<received.size()<<" erasures="<<receiver.progress().erased_intervals
              <<" tail_origin="<<tail_origin<<" completion_tick="<<completion.value_or(0)<<std::endl;
-    if(short_echo) {
-        const auto& model=receiver.model_progress();
-        std::cout<<"local_fir="<<(model.selected==SsbReceiverModel::local_fir)
-                 <<" eligible="<<model.local_eligible<<" tested="<<model.local_tested
-                 <<" g3="<<model.local_admission_nmse.value_or(-1.)
-                 <<" g7="<<model.local_prospective_nmse.value_or(-1.)<<'\n';
-    }
     print_quiet(receiver);
     receiver.finish();
     check(completion && *completion>=tail_origin+6ULL*profile.sample_rate,
           "Noisy-tail receiver lacked six seconds of physical quiet after the transmitted waveform");
-    if(short_echo)check(receiver.model_progress().selected==SsbReceiverModel::local_fir &&
-          receiver.quiet_progress().low_power_calibrated_units,
-          "Short-echo tail did not exercise the independently calibrated local-FIR quiet route");
     check(received.size()==count,"Noisy-tail receiver omitted an interval or committed trailing noise");
     if(resume)check(receiver.progress().erased_intervals>=1,"The 5.5-second disturbance lost its timed holes");
     for(std::size_t i=0;i<source.back().size();++i)
@@ -1012,7 +891,14 @@ void check_noisy_tail(bool resume,bool short_echo=false) {
 
 void check_weak_terminal_interval() {
     const auto profile=fast::capacity_profile(fast::Channel::ssb);
-    auto [source,transmitted]=render(profile,2,4109);
+    fast::SimulationSettings settings;
+    settings.delay_ms=1000.*std::round(profile.sample_rate/profile.symbol_rate)/profile.sample_rate;
+    check_spread_rejected(profile,settings);
+
+    // The invalid diffuse echo is tested above without generating samples.
+    // Keep the independent terminal-presence contract on an effects-Off link.
+    fast::validate_waveform_assumptions(profile,{});
+    auto [source,waveform]=render(profile,2,4109);
     const auto boundary=fast::preamble_symbols(profile)+fast::total_interval_symbols(profile,1);
     const auto radius=std::ceil(6.4/profile.rolloff);
     const auto center=boundary+radius-24.;
@@ -1020,9 +906,8 @@ void check_weak_terminal_interval() {
     const auto final_symbol=fast::preamble_symbols(profile)+fast::total_interval_symbols(profile,2);
     const auto fragment_center=final_symbol-3*(profile.pilot_spacing_symbols+fast::capacity_pilot_symbols)+radius;
     const auto fragment=static_cast<std::size_t>(fragment_center*profile.sample_rate/profile.symbol_rate);
-    std::ranges::fill(std::span(transmitted).subspan(fade,fragment-fade),0.F);
-    for(auto& sample:std::span(transmitted).subspan(fragment))sample*=.01F;
-    const auto waveform=one_symbol_echo(transmitted,profile);
+    std::ranges::fill(std::span(waveform).subspan(fade,fragment-fade),0.F);
+    for(auto& sample:std::span(waveform).subspan(fragment))sample*=.01F;
 
     std::vector<Soft> received;
     SsbAcquisitionRequest bounds{};
@@ -1052,8 +937,6 @@ void check_weak_terminal_interval() {
              <<" low_power_vetoes="<<quiet_state.low_power_coherent_veto_units
              <<" true_tail_origin="<<waveform.size()<<" completion_tick="<<completion.value_or(0)<<std::endl;
     receiver.finish();
-    check(receiver.model_progress().selected==SsbReceiverModel::local_fir && quiet_state.low_power_coherent_veto_units,
-          "Weak terminal control did not exercise the local-FIR coherent veto");
     check(received.size()==2 && state.erased_intervals==1 &&
           std::ranges::all_of(received.back(),[](float soft){return soft==0.F;}),
           "Weak physical presence failed to commit its timed erasure");
@@ -1069,6 +952,9 @@ int main(int argc,char** argv) {
             check_interior_hole();
             check_narrow_acoustic();
             check_narrow_acoustic_acquisition_grace();
+        } else if(argc==2 && std::string_view(argv[1])=="--tail-clock") {
+            check_encrypted_stream(-ssb_maximum_tracking_clock_ratio);
+            check_encrypted_stream(ssb_maximum_tracking_clock_ratio);
         } else if(argc==2 && std::string_view(argv[1])=="--noise-tail")check_noisy_tail(false);
         else if(argc==2 && std::string_view(argv[1])=="--noise-resume")check_noisy_tail(true);
         else if(argc==2 && std::string_view(argv[1])=="--low-power-tail")check_noisy_tail(false,true);

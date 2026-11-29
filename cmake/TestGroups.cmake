@@ -36,7 +36,13 @@ set(_aliases
   "gui_fast_loopback=test_gui_fast_live"
   "gui_fast_keygen=test_gui_fast_live"
   "fast_acoustic_short_convolutional=test_fast_acoustic_short_weak"
-  "fast_acoustic_dense_contract=test_fast_ssb_receiver" "fast_acoustic_dense_transitions=test_fast_ssb_receiver"
+  "fast_quiet_continuation_echo_rejected=test_fast_quiet_continuation_contract"
+  "fast_quiet_continuation_wide_declaration=test_fast_quiet_continuation_contract"
+  "fast_configuration_admission=test_fast_configuration_contract"
+  "fast_native_session_transport_contract=test_fast_native_session_rate_contract"
+  "fast_ssb_tail_clock=test_fast_ssb_receiver"
+  "fast_ssb_weak_terminal=test_fast_ssb_receiver"
+  "fast_acoustic_dense_contract=test_fast_ssb_receiver" "fast_acoustic_diffuse_rejection=test_fast_ssb_receiver"
   "fast_acoustic_dense_carrier_edges=test_fast_ssb_receiver"
   "fast_acoustic_dense_marker_clock=test_fast_ssb_receiver" "fast_acoustic_dense_marker_reentry=test_fast_ssb_receiver"
   "fast_acoustic_dense_recurring_epoch=test_fast_ssb_receiver"
@@ -77,6 +83,9 @@ foreach(_pure_triad triad_abbreviated triad_cases triad_gpu_diagnostics)
   set(_prerequisites_${_pure_triad} "")
 endforeach()
 set(_prerequisites_fast_manual_cases "")
+foreach(_fsk_case RANGE 0 6)
+  set(_prerequisites_fast_fsk_clean_${_fsk_case} test_fast_fsk_modem_contract)
+endforeach()
 foreach(_test IN LISTS _tests)
   get_property(_labels TEST ${_test} PROPERTY LABELS)
   if(_test MATCHES "^fast_" OR _test MATCHES "^gui_fast")
@@ -105,8 +114,6 @@ foreach(_test IN LISTS _tests)
     set(_dependencies test_${_test})
   elseif(_test MATCHES "^fast_acoustic_short_snr_")
     set(_dependencies test_fast_acoustic_short)
-  elseif(_test MATCHES "^fast_acoustic_short_joint_")
-    set(_dependencies fast_channel_probe)
   elseif(_test MATCHES "^build_" OR
       _test MATCHES "^(legacy_boundary|fast_boundary|vendored_lzma_source|gui_adapter_boundary|gui_boundary_regression|packaging_support|packaging_cxx_runtime|sdk_packaging|web_renderer|browser_audio|web_preview_client)$")
     set(_dependencies "")

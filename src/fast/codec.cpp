@@ -107,6 +107,9 @@ std::size_t capacity_info_bytes(const Profile& p) {
 }
 std::size_t capacity_data_bytes(const Profile& p) {return (capacity_info_bytes(p)&~std::size_t{1})-2*capacity_parity_symbols(p);}
 std::size_t systematic_bytes(const Profile& p) {return p.capacity_mode?capacity_data_bytes(p):k_bytes(p)*2;}
+std::size_t protected_area_bytes(const Profile& p) {
+    return systematic_bytes(p)-(source_bootstrap_framing(p)?32:0);
+}
 const char* domain(const Profile& p,const char* legacy,const char* capacity) {return p.capacity_mode?capacity:legacy;}
 struct Keys {
     Bytes authentication;
@@ -125,44 +128,50 @@ struct Keys {
     ~Keys() {OPENSSL_cleanse(authentication.data(),authentication.size());}
 };
 Bytes tag_input(const Profile& p,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-                std::span<const std::uint8_t> body) {
-    auto canonical=label(domain(p,"DataPump/fast/v1/serpent-aes-v4/group","DataPump/fast/capacity/v2/serpent-aes-v4/group"));append(canonical,profile_id(p));append(canonical,salt);
+                std::span<const std::uint8_t> body,SourceEncoding encoding=SourceEncoding::raw) {
+    auto canonical=label(source_bootstrap_framing(p)?"DataPump/fast/short-source/v1/serpent-aes-v4/group":
+        domain(p,"DataPump/fast/v1/serpent-aes-v4/group","DataPump/fast/capacity/v2/serpent-aes-v4/group"));
+    if(source_bootstrap_framing(p))append(canonical,label(encoding==SourceEncoding::xz?"/source/xz/v1":"/source/raw/v1"));
+    append(canonical,profile_id(p));append(canonical,salt);
     ordinal_bytes(canonical,ordinal);append(canonical,body);return canonical;
 }
 Bytes seal(const Profile& p,const Keys& keys,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-           std::span<const std::uint8_t> iv,std::span<const std::uint8_t> plain) {
+           std::span<const std::uint8_t> iv,std::span<const std::uint8_t> plain,SourceEncoding encoding=SourceEncoding::raw) {
     if(plain.size()!=ciphertext_bytes(p))throw Error("Invalid fixed fast plaintext width");
     Bytes systematic(iv.begin(),iv.end());append(systematic,keys.encryption->encrypt(plain,iv));
-    append(systematic,hmac(keys.authentication,tag_input(p,salt,ordinal,systematic)));
-    if(p.capacity_mode)systematic.resize(systematic_bytes(p));
+    append(systematic,hmac(keys.authentication,tag_input(p,salt,ordinal,systematic,encoding)));
+    if(p.capacity_mode)systematic.resize(protected_area_bytes(p));
     return systematic;
 }
 Bytes open(const Profile& p,const Keys& keys,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-           std::span<const std::uint8_t> systematic) {
-    if(systematic.size()!=systematic_bytes(p))throw Error("Invalid fixed fast systematic width");
+           std::span<const std::uint8_t> systematic,SourceEncoding encoding=SourceEncoding::raw) {
+    if(systematic.size()!=protected_area_bytes(p))throw Error("Invalid fixed fast systematic width");
     const auto body_size=16+ciphertext_bytes(p);
     if(std::any_of(systematic.begin()+static_cast<std::ptrdiff_t>(body_size+32),systematic.end(),[](auto b){return b!=0;}))
         throw CorruptCycle("Noncanonical capacity cipher alignment fill");
     auto body=systematic.first(body_size);
-    if(!same(systematic.subspan(body_size,32),hmac(keys.authentication,tag_input(p,salt,ordinal,body))))
+    if(!same(systematic.subspan(body_size,32),hmac(keys.authentication,tag_input(p,salt,ordinal,body,encoding))))
         throw CorruptCycle("Fast stream integrity failed");
     return keys.encryption->decrypt(body.subspan(16),body.first(16));
 }
 Bytes public_tag(const Profile& p,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-                 std::span<const std::uint8_t> plain) {
-    auto canonical=label(domain(p,"DataPump/fast/v1/public/group","DataPump/fast/capacity/v2/public/group"));append(canonical,profile_id(p));append(canonical,salt);
+                 std::span<const std::uint8_t> plain,SourceEncoding encoding=SourceEncoding::raw) {
+    auto canonical=label(source_bootstrap_framing(p)?"DataPump/fast/short-source/v1/public/group":
+        domain(p,"DataPump/fast/v1/public/group","DataPump/fast/capacity/v2/public/group"));
+    if(source_bootstrap_framing(p))append(canonical,label(encoding==SourceEncoding::xz?"/source/xz/v1":"/source/raw/v1"));
+    append(canonical,profile_id(p));append(canonical,salt);
     ordinal_bytes(canonical,ordinal);append(canonical,plain);return checksum(canonical);
 }
 Bytes public_seal(const Profile& p,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-                  std::span<const std::uint8_t> plain) {
+                  std::span<const std::uint8_t> plain,SourceEncoding encoding=SourceEncoding::raw) {
     if(plain.size()!=source_bytes_per_group(p,false))throw Error("Invalid fixed fast public source width");
-    Bytes systematic(plain.begin(),plain.end());append(systematic,public_tag(p,salt,ordinal,plain));return systematic;
+    Bytes systematic(plain.begin(),plain.end());append(systematic,public_tag(p,salt,ordinal,plain,encoding));return systematic;
 }
 Bytes public_open(const Profile& p,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-                  std::span<const std::uint8_t> systematic) {
-    if(systematic.size()!=systematic_bytes(p))throw Error("Invalid fixed fast public systematic width");
+                  std::span<const std::uint8_t> systematic,SourceEncoding encoding=SourceEncoding::raw) {
+    if(systematic.size()!=protected_area_bytes(p))throw Error("Invalid fixed fast public systematic width");
     const auto plain=systematic.first(systematic.size()-32);
-    if(!same(systematic.last(32),public_tag(p,salt,ordinal,plain)))throw CorruptCycle("Fast public stream checksum failed");
+    if(!same(systematic.last(32),public_tag(p,salt,ordinal,plain,encoding)))throw CorruptCycle("Fast public stream checksum failed");
     return Bytes(plain.begin(),plain.end());
 }
 Bytes bootstrap_tag(const Profile& p,const std::optional<Crypto>& crypto,std::span<const std::uint8_t> salt,
@@ -227,10 +236,10 @@ template<class Visitor>void whitening_bits(std::size_t count,std::uint64_t cycle
 const Bytes& capacity_rotations(const Profile& p) {
     validate(p);
     if(!p.capacity_mode||p.compact_convolutional)throw Error("Capacity LDPC interleave requires an LDPC capacity profile");
-    const auto depth=p.interleave_depth,bps=static_cast<unsigned>(std::countr_zero(p.constellation));
+    const auto depth=p.interleave_depth,bps=modulation_bits_per_symbol(p);
     struct Cached {std::once_flag once;Bytes rotations;};
-    // The finite frame/depth/QAM grid bounds this cache (under 15 MiB).
-    // Normal use initializes only the selected depth/QAM pair, before audio.
+    // The finite frame/depth/modulation grid bounds this cache (under 15 MiB).
+    // Normal use initializes only the selected depth/bit-width pair, before audio.
     static std::array<std::array<std::array<Cached,11>,16>,5> cache;
     const auto frame_slot=p.ldpc_frame_bits==64800?0:p.ldpc_frame_bits==16200?1:
         p.ldpc_frame_bits==648?2:p.ldpc_frame_bits==1296?3:4;
@@ -380,8 +389,8 @@ std::size_t capacity_parity_symbols(const Profile& p) {
     const auto symbols=capacity_info_bytes(p)/2;
     return 2*((3*symbols+2005)/2006);
 }
-std::size_t ciphertext_bytes(const Profile& p) { return p.capacity_mode?((capacity_data_bytes(p)-48)/16)*16:k_bytes(p)*2-48; }
-std::size_t source_bytes_per_group(const Profile& p,bool encrypted) {return encrypted?ciphertext_bytes(p):systematic_bytes(p)-32;}
+std::size_t ciphertext_bytes(const Profile& p) { return p.capacity_mode?((protected_area_bytes(p)-48)/16)*16:k_bytes(p)*2-48; }
+std::size_t source_bytes_per_group(const Profile& p,bool encrypted) {return encrypted?ciphertext_bytes(p):protected_area_bytes(p)-32;}
 std::size_t capacity_source_bytes_per_cycle(const Profile& p,bool encrypted) {
     if(!p.capacity_mode)throw Error("Capacity geometry requires capacity profile");
     return source_bytes_per_group(p,encrypted)-1;
@@ -517,7 +526,7 @@ TransmitEstimate estimate_transmission(const Profile& p,bool encrypted,std::uint
     validate(p);
     if(bytes>xz_size_bound(attachment::source_limit(256ULL*1024*1024)))throw Error("Fast encoded source exceeds local memory budget");
     const auto capacity=static_cast<std::uint64_t>(p.interleave_depth)*source_bytes_per_group(p,encrypted)*8;
-    const auto cycles=p.capacity_mode?2+bytes/capacity_source_bytes_per_cycle(p,encrypted):1+(9*(bytes+1)+capacity-1)/capacity;
+    const auto cycles=p.capacity_mode?(source_bootstrap_framing(p)?1:2)+bytes/capacity_source_bytes_per_cycle(p,encrypted):1+(9*(bytes+1)+capacity-1)/capacity;
     TransmitEstimate out;out.intervals=cycles*cycle_intervals(p);
     out.samples=transmission_samples(p,out.intervals)+end_silence_samples(p);
     out.seconds=static_cast<double>(out.samples)/p.sample_rate;
@@ -549,19 +558,25 @@ struct StreamEncoder::Impl {
     }
     void next_capacity_cycle() {
         Bytes systematic;std::uint64_t wire_ordinal=0;
-        if(bootstrap) {
+        if(bootstrap&&!source_bootstrap_framing(profile)) {
             systematic=salt;append(systematic,bootstrap_tag(profile,crypto,salt,source_encoding));
             systematic.resize(capacity_data_bytes(profile));bootstrap=false;
         } else {
             if(ordinal==std::numeric_limits<std::uint64_t>::max())throw Error("Fast cycle counter exhausted");
-            wire_ordinal=ordinal+1;
+            wire_ordinal=ordinal+(source_bootstrap_framing(profile)?0:1);
             Bytes area(source_bytes_per_group(profile,crypto.has_value()));
             for(std::size_t position=1;position<area.size();++position) {
                 if(!next_source_byte(area[position])) {
                     area[0]=1;area[position]=0x80;final_cycle=true;break;
                 }
             }
-            systematic=keys?seal(profile,*keys,salt,ordinal,random(16),area):public_seal(profile,salt,ordinal,area);
+            auto protected_area=keys?seal(profile,*keys,salt,ordinal,random(16),area,source_encoding):
+                public_seal(profile,salt,ordinal,area,source_encoding);
+            if(source_bootstrap_framing(profile)) {
+                systematic=bootstrap?salt:Bytes(32);
+                append(systematic,protected_area);
+                bootstrap=false;
+            } else systematic=std::move(protected_area);
             ++ordinal;OPENSSL_cleanse(area.data(),area.size());
         }
         wire=encode_capacity_wire(profile,systematic,wire_ordinal,true);
@@ -644,7 +659,7 @@ struct StreamDecoder::Impl {
         const auto groups=profile.capacity_mode?1U:profile.interleave_depth;
         const auto width=source_bytes_per_group(profile,crypto.has_value());
         const auto first_ordinal=ordinal;
-        if(!bootstrap) {
+        if(!bootstrap||source_bootstrap_framing(profile)) {
             if(groups>std::numeric_limits<std::uint64_t>::max()-ordinal)throw Error("Fast group counter exhausted");
             const auto bytes=static_cast<std::uint64_t>(groups)*width;
             // Charge every local fixed position, including rejected cycles, so
@@ -687,7 +702,7 @@ struct StreamDecoder::Impl {
             if(bootstrap)fail(error.what());
             soft.clear();return std::nullopt;
         }
-        if(bootstrap) {
+        if(bootstrap&&!source_bootstrap_framing(profile)) {
             salt.assign(systematic.begin(),systematic.begin()+32);
             if(!same(std::span(systematic).subspan(32,32),bootstrap_tag(profile,crypto,salt,source_encoding)) ||
                std::any_of(systematic.begin()+64,systematic.end(),[](auto b){return b!=0;})) {
@@ -698,20 +713,37 @@ struct StreamDecoder::Impl {
             bootstrap_received=true;
             stats.status=crypto?"Receiving authenticated fast areas":"Receiving checksummed fast areas (not authenticated)";
         }else {
+            if(bootstrap) {
+                salt.assign(systematic.begin(),systematic.begin()+32);
+                if(crypto)keys=std::make_unique<Keys>(profile,*crypto,salt);
+            }
             for(unsigned group=0;group<groups;++group) {
                 if(!group_errors[group].empty()) {reject(group_errors[group]);continue;}
                 const auto k=systematic_bytes(profile);
-                const auto body=std::span(systematic).subspan(group*k,k);
+                auto body=std::span(systematic).subspan(group*k,k);
                 const auto area_ordinal=first_ordinal+group;
                 try {
-                    auto area=keys?open(profile,*keys,salt,area_ordinal,body):public_open(profile,salt,area_ordinal,body);
+                    if(source_bootstrap_framing(profile)) {
+                        if(!bootstrap&&std::any_of(body.begin(),body.begin()+32,[](auto b){return b!=0;}))
+                            throw CorruptCycle("Noncanonical Fast source header fill");
+                        body=body.subspan(32);
+                    }
+                    auto area=keys?open(profile,*keys,salt,area_ordinal,body,source_encoding):
+                        public_open(profile,salt,area_ordinal,body,source_encoding);
                     if(area.size()!=width)throw Error("Invalid fixed fast source width");
                     std::copy(area.begin(),area.end(),plain.begin()+static_cast<std::ptrdiff_t>(area_ordinal*width));
                     valid_areas[static_cast<std::size_t>(area_ordinal)]=1;
                     stats.verified_bytes+=area.size();
                     if(crypto)++stats.authenticated_groups;else ++stats.checksum_groups;
                     OPENSSL_cleanse(area.data(),area.size());
-                }catch(const CorruptCycle& error) {reject(error.what());}
+                    if(bootstrap) {
+                        bootstrap_received=true;
+                        stats.status=crypto?"Receiving authenticated fast areas":"Receiving checksummed fast areas (not authenticated)";
+                    }
+                }catch(const CorruptCycle& error) {
+                    reject(error.what());
+                    if(bootstrap)fail(error.what());
+                }
             }
         }
         soft.clear();

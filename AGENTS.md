@@ -304,6 +304,12 @@ native and optional frontends. Preserve Fast and Legacy behavior under their
 [topic guidance](docs/README.md#other-maintained-components); do not infer their
 compatibility from Robust research.
 
+Fast Modem and Matrix Modem are independent implementations. Keep Fast core
+source in `src/fast/`, its public API in `include/datapump/fast/`, its research
+in `_ref/algorithms-fastModem/`, and its appraisals and experiment code in
+`_appraisal/algorithms-fastModem/`. Use shared primitives for common facilities
+such as audio and channel modeling.
+
 Before changing simulated channel paths, read the
 [Doppler/delay-spread guide](docs/channel-models.md) and preserve selected effects,
 continuous state, delayed tails, and explicit Off baselines. Before changing GPU

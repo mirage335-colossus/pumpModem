@@ -3,6 +3,7 @@
 #include "bitmap.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/audio_entropy.hpp"
+#include "datapump/resampler.hpp"
 #include "fixture_keyfile.hpp"
 #include "datapump/types.hpp"
 #include <algorithm>
@@ -81,7 +82,15 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
 }
 void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consume,
              std::stop_token stop,StreamFormatCallback format) {
-    if(format)format({rate,rate,rate*.49,4096});
+    // The fixture negotiates equal native/logical rates, for which the real
+    // fixed converter is identity. Publish its actual construction witness and
+    // process the samples through it, as the production capture adapter does.
+    Resampler converter(rate,rate);
+    if(format) {
+        StreamFormat value{rate,rate,rate*.49,4096+converter.workspace_bytes()};
+        value.capture_transport=converter.capture_transport();
+        format(value);
+    }
     std::uint32_t sample_state=0x6d2b79f5U;
     std::uint64_t idle_sample=0;
     while(!stop.stop_requested()) {
@@ -116,8 +125,12 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
                 }
             }}
         if(!block.empty()) {
-            if(!consume(block))break;
-            fixture::capture_samples+=block.size();
+            std::vector<float> converted(block.size());
+            const auto progress=converter.process(block,converted,false);
+            if(progress.consumed!=block.size()||progress.produced!=block.size())
+                throw Error("Fixture equal-rate capture changed its sample count");
+            if(!consume(converted))break;
+            fixture::capture_samples+=converted.size();
         }
         // Preserve real capture pacing: injecting eight times real-time audio
         // can overflow the production FIFO for reasons unrelated to the GUI.
@@ -184,6 +197,48 @@ void audio_reconfiguration() {
     check(!fixture::capture_overlap,"Fast reconfiguration opened audio before the old capture closed");
     controller.close();wait([&] {return controller.ready_to_close();},"Fast reconfigured capture did not close");
     check(fixture::capture_active==0,"Fast close acknowledged before capture release");
+}
+void deselect_during_fsk_preflight_stops_monitor() {
+    using F=ui::Field;using C=ui::Command;
+    unsigned audio_handoffs=0;
+    fast_ui::Controller controller([&]{++audio_handoffs;return true;});
+    controller.select(F::fast_profile,"wire");
+    controller.select(F::fast_simulation,"loopback");
+    controller.select(F::fast_constellation,"4-6.25spacing_6.25rate-FSK");
+    controller.edit(F::fast_device,"fixture");controller.edit(F::fast_text,"fox");
+    const auto initial_opens=fixture::capture_opens.load();
+    controller.set_selected(true);
+    const auto wait=[&](auto predicate,const char* message) {
+        const auto deadline=std::chrono::steady_clock::now()+5s;
+        while(!predicate()) {
+            controller.poll();
+            if(std::chrono::steady_clock::now()>=deadline) {
+                const auto startup=controller.simulation_startup();
+                throw Error(std::string(message)+"; capture active="+
+                    std::to_string(fixture::capture_active.load())+" opens="+
+                    std::to_string(fixture::capture_opens.load())+" (initial="+
+                    std::to_string(initial_opens)+"); controller active="+
+                    std::to_string(controller.active())+"; transmit enabled="+
+                    std::to_string(controller.enabled(C::fast_transmit))+"; listen enabled="+
+                    std::to_string(controller.enabled(C::fast_listen))+"; startup error="+
+                    startup.error+"; status="+controller.field(F::fast_status).text+
+                    "; diagnostics="+controller.field(F::fast_diagnostics).text);
+            }
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    wait([&]{return fixture::capture_active==1&&fixture::capture_opens>initial_opens&&controller.active();},
+        "Fast loopback profile did not establish its idle monitor before preflight");
+    const auto handoffs_before=audio_handoffs;
+    controller.activate(C::fast_transmit);
+    check(controller.active()&&fixture::capture_active==1&&audio_handoffs==handoffs_before,
+        "FSK preflight did not preserve the current monitor before audio handoff");
+    controller.set_selected(false);
+    wait([&]{return fixture::capture_active==0&&!controller.active();},
+        "Deselecting Fast during FSK preflight did not stop the idle monitor and stale request");
+    check(audio_handoffs==handoffs_before&&!fixture::capture_overlap,
+        "Deselecting during FSK preflight acquired a new audio owner or overlapped capture");
+    controller.close();
 }
 std::string path_text(const std::filesystem::path& path) {
     const auto utf8=path.u8string();return {utf8.begin(),utf8.end()};
@@ -597,6 +652,7 @@ void application_loopback() {
     struct Reset {~Reset(){fixture::loopback_audio=false;}} reset;
     Application app(Launch{});
     app.enable_service_completions(true);
+    app.toggle(F::developer_mode,true);
     app.edit(F::fast_device,"fixture");
     app.start();
     const auto pump=[&] {app.tick();std::this_thread::sleep_for(5ms);};
@@ -722,7 +778,6 @@ void application_loopback() {
     app.select(F::fast_sim_shift_hz,"30000000");
     check(app.field(F::fast_sim_shift_hz).text=="30000000"&&app.enabled(C::fast_transmit),
           "A valid receiver declaration did not admit its monitor handoff");
-    app.select(F::fast_sim_margin,"3");
     app.select(F::fast_sim_shift_hz,"5800000000");
     const auto rejected_audio_band=[&] {
         const auto& error=app.field(F::fast_sim_status).text;
@@ -755,8 +810,29 @@ void application_loopback() {
                     app.bitmap(waterfall).title.find("Live RX")!=std::string::npos;},
          "Fast plots stopped advancing when switching Application tabs",10s);
 
-    // An offered manual waveform may be individually valid but unsupported
-    // by the current receiver declaration. It must not discard valid capture.
+    // Additional synthetic AM has no qualified fading model. Apply that
+    // rejection first so the later Gaussian-spread edit cannot queue a valid
+    // intermediate Auto preset; the admitted monitor must remain untouched.
+    const auto spread_opens=fixture::capture_opens.load();
+    const auto spread_samples=fixture::capture_samples.load();
+    app.select_page(ui::Page::fast_simulation);
+    app.select(F::fast_sim_selective,"each-65");
+    app.select(F::fast_sim_spread,"ft8-disturbed");
+    const auto spread_error=app.field(F::fast_sim_status).text;
+    check(spread_error.starts_with("Fast diffuse channel selective amplitude modulation needs "),
+          "Unsupported synthetic fading did not retain the native Auto diagnostic");
+    app.select_page(ui::Page::console);
+    wait([&]{return fixture::capture_active==1&&fixture::capture_opens==spread_opens&&
+                    fixture::capture_samples>spread_samples&&
+                    app.field(F::fast_sim_status).text==spread_error;},
+         "Unsupported fading settings started a receiver or discarded the admitted capture",5s);
+    check_monitor(fixture::capture_active==1&&fixture::capture_opens==spread_opens&&!fixture::capture_overlap&&
+          !app.enabled(C::fast_transmit)&&!app.enabled(C::fast_listen),
+          "Unsupported fading settings did not preserve the active receiver and block new starts",spread_opens);
+
+    // A manually selected rate remains a draft while the declared spread is
+    // invalid; clearing spread admits the draft and each receiver restart is
+    // allowed to complete before the next declaration change.
     const auto valid_snr=app.field(F::fast_expected_snr).selected;
     const auto waveform_opens=fixture::capture_opens.load();
     const auto waveform_samples=fixture::capture_samples.load();
@@ -766,24 +842,34 @@ void application_loopback() {
     app.select(F::fast_symbol_rate,"sc:125");
     check_monitor(app.field(F::fast_symbol_rate).selected=="sc:125"&&
           app.field(F::fast_expected_snr).selected=="manual"&&
-          app.field(F::fast_status).text.starts_with("Fast receiver assumptions exceed ")&&
+          app.field(F::fast_status).text.starts_with("Fast QAM and OFDM are not qualified for a diffuse channel")&&
           !app.enabled(C::fast_transmit)&&!app.enabled(C::fast_listen),
           "Unsupported manual timing did not retain its draft and block new starts",waveform_opens);
     app.select_page(ui::Page::console);
     wait([&]{return fixture::capture_samples>waveform_samples&&app.bitmap(waterfall).revision>waveform_plot;},
          "Unsupported manual timing stopped existing PCM or waterfall updates",3s);
     check_monitor(fixture::capture_active==1&&fixture::capture_opens==waveform_opens&&!fixture::capture_overlap,
-          "Unsupported manual timing discarded or reopened the valid monitor",waveform_opens);
+          "Invalid spread/rate drafts discarded or reopened the valid monitor",waveform_opens);
+    app.select_page(ui::Page::fast_simulation);
+    app.select(F::fast_sim_spread,"none");
+    app.select(F::fast_sim_selective,"off");
+    app.select_page(ui::Page::console);
+    const auto clean_rate_samples=fixture::capture_samples.load();
+    wait([&]{return fixture::capture_active==1&&fixture::capture_opens==waveform_opens+1&&
+                    fixture::capture_samples>clean_rate_samples;},
+         "Clearing invalid spread did not restart the admitted manual-rate receiver",5s);
     app.select(F::fast_expected_snr,valid_snr);
     check(app.enabled(C::fast_transmit)&&app.field(F::fast_symbol_rate).selected=="auto",
           "Restoring automatic timing did not re-enable transfers");
-    wait([&]{return fixture::capture_active==1&&fixture::capture_opens==waveform_opens+1&&
-                    app.bitmap(waterfall).title.find("Live RX")!=std::string::npos;},
-         "Restoring automatic timing did not restart the validated receiver",5s);
+    const auto auto_restore_samples=fixture::capture_samples.load();
+    wait([&]{return fixture::capture_active==1&&fixture::capture_opens==waveform_opens+2&&
+                    fixture::capture_samples>auto_restore_samples;},
+         "Restoring automatic timing did not complete its receiver handoff",5s);
     app.toggle(F::developer_mode,false);
 
     // A second transmission gets its own unique row, without replaying the
     // terminal snapshot or replacing the previous received selection.
+    app.toggle(F::developer_mode,true);
     app.select_page(ui::Page::fast_simulation);
     app.select(F::fast_simulation,"loopback");
     app.select_page(ui::Page::console);
@@ -938,7 +1024,7 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--keygen-staging") {generated_key_preserves_capture();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--loopback") {application_loopback();return 0;}
         check(argc==1,"Unknown Fast GUI live test selector");
-        audio_reconfiguration();continuous_console();completion_between_polls();
+        audio_reconfiguration();deselect_during_fsk_preflight_stops_monitor();continuous_console();completion_between_polls();
         incomplete_history_reason();
         // Exercise the ordinary controller/session path for cable and both
         // separate acoustic profiles, including their startup, coding cycle

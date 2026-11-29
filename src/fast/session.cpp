@@ -3,16 +3,22 @@
 #include "datapump/execution.hpp"
 #include "receive_pcm_queue.hpp"
 #include "session_state.hpp"
+#include "fsk_compatibility.hpp"
 #include "telemetry.hpp"
+#include "../audio_rates.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/compression.hpp"
 #include "datapump/fast/attachment.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/audio.hpp"
+#include "datapump/resampler.hpp"
 #include <openssl/evp.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <cmath>
+#include <limits>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -59,39 +65,87 @@ bool received_text_matches(const ReceivedFile& file,std::string_view text) {
     }
     return std::ranges::equal(std::as_bytes(file.bytes()),std::as_bytes(std::span(text)));
 }
+std::uint32_t fsk_audio_rate_floor(const Profile& profile) {
+    const auto floor=std::max(fsk_public_minimum_hardware_rate,profile.fsk_minimum_hardware_rate);
+    if(floor>192000)throw Error("Fast FSK native capture rate hint exceeds the supported 192000 Hz maximum");
+    return floor;
+}
 void check_settings(const Settings& s) {
-    if(s.receiver_assumptions)validate_receiver_assumptions(s.profile,*s.receiver_assumptions);
-    if(s.simulation)validate(s.profile,*s.simulation);
+    if(s.profile.modulation==ModulationFamily::fsk)(void)fsk_audio_rate_floor(s.profile);
+    if(s.simulation)(void)receiver_assumptions_for_effects(s.profile,*s.simulation,s.receiver_assumptions);
     else {
-        validate(s.profile);
+        validate_receiver_assumptions(s.profile,s.receiver_assumptions.value_or(ChannelAssumptions{}));
         audio::validate_options({s.transmit_gain,s.exclusive});
         if(s.device.empty())throw Error("Select a fast audio device");
     }
     if(s.quota_bytes<65536||s.quota_bytes>256ULL*1024*1024)
         throw Error("Fast storage quota must be 64 KiB..256 MiB");
 }
-void check_format(const Settings& s,const audio::StreamFormat& f) {
+void check_format(const Settings& s,const audio::StreamFormat& f,bool native_capture=false) {
     const auto high=occupied_upper_hz(s.profile);
     if(high>f.usable_passband_hz)throw Error("Fast waveform exceeds this audio device's usable passband");
+    if(s.profile.modulation==ModulationFamily::fsk) {
+        const auto floor=fsk_audio_rate_floor(s.profile);
+        const auto rates=audio::detail::rate_candidates(s.profile.sample_rate,floor);
+        const bool rate_ok=std::ranges::find(rates,f.hardware_rate)!=rates.end()&&
+            (!native_capture||f.hardware_rate<=192000);
+        if(!rate_ok || (native_capture?(f.logical_rate!=f.hardware_rate):(f.logical_rate!=s.profile.sample_rate)))
+            throw Error("Fast FSK audio endpoint format is unavailable under the 44100 Hz public minimum and qualified input-filter requirement");
+    }
 }
-Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry& telemetry,std::stop_token stop) {
+Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry& telemetry,std::stop_token stop,
+                       std::optional<NativeReceiverInput> native_input={}) {
     return Receiver(settings.profile,[&decoder](std::span<const float> interval,bool feedback) {
             return decoder.push_interval(interval,feedback);
         },[&telemetry](std::complex<float> symbol) noexcept {telemetry.record_symbol(symbol);},
-        [&telemetry](std::complex<float> input) noexcept {telemetry.record_input(input);},stop,settings.receiver_assumptions);
+        [&telemetry](std::complex<float> input) noexcept {telemetry.record_input(input);},stop,settings.receiver_assumptions,
+        std::move(native_input));
 }
-std::string_view cable_failure(detail::CableEnd end) noexcept {
+std::string_view cable_failure(detail::CableEnd end,bool fsk=false) noexcept {
     switch(end) {
     case detail::CableEnd::capture_eof:return "capture ended before reception completed";
     case detail::CableEnd::capture_timeout:return "audio input supplied no usable capture before the startup limit";
     case detail::CableEnd::playback_eof:return "playback ended before supplying the selected source";
     case detail::CableEnd::no_completion:return "no complete message after playback and the receive tail";
-    case detail::CableEnd::audio_limit:return "75-second audio limit reached";
-    case detail::CableEnd::wall_limit:return "110-second time limit reached";
+    case detail::CableEnd::audio_limit:return fsk?"source-derived FSK audio limit reached":"75-second audio limit reached";
+    case detail::CableEnd::wall_limit:return fsk?"source-derived FSK time limit reached":"110-second time limit reached";
     case detail::CableEnd::cancelled:return "cancelled";
     default:return "the receiver did not establish completion";
     }
 }
+}
+LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effects,const TransmitEstimate& estimate) {
+    validate(p,effects,ChannelPurpose::live_playback);
+    const auto preroll=detail::cable_capture_preroll(p.sample_rate);
+    const auto seconds=static_cast<double>(estimate.samples)/p.sample_rate;
+    if(p.modulation!=ModulationFamily::fsk) {
+        const auto limit=75ULL*p.sample_rate;
+        if(estimate.samples>limit-preroll)
+            throw Error("The selected Fast source and profile exceed the 75-second cable test audio limit");
+        return {limit,110.,seconds};
+    }
+    const auto hard_limit=1200ULL*p.sample_rate;
+    const auto too_long=[] {throw Error("The selected Fast FSK source and profile exceed the 1200-second loopback audio limit");};
+    if(estimate.samples>hard_limit)too_long();
+    const auto quiet=end_silence_samples(p);
+    if(estimate.samples<quiet)throw Error("Invalid local Fast FSK source estimate");
+    const auto requested=receiver_assumption_bounds(p,channel_assumptions(effects)).requested;
+    const auto clock=requested.clock_ppm*1e-6L;
+    if(!(clock>=0.&&clock<1.))throw Error("Invalid Fast loopback clock bound");
+    // Match the native channel's finite support, without rendering samples.
+    // The estimate already includes physical quiet; scale only its waveform.
+    const auto padding=effects.baseband_ppm>0.?
+        std::ceil(audio::Resampler::source_support_seconds(p.sample_rate,p.sample_rate,true)*p.sample_rate)+1.:0.;
+    const auto channel_tail=effects.delay_ms>0.?std::ceil(requested.delay_ms*.001L*p.sample_rate)+3.:0.;
+    const auto waveform=std::ceil((estimate.samples-quiet+padding)/(1.-clock));
+    // Reserve capture preroll, device opening, and the existing two-second
+    // post-playback grace. These are local bounds, never receiver completion.
+    const auto samples=waveform+channel_tail+quiet+preroll+7ULL*p.sample_rate+
+        audio::native_roundtrip_filter_halo_samples(p.sample_rate);
+    if(!std::isfinite(samples)||samples>hard_limit)too_long();
+    const auto audio_limit=static_cast<std::uint64_t>(std::ceil(samples));
+    const auto wall=std::min(1200.,std::ceil(20.+1.25*static_cast<double>(audio_limit)/p.sample_rate));
+    return {audio_limit,wall,seconds};
 }
 struct Session::Impl {
     mutable execution::Mutex mutex;
@@ -169,69 +223,128 @@ struct Session::Impl {
         });
     }
     void receive(std::stop_token stop,const Settings& s,std::uint64_t stream_id) {
-        Telemetry telemetry(s.profile,false,stream_id);
-        detail::CaptureTelemetry capture_display(s.profile,stream_id);
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz);
-        auto receiver=make_receiver(s,decoder,telemetry,stop);
-        detail::ReceivePcmQueue queue(detail::receive_pcm_capacity(s.profile));
-        update([&](auto& out) {
-            out.receiver_backend=receiver.backend_name();
-            out.capture_queue_capacity_samples=queue.capacity();
-            out.capture_queue_workspace_bytes=queue.workspace_bytes();
-        });
-        execution::Task display([&](std::stop_token display_stop) {
-            execution::Mutex wait_mutex;
-            execution::StopCondition condition;
-            std::unique_lock lock(wait_mutex);
-            while(!display_stop.stop_requested()) {
-                publish_capture(capture_display);
-                condition.wait_for(lock,display_stop,std::chrono::milliseconds(100),[]{return false;});
-            }
-        });
+        std::unique_ptr<Telemetry> telemetry;
+        std::unique_ptr<detail::CaptureTelemetry> capture_display;
+        std::unique_ptr<Receiver> receiver;
+        std::shared_ptr<detail::ReceivePcmQueue> queue;
+        std::atomic<bool> capture_callback_may_block=false;
+        execution::Mutex setup_mutex;
+        execution::StopCondition setup_ready;
+        bool capture_finished=false;
+        std::string setup_error;
         execution::Task capture([&](std::stop_token capture_stop) {
             try {
                 audio::Options options;
                 options.transmit_gain=s.transmit_gain;
                 options.exclusive=s.exclusive;
+                const bool native=s.profile.modulation==ModulationFamily::fsk;
+                if(native) {
+                    options.minimum_hardware_rate=fsk_audio_rate_floor(s.profile);
+                    options.maximum_hardware_rate=192000;
+                    options.capture_rate_mode=audio::CaptureRateMode::native;
+                }
                 options.capture_discontinuity=[&queue] {
                     constexpr auto reason="Fast capture discontinuity: missing sample time; transfer incomplete";
-                    queue.close(reason);
+                    if(queue)queue->close(reason);
                     throw Error(reason);
                 };
                 audio::capture(s.profile.sample_rate,s.device,[&](std::span<const float> samples) {
                     if(capture_stop.stop_requested() || stop.stop_requested())return false;
-                    capture_display.record_pcm(samples);
-                    return queue.push(samples);
+                    if(!queue)return false;
+                    capture_display->record_pcm(samples);
+                    return capture_callback_may_block.load(std::memory_order_acquire)?
+                        queue->push_wait(samples,capture_stop):queue->push(samples);
                 },capture_stop,[&](const auto& format) {
-                    try {check_format(s,format);}
-                    catch(const std::exception& error) {queue.close(error.what());throw;}
+                    try {
+                        if(receiver||capture_finished)
+                            throw Error("Fast audio provider reported capture format more than once");
+                        check_format(s,format,native);
+                        if(native&&
+                           (format.capture_transport.kind!=audio::CaptureTransportKind::fixed_nominal_audio||
+                            format.capture_transport.raw_rate!=format.hardware_rate||
+                            format.capture_transport.logical_rate!=format.hardware_rate||
+                            format.capture_transport.raw_zero!=0||format.capture_transport.logical_zero!=0))
+                            throw Error("Fast FSK capture requires qualified native-rate fixed input filtering");
+                        auto input_profile=s.profile;
+                        input_profile.sample_rate=format.logical_rate;
+                        auto prepared_telemetry=std::make_unique<Telemetry>(input_profile,false,stream_id);
+                        auto prepared_display=std::make_unique<detail::CaptureTelemetry>(input_profile,stream_id);
+                        std::optional<NativeReceiverInput> native_input;
+                        if(native)native_input=NativeReceiverInput{format.capture_transport};
+                        auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,stop,
+                            std::move(native_input)));
+                        auto prepared_queue=std::make_shared<detail::ReceivePcmQueue>(detail::receive_pcm_capacity(input_profile));
+                        capture_callback_may_block.store(format.capture_callback_may_block,std::memory_order_release);
+                        {
+                            std::lock_guard lock(setup_mutex);
+                            telemetry=std::move(prepared_telemetry);
+                            capture_display=std::move(prepared_display);
+                            receiver=std::move(prepared_receiver);
+                            queue=std::move(prepared_queue);
+                        }
+                        update([&](auto& out) {
+                            out.receiver_backend=receiver->backend_name();
+                            out.capture_queue_capacity_samples=queue->capacity();
+                            out.capture_queue_workspace_bytes=queue->workspace_bytes();
+                            out.capture_sample_rate=format.logical_rate;
+                        });
+                        setup_ready.notify_all();
+                    } catch(const std::exception& error) {
+                        if(queue)queue->close(error.what());
+                        throw;
+                    }
                 },std::move(options));
             } catch(const std::exception& e) {
-                if(!detail::expected_audio_cancellation(e,capture_stop))queue.close(e.what());
+                if(queue&&!detail::expected_audio_cancellation(e,capture_stop))queue->close(e.what());
+                else if(!queue&&!detail::expected_audio_cancellation(e,capture_stop))setup_error=e.what();
             }
-            queue.close();
+            if(queue)queue->close();
+            {
+                std::lock_guard lock(setup_mutex);
+                capture_finished=true;
+            }
+            setup_ready.notify_all();
         });
-        std::stop_callback cancel_capture(stop,[&]{capture.request_stop();});
+        std::stop_callback cancel_capture(stop,[&]{capture.request_stop();setup_ready.notify_all();});
+        {
+            std::unique_lock lock(setup_mutex);
+            setup_ready.wait(lock,stop,[&]{return receiver||capture_finished;});
+        }
+        if(!receiver) {
+            capture.request_stop();capture.join();
+            if(!stop.stop_requested())throw Error(setup_error.empty()?"Fast audio capture ended before a usable format was available":setup_error);
+            return;
+        }
+        execution::Task display([&](std::stop_token display_stop) {
+            execution::Mutex wait_mutex;
+            execution::StopCondition condition;
+            std::unique_lock lock(wait_mutex);
+            while(!display_stop.stop_requested()) {
+                publish_capture(*capture_display);
+                condition.wait_for(lock,display_stop,std::chrono::milliseconds(100),[]{return false;});
+            }
+        });
         std::array<float,4096> block{};
         while(!stop.stop_requested()) {
             execution::checkpoint();
-            const auto count=queue.pop(block,stop);
+            const auto count=queue->pop(block,stop);
             if(!count)break;
             const auto samples=std::span<const float>(block).first(count);
-            const auto consumed=receiver.consume(samples);
-            observe_receive(samples.first(consumed),receiver,decoder,telemetry,nullptr,0,&capture_display);
-            if(receiver.progress().physical_complete)break;
+            const auto consumed=receiver->consume(samples);
+            observe_receive(samples.first(consumed),*receiver,decoder,*telemetry,nullptr,0,capture_display.get());
+            if(receiver->progress().physical_complete)break;
         }
         capture.request_stop();capture.join();
         display.request_stop();display.join();
-        publish_capture(capture_display);
-        const auto captured=queue.status();
+        publish_capture(*capture_display);
+        const auto captured=queue->status();
         update([&](auto& out){out.peak_capture_backlog_samples=captured.peak_samples;});
         if(!stop.stop_requested()) {
             if(captured.overflow)throw Error("Fast capture overrun: missing sample time; transfer incomplete");
             if(!captured.error.empty())throw Error(captured.error);
         }
-        finish_receive(stop,receiver,decoder);
+        finish_receive(stop,*receiver,decoder);
     }
     void simulate(std::stop_token stop, const Settings& s, Transmitter& transmitter,
                   Telemetry& telemetry, std::uint64_t estimated_samples) {
@@ -253,7 +366,7 @@ struct Session::Impl {
             if(receiver.progress().physical_complete) {
                 // Source/channel state can invalidate a simulation result, but
                 // only the receiver's scored absence can complete it.
-                if(receiver.uses_delay_doppler()) {
+                if(receiver.uses_delay_doppler()||ssb_capacity_framing(s.profile)) {
                     const auto end=receiver.physical_completion_input_tick();
                     const auto start=channel.report().quiet_start_sample;
                     early_completion=!end || !start || *end<*start || *end-*start<6ULL*s.profile.sample_rate;
@@ -264,23 +377,37 @@ struct Session::Impl {
         finish_receive(stop,receiver,decoder,early_completion);
     }
     void loopback(std::stop_token stop,const Settings& s,const SimulationSettings& effects,std::uint64_t stream_id,
-                  const std::filesystem::path& path,const std::optional<std::string>& text) {
-        const auto deadline=Clock::now()+std::chrono::seconds(110);
-        const auto audio_limit=75ULL*s.profile.sample_rate;
+                  const std::filesystem::path& path,const std::optional<std::string>& text,
+                  const std::optional<LoopbackBudget>& requested_budget) {
+        const bool fsk=s.profile.modulation==ModulationFamily::fsk;
+        const auto operation_start=started;
+        const auto hard_wall_seconds=fsk?1200:110;
+        const auto requested_wall=requested_budget?
+            std::min(static_cast<double>(hard_wall_seconds),requested_budget->wall_limit_seconds):hard_wall_seconds;
+        auto preparation_deadline=operation_start+
+            std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(requested_wall));
+        if(requested_budget&&requested_budget->deadline!=Clock::time_point{})
+            preparation_deadline=std::min(preparation_deadline,requested_budget->deadline);
+        const auto preparation_wall=std::chrono::duration<double>(preparation_deadline-operation_start).count();
+        if(Clock::now()>=preparation_deadline)
+            throw Error("The Fast loopback preflight budget expired before source preparation");
         std::stop_source receiver_stop;
         std::stop_callback cancel_receiver(stop,[&]{receiver_stop.request_stop();});
         const auto token=receiver_stop.get_token();
         // Preparation and receiver construction precede the audio watchdog.
         // Cover them with the same transaction deadline and cancellation token.
-        execution::Task preparation_guard([&](std::stop_token guard_stop) {
-            execution::Mutex wait_mutex;execution::StopCondition condition;
-            std::unique_lock lock(wait_mutex);
-            while(!guard_stop.stop_requested()&&Clock::now()<deadline) {
-                condition.wait_until(lock,guard_stop,std::min(deadline,Clock::now()+std::chrono::milliseconds(100)),[]{return false;});
-                if(!guard_stop.stop_requested())update([](auto&){});
-            }
-            if(!guard_stop.stop_requested())receiver_stop.request_stop();
-        });
+        const auto start_preparation_guard=[&](Clock::time_point limit) {
+            return execution::Task([&,limit](std::stop_token guard_stop) {
+                execution::Mutex wait_mutex;execution::StopCondition condition;
+                std::unique_lock lock(wait_mutex);
+                while(!guard_stop.stop_requested()&&Clock::now()<limit) {
+                    condition.wait_until(lock,guard_stop,std::min(limit,Clock::now()+std::chrono::milliseconds(100)),[]{return false;});
+                    if(!guard_stop.stop_requested())update([](auto&){});
+                }
+                if(!guard_stop.stop_requested())receiver_stop.request_stop();
+            });
+        };
+        auto preparation_guard=start_preparation_guard(preparation_deadline);
         std::string filename;
         SourceHash expected_hash{};
         PreparedXzSource input;
@@ -290,7 +417,8 @@ struct Session::Impl {
             auto source=checked_file_source(path,s.quota_bytes);
             SourceDigest digest;
             input=prepare_xz_attachment([&](std::span<std::uint8_t> output) {
-                if(Clock::now()>=deadline)throw Error("110-second cable test time limit reached during source preparation");
+                if(Clock::now()>=preparation_deadline)
+                    throw Error(std::to_string(static_cast<unsigned>(preparation_wall))+"-second cable test time limit reached during source preparation");
                 const auto count=source(output);
                 digest.append(output.first(count));
                 return count;
@@ -300,8 +428,27 @@ struct Session::Impl {
         if(!input.source_bytes)throw Error("Choose nonempty Fast cable test text or file content");
         const auto source_bytes=input.source_bytes;
         const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size());
-        if(estimate.samples>audio_limit-detail::cable_capture_preroll(s.profile.sample_rate))
-            throw Error("The selected Fast source and profile exceed the 75-second cable test audio limit");
+        auto budget=loopback_budget(s.profile,effects,estimate);
+        if(requested_budget) {
+            if(budget.audio_limit_samples>requested_budget->audio_limit_samples)
+                throw Error("The selected Fast source exceeds its preflight loopback audio budget");
+            budget.audio_limit_samples=std::min(budget.audio_limit_samples,requested_budget->audio_limit_samples);
+            budget.wall_limit_seconds=std::min(budget.wall_limit_seconds,requested_budget->wall_limit_seconds);
+        }
+        const auto audio_limit=budget.audio_limit_samples;
+        auto deadline=operation_start+
+            std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(budget.wall_limit_seconds));
+        if(requested_budget&&requested_budget->deadline!=Clock::time_point{})
+            deadline=std::min(deadline,requested_budget->deadline);
+        budget.wall_limit_seconds=std::chrono::duration<double>(deadline-operation_start).count();
+        update([&](auto& out) {
+            out.loopback_audio_limit_seconds=static_cast<double>(audio_limit)/s.profile.sample_rate;
+            out.loopback_wall_limit_seconds=budget.wall_limit_seconds;
+        });
+        preparation_guard.request_stop();preparation_guard.join();
+        if(Clock::now()>=deadline)
+            throw Error("Fast loopback time limit reached during source preparation");
+        preparation_guard=start_preparation_guard(deadline);
         StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz);
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             return !token.stop_requested() && encoder.next_interval(bits);
@@ -309,28 +456,27 @@ struct Session::Impl {
         SimulationChannel channel(s.profile,effects,[&](std::span<std::complex<float>> output) {
             return token.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
         },ChannelPurpose::live_playback);
-        Telemetry telemetry(s.profile,false,stream_id);
-        detail::CaptureTelemetry capture_display(s.profile,stream_id,detail::cable_capture_preroll(s.profile.sample_rate));
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz);
-        auto receiver=make_receiver(s,decoder,telemetry,token);
+        std::unique_ptr<Telemetry> telemetry;
+        std::unique_ptr<detail::CaptureTelemetry> capture_display;
+        std::atomic<detail::CaptureTelemetry*> capture_display_ptr=nullptr;
+        std::unique_ptr<Receiver> receiver;
         execution::Mutex report_mutex;
         auto published=channel.report();
         update([&](auto& out) {
             out.estimated_seconds=estimate.seconds;
             out.loopback_stage="Opening audio input";
-            out.receiver_backend=receiver.backend_name();
-            out.capture_queue_capacity_samples=detail::receive_pcm_capacity(s.profile);
         });
-        const detail::CableOptions options{s.profile,s.device,s.device,audio::output_channels(s.mono,s.channel_mode),
+        detail::CableOptions options{s.profile,s.device,s.device,audio::output_channels(s.mono,s.channel_mode),
             s.transmit_gain,detail::cable_upper_hz(s.profile,published),s.exclusive,audio_limit,deadline};
         detail::CableCallbacks callbacks;
         bool early_completion=false;
         bool acquired=false;
         callbacks.capture_observer=[&](std::span<const float> pcm) {
-            capture_display.record_pcm(pcm);
+            if(auto* display=capture_display_ptr.load(std::memory_order_acquire))display->record_pcm(pcm);
             return true;
         };
-        callbacks.publish_display=[&]{publish_capture(capture_display);};
+        callbacks.publish_display=[&]{if(auto* display=capture_display_ptr.load(std::memory_order_acquire))publish_capture(*display);};
         callbacks.publish_progress=[&](const detail::CableProgress& progress) {
             update([&](auto& out) {
                 switch(progress.phase) {
@@ -342,6 +488,27 @@ struct Session::Impl {
                 }
                 out.transmitted_samples=progress.transmitted_samples;
                 out.captured_samples=progress.captured_samples;
+                if(progress.capture_sample_rate)out.capture_sample_rate=progress.capture_sample_rate;
+            });
+        };
+        callbacks.capture_ready=[&](const audio::StreamFormat& format) {
+            auto input_profile=s.profile;
+            input_profile.sample_rate=format.logical_rate;
+            auto prepared_telemetry=std::make_unique<Telemetry>(input_profile,false,stream_id);
+            auto prepared_display=std::make_unique<detail::CaptureTelemetry>(input_profile,stream_id,
+                detail::cable_capture_preroll(format.logical_rate));
+            std::optional<NativeReceiverInput> native_input;
+            if(fsk)native_input=NativeReceiverInput{format.capture_transport};
+            auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,token,
+                std::move(native_input)));
+            telemetry=std::move(prepared_telemetry);
+            capture_display=std::move(prepared_display);
+            receiver=std::move(prepared_receiver);
+            capture_display_ptr.store(capture_display.get(),std::memory_order_release);
+            update([&](auto& out) {
+                out.receiver_backend=receiver->backend_name();
+                out.capture_queue_capacity_samples=detail::receive_pcm_capacity(input_profile);
+                out.capture_sample_rate=format.logical_rate;
             });
         };
         callbacks.produce=[&](std::span<float> pcm) {
@@ -354,26 +521,29 @@ struct Session::Impl {
             return detail::CableProduced{count,report.quiet_start_sample.has_value()};
         };
         callbacks.consume=[&](std::span<const float> pcm,bool quiet_before) {
-            const auto consumed=receiver.consume(pcm);
+            if(!receiver||!telemetry)throw Error("Fast receiver was not prepared before captured PCM");
+            const auto consumed=receiver->consume(pcm);
             SimulationReport report;
             {
                 const std::lock_guard lock(report_mutex);
                 report=published;
             }
-            observe_receive(pcm.first(consumed),receiver,decoder,telemetry,&report,estimate.samples,&capture_display);
-            const auto ended=receiver.progress().physical_complete;
-            acquired=acquired||receiver.progress().acquired;
+            observe_receive(pcm.first(consumed),*receiver,decoder,*telemetry,&report,estimate.samples,capture_display.get());
+            const auto ended=receiver->progress().physical_complete;
+            acquired=acquired||receiver->progress().acquired;
             early_completion=ended&&!quiet_before;
             return detail::CableConsumed{consumed,ended};
         };
         preparation_guard.request_stop();preparation_guard.join();
-        if(Clock::now()>=deadline)throw Error("110-second cable test time limit reached during preparation");
+        if(Clock::now()>=deadline)
+            throw Error(std::to_string(static_cast<unsigned>(budget.wall_limit_seconds))+"-second cable test time limit reached during preparation");
         const auto transport=detail::run_cable_loopback(options,callbacks,receiver_stop);
         callbacks.publish_display();
+        if(!receiver||!telemetry)throw Error(transport.error.empty()?"Fast audio capture ended before receiver setup":transport.error);
         update([&](auto& out){out.loopback_stage="Verifying received source";});
-        receiver.finish();
+        receiver->finish();
         const bool end=!stop.stop_requested() && transport.end==detail::CableEnd::receiver &&
-            transport.error.empty() && receiver.progress().physical_complete && !early_completion;
+            transport.error.empty() && receiver->progress().physical_complete && !early_completion;
         decoder.finish(end);
         const auto decoded=decoder.snapshot();
         const auto file=decoder.result();
@@ -397,8 +567,9 @@ struct Session::Impl {
             out.peak_capture_backlog_samples=transport.peak_samples;
             out.transmitted_samples=transport.transmitted_samples;
             out.captured_samples=transport.captured_samples;
+            out.capture_sample_rate=transport.capture_sample_rate;
             out.physical_complete=physical;
-            out.physical_completion_input_tick=physical?receiver.physical_completion_input_tick():std::nullopt;
+            out.physical_completion_input_tick=physical?receiver->physical_completion_input_tick():std::nullopt;
             out.complete=complete;
             out.authenticated=complete&&decoded.authenticated;
             out.source_bytes=complete?source_bytes:0;
@@ -414,12 +585,12 @@ struct Session::Impl {
                     " received ("+std::to_string(source_bytes)+" bytes)";
             } else {
                 const auto reason=!transport.error.empty()?transport.error:
-                    timed_out?std::string(cable_failure(detail::CableEnd::wall_limit)):
+                    timed_out?std::string(cable_failure(detail::CableEnd::wall_limit,fsk)):
                     early_completion?std::string("receiver ended before playback reached quiet"):
                     end?(decoded.complete?std::string("received source differed from the selected input"):decoded.status):
                         transport.end==detail::CableEnd::no_completion&&!acquired?
                             std::string("no Fast training acquired before playback and the receive tail ended"):
-                            std::string(cable_failure(transport.end));
+                            std::string(cable_failure(transport.end,fsk));
                 out.status="Cable test incomplete · "+reason;
             }
             if(!complete&&publish)out.error=out.status;
@@ -444,6 +615,11 @@ struct Session::Impl {
         // fixed coding work. XZ bytes are prepared in bounded RAM before audio opens;
         // no full waveform or bit-vector is retained.
         auto silence=end_silence_samples(s.profile);
+        audio::Options audio_options;
+        audio_options.transmit_gain=s.transmit_gain;
+        audio_options.exclusive=s.exclusive;
+        if(s.profile.modulation==ModulationFamily::fsk)
+            audio_options.minimum_hardware_rate=fsk_audio_rate_floor(s.profile);
         audio::playback(s.profile.sample_rate,s.device,[&](std::span<float> output) {
             if(stop.stop_requested())return std::size_t{0};
             auto count=transmitter.read(output);
@@ -461,7 +637,7 @@ struct Session::Impl {
                 out.status=std::string("Transmitting fast ")+(s.key?"encrypted ":"unencrypted ")+(text?"text":"file");
             });
             return count;
-        },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),{s.transmit_gain,s.exclusive});
+        },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),std::move(audio_options));
         update([&](auto& out) {
             out.status=stop.stop_requested()?"Transmission cancelled":"Transmission sent; receiver observes physical absence";
             if(!stop.stop_requested())out.transmit_fraction=1;
@@ -470,7 +646,7 @@ struct Session::Impl {
         });
     }
     void launch(bool tx,const std::filesystem::path& path={},std::optional<std::string> text={},
-                std::optional<SimulationSettings> cable={}) {
+                std::optional<SimulationSettings> cable={},std::optional<LoopbackBudget> budget={}) {
         Settings s;
         std::uint64_t stream_id=0;
         {
@@ -478,30 +654,56 @@ struct Session::Impl {
             if(closing)throw Error("Fast session is closing");
             if(current.active)throw Error("Fast audio is already active");
             check_settings(settings);
+            std::optional<ChannelAssumptions> applied_effects;
             if(cable) {
                 if(settings.simulation)throw Error("Choose live audio before starting a Fast cable test");
-                validate(settings.profile,*cable,ChannelPurpose::live_playback);
+                applied_effects=receiver_assumptions_for_effects(settings.profile,*cable,
+                    settings.receiver_assumptions,ChannelPurpose::live_playback);
                 if(text?text->empty():path.empty())throw Error("Choose nonempty Fast cable test text or a source file");
+                const auto max_audio=settings.profile.modulation==ModulationFamily::fsk?1200ULL:75ULL;
+                const auto max_wall=settings.profile.modulation==ModulationFamily::fsk?1200.:110.;
+                if(budget&&(!budget->audio_limit_samples||budget->audio_limit_samples>max_audio*settings.profile.sample_rate||
+                   !std::isfinite(budget->wall_limit_seconds)||budget->wall_limit_seconds<=0.||
+                   budget->wall_limit_seconds>max_wall||!std::isfinite(budget->estimated_seconds)||
+                   budget->estimated_seconds<0.))
+                    throw Error("Invalid local Fast loopback budget");
+                if(budget&&budget->deadline!=Clock::time_point{}&&budget->deadline<=Clock::now())
+                    throw Error("The Fast loopback preflight budget expired before audio handoff");
             }
             if(!tx&&settings.simulation)throw Error("Fast simulation starts from a local transmission");
             if(text&&(text->size()>text_byte_limit||text->size()>settings.quota_bytes))
                 throw Error("Fast text exceeds the local 32768-byte limit");
             s=settings;
+            if(applied_effects)s.receiver_assumptions=*applied_effects;
+            else if(s.simulation&&!s.receiver_assumptions)
+                s.receiver_assumptions=channel_assumptions(*s.simulation);
+            started=Clock::now();
+            if(budget&&budget->deadline!=Clock::time_point{}&&budget->deadline<=started)
+                throw Error("The Fast loopback preflight budget expired before audio handoff");
             const auto revision=current.revision+1;current={};current.revision=revision;
             current.active=true;current.transmitting=tx;current.listening=!tx||cable.has_value();
             current.encrypted=s.key.has_value();current.simulated=s.simulation.has_value();
             current.loopback_test=cable.has_value();
-            if(cable)current.loopback_stage="Preparing source";
+            if(cable) {
+                current.loopback_stage="Preparing source";
+                current.loopback_audio_limit_seconds=budget?
+                    static_cast<double>(budget->audio_limit_samples)/s.profile.sample_rate:
+                    (s.profile.modulation==ModulationFamily::fsk?1200.:75.);
+                current.loopback_wall_limit_seconds=budget?budget->wall_limit_seconds:
+                    (s.profile.modulation==ModulationFamily::fsk?1200.:110.);
+                if(budget&&budget->deadline!=Clock::time_point{})
+                    current.loopback_wall_limit_seconds=std::min(current.loopback_wall_limit_seconds,
+                        std::chrono::duration<double>(budget->deadline-started).count());
+            }
             stream_id=next_diagnostics_stream_id();
             current.diagnostics=initial_diagnostics(s.profile,tx&&!s.simulation&&!cable,stream_id);
             current.status=cable?"Preparing Fast cable test":s.simulation?"Preparing Fast simulation":
                 tx?"Preparing fast transmission":"Opening fast audio input";
-            started=Clock::now();
         }
         if(worker.joinable())worker.join();
-        worker=execution::Task([this,s=std::move(s),tx,path,text=std::move(text),cable=std::move(cable),stream_id](std::stop_token stop) {
+        worker=execution::Task([this,s=std::move(s),tx,path,text=std::move(text),cable=std::move(cable),budget=std::move(budget),stream_id](std::stop_token stop) {
             try {
-                if(cable)loopback(stop,s,*cable,stream_id,path,text);
+                if(cable)loopback(stop,s,*cable,stream_id,path,text,budget);
                 else if(!tx)receive(stop,s,stream_id);
                 else if(text)send(stop,s,prepare_xz_source(byte_source(Bytes(text->begin(),text->end())),s.quota_bytes,stop),true,stream_id);
                 else {
@@ -510,8 +712,9 @@ struct Session::Impl {
                 }
             }
             catch(const std::exception& e) {update([&](auto& out) {
-                if(!stop.stop_requested())out.error=out.loopback_test&&Clock::now()-started>=std::chrono::seconds(110)?
-                    "110-second cable test time limit reached":e.what();
+                if(!stop.stop_requested())out.error=out.loopback_test&&
+                    std::chrono::duration<double>(Clock::now()-started).count()>=out.loopback_wall_limit_seconds?
+                    std::to_string(static_cast<unsigned>(out.loopback_wall_limit_seconds))+"-second cable test time limit reached":e.what();
                 out.status=out.loopback_test?"Cable test incomplete":"Fast transfer incomplete";
                 if(out.loopback_test)out.loopback_stage=stop.stop_requested()?"Cancelled":"Incomplete";
             });}
@@ -534,8 +737,10 @@ void Session::transmit_text(const std::string& text) {
     impl_->launch(true,{},text);
 }
 void Session::listen(){impl_->launch(false);}
-void Session::test_loopback_text(const SimulationSettings& channel,const std::string& text){impl_->launch(true,{},text,channel);}
-void Session::test_loopback_file(const SimulationSettings& channel,const std::filesystem::path& source){impl_->launch(true,source,{},channel);}
+void Session::test_loopback_text(const SimulationSettings& channel,const std::string& text,
+    std::optional<LoopbackBudget> budget){impl_->launch(true,{},text,channel,std::move(budget));}
+void Session::test_loopback_file(const SimulationSettings& channel,const std::filesystem::path& source,
+    std::optional<LoopbackBudget> budget){impl_->launch(true,source,{},channel,std::move(budget));}
 void Session::cancel(){impl_->worker.request_stop();}
 Snapshot Session::poll() const {std::lock_guard lock(impl_->mutex);return impl_->current;}
 void Session::save(const std::filesystem::path& destination) const {

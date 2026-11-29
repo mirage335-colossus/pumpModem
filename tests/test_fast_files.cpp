@@ -201,9 +201,9 @@ void short_ssb_wave_eof() {
         put32(file,4,36+pcm_bytes);put32(file,40,pcm_bytes);
     }
     const auto pending=receive_wave(settings,wave);
-    check(pending.receiver_backend=="resilient-ssb" && !pending.physical_complete &&
+    check(pending.receiver_backend=="standard-ssb" && !pending.physical_complete &&
           !pending.physical_completion_input_tick && !pending.complete && !pending.file,
-          "Canonical SSB WAV EOF bypassed the modeled receiver or exposed an incomplete result");
+          "Canonical SSB WAV EOF bypassed the standard receiver or exposed an incomplete result");
 }
 int main() {
     try{test_files();text_wave_roundtrips();dense_s16_file();acoustic_wave_tail();short_ssb_wave_eof();std::cout<<"fast bounded local WAV/file tests passed\n";}

@@ -26,6 +26,12 @@ constexpr double maximum_frequency_hz = 500.;
 constexpr std::size_t maximum_marker_guard = 192;
 constexpr std::size_t maximum_marker_rows = 2048;
 
+std::size_t acquisition_marker_symbols(const Profile& profile,const SingleCarrierSchedule& schedule) {
+    // The continuing SSB marker has additional public refresh/witness symbols.
+    // Preserve the original independent frozen-preamble acquisition aperture.
+    return ssb_capacity_framing(profile)?word_symbols:schedule.marker_span;
+}
+
 double tick_difference(std::uint64_t tick, std::uint64_t reference) {
     return tick >= reference ? double(tick - reference) : -double(reference - tick);
 }
@@ -501,7 +507,7 @@ MarkerScore score_marker(const FitSession& fit, const SingleCarrierSchedule& sch
     using Clock=std::chrono::steady_clock;
     const auto started=Clock::now();
     const auto boundary = static_cast<int>(schedule.training_count);
-    const auto marker = static_cast<int>(schedule.marker_span);
+    const auto marker = static_cast<int>(acquisition_marker_symbols(fit.profile,schedule));
     const auto support = fit.pulse.support_symbols(fit.clock);
     std::size_t begin = 0, end = 0;
     if (!observed_range(fit.view, fit.reference_tick, at_source_symbol(fit, epoch.epoch, boundary - 8),
@@ -675,15 +681,16 @@ SsbAcquisitionTiming DelayDopplerFit::timing(const SsbAcquisitionRequest& bounds
         !(bounds.max_abs_doppler_hz >= 0. && bounds.max_abs_doppler_hz <= maximum_frequency_hz))
         throw std::invalid_argument("Invalid Fast SSB acquisition search bounds");
     const SingleCarrierSchedule schedule(profile_);
+    const auto marker=acquisition_marker_symbols(profile_,schedule);
     const auto ticks_per_symbol = profile_.sample_rate / profile_.symbol_rate;
     const auto radius = single_carrier_pulse_radius(profile_);
     const auto support = pulse_.support_symbols(bounds.max_abs_clock_ratio);
-    const auto drift = (schedule.training_count + radius + schedule.marker_span + 20.) * ticks_per_symbol *
+    const auto drift = (schedule.training_count + radius + marker + 20.) * ticks_per_symbol *
         bounds.max_abs_clock_ratio;
     const auto first = (radius + support) * ticks_per_symbol + bounds.max_excess_delay_ticks + drift;
     const auto last = (schedule.training_count - 3 * word_symbols + radius -
         bounds.training_words * word_symbols) * ticks_per_symbol - drift - stride_;
-    const auto end = (schedule.training_count + radius + schedule.marker_span + 20.) * ticks_per_symbol + drift + stride_;
+    const auto end = (schedule.training_count + radius + marker + 20.) * ticks_per_symbol + drift + stride_;
     return {first, last, end};
 }
 
@@ -702,7 +709,8 @@ std::size_t DelayDopplerFit::fit_workspace_bound(const SsbAcquisitionRequest& bo
     constexpr auto directions = 3 * maximum_atoms;
     constexpr auto max_epochs = 6 * 33; // Six anchors, at most 32 complete word periods per anchor.
     const auto cache = pulse_.cache_storage_bound(bounds.max_abs_clock_ratio);
-    const auto marker = SingleCarrierSchedule(profile_).marker_span;
+    const SingleCarrierSchedule schedule(profile_);
+    const auto marker = acquisition_marker_symbols(profile_,schedule);
     const auto marker_arrays = maximum_marker_rows * (marker + maximum_marker_guard) +
         maximum_marker_guard * maximum_marker_guard + 8 * (maximum_marker_rows + maximum_marker_guard);
     const auto atom_arrays = 2 * maximum_atoms * (2 * periodic_size + centers);

@@ -54,6 +54,85 @@ SsbFrontendGeometry make_ssb_frontend_geometry(std::uint32_t rate, double carrie
     return g;
 }
 
+std::vector<std::complex<double>> ssb_frontend_noise_covariance(
+        const SsbFrontendGeometry& geometry, double derotation_hz) {
+    check_parameters(geometry.input_rate, geometry.carrier_hz, geometry.cutoff_hz, geometry.decimation);
+    if (!std::isfinite(derotation_hz) || geometry.taps.size() != 2 * filter_radius(geometry.input_rate) + 1)
+        throw std::invalid_argument("Invalid Fast SSB frontend covariance geometry");
+    double tap_sum = 0., tap_energy = 0.;
+    for (std::size_t i = 0; i < geometry.taps.size(); ++i) {
+        const auto tap = geometry.taps[i];
+        if (!std::isfinite(tap) || tap != geometry.taps[geometry.taps.size() - 1 - i])
+            throw std::invalid_argument("Fast SSB frontend covariance requires finite symmetric taps");
+        tap_sum += tap;
+        tap_energy += tap * tap;
+    }
+    if (!(std::isfinite(tap_sum) && std::abs(tap_sum - 1.) <= 1e-12 &&
+          std::isfinite(tap_energy) && tap_energy > 0.))
+        throw std::invalid_argument("Fast SSB frontend covariance requires normalized nonzero taps");
+
+    const auto maximum_lag = (geometry.taps.size() - 1) / geometry.decimation;
+    std::vector<std::complex<double>> result(maximum_lag + 1);
+    for (std::size_t lag = 0; lag <= maximum_lag; ++lag) {
+        const auto shift = lag * geometry.decimation;
+        double product = 0.;
+        for (std::size_t k = shift; k < geometry.taps.size(); ++k)
+            product += geometry.taps[k] * geometry.taps[k - shift];
+        const auto cycles = std::remainder(derotation_hz, double(geometry.input_rate)) *
+            double(shift) / geometry.input_rate;
+        const auto angle = 2. * std::numbers::pi * cycles;
+        const auto magnitude = product / tap_energy;
+        result[lag] = {magnitude * std::cos(angle), magnitude * std::sin(angle)};
+    }
+    result[0] = {1., 0.};
+    return result;
+}
+
+std::optional<double> ssb_noise_covariance_energy(std::span<const std::complex<double>> input,
+        std::span<const std::complex<double>> lag_covariance, std::stop_token stop) {
+    if (lag_covariance.empty() || !std::isfinite(lag_covariance[0].real()) ||
+        !std::isfinite(lag_covariance[0].imag()) || std::abs(lag_covariance[0] - std::complex<double>{1., 0.}) > 1e-12)
+        return {};
+    for (const auto coefficient : lag_covariance)
+        if (!std::isfinite(coefficient.real()) || !std::isfinite(coefficient.imag())) return {};
+    if (stop.stop_requested()) return {};
+
+    double energy = 0., correction = 0., absolute_sum = 0.;
+    const auto accumulate = [&](double term, double& total, double& adjust) {
+        const auto add = term - adjust;
+        const auto next = total + add;
+        adjust = (next - total) - add;
+        total = next;
+    };
+    const auto available_lags = lag_covariance.size() - 1;
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        if ((i & 255U) == 0U) {
+            execution::checkpoint();
+            if (stop.stop_requested()) return {};
+        }
+        if (!std::isfinite(input[i].real()) || !std::isfinite(input[i].imag())) return {};
+        const auto diagonal = lag_covariance[0].real() * std::norm(input[i]);
+        if (!std::isfinite(diagonal)) return {};
+        accumulate(diagonal, energy, correction);
+        absolute_sum += std::abs(diagonal);
+        const auto last_lag = std::min(available_lags, input.size() - 1 - i);
+        for (std::size_t lag = 1; lag <= last_lag; ++lag) {
+            const auto cross = 2. * std::real(std::conj(input[i]) * lag_covariance[lag] * input[i + lag]);
+            if (!std::isfinite(cross)) return {};
+            accumulate(cross, energy, correction);
+            absolute_sum += std::abs(cross);
+        }
+        if (!std::isfinite(energy) || !std::isfinite(absolute_sum)) return {};
+    }
+    if (stop.stop_requested()) return {};
+    if (energy < 0.) {
+        const auto tolerance = 128. * std::numeric_limits<double>::epsilon() * std::max(1., absolute_sum);
+        if (energy < -tolerance) return {};
+        energy = 0.;
+    }
+    return energy;
+}
+
 SsbFrontend::SsbFrontend(SsbFrontendGeometry geometry, Sink sink, std::size_t chunk)
     : geometry_(std::move(geometry)), sink_(std::move(sink)) {
     check_parameters(geometry_.input_rate, geometry_.carrier_hz, geometry_.cutoff_hz, geometry_.decimation);

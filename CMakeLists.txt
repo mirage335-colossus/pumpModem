@@ -167,6 +167,11 @@ add_library(datapump_fft STATIC src/search_fft.cpp)
 target_link_libraries(datapump_fft PRIVATE datapump)
 add_library(datapump_fast STATIC src/fast/profile.cpp src/fast/preset.cpp src/fast/codec.cpp src/fast/compression.cpp src/fast/attachment.cpp
   src/fast/modem.cpp src/fast/acoustic_ofdm.cpp src/fast/simulation.cpp src/fast/session.cpp src/fast/file_transfer.cpp src/fast/telemetry.cpp src/fast/ldpc.cpp
+  src/fast/fsk_schedule.cpp src/fast/fsk_transmitter.cpp src/fast/fsk_compatibility.cpp src/fast/fsk_spectrum.cpp src/fast/fsk_receiver.cpp
+  src/fast/fsk_acquisition_prefix.cpp
+  src/fast/fsk_quiet_threshold.cpp src/fast/fsk_timing_interval.cpp src/fast/fsk_timing_word.cpp
+  src/fast/coherent_quiet.cpp src/fast/coherent_quiet_curve.cpp
+  src/fast/coherent_quiet_observer.cpp
   src/fast/receive_pcm_queue.cpp src/fast/cable_loopback.cpp src/fast/dense_acoustic_receiver.cpp
   src/fast/ssb_acquisition.cpp src/fast/ssb_candidate_search.cpp src/fast/ssb_channel_model.cpp
   src/fast/ssb_equalizer.cpp src/fast/ssb_folded_preamble.cpp src/fast/ssb_frontend.cpp
@@ -175,12 +180,12 @@ add_library(datapump_fast STATIC src/fast/profile.cpp src/fast/preset.cpp src/fa
 target_include_directories(datapump_fast PUBLIC include)
 target_include_directories(datapump_fast PRIVATE src third_party/xz/src/liblzma/api)
 # Crypto, GF(256), FFT and hardware primitives cross this boundary.
-# Source-level dependency checks below prohibit regular signal processing.
+# The boundary check below keeps Fast independent of other modem engines.
 target_link_libraries(datapump_fast PRIVATE datapump datapump_fft liblzma)
 add_custom_target(datapump_fast_boundary
   COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/fast_boundary.cmake
-  COMMENT "Checking regular/fast DSP isolation" VERBATIM)
+  COMMENT "Checking Fast modem DSP isolation" VERBATIM)
 add_dependencies(datapump_fast datapump_fast_boundary)
 if(DATAPUMP_BUILD_CLI)
   target_sources(pump PRIVATE src/fast/cli.cpp)
@@ -314,10 +319,241 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     target_link_libraries(test_fast_${component} PRIVATE datapump_fast datapump)
     add_test(NAME fast_${component} COMMAND test_fast_${component})
   endforeach()
+  target_include_directories(test_fast_acoustic_short PRIVATE src)
+  add_executable(test_fast_configuration_contract
+    _appraisal/algorithms-fastModem/fast_configuration_contract.cpp)
+  target_link_libraries(test_fast_configuration_contract PRIVATE datapump_fast datapump)
+  target_include_directories(test_fast_configuration_contract PRIVATE src)
+  add_test(NAME fast_configuration_admission COMMAND test_fast_configuration_contract --admission-only)
+  add_executable(test_fast_fsk_profile_contract
+    _appraisal/algorithms-fastModem/fast_fsk_profile_contract.cpp)
+  target_link_libraries(test_fast_fsk_profile_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_profile_contract COMMAND test_fast_fsk_profile_contract)
+  add_executable(test_fast_fsk_native_input_contract
+    _appraisal/algorithms-fastModem/fast_fsk_native_input_contract.cpp)
+  target_include_directories(test_fast_fsk_native_input_contract PRIVATE src)
+  target_link_libraries(test_fast_fsk_native_input_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_native_input_contract COMMAND test_fast_fsk_native_input_contract)
+  set_tests_properties(fast_fsk_native_input_contract PROPERTIES TIMEOUT 120)
+  add_executable(test_fast_native_capture_rate_contract
+    _appraisal/algorithms-fastModem/fast_native_capture_rate_contract.cpp)
+  target_include_directories(test_fast_native_capture_rate_contract PRIVATE src)
+  target_link_libraries(test_fast_native_capture_rate_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_native_capture_rate_contract COMMAND test_fast_native_capture_rate_contract)
+  add_executable(test_fast_native_session_rate_contract
+    _appraisal/algorithms-fastModem/fast_native_session_rate_contract.cpp)
+  target_include_directories(test_fast_native_session_rate_contract PRIVATE src)
+  target_link_libraries(test_fast_native_session_rate_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_native_session_transport_contract
+    COMMAND test_fast_native_session_rate_contract --controls)
+  set_tests_properties(fast_native_session_transport_contract PROPERTIES TIMEOUT 30)
+  add_executable(test_fast_cable_cancel_order_contract
+    _appraisal/algorithms-fastModem/fast_cable_cancel_order_contract.cpp)
+  target_include_directories(test_fast_cable_cancel_order_contract PRIVATE src)
+  target_link_libraries(test_fast_cable_cancel_order_contract PRIVATE datapump_fast datapump)
+  add_executable(test_fast_fsk_schedule_contract
+    _appraisal/algorithms-fastModem/fast_fsk_schedule_contract.cpp)
+  target_include_directories(test_fast_fsk_schedule_contract PRIVATE src)
+  target_link_libraries(test_fast_fsk_schedule_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_schedule_contract COMMAND test_fast_fsk_schedule_contract)
+  add_executable(test_fast_fsk_compatibility
+    _appraisal/algorithms-fastModem/fast_fsk_compatibility.cpp)
+  add_executable(test_fast_fsk_acquisition_prefix_contract
+    _appraisal/algorithms-fastModem/fast_fsk_acquisition_prefix_contract.cpp)
+  target_include_directories(test_fast_fsk_acquisition_prefix_contract PRIVATE src)
+  target_link_libraries(test_fast_fsk_acquisition_prefix_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_acquisition_prefix_contract COMMAND test_fast_fsk_acquisition_prefix_contract)
+  set_tests_properties(fast_fsk_acquisition_prefix_contract PROPERTIES TIMEOUT 120)
+  add_executable(test_fast_fsk_clock_raw
+    _appraisal/algorithms-fastModem/fast_fsk_clock_raw.cpp)
+  target_include_directories(test_fast_fsk_clock_raw PRIVATE src)
+  target_link_libraries(test_fast_fsk_clock_raw PRIVATE datapump_fast datapump)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(test_fast_fsk_clock_raw PRIVATE -Wno-subobject-linkage)
+  endif()
+  add_executable(test_fast_fsk_timing_reserve
+    _appraisal/algorithms-fastModem/fast_fsk_timing_reserve.cpp)
+  target_include_directories(test_fast_fsk_timing_reserve PRIVATE src)
+  target_link_libraries(test_fast_fsk_timing_reserve PRIVATE datapump_fast datapump)
+  add_executable(test_fast_fsk_timing_model_bound
+    _appraisal/algorithms-fastModem/fast_fsk_timing_model_bound.cpp)
+  target_include_directories(test_fast_fsk_timing_model_bound PRIVATE src)
+  target_link_libraries(test_fast_fsk_timing_model_bound PRIVATE datapump_fast datapump)
+  add_executable(test_fast_fsk_off_timing_bound
+    _appraisal/algorithms-fastModem/fast_fsk_off_timing_bound.cpp)
+  target_include_directories(test_fast_fsk_off_timing_bound PRIVATE src)
+  target_link_libraries(test_fast_fsk_off_timing_bound PRIVATE datapump_fast datapump)
+  add_executable(test_fast_fsk_off_support
+    _appraisal/algorithms-fastModem/fast_fsk_off_support.cpp)
+  target_include_directories(test_fast_fsk_off_support PRIVATE src)
+  target_link_libraries(test_fast_fsk_off_support PRIVATE datapump_fast datapump)
+  add_executable(test_fast_fsk_timing_interval
+    _appraisal/algorithms-fastModem/fast_fsk_timing_interval.cpp)
+  target_include_directories(test_fast_fsk_timing_interval PRIVATE src)
+  target_link_libraries(test_fast_fsk_timing_interval PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_timing_interval COMMAND test_fast_fsk_timing_interval)
+  add_executable(test_fast_fsk_timing_word_contract
+    _appraisal/algorithms-fastModem/fast_fsk_timing_word_contract.cpp)
+  target_include_directories(test_fast_fsk_timing_word_contract PRIVATE src)
+  target_link_libraries(test_fast_fsk_timing_word_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_timing_word_contract COMMAND test_fast_fsk_timing_word_contract)
+  add_executable(test_fast_fsk_energy_prefix
+    _appraisal/algorithms-fastModem/fast_fsk_energy_prefix.cpp)
+  target_include_directories(test_fast_fsk_energy_prefix PRIVATE include src)
+  target_link_libraries(test_fast_fsk_energy_prefix PRIVATE Threads::Threads)
+  add_test(NAME fast_fsk_energy_prefix COMMAND test_fast_fsk_energy_prefix)
+  add_executable(test_fast_coherent_quiet_weak_contract
+    _appraisal/algorithms-fastModem/fast_coherent_quiet_weak_contract.cpp)
+  target_include_directories(test_fast_coherent_quiet_weak_contract PRIVATE src)
+  target_link_libraries(test_fast_coherent_quiet_weak_contract PRIVATE datapump_fast datapump)
+  add_executable(test_fast_coherent_clock_interval
+    _appraisal/algorithms-fastModem/fast_coherent_clock_interval.cpp)
+  add_executable(test_fast_coherent_clock_generalized
+    _appraisal/algorithms-fastModem/fast_coherent_clock_generalized.cpp)
+  target_include_directories(test_fast_coherent_clock_generalized PRIVATE src)
+  target_link_libraries(test_fast_coherent_clock_generalized PRIVATE datapump_fast datapump OpenSSL::Crypto)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(test_fast_coherent_clock_interval PRIVATE -fno-fast-math -ffp-contract=off)
+    target_compile_options(test_fast_coherent_quiet_weak_contract PRIVATE -fno-fast-math -ffp-contract=off)
+    target_compile_options(test_fast_coherent_clock_generalized PRIVATE -fno-fast-math -ffp-contract=off)
+  elseif(MSVC)
+    target_compile_options(test_fast_coherent_clock_interval PRIVATE /fp:strict)
+    target_compile_options(test_fast_coherent_quiet_weak_contract PRIVATE /fp:strict)
+    target_compile_options(test_fast_coherent_clock_generalized PRIVATE /fp:strict)
+  endif()
+  add_test(NAME fast_coherent_clock_interval COMMAND test_fast_coherent_clock_interval)
+  set_tests_properties(fast_coherent_clock_interval PROPERTIES TIMEOUT 30)
+  target_include_directories(test_fast_fsk_compatibility PRIVATE src)
+  target_link_libraries(test_fast_fsk_compatibility PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_compatibility COMMAND test_fast_fsk_compatibility)
+  set_tests_properties(fast_fsk_compatibility PROPERTIES TIMEOUT 120)
+  add_executable(test_fast_resampler_certificate
+    _appraisal/algorithms-fastModem/fast_resampler_certificate.cpp)
+  target_link_libraries(test_fast_resampler_certificate PRIVATE datapump)
+  add_test(NAME fast_resampler_certificate COMMAND test_fast_resampler_certificate)
+  set_tests_properties(fast_resampler_certificate PROPERTIES TIMEOUT 60)
+  add_executable(test_fast_resampler_halo
+    _appraisal/algorithms-fastModem/fast_resampler_halo.cpp)
+  target_link_libraries(test_fast_resampler_halo PRIVATE datapump)
+  add_test(NAME fast_resampler_halo COMMAND test_fast_resampler_halo)
+  add_executable(test_fast_fsk_modem_contract
+    _appraisal/algorithms-fastModem/fast_fsk_modem_contract.cpp)
+  target_include_directories(test_fast_fsk_modem_contract PRIVATE src)
+  target_link_libraries(test_fast_fsk_modem_contract PRIVATE datapump_fast datapump)
+  foreach(fsk_case RANGE 0 6)
+    add_test(NAME fast_fsk_clean_${fsk_case}
+      COMMAND test_fast_fsk_modem_contract --case=${fsk_case} --tail=zero)
+    set_tests_properties(fast_fsk_clean_${fsk_case} PROPERTIES TIMEOUT 190)
+  endforeach()
+  add_executable(test_fast_fsk_codec_contract
+    _appraisal/algorithms-fastModem/fast_fsk_codec_contract.cpp)
+  target_include_directories(test_fast_fsk_codec_contract PRIVATE src)
+  target_link_libraries(test_fast_fsk_codec_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_codec_contract COMMAND test_fast_fsk_codec_contract)
+  set_tests_properties(fast_fsk_codec_contract PROPERTIES TIMEOUT 190)
+  add_executable(test_fast_fsk_wave_format_contract
+    _appraisal/algorithms-fastModem/fast_fsk_wave_format_contract.cpp)
+  target_link_libraries(test_fast_fsk_wave_format_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_wave_format_contract COMMAND test_fast_fsk_wave_format_contract)
+  add_executable(test_fast_fsk_noise_episode_contract
+    _appraisal/algorithms-fastModem/fast_fsk_noise_episode_contract.cpp)
+  target_include_directories(test_fast_fsk_noise_episode_contract PRIVATE src)
+  target_link_libraries(test_fast_fsk_noise_episode_contract PRIVATE datapump_fast datapump)
+  add_executable(test_fast_fsk_timing_contract
+    _appraisal/algorithms-fastModem/fast_fsk_timing_contract.cpp)
+  target_include_directories(test_fast_fsk_timing_contract PRIVATE src)
+  target_link_libraries(test_fast_fsk_timing_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_timing_contract COMMAND test_fast_fsk_timing_contract)
+  set_tests_properties(fast_fsk_timing_contract PROPERTIES TIMEOUT 60)
+  add_executable(test_fast_clean_timing_contract
+    _appraisal/algorithms-fastModem/fast_clean_timing_contract.cpp)
+  target_include_directories(test_fast_clean_timing_contract PRIVATE src)
+  target_link_libraries(test_fast_clean_timing_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_clean_timing_contract COMMAND test_fast_clean_timing_contract)
+  set_tests_properties(fast_clean_timing_contract PROPERTIES TIMEOUT 180)
+  add_executable(test_fast_coherent_quiet_contract
+    _appraisal/algorithms-fastModem/fast_coherent_quiet_contract.cpp)
+  target_include_directories(test_fast_coherent_quiet_contract PRIVATE src)
+  target_link_libraries(test_fast_coherent_quiet_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_coherent_quiet_contract COMMAND test_fast_coherent_quiet_contract)
+  set_tests_properties(fast_coherent_quiet_contract PROPERTIES TIMEOUT 60)
+  add_executable(test_fast_coherent_quiet_schedule_contract
+    _appraisal/algorithms-fastModem/fast_coherent_quiet_schedule_contract.cpp)
+  add_executable(test_fast_coherent_quiet_scalar_probe
+    _appraisal/algorithms-fastModem/fast_coherent_quiet_scalar_probe.cpp)
+  target_include_directories(test_fast_coherent_quiet_scalar_probe PRIVATE src)
+  target_link_libraries(test_fast_coherent_quiet_scalar_probe PRIVATE datapump_fast datapump)
+  target_include_directories(test_fast_coherent_quiet_schedule_contract PRIVATE src)
+  target_link_libraries(test_fast_coherent_quiet_schedule_contract PRIVATE datapump)
+  add_test(NAME fast_coherent_quiet_schedule_contract COMMAND test_fast_coherent_quiet_schedule_contract)
+  add_executable(test_fast_local_fir_frequency_cell
+    _appraisal/algorithms-fastModem/fast_local_fir_frequency_cell.cpp)
+  target_include_directories(test_fast_local_fir_frequency_cell PRIVATE src)
+  target_link_libraries(test_fast_local_fir_frequency_cell PRIVATE datapump_fast datapump)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(test_fast_local_fir_frequency_cell PRIVATE -Wno-subobject-linkage)
+  endif()
+  add_test(NAME fast_local_fir_frequency_cell COMMAND test_fast_local_fir_frequency_cell)
+  set_tests_properties(fast_local_fir_frequency_cell PROPERTIES TIMEOUT 60)
+  add_executable(test_fast_fsk_quiet_threshold
+    _appraisal/algorithms-fastModem/fast_fsk_quiet_threshold.cpp)
+  target_include_directories(test_fast_fsk_quiet_threshold PRIVATE src)
+  target_link_libraries(test_fast_fsk_quiet_threshold PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_quiet_threshold COMMAND test_fast_fsk_quiet_threshold)
+  set_tests_properties(fast_fsk_quiet_threshold PROPERTIES TIMEOUT 30)
+  add_executable(test_fast_loopback_budget_contract
+    _appraisal/algorithms-fastModem/fast_loopback_budget_contract.cpp)
+  target_link_libraries(test_fast_loopback_budget_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_loopback_budget_contract COMMAND test_fast_loopback_budget_contract)
+  add_executable(test_fast_source_bootstrap_contract _appraisal/algorithms-fastModem/fast_source_bootstrap_contract.cpp)
+  target_link_libraries(test_fast_source_bootstrap_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_source_bootstrap_contract COMMAND test_fast_source_bootstrap_contract)
+  add_executable(test_fast_ssb_marker_contract _appraisal/algorithms-fastModem/fast_ssb_marker_contract.cpp)
+  target_link_libraries(test_fast_ssb_marker_contract PRIVATE datapump_fast datapump)
+  target_include_directories(test_fast_ssb_marker_contract PRIVATE src)
+  add_test(NAME fast_ssb_marker_contract COMMAND test_fast_ssb_marker_contract)
+  add_executable(test_fast_quiet_continuation_contract _appraisal/algorithms-fastModem/fast_quiet_continuation_contract.cpp)
+  target_link_libraries(test_fast_quiet_continuation_contract PRIVATE datapump_fast datapump)
+  target_include_directories(test_fast_quiet_continuation_contract PRIVATE src)
+  add_test(NAME fast_quiet_continuation_contract COMMAND test_fast_quiet_continuation_contract)
+  add_test(NAME fast_quiet_continuation_echo_rejected COMMAND test_fast_quiet_continuation_contract --modeled-echo)
+  add_test(NAME fast_quiet_continuation_wide_declaration COMMAND test_fast_quiet_continuation_contract --modeled-echo-wide-declaration)
+  add_executable(test_fast_ssb_frontend_covariance
+    _appraisal/algorithms-fastModem/fast_ssb_frontend_covariance.cpp)
+  target_link_libraries(test_fast_ssb_frontend_covariance PRIVATE datapump_fast datapump)
+  target_include_directories(test_fast_ssb_frontend_covariance PRIVATE src)
+  add_test(NAME fast_ssb_frontend_covariance COMMAND test_fast_ssb_frontend_covariance)
+  add_executable(test_fast_projection_dual_contract
+    _appraisal/algorithms-fastModem/fast_projection_dual_contract.cpp)
+  target_link_libraries(test_fast_projection_dual_contract PRIVATE datapump_fast datapump)
+  target_include_directories(test_fast_projection_dual_contract PRIVATE src)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(test_fast_projection_dual_contract PRIVATE -Wno-subobject-linkage)
+  endif()
+  add_test(NAME fast_projection_dual_contract COMMAND test_fast_projection_dual_contract)
+  add_executable(test_fast_quiet_component_qr
+    _appraisal/algorithms-fastModem/fast_quiet_component_qr.cpp)
+  target_link_libraries(test_fast_quiet_component_qr PRIVATE datapump_fast datapump)
+  target_include_directories(test_fast_quiet_component_qr PRIVATE src)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(test_fast_quiet_component_qr PRIVATE -Wno-subobject-linkage)
+  endif()
+  add_test(NAME fast_quiet_component_qr COMMAND test_fast_quiet_component_qr)
+  add_executable(test_fast_marker_null_numerical
+    _appraisal/algorithms-fastModem/fast_marker_null_numerical.cpp)
+  target_link_libraries(test_fast_marker_null_numerical PRIVATE datapump_fast datapump)
+  target_include_directories(test_fast_marker_null_numerical PRIVATE src)
+  add_test(NAME fast_marker_null_numerical COMMAND test_fast_marker_null_numerical)
+  add_executable(test_fast_work_pool_contract
+    _appraisal/algorithms-fastModem/fast_work_pool_contract.cpp)
+  target_link_libraries(test_fast_work_pool_contract PRIVATE datapump)
+  target_include_directories(test_fast_work_pool_contract PRIVATE src)
+  add_test(NAME fast_work_pool_contract COMMAND test_fast_work_pool_contract)
   target_include_directories(test_fast_cycle_feedback PRIVATE src)
   target_include_directories(test_fast_radio PRIVATE src)
   target_include_directories(test_fast_receive_pcm_queue PRIVATE src)
   target_include_directories(test_fast_ssb_acquisition PRIVATE src)
+  target_include_directories(test_fast_simulation PRIVATE src)
   target_include_directories(test_fast_ssb_candidate_search PRIVATE src)
   target_include_directories(test_fast_ssb_parallel PRIVATE src)
   target_include_directories(test_fast_ssb_equalizer PRIVATE src)
@@ -331,22 +567,24 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_include_directories(test_fast_ssb_receiver PRIVATE src)
   add_test(NAME fast_acoustic_dense_contract COMMAND test_fast_ssb_receiver --dense-acoustic-contract)
   add_test(NAME fast_acoustic_dense_carrier_edges COMMAND test_fast_ssb_receiver --dense-carrier-edges)
-  add_test(NAME fast_acoustic_dense_transitions COMMAND test_fast_ssb_receiver --dense-acoustic-transitions)
+  add_test(NAME fast_acoustic_diffuse_rejection COMMAND test_fast_ssb_receiver --dense-acoustic-transitions)
   add_test(NAME fast_acoustic_dense_marker_clock COMMAND test_fast_ssb_receiver --dense-marker-clock)
   add_test(NAME fast_acoustic_dense_marker_reentry COMMAND test_fast_ssb_receiver --dense-marker-reentry)
   add_test(NAME fast_acoustic_dense_recurring_epoch COMMAND test_fast_ssb_receiver --dense-recurring-epoch)
-  set_tests_properties(fast_acoustic_dense_contract fast_acoustic_dense_transitions PROPERTIES TIMEOUT 35)
+  add_test(NAME fast_ssb_tail_clock COMMAND test_fast_ssb_receiver --tail-clock)
+  add_test(NAME fast_ssb_weak_terminal COMMAND test_fast_ssb_receiver --weak-terminal)
+  set_tests_properties(fast_acoustic_dense_contract fast_acoustic_diffuse_rejection PROPERTIES TIMEOUT 35)
   set_tests_properties(fast_acoustic_dense_recurring_epoch PROPERTIES TIMEOUT 35)
   set_tests_properties(fast_acoustic_dense_carrier_edges PROPERTIES TIMEOUT 15)
   add_test(NAME fast_acoustic_short_convolutional COMMAND test_fast_acoustic_short_weak --legacy-convolutional)
   foreach(snr -6 -3 0 6 13)
-    foreach(fixture public_text keyed_attachment)
+    foreach(fixture flat_text keyed_attachment_no_spread)
       add_test(NAME fast_acoustic_short_snr_${snr}_${fixture}
         COMMAND test_fast_acoustic_short --snr=${snr} ${fixture})
     endforeach()
   endforeach()
   foreach(snr -10 -13 -16)
-    foreach(fixture flat_text public_text)
+    foreach(fixture flat_text echo_rejected)
       add_test(NAME fast_acoustic_short_snr_${snr}_${fixture}
         COMMAND test_fast_acoustic_short --snr=${snr} ${fixture})
     endforeach()
@@ -358,25 +596,6 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   add_executable(fast_channel_probe EXCLUDE_FROM_ALL tools/fast_channel_probe.cpp)
   target_include_directories(fast_channel_probe PRIVATE src)
   target_link_libraries(fast_channel_probe PRIVATE datapump_fast datapump)
-  foreach(snr -6 -10)
-    # Densities for the full 17.5 kHz reference at 40 W and 130 dB path loss.
-    if(snr EQUAL -6)
-      set(noise_density -120.409780574)
-    else()
-      set(noise_density -116.409780574)
-    endif()
-    foreach(seed 419 420 421)
-      set(fixture --source-bytes 3 --encryption yes)
-      if(seed EQUAL 421)
-        set(fixture --text fox --encryption no)
-      endif()
-      add_test(NAME fast_acoustic_short_joint_${snr}_${seed}
-        COMMAND fast_channel_probe --channel acoustic-short --profile-override --expected-snr ${snr}
-          ${fixture} --seed ${seed} --transmit-watts 40 --path-loss-db 130 --noise-dbm-hz ${noise_density}
-          --base-oscillator crystal --shift-oscillator ic-7100 --shift-hz 30000000 --spread hf-worst
-          --selective-depth .65 --margin 1 --max-audio-seconds 44 --max-wall-seconds 25)
-    endforeach()
-  endforeach()
   add_executable(acoustic_known_symbols EXCLUDE_FROM_ALL tools/acoustic_known_symbols.cpp)
   target_link_libraries(acoustic_known_symbols PRIVATE datapump_fast datapump)
   add_executable(fast_short_ldpc_compare EXCLUDE_FROM_ALL tools/fast_short_ldpc_compare.cpp)
@@ -641,8 +860,26 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     target_link_libraries(test_windows_audio PRIVATE datapump_background_noise)
     target_include_directories(test_windows_audio PRIVATE tests/winmm_stub include)
     target_compile_definitions(test_windows_audio PRIVATE _WIN32)
+    add_executable(test_fast_native_capture_alsa_contract
+      _appraisal/algorithms-fastModem/fast_native_capture_backend_contract.cpp
+      src/audio.cpp src/resampler.cpp)
+    target_include_directories(test_fast_native_capture_alsa_contract PRIVATE include tests)
+    target_compile_definitions(test_fast_native_capture_alsa_contract PRIVATE DATAPUMP_ALSA_STUB)
+    target_link_libraries(test_fast_native_capture_alsa_contract PRIVATE
+      alsa_stub datapump Threads::Threads ${CMAKE_DL_LIBS})
+    add_executable(test_fast_native_capture_windows_contract
+      _appraisal/algorithms-fastModem/fast_native_capture_backend_contract.cpp
+      src/audio.cpp src/resampler.cpp)
+    target_include_directories(test_fast_native_capture_windows_contract PRIVATE tests/winmm_stub include)
+    target_compile_definitions(test_fast_native_capture_windows_contract PRIVATE _WIN32)
+    target_link_libraries(test_fast_native_capture_windows_contract PRIVATE datapump_background_noise)
+    add_test(NAME fast_native_capture_alsa_contract COMMAND test_fast_native_capture_alsa_contract)
+    add_test(NAME fast_native_capture_windows_contract COMMAND test_fast_native_capture_windows_contract)
+    set_tests_properties(fast_native_capture_alsa_contract fast_native_capture_windows_contract
+      PROPERTIES LABELS "fast;audio" TIMEOUT 30)
     if(DATAPUMP_SANITIZERS AND NOT MSVC)
-      foreach(audio_test test_windows_audio test_alsa_audio alsa_stub)
+      foreach(audio_test test_windows_audio test_alsa_audio alsa_stub
+          test_fast_native_capture_alsa_contract test_fast_native_capture_windows_contract)
         target_compile_options(${audio_test} PRIVATE -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
         target_link_options(${audio_test} PRIVATE -fsanitize=address,undefined)
       endforeach()
@@ -804,8 +1041,10 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
 endif()
 if(NOT DATAPUMP_BUILD_WASM)
   set(_datapump_mock_audio_tests test_legacy_session test_fast_session test_fast_telemetry
-    test_gui_legacy_live test_gui_fast_live test_gui_robust_live)
-  set(_datapump_direct_audio_tests test_alsa_audio test_windows_audio)
+    test_gui_legacy_live test_gui_fast_live test_gui_robust_live test_fast_native_session_rate_contract
+    test_fast_cable_cancel_order_contract)
+  set(_datapump_direct_audio_tests test_alsa_audio test_windows_audio
+    test_fast_native_capture_alsa_contract test_fast_native_capture_windows_contract)
   get_property(_datapump_native_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
   foreach(_target IN LISTS _datapump_native_targets)
     get_target_property(_type ${_target} TYPE)

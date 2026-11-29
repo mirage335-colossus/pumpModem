@@ -274,16 +274,21 @@ void check_clean_interval() {
             (estimate->soft_bits[i] > 0.F) == bool(bits.front()[i]), "Fast SSB local FIR changed clean data bits");
     require(equalizer.commit_present(*estimate, view), "Fast SSB local FIR refused a current present proposal");
     require(!equalizer.commit_present(*estimate, view), "Fast SSB local FIR accepted a stale proposal");
-    const auto unit = equalizer.quiet_groups(1).front();
     require(equalizer.score_group(view, 1, 0) == SsbPublicPresence::present,
         "Fast SSB local FIR lost a live public quiet-unit control");
-    std::vector<C> silence((unit.past_last - unit.first) / geometry.decimation);
-    const SsbAcquisitionView quiet{unit.first, geometry.decimation, silence};
-    require(equalizer.score_group(quiet, 1, 0) == SsbPublicPresence::absent,
-        "Fast SSB local FIR failed complete observed silence");
+    // A different waveform at the same public ordinal is a different input
+    // stream. Do not reuse the live stream's cached marker evidence for it.
+    SsbLocalFir quiet_equalizer(profile, geometry, lock);
+    const auto quiet_unit = quiet_equalizer.quiet_groups(1).front();
+    std::vector<C> silence((quiet_unit.past_last - quiet_unit.first) / geometry.decimation);
+    const SsbAcquisitionView quiet{quiet_unit.first, geometry.decimation, silence};
     auto short_quiet = quiet;
     short_quiet.samples = short_quiet.samples.first(short_quiet.samples.size() - 1);
-    require(!equalizer.score_group(short_quiet, 1, 0), "Fast SSB local FIR scored a partial quiet unit");
+    require(!quiet_equalizer.score_group(short_quiet, 1, 0), "Fast SSB local FIR scored a partial quiet unit");
+    require(quiet_equalizer.score_group(quiet, 1, 0) == SsbPublicPresence::absent,
+        "Fast SSB local FIR failed complete observed silence");
+    require(!quiet_equalizer.score_group(short_quiet, 1, 0),
+        "Fast SSB local FIR reused cached evidence without its complete observed range");
     std::stop_source stop;
     stop.request_stop();
     require(!equalizer.estimate(view, 1, stop.get_token()), "Fast SSB local FIR ignored cancellation");
