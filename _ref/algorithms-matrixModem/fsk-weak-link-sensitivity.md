@@ -10,6 +10,11 @@ profile. Read those outcomes with the observation bandwidth, false-admission
 rule and amount of received signal energy. [Cover experiments](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#direct-fsk-under-diffuse-hf-fading) ·
 [Diffuse HF model](fsk-diffuse-cover.md)
 
+The follow-up with the full 352-position band spends the entire RF budget
+on DATA. It measures successful configured-calendar closure over longer
+words and derives a necessary 2 mW listening time for the named diffuse
+models. [Unassisted milliwatt HF results and useful-airtime bound](fsk-unassisted-hf.md)
+
 ## Bandwidth, energy and copies
 
 A 160 ms rectangular tone projection has a 6.25 Hz noise-equivalent

@@ -4,6 +4,8 @@
 #include "statistical-combining.hpp"
 #include "../detector-ui/helper-pilot-channel.hpp"
 
+#include <memory>
+
 // Include after the native Schedule and FFT definitions.
 namespace {
 
@@ -13,6 +15,199 @@ struct SoftWordBank {
     std::array<double, words> pilot_weight{};
     unsigned tone_count{}, pilot_tone_count{};
 };
+
+constexpr int soft_arrival_oversampling = 4;
+constexpr int soft_arrival_fft_size = nfft * soft_arrival_oversampling;
+constexpr int soft_arrival_differences = 2 * positions - 1;
+constexpr int soft_arrival_limit_quarters = pad * soft_arrival_oversampling;
+static_assert(soft_arrival_differences <= soft_arrival_fft_size);
+
+struct SoftArrivalBank {
+    SoftArrivalBank() : coefficients(words * soft_arrival_differences) {}
+
+    void clear() { std::fill(coefficients.begin(), coefficients.end(), Sample{}); }
+
+    std::vector<Sample> coefficients;
+};
+
+struct SoftArrivalDecision {
+    Best candidate;
+    int arrival_quarters{};
+};
+
+struct SoftClockArrivalBank {
+    double ppm{};
+    SoftArrivalBank arrival;
+
+    void clear() { arrival.clear(); }
+};
+
+using SoftArrivalTransform = std::array<Sample, soft_arrival_fft_size>;
+
+void soft_arrival_transform(const SoftArrivalBank& arrival, int word, const FloatPlan& plan,
+                            SoftArrivalTransform& spectrum) {
+    constexpr int center = positions - 1;
+    const auto coefficients = arrival.coefficients.begin() + word * soft_arrival_differences;
+    spectrum.fill({});
+    std::copy_n(coefficients + center, positions, spectrum.begin());
+    std::copy_n(coefficients, center, spectrum.end() - center);
+    // A late arrival contributes +2π delta_bin * arrival / nfft to a
+    // conjugate-current cross product. The forward transform removes it.
+    fft(spectrum, false, plan);
+}
+
+[[maybe_unused]] SoftArrivalDecision best_soft_arrival(const SoftWordBank& bank,
+                                                       const SoftArrivalBank& arrival, const FloatPlan& plan) {
+    SoftArrivalDecision result;
+    SoftArrivalTransform spectrum;
+    for (int word = 0; word < words; ++word) {
+        const double variance = bank.correlated[word].variance;
+        if (!(variance > 0.) || !std::isfinite(variance)) continue;
+        const double inverse_deviation = 1. / std::sqrt(variance);
+        soft_arrival_transform(arrival, word, plan, spectrum);
+        const double diagonal = bank.energy[word].excess;
+        const auto consider = [&](int quarters, int index) {
+            const double score = (diagonal + 2. * spectrum[index].real()) * inverse_deviation;
+            if (score > result.candidate.score) result = {{score, word}, quarters};
+        };
+        consider(0, 0);
+        for (int q = 1; q <= soft_arrival_limit_quarters; ++q) {
+            consider(q, q);
+            consider(-q, soft_arrival_fft_size - q);
+        }
+    }
+    return result;
+}
+
+[[maybe_unused]] bool check_soft_arrival() {
+    constexpr int wanted = 173;
+    constexpr std::array path{0, 351, 43, 276, 11, 175, 313, 92, 225, 67, 33, 212};
+    constexpr int control_bin = 100;
+    std::array<std::array<std::uint16_t, words>, path.size()> choice{};
+    for (std::size_t row = 0; row < choice.size(); ++row) {
+        choice[row].fill(control_bin);
+        choice[row][wanted] = static_cast<std::uint16_t>(path[row]);
+    }
+    const FloatPlan plan(soft_arrival_fft_size);
+    const matrix_fsk::CovarianceModel model(.16, 6.25, .5, 0., positions);
+    SoftArrivalBank arrival;
+    constexpr double tolerance = 2e-5;
+    for (const int actual : {-47, 93}) {
+        arrival.clear();
+        SoftWordBank bank, reference;
+        std::array<Projection, path.size()> observed{};
+        for (std::size_t row = 0; row < observed.size(); ++row) {
+            const double phase = -tau * (path[row] - positions / 2) * actual / soft_arrival_fft_size;
+            observed[row][path[row]] = static_cast<Sample>(std::polar(1.25 + .04 * row, phase));
+            observed[row][control_bin] = {0.2f, -0.1f};
+        }
+        for (int block = 0; block < 2; ++block) {
+            if (!matrix_fsk::accumulate_covariance(observed, choice, model, bank.energy, bank.correlated,
+                                                   arrival.coefficients) ||
+                !matrix_fsk::accumulate_covariance(observed, choice, model, reference.energy,
+                                                   reference.correlated)) return false;
+        }
+        const auto result = best_soft_arrival(bank, arrival, plan);
+        if (result.candidate.word != wanted || result.arrival_quarters != actual) return false;
+
+        SoftArrivalTransform spectrum;
+        soft_arrival_transform(arrival, wanted, plan, spectrum);
+        const double excess = bank.energy[wanted].excess;
+        const double scale = std::sqrt(bank.correlated[wanted].variance);
+        if (std::abs(bank.correlated[wanted].standardized()
+                     - reference.correlated[wanted].standardized()) > 1e-12) return false;
+        if (std::abs((excess + 2. * spectrum[0].real()) / scale
+                     - bank.correlated[wanted].standardized()) > tolerance) return false;
+
+        const auto coefficients = std::span(arrival.coefficients).subspan(wanted * soft_arrival_differences,
+                                                                          soft_arrival_differences);
+        for (int q = -soft_arrival_limit_quarters; q <= soft_arrival_limit_quarters; ++q) {
+            std::complex<double> direct;
+            for (int i = 0; i < soft_arrival_differences; ++i)
+                direct += std::complex<double>(coefficients[i])
+                    * std::polar(1., -tau * (i - positions + 1) * q / soft_arrival_fft_size);
+            const int index = (q + soft_arrival_fft_size) % soft_arrival_fft_size;
+            if (2. * std::abs(std::complex<double>(spectrum[index]) - direct) / scale > tolerance)
+                return false;
+        }
+    }
+    return true;
+}
+
+bool rephase_soft_clock(const ProjectionBlock& observations, ProjectionBlock& corrected,
+                        int lower, int upper, double ppm, double first_sample_from_midpoint) {
+    const double clock_fraction = ppm * 1e-6;
+    if (!std::isfinite(clock_fraction) || clock_fraction <= -1. ||
+        !std::isfinite(first_sample_from_midpoint)) return false;
+    const double phase_slope = (tau / nfft) * clock_fraction / (1. + clock_fraction);
+    for (int t = 0; t < tones; ++t) {
+        // Evaluate the clock phase at the midpoint of each FFT aperture.
+        // Keep the unknown delay at the word midpoint for the arrival search.
+        const double phase_per_bin = phase_slope * (first_sample_from_midpoint + (t + .5) * nfft);
+        const auto step = std::polar(1., phase_per_bin);
+        auto rotation = std::polar(1., phase_per_bin * (lower - positions / 2));
+        for (int p = lower; p < upper; ++p) {
+            corrected[t][p] = static_cast<Sample>(std::complex<double>(observations[t][p]) * rotation);
+            rotation *= step;
+        }
+    }
+    return true;
+}
+
+[[maybe_unused]] bool check_soft_clock_arrival() {
+    constexpr std::array bins{0, 1, 87, positions / 2, 298, 350, 351};
+    constexpr double midpoint = 9.5 * nsamples;
+    constexpr double arrival = -11.75;
+    const auto actual_projection = [](int t, int p, double delay) {
+        const double phase = -tau * (p - positions / 2) * delay / nfft;
+        return std::polar(1. + .01 * t, phase);
+    };
+    const auto observed = std::make_unique<ProjectionBlock>();
+    const auto corrected = std::make_unique<ProjectionBlock>();
+    for (const double ppm : {-29.4, 30.}) {
+        const double source_step = 1. / (1. + ppm * 1e-6);
+        for (const auto offset : offsets) {
+            const double origin = offset < 0 ? 4. * nsamples : 13. * nsamples;
+            for (int t = 0; t < tones; ++t) {
+                const double relative = origin + offset + (t + .5) * nfft - midpoint;
+                const double physical_delay = arrival + relative - source_step * relative;
+                for (const auto p : bins)
+                    (*observed)[t][p] = static_cast<Sample>(actual_projection(t, p, physical_delay));
+            }
+            if (!rephase_soft_clock(*observed, *corrected, 0, positions, ppm, origin + offset - midpoint))
+                return false;
+            for (int t = 0; t < tones; ++t)
+                for (const auto p : bins)
+                    if (!(std::abs(std::complex<double>((*corrected)[t][p])
+                                  - actual_projection(t, p, arrival)) <= 2e-6)) return false;
+        }
+    }
+    constexpr std::size_t rows = 13;
+    std::array<std::array<std::uint16_t, words>, rows> choice{};
+    for (std::size_t row = 0; row < choice.size(); ++row)
+        for (int word = 0; word < words; ++word)
+            choice[row][word] = static_cast<std::uint16_t>(bins[(row + word) % bins.size()]);
+    const matrix_fsk::CovarianceModel model(.16, 6.25, .5, .001, positions);
+    const auto nominal = std::span(*observed).first(rows);
+    const auto rotated = std::span(*corrected).first(rows);
+    SoftWordBank base, duplicated;
+    SoftArrivalBank duplicated_arrival;
+    SoftClockArrivalBank bank{.ppm = 30., .arrival = {}};
+    if (!matrix_fsk::accumulate_covariance(nominal, choice, model, base.energy, base.correlated) ||
+        !matrix_fsk::accumulate_covariance(rotated, choice, model, duplicated.energy,
+                                          duplicated.correlated, duplicated_arrival.coefficients) ||
+        !matrix_fsk::accumulate_arrival_coefficients(rotated, choice, model, bank.arrival.coefficients) ||
+        bank.arrival.coefficients != duplicated_arrival.coefficients) return false;
+    for (int word = 0; word < words; ++word) {
+        const double variance = base.correlated[word].variance;
+        const double diagonal_error = std::abs(base.energy[word].excess - duplicated.energy[word].excess);
+        if (variance != duplicated.correlated[word].variance || !(diagonal_error <= 2e-5 * std::sqrt(variance)))
+            return false;
+    }
+    bank.clear();
+    return bank.ppm == 30. && std::all_of(bank.arrival.coefficients.begin(), bank.arrival.coefficients.end(),
+                                        [](Sample coefficient) { return coefficient == Sample{}; });
+}
 
 enum class SoftRoute { Energy, Correlated, Flat, Pilot };
 
@@ -47,7 +242,9 @@ double soft_word_score(const SoftWordBank& bank, SoftRoute route, int word) {
 [[maybe_unused]] bool accumulate_soft_words(std::span<const Sample> input, const Schedule& schedule,
         const FloatPlan& plan, const matrix_fsk::CovarianceModel& model, int offset, SoftWordBank& bank,
         const matrix_detector_mockup::HelperPilotChannel* helper = nullptr, std::size_t input_origin = 0,
-        double known_sample_variance = 0., SoftProjectionCapture* capture = nullptr) {
+        double known_sample_variance = 0., SoftProjectionCapture* capture = nullptr,
+        SoftArrivalBank* arrival = nullptr, std::span<SoftClockArrivalBank> clock = {},
+        double word_midpoint_sample = 0.) {
     const int aperture = pad + offset;
     if (aperture < 0 || static_cast<std::size_t>(aperture + nsamples) > input.size()) return false;
     const int lower = schedule.first_position;
@@ -173,8 +370,20 @@ double soft_word_score(const SoftWordBank& bank, SoftRoute route, int word) {
             pilot_weights[t][p] *= inverse_rms;
         }
     }
+    const auto coefficients = arrival ? std::span(arrival->coefficients) : std::span<Sample>{};
     if (!matrix_fsk::accumulate_covariance(observations, schedule.position, model,
-                                         bank.energy, bank.correlated)) return false;
+                                         bank.energy, bank.correlated, coefficients)) return false;
+    if (!clock.empty()) {
+        const double first_sample_from_midpoint = static_cast<double>(input_origin) + offset - word_midpoint_sample;
+        const auto corrected = std::make_unique<ProjectionBlock>();
+        for (auto& hypothesis : clock) {
+            if (!rephase_soft_clock(observations, *corrected, lower, upper, hypothesis.ppm,
+                                   first_sample_from_midpoint) ||
+                !matrix_fsk::accumulate_arrival_coefficients(*corrected, schedule.position, model,
+                                                             hypothesis.arrival.coefficients))
+                return false;
+        }
+    }
     for (int t = 0; t < tones; ++t) {
         const auto& row = observations[t];
         const auto& choice = schedule.position[t];

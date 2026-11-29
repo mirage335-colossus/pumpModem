@@ -26,6 +26,7 @@ inline constexpr double tone_duration_seconds = 0.16;
 inline constexpr double first_frequency_hz = 450.0;
 inline constexpr double frequency_step_hz = 6.25;
 inline constexpr double minimum_simulation_noise_variance = 1e-30;
+inline constexpr unsigned maximum_unassisted_label_copies = 64;
 inline constexpr std::string_view threshold_provenance =
     "Frozen coherent-branch comparison in block_reception.cpp, calibration seed 0x962ec1, "
     "399 Gaussian quiet blocks, order statistic 398 for each branch (nominal 0.5% each). "
@@ -70,7 +71,7 @@ enum class SimulationProfile {
 };
 
 enum class ReceiverStrategy { Automatic, ToneEnergy, Joint, Soft };
-enum class SoftDetector { Energy, Covariance, Flat, Helper };
+enum class SoftDetector { Energy, Covariance, Flat, Helper, ArrivalCovariance, ClockArrivalCovariance };
 
 struct SimulationSettings {
     double block_energy_over_noise_db{}; // received block energy / complex-sample noise variance
@@ -145,6 +146,13 @@ struct Snapshot {
     double soft_score{};
     double soft_cutoff{};
     int soft_timing_samples{};
+    double soft_arrival_score{};
+    int soft_arrival_word{-1};
+    int soft_arrival_quarters{};
+    double soft_clock_arrival_score{};
+    int soft_clock_arrival_word{-1};
+    int soft_clock_arrival_quarters{};
+    double soft_clock_ppm{};
     bool soft_available{};
     bool has_soft_phase{};
     bool has_soft_spectrum{};
@@ -236,6 +244,7 @@ struct RadioPowerReport {
     double cancellation_seconds{};
     bool energy_decision{};
     bool soft_decision{};
+    bool initial_spectrum_only{};
     unsigned active_words{2};
     CoverRecovery no_cover, received, energy_only, coherent_only, uncancelled, wideband_input, exact_subtraction, phase_error;
     RadioObservers observers;
@@ -263,7 +272,16 @@ bool simulate(TransmissionSource source, SimulationProfile profile, Trace& trace
               std::string* error = nullptr);
 #ifdef MATRIX_DETECTOR_MOCKUP
 enum class CoverFixtureFault { None, WrongKey, WrongNonce, WrongCalendar };
-enum class SimulationEvidence { Full, Receiver, Calibration };
+enum class SimulationEvidence { Full, Receiver, Calibration, WordReceipts };
+inline constexpr double soft_energy_cutoff = 5.65;
+inline constexpr double soft_covariance_cutoff = 6.5;
+inline constexpr double soft_static_arrival_scale = 6.25;
+inline constexpr double soft_clock_scale = 6.75;
+// Maximum normalized score over 63 complete clean Moderate null records.
+inline constexpr double moderate_static_arrival_cutoff = 1.0597109853285052;
+inline constexpr int wide_clock_limit_ppm = 32;
+inline constexpr int wide_clock_step_ppm = 4;
+inline constexpr int wide_clock_hypotheses = 2 * wide_clock_limit_ppm / wide_clock_step_ppm + 1;
 
 struct CoverRecoveryFixture {
     std::uint64_t seed;
@@ -271,8 +289,18 @@ struct CoverRecoveryFixture {
     SimulationEvidence evidence{SimulationEvidence::Full};
     bool estimate_cover{}; // Historical sparse-path cancellation comparison.
     std::optional<double> receiver_delay_seconds{}; // Controlled receiver-model mismatch.
+    std::optional<unsigned> receiver_covariance_lag{}; // Paired statistical-combining control.
+    bool search_static_arrival{}; // Complete-word experimental comparison of arrival-phase hypotheses.
+    bool use_nominal_soft_admission{}; // Preserve the original policy in paired controls.
+    std::optional<double> static_arrival_cutoff_multiple{}; // Exercise the frozen rule in qualification.
+    bool search_sample_clock{}; // Compare declared -30, 0 and +30 ppm rate hypotheses.
+    bool search_wide_sample_clock{};
+    std::optional<double> wide_clock_cutoff_multiple{};
+    bool suppress_fsk{}; // Matched unassisted null with the same public calendar.
 };
 
+bool check_unassisted_arrival();
+bool check_unassisted_clock();
 bool simulate(TransmissionSource source, SimulationProfile profile,
               const SimulationSettings& settings, Trace& trace, std::string* error = nullptr,
               const CoverRecoveryFixture* fixture = nullptr);

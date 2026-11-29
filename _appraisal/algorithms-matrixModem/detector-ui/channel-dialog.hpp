@@ -129,9 +129,12 @@ public:
         copies_.add("2  |  10.24 s");
         copies_.add("4  |  20.48 s");
         copies_.add("8  |  40.96 s");
+        copies_.add("16  |  81.92 s");
+        copies_.add("32  |  163.84 s");
+        copies_.add("64  |  327.68 s");
         const auto copy_index = std::find(label_copy_values.begin(), label_copy_values.end(), initial_.label_copies);
         copies_.value(copy_index == label_copy_values.end() ? 0 : static_cast<int>(copy_index - label_copy_values.begin()));
-        copies_.tooltip("Active airtime per word at the same transmitted power. The receiver combines copies before admitting a word.");
+        copies_.tooltip("Active airtime at fixed tone power. The 16, 32 and 64 copy settings use FSK only with cover off.");
         if (full_output_) {
             strategy_label_.deactivate();
             strategy_.deactivate();
@@ -169,7 +172,7 @@ public:
     }
 
 private:
-    static constexpr std::array label_copy_values{2u, 4u, 8u};
+    static constexpr std::array label_copy_values{2u, 4u, 8u, 16u, 32u, maximum_unassisted_label_copies};
     Fl_Double_Window window_;
     Fl_Box note_{0, 0, 0, 0};
     std::array<ChannelField, 8> fields_{};

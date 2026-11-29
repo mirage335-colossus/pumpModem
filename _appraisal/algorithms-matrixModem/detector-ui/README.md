@@ -52,10 +52,12 @@ while the plot has keyboard focus.
 (fastest)`. Receive fixture runs one deterministic input and search, selected
 with the `RX fixture` dropdown. Transmit preview and Simulation use a bounded
 continuous native trace. With two copies it contains two transmitted
-10.24 s words followed by scored quiet words. With four or eight copies
+10.24 s words followed by scored quiet words. With four or more copies
 it emits one longer word. The trace covers the configured delayed path tail
-and allows two full scored quiet observations at the same word length, within
-a 16-block bound. Simulation computes the bounded, complete trace on
+and allows two full scored quiet observations at the same word length. Radio
+shaping bounds the trace to 16 constituent blocks. The 64-copy clean setting
+allows up to 131 constituent blocks, including padding for delayed tails and
+quiet scoring. Simulation computes the bounded, complete trace on
 a native worker at full CPU speed. Playback speed controls only its display
 clock.
 
@@ -116,24 +118,34 @@ then chooses the available pilot-informed, phase-stable, or bounded statistical
 route and retains diagonal energy. Pilot-assisted operation currently assumes
 an aligned configured epoch, nominal sample clock and configured two-path
 delay. Its phase weighting uses the measured full-band pilot samples.
-Automatic uses the soft receiver for the nominal 128-position diffuse
-Helper profiles and extended words. The legacy strategies remain
-selectable on two-copy words.
+Automatic uses the soft receiver for the nominal aligned diffuse profiles
+on both the clean 352-position band and the 128-position Helper band. It
+also uses soft combining for extended words. For the clean 32-copy
+Diffuse moderate profile, Automatic compares the energy, nominal
+covariance, static arrival covariance and joint clock/arrival covariance
+at one calibrated operating point. It searches −32 to +32 ppm in 4 ppm
+steps and midpoint arrivals of ±64 samples in quarter-sample steps
+across three FFT apertures. The legacy strategies remain selectable on
+two-copy words.
 
-`Label copies` offers 2, 4, and 8 for Automatic or Soft combining. The
-160 ms tone dwell and FSK power stay fixed. Four and eight copies carry one
-word across 20.48 and 40.96 s with successive keyed ordinals. The receiver
+`Label copies` offers 2, 4, 8, 16, 32, and 64 for Automatic or Soft combining.
+The last three require Helper and cover to be off. The 160 ms tone dwell and
+FSK power stay fixed. Four through 64 copies carry one word across 20.48 to
+327.68 s with successive keyed ordinals. The receiver
 keeps evidence for all 1,024 candidates until the complete scheduled word.
 Earlier 10.24 s portions show their input and a pending word, and neither
 admit DATA nor count toward closure. Final soft receipts show the actual
 projection at their selected aperture. On a phase-combined decision the
 inspector shows the applied tone phases from that portion and the sum over
-the entire word. Full amplitude TX retains the selected airtime and shows
+the entire word. On a timing covariance decision, the phases show the
+projections corrected for the winning timing hypothesis. The FFT and tone
+boxes use the winning aperture. Full amplitude TX retains the selected airtime and shows
 the emitted tones over the modeled reference floor. Typed offsets are part
 of the receiver experiment's explicit model. They do not imply autonomous
 Helper delay acquisition.
 [Fixed-power native sensitivity results](../block-reception/airtime-sensitivity.md)
 · [Soft-combining research](../../../_ref/algorithms-matrixModem/fsk-soft-combining.md)
+· [Unassisted milliwatt HF measurements](unassisted-link-check.md)
 Save validates the complete settings snapshot. Invalid values leave it
 unchanged. In Full amplitude output, only the noise-reference field is enabled
 and used; channel-effect fields remain visible but disabled. The emitted
@@ -355,7 +367,8 @@ fixed 10° phase error illustrates mismatch. Live acquisition would also have to
 estimate timing, channel and the effective gain of the cover.
 
 The unkeyed observer gets the first 10.24 s and the nominal 160 ms grid in a
-direct complex AWGN path. The energy test uses whole-band mean power. The tone
+direct complex AWGN path. For longer clean words the digital spectrum
+estimate uses the first 20.48 s. The energy test uses whole-band mean power. The tone
 test uses the mean across slots of strongest-bin power divided by in-band mean
 bin power. Each threshold is the maximum of 127 independently generated quiet
 draws, with nominal exchangeable false-alarm probability of 1/128 per statistic.
@@ -563,6 +576,12 @@ ctest --test-dir /tmp/matrix-detector-ui-build --output-on-failure
 xvfb-run -a /tmp/matrix-detector-ui-build/matrix-detector-mockup --check-ui
 ```
 
+All 11 CTest groups and the native GUI probe passed. In the normal
+32-copy Automatic view, the GUI probe recovered word 173 at a fitted
++16 ppm and +17.00 midpoint samples from +15 ppm and +12.875 start
+samples. The accepted word used the nominal FFT aperture and displayed
+its timing-corrected phase.
+
 The new sensitivity measurements exercise the same native soft scorer.
 `--check-soft-cover` verifies configured word receipts, pilot availability
 and fallback, and quiet closure. The longer `--measure-soft-cover`
@@ -571,12 +590,35 @@ beacon-only records and reports the active prototype cutoffs separately.
 [Soft receiver with emitted Helper and cover](soft-cover-check.md)
 · [Fixed-power sensitivity and matched listening-time calibration](../block-reception/airtime-sensitivity.md)
 
-The updated Release prototype passed all eight CTest groups and the native
-Xvfb mode and replay check. Checks cover the pending and final soft word
-receipts, actual phase and FFT telemetry, extended full-amplitude TX and
-scored quiet closure. The earlier 960×740 dialog checks covered receiver
-strategy, diffuse width validation, disabled controls in full output, and
-the −7.5 dB cover preset.
+`--check-unassisted-link` covers clean radio power on the 352-position band,
+automatic diffuse dispatch, pending and final receipts, and quiet closure.
+`--measure-unassisted-link` runs the fixed physical link matrix with Helper
+and cover off. `--measure-long-unassisted` extends the same receiver path
+to longer words and includes a compound channel-model mismatch control. Its
+256-copy case retains compact word receipts instead of playback frames.
+`--measure-quiet-unassisted` compares 64 and 128 copies in quiet diffuse
+fading, including an eight-lag control at 128 copies. The wider lag support
+applies to clean diffuse models that retain appreciable correlation beyond
+eight tones. `--measure-unassisted-sync` isolates the compound mismatch
+into carrier, arrival, sample clock and differential-delay model errors.
+`--check-unassisted-arrival` checks all quarter-sample phases against direct
+sums. `--measure-unassisted-arrival` compares a separately calibrated static
+arrival search with the existing detector on held-out fractional arrivals.
+`--calibrate-unassisted-arrival` and `--qualify-unassisted-arrival MULTIPLIER`
+freeze and verify the combined Automatic rule on disjoint complete records.
+`--check-unassisted-clock` checks signed-bin phase with a rate hypothesis.
+`--measure-unassisted-clock` compares static arrival with the experimental
+three-rate receiver at −30, 0 and +30 ppm. It reports a paired offline cost
+and independently calibrated complete-record decisions.
+`--screen-unassisted-clock`, `--calibrate-wide-unassisted-clock`, and
+`--qualify-wide-unassisted-clock MULTIPLIER` reproduce the resource screen
+and frozen holdouts for the operating 17-rate profile.
+The clean Flat radio power fixture measures a 2,181 Hz occupied digital
+bandwidth and −26.3 dB peak outside the 2.8 kHz band at 1 mW. The estimate
+uses the two-word sampled waveform and the documented observer window.
+[Test inputs and results](unassisted-link-check.md)
+· [Unassisted HF link budget and diffuse observation bound](../../../_ref/algorithms-matrixModem/fsk-unassisted-hf.md)
+· [FHSS observer and interference measurements](../../../_ref/algorithms-matrixModem/fsk-fhss-interference.md)
 
 ### Direct FSK under diffuse HF fading
 

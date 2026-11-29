@@ -1024,6 +1024,10 @@ bool format_waterfall_spectrum(std::span<const Schedule, 2> schedules, const Flo
 
 #ifdef MATRIX_DETECTOR_MOCKUP
 namespace matrix_detector_mockup {
+
+bool check_unassisted_arrival() { return check_soft_arrival(); }
+bool check_unassisted_clock() { return check_soft_clock_arrival(); }
+
 namespace {
 constexpr double per_tone_cutoff = 5.4825679756065577;
 constexpr double coherent_cutoff = 12.971312488796894;
@@ -1033,19 +1037,31 @@ constexpr int data_filter_radius = 64;
 constexpr std::array soft_routes{SoftRoute::Energy, SoftRoute::Correlated, SoftRoute::Flat, SoftRoute::Pilot};
 using SoftBanks = std::array<SoftWordBank, offsets.size()>;
 using SoftCaptures = std::array<SoftProjectionCapture, offsets.size()>;
+using SoftArrivalBanks = std::array<SoftArrivalBank, offsets.size()>;
+using SoftClockBanks = std::array<std::vector<SoftClockArrivalBank>, offsets.size()>;
+// The 31 complete wide-clock calibration draws stayed below the static floor.
+constexpr double automatic_wide_clock_cutoff = moderate_static_arrival_cutoff;
+
+struct SoftClockDecision {
+    SoftArrivalDecision arrival;
+    double ppm{};
+};
 
 struct SoftDecision {
     Best candidate;
     SoftRoute route{SoftRoute::Energy};
     double cutoff{};
+    std::optional<int> arrival_quarters{};
+    std::optional<double> clock_ppm{};
 };
 
-SoftDecision select_soft_word(const SoftBanks& banks, bool flat,
-                              Snapshot* telemetry = nullptr) {
+SoftDecision select_soft_word(const SoftBanks& banks, bool flat, Snapshot* telemetry = nullptr,
+                             const SoftArrivalDecision* arrival = nullptr, double cutoff_multiple = 1.,
+                             const SoftClockDecision* clock = nullptr) {
     // The tone-energy and covariance scores are normalized quadratics.
     // Pilot and fixed-phase-model scores are coherent projection powers.
     // These prototype cutoffs are provisional outside the reported fixtures.
-    constexpr std::array cutoffs{5.65, 6.5, 14., 14.};
+    constexpr std::array cutoffs{soft_energy_cutoff, soft_covariance_cutoff, 14., 14.};
     std::array<Best, soft_routes.size()> maxima{};
     for (std::size_t offset = 0; offset < offsets.size(); ++offset) {
         for (std::size_t i = 0; i < soft_routes.size(); ++i) {
@@ -1063,6 +1079,24 @@ SoftDecision select_soft_word(const SoftBanks& banks, bool flat,
         }
     }
     const auto index = [](SoftRoute route) { return static_cast<std::size_t>(route); };
+    if (arrival) {
+        SoftDecision result;
+        double best_ratio = -INFINITY;
+        const auto consider = [&](Best candidate, SoftRoute route, double scale, std::optional<int> phase = {},
+                                  std::optional<double> rate = {}) {
+            const double ratio = candidate.score / scale;
+            if (candidate.word >= 0 && ratio > best_ratio) {
+                best_ratio = ratio;
+                result = {candidate, route, cutoff_multiple * scale, phase, rate};
+            }
+        };
+        consider(maxima[index(SoftRoute::Energy)], SoftRoute::Energy, soft_energy_cutoff);
+        consider(maxima[index(SoftRoute::Correlated)], SoftRoute::Correlated, soft_covariance_cutoff);
+        consider(arrival->candidate, SoftRoute::Correlated, soft_static_arrival_scale, arrival->arrival_quarters);
+        if (clock) consider(clock->arrival.candidate, SoftRoute::Correlated, soft_clock_scale,
+                            clock->arrival.arrival_quarters, clock->ppm);
+        return result;
+    }
     const std::array order{SoftRoute::Pilot, flat ? SoftRoute::Flat : SoftRoute::Correlated, SoftRoute::Energy};
     SoftDecision result;
     for (auto route : order) {
@@ -1079,38 +1113,87 @@ SoftDecision select_soft_word(const SoftBanks& banks, bool flat,
 bool accumulate_soft_block(std::span<const Sample> input, const Schedule& schedule, const FloatPlan& plan,
                            const matrix_fsk::CovarianceModel& model, SoftBanks& banks,
                            const HelperPilotChannel* helper, std::size_t input_origin,
-                           SoftCaptures* captures = nullptr) {
+                           SoftCaptures* captures = nullptr, SoftArrivalBanks* arrivals = nullptr,
+                           SoftClockBanks* clocks = nullptr, double word_midpoint = 0.) {
     for (std::size_t offset = 0; offset < offsets.size(); ++offset)
         if (!accumulate_soft_words(input, schedule, plan, model, offsets[offset], banks[offset], helper, input_origin,
-                                   0., captures ? &(*captures)[offset] : nullptr))
+                                   0., captures ? &(*captures)[offset] : nullptr,
+                                   arrivals ? &(*arrivals)[offset] : nullptr,
+                                   clocks ? std::span((*clocks)[offset]) : std::span<SoftClockArrivalBank>{}, word_midpoint))
             return false;
     return true;
 }
 
+SoftArrivalDecision record_soft_arrival(Snapshot& snapshot, const SoftBanks& banks,
+                                       SoftArrivalBanks& arrivals, const FloatPlan& plan) {
+    SoftArrivalDecision best;
+    for (std::size_t offset = 0; offset < offsets.size(); ++offset) {
+        auto candidate = best_soft_arrival(banks[offset], arrivals[offset], plan);
+        candidate.candidate.coarse_time = offsets[offset];
+        if (candidate.candidate.score > best.candidate.score) best = candidate;
+        arrivals[offset].clear();
+    }
+    if (best.candidate.word < 0) return best;
+    snapshot.soft_arrival_score = best.candidate.score;
+    snapshot.soft_arrival_word = best.candidate.word;
+    snapshot.soft_arrival_quarters = best.arrival_quarters;
+    return best;
+}
+
+SoftClockDecision record_soft_clock(Snapshot& snapshot, const SoftBanks& banks, SoftClockBanks& clocks,
+                                    const FloatPlan& plan, SoftArrivalDecision static_arrival) {
+    SoftClockDecision best{static_arrival, 0.};
+    for (std::size_t offset = 0; offset < offsets.size(); ++offset) {
+        for (auto& hypothesis : clocks[offset]) {
+            auto candidate = best_soft_arrival(banks[offset], hypothesis.arrival, plan);
+            candidate.candidate.coarse_time = offsets[offset];
+            if (candidate.candidate.score > best.arrival.candidate.score)
+                best = {candidate, hypothesis.ppm};
+            hypothesis.clear();
+        }
+    }
+    if (best.arrival.candidate.word < 0) return best;
+    snapshot.soft_clock_arrival_score = best.arrival.candidate.score;
+    snapshot.soft_clock_arrival_word = best.arrival.candidate.word;
+    snapshot.soft_clock_arrival_quarters = best.arrival.arrival_quarters;
+    snapshot.soft_clock_ppm = best.ppm;
+    return best;
+}
+
 void record_soft_projection(TraceBlock& row, const Schedule& schedule, const SoftDecision& decision,
-                            const SoftBanks& banks, const SoftCaptures& captures) {
+                            const SoftBanks& banks, const SoftCaptures& captures, double block_from_midpoint) {
     const auto index = std::find(offsets.begin(), offsets.end(), decision.candidate.coarse_time) - offsets.begin();
     const auto& capture = captures[index];
     const auto& bank = banks[index];
     const int word = decision.candidate.word;
     const bool pilot = decision.route == SoftRoute::Pilot;
-    row.detector.has_soft_phase = pilot || decision.route == SoftRoute::Flat;
+    const double clock = decision.clock_ppm.value_or(0.) * 1e-6;
+    row.detector.has_soft_phase = pilot || decision.route == SoftRoute::Flat || decision.arrival_quarters.has_value();
     row.detector.has_soft_spectrum = true;
-    const auto sum = pilot ? bank.pilot[word] : bank.flat[word];
-    row.detector.soft_sum = {float(sum.real()), float(sum.imag())};
+    if (!decision.arrival_quarters) {
+        const auto sum = pilot ? bank.pilot[word] : bank.flat[word];
+        row.detector.soft_sum = {float(sum.real()), float(sum.imag())};
+    }
     for (int t = 0; t < tones; ++t) {
         for (int p = 0; p < positions; ++p) {
             const double power = capture.fft_power[t][p];
             row.receiver_power_above_noise_db[t * positions + p] = power > 0. ? float(mm::db(power)) : -INFINITY;
         }
         const auto p = schedule.position[t][word];
-        const auto sample = pilot ? capture.bins[t][p] * capture.pilot_weights[t][p] : capture.bins[t][p];
+        auto sample = pilot ? capture.bins[t][p] * capture.pilot_weights[t][p] : capture.bins[t][p];
+        if (decision.arrival_quarters) {
+            const double sample_from_midpoint = block_from_midpoint + decision.candidate.coarse_time + (t + .5) * nfft;
+            const double arrival = static_cast<double>(*decision.arrival_quarters) / soft_arrival_oversampling
+                + clock / (1. + clock) * sample_from_midpoint;
+            sample *= static_cast<Sample>(std::polar(1., tau * (int(p) - positions / 2) * arrival / nfft));
+        }
         row.detector.soft_phase[t] = {sample.real(), sample.imag()};
     }
 }
 
 std::complex<double> emitted_at(std::span<const Sample> samples,
-                                std::span<const Schedule> schedules, double position) {
+                                std::span<const Schedule> schedules, double position,
+                                double amplitude = 1.) {
     const double relative = position - pad;
     if (!(relative >= 0. && relative < schedules.size() * nsamples)) return {};
     const int whole = static_cast<int>(position);
@@ -1123,7 +1206,7 @@ std::complex<double> emitted_at(std::span<const Sample> samples,
     const auto& schedule = schedules[block];
     const int bin = int(schedule.position[cell][format_word]) - positions / 2;
     const double keyed_phase = format_phase + tau * schedule.quarter_phase[cell] / 4.;
-    return std::polar(1., keyed_phase + tau * bin * within / nfft);
+    return std::polar(amplitude, keyed_phase + tau * bin * within / nfft);
 }
 
 std::complex<double> shaped_at(std::span<const Sample> samples, double relative) {
@@ -1459,11 +1542,12 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     trace.settings = settings;
     const bool full_evidence = !fixture || fixture->evidence == SimulationEvidence::Full;
     const bool calibration = fixture && fixture->evidence == SimulationEvidence::Calibration;
+    const bool receipts_only = fixture && fixture->evidence == SimulationEvidence::WordReceipts;
     const double cover_fraction = settings.cover_fraction;
     const auto* radio = settings.radio_power ? &*settings.radio_power : nullptr;
-    const bool shaped_source = cover_fraction > 0. || radio;
     if (!(cover_fraction >= 0. && cover_fraction < 1.) ||
-        (shaped_source && source != TransmissionSource::ModeledReceiver) || (radio && cover_fraction != 0.)) {
+        ((radio || cover_fraction > 0.) && source != TransmissionSource::ModeledReceiver) ||
+        (radio && cover_fraction != 0.)) {
         if (error) *error = "Use one power model at a time with the modeled receiver.";
         return false;
     }
@@ -1472,10 +1556,17 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     const auto& band = layout.cover_band;
     if (radio && !resolve_radio_power(*radio, power_plan, error, band.observer_bins())) return false;
     const bool cover_enabled = radio && power_plan.cover_mw > 0.;
-    const bool keyed_cover = cover_enabled && full_evidence && fixture && fixture->estimate_cover && settings.diffuse_doppler_width_hz == 0.;
-    const bool expects_data = !radio || radio_sends_data(radio->beacon);
-    const bool emits_fsk = !radio || radio_sends_fsk(radio->beacon);
     const bool shared_band = radio && power_plan.pilot_reference_mw > 0.;
+    const bool shaped_source = cover_fraction > 0. || cover_enabled || shared_band;
+    const bool suppress_fsk = fixture && fixture->suppress_fsk;
+    if (suppress_fsk && (shaped_source || source != TransmissionSource::ModeledReceiver)) {
+        if (error) *error = "The matched unassisted null requires Helper and cover off.";
+        return false;
+    }
+    if (suppress_fsk) power_plan.fsk_mw = 0.;
+    const bool keyed_cover = cover_enabled && full_evidence && fixture && fixture->estimate_cover && settings.diffuse_doppler_width_hz == 0.;
+    const bool expects_data = !suppress_fsk && (!radio || radio_sends_data(radio->beacon));
+    const bool emits_fsk = !suppress_fsk && (!radio || radio_sends_fsk(radio->beacon));
     const int first_position = shared_band ? static_cast<int>((band.flat_lower_hz - first_frequency_hz) / frequency_step_hz) : 0;
     const int available_positions = static_cast<int>((band.flat_upper_hz - band.flat_lower_hz) / frequency_step_hz);
     if (!(std::isfinite(trace.settings.noise_variance_per_complex_sample) &&
@@ -1516,11 +1607,15 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     }
     trace.settings = channel;
 
-    if ((channel.label_copies != 2 && channel.label_copies != 4 && channel.label_copies != 8) ||
+    constexpr unsigned maximum_bench_copies = 256;
+    const unsigned maximum_copies = shaped_source ? 8U :
+        (receipts_only ? maximum_bench_copies : maximum_unassisted_label_copies);
+    if (!std::has_single_bit(channel.label_copies) || channel.label_copies < 2 ||
+        channel.label_copies > maximum_copies ||
         (channel.label_copies != 2 &&
          (channel.receiver_strategy == ReceiverStrategy::ToneEnergy ||
           channel.receiver_strategy == ReceiverStrategy::Joint || keyed_cover || calibration))) {
-        if (error) *error = "Use 2, 4, or 8 label copies. Extended words require soft combining.";
+        if (error) *error = "Use 2, 4, or 8 label copies, or 16, 32, or 64 with Helper and cover off. Repeated words require soft combining.";
         return false;
     }
     const std::size_t word_blocks = channel.label_copies / 2;
@@ -1533,7 +1628,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         channel.sample_clock_error_ppm == 0. && channel.oscillator_offset_hz == 0. &&
         channel.oscillator_drift_hz_per_second == 0.;
     const bool tested_receiver_profile = diffuse_calibration_geometry &&
-        shared_band && available_positions == 128 && nominal_pilot_grid;
+        nominal_pilot_grid && ((shared_band && available_positions == 128) ||
+                              (!shaped_source && available_positions == positions));
     const bool soft_enabled = word_blocks > 1 ||
         (source == TransmissionSource::ModeledReceiver &&
          (channel.receiver_strategy == ReceiverStrategy::Soft ||
@@ -1543,6 +1639,28 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         ? *fixture->receiver_delay_seconds : channel.delayed_path_seconds;
     if (!(receiver_delay >= 0. && receiver_delay <= nsamples / double(sample_rate_hz))) {
         if (error) *error = "The declared DATA receiver delay exceeds its bounded aperture.";
+        return false;
+    }
+    auto arrival_cutoff = fixture ? fixture->static_arrival_cutoff_multiple : std::nullopt;
+    auto clock_cutoff = fixture ? fixture->wide_clock_cutoff_multiple : std::nullopt;
+    if (!arrival_cutoff && !(fixture && fixture->use_nominal_soft_admission) &&
+        source == TransmissionSource::ModeledReceiver && !shaped_source && channel.label_copies == 32 &&
+        channel.receiver_strategy == ReceiverStrategy::Automatic &&
+        channel.diffuse_doppler_width_hz == .5 && receiver_delay == .001) {
+        arrival_cutoff = moderate_static_arrival_cutoff;
+        if (!fixture) clock_cutoff = automatic_wide_clock_cutoff;
+    }
+    if (clock_cutoff) arrival_cutoff = clock_cutoff;
+    const bool search_wide_clock = clock_cutoff || (fixture && fixture->search_wide_sample_clock);
+    const bool search_sample_clock = search_wide_clock || (fixture && fixture->search_sample_clock);
+    const bool search_static_arrival = arrival_cutoff || search_sample_clock || (fixture && fixture->search_static_arrival);
+    if (search_static_arrival && (shaped_source || !soft_enabled || calibration ||
+                                  source != TransmissionSource::ModeledReceiver)) {
+        if (error) *error = "Arrival-phase search requires a complete clean modeled soft word.";
+        return false;
+    }
+    if (arrival_cutoff && (!std::isfinite(*arrival_cutoff) || *arrival_cutoff < 1.)) {
+        if (error) *error = "The arrival-phase cutoff multiplier must be finite and at least one.";
         return false;
     }
 
@@ -1576,9 +1694,13 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
             + filter_guard;
         modeled_endpoint = std::max(double(active_samples), modeled_endpoint);
     }
-    const auto blocks = (static_cast<std::size_t>(std::ceil(modeled_endpoint / (word_blocks * nsamples))) + 2)
+    // A search aperture may begin 64 samples before a public boundary.
+    // Allow two fully quiet complete words after that left support.
+    const double quiet_horizon = modeled_endpoint +
+        (source == TransmissionSource::ModeledReceiver && soft_enabled && !shaped_source ? pad : 0);
+    const auto blocks = (static_cast<std::size_t>(std::ceil(quiet_horizon / (word_blocks * nsamples))) + 2)
         * word_blocks;
-    if (blocks < 4 || blocks > 16) {
+    if (blocks < 4 || blocks > 4 * word_blocks + 3) {
         if (error) *error = "Simulation channel tail exceeds the bounded public-word trace.";
         return false;
     }
@@ -1590,7 +1712,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     const size_t count = blocks * nsamples + pad + right_guard + 2;
     const size_t receive_count = calibration ? nsamples + pad + right_guard + 2 : count;
     const size_t comparison_count = active_samples + pad + right_guard;
-    std::vector<Sample> emitted(count), received(receive_count);
+    std::vector<Sample> emitted(source == TransmissionSource::FullOutput ? count : active_samples + pad);
     const FloatPlan plan(nfft);
     const double energy_db = channel.block_energy_over_noise_db;
     constexpr std::uint64_t receiver_key = 0xaa6218f2;
@@ -1598,11 +1720,13 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         ? 0x69646c652d66736bULL : receiver_key;
     std::vector<Schedule> emitted_schedules;
     emitted_schedules.reserve(active_blocks);
-    const double source_energy_db = 10. * std::log10(double(nsamples));
+    const double fsk_scale = radio && !shaped_source ? std::sqrt(power_plan.fsk_reference_mw) : 1.;
+    const double source_energy_db = 10. * std::log10(double(nsamples) * fsk_scale * fsk_scale);
     for (std::size_t block = 0; block < active_blocks; ++block) {
         emitted_schedules.emplace_back(block, waveform_key, 1, first_position, available_positions);
-        transmit(emitted, pad + block * nsamples, emitted_schedules.back(), format_word, source_energy_db,
-                 false, format_phase, 0.);
+        if (emits_fsk || shaped_source)
+            transmit(emitted, pad + block * nsamples, emitted_schedules.back(), format_word, source_energy_db,
+                     false, format_phase, 0.);
     }
     auto active = std::span(emitted).subspan(pad, active_samples);
     CoverWaveforms cover;
@@ -1611,7 +1735,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     std::vector<Sample> beacon_background;
     std::array<std::vector<Sample>, 3> comparison;
     double tone_gain = 1.;
-    if (radio) {
+    if (radio && shaped_source) {
         const NoiseCoverBand cover_band{(band.flat_lower_hz + band.flat_upper_hz) / 2. - 1550.,
                                        (band.flat_upper_hz - band.flat_lower_hz) / 2., band.transition_hz};
         CoverSession session;
@@ -1678,6 +1802,15 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         report.mean_mw = std::accumulate(active.begin(), active.end(), 0.,
             [](double sum, Sample sample) { return sum + std::norm(std::complex<double>(sample)); }) / active.size();
         if (power_plan.cover_mw > 0.) report.matched_cover_db = matched_cover_db(cover, emitted_schedules, plan);
+    } else if (radio) {
+        auto& report = trace.radio_power.emplace();
+        report.plan = power_plan;
+        report.active_words = static_cast<unsigned>(active_blocks / word_blocks);
+        report.first_fsk_hz = first_frequency_hz;
+        report.fsk_positions = available_positions;
+        report.helper_placement_ok = true;
+        report.mean_mw = std::accumulate(active.begin(), active.end(), 0.,
+            [](double sum, Sample sample) { return sum + std::norm(std::complex<double>(sample)); }) / active.size();
     } else if (cover_fraction > 0.) {
         if (!make_noise_cover(active, cover_fraction, cover, error)) return false;
         std::copy(cover.combined.begin(), cover.combined.end(), active.begin());
@@ -1690,15 +1823,16 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         tone_gain = std::sqrt(cover.tone_mean_power / cover.reference_mean_power);
         for (auto& branch : comparison) branch.resize(comparison_count);
     }
-    double peak = 0.;
-    for (auto sample : emitted) peak = std::max(peak, double(std::abs(sample)));
-    trace.tx_peak = peak;
-    if (trace.radio_power) trace.radio_power->peak_mw = peak * peak;
+    double peak_power = 0.;
+    for (auto sample : emitted) peak_power = std::max(peak_power, std::norm(std::complex<double>(sample)));
+    trace.tx_peak = std::sqrt(peak_power);
+    if (trace.radio_power) trace.radio_power->peak_mw = peak_power;
 
     const double variance = channel.noise_variance_per_complex_sample;
     const auto noise_seed = fixture ? fixture->seed : 0x6d61747269785458ULL;
     mm::Rng noise_rng(noise_seed, 0);
-    std::vector<Sample> awgn = noise(receive_count, noise_rng);
+    auto received = noise(receive_count, noise_rng);
+    const auto awgn = source == TransmissionSource::FullOutput ? received : std::vector<Sample>{};
     datapump::modem::detail::SpreadRay spread(
         receiver_sample_rate, channel.doppler_separation_hz, 0x7261792d74726163ULL);
     auto cover_spread = spread;
@@ -1716,11 +1850,16 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     for (size_t i = 0; i < receive_count; ++i) {
         const double elapsed = (double(i) - pad) / receiver_sample_rate;
         std::complex<double> value;
-        const auto thermal = noise_gain * std::complex<double>(awgn[i]);
+        const auto thermal = noise_gain * std::complex<double>(received[i]);
         if (source == TransmissionSource::FullOutput) {
             value = emitted[i];
-        } else {
+        } else if (emits_fsk || shaped_source) {
             const double position = pad + source_step * (double(i) - pad) - channel.arrival_offset_samples;
+            if (!shaped_source && diffuse &&
+                (position < pad || position >= pad + active_samples + delay_samples)) {
+                received[i] = static_cast<Sample>(thermal);
+                continue;
+            }
             const double phase = tau * (channel.oscillator_offset_hz * elapsed +
                 .5 * channel.oscillator_drift_hz_per_second * elapsed * elapsed);
             const auto rotation = std::polar(1., phase);
@@ -1753,8 +1892,9 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
                     }
                 }
             } else {
-                const auto direct = emitted_at(emitted, emitted_schedules, position);
-                const auto delayed = delay_samples > 0. ? emitted_at(emitted, emitted_schedules, position - delay_samples) : direct;
+                const auto direct = emitted_at(emitted, emitted_schedules, position, fsk_scale);
+                const auto delayed = delay_samples > 0.
+                    ? emitted_at(emitted, emitted_schedules, position - delay_samples, fsk_scale) : direct;
                 value = propagate(spread, direct, delayed);
             }
         }
@@ -1774,8 +1914,23 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     if (soft_enabled) {
         const double width = channel.diffuse_doppler_width_hz > 0.
             ? channel.diffuse_doppler_width_hz : channel.doppler_separation_hz;
+        using Covariance = matrix_fsk::CovarianceModel;
+        std::size_t lags = Covariance::default_lag;
+        if (!shaped_source && source == TransmissionSource::ModeledReceiver && channel.diffuse_doppler_width_hz > 0.) {
+            // The Gaussian tap correlation is exp(-2) at this separation.
+            const double support = std::ceil(2. / (std::numbers::pi * width * tone_duration_seconds));
+            lags = static_cast<std::size_t>(std::clamp(support, double(Covariance::default_lag),
+                                                              double(Covariance::maximum_supported_lag)));
+        }
+        if (fixture && fixture->receiver_covariance_lag) {
+            lags = *fixture->receiver_covariance_lag;
+            if (lags > Covariance::maximum_supported_lag) {
+                if (error) *error = "The experimental covariance lag exceeds its bounded support.";
+                return false;
+            }
+        }
         covariance.emplace(tone_duration_seconds, frequency_step_hz, width,
-                           receiver_delay, positions);
+                           receiver_delay, positions, lags);
         if (estimate_pilots) {
             const auto start = std::chrono::steady_clock::now();
             pilot = estimate_helper_pilot_channel(received, pad, receiver_delay, channel.diffuse_doppler_width_hz);
@@ -1846,13 +2001,36 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     std::unique_ptr<SoftCaptures> soft_captures;
     if (soft_enabled) soft_banks = std::make_unique<SoftBanks>();
     if (soft_enabled && full_evidence) soft_captures = std::make_unique<SoftCaptures>();
+    std::optional<FloatPlan> arrival_plan;
+    std::unique_ptr<SoftArrivalBanks> arrival_banks;
+    std::unique_ptr<SoftClockBanks> clock_banks;
+    if (search_static_arrival) {
+        arrival_plan.emplace(soft_arrival_fft_size);
+        arrival_banks = std::make_unique<SoftArrivalBanks>();
+    }
+    if (search_sample_clock) {
+        clock_banks = std::make_unique<SoftClockBanks>();
+        for (auto& aperture : *clock_banks) {
+            if (search_wide_clock) {
+                aperture.resize(wide_clock_hypotheses - 1);
+                std::size_t index = 0;
+                for (int ppm = -wide_clock_limit_ppm; ppm <= wide_clock_limit_ppm; ppm += wide_clock_step_ppm)
+                    if (ppm != 0) aperture[index++].ppm = ppm;
+            } else {
+                aperture.resize(2);
+                aperture[0].ppm = -30.;
+                aperture[1].ppm = 30.;
+            }
+        }
+    }
     bool complete_observation = true;
     const auto scored_blocks = calibration ? std::size_t{1} : blocks;
-    trace.blocks.reserve(scored_blocks);
+    trace.blocks.reserve(receipts_only ? scored_blocks / word_blocks : scored_blocks);
+    auto pending_row = receipts_only ? std::make_unique<TraceBlock>() : nullptr;
     double last_receipt = 0.;
     for (std::size_t block = 0; block < scored_blocks; ++block) {
-        trace.blocks.emplace_back();
-        TraceBlock& row = trace.blocks.back();
+        const bool word_pending = (block + 1) % word_blocks != 0;
+        auto& row = receipts_only && word_pending ? *pending_row : trace.blocks.emplace_back();
         row.transmitted = block < active_blocks;
         row.row_start_seconds = block * block_seconds;
         row.detector.scenario = row.transmitted ? Scenario::TxLoopback : Scenario::Quiet;
@@ -1873,8 +2051,11 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         replay.receiver_power_above_noise_db = &row.receiver_power_above_noise_db;
         replay.noise_bin_power = nfft * variance;
         const auto score_start = std::chrono::steady_clock::now();
-        const auto scores = search_banks<1>(input, schedule, plan, false, true, nullptr,
-            nullptr, nullptr, nullptr, nullptr, full_evidence ? &replay : nullptr)[0];
+        const bool compare_legacy = full_evidence || !soft_enabled || (shaped_source && word_blocks == 1);
+        const auto scores = compare_legacy
+            ? search_banks<1>(input, schedule, plan, false, true, nullptr, nullptr, nullptr,
+                nullptr, nullptr, full_evidence ? &replay : nullptr)[0]
+            : BankResult{};
         row.detector.search_seconds = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - score_start).count();
         row.detector.per_tone_score = scores.original.score;
@@ -1902,25 +2083,38 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         row.detector.coherent_raw = replay.coherent.raw;
         row.detector.coherent_corrected = replay.coherent.corrected;
         row.detector.coherent_window_sum = replay.coherent.window_sum;
-        row.detector.word_pending = (block + 1) % word_blocks != 0;
+        row.detector.word_pending = word_pending;
         std::optional<int> word;
         if (soft_banks) {
+            const double midpoint = (block - block % word_blocks + .5 * word_blocks) * nsamples;
             complete_observation &= accumulate_soft_block(input, schedule, plan, *covariance, *soft_banks,
-                helper_channel, block * nsamples, row.detector.word_pending ? nullptr : soft_captures.get());
+                helper_channel, block * nsamples, row.detector.word_pending ? nullptr : soft_captures.get(),
+                arrival_banks.get(), clock_banks.get(), midpoint);
             if (!row.detector.word_pending) {
                 if (complete_observation) {
-                    const auto soft = select_soft_word(*soft_banks, flat_soft, &row.detector);
+                    SoftArrivalDecision arrival;
+                    if (arrival_banks) arrival = record_soft_arrival(row.detector, *soft_banks, *arrival_banks, *arrival_plan);
+                    SoftClockDecision clock;
+                    if (clock_banks) clock = record_soft_clock(row.detector, *soft_banks, *clock_banks, *arrival_plan, arrival);
+                    const auto soft = select_soft_word(*soft_banks, flat_soft, &row.detector,
+                        arrival_cutoff ? &arrival : nullptr, arrival_cutoff.value_or(1.), clock_cutoff ? &clock : nullptr);
                     if (soft.candidate.word >= 0) {
                         row.detector.soft_available = true;
-                        row.detector.soft_detector = static_cast<SoftDetector>(soft.route);
+                        row.detector.soft_detector = soft.clock_ppm ? SoftDetector::ClockArrivalCovariance
+                            : soft.arrival_quarters ? SoftDetector::ArrivalCovariance : static_cast<SoftDetector>(soft.route);
                         row.detector.soft_score = soft.candidate.score;
                         row.detector.soft_cutoff = soft.cutoff;
                         row.detector.soft_timing_samples = soft.candidate.coarse_time;
                         word = soft.candidate.score > soft.cutoff ? soft.candidate.word : -1;
-                        if (soft_captures) record_soft_projection(row, schedule, soft, *soft_banks, *soft_captures);
+                        if (soft_captures) record_soft_projection(row, schedule, soft, *soft_banks, *soft_captures,
+                                                                 block * nsamples - midpoint);
                         for (int t = 0; t < tones; ++t)
                             row.detector.soft_position[t] = schedule.position[t][soft.candidate.word];
                     }
+                } else {
+                    if (arrival_banks) for (auto& arrival : *arrival_banks) arrival.clear();
+                    if (clock_banks) for (auto& aperture : *clock_banks)
+                        for (auto& hypothesis : aperture) hypothesis.clear();
                 }
                 *soft_banks = {};
                 complete_observation = true;
@@ -1940,7 +2134,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         if (trace.radio_power && row.transmitted && word) {
             auto& report = *trace.radio_power;
             record_cover_word(report.received, *word, expects_data);
-            if (word_blocks == 1) {
+            if (word_blocks == 1 && compare_legacy) {
                 record_cover_word(report.energy_only, scores.original.score > cut.per_tone ? scores.original.word : -1, expects_data);
                 record_cover_word(report.coherent_only, scores.coherent.score > cut.coherent ? scores.coherent.word : -1, expects_data);
             }
@@ -1982,7 +2176,19 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         row.score_ready_seconds = std::max(last_receipt, support_ready) + search_elapsed + fit_elapsed;
         last_receipt = row.score_ready_seconds;
     }
-    if (shaped_source && full_evidence) {
+    if (radio && !shaped_source) {
+        auto& report = *trace.radio_power;
+        report.no_cover = report.received;
+        if (full_evidence) {
+            // Observer exposures remain 10.24 s. Limit the spectral snapshot
+            // for long clean transmissions to the first two 64-tone blocks.
+            const std::vector<Sample> background(std::min(active.size(), 2 * std::size_t(nsamples)));
+            report.initial_spectrum_only = active.size() > background.size();
+            if (!measure_radio_observers(background, active.first(background.size()), emits_fsk, power_plan.fsk_reference_mw,
+                                          energy_db, band.flat_lower_hz - 1550., band.flat_upper_hz - 1550.,
+                                          report.observers, error)) return false;
+        }
+    } else if (shaped_source && full_evidence) {
         const auto results = trace.radio_power ? std::array{&trace.radio_power->no_cover,
             &trace.radio_power->exact_subtraction, &trace.radio_power->phase_error}
             : std::array{&trace.noise_cover->reference, &trace.noise_cover->exact_subtraction, &trace.noise_cover->phase_error};
@@ -2056,6 +2262,10 @@ int main(int argc, char** argv) {
         return coding_distance(fixtures) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--timing-checks")
         return timing_checks(plan, fixtures) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--soft-arrival-checks")
+        return check_soft_arrival() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--soft-clock-checks")
+        return check_soft_clock_arrival() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--timing-unrelated")
         return timing_unrelated(plan, fixtures, other);
     if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--timing-pilot") {

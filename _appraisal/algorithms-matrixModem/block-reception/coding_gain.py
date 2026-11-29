@@ -128,14 +128,37 @@ def cover_copy_bound():
         print(f"{name} | {slots} tone slots | {math.ceil(slots / labels)} whole label copies")
 
 
+def unassisted_airtime_bound():
+    correct = .9
+    false_word = (1 / 64) / (1 << BITS)
+    required = correct * math.log(correct / false_word)
+    required += (1 - correct) * math.log((1 - correct) / (1 - false_word))
+    print("Necessary observation time for 90% correct at 1/64 quiet admission")
+    print("2 mW FSK | −140 dBm/Hz | stationary diffuse Gaussian taps | no instantaneous tap knowledge")
+    print("Net loss | C/N0 dB-Hz | 0.5 Hz full width | 1.0 Hz full width")
+    for loss in (150, 155, 160):
+        db_hz = 10 * math.log10(2) - loss + 140
+        rate = 10 ** (db_hz / 10)
+        durations = [
+            2 * required / (rate**2 * (1 / 3200 + 1 / (width * math.sqrt(math.pi))))
+            for width in (.5, 1.)
+        ]
+        print(f"{loss} dB | {db_hz:.2f} | {durations[0]:.1f} s | {durations[1]:.1f} s")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("distance_csv", nargs="?", type=argparse.FileType(), default=sys.stdin)
     parser.add_argument("--cover-copy-bound", action="store_true",
                         help="compare necessary tone counts at −10 dB per tone")
+    parser.add_argument("--unassisted-airtime-bound", action="store_true",
+                        help="calculate a no-channel-knowledge observation-time bound for 2 mW")
     args = parser.parse_args()
     if args.cover_copy_bound:
         cover_copy_bound()
+        return
+    if args.unassisted_airtime_bound:
+        unassisted_airtime_bound()
         return
     try:
         histograms = read_histograms(args.distance_csv)

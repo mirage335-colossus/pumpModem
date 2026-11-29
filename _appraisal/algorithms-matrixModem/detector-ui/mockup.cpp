@@ -5,6 +5,7 @@
 #include "radio-power-dialog.hpp"
 #include "diffuse-cover-sweep.hpp"
 #include "soft-cover-check.hpp"
+#include "unassisted-link-check.hpp"
 
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
@@ -130,6 +131,8 @@ const char* soft_detector_label(SoftDetector detector) {
     case SoftDetector::Covariance: return "Covariance";
     case SoftDetector::Flat: return "Common phase";
     case SoftDetector::Helper: return "Helper coherence";
+    case SoftDetector::ArrivalCovariance: return "Arrival covariance";
+    case SoftDetector::ClockArrivalCovariance: return "Clock and arrival covariance";
     }
     return "Soft combining";
 }
@@ -445,9 +448,14 @@ private:
             caption = tx_monitor() ? "Ideal full-scale TX + modeled reference noise"
                                     : "Native detector FFT  |  Configured noise reference";
             const auto selected = cell(selected_row_);
-            if (!tx_monitor() && selected.scored && selected.detector->has_soft_spectrum)
+            if (!tx_monitor() && selected.scored && selected.detector->has_soft_spectrum) {
                 caption = "Soft detector FFT  |  Aperture " +
                     format("%+.0f ms", selected.detector->soft_timing_samples * 1000. / sample_rate_hz);
+                if (selected.detector->soft_detector == SoftDetector::ArrivalCovariance)
+                    caption += format("  |  Arrival %+.2f ms", selected.detector->soft_arrival_quarters * 250. / sample_rate_hz);
+                if (selected.detector->soft_detector == SoftDetector::ClockArrivalCovariance)
+                    caption += format("  |  Clock %+.0f ppm", selected.detector->soft_clock_ppm);
+            }
             if (const auto* marks = positions(selected)) {
                 const int position = (*marks)[selected.tone];
                 if (selected.block && position >= 0 && position < int(position_count)) {
@@ -815,20 +823,34 @@ private:
         const auto value = data.soft_phase[selected_tone_];
         const auto sum = data.soft_sum;
         const int position = data.soft_position[selected_tone_];
-        text("Corrected contribution phase", left, y, title, 15, FL_HELVETICA_BOLD);
+        const bool clock = data.soft_detector == SoftDetector::ClockArrivalCovariance;
+        const bool arrival = clock || data.soft_detector == SoftDetector::ArrivalCovariance;
+        text(arrival ? "Timing-corrected tone phase" : "Corrected contribution phase",
+             left, y, title, 15, FL_HELVETICA_BOLD);
         text(format("Cell %zu  |  %.2f Hz  |  %s", selected_tone_ + 1,
                     first_frequency_hz + frequency_step_hz * position,
                     nonzero(value) ? format("%+.0f deg", phase(value)).c_str() : "phase unavailable"),
              left, y + 19, amber);
-        text(format("Contribution  I %+.3g  Q %+.3g", value.i, value.q), left, y + 36, muted, 12);
+        text(format("Projection I %+.3g  Q %+.3g", value.i, value.q), left, y + 36, muted, 12);
         const Rect plot{left + 32, y + 51, area.w - 68, std::min(82, area.y + area.h - y - 163)};
         draw_phase_points(plot, data.soft_phase, 0, tone_values);
         const int bottom = plot.y + plot.h;
         text("Displayed cells  |  dot size follows magnitude", left, bottom + 16, muted, 11);
-        text(format("Whole-word sum  I %+.3g  Q %+.3g", sum.i, sum.q), left, bottom + 34, blue, 12);
-        text(format("Sum magnitude %.3g  |  %s", std::hypot(sum.i, sum.q),
-                    nonzero(sum) ? format("%+.0f deg", phase(sum)).c_str() : "undefined phase"),
-             left, bottom + 51, muted, 11);
+        if (clock) {
+            text(format("Clock %+.0f ppm  |  midpoint %+.3f ms", data.soft_clock_ppm,
+                        data.soft_clock_arrival_quarters * 250. / sample_rate_hz), left, bottom + 34, blue, 12);
+            text(format("Aperture %+.0f ms", data.soft_timing_samples * 1000. / sample_rate_hz),
+                 left, bottom + 51, muted, 11);
+        } else if (arrival) {
+            text(format("Arrival %+.3f ms  |  aperture %+.0f ms", data.soft_arrival_quarters * 250. / sample_rate_hz,
+                        data.soft_timing_samples * 1000. / sample_rate_hz), left, bottom + 34, blue, 12);
+            text("Covariance uses pairs of tone projections.", left, bottom + 51, muted, 11);
+        } else {
+            text(format("Whole-word sum  I %+.3g  Q %+.3g", sum.i, sum.q), left, bottom + 34, blue, 12);
+            text(format("Sum magnitude %.3g  |  %s", std::hypot(sum.i, sum.q),
+                        nonzero(sum) ? format("%+.0f deg", phase(sum)).c_str() : "undefined phase"),
+                 left, bottom + 51, muted, 11);
+        }
     }
 
     void draw_phase_points(Rect plot, const std::array<Complex, tone_count>& values,
@@ -946,7 +968,8 @@ std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSe
             result += format("Cover suppression by simulated comparison %+.1f dB\n", *report.measured_cancellation_db);
     }
     const auto& mask = report.observers.emitted_spectrum;
-    result += format("Composite digital spectrum %.0f Hz / %+.1f dB peak OOB (%s).\n\n",
+    result += format("%s %.0f Hz / %+.1f dB peak OOB (%s).\n\n",
+        report.initial_spectrum_only ? "Digital spectrum (first 20.48 s)" : "Composite digital spectrum",
         mask.occupied_99_hz, mask.peak_oob_db, mask.pass_2800_26 ? "passes target" : "exceeds target");
 
     result += radio_sends_data(settings.beacon) ? "Native DATA receiver             Correct    Absent    Wrong\n"
@@ -955,7 +978,7 @@ std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSe
         if (value.correct + value.absent + value.wrong == 0) return;
         result += format("%-31s %7u %9u %8u\n", label, value.correct, value.absent, value.wrong);
     };
-    recovery("Cover off, same tone power", report.no_cover);
+    if (helper || plan.cover_mw > 0.) recovery("Cover off, same tone power", report.no_cover);
     if (helper) recovery("Selected input before isolation", report.wideband_input);
     if (report.cancellation) {
         recovery("Uncancelled DATA input", report.uncancelled);
@@ -1259,6 +1282,35 @@ public:
         tracks_.value(2);
         tracks_.do_callback();
         ok &= canvas_.track() == TrackKind::CoherentWinner && canvas_.phase_available() && phases_.active();
+
+        auto arrival = settings_for(SimulationProfile::DiffuseModerate);
+        arrival.label_copies = 32;
+        arrival.block_energy_over_noise_db = 14.;
+        arrival.arrival_offset_samples = 12.875;
+        arrival.sample_clock_error_ppm = 15.;
+        radio_power_ = RadioPowerSettings{};
+        radio_power_->beacon = BeaconMode::Off;
+        radio_power_->fsk_mw = 10.;
+        radio_power_->full_output_mw = 10.;
+        channel_.value(static_cast<int>(SimulationProfile::DiffuseModerate));
+        save_channel(arrival);
+        if (!wait_for_trace(45.) || trace_.blocks.size() < 16) return false;
+        const auto& receipt = trace_.blocks[15];
+        const auto& detector = receipt.detector;
+        const double fraction = arrival.sample_clock_error_ppm * 1e-6;
+        const double expected_midpoint = arrival.arrival_offset_samples
+            + fraction / (1. + fraction) * .25 * arrival.label_copies * sample_count;
+        const bool clock_ready = detector.winning_word == 173 && detector.soft_detector == SoftDetector::ClockArrivalCovariance
+            && detector.has_soft_spectrum && detector.has_soft_phase && !nonzero(detector.soft_sum)
+            && std::abs(detector.soft_clock_ppm - arrival.sample_clock_error_ppm) <= 2.
+            && std::abs(.25 * detector.soft_clock_arrival_quarters - expected_midpoint) < 1.;
+        ok &= clock_ready;
+        std::printf("Native clock receipt word %d, clock %+.0f ppm, midpoint %+.2f samples, aperture %+d samples: %s\n",
+                    detector.winning_word, detector.soft_clock_ppm, .25 * detector.soft_clock_arrival_quarters,
+                    detector.soft_timing_samples, clock_ready ? "PASS" : "FAIL");
+        canvas_.show_frame(trace_, 15 * tone_count, 16 * tone_count, receipt.score_ready_seconds, false);
+        update_controls(nullptr);
+        ok &= canvas_.track() == TrackKind::SoftWinner && canvas_.phase_available() && !phases_.active();
         return ok;
     }
 
@@ -1533,8 +1585,8 @@ private:
         enable(phases_, available && canvas_.phase_reference_available());
     }
 
-    bool wait_for_trace() {
-        const double end_time = clock_seconds() + 5.;
+    bool wait_for_trace(double timeout = 5.) {
+        const double end_time = clock_seconds() + timeout;
         while (job_ && clock_seconds() < end_time) Fl::wait(.01);
         return !job_ && timeline_.has_value() && loaded();
     }
@@ -1828,7 +1880,8 @@ bool check_radio_power() {
     // target, plus representative beacon-only and idle occupancy states.
     struct Fixture { BeaconMode mode; CoverPowerMode cover; SimulationProfile profile; };
     constexpr auto flat = SimulationProfile::Flat;
-    for (const auto& [mode, cover_mode, profile] : {Fixture{BeaconMode::Off, CoverPowerMode::Absolute, flat},
+    for (const auto& [mode, cover_mode, profile] : {Fixture{BeaconMode::Off, CoverPowerMode::Off, flat},
+            Fixture{BeaconMode::Off, CoverPowerMode::Absolute, flat},
             Fixture{BeaconMode::WithFsk, CoverPowerMode::Off, flat},
             Fixture{BeaconMode::WithFsk, CoverPowerMode::Off, SimulationProfile::Moderate},
             Fixture{BeaconMode::WithFsk, CoverPowerMode::ObserverGoal, flat},
@@ -1876,6 +1929,8 @@ bool check_radio_power() {
         }
         if (mode == BeaconMode::WithFsk && cover_mode == CoverPowerMode::Off)
             passes &= result.received.correct == 2 && result.no_cover.correct == 2;
+        if (mode == BeaconMode::Off && cover_mode == CoverPowerMode::Off)
+            passes &= result.received.correct == 2 && result.observers.emitted_spectrum.pass_2800_26;
         if (!radio_sends_data(mode)) {
             passes &= result.received.correct == 0;
             if (cover_mode == CoverPowerMode::Off)
@@ -2056,6 +2111,30 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--measure-high-cover") return measure_high_cover() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--confirm-high-cover") return confirm_high_cover() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--confirm-disturbed-high-cover") return confirm_high_cover(true) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-unassisted-link") return check_unassisted_link(true) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-unassisted-link") return check_unassisted_link(false) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-long-unassisted") return measure_long_unassisted_link() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-quiet-unassisted") return measure_quiet_unassisted_link() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-unassisted-sync") return measure_unassisted_sync_link() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-unassisted-arrival") return check_unassisted_arrival() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-unassisted-arrival") return measure_unassisted_arrival_link() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--calibrate-unassisted-arrival") return calibrate_unassisted_arrival() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-unassisted-clock") return check_unassisted_clock() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-unassisted-clock") return measure_unassisted_clock_link() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--screen-unassisted-clock") return screen_unassisted_clock() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--calibrate-wide-unassisted-clock") return calibrate_wide_unassisted_clock() ? 0 : 1;
+    if (argc == 3 && (std::string_view(argv[1]) == "--qualify-unassisted-arrival" ||
+                     std::string_view(argv[1]) == "--qualify-wide-unassisted-clock")) {
+        const std::string_view token(argv[2]);
+        double cutoff{};
+        const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), cutoff);
+        if (error == std::errc{} && end == token.data() + token.size() && std::isfinite(cutoff) && cutoff >= 1.) {
+            const bool wide = std::string_view(argv[1]) == "--qualify-wide-unassisted-clock";
+            return (wide ? qualify_wide_unassisted_clock(cutoff) : qualify_unassisted_arrival(cutoff)) ? 0 : 1;
+        }
+        std::fprintf(stderr, "Supply the frozen multiplier from the corresponding calibration command.\n");
+        return 2;
+    }
     const bool check_ui = argc == 2 && std::string_view(argv[1]) == "--check-ui";
     for (int i = check_ui ? argc : 1; i < argc; ++i) {
         const std::string_view arg{argv[i]};
@@ -2089,7 +2168,13 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "Usage: %s [--check | --check-simulation | --check-cover | --check-radio-power | --check-keyed-cover | --confirm-keyed-cover | --sweep-diffuse-cover | --check-diffuse-cover | --confirm-diffuse-cover | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate] "
                          "[--profile flat|moderate|stressed|diffuse-moderate|diffuse-disturbed] [--size WIDTHxHEIGHT] [--evidence] "
                          "[--check-soft-cover | --measure-soft-cover | --confirm-soft-cover | --measure-high-cover"
-                         " | --confirm-high-cover | --confirm-disturbed-high-cover]\n",
+                         " | --confirm-high-cover | --confirm-disturbed-high-cover]"
+                         " [--check-unassisted-link | --measure-unassisted-link | --measure-long-unassisted"
+                         " | --measure-quiet-unassisted | --measure-unassisted-sync | --check-unassisted-arrival"
+                         " | --measure-unassisted-arrival | --check-unassisted-clock | --measure-unassisted-clock"
+                         " | --calibrate-unassisted-arrival | --qualify-unassisted-arrival MULTIPLIER"
+                         " | --screen-unassisted-clock | --calibrate-wide-unassisted-clock"
+                         " | --qualify-wide-unassisted-clock MULTIPLIER]\n",
                          argv[0]);
             return 2;
         }
