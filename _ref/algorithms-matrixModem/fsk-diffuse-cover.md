@@ -191,3 +191,4 @@ detection by both direct-path observer scores at −10, −7.5 and −5 dB/bin.
 Reduced detection at 26 dB alone provides little evidence for concealment
 from a strong observer.
 [Native comparison and test scope](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#direct-fsk-under-diffuse-hf-fading)
+· [Sensitivity audit, copy scaling and milliwatt HF link budgets](fsk-weak-link-sensitivity.md)

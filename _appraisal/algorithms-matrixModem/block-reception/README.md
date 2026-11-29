@@ -18,6 +18,7 @@ The full design spread bank, broader timing and drift envelopes, unknown-epoch o
 ordinal acquisition, wire interoperability, field sensitivity and sustained receiver
 service remain open. The protocols below state the geometry and coverage actually
 executed. [FSK requirements](../../matrixModem-FSK.md) · [Timing coverage](timing-coverage.md)
+· [Sensitivity audit with soft-energy and exact-channel references](sensitivity-audit.md)
 
 ## Receiver qualification requirements
 

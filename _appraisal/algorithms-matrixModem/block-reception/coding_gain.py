@@ -81,24 +81,62 @@ def awgn_converse():
     return required_separation**2 / (2 * BITS)
 
 
-def rayleigh_converse():
-    def noise_survival(energy):
-        term = total = 1.0
-        for j in range(1, TONES):
-            term *= energy / j
-            total += term
-        return math.exp(-energy) * total
+def gamma_noise_survival(energy, tones):
+    if energy <= 0:
+        return 1.0
+    # The Gamma survival probability at integer shape is a Poisson CDF.
+    # Accumulate relative to its largest term to support long blocks.
+    log_energy = math.log(energy)
+    terms = [j * log_energy - math.lgamma(j + 1) for j in range(tones)]
+    peak = max(terms)
+    return math.exp(peak - energy) * math.fsum(math.exp(term - peak) for term in terms)
 
+
+def rayleigh_required_tone_energy(tones, word_error):
     # The energy on the candidate's bins has a common-scale Gamma law.
+    def noise_survival(energy):
+        return gamma_noise_survival(energy, tones)
+
     noise_threshold = first_at_or_below(noise_survival, 2**-BITS)
-    signal_lower_quantile = first_at_or_below(noise_survival, 1 - TARGET)
-    return (noise_threshold / signal_lower_quantile - 1) * TONES / BITS
+    signal_lower_quantile = first_at_or_below(noise_survival, 1 - word_error)
+    return noise_threshold / signal_lower_quantile - 1
+
+
+def rayleigh_converse():
+    return rayleigh_required_tone_energy(TONES, TARGET) * TONES / BITS
+
+
+def cover_copy_bound():
+    word_error = .01
+    tone_energy = .1
+    labels = 32
+    normal = NormalDist()
+    separation = -normal.inv_cdf(2**-BITS) - normal.inv_cdf(word_error)
+    coherent = math.ceil(separation**2 / (2 * tone_energy))
+
+    low, high = 0, TONES
+    while rayleigh_required_tone_energy(high, word_error) > tone_energy:
+        high *= 2
+    while high - low > 1:
+        n = (low + high) // 2
+        if rayleigh_required_tone_energy(n, word_error) > tone_energy:
+            low = n
+        else:
+            high = n
+    print("Necessary counts at 1% active-word error and −10 dB per tone")
+    for name, slots in (("Known-phase AWGN", coherent), ("Independent Rayleigh gains", high)):
+        print(f"{name} | {slots} tone slots | {math.ceil(slots / labels)} whole label copies")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("distance_csv", nargs="?", type=argparse.FileType(), default=sys.stdin)
+    parser.add_argument("--cover-copy-bound", action="store_true",
+                        help="compare necessary tone counts at −10 dB per tone")
     args = parser.parse_args()
+    if args.cover_copy_bound:
+        cover_copy_bound()
+        return
     try:
         histograms = read_histograms(args.distance_csv)
     except ValueError as error:
