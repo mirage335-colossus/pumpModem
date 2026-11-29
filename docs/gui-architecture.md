@@ -17,6 +17,23 @@ features still changes shared declarations/models only. The boundary test checks
 both dependency directions and prevents either frontend from acquiring the
 other's implementation. See [frontend interfaces](frontend-interfaces.md).
 
+## Application compositions
+
+`datapump-gui` selects FLTK or Rev at configure time. `datapump-tui` and
+`datapump-fb` have separate build options; they are not values of the desktop
+backend selector. The optional browser compositions also link the shared
+application: `datapump-worker` runs in a separate native process behind actual
+anonymous pipes, while `datapump-wasm` runs compiled C++ in a browser Worker.
+Their renderer and audio provider use the bounded [local protocol](web-protocol.md).
+Any external network transport belongs to the embedding host; see the
+[browser boundary and qualification limits](web-frontends.md).
+
+The `pump` CLI bypasses `Application`. It exposes utilities and Fast commands;
+former Robust audio commands are rejected. Matrix FSK's
+[standalone detector prototype](../_appraisal/algorithms-matrixModem/detector-ui/README.md)
+has its own FLTK executable and experimental receiver fixtures. It is not a
+fourth modem linked into this application and opens no audio devices.
+
 ## Native Robust session
 
 The shared controller owns `live::Session`, linked through
@@ -222,7 +239,8 @@ The application polls reception and captures plot history at 25 Hz while native
 state/plot presentation runs at 10 Hz. Native input can repaint immediately. Received-text policy is applied in the shared
 controllers before field, record and service presentation. A shared
 `text_history_revision` invalidates native undo/redo when received draft
-provenance is cleared or its printable-ASCII exception is withdrawn. FLTK also
+provenance is cleared or Developer/Shellcode mode disables its printable-ASCII
+exception and reapplies the default receive policy. FLTK also
 consumes pending editor state before input events, so Undo cannot race the next
 presentation poll; Rev currently has no undo history. Clipboard requests carry a
 revocable lifetime token which the shared service queue checks before native

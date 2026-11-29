@@ -15,6 +15,12 @@ only at the user's explicit request.
 
 ## Matrix Modem research
 
+The [standalone FSK detector prototype](../_appraisal/algorithms-matrixModem/detector-ui/README.md)
+replays native experimental receiver observations in a separate FLTK executable.
+It opens no audio devices and is not an additional mode in the shared
+application. Its configured fixtures, display checks and research results do
+not qualify a complete operating Matrix modem.
+
 The [Matrix FSK specification](../_appraisal/matrixModem-FSK.md) gives the
 concise format and receiver requirements, starting with
 [first-attempt ten-bit delivery](../_appraisal/matrixModem-FSK.md#short-word-airtime).
