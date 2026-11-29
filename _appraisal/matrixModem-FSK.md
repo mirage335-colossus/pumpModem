@@ -172,9 +172,11 @@ Set Auxiliary power relative to the FSK reference, with a ceiling of +6 dB and t
 
 ### Peak envelope power with Helper off
 
-Provide independent absolute FSK and integrated transmitted-noise power controls. Set each component's RMS amplitude from the square root of its requested power and preserve both powers when summing the shaped waveforms. Estimate and display the radio peak envelope power (PEP) needed for the generated composite at full normalized drive. Also display the required peak drive relative to the entered calibrated radio reference. If that reference is too low, report the shortfall and retain the requested component powers in the model.
+Provide independent W, mW and dBm entries for positive FSK power and nonnegative integrated transmitted-noise power. Switching units preserves the selected physical power. Normalize each shaped component to unit mean-square amplitude over the active burst, then scale its RMS amplitude by the square root of the requested power. Sum the components at those amplitudes. The finite composite has its own mean and peak power, including the cross term between FSK and noise.
 
-Derive the PEP from the composite envelope, including phase-dependent peaks and a stated reconstruction model for shaped bursts with or without cover. Report the active-burst sample or reconstruction basis separately from the radio's available calibrated power. A finite digital estimate applies to the generated burst. Actual output settings depend on radio calibration, filters, gain and linear headroom. [PEP and relative drive calculation](../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md#helper-off-power-and-pep) · [Native readout](algorithms-matrixModem/detector-ui/README.md#helper-off-pep-estimate)
+Estimate the required radio peak envelope power (PEP) from the generated composite at the transmit reference plane, before the simulated channel or receiver noise. Include phase-dependent peaks and state the reconstruction basis for shaped bursts with or without cover. Report the required PEP in W, mW and dBm alongside the composite mean, sample peak and available calibrated radio reference.
+
+Define full normalized drive as a composite whose modeled peak amplitude is one. A linear radio calibrated to deliver the required PEP at that drive produces the requested component powers. At a higher calibrated reference, the required fraction of full-scale peak amplitude is `sqrt(required PEP / calibrated reference)`, with both powers in the same unit. If the reference is too low, report that the requested powers exceed it and retain both component powers in the model. The estimate applies to the generated burst. Actual output settings depend on radio calibration, filters, gain and linear headroom. [PEP and relative drive calculation](../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md#helper-off-power-and-pep) · [Native readout and validation](algorithms-matrixModem/detector-ui/README.md#helper-off-pep-estimate)
 
 ### Optional transmitted noise
 
@@ -288,7 +290,7 @@ During reception and modeled transmission, display the strongest supported recei
 | TX waterfall source | Default full-amplitude composite output with a receiver-noise reference, or a real-time modeled receiver including the configured drift, spread, clock error and receiver noise. |
 | Receiver evidence and phase | Inspect the native projection, energy/coherent evidence and phase actually used by the detector. Manual choices identify the evaluated strategy. |
 | Channel and search settings | Configure noise, oscillators, clock uncertainty, delay/Doppler spread and search margins. Keep injected truth out of receiver inputs. |
-| Power, beacon and cover | Expose the component references and optional controls defined above, including Helper lead. |
+| Power, beacon and cover | Expose the component references and optional controls defined above, including Helper lead, absolute FSK and noise power, and the required PEP and calibrated drive with Helper off. |
 | Replay speed | `0.20×`, `1×`, `5×`, `3 s`, `30 s`. The duration choices play the whole completed simulation in that wall-clock time. Default to `3 s`. |
 | Replay transport and history | Pause, Play, Replay, Follow and a vertical scrollbar, preferably on the left, for reviewing the waterfall. |
 

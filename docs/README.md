@@ -21,6 +21,9 @@ concise format and receiver requirements, starting with
 It also defines [independent DATA timing and optional Helper assistance](../_appraisal/matrixModem-FSK.md#independent-data-acquisition-and-helper-assistance),
 [power and noise cover](../_appraisal/matrixModem-FSK.md#transmit-power-helper-and-cover),
 and the [native detector display and replay](../_appraisal/matrixModem-FSK.md#detector-display-and-native-prototype).
+The [Helper-off power specification](../_appraisal/matrixModem-FSK.md#peak-envelope-power-with-helper-off)
+links to the [PEP and drive calculation](../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md#helper-off-power-and-pep)
+and [native controls and checks](../_appraisal/algorithms-matrixModem/detector-ui/README.md#helper-off-pep-estimate).
 The [realistic simulation requirements](../_appraisal/matrixModem-FSK.md#realistic-simulation-and-qualification)
 link to the [bounded blind-capture results](../_appraisal/algorithms-matrixModem/detector-ui/blind-fsk-check.md#local-release-results)
 and [long-duration evidence](../_appraisal/algorithms-matrixModem/detector-ui/long-link-check.md).

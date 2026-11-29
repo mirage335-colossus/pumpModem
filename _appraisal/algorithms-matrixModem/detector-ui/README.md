@@ -286,10 +286,12 @@ The **Keyed noise cover** selector offers these methods in the dialog.
 
 In **TX power…**, choose **FSK only**, set the FSK power, then choose **Absolute
 cover power** to set the integrated transmit noise. The fields accept W, mW
-and dBm independently. The **Off** cover choice gives a tone-only reference.
-The radio peak reference remains an available-power comparison for those
-inputs. The simulator scales each component to the requested mean power and
-sums their shaped waveforms.
+and dBm independently, with mW selected initially. Changing units converts the
+entered value to the same physical power in the selected unit. The **Off** cover
+choice gives a tone-only reference. In the absolute noise field, zero in linear
+units or `-inf` in dBm also gives zero cover. The **Available radio PEP (W)**
+entry supplies the calibrated reference for comparison. The simulator scales
+each component to the requested mean power and sums their shaped waveforms.
 
 After the first complete replay, open **Power results** in either Simulation
 mode to see the modeled required radio PEP for the generated Helper-off burst
@@ -297,8 +299,8 @@ in W, mW and dBm, alongside the original sampled peak and composite mean. With
 a calibrated linear radio, set its reference to the reported PEP for full
 normalized drive, or use the displayed peak-drive fraction at a higher
 calibrated reference. When the entered radio reference is too low, the readout
-reports the excess and the model keeps both requested powers. Use the displayed
-values as a reference for setting the radio.
+reports that the requested powers exceed it and the model keeps both requested
+powers. Use the displayed values as a reference for setting the radio.
 
 Shaped bursts use 8× FFT reconstruction to estimate peaks between the sample
 instants. This includes the blind simulator with cover off. The unshaped,
@@ -307,16 +309,17 @@ estimate applies to the finite generated burst. Different cover draws, radio
 filtering or a longer transmission can change peak headroom. The radio's power
 control and actual output require calibration in the intended mode. [Power and drive calculation](../../../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md#helper-off-power-and-pep)
 
-The local Release `--check-radio-power` run verified the tone-only peak,
+The local Release build passed all 14 CTest targets and the native `--check-ui`
+under Xvfb. The `--check-radio-power` run verified the tone-only peak,
 absolute unit conversions, and a two-frequency fixture whose 1 mW peak falls
 between samples. The blind 1 mW DATA burst with cover off measured 1.74915 mW
 on the original grid and 2.27163 mW after reconstruction. A deterministic
 25 mW FSK and 6 mW cover burst preserved both component powers and reported
-163.196 mW PEP against a 100 mW reference. The
-native `--check-ui` run used the normal blind replay with 1 mW FSK and 0.5 mW
-cover. It reported 12.1392 mW modeled PEP, 11.2734 mW on the original sample
-grid, and 1.102% peak drive at a 100 W calibrated reference. The Release
-executable's SHA-256 was
+163.196 mW PEP against a 100 mW reference. The GUI check used the normal blind
+replay with 1 mW FSK and 0.5 mW cover. It reported 12.1392 mW modeled PEP,
+11.2734 mW on the original sample grid, and 1.102% peak drive at a 100 W
+calibrated reference. The tested source was recorded in commit
+`2054db52f0fc12d3e2196363bd3dac315b455619`. The Release executable's SHA-256 was
 `4069d61e4350d52c62fce80e5fb0dda4c934c13947d28a7abca005c0e55bb2cf`.
 
 ### Band selection and receiver results
@@ -658,8 +661,9 @@ ctest --test-dir /tmp/matrix-detector-ui-build --output-on-failure
 xvfb-run -a /tmp/matrix-detector-ui-build/matrix-detector-mockup --check-ui
 ```
 
-All 11 CTest groups and the native GUI probe passed. In the normal
-32-copy Automatic view, the GUI probe recovered word 173 at a fitted
+The [Helper-off power checks](#helper-off-pep-estimate) record the later 14-target
+suite and GUI run. The earlier 11-target suite and native GUI probe also passed.
+In the 32-copy Automatic view, that probe recovered word 173 at a fitted
 +16 ppm and +17.00 midpoint samples from +15 ppm and +12.875 start
 samples. The accepted word used the nominal FFT aperture and displayed
 its timing-corrected phase.
