@@ -30,6 +30,11 @@ and [long-duration evidence](../_appraisal/algorithms-matrixModem/detector-ui/lo
 The [processing view](../_appraisal/algorithms-matrixModem/detector-ui/README.md#processing-assignments-and-utilization)
 shows native assignment time and live resource counters. Its reference timings
 document the archived CPU and GPU strategy measurements.
+The [memory-locality requirements](../_appraisal/matrixModem-FSK.md#memory-locality-and-assignment-boundaries)
+cover shared-input reuse, resident maps, bounded workspace and transfer-aware
+assignment. The [bandwidth record](../_appraisal/algorithms-matrixModem/detector-ui/README.md#bandwidth-and-mapped-memory)
+separates logical bytes and measured PCIe traffic from unmeasured DRAM bandwidth,
+with [routing rationale and literature](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#rows-maps-and-readback-bandwidth).
 The [receiver design review](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
 links decisions to measurements, calculations and known limits. The
 [coding-gain and rate study](../_ref/algorithms-matrixModem/fsk-coding-gain.md)

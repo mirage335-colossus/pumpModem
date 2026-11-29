@@ -793,6 +793,12 @@ with no volume remaining, at approximately $0.34 before billing adjustments.
 
 ### Hardware qualification
 
+The following routing measurements precede the mapped-memory change recorded
+[above](#bandwidth-and-mapped-memory). That later change was checked on physical
+RTX PRO 6000 Blackwell and Ryzen 5 PRO 5650U Radeon devices. The earlier RTX 4090
+and RTX 5090 results qualify the source and binaries described here; the residency
+change has not been rerun on those two devices.
+
 November 29, 2026. The two 71.68 s captures use 32 initial ordinal hypotheses
 and the receiver's blind timing and frequency search, with Helper off. Active
 DATA contains two known words followed by two scored quiet slots. The separate

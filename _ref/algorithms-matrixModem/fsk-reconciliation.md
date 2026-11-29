@@ -14,6 +14,7 @@ The original brief asks for a one-way modem that can keep up when reception is d
 | For an intact signal weakened by antenna mispointing, size the profile for off-axis received power. Compare waterfall visibility and ordinary word recovery on the same samples. Keep distortion searches opt-in so weak or quiet blocks retain the full ordinary receiver budget. | [Receiver search](../../_appraisal/matrixModem-FSK.md#receiver-search) · [Pointing-loss research and historical §8.1 method](fsk-visible-signal-recovery.md) · [Paired pointing-loss test](../../_appraisal/algorithms-matrixModem/block-reception/pointing-loss.md) · [Optional fault experiments](../../_appraisal/algorithms-matrixModem/block-reception/fault-tests.md) |
 | Score two consecutive full quiet blocks to close an open message. Configure geometry and resource limits locally. | [Physical completion and received-content boundary](../../_appraisal/matrixModem-FSK.md#block-decision-and-completion) · [Observed outage and missing-input controls](#receiver-evidence) |
 | Assign ready transforms and scoring work to qualified CPU and GPU routes. Choose by completed work and backlog on difficult inputs, including quiet and unsuccessful searches. | [Receiver processing flow and rebalancing](../../_appraisal/matrixModem-FSK.md#processing-limits) · [Assignment evidence](#assigning-work-across-cpu-and-gpu) |
+| Include shared-input traffic and memory placement when dividing assignments. Retain valid immutable maps, compact required rows and distinguish logical copy counts from hardware bandwidth measurements. | [Memory-locality requirements](../../_appraisal/matrixModem-FSK.md#memory-locality-and-assignment-boundaries) · [Residency, overlap and measurement boundaries](fsk-gpu-routing.md#rows-maps-and-readback-bandwidth) |
 
 The [waterfall and coding diagrams](../../_appraisal/matrixModem-FSK.md#reading-the-transmit-format) explain what happens to one transmitted word. The [native waterfall record](../../_appraisal/algorithms-matrixModem/block-reception/README.md#reproduce-the-transmit-waterfall) gives the signal, aperture, display assumptions and reproduction commands.
 The [detector-display analysis](fsk-detector-display.md) reconciles waterfall visibility, phase after a selected fit, branch decisions and receiver service. The [native display replay](../../_appraisal/algorithms-matrixModem/detector-ui/README.md) exercises these distinctions with the experimental receiver's actual observations and scores.
@@ -131,6 +132,28 @@ The bandwidth of the tone-position grid, the main lobe of one rectangular tone, 
 A published all-zero schedule lets others run the same receiver. US amateur operation has separate rules for one-way traffic, obscuring meaning, station identification and allowable emission types on each band. A private encrypted payload intended to obscure meaning cannot be assumed usable for ordinary amateur traffic. The 8.27 kHz example is outside the US amateur allocations. The absence of a listed limit below 9 kHz in the general Part 15 field-strength table provides no determination for a particular site or transmitter. Its modeled 10 kW is antenna-system input. The cited radiated power of 5.5 mW to about 0.3 W depends on antenna geometry and voltage. [Earlier operating review](Opus-5.5/09-keys-schedules-spectrum-and-stream-contract.md) · [§97.111](https://www.ecfr.gov/current/title-47/section-97.111) · [§97.113](https://www.ecfr.gov/current/title-47/section-97.113) · [§97.119](https://www.ecfr.gov/current/title-47/section-97.119) · [§97.301](https://www.ecfr.gov/current/title-47/section-97.301) · [§97.305](https://www.ecfr.gov/current/title-47/section-97.305) · [§15.209](https://www.ecfr.gov/current/title-47/section-15.209) · [antenna study](../highFidelity-triple_Robust_Modem/Astra-6/10-sub9khz-antenna.md)
 
 ## Assigning work across CPU and GPU
+
+**November 29, 2026 native blind-receiver update.** The current receiver reuses
+validated immutable keyed maps in its Vulkan session and uploads only the capped
+rows used by each assignment. On the fixed Blackwell 32-group miss, map writes
+fell from 128 MiB to 4 MiB with unchanged rows, results and decisions. The paired
+complete receives became faster. On Radeon, the prepared-input comparison reduced
+host upload time without demonstrating a lower total assignment time. The
+[experiment record](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#bandwidth-and-mapped-memory)
+retains exact timings, PCIe counter boundaries, binaries and controls. GPU and
+shared system DRAM traffic remain unmeasured. The earlier synthetic queue results
+below retain their separate scope.
+
+Disjoint scoring portions still share input rows. The
+[routing study](fsk-gpu-routing.md#rows-maps-and-readback-bandwidth) records the
+current contiguous split, a proposed aperture-phase split and their different
+traffic bounds. It also identifies possible reuse of aperture powers before
+group-dependent normalization. Neither proposal is an implemented optimization
+or a demonstrated service gain. CPU FFT and normalization were the largest
+measured stage after map reuse on the Blackwell miss, which identifies a cost
+to investigate without establishing that it is bandwidth-bound. These findings
+update the assignment requirements while preserving the need for same-input,
+complete-service comparisons on each device.
 
 **A route that wins one stage can slow the block.** The native queue prototype on a full RTX PRO 6000 Blackwell Server Edition used a 13-thread host executor. It timed transform batches and candidate searches on two executors, and released a block's searches only after its transform batches finished. On the transform-heavy queue, the best tested fixed assignment took 0.492 s and the adaptive assignment took 0.549 s. With a second GPU load on the mixed queue the best tested fixed assignment took 5.488 s and the adaptive one took 5.176 s. Across all five queues the adaptive time was 0.943–1.116 times the best tested fixed time. One case used an artificial GPU wait. The route costs started cold after kernel warm-up. These figures describe the recorded workloads and hardware. [Native scheduler and workload definitions](../../_appraisal/algorithms-matrixModem/fsk-lattice/lattice_gpu.cu) · [Five measured queue comparisons](../../_appraisal/algorithms-matrixModem/fsk-lattice/results/gpu/schedule.out)
 

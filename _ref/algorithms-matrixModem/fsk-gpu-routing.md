@@ -87,7 +87,10 @@ the native bin set once. A leased Vulkan session keeps a weak reference to the
 owner of the bank in its mapped descriptor. The same full, still-owned bank
 can skip packing and upload across consecutive groups. A different or untrusted
 span, replacement of the owner, or device-buffer reallocation requires an
-upload. The session keeps only its admitted buffers, with a 64 MiB device
+upload. Sharing a reference-counted ownership allocation is insufficient:
+distinct aliased bank objects must not reuse one another's contents. Reuse checks
+the bank object identity and its full span. The session keeps only its admitted
+buffers, with a 64 MiB device
 workspace cap. The public task order, mixed assignment policy, and CPU scoring
 and tie resolution are independent of that reuse. [Host validation](../../_appraisal/algorithms-matrixModem/detector-ui/blind-data-search.cpp) · [Mapped buffer and residency logic](../../_appraisal/algorithms-matrixModem/detector-ui/word-search-vulkan.cpp)
 
@@ -118,6 +121,16 @@ Application byte counts and mapped-copy elapsed time therefore measure a
 different boundary from PCIe traffic, memory-controller bandwidth or L2
 cache misses. Record actual link or memory counter measurements separately
 where available. [Receiver fixture and I/O instrumentation](../../_appraisal/algorithms-matrixModem/detector-ui/blind-fsk-check.cpp)
+
+Khronos distinguishes host visibility, host cache coherence and device locality.
+Host-visible device-local memory on a discrete GPU can use a PCIe BAR mapping;
+it still incurs interconnect traffic when the host writes it. The current
+Blackwell probe used that combination. For larger uploads, compare direct mapped
+writes with staging and device copies rather than inferring an optimum from the
+flags. On a unified-memory GPU, avoiding a staging copy still leaves shared
+memory pressure and contention. These API properties motivate measurement; they
+do not measure traffic or explain the Radeon timing variation by themselves.
+[Khronos memory properties](https://docs.vulkan.org/refpages/latest/refpages/source/VkMemoryPropertyFlagBits.html) · [Khronos allocation and transfer guide](https://docs.vulkan.org/guide/latest/memory_allocation.html)
 
 The current start-order division favors contiguous task ranges and cheap
 ordered merge. An illustrative 16-start group split four CPU starts and
