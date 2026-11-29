@@ -4,7 +4,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <limits>
+#include <optional>
+#include <span>
 #include <string>
 
 namespace matrix_detector_mockup {
@@ -65,6 +68,31 @@ struct RadioPowerPlan {
         return fsk_mw > remaining_mw || cover_mw > remaining_mw - fsk_mw;
     }
 };
+
+struct RadioDrivePlan {
+    RadioPowerPlan power;
+    double mean_mw{};
+    double sampled_peak_mw{};
+    double required_pep_mw{};
+    unsigned peak_oversampling{1};
+
+    // Multiply the calibrated sqrt(mW) samples by this gain for unit peak
+    // drive when unit amplitude represents the recommended radio PEP.
+    double unit_peak_gain() const { return 1. / std::sqrt(required_pep_mw); }
+
+    // The peak drive needed if the radio keeps its existing calibration.
+    // A value above one means that reference cannot supply both powers.
+    double reference_peak_amplitude() const {
+        return std::sqrt(required_pep_mw) / std::sqrt(power.full_output_mw);
+    }
+};
+
+enum class RadioPeakModel { Sampled, ShapedBurst };
+
+// The active Helper-off composite is already in sqrt(mW). A shaped burst
+// uses a denser periodic digital reconstruction grid.
+std::optional<RadioDrivePlan> estimate_radio_drive(std::span<const std::complex<float>> emitted,
+                                                  const RadioPowerPlan& power, RadioPeakModel model);
 
 // A zero observer_bins selects the nominal value for the current beacon mode.
 inline bool resolve_radio_power(const RadioPowerSettings& settings, RadioPowerPlan& plan,

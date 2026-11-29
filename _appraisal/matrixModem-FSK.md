@@ -164,11 +164,17 @@ Retune during quiet. The 0.4 s HF hop uses **20 ms quiet · 20 ms raised-cosine 
 
 ## Transmit power, Helper and cover
 
-Set active FSK power in milliwatts. Calibrate the radio's full output against a stated steady-tone or peak-envelope reference, and report actual component powers and composite peak headroom. Prefer the strongest practical Helper pilot pair that the transmitter and receiver can support while retaining DATA sensitivity, spectral containment and front-end headroom. Large Helper-to-FSK power ratios are intentional. Two pilot tones and the Auxiliary provide the radio-referenced beacon components. The full-output setting is the reference used to fit their summed envelope. [Power allocation and reference planes](../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md) · [Strong pilots and capped Auxiliary](../_ref/algorithms-matrixModem/fsk-strong-helper-pilots.md)
+Set the mean power of one active FSK tone in W, mW or dBm, including with Helper off. Calibrate the radio's full output against a stated steady-tone or peak-envelope reference, and report component powers and composite peak headroom. Prefer the strongest practical Helper pilot pair that the transmitter and receiver can support while retaining DATA sensitivity, spectral containment and front-end headroom. Large Helper-to-FSK power ratios are intentional. Two pilot tones and the Auxiliary provide the radio-referenced beacon components. The full-output setting is the reference used to fit their summed envelope. [Power allocation and reference planes](../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md) · [Strong pilots and capped Auxiliary](../_ref/algorithms-matrixModem/fsk-strong-helper-pilots.md)
 
 Automatically narrow or reposition the FSK allocation when Helper is enabled. Reserve guard space for both pilots, the Auxiliary, their modulation, frequency uncertainty, spread and filter transitions. Use the actual component powers to check leakage into DATA. Expose the FSK stray-power requirement independently of the Helper power setting. If a requested combination exceeds the available band, headroom or stray-power limit, report that constraint and the actual usable allocation. The current protected grid is an experimental placement, and requires qualification for the selected radio and waveform.
 
 Set Auxiliary power relative to the FSK reference, with a ceiling of +6 dB and the option to reduce it substantially. Use the selected power when bounding its modulation sidebands. Pilot tracking and Auxiliary metadata recovery need separate outcomes. Beacon operation may emit metadata with DATA, with idle FSK, or with no FSK. The current native Auxiliary uses the existing amplitude-and-phase metadata waveform. A different auxiliary modulation format requires its own specification and qualification. [Component definitions and metadata limits](../_ref/algorithms-matrixModem/fsk-strong-helper-pilots.md#component-power-and-the-strongest-usable-pilot-pair)
+
+### Peak envelope power with Helper off
+
+Provide independent absolute FSK and integrated transmitted-noise power controls. Set each component's RMS amplitude from the square root of its requested power and preserve both powers when summing the shaped waveforms. Estimate and display the radio peak envelope power (PEP) needed for the generated composite at full normalized drive. Also display the required peak drive relative to the entered calibrated radio reference. If that reference is too low, report the shortfall and retain the requested component powers in the model.
+
+Derive the PEP from the composite envelope, including phase-dependent peaks and a stated reconstruction model for shaped bursts with or without cover. Report the active-burst sample or reconstruction basis separately from the radio's available calibrated power. A finite digital estimate applies to the generated burst. Actual output settings depend on radio calibration, filters, gain and linear headroom. [PEP and relative drive calculation](../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md#helper-off-power-and-pep) · [Native readout](algorithms-matrixModem/detector-ui/README.md#helper-off-pep-estimate)
 
 ### Optional transmitted noise
 
@@ -176,7 +182,7 @@ Provide **Off** and a cryptographically generated cover using a fresh temporary 
 
 | Cover control | Meaning |
 | --- | --- |
-| Absolute power | Integrated cover power in mW, including an example `1 nW = 0.000001 mW`. Such a small setting may be obscured by the actual DAC and analog noise floor. |
+| Absolute power | Integrated cover power in W, mW or dBm. Zero cover is Off or zero in linear units and corresponds to `−∞ dBm`. The `1 nW = 0.000001 mW = −60 dBm` example may be obscured by the actual DAC and analog noise floor. |
 | Relative to FSK | Integrated cover power as 25%, 50%, 75% or another selected ratio of active FSK power. Display the reference explicitly. |
 | Observer cover goal | A requested cover-to-tone value, for example +10 dB, within a declared observer bandwidth and integration interval. Show the implied integrated cover power and measured or modeled achieved value. |
 

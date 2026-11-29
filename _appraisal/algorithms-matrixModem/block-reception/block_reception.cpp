@@ -2312,6 +2312,7 @@ bool simulate_blind_fsk(SimulationProfile profile, const SimulationSettings& set
     rendered.settings = settings;
     BlindReception reception;
     if (!receive_blind_fsk(capture.iq, receiver, reception, &rendered, error)) return false;
+    rendered.radio_drive = capture.radio_drive;
     rendered.blind->clipped_samples = capture.clip_count;
     rendered.compute_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     trace = std::move(rendered);
@@ -2635,6 +2636,14 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     for (auto sample : emitted) peak_power = std::max(peak_power, std::norm(std::complex<double>(sample)));
     trace.tx_peak = std::sqrt(peak_power);
     if (trace.radio_power) trace.radio_power->peak_mw = peak_power;
+    if (radio && !shared_band && emits_fsk && full_evidence) {
+        trace.radio_drive = estimate_radio_drive(active, power_plan,
+            shaped_source ? RadioPeakModel::ShapedBurst : RadioPeakModel::Sampled);
+        if (!trace.radio_drive) {
+            if (error) *error = "The emitted FSK and cover exceed the modeled radio power range.";
+            return false;
+        }
+    }
 
     const double variance = channel.noise_variance_per_complex_sample;
     const auto noise_seed = fixture ? fixture->seed : 0x6d61747269785458ULL;

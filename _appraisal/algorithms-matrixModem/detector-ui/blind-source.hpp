@@ -55,6 +55,7 @@ struct BlindCapture {
     RadioCoverBand band{shared_radio_cover_band};
     bool helper_placement_ok{};
     double mean_mw{}, peak_mw{};
+    std::optional<RadioDrivePlan> radio_drive;
     double high_pilot_mw{}, low_pilot_mw{}, auxiliary_mean_mw{};
 };
 

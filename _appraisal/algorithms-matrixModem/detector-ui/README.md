@@ -190,7 +190,7 @@ phase choices affect presentation only.
 | **Phase reference** | Corrected, Raw projection | Inspect phase with keyed, timing and carrier corrections or inspect the raw projection. The displayed sum always uses corrected contributions. |
 | **TX waterfall source** | Full amplitude output, Modeled receiver (real time) | Active in Transmit preview. The default shows the ideal emitted tones against seeded reference noise. Modeled receiver applies the configured effects. Both views advance once at 1×. |
 | **Channel profile** | Flat, HF moderate, HF stressed, Custom | Active for Simulation and Transmit preview. Custom appears after Edit saves a validated settings copy. Parameter values appear in the source status and detail tooltip. |
-| **TX power…** | FSK only, Beacon only, Beacon + FSK, Beacon + idle FSK. Cover Off, absolute, relative to FSK, or observer-bin target | Simulation only. Set the radio reference and the active FSK power. Apply starts an unpaced run. `Power results` becomes available after its first complete replay. |
+| **TX power…** | FSK only, Beacon only, Beacon + FSK, Beacon + idle FSK. Cover Off, absolute, relative to FSK, or observer-bin target | Simulation only. Set the radio reference, active FSK power and optional transmitted noise. Use W, mW or dBm for FSK and absolute cover. `Power results` becomes available after the first complete replay where results are supported. |
 | **Replay speed** | 0.20×, 1×, 5×, 3 s, 30 s | Simulation only. The default is `3 s`. Fixed-duration options play the whole trace in that duration, including its final receipt. Speed changes preserve current source position. |
 
 The window provides `Pause`/`Play`/`Replay` only for Simulation, plus `Follow`
@@ -252,7 +252,7 @@ See the [capture checks](blind-fsk-check.md) and [acquisition research](../../..
 ## Radio-referenced transmit power
 
 **TX power…** sets the calibrated single-tone output reference in watts,
-the active FSK component in milliwatts, and the optional three-tone Helper
+the active FSK component in W, mW or dBm, and the optional three-tone Helper
 beacon. The linear model treats a calibrated steady tone as the radio's peak
 envelope power reference. Helper uses the canonical high and low pilots at
 2,800 and 550 Hz, with the low pilot 3 dB below the high one. It sends its native
@@ -278,9 +278,48 @@ The **Keyed noise cover** selector offers these methods in the dialog.
 | Method | Presets and interpretation |
 | --- | --- |
 | Off | Zero integrated cover power. |
-| Absolute cover power | `1 nW` is `0.000001 mW`. Enter a custom value in milliwatts. Hardware audibility and the converter floor depend on the measured chain and bandwidth. |
+| Absolute cover power | `1 nW` is `0.000001 mW` or `−60 dBm`. Enter a custom value in W, mW or dBm. Zero power corresponds to `−∞ dBm`. Hardware audibility and the converter floor depend on the measured chain and bandwidth. |
 | Relative to FSK tone | 25%, 50%, or 75% of the configured mean power of one active tone. FSK power stays fixed. Enter a custom percentage if needed. |
 | Observer-bin cover target | The signed ratio uses a nominal aligned 160 ms rectangular bin. Presets are −10, −7.5, −5, 0, +5 and +10 dB relative to the tone. Mode entry suggests −10 dB and cover begins Off. The report compares the achieved average projected ratio against the selected goal. |
+
+### Helper-off PEP estimate
+
+In **TX power…**, choose **FSK only**, set the FSK power, then choose **Absolute
+cover power** to set the integrated transmit noise. The fields accept W, mW
+and dBm independently. The **Off** cover choice gives a tone-only reference.
+The radio peak reference remains an available-power comparison for those
+inputs. The simulator scales each component to the requested mean power and
+sums their shaped waveforms.
+
+After the first complete replay, open **Power results** in either Simulation
+mode to see the modeled required radio PEP for the generated Helper-off burst
+in W, mW and dBm, alongside the original sampled peak and composite mean. With
+a calibrated linear radio, set its reference to the reported PEP for full
+normalized drive, or use the displayed peak-drive fraction at a higher
+calibrated reference. When the entered radio reference is too low, the readout
+reports the excess and the model keeps both requested powers. Use the displayed
+values as a reference for setting the radio.
+
+Shaped bursts use 8× FFT reconstruction to estimate peaks between the sample
+instants. This includes the blind simulator with cover off. The unshaped,
+configured-calendar tone-only control uses its native sampled envelope. The
+estimate applies to the finite generated burst. Different cover draws, radio
+filtering or a longer transmission can change peak headroom. The radio's power
+control and actual output require calibration in the intended mode. [Power and drive calculation](../../../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md#helper-off-power-and-pep)
+
+The local Release `--check-radio-power` run verified the tone-only peak,
+absolute unit conversions, and a two-frequency fixture whose 1 mW peak falls
+between samples. The blind 1 mW DATA burst with cover off measured 1.74915 mW
+on the original grid and 2.27163 mW after reconstruction. A deterministic
+25 mW FSK and 6 mW cover burst preserved both component powers and reported
+163.196 mW PEP against a 100 mW reference. The
+native `--check-ui` run used the normal blind replay with 1 mW FSK and 0.5 mW
+cover. It reported 12.1392 mW modeled PEP, 11.2734 mW on the original sample
+grid, and 1.102% peak drive at a 100 W calibrated reference. The Release
+executable's SHA-256 was
+`4069d61e4350d52c62fce80e5fb0dda4c934c13947d28a7abca005c0e55bb2cf`.
+
+### Band selection and receiver results
 
 With Helper off the original 352 positions at 450–2,643.75 Hz remain available.
 Helper modes choose the widest of 128, 64, 32 or 16 contiguous positions whose
@@ -322,8 +361,9 @@ leakage and cutoffs need independent qualification. Beacon only transmits zero
 FSK and retains its reference for sizing the cover and for the FSK-present observer comparison.
 Beacon + idle FSK uses a separate fixed fixture schedule with no expected word.
 
-Power results estimate two distinct direct-path observations, whole-band selected
-emission against quiet and activity in the resolved FSK bins against the same
+In the configured-calendar experiment, Power results estimate two distinct
+direct-path observations, whole-band selected emission against quiet and
+activity in the resolved FSK bins against the same
 beacon and cover. Both retain the same FSK-referenced gain and compare with
 ambient noise on the first 10.24 s.
 Each test uses nominal known timing and grid, maxima from 127 calibration draws,

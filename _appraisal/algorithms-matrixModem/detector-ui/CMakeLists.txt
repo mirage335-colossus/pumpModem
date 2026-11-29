@@ -20,6 +20,7 @@ add_executable(matrix-detector-mockup
     long-link-check.cpp
     helper-beacon.cpp
     noise-cover.cpp
+    radio-drive.cpp
     ../block-reception/block_reception.cpp
     ../block-reception/long-capture.cpp
     "${repo_root}/src/search_fft.cpp"

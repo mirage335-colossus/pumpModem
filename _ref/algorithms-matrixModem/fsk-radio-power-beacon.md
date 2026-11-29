@@ -20,7 +20,7 @@ for the three controls.
 
 | Cover control | Resolution |
 | --- | --- |
-| Absolute | Set `P_cover` directly. `1 nW = 10⁻⁶ mW = −60 dBm`. |
+| Absolute | Set `P_cover` directly in W, mW or dBm. `1 nW = 10⁻⁶ mW = −60 dBm`. Zero cover corresponds to `−∞ dBm`. |
 | Relative to FSK | Set `P_cover = r P_FSK`. Values of 25%, 50% and 75% of FSK correspond to 20%, 33⅓% and 42.86% of the tone-plus-cover component-power sum. |
 | Observer-bin cover goal | Set the desired cover power **above the tone** in the declared aperture. Derive integrated cover power from its effective spectral width and the aperture's equivalent noise bandwidth. |
 
@@ -102,6 +102,49 @@ gain, compression and intermodulation. To determine whether the 1 nW setting is
 swamped, measure output PSD with cover toggled and the same Helper, gain,
 drive and load. Use the declared noise bandwidth and measure spurs separately.
 [Analog Devices converter quantization and DAC SFDR](https://www.analog.com/en/resources/analog-dialogue/articles/mixed-signal-components-for-digital-communications-systems-part-v.html)
+
+### Helper-off power and PEP
+
+With Helper off, both requested component powers are independent of the
+available radio reference. Use `P_mW = 1000 P_W = 10^(P_dBm/10)` for a positive
+power. Let `s[n]` and `v[n]` be the shaped FSK and transmitted noise with unit
+mean power over the active burst. Construct the composite at the radio output
+reference plane in units of `√mW`.
+
+```text
+x[n] = sqrt(P_FSK) s[n] + sqrt(P_cover) v[n]
+PEP_model = max |x_reconstructed|²
+unit_peak_drive[n] = x[n] / sqrt(PEP_model)
+peak_drive_at_P_ref = sqrt(PEP_model / P_ref)
+```
+
+For example, 2 mW FSK and 0.5 mW integrated noise require half the FSK RMS
+amplitude in the noise component. Their PEP still depends on the peak of the
+sum. Instantaneous constructive addition and the crest factor of the generated
+noise make the component mean-power sum insufficient for a PEP calculation.
+
+The unshaped configured tone-only control uses the native sampled envelope.
+The prototype estimates the peaks of shaped bursts, with or without cover,
+on an eight-times denser grid using FFT interpolation of the finite composite.
+This evaluates a periodic bandlimited reconstruction over the modeled burst
+and retains its original sample peak as a floor for the estimate. In a shaped
+1 mW FSK burst with cover off, the original grid reported 1.74915 mW and the
+denser grid found 2.27163 mW, a 1.135 dB difference on identical IQ. Cover
+realizations and burst duration can change the peak. The digital estimate leaves actual reconstruction
+filters, automatic level control and compression to radio qualification.
+Oversampling to estimate peaks between original samples is also used in
+the ITU's audio measurement method. The complex Matrix model has its own
+reconstruction and calibration. [ITU-R BS.1770-5, Annex 2](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-5-202311-I%21%21PDF-E.pdf)
+
+If the radio is calibrated to deliver `PEP_model` for unit input amplitude,
+then the modeled unit-peak drive produces the requested absolute component
+powers. With a larger fixed calibrated `P_ref`, scale the drive by the
+calculated fractional peak at that reference. A fraction above one exceeds
+the entered reference. This calculation assumes a linear, flat radio response.
+The actual radio's front-panel power control can impose a limit or engage
+automatic level control. Calibrate and measure the output in the intended
+mode and passband. [Radio reference and PEP definition](#radio-reference-peaks-and-the-converter-floor)
+· [Native power controls and readout](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#helper-off-pep-estimate)
 
 ## Automatic narrowing with Helper active
 

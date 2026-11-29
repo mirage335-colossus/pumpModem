@@ -176,8 +176,16 @@ bool render_emission(const BlindScenario& scenario, BlindCapture& capture,
         render_single_pilot(emission, capture);
     }
 
-    capture.mean_mw = mean_power(emission);
-    for (const auto sample : emission) capture.peak_mw = std::max(capture.peak_mw, std::norm(Sample(sample)));
+    if (fsk && scenario.radio.beacon == BeaconMode::Off) {
+        capture.radio_drive = estimate_radio_drive(emission, power, RadioPeakModel::ShapedBurst);
+        if (!capture.radio_drive)
+            return reject(error, "The emitted FSK and cover exceed the modeled radio power range");
+        capture.mean_mw = capture.radio_drive->mean_mw;
+        capture.peak_mw = capture.radio_drive->sampled_peak_mw;
+    } else {
+        capture.mean_mw = mean_power(emission);
+        for (const auto sample : emission) capture.peak_mw = std::max(capture.peak_mw, std::norm(Sample(sample)));
+    }
     if (!std::isfinite(capture.mean_mw) || !std::isfinite(capture.peak_mw))
         return reject(error, "Blind emitted waveform exceeds the sampled numeric range");
     return true;

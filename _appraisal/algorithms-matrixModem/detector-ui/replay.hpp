@@ -278,6 +278,7 @@ struct Trace {
 #ifdef MATRIX_DETECTOR_MOCKUP
     std::optional<NoiseCoverReport> noise_cover;
     std::optional<RadioPowerReport> radio_power;
+    std::optional<RadioDrivePlan> radio_drive;
     std::optional<BlindReplayReport> blind;
 #endif
 };

@@ -4,6 +4,7 @@
 #include "noise-cover.hpp"
 #include "radio-power-dialog.hpp"
 #include "blind-reception.hpp"
+#include "blind-source.hpp"
 #include "blind-fsk-check.hpp"
 #include "diffuse-cover-sweep.hpp"
 #include "soft-cover-check.hpp"
@@ -952,15 +953,45 @@ std::string cover_report_text(const NoiseCoverReport& report, double fraction) {
     return result;
 }
 
-std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSettings& settings) {
+std::string radio_drive_text(const RadioDrivePlan& drive) {
+    const auto power_text = [](double mw) {
+        return mw > 0. ? format("%.6g mW (%+.2f dBm)", mw, 10. * std::log10(mw))
+                       : std::string("0 mW (off)");
+    };
+    std::string result = "FSK tone " + power_text(drive.power.fsk_mw) + "\n";
+    result += "Integrated noise cover " + power_text(drive.power.cover_mw) + "\n";
+    result += format("Required radio PEP (modeled) %.6g W  |  %.6g mW  |  %+.2f dBm\n",
+        drive.required_pep_mw / 1000., drive.required_pep_mw, 10. * std::log10(drive.required_pep_mw));
+    result += format("Composite mean %.6g mW  |  Original sample peak %.6g mW\n", drive.mean_mw, drive.sampled_peak_mw);
+    if (drive.peak_oversampling > 1)
+        result += format("PEP uses %u× digital interpolation of this finite shaped burst.\n", drive.peak_oversampling);
+    else
+        result += "PEP uses the ideal FSK waveform's sampled peak.\n";
+    result += "At the required PEP, set calibrated peak drive to 100%.\n";
+    result += format("Available calibrated radio PEP %.6g W\n", drive.power.full_output_mw / 1000.);
+    if (drive.required_pep_mw > drive.power.full_output_mw * (1. + 1e-6))
+        result += "Requested powers exceed this radio reference.\n";
+    else
+        result += format("At the available PEP, set peak drive amplitude to %.4g%% of full scale.\n",
+                         100. * std::min(1., drive.reference_peak_amplitude()));
+    result += "Calibrate the radio and drive in its linear range for this mode and filter.\n";
+    return result;
+}
+
+std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSettings& settings,
+                              const RadioDrivePlan* drive = nullptr) {
     const auto& plan = report.plan;
     const bool helper = plan.pilot_reference_mw > 0.;
-    std::string result = format("Radio peak reference %.6g mW (steady tone)\n", plan.full_output_mw);
-    result += format("FSK %.6g mW   |   Integrated cover %.6g mW\n", plan.fsk_mw, plan.cover_mw);
-    result += format("Composite mean %.6g mW   |   Sampled peak envelope %.6g mW\n",
-        report.mean_mw, report.peak_mw);
-    if (report.peak_mw > plan.full_output_mw * (1. + 1e-6))
-        result += "Exceeds sampled radio peak reference. The model remains linear.\n";
+    std::string result;
+    if (drive) {
+        result = radio_drive_text(*drive) + "\n";
+    } else {
+        result = format("Radio peak reference %.6g mW (steady tone)\n", plan.full_output_mw);
+        result += format("FSK %.6g mW   |   Integrated cover %.6g mW\n", plan.fsk_mw, plan.cover_mw);
+        result += format("Composite mean %.6g mW   |   Sampled peak envelope %.6g mW\n", report.mean_mw, report.peak_mw);
+        if (report.peak_mw > plan.full_output_mw * (1. + 1e-6))
+            result += "Exceeds sampled radio peak reference. The model remains linear.\n";
+    }
     if (helper) {
         result += format("Pilot means   550 Hz %.6g mW   |   2800 Hz %.6g mW\n",
             report.low_pilot_mw, report.high_pilot_mw);
@@ -1035,21 +1066,21 @@ std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSe
     return result;
 }
 
-void show_radio_report(Fl_Window& parent, const RadioPowerReport& report, const RadioPowerSettings& settings) {
-    Fl_Double_Window dialog(760, 680, "Matrix transmit power results");
+void show_radio_report(Fl_Window& parent, const std::string& report_text, bool detailed) {
+    const int height = detailed ? 680 : 305;
+    Fl_Double_Window dialog(760, height, "Matrix transmit power results");
     dialog.position(parent.x() + (parent.w() - dialog.w()) / 2, parent.y() + (parent.h() - dialog.h()) / 2);
     dialog.set_modal();
     dialog.color(background);
     Fl_Text_Buffer buffer;
-    const auto report_text = radio_report_text(report, settings);
     buffer.text(report_text.c_str());
-    Fl_Text_Display display(16, 16, 728, 613);
+    Fl_Text_Display display(16, 16, 728, height - 67);
     display.buffer(buffer);
     display.textfont(FL_COURIER);
     display.textsize(14);
     display.textcolor(title);
     display.color(panel);
-    Fl_Button close(644, 640, 100, 27, "Close");
+    Fl_Button close(644, height - 40, 100, 27, "Close");
     close.callback([](Fl_Widget*, void* context) { static_cast<Fl_Window*>(context)->hide(); }, &dialog);
     dialog.end();
     dialog.show();
@@ -1135,7 +1166,7 @@ public:
         planes_.tooltip("Receiver detector shows the active detection route and its evidence. FFT and per-tone evidence are diagnostic planes.");
         tx_source_.tooltip("Full output monitors the emitted waveform with seeded reference noise. Both transmit views advance once at 1×.");
         power_.tooltip("Set the calibrated radio and FSK power, optional Helper beacon, and cover power.");
-        power_results_.tooltip("Available after replay. Inspect the emitted power and two unkeyed observer comparisons.");
+        power_results_.tooltip("Available after replay. Inspect transmit power and the modeled radio PEP with Helper off.");
         speed_.tooltip("3 s and 30 s fit the complete simulation, including decision receipts. Changing speed keeps the current source time.");
         history_.tooltip("Scroll source-time rows. Manual scrolling suspends automatic following.");
         mode_.value(static_cast<int>(mode));
@@ -1442,8 +1473,13 @@ private:
             return;
         }
         if (widget == &app.power_results_) {
-            if (app.power_results_.active() && app.trace_.radio_power)
-                show_radio_report(app, *app.trace_.radio_power, *app.trace_.settings.radio_power);
+            if (!app.power_results_.active()) return;
+            const auto& drive = app.trace_.radio_drive;
+            if (app.trace_.radio_power)
+                show_radio_report(app, radio_report_text(*app.trace_.radio_power, *app.trace_.settings.radio_power,
+                                                         drive ? &*drive : nullptr), true);
+            else if (drive)
+                show_radio_report(app, radio_drive_text(*drive), false);
             return;
         }
         if (app.timeline_) {
@@ -1616,7 +1652,7 @@ private:
         enable(follow_, !timeline.following());
         const auto state = timeline.state(now);
         playing_last_tick_ = state == PlaybackState::Playing;
-        if (state == PlaybackState::Finished && !trace_.blind && trace_.radio_power) power_results_ready_ = true;
+        if (state == PlaybackState::Finished && (trace_.radio_power || trace_.radio_drive)) power_results_ready_ = true;
         if (trace_.blind) update_blind_status(source_seconds, state);
         if (!tx) play_.label(playing_last_tick_ ? "Pause" : (state == PlaybackState::Finished ? "Replay" : "Play"));
         update_controls(nullptr);
@@ -1641,8 +1677,10 @@ private:
             cases_.hide();
             tx_source_.hide();
             power_.show();
-            if (mode == OperatingMode::SimulateConfigured) power_results_.show();
-            else power_results_.hide();
+            if (mode == OperatingMode::SimulateConfigured || blind_radio_power_.beacon == BeaconMode::Off)
+                power_results_.show();
+            else
+                power_results_.hide();
             speed_.show();
             play_.show();
         } else {
@@ -1679,9 +1717,11 @@ private:
     bool check_blind_view(BeaconMode beacon) {
         const bool helper = beacon != BeaconMode::Off;
         const bool has_fsk = beacon != BeaconMode::BeaconOnly;
-        const char* fixture = has_fsk ? (helper ? "Helper on" : "Helper off") : "beacon only";
+        const char* fixture = has_fsk ? (helper ? "Helper on" : "Helper off with noise cover") : "beacon only";
         channel_.value(static_cast<int>(SimulationProfile::Flat));
         blind_radio_power_.beacon = beacon;
+        blind_radio_power_.cover_mode = helper ? CoverPowerMode::Off : CoverPowerMode::Absolute;
+        blind_radio_power_.cover_value = helper ? 0. : .5;
         mode_.value(static_cast<int>(OperatingMode::SimulateBlind));
         mode_.do_callback();
         if (!wait_for_trace(30.) || !trace_.blind) {
@@ -1694,7 +1734,9 @@ private:
             && blind.data_onset_seconds.has_value() == has_fsk
             && blind.first_ordinal.has_value() == has_fsk
             && timeline_->speed() == PlaybackSpeed::FitToThreeSeconds
-            && speed_.active() && play_.visible() && power_.active() && !tx_source_.visible();
+            && speed_.active() && play_.visible() && power_.active() && !tx_source_.visible()
+            && bool(trace_.radio_drive) == !helper && !power_results_.active()
+            && bool(power_results_.visible()) == !helper;
         constexpr double replay_epoch = 100.;
         timeline_->restart(replay_epoch);
         timeline_->set_speed(PlaybackSpeed::Normal, replay_epoch);
@@ -1729,7 +1771,16 @@ private:
         sync(replay_epoch + trace_.duration_seconds + .001);
         ok &= timeline_->state(replay_epoch + trace_.duration_seconds + .001) == PlaybackState::Finished
             && std::string_view(status_.label()).find(helper ? "Helper RF offset" : "No Helper lock")
-                != std::string_view::npos;
+                != std::string_view::npos && bool(power_results_.active()) == !helper;
+        if (trace_.radio_drive) {
+            const auto& drive = *trace_.radio_drive;
+            const auto report = radio_drive_text(drive);
+            ok &= drive.power.fsk_mw == 1. && drive.power.cover_mw == .5 && drive.peak_oversampling == 8
+                && drive.required_pep_mw >= drive.sampled_peak_mw
+                && report.find("Required radio PEP (modeled)") != std::string::npos
+                && report.find("set peak drive amplitude") != std::string::npos;
+            std::printf("Native blind transmit power estimate\n%s", report.c_str());
+        }
         std::printf("Native blind FSK UI (%s), acquisition at %.2f s, onset %.3f s: %s\n",
                     fixture, blind.data_acquisition_seconds, blind.data_onset_seconds.value_or(0.),
                     ok ? "PASS" : "FAIL");
@@ -1981,12 +2032,77 @@ bool check_noise_cover() {
     return passed;
 }
 
+bool check_radio_drive() {
+    using detail::PowerUnit;
+    double milliwatts{};
+    const bool units = detail::parse_power_mw("0.025", PowerUnit::Watt, false, milliwatts) && milliwatts == 25.
+        && detail::parse_power_mw("-60", PowerUnit::Dbm, true, milliwatts) && milliwatts == 1e-6
+        && detail::parse_power_mw("-inf", PowerUnit::Dbm, true, milliwatts) && milliwatts == 0.
+        && !detail::parse_power_mw("-inf", PowerUnit::Dbm, false, milliwatts)
+        && !detail::parse_power_mw("3100", PowerUnit::Dbm, true, milliwatts);
+
+    RadioPowerSettings radio{.full_output_mw = .9, .fsk_mw = .49,
+                             .cover_mode = CoverPowerMode::Absolute, .cover_value = .09};
+    RadioPowerPlan plan;
+    if (!resolve_radio_power(radio, plan)) return false;
+    std::array<IqSample, 64> mixed;
+    for (std::size_t i = 0; i < mixed.size(); ++i) {
+        const double phase = std::numbers::pi * static_cast<double>(i) / 4.;
+        mixed[i] = static_cast<IqSample>(std::polar(.7, phase + std::numbers::pi / 4.) + std::polar(.3, -phase));
+    }
+    const auto intersample = estimate_radio_drive(mixed, plan, RadioPeakModel::ShapedBurst);
+    const bool reconstructed = intersample && intersample->peak_oversampling == 8
+        && intersample->sampled_peak_mw < radio.full_output_mw && intersample->reference_peak_amplitude() > 1.
+        && std::abs(intersample->mean_mw - .58) < 1e-6 && std::abs(intersample->required_pep_mw - 1.) < 1e-6
+        && radio_drive_text(*intersample).find("Requested powers exceed") != std::string::npos;
+
+    radio.full_output_mw = 100.;
+    radio.fsk_mw = 25.;
+    radio.cover_value = 6.;
+    if (!resolve_radio_power(radio, plan)) return false;
+    std::vector<IqSample> tones(2 * sample_count, {1.f, 0.f});
+    CoverSession session;
+    CoverKey key{42};
+    CoverNonce nonce{7};
+    CoverWaveforms waveform;
+    if (!new_cover_session(session, key, nonce) || !make_calibrated_noise_cover(tones, plan.fsk_mw, plan.cover_mw,
+                                                                                waveform, nullptr, &session))
+        return false;
+    const auto drive = estimate_radio_drive(waveform.combined, plan, RadioPeakModel::ShapedBurst);
+    bool calibrated = false;
+    if (drive) {
+        const double gain_squared = drive->unit_peak_gain() * drive->unit_peak_gain();
+        const double restored_fsk = waveform.tone_mean_power * gain_squared * drive->required_pep_mw;
+        const double restored_cover = waveform.cover_mean_power * gain_squared * drive->required_pep_mw;
+        calibrated = std::abs(restored_fsk - 25.) < 1e-5 && std::abs(restored_cover - 6.) < 1e-5
+            && drive->required_pep_mw >= drive->sampled_peak_mw && drive->peak_oversampling == 8;
+        std::printf("Helper-off calibrated power fixture (%s)\n%s", calibrated ? "PASS" : "FAIL",
+                    radio_drive_text(*drive).c_str());
+    }
+    BlindScenario shaped_fsk;
+    shaped_fsk.channel = settings_for(SimulationProfile::Flat);
+    shaped_fsk.radio = RadioPowerSettings{};
+    shaped_fsk.emission = BlindEmission::DataWithoutHelper;
+    shaped_fsk.onset_samples = 2 * sample_rate_hz;
+    shaped_fsk.words = {173, 173};
+    BlindCapture capture;
+    if (!render_blind_capture(shaped_fsk, capture) || !capture.radio_drive) return false;
+    const auto& shaped_drive = *capture.radio_drive;
+    const bool verified_shaping = shaped_drive.peak_oversampling == 8 && shaped_drive.power.cover_mw == 0.
+        && std::abs(shaped_drive.mean_mw - 1.) < 1e-6
+        && std::abs(shaped_drive.sampled_peak_mw - 1.74915) < 1e-4
+        && std::abs(shaped_drive.required_pep_mw - 2.27163) < 1e-4;
+    std::printf("Shaped 1 mW FSK with cover off (%s)\n%s", verified_shaping ? "PASS" : "FAIL",
+                radio_drive_text(shaped_drive).c_str());
+    return units && reconstructed && calibrated && verified_shaping;
+}
+
 bool check_radio_power() {
     RadioPowerPlan plan;
     RadioPowerSettings radio;
     radio.cover_mode = CoverPowerMode::Absolute;
     radio.cover_value = 1e-6;
-    bool ok = resolve_radio_power(radio, plan) && plan.cover_mw == 1e-6 && plan.fsk_mw == 1.;
+    bool ok = check_radio_drive() && resolve_radio_power(radio, plan) && plan.cover_mw == 1e-6 && plan.fsk_mw == 1.;
     radio.cover_mode = CoverPowerMode::RelativeToFsk;
     for (const auto ratio : {.25, .5, .75}) {
         radio.cover_value = ratio;
@@ -2062,7 +2178,8 @@ bool check_radio_power() {
             && outcomes(result.exact_subtraction) == 0 && outcomes(result.phase_error) == 0
             && outcomes(result.wideband_input) == (helper ? 2u : 0u)
             && trace.blocks.size() == (helper ? 5u : 4u)
-            && trace.blocks.back().detector.decision == Decision::ScoredAbsent;
+            && trace.blocks.back().detector.decision == Decision::ScoredAbsent
+            && bool(trace.radio_drive) == !helper;
         if (helper) {
             passes &= result.pilot_admitted && result.peak_mw > .99 * radio.full_output_mw
                 && result.pilot_peak_mw > 0. && result.pilot_peak_mw <= radio.full_output_mw
@@ -2074,8 +2191,14 @@ bool check_radio_power() {
         }
         if (mode == BeaconMode::WithFsk && cover_mode == CoverPowerMode::Off)
             passes &= result.received.correct == 2 && result.no_cover.correct == 2;
-        if (mode == BeaconMode::Off && cover_mode == CoverPowerMode::Off)
-            passes &= result.received.correct == 2 && result.observers.emitted_spectrum.pass_2800_26;
+        if (mode == BeaconMode::Off && trace.radio_drive) {
+            const auto& drive = *trace.radio_drive;
+            passes &= drive.power.fsk_mw == result.plan.fsk_mw && drive.power.cover_mw == result.plan.cover_mw
+                && drive.required_pep_mw >= drive.sampled_peak_mw;
+            if (cover_mode == CoverPowerMode::Off)
+                passes &= std::abs(drive.required_pep_mw - 1.) < 1e-6 && drive.peak_oversampling == 1
+                    && result.received.correct == 2 && result.observers.emitted_spectrum.pass_2800_26;
+        }
         if (!radio_sends_data(mode)) {
             passes &= result.received.correct == 0;
             if (cover_mode == CoverPowerMode::Off)
@@ -2084,7 +2207,8 @@ bool check_radio_power() {
         if (radio.cover_mode == CoverPowerMode::ObserverGoal)
             passes &= result.matched_cover_db && std::abs(*result.matched_cover_db - 10.) < 2.5;
         std::printf("Radio mode %d: %s (%.2f s)\n%s\n", static_cast<int>(mode), passes ? "PASS" : "FAIL",
-            trace.compute_seconds, radio_report_text(result, radio).c_str());
+            trace.compute_seconds, radio_report_text(result, radio,
+                trace.radio_drive ? &*trace.radio_drive : nullptr).c_str());
         ok &= passes;
     }
     return ok;
