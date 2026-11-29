@@ -1,5 +1,13 @@
 # Strong Matrix Helper pilots and a capped auxiliary carrier
 
+The subsequent FSK requirement assigns timing and ordinal acquisition to DATA
+with Helper off or on. The pilot pair supplies optional frequency and phase
+assistance. The differential frequency/sample-clock estimates discussed below
+are conditional corrections with their own uncertainty, and cannot establish
+DATA slot alignment. Helper may begin before DATA. Preserve independent DATA
+scoring alongside the aided estimate. [Current Helper contract](../../_appraisal/matrixModem-FSK.md#independent-data-acquisition-and-helper-assistance)
+· [Noisy acquisition and phase-transfer findings](fsk-blind-helper-acquisition.md)
+
 Matrix can use strong unmodulated pilots for frequency and sample-clock guidance while setting a separate power ceiling for auxiliary metadata. The pilot pair, the 950 Hz auxiliary component, FSK, and keyed cover each consume part of the same radio envelope. Keep the historical fixed-split results for their original conditions. [Radio-referenced waveform and fixed-split evidence](fsk-radio-power-beacon.md) · [Matrix receive ordering and Helper fallback](Sol-6.2/receiver-architecture.md)
 
 ## Component power and the strongest usable pilot pair

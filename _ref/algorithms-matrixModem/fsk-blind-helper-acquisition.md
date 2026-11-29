@@ -258,7 +258,7 @@ multi-burst backlog unqualified. [Coarse spectrum and word map](../../_appraisal
 
 A pair candidate uses nearby lines at the expected spacing across
 successive overlapping spectra. Noisy complex phase projections fit
-carrier parameters over an initial fit of up to 8 s. A typical 0.45 s
+carrier parameters over a fixed initial 8 s aperture. A typical 0.45 s
 lead can make pilot lines visible before DATA without making that full
 fit available at the first DATA sample. Charge the initial fit up to its
 reported ready index. Earlier DATA observations can still enter unaided
@@ -289,6 +289,30 @@ on the stated draws. The six controls combine different noise, line and
 beacon conditions, so they do not certify a common false-lock probability.
 Use the measurement record for the revision and specific operating bounds
 of later runs. [Local Release results](../../_appraisal/algorithms-matrixModem/detector-ui/blind-fsk-check.md#local-release-results)
+
+The final November 28, 2026 run retained those 12 successful DATA cases and
+added a matched moderate capture with Helper removed, giving 13 successful
+captures out of 13. All six held-out controls stayed below the coarse
+proposal cutoff, with a maximum of 6.448 against 8.5. An independently
+generated pair with a different carrier offset preserved DATA timing,
+both words and quiet completion with assistance enabled or disabled.
+The leading-quarter fade check recovered both words after reducing the
+first 2.56 s of wanted signal to `1e-4` amplitude and restoring it over
+one tone. Its same-IQ configured-calendar comparator also recovered both
+words. The blind onset error was three samples. These controls address
+misleading optional assistance and the former mandatory edge gate while
+leaving low-SNR reliability and a general deep-fade envelope open. The
+exact executable, source snapshot and measurement counts are retained
+with the test record. [Final provenance and results](../../_appraisal/algorithms-matrixModem/detector-ui/blind-fsk-check.md#local-release-results)
+
+The final native GUI check also exercised the ordinary Simulation entry
+point with Helper Off, optional Helper assistance, and a beacon-only
+timeout. The default `--simulate` route uses independent DATA acquisition.
+The configured-calendar comparison has an explicitly named mode and
+`--simulate-configured` flag. Replay availability includes the measured
+filtering, acquisition and fine-scoring work, with a separate raw sample
+support boundary. Its complete three-second replay took 3.04 s in the
+check. [Native GUI evidence](../../_appraisal/algorithms-matrixModem/detector-ui/blind-fsk-check.md#local-release-results)
 
 ## Sensitivity with acquisition
 

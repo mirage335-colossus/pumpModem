@@ -1,5 +1,17 @@
 # Keyed noise cover for Matrix FSK
 
+The later operating requirement receives DATA with cover present in the noisy
+composite, using tone energy, statistical combining and coherent evidence where
+supported. Exact or estimated cover subtraction below remains a diagnostic
+comparison with its stated channel-information assumptions. Optional cover serves
+diagnostics and Low-Perception-of-Interference, with successful unassisted DATA
+reception taking priority over any requested cover level. Absolute power, ratios
+to FSK and observer-bin goals now have separate controls. The original
+total-power fraction `α` below retains its stated denominator. [Current cover
+requirements](../../_appraisal/matrixModem-FSK.md#optional-transmitted-noise)
+· [Power-control definitions](fsk-radio-power-beacon.md#component-power-and-aperture)
+· [Diffuse direct reception](fsk-diffuse-cover.md)
+
 The bounded C++ simulation and its verification are described in the
 [detector prototype](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#keyed-noise-cover-experiment).
 This note evaluates the new idea of transmitting a cryptographically keyed, noise-like

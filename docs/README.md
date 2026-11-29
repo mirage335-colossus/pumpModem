@@ -18,6 +18,12 @@ only at the user's explicit request.
 The [Matrix FSK specification](../_appraisal/matrixModem-FSK.md) gives the
 concise format and receiver requirements, starting with
 [first-attempt ten-bit delivery](../_appraisal/matrixModem-FSK.md#short-word-airtime).
+It also defines [independent DATA timing and optional Helper assistance](../_appraisal/matrixModem-FSK.md#independent-data-acquisition-and-helper-assistance),
+[power and noise cover](../_appraisal/matrixModem-FSK.md#transmit-power-helper-and-cover),
+and the [native detector display and replay](../_appraisal/matrixModem-FSK.md#detector-display-and-native-prototype).
+The [realistic simulation requirements](../_appraisal/matrixModem-FSK.md#realistic-simulation-and-qualification)
+link to the [bounded blind-capture results](../_appraisal/algorithms-matrixModem/detector-ui/blind-fsk-check.md#local-release-results)
+and [long-duration evidence](../_appraisal/algorithms-matrixModem/detector-ui/long-link-check.md).
 The [receiver design review](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
 links decisions to measurements, calculations and known limits. The
 [coding-gain and rate study](../_ref/algorithms-matrixModem/fsk-coding-gain.md)

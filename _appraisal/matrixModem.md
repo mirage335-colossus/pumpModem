@@ -4,6 +4,10 @@ Matrix Modem is a new standalone modem, attempting to learn from the lessons of 
 
 **Research status.** This is the original design brief. Read the [FSK specification](matrixModem-FSK.md) for the established terminology and format, alongside the [receiver design review](../_ref/algorithms-matrixModem/fsk-reconciliation.md) for the measured limitations of four-bit processing, narrow-band fading, codeword recovery, false presence and complete receiver service.
 
+**Subsequent requirements, reconciled November 28, 2026.** FSK acquires its own timing and keyed block ordinal from DATA. Helper is optional frequency and phase assistance and may start before DATA. Preserve an independent DATA scoring path when using Helper. The specification now records [acquisition and Helper](matrixModem-FSK.md#independent-data-acquisition-and-helper-assistance), [component power and optional noise cover](matrixModem-FSK.md#transmit-power-helper-and-cover), [the actual detector display and replay](matrixModem-FSK.md#detector-display-and-native-prototype), and [realistic simulation](matrixModem-FSK.md#realistic-simulation-and-qualification).
+
+Sensitivity with Helper and cover off has priority. The intended envelope includes 2–100 mW through 150 dB or greater loss under spread, including theoretical 2 mW/180 dB cases and hours to multiple days of transmission. Choose configurations using the actual noise, channel, reliability and computational bounds. The original absolute INT4 premises below are retained as design history. Subsequent evidence requires qualified numerical precision that preserves sensitivity and complete receiver service, including higher precision where necessary. [Current priorities](matrixModem-FSK.md#operating-priorities-and-weak-links) · [Precision and receiver requirements](matrixModem-FSK.md#processing-limits)
+
 As a standalone modem, Matrix Modem should be clearly seprated in the code, and development of Matrix Modem should not change the code of othe other modems.
 
 - Fast Modem is excellent, achieving very near the Shannon limit of bitrate throughput under such extraordinarily challenging conditions as acoustic echo in a large room over physical speakers and microphone. However, Fast Modem does not seem likely to communicate at such low transmit power the carrier would be much less than the noise floor of the bandwidth which GPS DO cannot narrow - although impressive, Fast Modem was not designed as a weak-signal modem.
@@ -114,7 +118,7 @@ Both transmitter and receiver must be designed to maximize computational ceiling
 
 
 
-- Helper Carrier is, for this modem, a separate system. The two pilot tone frequency, phase, and timing search narrowing, should be used, if at all, as standalone search narrowing with similar benefit to GPS DO. In the interest of simplicity to ease the development of of the modem itself, do not attempt joint detection between the helper carrier tones and the modem signals. Use at most the guidance and baseband stretching/squeezing from Helper Carrier, to then use the receiver software algorithm independently.
+- Helper Carrier is, for this modem, a separate system. The two pilot tones may provide frequency and phase assistance, with similar benefit to GPS DO. Helper may be transmitted before DATA to develop that assistance. The FSK receiver must acquire timing from DATA independently, including with Helper off. A qualified frequency-scale correction may assist baseband stretching/squeezing while preserving independent DATA alignment and scoring. Helper detection alone cannot establish DATA presence, a slot boundary or block ordinal. [Current Helper contract](matrixModem-FSK.md#independent-data-acquisition-and-helper-assistance)
 
 
 
@@ -204,6 +208,8 @@ FSK spacing and tone rate should follow the doppler/delay spread requirements. S
 All new code, test documentation, etc, for these experiments should be contained under the directory _appraisal/algorithms-matrixModem/ .
 
 All new such research documentation, etc, should be contained under the directory _ref/algorithms-matrixModem/ .
+
+For the development and simulation work discussed on November 28, 2026, prefer RunPod to Linode and use cloud resources when they materially shorten the bounded native experiments. The latest allowance in this discussion was up to 8 hours at up to $20/hour. RunPod GPU with 32 CPUs and Linode 256-CPU instances were available options. Keep transfers to a few minutes where practical and build/cache larger reusable dependencies on inexpensive RunPod persistent storage. This records the scoped experiment authorization and provider preference. Use the current hardware-selection, measured-workload and material-lifecycle contracts for any deployment. [Experiment compute guidance](algorithms-matrixModem/block-reception/README.md#experiment-compute) · [GPU selection](../docs/triad-performance.md#gpu-selection-for-accelerated-development)
 
 
 

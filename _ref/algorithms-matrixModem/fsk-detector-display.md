@@ -1,8 +1,16 @@
 # Matrix FSK detector display
 
+The original fixture described below remains the reference for its numerical
+examples. The later native prototype also includes independent DATA timing and
+ordinal acquisition, and ordinary Simulation now uses that path with Helper off
+by default. Its optional Helper provides frequency and phase assistance. The
+current display requirements and final bounded checks are linked from the
+[FSK specification](../../_appraisal/matrixModem-FSK.md#detector-display-and-native-prototype)
+and [blind simulation guide](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#blind-fsk-acquisition).
+
 This note defines what a Matrix receiver display can claim and what a native
 prototype should expose. The retained native FSK implementation is a bounded
-research receiver. Its current
+research receiver. Its original
 HF fixture has a configured public calendar and ordinal, no hopping, eight
 surrogate schedules, a floating-point 512-point FFT, and a finite search. It
 does not qualify unknown-start acquisition, field sensitivity, interoperability,

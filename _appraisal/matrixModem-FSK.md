@@ -1,6 +1,14 @@
 # Matrix Modem FSK specification
 
-Draft for a standalone modem. The native ten-bit HF reference uses a configured calendar, hopping off and reproducible test schedules. Wire interoperability, field sensitivity and sustained service for the full search remain open. [Implementation status](algorithms-matrixModem/block-reception/README.md#implementation-status) · [Coding gain and throughput](#coding-gain-and-throughput) · [Research and measured limits](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
+Draft for a standalone modem, updated with the detector-display, optional cover, power-allocation and independent-acquisition requirements agreed on November 28, 2026. The native ten-bit HF experiments include configured-calendar comparisons and a bounded receiver that acquires DATA timing and ordinal from noisy IQ with Helper off or on. Hopping is off in these experiments. Wire interoperability, field sensitivity and sustained service for the full search remain open. [Native reference](algorithms-matrixModem/block-reception/README.md#implementation-status) · [Blind acquisition and current limits](algorithms-matrixModem/detector-ui/README.md#blind-fsk-acquisition) · [Research and measured limits](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
+
+## Operating priorities and weak links
+
+**Prioritize successful communication at low DATA power and the complete receiver's computational ceiling.** The intended HF envelope includes 2–100 mW through 150 dB or greater net path loss, with delay and Doppler spread. Include 2 mW through 180 dB as a theoretical design case. Hours, a day or multiple days of transmission are acceptable where the channel and available energy require them. Support sustained high mean loss without assuming that a briefly stronger path will make reception possible. Other paths with limited transmit power and significant spread should be addressable through waveform, search and channel configuration.
+
+State input-referred noise density, antenna and path-loss accounting, payload, power, exposure, spread, acquisition uncertainty and required correct-delivery and false-admission probabilities for each claim. Pursue sensitivity close to the applicable theoretical bounds and demonstrated weak-signal systems such as FT8 and WSPR after matching payload, bandwidth, time, received energy and channel assumptions. Increasing duration at fixed power adds energy, but usable coherent gain depends on propagation and tracking. Qualify the scaling with added copies and exposure under the selected channel. [Weak-link comparisons](../_ref/algorithms-matrixModem/fsk-weak-link-sensitivity.md) · [Long-duration limits and native evidence](../_ref/algorithms-matrixModem/fsk-long-duration.md)
+
+Give credible theoretical failure cases the same design attention as observed failures. Modest additional work, lower throughput or reduced efficiency is acceptable when it avoids a serious sensitivity loss or receiver backlog on a supported difficult case. Qualify the full acquisition, unsuccessful search, tracking and completion workload. Retain per-tone energy, coherent and appropriate statistical combining paths so loss of phase coherence can use the surviving energy. Baseline sensitivity with Helper and transmitted cover off has priority. Optional assistance must preserve a usable independent DATA path. [Receiver search](#receiver-search) · [Processing limits](#processing-limits)
 
 ## Short-word airtime
 
@@ -40,7 +48,7 @@ This animation illustrates the **transmission format and receiver algorithm**. T
 
 ### Mandatory tone rules
 
-- **One tone at a time.** Use a full-power, constant-amplitude tone during each flat interval. Only the selected frequency position carries data.
+- **One DATA tone at a time.** Use the configured FSK component power at constant amplitude during each flat interval. Only the selected frequency position carries DATA. Optional Helper, Auxiliary and noise cover have separate power allocations. [Transmit power](#transmit-power-helper-and-cover)
 - **One keyed phase assignment per tone.** Select from {0°, 90°, 180°, 270°} independently of the byte and its position. Apply it at the tone boundary, as a step or the profile's phase ramp. A held tone has no additional keyed phase assignments at its interior cell boundaries.
 - **Whole cells.** Set `C ≥ 1` for the profile. With hopping off, transmit consecutive tones without amplitude ramps or guards. Carry forward the phase at the band origin `f₀`. Relative to that origin each position completes a whole number of cycles per cell.
 
@@ -90,7 +98,7 @@ The 64-tone HF schedule carries ten bits in 10.24 s, about **0.98 payload bit/s*
 
 ### Interleaver span and lost hops
 
-With hopping off a block lasts `32LCT`. With hopping on, `q = floor(flat cells per hop / C)` whole tones fit per hop and must be at least one. The block occupies `H = ceil(32L/q)` whole hops. Leave residual cells and unused final slots idle. A hop may carry more tones than there are copies of a label. The required span comes from the loss budget below. Both ends use the configured profile and clock-derived calendar, with no length fields or feedback.
+With hopping off a block lasts `32LCT`. With hopping on, `q = floor(flat cells per hop / C)` whole tones fit per hop and must be at least one. The block occupies `H = ceil(32L/q)` whole hops. Leave residual cells and unused final slots idle. A hop may carry more tones than there are copies of a label. The required span comes from the loss budget below. Both ends use the configured profile. A local clock supplies schedule hypotheses, and the receiver acquires their alignment and applicable ordinal from DATA. No length fields or feedback establish that alignment. [Independent DATA acquisition](#independent-data-acquisition-and-helper-assistance)
 
 **Spread the existing codeword across the full scheduled span.** For profiles designed to survive outages, balance a keyed, aperiodic placement across the span in time. Spread repeated labels across different hops or parts of the span when the geometry permits. Permutation alone adds no airtime. The acceptance test is the information and usable signal that survive, including when both copies of a label are lost.
 
@@ -112,7 +120,7 @@ The exact distance and span bounds for these four codebooks allow **any 26 known
 
 A daily message with only one reliable skywave hour needs recovery from **any allowed one-hour capture in its 24-hour schedule**. That leaves about **4.2%** of equal transmitted exposure before losses within the hour. Require enough surviving code information and energy from that window. Include offsets across day boundaries if the link can open there.
 
-A single long coded word can span the window within one physical block. For a message of several words, distribute copies of the entire payload or outer-code redundancy across the configured interval. That assembly needs bounded state indexed by the configured calendar so it can retain useful observations across physical reception episodes. Each episode still closes on two scored quiet blocks. A day-long delivery window, EOF or exhausted quota gives no physical completion or recovered message. The daily and multiword cases require separate qualification. [Long-message constraints and candidates](../_ref/algorithms-matrixModem/fsk-code-identifiability.md#sizing-for-burst-and-capture-windows)
+A single long coded word can span the window within one physical block. For a message of several words, distribute copies of the entire payload or outer-code redundancy across the configured interval. That assembly needs bounded state indexed by the configured schedule and the DATA-acquired alignment and ordinals so it can retain useful observations across physical reception episodes. Each episode still closes on two scored quiet blocks. A day-long delivery window, EOF or exhausted quota gives no physical completion or recovered message. The daily and multiword cases require separate qualification. [Long-message constraints and candidates](../_ref/algorithms-matrixModem/fsk-code-identifiability.md#sizing-for-burst-and-capture-windows)
 
 ### When a loss can be budgeted in dB
 
@@ -154,11 +162,49 @@ With `L = 2`, the one-cell HF example takes **10.24 s** with hopping off or **12
 
 Retune during quiet. The 0.4 s HF hop uses **20 ms quiet · 20 ms raised-cosine amplitude ramp up · 320 ms flat · 20 ms ramp down · 20 ms quiet**. Longer reference hops use 60 ms quiet at each edge and the same 20 ms ramps. Target 26 dB out-of-band attenuation relative to mean in-band power with a specified filter, measurement bandwidth and averaging interval. [Hop and phase definitions](../_ref/algorithms-matrixModem/fsk-design-study.md#43-hop)
 
+## Transmit power, Helper and cover
+
+Set active FSK power in milliwatts. Calibrate the radio's full output against a stated steady-tone or peak-envelope reference, and report actual component powers and composite peak headroom. Prefer the strongest practical Helper pilot pair that the transmitter and receiver can support while retaining DATA sensitivity, spectral containment and front-end headroom. Large Helper-to-FSK power ratios are intentional. Two pilot tones and the Auxiliary provide the radio-referenced beacon components. The full-output setting is the reference used to fit their summed envelope. [Power allocation and reference planes](../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md) · [Strong pilots and capped Auxiliary](../_ref/algorithms-matrixModem/fsk-strong-helper-pilots.md)
+
+Automatically narrow or reposition the FSK allocation when Helper is enabled. Reserve guard space for both pilots, the Auxiliary, their modulation, frequency uncertainty, spread and filter transitions. Use the actual component powers to check leakage into DATA. Expose the FSK stray-power requirement independently of the Helper power setting. If a requested combination exceeds the available band, headroom or stray-power limit, report that constraint and the actual usable allocation. The current protected grid is an experimental placement, and requires qualification for the selected radio and waveform.
+
+Set Auxiliary power relative to the FSK reference, with a ceiling of +6 dB and the option to reduce it substantially. Use the selected power when bounding its modulation sidebands. Pilot tracking and Auxiliary metadata recovery need separate outcomes. Beacon operation may emit metadata with DATA, with idle FSK, or with no FSK. The current native Auxiliary uses the existing amplitude-and-phase metadata waveform. A different auxiliary modulation format requires its own specification and qualification. [Component definitions and metadata limits](../_ref/algorithms-matrixModem/fsk-strong-helper-pilots.md#component-power-and-the-strongest-usable-pilot-pair)
+
+### Optional transmitted noise
+
+Provide **Off** and a cryptographically generated cover using a fresh temporary key independent of payload and scheduling keys. Make its spectral density approximately flat across the usable FSK positions, with smooth skirts slightly beyond them where the passband permits. Include all components and skirts in the 2.8 kHz bandwidth and 26 dB out-of-band engineering target, using the declared measurement reference, resolution, filter and interval. [Cover shaping and measurements](../_ref/algorithms-matrixModem/fsk-keyed-noise-cover.md#band-shape-emissions-and-interference)
+
+| Cover control | Meaning |
+| --- | --- |
+| Absolute power | Integrated cover power in mW, including an example `1 nW = 0.000001 mW`. Such a small setting may be obscured by the actual DAC and analog noise floor. |
+| Relative to FSK | Integrated cover power as 25%, 50%, 75% or another selected ratio of active FSK power. Display the reference explicitly. |
+| Observer cover goal | A requested cover-to-tone value, for example +10 dB, within a declared observer bandwidth and integration interval. Show the implied integrated cover power and measured or modeled achieved value. |
+
+An integrated cover-to-FSK power ratio and a cover-to-tone ratio in one detector bin require different power allocations. Show both where relevant. Specify whether comparisons hold FSK power or total transmitted power fixed. Treat +10 dB cover as an optional requested operating point. Reduce cover when needed for communication. Its primary uses include diagnostics and reducing objectionable tone or keying behavior in radio or speaker/microphone links. [Cover-power definitions and examples](../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md#component-power-and-aperture)
+
+Receive DATA with the cover present, using keyed tone-energy accumulation and coherence supported by the received channel. Routine HF reception must tolerate diffuse propagation without requiring exact cover regeneration and subtraction. Keep ideal cancellation and estimated cancellation results identified as diagnostic comparisons with their channel-information assumptions. [Diffuse cover and direct reception](../_ref/algorithms-matrixModem/fsk-diffuse-cover.md) · [Channel-estimation limits](../_ref/algorithms-matrixModem/fsk-cover-channel-estimation.md)
+
+### Observer and interference outcomes
+
+**Low-Probability-of-Intercept** concerns an observer detecting activity. **Low-Perception-of-Interference** concerns nearby receivers and listeners, including false lock, clicks, squelch behavior, audible tone annoyance and degradation of another wanted signal. Report intended keyed DATA delivery alongside those outcomes. An observer missing FSK activity is desirable only when the intended receiver still communicates at the required reliability.
+
+Estimate observer detection probability at a stated false-alarm probability, listening duration, received energy, bandwidth, background and knowledge of key, schedule and waveform. Separately estimate detection of the beacon, of FSK activity within that beacon, and recovery of the payload. A noise-to-tone ratio alone cannot establish an observer disadvantage. Evaluate FHSS with optional cover against these same endpoints, including an unkeyed observer that searches across frequency. Many-decibel observer disadvantage and reduced audible interference are objectives requiring their own evidence. [Observer models](../_ref/algorithms-matrixModem/fsk-keyed-noise-cover.md#observer-implications-and-literature) · [FHSS and interference](../_ref/algorithms-matrixModem/fsk-fhss-interference.md)
+
 ## Keys and addressing
 
 Before coding, XOR the payload with AES-256-CTR and Serpent-256-CTR keystreams, preserving bit count. Use separate AES-256 purposes for symbol order, matrices, masks, placement, hops and phase. Address by epoch, ordinals and the operator-configured nominal shift rounded to the configured multiple of 10 Hz. Every hop and receiver correction uses that same nominal shift for the key address. [Key interface and unresolved wire details](../_ref/algorithms-matrixModem/fsk-reconciliation.md#integration-and-profile-selection)
 
 ## Receiver search
+
+### Independent DATA acquisition and Helper assistance
+
+**The FSK receiver must acquire and track its own timing from DATA, with Helper off or on.** Search unknown arrival, the applicable keyed block ordinals, carrier error, drift and sample-clock uncertainty within the declared local profile. A configured schedule defines candidate geometry. Receiver evidence establishes its alignment. Preserve a usable acquisition route when the pilot pair is absent, weak, unrelated, stale or inconsistent with DATA. Search bounds are local configuration and must be reported when exhausted.
+
+Use Helper only for frequency and phase assistance. A Helper leading edge, Auxiliary metadata or successful pilot fit cannot establish a DATA slot boundary or DATA ordinal. Helper may begin before FSK so receivers can develop frequency and phase estimates. Configure the lead to the requested precision, pilot strength and propagation conditions, and show when a usable estimate is actually available. An ongoing pair may provide assistance even when its beginning was outside the recording. Deriving a clock-rate correction from differential pilot frequency, where supported, still requires DATA timing acquisition and uncertainty checks.
+
+Preserve the independent DATA frequency correction and scoring path when evaluating an aided path. An unrelated or biased Helper estimate must not replace a successful independent DATA decision. Channel phase at the DATA frequencies requires a qualified transfer model and fallback. A deep fade near a word edge must not automatically exclude otherwise sufficient whole-word evidence. Qualify any candidate-pruning rule against full DATA recovery under partial support, fading, wrong keys and the complete false-admission budget. [Acquisition, phase transfer and search research](../_ref/algorithms-matrixModem/fsk-blind-helper-acquisition.md) · [Same-IQ failure controls](algorithms-matrixModem/detector-ui/blind-fsk-check.md)
+
+### Projection and evidence
 
 An **aperture** is the receiver's sample interval for one projection. The aligned reference plot uses one cell per aperture. A held tone can use both cell-length and longer apertures. For each timing hypothesis, both scoring branches reuse the complex frequency projections where their apertures match.
 
@@ -173,7 +219,13 @@ In the annotated format drawing, slots 23–26 have keyed offsets **90°, 180°,
 
 ```mermaid
 flowchart TD
-    block["Next block · active or quiet"] --> bins["Project the configured sample apertures<br/>Keep complex frequency bins"]
+    input["Continuous received samples"] --> acquire["Acquire DATA timing and ordinal<br/>Search local waveform hypotheses"]
+    input --> helper["Optional Helper frequency and phase estimate"]
+    acquire --> block["Acquired block · active or quiet"]
+    block --> bins["Project candidate sample apertures<br/>Keep complex frequency bins"]
+    helper --> aided["Additional aided projection<br/>Retain independent DATA evidence"]
+    bins --> aided
+    aided --> phase
     bins --> energy["Per-tone energy<br/>Sum weighted powers near each predicted mark"]
     bins --> phase["Coherent windows<br/>Gather and align complex values at the marks"]
     energy --> esum["Add repeat evidence by coded byte<br/>Sum 32 entries per word"]
@@ -185,15 +237,15 @@ flowchart TD
     commit -->|advance ordinal| block
 ```
 
-**Input and search coverage.** Use fixed gain and a linear guarded passband with radio blanking and noise reduction off. Translate and filter 48 kHz real audio to 3,200 complex samples/s. Allow wider qualified capture for offsets, spread and transitions, or filtered 400 samples/s at `j = 3`. Estimate component noise scale `σ` from the lower quartile of complex power under circular Gaussian noise. Round I/Q at `0.45σ` and erase a sample if either component code is nonfinite or outside −7…+7.
+**Input and search coverage.** Use fixed gain and a linear guarded passband with radio blanking and noise reduction off. Translate and filter 48 kHz real audio to 3,200 complex samples/s. Allow wider qualified capture for offsets, spread and transitions, or filtered 400 samples/s at `j = 3`. Estimate noise from the received passband using a method qualified for its color, interference and fading. The historical four-bit route estimates component scale `σ` from the lower quartile of complex power under circular Gaussian noise, rounds I/Q at `0.45σ` and erases nonfinite or out-of-range codes beyond −7…+7. Qualify that conversion against soft projections before selecting it. Preserve usable high-dynamic-range DATA evidence when strong Helper or interference is present. [Soft receiver and quantization findings](../_ref/algorithms-matrixModem/fsk-soft-combining.md)
 
-Search every word and every applicable configured timing, frequency-offset, drift and spread hypothesis on the selected sideband, including after a miss. The data search runs without pilot lock or a visible trace. Helper may independently narrow it. Fault searches require explicit selection and preserve ordinary sensitivity, false-word performance and capacity when off.
+Search every word and every applicable configured timing, frequency-offset, drift and spread hypothesis on the selected sideband, including after a miss. The DATA search runs without pilot lock or a visible trace. Helper may independently narrow frequency and phase uncertainty, with the independent DATA route retained. Fault searches require explicit selection and preserve ordinary sensitivity, false-word performance and capacity when off.
 
 **Projections.** Match rectangular apertures to the tone, including intermediate frequencies for held tones and the configured phase ramp. The timing step is one eighth of the phase interval (one tone here). For coherent timing use `1/(8 × band span)` where finer. For a coherent window of duration `U`, use frequency step `1/(2U)`. Correct signed-frequency phase, samples entering and leaving a shifted window, clock slip and intra-window drift, or qualify the mismatch. [Timing coverage and cost](../_ref/algorithms-matrixModem/fsk-timing-coverage.md)
 
 | What the receiver combines | Rule |
 | --- | --- |
-| Per-tone energy | For each block try a single bin and Gaussian full-2σ spread widths 10/30/60/120/250/500 Hz. Sum weighted bin energies, using one spread hypothesis across the block. Normalize by time and frequency medians, using surrounding noise bins for small grids. Weight each hop by inverse noise and erase unusable hops. Combine its tones at a common offset before marginalizing that offset. Clip at 4–8 times the noise mean and quantize to 0…15. |
+| Per-tone energy | For each block try a single bin and Gaussian full-2σ spread widths 10/30/60/120/250/500 Hz. Sum weighted bin energies, using one spread hypothesis across the block. Normalize by time and frequency medians, using surrounding noise bins for small grids. Weight each hop by inverse noise and erase unusable hops. Combine its tones at a common offset before marginalizing that offset. The compact reference clips at 4–8 times the noise mean and quantizes to 0…15. Qualify that compression against soft evidence for the selected conditions. |
 | Complex tone projections | For one candidate and one timing/frequency trajectory, let `zₜ` be its corrected complex projection for tone `t`. Within each window, add the projections first and then take the squared magnitude. At a given window length, add those energies across windows, including the actual exposure of a final partial window. The receiver also evaluates shorter within-tone windows where configured. |
 | Window lengths | Without hopping the longest coherent span is the block. With hopping it is the active part of one hop, since a retune can introduce an unknown phase. Add energies across hops. On HF subdivide to the configured shortest window (target 1/64 block, limited by the hop). Below 9 kHz use cells within tones, per-tone energy, then two-tone windows doubling up to the block. |
 
@@ -201,9 +253,9 @@ Search every word and every applicable configured timing, frequency-offset, drif
 
 ## Block decision and completion
 
-**Trailing quiet is the only end-of-message indicator.** After the last scheduled code block, the transmitter goes quiet. The receiver closes an open message after two consecutive full blocks score as absent. The Matrix FSK layer recovers bits from fixed-geometry code blocks and has no packet layer, packet-length header or in-band end marker. The local profile fixes DSP geometry and resource bounds. Data Pump’s received-content restrictions serve its goal of preventing automatic malware spread. Received data stays inert and cannot select commands, file paths or network endpoints. [Matrix design requirements](matrixModem.md) · [Security boundaries](../docs/security.md)
+**Trailing quiet is the only end-of-message indicator.** After the last scheduled DATA code block, the transmitter stops DATA. The receiver closes an open message after two consecutive full DATA blocks score as absent. A separately enabled beacon may continue, so Helper presence or absence cannot determine DATA completion. The Matrix FSK layer recovers bits from fixed-geometry code blocks and has no packet layer, packet-length header or in-band end marker. The local profile fixes DSP geometry and resource bounds. Data Pump’s received-content restrictions serve its goal of preventing automatic malware spread. Received data stays inert and cannot select commands, file paths or network endpoints. [Matrix design requirements](matrixModem.md) · [Security boundaries](../docs/security.md)
 
-The reference standardizes the word scores **within each hypothesis** before comparing maxima. Give each branch half the block's false-admission budget and calibrate a separate cutoff for its maximum over the entire configured search. Use deterministic ties and strict exceedance. Recalibrate changes to conditioning, searched hypotheses, truncated apertures or the decision rule. The provisional ten-bit target is `10⁻⁴` false admissions per quiet block. In the tested HF fixture one of 30,000 fresh quiet blocks was admitted. Its one-sided 95% upper bound, `1.58 × 10⁻⁴`, still exceeds the target. [Quiet-block measurements](algorithms-matrixModem/block-reception/README.md#one-false-admission-per-ten-thousand-quiet-blocks)
+The two-family reference standardizes the word scores **within each hypothesis** before comparing maxima. It gives each branch half the block's false-admission budget and calibrates a separate cutoff for its maximum over the entire configured search. Use deterministic ties and strict exceedance. Additional aided or statistical paths require a qualified joint decision rule and budget. Missing optional Helper evidence must leave the independently qualified DATA rule available. Recalibrate changes to conditioning, searched hypotheses, truncated apertures or the decision rule. The provisional ten-bit target is `10⁻⁴` false admissions per quiet block. In the tested HF fixture one of 30,000 fresh quiet blocks was admitted. Its one-sided 95% upper bound, `1.58 × 10⁻⁴`, still exceeds the target. The following table describes that two-family reference. [Quiet-block measurements](algorithms-matrixModem/block-reception/README.md#one-false-admission-per-ten-thousand-quiet-blocks)
 
 | First matching condition | Block result | Effect on an open message |
 | --- | --- | --- |
@@ -214,9 +266,41 @@ The reference standardizes the word scores **within each hypothesis** before com
 
 For example, **word → absence → unscored → absence → word** stays open. Retain the interior gap as erasures. **Word → absence → absence** closes on the second absence. Two fully extinguished transmitted blocks can look exactly like physical quiet and cause premature closure. Continue advancing the public ordinal across closure. The next accepted word opens a new message. Payload, idle slots inside a hop, EOF and resource limits cannot close a message. [Outage and missing-input evidence](../_ref/algorithms-matrixModem/fsk-reconciliation.md#receiver-evidence)
 
+A receiver joining during a message may recover a complete suffix word and subsequently observe physical completion. Report the recovered segment and any missing coverage. That outcome leaves earlier payload recovery unknown. Truncating a capture must preserve every previously supported decision and must leave an unfinished quiet interval unscored. [Partial-record controls](algorithms-matrixModem/detector-ui/blind-fsk-check.md#deterministic-checks)
+
+## Detector display and native prototype
+
+Use a runnable prototype in the application's native C++ GUI toolkit, fed by value-owned snapshots of the actual receiver observations and decisions, as the implementation reference. Keep coordinate mapping, power normalization, controls, phase meanings and receipt timing documented alongside reproducible fixtures. Screenshots and format illustrations supplement the executable. [Native prototype and handoff](algorithms-matrixModem/detector-ui/README.md) · [Display research](../_ref/algorithms-matrixModem/fsk-detector-display.md)
+
+The waterfall displays the actual FFT, DFT or other detector projections and accumulated evidence that produced the receiver result. Overlay contributing tone positions or frequency apertures and distinguish pending candidates, admitted DATA, scored absence and unavailable evidence. On the side, show the measured tone phases, applied corrections and coherent sums used by the selected strategy. This supplies the phase diagnostic normally provided by a constellation plot. Label poorly determined phase when the projection is weak. A native oscilloscope trace spans the full horizontal space in a row above or below the waterfall.
+
+During reception and modeled transmission, display the strongest supported receiver strategy for the configured conditions, including coherent accumulation when valid and sensitive energy/statistical combining when phase changes. Make below-floor accumulated evidence, search progress, input support, processing latency, backlog and overload inspectable. Display the actual winning aperture and branch. Show receiver estimates and conclusions only after their required samples and processing are available. Retain the received spectrum for inspection even when acquisition fails.
+
+| Control | Required behavior |
+| --- | --- |
+| Operating mode | Receive, Transmit, and accelerated Simulation. An explicit configured-calendar comparison identifies its supplied timing and ordinal assumptions. |
+| TX waterfall source | Default full-amplitude composite output with a receiver-noise reference, or a real-time modeled receiver including the configured drift, spread, clock error and receiver noise. |
+| Receiver evidence and phase | Inspect the native projection, energy/coherent evidence and phase actually used by the detector. Manual choices identify the evaluated strategy. |
+| Channel and search settings | Configure noise, oscillators, clock uncertainty, delay/Doppler spread and search margins. Keep injected truth out of receiver inputs. |
+| Power, beacon and cover | Expose the component references and optional controls defined above, including Helper lead. |
+| Replay speed | `0.20×`, `1×`, `5×`, `3 s`, `30 s`. The duration choices play the whole completed simulation in that wall-clock time. Default to `3 s`. |
+| Replay transport and history | Pause, Play, Replay, Follow and a vertical scrollbar, preferably on the left, for reviewing the waterfall. |
+
+Full-amplitude TX retains the displayed noise floor and generally keeps the amplitude scale referenced to that floor. Strong tones may saturate the colors while their numeric levels remain available. The TX reference identifies modeled noise and expected receiver response. Actual transmission runs in real time and finishes without an automatic replay. Accelerated simulation computes as fast as possible and then starts the selected replay.
+
+## Realistic simulation and qualification
+
+The ordinary simulation must begin from unknown arrival and require DATA acquisition and tracking from the same noisy samples used for decoding. Give the receiver only its public configuration, key and explicit prior bounds. Keep source timing, actual ordinal, payload, emitted component arrays, channel taps, injected carrier/clock errors and exact noise variance in the transmitter/evaluator. A separately labelled configured-calendar or ideal-information run can measure the cost of acquisition or a model assumption. [Native simulation boundaries](algorithms-matrixModem/detector-ui/blind-fsk-check.md) · [Research assumptions](../_ref/algorithms-matrixModem/fsk-blind-helper-acquisition.md#short-burst-prototype-contract)
+
+Propagate the composite DATA, cover, pilots and Auxiliary through the same continuous channel and sampling-clock transformation. Preserve relative component powers, independent noise before and after the burst, fractional arrival, delayed tails and the actual samples needed for filtering and interpolation. Vary first ordinal and payload across trials. Expose fixed observation horizons and search limits independently of source length. Include colored noise, interference and converter clipping where relevant to a result, and identify analog effects that the model omits.
+
+Include Helper-off and Helper-on DATA, changed Helper lead, an ongoing or unrelated pair, wrong keys, ordinals outside the declared menu, noise, single-pilot, pair-only and beacon-only inputs. Use paired samples to investigate assistance or cover penalties. Check deep fades, partial captures and two scored quiet intervals. Calibrate the complete searched decision over time, frequency, words, ordinals and detector branches on independent null data. Count false DATA and false completion separately. Small smoke-test groups establish regression coverage and retain their sample-size limits.
+
+Report waveform construction and channel simulation costs separately from receiver costs. Charge preparation, filtering, acquisition, rejected candidates, tracking, scoring and completion to complete receiver service and replay availability. Verify workspace bounds and sustained backlog handling before claiming a real-time computational ceiling. The current bounded captures, acquisition ranges, thresholds, test outcomes and GUI checks are recorded with the experiment, while long-duration configured reception retains its own evidence scope. [Blind-capture results](algorithms-matrixModem/detector-ui/blind-fsk-check.md#local-release-results) · [Long-duration measurements](algorithms-matrixModem/detector-ui/long-link-check.md)
+
 ## Processing limits
 
-Share `W = 2H` native software workers across stages, where `H` is effective logical CPU capacity after affinity and quota. Honor explicit limits. Reuse schedules, projections and gathers within admitted workspace. Target four-bit input, evidence and complex-bin components. Size accumulators and squared magnitudes for the maximum block.
+Share `W = 2H` native software workers across stages, where `H` is effective logical CPU capacity after affinity and quota. Honor explicit limits. Reuse schedules, projections and gathers within admitted workspace. Investigate four-bit input, evidence and complex-bin components where reception and complete-service evidence qualify them. Retain sufficient precision for sensitive stages and accumulated statistics. The earlier blanket four-bit premise remains a research proposal whose measured limitations must inform selection. Size accumulators and squared magnitudes for the maximum configured duration. Keep modem DSP and persistent state in the compiled native application. [Precision findings](../_ref/algorithms-matrixModem/fsk-reconciliation.md) · [Native processing contract](../docs/development.md#native-processing-and-integration)
 
 **Tone gathers and cell transforms scale separately.** At fixed spacing and airtime, longer tones with fewer copies leave fewer tones to gather per candidate. The number of cell apertures stays the same if the receiver still projects every cell. At fixed copy count, longer tones give the receiver more time per block and add cell apertures. Measure both stages and the full timing, frequency and drift search when qualifying a slower profile. [Sub-9 kHz tone-rate study](../_ref/algorithms-matrixModem/Fable-5.2/sub9khz-fsk-rate-and-spacing.md#5-tone-rate)
 

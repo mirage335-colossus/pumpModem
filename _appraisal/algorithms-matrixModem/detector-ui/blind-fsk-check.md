@@ -38,6 +38,15 @@ Report Helper proposals, Helper edge timing, DATA proposals, DATA timing, correc
 
 ## Local Release results
 
+The November 28, 2026 checks used the native source subsequently recorded in commit
+`3afa5a2dbf1f8439197009de4337d2c64983b066`, built with GCC 14.2.0 and CMake Release
+against the repository's FLTK build. The tested executable's SHA-256 was
+`f854506f41216c661c6695e66cf4dcc85740f1fe0d1ade9c68b8db6617a3b237`.
+The retained results below cover `--check-blind-fsk`, `--measure-blind-fsk`,
+the complete 14-target CTest suite, and `xvfb-run -a ... --check-ui` on that same
+executable. These checks ran locally. The documentation update preserves their
+results without repeating the experiments.
+
 The Release build passed all 14 mockup CTest targets. The bounded measurement on an AMD Ryzen 5 PRO 5650U ran the four preregistered three-capture groups, the linked Helper-removal case, and the six held-out controls. In an early deterministic integration run, noise alone, a single pilot, a pilot pair and the full beacon each admitted a false DATA word and subsequently declared closure. Their normalized fine score ratios were 1.178–1.217 against the provisional 1.150 multiplier. The measured implementation estimates the coarse noise floor within the searched band and accumulates evidence across the DATA block. The four original deterministic controls and six held-out diffuse controls yielded zero DATA proposals and zero closures in the final build. Measure false completion after the entire capture because an early false DATA decision can become a false completed message after later real quiet.
 
 | Channel and treatment | Helper and DATA within 100 ms | Correct ordinal and both words | Both words and physical completion | False closure | Receiver CPU for group |
@@ -51,3 +60,20 @@ The Release build passed all 14 mockup CTest targets. The bounded measurement on
 The largest coarse acquisition score in the six diffuse no-DATA controls was 6.448, below the 8.5 cutoff. Two beacon controls reported a tracked pair without a verified Helper edge. Across the 13 DATA captures the largest absolute DATA arrival error was 17.18 samples (5.37 ms), with DATA evidence ready 10.884–11.402 s after onset and physical completion at 41.239–41.608 s. The adverse ADC treatment clipped 5.0–5.9% of all complex samples across the fixed record, including background. The clock fit declared reliability in three DATA captures, where reported clock errors were 35–49 ppm in magnitude. The paired cover and ADC treatments lowered the DATA fine margins and preserved the full outcomes in these draws. Removing the Helper on the matched moderate seed preserved both words, the +1.92 sample onset error, and the DATA and completion ready samples. Receiver CPU per successful 71.68 s record was 0.399–1.894 s. The six full no-DATA searches used 1.352–2.622 s each. These ranges report offline processor work for one capture and omit TX synthesis and channel rendering.
 
 The wrong-carrier fixture stayed complete with the same DATA onset and readiness when assistance was disabled or when four aided alternatives were evaluated. The 28 dB edge-fade fixture recovered both words and physical completion on the blind and known-calendar paths, using identical IQ. The blind DATA onset error was +3 samples (0.94 ms), with the first receipt ready 11.110 s after DATA onset. The known-calendar matched first-word coherent score was 333.919 against its cutoff of 22. The tested edge fade leaves substantial whole-word evidence. Near-threshold comparisons need several matched fade placements and an independently calibrated false-alarm budget for the full search.
+
+The native GUI check passed with Helper off, Helper on, and beacon only. The
+Helper-off and Helper-on replays estimated DATA onset at 2.521 s and 2.522 s,
+respectively, and released the acquisition result at about 13.53 s of the capture
+timeline. Beacon-only playback retained its observed FFT through timeout and
+reported no DATA timing or completion. The existing RX fixture, real-time TX,
+configured-calendar replay, power and history checks also passed. Playback of the
+complete fitted trace took 3.04 s with the default three-second replay setting.
+
+`Simulation (fastest)`, `--simulate`, and its `--simulate-blind` alias use blind
+FSK with Helper Off by default. `Simulation (configured calendar)` and
+`--simulate-configured` expose the earlier conditional comparison. The tested
+replay charges filtering, preparation, coarse search, rejected attempts and fine
+scoring before displaying their decisions. The fixed observation, initial-ordinal
+menu and finite time/frequency search remain prototype limits. These results leave
+rare false alarms, near-threshold reception, multi-day blind acquisition and
+sustained receiver service unqualified. [Simulation controls and scope](README.md#blind-fsk-acquisition)
