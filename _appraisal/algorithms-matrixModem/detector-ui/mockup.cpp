@@ -1158,6 +1158,12 @@ std::string processing_text(const ProcessingSnapshot& run, bool failed,
         result += run.finished ? "Matrix GPU command timing unavailable for this run\n"
                                : "Matrix GPU command timing awaiting a timestamp sample\n";
     }
+    const auto& copies = run.word_search_gpu_io;
+    if (copies.row_bytes) {
+        constexpr double mib = 1048576.;
+        result += format("Vulkan mapped copies | %.2f MiB rows | %.2f MiB maps | %.2f MiB results\n",
+                         copies.row_bytes / mib, copies.map_bytes / mib, copies.result_bytes / mib);
+    }
     result += "\n";
     result += format("%-20s %-18s %-8s %6s %-20s %9s %9s %11s %7s\n",
         "Stage", "Route", "State", "Calls", "Completed work", "Last ms", "Total ms", "Avg us/unit", "Wall %");
@@ -2637,6 +2643,12 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--measure-blind-fsk") return measure_blind_fsk() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-word-search") return check_word_search(false);
     if (argc == 2 && std::string_view(argv[1]) == "--require-word-search-gpu") return check_word_search(true);
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-word-search-bandwidth")
+        return measure_word_search_bandwidth();
+    if (argc == 3 && std::string_view(argv[1]) == "--measure-word-search-bandwidth") {
+        const std::string_view mode(argv[2]);
+        if (mode == "resident" || mode == "reload") return measure_word_search_bandwidth(mode == "resident");
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--require-word-search-reception-gpu")
         return check_word_search_reception();
     if (argc == 2 && std::string_view(argv[1]) == "--check-cover") return check_noise_cover() ? 0 : 1;
@@ -2724,7 +2736,8 @@ int main(int argc, char** argv) {
                          "Usage: %s [--help | --check | --check-simulation | --check-cover | --check-radio-power | --check-keyed-cover | --confirm-keyed-cover | --sweep-diffuse-cover | --check-diffuse-cover | --confirm-diffuse-cover | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate | --simulate-blind | --simulate-configured] "
                          "[--profile flat|moderate|stressed|diffuse-moderate|diffuse-disturbed] [--size WIDTHxHEIGHT] [--evidence] "
                          "[--check-blind-fsk | --measure-blind-fsk] "
-                         "[--check-word-search | --require-word-search-gpu | --require-word-search-reception-gpu] "
+                         "[--check-word-search | --require-word-search-gpu | --require-word-search-reception-gpu"
+                         " | --measure-word-search-bandwidth [resident|reload]] "
                          "[--check-soft-cover | --measure-soft-cover | --confirm-soft-cover | --measure-high-cover"
                          " | --confirm-high-cover | --confirm-disturbed-high-cover]"
                          " [--check-unassisted-link | --measure-unassisted-link | --measure-long-unassisted"

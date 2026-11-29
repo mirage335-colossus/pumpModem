@@ -2071,11 +2071,15 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
     // Neither the Helper edge nor its differential sample-clock fit enters this path.
     std::vector<Sample> filtered;
     filtered.reserve(observed.size());
-    std::vector<BlindToneMap> maps;
-    maps.reserve(config.first_ordinal_hypotheses);
-    for (unsigned i = 0; i < config.first_ordinal_hypotheses; ++i)
-        maps.push_back(blind_tone_map(Schedule(config.lowest_first_ordinal + i, config.key, 1,
-                                               geometry->first, geometry->count)));
+    const auto acquisition_bank = [&] {
+        std::vector<BlindToneMap> maps;
+        maps.reserve(config.first_ordinal_hypotheses);
+        for (unsigned i = 0; i < config.first_ordinal_hypotheses; ++i)
+            maps.push_back(blind_tone_map(Schedule(config.lowest_first_ordinal + i, config.key, 1,
+                                                   geometry->first, geometry->count)));
+        return std::make_shared<const BlindToneBank>(std::move(maps));
+    }();
+    const auto maps = acquisition_bank->maps();
 
     const bool flat = config.assumed_delay_seconds == 0. && config.assumed_diffuse_width_hz == 0.;
     const auto pilot_guard = static_cast<std::size_t>(helper_pilot_lookahead_samples(config.assumed_diffuse_width_hz));
@@ -2240,7 +2244,8 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
         const auto work_started = std::chrono::steady_clock::now();
         append_blind_filtered(observed, config.band, end, filtered, processing);
         result.ordinal_trials += maps.size();
-        const auto peak = search_blind_data(filtered, maps, first, last, config.maximum_data_carrier_hz, processing, &word_search);
+        const auto peak = search_blind_data(filtered, maps, first, last, config.maximum_data_carrier_hz,
+                                            processing, &word_search, acquisition_bank);
         if (search_failed()) return false;
         if (peak && (!result.maximum_acquisition_score || peak->score > *result.maximum_acquisition_score))
             result.maximum_acquisition_score = peak->score;

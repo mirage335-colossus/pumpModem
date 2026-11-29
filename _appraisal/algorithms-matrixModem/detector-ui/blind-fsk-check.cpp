@@ -712,6 +712,13 @@ bool receive_word_search_route(std::string_view fixture, const char* route, cons
         std::printf(" gpu-setup=%.6fs", *result.processing.word_search_gpu_setup_seconds);
     if (result.processing.word_search_gpu_command_seconds)
         std::printf(" gpu-command=%.6fs", *result.processing.word_search_gpu_command_seconds);
+    const auto& io = result.processing.word_search_gpu_io;
+    if (io.row_bytes)
+        std::printf(" gpu-rows=%" PRIu64 " gpu-maps=%" PRIu64 " gpu-results=%" PRIu64
+                    " gpu-upload=%.6fs gpu-readback=%.6fs gpu-refine=%.6fs",
+                    io.row_bytes, io.map_bytes, io.result_bytes, io.upload_seconds, io.readback_seconds, io.refine_seconds);
+    if (!result.processing.word_search_gpu_memory.empty())
+        std::printf(" placement=%s", result.processing.word_search_gpu_memory.c_str());
     if (!result.processing.word_search_device.empty())
         std::printf(" device=%s", result.processing.word_search_device.c_str());
     if (!result.processing.word_search_detail.empty())

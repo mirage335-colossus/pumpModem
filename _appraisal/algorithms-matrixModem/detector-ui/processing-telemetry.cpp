@@ -66,6 +66,19 @@ void ProcessingTelemetry::record_word_search_gpu_command(double seconds) {
     ++state_.word_search_gpu_timed_assignments;
 }
 
+void ProcessingTelemetry::record_word_search_gpu_io(BlindWordGpuIo io, std::string placement) {
+    const std::lock_guard lock(mutex_);
+    if (state_.finished) return;
+    auto& total = state_.word_search_gpu_io;
+    total.row_bytes += io.row_bytes;
+    total.map_bytes += io.map_bytes;
+    total.result_bytes += io.result_bytes;
+    total.upload_seconds += io.upload_seconds;
+    total.readback_seconds += io.readback_seconds;
+    total.refine_seconds += io.refine_seconds;
+    state_.word_search_gpu_memory = std::move(placement);
+}
+
 void ProcessingTelemetry::finish() {
     const std::lock_guard lock(mutex_);
     if (state_.finished) return;

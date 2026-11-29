@@ -68,7 +68,7 @@ memory and asynchronous internal GPU copies on four CUDA platforms. Overlap
 helped many workloads, while their irregular k-nearest-neighbor case included
 a 20% slowdown with asynchronous copies. The mechanisms and workload differ
 from Vulkan FSK. Their result motivates a local round-trip comparison and
-explicit accounting for memory movement under overlap. [Li et al., *Performance Implications of Pipelining the Data Transfer in CPU-GPU Heterogeneous Systems*](https://lca.ece.utexas.edu/pubs/Li_TACO_2025_UVM.pdf)
+explicit accounting for memory movement under overlap. [Li et al., *Performance Implications of Pipelining the Data Transfer in CPU-GPU Heterogeneous Systems*](https://doi.org/10.1145/3746231) · [Author manuscript](https://lca.ece.utexas.edu/pubs/Li_TACO_2025_UVM.pdf)
 
 The earlier Matrix Blackwell probes used resident synthetic transform inputs
 and prepared evidence as their output. They found that cuFFT was faster
@@ -78,6 +78,65 @@ different apertures and candidate geometry. The current blind receiver also
 needs column medians, capped energies and host decisions. A transform route
 therefore needs a matched test through normalization and keyed scoring before
 it can qualify as an automatic option. [Synthetic transform and contention results](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#reference-strategy-timings) · [Earlier assignment evidence](fsk-reconciliation.md#assigning-work-across-cpu-and-gpu)
+
+## Rows, maps and readback bandwidth
+
+The 32-ordinal acquisition bank contains `32 × 64 × 1,024` 16-bit bin
+indices, or 4 MiB. Its immutable owner validates the bin indices and collects
+the native bin set once. A leased Vulkan session keeps a weak reference to the
+owner of the bank in its mapped descriptor. The same full, still-owned bank
+can skip packing and upload across consecutive groups. A different or untrusted
+span, replacement of the owner, or device-buffer reallocation requires an
+upload. The session keeps only its admitted buffers, with a 64 MiB device
+workspace cap. The public task order, mixed assignment policy, and CPU scoring
+and tie resolution are independent of that reuse. [Host validation](../../_appraisal/algorithms-matrixModem/detector-ui/blind-data-search.cpp) · [Mapped buffer and residency logic](../../_appraisal/algorithms-matrixModem/detector-ui/word-search-vulkan.cpp)
+
+Each start needs 64 power rows spaced four row indices apart. A contiguous
+GPU assignment spanning `m` distinct starts therefore needs `m + 63 × min(4,m)`
+rows. For `m ≥ 4` the used indices form one interval. For `m < 4` the host
+copies just the `m` rows per tone and the shader indexes the compact buffer.
+A tracked group with one start now packs 64 of the 253 previously copied
+rows, or 256 KiB in place of 1,012 KiB. The CPU keeps the full rows needed
+by its grouped normalization and reference comparisons. An exact transform
+cache could reuse a matching aperture's FFT powers across overlapping groups
+before persistent-column scaling. The column median and the subsequent row
+capping depend on the group, so the same overlapping aperture may need a
+different normalized row in the next group.
+
+With full Vulkan assignment on the fixed 32-group, 32-ordinal miss fixture,
+each group visits the same bank and fits the admitted workspace. The byte
+counts implied by the fixture are 4 MiB of map writes in place of 128 MiB,
+33.453 MiB of packed capped rows in both cases, and 26.184 MiB of result
+readback in both cases. The readback is 208,000 hypotheses × 132 bytes,
+including one 4-byte approximate maximum and a 128-byte candidate mask per
+hypothesis. The avoided 124 MiB is application-written map payload. The
+shader still reads bin indices on every assigned task, where the physical
+traffic depends on descriptor placement and cache reuse. Device memory is
+reported by type and heap. An integrated GPU can share DRAM with the CPU,
+and a discrete GPU can read host-local mapped memory over its interconnect.
+Application byte counts and mapped-copy elapsed time therefore measure a
+different boundary from PCIe traffic, memory-controller bandwidth or L2
+cache misses. Record actual link or memory counter measurements separately
+where available. [Receiver fixture and I/O instrumentation](../../_appraisal/algorithms-matrixModem/detector-ui/blind-fsk-check.cpp)
+
+The current start-order division favors contiguous task ranges and cheap
+ordered merge. An illustrative 16-start group split four CPU starts and
+12 successive GPU starts shares 252 of the 268 distinct aperture rows between
+routes. Contiguous compaction leaves 264 GPU rows. Grouping the 12 GPU starts
+into three aperture phases modulo four would send 201 rows because the phases
+use disjoint rows. That is a bound for a proposed dispatch, with scattered
+start ranges in the task array and GPU share quantized by four-start phase groups.
+Ordinal sharding would instead reduce a cold map upload, with little savings
+in that payload once the entire map bank is resident. Compare any such change
+through CPU work, staging, gather, mask refinement and ordered merge on real
+assignments. [Native bandwidth measurement entry points](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#bandwidth-and-mapped-memory)
+
+Antepara, Oliker and Williams (2025) measured CPU/GPU overlap on MI300A and
+GH200 and found memory interference can vary nonlinearly with workload and
+memory placement. Power sharing also contributed on the tested integrated
+package. The results motivate separating map upload from gather service and
+measuring full CPU/GPU overlap on each architecture. Their measured rates
+apply to those platforms and benchmark access patterns. [Antepara et al., *Roofline Analysis of Tightly-Coupled CPU-GPU Superchips*](https://doi.org/10.1145/3731599.3767497) · [Author manuscript](https://escholarship.org/content/qt3zr637h8/qt3zr637h8_noSplash_2b268587a438342678435ac440ceaea2.pdf)
 
 ## Hardware evidence
 

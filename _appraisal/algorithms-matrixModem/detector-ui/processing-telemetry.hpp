@@ -1,5 +1,7 @@
 #pragma once
 
+#include "word-search.hpp"
+
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -29,6 +31,8 @@ struct ProcessingSnapshot {
     std::optional<double> word_search_gpu_setup_seconds;
     std::optional<double> word_search_gpu_command_seconds;
     std::uint64_t word_search_gpu_timed_assignments{};
+    BlindWordGpuIo word_search_gpu_io;
+    std::string word_search_gpu_memory;
     double elapsed_seconds{};
     std::optional<double> process_cpu_seconds;
     std::optional<double> cpu_capacity;
@@ -46,6 +50,7 @@ public:
     void set_word_search_device(std::string name, std::string detail = {});
     void set_word_search_gpu_setup(double seconds);
     void record_word_search_gpu_command(double seconds);
+    void record_word_search_gpu_io(BlindWordGpuIo, std::string placement);
     void finish();
 
 private:

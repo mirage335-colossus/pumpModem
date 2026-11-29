@@ -308,9 +308,11 @@ bool BlindWordSearch::score(const BlindWordBatch& batch, std::span<BlindWordMaxi
         gpu_seconds = seconds_since(start);
         if (gpu_ok) {
             assignment.set_work_units(gpu_count * word_count);
-            if (state.processing)
+            if (state.processing) {
                 if (const auto seconds = state.gpu->last_device_command_seconds())
                     state.processing->record_word_search_gpu_command(*seconds);
+                state.processing->record_word_search_gpu_io(state.gpu->last_io(), state.gpu->memory_placement());
+            }
         }
     };
     const auto start = Clock::now();

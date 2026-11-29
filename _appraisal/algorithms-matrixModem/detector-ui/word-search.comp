@@ -14,6 +14,8 @@ layout(push_constant) uniform Batch {
     uint ordinals;
     uint shifts;
     int lowest_shift;
+    uint first_start;
+    uint row_stride;
 } batch;
 
 shared float lane_maxima[128];
@@ -48,7 +50,7 @@ void main() {
     precise vec4 low = vec4(0.0);
     precise vec4 high = vec4(0.0);
     for (uint tone = 0; tone < 64; ++tone) {
-        uint row = (start + 4 * tone) * 1024;
+        uint row = (start - batch.first_start + batch.row_stride * tone) * 1024;
         uint map = (ordinal * 64 + tone) * 512;
         low += lane_powers(row, map, lane, shift);
         high += lane_powers(row, map, lane + 512, shift);

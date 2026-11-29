@@ -715,6 +715,82 @@ receives across routes. It includes DATA and quiet completion with Helper
 off, a broad acquisition miss, an initial automatic receive, warm automatic
 and forced-GPU receives, and repeat CPU controls.
 
+### Bandwidth and mapped memory
+
+The **Processing…** view attributes capped row bytes, keyed map bytes, and
+candidate result bytes to completed Vulkan assignments. The command-line
+checks also report mapped upload and readback time, host candidate refinement
+time, and buffer memory types and heaps. Repeated groups can reuse an immutable
+keyed map bank. Narrow GPU partitions send only the required power rows. These are
+application-side payload and timing measurements. Measuring PCIe or device
+memory bandwidth requires hardware counters or a separately scoped test.
+[Byte counts and route boundaries](../../../_ref/algorithms-matrixModem/fsk-gpu-routing.md#rows-maps-and-readback-bandwidth)
+
+```sh
+/tmp/matrix-detector-ui-build/matrix-detector-mockup --measure-word-search-bandwidth
+```
+
+The focused comparison replays the same prepared rows and task geometry with
+resident maps and with uploads on every measured assignment. The full
+receiver qualification below also includes row generation and ordered decisions.
+
+November 29, 2026, source base `b546dea7` with the mapped-memory change. The
+matched Vulkan probe scores 16 starts × 32 ordinals × 13 shifts, with six
+three-assignment arms per route in alternating order and exact CPU maxima
+and tie masks checked outside the timer. Each assignment writes 1,097,728
+row bytes and reads 878,592 result bytes. Map writes go from 4,194,304 to
+zero after priming. Medians below use milliseconds per assignment.
+
+| Physical GPU | Assignment wall, reload → resident | Host upload, reload → resident | GPU commands, reload → resident |
+| --- | ---: | ---: | ---: |
+| RTX PRO 6000 Blackwell Server Edition | 2.444 → 2.303 ms | 0.319 → 0.178 ms | 0.727 → 0.728 ms |
+| Ryzen 5 PRO 5650U Radeon | 51.52 → 51.71 ms | 0.892 → 0.172 ms | 39.88 → 40.80 ms |
+
+Blackwell allocated rows and maps in host-visible coherent device-local
+memory (type 4, heap 0, flags `0x7`) and results in cached host-local memory
+(type 3, heap 1, flags `0xe`). Radeon reported type 3, heap 1 for inputs and
+type 5, heap 0 for results, with the same flags on its shared-memory system.
+The Blackwell driver was 595.112.07 with 27.2 effective CPU cores on RunPod.
+The Radeon driver was RADV Mesa 25.0.7 on the 12-logical-CPU 5650U host.
+
+On Blackwell, each `resident` or `reload` process performed two warmup and 18
+timed Vulkan assignments. Before/after `nvidia-smi pci -gCnt` brackets in
+resident, reload, reload, resident order reported GPU-wide PCIe RX of 43.969,
+147.728, 147.566 and 43.748 decimal MB respectively. TX ranged from 39.831
+to 40.078 MB. A separate two-second idle bracket reported 0.098 MB RX and
+1.342 MB TX. These are device counters around the complete processes,
+including startup and command traffic. The measured RX difference was
+about 70%, and the logical map-write difference was exactly 72 MiB.
+GPU DRAM traffic and shared Radeon DRAM bandwidth were outside these measurements.
+[NVIDIA counter reference](https://docs.nvidia.com/deploy/nvidia-smi/)
+
+On the complete 32-group Blackwell noise miss, forced Vulkan wrote 4 MiB of
+maps, down from 128 MiB. Capped rows and result readback covered 33.453 and
+26.184 MiB respectively. Paired baseline and updated runs took 0.306–0.309 s
+and 0.277–0.287 s through the complete miss, with matching task counts and
+decisions. In the final updated run, CPU FFT and normalization took 0.197 s
+of the 0.284 s wall time and exact host candidate refinement took 0.042 s.
+This workload gives more weight to CPU aperture preparation than to mapped
+uploads after reuse.
+
+The paired Radeon complete captures also kept the ordered DATA and quiet
+decisions and the noise-only miss. Warm forced Vulkan active time moved from
+1.321–1.366 s to 1.103–1.155 s. Noise-only times overlapped
+(2.268–2.541 s baseline, 2.303–2.345 s updated). The fixed prepared-input
+timings isolate the host-copy reduction. The complete runs include changing
+device service, CPU preparation, and process variation.
+
+The Blackwell binary SHA-256 was
+`9cae310baf7e893b30671a8af39ef3c55a5545a451cf75e107bff7f2fd6ed2d1`.
+The Radeon prepared-input timing used
+`4923c4175f04de6da764ee68c86c4677aef67e5c903e42bf410926ebb2b4883f`, before
+the alias-identity correction. Its two tagged states were an ordinary immutable
+bank and an untagged control. The final Radeon binary
+`c7e1405864bf1c7de9227d93a768de06f186eebc8a08c689b639b9fb2383b923` passed the
+required-device check including the aliased owner regression and the complete
+receivers. RunPod used one temporary pod for 7.61 minutes. Deletion was confirmed
+with no volume remaining, at approximately $0.34 before billing adjustments.
+
 ### Hardware qualification
 
 November 29, 2026. The two 71.68 s captures use 32 initial ordinal hypotheses

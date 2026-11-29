@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace matrix_detector_mockup {
@@ -23,7 +24,20 @@ constexpr double carrier_step = double(sample_rate_hz) / transform_size;
 constexpr std::size_t rows_per_tone = fft_size / timing_step;
 constexpr std::size_t word_count = 1024;
 constexpr float ln_two = 0.69314718055994530942f;
-static_assert(fft_size % timing_step == 0 && tone_count * fft_size == sample_count);
+static_assert(fft_size == 512 && fft_size % timing_step == 0 && tone_count * fft_size == sample_count);
+
+bool collect_native_bins(std::span<const BlindToneMap> maps, std::array<bool, fft_size>& native_bins) {
+    if (maps.empty()) return false;
+    for (const auto& map : maps) {
+        for (const auto& row : map.bins) {
+            for (auto bin : row) {
+                if (bin >= native_bins.size()) return false;
+                native_bins[bin] = true;
+            }
+        }
+    }
+    return true;
+}
 
 BlindPowerRow data_row_power(std::span<const IqSample, fft_size> iq, const FloatPlan& plan,
                              std::span<const std::size_t> native_data_bins) {
@@ -83,25 +97,24 @@ void bound_row_energy(std::span<BlindPowerRow> power, std::span<const std::size_
 
 } // namespace
 
+BlindToneBank::BlindToneBank(std::vector<BlindToneMap> maps)
+    : maps_(std::move(maps)), valid_(collect_native_bins(maps_, native_bins_)) {}
+
 std::optional<BlindDataPeak> search_blind_data(std::span<const IqSample> iq,
                                                std::span<const BlindToneMap> maps,
                                                std::size_t first, std::size_t last,
                                                double maximum_cfo_hz, ProcessingTelemetry* processing,
-                                               BlindWordSearch* word_search) {
+                                               BlindWordSearch* word_search,
+                                               std::shared_ptr<const BlindToneBank> bank) {
     if (maps.empty() || maps.size() > std::numeric_limits<unsigned>::max() || iq.size() < sample_count ||
         first > last || last > iq.size() - sample_count || !std::isfinite(maximum_cfo_hz) ||
         maximum_cfo_hz < 0. || maximum_cfo_hz >= sample_rate_hz / 2.) return {};
     const auto radius = static_cast<int>(std::ceil(maximum_cfo_hz / carrier_step));
     const int highest_shift = std::min(radius, int(transform_size / 2) - 1);
-    std::array<bool, fft_size> native_bins{};
-    for (const auto& map : maps) {
-        for (const auto& row : map.bins) {
-            for (auto bin : row) {
-                if (bin >= native_bins.size()) return {};
-                native_bins[bin] = true;
-            }
-        }
-    }
+    if (bank && !bank->covers(maps)) bank.reset();
+    std::array<bool, fft_size> transient_bins{};
+    if (bank ? !bank->valid() : !collect_native_bins(maps, transient_bins)) return {};
+    const auto& native_bins = bank ? bank->native_bins() : transient_bins;
     std::array<bool, transform_size> used_bins{};
     std::vector<std::size_t> native_data_bins;
     for (std::size_t bin = 0; bin < native_bins.size(); ++bin) {
@@ -132,7 +145,7 @@ std::optional<BlindDataPeak> search_blind_data(std::span<const IqSample> iq,
     }
 
     const auto task_count = start_count * maps.size() * (radius + highest_shift + 1);
-    const BlindWordBatch batch{power, maps, start_count, -radius, highest_shift};
+    const BlindWordBatch batch{power, maps, start_count, -radius, highest_shift, std::move(bank)};
     std::vector<BlindWordMaximum> maxima(task_count);
     if (word_search) {
         if (!word_search->score(batch, maxima)) return {};
