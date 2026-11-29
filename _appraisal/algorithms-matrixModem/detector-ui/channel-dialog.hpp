@@ -64,10 +64,11 @@ inline bool parse_number(const char* input, double& value) {
 
 class ChannelDialog {
 public:
-    ChannelDialog(Fl_Window& parent, const SimulationSettings& initial, bool full_output)
+    ChannelDialog(Fl_Window& parent, const SimulationSettings& initial, bool full_output, bool blind_fsk)
         : window_(604, 501, "Simulation channel settings"),
           initial_(initial),
-          full_output_(full_output) {
+          full_output_(full_output),
+          blind_fsk_(blind_fsk) {
         window_.set_modal();
         window_.position(parent.x() + std::max(0, (parent.w() - window_.w()) / 2),
                          parent.y() + std::max(0, (parent.h() - window_.h()) / 2));
@@ -75,6 +76,7 @@ public:
 
         const char* introduction = full_output_
             ? "Full output uses the configured noise reference. Channel effects retain their values."
+            : blind_fsk_ ? "Set the waveform and channel. The blind soft detector uses two copies per word."
             : "Set the received block and independent channel effects for this simulation.";
         note_.copy_label(introduction);
         note_.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_WRAP);
@@ -90,7 +92,8 @@ public:
             {"Sample clock error", "ppm", nullptr, nullptr},
             {"Delayed ray excess delay", "ms", nullptr, nullptr},
             {initial_.diffuse_doppler_width_hz > 0. ? "Diffuse Doppler width (2σ)" : "Ray Doppler separation",
-             "Hz", nullptr, nullptr}
+             "Hz", nullptr, nullptr},
+            {"Helper lead before FSK", "s", nullptr, nullptr}
         }};
 
         const auto initial_values = displayed_values(initial_);
@@ -106,6 +109,10 @@ public:
             fields_[index].input->align(FL_ALIGN_LEFT);
             fields_[index].input->textsize(14);
             fields_[index].input->when(FL_WHEN_ENTER_KEY);
+            if (!blind_fsk_ && index == helper_lead_field) {
+                fields_[index].input->hide();
+                fields_[index].label->hide();
+            }
             const bool enabled = !full_output_ || index == 1;
             if (!enabled) {
                 fields_[index].input->deactivate();
@@ -140,6 +147,12 @@ public:
             strategy_.deactivate();
         }
         update_copy_control();
+        if (blind_fsk_) {
+            strategy_label_.hide();
+            strategy_.hide();
+            copies_label_.hide();
+            copies_.hide();
+        }
 
         help_.copy_label(initial_.diffuse_doppler_width_hz > 0.
             ? "Noise variance = FFT size × 10^(noise dBFS/bin ÷ 10). Diffuse width is the full 2σ per path."
@@ -173,9 +186,11 @@ public:
 
 private:
     static constexpr std::array label_copy_values{2u, 4u, 8u, 16u, 32u, maximum_unassisted_label_copies};
+    static constexpr std::size_t helper_lead_field = 8;
+    static constexpr std::size_t field_count = helper_lead_field + 1;
     Fl_Double_Window window_;
     Fl_Box note_{0, 0, 0, 0};
-    std::array<ChannelField, 8> fields_{};
+    std::array<ChannelField, field_count> fields_{};
     Fl_Box strategy_label_{20, 325, 275, 26};
     Fl_Choice strategy_{303, 325, 205, 26};
     Fl_Box copies_label_{20, 358, 275, 26};
@@ -186,9 +201,10 @@ private:
     Fl_Return_Button save_{0, 0, 0, 0};
     SimulationSettings initial_;
     bool full_output_{};
+    bool blind_fsk_{};
     std::optional<SimulationSettings> result_;
 
-    std::array<std::string, 8> displayed_values(const SimulationSettings& settings) const {
+    std::array<std::string, field_count> displayed_values(const SimulationSettings& settings) const {
         const double fft_size = static_cast<double>(matrix_detector_mockup::fft_size);
         const double noise_dbfs_per_bin =
             10. * std::log10(settings.noise_variance_per_complex_sample / fft_size);
@@ -201,7 +217,8 @@ private:
             number(settings.arrival_offset_samples * 1000. / sample_rate),
             number(settings.sample_clock_error_ppm),
             number(settings.delayed_path_seconds * 1000.),
-            number(settings.diffuse_doppler_width_hz > 0. ? settings.diffuse_doppler_width_hz : settings.doppler_separation_hz)
+            number(settings.diffuse_doppler_width_hz > 0. ? settings.diffuse_doppler_width_hz : settings.doppler_separation_hz),
+            number(settings.helper_lead_seconds)
         }};
     }
 
@@ -234,13 +251,12 @@ private:
     }
 
     void save() {
-        constexpr std::size_t count = 8;
-        std::array<double, count> value{};
-        std::array<bool, count> invalid{};
-        std::array<std::string, count> errors;
+        std::array<double, field_count> value{};
+        std::array<bool, field_count> invalid{};
+        std::array<std::string, field_count> errors;
         bool valid = true;
-        for (std::size_t index = 0; index < count; ++index) {
-            if (full_output_ && index != 1) continue;
+        for (std::size_t index = 0; index < field_count; ++index) {
+            if ((full_output_ && index != 1) || (!blind_fsk_ && index == helper_lead_field)) continue;
             if (!parse_number(fields_[index].input->value(), value[index])) {
                 invalid[index] = true;
                 errors[index] = "Enter one finite number.";
@@ -281,6 +297,9 @@ private:
                     "Clock error must fit within ±10,000 ppm.", invalid, errors, valid);
         check_range(6, value[6], 0., block_seconds * 1000.,
                     "Ray delay must be from zero to one block.", invalid, errors, valid);
+        if (blind_fsk_)
+            check_range(helper_lead_field, value[helper_lead_field], 0., block_seconds,
+                        "Helper lead must be from zero to one FSK block.", invalid, errors, valid);
         if (!full_output_) {
             if (initial_.diffuse_doppler_width_hz > 0.) {
                 check_range(7, value[7], std::numeric_limits<double>::min(), 100.,
@@ -305,8 +324,11 @@ private:
             updated.delayed_path_seconds = value[6] / 1000.;
             if (initial_.diffuse_doppler_width_hz > 0.) updated.diffuse_doppler_width_hz = value[7];
             else updated.doppler_separation_hz = value[7];
-            updated.receiver_strategy = static_cast<ReceiverStrategy>(strategy_.value());
-            updated.label_copies = label_copy_values[static_cast<std::size_t>(copies_.value())];
+            if (blind_fsk_) updated.helper_lead_seconds = value[helper_lead_field];
+            else {
+                updated.receiver_strategy = static_cast<ReceiverStrategy>(strategy_.value());
+                updated.label_copies = label_copy_values[static_cast<std::size_t>(copies_.value())];
+            }
         }
         updated.noise_variance_per_complex_sample = selected_noise_variance;
         result_ = updated;
@@ -314,16 +336,16 @@ private:
     }
 
     static void check_range(std::size_t index, double value, double minimum, double maximum,
-                            const char* message, std::array<bool, 8>& invalid,
-                            std::array<std::string, 8>& errors, bool& valid) {
+                            const char* message, std::array<bool, field_count>& invalid,
+                            std::array<std::string, field_count>& errors, bool& valid) {
         if (value >= minimum && value <= maximum) return;
         invalid[index] = true;
         errors[index] = message;
         valid = false;
     }
 
-    void display_errors(const std::array<bool, 8>& invalid,
-                        const std::array<std::string, 8>& errors) {
+    void display_errors(const std::array<bool, field_count>& invalid,
+                        const std::array<std::string, field_count>& errors) {
         std::string summary;
         std::size_t invalid_count = 0;
         for (std::size_t index = 0; index < fields_.size(); ++index) {
@@ -351,8 +373,8 @@ private:
 } // namespace detail
 
 inline std::optional<SimulationSettings> edit_channel(
-    Fl_Window& parent, const SimulationSettings& initial, bool full_output) {
-    detail::ChannelDialog dialog(parent, initial, full_output);
+    Fl_Window& parent, const SimulationSettings& initial, bool full_output, bool blind_fsk) {
+    detail::ChannelDialog dialog(parent, initial, full_output, blind_fsk);
     return dialog.run();
 }
 

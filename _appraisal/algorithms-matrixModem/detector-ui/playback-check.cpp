@@ -114,5 +114,31 @@ int main() {
                      near(with_trailing_receipt.source_seconds(42.0), 1.20)
                          && near(with_trailing_receipt.source_seconds(42.1), 1.70));
 
+    PlaybackTimeline blind(4.0, 12, 8, 0.16, 1.345);
+    blind.set_speed(PlaybackSpeed::Normal, 0.0);
+    blind.play(0.0);
+    passed &= verify("blind replay advances through the leading capture interval",
+                     near(blind.source_seconds(1.345), 1.345)
+                         && blind.reached_rows(1.345) == 0
+                         && blind.reached_rows(1.504) == 0
+                         && blind.maximum_first_row(1.504) == 0);
+    passed &= verify("first blind row is shown only after the estimated aperture ends",
+                     blind.reached_rows(1.505) == 1
+                         && blind.visible_acquired_rows(1.505) == 1);
+    passed &= verify("blind capture tail advances after every row is visible",
+                     blind.reached_rows(3.265) == 12
+                         && blind.first_row(3.265) == 4
+                         && blind.state(3.265) == PlaybackState::Playing
+                         && blind.state(4.0) == PlaybackState::Finished);
+
+    blind.restart(5.0);
+    blind.set_speed(PlaybackSpeed::FitToThreeSeconds, 5.0);
+    passed &= verify("blind three-second replay spans leading capture and trailing receipts",
+                     blind.reached_rows(6.0) == 0
+                         && near(blind.source_seconds(7.0), 8.0 / 3.0)
+                         && blind.reached_rows(7.0) == 8
+                         && blind.reached_rows(8.0) == 12
+                         && blind.state(8.0) == PlaybackState::Finished);
+
     return passed ? 0 : 1;
 }

@@ -84,6 +84,7 @@ struct SimulationSettings {
     double doppler_separation_hz{}; // ray frequency separation; not RMS Doppler spread
     double cover_fraction{}; // share of transmit power assigned to keyed cover in Simulation
     double diffuse_doppler_width_hz{}; // full 2-sigma Gaussian width per independently faded ray
+    double helper_lead_seconds{.45}; // Helper start relative to DATA in blind simulation
 #ifdef MATRIX_DETECTOR_MOCKUP
     std::optional<RadioPowerSettings> radio_power;
 #endif
@@ -174,7 +175,7 @@ struct Snapshot {
     unsigned window_width_tones{};
     unsigned energy_aperture_width_bins{1};
     std::uint64_t source_seed{};
-    std::uint32_t public_ordinal{};
+    std::uint64_t public_ordinal{};
 };
 
 // Runs one deterministic, bounded native-reference scenario. It does not open
@@ -249,6 +250,18 @@ struct RadioPowerReport {
     CoverRecovery no_cover, received, energy_only, coherent_only, uncancelled, wideband_input, exact_subtraction, phase_error;
     RadioObservers observers;
 };
+
+struct BlindReplayReport {
+    bool helper_detected{};
+    std::optional<std::uint64_t> first_ordinal;
+    std::optional<double> data_onset_seconds;
+    double data_acquisition_seconds{};
+    double acquisition_seconds{};
+    double carrier_hz{};
+    double clock_ppm{};
+    bool clock_reliable{};
+    std::size_t clipped_samples{};
+};
 #endif
 
 struct Trace {
@@ -261,9 +274,11 @@ struct Trace {
     double compute_seconds{};
     double noise_floor_bin_dbfs{};
     double tx_peak{};
+    double row_origin_seconds{};
 #ifdef MATRIX_DETECTOR_MOCKUP
     std::optional<NoiseCoverReport> noise_cover;
     std::optional<RadioPowerReport> radio_power;
+    std::optional<BlindReplayReport> blind;
 #endif
 };
 

@@ -17,10 +17,17 @@
 
 namespace matrix_detector_mockup {
 
+struct HelperPilotReference {
+    // Capture samples from the Helper phase epoch to the analysis origin.
+    double phase_offset_samples{};
+    double clock_ratio{1.}; // Capture samples per nominal sample.
+    bool allow_flat_single_phase{}; // Still requires independent detection of both pilots.
+};
+
 // A narrowband estimate from the received Helper pilots. The complex taps
 // include the common unknown pilot amplitude. A DATA fit must account for its
-// own complex amplitude. The calendar supplies the nominal sample origin and
-// the receiver supplies an assumed excess delay for the second tap.
+// own complex amplitude. The receiver supplies the analysis origin and an
+// assumed excess delay for the second tap.
 class HelperPilotChannel {
 public:
     using Complex = std::complex<double>;
@@ -71,7 +78,7 @@ private:
 
     friend std::optional<HelperPilotChannel> estimate_helper_pilot_channel(
         std::span<const IqSample> samples, std::size_t source_origin, double excess_delay_seconds,
-        double diffuse_width_hz);
+        double diffuse_width_hz, HelperPilotReference reference);
 };
 
 namespace detail {
@@ -112,7 +119,7 @@ template<std::size_t aperture_samples, std::size_t stride_samples>
 std::vector<std::optional<HelperPilotChannel::Paths>> track_helper_pilot_apertures(
     std::span<const IqSample> samples, HelperPilotChannel::Complex high_phase,
     HelperPilotChannel::Complex low_phase, bool flat, double minimum_pilot_contrast,
-    double minimum_prediction_contrast, std::size_t& accepted) {
+    double minimum_prediction_contrast, std::size_t& accepted, HelperPilotReference reference) {
     using Complex = HelperPilotChannel::Complex;
     using Paths = HelperPilotChannel::Paths;
     constexpr std::size_t low_center = 1 + pilot_side_bins.size();
@@ -122,6 +129,7 @@ std::vector<std::optional<HelperPilotChannel::Paths>> track_helper_pilot_apertur
     if (samples.size() < aperture_samples) return {};
     const auto determinant = high_phase - low_phase;
     const double low_scale = std::sqrt(datapump::helper::low_pilot_relative_power);
+    const bool reference_adjusted = reference.phase_offset_samples != 0. || reference.clock_ratio != 1.;
     const auto& weights = pilot_projection_weights<aperture_samples>();
     std::vector<std::optional<Paths>> path(1 + (samples.size() - aperture_samples) / stride_samples);
     for (std::size_t tile = 0; tile < path.size(); ++tile) {
@@ -130,7 +138,18 @@ std::vector<std::optional<HelperPilotChannel::Paths>> track_helper_pilot_apertur
         for (std::size_t bin = 0; bin < projected.size(); ++bin)
             for (std::size_t i = 0; i < aperture_samples; ++i)
                 projected[bin] += Complex(input[i]) * weights[bin][i];
-        const Complex high = projected[0], low = projected[low_center] / low_scale;
+        Complex high = projected[0], low = projected[low_center] / low_scale;
+        if (reference_adjusted) {
+            // Nominal projection weights assume integral cycles per stride.
+            // Remove the phase of each pilot at the center of this aperture
+            // using its own frequency and the independent Helper epoch.
+            const double center = tile * stride_samples + (aperture_samples - 1.) / 2.;
+            const double phase_samples = (reference.phase_offset_samples - center * (reference.clock_ratio - 1.))
+                / reference.clock_ratio;
+            const double radians_per_hz = -pilot_tau * (phase_samples / sample_rate_hz);
+            high *= std::polar(1., radians_per_hz * helper_high_baseband_hz);
+            low *= std::polar(1., radians_per_hz * helper_low_baseband_hz);
+        }
         const double high_power = std::norm(high), low_power = std::norm(low);
         if (!std::isfinite(high_power) || !std::isfinite(low_power))
             continue;
@@ -152,8 +171,14 @@ std::vector<std::optional<HelperPilotChannel::Paths>> track_helper_pilot_apertur
         Paths estimate{};
         const double observation_error = high_floor + low_floor;
         if (flat) {
-            if (!(std::norm(high - low) <= 16. * observation_error)) continue;
-            estimate[0] = (low_floor * high + high_floor * low) / observation_error;
+            if (std::norm(high - low) <= 16. * observation_error) {
+                estimate[0] = (low_floor * high + high_floor * low) / observation_error;
+            } else {
+                if (!reference.allow_flat_single_phase) continue;
+                // A fixed phase error is absorbed by the unknown DATA
+                // amplitude. Use the same pilot when relative phase disagrees.
+                estimate[0] = high;
+            }
         } else {
             estimate[1] = (high - low) / determinant;
             estimate[0] = low - estimate[1] * low_phase;
@@ -181,16 +206,17 @@ constexpr int helper_pilot_lookahead_samples(double diffuse_width_hz) {
                                  : HelperPilotChannel::medium_aperture_samples;
 }
 
-// The capture is full-band IQ at the nominal Matrix sample rate. Both pilot
-// phases start at the configured epoch and their steady power ratio is public.
-// Keep only aperture statistics from this same received stream, including
-// quiet intervals. No pilot transmit amplitude or channel truth is required.
+// The capture is full-band IQ at the nominal or estimated Matrix sample rate.
+// The pilot phases share a Helper epoch and their steady power ratio is public.
+// Keep only aperture statistics from this same received stream, including quiet
+// intervals. The default phase reference places the Helper at source_origin.
 inline std::optional<HelperPilotChannel> estimate_helper_pilot_channel(
     std::span<const IqSample> samples, std::size_t source_origin, double excess_delay_seconds,
-    double diffuse_width_hz = 0.) {
+    double diffuse_width_hz = 0., HelperPilotReference reference = {}) {
     if (source_origin > samples.size() || samples.size() - source_origin < HelperPilotChannel::aperture_samples
         || !std::isfinite(excess_delay_seconds) || excess_delay_seconds < 0.
-        || excess_delay_seconds > tone_duration_seconds)
+        || excess_delay_seconds > tone_duration_seconds || !std::isfinite(reference.phase_offset_samples)
+        || !std::isfinite(reference.clock_ratio) || reference.clock_ratio <= 0.)
         return std::nullopt;
     const auto high_phase = std::polar(1., -detail::pilot_tau * detail::helper_high_baseband_hz * excess_delay_seconds);
     const auto low_phase = std::polar(1., -detail::pilot_tau * detail::helper_low_baseband_hz * excess_delay_seconds);
@@ -207,7 +233,7 @@ inline std::optional<HelperPilotChannel> estimate_helper_pilot_channel(
     const auto input = samples.subspan(source_origin);
     constexpr auto short_samples = HelperPilotChannel::aperture_samples;
     channel.short_ = detail::track_helper_pilot_apertures<short_samples, short_samples>(
-        input, high_phase, low_phase, flat, 16., 16., channel.short_accepted_);
+        input, high_phase, low_phase, flat, 16., 16., channel.short_accepted_, reference);
     if (detail::narrow_pilot_doppler(diffuse_width_hz)) {
         // A weak stationary pilot can be visible over a longer aperture. The
         // narrower sidebands still exclude expected scatter in these profiles.
@@ -217,11 +243,11 @@ inline std::optional<HelperPilotChannel> estimate_helper_pilot_channel(
         if (diffuse_width_hz <= .5) {
             channel.extended_samples_ = HelperPilotChannel::long_aperture_samples;
             channel.long_ = detail::track_helper_pilot_apertures<HelperPilotChannel::long_aperture_samples, stride>(
-                input, high_phase, low_phase, flat, 8., 4., channel.long_accepted_);
+                input, high_phase, low_phase, flat, 8., 4., channel.long_accepted_, reference);
         } else {
             channel.extended_samples_ = HelperPilotChannel::medium_aperture_samples;
             channel.long_ = detail::track_helper_pilot_apertures<HelperPilotChannel::medium_aperture_samples, stride>(
-                input, high_phase, low_phase, flat, 8., 4., channel.long_accepted_);
+                input, high_phase, low_phase, flat, 8., 4., channel.long_accepted_, reference);
         }
     }
     return channel.short_accepted_ || channel.long_accepted_

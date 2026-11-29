@@ -2,6 +2,9 @@
 #include "../calc/mm_common.hpp"
 #include "../detector-ui/replay.hpp"
 #ifdef MATRIX_DETECTOR_MOCKUP
+#include "../detector-ui/blind-data-search.hpp"
+#include "../detector-ui/blind-reception.hpp"
+#include "../detector-ui/blind-source.hpp"
 #include "../detector-ui/diffuse-channel.hpp"
 #include "../detector-ui/helper-beacon.hpp"
 #include "../detector-ui/noise-cover.hpp"
@@ -20,6 +23,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <thread>
 
 #ifdef _WIN32
@@ -1641,6 +1645,147 @@ void isolate_radio_data(std::span<Sample> received, std::array<std::vector<Sampl
     apply(cover_reference);
 }
 
+struct BlindBand {
+    int first{};
+    int count{};
+};
+
+std::optional<BlindBand> blind_band(const RadioCoverBand& band) {
+    // A known DATA allocation is a local input, independent of the waveform epoch.
+    if (!std::isfinite(band.flat_lower_hz) || !std::isfinite(band.flat_upper_hz) ||
+        !std::isfinite(band.transition_hz) || band.transition_hz < 0. ||
+        band.flat_lower_hz < first_frequency_hz || band.flat_upper_hz > wide_radio_cover_band.flat_upper_hz ||
+        band.flat_upper_hz <= band.flat_lower_hz) return std::nullopt;
+    const double first = (band.flat_lower_hz - first_frequency_hz) / frequency_step_hz;
+    const double count = (band.flat_upper_hz - band.flat_lower_hz) / frequency_step_hz;
+    if (first != std::floor(first) || count != std::floor(count) || count < 16. ||
+        first + count > positions) return std::nullopt;
+    return BlindBand{static_cast<int>(first), static_cast<int>(count)};
+}
+
+constexpr int blind_left_guard = pad + data_filter_radius;
+constexpr auto blind_grid = blind_data_timing_step;
+constexpr std::size_t blind_search_group = 2048;
+constexpr double blind_coarse_cutoff = 8.5;
+
+std::size_t blind_filtered_ready(std::size_t end) {
+    return ((end + blind_search_group - 1) / blind_search_group) * blind_search_group + data_filter_radius;
+}
+
+void append_blind_filtered(std::span<const Sample> observed, const RadioCoverBand& band, std::size_t required,
+                           std::vector<Sample>& output) {
+    const auto size = blind_filtered_ready(required) - data_filter_radius;
+    const auto prior_size = output.size();
+    if (size <= prior_size) return;
+    output.resize(size);
+    std::vector<Sample> aperture(blind_search_group + 2 * data_filter_radius);
+    std::array<std::vector<Sample>, 3> none;
+    for (std::size_t start = prior_size; start < size; start += blind_search_group) {
+        const auto left = std::min<std::size_t>(start, data_filter_radius);
+        std::copy_n(observed.begin() + start - left, blind_search_group + left + data_filter_radius,
+                    aperture.begin() + data_filter_radius - left);
+        isolate_radio_data(aperture, none, band);
+        std::copy_n(aperture.begin() + data_filter_radius, blind_search_group, output.begin() + start);
+    }
+}
+
+BlindToneMap blind_tone_map(const Schedule& schedule) {
+    BlindToneMap map;
+    for (int t = 0; t < tones; ++t)
+        for (int word = 0; word < words; ++word)
+            map.bins[t][word] = static_cast<std::uint16_t>(fft_bin(schedule.position[t][word]));
+    return map;
+}
+
+struct BlindDataFit { std::size_t start{}; double frequency_hz{}; };
+
+BlindDataFit refine_blind_data(std::span<const Sample> input, const BlindToneMap& map, const BlindDataPeak& peak) {
+    const auto left = std::min(blind_grid, peak.start - blind_left_guard);
+    const auto first = peak.start - left;
+    const auto last = peak.start + blind_grid;
+    const auto choices = last - first + 1;
+    std::array<std::complex<double>, nfft + 2 * blind_grid + 1> prefix{};
+    std::array<double, 2 * blind_grid + 1> evidence{};
+    BlindDataFit best{peak.start, peak.frequency_hz};
+    double best_energy = -INFINITY;
+    for (int cell = -7; cell <= 7; ++cell) {
+        const double frequency = peak.frequency_hz + .25 * cell;
+        evidence.fill(0.);
+        for (int tone = 0; tone < tones; ++tone) {
+            const auto step = std::polar(1., -tau * (double(map.bins[tone][peak.word]) / nfft +
+                                                    frequency / sample_rate_hz));
+            auto phase = std::complex<double>(1.);
+            const auto begin = input.begin() + first + tone * nfft;
+            for (std::size_t i = 0; i < nfft + choices - 1; ++i) {
+                prefix[i + 1] = prefix[i] + std::complex<double>(begin[i]) * phase;
+                phase *= step;
+            }
+            for (std::size_t i = 0; i < choices; ++i) evidence[i] += std::norm(prefix[i + nfft] - prefix[i]);
+        }
+        const auto best_time = std::max_element(evidence.begin(), evidence.begin() + choices);
+        if (*best_time > best_energy) {
+            best_energy = *best_time;
+            best = {first + static_cast<std::size_t>(best_time - evidence.begin()), frequency};
+        }
+    }
+    return best;
+}
+
+SoftDecision best_blind_word(const SoftBanks& banks, bool flat, double cutoff_multiple) {
+    SoftDecision result;
+    double best_ratio = -INFINITY;
+    for (std::size_t aperture = 0; aperture < offsets.size(); ++aperture) {
+        for (const auto& [route, scale] : {
+                std::pair{SoftRoute::Energy, soft_energy_cutoff},
+                flat ? std::pair{SoftRoute::Flat, 14.} : std::pair{SoftRoute::Correlated, soft_covariance_cutoff},
+                std::pair{SoftRoute::Pilot, 14.}}) {
+            auto candidate = best_soft_word(banks[aperture], route);
+            const double ratio = candidate.score / scale;
+            if (candidate.word < 0 || !(ratio > best_ratio)) continue;
+            candidate.coarse_time = offsets[aperture];
+            result = {candidate, route, scale * cutoff_multiple};
+            best_ratio = ratio;
+        }
+    }
+    return result;
+}
+
+double observe_blind_spectrum(std::span<const Sample> input, const FloatPlan& plan, TraceBlock& row,
+                              BlindBand band = {0, positions}) {
+    if (input.size() < nsamples) return 0.;
+    std::array<double, tones> floors{};
+    std::array<Sample, nfft> spectrum;
+    std::array<float, positions> power;
+    for (int t = 0; t < tones; ++t) {
+        std::copy_n(input.begin() + t * nfft, nfft, spectrum.begin());
+        fft(spectrum, false, plan);
+        for (int p = 0; p < positions; ++p) power[p] = std::norm(spectrum[fft_bin(p)]);
+        auto ordered = power;
+        floors[t] = quantile(std::span(ordered).subspan(band.first, band.count), band.count / 2) / std::log(2.);
+        const auto floor = std::max(floors[t], std::numeric_limits<double>::min());
+        for (int p = 0; p < positions; ++p)
+            row.receiver_power_above_noise_db[t * positions + p] = power[p] > 0. ? float(mm::db(power[p] / floor)) : -INFINITY;
+    }
+    const double floor = std::accumulate(floors.begin(), floors.end(), 0.) / tones;
+    const double scale = std::sqrt(std::max(floor, std::numeric_limits<double>::min()) / nfft);
+    for (int i = 0; i < nfft; ++i)
+        row.detector.input_i_code[i] = static_cast<std::int8_t>(
+            std::clamp(std::round(double(input[i].real()) / (.45 * scale)), -7., 7.));
+    row.detector.has_input = row.detector.has_spectrum = true;
+    return floor;
+}
+
+void show_blind_preview(std::span<const Sample> input, Trace& trace, const FloatPlan& plan) {
+    for (std::size_t begin = 0; begin + nsamples <= input.size(); begin += nsamples) {
+        auto& row = trace.blocks.emplace_back();
+        row.row_start_seconds = double(begin) / sample_rate_hz;
+        row.score_ready_seconds = trace.duration_seconds;
+        const auto floor = observe_blind_spectrum(input.subspan(begin, nsamples), plan, row);
+        if (begin == 0 && floor > 0.) trace.noise_floor_bin_dbfs = mm::db(floor / (nfft * nfft));
+    }
+    if (trace.blocks.empty()) trace.blocks.emplace_back();
+}
+
 bool check_data_isolation() {
     constexpr std::array audio_hz{550., 950., 1475., 2268.75, 2800.};
     std::array<Sample, 2 * nfft> samples{};
@@ -1839,6 +1984,337 @@ bool capture(Scenario scenario, Snapshot& snapshot, std::string* error) {
     snapshot.coherent_raw = replay.coherent.raw;
     snapshot.coherent_corrected = replay.coherent.corrected;
     snapshot.coherent_window_sum = replay.coherent.window_sum;
+    return true;
+}
+
+void render_blind_fsk_block(std::uint64_t ordinal, std::uint64_t key, int word,
+                            std::span<IqSample> output, const RadioCoverBand& band) {
+    const auto geometry = blind_band(band);
+    if (!geometry || output.size() != nsamples || word < -1 || word >= words)
+        throw std::invalid_argument("Invalid blind Matrix FSK waveform geometry.");
+    std::fill(output.begin(), output.end(), Sample{});
+    if (word >= 0) {
+        const Schedule schedule(ordinal, key, 1, geometry->first, geometry->count);
+        transmit(output, 0, schedule, word, mm::db(nsamples), false, format_phase, 0.);
+    }
+}
+
+std::complex<double> sample_blind_waveform(std::span<const IqSample> input, double position) {
+    return shaped_at(input, position);
+}
+
+bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverConfig& config,
+                       BlindReception& result, Trace* display, std::string* error) {
+    const auto started = std::chrono::steady_clock::now();
+    result = {};
+    if (error) error->clear();
+    const auto geometry = blind_band(config.band);
+    // Bound the unscaled FFT power before squaring it in float.
+    const double max_iq = std::sqrt(double(std::numeric_limits<float>::max())) / (4. * nfft);
+    const auto valid_input = [max_iq](Sample sample) {
+        return std::abs(sample.real()) <= max_iq && std::abs(sample.imag()) <= max_iq;
+    };
+    if (!geometry || observed.size() > 8 * nsamples || config.first_ordinal_hypotheses < 1 ||
+        config.first_ordinal_hypotheses > 32 || config.lowest_first_ordinal >
+            std::numeric_limits<std::uint64_t>::max() - config.first_ordinal_hypotheses - 8 ||
+        !std::isfinite(config.maximum_data_start_seconds) || config.maximum_data_start_seconds < .1 ||
+        config.maximum_data_start_seconds > 40. || !std::isfinite(config.maximum_data_carrier_hz) ||
+        config.maximum_data_carrier_hz < 0. || config.maximum_data_carrier_hz > 30. ||
+        !std::isfinite(config.assumed_delay_seconds) || config.assumed_delay_seconds < 0. ||
+        config.assumed_delay_seconds > tone_duration_seconds || !std::isfinite(config.assumed_diffuse_width_hz) ||
+        config.assumed_diffuse_width_hz < 0. || config.assumed_diffuse_width_hz > 100. ||
+        !std::isfinite(config.cutoff_multiple) || config.cutoff_multiple < 1. || config.cutoff_multiple > 1e6 ||
+        !std::all_of(observed.begin(), observed.end(), valid_input)) {
+        if (error) *error = "Blind reception requires a bounded capture, safe finite IQ and a valid public search profile.";
+        return false;
+    }
+
+    result.helper = acquire_blind_helper(observed, config.helper);
+    const double helper_work = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    const FloatPlan plan(nfft);
+    if (display) {
+        display->blocks.clear();
+        display->source = TransmissionSource::ModeledReceiver;
+        display->duration_seconds = double(observed.size()) / sample_rate_hz;
+        display->row_origin_seconds = 0.;
+        display->blind.emplace();
+        if (const auto& lock = result.helper) {
+            auto& summary = *display->blind;
+            summary.helper_detected = true;
+            summary.acquisition_seconds = double(lock->ready_sample) / sample_rate_hz + helper_work;
+            summary.carrier_hz = lock->carrier_hz;
+            summary.clock_ppm = lock->clock_ppm;
+            summary.clock_reliable = lock->clock_reliable;
+        }
+    }
+
+    // Search and refine DATA independently in a declared chronological interval.
+    // Neither the Helper edge nor its differential sample-clock fit enters this path.
+    std::vector<Sample> filtered;
+    filtered.reserve(observed.size());
+    std::vector<BlindToneMap> maps;
+    maps.reserve(config.first_ordinal_hypotheses);
+    for (unsigned i = 0; i < config.first_ordinal_hypotheses; ++i)
+        maps.push_back(blind_tone_map(Schedule(config.lowest_first_ordinal + i, config.key, 1,
+                                               geometry->first, geometry->count)));
+
+    const bool flat = config.assumed_delay_seconds == 0. && config.assumed_diffuse_width_hz == 0.;
+    const auto pilot_guard = static_cast<std::size_t>(helper_pilot_lookahead_samples(config.assumed_diffuse_width_hz));
+    const matrix_fsk::CovarianceModel covariance(tone_duration_seconds, frequency_step_hz, config.assumed_diffuse_width_hz,
+        config.assumed_delay_seconds, positions, diffuse_covariance_lags(config.assumed_diffuse_width_hz, tone_duration_seconds));
+    struct ScoreWorkspace {
+        explicit ScoreWorkspace(bool display)
+            : banks(std::make_unique<SoftBanks>()),
+              projections(display ? std::make_unique<SoftCaptures>() : nullptr),
+              data(nsamples + 2 * blind_left_guard) {}
+
+        std::unique_ptr<SoftBanks> banks;
+        std::unique_ptr<SoftCaptures> projections;
+        std::vector<Sample> data;
+    };
+    ScoreWorkspace unaided(display);
+    std::optional<ScoreWorkspace> aiding;
+    std::array<std::vector<Sample>, 3> no_comparisons;
+    std::vector<Sample> pilot_input;
+    Calendar calendar;
+    double last_display_time = 0.;
+    double pending_search_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    const auto charge_search = [&](std::size_t samples, auto work_started) {
+        if (display) {
+            const double work = std::chrono::duration<double>(std::chrono::steady_clock::now() - work_started).count();
+            last_display_time = std::max(last_display_time, double(samples) / sample_rate_hz) + work;
+            pending_search_time += work;
+        }
+    };
+    if (display) last_display_time = pending_search_time;
+
+    const auto score_slot = [&](std::size_t slot, std::uint64_t ordinal, BlindDataFit fit, std::size_t ready,
+                                std::optional<int> acquire_word) {
+        const auto score_started = std::chrono::steady_clock::now();
+        const auto begin = fit.start - blind_left_guard;
+        const auto end = begin + unaided.data.size();
+        if (end > observed.size()) return false;
+        ready = std::max(ready, end);
+        const auto& lock = result.helper;
+        const double center = fit.start + nsamples / 2.;
+        const bool helper_causal = config.enable_helper_assistance && lock && lock->ready_sample <= ready;
+        const double center_frequency = helper_causal ?
+            lock->carrier_hz + lock->drift_hz_per_s * (center - lock->onset_samples) / sample_rate_hz :
+            fit.frequency_hz;
+        const bool can_assist = helper_causal && std::abs(center_frequency - fit.frequency_hz) <= 1.5;
+        const auto pilot_end = std::min(ready, fit.start + nsamples + pilot_guard);
+        const Schedule schedule(ordinal, config.key, 1, geometry->first, geometry->count);
+        const auto score = [&](ScoreWorkspace& workspace, bool with_helper) {
+            const auto corrected = [&](std::size_t i) {
+                double t = (double(i) - center) / sample_rate_hz;
+                double frequency = fit.frequency_hz;
+                if (with_helper) {
+                    t = (double(i) - lock->onset_samples) / sample_rate_hz;
+                    frequency = lock->carrier_hz + .5 * lock->drift_hz_per_s * t;
+                }
+                return static_cast<Sample>(std::complex<double>(observed[i]) * std::polar(1., -tau * t * frequency));
+            };
+            std::optional<HelperPilotChannel> pilot;
+            if (with_helper && (lock->onset_observed || config.assumed_delay_seconds == 0.)) {
+                const auto pilot_begin = fit.start - pad;
+                pilot_input.resize(pilot_end - pilot_begin);
+                for (std::size_t i = 0; i < pilot_input.size(); ++i) pilot_input[i] = corrected(pilot_begin + i);
+                const HelperPilotReference reference{double(fit.start) - lock->onset_samples,
+                    1. + (lock->clock_reliable ? lock->clock_ppm * 1e-6 : 0.), true};
+                pilot = estimate_helper_pilot_channel(pilot_input, pad, config.assumed_delay_seconds,
+                                                     config.assumed_diffuse_width_hz, reference);
+                if (pilot) result.pilot_apertures += pilot->accepted_apertures() + pilot->accepted_long_apertures();
+            }
+            for (std::size_t i = 0; i < workspace.data.size(); ++i) workspace.data[i] = corrected(begin + i);
+            isolate_radio_data(workspace.data, no_comparisons, config.band);
+            const auto input = std::span(workspace.data).subspan(data_filter_radius, nsamples + 2 * pad);
+            *workspace.banks = {};
+            const bool scored = accumulate_soft_block(input, schedule, plan, covariance, *workspace.banks,
+                pilot ? &*pilot : nullptr, 0, workspace.projections.get());
+            return scored ? best_blind_word(*workspace.banks, flat, config.cutoff_multiple) : SoftDecision{};
+        };
+
+        const auto admitted = [&](const SoftDecision& candidate) {
+            return candidate.candidate.word >= 0 && candidate.candidate.score > candidate.cutoff &&
+                   (!acquire_word || candidate.candidate.word == *acquire_word);
+        };
+        const auto relative_score = [](const SoftDecision& candidate) {
+            return candidate.candidate.word >= 0 ? candidate.candidate.score / candidate.cutoff : 0.;
+        };
+        auto best = score(unaided, false);
+        auto* winner = &unaided;
+        if (can_assist) {
+            if (!aiding) aiding.emplace(display);
+            ++result.assisted_trials;
+            const auto assisted = score(*aiding, true);
+            // Keep a valid independent DATA decision when an optional pair recommends another word.
+            const bool compatible = !admitted(best) || assisted.candidate.word == best.candidate.word;
+            const bool preferable = admitted(assisted) != admitted(best) ? admitted(assisted) :
+                                    relative_score(assisted) > relative_score(best);
+            if (compatible && preferable) {
+                best = assisted;
+                winner = &*aiding;
+            }
+        }
+        const bool accepted = admitted(best);
+        const double ratio = relative_score(best) * config.cutoff_multiple;
+        result.maximum_score_ratio = std::max(result.maximum_score_ratio, ratio);
+        if (acquire_word && !accepted) {
+            charge_search(ready, score_started);
+            return false;
+        }
+
+        BlindReceipt receipt;
+        receipt.slot = slot;
+        receipt.ordinal = ordinal;
+        receipt.sample_ready = ready;
+        receipt.score_ratio = ratio;
+        const auto previous_completions = calendar.completions;
+        if (best.candidate.word < 0) {
+            calendar.unscored();
+        } else {
+            receipt.decision = accepted ? Decision::SoftAccepted : Decision::ScoredAbsent;
+            receipt.word = accepted ? best.candidate.word : -1;
+            calendar.accept(accepted);
+        }
+        receipt.completed = calendar.completions > previous_completions;
+        result.receipts.push_back(receipt);
+
+        if (display) {
+            auto& row = display->blocks.emplace_back();
+            row.row_start_seconds = double(fit.start) / sample_rate_hz;
+            row.completed_message = receipt.completed;
+            auto& detector = row.detector;
+            detector.decision = detector.loopback_decision = receipt.decision;
+            detector.winning_word = detector.loopback_word = receipt.word;
+            detector.public_ordinal = ordinal;
+            const auto window = std::span(winner->data).subspan(blind_left_guard, nsamples);
+            const auto floor = observe_blind_spectrum(window, plan, row, *geometry);
+            if (slot == 0 && floor > 0.) display->noise_floor_bin_dbfs = mm::db(floor / (nfft * nfft));
+            if (best.candidate.word >= 0) {
+                detector.soft_available = true;
+                detector.soft_detector = static_cast<SoftDetector>(best.route);
+                detector.soft_score = best.candidate.score;
+                detector.soft_cutoff = best.cutoff;
+                detector.soft_timing_samples = best.candidate.coarse_time;
+                record_soft_projection(row, schedule, best, *winner->banks, *winner->projections, 0.);
+                for (int tone = 0; tone < tones; ++tone)
+                    detector.soft_position[tone] = schedule.position[tone][best.candidate.word];
+                if (accepted) detector.display_track = TrackKind::SoftWinner;
+            }
+            charge_search(ready, score_started);
+            detector.search_seconds = std::exchange(pending_search_time, 0.);
+            row.score_ready_seconds = last_display_time;
+        }
+        return true;
+    };
+
+    const auto maximum_start = static_cast<std::size_t>(config.maximum_data_start_seconds * sample_rate_hz);
+    BlindDataFit track;
+    for (std::size_t first = blind_grid; first <= maximum_start; first += blind_search_group) {
+        const auto last = std::min(maximum_start, first + blind_search_group - blind_grid);
+        const auto end = last + nsamples + blind_grid;
+        const auto ready = blind_filtered_ready(end);
+        if (ready > observed.size()) break;
+        const auto work_started = std::chrono::steady_clock::now();
+        append_blind_filtered(observed, config.band, end, filtered);
+        result.ordinal_trials += maps.size();
+        const auto peak = search_blind_data(filtered, maps, first, last, config.maximum_data_carrier_hz);
+        if (peak && (!result.maximum_acquisition_score || peak->score > *result.maximum_acquisition_score))
+            result.maximum_acquisition_score = peak->score;
+        if (!peak || peak->score < blind_coarse_cutoff) {
+            charge_search(ready, work_started);
+            continue;
+        }
+        const auto& map = maps[peak->ordinal_index];
+        const auto fit = refine_blind_data(filtered, map, *peak);
+        const auto ordinal = config.lowest_first_ordinal + peak->ordinal_index;
+        charge_search(ready, work_started);
+        if (!score_slot(0, ordinal, fit, ready, peak->word)) continue;
+        result.data_onset_samples = double(fit.start);
+        result.data_ready_sample = result.receipts.front().sample_ready;
+        result.first_ordinal = ordinal;
+        track = fit;
+        if (display) {
+            display->row_origin_seconds = double(fit.start) / sample_rate_hz;
+            auto& report = *display->blind;
+            report.data_onset_seconds = display->row_origin_seconds;
+            report.data_acquisition_seconds = last_display_time;
+        }
+        break;
+    }
+
+    if (result.first_ordinal) {
+        for (std::size_t slot = 1; !calendar.completions; ++slot) {
+            const auto ordinal = *result.first_ordinal + slot;
+            const auto expected = track.start + nsamples;
+            const auto end = expected + nsamples + blind_grid;
+            const auto ready = blind_filtered_ready(end);
+            if (ready > observed.size()) break;
+            const auto work_started = std::chrono::steady_clock::now();
+            append_blind_filtered(observed, config.band, end, filtered);
+            auto fit = BlindDataFit{expected, track.frequency_hz};
+            const auto map = blind_tone_map(Schedule(ordinal, config.key, 1, geometry->first, geometry->count));
+            ++result.ordinal_trials;
+            const auto candidate = search_blind_data(filtered, std::span(&map, 1), expected, expected,
+                                                     config.maximum_data_carrier_hz);
+            if (candidate && candidate->score >= blind_coarse_cutoff)
+                fit = refine_blind_data(filtered, map, *candidate);
+            charge_search(ready, work_started);
+            if (!score_slot(slot, ordinal, fit, ready, {})) break;
+            track.start = result.receipts.back().word < 0 ? expected : fit.start;
+            if (result.receipts.back().word >= 0) track.frequency_hz = fit.frequency_hz;
+        }
+    }
+
+    if (display) {
+        display->blind->first_ordinal = result.first_ordinal;
+        display->duration_seconds = std::max(display->duration_seconds, last_display_time);
+        if (display->blocks.empty()) show_blind_preview(observed, *display, plan);
+    }
+    result.processing_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    return true;
+}
+
+bool simulate_blind_fsk(SimulationProfile profile, const SimulationSettings& settings, Trace& trace, std::string* error) {
+    if (!settings.radio_power || settings.label_copies != 2) {
+        if (error) *error = "Blind FSK simulation uses a radio power setting and two label copies.";
+        return false;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    const auto layout = radio_layout(*settings.radio_power);
+    const auto reference = settings_for(profile);
+    BlindReceiverConfig receiver;
+    receiver.band = layout.cover_band;
+    receiver.assumed_delay_seconds = reference.delayed_path_seconds;
+    receiver.assumed_diffuse_width_hz = reference.diffuse_doppler_width_hz;
+
+    BlindScenario scenario;
+    scenario.channel = settings;
+    scenario.radio = *settings.radio_power;
+    scenario.seed = 0xcbb772a6587d3750ULL;
+    mm::Rng draw(scenario.seed, 2);
+    scenario.helper_lead_seconds = settings.helper_lead_seconds;
+    const double lead = scenario.radio.beacon == BeaconMode::Off ? 0. : settings.helper_lead_seconds;
+    scenario.onset_samples = sample_rate_hz * (std::max(2., lead + 1.) + 7. * draw.uniform());
+    scenario.first_ordinal = draw.next() % receiver.first_ordinal_hypotheses;
+    scenario.key = receiver.key;
+    scenario.words[0] = static_cast<int>(draw.next() % words);
+    scenario.words[1] = (scenario.words[0] + 1 + static_cast<int>(draw.next() % (words - 1))) % words;
+    if (scenario.radio.beacon == BeaconMode::BeaconOnly) scenario.emission = BlindEmission::BeaconOnly;
+    if (scenario.radio.beacon == BeaconMode::Off) scenario.emission = BlindEmission::DataWithoutHelper;
+    if (scenario.radio.beacon == BeaconMode::WithIdleFsk) scenario.key ^= 0x2bb04336db70f8e3ULL;
+
+    BlindCapture capture;
+    if (!render_blind_capture(scenario, capture, error)) return false;
+    Trace rendered;
+    rendered.profile = profile;
+    rendered.settings = settings;
+    BlindReception reception;
+    if (!receive_blind_fsk(capture.iq, receiver, reception, &rendered, error)) return false;
+    rendered.blind->clipped_samples = capture.clip_count;
+    rendered.compute_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    trace = std::move(rendered);
     return true;
 }
 

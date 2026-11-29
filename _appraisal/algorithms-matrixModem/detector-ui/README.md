@@ -10,11 +10,10 @@ resizing, selection and whether the phase and boxes refer to the same
 observation as the receiver's score.
 
 The current source is the [native HF reference experiment](../block-reception/README.md#implementation-status).
-It uses a configured block/ordinal, surrogate schedules, deterministic
-complex-baseband fixtures, FHSS off, and a finite search. The experimental
-target opens no audio devices. Production Matrix
-operating profiles, unknown-start acquisition, interoperable framing, field
-sensitivity and sustained service have separate qualification requirements.
+The prototype includes configured-calendar comparisons and a bounded unknown-start
+simulation. Both use surrogate Matrix schedules, deterministic complex-baseband
+fixtures, and FHSS off. The executable opens no audio devices. Interoperable framing,
+field sensitivity, and sustained service remain separate qualification requirements.
 
 [Detector phase, visibility and service research](../../../_ref/algorithms-matrixModem/fsk-detector-display.md)
 · [Prototype source](mockup.cpp) · [Snapshot interface](replay.hpp)
@@ -36,9 +35,11 @@ cmake --build /tmp/matrix-detector-ui-build
 The default opens the RX weak-tone fixture. `--scenario
 weak|phase-reset|quiet|missing` selects an RX fixture. `--scenario tx` opens
 Transmit preview with Full amplitude output. `--tx-modeled` opens
-the Transmit preview with the modeled receiver source. `--simulate` computes a
-complete modeled trace on a native background worker, then starts source-time
-playback. `--profile flat|moderate|stressed|diffuse-moderate|diffuse-disturbed`
+the Transmit preview with the modeled receiver source. `--simulate` computes
+the unknown-arrival experiment on a native background worker, then starts
+source-time playback. `--simulate-blind` is an alias. Use `--simulate-configured`
+for the configured-calendar comparison.
+`--profile flat|moderate|stressed|diffuse-moderate|diffuse-disturbed`
 selects its named channel profile. Accelerated Simulation starts with Diffuse
 moderate. The TX command-line preview starts with Two-ray moderate.
 `--size 960x740` opens the
@@ -48,9 +49,10 @@ while the plot has keyboard focus.
 
 ## Modes and dropdowns
 
-`Operating mode` selects `Receive fixture`, `Transmit preview`, or `Simulation
-(fastest)`. Receive fixture runs one deterministic input and search, selected
-with the `RX fixture` dropdown. Transmit preview and Simulation use a bounded
+`Operating mode` selects `Receive fixture`, `Transmit preview`, `Simulation
+(fastest)`, or `Simulation (configured calendar)`. Receive fixture runs one
+deterministic input and search, selected with the `RX fixture` dropdown.
+Transmit preview and the configured-calendar comparison use a bounded
 continuous native trace. With two copies it contains two transmitted
 10.24 s words followed by scored quiet words. With four or more copies
 it emits one longer word. The trace covers the configured delayed path tail
@@ -59,7 +61,10 @@ shaping bounds the trace to 16 constituent blocks. The 64-copy clean setting
 allows up to 131 constituent blocks, including padding for delayed tails and
 quiet scoring. Simulation computes the bounded, complete trace on
 a native worker at full CPU speed. Playback speed controls only its display
-clock.
+clock. In normal Simulation, the DATA detector acquires its time and ordinal
+from the received waveform. `Helper Off` is the default and uses the wide DATA
+allocation. An enabled Helper may begin ahead of DATA and contribute measured
+frequency and phase. See [Blind FSK acquisition](#blind-fsk-acquisition).
 
 In Transmit preview, `TX waterfall source` selects `Full amplitude output` or
 `Modeled receiver (real time)`. Full amplitude output is the default. Its
@@ -206,6 +211,43 @@ operands from a completed native score. Raw projection is the uncorrected phase 
 cutoff` when showing below-threshold candidates; it is not an independent
 decision or admission measurement. Missing observations disable phase because no signal
 projection exists.
+
+## Blind FSK acquisition
+
+The blind simulation gives the receiver a continuous 71.68 s complex-IQ record.
+DATA arrives at a hidden fractional time after a noise preroll. Its two 10.24 s
+words have distinct payloads and consecutive ordinals. The receiver knows the
+provisioned key, the DATA allocation, a menu of eight initial ordinals, and local
+search and channel bounds. The source and evaluator retain the actual arrival,
+ordinal, payloads, oscillator settings and channel realization. The default
+capture search starts after the 40 ms input guard and covers the first 20 s
+with an 18.75 Hz carrier radius. Without Helper, the wide allocation is available. With Helper,
+the narrow DATA allocation protects the pilots and Auxiliary.
+
+The acquisition search gathers keyed DATA bins from oversampled FFTs, surveys
+time in 40 ms steps, and refines the selected time and carrier using the DATA
+tones. Full-word proposals downweight persistent spectral energy and limit the
+influence of any one FFT row. The native soft receiver checks the result before
+admitting it. Later DATA can update the timing estimate. Two
+supported quiet DATA slots close a received segment. A recording that begins
+during an existing segment can acquire a subsequent complete in-menu word.
+
+Helper lead is adjustable from 0 to 10.24 s and defaults to 0.45 s. The receiver
+finds the pilot pair in the same noisy IQ. Its independent frequency estimate
+and any available phase prediction supply a second soft-scoring path alongside
+the unaided path. DATA timing and ordinal come from DATA evidence. The precision
+pilot fit takes about eight seconds. With the default lead, it arrives during
+the first DATA word. Phase quality depends on pilot contrast and the two-path
+model's conditioning. The detector receives only the composite IQ and public
+search settings.
+
+Blind replay shows the estimated DATA onset, ordinal, optional Helper offset,
+and native winning FFT/phase evidence at their respective receipt times. Replay
+charges filtering, acquisition and fine-scoring work as samples become available. An
+unacquired capture can still show the observed spectrum. **Helper lead** is in
+the channel editor, and the transmit-power dialog supplies the Helper and cover
+controls. The blind experiment uses two label copies and the native soft scorer.
+See the [capture checks](blind-fsk-check.md) and [acquisition research](../../../_ref/algorithms-matrixModem/fsk-blind-helper-acquisition.md).
 
 ## Radio-referenced transmit power
 

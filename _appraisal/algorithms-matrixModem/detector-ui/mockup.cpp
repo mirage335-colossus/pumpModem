@@ -3,6 +3,8 @@
 #include "channel-dialog.hpp"
 #include "noise-cover.hpp"
 #include "radio-power-dialog.hpp"
+#include "blind-reception.hpp"
+#include "blind-fsk-check.hpp"
 #include "diffuse-cover-sweep.hpp"
 #include "soft-cover-check.hpp"
 #include "unassisted-link-check.hpp"
@@ -125,6 +127,16 @@ std::string decision_label(Decision decision) {
     case Decision::Unscored: return "Unscored";
     }
     return {};
+}
+
+bool word_accepted(Decision decision) {
+    return decision == Decision::CoherentAccepted || decision == Decision::PerToneAccepted
+        || decision == Decision::SoftAccepted;
+}
+
+bool blind_grid_ready(const Trace& trace, double source_seconds) {
+    return !trace.blind || !trace.blind->data_onset_seconds
+        || source_seconds >= trace.blind->data_acquisition_seconds;
 }
 
 const char* soft_detector_label(SoftDetector detector) {
@@ -448,7 +460,8 @@ private:
             if (snapshot_) caption += format("  |  Selected %u-bin aperture", snapshot_->energy_aperture_width_bins);
         } else if (available && trace_) {
             caption = tx_monitor() ? "Ideal full-scale TX + modeled reference noise"
-                                    : "Native detector FFT  |  Configured noise reference";
+                : trace_->blind ? "Capture FFT  |  Estimated noise floor"
+                                : "Native detector FFT  |  Configured noise reference";
             const auto selected = cell(selected_row_);
             if (!tx_monitor() && selected.scored && selected.detector->has_soft_spectrum) {
                 caption = "Soft detector FFT  |  Aperture " +
@@ -482,7 +495,8 @@ private:
         } else {
             fl_color(background);
             fl_rectf(heat_.x, heat_.y, heat_.w, heat_.h);
-            text(trace_ ? "Source time starts at 0 s" : "Detector data unavailable",
+            text(trace_ && trace_->blind ? "Listening for FSK timing"
+                 : trace_ ? "Source time starts at 0 s" : "Detector data unavailable",
                  heat_.x + 13, heat_.y + 26, amber);
         }
         fl_color(Fl::focus() == this ? blue : border_color);
@@ -617,14 +631,18 @@ private:
                       heat_.y + heat_.h + 17, muted, 11);
         }
         constexpr std::array<std::size_t, 5> time_ticks{0, 16, 32, 48, 64};
-        for (auto row : time_ticks) {
-            const int y_tick = row_y(row);
-            line(heat_.x - 4, y_tick, heat_.x, y_tick, muted);
-            const double t = (first_row_ + row) * tone_duration_seconds;
-            right_text(format("%.2f", t), heat_.x - 10, y_tick + 4, muted, 11);
+        if (!trace_ || blind_grid_ready(*trace_, source_seconds_)) {
+            for (auto row : time_ticks) {
+                const int y_tick = row_y(row);
+                line(heat_.x - 4, y_tick, heat_.x, y_tick, muted);
+                const double t = (trace_ ? trace_->row_origin_seconds : 0.)
+                    + (first_row_ + row) * tone_duration_seconds;
+                right_text(format("%.2f", t), heat_.x - 10, y_tick + 4, muted, 11);
+            }
+            text("s", heat_.x - 42, heat_.y - 9, muted, 11);
         }
-        text("s", heat_.x - 42, heat_.y - 9, muted, 11);
-        text(trace_ ? "Source time (s)" : "Time from aperture start", heat_.x, heat_.y + heat_.h + 34, muted, 11);
+        text(trace_ && trace_->blind ? "Capture time (s)" : trace_ ? "Source time (s)" : "Time from aperture start",
+             heat_.x, heat_.y + heat_.h + 34, muted, 11);
         right_text("Audio-grid frequency (Hz)", heat_.x + heat_.w, heat_.y + heat_.h + 34, muted, 11);
     }
 
@@ -656,27 +674,26 @@ private:
         if (!snapshot_) {
             const auto selected = cell(selected_row_);
             text(selected.detector ? "Awaiting native score" : "Awaiting input", left, top + 49, amber, 16);
-            if (selected.block)
+            if (selected.block && !trace_->blind)
                 text(format("Block %zu  |  receipt at %.2f s", selected_row_ / tone_count + 1,
                             selected.block->score_ready_seconds), left, top + 74);
             draw_service(area);
             return;
         }
         const auto& data = *snapshot_;
-        if (data.has_spectrum) {
+        if (data.has_spectrum && (!trace_ || !trace_->blind || data.soft_available)) {
             const bool provisional = trace_ && trace_->source == TransmissionSource::ModeledReceiver
-                && (trace_->radio_power || trace_->settings.diffuse_doppler_width_hz > 0.
+                && (trace_->blind || trace_->radio_power || trace_->settings.diffuse_doppler_width_hz > 0.
                     || data.soft_available || data.word_pending);
             right_text(provisional ? "Provisional cutoffs" : "Nominal 1% per block", right, top + 24, muted, 11);
         }
-        const bool accepted = data.decision == Decision::CoherentAccepted
-                              || data.decision == Decision::PerToneAccepted || data.decision == Decision::SoftAccepted;
+        const bool accepted = word_accepted(data.decision);
         const auto label = data.word_pending ? std::string("Collecting label copies") : decision_label(data.decision);
         text(accepted ? label + format("  %03d", data.winning_word) : label,
              left, top + 49, accepted ? green : (data.decision == Decision::Unscored ? amber : blue),
              16, FL_HELVETICA_BOLD);
         const auto selected = cell(selected_row_);
-        const bool model_miss = selected.block && selected.block->transmitted
+        const bool model_miss = selected.block && !trace_->blind && selected.block->transmitted
             && !data.word_pending && data.decision == Decision::ScoredAbsent;
         const int branch_top = data.has_tx || model_miss ? top + 94 : top + 74;
         if (data.has_tx)
@@ -720,8 +737,9 @@ private:
         }
         text(heading, left, service_y + 3, title, 14, FL_HELVETICA_BOLD);
         if (trace_) {
-            text(format("%.2f / %.2f s source  |  %.1f ms compute", source_seconds_,
-                        trace_->duration_seconds, trace_->compute_seconds * 1000.), left, service_y + 23);
+            text(format("%.2f / %.2f s %s  |  %.1f ms compute", source_seconds_,
+                        trace_->duration_seconds, trace_->blind ? "capture" : "source",
+                        trace_->compute_seconds * 1000.), left, service_y + 23);
             const auto completion = std::find_if(trace_->blocks.begin(), trace_->blocks.end(), [this](const auto& block) {
                 return block.completed_message && source_seconds_ >= block.score_ready_seconds;
             });
@@ -877,7 +895,11 @@ private:
     }
 };
 
-enum class OperatingMode { Receive, Transmit, Simulate };
+enum class OperatingMode { Receive, Transmit, SimulateBlind, SimulateConfigured };
+
+bool is_simulation(OperatingMode mode) {
+    return mode == OperatingMode::SimulateBlind || mode == OperatingMode::SimulateConfigured;
+}
 constexpr std::array profile_labels{"Flat", "Two-ray moderate", "Two-ray stressed", "Diffuse moderate", "Diffuse disturbed"};
 
 std::string cover_report_text(const NoiseCoverReport& report, double fraction) {
@@ -1094,6 +1116,7 @@ public:
         mode_.add("Receive fixture");
         mode_.add("Transmit preview");
         mode_.add("Simulation (fastest)");
+        mode_.add("Simulation (configured calendar)");
         for (std::size_t i = 0; i + 1 < case_labels.size(); ++i) cases_.add(case_labels[i]);
         tx_source_.add("Full amplitude output");
         tx_source_.add("Modeled receiver (real time)");
@@ -1108,6 +1131,7 @@ public:
         phases_.add("Corrected");
         phases_.add("Raw projection");
         for (auto* label : speed_labels) speed_.add(label);
+        mode_.tooltip("Simulation (fastest) acquires FSK timing from the noisy capture. The configured-calendar comparison uses a supplied schedule.");
         planes_.tooltip("Receiver detector shows the active detection route and its evidence. FFT and per-tone evidence are diagnostic planes.");
         tx_source_.tooltip("Full output monitors the emitted waveform with seeded reference noise. Both transmit views advance once at 1×.");
         power_.tooltip("Set the calibrated radio and FSK power, optional Helper beacon, and cover power.");
@@ -1145,6 +1169,10 @@ public:
         const auto entry_score = snapshot_.coherent_score;
         bool ok = loaded() && canvas_.track() == TrackKind::CoherentWinner && phases_.active()
             && plane() == DetectorPlane::Joint;
+        const auto blind_mode = mode_.text(static_cast<int>(OperatingMode::SimulateBlind));
+        const auto configured_mode = mode_.text(static_cast<int>(OperatingMode::SimulateConfigured));
+        ok &= blind_mode && std::string_view(blind_mode) == "Simulation (fastest)"
+            && configured_mode && std::string_view(configured_mode) == "Simulation (configured calendar)";
         planes_.value(static_cast<int>(DetectorPlane::Energy));
         planes_.do_callback();
         ok &= canvas_.track() == TrackKind::None && !phases_.active();
@@ -1207,9 +1235,10 @@ public:
             && timeline_->speed() == PlaybackSpeed::Normal && channel_.active()
             && !speed_.visible() && !play_.visible() && timeline_->source_seconds(clock_seconds()) >= finished_at;
 
-        mode_.value(static_cast<int>(OperatingMode::Simulate));
+        mode_.value(static_cast<int>(OperatingMode::SimulateConfigured));
         mode_.do_callback();
         if (!wait_for_trace()) return false;
+        ok &= trace_.source == TransmissionSource::ModeledReceiver && !trace_.blind;
         now = clock_seconds();
         timeline_->restart(now);
         sync(now);
@@ -1313,6 +1342,11 @@ public:
         canvas_.show_frame(trace_, 15 * tone_count, 16 * tone_count, receipt.score_ready_seconds, false);
         update_controls(nullptr);
         ok &= canvas_.track() == TrackKind::SoftWinner && canvas_.phase_available() && !phases_.active();
+
+        ok &= blind_radio_power_.beacon == BeaconMode::Off;
+        ok &= check_blind_view(BeaconMode::Off);
+        ok &= check_blind_view(BeaconMode::WithFsk);
+        ok &= check_blind_view(BeaconMode::BeaconOnly);
         return ok;
     }
 
@@ -1344,6 +1378,7 @@ private:
     std::optional<SimulationSettings> custom_channel_;
     SimulationProfile custom_base_{SimulationProfile::Moderate};
     std::optional<RadioPowerSettings> radio_power_;
+    RadioPowerSettings blind_radio_power_;
     bool power_results_ready_{};
 
     OperatingMode operating_mode() const { return static_cast<OperatingMode>(mode_.value()); }
@@ -1387,7 +1422,8 @@ private:
         if (widget == &app.edit_) {
             const bool full = app.operating_mode() == OperatingMode::Transmit
                 && app.tx_source_.value() == static_cast<int>(TransmissionSource::FullOutput);
-            if (const auto settings = edit_channel(app, app.selected_channel(), full))
+            const bool blind = app.operating_mode() == OperatingMode::SimulateBlind;
+            if (const auto settings = edit_channel(app, app.selected_channel(), full, blind))
                 app.save_channel(*settings);
             return;
         }
@@ -1396,8 +1432,11 @@ private:
             return;
         }
         if (widget == &app.power_) {
-            if (auto settings = edit_radio_power(app, app.radio_power_.value_or(RadioPowerSettings{}))) {
-                app.radio_power_ = *settings;
+            const bool blind = app.operating_mode() == OperatingMode::SimulateBlind;
+            const auto initial = blind ? app.blind_radio_power_ : app.radio_power_.value_or(RadioPowerSettings{});
+            if (auto settings = edit_radio_power(app, initial)) {
+                if (blind) app.blind_radio_power_ = *settings;
+                else app.radio_power_ = *settings;
                 app.load();
             }
             return;
@@ -1410,7 +1449,7 @@ private:
         if (app.timeline_) {
             const double now = clock_seconds();
             auto& timeline = *app.timeline_;
-            if ((widget == &app.speed_ || widget == &app.play_) && app.operating_mode() != OperatingMode::Simulate)
+            if ((widget == &app.speed_ || widget == &app.play_) && !is_simulation(app.operating_mode()))
                 return;
             if (widget == &app.speed_) timeline.set_speed(speeds[app.speed_.value()], now);
             else if (widget == &app.follow_) timeline.follow(now);
@@ -1431,7 +1470,8 @@ private:
 
     void load(bool new_mode = false) {
         if (job_) return;
-        if (new_mode || operating_mode() != OperatingMode::Transmit) transmit_started_at_.reset();
+        const auto mode = operating_mode();
+        if (new_mode || mode != OperatingMode::Transmit) transmit_started_at_.reset();
         error_.clear();
         timeline_.reset();
         playing_last_tick_ = false;
@@ -1443,31 +1483,41 @@ private:
         tracks_.value(0);
         phases_.value(0);
 
-        if (operating_mode() == OperatingMode::Receive) {
+        if (mode == OperatingMode::Receive) {
             if (!capture(scenarios[cases_.value()], snapshot_, &error_) && error_.empty())
                 error_ = "No native snapshot was returned.";
             canvas_.show_snapshot(snapshot_);
             std::string source = snapshot_.has_input
-                ? format("Observed fixture  |  Generated IQ seed 0x%llx  |  Ordinal %u",
-                         static_cast<unsigned long long>(snapshot_.source_seed), snapshot_.public_ordinal)
+                ? format("Observed fixture  |  Generated IQ seed 0x%llx  |  Ordinal %llu",
+                         static_cast<unsigned long long>(snapshot_.source_seed),
+                         static_cast<unsigned long long>(snapshot_.public_ordinal))
                 : "Missing input fixture";
             if (snapshot_.source_block_energy_db > 0)
                 source += format("  |  Block E/N0 %.0f dB", snapshot_.source_block_energy_db);
             status_.copy_label(error_.empty() ? source.c_str() : error_.c_str());
             cases_.copy_tooltip(std::string(threshold_provenance).c_str());
         } else {
-            const auto source = operating_mode() == OperatingMode::Transmit
+            const auto source = mode == OperatingMode::Transmit
                 ? static_cast<TransmissionSource>(tx_source_.value()) : TransmissionSource::ModeledReceiver;
             const auto profile = selected_profile();
             auto settings = selected_channel();
-            if (operating_mode() == OperatingMode::Simulate) settings.radio_power = radio_power_;
-            status_.label(operating_mode() == OperatingMode::Simulate
-                ? "Computing native simulation at full speed" : "Preparing transmit monitoring");
+            const bool blind = mode == OperatingMode::SimulateBlind;
+            if (blind) {
+                settings.radio_power = blind_radio_power_;
+                settings.receiver_strategy = ReceiverStrategy::Automatic;
+                settings.label_copies = 2;
+            } else if (mode == OperatingMode::SimulateConfigured) settings.radio_power = radio_power_;
+            status_.label(blind ? "Computing blind FSK simulation at full speed"
+                : is_simulation(mode) ? "Computing configured-calendar simulation at full speed"
+                                      : "Preparing transmit monitoring");
+            if (blind) channel_.tooltip("Select the simulated channel. FSK estimates its timing from the capture. An optional Helper supplies frequency and phase evidence.");
             job_ = std::make_unique<TraceJob>();
             auto* job = job_.get();
-            job->thread = std::jthread([job, source, profile, settings] {
+            job->thread = std::jthread([job, source, profile, settings, blind] {
                 try {
-                    if (!simulate(source, profile, settings, job->trace, &job->error) && job->error.empty())
+                    const bool success = blind ? simulate_blind_fsk(profile, settings, job->trace, &job->error)
+                                               : simulate(source, profile, settings, job->trace, &job->error);
+                    if (!success && job->error.empty())
                         job->error = "The native simulation returned no trace.";
                 } catch (const std::exception& e) {
                     job->error = e.what();
@@ -1491,10 +1541,15 @@ private:
         }
         const bool tx = operating_mode() == OperatingMode::Transmit;
         timeline_.emplace(trace_.duration_seconds, trace_.blocks.size() * tone_count, tone_count,
-                          tone_duration_seconds);
+                          tone_duration_seconds, trace_.row_origin_seconds);
         timeline_->set_speed(tx ? PlaybackSpeed::Normal : speeds[speed_.value()], now);
         if (tx && !transmit_started_at_) transmit_started_at_ = now;
         timeline_->restart(tx ? *transmit_started_at_ : now);
+        history_.show();
+        if (trace_.blind) {
+            sync(now);
+            return;
+        }
         const auto& s = trace_.settings;
         std::string context = trace_.source == TransmissionSource::FullOutput
             ? format("Transmit peak %.3f  |  Direct receiver reference floor %.1f dBFS/bin",
@@ -1513,7 +1568,6 @@ private:
         if (trace_.radio_power) context += format("  |  FSK grid %d bins", trace_.radio_power->fsk_positions);
         status_.copy_label(context.c_str());
         channel_.copy_tooltip(context.c_str());
-        history_.show();
         sync(now);
     }
 
@@ -1522,29 +1576,57 @@ private:
         history_.resize(rect.x, rect.y, rect.w, rect.h);
     }
 
+    void update_blind_status(double source_seconds, PlaybackState state) {
+        const auto& report = *trace_.blind;
+        const bool finished = state == PlaybackState::Finished;
+        const bool timing_ready = report.data_onset_seconds && source_seconds >= report.data_acquisition_seconds;
+        std::string status = timing_ready
+            ? format("FSK timing acquired at %.2f s  |  Estimated FSK onset %.3f s",
+                     report.data_acquisition_seconds, *report.data_onset_seconds)
+            : finished ? "Capture ended  |  No FSK timing lock" : "Searching for FSK timing";
+        if (timing_ready && report.first_ordinal) {
+            const bool word_ready = std::any_of(trace_.blocks.begin(), trace_.blocks.end(), [&](const auto& block) {
+                return block.score_ready_seconds <= source_seconds && word_accepted(block.detector.decision);
+            });
+            if (word_ready) status += format("  |  First ordinal %llu",
+                static_cast<unsigned long long>(*report.first_ordinal));
+        }
+        if (report.helper_detected && source_seconds >= report.acquisition_seconds)
+            status += format("  |  Helper RF offset %+.3f Hz", report.carrier_hz);
+        else if (finished)
+            status += "  |  No Helper lock";
+        if (finished && report.clipped_samples != 0)
+            status += format("  |  %zu clipped samples", report.clipped_samples);
+        if (status != status_.label()) status_.copy_label(status.c_str());
+    }
+
     void sync(double now) {
         if (!timeline_) return;
         auto& timeline = *timeline_;
-        const auto first = timeline.first_row(now);
-        const auto reached = timeline.reached_rows(now);
+        const double source_seconds = timeline.source_seconds(now);
+        const bool aligned_rows_known = blind_grid_ready(trace_, source_seconds);
+        const auto first = aligned_rows_known ? timeline.first_row(now) : 0;
+        const auto reached = aligned_rows_known ? timeline.reached_rows(now) : 0;
         const bool tx = operating_mode() == OperatingMode::Transmit;
-        canvas_.show_frame(trace_, first, reached, timeline.source_seconds(now), tx);
+        canvas_.show_frame(trace_, first, reached, source_seconds, tx);
         layout_history();
         history_.value(static_cast<int>(first), static_cast<int>(tone_count), 0,
                        static_cast<int>(std::max(tone_count, reached)));
-        enable(history_, timeline.maximum_first_row(now) != 0);
+        enable(history_, aligned_rows_known && timeline.maximum_first_row(now) != 0);
         enable(follow_, !timeline.following());
         const auto state = timeline.state(now);
         playing_last_tick_ = state == PlaybackState::Playing;
-        if (state == PlaybackState::Finished && trace_.radio_power) power_results_ready_ = true;
+        if (state == PlaybackState::Finished && !trace_.blind && trace_.radio_power) power_results_ready_ = true;
+        if (trace_.blind) update_blind_status(source_seconds, state);
         if (!tx) play_.label(playing_last_tick_ ? "Pause" : (state == PlaybackState::Finished ? "Replay" : "Play"));
         update_controls(nullptr);
     }
 
     void update_controls(const Fl_Widget* changed) {
-        const bool rx = operating_mode() == OperatingMode::Receive;
-        const bool tx = operating_mode() == OperatingMode::Transmit;
-        const bool replay = operating_mode() == OperatingMode::Simulate;
+        const auto mode = operating_mode();
+        const bool rx = mode == OperatingMode::Receive;
+        const bool tx = mode == OperatingMode::Transmit;
+        const bool replay = is_simulation(mode);
         const bool ready = !job_;
         enable(mode_, ready);
         enable(cases_, ready && rx);
@@ -1559,7 +1641,8 @@ private:
             cases_.hide();
             tx_source_.hide();
             power_.show();
-            power_results_.show();
+            if (mode == OperatingMode::SimulateConfigured) power_results_.show();
+            else power_results_.hide();
             speed_.show();
             play_.show();
         } else {
@@ -1591,6 +1674,66 @@ private:
         const double end_time = clock_seconds() + timeout;
         while (job_ && clock_seconds() < end_time) Fl::wait(.01);
         return !job_ && timeline_.has_value() && loaded();
+    }
+
+    bool check_blind_view(BeaconMode beacon) {
+        const bool helper = beacon != BeaconMode::Off;
+        const bool has_fsk = beacon != BeaconMode::BeaconOnly;
+        const char* fixture = has_fsk ? (helper ? "Helper on" : "Helper off") : "beacon only";
+        channel_.value(static_cast<int>(SimulationProfile::Flat));
+        blind_radio_power_.beacon = beacon;
+        mode_.value(static_cast<int>(OperatingMode::SimulateBlind));
+        mode_.do_callback();
+        if (!wait_for_trace(30.) || !trace_.blind) {
+            std::fprintf(stderr, "Native blind FSK UI (%s) did not load: %s\n", fixture,
+                         error_.empty() ? "replay trace unavailable" : error_.c_str());
+            return false;
+        }
+        const auto& blind = *trace_.blind;
+        bool ok = blind.helper_detected == helper
+            && blind.data_onset_seconds.has_value() == has_fsk
+            && blind.first_ordinal.has_value() == has_fsk
+            && timeline_->speed() == PlaybackSpeed::FitToThreeSeconds
+            && speed_.active() && play_.visible() && power_.active() && !tx_source_.visible();
+        constexpr double replay_epoch = 100.;
+        timeline_->restart(replay_epoch);
+        timeline_->set_speed(PlaybackSpeed::Normal, replay_epoch);
+        sync(replay_epoch);
+        ok &= std::string_view(status_.label()) == "Searching for FSK timing"
+            && !canvas_.score_available() && !history_.active();
+        const auto completed = std::any_of(trace_.blocks.begin(), trace_.blocks.end(), [](const auto& block) {
+            return block.completed_message;
+        });
+        if (!has_fsk) {
+            sync(replay_epoch + trace_.duration_seconds + .001);
+            ok &= !completed && canvas_.score_available() && canvas_.track() == TrackKind::None
+                && std::string_view(status_.label()).starts_with("Capture ended  |  No FSK timing lock")
+                && std::string_view(status_.label()).find("Helper RF offset") != std::string_view::npos;
+            std::printf("Native blind FSK UI (%s), raw preview and timeout: %s\n",
+                        fixture, ok ? "PASS" : "FAIL");
+            return ok;
+        }
+        const auto first_word = std::find_if(trace_.blocks.begin(), trace_.blocks.end(), [](const auto& block) {
+            return word_accepted(block.detector.decision);
+        });
+        if (first_word == trace_.blocks.end()) {
+            std::printf("Native blind FSK UI (%s) first word: FAIL\n", fixture);
+            return false;
+        }
+        ok &= trace_.row_origin_seconds > 0. && completed;
+        sync(replay_epoch + first_word->score_ready_seconds - .001);
+        ok &= std::string_view(status_.label()).find("First ordinal") == std::string_view::npos;
+        sync(replay_epoch + first_word->score_ready_seconds + .001);
+        ok &= std::string_view(status_.label()).starts_with("FSK timing acquired")
+            && std::string_view(status_.label()).find("First ordinal") != std::string_view::npos;
+        sync(replay_epoch + trace_.duration_seconds + .001);
+        ok &= timeline_->state(replay_epoch + trace_.duration_seconds + .001) == PlaybackState::Finished
+            && std::string_view(status_.label()).find(helper ? "Helper RF offset" : "No Helper lock")
+                != std::string_view::npos;
+        std::printf("Native blind FSK UI (%s), acquisition at %.2f s, onset %.3f s: %s\n",
+                    fixture, blind.data_acquisition_seconds, blind.data_onset_seconds.value_or(0.),
+                    ok ? "PASS" : "FAIL");
+        return ok;
     }
 };
 
@@ -2100,6 +2243,8 @@ int main(int argc, char** argv) {
     bool profile_selected = false;
     if (argc == 2 && std::string_view(argv[1]) == "--check") return check_capture() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-simulation") return check_simulation() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-blind-fsk") return check_blind_fsk() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-blind-fsk") return measure_blind_fsk() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-cover") return check_noise_cover() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-radio-power") return check_radio_power() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-keyed-cover") return check_keyed_cover() ? 0 : 1;
@@ -2153,7 +2298,8 @@ int main(int argc, char** argv) {
     for (int i = check_ui ? argc : 1; i < argc; ++i) {
         const std::string_view arg{argv[i]};
         if (arg == "--evidence") evidence = true;
-        else if (arg == "--simulate") mode = OperatingMode::Simulate;
+        else if (arg == "--simulate" || arg == "--simulate-blind") mode = OperatingMode::SimulateBlind;
+        else if (arg == "--simulate-configured") mode = OperatingMode::SimulateConfigured;
         else if (arg == "--tx-modeled") {
             mode = OperatingMode::Transmit;
             tx_source = TransmissionSource::ModeledReceiver;
@@ -2179,8 +2325,11 @@ int main(int argc, char** argv) {
         } else if (arg == "--size" && i + 1 < argc && parse_size(argv[++i], width, height)) {
             continue;
         } else {
-            std::fprintf(stderr, "Usage: %s [--check | --check-simulation | --check-cover | --check-radio-power | --check-keyed-cover | --confirm-keyed-cover | --sweep-diffuse-cover | --check-diffuse-cover | --confirm-diffuse-cover | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate] "
+            const bool help = arg == "--help";
+            std::fprintf(help ? stdout : stderr,
+                         "Usage: %s [--help | --check | --check-simulation | --check-cover | --check-radio-power | --check-keyed-cover | --confirm-keyed-cover | --sweep-diffuse-cover | --check-diffuse-cover | --confirm-diffuse-cover | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate | --simulate-blind | --simulate-configured] "
                          "[--profile flat|moderate|stressed|diffuse-moderate|diffuse-disturbed] [--size WIDTHxHEIGHT] [--evidence] "
+                         "[--check-blind-fsk | --measure-blind-fsk] "
                          "[--check-soft-cover | --measure-soft-cover | --confirm-soft-cover | --measure-high-cover"
                          " | --confirm-high-cover | --confirm-disturbed-high-cover]"
                          " [--check-unassisted-link | --measure-unassisted-link | --measure-long-unassisted"
@@ -2191,9 +2340,12 @@ int main(int argc, char** argv) {
                          " | --qualify-wide-unassisted-clock MULTIPLIER]"
                          " [--check-long-fsk-link | --measure-long-fsk-link | --confirm-long-fsk-link | --measure-long-fsk-day"
                          " | --measure-long-fsk-profiles | --measure-long-fsk-slow-profile | --qualify-long-fsk-cutoff"
-                         " | --check-long-capture | --receive-long-fsk PATH OPTIONS]\n",
+                         " | --check-long-capture | --receive-long-fsk PATH OPTIONS]\n"
+                         "  --simulate              Simulation (fastest) with blind FSK acquisition.\n"
+                         "  --simulate-blind        Alias for --simulate.\n"
+                         "  --simulate-configured   Configured-calendar comparison.\n",
                          argv[0]);
-            return 2;
+            return help ? 0 : 2;
         }
     }
     if (!profile_selected && mode == OperatingMode::Transmit) profile = SimulationProfile::Moderate;
@@ -2203,7 +2355,8 @@ int main(int argc, char** argv) {
     window.show();
     if (check_ui) {
         const bool ok = window.check_view();
-        std::printf("Native RX, TX, accelerated replay, transmit power and history controls: %s\n", ok ? "PASS" : "FAIL");
+        std::printf("Native RX, TX, configured and blind replay, transmit power and history controls: %s\n",
+                    ok ? "PASS" : "FAIL");
         return ok ? 0 : 1;
     }
     return Fl::run();

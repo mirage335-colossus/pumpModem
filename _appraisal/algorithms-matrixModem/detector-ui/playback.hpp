@@ -27,14 +27,16 @@ public:
     PlaybackTimeline(double source_duration_seconds,
                      std::size_t source_rows,
                      std::size_t visible_rows = 64,
-                     double row_duration_seconds = 0.0)
+                     double row_duration_seconds = 0.0,
+                     double row_origin_seconds = 0.0)
         : duration_(std::max(0.0, source_duration_seconds)),
           total_rows_(source_rows),
           visible_rows_(std::max<std::size_t>(1, visible_rows)),
+          row_origin_(std::clamp(row_origin_seconds, 0.0, duration_)),
           row_duration_(row_duration_seconds > 0
                             ? row_duration_seconds
                             : source_rows > 0
-                                  ? duration_ / static_cast<double>(source_rows)
+                                  ? (duration_ - row_origin_) / static_cast<double>(source_rows)
                                   : 0.0),
           speed_(PlaybackSpeed::FitToThreeSeconds) {}
 
@@ -76,7 +78,8 @@ public:
 
     std::size_t reached_rows(double now_seconds) const {
         if (total_rows_ == 0 || row_duration_ <= 0) return 0;
-        const double supported = std::floor(source_position(now_seconds) / row_duration_ + 1e-10);
+        const double elapsed = source_position(now_seconds) - row_origin_;
+        const double supported = std::floor(elapsed / row_duration_ + 1e-10);
         return std::min(total_rows_, static_cast<std::size_t>(std::max(0.0, supported)));
     }
 
@@ -126,6 +129,7 @@ private:
     double duration_{};
     std::size_t total_rows_{};
     std::size_t visible_rows_{};
+    double row_origin_{};
     double row_duration_{};
     PlaybackSpeed speed_{};
     double source_position_{};

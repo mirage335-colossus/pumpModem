@@ -8,6 +8,10 @@ find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
 
 add_executable(matrix-detector-mockup
     mockup.cpp
+    blind-data-search.cpp
+    blind-fsk-check.cpp
+    blind-helper.cpp
+    blind-source.cpp
     cover-cancellation.cpp
     cover-observers.cpp
     diffuse-cover-sweep.cpp
@@ -36,6 +40,7 @@ endif()
 enable_testing()
 add_test(NAME matrix-detector-replay COMMAND matrix-detector-mockup --check)
 add_test(NAME matrix-detector-simulation COMMAND matrix-detector-mockup --check-simulation)
+add_test(NAME matrix-detector-blind-fsk COMMAND matrix-detector-mockup --check-blind-fsk)
 add_test(NAME matrix-detector-noise-cover COMMAND matrix-detector-mockup --check-cover)
 add_test(NAME matrix-detector-radio-power COMMAND matrix-detector-mockup --check-radio-power)
 add_test(NAME matrix-detector-keyed-cover COMMAND matrix-detector-mockup --check-keyed-cover)
