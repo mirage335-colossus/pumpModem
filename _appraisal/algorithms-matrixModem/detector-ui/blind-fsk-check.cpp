@@ -3,6 +3,7 @@
 #include "blind-reception.hpp"
 #include "blind-source.hpp"
 #include "helper-beacon.hpp"
+#include "processing-telemetry.hpp"
 #include "../block-reception/long-receiver.hpp"
 
 #include <algorithm>
@@ -280,6 +281,34 @@ bool prefix_receipts_match(const BlindReception& whole, const BlindReception& tr
     });
 }
 
+bool check_processing_assignments(const BlindCapture& capture, const BlindReceiverConfig& config,
+                                  const BlindReception& unmonitored) {
+    ProcessingTelemetry processing;
+    BlindReception measured;
+    if (!receive_blind_fsk(capture.iq, config, measured, nullptr, nullptr, &processing)) return false;
+    processing.finish();
+    const auto snapshot = processing.snapshot();
+    const auto row = [&](ProcessingStage stage) -> const auto& {
+        return snapshot.rows[static_cast<std::size_t>(stage)];
+    };
+    double assigned_seconds = 0.;
+    for (const auto& item : snapshot.rows) assigned_seconds += item.total_seconds;
+    const auto& fft = row(ProcessingStage::Transform);
+    const auto& search = row(ProcessingStage::WordSearch);
+    const bool ok = snapshot.finished && !snapshot.active && assigned_seconds > 0.
+        && assigned_seconds <= snapshot.elapsed_seconds && row(ProcessingStage::Helper).assignments == 1
+        && row(ProcessingStage::Filter).work_units > 0 && fft.assignments > 0 && fft.work_units > 0
+        && search.assignments == fft.assignments && search.work_units > 0 && search.work_units % 1024 == 0
+        && row(ProcessingStage::Fine).assignments >= measured.receipts.size()
+        && row(ProcessingStage::Readout).assignments == 0
+        && measured.first_ordinal == unmonitored.first_ordinal
+        && measured.data_ready_sample == unmonitored.data_ready_sample
+        && measured.data_onset_samples == unmonitored.data_onset_samples
+        && measured.receipts.size() == unmonitored.receipts.size()
+        && prefix_receipts_match(unmonitored, measured, capture.iq.size());
+    return expectation(ok, "processing telemetry", "assignment accounting or same-IQ receipt parity failed");
+}
+
 bool check_eof(const BlindScenario& scenario, const BlindCapture& capture, const BlindReceiverConfig& config,
                const BlindReception& complete, std::string_view name, double quiet_prefix) {
     const auto cut = static_cast<std::size_t>(capture.nominal_end_samples + quiet_prefix * sample_count);
@@ -503,6 +532,7 @@ bool check_blind_fsk() {
                               "cold acquisition did not find the independent Helper, both words, and quiet slots");
     passed &= expectation(complete.assisted_trials > 0 && complete.pilot_apertures > 0, "flat",
                           "known-good Helper did not produce any received phase observations");
+    passed &= check_processing_assignments(capture, config, complete);
 
     auto changed_lead = scenario;
     changed_lead.helper_lead_seconds = .271;

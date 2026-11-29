@@ -10,14 +10,18 @@
 #include "soft-cover-check.hpp"
 #include "unassisted-link-check.hpp"
 #include "long-link-check.hpp"
+#include "processing-telemetry.hpp"
 #include "../block-reception/long-capture.hpp"
+#include "gui/resource_monitor.hpp"
 
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
 #include <FL/Fl_Button.H>
 #include <FL/Fl_Choice.H>
 #include <FL/Fl_Double_Window.H>
+#include <FL/Fl_Group.H>
 #include <FL/Fl_Scrollbar.H>
+#include <FL/Fl_Tabs.H>
 #include <FL/Fl_Text_Buffer.H>
 #include <FL/Fl_Text_Display.H>
 #include <FL/fl_draw.H>
@@ -1091,13 +1095,167 @@ constexpr std::array speeds{PlaybackSpeed::OneFifth, PlaybackSpeed::Normal, Play
 constexpr std::array speed_labels{"0.20×", "1×", "5×", "3 s", "30 s"};
 constexpr int default_speed = 3;
 
+struct ProcessingLabel {
+    const char* stage;
+    const char* route;
+    const char* unit;
+};
+
+constexpr std::array processing_labels{
+    ProcessingLabel{"Waveform and channel", "CPU simulation", "trace(s)"},
+    ProcessingLabel{"Helper survey", "CPU FFT / fit", "fit(s)"},
+    ProcessingLabel{"Input filtering", "CPU FFT filter", "samples"},
+    ProcessingLabel{"Coarse projections", "CPU FFT / scale", "apertures"},
+    ProcessingLabel{"Keyed word search", "CPU energy gather", "scores"},
+    ProcessingLabel{"Fine DATA search", "CPU refine / score", "fine passes"},
+    ProcessingLabel{"Diagnostics", "CPU reports", "passes"},
+};
+static_assert(processing_labels.size() == static_cast<std::size_t>(ProcessingStage::Count));
+
+std::string processing_text(const ProcessingSnapshot& run, bool failed,
+                            const datapump::gui::ResourceSample* live) {
+    std::string result = format("%s | Wall time %.3f s\n",
+        run.finished ? (failed ? "Incomplete run" : "Completed run") : "Computing", run.elapsed_seconds);
+    if (run.process_cpu_seconds && run.cpu_capacity && *run.cpu_capacity > 0. && run.elapsed_seconds > 0.) {
+        result += format("Run process CPU %.3f s | %.1f%% of %.2f effective CPUs\n", *run.process_cpu_seconds,
+            100. * *run.process_cpu_seconds / (run.elapsed_seconds * *run.cpu_capacity), *run.cpu_capacity);
+    } else {
+        result += "Run process CPU unavailable\n";
+    }
+    if (live && live->cpu_busy_percent && live->cpu_capacity) {
+        result += format("Current process CPU %.1f%% of %.2f effective CPUs | OS sample\n",
+            *live->cpu_busy_percent, *live->cpu_capacity);
+    } else {
+        result += "Current process CPU awaiting a usable OS sample\n";
+    }
+    result += "GPU device busy now (all applications)\n";
+    if (live && !live->gpus.empty()) {
+        for (const auto& gpu : live->gpus) {
+            const bool amd = gpu.vendor == datapump::gui::GpuVendor::amd;
+            result += format("  %s %u (%s) | ", amd ? "AMD card" : "NVIDIA device", gpu.index,
+                amd ? "DRM sysfs" : "NVML");
+            result += gpu.busy_percent ? format("%u%% busy\n", *gpu.busy_percent)
+                                       : "busy counter unavailable\n";
+        }
+    } else {
+        result += "  No supported GPU device counters available\n";
+    }
+    result += "\nMatrix GPU assignments 0 | GPU FFT and GPU DFT are unavailable in this receiver.\n"
+              "Work runs inline on the simulation worker. No separate assignment queue is used.\n\n";
+    result += format("%-20s %-18s %-8s %6s %-20s %9s %9s %11s %7s\n",
+        "Stage", "Route", "State", "Calls", "Completed work", "Last ms", "Total ms", "Avg us/unit", "Wall %");
+
+    const auto active = [&](std::size_t index) { return run.active == static_cast<ProcessingStage>(index); };
+    const auto elapsed = [&](std::size_t index) {
+        return run.rows[index].total_seconds + (active(index) ? run.active_seconds : 0.);
+    };
+    std::array<std::size_t, processing_labels.size()> order{};
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        if (active(a) != active(b)) return active(a);
+        return elapsed(a) > elapsed(b);
+    });
+    for (const auto index : order) {
+        const auto& row = run.rows[index];
+        const auto& label = processing_labels[index];
+        if (!row.assignments && !active(index)) continue;
+        const auto work = format("%llu %s", static_cast<unsigned long long>(row.work_units), label.unit);
+        const auto last = row.assignments ? format("%.3f", 1000. * row.last_seconds) : std::string("--");
+        const auto average = row.work_units ? format("%.3f", 1e6 * row.total_seconds / row.work_units) : std::string("--");
+        const double seconds = elapsed(index);
+        result += format("%-20s %-18s %-8s %6llu %-20s %9s %9.3f %11s %7.1f\n", label.stage, label.route,
+            active(index) ? "RUNNING" : (run.finished ? "Done" : "Idle"),
+            static_cast<unsigned long long>(row.assignments), work.c_str(),
+            last.c_str(), 1000. * seconds, average.c_str(),
+            run.elapsed_seconds > 0. ? 100. * seconds / run.elapsed_seconds : 0.);
+    }
+    result += "\nTotal includes time in the active call. Last, average and work count cover finished calls.\n"
+              "Run timings use execution time. The replay speed controls the waterfall only.\n";
+    return result;
+}
+
+constexpr char processing_benchmarks[] =
+    "Archived stage measurements\n"
+    "RTX PRO 6000 Blackwell Server Edition, 13 CPU workers. Times are ms per batch.\n\n"
+    "Transform | 1024 complex samples per aperture, 352 output bins\n"
+    "Apertures / condition              CPU FFT      GPU FFT FP32      GPU DFT FP16\n"
+    " 4,096, isolated                     4.525           0.02042           0.04240\n"
+    "32,768, isolated                    17.962           0.42153           0.34797\n"
+    "32,768, concurrent GPU search       17.998           4.522             4.414\n"
+    "CPU times include evidence upload. GPU input and evidence stay on device.\n\n"
+    "Word search | 16 hypotheses, 2^24 candidates per hypothesis\n"
+    "CPU direct        GPU direct        GPU FP16 matrix        GPU INT8 matrix\n"
+    "    40.463             2.010                  3.280                  4.903\n\n"
+    "These probes use synthetic geometry and separate CPU/GPU transfer conditions.\n"
+    "See the prototype guide for source data and the scope of the comparison.\n";
+
+class ProcessingWindow final : public Fl_Double_Window {
+public:
+    ProcessingWindow()
+        : Fl_Double_Window(1050, 545, "Matrix receiver processing"), tabs_(16, 14, 1018, 472),
+          assignments_(16, 42, 1018, 444, "Assignments"), live_(24, 50, 1002, 428),
+          references_(16, 42, 1018, 444, "Reference timings"), archived_(24, 50, 1002, 428),
+          close_(924, 502, 110, 27, "Close") {
+        color(background);
+        size_range(1050, 545, 1050, 545);
+        tabs_.color(panel);
+        tabs_.selection_color(panel);
+        tabs_.labelcolor(title);
+        for (auto* group : {&assignments_, &references_}) {
+            group->color(panel);
+            group->selection_color(border_color);
+            group->labelcolor(muted);
+        }
+        configure_view(live_, live_buffer_);
+        configure_view(archived_, archived_buffer_);
+        archived_buffer_.text(processing_benchmarks);
+        tabs_.add(references_);
+        add(close_);
+        tabs_.value(&assignments_);
+        references_.hide();
+        tabs_.end();
+        close_.color(panel);
+        close_.labelcolor(title);
+        close_.callback([](Fl_Widget*, void* context) { static_cast<ProcessingWindow*>(context)->hide(); }, this);
+        end();
+        set_non_modal();
+    }
+
+    void refresh(const ProcessingSnapshot& run, bool failed, const datapump::gui::ResourceSample* live) {
+        const auto updated = processing_text(run, failed, live);
+        if (updated == contents_) return;
+        contents_ = updated;
+        live_buffer_.text(contents_.c_str());
+    }
+
+private:
+    static void configure_view(Fl_Text_Display& view, Fl_Text_Buffer& buffer) {
+        view.buffer(buffer);
+        view.textfont(FL_COURIER);
+        view.textsize(13);
+        view.textcolor(title);
+        view.color(panel);
+    }
+
+    Fl_Tabs tabs_;
+    Fl_Group assignments_;
+    Fl_Text_Buffer live_buffer_;
+    Fl_Text_Display live_;
+    Fl_Group references_;
+    Fl_Text_Buffer archived_buffer_;
+    Fl_Text_Display archived_;
+    Fl_Button close_;
+    std::string contents_;
+};
+
 class Mockup final : public Fl_Double_Window {
 public:
     Mockup(int w, int h, int scenario, bool evidence, OperatingMode mode,
            TransmissionSource tx_source, SimulationProfile profile)
         : Fl_Double_Window(w, h, "Matrix FSK detector mockup"),
-          heading_(24, 11, 450, 34, "Matrix FSK detector"),
-          caption_(440, 16, w - 464, 24, "Seeded HF reference  |  6.25 Hz  |  FHSS off"),
+          heading_(24, 11, 304, 34, "Matrix FSK detector"),
+          caption_(462, 16, w - 486, 24, "Seeded HF reference  |  6.25 Hz  |  FHSS off"),
+          processing_(341, 13, 109, 27, "Processing..."),
           mode_(24, 65, 215, 27, "Operating mode"),
           cases_(253, 65, 205, 27, "RX fixture"),
           power_(253, 65, 130, 27, "TX power..."),
@@ -1135,7 +1293,7 @@ public:
             choice->selection_color(border_color);
             choice->callback(handle_control, this);
         }
-        for (auto* button : {&power_, &power_results_, &edit_, &play_, &follow_}) {
+        for (auto* button : {&processing_, &power_, &power_results_, &edit_, &play_, &follow_}) {
             button->color(panel);
             button->labelcolor(title);
             button->labelsize(13);
@@ -1167,6 +1325,7 @@ public:
         tx_source_.tooltip("Full output monitors the emitted waveform with seeded reference noise. Both transmit views advance once at 1×.");
         power_.tooltip("Set the calibrated radio and FSK power, optional Helper beacon, and cover power.");
         power_results_.tooltip("Available after replay. Inspect transmit power and the modeled radio PEP with Helper off.");
+        processing_.tooltip("Inspect measured work assignments, live CPU and GPU utilization, and reference timings.");
         speed_.tooltip("3 s and 30 s fit the complete simulation, including decision receipts. Changing speed keeps the current source time.");
         history_.tooltip("Scroll source-time rows. Manual scrolling suspends automatic following.");
         mode_.value(static_cast<int>(mode));
@@ -1186,6 +1345,7 @@ public:
 
     ~Mockup() override {
         Fl::remove_timeout(tick, this);
+        resource_monitor_.stop();
     }
 
     void resize(int x, int y, int w, int h) override {
@@ -1387,10 +1547,12 @@ private:
         Trace trace;
         std::string error;
         std::atomic<bool> done{};
+        std::shared_ptr<ProcessingTelemetry> processing;
         std::jthread thread;
     };
 
     Fl_Box heading_, caption_;
+    Fl_Button processing_;
     Fl_Choice mode_, cases_;
     Fl_Button power_, power_results_;
     Fl_Choice tx_source_, channel_;
@@ -1405,6 +1567,10 @@ private:
     std::optional<PlaybackTimeline> timeline_;
     std::optional<double> transmit_started_at_;
     std::unique_ptr<TraceJob> job_;
+    std::shared_ptr<ProcessingTelemetry> processing_run_;
+    datapump::gui::ResourceMonitor resource_monitor_;
+    std::unique_ptr<ProcessingWindow> processing_window_;
+    double last_processing_refresh_{};
     std::string error_;
     std::optional<SimulationSettings> custom_channel_;
     SimulationProfile custom_base_{SimulationProfile::Moderate};
@@ -1443,13 +1609,37 @@ private:
         const double now = clock_seconds();
         if (app.job_) app.finish_trace(now);
         else if (app.timeline_ && app.playing_last_tick_) app.sync(now);
+        app.refresh_processing(now);
         Fl::repeat_timeout(tick_interval, tick, context);
     }
 
     bool playing_last_tick_{};
 
+    void refresh_processing(double now, bool force = false) {
+        if (!processing_window_ || !processing_window_->shown() || !processing_run_) return;
+        if (!force && now - last_processing_refresh_ < .25) return;
+        last_processing_refresh_ = now;
+        const auto history = resource_monitor_.history();
+        const auto* live = history && !history->samples.empty() ? &history->samples.back() : nullptr;
+        processing_window_->refresh(processing_run_->snapshot(), !error_.empty(), live);
+    }
+
+    void show_processing() {
+        if (!processing_window_) {
+            processing_window_ = std::make_unique<ProcessingWindow>();
+            processing_window_->position(x() + 28, y() + 50);
+        }
+        resource_monitor_.start();
+        processing_window_->show();
+        refresh_processing(clock_seconds(), true);
+    }
+
     static void handle_control(Fl_Widget* widget, void* context) {
         auto& app = *static_cast<Mockup*>(context);
+        if (widget == &app.processing_) {
+            app.show_processing();
+            return;
+        }
         if (widget == &app.edit_) {
             const bool full = app.operating_mode() == OperatingMode::Transmit
                 && app.tx_source_.value() == static_cast<int>(TransmissionSource::FullOutput);
@@ -1518,10 +1708,12 @@ private:
         planes_.value(static_cast<int>(DetectorPlane::Joint));
         tracks_.value(0);
         phases_.value(0);
+        processing_run_ = std::make_shared<ProcessingTelemetry>();
 
         if (mode == OperatingMode::Receive) {
-            if (!capture(scenarios[cases_.value()], snapshot_, &error_) && error_.empty())
+            if (!capture(scenarios[cases_.value()], snapshot_, &error_, processing_run_.get()) && error_.empty())
                 error_ = "No native snapshot was returned.";
+            processing_run_->finish();
             canvas_.show_snapshot(snapshot_);
             std::string source = snapshot_.has_input
                 ? format("Observed fixture  |  Generated IQ seed 0x%llx  |  Ordinal %llu",
@@ -1549,18 +1741,22 @@ private:
             if (blind) channel_.tooltip("Select the simulated channel. FSK estimates its timing from the capture. An optional Helper supplies frequency and phase evidence.");
             job_ = std::make_unique<TraceJob>();
             auto* job = job_.get();
+            job->processing = processing_run_;
             job->thread = std::jthread([job, source, profile, settings, blind] {
                 try {
-                    const bool success = blind ? simulate_blind_fsk(profile, settings, job->trace, &job->error)
-                                               : simulate(source, profile, settings, job->trace, &job->error);
+                    const bool success = blind
+                        ? simulate_blind_fsk(profile, settings, job->trace, &job->error, job->processing.get())
+                        : simulate(source, profile, settings, job->trace, &job->error, nullptr, job->processing.get());
                     if (!success && job->error.empty())
                         job->error = "The native simulation returned no trace.";
                 } catch (const std::exception& e) {
                     job->error = e.what();
                 }
+                job->processing->finish();
                 job->done.store(true, std::memory_order_release);
             });
         }
+        refresh_processing(clock_seconds(), true);
         update_controls(nullptr);
     }
 
@@ -1723,7 +1919,13 @@ private:
         blind_radio_power_.cover_mode = helper ? CoverPowerMode::Off : CoverPowerMode::Absolute;
         blind_radio_power_.cover_value = helper ? 0. : .5;
         mode_.value(static_cast<int>(OperatingMode::SimulateBlind));
+        const auto previous_processing = processing_run_;
         mode_.do_callback();
+        bool processing_ok = job_ && processing_.active() && processing_run_ != previous_processing;
+        if (!helper) {
+            processing_.do_callback();
+            processing_ok &= processing_window_ && processing_window_->shown();
+        }
         if (!wait_for_trace(30.) || !trace_.blind) {
             std::fprintf(stderr, "Native blind FSK UI (%s) did not load: %s\n", fixture,
                          error_.empty() ? "replay trace unavailable" : error_.c_str());
@@ -1738,9 +1940,26 @@ private:
             && bool(trace_.radio_drive) == !helper && !power_results_.active()
             && bool(power_results_.visible()) == !helper;
         constexpr double replay_epoch = 100.;
+        const auto recorded = processing_run_->snapshot();
         timeline_->restart(replay_epoch);
         timeline_->set_speed(PlaybackSpeed::Normal, replay_epoch);
         sync(replay_epoch);
+        const auto at_normal_speed = processing_run_->snapshot();
+        const auto& transforms = recorded.rows[static_cast<std::size_t>(ProcessingStage::Transform)];
+        const auto& search = recorded.rows[static_cast<std::size_t>(ProcessingStage::WordSearch)];
+        processing_ok &= recorded.finished && !recorded.active && recorded.elapsed_seconds > 0.
+            && transforms.assignments > 0 && transforms.work_units > transforms.assignments
+            && search.assignments == transforms.assignments && search.work_units > transforms.work_units
+            && recorded.elapsed_seconds == at_normal_speed.elapsed_seconds
+            && search.total_seconds == at_normal_speed.rows[static_cast<std::size_t>(ProcessingStage::WordSearch)].total_seconds;
+        ok &= processing_ok;
+        if (!helper) {
+            refresh_processing(clock_seconds(), true);
+            if (processing_window_) processing_window_->hide();
+            std::printf("Native Processing monitor, %llu FFT apertures and %llu word scores: %s\n",
+                static_cast<unsigned long long>(transforms.work_units), static_cast<unsigned long long>(search.work_units),
+                processing_ok ? "PASS" : "FAIL");
+        }
         ok &= std::string_view(status_.label()) == "Searching for FSK timing"
             && !canvas_.score_available() && !history_.active();
         const auto completed = std::any_of(trace_.blocks.begin(), trace_.blocks.end(), [](const auto& block) {

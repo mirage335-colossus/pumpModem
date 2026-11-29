@@ -319,6 +319,17 @@ no live backlog to report. The FSK complete-service contract includes
 preparation, unsuccessful searches, decisions, and two scored quiet blocks.
 [Complete-work and backlog evidence](../../_appraisal/algorithms-matrixModem/block-reception/README.md#receiver-qualification-requirements)
 
+Timing by backend makes it possible to identify which stage benefits from an
+assignment change. Record work at the same geometry and through completion,
+including transfers when the stage needs them. In the retained synthetic
+transform benchmark, the relative cost of cuFFT and matrix DFT changes with
+batch size and concurrent search. Device busy time can include any workload
+on the device, while Matrix assignment time identifies work performed for the
+receiver. NVML and amdgpu also define device busy differently. Display the
+counter source and the receiver's completed work beside its actual wall
+time. The native Processing view retains computed assignments during replay
+and keeps live device samples on the host clock. [Reference measurements and interpretation](../../_appraisal/algorithms-matrixModem/detector-ui/README.md#processing-assignments-and-utilization) · [NVIDIA utilization definition](https://docs.nvidia.com/deploy/nvml-api/620/api/structnvmlUtilization__t.html) · [Linux amdgpu utilization definition](https://docs.kernel.org/gpu/amdgpu/thermal.html#busy-percent)
+
 ## Prototype controls and layout
 
 The implementation target should be an executable native FLTK view fed by

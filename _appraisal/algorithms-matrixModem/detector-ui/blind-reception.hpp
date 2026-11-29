@@ -52,8 +52,9 @@ struct BlindReception {
 // The receiver takes only measured composite IQ and local public settings.
 // Capture exhaustion and failure to acquire are ordinary receiver outcomes.
 bool receive_blind_fsk(std::span<const IqSample>, const BlindReceiverConfig&, BlindReception&,
-                       Trace* display = nullptr, std::string* error = nullptr);
+                       Trace* display = nullptr, std::string* error = nullptr, ProcessingTelemetry* processing = nullptr);
 
-bool simulate_blind_fsk(SimulationProfile, const SimulationSettings&, Trace&, std::string* error = nullptr);
+bool simulate_blind_fsk(SimulationProfile, const SimulationSettings&, Trace&, std::string* error = nullptr,
+                        ProcessingTelemetry* processing = nullptr);
 
 } // namespace matrix_detector_mockup

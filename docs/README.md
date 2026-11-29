@@ -27,6 +27,9 @@ and [native controls and checks](../_appraisal/algorithms-matrixModem/detector-u
 The [realistic simulation requirements](../_appraisal/matrixModem-FSK.md#realistic-simulation-and-qualification)
 link to the [bounded blind-capture results](../_appraisal/algorithms-matrixModem/detector-ui/blind-fsk-check.md#local-release-results)
 and [long-duration evidence](../_appraisal/algorithms-matrixModem/detector-ui/long-link-check.md).
+The [processing view](../_appraisal/algorithms-matrixModem/detector-ui/README.md#processing-assignments-and-utilization)
+shows native assignment time and live resource counters. Its reference timings
+document the archived CPU and GPU strategy measurements.
 The [receiver design review](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
 links decisions to measurements, calculations and known limits. The
 [coding-gain and rate study](../_ref/algorithms-matrixModem/fsk-coding-gain.md)

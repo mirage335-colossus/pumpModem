@@ -16,6 +16,8 @@
 
 namespace matrix_detector_mockup {
 
+class ProcessingTelemetry;
+
 inline constexpr std::size_t tone_count = 64;
 inline constexpr std::size_t position_count = 352;
 inline constexpr std::size_t grid_size = tone_count * position_count;
@@ -181,7 +183,8 @@ struct Snapshot {
 // Runs one deterministic, bounded native-reference scenario. It does not open
 // audio devices or start a streaming receiver. Missing input has no spectral or
 // phase validity flags set.
-bool capture(Scenario scenario, Snapshot& snapshot, std::string* error = nullptr);
+bool capture(Scenario scenario, Snapshot& snapshot, std::string* error = nullptr,
+             ProcessingTelemetry* processing = nullptr);
 bool check_analytic_sampling();
 
 struct TraceBlock {
@@ -319,7 +322,7 @@ bool check_unassisted_arrival();
 bool check_unassisted_clock();
 bool simulate(TransmissionSource source, SimulationProfile profile,
               const SimulationSettings& settings, Trace& trace, std::string* error = nullptr,
-              const CoverRecoveryFixture* fixture = nullptr);
+              const CoverRecoveryFixture* fixture = nullptr, ProcessingTelemetry* processing = nullptr);
 #else
 bool simulate(TransmissionSource source, SimulationProfile profile,
               const SimulationSettings& settings, Trace& trace,

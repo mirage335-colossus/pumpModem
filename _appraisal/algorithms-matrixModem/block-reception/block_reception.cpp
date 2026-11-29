@@ -5,6 +5,7 @@
 #include "../detector-ui/blind-data-search.hpp"
 #include "../detector-ui/blind-reception.hpp"
 #include "../detector-ui/blind-source.hpp"
+#include "../detector-ui/processing-telemetry.hpp"
 #include "../detector-ui/diffuse-channel.hpp"
 #include "../detector-ui/helper-beacon.hpp"
 #include "../detector-ui/noise-cover.hpp"
@@ -1673,10 +1674,11 @@ std::size_t blind_filtered_ready(std::size_t end) {
 }
 
 void append_blind_filtered(std::span<const Sample> observed, const RadioCoverBand& band, std::size_t required,
-                           std::vector<Sample>& output) {
+                           std::vector<Sample>& output, ProcessingTelemetry* processing) {
     const auto size = blind_filtered_ready(required) - data_filter_radius;
     const auto prior_size = output.size();
     if (size <= prior_size) return;
+    ProcessingAssignment assignment(processing, ProcessingStage::Filter, size - prior_size);
     output.resize(size);
     std::vector<Sample> aperture(blind_search_group + 2 * data_filter_radius);
     std::array<std::vector<Sample>, 3> none;
@@ -1699,7 +1701,9 @@ BlindToneMap blind_tone_map(const Schedule& schedule) {
 
 struct BlindDataFit { std::size_t start{}; double frequency_hz{}; };
 
-BlindDataFit refine_blind_data(std::span<const Sample> input, const BlindToneMap& map, const BlindDataPeak& peak) {
+BlindDataFit refine_blind_data(std::span<const Sample> input, const BlindToneMap& map, const BlindDataPeak& peak,
+                              ProcessingTelemetry* processing) {
+    ProcessingAssignment assignment(processing, ProcessingStage::Fine);
     const auto left = std::min(blind_grid, peak.start - blind_left_guard);
     const auto first = peak.start - left;
     const auto last = peak.start + blind_grid;
@@ -1853,7 +1857,7 @@ bool check_analytic_sampling() {
     return valid && check_data_isolation();
 }
 
-bool capture(Scenario scenario, Snapshot& snapshot, std::string* error) {
+bool capture(Scenario scenario, Snapshot& snapshot, std::string* error, ProcessingTelemetry* processing) {
     snapshot = {};
     snapshot.scenario = scenario;
     if (scenario == Scenario::Missing) {
@@ -1861,6 +1865,7 @@ bool capture(Scenario scenario, Snapshot& snapshot, std::string* error) {
         return true;
     }
 
+    std::optional<ProcessingAssignment> waveform(std::in_place, processing, ProcessingStage::Waveform);
     constexpr Cutoffs cut{per_tone_cutoff, per_tone_cutoff, coherent_cutoff};
     const int trial_index = scenario == Scenario::CoherentWeak ? 14 : 2;
     Trial trial(0x3ab067, trial_index);
@@ -1893,6 +1898,8 @@ bool capture(Scenario scenario, Snapshot& snapshot, std::string* error) {
         }
     }
 
+    waveform.reset();
+    ProcessingAssignment assignment(processing, ProcessingStage::Fine);
     const FloatPlan plan(nfft);
     ReplayTelemetry replay{&snapshot, {}, {}};
     const auto start = std::chrono::steady_clock::now();
@@ -2004,7 +2011,7 @@ std::complex<double> sample_blind_waveform(std::span<const IqSample> input, doub
 }
 
 bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverConfig& config,
-                       BlindReception& result, Trace* display, std::string* error) {
+                       BlindReception& result, Trace* display, std::string* error, ProcessingTelemetry* processing) {
     const auto started = std::chrono::steady_clock::now();
     result = {};
     if (error) error->clear();
@@ -2029,7 +2036,10 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
         return false;
     }
 
-    result.helper = acquire_blind_helper(observed, config.helper);
+    {
+        ProcessingAssignment assignment(processing, ProcessingStage::Helper);
+        result.helper = acquire_blind_helper(observed, config.helper);
+    }
     const double helper_work = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     const FloatPlan plan(nfft);
     if (display) {
@@ -2105,6 +2115,7 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
         const auto pilot_end = std::min(ready, fit.start + nsamples + pilot_guard);
         const Schedule schedule(ordinal, config.key, 1, geometry->first, geometry->count);
         const auto score = [&](ScoreWorkspace& workspace, bool with_helper) {
+            ProcessingAssignment assignment(processing, ProcessingStage::Fine);
             const auto corrected = [&](std::size_t i) {
                 double t = (double(i) - center) / sample_rate_hz;
                 double frequency = fit.frequency_hz;
@@ -2181,6 +2192,7 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
         result.receipts.push_back(receipt);
 
         if (display) {
+            ProcessingAssignment assignment(processing, ProcessingStage::Readout);
             auto& row = display->blocks.emplace_back();
             row.row_start_seconds = double(fit.start) / sample_rate_hz;
             row.completed_message = receipt.completed;
@@ -2217,9 +2229,9 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
         const auto ready = blind_filtered_ready(end);
         if (ready > observed.size()) break;
         const auto work_started = std::chrono::steady_clock::now();
-        append_blind_filtered(observed, config.band, end, filtered);
+        append_blind_filtered(observed, config.band, end, filtered, processing);
         result.ordinal_trials += maps.size();
-        const auto peak = search_blind_data(filtered, maps, first, last, config.maximum_data_carrier_hz);
+        const auto peak = search_blind_data(filtered, maps, first, last, config.maximum_data_carrier_hz, processing);
         if (peak && (!result.maximum_acquisition_score || peak->score > *result.maximum_acquisition_score))
             result.maximum_acquisition_score = peak->score;
         if (!peak || peak->score < blind_coarse_cutoff) {
@@ -2227,7 +2239,7 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
             continue;
         }
         const auto& map = maps[peak->ordinal_index];
-        const auto fit = refine_blind_data(filtered, map, *peak);
+        const auto fit = refine_blind_data(filtered, map, *peak, processing);
         const auto ordinal = config.lowest_first_ordinal + peak->ordinal_index;
         charge_search(ready, work_started);
         if (!score_slot(0, ordinal, fit, ready, peak->word)) continue;
@@ -2252,14 +2264,14 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
             const auto ready = blind_filtered_ready(end);
             if (ready > observed.size()) break;
             const auto work_started = std::chrono::steady_clock::now();
-            append_blind_filtered(observed, config.band, end, filtered);
+            append_blind_filtered(observed, config.band, end, filtered, processing);
             auto fit = BlindDataFit{expected, track.frequency_hz};
             const auto map = blind_tone_map(Schedule(ordinal, config.key, 1, geometry->first, geometry->count));
             ++result.ordinal_trials;
             const auto candidate = search_blind_data(filtered, std::span(&map, 1), expected, expected,
-                                                     config.maximum_data_carrier_hz);
+                                                     config.maximum_data_carrier_hz, processing);
             if (candidate && candidate->score >= blind_coarse_cutoff)
-                fit = refine_blind_data(filtered, map, *candidate);
+                fit = refine_blind_data(filtered, map, *candidate, processing);
             charge_search(ready, work_started);
             if (!score_slot(slot, ordinal, fit, ready, {})) break;
             track.start = result.receipts.back().word < 0 ? expected : fit.start;
@@ -2270,13 +2282,17 @@ bool receive_blind_fsk(std::span<const IqSample> observed, const BlindReceiverCo
     if (display) {
         display->blind->first_ordinal = result.first_ordinal;
         display->duration_seconds = std::max(display->duration_seconds, last_display_time);
-        if (display->blocks.empty()) show_blind_preview(observed, *display, plan);
+        if (display->blocks.empty()) {
+            ProcessingAssignment assignment(processing, ProcessingStage::Readout);
+            show_blind_preview(observed, *display, plan);
+        }
     }
     result.processing_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     return true;
 }
 
-bool simulate_blind_fsk(SimulationProfile profile, const SimulationSettings& settings, Trace& trace, std::string* error) {
+bool simulate_blind_fsk(SimulationProfile profile, const SimulationSettings& settings, Trace& trace, std::string* error,
+                        ProcessingTelemetry* processing) {
     if (!settings.radio_power || settings.label_copies != 2) {
         if (error) *error = "Blind FSK simulation uses a radio power setting and two label copies.";
         return false;
@@ -2306,12 +2322,15 @@ bool simulate_blind_fsk(SimulationProfile profile, const SimulationSettings& set
     if (scenario.radio.beacon == BeaconMode::WithIdleFsk) scenario.key ^= 0x2bb04336db70f8e3ULL;
 
     BlindCapture capture;
-    if (!render_blind_capture(scenario, capture, error)) return false;
+    {
+        ProcessingAssignment assignment(processing, ProcessingStage::Waveform);
+        if (!render_blind_capture(scenario, capture, error)) return false;
+    }
     Trace rendered;
     rendered.profile = profile;
     rendered.settings = settings;
     BlindReception reception;
-    if (!receive_blind_fsk(capture.iq, receiver, reception, &rendered, error)) return false;
+    if (!receive_blind_fsk(capture.iq, receiver, reception, &rendered, error, processing)) return false;
     rendered.radio_drive = capture.radio_drive;
     rendered.blind->clipped_samples = capture.clip_count;
     rendered.compute_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -2344,7 +2363,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile, Trace& trace
 
 bool simulate(TransmissionSource source, SimulationProfile profile,
               const SimulationSettings& settings, Trace& trace, std::string* error,
-              const CoverRecoveryFixture* fixture) {
+              const CoverRecoveryFixture* fixture, ProcessingTelemetry* processing) {
     trace = {};
     trace.source = source;
     trace.profile = profile;
@@ -2515,6 +2534,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     }
     trace.modeled_source_end_seconds = modeled_endpoint / matrix_detector_mockup::sample_rate_hz;
     const auto wall_start = std::chrono::steady_clock::now();
+    std::optional<ProcessingAssignment> waveform(std::in_place, processing, ProcessingStage::Waveform);
 
     // Keep the whole continuous source and receive stream, including enough
     // delayed-path tail and guard for the final score aperture.
@@ -2718,6 +2738,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         received[i] = static_cast<Sample>(receive_gain * value + thermal);
     }
 
+    waveform.reset();
     trace.noise_floor_bin_dbfs = 10. * (std::log10(variance) - std::log10(double(nfft)));
 
     constexpr Cutoffs cut{per_tone_cutoff, per_tone_cutoff, coherent_cutoff};
@@ -2746,6 +2767,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         covariance.emplace(tone_duration_seconds, frequency_step_hz, width,
                            receiver_delay, positions, lags);
         if (estimate_pilots) {
+            ProcessingAssignment assignment(processing, ProcessingStage::Helper);
             const auto start = std::chrono::steady_clock::now();
             pilot = estimate_helper_pilot_channel(received, pad, receiver_delay, channel.diffuse_doppler_width_hz);
             pilot_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -2763,6 +2785,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     };
     if (shared_band) {
         for (std::size_t block = 0; full_evidence && !soft_enabled && block < active_blocks; ++block) {
+            ProcessingAssignment assignment(processing, ProcessingStage::Readout);
             const Schedule schedule(block, receiver_key, 1, first_position, available_positions);
             const auto input = std::span(received).subspan(block * nsamples, nsamples + 2 * pad);
             const auto unfiltered = admitted_word(score_banks(input, schedule, plan, false, true));
@@ -2774,7 +2797,10 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         }
         // Center the finite filter on these recorded samples. Account for its
         // right support before exposing a receiver receipt in replay time.
-        isolate_radio_data(received, comparison, band, received_helper, local_cover);
+        {
+            ProcessingAssignment assignment(processing, ProcessingStage::Filter, received.size());
+            isolate_radio_data(received, comparison, band, received_helper, local_cover);
+        }
         const double helper_energy = std::accumulate(received_helper.begin(), received_helper.end(), 0.,
             [](double sum, Sample sample) { return sum + std::norm(std::complex<double>(sample)); });
         const double nominal_data_energy = receive_gain * receive_gain * power_plan.fsk_reference_mw * active_samples;
@@ -2782,6 +2808,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
                                                                  : -std::numeric_limits<double>::infinity();
     }
     if (keyed_cover) {
+        ProcessingAssignment assignment(processing, ProcessingStage::Readout);
         auto& report = *trace.radio_power;
         for (int block = 0; block < 2; ++block) {
             const Schedule schedule(block, receiver_key, 1, first_position, available_positions);
@@ -2843,6 +2870,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     auto pending_row = receipts_only ? std::make_unique<TraceBlock>() : nullptr;
     double last_receipt = 0.;
     for (std::size_t block = 0; block < scored_blocks; ++block) {
+        ProcessingAssignment assignment(processing, ProcessingStage::Fine);
         const bool word_pending = (block + 1) % word_blocks != 0;
         auto& row = receipts_only && word_pending ? *pending_row : trace.blocks.emplace_back();
         row.transmitted = block < active_blocks;
@@ -2990,6 +3018,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         row.score_ready_seconds = std::max(last_receipt, support_ready) + search_elapsed + fit_elapsed;
         last_receipt = row.score_ready_seconds;
     }
+    ProcessingAssignment diagnostics(full_evidence && (radio || shaped_source) ? processing : nullptr,
+                                     ProcessingStage::Readout);
     if (radio && !shaped_source) {
         auto& report = *trace.radio_power;
         report.no_cover = report.received;

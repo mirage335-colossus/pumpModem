@@ -191,6 +191,7 @@ phase choices affect presentation only.
 | **TX waterfall source** | Full amplitude output, Modeled receiver (real time) | Active in Transmit preview. The default shows the ideal emitted tones against seeded reference noise. Modeled receiver applies the configured effects. Both views advance once at 1×. |
 | **Channel profile** | Flat, HF moderate, HF stressed, Custom | Active for Simulation and Transmit preview. Custom appears after Edit saves a validated settings copy. Parameter values appear in the source status and detail tooltip. |
 | **TX power…** | FSK only, Beacon only, Beacon + FSK, Beacon + idle FSK. Cover Off, absolute, relative to FSK, or observer-bin target | Simulation only. Set the radio reference, active FSK power and optional transmitted noise. Use W, mW or dBm for FSK and absolute cover. `Power results` becomes available after the first complete replay where results are supported. |
+| **Processing…** | Assignments and reference timings | Inspect CPU stages while simulation runs and retain the completed-run report during replay. Live device counters use the host clock. |
 | **Replay speed** | 0.20×, 1×, 5×, 3 s, 30 s | Simulation only. The default is `3 s`. Fixed-duration options play the whole trace in that duration, including its final receipt. Speed changes preserve current source position. |
 
 The window provides `Pause`/`Play`/`Replay` only for Simulation, plus `Follow`
@@ -603,6 +604,97 @@ active configuration generation visible in the inspector.
 [Original tentative options](../../matrixModem.md)
 · [FSK waveform and receiver specification](../../matrixModem-FSK.md)
 · [Application GUI control contract](../../../docs/gui-contract.md)
+
+## Processing assignments and utilization
+
+Open **Processing…** while a simulation computes or during its replay. The
+nonmodal window keeps the detector view available. Its assignment table ranks
+the stages by measured wall time and identifies the active assignment. Work
+counts describe each native instrumented region. The serial prototype runs
+these assignments inline. A configured-calendar score can combine projection
+and search in one timed region, so its fused time belongs to that region.
+
+| Region | Work unit in the blind simulation |
+| --- | --- |
+| Waveform and channel preparation | Rendered captures |
+| Helper | Pilot surveys and fits |
+| Input filter | Newly filtered sample positions |
+| Coarse projection | 512-sample apertures zero-padded to 1,024 points for FP32 CPU FFT and row power normalization |
+| Word search | Keyed candidate scores across the searched timing, frequency and ordinal grid |
+| Fine acquisition | Timing refinement and block score calls, including the unaided and eligible aided checks |
+| Diagnostic readout | Display preparation passes |
+
+The panel reports completed assignments, work count, last duration, total
+wall time and share of elapsed run time. The total includes the time already
+spent in a running assignment. The last duration and completed work cover
+finished calls. The simulation finishes the report on the compute clock,
+and replay retains it at
+every playback speed. The whole process CPU percentage measures CPU time
+against elapsed time and effective logical-CPU capacity after the available
+affinity and quota limits. The current host samples are separate from the run
+average. Neither the process CPU percentage nor the ranked assignment times
+establish sustained receiver capacity.
+
+The existing native resource sampler polls at about 500 ms. Where available,
+GPU device samples identify NVIDIA NVML or AMD Linux `gpu_busy_percent`.
+These are whole-device readings. The NVIDIA value describes intervals with
+one or more active GPU kernels. The AMD driver reports aggregate activity
+from firmware. Individual counters can be unavailable even when a device is
+visible. This mockup executes Matrix DSP on the CPU. It reports zero Matrix
+GPU assignments independently of the live GPU reading, which can include
+other workloads on the host. [NVIDIA utilization API](https://docs.nvidia.com/deploy/nvml-api/620/api/structnvmlUtilization__t.html) · [Linux amdgpu counters](https://docs.kernel.org/gpu/amdgpu/thermal.html#busy-percent)
+
+### Reference strategy timings
+
+The reference table shows retained synthetic stage experiments, measured on a
+full NVIDIA RTX PRO 6000 Blackwell Server Edition with CUDA 12.8. The transform
+comparison used an AMD EPYC 9355 host with 13 CPU workers. All transform rows
+process 1,024 complex samples per aperture, retain 352 bins and finish the
+byte-evidence step. The CPU FFT stages evidence on the host and uploads it.
+The GPU routes use resident inputs and produce evidence on the device. Times
+are milliseconds per completed batch under each recorded boundary.
+
+| Apertures per batch | Concurrent work | FP32 CPU FFT | FP32 GPU FFT | FP16 GPU matrix DFT |
+| ---: | --- | ---: | ---: | ---: |
+| 4,096 | None | 4.525 | 0.02042 | 0.04240 |
+| 32,768 | None | 17.962 | 0.42153 | 0.34797 |
+| 32,768 | Direct CUDA word search | 17.998 | 4.522 | 4.414 |
+
+The separate scheduling experiment on an AMD EPYC 9335 host with 13 CPU
+workers timed portions of 16 hypotheses with `2^24` candidates each. In its
+dwell-heavy case, learned times per decode portion were **40.463 ms CPU
+direct**, **2.010 ms CUDA direct**, **3.280 ms GPU FP16 matrix** and **4.903 ms
+GPU INT8 matrix**. Route selection counts differed. These archived measurements
+describe their synthetic workload sizes and transfer boundaries. The native
+mockup has its own acquisition geometry, word count and complete work.
+[Benchmark implementation and provenance](../fsk-lattice/README.md#gpu-run) · [Transform batches](../fsk-lattice/results/gpu/chunks.out) · [Concurrent search](../fsk-lattice/results/gpu/contend.out) · [Decode scheduling](../fsk-lattice/results/gpu/schedule.out)
+
+### Local processing checks
+
+The native blind receiver check uses identical IQ with and without the timing
+sink and requires identical DATA, scored absence, sample support and completion
+receipts. The GUI check opens Processing before the worker finishes, sees the
+completed aperture and word counts, and checks that switching the replay speed
+preserves the recorded timings. On the local Release executable with SHA-256
+`08b608d04af6728917f171ae86d95198f26646d2d99a1867cc43ff50f7e63049`, the Xvfb
+GUI check passed with 1,831 coarse apertures and 6,855,680 keyed scores. Both
+tabs were also checked through the normal controls. One displayed AMD DRM
+device sample read 27% busy, with zero Matrix GPU assignments.
+
+An abbreviated November 29, 2026 comparison repeated one fixed, 71.68 s flat
+capture and one fixed noise-only capture on a Ryzen 5 PRO 5650U with 12 effective
+logical CPUs. The flat 26 dB block `E/N₀` fixture used ordinal 3, seed
+`0x221318991cabccf7`, and arrival at 6 s plus a quarter sample. Three active and
+two noise-only pairs alternated the order of the
+instrumented and uninstrumented receives after a warmup. Source generation and
+GUI display were outside the timed boundary. All receipts agreed. On the noise
+record, the monitored whole receive took 1.54–1.64 s elapsed. The 53,248,000
+keyed scores took 1.31–1.40 s, and 8,564 coarse FFT apertures with normalization
+took 0.21–0.22 s. Paired process CPU ratios for monitor on/off varied from
+1.01–1.14 for active DATA and 0.79–0.95 for noise only. Disjoint background
+activity and frequency changes are uncontrolled in these short samples. The
+comparison establishes receipt parity and identifies the dominant work, while
+leaving a precise instrumentation-overhead estimate open.
 
 ## Search service and native handoff
 

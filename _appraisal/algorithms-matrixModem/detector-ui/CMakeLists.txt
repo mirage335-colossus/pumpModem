@@ -20,6 +20,7 @@ add_executable(matrix-detector-mockup
     long-link-check.cpp
     helper-beacon.cpp
     noise-cover.cpp
+    processing-telemetry.cpp
     radio-drive.cpp
     ../block-reception/block_reception.cpp
     ../block-reception/long-capture.cpp
@@ -29,13 +30,15 @@ add_executable(matrix-detector-mockup
     "${repo_root}/src/helper_metadata.cpp"
     "${repo_root}/src/crypto.cpp"
     "${repo_root}/src/serpent.cpp"
+    "${repo_root}/src/execution_resources.cpp"
+    "${repo_root}/src/gui/resource_monitor.cpp"
     "${repo_root}/src/execution.cpp")
 target_compile_features(matrix-detector-mockup PRIVATE cxx_std_20)
 target_compile_definitions(matrix-detector-mockup PRIVATE MATRIX_DETECTOR_MOCKUP)
 target_include_directories(matrix-detector-mockup PRIVATE "${repo_root}/include" "${repo_root}/src")
-target_link_libraries(matrix-detector-mockup PRIVATE fltk::fltk Threads::Threads OpenSSL::Crypto)
+target_link_libraries(matrix-detector-mockup PRIVATE fltk::fltk Threads::Threads OpenSSL::Crypto ${CMAKE_DL_LIBS})
 if(WIN32)
-    target_link_libraries(matrix-detector-mockup PRIVATE bcrypt advapi32)
+    target_link_libraries(matrix-detector-mockup PRIVATE bcrypt advapi32 psapi)
 endif()
 
 enable_testing()

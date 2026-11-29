@@ -291,6 +291,7 @@ During reception and modeled transmission, display the strongest supported recei
 | Receiver evidence and phase | Inspect the native projection, energy/coherent evidence and phase actually used by the detector. Manual choices identify the evaluated strategy. |
 | Channel and search settings | Configure noise, oscillators, clock uncertainty, delay/Doppler spread and search margins. Keep injected truth out of receiver inputs. |
 | Power, beacon and cover | Expose the component references and optional controls defined above, including Helper lead, absolute FSK and noise power, and the required PEP and calibrated drive with Helper off. |
+| Processing | Provide a live view of the busiest assignments and CPU and GPU utilization, with the completed run retained during simulation replay. |
 | Replay speed | `0.20×`, `1×`, `5×`, `3 s`, `30 s`. The duration choices play the whole completed simulation in that wall-clock time. Default to `3 s`. |
 | Replay transport and history | Pause, Play, Replay, Follow and a vertical scrollbar, preferably on the left, for reviewing the waterfall. |
 
@@ -336,6 +337,14 @@ flowchart TD
 ```
 
 Choose one qualified transform route for each batch and one scoring route for each portion of its branch. The lower matrix DFT searches residual frequency using each candidate's tone sums. Its input comes from the upper transform and the gather. Reuse the gather over compatible hypotheses. Recompute or correct the projection when the timing hypothesis moves the sample boundaries. Qualify each route for its geometry, arithmetic and decision rule. [Route and reuse details](../_ref/algorithms-matrixModem/fsk-design-study.md#13-computation-and-simulation)
+
+### Assignment timings and utilization
+
+Enumerate the strategies for the few processing stages that dominate receiver time. Include CPU FFT, GPU FFT and GPU matrix DFT where they solve the same transform work. For each measured route, identify the device, arithmetic, batch geometry, completed work and wall time per comparable work unit. Count preparation, transfers and reduction where the assignment requires them. Record queue wait separately from execution when the scheduler has a queue. GPU execution timing ends when the assigned work completes. Identify unsupported and unmeasured routes explicitly.
+
+Provide a top-like view of active work and the stages ranked by measured wall time. Report recent and cumulative execution time and completed assignments by route. Compute process CPU utilization as `100 × process CPU time / (elapsed wall time × effective logical-CPU capacity)`. The software worker limit is a separate quantity. Show GPU device utilization from the available driver counters and attribute receiver work separately to the device that executed it. State the sampling interval or counter scope. Stage wall times may overlap on a concurrent backend.
+
+Retain the measured assignment report at the end of a simulation. Replay speed controls source-time playback and leaves the compute-clock measurements intact. Show current device samples separately from the retained run. Archive reference-route measurements with their workload, transfer boundaries and provenance. Route selection requires comparable completed receiver work, consistent coverage and full-stream service evidence. [Processing view and reference timings](algorithms-matrixModem/detector-ui/README.md#processing-assignments-and-utilization)
 
 ### How work is rebalanced
 

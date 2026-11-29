@@ -1,5 +1,6 @@
 #include "blind-data-search.hpp"
 
+#include "processing-telemetry.hpp"
 #include "replay.hpp"
 #include "search_fft.hpp"
 
@@ -88,7 +89,7 @@ void bound_row_energy(std::span<PowerRow> power, std::span<const std::size_t> da
 std::optional<BlindDataPeak> search_blind_data(std::span<const IqSample> iq,
                                                std::span<const BlindToneMap> maps,
                                                std::size_t first, std::size_t last,
-                                               double maximum_cfo_hz) {
+                                               double maximum_cfo_hz, ProcessingTelemetry* processing) {
     if (maps.empty() || maps.size() > std::numeric_limits<unsigned>::max() || iq.size() < sample_count ||
         first > last || last > iq.size() - sample_count || !std::isfinite(maximum_cfo_hz) ||
         maximum_cfo_hz < 0. || maximum_cfo_hz >= sample_rate_hz / 2.) return {};
@@ -120,14 +121,20 @@ std::optional<BlindDataPeak> search_blind_data(std::span<const IqSample> iq,
 
     const auto start_count = (last - first) / timing_step + 1;
     const auto row_count = start_count + (tone_count - 1) * rows_per_tone;
-    const FloatPlan plan(transform_size);
-    std::vector<PowerRow> power(row_count);
-    for (std::size_t row = 0; row < row_count; ++row) {
-        power[row] = data_row_power(iq.subspan(first + row * timing_step).first<fft_size>(), plan, native_data_bins);
+    std::vector<PowerRow> power;
+    {
+        ProcessingAssignment assignment(processing, ProcessingStage::Transform, row_count);
+        const FloatPlan plan(transform_size);
+        power.resize(row_count);
+        for (std::size_t row = 0; row < row_count; ++row) {
+            power[row] = data_row_power(iq.subspan(first + row * timing_step).first<fft_size>(), plan, native_data_bins);
+        }
+        compensate_persistent_energy(power, data_bins);
+        bound_row_energy(power, data_bins);
     }
-    compensate_persistent_energy(power, data_bins);
-    bound_row_energy(power, data_bins);
 
+    const auto candidate_count = std::uint64_t(start_count) * maps.size() * (radius + highest_shift + 1) * word_count;
+    ProcessingAssignment assignment(processing, ProcessingStage::WordSearch, candidate_count);
     BlindDataPeak best{.score = -std::numeric_limits<double>::infinity()};
     double best_uncapped = 0.;
     for (std::size_t start = 0; start < start_count; ++start) {
