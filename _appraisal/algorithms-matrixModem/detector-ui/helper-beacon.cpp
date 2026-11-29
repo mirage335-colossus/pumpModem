@@ -23,6 +23,7 @@ constexpr unsigned generator_rate_hz = 2 * sample_rate_hz;
 constexpr double center_hz = first_frequency_hz + frequency_step_hz * (position_count / 2);
 constexpr double tau = 2. * std::numbers::pi;
 constexpr std::size_t nominal_burst_samples = 2 * sample_count;
+constexpr std::size_t maximum_burst_samples = 4 * sample_count;
 
 struct UnitBeacon {
     std::vector<Sample> pilots, auxiliary;
@@ -202,7 +203,7 @@ bool make_helper_beacon(std::span<const IqSample> base, const RadioPowerPlan& pl
         if (error) *error = message;
         return false;
     };
-    if (base.empty() || base.size() > nominal_burst_samples ||
+    if (base.empty() || base.size() > maximum_burst_samples ||
         !std::isfinite(plan.full_output_mw) || !(plan.full_output_mw > 0.) ||
         !std::isfinite(plan.pilot_reference_mw) || plan.pilot_reference_mw < 0. ||
         !std::isfinite(plan.auxiliary_straight_mw) || plan.auxiliary_straight_mw < 0.) {

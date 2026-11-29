@@ -172,11 +172,12 @@ their tone filters. For example WSPR gives −31 dB in 2,500 Hz at a
 110.6 s duration, equivalent to about +3 dB-Hz and 23.4 dB of received
 message energy over noise. FT8's 50% decode measurements in the published
 0.5 Hz/1 ms and 1 Hz/2 ms channels were −18.8 and −18.6 dB in 2,500 Hz
-with 12.64 s active time, or about 25.2 and 25.4 dB message E/N₀.
+with 12.64 s active time, or about 26.2 and 26.4 dB message E/N₀.
 Those messages, codes, synchronization and success criteria differ
 from the ten-bit Matrix experiment.
 [WSJT-X developers' mode summary](https://wsjt.sourceforge.io/wsjtx-main_en.html#_summary) ·
 [Franke, Somerville and Taylor, 2020, Table 6](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf)
+· [Receiver improvements and equivalent measurements](fsk-soft-combining.md)
 
 An LPI advantage measured in dB requires an observer, a false-alarm and
 miss criterion, channel and observation time. A simple illustration

@@ -11,6 +11,7 @@ add_executable(matrix-detector-mockup
     cover-cancellation.cpp
     cover-observers.cpp
     diffuse-cover-sweep.cpp
+    soft-cover-check.cpp
     helper-beacon.cpp
     noise-cover.cpp
     ../block-reception/block_reception.cpp
@@ -35,6 +36,7 @@ add_test(NAME matrix-detector-noise-cover COMMAND matrix-detector-mockup --check
 add_test(NAME matrix-detector-radio-power COMMAND matrix-detector-mockup --check-radio-power)
 add_test(NAME matrix-detector-keyed-cover COMMAND matrix-detector-mockup --check-keyed-cover)
 add_test(NAME matrix-detector-diffuse-cover COMMAND matrix-detector-mockup --check-diffuse-cover)
+add_test(NAME matrix-detector-soft-cover COMMAND matrix-detector-mockup --check-soft-cover)
 add_executable(matrix-playback-check playback-check.cpp)
 target_compile_features(matrix-playback-check PRIVATE cxx_std_20)
 add_test(NAME matrix-playback-timeline COMMAND matrix-playback-check)

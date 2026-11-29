@@ -51,10 +51,11 @@ while the plot has keyboard focus.
 `Operating mode` selects `Receive fixture`, `Transmit preview`, or `Simulation
 (fastest)`. Receive fixture runs one deterministic input and search, selected
 with the `RX fixture` dropdown. Transmit preview and Simulation use a bounded
-continuous native trace. It contains two transmitted 10.24 s blocks followed
-by scored quiet blocks. The trace adds enough quiet blocks to include the
-configured delayed path tail and two scored quiet observations, within a
-four-to-seven-block bound. Simulation computes the bounded, complete trace on
+continuous native trace. With two copies it contains two transmitted
+10.24 s words followed by scored quiet words. With four or eight copies
+it emits one longer word. The trace covers the configured delayed path tail
+and allows two full scored quiet observations at the same word length, within
+a 16-block bound. Simulation computes the bounded, complete trace on
 a native worker at full CPU speed. Playback speed controls only its display
 clock.
 
@@ -108,11 +109,31 @@ the selected profile with fields for nominal block E/N₀, receiver-noise
 reference in dBFS/bin, oscillator offset and drift, arrival adjustment in ms,
 sample-clock error in ppm, delayed-ray excess delay and the profile's
 Doppler separation or diffuse width. It also offers `Receiver strategy`
-with `Automatic`, `Tone energy`, and `Joint (energy first)` in modeled runs.
-Automatic favors tone energy in the tested 128-position diffuse profiles
-at 26 dB nominal block E/N₀ and zero oscillator and clock offsets. It retains
-the joint rule elsewhere. Joint can admit a word on coherent evidence if
-the energy branch stays below cutoff.
+with `Automatic`, `Tone energy`, `Joint (energy first)`, and `Soft combining`
+in modeled runs. Joint can admit a word on coherent evidence if the energy
+branch stays below cutoff. Soft combining uses actual float FFT observations,
+then chooses the available pilot-informed, phase-stable, or bounded statistical
+route and retains diagonal energy. Pilot-assisted operation currently assumes
+an aligned configured epoch, nominal sample clock and configured two-path
+delay. Its phase weighting uses the measured full-band pilot samples.
+Automatic uses the soft receiver for the nominal 128-position diffuse
+Helper profiles and extended words. The legacy strategies remain
+selectable on two-copy words.
+
+`Label copies` offers 2, 4, and 8 for Automatic or Soft combining. The
+160 ms tone dwell and FSK power stay fixed. Four and eight copies carry one
+word across 20.48 and 40.96 s with successive keyed ordinals. The receiver
+keeps evidence for all 1,024 candidates until the complete scheduled word.
+Earlier 10.24 s portions show their input and a pending word, and neither
+admit DATA nor count toward closure. Final soft receipts show the actual
+projection at their selected aperture. On a phase-combined decision the
+inspector shows the applied tone phases from that portion and the sum over
+the entire word. Full amplitude TX retains the selected airtime and shows
+the emitted tones over the modeled reference floor. Typed offsets are part
+of the receiver experiment's explicit model. They do not imply autonomous
+Helper delay acquisition.
+[Fixed-power native sensitivity results](../block-reception/airtime-sensitivity.md)
+· [Soft-combining research](../../../_ref/algorithms-matrixModem/fsk-soft-combining.md)
 Save validates the complete settings snapshot. Invalid values leave it
 unchanged. In Full amplitude output, only the noise-reference field is enabled
 and used; channel-effect fields remain visible but disabled. The emitted
@@ -542,10 +563,20 @@ ctest --test-dir /tmp/matrix-detector-ui-build --output-on-failure
 xvfb-run -a /tmp/matrix-detector-ui-build/matrix-detector-mockup --check-ui
 ```
 
-The updated Release prototype passed all seven CTest groups and the native
-Xvfb mode and replay check. At 960×740 the dialog checks exercised the
-receiver strategy, diffuse width validation, disabled controls in full
-output, and selecting the −7.5 dB cover preset.
+The new sensitivity measurements exercise the same native soft scorer.
+`--check-soft-cover` verifies configured word receipts, pilot availability
+and fallback, and quiet closure. The longer `--measure-soft-cover`
+comparison independently calibrates the selected branches in whole
+beacon-only records and reports the active prototype cutoffs separately.
+[Soft receiver with emitted Helper and cover](soft-cover-check.md)
+· [Fixed-power sensitivity and matched listening-time calibration](../block-reception/airtime-sensitivity.md)
+
+The updated Release prototype passed all eight CTest groups and the native
+Xvfb mode and replay check. Checks cover the pending and final soft word
+receipts, actual phase and FFT telemetry, extended full-amplitude TX and
+scored quiet closure. The earlier 960×740 dialog checks covered receiver
+strategy, diffuse width validation, disabled controls in full output, and
+the −7.5 dB cover preset.
 
 ### Direct FSK under diffuse HF fading
 
@@ -591,7 +622,7 @@ increased. The sum of the pilots' burst means was 50.48 W with cover off,
 45.01–46.72 W at −5 dB, and 19.03–26.74 W at +10 dB. The auxiliary averaged
 2.173 mW.
 
-These observer rows combine two fixed transmitted waveforms per level with
+These historical observer rows combine two fixed transmitted waveforms per level with
 32 paired active noise draws and 128 null holdouts per waveform. The direct
 AWGN observer knows the timing and grid, and its scores do not use the keyed
 schedule. At −5 dB the no-FSK false hit counts were 3/256 and 0/256. Whole

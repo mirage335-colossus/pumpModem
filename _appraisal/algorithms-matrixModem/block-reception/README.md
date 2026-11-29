@@ -19,6 +19,7 @@ ordinal acquisition, wire interoperability, field sensitivity and sustained rece
 service remain open. The protocols below state the geometry and coverage actually
 executed. [FSK requirements](../../matrixModem-FSK.md) · [Timing coverage](timing-coverage.md)
 · [Sensitivity audit with soft-energy and exact-channel references](sensitivity-audit.md)
+· [Fixed-power sensitivity with two, four and eight label copies](airtime-sensitivity.md)
 
 ## Receiver qualification requirements
 

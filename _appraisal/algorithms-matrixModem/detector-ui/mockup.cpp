@@ -4,6 +4,7 @@
 #include "noise-cover.hpp"
 #include "radio-power-dialog.hpp"
 #include "diffuse-cover-sweep.hpp"
+#include "soft-cover-check.hpp"
 
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
@@ -116,10 +117,21 @@ std::string decision_label(Decision decision) {
     case Decision::TransmitExpectation: return "Local TX expectation";
     case Decision::PerToneAccepted: return "Per-tone word accepted";
     case Decision::CoherentAccepted: return "Coherent word accepted";
+    case Decision::SoftAccepted: return "Soft word accepted";
     case Decision::ScoredAbsent: return "Scored absence";
     case Decision::Unscored: return "Unscored";
     }
     return {};
+}
+
+const char* soft_detector_label(SoftDetector detector) {
+    switch (detector) {
+    case SoftDetector::Energy: return "Soft energy";
+    case SoftDetector::Covariance: return "Covariance";
+    case SoftDetector::Flat: return "Common phase";
+    case SoftDetector::Helper: return "Helper coherence";
+    }
+    return "Soft combining";
 }
 
 double phase(Complex z) {
@@ -178,7 +190,11 @@ public:
     }
 
     bool phase_available() const {
-        return snapshot_ && snapshot_->has_coherent && phase_track(cell(selected_row_));
+        return phase_reference_available() || soft_phase_track(cell(selected_row_));
+    }
+
+    bool phase_reference_available() const {
+        return snapshot_ && phase_track(cell(selected_row_));
     }
 
     bool score_available() const {
@@ -259,10 +275,12 @@ private:
         if (track_choice_ == 2 && data.coherent_available) return TrackKind::CoherentWinner;
         if (plane_ == DetectorPlane::Energy)
             return data.display_track == TrackKind::PerToneWinner ? data.display_track : TrackKind::None;
+        if (data.display_track == TrackKind::SoftWinner) return TrackKind::SoftWinner;
         if (plane_ == DetectorPlane::Joint && coherent_support(data)) return TrackKind::CoherentWinner;
         if (data.has_tx) {
             if (data.loopback_decision == Decision::PerToneAccepted) return TrackKind::PerToneWinner;
             if (data.loopback_decision == Decision::CoherentAccepted) return TrackKind::CoherentWinner;
+            if (data.loopback_decision == Decision::SoftAccepted) return TrackKind::SoftWinner;
             return TrackKind::None;
         }
         return data.display_track;
@@ -272,6 +290,10 @@ private:
         return value.scored && value.detector->has_coherent
             && (track_for(value) == TrackKind::CoherentWinner
                 || (plane_ == DetectorPlane::Joint && track_for(value) == TrackKind::TransmitTruth));
+    }
+
+    bool soft_phase_track(Cell value) const {
+        return value.scored && value.detector->has_soft_phase && track_for(value) == TrackKind::SoftWinner;
     }
 
     void draw() override {
@@ -326,7 +348,9 @@ private:
 
     void draw_scope(Rect area) const {
         card(area);
-        text("Detector input scope", area.x + 16, area.y + 22, title, 15, FL_HELVETICA_BOLD);
+        const auto* scope_label = snapshot_ && (snapshot_->soft_available || snapshot_->word_pending)
+            ? "Coded I diagnostic scope" : "Detector input scope";
+        text(scope_label, area.x + 16, area.y + 22, title, 15, FL_HELVETICA_BOLD);
         const bool has_input = snapshot_ && snapshot_->has_input;
         const auto erasures = has_input ? std::count(snapshot_->input_erased.begin(), snapshot_->input_erased.end(), 1) : 0;
         right_text(has_input
@@ -381,6 +405,7 @@ private:
         case TrackKind::TransmitTruth: return &value.detector->tx_position;
         case TrackKind::PerToneWinner: return &value.detector->energy_position;
         case TrackKind::CoherentWinner: return &value.detector->coherent_position;
+        case TrackKind::SoftWinner: return &value.detector->soft_position;
         case TrackKind::None: return nullptr;
         }
         return nullptr;
@@ -389,7 +414,8 @@ private:
     static bool admitted(TrackKind kind, const Snapshot& data) {
         const auto decision = reception(data);
         return (decision == Decision::PerToneAccepted && kind == TrackKind::PerToneWinner)
-            || (decision == Decision::CoherentAccepted && kind == TrackKind::CoherentWinner);
+            || (decision == Decision::CoherentAccepted && kind == TrackKind::CoherentWinner)
+            || (decision == Decision::SoftAccepted && kind == TrackKind::SoftWinner);
     }
 
     std::string track_label() const {
@@ -419,6 +445,9 @@ private:
             caption = tx_monitor() ? "Ideal full-scale TX + modeled reference noise"
                                     : "Native detector FFT  |  Configured noise reference";
             const auto selected = cell(selected_row_);
+            if (!tx_monitor() && selected.scored && selected.detector->has_soft_spectrum)
+                caption = "Soft detector FFT  |  Aperture " +
+                    format("%+.0f ms", selected.detector->soft_timing_samples * 1000. / sample_rate_hz);
             if (const auto* marks = positions(selected)) {
                 const int position = (*marks)[selected.tone];
                 if (selected.block && position >= 0 && position < int(position_count)) {
@@ -520,7 +549,8 @@ private:
             fl_line_style(0);
         }
         fl_pop_clip();
-        if (plane_ == DetectorPlane::Joint || track_choice_ == 2) draw_receipts();
+        if ((plane_ == DetectorPlane::Joint && track() != TrackKind::SoftWinner) || track_choice_ == 2)
+            draw_receipts();
     }
 
     void draw_receipts() const {
@@ -598,10 +628,12 @@ private:
             line(x + dx, y - 8, x + dx, y, fl_rgb_color(color[0], color[1], color[2]));
         }
         text(plane_ == DetectorPlane::Energy ? "0 to 15 evidence code"
+             : trace_ && snapshot_ && snapshot_->has_soft_spectrum ? "-12 to +12 dB vs estimated floor"
              : trace_ ? "-12 to +12 dB vs noise floor"
                       : "-12 to +18 dB vs row median",
              x + width + 8, y, muted, 11);
-        right_text(plane_ == DetectorPlane::Joint ? "Sum power (codes^2) or per-tone code" : "64 cells  |  160 ms each",
+        right_text(plane_ == DetectorPlane::Joint && track() != TrackKind::SoftWinner
+                       ? "Sum power (codes^2) or per-tone code" : "64 cells  |  160 ms each",
                    area.x + area.w - 16, y, muted, 11);
     }
 
@@ -610,7 +642,7 @@ private:
         const int left = area.x + 16;
         const int right = area.x + area.w - 16;
         const int top = area.y;
-        text("Block decision", left, top + 24, title, 16, FL_HELVETICA_BOLD);
+        text("Receiver decision", left, top + 24, title, 16, FL_HELVETICA_BOLD);
         if (!snapshot_) {
             const auto selected = cell(selected_row_);
             text(selected.detector ? "Awaiting native score" : "Awaiting input", left, top + 49, amber, 16);
@@ -623,32 +655,40 @@ private:
         const auto& data = *snapshot_;
         if (data.has_spectrum) {
             const bool provisional = trace_ && trace_->source == TransmissionSource::ModeledReceiver
-                && (trace_->radio_power || trace_->settings.diffuse_doppler_width_hz > 0.);
+                && (trace_->radio_power || trace_->settings.diffuse_doppler_width_hz > 0.
+                    || data.soft_available || data.word_pending);
             right_text(provisional ? "Provisional cutoffs" : "Nominal 1% per block", right, top + 24, muted, 11);
         }
         const bool accepted = data.decision == Decision::CoherentAccepted
-                              || data.decision == Decision::PerToneAccepted;
-        const auto label = decision_label(data.decision);
+                              || data.decision == Decision::PerToneAccepted || data.decision == Decision::SoftAccepted;
+        const auto label = data.word_pending ? std::string("Collecting label copies") : decision_label(data.decision);
         text(accepted ? label + format("  %03d", data.winning_word) : label,
              left, top + 49, accepted ? green : (data.decision == Decision::Unscored ? amber : blue),
              16, FL_HELVETICA_BOLD);
         const auto selected = cell(selected_row_);
         const bool model_miss = selected.block && selected.block->transmitted
-            && data.decision == Decision::ScoredAbsent;
+            && !data.word_pending && data.decision == Decision::ScoredAbsent;
         const int branch_top = data.has_tx || model_miss ? top + 94 : top + 74;
         if (data.has_tx)
             text(format("Local detector: %s %03d", decision_label(data.loopback_decision).c_str(), data.loopback_word),
                  left, top + 73);
         else if (model_miss)
             text("TX schedule active  |  receiver missed word", left, top + 73, amber, 12);
-        draw_score("Per-tone", data.per_tone_available, data.per_tone_score, data.cutoff_per_tone,
-                   left, right, branch_top);
-        draw_score("Coherent", data.coherent_available, data.coherent_score, data.cutoff_coherent,
-                   left, right, branch_top + 20);
+        if (data.soft_available && (track() == TrackKind::SoftWinner || track() == TrackKind::None)) {
+            draw_score(soft_detector_label(data.soft_detector), true, data.soft_score, data.soft_cutoff,
+                       left, right, branch_top);
+        } else if (!data.word_pending || track() != TrackKind::None) {
+            draw_score("Per-tone", data.per_tone_available, data.per_tone_score, data.cutoff_per_tone,
+                       left, right, branch_top);
+            draw_score("Coherent", data.coherent_available, data.coherent_score, data.cutoff_coherent,
+                       left, right, branch_top + 20);
+        } else {
+            text("Word decision follows the final copy.", left, branch_top, muted, 12);
+        }
         line(left, branch_top + 31, right, branch_top + 31, border_color);
 
-        const bool coherent = phase_available() && data.window_width_tones != 0;
-        if (coherent) draw_phase(area, branch_top + 54);
+        if (soft_phase_track(selected)) draw_soft_phase(area, branch_top + 54);
+        else if (phase_reference_available() && data.window_width_tones) draw_phase(area, branch_top + 54);
         else draw_other_selection(area, branch_top + 54);
         draw_service(area);
     }
@@ -714,6 +754,12 @@ private:
                  left, y + 45);
             text("Relative to the common local TX phase", left, y + 65);
             text("Flat local path with generated noise", left, y + 85);
+        } else if (track() == TrackKind::SoftWinner) {
+            text(format("Word %03d  |  %s", snapshot_->winning_word,
+                        soft_detector_label(snapshot_->soft_detector)), left, y + 45);
+            text(format("Scored aperture  %+.0f ms from nominal",
+                        snapshot_->soft_timing_samples * 1000. / sample_rate_hz), left, y + 65);
+            text("Choose the coherent maximum to inspect phase.", left, y + 85, muted, 12);
         } else {
             text(format("Word %03d  |  %u-bin energy aperture", snapshot_->per_tone_word,
                         snapshot_->energy_aperture_width_bins), left, y + 45);
@@ -747,7 +793,46 @@ private:
 
         const int phase_height = std::min(100, area.y + area.h - y - 246);
         const Rect plot{left + 32, y + 70, right - left - 36, phase_height};
+        draw_phase_points(plot, values, start, end);
         const int bottom = plot.y + plot.h;
+        text("Cell order  |  dot size follows magnitude", left, bottom + 16, muted, 11);
+        text(format("Corrected sum   I %+.2f   Q %+.2f", sum.i, sum.q),
+             left, bottom + 34, blue, 12);
+        text(format("Sum magnitude %.2f codes  |  %s", std::hypot(sum.i, sum.q),
+                    nonzero(sum) ? format("%+.0f deg", phase(sum)).c_str() : "undefined phase"),
+             left, bottom + 51, muted, 11);
+        text(format("FFT %+.0f ms  |  phase timing %+.0f ms  |  %+.4f Hz",
+                    data.coherent_coarse_time_samples * 1000. / sample_rate_hz,
+                    data.coherent_fine_time_samples * 1000. / sample_rate_hz,
+                    data.frequency_cycles_per_block / (tone_count * tone_duration_seconds)),
+             left, bottom + 67, muted, 11);
+        text("Phase is conditional on the searched fit.", left, bottom + 83, muted, 11);
+    }
+
+    void draw_soft_phase(Rect area, int y) const {
+        const auto& data = *snapshot_;
+        const int left = area.x + 16;
+        const auto value = data.soft_phase[selected_tone_];
+        const auto sum = data.soft_sum;
+        const int position = data.soft_position[selected_tone_];
+        text("Corrected contribution phase", left, y, title, 15, FL_HELVETICA_BOLD);
+        text(format("Cell %zu  |  %.2f Hz  |  %s", selected_tone_ + 1,
+                    first_frequency_hz + frequency_step_hz * position,
+                    nonzero(value) ? format("%+.0f deg", phase(value)).c_str() : "phase unavailable"),
+             left, y + 19, amber);
+        text(format("Contribution  I %+.3g  Q %+.3g", value.i, value.q), left, y + 36, muted, 12);
+        const Rect plot{left + 32, y + 51, area.w - 68, std::min(82, area.y + area.h - y - 163)};
+        draw_phase_points(plot, data.soft_phase, 0, tone_values);
+        const int bottom = plot.y + plot.h;
+        text("Displayed cells  |  dot size follows magnitude", left, bottom + 16, muted, 11);
+        text(format("Whole-word sum  I %+.3g  Q %+.3g", sum.i, sum.q), left, bottom + 34, blue, 12);
+        text(format("Sum magnitude %.3g  |  %s", std::hypot(sum.i, sum.q),
+                    nonzero(sum) ? format("%+.0f deg", phase(sum)).c_str() : "undefined phase"),
+             left, bottom + 51, muted, 11);
+    }
+
+    void draw_phase_points(Rect plot, const std::array<Complex, tone_count>& values,
+                           std::size_t start, std::size_t end) const {
         for (int i = 0; i <= 2; ++i) {
             const int tick = plot.y + i * plot.h / 2;
             line(plot.x, tick, plot.x + plot.w, tick, border_color);
@@ -765,18 +850,6 @@ private:
             fl_color(row == selected_tone_ ? amber : blue);
             fl_pie(px - radius, py - radius, 2 * radius + 1, 2 * radius + 1, 0, 360);
         }
-        text("Cell order  |  dot size follows magnitude", left, bottom + 16, muted, 11);
-        text(format("Corrected sum   I %+.2f   Q %+.2f", sum.i, sum.q),
-             left, bottom + 34, blue, 12);
-        text(format("Sum magnitude %.2f codes  |  %s", std::hypot(sum.i, sum.q),
-                    nonzero(sum) ? format("%+.0f deg", phase(sum)).c_str() : "undefined phase"),
-             left, bottom + 51, muted, 11);
-        text(format("FFT %+.0f ms  |  phase timing %+.0f ms  |  %+.4f Hz",
-                    data.coherent_coarse_time_samples * 1000. / sample_rate_hz,
-                    data.coherent_fine_time_samples * 1000. / sample_rate_hz,
-                    data.frequency_cycles_per_block / (tone_count * tone_duration_seconds)),
-             left, bottom + 67, muted, 11);
-        text("Phase is conditional on the searched fit.", left, bottom + 83, muted, 11);
     }
 };
 
@@ -879,6 +952,7 @@ std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSe
     result += radio_sends_data(settings.beacon) ? "Native DATA receiver             Correct    Absent    Wrong\n"
         : "Native DATA receiver             Correct    Absent    False admit\n";
     const auto recovery = [&result](const char* label, const CoverRecovery& value) {
+        if (value.correct + value.absent + value.wrong == 0) return;
         result += format("%-31s %7u %9u %8u\n", label, value.correct, value.absent, value.wrong);
     };
     recovery("Cover off, same tone power", report.no_cover);
@@ -889,12 +963,13 @@ std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSe
         recovery("Exact modeled cover subtraction", report.exact_subtraction);
         recovery("Subtract with 10 deg error", report.phase_error);
     } else {
-        recovery(report.energy_decision ? "Receiver (tone energy)" : "Joint FSK receiver", report.received);
+        recovery(report.soft_decision ? "Receiver (soft combining)"
+                 : report.energy_decision ? "Receiver (tone energy)" : "Joint FSK receiver", report.received);
         if (!report.energy_decision) recovery("Tone energy only", report.energy_only);
         recovery("Coherent FSK only", report.coherent_only);
     }
-    result += "Two active slots. The waterfall shows the actual receiver input.\n";
-    if (helper || report.energy_decision || report.cancellation)
+    result += format("Scored %u active word slot%s.\n", report.active_words, report.active_words == 1 ? "" : "s");
+    if (helper || report.soft_decision || report.energy_decision || report.cancellation)
         result += "Detector cutoffs for this input path are provisional.\n";
     result += "\n";
 
@@ -1157,6 +1232,33 @@ public:
         load();
         if (!wait_for_trace()) return false;
         ok &= !trace_.radio_power && !power_results_.active();
+
+        auto soft = settings_for(SimulationProfile::Flat);
+        soft.label_copies = 4;
+        soft.receiver_strategy = ReceiverStrategy::Soft;
+        channel_.value(static_cast<int>(SimulationProfile::Flat));
+        save_channel(soft);
+        if (!wait_for_trace() || trace_.blocks.size() < 2) return false;
+        const auto& first_copy = trace_.blocks[0];
+        const auto& last_copy = trace_.blocks[1];
+        ok &= trace_.settings.label_copies == 4
+            && first_copy.detector.word_pending && first_copy.detector.decision == Decision::Unscored
+            && last_copy.detector.soft_available && last_copy.detector.decision == Decision::SoftAccepted
+            && last_copy.detector.soft_detector == SoftDetector::Flat && last_copy.detector.has_soft_spectrum
+            && last_copy.detector.has_soft_phase && nonzero(last_copy.detector.soft_sum)
+            && std::any_of(last_copy.detector.soft_phase.begin(), last_copy.detector.soft_phase.end(), nonzero)
+            && last_copy.detector.winning_word == 173;
+        canvas_.show_frame(trace_, 0, tone_count, first_copy.score_ready_seconds, false);
+        ok &= canvas_.track() == TrackKind::None && !canvas_.phase_available();
+        canvas_.show_frame(trace_, tone_count, 2 * tone_count,
+                           std::nextafter(last_copy.score_ready_seconds, 0.), false);
+        ok &= canvas_.track() == TrackKind::None && !canvas_.score_available();
+        canvas_.show_frame(trace_, tone_count, 2 * tone_count, last_copy.score_ready_seconds, false);
+        update_controls(nullptr);
+        ok &= canvas_.track() == TrackKind::SoftWinner && canvas_.phase_available() && !phases_.active();
+        tracks_.value(2);
+        tracks_.do_callback();
+        ok &= canvas_.track() == TrackKind::CoherentWinner && canvas_.phase_available() && phases_.active();
         return ok;
     }
 
@@ -1351,6 +1453,9 @@ private:
                      s.oscillator_offset_hz, s.oscillator_drift_hz_per_second, s.arrival_offset_samples * 1000. / sample_rate_hz,
                      s.sample_clock_error_ppm, s.delayed_path_seconds * 1000., s.doppler_separation_hz,
                      s.block_energy_over_noise_db, trace_.noise_floor_bin_dbfs);
+        if (s.label_copies > 2)
+            context = format("%u label copies  |  %.2f s per word  |  ", s.label_copies,
+                             s.label_copies * tone_count / 2. * tone_duration_seconds) + context;
         if (trace_.radio_power) context += format("  |  FSK grid %d bins", trace_.radio_power->fsk_positions);
         status_.copy_label(context.c_str());
         channel_.copy_tooltip(context.c_str());
@@ -1425,7 +1530,7 @@ private:
         if (timeline_ && trace_.source == TransmissionSource::FullOutput
             && plane() == DetectorPlane::Energy && tracks_.value() == 0) tracks_.value(1);
         canvas_.show_options(plane(), tracks_.value(), phases_.value() == 1);
-        enable(phases_, available && canvas_.phase_available());
+        enable(phases_, available && canvas_.phase_reference_available());
     }
 
     bool wait_for_trace() {
@@ -1539,7 +1644,8 @@ bool check_simulation() {
                 && data.has_tx == (full_output && block.transmitted);
             const auto decision = data.has_tx ? data.loopback_decision : data.decision;
             const int word = data.has_tx ? data.loopback_word : data.winning_word;
-            const bool accepted = decision == Decision::PerToneAccepted || decision == Decision::CoherentAccepted;
+            const bool accepted = decision == Decision::PerToneAccepted || decision == Decision::CoherentAccepted
+                || decision == Decision::SoftAccepted;
             bool finished = false;
             if (accepted) {
                 open_message = true;
@@ -1594,6 +1700,26 @@ bool check_simulation() {
         passed &= flat.blocks[0].receiver_power_above_noise_db != moderate.blocks[0].receiver_power_above_noise_db
             && moderate.blocks[0].receiver_power_above_noise_db != stressed.blocks[0].receiver_power_above_noise_db;
     }
+    auto extended_settings = settings_for(SimulationProfile::Flat);
+    extended_settings.label_copies = 8;
+    Trace extended;
+    std::string extended_error;
+    if (!simulate(TransmissionSource::FullOutput, SimulationProfile::Flat,
+                  extended_settings, extended, &extended_error) || extended.blocks.size() != 12) {
+        std::fprintf(stderr, "Extended TX monitor failed: %s\n", extended_error.c_str());
+        return false;
+    }
+    for (std::size_t k = 0; k < extended.blocks.size(); ++k) {
+        const auto& row = extended.blocks[k];
+        passed &= row.transmitted == (k < 4) && row.detector.has_tx == row.transmitted
+            && row.detector.word_pending == ((k + 1) % 4 != 0)
+            && row.completed_message == (k == 11);
+        if (!row.detector.word_pending)
+            std::printf("Extended TX monitor block %zu, accepted %d, score %.2f, closure %d\n",
+                        k + 1, row.detector.loopback_word, row.detector.soft_score, row.completed_message);
+    }
+    passed &= extended.blocks[3].detector.loopback_word == 173
+        && extended.blocks[3].detector.loopback_decision == Decision::SoftAccepted;
     return passed;
 }
 
@@ -1924,6 +2050,12 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--sweep-diffuse-cover") return run_diffuse_cover_sweep(false) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-diffuse-cover") return run_diffuse_cover_sweep(true) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--confirm-diffuse-cover") return run_diffuse_cover_confirmation() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-soft-cover") return check_soft_cover(true) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-soft-cover") return check_soft_cover(false) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--confirm-soft-cover") return confirm_soft_cover() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--measure-high-cover") return measure_high_cover() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--confirm-high-cover") return confirm_high_cover() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--confirm-disturbed-high-cover") return confirm_high_cover(true) ? 0 : 1;
     const bool check_ui = argc == 2 && std::string_view(argv[1]) == "--check-ui";
     for (int i = check_ui ? argc : 1; i < argc; ++i) {
         const std::string_view arg{argv[i]};
@@ -1955,7 +2087,9 @@ int main(int argc, char** argv) {
             continue;
         } else {
             std::fprintf(stderr, "Usage: %s [--check | --check-simulation | --check-cover | --check-radio-power | --check-keyed-cover | --confirm-keyed-cover | --sweep-diffuse-cover | --check-diffuse-cover | --confirm-diffuse-cover | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate] "
-                         "[--profile flat|moderate|stressed|diffuse-moderate|diffuse-disturbed] [--size WIDTHxHEIGHT] [--evidence]\n",
+                         "[--profile flat|moderate|stressed|diffuse-moderate|diffuse-disturbed] [--size WIDTHxHEIGHT] [--evidence] "
+                         "[--check-soft-cover | --measure-soft-cover | --confirm-soft-cover | --measure-high-cover"
+                         " | --confirm-high-cover | --confirm-disturbed-high-cover]\n",
                          argv[0]);
             return 2;
         }

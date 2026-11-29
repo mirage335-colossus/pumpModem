@@ -65,7 +65,7 @@ inline bool parse_number(const char* input, double& value) {
 class ChannelDialog {
 public:
     ChannelDialog(Fl_Window& parent, const SimulationSettings& initial, bool full_output)
-        : window_(604, 468, "Simulation channel settings"),
+        : window_(604, 501, "Simulation channel settings"),
           initial_(initial),
           full_output_(full_output) {
         window_.set_modal();
@@ -82,7 +82,7 @@ public:
         note_.labelsize(13);
 
         fields_ = {{
-            {"Nominal block E/N0", "dB", nullptr, nullptr},
+            {"Nominal 64-tone E/N0", "dB", nullptr, nullptr},
             {"Receiver noise reference", "dBFS/bin", nullptr, nullptr},
             {"RF offset", "Hz", nullptr, nullptr},
             {"RF drift", "Hz/s", nullptr, nullptr},
@@ -119,31 +119,43 @@ public:
         strategy_.add("Automatic");
         strategy_.add("Tone energy");
         strategy_.add("Joint (energy first)");
+        strategy_.add("Soft combining");
         strategy_.value(static_cast<int>(initial_.receiver_strategy));
-        strategy_.tooltip("Automatic uses tone energy for the tested shared-band diffuse presets. Joint can admit either branch.");
+        strategy_.tooltip("Soft combining pools candidate evidence across the configured label copies before deciding a word.");
+        strategy_.callback(strategy_changed, this);
+        copies_label_.label("Label copies");
+        copies_label_.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
+        copies_label_.labelsize(13);
+        copies_.add("2  |  10.24 s");
+        copies_.add("4  |  20.48 s");
+        copies_.add("8  |  40.96 s");
+        const auto copy_index = std::find(label_copy_values.begin(), label_copy_values.end(), initial_.label_copies);
+        copies_.value(copy_index == label_copy_values.end() ? 0 : static_cast<int>(copy_index - label_copy_values.begin()));
+        copies_.tooltip("Active airtime per word at the same transmitted power. The receiver combines copies before admitting a word.");
         if (full_output_) {
             strategy_label_.deactivate();
             strategy_.deactivate();
         }
+        update_copy_control();
 
         help_.copy_label(initial_.diffuse_doppler_width_hz > 0.
             ? "Noise variance = FFT size × 10^(noise dBFS/bin ÷ 10). Diffuse width is the full 2σ per path."
             : "Noise variance = FFT size × 10^(noise dBFS/bin ÷ 10). The delay is excess path delay, and Doppler is ray separation.");
         help_.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_WRAP);
-        help_.resize(20, 365, 564, 38);
+        help_.resize(20, 398, 564, 38);
         help_.labelsize(11);
 
         errors_.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_WRAP);
-        errors_.resize(20, 402, 564, 23);
+        errors_.resize(20, 435, 564, 23);
         errors_.labelsize(12);
         errors_.labelcolor(fl_rgb_color(170, 38, 38));
 
         cancel_.copy_label("Cancel");
-        cancel_.resize(390, 433, 88, 27);
+        cancel_.resize(390, 466, 88, 27);
         cancel_.callback(cancel_clicked, this);
 
         save_.copy_label("Save");
-        save_.resize(488, 433, 96, 27);
+        save_.resize(488, 466, 96, 27);
         save_.callback(save_clicked, this);
         window_.callback(window_closed, this);
 
@@ -157,11 +169,14 @@ public:
     }
 
 private:
+    static constexpr std::array label_copy_values{2u, 4u, 8u};
     Fl_Double_Window window_;
     Fl_Box note_{0, 0, 0, 0};
     std::array<ChannelField, 8> fields_{};
     Fl_Box strategy_label_{20, 325, 275, 26};
     Fl_Choice strategy_{303, 325, 205, 26};
+    Fl_Box copies_label_{20, 358, 275, 26};
+    Fl_Choice copies_{303, 358, 205, 26};
     Fl_Box help_{0, 0, 0, 0};
     Fl_Box errors_{0, 0, 0, 0};
     Fl_Button cancel_{0, 0, 0, 0};
@@ -197,6 +212,22 @@ private:
 
     static void window_closed(Fl_Widget*, void* context) {
         static_cast<ChannelDialog*>(context)->window_.hide();
+    }
+
+    static void strategy_changed(Fl_Widget*, void* context) {
+        static_cast<ChannelDialog*>(context)->update_copy_control();
+    }
+
+    void update_copy_control() {
+        const auto strategy = static_cast<ReceiverStrategy>(strategy_.value());
+        if (!full_output_ && (strategy == ReceiverStrategy::Soft || strategy == ReceiverStrategy::Automatic)) {
+            copies_label_.activate();
+            copies_.activate();
+        } else {
+            if (!full_output_) copies_.value(0);
+            copies_label_.deactivate();
+            copies_.deactivate();
+        }
     }
 
     void save() {
@@ -272,6 +303,7 @@ private:
             if (initial_.diffuse_doppler_width_hz > 0.) updated.diffuse_doppler_width_hz = value[7];
             else updated.doppler_separation_hz = value[7];
             updated.receiver_strategy = static_cast<ReceiverStrategy>(strategy_.value());
+            updated.label_copies = label_copy_values[static_cast<std::size_t>(copies_.value())];
         }
         updated.noise_variance_per_complex_sample = selected_noise_variance;
         result_ = updated;

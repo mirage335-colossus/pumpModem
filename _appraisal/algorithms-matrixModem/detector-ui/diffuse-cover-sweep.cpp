@@ -133,6 +133,8 @@ bool run_fixture(const Cell& cell, BeaconMode beacon, std::uint64_t seed,
     radio.cover_mode = cell.level.mode;
     radio.cover_value = cell.level.db;
     auto settings = settings_for(cell.profile.id);
+    // Preserve the original sweep's receiver and calibration as a reference.
+    settings.receiver_strategy = ReceiverStrategy::ToneEnergy;
     settings.radio_power = radio;
     CoverRecoveryFixture fixture{seed};
     fixture.evidence = evidence;

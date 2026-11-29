@@ -43,6 +43,7 @@ enum class Decision {
     TransmitExpectation,
     PerToneAccepted,
     CoherentAccepted,
+    SoftAccepted,
     ScoredAbsent,
     Unscored
 };
@@ -51,7 +52,8 @@ enum class TrackKind {
     None,
     TransmitTruth,
     PerToneWinner,
-    CoherentWinner
+    CoherentWinner,
+    SoftWinner
 };
 
 enum class TransmissionSource {
@@ -67,7 +69,8 @@ enum class SimulationProfile {
     DiffuseDisturbed
 };
 
-enum class ReceiverStrategy { Automatic, ToneEnergy, Joint };
+enum class ReceiverStrategy { Automatic, ToneEnergy, Joint, Soft };
+enum class SoftDetector { Energy, Covariance, Flat, Helper };
 
 struct SimulationSettings {
     double block_energy_over_noise_db{}; // received block energy / complex-sample noise variance
@@ -84,6 +87,7 @@ struct SimulationSettings {
     std::optional<RadioPowerSettings> radio_power;
 #endif
     ReceiverStrategy receiver_strategy{ReceiverStrategy::Automatic};
+    unsigned label_copies{2};
 };
 
 struct Complex {
@@ -116,9 +120,12 @@ struct Snapshot {
     std::array<std::int8_t, tone_count> tx_phase_quarter_turn{};
     std::array<std::int16_t, tone_count> energy_position{};
     std::array<std::int16_t, tone_count> coherent_position{};
+    std::array<std::int16_t, tone_count> soft_position{};
     std::array<Complex, tone_count> coherent_raw{};
     std::array<Complex, tone_count> coherent_corrected{};
     std::array<Complex, tone_count> coherent_window_sum{};
+    std::array<Complex, tone_count> soft_phase{};
+    Complex soft_sum{};
     std::array<std::int8_t, fft_size> input_i_code{};
 
     bool has_spectrum{};
@@ -135,6 +142,16 @@ struct Snapshot {
     double coherent_score{};
     double cutoff_per_tone{};
     double cutoff_coherent{};
+    double soft_score{};
+    double soft_cutoff{};
+    int soft_timing_samples{};
+    bool soft_available{};
+    bool has_soft_phase{};
+    bool has_soft_spectrum{};
+    bool word_pending{};
+    SoftDetector soft_detector{SoftDetector::Energy};
+    std::array<double, 4> soft_branch_scores{};
+    std::array<int, 4> soft_branch_words{-1, -1, -1, -1};
     double search_seconds{};
     int winning_word{-1};
     int loopback_word{-1};
@@ -218,6 +235,8 @@ struct RadioPowerReport {
     std::array<CoverSlotComparison, 2> fixture_slots{};
     double cancellation_seconds{};
     bool energy_decision{};
+    bool soft_decision{};
+    unsigned active_words{2};
     CoverRecovery no_cover, received, energy_only, coherent_only, uncancelled, wideband_input, exact_subtraction, phase_error;
     RadioObservers observers;
 };
@@ -251,6 +270,7 @@ struct CoverRecoveryFixture {
     CoverFixtureFault fault{CoverFixtureFault::None};
     SimulationEvidence evidence{SimulationEvidence::Full};
     bool estimate_cover{}; // Historical sparse-path cancellation comparison.
+    std::optional<double> receiver_delay_seconds{}; // Controlled receiver-model mismatch.
 };
 
 bool simulate(TransmissionSource source, SimulationProfile profile,

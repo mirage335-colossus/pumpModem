@@ -33,6 +33,14 @@ Soft metrics tailored to the waveform and channel matter for other codes too. G�
 
 The native 64-tone HF profile schedules ten information bits in 10.24 s, about **0.98 bit/s** during successive active blocks. One isolated word through the two scored quiet blocks takes 30.72 s from its scheduled start, about **0.33 bit/s** before errors, start wait or processing latency. Quiet adds latency while the transmitter is off. At a fixed delivered rate, a reduction in required received power is a corresponding increase in tolerable path loss. To measure that reduction for the full link, compare against a named competing code and detector with the same energy accounting, bandwidth, latency and channel. Include errors, missed words, false admissions on quiet, synchronization and sustained receiver service. A comparable experiment measuring those quantities against a matched finite-length limit is still open. [Airtime and completion](../../_appraisal/matrixModem-FSK.md#short-word-airtime)
 
+The later soft receiver accumulates raw candidate evidence over consecutive
+keyed blocks at the same tone power. Its two-, four- and eight-copy experiment
+measures configured-calendar sensitivity at equal listening time. It also
+compares the measured flat threshold with a known-phase finite-energy bound.
+Full-link comparison still requires acquisition, differing interference and
+the energy of any Helper or cover emission.
+[Soft-combining limits and controls](fsk-soft-combining.md)
+
 ## Choosing an effective rate
 
 Keep one coding construction and select a qualified profile in advance. With hopping off, the draft schedules `k/(32LCT)` useful bits/s for full words. The word width `k` changes the candidate count, `L` changes the number of copies of the same labels, and `CT` changes the duration of each tone. These controls already trade payload rate, collected energy and interleaving span. At fixed tone geometry, raising `k` from 10 to 16 or 24 carries 1.6 or 2.4 times the payload but increases an exhaustive candidate bank from 1,024 to 65,536 or 16,777,216. Those are candidate counts. Complete service depends on which work the receiver can share and the size of the search and live workspace. Even with a shared decoder, a rate family introduces operating-point and calibration choices. Recent work on 5G LDPC illustrates that the choice of punctures depends on the iteration budget. Block-fading studies also show why the distribution of checks across fades deserves separate qualification. [Matrix format](../../_appraisal/matrixModem-FSK.md#payload-and-codeword) · [Wiesmayr et al., 2024](https://arxiv.org/abs/2410.21267) · [Boutros et al., block-fading LDPC](https://arxiv.org/abs/0710.1182)
