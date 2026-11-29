@@ -38,8 +38,10 @@ weak|phase-reset|quiet|missing` selects an RX fixture. `--scenario tx` opens
 Transmit preview with Full amplitude output. `--tx-modeled` opens
 the Transmit preview with the modeled receiver source. `--simulate` computes a
 complete modeled trace on a native background worker, then starts source-time
-playback. `--profile flat|moderate|stressed` selects its named channel profile.
-The default simulation profile is HF moderate. `--size 960x740` opens the
+playback. `--profile flat|moderate|stressed|diffuse-moderate|diffuse-disturbed`
+selects its named channel profile. Accelerated Simulation starts with Diffuse
+moderate. The TX command-line preview starts with Two-ray moderate.
+`--size 960x740` opens the
 minimum layout and `--evidence` opens the per-tone plane when available. Click
 a waterfall row to inspect the cell. Use Up and Down to move through cells
 while the plot has keyboard focus.
@@ -58,7 +60,7 @@ clock.
 
 In Transmit preview, `TX waterfall source` selects `Full amplitude output` or
 `Modeled receiver (real time)`. Full amplitude output is the default. Its
-Joint view projects the emitted unit-peak rectangular tones together with
+receiver view projects the emitted unit-peak rectangular tones together with
 the configured virtual receiver noise. The emission is clean. The display
 uses the native FFT of the reference AWGN and adds the ideal aligned tone
 coefficient at its scheduled bin before taking power. This preserves the
@@ -70,7 +72,8 @@ even when its color saturates. Full amplitude output uses a direct path.
 
 Modeled receiver applies the active channel profile to continuous input,
 including its declared oscillator offset and drift, arrival and sample-clock
-effects, delayed ray and Doppler separation where configured. A native worker
+effects, and either deterministic two-ray Doppler separation or diffuse fading.
+A native worker
 computes the bounded monitor trace, then Transmit preview advances once at 1×
 source time. Changing the view or channel reference preserves that clock.
 The operator can inspect history or use `Follow` during or after the
@@ -80,15 +83,21 @@ modeled-receiver path, computes its trace unpaced, then plays it for diagnosis.
 The current named profile values come from the
 native `settings_for()` implementation:
 
-| Profile | Block E/N₀ | Complex-sample noise variance | Oscillator offset | Oscillator drift | Arrival offset | Sample-clock error | Delayed ray | Ray Doppler separation |
+| Profile | Block E/N₀ | Complex-sample noise variance | Oscillator offset | Oscillator drift | Arrival offset | Sample-clock error | Delayed ray | Doppler |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Flat | 26 dB | 0.02 | 0 Hz | 0 Hz/s | 0 samples | 0 ppm | 0 ms | 0 Hz |
-| HF moderate | 26 dB | 0.05 | +0.015 Hz | +0.0002 Hz/s | +24 samples | +30 ppm | 2.5 ms | 1.5625 Hz |
-| HF stressed | 20 dB | 0.1 | +0.04 Hz | +0.001 Hz/s | −40 samples | −100 ppm | 6 ms | 6.25 Hz |
+| Two-ray moderate | 26 dB | 0.05 | +0.015 Hz | +0.0002 Hz/s | +24 samples | +30 ppm | 2.5 ms | 1.5625 Hz separation |
+| Two-ray stressed | 20 dB | 0.1 | +0.04 Hz | +0.001 Hz/s | −40 samples | −100 ppm | 6 ms | 6.25 Hz separation |
+| Diffuse moderate | 26 dB | 0.02 | 0 Hz | 0 Hz/s | 0 samples | 0 ppm | 1 ms | 0.5 Hz width |
+| Diffuse disturbed | 26 dB | 0.02 | 0 Hz | 0 Hz/s | 0 samples | 0 ppm | 2 ms | 1 Hz width |
 
-Arrival is measured in 3,200-sample/s input samples. The Doppler value is the
-two-ray separation in this illustrative model, not RMS spread or a qualified
-Watterson profile. For Full amplitude output, the selected profile supplies
+Arrival is measured in 3,200-sample/s input samples. The deterministic profiles
+specify the frequency separation of their rays. Each diffuse profile has two
+independently fading Gaussian rays with equal average power. Its Doppler width is
+full 2σ for each ray. The gains evolve continuously and apply to FSK, cover and
+Helper together. [Diffuse HF model and limits](../../../_ref/algorithms-matrixModem/fsk-diffuse-cover.md)
+
+For Full amplitude output, the selected profile supplies
 the configured virtual noise reference. The emitted waveform stays at unit
 peak. The monitor projects the known rectangular waveform and the same
 seeded noise realization used by the sampled receiver. The detector FFT,
@@ -97,7 +106,13 @@ derives block E/N₀ from that unity waveform and noise variance. Other profile
 impairments apply only to Modeled receiver. `Edit...` opens a custom copy of
 the selected profile with fields for nominal block E/N₀, receiver-noise
 reference in dBFS/bin, oscillator offset and drift, arrival adjustment in ms,
-sample-clock error in ppm, delayed-ray excess delay and ray Doppler separation.
+sample-clock error in ppm, delayed-ray excess delay and the profile's
+Doppler separation or diffuse width. It also offers `Receiver strategy`
+with `Automatic`, `Tone energy`, and `Joint (energy first)` in modeled runs.
+Automatic favors tone energy in the tested 128-position diffuse profiles
+at 26 dB nominal block E/N₀ and zero oscillator and clock offsets. It retains
+the joint rule elsewhere. Joint can admit a word on coherent evidence if
+the energy branch stays below cutoff.
 Save validates the complete settings snapshot. Invalid values leave it
 unchanged. In Full amplitude output, only the noise-reference field is enabled
 and used; channel-effect fields remain visible but disabled. The emitted
@@ -132,7 +147,7 @@ phase choices affect presentation only.
 | Control | Choices | Effect |
 | --- | --- | --- |
 | **RX fixture** | RX weak tones, RX phase resets, RX quiet input, RX missing input | Available in Receive fixture. Run one seeded native reference fixture. TX expectation is selected by entering Transmit preview. |
-| **Detector plane** | Joint detector, FFT bin power, Per-tone evidence | Joint detector follows the native admitted route, showing coherent window evidence when it supports the decision and preserving per-tone fallback when that route decides. FFT power and exact 0–15 per-tone evidence remain selectable diagnostics. Per-tone evidence uses the winning energy aperture. |
+| **Detector plane** | Receiver detector, FFT bin power, Per-tone evidence | Receiver detector shows the admitted word and can display above-cutoff coherent evidence for that same word. Inspect another coherent maximum or its phase with the Track control. FFT power and the winning energy aperture's exact 0–15 per-tone evidence remain selectable. |
 | **Track** | Automatic, Per-tone maximum, Coherent maximum | Automatic follows the admitted decision and can show local TX planned marks. An explicit branch maximum can inspect an alternate hypothesis, dotted and labelled with its cutoff status. Quiet has no track unless a branch maximum is selected. TX permits inspection of both local receiver branches. |
 | **Phase reference** | Corrected, Raw projection | Inspect phase with keyed, timing and carrier corrections or inspect the raw projection. The displayed sum always uses corrected contributions. |
 | **TX waterfall source** | Full amplitude output, Modeled receiver (real time) | Active in Transmit preview. The default shows the ideal emitted tones against seeded reference noise. Modeled receiver applies the configured effects. Both views advance once at 1×. |
@@ -190,7 +205,7 @@ The **Keyed noise cover** selector offers these methods in the dialog.
 | Off | Zero integrated cover power. |
 | Absolute cover power | `1 nW` is `0.000001 mW`. Enter a custom value in milliwatts. Hardware audibility and the converter floor depend on the measured chain and bandwidth. |
 | Relative to FSK tone | 25%, 50%, or 75% of the configured mean power of one active tone. FSK power stays fixed. Enter a custom percentage if needed. |
-| Observer-bin cover target | `10 dB above tone` uses a nominal aligned 160 ms rectangular bin. Convert the integrated cover PSD to its contribution in that bin. The report compares the achieved average projected ratio against the selected goal. |
+| Observer-bin cover target | The signed ratio uses a nominal aligned 160 ms rectangular bin. Presets are −10, −7.5, −5, 0, +5 and +10 dB relative to the tone. Mode entry suggests −10 dB and cover begins Off. The report compares the achieved average projected ratio against the selected goal. |
 
 With Helper off the original 352 positions at 450–2,643.75 Hz remain available.
 Helper modes choose the widest of 128, 64, 32 or 16 contiguous positions whose
@@ -222,14 +237,14 @@ signed 4-bit conversion, using a 129-tap centered Blackman-windowed FIR and the
 native FFT for bounded linear convolution. Its 64-sample right support is
 included in receiver readiness and tail coverage. The waterfall shows the
 actual isolated detector input. A matched comparison scores the original
-whole-band input using the same detector and schedule. When cover is enabled,
-the normal waterfall and decisions come from the receive-sample cancellation
-path described below. The comparison also reports a DATA input observation with
-cover intact. The narrowed geometry and the filtered or fitted input use the
-wide-profile cutoffs provisionally. A quiet or idle admission counts as a false
-admit. Hardware front-end linearity, measured Helper leakage and cutoffs need
-independent qualification. Beacon only transmits zero FSK and retains its
-reference for sizing the cover and for the FSK-present observer comparison.
+whole-band input using the same detector and schedule. The normal waterfall
+and decisions use the observed DATA input with cover intact. Power results show
+the selected receiver and a separate coherent-only score, alongside a simulated
+cover-off comparison at the same FSK power. The narrowed geometry and diffuse
+profiles use the reference detector cutoffs provisionally. A quiet or idle
+admission counts as a false admit. Hardware front-end linearity, measured Helper
+leakage and cutoffs need independent qualification. Beacon only transmits zero
+FSK and retains its reference for sizing the cover and for the FSK-present observer comparison.
 Beacon + idle FSK uses a separate fixed fixture schedule with no expected word.
 
 Power results estimate two distinct direct-path observations, whole-band selected
@@ -252,9 +267,12 @@ local worker. The calibrated settings apply within accelerated Simulation.
 
 ## Keyed cover cancellation in the receiver
 
-The calibrated simulation uses a fresh temporary cover key and nonce per
-normal run. A second native generation from that session and the public burst
-shape supplies the receiver's unit-power reference. The receiver knows the
+The normal calibrated simulation uses a fresh temporary cover key and nonce
+for generating the transmitted cover and detects FSK directly. The earlier
+sparse-channel comparison remains available through `--check-keyed-cover`
+and `--confirm-keyed-cover`. In that explicit fixture only, a second native
+generation from the same session and the public burst shape supplies the
+receiver's unit-power reference. The fixture receiver knows the
 configured nominal two-block burst calendar. It estimates delay and complex
 scale from the received IQ. The modeled channel parameters, cover power,
 transmitted word and actual propagated cover samples are outside the fit.
@@ -393,10 +411,10 @@ See the [theoretical bounds and literature](../../../_ref/algorithms-matrixModem
   planned mark, and amber identifies the selected cell. A box identifies
   a contribution to the word hypothesis. A tone need not produce an
   individually resolved peak.
-- **Joint detector rail.** Joint detector view groups each coherent window
+- **Receiver detector rail.** The receiver view groups each displayed coherent window
   and shows its native complex-sum power `|Σz|²` at the right edge in projection
   code squared. Its color scale is −10 to +55 dB relative to one code squared.
-  Amber widths encode 0–15 contributions for the per-tone fallback. The rail
+  Amber widths encode 0–15 contributions when showing the tone-energy track. The rail
   shares the temporal axis with the waterfall and uses its own evidence scale.
 - **Phase beside the plot.** For the current coherent window plot one
   wrapped phase angle per nonzero projection, in cell order. Dot size
@@ -524,6 +542,115 @@ ctest --test-dir /tmp/matrix-detector-ui-build --output-on-failure
 xvfb-run -a /tmp/matrix-detector-ui-build/matrix-detector-mockup --check-ui
 ```
 
+The updated Release prototype passed all seven CTest groups and the native
+Xvfb mode and replay check. At 960×740 the dialog checks exercised the
+receiver strategy, diffuse width validation, disabled controls in full
+output, and selecting the −7.5 dB cover preset.
+
+### Direct FSK under diffuse HF fading
+
+`--sweep-diffuse-cover` compares the keyed tone-energy branch, the existing
+coherent window search, and the joint rule with tone-energy priority. Each
+branch sees the same received samples and searches all 1,024 words at each
+configured ordinal. Both DATA slots carry fixture word 173, with a different
+keyed schedule at each ordinal. Tone-energy evidence uses local bin-power normalization
+and accumulates over the keyed positions. Coherent evidence searches windows
+of 2 to 64 tones using the existing keyed phase and timing corrections. Both
+receive the intact transmitted cover. Helper pilots and the auxiliary are
+emitted and propagate through the diffuse channel. These tests supply the
+receiver's calendar and do not exercise synchronization from the pilots.
+
+The six-level sweep fixes nominal FSK block E/N₀ at 26 dB before diffuse
+fading and cover. It uses the 128-position grid, 1 mW FSK and a 100 W sampled
+radio peak reference. The two equal-mean-power scattered rays use 0.5 Hz
+full 2σ width with 1 ms excess delay, and 1 Hz with 2 ms, respectively.
+The experiment pairs the native test inputs across levels and profiles.
+Each cell uses 39 independent beacon-only first-slot calibration draws,
+12 fresh two-word DATA bursts and 12 fresh beacon-only bursts. Strictly
+exceeding the largest calibration score gives a marginal predictive budget
+of at most 1/40 per branch for that matched first-slot null. The joint
+rule can use either branch and has a 2/40 union bound for that null.
+Physical quiet and delayed-tail measurements are separate.
+
+| Cover per 6.25 Hz bin | Integrated cover | Tone energy words, moderate / disturbed | Coherent words, moderate / disturbed | Tone energy complete bursts, moderate / disturbed | Observer FSK activity hits, energy / tone |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 0 mW | 24/24 · 24/24 | 22/24 · 12/24 | 12/12 · 12/12 | 62/64 · 64/64 |
+| −10 dB | 13.4 mW | 24/24 · 24/24 | 19/24 · 5/24 | 11/12 · 12/12 | 41/64 · 51/64 |
+| −5 dB | 42.4 mW | 24/24 · 24/24 | 8/24 · 1/24 | 10/12 · 9/12 | 17/64 · 5/64 |
+| 0 dB | 134 mW | 7/24 · 4/24 | 2/24 · 0/24 | 1/12 · 0/12 | 1/64 · 1/64 |
+| +5 dB | 423.7 mW | 0/24 · 0/24 | 0/24 · 0/24 | 0/12 · 0/12 | 0/64 · 1/64 |
+| +10 dB | 1,340 mW | 0/24 · 0/24 | 0/24 · 0/24 | 0/12 · 0/12 | 0/64 · 0/64 |
+
+Complete bursts require both correct words, receiver closure by the second
+fully quiet aperture, and no extra admitted word in the tail or quiet
+apertures. At −5 dB the energy branch falsely admitted 5/24 and 1/24
+beacon-only active apertures, and 2/48 and 4/48 physically quiet apertures,
+in moderate and disturbed respectively. The joint rule gained no correct
+words and could add false admissions. Peak pilot headroom also fell as cover
+increased. The sum of the pilots' burst means was 50.48 W with cover off,
+45.01–46.72 W at −5 dB, and 19.03–26.74 W at +10 dB. The auxiliary averaged
+2.173 mW.
+
+These observer rows combine two fixed transmitted waveforms per level with
+32 paired active noise draws and 128 null holdouts per waveform. The direct
+AWGN observer knows the timing and grid, and its scores do not use the keyed
+schedule. At −5 dB the no-FSK false hit counts were 3/256 and 0/256. Whole
+beacon hits were 64/64 for both observer scores at every level. These are
+conditional observer results and do not measure perceptual interference or
+the probability that a different observer detects activity.
+
+`--confirm-diffuse-cover` repeats the comparison around the viable range
+using disjoint seeds. Calibration takes the maximum across **all** apertures
+of each of 79 no-DATA bursts, including the partial tail and two fully quiet
+apertures. This yields a marginal predictive limit of 1/80 per branch or
+2/80 for the joint rule for a new exchangeable no-DATA burst. It does not
+bound errors after real DATA or calibrate a future link by itself. Each
+cell has 16 fresh two-word DATA bursts and 16 fresh beacon-only bursts.
+
+| Cover per bin | Integrated cover | Tone energy words, moderate / disturbed | Coherent words, moderate / disturbed | Tone energy complete bursts, moderate / disturbed | Observer FSK activity hits, energy / tone |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| −10 dB | 13.4 mW | 32/32 · 32/32 | 23/32 · 11/32 | 16/16 · 16/16 | 65/96 · 91/96 |
+| −7.5 dB | 23.8 mW | 32/32 · 32/32 | 20/32 · 10/32 | 16/16 · 16/16 | 43/96 · 52/96 |
+| −5 dB | 42.4 mW | 31/32 · 32/32 | 16/32 · 5/32 | 15/16 · 16/16 | 29/96 · 16/96 |
+
+In every confirmation cell, tone energy admitted no wrong DATA words,
+0/16 beacon-only bursts, 0/32 partial-tail apertures and 0/64 fully quiet
+apertures. The 0/16 holdout result still permits a one-sided 95% binomial
+upper limit of 17.1% for each cell at its fitted cutoff. The paired joint
+rule gained no correct DATA words and lost one correct closure per cell
+from an extra tail admission. Among the tested levels with full recovery,
+−7.5 dB gave fewer observer activity detections than −10 dB. The stronger
+−5 dB cover reduced them further and missed one word.
+
+The confirmation observer uses three fresh transmitted waveforms per level.
+No-FSK false hits were 9/384 and 0/384 at −10 dB, 5/384 and 0/384 at
+−7.5 dB, and 5/384 and 4/384 at −5 dB. Both scores detected the whole beacon
+96/96 times at every level. At −7.5 dB, the pilots averaged 46.69–47.83 W
+combined under the same 100 W sampled peak reference. The auxiliary
+averaged 2.173 mW.
+
+A level stress check held the emitted waveform fixed for seed
+`0x8a963b0293dc7115` (the first confirmation observer source) and increased
+the direct-path observer's nominal FSK block E/N₀ from 26 to 62 dB. Both
+scores detected FSK activity 32/32 times at 62 dB at all three lower cover
+settings. At −7.5 dB, the energy and tone activity counts at 26 dB were
+10/32 and 14/32, and the corresponding null holdouts at 62 dB were 1/128
+and 0/128. These scores know the grid and timing and use a no-FSK feature
+center calibrated for that particular emitted background.
+
+The two offline runs took 33.38 s with four cell workers and 36.99 s with six
+on a Ryzen 5 PRO 5650U with 12 logical CPUs. They score the native receiver branches under the
+matched cutoffs described above. The visual mockup still uses its
+provisional reference cutoffs. These experiment times cover independent
+trials and do not measure sustained single-stream capacity.
+
+The focused native check also exercises a near-static diffuse control with
+0.001 Hz width, zero excess delay, 14 dB nominal block E/N₀ and −10 dB/bin
+cover. In its first aperture, tone energy scores 3.85 against 5.48 and
+the coherent branch recovers the correct word at 17.35 against 12.97.
+Automatic leaves the joint rule available for this custom geometry.
+[Channel assumptions and energy bounds](../../../_ref/algorithms-matrixModem/fsk-diffuse-cover.md)
+
 ### Keyed cancellation checks
 
 `--check-keyed-cover` compares the same two keyed FSK words, Helper budget and
@@ -594,9 +721,9 @@ from −0.40 with exact subtraction to +0.07 with the fit. These are small
 native score changes at the admission boundary. Neither outcome identifies a
 general cause of the remaining misses.
 
-The final Release CTest run and the native GUI check covered the +10 dB
-configuration. The [Power results dialog](keyed-cover-results.png) records a
-moderate-HF run selected through the native 960×740 interface.
+The historical cancellation run's Release CTest and native GUI checks covered
+the +10 dB configuration. The [Power results dialog](keyed-cover-results.png)
+records that moderate two-ray run selected through the native 960×740 interface.
 
 ### Independent pilot and auxiliary checks
 

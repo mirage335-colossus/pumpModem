@@ -5,6 +5,7 @@
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
 #include <FL/Fl_Button.H>
+#include <FL/Fl_Choice.H>
 #include <FL/Fl_Double_Window.H>
 #include <FL/Fl_Input.H>
 #include <FL/Fl_Return_Button.H>
@@ -15,6 +16,7 @@
 #include <charconv>
 #include <cmath>
 #include <cctype>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -63,7 +65,7 @@ inline bool parse_number(const char* input, double& value) {
 class ChannelDialog {
 public:
     ChannelDialog(Fl_Window& parent, const SimulationSettings& initial, bool full_output)
-        : window_(604, 432, "Simulation channel settings"),
+        : window_(604, 468, "Simulation channel settings"),
           initial_(initial),
           full_output_(full_output) {
         window_.set_modal();
@@ -87,7 +89,8 @@ public:
             {"Arrival adjustment", "ms", nullptr, nullptr},
             {"Sample clock error", "ppm", nullptr, nullptr},
             {"Delayed ray excess delay", "ms", nullptr, nullptr},
-            {"Ray Doppler separation", "Hz", nullptr, nullptr}
+            {initial_.diffuse_doppler_width_hz > 0. ? "Diffuse Doppler width (2σ)" : "Ray Doppler separation",
+             "Hz", nullptr, nullptr}
         }};
 
         const auto initial_values = displayed_values(initial_);
@@ -110,23 +113,37 @@ public:
             }
         }
 
-        help_.copy_label("Noise variance = FFT size × 10^(noise dBFS/bin ÷ 10). "
-                         "The two-ray delay is excess path delay, and Doppler is ray separation.");
+        strategy_label_.copy_label("Receiver strategy");
+        strategy_label_.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
+        strategy_label_.labelsize(13);
+        strategy_.add("Automatic");
+        strategy_.add("Tone energy");
+        strategy_.add("Joint (energy first)");
+        strategy_.value(static_cast<int>(initial_.receiver_strategy));
+        strategy_.tooltip("Automatic uses tone energy for the tested shared-band diffuse presets. Joint can admit either branch.");
+        if (full_output_) {
+            strategy_label_.deactivate();
+            strategy_.deactivate();
+        }
+
+        help_.copy_label(initial_.diffuse_doppler_width_hz > 0.
+            ? "Noise variance = FFT size × 10^(noise dBFS/bin ÷ 10). Diffuse width is the full 2σ per path."
+            : "Noise variance = FFT size × 10^(noise dBFS/bin ÷ 10). The delay is excess path delay, and Doppler is ray separation.");
         help_.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_WRAP);
-        help_.resize(20, 329, 564, 38);
+        help_.resize(20, 365, 564, 38);
         help_.labelsize(11);
 
         errors_.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_WRAP);
-        errors_.resize(20, 366, 564, 23);
+        errors_.resize(20, 402, 564, 23);
         errors_.labelsize(12);
         errors_.labelcolor(fl_rgb_color(170, 38, 38));
 
         cancel_.copy_label("Cancel");
-        cancel_.resize(390, 397, 88, 27);
+        cancel_.resize(390, 433, 88, 27);
         cancel_.callback(cancel_clicked, this);
 
         save_.copy_label("Save");
-        save_.resize(488, 397, 96, 27);
+        save_.resize(488, 433, 96, 27);
         save_.callback(save_clicked, this);
         window_.callback(window_closed, this);
 
@@ -143,6 +160,8 @@ private:
     Fl_Double_Window window_;
     Fl_Box note_{0, 0, 0, 0};
     std::array<ChannelField, 8> fields_{};
+    Fl_Box strategy_label_{20, 325, 275, 26};
+    Fl_Choice strategy_{303, 325, 205, 26};
     Fl_Box help_{0, 0, 0, 0};
     Fl_Box errors_{0, 0, 0, 0};
     Fl_Button cancel_{0, 0, 0, 0};
@@ -164,7 +183,7 @@ private:
             number(settings.arrival_offset_samples * 1000. / sample_rate),
             number(settings.sample_clock_error_ppm),
             number(settings.delayed_path_seconds * 1000.),
-            number(settings.doppler_separation_hz)
+            number(settings.diffuse_doppler_width_hz > 0. ? settings.diffuse_doppler_width_hz : settings.doppler_separation_hz)
         }};
     }
 
@@ -228,9 +247,15 @@ private:
                     "Clock error must fit within ±10,000 ppm.", invalid, errors, valid);
         check_range(6, value[6], 0., block_seconds * 1000.,
                     "Ray delay must be from zero to one block.", invalid, errors, valid);
-        check_range(7, value[7], 0., sample_rate / 2.,
-                    "Ray separation must be from zero to half the sample rate.",
-                    invalid, errors, valid);
+        if (!full_output_) {
+            if (initial_.diffuse_doppler_width_hz > 0.) {
+                check_range(7, value[7], std::numeric_limits<double>::min(), 100.,
+                            "Diffuse width must be positive and at most 100 Hz.", invalid, errors, valid);
+            } else {
+                check_range(7, value[7], 0., sample_rate / 2.,
+                            "Ray separation must be from zero to half the sample rate.", invalid, errors, valid);
+            }
+        }
         if (!valid) {
             display_errors(invalid, errors);
             return;
@@ -244,7 +269,9 @@ private:
             updated.arrival_offset_samples = value[4] * sample_rate / 1000.;
             updated.sample_clock_error_ppm = value[5];
             updated.delayed_path_seconds = value[6] / 1000.;
-            updated.doppler_separation_hz = value[7];
+            if (initial_.diffuse_doppler_width_hz > 0.) updated.diffuse_doppler_width_hz = value[7];
+            else updated.doppler_separation_hz = value[7];
+            updated.receiver_strategy = static_cast<ReceiverStrategy>(strategy_.value());
         }
         updated.noise_variance_per_complex_sample = selected_noise_variance;
         result_ = updated;

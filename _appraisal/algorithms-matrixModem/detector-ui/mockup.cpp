@@ -3,6 +3,7 @@
 #include "channel-dialog.hpp"
 #include "noise-cover.hpp"
 #include "radio-power-dialog.hpp"
+#include "diffuse-cover-sweep.hpp"
 
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
@@ -620,7 +621,11 @@ private:
             return;
         }
         const auto& data = *snapshot_;
-        if (data.has_spectrum) right_text("Nominal 1% per block", right, top + 24, muted, 11);
+        if (data.has_spectrum) {
+            const bool provisional = trace_ && trace_->source == TransmissionSource::ModeledReceiver
+                && (trace_->radio_power || trace_->settings.diffuse_doppler_width_hz > 0.);
+            right_text(provisional ? "Provisional cutoffs" : "Nominal 1% per block", right, top + 24, muted, 11);
+        }
         const bool accepted = data.decision == Decision::CoherentAccepted
                               || data.decision == Decision::PerToneAccepted;
         const auto label = decision_label(data.decision);
@@ -776,7 +781,7 @@ private:
 };
 
 enum class OperatingMode { Receive, Transmit, Simulate };
-constexpr std::array profile_labels{"Flat", "HF moderate", "HF stressed"};
+constexpr std::array profile_labels{"Flat", "Two-ray moderate", "Two-ray stressed", "Diffuse moderate", "Diffuse disturbed"};
 
 std::string cover_report_text(const NoiseCoverReport& report, double fraction) {
     const auto& observer = report.observers;
@@ -881,11 +886,16 @@ std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSe
     if (report.cancellation) {
         recovery("Uncancelled DATA input", report.uncancelled);
         recovery("Receiver with keyed fit", report.received);
-    } else recovery(helper ? "Selected input after isolation" : "With selected emission", report.received);
-    recovery("Exact modeled cover subtraction", report.exact_subtraction);
-    recovery("Subtract with 10 deg error", report.phase_error);
+        recovery("Exact modeled cover subtraction", report.exact_subtraction);
+        recovery("Subtract with 10 deg error", report.phase_error);
+    } else {
+        recovery(report.energy_decision ? "Receiver (tone energy)" : "Joint FSK receiver", report.received);
+        if (!report.energy_decision) recovery("Tone energy only", report.energy_only);
+        recovery("Coherent FSK only", report.coherent_only);
+    }
     result += "Two active slots. The waterfall shows the actual receiver input.\n";
-    if (helper || report.cancellation) result += "Detector cutoffs for this input path are provisional.\n";
+    if (helper || report.energy_decision || report.cancellation)
+        result += "Detector cutoffs for this input path are provisional.\n";
     result += "\n";
 
     result += "Unkeyed observer                      Energy hits     Tone hits\n";
@@ -989,7 +999,7 @@ public:
         tx_source_.add("Modeled receiver (real time)");
         for (auto* label : profile_labels) channel_.add(label);
         channel_.add("Custom", 0, nullptr, nullptr, FL_MENU_INACTIVE);
-        planes_.add("Joint detector");
+        planes_.add("Receiver detector");
         planes_.add("FFT bin power");
         planes_.add("Per-tone evidence");
         tracks_.add("Automatic");
@@ -998,7 +1008,7 @@ public:
         phases_.add("Corrected");
         phases_.add("Raw projection");
         for (auto* label : speed_labels) speed_.add(label);
-        planes_.tooltip("Joint detector shows the receiver's contributing track and window sums, or per-tone fallback. FFT and evidence are diagnostic planes.");
+        planes_.tooltip("Receiver detector shows the active detection route and its evidence. FFT and per-tone evidence are diagnostic planes.");
         tx_source_.tooltip("Full output monitors the emitted waveform with seeded reference noise. Both transmit views advance once at 1×.");
         power_.tooltip("Set the calibrated radio and FSK power, optional Helper beacon, and cover power.");
         power_results_.tooltip("Available after replay. Inspect the emitted power and two unkeyed observer comparisons.");
@@ -1131,12 +1141,13 @@ public:
         radio_power_->beacon = BeaconMode::WithFsk;
         radio_power_->cover_mode = CoverPowerMode::ObserverGoal;
         radio_power_->cover_value = 10.;
+        channel_.value(static_cast<int>(SimulationProfile::DiffuseModerate));
         load();
         ok &= !power_.active() && !power_results_.active();
         if (!wait_for_trace()) return false;
         ok &= trace_.radio_power && trace_.radio_power->fsk_positions == 128
-            && trace_.radio_power->plan.cover_mw == 1340. && trace_.radio_power->cancellation
-            && trace_.radio_power->cancellation->fitted_windows > 0 && !power_results_.active();
+            && trace_.radio_power->plan.cover_mw == 1340. && !trace_.radio_power->cancellation
+            && trace_.settings.diffuse_doppler_width_hz == .5 && !power_results_.active();
         now = clock_seconds();
         timeline_->set_speed(PlaybackSpeed::FitToThreeSeconds, now);
         timeline_->restart(now);
@@ -1332,6 +1343,10 @@ private:
         std::string context = trace_.source == TransmissionSource::FullOutput
             ? format("Transmit peak %.3f  |  Direct receiver reference floor %.1f dBFS/bin",
                      trace_.tx_peak, trace_.noise_floor_bin_dbfs)
+            : s.diffuse_doppler_width_hz > 0.
+            ? format("Diffuse  |  %.2g Hz full Doppler width  |  %.2g ms excess delay  |  RF %+.4g Hz  |  E/N0 %.0f dB  |  Floor %.1f dBFS/bin",
+                     s.diffuse_doppler_width_hz, s.delayed_path_seconds * 1000., s.oscillator_offset_hz,
+                     s.block_energy_over_noise_db, trace_.noise_floor_bin_dbfs)
             : format("Model  |  RF %+.4g Hz / %+.4g Hz/s  |  Clock %+.1f ms / %+.0f ppm  |  Echo %.1f ms / %.2f Hz separation  |  E/N0 %.0f dB  |  Floor %.1f dBFS/bin",
                      s.oscillator_offset_hz, s.oscillator_drift_hz_per_second, s.arrival_offset_samples * 1000. / sample_rate_hz,
                      s.sample_clock_error_ppm, s.delayed_path_seconds * 1000., s.doppler_separation_hz,
@@ -1718,8 +1733,9 @@ bool check_radio_power() {
             && result.peak_mw >= result.mean_mw && result.peak_mw <= radio.full_output_mw * (1. + 1e-6)
             && result.observers.emission.active_trials == 32 && result.observers.emission.null_trials == 128
             && result.observers.fsk_activity.active_trials == 32 && result.observers.fsk_activity.null_trials == 128
-            && outcomes(result.received) == 2 && outcomes(result.exact_subtraction) == 2
-            && outcomes(result.no_cover) == 2 && outcomes(result.phase_error) == 2
+            && outcomes(result.received) == 2 && outcomes(result.energy_only) == 2 && outcomes(result.coherent_only) == 2
+            && outcomes(result.no_cover) == 2 && !result.cancellation
+            && outcomes(result.exact_subtraction) == 0 && outcomes(result.phase_error) == 0
             && outcomes(result.wideband_input) == (helper ? 2u : 0u)
             && trace.blocks.size() == (helper ? 5u : 4u)
             && trace.blocks.back().detector.decision == Decision::ScoredAbsent;
@@ -1733,7 +1749,7 @@ bool check_radio_power() {
                 && result.emitted_stray_db <= radio.fsk_stray_limit_db && result.legacy_aux_stray_db > result.emitted_stray_db;
         }
         if (mode == BeaconMode::WithFsk && cover_mode == CoverPowerMode::Off)
-            passes &= result.received.correct == 2 && result.exact_subtraction.correct == 2;
+            passes &= result.received.correct == 2 && result.no_cover.correct == 2;
         if (!radio_sends_data(mode)) {
             passes &= result.received.correct == 0;
             if (cover_mode == CoverPowerMode::Off)
@@ -1768,7 +1784,9 @@ bool check_keyed_cover(bool confirmation = false) {
         radio.fsk_stray_limit_db = stray_limit_db;
         settings.radio_power = radio;
         std::string error;
-        if (!simulate(TransmissionSource::ModeledReceiver, profile, settings, trace, &error, &fixture)
+        auto sparse_comparison = fixture;
+        sparse_comparison.estimate_cover = true;
+        if (!simulate(TransmissionSource::ModeledReceiver, profile, settings, trace, &error, &sparse_comparison)
             || !trace.radio_power || !trace.radio_power->cancellation) {
             std::fprintf(stderr, "Keyed cover fixture failed: %s\n", error.c_str());
             return false;
@@ -1895,13 +1913,17 @@ int main(int argc, char** argv) {
     int scenario = 0, width = 1280, height = 850;
     OperatingMode mode = OperatingMode::Receive;
     auto tx_source = TransmissionSource::FullOutput;
-    auto profile = SimulationProfile::Moderate;
+    auto profile = SimulationProfile::DiffuseModerate;
+    bool profile_selected = false;
     if (argc == 2 && std::string_view(argv[1]) == "--check") return check_capture() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-simulation") return check_simulation() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-cover") return check_noise_cover() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-radio-power") return check_radio_power() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-keyed-cover") return check_keyed_cover() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--confirm-keyed-cover") return check_keyed_cover(true) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--sweep-diffuse-cover") return run_diffuse_cover_sweep(false) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-diffuse-cover") return run_diffuse_cover_sweep(true) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--confirm-diffuse-cover") return run_diffuse_cover_confirmation() ? 0 : 1;
     const bool check_ui = argc == 2 && std::string_view(argv[1]) == "--check-ui";
     for (int i = check_ui ? argc : 1; i < argc; ++i) {
         const std::string_view arg{argv[i]};
@@ -1912,13 +1934,14 @@ int main(int argc, char** argv) {
             tx_source = TransmissionSource::ModeledReceiver;
         }
         else if (arg == "--profile" && i + 1 < argc) {
-            constexpr std::array<std::string_view, 3> ids{"flat", "moderate", "stressed"};
+            constexpr std::array<std::string_view, 5> ids{"flat", "moderate", "stressed", "diffuse-moderate", "diffuse-disturbed"};
             const auto id = std::find(ids.begin(), ids.end(), std::string_view(argv[++i]));
             if (id == ids.end()) {
-                std::fprintf(stderr, "Expected a flat, moderate or stressed channel profile.\n");
+                std::fprintf(stderr, "Use flat, moderate, stressed, diffuse-moderate, or diffuse-disturbed.\n");
                 return 2;
             }
             profile = static_cast<SimulationProfile>(id - ids.begin());
+            profile_selected = true;
         }
         else if (arg == "--scenario" && i + 1 < argc) {
             const auto id = std::find(case_ids.begin(), case_ids.end(), std::string_view(argv[++i]));
@@ -1931,12 +1954,13 @@ int main(int argc, char** argv) {
         } else if (arg == "--size" && i + 1 < argc && parse_size(argv[++i], width, height)) {
             continue;
         } else {
-            std::fprintf(stderr, "Usage: %s [--check | --check-simulation | --check-cover | --check-radio-power | --check-keyed-cover | --confirm-keyed-cover | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate] "
-                         "[--profile flat|moderate|stressed] [--size WIDTHxHEIGHT] [--evidence]\n",
+            std::fprintf(stderr, "Usage: %s [--check | --check-simulation | --check-cover | --check-radio-power | --check-keyed-cover | --confirm-keyed-cover | --sweep-diffuse-cover | --check-diffuse-cover | --confirm-diffuse-cover | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate] "
+                         "[--profile flat|moderate|stressed|diffuse-moderate|diffuse-disturbed] [--size WIDTHxHEIGHT] [--evidence]\n",
                          argv[0]);
             return 2;
         }
     }
+    if (!profile_selected && mode == OperatingMode::Transmit) profile = SimulationProfile::Moderate;
     Fl::scheme("gtk+");
     Mockup window(width, height, scenario, evidence, mode, tx_source, profile);
     if (!window.loaded()) return 1;

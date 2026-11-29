@@ -62,8 +62,12 @@ enum class TransmissionSource {
 enum class SimulationProfile {
     Flat,
     Moderate,
-    Stressed
+    Stressed,
+    DiffuseModerate,
+    DiffuseDisturbed
 };
+
+enum class ReceiverStrategy { Automatic, ToneEnergy, Joint };
 
 struct SimulationSettings {
     double block_energy_over_noise_db{}; // received block energy / complex-sample noise variance
@@ -75,9 +79,11 @@ struct SimulationSettings {
     double delayed_path_seconds{}; // excess delay of the equal-gain second ray
     double doppler_separation_hz{}; // ray frequency separation; not RMS Doppler spread
     double cover_fraction{}; // share of transmit power assigned to keyed cover in Simulation
+    double diffuse_doppler_width_hz{}; // full 2-sigma Gaussian width per independently faded ray
 #ifdef MATRIX_DETECTOR_MOCKUP
     std::optional<RadioPowerSettings> radio_power;
 #endif
+    ReceiverStrategy receiver_strategy{ReceiverStrategy::Automatic};
 };
 
 struct Complex {
@@ -211,7 +217,8 @@ struct RadioPowerReport {
     std::optional<double> measured_cancellation_db;
     std::array<CoverSlotComparison, 2> fixture_slots{};
     double cancellation_seconds{};
-    CoverRecovery no_cover, received, uncancelled, wideband_input, exact_subtraction, phase_error;
+    bool energy_decision{};
+    CoverRecovery no_cover, received, energy_only, coherent_only, uncancelled, wideband_input, exact_subtraction, phase_error;
     RadioObservers observers;
 };
 #endif
@@ -222,6 +229,7 @@ struct Trace {
     SimulationProfile profile{SimulationProfile::Flat};
     SimulationSettings settings;
     double duration_seconds{};
+    double modeled_source_end_seconds{};
     double compute_seconds{};
     double noise_floor_bin_dbfs{};
     double tx_peak{};
@@ -236,10 +244,13 @@ bool simulate(TransmissionSource source, SimulationProfile profile, Trace& trace
               std::string* error = nullptr);
 #ifdef MATRIX_DETECTOR_MOCKUP
 enum class CoverFixtureFault { None, WrongKey, WrongNonce, WrongCalendar };
+enum class SimulationEvidence { Full, Receiver, Calibration };
 
 struct CoverRecoveryFixture {
     std::uint64_t seed;
     CoverFixtureFault fault{CoverFixtureFault::None};
+    SimulationEvidence evidence{SimulationEvidence::Full};
+    bool estimate_cover{}; // Historical sparse-path cancellation comparison.
 };
 
 bool simulate(TransmissionSource source, SimulationProfile profile,

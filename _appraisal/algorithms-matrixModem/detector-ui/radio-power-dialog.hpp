@@ -96,7 +96,11 @@ private:
     inline static constexpr std::array relative_presets{
         Preset{"25% of FSK", 25.}, Preset{"50% of FSK", 50.}, Preset{"75% of FSK", 75.}
     };
-    inline static constexpr std::array observer_presets{Preset{"10 dB above tone", 10.}};
+    inline static constexpr std::array observer_presets{
+        Preset{"10 dB below tone", -10.}, Preset{"7.5 dB below tone", -7.5},
+        Preset{"5 dB below tone", -5.}, Preset{"Equal to tone", 0.},
+        Preset{"5 dB above tone", 5.}, Preset{"10 dB above tone", 10.}
+    };
 
     Fl_Double_Window window_;
     Fl_Box note_{20, 12, 620, 39};
@@ -123,7 +127,7 @@ private:
     Fl_Return_Button save_{542, 456, 98, 27, "Save"};
     RadioPowerSettings original_;
     CoverPowerMode active_mode_{CoverPowerMode::Off};
-    std::array<std::string, 4> cover_values_{"", "0.000001", "50", "10"};
+    std::array<std::string, 4> cover_values_{"", "0.000001", "50", "-10"};
     std::optional<RadioPowerSettings> result_;
 
     static void configure_label(Fl_Box& box, const char* label) {

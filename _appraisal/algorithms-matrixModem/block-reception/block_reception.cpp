@@ -2,6 +2,7 @@
 #include "../calc/mm_common.hpp"
 #include "../detector-ui/replay.hpp"
 #ifdef MATRIX_DETECTOR_MOCKUP
+#include "../detector-ui/diffuse-channel.hpp"
 #include "../detector-ui/helper-beacon.hpp"
 #include "../detector-ui/noise-cover.hpp"
 #endif
@@ -1353,6 +1354,10 @@ SimulationSettings settings_for(SimulationProfile profile) {
         return {26., .05, .015, .0002, 24., 30., .0025, 1.5625};
     case SimulationProfile::Stressed:
         return {20., .1, .04, .001, -40., -100., .006, 6.25};
+    case SimulationProfile::DiffuseModerate:
+        return {26., .02, 0., 0., 0., 0., .001, 0., 0., .5};
+    case SimulationProfile::DiffuseDisturbed:
+        return {26., .02, 0., 0., 0., 0., .002, 0., 0., 1.};
     }
     return {};
 }
@@ -1369,6 +1374,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     trace.source = source;
     trace.profile = profile;
     trace.settings = settings;
+    const bool full_evidence = !fixture || fixture->evidence == SimulationEvidence::Full;
+    const bool calibration = fixture && fixture->evidence == SimulationEvidence::Calibration;
     const double cover_fraction = settings.cover_fraction;
     const auto* radio = settings.radio_power ? &*settings.radio_power : nullptr;
     const bool shaped_source = cover_fraction > 0. || radio;
@@ -1381,7 +1388,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     const auto layout = radio ? radio_layout(*radio) : RadioLayout{};
     const auto& band = layout.cover_band;
     if (radio && !resolve_radio_power(*radio, power_plan, error, band.observer_bins())) return false;
-    const bool keyed_cover = radio && power_plan.cover_mw > 0.;
+    const bool cover_enabled = radio && power_plan.cover_mw > 0.;
+    const bool keyed_cover = cover_enabled && full_evidence && fixture && fixture->estimate_cover && settings.diffuse_doppler_width_hz == 0.;
     const bool expects_data = !radio || radio_sends_data(radio->beacon);
     const bool emits_fsk = !radio || radio_sends_fsk(radio->beacon);
     const bool shared_band = radio && power_plan.pilot_reference_mw > 0.;
@@ -1407,6 +1415,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         channel.sample_clock_error_ppm = 0.;
         channel.delayed_path_seconds = 0.;
         channel.doppler_separation_hz = 0.;
+        channel.diffuse_doppler_width_hz = 0.;
+        channel.receiver_strategy = ReceiverStrategy::Automatic;
     }
     if (!(std::isfinite(channel.block_energy_over_noise_db) &&
           std::isfinite(channel.oscillator_offset_hz) &&
@@ -1415,6 +1425,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
           std::isfinite(channel.sample_clock_error_ppm) &&
           std::isfinite(channel.delayed_path_seconds) &&
           std::isfinite(channel.doppler_separation_hz) &&
+          std::isfinite(channel.diffuse_doppler_width_hz) && channel.diffuse_doppler_width_hz >= 0. &&
+          (channel.diffuse_doppler_width_hz == 0. || channel.doppler_separation_hz == 0.) &&
           channel.delayed_path_seconds >= 0. && channel.doppler_separation_hz >= 0.)) {
         if (error) *error = "Simulation channel settings must be finite and physically bounded.";
         return false;
@@ -1433,6 +1445,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         std::abs(channel.oscillator_drift_hz_per_second) > 100. ||
         std::abs(clock_fraction) > .01 || delay_samples > nsamples ||
         channel.doppler_separation_hz > matrix_detector_mockup::sample_rate_hz / 2. ||
+        channel.diffuse_doppler_width_hz > 100. ||
         std::abs(channel.arrival_offset_samples) > nsamples) {
         if (error) *error = "Simulation timing effects exceed the bounded experimental profile.";
         return false;
@@ -1454,13 +1467,15 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         if (error) *error = "Simulation channel tail exceeds the supported 4–7 public-block trace.";
         return false;
     }
+    trace.modeled_source_end_seconds = modeled_endpoint / matrix_detector_mockup::sample_rate_hz;
     const auto wall_start = std::chrono::steady_clock::now();
 
     // Keep the whole continuous source and receive stream, including enough
     // delayed-path tail and guard for the final score aperture.
     const size_t count = blocks * nsamples + pad + right_guard + 2;
+    const size_t receive_count = calibration ? nsamples + pad + right_guard + 2 : count;
     const size_t comparison_count = 2 * nsamples + pad + right_guard;
-    std::vector<Sample> emitted(count), received(count);
+    std::vector<Sample> emitted(count), received(receive_count);
     const FloatPlan plan(nfft);
     const double energy_db = channel.block_energy_over_noise_db;
     constexpr std::uint64_t receiver_key = 0xaa6218f2;
@@ -1485,7 +1500,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         CoverSession session;
         CoverKey fixture_key{};
         CoverNonce fixture_nonce{};
-        if (keyed_cover) {
+        if (cover_enabled) {
             if (fixture) {
                 mm::Rng bytes(fixture->seed, 0x636f7665722d6b65ULL);
                 for (auto& byte : fixture_key) byte = static_cast<unsigned char>(bytes.next());
@@ -1494,7 +1509,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
             } else if (!new_cover_session(session, error)) return false;
         }
         if (!make_calibrated_noise_cover(active, power_plan.fsk_reference_mw, power_plan.cover_mw,
-                                         cover, error, keyed_cover ? &session : nullptr, cover_band)) return false;
+                                         cover, error, cover_enabled ? &session : nullptr, cover_band)) return false;
         if (keyed_cover) {
             CoverSession wrong_session;
             const CoverSession* receive_session = &session;
@@ -1518,7 +1533,13 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
             beacon_background[i] = helper.samples[i] + cover.cover[i];
             active[i] = emits_fsk ? cover.combined[i] : beacon_background[i];
         }
-        for (auto& branch : comparison) branch.resize(comparison_count);
+        if (full_evidence) {
+            comparison[0].resize(comparison_count);
+            if (keyed_cover) {
+                comparison[1].resize(comparison_count);
+                comparison[2].resize(comparison_count);
+            }
+        }
         auto& report = trace.radio_power.emplace();
         report.plan = power_plan;
         report.high_pilot_mw = helper.high_pilot_mw;
@@ -1530,7 +1551,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         report.first_fsk_hz = first_frequency_hz + first_position * frequency_step_hz;
         report.fsk_positions = available_positions;
         report.helper_placement_ok = layout.helper_placement_ok;
-        if (shared_band) {
+        if (shared_band && full_evidence) {
             report.placement_stray_db = layout.sampled_stray_db;
             const auto stray = measure_helper_stray(helper, band, power_plan.fsk_reference_mw);
             report.emitted_stray_db = stray.actual_db;
@@ -1559,19 +1580,22 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     const double variance = channel.noise_variance_per_complex_sample;
     const auto noise_seed = fixture ? fixture->seed : 0x6d61747269785458ULL;
     mm::Rng noise_rng(noise_seed, 0);
-    std::vector<Sample> awgn = noise(count, noise_rng);
+    std::vector<Sample> awgn = noise(receive_count, noise_rng);
     datapump::modem::detail::SpreadRay spread(
         receiver_sample_rate, channel.doppler_separation_hz, 0x7261792d74726163ULL);
     auto cover_spread = spread;
     auto helper_spread = spread;
-    std::vector<Sample> received_helper(shared_band ? count : 0);
+    std::vector<Sample> received_helper(shared_band && full_evidence ? receive_count : 0);
+    std::optional<DiffuseChannel> diffuse;
+    if (channel.diffuse_doppler_width_hz > 0.)
+        diffuse.emplace(channel.diffuse_doppler_width_hz, noise_seed ^ 0x646966667573652dULL);
     const bool two_rays = delay_samples > 0. || channel.doppler_separation_hz > 0.;
     const auto cancellation_mismatch = std::polar(1., mm::kPi / 18.);
     const double noise_gain = std::sqrt(variance);
     const double receive_gain = source == TransmissionSource::FullOutput ? 1. :
         std::sqrt(variance * mm::undb(channel.block_energy_over_noise_db) /
                   (nsamples * (radio ? power_plan.fsk_reference_mw : 1.)));
-    for (size_t i = 0; i < count; ++i) {
+    for (size_t i = 0; i < receive_count; ++i) {
         const double elapsed = (double(i) - pad) / receiver_sample_rate;
         std::complex<double> value;
         const auto thermal = noise_gain * std::complex<double>(awgn[i]);
@@ -1582,30 +1606,38 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
             const double phase = tau * (channel.oscillator_offset_hz * elapsed +
                 .5 * channel.oscillator_drift_hz_per_second * elapsed * elapsed);
             const auto rotation = std::polar(1., phase);
+            const auto gains = diffuse ? diffuse->at(elapsed) : std::array<std::complex<double>, 2>{};
+            const auto propagate = [&](datapump::modem::detail::SpreadRay& ray, std::complex<double> direct,
+                                       std::complex<double> delayed) {
+                if (diffuse) return rotation * (.7071067811865475244 * (gains[0] * direct + gains[1] * delayed));
+                return rotation * (two_rays ? ray.process(direct, delayed) : direct);
+            };
             if (shaped_source) {
                 const double relative = position - pad;
                 const auto direct = shaped_at(active, relative);
                 const auto delayed = delay_samples > 0. ? shaped_at(active, relative - delay_samples) : direct;
-                value = rotation * (two_rays ? spread.process(direct, delayed) : direct);
-                if (shared_band) {
+                value = propagate(spread, direct, delayed);
+                if (!received_helper.empty()) {
                     const auto helper_direct = shaped_at(helper.samples, relative);
                     const auto helper_delayed = delay_samples > 0. ? shaped_at(helper.samples, relative - delay_samples) : helper_direct;
-                    const auto component = rotation * (two_rays ? helper_spread.process(helper_direct, helper_delayed) : helper_direct);
+                    const auto component = propagate(helper_spread, helper_direct, helper_delayed);
                     received_helper[i] = static_cast<Sample>(receive_gain * component);
                 }
                 if (i < comparison[0].size()) {
                     const auto direct_cover = shaped_at(cover.cover, relative);
                     const auto delayed_cover = delay_samples > 0. ? shaped_at(cover.cover, relative - delay_samples) : direct_cover;
-                    const auto known_cover = rotation * (two_rays ? cover_spread.process(direct_cover, delayed_cover) : direct_cover);
+                    const auto known_cover = propagate(cover_spread, direct_cover, delayed_cover);
                     const auto tone = value - known_cover;
                     comparison[0][i] = static_cast<Sample>(receive_gain * tone / tone_gain + thermal);
-                    comparison[1][i] = static_cast<Sample>(receive_gain * tone + thermal);
-                    comparison[2][i] = static_cast<Sample>(receive_gain * (value - known_cover * cancellation_mismatch) + thermal);
+                    if (!comparison[1].empty()) {
+                        comparison[1][i] = static_cast<Sample>(receive_gain * tone + thermal);
+                        comparison[2][i] = static_cast<Sample>(receive_gain * (value - known_cover * cancellation_mismatch) + thermal);
+                    }
                 }
             } else {
                 const auto direct = emitted_at(emitted, emitted_schedules, position);
                 const auto delayed = delay_samples > 0. ? emitted_at(emitted, emitted_schedules, position - delay_samples) : direct;
-                value = (two_rays ? spread.process(direct, delayed) : direct) * rotation;
+                value = propagate(spread, direct, delayed);
             }
         }
         received[i] = static_cast<Sample>(receive_gain * value + thermal);
@@ -1614,11 +1646,26 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     trace.noise_floor_bin_dbfs = 10. * (std::log10(variance) - std::log10(double(nfft)));
 
     constexpr Cutoffs cut{per_tone_cutoff, per_tone_cutoff, coherent_cutoff};
+    const bool diffuse_calibration_geometry =
+        (channel.diffuse_doppler_width_hz == .5 && channel.delayed_path_seconds == .001) ||
+        (channel.diffuse_doppler_width_hz == 1. && channel.delayed_path_seconds == .002);
+    const bool tested_receiver_profile = diffuse_calibration_geometry &&
+        shared_band && available_positions == 128 && energy_db == 26. &&
+        channel.oscillator_offset_hz == 0. && channel.oscillator_drift_hz_per_second == 0. &&
+        channel.arrival_offset_samples == 0. && channel.sample_clock_error_ppm == 0.;
+    const bool energy_decision = channel.receiver_strategy == ReceiverStrategy::ToneEnergy ||
+        (channel.receiver_strategy == ReceiverStrategy::Automatic && tested_receiver_profile);
+    if (trace.radio_power) trace.radio_power->energy_decision = energy_decision;
+    const auto admitted_word = [energy_decision, &cut](const BankResult& scores) -> std::optional<int> {
+        if (!energy_decision) return joint_word(scores, cut);
+        if (scores.original.word < 0) return std::nullopt;
+        return scores.original.score > cut.per_tone ? scores.original.word : -1;
+    };
     if (shared_band) {
-        for (int block = 0; block < 2; ++block) {
+        for (int block = 0; full_evidence && block < 2; ++block) {
             const Schedule schedule(block, receiver_key, 1, first_position, available_positions);
             const auto input = std::span(received).subspan(block * nsamples, nsamples + 2 * pad);
-            const auto unfiltered = joint_word(score_banks(input, schedule, plan, false, true), cut);
+            const auto unfiltered = admitted_word(score_banks(input, schedule, plan, false, true));
             if (!unfiltered) {
                 if (error) *error = "Native detector did not score the whole-band DATA comparison.";
                 return false;
@@ -1664,9 +1711,10 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         if (raw_cover_energy > 0.) report.measured_cancellation_db = 10. * (std::log10(raw_cover_energy) - std::log10(residual));
     }
     Calendar calendar;
-    trace.blocks.reserve(blocks);
+    const auto scored_blocks = calibration ? std::size_t{1} : blocks;
+    trace.blocks.reserve(scored_blocks);
     double last_receipt = 0.;
-    for (std::size_t block = 0; block < blocks; ++block) {
+    for (std::size_t block = 0; block < scored_blocks; ++block) {
         trace.blocks.emplace_back();
         TraceBlock& row = trace.blocks.back();
         row.transmitted = block < 2;
@@ -1690,7 +1738,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         replay.noise_bin_power = nfft * variance;
         const auto score_start = std::chrono::steady_clock::now();
         const auto scores = search_banks<1>(input, schedule, plan, false, true, nullptr,
-            nullptr, nullptr, nullptr, nullptr, &replay)[0];
+            nullptr, nullptr, nullptr, nullptr, full_evidence ? &replay : nullptr)[0];
         row.detector.search_seconds = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - score_start).count();
         row.detector.per_tone_score = scores.original.score;
@@ -1701,12 +1749,12 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         row.detector.cutoff_coherent = coherent_cutoff;
         row.detector.per_tone_available = scores.original.word >= 0;
         row.detector.coherent_available = scores.coherent.word >= 0;
-        row.detector.has_energy = row.detector.per_tone_available;
-        row.detector.has_energy_spectrum = row.detector.per_tone_available;
-        row.detector.has_coherent = row.detector.coherent_available;
-        row.detector.has_coherent_spectrum = row.detector.coherent_available;
-        row.detector.has_spectrum = true;
-        row.detector.has_input = true;
+        row.detector.has_energy = full_evidence && row.detector.per_tone_available;
+        row.detector.has_energy_spectrum = row.detector.has_energy;
+        row.detector.has_coherent = full_evidence && row.detector.coherent_available;
+        row.detector.has_coherent_spectrum = row.detector.has_coherent;
+        row.detector.has_spectrum = full_evidence;
+        row.detector.has_input = full_evidence;
         row.detector.energy_position.fill(-1);
         row.detector.coherent_position.fill(-1);
         if (row.detector.per_tone_available)
@@ -1718,17 +1766,22 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         row.detector.coherent_raw = replay.coherent.raw;
         row.detector.coherent_corrected = replay.coherent.corrected;
         row.detector.coherent_window_sum = replay.coherent.window_sum;
-        const auto joint = joint_word(scores, cut);
-        if (!joint) {
+        const auto word = admitted_word(scores);
+        if (!word) {
             if (error) *error = "Native detector did not produce a score for a simulated block.";
             return false;
         }
-        row.detector.winning_word = *joint;
-        row.detector.loopback_word = *joint;
-        if (trace.noise_cover && row.transmitted) record_cover_word(trace.noise_cover->received, *joint);
-        if (trace.radio_power && row.transmitted) record_cover_word(trace.radio_power->received, *joint, expects_data);
+        row.detector.winning_word = *word;
+        row.detector.loopback_word = *word;
+        if (trace.noise_cover && row.transmitted) record_cover_word(trace.noise_cover->received, *word);
+        if (trace.radio_power && row.transmitted) {
+            auto& report = *trace.radio_power;
+            record_cover_word(report.received, *word, expects_data);
+            record_cover_word(report.energy_only, scores.original.score > cut.per_tone ? scores.original.word : -1, expects_data);
+            record_cover_word(report.coherent_only, scores.coherent.score > cut.coherent ? scores.coherent.word : -1, expects_data);
+        }
         const int prior_completions = calendar.completions;
-        if (*joint >= 0) {
+        if (*word >= 0) {
             row.detector.loopback_decision = scores.original.score > cut.per_tone
                 ? Decision::PerToneAccepted : Decision::CoherentAccepted;
             row.detector.decision = row.detector.loopback_decision;
@@ -1761,16 +1814,17 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         row.score_ready_seconds = std::max(last_receipt, support_ready) + search_elapsed + fit_elapsed;
         last_receipt = row.score_ready_seconds;
     }
-    if (shaped_source) {
+    if (shaped_source && full_evidence) {
         const auto results = trace.radio_power ? std::array{&trace.radio_power->no_cover,
             &trace.radio_power->exact_subtraction, &trace.radio_power->phase_error}
             : std::array{&trace.noise_cover->reference, &trace.noise_cover->exact_subtraction, &trace.noise_cover->phase_error};
         for (int block = 0; block < 2; ++block) {
             const Schedule schedule(block, receiver_key, 1, first_position, available_positions);
             for (std::size_t branch = 0; branch < comparison.size(); ++branch) {
+                if (comparison[branch].empty()) continue;
                 const auto input = std::span(comparison[branch]).subspan(block * nsamples, nsamples + 2 * pad);
                 const auto scores = score_banks(input, schedule, plan, false, true);
-                const auto word = joint_word(scores, cut);
+                const auto word = admitted_word(scores);
                 if (!word) {
                     if (error) *error = "Native detector did not score a noise-cover comparison.";
                     return false;
