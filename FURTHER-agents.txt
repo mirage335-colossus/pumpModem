@@ -122,8 +122,8 @@ Please rename the triple Robust Modem dropdown, add a single Robust Modem dropdo
 
 
 
-Fast Modem Spread Resilience
-=======================================
+Fast Modem Spread Resilience with Helper Carrier (DISCOURAGED)
+==============================================================================
 
 The simulation and development based on that may presently expect some consistency in the atmospheric, etc, conditions. That may not be the case.
 
