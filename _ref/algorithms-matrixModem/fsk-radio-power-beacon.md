@@ -5,6 +5,10 @@ to independently specified FSK, cover and Helper powers. The transmit power
 reference is the radio output connector. The observer and receiver each have
 their own received power, noise bandwidth and path.
 
+The Helper geometry and guard figures here describe the earlier fixed-split
+experiment. Its component-resolved successor is documented in
+[Strong Helper pilots and independent auxiliary power](fsk-strong-helper-pilots.md).
+
 ## Component power and aperture
 
 Let `P_FSK` be the active-burst mean power of the FSK component alone. The

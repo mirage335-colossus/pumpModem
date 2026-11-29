@@ -1,5 +1,8 @@
 #pragma once
 
+#include "datapump/helper_carrier.hpp"
+
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -44,20 +47,21 @@ struct RadioPowerSettings {
     BeaconMode beacon{BeaconMode::Off};
     CoverPowerMode cover_mode{CoverPowerMode::Off};
     double cover_value{};          // Integrated mW, ratio to FSK, or cover minus tone in dB.
+    double auxiliary_cap_db{6.};   // Straight-carrier power relative to the FSK reference.
+    double fsk_stray_limit_db{-30.}; // Integrated Helper stray power in the protected DATA band.
 };
 
 struct RadioPowerPlan {
     double fsk_mw{};
     double cover_mw{};
-    double helper_mw{};
-    double nominal_total_mw{}; // Sum of component means before finite-record cross terms.
+    double pilot_reference_mw{};   // Peak reference for the pair before allocating headroom.
+    double auxiliary_straight_mw{}; // Independent auxiliary allocation before native modulation and gates.
+    double nominal_total_mw{};      // FSK and cover means plus auxiliary straight power, before pilots.
     double full_output_mw{};
     double fsk_reference_mw{}; // Reference for cover sizing, including BeaconOnly.
 
     bool average_over_reference() const {
-        // Subtract the Helper allocation first so a small positive load still
-        // registers when Helper fills the available output by itself.
-        const double remaining_mw = full_output_mw - helper_mw;
+        const double remaining_mw = full_output_mw - auxiliary_straight_mw;
         return fsk_mw > remaining_mw || cover_mw > remaining_mw - fsk_mw;
     }
 };
@@ -83,9 +87,21 @@ inline bool resolve_radio_power(const RadioPowerSettings& settings, RadioPowerPl
         break;
     case BeaconMode::BeaconOnly:
     case BeaconMode::WithFsk:
-    case BeaconMode::WithIdleFsk:
-        resolved.helper_mw = settings.full_output_mw;
+    case BeaconMode::WithIdleFsk: {
+        if (!std::isfinite(settings.auxiliary_cap_db) || settings.auxiliary_cap_db > 6.) {
+            return reject("The auxiliary ceiling must be finite and at most +6 dB relative to FSK.");
+        }
+        if (!std::isfinite(settings.fsk_stray_limit_db)) {
+            return reject("The FSK-band Helper stray limit must be finite.");
+        }
+        resolved.pilot_reference_mw = settings.full_output_mw;
+        const long double auxiliary_ceiling = static_cast<long double>(settings.fsk_mw) *
+            std::pow(10.L, settings.auxiliary_cap_db / 10.L);
+        const double reference_allocation = settings.full_output_mw * datapump::helper::auxiliary_power_fraction;
+        resolved.auxiliary_straight_mw = static_cast<double>(std::min(auxiliary_ceiling,
+            static_cast<long double>(reference_allocation)));
         break;
+    }
     default:
         return reject("Unknown beacon mode.");
     }
@@ -122,7 +138,7 @@ inline bool resolve_radio_power(const RadioPowerSettings& settings, RadioPowerPl
         return reject("Unknown cover power mode.");
     }
 
-    const long double total_mw = cover_mw + resolved.fsk_mw + resolved.helper_mw;
+    const long double total_mw = cover_mw + resolved.fsk_mw + resolved.auxiliary_straight_mw;
     if (!std::isfinite(total_mw) || total_mw > std::numeric_limits<double>::max()) {
         return reject("The requested transmit power exceeds the simulator's numeric range.");
     }

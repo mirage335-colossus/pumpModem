@@ -829,17 +829,25 @@ std::string cover_report_text(const NoiseCoverReport& report, double fraction) {
 
 std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSettings& settings) {
     const auto& plan = report.plan;
-    std::string result = format("Radio reference %.6g mW (steady tone)\n", plan.full_output_mw);
-    result += format("FSK %.6g mW   |   Helper %.6g mW   |   Integrated cover %.6g mW\n",
-        plan.fsk_mw, plan.helper_mw, plan.cover_mw);
+    const bool helper = plan.pilot_reference_mw > 0.;
+    std::string result = format("Radio peak reference %.6g mW (steady tone)\n", plan.full_output_mw);
+    result += format("FSK %.6g mW   |   Integrated cover %.6g mW\n", plan.fsk_mw, plan.cover_mw);
     result += format("Composite mean %.6g mW   |   Sampled peak envelope %.6g mW\n",
         report.mean_mw, report.peak_mw);
-    if (plan.average_over_reference() || report.peak_mw > plan.full_output_mw)
-        result += "Exceeds shared radio reference. Results use an unclipped linear model.\n";
-    if (plan.helper_mw > 0.) {
-        result += "Native Helper timecode with pilot/auxiliary/pilot at 550/950/2800 Hz.\n";
-        result += report.helper_placement_ok ? "Canonical Helper leakage guard passes for this geometry.\n"
-            : "Canonical Helper leakage guard exceeds the shared-band allowance.\n";
+    if (report.peak_mw > plan.full_output_mw * (1. + 1e-6))
+        result += "Exceeds sampled radio peak reference. The model remains linear.\n";
+    if (helper) {
+        result += format("Pilot means   550 Hz %.6g mW   |   2800 Hz %.6g mW\n",
+            report.low_pilot_mw, report.high_pilot_mw);
+        result += format("Pilot-pair sampled peak %.6g mW\n", report.pilot_peak_mw);
+        if (!report.pilot_admitted) result += "Pilot pair has no headroom at the requested peak reference.\n";
+        result += format("950 Hz auxiliary mean %.4g mW   |   peak %.4g mW   |   limit %.4g mW\n",
+            report.auxiliary_mean_mw, report.auxiliary_peak_mw, plan.auxiliary_straight_mw);
+        result += format("Sampled DATA stray screen %+.1f dB vs FSK   |   limit %+.1f dB   |   %s\n",
+            report.placement_stray_db, settings.fsk_stray_limit_db, report.helper_placement_ok ? "pass" : "failed");
+        result += format("Emitted DATA stray %+.1f dB   |   old auxiliary split %+.1f dB\n",
+            report.emitted_stray_db, report.legacy_aux_stray_db);
+        result += format("Modeled Helper after DATA isolation %+.1f dB vs nominal FSK\n", report.received_stray_db);
     }
     result += format("FSK grid %.2f–%.2f Hz   |   %d positions, 6.25 Hz spacing\n", report.first_fsk_hz,
         report.first_fsk_hz + (report.fsk_positions - 1) * frequency_step_hz, report.fsk_positions);
@@ -858,11 +866,11 @@ std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSe
         result += format("%-31s %7u %9u %8u\n", label, value.correct, value.absent, value.wrong);
     };
     recovery("Cover off, same tone power", report.no_cover);
-    if (plan.helper_mw > 0.) recovery("Selected input before isolation", report.wideband_input);
-    recovery(plan.helper_mw > 0. ? "Selected input after isolation" : "With selected emission", report.received);
+    if (helper) recovery("Selected input before isolation", report.wideband_input);
+    recovery(helper ? "Selected input after isolation" : "With selected emission", report.received);
     recovery("Exact modeled cover subtraction", report.exact_subtraction);
     recovery("Subtract with 10 deg error", report.phase_error);
-    result += plan.helper_mw > 0. ? "Two active slots. Band isolation precedes 4-bit DATA input.\n"
+    result += helper ? "Two active slots. Band isolation precedes 4-bit DATA input.\n"
         "Narrowed detector cutoffs are provisional.\n\n" : "Two active slots.\n\n";
 
     result += "Unkeyed observer                      Energy hits     Tone hits\n";
@@ -881,20 +889,20 @@ std::string radio_report_text(const RadioPowerReport& report, const RadioPowerSe
 }
 
 void show_radio_report(Fl_Window& parent, const RadioPowerReport& report, const RadioPowerSettings& settings) {
-    Fl_Double_Window dialog(760, 605, "Matrix transmit power results");
+    Fl_Double_Window dialog(760, 680, "Matrix transmit power results");
     dialog.position(parent.x() + (parent.w() - dialog.w()) / 2, parent.y() + (parent.h() - dialog.h()) / 2);
     dialog.set_modal();
     dialog.color(background);
     Fl_Text_Buffer buffer;
     const auto report_text = radio_report_text(report, settings);
     buffer.text(report_text.c_str());
-    Fl_Text_Display display(16, 16, 728, 538);
+    Fl_Text_Display display(16, 16, 728, 613);
     display.buffer(buffer);
     display.textfont(FL_COURIER);
     display.textsize(14);
     display.textcolor(title);
     display.color(panel);
-    Fl_Button close(644, 565, 100, 27, "Close");
+    Fl_Button close(644, 640, 100, 27, "Close");
     close.callback([](Fl_Widget*, void* context) { static_cast<Fl_Window*>(context)->hide(); }, &dialog);
     dialog.end();
     dialog.show();
@@ -1634,30 +1642,51 @@ bool check_radio_power() {
     radio.cover_value = 10.;
     ok &= resolve_radio_power(radio, plan) && plan.cover_mw == 3760.;
     radio.beacon = BeaconMode::WithFsk;
-    ok &= resolve_radio_power(radio, plan) && plan.cover_mw == 1340. && plan.average_over_reference();
+    const double auxiliary_cap_mw = std::pow(10., .6);
+    ok &= resolve_radio_power(radio, plan) && plan.cover_mw == 1340. && !plan.average_over_reference()
+        && std::abs(plan.auxiliary_straight_mw - auxiliary_cap_mw) < 1e-12;
+    radio.auxiliary_cap_db = 0.;
+    ok &= resolve_radio_power(radio, plan) && plan.auxiliary_straight_mw == 1.;
+    radio.auxiliary_cap_db = 6.01;
+    ok &= !resolve_radio_power(radio, plan);
+    radio.auxiliary_cap_db = 6.;
     radio.beacon = BeaconMode::BeaconOnly;
     ok &= resolve_radio_power(radio, plan) && plan.fsk_mw == 0. && plan.fsk_reference_mw == 1.
         && plan.cover_mw == 1340.;
-    for (const auto& [helper_mw, expected] : {std::pair{100., 128}, std::pair{1000., 64},
-            std::pair{2000., 32}, std::pair{5000., 16}}) {
-        radio.full_output_mw = helper_mw;
-        const auto layout = radio_layout(radio);
-        ok &= layout.helper_placement_ok &&
-            layout.cover_band.flat_upper_hz - layout.cover_band.flat_lower_hz == expected * frequency_step_hz;
-    }
+    std::vector<IqSample> over_reference(2 * sample_count);
+    over_reference[fft_size] = {static_cast<float>(std::sqrt(2. * plan.full_output_mw)), 0.f};
+    HelperBeacon beacon;
+    ok &= make_helper_beacon(over_reference, plan, beacon) && !beacon.pilot_admitted
+        && beacon.high_pilot_mw == 0. && beacon.low_pilot_mw == 0.
+        && std::abs(beacon.auxiliary_peak_mw - auxiliary_cap_mw) < 1e-6;
+    radio.fsk_stray_limit_db = -50.;
+    const auto tight_layout = radio_layout(radio);
+    ok &= tight_layout.helper_placement_ok && tight_layout.sampled_stray_db <= -50.
+        && tight_layout.cover_band.flat_upper_hz - tight_layout.cover_band.flat_lower_hz == 64 * frequency_step_hz;
+    radio.fsk_stray_limit_db = -300.;
+    ok &= !radio_layout(radio).helper_placement_ok;
+    radio.fsk_stray_limit_db = -30.;
 
-    for (const auto mode : {BeaconMode::Off, BeaconMode::WithFsk, BeaconMode::BeaconOnly, BeaconMode::WithIdleFsk}) {
-        auto settings = settings_for(SimulationProfile::Flat);
+    // Compare the extreme-ratio unmasked link with the previous +10 dB cover
+    // target, plus representative beacon-only and idle occupancy states.
+    struct Fixture { BeaconMode mode; CoverPowerMode cover; SimulationProfile profile; };
+    constexpr auto flat = SimulationProfile::Flat;
+    for (const auto& [mode, cover_mode, profile] : {Fixture{BeaconMode::Off, CoverPowerMode::Absolute, flat},
+            Fixture{BeaconMode::WithFsk, CoverPowerMode::Off, flat},
+            Fixture{BeaconMode::WithFsk, CoverPowerMode::Off, SimulationProfile::Moderate},
+            Fixture{BeaconMode::WithFsk, CoverPowerMode::ObserverGoal, flat},
+            Fixture{BeaconMode::BeaconOnly, CoverPowerMode::Off, flat},
+            Fixture{BeaconMode::BeaconOnly, CoverPowerMode::ObserverGoal, flat},
+            Fixture{BeaconMode::WithIdleFsk, CoverPowerMode::Off, flat}}) {
+        auto settings = settings_for(profile);
         radio.beacon = mode;
-        radio.cover_mode = mode == BeaconMode::Off ? CoverPowerMode::Absolute : CoverPowerMode::ObserverGoal;
+        radio.cover_mode = cover_mode;
         radio.cover_value = mode == BeaconMode::Off ? 1e-6 : 10.;
-        // Keep the over-budget high-ratio fixture and a guard-qualified geometry.
-        radio.full_output_mw = mode == BeaconMode::WithIdleFsk ? 1000. : 100000.;
-        if (mode == BeaconMode::WithIdleFsk) radio.cover_mode = CoverPowerMode::Off;
+        radio.full_output_mw = 100000.;
         settings.radio_power = radio;
         Trace trace;
         std::string error;
-        if (!simulate(TransmissionSource::ModeledReceiver, SimulationProfile::Flat, settings, trace, &error)
+        if (!simulate(TransmissionSource::ModeledReceiver, profile, settings, trace, &error)
             || !trace.radio_power) {
             std::fprintf(stderr, "Radio power simulation failed: %s\n", error.c_str());
             return false;
@@ -1665,15 +1694,12 @@ bool check_radio_power() {
         const auto& result = *trace.radio_power;
         const bool helper = mode != BeaconMode::Off;
         const auto outcomes = [](const CoverRecovery& r) { return r.correct + r.absent + r.wrong; };
-        const bool idle = mode == BeaconMode::WithIdleFsk;
-        bool passes = result.fsk_positions == (idle ? 64 : helper ? 128 : 352)
-            && result.first_fsk_hz == (idle ? 1675. : helper ? 1475. : 450.)
-            && result.plan.helper_mw == (helper ? radio.full_output_mw : 0.)
+        bool passes = result.fsk_positions == (helper ? 128 : 352)
+            && result.first_fsk_hz == (helper ? 1475. : 450.)
+            && result.plan.pilot_reference_mw == (helper ? radio.full_output_mw : 0.)
             && result.plan.fsk_mw == (mode == BeaconMode::BeaconOnly ? 0. : 1.)
-            && result.plan.average_over_reference() == helper
-            && result.helper_placement_ok == (!helper || mode == BeaconMode::WithIdleFsk)
-            && std::abs(result.mean_mw / result.plan.nominal_total_mw - 1.) < .02
-            && result.peak_mw >= result.mean_mw
+            && !result.plan.average_over_reference() && result.helper_placement_ok
+            && result.peak_mw >= result.mean_mw && result.peak_mw <= radio.full_output_mw * (1. + 1e-6)
             && result.observers.emission.active_trials == 32 && result.observers.emission.null_trials == 128
             && result.observers.fsk_activity.active_trials == 32 && result.observers.fsk_activity.null_trials == 128
             && outcomes(result.received) == 2 && outcomes(result.exact_subtraction) == 2
@@ -1681,7 +1707,22 @@ bool check_radio_power() {
             && outcomes(result.wideband_input) == (helper ? 2u : 0u)
             && trace.blocks.size() == (helper ? 5u : 4u)
             && trace.blocks.back().detector.decision == Decision::ScoredAbsent;
-        if (!radio_sends_data(mode)) passes &= result.received.correct == 0;
+        if (helper) {
+            passes &= result.pilot_admitted && result.peak_mw > .99 * radio.full_output_mw
+                && result.pilot_peak_mw > 0. && result.pilot_peak_mw <= radio.full_output_mw
+                && (cover_mode != CoverPowerMode::Off || result.high_pilot_mw + result.low_pilot_mw > .49 * radio.full_output_mw)
+                && std::abs(result.low_pilot_mw / result.high_pilot_mw - datapump::helper::low_pilot_relative_power) < 1e-6
+                && result.auxiliary_mean_mw <= result.auxiliary_peak_mw
+                && result.auxiliary_peak_mw <= auxiliary_cap_mw * (1. + 1e-6)
+                && result.emitted_stray_db <= radio.fsk_stray_limit_db && result.legacy_aux_stray_db > result.emitted_stray_db;
+        }
+        if (mode == BeaconMode::WithFsk && cover_mode == CoverPowerMode::Off)
+            passes &= result.received.correct == 2 && result.exact_subtraction.correct == 2;
+        if (!radio_sends_data(mode)) {
+            passes &= result.received.correct == 0;
+            if (cover_mode == CoverPowerMode::Off)
+                passes &= result.received.absent == 2 && result.received.wrong == 0;
+        }
         if (radio.cover_mode == CoverPowerMode::ObserverGoal)
             passes &= result.matched_cover_db && std::abs(*result.matched_cover_db - 10.) < 2.5;
         std::printf("Radio mode %d: %s (%.2f s)\n%s\n", static_cast<int>(mode), passes ? "PASS" : "FAIL",

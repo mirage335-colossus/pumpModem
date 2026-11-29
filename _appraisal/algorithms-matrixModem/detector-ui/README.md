@@ -163,14 +163,25 @@ projection exists.
 
 **TX power…** sets the calibrated single-tone output reference in watts,
 the active FSK component in milliwatts, and the optional three-tone Helper
-beacon. The reference is an explicit linear model of the radio output. The
-beacon uses the canonical two pilots and auxiliary timecode at 550, 950 and
-2,800 Hz. Its requested average power equals the full-output reference. The
-prototype measures the sampled composite mean and peak and flags excursions
-above that reference. It preserves the requested component powers in the
-simulation. Full-output mean power for a multitone Helper can already exceed
-the reference at the envelope peak, and adding cover or FSK consumes further
-power. Digital spectrum feasibility and radio power headroom are separate.
+beacon. The linear model treats a calibrated steady tone as the radio's peak
+envelope power reference. Helper uses the canonical high and low pilots at
+2,800 and 550 Hz, with the low pilot 3 dB below the high one. It sends its native
+950 Hz auxiliary timecode with an independent **Auxiliary ceiling** of up to
+**+6 dB relative to the active FSK reference**. It applies this ceiling to the
+straight-carrier power before modulation and gating. The taper and APSK
+metadata lower the burst mean. The allocation also respects the auxiliary's
+nominal share of the radio reference, which can be the smaller limit when FSK
+is strong. Beacon-only mode retains the configured FSK reference for this cap.
+
+The pilot solver preserves the requested FSK and cover and the auxiliary
+allocation. It maximizes the common pilot amplitude under both the standalone
+pilot-pair and composite sampled peak envelope. It checks each complex sample
+of the burst. If the other components alone exhaust that headroom, the model
+reports the over-reference request and supplies no pilots. The report shows
+both pilots' mean powers, the auxiliary peak and mean, and the composite
+peak and mean. A sampled peak does not measure intersample peaks, gain
+compression, or radio output. Digital spectra and radio headroom have
+different checks.
 
 The **Keyed noise cover** selector offers these methods in the dialog.
 
@@ -183,8 +194,21 @@ The **Keyed noise cover** selector offers these methods in the dialog.
 
 With Helper off the original 352 positions at 450–2,643.75 Hz remain available.
 Helper modes choose the widest of 128, 64, 32 or 16 contiguous positions whose
-FSK and cover skirts pass the canonical power-dependent Helper guard, centered
-on 1,875 Hz with 6.25 Hz spacing. The 128-position geometry starts at 1,475 Hz,
+protected FSK and cover interval passes the geometric separation and the
+sampled **DATA stray limit**. It defaults to **−30 dB relative to FSK**, independent
+of the total Helper power. The screen uses the full nominal two-block waveform's
+complex FFT, integrates power across the protected interval including both cover
+skirts, and adds the pilot and auxiliary leakage amplitudes conservatively. It
+uses maximum pilot-only power and the separately capped auxiliary. This replaces
+the earlier fixed-split Robust placement check for this Matrix fixture. The
+report also shows coherent emitted stray for the capped and former −9 dB
+auxiliary splits at the same resolved pilot powers. The former split is a stray
+comparison. A separate metric propagates only the actual Helper through the
+configured channel and DATA FIR and compares its energy with nominal direct-path
+FSK energy. The model leaves out phase noise, gain compression and intermodulation.
+
+The shared grids are centered at 1,875 Hz with 6.25 Hz spacing. The
+128-position geometry starts at 1,475 Hz,
 ends at 2,268.75 Hz, and keeps the cover flat through 2,275 Hz with a 50 Hz
 rolloff at each side. The resulting minimum nominal guard is 475 Hz. If none
 passes, the 128-position shared geometry is available for the linear experiment
@@ -222,7 +246,8 @@ require hardware and channel evidence.
 The modeled capture uses only the native C++ sample-domain path and runs on a
 local worker. The calibrated settings apply within accelerated Simulation.
 [Native power dialog](radio-power-reference.png) ·
-[Power, Helper placement, and receiver research](../../../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md)
+[Strong pilots and the independent auxiliary](../../../_ref/algorithms-matrixModem/fsk-strong-helper-pilots.md) ·
+[Earlier fixed-split power and placement study](../../../_ref/algorithms-matrixModem/fsk-radio-power-beacon.md)
 
 ## Keyed noise cover experiment
 
@@ -458,7 +483,37 @@ ctest --test-dir /tmp/matrix-detector-ui-build --output-on-failure
 xvfb-run -a /tmp/matrix-detector-ui-build/matrix-detector-mockup --check-ui
 ```
 
-The calibrated-power Release build passed all five CTest groups. It covered
+### Independent pilot and auxiliary checks
+
+The current Release checks cover the absolute 1 nW request, relative cover,
+the observer-bin target, the four waveform modes, default and tighter DATA
+stray limits, and over-reference input with no pilot headroom. At a 100 W CW
+reference and 1 mW FSK, the default −30 dB DATA limit selected 128 positions.
+A −50 dB limit selected 64 positions with a −52.2 dB bound. A −300 dB limit
+failed explicitly for every candidate. The comparison keeps the requested
+FSK, cover, and capped auxiliary powers.
+
+In the deterministic 26 dB runs with cover off, the simulated 100 W sampled
+peak yielded 33.63 W and 16.85 W mean at the high and low pilots. The 950 Hz
+auxiliary measured 3.981 mW peak and 2.173 mW mean. DATA stray was −42.2 dB
+relative to 1 mW FSK, versus −41.6 dB at the same pilot levels with the earlier
+auxiliary allocation. The pilots' burst edges contributed most of the leakage
+in this fixture, so the change in auxiliary power had a small effect on total
+integrated stray. After propagation and the DATA FIR, Helper alone measured
+−42.2 dB on Flat and −41.0 dB on HF moderate, relative to nominal FSK. The
+native receiver recovered both words after DATA isolation in each profile.
+Feeding the same capture to the full-band quantizer recovered 1/2 and 0/2.
+
+In one Flat +10 dB cover run, the 1.34 W of cover reduced the available pilot
+mean to 23.56 W in total under the same peak limit. The receiver recovered
+0/2 with cover and 2/2 with model-supplied exact subtraction. Narrowed receiver
+cutoffs are provisional. Neither these two-word results nor the sampled stray
+screen qualifies pilot acquisition, auxiliary metadata recovery, or the
+radio's reciprocal mixing, intermodulation and peak response.
+
+### Earlier calibrated fixed-split and cover checks
+
+The earlier calibrated-power Release build passed all five CTest groups. It covered
 the absolute 1 nW request, FSK-relative settings, wide and narrowed dB targets,
 all four waveform modes, and the 128, 64, 32 and 16-position placement choices.
 A digital isolation test retained both DATA edge tones within 2% amplitude and

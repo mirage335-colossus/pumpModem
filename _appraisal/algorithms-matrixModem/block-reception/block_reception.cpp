@@ -1088,7 +1088,7 @@ double matched_cover_db(const CoverWaveforms& cover, std::span<const Schedule, 2
 }
 
 void isolate_radio_data(std::span<Sample> received, std::array<std::vector<Sample>, 3>& comparisons,
-                        const RadioCoverBand& band) {
+                        const RadioCoverBand& band, std::span<Sample> received_helper = {}) {
     const auto length = std::bit_ceil(received.size() + 2 * data_filter_radius);
     const FloatPlan plan(length);
     std::vector<Sample> kernel(length), scratch(length);
@@ -1118,6 +1118,7 @@ void isolate_radio_data(std::span<Sample> received, std::array<std::vector<Sampl
     };
     apply(received);
     for (auto& branch : comparisons) apply(branch);
+    apply(received_helper);
 }
 
 bool check_data_isolation() {
@@ -1360,7 +1361,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     if (radio && !resolve_radio_power(*radio, power_plan, error, band.observer_bins())) return false;
     const bool expects_data = !radio || radio_sends_data(radio->beacon);
     const bool emits_fsk = !radio || radio_sends_fsk(radio->beacon);
-    const bool shared_band = radio && power_plan.helper_mw > 0.;
+    const bool shared_band = radio && power_plan.pilot_reference_mw > 0.;
     const int first_position = shared_band ? static_cast<int>((band.flat_lower_hz - first_frequency_hz) / frequency_step_hz) : 0;
     const int available_positions = static_cast<int>((band.flat_upper_hz - band.flat_lower_hz) / frequency_step_hz);
     if (!(std::isfinite(trace.settings.noise_variance_per_complex_sample) &&
@@ -1449,6 +1450,7 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
                  false, format_phase, 0.);
     auto active = std::span(emitted).subspan(pad, 2 * nsamples);
     CoverWaveforms cover;
+    HelperBeacon helper;
     std::vector<Sample> beacon_background;
     std::array<std::vector<Sample>, 3> comparison;
     double tone_gain = 1.;
@@ -1456,19 +1458,33 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         const NoiseCoverBand cover_band{(band.flat_lower_hz + band.flat_upper_hz) / 2. - 1550.,
                                        (band.flat_upper_hz - band.flat_lower_hz) / 2., band.transition_hz};
         if (!make_calibrated_noise_cover(active, power_plan.fsk_reference_mw, power_plan.cover_mw,
-                                         cover, error, nullptr, cover_band) ||
-            !make_helper_beacon(active.size(), power_plan.helper_mw, beacon_background, error)) return false;
+                                         cover, error, nullptr, cover_band)) return false;
+        const auto& base = emits_fsk ? cover.combined : cover.cover;
+        if (!make_helper_beacon(base, power_plan, helper, error)) return false;
+        beacon_background.resize(active.size());
         for (std::size_t i = 0; i < active.size(); ++i) {
-            cover.combined[i] += beacon_background[i];
-            beacon_background[i] += cover.cover[i];
+            cover.combined[i] += helper.samples[i];
+            beacon_background[i] = helper.samples[i] + cover.cover[i];
             active[i] = emits_fsk ? cover.combined[i] : beacon_background[i];
         }
         for (auto& branch : comparison) branch.resize(comparison_count);
         auto& report = trace.radio_power.emplace();
         report.plan = power_plan;
+        report.high_pilot_mw = helper.high_pilot_mw;
+        report.low_pilot_mw = helper.low_pilot_mw;
+        report.auxiliary_mean_mw = helper.auxiliary_mean_mw;
+        report.auxiliary_peak_mw = helper.auxiliary_peak_mw;
+        report.pilot_peak_mw = helper.pilot_peak_mw;
+        report.pilot_admitted = helper.pilot_admitted;
         report.first_fsk_hz = first_frequency_hz + first_position * frequency_step_hz;
         report.fsk_positions = available_positions;
         report.helper_placement_ok = layout.helper_placement_ok;
+        if (shared_band) {
+            report.placement_stray_db = layout.sampled_stray_db;
+            const auto stray = measure_helper_stray(helper, band, power_plan.fsk_reference_mw);
+            report.emitted_stray_db = stray.actual_db;
+            report.legacy_aux_stray_db = stray.legacy_mix_db;
+        }
         report.mean_mw = std::accumulate(active.begin(), active.end(), 0.,
             [](double sum, Sample sample) { return sum + std::norm(std::complex<double>(sample)); }) / active.size();
         if (power_plan.cover_mw > 0.) report.matched_cover_db = matched_cover_db(cover, emitted_schedules, plan);
@@ -1495,6 +1511,8 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
     datapump::modem::detail::SpreadRay spread(
         receiver_sample_rate, channel.doppler_separation_hz, 0x7261792d74726163ULL);
     auto cover_spread = spread;
+    auto helper_spread = spread;
+    std::vector<Sample> received_helper(shared_band ? count : 0);
     const bool two_rays = delay_samples > 0. || channel.doppler_separation_hz > 0.;
     const auto cancellation_mismatch = std::polar(1., mm::kPi / 18.);
     const double noise_gain = std::sqrt(variance);
@@ -1517,6 +1535,12 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
                 const auto direct = shaped_at(active, relative);
                 const auto delayed = delay_samples > 0. ? shaped_at(active, relative - delay_samples) : direct;
                 value = rotation * (two_rays ? spread.process(direct, delayed) : direct);
+                if (shared_band) {
+                    const auto helper_direct = shaped_at(helper.samples, relative);
+                    const auto helper_delayed = delay_samples > 0. ? shaped_at(helper.samples, relative - delay_samples) : helper_direct;
+                    const auto component = rotation * (two_rays ? helper_spread.process(helper_direct, helper_delayed) : helper_direct);
+                    received_helper[i] = static_cast<Sample>(receive_gain * component);
+                }
                 if (i < comparison[0].size()) {
                     const auto direct_cover = shaped_at(cover.cover, relative);
                     const auto delayed_cover = delay_samples > 0. ? shaped_at(cover.cover, relative - delay_samples) : direct_cover;
@@ -1551,7 +1575,12 @@ bool simulate(TransmissionSource source, SimulationProfile profile,
         }
         // Center the finite filter on these recorded samples. Account for its
         // right support before exposing a receiver receipt in replay time.
-        isolate_radio_data(received, comparison, band);
+        isolate_radio_data(received, comparison, band, received_helper);
+        const double helper_energy = std::accumulate(received_helper.begin(), received_helper.end(), 0.,
+            [](double sum, Sample sample) { return sum + std::norm(std::complex<double>(sample)); });
+        const double nominal_data_energy = receive_gain * receive_gain * power_plan.fsk_reference_mw * (2. * nsamples);
+        trace.radio_power->received_stray_db = helper_energy > 0. ? 10. * std::log10(helper_energy / nominal_data_energy)
+                                                                 : -std::numeric_limits<double>::infinity();
     }
     Calendar calendar;
     trace.blocks.reserve(blocks);

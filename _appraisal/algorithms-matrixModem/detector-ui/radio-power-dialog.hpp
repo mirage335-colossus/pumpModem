@@ -18,27 +18,33 @@ namespace detail {
 class RadioPowerDialog {
 public:
     RadioPowerDialog(Fl_Window& parent, const RadioPowerSettings& initial)
-        : window_(660, 429, "Simulation transmit power"), original_(initial) {
+        : window_(660, 497, "Simulation transmit power"), original_(initial) {
         window_.set_modal();
         window_.position(parent.x() + std::max(0, (parent.w() - window_.w()) / 2),
                          parent.y() + std::max(0, (parent.h() - window_.h()) / 2));
         window_.color(fl_rgb_color(242, 246, 248));
 
-        configure_text(note_, "All power is referenced to the modeled radio output. "
-                              "An enabled beacon requests full output for its two pilots and auxiliary metadata.");
-        configure_label(full_output_label_, "Radio full output reference (W)");
+        configure_text(note_, "The simulation sets the beacon pilots from remaining radio peak headroom. "
+                              "The auxiliary metadata has its own power ceiling.");
+        configure_label(full_output_label_, "Radio peak reference (W)");
         configure_label(fsk_label_, "FSK tone reference (mW)");
         configure_label(beacon_label_, "Waveform");
+        configure_label(auxiliary_cap_label_, "Auxiliary ceiling (dB vs FSK)");
+        configure_label(stray_limit_label_, "DATA stray limit (dB vs FSK)");
         configure_label(mode_label_, "Keyed noise cover");
         configure_label(preset_label_, "Cover preset");
         configure_label(cover_label_, "Integrated cover power (mW)");
 
         full_output_.value(number(initial.full_output_mw / 1000.).c_str());
-        full_output_.tooltip("Calibrated single-tone RF output. This gives the CW reference used for the power budget.");
+        full_output_.tooltip("Calibrated single-tone RF output used as the simulated composite peak limit.");
         fsk_.value(number(initial.fsk_mw).c_str());
-        fsk_.tooltip("Power of the active data tone. In beacon-only mode it remains the reference for sizing the cover.");
+        fsk_.tooltip("Power of one active tone. Beacon-only mode retains this reference for cover and auxiliary power.");
+        auxiliary_cap_.value(number(initial.auxiliary_cap_db).c_str());
+        auxiliary_cap_.tooltip("Maximum straight auxiliary power relative to one FSK tone. Enter +6 dB or lower.");
+        stray_limit_.value(number(initial.fsk_stray_limit_db).c_str());
+        stray_limit_.tooltip("Maximum sampled Helper stray bound in the DATA band relative to one FSK tone.");
         cover_.tooltip("In observer mode, a positive value places the cover above the tone in a nominal 160 ms FFT bin.");
-        for (auto* input : {&full_output_, &fsk_, &cover_}) {
+        for (auto* input : {&full_output_, &fsk_, &auxiliary_cap_, &stray_limit_, &cover_}) {
             input->textsize(14);
             input->when(FL_WHEN_CHANGED);
             input->callback(values_changed, this);
@@ -100,17 +106,21 @@ private:
     Fl_Input fsk_{282, 93, 206, 27};
     Fl_Box beacon_label_{20, 127, 250, 27};
     Fl_Choice beacon_{282, 127, 296, 27};
-    Fl_Box mode_label_{20, 161, 250, 27};
-    Fl_Choice mode_{282, 161, 296, 27};
-    Fl_Box preset_label_{20, 195, 250, 27};
-    Fl_Choice preset_{282, 195, 296, 27};
-    Fl_Box cover_label_{20, 229, 250, 27};
-    Fl_Input cover_{282, 229, 206, 27};
-    Fl_Box geometry_{20, 261, 620, 26};
-    Fl_Box summary_{20, 287, 620, 26};
-    Fl_Box budget_{20, 317, 620, 43};
-    Fl_Button cancel_{444, 388, 88, 27, "Cancel"};
-    Fl_Return_Button save_{542, 388, 98, 27, "Save"};
+    Fl_Box auxiliary_cap_label_{20, 161, 250, 27};
+    Fl_Input auxiliary_cap_{282, 161, 206, 27};
+    Fl_Box stray_limit_label_{20, 195, 250, 27};
+    Fl_Input stray_limit_{282, 195, 206, 27};
+    Fl_Box mode_label_{20, 229, 250, 27};
+    Fl_Choice mode_{282, 229, 296, 27};
+    Fl_Box preset_label_{20, 263, 250, 27};
+    Fl_Choice preset_{282, 263, 296, 27};
+    Fl_Box cover_label_{20, 297, 250, 27};
+    Fl_Input cover_{282, 297, 206, 27};
+    Fl_Box geometry_{20, 329, 620, 26};
+    Fl_Box summary_{20, 355, 620, 26};
+    Fl_Box budget_{20, 385, 620, 43};
+    Fl_Button cancel_{444, 456, 88, 27, "Cancel"};
+    Fl_Return_Button save_{542, 456, 98, 27, "Save"};
     RadioPowerSettings original_;
     CoverPowerMode active_mode_{CoverPowerMode::Off};
     std::array<std::string, 4> cover_values_{"", "0.000001", "50", "10"};
@@ -207,10 +217,19 @@ private:
     }
 
     std::optional<RadioPowerSettings> refresh() {
-        double full_w{}, fsk_mw{}, cover_value{};
+        double full_w{}, fsk_mw{}, cover_value{}, auxiliary_db{}, stray_db{};
         const bool full_ok = parse_number(full_output_.value(), full_w);
         const bool fsk_ok = parse_number(fsk_.value(), fsk_mw);
         const bool cover_ok = active_mode_ == CoverPowerMode::Off || parse_number(cover_.value(), cover_value);
+        const auto waveform = static_cast<BeaconMode>(beacon_.value());
+        const bool beacon_on = waveform != BeaconMode::Off;
+        const bool helper_ok = !beacon_on || (parse_number(auxiliary_cap_.value(), auxiliary_db) &&
+            parse_number(stray_limit_.value(), stray_db));
+        for (auto* control : std::array<Fl_Widget*, 4>{&auxiliary_cap_, &auxiliary_cap_label_,
+                                                       &stray_limit_, &stray_limit_label_}) {
+            if (beacon_on) control->activate();
+            else control->deactivate();
+        }
         const auto options = presets();
         std::size_t matching_preset = options.size();
         for (std::size_t index = 0; index < options.size(); ++index) {
@@ -221,15 +240,21 @@ private:
         RadioPowerSettings settings = original_;
         settings.full_output_mw = full_w * 1000.;
         settings.fsk_mw = fsk_mw;
-        settings.beacon = static_cast<BeaconMode>(beacon_.value());
+        settings.beacon = waveform;
         settings.cover_mode = active_mode_;
         settings.cover_value = cover_value / display_scale(active_mode_);
+        if (beacon_on && helper_ok) {
+            settings.auxiliary_cap_db = auxiliary_db;
+            settings.fsk_stray_limit_db = stray_db;
+        }
         char line[192];
         RadioPowerPlan plan;
         std::string error;
         RadioLayout layout;
-        if (!(full_ok && fsk_ok && cover_ok))
+        if (!(full_ok && fsk_ok && cover_ok && helper_ok))
             error = "Enter a finite number in each active power field.";
+        else if (beacon_on && auxiliary_db > 6.)
+            error = "The auxiliary ceiling must be at most +6 dB relative to FSK.";
         else {
             layout = radio_layout(settings);
             if (!resolve_radio_power(settings, plan, &error, layout.cover_band.observer_bins()) && error.empty())
@@ -245,25 +270,37 @@ private:
         }
 
         const auto& band = layout.cover_band;
-        std::snprintf(line, sizeof(line), "Flat cover %.0f–%.0f Hz   |   %.0f Hz rolloff%s",
-                      band.flat_lower_hz, band.flat_upper_hz, band.transition_hz,
-                      layout.helper_placement_ok ? " per edge" : "   |   Helper guard fails");
-        geometry_.copy_label(line);
+        std::snprintf(line, sizeof(line), "Flat DATA span %.0f–%.0f Hz   |   %.0f Hz skirt/edge",
+                      band.flat_lower_hz, band.flat_upper_hz, band.transition_hz);
+        std::string geometry = line;
+        if (beacon_on) {
+            if (std::isfinite(layout.sampled_stray_db)) {
+                std::snprintf(line, sizeof(line), "   |   Sampled stray bound %.1f dB (%s)", layout.sampled_stray_db,
+                              layout.helper_placement_ok ? "pass" : "fail");
+                geometry += line;
+            } else {
+                geometry += "   |   Sampled stray unavailable";
+            }
+        }
+        geometry_.copy_label(geometry.c_str());
 
-        std::snprintf(line, sizeof(line), "Helper %.6g mW   |   FSK %.6g mW   |   Cover %.6g mW",
-                      plan.helper_mw, plan.fsk_mw, plan.cover_mw);
+        if (beacon_on) {
+            std::snprintf(line, sizeof(line), "FSK %.6g mW   |   Cover %.6g mW   |   Auxiliary straight %.6g mW",
+                          plan.fsk_mw, plan.cover_mw, plan.auxiliary_straight_mw);
+        } else {
+            std::snprintf(line, sizeof(line), "FSK %.6g mW   |   Cover %.6g mW",
+                          plan.fsk_mw, plan.cover_mw);
+        }
         summary_.copy_label(line);
-        if (plan.average_over_reference()) {
-            const double excess = plan.cover_mw - (plan.full_output_mw - plan.helper_mw - plan.fsk_mw);
-            std::snprintf(line, sizeof(line), "Over radio reference by %.6g mW at %.6g W requested average. "
-                          "The simulation keeps these powers.",
-                          excess, plan.nominal_total_mw / 1000.);
+        if (plan.cover_mw > plan.full_output_mw - plan.fsk_mw) {
+            const double excess = plan.cover_mw - (plan.full_output_mw - plan.fsk_mw);
+            std::snprintf(line, sizeof(line), "FSK and cover alone exceed the radio peak reference by %.6g mW "
+                          "in their component average sum. The simulation keeps both powers.", excess);
             budget_.labelcolor(fl_rgb_color(170, 38, 38));
         } else {
-            const double headroom = 10. * (std::log10(plan.full_output_mw) - std::log10(plan.nominal_total_mw));
-            std::snprintf(line, sizeof(line), "Requested average %.6g W   |   %.2f dB below the CW reference. "
-                          "The simulation measures composite peaks.",
-                          plan.nominal_total_mw / 1000., headroom);
+            std::snprintf(line, sizeof(line), "Radio peak reference %.6g W. %s", plan.full_output_mw / 1000.,
+                          beacon_on ? "The simulation allocates pilot power using the sampled composite peak."
+                                    : "The simulation measures the sampled composite peak.");
             budget_.labelcolor(FL_FOREGROUND_COLOR);
         }
         budget_.copy_label(line);
