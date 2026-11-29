@@ -24,7 +24,7 @@ sensitivity and sustained service have separate qualification requirements.
 From the repository root, reuse the normal FLTK build. Run `./build.sh` first
 if `build/dev/third_party/fltk/FLTKConfig.cmake` and its built library are absent.
 For a different built profile, set `-DFLTK_DIR=/path/to/built/third_party/fltk`
-at CMake configuration.
+at CMake configuration. The standalone target also requires OpenSSL 3 Crypto.
 
 ```sh
 cmake -S _appraisal/algorithms-matrixModem/detector-ui \
@@ -137,6 +137,7 @@ phase choices affect presentation only.
 | **Phase reference** | Corrected, Raw projection | Inspect phase with keyed, timing and carrier corrections or inspect the raw projection. The displayed sum always uses corrected contributions. |
 | **TX waterfall source** | Full amplitude output, Modeled receiver (real time) | Active in Transmit preview. The default shows the ideal emitted tones against seeded reference noise. Modeled receiver applies the configured effects. Both views advance once at 1×. |
 | **Channel profile** | Flat, HF moderate, HF stressed, Custom | Active for Simulation and Transmit preview. Custom appears after Edit saves a validated settings copy. Parameter values appear in the source status and detail tooltip. |
+| **Keyed noise cover** | Off, 25% power, 50% power, 75% power | Simulation only. The default is Off. A selection starts a new simulation with that share of fixed mean transmit power allocated to cover. `Cover results` becomes available after its first complete replay. |
 | **Replay speed** | 0.20×, 1×, 5×, 3 s, 30 s | Simulation only. The default is `3 s`. Fixed-duration options play the whole trace in that duration, including its final receipt. Speed changes preserve current source position. |
 
 The window provides `Pause`/`Play`/`Replay` only for Simulation, plus `Follow`
@@ -157,6 +158,55 @@ operands from a completed native score. Raw projection is the uncorrected phase 
 cutoff` when showing below-threshold candidates; it is not an independent
 decision or admission measurement. Missing observations disable phase because no signal
 projection exists.
+
+## Keyed noise cover experiment
+
+The native experiment generates fresh temporary key and nonce bytes for each
+covered run, uses OpenSSL ChaCha20 to generate the Gaussian input, and discards
+the key after generation. The same frequency shaping applies to the tones and
+cover. Its voltage response is flat through ±1,100 Hz in complex baseband, with a
+raised-cosine transition to zero by ±1,300 Hz. The outer 20 ms of each burst edge
+is tapered. Mean emitted IQ power is held fixed across the whole two-block burst.
+The report includes the crest factor because the higher peak can reduce the
+usable mean power in a peak-limited transmitter. The linear model leaves that
+peak uncompressed.
+
+The waterfall uses the covered samples as received through the configured
+channel, before any cover subtraction, on the same fixed ambient-noise scale.
+The paired **Shaped Off** comparator uses the experiment's identical tone shaping
+and taper at full mean power. The dropdown's ordinary **Off** setting still uses
+the original rectangular FSK fixture. Native word counts cover two active blocks
+per condition with shared ambient noise. The subtraction comparisons are receiver
+diagnostics supplied with the actual scaled cover, modeled time and channel. The
+fixed 10° phase error illustrates mismatch. Live acquisition would also have to
+estimate timing, channel and the effective gain of the cover.
+
+The unkeyed observer gets the first 10.24 s and the nominal 160 ms grid in a
+direct complex AWGN path. The energy test uses whole-band mean power. The tone
+test uses the mean across slots of strongest-bin power divided by in-band mean
+bin power. Each threshold is the maximum of 127 independently generated quiet
+draws, with nominal exchangeable false-alarm probability of 1/128 per statistic.
+The report shows an independent 128-draw quiet holdout. Each reported level uses
+32 paired noise draws on the same two waveforms, with first-block energy matched
+to the displayed block E/N₀. The configured level and a strong 62 dB point give
+two model-specific comparisons. They provide limited sampling and describe
+presence detection with known timing and noise conditions. Field detection may
+also depend on observation duration, uncertainty and other observer algorithms.
+
+The interference proxies are the mean per-slot strongest-bin contrast against the
+other in-band bins and the paired mean-floor change after deleting the strongest
+bin. Lower contrast can accompany a higher floor. False lock, click and hiss
+rates, and wanted-signal impairment require representative victim receivers or
+listener measurements.
+
+The baseband spectrum check runs on the emitted two-block waveform using a 2,048
+point Hann Welch average at 3.2 kHz, 50% overlap, zero padding at the burst
+edges, and a 2.34 Hz equivalent noise bandwidth. It reports equal-tail 99%
+occupied width and the largest averaged bin outside ±1,400 Hz relative to mean
+in-band bin power within ±1,100 Hz. Passing this defined digital check requires
+width ≤2,800 Hz and the out-of-band peak ≤−26 dB. Audio, RF, transmitter clipping,
+and regulatory measurements remain separate.
+See the [theoretical bounds and literature](../../../_ref/algorithms-matrixModem/fsk-keyed-noise-cover.md).
 
 ## Geometry and data meanings
 
@@ -340,6 +390,29 @@ ctest --test-dir /tmp/matrix-detector-ui-build --output-on-failure
 xvfb-run -a /tmp/matrix-detector-ui-build/matrix-detector-mockup --check-ui
 ```
 
+The Release build passed all four CTest groups with the cover experiment. The
+cover check validates repeatable explicit fixture keys, different waveforms for
+different fixture keys, exact component reconstruction within float rounding,
+power matching, observer trial counts, the digital spectrum check and final
+scored quiet input. It exercises 25% cover on Flat at 26 dB block E/N₀, 50% on HF
+moderate at 26 dB, and 75% on Flat at 20 dB. A native Xvfb check exercised changing
+cover while in Simulation, result availability after replay, and resetting to Off.
+The [results dialog](cover-results-reference.png) records an interactive 50% run.
+The standalone block-reception driver's signed-frequency and timing checks passed
+with its ordinary build.
+
+In one 50% headless run, the configured receiver recovered both active words in
+all four comparison rows. The digital composite measured 2,320 Hz occupied
+width and −96.5 dB peak out of band by the stated Welch check. At 26 dB direct
+AWGN, the tone observer went from 32/32 hits on Shaped Off to 6/32 with cover.
+The energy observer recorded 6/32 in both conditions. At 62 dB both observed
+all 32 active exposures with cover. Strong-path tone contrast went from 43.8 dB
+to 25.6 dB, with a 15.1 dB increase in the other-bin floor. Quiet holdout false
+alarms were 1/128 for energy and 0/128 for tones. These sample counts are
+conditional on one cover realization and one waveform schedule. The 75% run
+also recovered both words in its two 20 dB slots. Sensitivity change across
+words, channels and cover realizations requires a larger paired trial.
+
 The noise-floor and playback refinement passed all three CTest groups. At
 both 0.1 and `1e-30` reference sample variance, the ideal monitor's mean
 off-tone bin powers were 1.004, 0.987, 1.010, and 0.995 times the configured
@@ -402,9 +475,9 @@ All run on the configured surrogate schedule family `0xaa6218f2`. The two
 18 dB cases were selected to demonstrate different branch outcomes. They
 are reproducible fixtures and supply no independent reception-rate estimate.
 
-The refreshed 1280×850 [RX](reference.png), [TX](transmit-reference.png), and
-[scrolled simulation](simulation-reference.png) images record the current
-native layout, noise-floor scale and Simulation-only replay controls.
+The 1280×850 [RX](reference.png), [TX](transmit-reference.png), and
+[scrolled simulation](simulation-reference.png) images record the layout,
+noise-floor scale and Simulation replay controls before the cover addition.
 The 960×740 layout was also checked under Xvfb.
 The replay provides no receiver throughput claim, and the
 retained [Matrix calibration](../../../_ref/algorithms-matrixModem/fsk-presence-calibration.md)

@@ -1,6 +1,7 @@
 #include "replay.hpp"
 #include "playback.hpp"
 #include "channel-dialog.hpp"
+#include "noise-cover.hpp"
 
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
@@ -8,6 +9,8 @@
 #include <FL/Fl_Choice.H>
 #include <FL/Fl_Double_Window.H>
 #include <FL/Fl_Scrollbar.H>
+#include <FL/Fl_Text_Buffer.H>
+#include <FL/Fl_Text_Display.H>
 #include <FL/fl_draw.H>
 
 #include <algorithm>
@@ -772,6 +775,79 @@ private:
 
 enum class OperatingMode { Receive, Transmit, Simulate };
 constexpr std::array profile_labels{"Flat", "HF moderate", "HF stressed"};
+constexpr std::array cover_labels{"Off", "25% power", "50% power", "75% power"};
+constexpr std::array cover_fractions{0., .25, .50, .75};
+
+std::string cover_report_text(const NoiseCoverReport& report, double fraction) {
+    const auto& observer = report.observers;
+    std::string result = format("%.0f%% target cover share at fixed mean transmit power\n", 100. * fraction);
+    result += format("Tone energy %+.2f dB vs shaped Off   |   Crest factor %.1f dB\n\n",
+        10. * std::log10(report.tone_power / report.reference_power), report.peak_to_mean_db);
+    result += "Emitted spectrum                  99% width     Peak outside ±1.4 kHz\n";
+    const auto spectrum = [&result](const char* label, const CoverSpectrum& value) {
+        result += format("%-31s %6.0f Hz                  %6.1f dB   %s\n", label,
+            value.occupied_99_hz, value.peak_oob_db, value.pass_2800_26 ? "Pass" : "Fail");
+    };
+    spectrum("Shaped Off reference", observer.reference_spectrum);
+    spectrum("With cover", observer.covered_spectrum);
+    result += "Target: ≤2,800 Hz and ≤−26 dB relative to mean in-band PSD.\n\n";
+
+    result += "Native configured receiver        Correct     Absent     Wrong\n";
+    const auto recovery = [&result](const char* label, const CoverRecovery& value) {
+        result += format("%-31s %7u %10u %9u\n", label, value.correct, value.absent, value.wrong);
+    };
+    recovery("Shaped Off at full power", report.reference);
+    recovery("With cover (waterfall)", report.received);
+    recovery("Exact modeled subtraction", report.exact_subtraction);
+    recovery("Subtract with 10 deg error", report.phase_error);
+    result += "Two active words per row, with the same channel and ambient noise.\n";
+    result += "Subtraction uses supplied cover, timing and channel.\n\n";
+
+    result += "Unkeyed direct-path observer      Energy hits     Tone hits      Trials\n";
+    const auto observer_row = [&result](const char* label, unsigned energy, unsigned tone, unsigned trials) {
+        result += format("%-32s %8u      %8u      %6u\n", label, energy, tone, trials);
+    };
+    observer_row("Quiet false alarms", observer.energy_null_hits, observer.tone_null_hits, observer.quiet_holdout_streams);
+    const auto detection = [&observer_row](const CoverObserverPoint& point) {
+        const auto label = format("%5.1f dB  Shaped Off", point.block_e_over_n0_db);
+        observer_row(label.c_str(), point.energy_reference_hits, point.tone_reference_hits, point.trials);
+        observer_row("          With cover", point.energy_cover_hits, point.tone_cover_hits, point.trials);
+    };
+    detection(observer.configured);
+    detection(observer.strong);
+    result += format("Known 10.24 s start/grid, AWGN. Thresholds from %u quiet draws.\n\n",
+        observer.calibration_streams);
+
+    result += "Interference proxies               Tone contrast (Off → Cover)  Floor Δ\n";
+    for (const auto* point : {&observer.configured, &observer.strong})
+        result += format("%5.1f dB link                         %5.1f → %5.1f dB     %+.1f dB\n",
+            point->block_e_over_n0_db, point->tone_prominence_reference_db,
+            point->tone_prominence_cover_db, point->mean_floor_rise_db);
+    result += "Tone contrast compares the strongest bin with the mean of the other bins.\n";
+    result += "Floor change excludes the strongest bin. Audibility and false locks are untested.\n";
+    return result;
+}
+
+void show_cover_report(Fl_Window& parent, const NoiseCoverReport& report, double fraction) {
+    Fl_Double_Window dialog(760, 590, "Keyed noise cover results");
+    dialog.position(parent.x() + (parent.w() - dialog.w()) / 2, parent.y() + (parent.h() - dialog.h()) / 2);
+    dialog.set_modal();
+    dialog.color(background);
+    Fl_Text_Buffer buffer;
+    const auto report_text = cover_report_text(report, fraction);
+    buffer.text(report_text.c_str());
+    Fl_Text_Display display(16, 16, 728, 523);
+    display.buffer(buffer);
+    display.textfont(FL_COURIER);
+    display.textsize(14);
+    display.textcolor(title);
+    display.color(panel);
+    Fl_Button close(644, 550, 100, 27, "Close");
+    close.callback([](Fl_Widget*, void* context) { static_cast<Fl_Window*>(context)->hide(); }, &dialog);
+    dialog.end();
+    dialog.show();
+    while (dialog.shown()) Fl::wait();
+}
 constexpr std::array speeds{PlaybackSpeed::OneFifth, PlaybackSpeed::Normal, PlaybackSpeed::Fivefold,
                             PlaybackSpeed::FitToThreeSeconds, PlaybackSpeed::FitToThirtySeconds};
 constexpr std::array speed_labels{"0.20×", "1×", "5×", "3 s", "30 s"};
@@ -786,6 +862,8 @@ public:
           caption_(440, 16, w - 464, 24, "Seeded HF reference  |  6.25 Hz  |  FHSS off"),
           mode_(24, 65, 215, 27, "Operating mode"),
           cases_(253, 65, 205, 27, "RX fixture"),
+          cover_(253, 65, 130, 27, "Keyed noise cover"),
+          cover_results_(391, 65, 110, 27, "Cover results"),
           tx_source_(472, 65, 225, 27, "TX waterfall source"),
           channel_(711, 65, 151, 27, "Channel profile"),
           edit_(874, 65, 62, 27, "Edit..."),
@@ -809,7 +887,7 @@ public:
         status_.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
         status_.labelsize(12);
         status_.labelcolor(muted);
-        for (auto* choice : {&mode_, &cases_, &tx_source_, &channel_, &planes_, &tracks_, &phases_, &speed_}) {
+        for (auto* choice : {&mode_, &cases_, &cover_, &tx_source_, &channel_, &planes_, &tracks_, &phases_, &speed_}) {
             choice->align(FL_ALIGN_TOP_LEFT);
             choice->labelcolor(muted);
             choice->labelsize(12);
@@ -819,7 +897,7 @@ public:
             choice->selection_color(border_color);
             choice->callback(handle_control, this);
         }
-        for (auto* button : {&edit_, &play_, &follow_}) {
+        for (auto* button : {&cover_results_, &edit_, &play_, &follow_}) {
             button->color(panel);
             button->labelcolor(title);
             button->labelsize(13);
@@ -832,6 +910,7 @@ public:
         mode_.add("Transmit preview");
         mode_.add("Simulation (fastest)");
         for (std::size_t i = 0; i + 1 < case_labels.size(); ++i) cases_.add(case_labels[i]);
+        for (auto* label : cover_labels) cover_.add(label);
         tx_source_.add("Full amplitude output");
         tx_source_.add("Modeled receiver (real time)");
         for (auto* label : profile_labels) channel_.add(label);
@@ -847,10 +926,13 @@ public:
         for (auto* label : speed_labels) speed_.add(label);
         planes_.tooltip("Joint detector shows the receiver's contributing track and window sums, or per-tone fallback. FFT and evidence are diagnostic planes.");
         tx_source_.tooltip("Full output monitors the emitted waveform with seeded reference noise. Both transmit views advance once at 1×.");
+        cover_.tooltip("Simulation only. Allocate a share of fixed mean transmit power to temporary keyed in-band noise.");
+        cover_results_.tooltip("Available after replay. Compare equal-power waveforms, native word decisions, and two unkeyed observers.");
         speed_.tooltip("3 s and 30 s fit the complete simulation, including decision receipts. Changing speed keeps the current source time.");
         history_.tooltip("Scroll source-time rows. Manual scrolling suspends automatic following.");
         mode_.value(static_cast<int>(mode));
         cases_.value(std::min(scenario, static_cast<int>(case_labels.size()) - 2));
+        cover_.value(0);
         tx_source_.value(static_cast<int>(tx_source));
         channel_.value(static_cast<int>(profile));
         speed_.value(default_speed);
@@ -908,7 +990,7 @@ public:
         if (!wait_for_trace()) return false;
         auto now = clock_seconds();
         ok &= trace_.source == TransmissionSource::FullOutput && timeline_->speed() == PlaybackSpeed::Normal
-            && !speed_.visible() && !play_.visible() && tx_source_.active();
+            && !speed_.visible() && !play_.visible() && tx_source_.active() && !cover_.visible();
         timeline_->restart(now);
         sync(now + tone_duration_seconds * 1.5);
         ok &= canvas_.track() == TrackKind::TransmitTruth && !canvas_.score_available() && !phases_.active();
@@ -970,7 +1052,23 @@ public:
         save_channel(custom);
         if (!wait_for_trace()) return false;
         ok &= channel_.value() == int(profile_labels.size())
-            && trace_.settings.noise_variance_per_complex_sample == custom.noise_variance_per_complex_sample;
+            && trace_.settings.noise_variance_per_complex_sample == custom.noise_variance_per_complex_sample
+            && cover_.visible() && cover_.active() && cover_.value() == 0 && !trace_.noise_cover
+            && !cover_results_.active();
+        cover_.value(2);
+        cover_.do_callback();
+        ok &= !cover_.active() && !cover_results_.active();
+        if (!wait_for_trace()) return false;
+        ok &= trace_.settings.cover_fraction == .5 && trace_.noise_cover && !cover_results_.active();
+        now = clock_seconds();
+        timeline_->set_speed(PlaybackSpeed::FitToThreeSeconds, now);
+        timeline_->restart(now);
+        sync(now + 3.1);
+        ok &= cover_results_.active() && trace_.noise_cover->observers.strong.trials == 32;
+        cover_.value(0);
+        cover_.do_callback();
+        if (!wait_for_trace()) return false;
+        ok &= !trace_.noise_cover && !cover_results_.active();
         return ok;
     }
 
@@ -984,7 +1082,9 @@ private:
     };
 
     Fl_Box heading_, caption_;
-    Fl_Choice mode_, cases_, tx_source_, channel_;
+    Fl_Choice mode_, cases_, cover_;
+    Fl_Button cover_results_;
+    Fl_Choice tx_source_, channel_;
     Fl_Button edit_;
     Fl_Choice planes_, tracks_, phases_, speed_;
     Fl_Button play_, follow_;
@@ -999,6 +1099,7 @@ private:
     std::string error_;
     std::optional<SimulationSettings> custom_channel_;
     SimulationProfile custom_base_{SimulationProfile::Moderate};
+    bool cover_results_ready_{};
 
     OperatingMode operating_mode() const { return static_cast<OperatingMode>(mode_.value()); }
     DetectorPlane plane() const { return static_cast<DetectorPlane>(planes_.value()); }
@@ -1045,8 +1146,14 @@ private:
                 app.save_channel(*settings);
             return;
         }
-        if (widget == &app.mode_ || widget == &app.cases_ || widget == &app.tx_source_ || widget == &app.channel_) {
+        if (widget == &app.mode_ || widget == &app.cases_ || widget == &app.tx_source_ ||
+            widget == &app.channel_ || widget == &app.cover_) {
             app.load(widget == &app.mode_);
+            return;
+        }
+        if (widget == &app.cover_results_) {
+            if (app.cover_results_.active() && app.trace_.noise_cover)
+                show_cover_report(app, *app.trace_.noise_cover, app.trace_.settings.cover_fraction);
             return;
         }
         if (app.timeline_) {
@@ -1077,6 +1184,7 @@ private:
         error_.clear();
         timeline_.reset();
         playing_last_tick_ = false;
+        cover_results_ready_ = false;
         snapshot_ = {};
         canvas_.show_snapshot(snapshot_);
         history_.hide();
@@ -1100,7 +1208,8 @@ private:
             const auto source = operating_mode() == OperatingMode::Transmit
                 ? static_cast<TransmissionSource>(tx_source_.value()) : TransmissionSource::ModeledReceiver;
             const auto profile = selected_profile();
-            const auto settings = selected_channel();
+            auto settings = selected_channel();
+            if (operating_mode() == OperatingMode::Simulate) settings.cover_fraction = cover_fractions[cover_.value()];
             status_.label(operating_mode() == OperatingMode::Simulate
                 ? "Computing native simulation at full speed" : "Preparing transmit monitoring");
             job_ = std::make_unique<TraceJob>();
@@ -1136,13 +1245,14 @@ private:
         if (tx && !transmit_started_at_) transmit_started_at_ = now;
         timeline_->restart(tx ? *transmit_started_at_ : now);
         const auto& s = trace_.settings;
-        const std::string context = trace_.source == TransmissionSource::FullOutput
+        std::string context = trace_.source == TransmissionSource::FullOutput
             ? format("Transmit peak %.3f  |  Direct receiver reference floor %.1f dBFS/bin",
                      trace_.tx_peak, trace_.noise_floor_bin_dbfs)
             : format("Model  |  RF %+.4g Hz / %+.4g Hz/s  |  Clock %+.1f ms / %+.0f ppm  |  Echo %.1f ms / %.2f Hz separation  |  E/N0 %.0f dB  |  Floor %.1f dBFS/bin",
                      s.oscillator_offset_hz, s.oscillator_drift_hz_per_second, s.arrival_offset_samples * 1000. / sample_rate_hz,
                      s.sample_clock_error_ppm, s.delayed_path_seconds * 1000., s.doppler_separation_hz,
                      s.block_energy_over_noise_db, trace_.noise_floor_bin_dbfs);
+        if (trace_.noise_cover) context += format("  |  Cover %.0f%% power", 100. * s.cover_fraction);
         status_.copy_label(context.c_str());
         channel_.copy_tooltip(context.c_str());
         history_.show();
@@ -1168,6 +1278,7 @@ private:
         enable(follow_, !timeline.following());
         const auto state = timeline.state(now);
         playing_last_tick_ = state == PlaybackState::Playing;
+        if (state == PlaybackState::Finished && trace_.noise_cover) cover_results_ready_ = true;
         if (!tx) play_.label(playing_last_tick_ ? "Pause" : (state == PlaybackState::Finished ? "Replay" : "Play"));
         update_controls(nullptr);
     }
@@ -1179,15 +1290,25 @@ private:
         const bool ready = !job_;
         enable(mode_, ready);
         enable(cases_, ready && rx);
+        enable(cover_, ready && replay);
+        enable(cover_results_, ready && replay && cover_results_ready_);
         enable(tx_source_, ready && tx);
         enable(channel_, ready && !rx);
         enable(edit_, ready && !rx);
         enable(speed_, ready && replay && timeline_.has_value());
         enable(play_, replay && timeline_.has_value());
         if (replay) {
+            cases_.hide();
+            tx_source_.hide();
+            cover_.show();
+            cover_results_.show();
             speed_.show();
             play_.show();
         } else {
+            cases_.show();
+            tx_source_.show();
+            cover_.hide();
+            cover_results_.hide();
             speed_.hide();
             play_.hide();
         }
@@ -1377,6 +1498,67 @@ bool check_simulation() {
     return passed;
 }
 
+bool check_noise_cover() {
+    std::vector<IqSample> tone(4096);
+    for (std::size_t i = 0; i < tone.size(); ++i)
+        tone[i] = std::polar(1.f, static_cast<float>(std::numbers::pi * double(i % 16) / 8.));
+    CoverKey key{}, different_key{};
+    different_key[0] = 1;
+    CoverWaveforms a, repeat, other, off;
+    std::string error;
+    bool passed = make_noise_cover(tone, .5, a, &error, &key)
+        && make_noise_cover(tone, .5, repeat, &error, &key)
+        && make_noise_cover(tone, .5, other, &error, &different_key)
+        && make_noise_cover(tone, 0., off, &error);
+    if (!passed) {
+        std::fprintf(stderr, "Noise-cover fixture failed: %s\n", error.c_str());
+        return false;
+    }
+    const float tone_gain = static_cast<float>(std::sqrt(a.tone_mean_power / a.reference_mean_power));
+    passed &= a.combined == repeat.combined && a.cover != other.cover && a.reference == off.combined
+        && off.cover_mean_power == 0. && a.combined.front() == IqSample{} && a.combined.back() == IqSample{};
+    for (std::size_t i = 0; i < tone.size(); ++i)
+        passed &= std::abs(a.combined[i] - a.cover[i] - tone_gain * a.reference[i]) < 1e-5;
+
+    Trace trace;
+    auto settings = settings_for(SimulationProfile::Moderate);
+    settings.cover_fraction = 1.;
+    passed &= !simulate(TransmissionSource::ModeledReceiver, SimulationProfile::Moderate, settings, trace, &error);
+    for (const double fraction : {.25, .5, .75}) {
+        const auto profile = fraction == .5 ? SimulationProfile::Moderate : SimulationProfile::Flat;
+        settings = settings_for(profile);
+        if (fraction == .75) settings.block_energy_over_noise_db = 20.;
+        settings.cover_fraction = fraction;
+        error.clear();
+        if (!simulate(TransmissionSource::ModeledReceiver, profile, settings, trace, &error) || !trace.noise_cover) {
+            std::fprintf(stderr, "Noise-cover simulation failed: %s\n", error.c_str());
+            return false;
+        }
+        const auto& report = *trace.noise_cover;
+        const auto& obs = report.observers;
+        const auto outcomes = [](const CoverRecovery& r) { return r.correct + r.absent + r.wrong; };
+        const double component_share = report.cover_power / (report.tone_power + report.cover_power);
+        const bool ok = std::abs(report.reference_power - report.combined_power) < 1e-6
+            && std::abs(component_share - fraction) < 1e-6 && std::isfinite(report.peak_to_mean_db)
+            && obs.reference_spectrum.pass_2800_26 && obs.covered_spectrum.pass_2800_26
+            && obs.calibration_streams == 127 && obs.quiet_holdout_streams == 128
+            && obs.configured.trials == 32 && obs.configured.block_e_over_n0_db == settings.block_energy_over_noise_db
+            && obs.strong.trials == 32 && obs.strong.block_e_over_n0_db == 62.
+            && obs.strong.energy_cover_hits == 32 && obs.strong.tone_cover_hits == 32
+            && obs.strong.tone_prominence_cover_db < obs.strong.tone_prominence_reference_db
+            && outcomes(report.reference) == 2 && outcomes(report.received) == 2
+            && outcomes(report.exact_subtraction) == 2 && outcomes(report.phase_error) == 2
+            && trace.blocks.size() >= 4 && !trace.blocks.back().transmitted
+            && !trace.blocks[trace.blocks.size() - 2].transmitted
+            && trace.blocks.back().detector.decision == Decision::ScoredAbsent
+            && trace.blocks[trace.blocks.size() - 2].detector.decision == Decision::ScoredAbsent;
+        std::printf("Cover fixture %d%%: %s (%.2f s native compute)\n%s\n", static_cast<int>(100. * fraction),
+            ok ? "PASS" : "FAIL", trace.compute_seconds, cover_report_text(report, fraction).c_str());
+        passed &= ok;
+    }
+    return passed;
+}
+
 bool parse_size(std::string_view value, int& width, int& height) {
     const auto separator = value.find('x');
     if (separator == std::string_view::npos) return false;
@@ -1397,6 +1579,7 @@ int main(int argc, char** argv) {
     auto profile = SimulationProfile::Moderate;
     if (argc == 2 && std::string_view(argv[1]) == "--check") return check_capture() ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--check-simulation") return check_simulation() ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--check-cover") return check_noise_cover() ? 0 : 1;
     const bool check_ui = argc == 2 && std::string_view(argv[1]) == "--check-ui";
     for (int i = check_ui ? argc : 1; i < argc; ++i) {
         const std::string_view arg{argv[i]};
@@ -1426,7 +1609,7 @@ int main(int argc, char** argv) {
         } else if (arg == "--size" && i + 1 < argc && parse_size(argv[++i], width, height)) {
             continue;
         } else {
-            std::fprintf(stderr, "Usage: %s [--check | --check-simulation | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate] "
+            std::fprintf(stderr, "Usage: %s [--check | --check-simulation | --check-cover | --check-ui | --scenario weak|phase-reset|quiet|missing|tx | --tx-modeled | --simulate] "
                          "[--profile flat|moderate|stressed] [--size WIDTHxHEIGHT] [--evidence]\n",
                          argv[0]);
             return 2;
@@ -1438,7 +1621,7 @@ int main(int argc, char** argv) {
     window.show();
     if (check_ui) {
         const bool ok = window.check_view();
-        std::printf("Native RX, TX, accelerated replay and history controls: %s\n", ok ? "PASS" : "FAIL");
+        std::printf("Native RX, TX, accelerated replay, noise cover and history controls: %s\n", ok ? "PASS" : "FAIL");
         return ok ? 0 : 1;
     }
     return Fl::run();

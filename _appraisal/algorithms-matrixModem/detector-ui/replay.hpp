@@ -1,5 +1,10 @@
 #pragma once
 
+#ifdef MATRIX_DETECTOR_MOCKUP
+#include "cover-observers.hpp"
+#include <optional>
+#endif
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -67,6 +72,7 @@ struct SimulationSettings {
     double sample_clock_error_ppm{}; // positive means faster receive sampling clock
     double delayed_path_seconds{}; // excess delay of the equal-gain second ray
     double doppler_separation_hz{}; // ray frequency separation; not RMS Doppler spread
+    double cover_fraction{}; // share of transmit power assigned to keyed cover in Simulation
 };
 
 struct Complex {
@@ -154,6 +160,24 @@ struct TraceBlock {
     bool completed_message{};
 };
 
+#ifdef MATRIX_DETECTOR_MOCKUP
+struct CoverRecovery {
+    unsigned correct{};
+    unsigned absent{};
+    unsigned wrong{};
+};
+
+struct NoiseCoverReport {
+    double reference_power{};
+    double combined_power{};
+    double tone_power{};
+    double cover_power{};
+    double peak_to_mean_db{};
+    CoverRecovery reference, received, exact_subtraction, phase_error;
+    CoverObservers observers;
+};
+#endif
+
 struct Trace {
     std::vector<TraceBlock> blocks;
     TransmissionSource source{TransmissionSource::FullOutput};
@@ -163,6 +187,9 @@ struct Trace {
     double compute_seconds{};
     double noise_floor_bin_dbfs{};
     double tx_peak{};
+#ifdef MATRIX_DETECTOR_MOCKUP
+    std::optional<NoiseCoverReport> noise_cover;
+#endif
 };
 
 SimulationSettings settings_for(SimulationProfile profile);
