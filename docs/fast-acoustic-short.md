@@ -64,9 +64,9 @@ take substantially longer. The four-OFF calendar change applies to FSK; normal
 acoustic OFDM and the short-profile QAM duration behavior are unchanged. The
 previous QAM airtime values
 below describe that clean-channel profile revision only; they do not qualify
-the required FSK schedule or diffuse reception. Nonzero percentage-based
-selective-AM controls remain unsupported pending a channel model with defined
-spectral/time behavior.
+the required FSK schedule or diffuse reception. The [selective-AM
+diagnostics](channel-models.md) are available in Simulation and explicit
+loopback.
 
 ## Airtime and throughput across SNR settings
 

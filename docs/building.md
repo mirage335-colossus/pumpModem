@@ -503,8 +503,9 @@ not modem benchmarks.
 Normal Fast tests assure functionality across supported configurations, using
 explicit fixtures where needed. Configuration admission and rejection checks
 may validate declarations before generating channel samples. Dedicated
-performance testing of Doppler/delay spread, selective AM, or modulation
-against spread levels requires an explicit user request. The standalone
+performance testing for Doppler/delay spread, selective AM, modulation versus
+spread, or high-fidelity channel qualification requires an explicit user
+request. The standalone
 `test_fast_fsk_compatibility` executable is an appraisal and is not part of
 default CTest groups. Its no-argument run sweeps FSK modes against spread
 levels, so build and run it only after that explicit request.

@@ -303,22 +303,28 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
         assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.;
     if(reserve_for_fades) {
         if(assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)
-            throw Error("Fast diffuse channel selective amplitude modulation needs a qualified temporal and frequency model; choose None or diffuse channel fading");
+            throw Error("Fast receiver declarations do not support selective amplitude modulation; apply it as a diagnostic simulation effect");
         detail::validate_fsk_supported_expected_snr(expected,reference_bandwidth(c));
         SnrPreset result{profile(c),expected,reference_bandwidth(c),
             "Diffuse declarations select noncoherent FSK using the actual finite-window compatibility bound. "
             "Expected SNR uses a conservative Gaussian-noise screen at the configured wire sample rate; it is not a coded fading-success guarantee. "
             "Both ends must use the same waveform settings; the local input format is certified separately."};
-        double best_bits=0.,best_spacing=std::numeric_limits<double>::infinity();
         double lowest_noise_snr=std::numeric_limits<double>::infinity();
         std::string physical_reason;
-        for(const auto& mode:fsk_modes()) {
+        auto modes=fsk_modes();
+        // Every mode has the same baud rate. Check higher bit rates first,
+        // with the tighter spacing winning ties as in the ordinary selector.
+        std::sort(modes.begin(),modes.end(),[](const auto& a,const auto& b) {
+            return a.tones!=b.tones?a.tones>b.tones:a.spacing_hz<b.spacing_hz;
+        });
+        for(const auto& mode:modes) {
             auto candidate=profile(c);
             apply_fsk_mode(candidate,mode.id);
             try {
                 validate(candidate);
             } catch(const Error& error) {physical_reason=error.what();continue;}
             try {
+                detail::validate_fsk_minimum_reference_work(candidate,assumptions);
                 // Both peers use the same configured reference, never the
                 // receiver-only device rate or converter choice. Actual input
                 // geometry is admitted separately before samples are accepted.
@@ -346,19 +352,14 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                     (2.*signal_fraction*core_fraction*result.reference_bandwidth_hz));
                 lowest_noise_snr=std::min(lowest_noise_snr,required_snr);
                 if(expected<required_snr)continue;
-                const auto bits=gross_bitrate(candidate);
-                if(bits>best_bits||(bits==best_bits&&mode.spacing_hz<best_spacing)) {
-                    result.profile=candidate;best_bits=bits;best_spacing=mode.spacing_hz;
-                }
+                result.profile=candidate;
+                return result;
             } catch(const Error& error) {physical_reason=error.what();}
         }
-        if(best_bits==0.) {
-            if(std::isfinite(lowest_noise_snr))
-                throw Error("No Fast FSK waveform is covered by the conservative Auto noise screen for this diffuse channel and Expected SNR; it requires at least "+
-                    number(lowest_noise_snr,4)+" dB in the original channel bandwidth");
-            throw Error("No Fast FSK waveform is supported for this configuration: "+physical_reason);
-        }
-        return result;
+        if(std::isfinite(lowest_noise_snr))
+            throw Error("No Fast FSK waveform is covered by the conservative Auto noise screen for this diffuse channel and Expected SNR; it requires at least "+
+                number(lowest_noise_snr,4)+" dB in the original channel bandwidth");
+        throw Error("No Fast FSK waveform is supported for this configuration: "+physical_reason);
     }
     const bool shifted_rf=assumptions.shift_hz>0.&&
         (assumptions.shared_reference?assumptions.baseband_ppm:assumptions.shift_ppm)>0.;

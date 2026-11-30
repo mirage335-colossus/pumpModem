@@ -33,7 +33,11 @@ space. Fast's independent Doppler/delay dropdown lists **HF typical 0.5Hz 1ms**,
 **HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. Typical and
 common are ITU-R F.1487 mid-latitude examples. This dropdown declares expected
 diffuse spread and receiver bounds. Fast Simulation uses the selected values
-in its simplified two-ray model.
+in a native Gaussian two-ray approximation for every nonzero preset. Both rays
+use the full configured Doppler width, B = 2σ, with the selected sole nominal
+differential delay between them. Receiver admission retains its conservative diffuse
+envelope. The approximation does not claim to cover every possible realization
+or a universal worst case.
 The published high-latitude-moderate FT8 comparison point at 10 Hz / 3 ms is no
 longer a Fast preset. Its Doppler width was B = 2σ and delay was the stated
 differential delay. These labels describe example conditions, not a complete
@@ -78,11 +82,15 @@ error or the full admitted CFO range. Exact source/executable provenance and
 the original failure are retained in the
 [native compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
 Nonzero spread may not be used to enable or test existing QAM,
-phase, amplitude or OFDM waveforms. Nonzero synthetic selective-AM percentages also lack a defined
-compatible propagation bandwidth and remain unsupported pending that model.
-The selective-AM dropdown is independent of Doppler/delay. Its existing None,
-slow, fast and Each percentage choices retain their behavior. Diffuse channel
-effects are specified by the Doppler/delay selection, and the initial SSB
+phase, amplitude or OFDM waveforms. The Slow 0.1Hz and Fast 1Hz selective-AM
+diagnostics use the native three-band finite delayed filter with sinusoidal
+coefficients. Its branches are centered on the active occupied-band center,
+spaced by `max(occupied_bandwidth_hz/3, 10Hz)`, and use independent seeded
+phases. Each applies both diagnostics. The filter runs before oscillator and
+noise processing and drains its own delayed tail. Selective AM applies only
+in manual Simulation and explicitly started loopback tests. The receiver
+uses its separate Doppler/delay declaration for bounds and Auto selection.
+The initial SSB
 selective-AM value is None.
 
 The required FSK choices all use 6.25 baud: 256, 64, 16 or 4 tones at 6.25 Hz

@@ -126,8 +126,7 @@ class FastManualCaseParserTests(unittest.TestCase):
                 self.assertNotIn("noise_dbm_hz", declaration)
                 self.assertEqual(effects["noise_dbm_hz"], -174)
                 self.assertNotIn("--expected-snr", row["argv"])
-                for name in ("base_oscillator", "shift_oscillator", "spread", "selective_slow_depth",
-                             "selective_fast_depth", "margin", "shift_hz"):
+                for name in ("base_oscillator", "shift_oscillator", "spread", "margin", "shift_hz"):
                     self.assertEqual(declaration[name], requested[name])
                     self.assertEqual(effects[name], 1 if name == "margin" else requested[name])
                     actual_option = "--" + name.replace("_", "-")
@@ -135,6 +134,14 @@ class FastManualCaseParserTests(unittest.TestCase):
                     self.assertEqual(row["argv"].count(assumed_option), 1)
                     self.assertEqual(row["argv"][row["argv"].index(assumed_option) + 1], str(declaration[name]))
                     self.assertEqual(row["argv"][row["argv"].index(actual_option) + 1], str(effects[name]))
+                for name in ("selective_slow_depth", "selective_fast_depth"):
+                    actual_option = "--" + name.replace("_", "-")
+                    assumed_option = "--assume-" + name.replace("_", "-")
+                    self.assertEqual(declaration[name], 0)
+                    self.assertEqual(effects[name], requested[name])
+                    self.assertEqual(row["argv"].count(actual_option), 1)
+                    self.assertEqual(row["argv"][row["argv"].index(actual_option) + 1], str(effects[name]))
+                    self.assertNotIn(assumed_option, row["argv"])
             self.assertIn("receiver-only", report["results"][0]["margin_semantics"])
             self.assertNotIn("margin_semantics", report["results"][1])
         self.assertEqual(report["status"], "partial")
@@ -151,12 +158,16 @@ class FastManualCaseParserTests(unittest.TestCase):
                                          output=Path(temp) / "report.json")
         for row, slow, fast in zip(report["results"], (.65, 0), (0, .65)):
             declaration = row["requested_receiver_assumptions"]
-            self.assertEqual(declaration["selective_slow_depth"], slow)
-            self.assertEqual(declaration["selective_fast_depth"], fast)
-            for prefix in ("--", "--assume-"):
-                argv = row["argv"]
-                self.assertEqual(float(argv[argv.index(prefix + "selective-slow-depth") + 1]), slow)
-                self.assertEqual(float(argv[argv.index(prefix + "selective-fast-depth") + 1]), fast)
+            effects = row["requested_channel_effects"]
+            self.assertEqual(declaration["selective_slow_depth"], 0)
+            self.assertEqual(declaration["selective_fast_depth"], 0)
+            self.assertEqual(effects["selective_slow_depth"], slow)
+            self.assertEqual(effects["selective_fast_depth"], fast)
+            argv = row["argv"]
+            self.assertEqual(float(argv[argv.index("--selective-slow-depth") + 1]), slow)
+            self.assertEqual(float(argv[argv.index("--selective-fast-depth") + 1]), fast)
+            self.assertNotIn("--assume-selective-slow-depth", argv)
+            self.assertNotIn("--assume-selective-fast-depth", argv)
 
     def test_receiver_bound_rejection_is_preserved_without_legacy_retry(self):
         rejected = {"schema": "fast_channel_probe.v1", "status": "error",

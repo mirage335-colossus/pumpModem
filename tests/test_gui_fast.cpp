@@ -196,6 +196,14 @@ void fast_simulation_controls() {
     check(acquisitions==0&&!controller.enabled(C::fast_listen),
           "Simulation mode attempted live audio acquisition or exposed hardware listening");
     controller.edit(F::fast_text,"Simulation source");
+    const auto waveform=controller.field(F::fast_constellation).selected;
+    for(const auto* effect:{"slow-65","fast-65","each-65"}) {
+        controller.select(F::fast_sim_selective,effect);
+        check(controller.enabled(C::fast_transmit)&&controller.field(F::fast_sim_spread).selected=="none"&&
+              controller.field(F::fast_constellation).selected==waveform&&acquisitions==0,
+              "A diagnostic selective-AM choice changed the spread, waveform, or ability to start Simulation");
+    }
+    controller.select(F::fast_sim_selective,"off");
     controller.edit(F::fast_text,"Repair an invalid simulation draft");
     controller.edit(F::fast_sim_noise,"invalid");
     controller.select(F::fast_simulation,"live");controller.select(F::fast_simulation,"simulation");controller.poll();

@@ -90,8 +90,9 @@ channel and receiver entirely in software, without opening hardware audio.
 Its results are labeled separately from live audio.
 Normal Fast tests cover functionality across supported configurations, using
 explicit fixtures where appropriate. Dedicated performance studies of
-Doppler/delay spread, selective AM, or modulation versus spread require an
-explicit user request. See [Fast testing scope](building.md#fast-modem).
+Doppler/delay spread, selective AM, modulation versus spread, or high-fidelity
+channel qualification require an explicit user request. See
+[Fast testing scope](building.md#fast-modem).
 
 The compact Console row declares baseband and shift oscillators, Doppler and
 delay spread, selective AM, receiver search margin, and RF shift coordinate.
@@ -111,6 +112,16 @@ separate control with its existing **None**, slow, fast and Each percentage
 choices. Each profile retains its
 own declaration draft. See the [channel-model guide](channel-models.md) and
 [diffuse-FSK policy](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md).
+
+Slow 0.1Hz and Fast 1Hz are separate selective-AM diagnostics. They use the
+native three-band finite delayed filter with sinusoidal coefficients, centered
+on the active occupied-band center and spaced by
+`max(occupied_bandwidth_hz/3, 10Hz)`. Their phases are independently seeded,
+and Each enables both diagnostics. The effect runs before oscillator and noise
+processing, with its delayed tail drained. It is injected by manual Simulation
+and explicitly started loopback tests only. It does not change expected spread,
+Auto selection, ordinary Live audio or idle loopback monitoring, and it does
+not qualify reception.
 
 Every nonzero declared or injected Doppler/delay spread is treated as diffuse.
 For configuration, D means maximum differential-delay support and B means

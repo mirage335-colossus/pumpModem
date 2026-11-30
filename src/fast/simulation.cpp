@@ -2,6 +2,7 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/resampler.hpp"
 #include "fsk_compatibility.hpp"
+#include "simulation_details.hpp"
 #include "../channel_random_process.hpp"
 
 #include <algorithm>
@@ -34,7 +35,7 @@ double relative_shift_ppm(const ChannelAssumptions& settings) {
 }
 
 double propagation_frequency_allowance(const SimulationSettings& settings) {
-    return 3. * settings.doppler_hz * settings.margin;
+    return 3. * settings.doppler_hz * settings.margin + detail::selective_am_sideband_hz(settings);
 }
 
 double relative_clock_bound(const ChannelAssumptions& settings) {
@@ -56,7 +57,7 @@ ChannelAssumptions channel_assumptions(const SimulationSettings& settings) noexc
         law=SpreadEvolution::gaussian;
     return {settings.baseband_ppm, settings.baseband_phase_rad_sqrt_s, settings.shift_ppm,
         settings.shift_phase_rad_sqrt_s, settings.shared_reference, settings.shift_hz, settings.delay_ms,
-        settings.doppler_hz, settings.selective_slow_depth, settings.selective_fast_depth, settings.margin,
+        settings.doppler_hz, 0., 0., settings.margin,
         law};
 }
 
@@ -79,6 +80,9 @@ void validate(const ChannelAssumptions& settings) {
 }
 
 void validate(const Profile& profile, const SimulationSettings& settings, ChannelPurpose purpose) {
+    if (!in_range(settings.selective_slow_depth, 0, 1) ||
+        !in_range(settings.selective_fast_depth, 0, 1))
+        throw Error("Fast selective-AM depths are outside the supported ranges");
     const auto assumptions=channel_assumptions(settings);
     (void)receiver_assumption_bounds(profile,assumptions);
     if (purpose == ChannelPurpose::receiver_simulation &&
@@ -148,6 +152,7 @@ struct SimulationChannel::Impl {
     bool source_ended = false;
 
     std::optional<FixedGaussianRay> gaussian_direct, gaussian_delayed;
+    std::unique_ptr<modem::detail::DispersiveSelectivePerturbation> selective_am;
     std::optional<std::array<Complex,2>> stationary_diffuse;
     double physical_sample_rate = 1;
     std::vector<Complex> delay_history;
@@ -233,6 +238,13 @@ struct SimulationChannel::Impl {
 
         report.spread_delay_ms = settings.delay_ms * settings.margin;
         report.spread_doppler_hz = settings.doppler_hz * settings.margin;
+        if (detail::selective_am_active(settings)) {
+            report.selective_spacing_hz = detail::selective_am_spacing_hz(profile);
+            selective_am = std::make_unique<modem::detail::DispersiveSelectivePerturbation>(
+                physical_sample_rate, (occupied_lower_hz(profile) + occupied_upper_hz(profile)) * .5,
+                report.selective_spacing_hz, detail::selective_am_rate_hz, settings.selective_slow_depth,
+                settings.selective_fast_depth, report.seed ^ 0x53454c454354414dULL);
+        }
         if (report.spread_delay_ms > 0 || report.spread_doppler_hz > 0) {
             if (report.spread_doppler_hz > 0) {
                 report.gaussian_doppler_width_hz = report.spread_doppler_hz;
@@ -273,6 +285,8 @@ struct SimulationChannel::Impl {
             tail_remaining = last_lag;
         }
 
+        if (selective_am)
+            tail_remaining += detail::selective_am_tail_samples(physical_sample_rate, report.selective_spacing_hz);
         report.propagation_tail_samples = tail_remaining;
         quiet_remaining = end_silence_samples(profile);
     }
@@ -347,6 +361,10 @@ struct SimulationChannel::Impl {
             constexpr double gain = .7071067811865475244;
             value = gain * (direct * value + reflected * delayed);
         }
+        // Selective AM is a separate downstream impairment, after diffuse
+        // propagation and before oscillator rotation and receiver noise.
+        if (selective_am)
+            value = selective_am->process(value);
         if (rotate) {
             value *= rotation;
             rotation *= rotation_step;
@@ -386,6 +404,7 @@ struct SimulationChannel::Impl {
 
     std::size_t workspace_bytes() const {
         return sizeof(*this) + delay_history.capacity() * sizeof(Complex) +
+            (selective_am ? selective_am->working_bytes() : 0) +
             (real_resampler ? real_resampler->workspace_bytes() + imag_resampler->workspace_bytes() -
                 2 * sizeof(audio::Resampler) : 0);
     }

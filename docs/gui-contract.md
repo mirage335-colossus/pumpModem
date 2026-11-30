@@ -98,15 +98,15 @@ resolved from the channel and Expected SNR presets; it does not override that
 selection. Ordinary Live uses the selected audio device and clean application
 PCM. The compact Console row declares Baseband and Shift oscillator bounds,
 Doppler/delay spread, selective AM, receiver search margin, and RF Shift
-coordinate. These declarations always bound the receiver and inform
-deterministic Auto profile selection, regardless of mode. They are not physical
+coordinate. Oscillator, spread, margin and RF shift declarations bound the
+receiver and inform Auto profile selection in every mode. They are not physical
 measurements or radio controls. Sim / live configures
 assumed transmit power (W), path loss (dB), and receiver noise density (dBm/Hz
 or Off); only software Simulation injects those link-budget effects. In
 Simulation, the locally emitted Fast waveform passes through the Fast native
-sampled channel and Fast receiver. The six Console declarations are injected
-as waveform effects only for Simulation or an explicitly started loopback test;
-ordinary Live and idle loopback monitoring remain clean.
+sampled channel and Fast receiver. Simulation or an explicitly started loopback
+test injects the selected oscillator, RF shift, spread and AM effects into the
+waveform. The search margin applies to receiver bounds.
 The Shift frequency is an RF coordinate for the oscillator model; it leaves the
 Fast audio carrier and passband fixed. Simulation results are labeled separately
 from live audio results. A simulation begins from a local transmission and
@@ -121,12 +121,19 @@ change a physical receiver's gain.
 The independent Doppler/delay dropdown declares expected diffuse spread and
 receiver bounds. In software Simulation it selects a corresponding simplified
 channel model and bounds. Its presets are ordered **HF typical 0.5Hz 1ms**,
-**HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. Typical and common select
-the Gaussian two-path fading model. Gaussian receiver admission and simulation
-band checks reserve ±3B for spectral tails, where B = 2σ. The separate
+**HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. Every nonzero preset uses
+the native Gaussian two-ray approximation with full 2σ Doppler width on both
+rays and the selected nominal differential delay. Admission retains a
+conservative diffuse envelope, which does not represent a universal worst
+realization. Gaussian receiver admission and simulation band checks reserve
+±3B for spectral tails, where B = 2σ. The separate
 selective-AM dropdown starts at **None** for IC-7100 SSB and retains its
-existing None, slow, fast and Each percentage choices. Other waveform and
-profile declarations are validated by the same profile-specific receiver
+existing None, slow, fast and Each percentage choices. Slow 0.1Hz and Fast
+1Hz are diagnostic effects in manual Simulation and explicit loopback only.
+Each applies both. They do not change expected spread, Auto selection, ordinary
+Live audio or idle loopback monitoring, and they do not qualify reception. See
+[the channel model guide](channel-models.md) for their filter details. Other
+waveform and profile declarations are validated by the same profile-specific
 bounds.
 
 Profile and waveform changes revalidate the retained receiver declarations.

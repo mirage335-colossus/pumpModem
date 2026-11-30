@@ -608,16 +608,6 @@ struct Controller::Impl {
         const auto spread_id=f(F::fast_sim_spread).selected;
         const auto spread=spread_id==hf_common_spread.id?hf_common_spread:tuning::parse_spread_preset(spread_id);
         value.delay_ms=spread.delay_ms;value.doppler_hz=spread.doppler_hz;
-        value.spread_evolution=spread.doppler_law==tuning::SpreadPreset::DopplerLaw::gaussian_rays?
-            fast::SpreadEvolution::gaussian:fast::SpreadEvolution::fixed;
-        value.selective_slow_depth=0;value.selective_fast_depth=0;
-        const auto selective=f(F::fast_sim_selective).selected;
-        if(selective!="off") {
-            const auto dash=selective.find('-');if(dash==std::string::npos)throw Error("Unknown selective AM option");
-            const auto depth=std::stod(selective.substr(dash+1))/100.;
-            if(selective.starts_with("slow-")||selective.starts_with("each-"))value.selective_slow_depth=depth;
-            if(selective.starts_with("fast-")||selective.starts_with("each-"))value.selective_fast_depth=depth;
-        }
         value.margin=simulation_number(F::fast_sim_margin,"Search margin");
         value.shift_hz=simulation_number(F::fast_sim_shift_hz,"Shift frequency");
         return value;
@@ -654,6 +644,13 @@ struct Controller::Impl {
         if(!receiver_ready()||f(F::fast_simulation).selected=="live")return;
         try {
             auto value=declared_effects;
+            const auto& selective=f(F::fast_sim_selective).selected;
+            if(selective!="off") {
+                const auto dash=selective.find('-');
+                const auto depth=std::stod(selective.substr(dash+1))/100.;
+                if(selective.starts_with("slow-")||selective.starts_with("each-"))value.selective_slow_depth=depth;
+                if(selective.starts_with("fast-")||selective.starts_with("each-"))value.selective_fast_depth=depth;
+            }
             // Search margin expands receiver coverage, without adding
             // stronger impairments to the explicit test channel.
             value.margin=1;
@@ -1273,8 +1270,12 @@ void Controller::select(F field,std::string id) {
             p.settings.mono=id!="stereo";p.f(field).checked=p.settings.mono;
         }
         else if(field==F::fast_key) {p.discard_pending_key();p.settings.key=p.keys.at(std::stoul(id)).key;}
+        else if(field==F::fast_sim_selective) {
+            p.f(field).selected=std::move(id);p.revalidate_channel_settings();
+            ++p.revision;p.refresh();return;
+        }
         else if(field==F::fast_sim_baseband_oscillator||field==F::fast_sim_shift_oscillator||
-                field==F::fast_sim_spread||field==F::fast_sim_selective) {
+                field==F::fast_sim_spread) {
             p.f(field).selected=std::move(id);p.declaration_changed();
             ++p.revision;p.refresh();return;
         }

@@ -4,6 +4,7 @@
 #include "receive_pcm_queue.hpp"
 #include "session_state.hpp"
 #include "fsk_compatibility.hpp"
+#include "simulation_details.hpp"
 #include "telemetry.hpp"
 #include "../audio_rates.hpp"
 #include "datapump/fast/codec.hpp"
@@ -118,9 +119,15 @@ LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effect
     validate(p,effects,ChannelPurpose::live_playback);
     const auto preroll=detail::cable_capture_preroll(p.sample_rate);
     const auto seconds=static_cast<double>(estimate.samples)/p.sample_rate;
+    const auto requested=receiver_assumption_bounds(p,channel_assumptions(effects)).requested;
+    const auto clock=requested.clock_ppm*1e-6L;
+    if(!(clock>=0.&&clock<1.))throw Error("Invalid Fast loopback clock bound");
+    const auto selective_tail=detail::selective_am_active(effects)?
+        detail::selective_am_tail_samples(p.sample_rate*(1.+static_cast<double>(clock)),
+            detail::selective_am_spacing_hz(p)):0;
     if(p.modulation!=ModulationFamily::fsk) {
         const auto limit=75ULL*p.sample_rate;
-        if(estimate.samples>limit-preroll)
+        if(preroll>limit||selective_tail>limit-preroll||estimate.samples>limit-preroll-selective_tail)
             throw Error("The selected Fast source and profile exceed the 75-second cable test audio limit");
         return {limit,110.,seconds};
     }
@@ -129,14 +136,12 @@ LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effect
     if(estimate.samples>hard_limit)too_long();
     const auto quiet=end_silence_samples(p);
     if(estimate.samples<quiet)throw Error("Invalid local Fast FSK source estimate");
-    const auto requested=receiver_assumption_bounds(p,channel_assumptions(effects)).requested;
-    const auto clock=requested.clock_ppm*1e-6L;
-    if(!(clock>=0.&&clock<1.))throw Error("Invalid Fast loopback clock bound");
     // Match the native channel's finite support, without rendering samples.
     // The estimate already includes physical quiet; scale only its waveform.
     const auto padding=effects.baseband_ppm>0.?
         std::ceil(audio::Resampler::source_support_seconds(p.sample_rate,p.sample_rate,true)*p.sample_rate)+1.:0.;
-    const auto channel_tail=effects.delay_ms>0.?std::ceil(requested.delay_ms*.001L*p.sample_rate)+3.:0.;
+    const auto channel_tail=(effects.delay_ms>0.?std::ceil(requested.delay_ms*.001L*p.sample_rate)+3.:0.)+
+        selective_tail;
     const auto waveform=std::ceil((estimate.samples-quiet+padding)/(1.-clock));
     // Reserve capture preroll, device opening, and the existing two-second
     // post-playback grace. These are local bounds, never receiver completion.

@@ -40,6 +40,9 @@ struct SimulationSettings {
     SpreadEvolution spread_evolution = SpreadEvolution::fixed;
 };
 
+// Receiver-side coverage intentionally excludes the simulator-only selective
+// AM diagnostic depths. Those depths affect emitted audio and capture bounds,
+// not the receiver's declared Doppler/delay/oscillator assumptions.
 ChannelAssumptions channel_assumptions(const SimulationSettings&) noexcept;
 
 struct SimulationReport {

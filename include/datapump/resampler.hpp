@@ -58,9 +58,9 @@ public:
     // For an input spectrum with RMS offset sigma, interpolation RMS error is
     // at most e0+L*sigma. This does not qualify a changing clock trajectory,
     // boundary zero extension, PCM quantization, or an attached output callback.
-    // No input samples are processed. The target frequency grid is 2 Hz; it
-    // coarsens, with a larger analytic remainder, to cap all stages together
-    // at 10^9 coefficient terms.
+    // The default target frequency step is 2 Hz. The analytic remainder
+    // follows the actual step, which may increase to keep all stages within
+    // 10^9 coefficient terms. No input samples are processed.
     struct ResponseBound {
         bool bounded=false;
         double support_seconds=0;
@@ -80,7 +80,7 @@ public:
         std::size_t filter_taps=0,phase_rows=0,stages=0;
         std::string reason;
     };
-    ResponseBound response_bound(double low_hz,double high_hz) const;
+    ResponseBound response_bound(double low_hz,double high_hz,double target_grid_step_hz=2.) const;
     // Immutable construction/history evidence, not rate_correction()==0.
     // An initially adjustable or ever transformed/enveloped converter remains
     // unknown, even after its current correction/callback returns to zero.

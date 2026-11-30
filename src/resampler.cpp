@@ -184,16 +184,20 @@ Resampler::Progress Resampler::process_stages(std::span<const float> input,std::
 double Resampler::passband_hz() const noexcept {
     return (input_rate_==output_rate_ && !adjustable_?.5:.42)*std::min(input_rate_,output_rate_);
 }
-Resampler::ResponseBound Resampler::response_bound(double low_hz,double high_hz) const {
+Resampler::ResponseBound Resampler::response_bound(double low_hz,double high_hz,double target_grid_step_hz) const {
     ResponseBound result;
     if(!std::isfinite(low_hz) || !std::isfinite(high_hz) || low_hz>high_hz ||
        std::max(std::abs(low_hz),std::abs(high_hz))>.5*std::min(input_rate_,output_rate_)) {
         result.reason="frequency interval must be finite, ordered and inside both Nyquist limits";
         return result;
     }
+    if(!std::isfinite(target_grid_step_hz)||target_grid_step_hz<2.) {
+        result.reason="response grid step must be finite and at least 2 Hz";
+        return result;
+    }
     constexpr std::uint64_t work_limit=1000000000;
     const auto width=static_cast<ResponseReal>(high_hz)-low_hz;
-    const auto target_segments=static_cast<std::uint64_t>(std::ceil(width/2));
+    const auto target_segments=static_cast<std::uint64_t>(std::ceil(width/target_grid_step_hz));
     const auto cost=[&](const auto& self,const Resampler& converter)->std::uint64_t {
         if(converter.output_gain_ || converter.output_transform_)return work_limit+1;
         if(converter.first_stage_) {

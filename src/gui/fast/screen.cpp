@@ -112,7 +112,7 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::fast_sim_spread,Command::none,"Doppler / delay",Slot::fast_spread,
             "Sets the expected Doppler width and differential delay. Auto selects a compatible waveform assuming diffuse fading for nonzero spread. Simulation and explicit loopback apply the selected spread."),
         placed(Kind::choice,Field::fast_sim_selective,Command::none,"Selective AM",Slot::fast_selective,
-            "Slow, Fast and Each declare additional synthetic amplitude variation. Simulation and explicit loopback apply the selected variation."),
+            "Applies independent frequency-selective amplitude variation in Simulation and explicit loopback. Slow uses 0.1Hz, Fast uses 1Hz, and Each applies both. This test setting leaves waveform selection and live reception alone."),
         placed(Kind::text,Field::fast_sim_margin,Command::none,"Search margin (x)",Slot::fast_margin,
             "Expands the declared oscillator and spread bounds for receiver search only. One leaves the selected bounds unchanged. Larger bounds can require more receiver processing; the margin does not change the transmitted waveform or injected test severity."),
         placed(Kind::text,Field::fast_sim_shift_hz,Command::none,"Shift frequency (Hz)",Slot::fast_shift_hz,

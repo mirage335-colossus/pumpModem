@@ -109,6 +109,7 @@ struct FskOperationalWork {
     double fft_bin_hz=0;
 };
 FskOperationalWork fsk_operational_work(const Profile& wire,const FskCompatibility&);
+void validate_fsk_minimum_reference_work(const Profile& wire,const ChannelAssumptions&);
 void validate_fsk_operational_work(const Profile& wire,const FskCompatibility&);
 // Shared FSK-only evidence boundary in C/N0. It does not establish sensitivity
 // below or above the supported point. Unknown live/manual SNR is not measured

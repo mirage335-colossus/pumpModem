@@ -238,9 +238,11 @@ def _native_args(case: dict[str, Any], seed: int, source_bytes: int,
         "--max-wall-seconds", str(max_wall_seconds),
     ]
     # Match GUI Search margin: it expands receiver bounds, not injected effects.
-    # Other manual conditions initially describe both the receiver declaration
-    # and generated channel, through their separate native inputs.
+    # Selective AM depths affect channel generation only. They do not change
+    # the expected receiver spread or receiver assumptions.
     for name in RECEIVER_ASSUMPTION_FIELDS:
+        if name in ("selective_slow_depth", "selective_fast_depth"):
+            continue
         args.extend(("--assume-" + name.replace("_", "-"), str(case[name])))
     if overrides:
         if overrides.keys() - set(PROFILE_OVERRIDES):
@@ -362,6 +364,8 @@ def run_cases(*, probe: Path = DEFAULT_PROBE, case_list: Path = DEFAULT_CASES,
         report["requested_receiver_assumptions"] = {
             name: case[name] for name in RECEIVER_ASSUMPTION_FIELDS
         }
+        report["requested_receiver_assumptions"]["selective_slow_depth"] = 0
+        report["requested_receiver_assumptions"]["selective_fast_depth"] = 0
         report["requested_channel_effects"] = {
             name: case[name] for name in CHANNEL_EFFECT_FIELDS
         }

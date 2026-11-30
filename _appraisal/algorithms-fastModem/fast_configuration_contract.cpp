@@ -67,6 +67,13 @@ constexpr std::array diffuse_cases{
         [](SimulationSettings& s) { s.selective_fast_depth = .01; }},
 };
 
+// These cases still have to be rejected when injected as a simulation link.
+// Selective AM is an independently modeled diagnostic effect now; its
+// unsupported declaration remains covered by the QAM receiver checks above.
+constexpr std::array injected_diffuse_cases{
+    diffuse_cases[0], diffuse_cases[1],
+};
+
 constexpr const char* phase_rejection = "phase diffusion exceeds the exercised oscillator envelope";
 constexpr std::array phase_cases{
     RejectionCase{"baseband phase 100 rad/sqrt(s)",
@@ -77,8 +84,6 @@ constexpr std::array phase_cases{
 constexpr std::array invalid_fsk_effects{
     RejectionCase{"delay>=T/2", [](ChannelAssumptions& a) { a.delay_ms = 100.; },
         [](SimulationSettings& s) { s.delay_ms = 100.; }, "no observation core"},
-    RejectionCase{"selective AM", [](ChannelAssumptions& a) { a.selective_slow_depth = .01; },
-        [](SimulationSettings& s) { s.selective_slow_depth = .01; }, "selective amplitude modulation"},
 };
 
 void clean_qam_and_menu_rows_remain_admitted() {
@@ -484,8 +489,7 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
             Channel::acoustic, Channel::acoustic_short}) {
         for (const auto& [name, settings] : {
                 std::pair{"delay>=T/2", SimulationSettings{.delay_ms=100.}},
-                std::pair{"B=1000Hz", SimulationSettings{.doppler_hz=1000.}},
-                std::pair{"selective AM", SimulationSettings{.selective_slow_depth=.01}}}) {
+                std::pair{"B=1000Hz", SimulationSettings{.doppler_hz=1000.}}}) {
             auto candidate = capacity_profile(channel);
             apply_fsk_mode(candidate, "4-6.25spacing_6.25rate-FSK");
             std::size_t source_pulls = 0;
@@ -510,8 +514,8 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
 void run_admission_only() {
     clean_qam_and_menu_rows_remain_admitted();
     every_manual_qam_spread_is_rejected();
-    injected_effects_reject_before_simulation_source_pull(diffuse_cases);
-    public_entry_points_reject_before_io(diffuse_cases, invalid_fsk_effects, "diffuse");
+    injected_effects_reject_before_simulation_source_pull(injected_diffuse_cases);
+    public_entry_points_reject_before_io(injected_diffuse_cases, invalid_fsk_effects, "diffuse");
     qam_phase_engineering_boundary();
     injected_effects_reject_before_simulation_source_pull(phase_cases);
     public_entry_points_reject_before_io(phase_cases, {}, "phase");

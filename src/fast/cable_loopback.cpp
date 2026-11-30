@@ -14,8 +14,13 @@ namespace datapump::fast::detail {
 
 double cable_upper_hz(const Profile& profile,const SimulationReport& channel) {
     const auto upper=occupied_upper_hz(profile);
+    // Preserve the existing two-Doppler-width capture convention. The report
+    // allowance carries 3B for the simulator's ray model plus any independent
+    // selective-AM sideband; recover only that AM addition here.
+    const auto selective_sideband=channel.selective_spacing_hz>0.?
+        std::max(0.,channel.propagation_frequency_allowance_hz-3*channel.spread_doppler_hz):0.;
     return upper+std::abs(channel.shift_error_hz)+upper*std::abs(channel.sample_clock_error_ppm)*1e-6+
-        2*channel.spread_doppler_hz;
+        2*channel.spread_doppler_hz+selective_sideband;
 }
 
 std::string_view cable_end_name(CableEnd end) noexcept {

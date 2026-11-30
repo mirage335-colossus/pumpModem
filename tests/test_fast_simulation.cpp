@@ -143,6 +143,18 @@ SimulationChannel::Source impulse() {
     };
 }
 
+SimulationChannel::Source tone(std::size_t samples, double sample_rate, double frequency = 1200.) {
+    return [samples, sample_rate, frequency, position = std::size_t{0}](std::span<std::complex<float>> output) mutable {
+        const auto count = std::min(output.size(), samples - position);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto phase = 2 * std::numbers::pi * frequency * static_cast<double>(position + i) / sample_rate;
+            output[i] = {static_cast<float>(std::cos(phase)), static_cast<float>(std::sin(phase))};
+        }
+        position += count;
+        return count;
+    };
+}
+
 void channel_tails() {
     const auto p = profile(Channel::ssb);
     SimulationSettings config;
@@ -159,10 +171,88 @@ void channel_tails() {
     config.doppler_hz = 6;
     rejects_spread_before_source(p, config);
 
-    config.selective_slow_depth = config.selective_fast_depth = .65;
-    rejects_spread_before_source(p, config);
     config.delay_ms = config.doppler_hz = 0;
-    rejects_spread_before_source(p, config);
+    config.selective_slow_depth = config.selective_fast_depth = .65;
+    // Selective-AM is an independent diagnostic impairment, not a declared
+    // diffuse-spread condition for receiver admission.
+    validate(p, config);
+    const auto am_only = channel_assumptions(config);
+    require(am_only.delay_ms == 0 && am_only.doppler_hz == 0,
+        "Fast selective-AM settings changed the declared Doppler/delay spread");
+}
+
+void selective_am_effects() {
+    const auto p = profile(Channel::ssb);
+    constexpr std::size_t signal_samples = 4 * 48000;
+    SimulationSettings clean;
+    clean.seed = 743;
+    clean.noise_dbm_hz.reset();
+
+    const auto render = [&](SimulationSettings settings, std::size_t block_size, double frequency = 1200.) {
+        SimulationChannel channel(p, settings, tone(signal_samples, p.sample_rate, frequency));
+        auto samples = collect(channel, block_size);
+        const auto selective = settings.selective_slow_depth > 0 || settings.selective_fast_depth > 0;
+        const auto expected_tail = selective ? channel.report().propagation_tail_samples : 0;
+        const auto expected_quiet_start = signal_samples + expected_tail;
+        require(channel.report().source_samples == signal_samples &&
+                (selective ? expected_tail > 0 : expected_tail == 0) &&
+                channel.report().quiet_start_sample == expected_quiet_start,
+            "Fast selective-AM changed its finite source or propagation-tail boundary");
+        require(samples.size() >= expected_quiet_start,
+            "Fast selective-AM did not preserve its reported tail");
+        require(std::all_of(samples.begin(), samples.end(), [](float value) { return std::isfinite(value); }),
+            "Fast selective-AM emitted non-finite samples");
+        const auto quiet = samples.begin() + static_cast<std::ptrdiff_t>(expected_quiet_start);
+        require(std::all_of(quiet, samples.end(), [](float value) { return std::abs(value) < 1e-7f; }),
+            "Fast selective-AM tail did not return to quiet");
+        return samples;
+    };
+
+    const auto baseline = render(clean, 509);
+    auto slow_settings = clean;
+    slow_settings.selective_slow_depth = .65;
+    const auto slow = render(slow_settings, 997);
+    auto fast_settings = clean;
+    fast_settings.selective_fast_depth = .65;
+    const auto fast = render(fast_settings, 613);
+    auto both_settings = slow_settings;
+    both_settings.selective_fast_depth = .65;
+    const auto both = render(both_settings, 4093);
+
+    const ChannelAssumptions clean_receiver{};
+    validate_receiver_assumptions(p, clean_receiver);
+    require(receiver_assumptions_for_effects(p, both_settings, clean_receiver) == clean_receiver,
+        "Fast selective-AM injection expanded clean receiver coverage");
+    const auto declared = channel_assumptions(both_settings);
+    require(declared.delay_ms == 0 && declared.doppler_hz == 0 &&
+            declared.selective_slow_depth == 0 && declared.selective_fast_depth == 0,
+        "Fast selective-AM injection leaked into receiver-declared channel assumptions");
+
+    require(baseline != slow && baseline != fast && baseline != both,
+        "Fast selective-AM controls did not independently alter simulated PCM");
+    require(slow != fast && both != slow && both != fast,
+        "Fast slow/fast selective-AM settings were not independent");
+
+    const auto chunked = render(both_settings, 127);
+    require(both == chunked, "Fast selective-AM changed across source read chunk boundaries");
+
+    const auto low_clean = render(clean, 997, 700.);
+    const auto high_clean = render(clean, 997, 2300.);
+    const auto low_am = render(fast_settings, 997, 700.);
+    const auto high_am = render(fast_settings, 997, 2300.);
+    const auto projected_amplitude = [](const std::vector<float>& samples, double frequency) {
+        constexpr std::size_t first = 48000, count = 24000;
+        std::complex<double> sum{};
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto phase = -2 * std::numbers::pi * frequency * static_cast<double>(first + i) / 48000.;
+            sum += 2. * static_cast<double>(samples[first + i]) * std::polar(1., phase);
+        }
+        return std::abs(sum / static_cast<double>(count));
+    };
+    const auto low_gain = projected_amplitude(low_am, 700.) / projected_amplitude(low_clean, 700.);
+    const auto high_gain = projected_amplitude(high_am, 2300.) / projected_amplitude(high_clean, 2300.);
+    require(std::abs(low_gain - high_gain) > .01,
+        "Fast selective-AM did not apply frequency-dependent gains to separated tones");
 }
 
 void gaussian_spread_continuity() {
@@ -527,6 +617,7 @@ int main() try {
     analytic_parity(low_rate);
     analytic_parity(profile(Channel::acoustic_short));
     channel_tails();
+    selective_am_effects();
     gaussian_spread_continuity();
     live_playback_excludes_synthetic_link_budget();
     continuous_noise_and_oscillators();

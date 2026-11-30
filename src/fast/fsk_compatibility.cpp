@@ -220,7 +220,10 @@ FilterRoute filter_route(std::uint32_t logical,std::uint32_t hardware,double low
     for(const auto& item:cache)if(item.logical==logical&&item.hardware==hardware&&
         item.low==low&&item.high==high)return item.route;
     audio::Resampler transmit(logical,hardware,true),capture(hardware,logical,true);
-    const auto tx=transmit.response_bound(low,high),rx=capture.response_bound(low,high);
+    // The response proof charges curvature for every unsampled interval.
+    // This wider step reduces first-use work and raises that error term.
+    constexpr double grid_step_hz=64.;
+    const auto tx=transmit.response_bound(low,high,grid_step_hz),rx=capture.response_bound(low,high,grid_step_hz);
     FilterRoute route;
     route.bounded=tx.bounded&&rx.bounded;
     if(route.bounded) {
@@ -346,22 +349,30 @@ IdealCertificate calculate_ideal(const Profile& p,const FskCompatibility& r,doub
     const auto full_ratio=static_cast<double>(r.full_count)/r.core_count;
     result.bank_operator_upper=full_ratio*full_real*inverse_real;
     const auto complex_operator=full_ratio*full_complex*response.gram.norm_upper;
-    const auto extent=std::min(128.,low*.75);
+    // Both public tone spacings are exact shifts of this dyadic grid. The
+    // shifted tone windows can share a single set of response samples.
+    constexpr double grid_step=6.25/128;
+    const auto available_extent=std::min(128.,low*.75);
+    if(!(available_extent>=4))return reject("Fast FSK has insufficient image-free frequency coverage for the diffuse certificate");
+    const auto steps=static_cast<std::size_t>(std::floor(available_extent/grid_step));
+    const auto extent=steps*grid_step;
     if(!(extent>=4))return reject("Fast FSK has insufficient image-free frequency coverage for the diffuse certificate");
     const auto image_inner=image_kernel_bound(2*low-extent,2*high+extent,r.core_count,p.sample_rate);
     const auto e=response.gram.norm_upper*bins*image_inner;
     if(!(e<.5))return reject("Fast FSK diffuse image envelope is insufficiently conditioned");
     const auto wrong_image=(p.fsk_tones-1)*response.gram.norm_upper*bins*image_inner*image_inner;
-    constexpr double maximum_step=.05;
-    const auto steps=static_cast<std::size_t>(std::ceil(extent/maximum_step));
-    const auto step=extent/steps;
     std::vector<double> correct(steps+1),competing(steps+1),coordinates(steps+1);
+    const auto spacing_bins=static_cast<std::size_t>(p.fsk_spacing_hz/grid_step);
+    const auto tone_offset_bins=(p.fsk_tones-1)*spacing_bins;
+    std::vector<double> sampled_response(steps+1+2*tone_offset_bins);
+    for(std::size_t index=0;index<sampled_response.size();++index)
+        sampled_response[index]=response((static_cast<double>(index)-tone_offset_bins)*grid_step);
     std::vector<double> shifted(2*p.fsk_tones-1),prefix(shifted.size()+1);
     for(std::size_t index=0;index<=steps;++index) {
-        const auto frequency=index*step;
+        const auto frequency=index*grid_step;
         coordinates[index]=frequency*frequency;
-        for(int k=1-static_cast<int>(p.fsk_tones);k<static_cast<int>(p.fsk_tones);++k)
-            shifted[k+p.fsk_tones-1]=response(frequency-k*p.fsk_spacing_hz);
+        for(std::size_t tone=0;tone<shifted.size();++tone)
+            shifted[tone]=sampled_response[index+(shifted.size()-1-tone)*spacing_bins];
         prefix[0]=0;std::partial_sum(shifted.begin(),shifted.end(),prefix.begin()+1);
         const auto own=shifted[p.fsk_tones-1];
         double wrong=0;
@@ -384,8 +395,8 @@ IdealCertificate calculate_ideal(const Profile& p,const FskCompatibility& r,doub
             lower=std::min(lower,correct[index]+lambda*coordinates[index]);
             upper=std::max(upper,competing[index]-lambda*coordinates[index]);
         }
-        const auto lower_error=(curvature/(1+e)+2*lambda)*step*step/8;
-        const auto upper_error=(curvature*complex_operator/(1-e)+2*lambda)*step*step/8;
+        const auto lower_error=(curvature/(1+e)+2*lambda)*grid_step*grid_step/8;
+        const auto upper_error=(curvature*complex_operator/(1-e)+2*lambda)*grid_step*grid_step/8;
         correct_bound=std::max(correct_bound,lower-lambda*second_moment-lower_error-1.e-8);
         competing_bound=std::min(competing_bound,upper+lambda*second_moment+upper_error+1.e-8);
     }
@@ -434,6 +445,10 @@ double input_covariance_eigenvalue_bound(const Profile& p,const FskCompatibility
     const auto bound=std::min(1.L,.5L*(1+image+tail)+1.e-12L);
     return std::min(1.,std::nextafter(static_cast<double>(bound),std::numeric_limits<double>::infinity()));
 }
+double common_frequency_bound(const Profile& p,const ChannelAssumptions& a) {
+    const auto shift_ppm=a.shared_reference?a.baseband_ppm:a.shift_ppm;
+    return (p.carrier_hz*a.baseband_ppm+a.shift_hz*shift_ppm)*a.margin*1.e-6/(1-a.baseband_ppm*.5e-6);
+}
 FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a,unsigned half_width,
     double timing_base,FskReceiveGeometry geometry) {
     auto p=wire;p.sample_rate=geometry.sample_rate;
@@ -452,8 +467,7 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
     const auto clock_scale=1-a.baseband_ppm*.5e-6;
     r.clock_ppm=r.requested_clock_ppm=a.baseband_ppm*a.margin/clock_scale;
     const auto clock_fraction=r.clock_ppm*1.e-6;
-    const auto shift_ppm=a.shared_reference?a.baseband_ppm:a.shift_ppm;
-    r.common_frequency_hz=(p.carrier_hz*a.baseband_ppm+a.shift_hz*shift_ppm)*a.margin*1.e-6/clock_scale;
+    r.common_frequency_hz=common_frequency_bound(p,a);
     // Declared propagation quantities use physical seconds. The detector's
     // coordinates use nominal receiver PCM time, so bound both clock scales.
     r.delay_ms=a.delay_ms*a.margin*(1+a.baseband_ppm*.5e-6);
@@ -697,21 +711,10 @@ void validate_fsk_initial_work(std::uint64_t raw,std::uint32_t fs) {
     if(fsk_initial_reference_work_units(raw,fs)>fsk_initial_work_limit)
         throw Error("Fast FSK acquisition exceeds the supported synchronous work limit; choose fewer tones or a different modem");
 }
-FskOperationalWork fsk_operational_work(const Profile& wire,const FskCompatibility& receipt) {
-    validate(wire);
+namespace {
+FskOperationalWork work_bound(std::uint32_t fs,unsigned tones,unsigned bins,double extent) {
     FskOperationalWork result;
-    const auto fs=receipt.sample_rate;
     const auto count=static_cast<std::size_t>((4ULL*fs+12)/25);
-    if(wire.modulation!=ModulationFamily::fsk||!receipt.admitted||fs<44100||fs>192000||
-       receipt.wire_sample_rate!=wire.sample_rate||receipt.channel!=wire.channel||
-       receipt.fsk_tones!=wire.fsk_tones||receipt.fsk_spacing_hz!=wire.fsk_spacing_hz||
-       receipt.carrier_hz!=wire.carrier_hz||receipt.full_count!=count||
-       receipt.bucket_half_width>4||receipt.bins_per_tone!=2*receipt.bucket_half_width+1||
-       !std::isfinite(receipt.common_frequency_hz)||receipt.common_frequency_hz<0||
-       receipt.common_frequency_hz>500) {
-        result.reason="Fast FSK synchronous admission requires a matching physical compatibility receipt";
-        return result;
-    }
     result.transform_size=std::bit_ceil(2*count);
     result.fft_bin_hz=static_cast<double>(fs)/result.transform_size;
     // At most17 coarse10ms starts lie in one160ms neighborhood. Each has
@@ -720,7 +723,6 @@ FskOperationalWork fsk_operational_work(const Profile& wire,const FskCompatibili
     // lattice plus2 shared clipped endpoints. Mere Fs%100==0 is insufficient:
     // llround half ties away from zero can split adjacent-cell midpoints.
     result.timing_hypotheses_upper=fs%800==0?147:323;
-    const auto extent=receipt.common_frequency_hz;
     if(extent==0)result.frequency_hypotheses_upper=1;
     else {
         const auto quarter_grid=2*static_cast<std::uint64_t>(std::floor(4*extent))+1;
@@ -733,13 +735,38 @@ FskOperationalWork fsk_operational_work(const Profile& wire,const FskCompatibili
         return a*b;
     };
     result.fine_pairs_upper=multiply(result.timing_hypotheses_upper,result.frequency_hypotheses_upper);
-    result.tone_bin_pair_evaluations_upper=multiply(multiply(wire.fsk_tones,receipt.bins_per_tone),
-        result.fine_pairs_upper);
+    result.tone_bin_pair_evaluations_upper=multiply(multiply(tones,bins),result.fine_pairs_upper);
     result.reference_work_units_upper=fsk_initial_reference_work_units(result.tone_bin_pair_evaluations_upper,fs);
     result.admitted=result.reference_work_units_upper<=fsk_initial_work_limit;
     result.reason=result.admitted?"Fast FSK acquisition is within the supported synchronous work limit":
         "Fast FSK acquisition exceeds the supported synchronous work limit; choose fewer tones or a different modem";
     return result;
+}
+} // namespace
+void validate_fsk_minimum_reference_work(const Profile& wire,const ChannelAssumptions& assumptions) {
+    // A one-bin bucket is the cheapest possible width. A failure here
+    // cannot be rescued by any physical certificate for the wire geometry.
+    const auto extent=common_frequency_bound(wire,assumptions);
+    if(wire.sample_rate<44100||wire.sample_rate>192000||!std::isfinite(extent)||extent<0.||extent>500.)return;
+    const auto result=work_bound(wire.sample_rate,wire.fsk_tones,1,extent);
+    if(!result.admitted)throw Error(result.reason);
+}
+FskOperationalWork fsk_operational_work(const Profile& wire,const FskCompatibility& receipt) {
+    validate(wire);
+    const auto fs=receipt.sample_rate;
+    const auto count=static_cast<std::size_t>((4ULL*fs+12)/25);
+    if(wire.modulation!=ModulationFamily::fsk||!receipt.admitted||fs<44100||fs>192000||
+       receipt.wire_sample_rate!=wire.sample_rate||receipt.channel!=wire.channel||
+       receipt.fsk_tones!=wire.fsk_tones||receipt.fsk_spacing_hz!=wire.fsk_spacing_hz||
+       receipt.carrier_hz!=wire.carrier_hz||receipt.full_count!=count||
+       receipt.bucket_half_width>4||receipt.bins_per_tone!=2*receipt.bucket_half_width+1||
+       !std::isfinite(receipt.common_frequency_hz)||receipt.common_frequency_hz<0||
+       receipt.common_frequency_hz>500) {
+        FskOperationalWork result;
+        result.reason="Fast FSK synchronous admission requires a matching physical compatibility receipt";
+        return result;
+    }
+    return work_bound(fs,wire.fsk_tones,receipt.bins_per_tone,receipt.common_frequency_hz);
 }
 void validate_fsk_operational_work(const Profile& wire,const FskCompatibility& receipt) {
     const auto result=fsk_operational_work(wire,receipt);

@@ -53,6 +53,20 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Fast channel defaults and receiver consolidation — 29 November 2026
 
+On a Ryzen 5 PRO 5650U, fresh Release processes took 2.43–2.61 s to select
+IC-7100 SSB through the application callback before the cold-path change and
+95–104 ms after it. Both selected 64-tone FSK with 6.25 Hz spacing and the
+HF common default. The converter response bound charges the curvature error
+at the coarser sampling step. Candidate selection reuses the tone-lattice
+responses and applies the existing minimum work limit before the larger checks.
+The timings cover the application callback, with no audio device open.
+
+Bounded diagnostic checks used finite analytic tones to exercise Doppler,
+delay, slow selective AM, fast selective AM and their combination. The
+combined output was identical across read block sizes and reached physical
+quiet after the reported finite tail. The Fast tests also verified receiver
+admission, clean simulation and loopback budgets.
+
 The later diffuse-channel requirement supersedes the high-rate spread admission
 described in the historical results below. Those waveform trials have stopped;
 their successes do not qualify the revised operating envelope. The failed fresh

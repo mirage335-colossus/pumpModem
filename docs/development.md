@@ -447,6 +447,13 @@ selective-amplitude effects, continuous state and complete delayed tails. None/O
 is an explicit baseline. Keep simulated metadata and software-test evidence
 distinct from physical-device measurements.
 
+Normal Fast tests assure functionality across supported configurations, with
+explicit fixtures where needed. Admission/rejection checks can validate channel
+declarations without generating channel samples. Dedicated performance testing
+for Doppler/delay spread, selective AM, modulation versus spread, or high-fidelity
+channel qualification requires an explicit user request; see the
+[Fast testing scope](building.md#fast-modem).
+
 The headless Robust receiver keeps explicit CPU arithmetic. The RunPod
 workload probe records its automatic CUDA precision class for forecast work.
 Numerical changes need paired decision and work checks with explicit

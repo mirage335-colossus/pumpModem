@@ -15,8 +15,8 @@ This guide preserves historical IC-7100 QAM/SSB investigations. Its former
 high-rate HF/EME spread rows and sparse/two-path passes do not qualify the
 current configuration rule: every nonzero expected or injected delay/Doppler
 spread is diffuse, and QAM/phase/amplitude/OFDM are inadmissible with spread.
-Selective-AM percentage injections are also unsupported until their
-propagation bandwidth is defined.
+The [selective-AM diagnostics](channel-models.md) apply to explicit tests of
+the selected waveform. They provide no additional receiver qualification.
 
 The required FSK catalog runs at 6.25 baud with 6.25 Hz spacing for 256/64/16/4
 tones and 62.5 Hz spacing for 64/16/4 tones. The wider 64-tone bank spans
