@@ -74,8 +74,8 @@ inline bool ssb_capacity_framing(const Profile& p) {
     return p.modulation==ModulationFamily::qam&&p.channel==Channel::ssb&&p.capacity_mode;
 }
 bool standard_ssb_capacity_timing(const Profile& profile) noexcept;
-// The fixed QPSK SSB waveform that supports the short LDPC frame. Device
-// sample rate and output level are local choices, outside wire geometry.
+// Standard and tracked QPSK SSB support the short LDPC frame. Device sample
+// rate and output level are local choices, outside wire geometry.
 bool supports_short_ssb_frame(const Profile& profile) noexcept;
 // The small LDPC family shares the short channel's compact acoustic markers.
 inline bool small_ldpc_frame(unsigned bits) {return bits==648||bits==1296||bits==1944;}

@@ -3,6 +3,7 @@
 #include "datapump/fast/modem.hpp"
 #include "acoustic_ofdm.hpp"
 #include "fsk_compatibility.hpp"
+#include "single_carrier_waveform.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -67,6 +68,13 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
     if(p.modulation==ModulationFamily::fsk) {
         detail::validate_fsk_supported_cn0(cn0_db_hz);
         return;
+    }
+    if(detail::uses_local_ssb_tracking(p)) {
+        // Keep the tested signal-level margin for pilot interpolation across
+        // changing diffuse fades, separately from the AWGN/marker floors.
+        const auto floor=20.+10.*std::log10(2400.);
+        if(cn0_db_hz<floor-16.*std::numeric_limits<double>::epsilon()*floor)
+            throw Error("Fast tracked SSB QPSK is below its supported service C/N0 floor (20 dB in 2.4 kHz)");
     }
 
     const auto bandwidth=occupied_bandwidth_hz(p);
@@ -387,6 +395,22 @@ SnrPreset resolve_snr_preset(Channel c,double expected) {
     return resolve_snr_preset_impl(c,expected,false);
 }
 
+std::optional<Profile> spread_qpsk_profile(Channel c,const ChannelAssumptions& assumptions) {
+    validate(assumptions);
+    if(c!=Channel::ssb||(assumptions.delay_ms==0.&&assumptions.doppler_hz==0.)||
+       assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)return {};
+    auto candidate=profile(c);
+    candidate.extended_training=true;
+    for(const auto rate:{250.,125.}) {
+        candidate.symbol_rate=rate;
+        try {
+            validate_receiver_assumptions(candidate,assumptions);
+            return candidate;
+        } catch(const Error&) {}
+    }
+    return {};
+}
+
 SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions& assumptions) {
     validate(assumptions);
     const auto top=maximum_expected_snr(c);
@@ -404,8 +428,10 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
             "Both ends must use the same waveform settings; the local input format is certified separately."};
         double lowest_noise_snr=std::numeric_limits<double>::infinity();
         std::string physical_reason;
-        // The fixed-rate catalog lists the higher bit rate first.
-        for(const auto& mode:fsk_modes()) {
+        // Prefer the two-tone mode when both fit. The extra hypotheses and
+        // narrower decision margin of four tones are an explicit choice.
+        for(auto it=fsk_modes().rbegin();it!=fsk_modes().rend();++it) {
+            const auto& mode=*it;
             auto candidate=profile(c);
             apply_fsk_mode(candidate,mode.id);
             try {
@@ -444,6 +470,12 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                 validate_fast_expected_snr(result.profile,expected);
                 return result;
             } catch(const Error& error) {physical_reason=error.what();}
+        }
+        if(const auto coherent=spread_qpsk_profile(c,assumptions)) {
+            validate_fast_expected_snr(*coherent,expected);
+            result.profile=*coherent;
+            result.note="Tracked single-carrier QPSK fits the declared narrow SSB spread and the known signal-level floor.";
+            return result;
         }
         if(std::isfinite(lowest_noise_snr))
             throw Error("No Fast FSK waveform is covered by the conservative Auto noise screen for this diffuse channel and Expected SNR; it requires at least "+

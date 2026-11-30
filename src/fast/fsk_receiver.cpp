@@ -1539,7 +1539,8 @@ std::uint64_t end_silence_samples(const Profile& p) {
     // A nonempty two-sided core already requires D<T/2. Use that whole
     // envelope here; the actual certificate can admit a narrower subset.
     constexpr double maximum_clock=.001,maximum_delay=symbol_period/2;
-    const auto timing_base=*std::max_element(detail::fsk_timing_base_candidates.begin(),detail::fsk_timing_base_candidates.end());
+    const auto timing_base=p.fsk_tones==4?detail::fsk_four_tone_timing_base_candidates.front():
+        detail::fsk_timing_base_candidates.front();
     // The peer wire clock and LOCAL working rate may differ. Bound both
     // roundings using the public minimum working rate, without guessing the
     // eventual device format or narrowing the remote TX route set.
@@ -1551,8 +1552,6 @@ std::uint64_t end_silence_samples(const Profile& p) {
     // Allow one quarantined group and two groups to rebuild the OFF
     // reference, then round six seconds of scored absence up to two-group units.
     // Leave additional whole units for interrupted scoring in a noisy tail.
-    // The finite reference can occasionally veto a noise-only unit. More
-    // observation time preserves those vetoes and the six-second requirement.
     constexpr auto unit_symbols=2*maximum_group_symbols;
     constexpr auto unit_numerator=unit_symbols*symbol_period_numerator;
     constexpr auto required_numerator=detail::physical_quiet_seconds*symbol_period_denominator;

@@ -117,7 +117,10 @@ void check_settings(const Settings& s) {
 }
 Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
     auto profile=s.profile;
-    if(s.simulation&&detail::selective_am_active(*s.simulation))profile.extended_training=true;
+    if((s.receiver_assumptions&&requires_extended_training(*s.receiver_assumptions))||
+       (s.simulation&&(detail::selective_am_active(*s.simulation)||
+           requires_extended_training(channel_assumptions(*s.simulation)))))
+        profile.extended_training=true;
     const auto estimate=estimate_transmission(profile,s.key.has_value(),input.encoded.size());
     std::uint64_t generated=0;
     const auto source_bytes=input.source_bytes;

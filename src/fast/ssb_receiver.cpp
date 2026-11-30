@@ -1,5 +1,6 @@
 #include "ssb_receiver.hpp"
 #include "fsk_compatibility.hpp"
+#include "single_carrier_waveform.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -8,6 +9,13 @@
 
 namespace datapump::fast {
 namespace {
+bool bounded_diffuse_qpsk(const Profile& p,double delay,double doppler) {
+    // This pilot tracker is exercised in a narrower envelope than the
+    // general rate rule. Keep both the absolute and normalized limits.
+    return detail::uses_local_ssb_tracking(p) && delay<=.00201 && doppler<=1.01 &&
+        p.symbol_rate*delay<=.26 && doppler<=.0081*p.symbol_rate;
+}
+
 std::optional<detail::FskCompatibility> checked_waveform_assumptions(
     const Profile& p,const ChannelAssumptions& a) {
     validate(p);
@@ -21,7 +29,7 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
         if(2.*delay*baud>1.||baud<5.*doppler||
            (p.acoustic_ofdm&&double(p.sample_rate)/p.ofdm_fft_size<=doppler))
             throw Error("Fast QAM symbol duration, Doppler or OFDM spacing is outside the diffuse channel spread limits; choose a compatible FSK waveform");
-        if(spread||selective)
+        if(selective||(spread&&!bounded_diffuse_qpsk(p,delay,doppler)))
             throw Error("Fast QAM and OFDM are not qualified for a diffuse channel with delay, Doppler or selective amplitude modulation; choose a compatible FSK waveform");
         // Common CFO does not cover Wiener phase diffusion. Limit QAM to the
         // exercised crystal + IC-7100 RF phase envelope while a route-specific
@@ -71,6 +79,11 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
     const auto frequency_reserve=tracked_wire?.1:0.;
     const auto maximum_rf=tracked_wire?30.01:0.;
     if(geometry.clock_ppm>clock_limit||geometry.rf_offset>maximum_rf)return {};
+    if(detail::uses_local_ssb_tracking(p)) {
+        constexpr auto local_clock_limit=100./(1.-100.*.5e-6);
+        if(geometry.clock_ppm>local_clock_limit)return {};
+        return ChannelBounds{local_clock_limit,geometry.center*local_clock_limit*1e-6,geometry.requested.delay_ms};
+    }
     return ChannelBounds{clock_limit,maximum_rf+geometry.center*clock_limit*1e-6+frequency_reserve,maximum_delay};
 }
 } // namespace

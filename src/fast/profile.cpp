@@ -1,6 +1,7 @@
 #include "datapump/fast/profile.hpp"
 #include "acoustic_ofdm.hpp"
 #include "fsk_schedule.hpp"
+#include "single_carrier_waveform.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -10,7 +11,7 @@ namespace {
 constexpr double radio_symbol_rate=2400/1.10, radio_carrier_hz=1500, radio_rolloff=.10;
 constexpr unsigned fm_marker_spacing=4, ssb_marker_spacing=1, ssb_pilot_spacing=16;
 constexpr std::array<FskMode,2> fsk_catalog{{
-    {"4-31.25spacing_31.25rate-FSK",4,31.25,fsk::symbol_rate},
+    {"4-125spacing_31.25rate-FSK",4,125.,fsk::symbol_rate},
     {"2-62.5spacing_31.25rate-FSK",2,62.5,fsk::symbol_rate}
 }};
 }
@@ -52,11 +53,13 @@ bool standard_ssb_capacity_timing(const Profile& p) noexcept {
 }
 
 bool supports_short_ssb_frame(const Profile& p) noexcept {
-    return p.modulation==ModulationFamily::qam && p.constellation==4 && p.code_rate==CodeRate::half && p.interleave_depth==1 && standard_ssb_capacity_timing(p);
+    return detail::uses_local_ssb_tracking(p) ||
+        (p.modulation==ModulationFamily::qam && p.constellation==4 && p.code_rate==CodeRate::half &&
+            p.interleave_depth==1 && standard_ssb_capacity_timing(p));
 }
 
 unsigned minimum_preamble_seconds(const Profile& p) noexcept {
-    if(p.modulation==ModulationFamily::fsk||p.extended_training)return 40;
+    if(p.modulation==ModulationFamily::fsk||p.extended_training||detail::uses_local_ssb_tracking(p))return 40;
     return p.channel==Channel::acoustic_short?3:20;
 }
 Profile profile(Channel channel) {return capacity_profile(channel);}

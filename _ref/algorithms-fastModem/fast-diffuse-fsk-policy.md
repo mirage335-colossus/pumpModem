@@ -547,3 +547,71 @@ checks, not received waveform trials. The OFF-helper mathematical contract
 passes 162 assertions. None of these results fills the diffuse FSK PCM,
 commonword receiver, weak maintenance/near-plateau or long-continuing-traffic
 gaps. No diffuse FSK communication qualification is established.
+## Narrow coherent SSB reception
+
+For effective differential-delay support `D` and Gaussian width `B = 2σ`,
+the Fast geometry requires `5B ≤ R ≤ 1/(2D)`, which is feasible only when
+`10BD ≤ 1`. An HF Common declaration therefore permits at most 250 symbols/s
+before receiver-specific margins. The 2,181.8-symbol/s radio waveform remains
+outside that envelope. This rate check cannot establish that a channel estimate
+stays valid between pilots or that a carrier null is observable.
+
+The narrow implementation reuses the fixed single-carrier calendar and
+adds local pilot tracking to SSB QPSK. It interpolates received complex gain
+between adjacent public words and uses their residual to weight the soft bits.
+At a deep null this projection reduces confidence without dividing the
+decision metric by the vanishing gain. The fit uses a scalar channel because
+the occupied band is narrow relative to the declared delay. Residual ISI or
+rapid within-group gain evolution can violate that approximation. The fixed
+short windows and separate marker verification address the observed failure
+of fitting longer blocks in a changing channel. The prior broad-channel
+failures remain documented in the [Gaussian observability record](fast-ssb-gaussian-observability.md).
+
+For independent diffuse taps with a normalized power-delay distribution
+supported on `[0,D]`, frequency correlation is the weighted average of
+phasors `exp(−j2π Δf τ)`. Rotating by the midpoint delay puts every phasor
+within angle `π|Δf|D` of the positive real axis. For `|Δf|D ≤ 1/2`, its
+magnitude is therefore at least `cos(π|Δf|D)`. Equal endpoint powers attain
+the bound and maximize delay variance at `D²/4`. The tested 125- and
+250-symbol/s profiles have `D R (1 + rolloff) = 0.275`, giving a theoretical
+correlation magnitude of at least 0.649 between occupied band edges under
+these assumptions. This establishes a second-order reason to test endpoint
+rays. Finite-message outages also depend on tap evolution, clock acquisition,
+near-null duration and the decoder. Slower fades can remove time diversity
+even as the pilot interpolation error decreases. F.1487 describes general
+multiple Gaussian paths and uses simpler profiles for repeatable comparisons.
+[ITU-R F.1487](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I!!PDF-E.pdf).
+
+Cavers derives pilot interpolation for flat Rayleigh fading. A recent HF study
+uses a pilot-aware channel model and paired-path acquisition when the pulse
+and delay create stronger ISI. The faster-than-Nyquist experiment estimates
+service for its own waveform and receiver. The two results support checking
+the validity of a scalar estimate even at a geometrically allowed rate.
+[Cavers (1991)](https://doi.org/10.1109/25.108378),
+[IM-based Pilot-assisted Channel Estimation for FTN Signaling HF Communications (2024)](https://arxiv.org/abs/2402.16618).
+
+Finite-blocklength work describes a tradeoff between time-frequency diversity
+and the cost of estimating each channel realization. A 2026 FTN preprint
+also models pilot estimation error and pilot/DATA interference explicitly.
+Its numerical gains depend on optimized pilot power and overhead in a
+memoryless block-fading model. These results motivate measuring both slower
+fades and pilot robustness at the declared maximum width. The packet lengths,
+waveforms and channel laws differ from Fast's tests.
+[Östman et al. (2014)](https://doi.org/10.1109/ISWCS.2014.6933444),
+[Kislal et al. (2026 preprint)](https://arxiv.org/abs/2608.03479).
+
+A cyclic prefix can cover OFDM delay memory. Doppler still causes energy to
+spread into adjacent bins, and refreshed per-bin gain estimates do not by
+themselves account for that energy. Published approaches estimate this
+interference or model faster variation within a block. They describe design
+alternatives for a future spread-capable OFDM receiver. [Cui, Tellambura and Wu (2005)](https://www.ece.ualberta.ca/~chintha/resources/papers/2005/1494685.pdf),
+[ZP-OFDM channel estimation under delay, Doppler and phase noise (2025)](https://e-archivo.uc3m.es/bitstreams/4a795872-c652-4a44-927c-d20a0e3bad38/download).
+
+Fast's active FSK waveform keeps its complex envelope constant through
+adjacent tone changes. The public OFF symbols and the edge ramps reduce mean
+power over a full message. Constant-envelope MSK results explain why this
+property can help with saturated amplification, while ITU-R SM.328 documents
+spectral regrowth under nonlinear amplification for related continuous-phase
+waveforms. Effects of the audio path and a connected radio PA require their own
+measurements. [Pasupathy (1979)](https://doi.org/10.1109/MCOM.1979.1089999),
+[ITU-R SM.328](https://www.itu.int/dms_pubrec/itu-r/rec/sm/R-REC-SM.328-11-200605-S%21%21PDF-E.pdf).

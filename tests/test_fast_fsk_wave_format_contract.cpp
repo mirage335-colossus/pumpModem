@@ -63,7 +63,7 @@ void mismatched_nominal_rate_rejected() {
     check(std::filesystem::file_size(fixture.path)==44,"FSK format fixture unexpectedly contains PCM payload");
     fast::Settings settings;
     settings.profile=fast::capacity_profile(fast::Channel::ssb);
-    fast::apply_fsk_mode(settings.profile,"4-31.25spacing_31.25rate-FSK");
+    fast::apply_fsk_mode(settings.profile,"4-125spacing_31.25rate-FSK");
     settings.profile.sample_rate=44100;
     std::optional<fast::Snapshot> result;
     unsigned progress_calls=0;

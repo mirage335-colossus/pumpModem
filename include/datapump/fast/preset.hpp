@@ -1,6 +1,7 @@
 #pragma once
 #include "datapump/fast/channel_assumptions.hpp"
 #include "datapump/fast/profile.hpp"
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,7 +30,10 @@ void validate_fast_expected_snr(const Profile&, double expected_snr_db);
 void validate_fast_cn0(const Profile&, double cn0_db_hz);
 SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db);
 SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,const ChannelAssumptions&);
-// An explicit wire edit outside the fixed short SSB geometry selects the
+// Returns a tracked SSB QPSK profile for an admitted nonzero spread declaration.
+// Signal level is validated separately when it is known.
+std::optional<Profile> spread_qpsk_profile(Channel,const ChannelAssumptions&);
+// An explicit wire edit outside the supported short SSB geometries selects the
 // ordinary capacity frame. Matching edits retain the current frame size.
 Profile normalize_ssb_frame_size(Profile profile) noexcept;
 

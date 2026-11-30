@@ -51,6 +51,145 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Fast tracked SSB QPSK and radio cable admission — 30 November 2026
+
+The first tracked-QPSK pilot version acquired later than the first marker on
+one of 29 seeds in each of HF Typical and HF Common. Seed 726 at 250 symbols/s
+and seed 736 at 125 symbols/s acquired one interval late and failed protected
+source decoding. The receiver now fits from short windows distributed across
+the marker and checks 12 other windows independently. Both failing seeds
+passed on replay. An earlier diagnostic omitted the injected clock and delay
+from the probe's receiver setup. On seed 417 it detected completion less than
+six seconds after the modeled tail. The native probe now supplies the same bounds as
+Session simulation and checks the scored physical-completion tick against the
+actual modeled tail. The corrected seed passed. Two neighboring verified
+local pilot words can veto quiet without narrowing the independent public
+search or giving credit for absence.
+
+The fresh holdout used the native receiver on a Ryzen 5 PRO 5650U, 48 kHz
+SSB audio, 16,200-bit half-rate LDPC, 16 DATA symbols between pilot words,
+100 ppm nominal two-end relative crystal error, 0.5°/√s baseband phase
+diffusion and zero separate RF offset. The channel used independently seeded
+Gaussian two-ray fading and AWGN at 53.8021124 dB-Hz, equivalent to 20 dB in
+2.4 kHz. The encrypted UTF-8 source was `diffuse QPSK trial`. Each stratum
+predeclared seeds 810–838 and required acquisition at the first marker,
+exact authenticated bytes and physical completion at least six input seconds
+after the modeled tail. Both strata completed all 29 trials. Each has a
+separate one-sided 95% exact lower bound of 90.19% for its modeled stratum.
+
+| Declared spread and rate | Input to completion | Quiet after the tail | Peak receiver push |
+| --- | ---: | ---: | ---: |
+| HF Typical, 0.5 Hz / 1 ms, 250 symbols/s | 194.73–195.24 s | 6.56–7.07 s | 166 ms |
+| HF Common, 1 Hz / 2 ms, 125 symbols/s | 343.38–343.72 s | 6.98–7.24 s | 131 ms |
+
+Four additional endpoint-directed controls completed at actual −99.125 and
++99.003 ppm, using seeds 21573 and 12467 for each spread. The holdout used
+probe SHA-256 `ef8d6a5ad00f83a89db1ec7d9e7b82874e1450044792aa5cb63252a4c9eb3d63`.
+Peak reported DSP workspace was 204,215,840 bytes. The maximum offline
+receiver wall-to-input ratio was 0.157 under concurrent runs. This is scoped
+service evidence from the local simulated route. Connected radio operation,
+arbitrary diffuse delay profiles, sustained device throughput and spread
+OFDM remain unqualified.
+
+#### Alternate delay and fade cases
+
+The native receiver also completed long protected sources in a separate
+sampled simulator build variant. The only propagation changes were the tap
+layout and, in one case, the temporal width. The alternate distribution uses
+three independent Gaussian rays at `0, D/2, D` with normalized powers
+`0.4, 0.2, 0.4` and the same fractional-delay interpolation, noise, crystal
+and scaling. Seed 810 recovered 4,200 bytes at 250 symbols/s in HF Typical
+and 1,024 bytes at 125 symbols/s in HF Common. Both confirmed at least six
+seconds of modeled post-tail quiet. Lowering the actual width to 0.05 Hz
+while retaining the 2 ms Common delay and 1 Hz declaration also passed at
+125 symbols/s with the same seed and source.
+
+Two directed static controls used equal-power endpoint paths with unit total
+power and an exact nominal center-frequency null at 1,500 Hz. The delayed
+coefficient was `−exp(j2π·1500·D)/√2` with a direct `1/√2` coefficient.
+Both 250 symbols/s / 1 ms and 125 symbols/s / 2 ms recovered the same exact
+protected sources and confirmed modeled physical quiet. A center null
+retains energy at neighboring frequencies. At the tested band edges the
+ideal normalized comb amplitude is about 0.59. The notch receipts show more
+prefix sign errors and LDPC work than the matched Gaussian controls. These
+directed, three-ray and slow-fading controls cover their own geometry and seed. The
+binomial intervals apply to the independent two-ray holdouts.
+
+The cable budget checks now use actual encoded-size schedules that exceed
+75 seconds in the FM and SSB profiles. The native estimate includes extended
+training, channel tails and local clock, capture and receiver guards. Both
+audio and elapsed-time limits have a 1,200-second diagnostic ceiling.
+The native Session mock opened capture for real FM and SSB file schedules
+longer than 75 seconds, then cancelled both before playback.
+The full paced `test_fast_session --cable` completed in about 115 seconds with
+the new budgets, source checks and observation-only completion controls. An
+earlier concurrent run overflowed the wire fixture's ingress FIFO. The
+isolated rerun establishes the mock transport check under that host condition.
+
+### Four-tone FSK timing holdover
+
+The 62.5 Hz-spaced four-tone candidate passed the exact window and work checks
+in HF Common. Seed 617 decoded two intervals but established only 5.376 s of
+quiet before the clock envelope grew beyond that candidate's admitted timing
+support. Adding 1.792 s of silence left the scored interval unchanged. The
+additional groups also exceeded the timing bound. With 93.75 Hz spacing the
+same projection certificate could admit 4.25 ms of base timing reserve.
+The 125 Hz geometry admits 5.25 ms and still fits comfortably in the 2.4 kHz
+band. At a raw 48 kHz input its correct-tone energy lower bound was 0.968897
+and its competing-tone upper bound was 0.311448. The bounded-work and 3:1
+checks passed. A 5.5 ms base failed the diffuse compatibility check. The
+seed 617 replay with the accepted reserve recovered all three authenticated
+bytes and scored about 7.15 seconds of quiet with no stale timing groups.
+
+The four-tone holdout used `4-125spacing_31.25rate-FSK`, the same 48 kHz HF
+Common Gaussian spread, oscillator settings and 20 dB reference SNR as the
+tracked QPSK stratum above. It sent encrypted `abc` and predeclared seeds
+630–658. All 29 recovered the exact authenticated bytes and passed physical
+completion, giving a one-sided 95% exact lower bound of 90.19% in that stratum.
+The two directed clock seeds 21573 and 12467 also passed. Across the 31
+runs, completion took 162.43–169.64 s of input and the peak receiver call was
+59.5 ms. Peak reported DSP workspace was 209,198,238 bytes. The frozen probe
+SHA-256 was `3b8f35c459dcaf704d7b1a47e1d46a2916bba0cf43ef7c7c9be96c858d4a3bff`.
+The integrated source allows the wider mode to consider side bins if they are
+needed. Its HF Common receipt still selects one bin per tone, and the
+integrated probe reproduced physical completion for seeds 617 and 636.
+Auto retains the two-tone preference. Both four-tone and two-tone FSK also
+completed one clean short-acoustic control at 13 dB in 17.5 kHz with nominal
+100 ppm relative clock error, seed 44221 and encrypted `fox`. These are
+sampled-channel results. The direct waveform contract checks constant
+amplitude and continuous phase across active tones and the intended OFF
+intervals at 44.1 and 48 kHz. Review found an undersized PCM scratch array in
+the first regression. The corrected test sizes both buffers from the largest
+chunk and passed normally and with AddressSanitizer, UndefinedBehaviorSanitizer
+and checked standard-library preconditions for the test, transmitter and
+schedule translation units. Leak detection was unavailable under the tool's
+process tracing.
+
+### Multi-minute protected transfers
+
+The two-ray follow-up used deterministic high-entropy XZ sources and the same
+mode-specific 48 kHz SSB link settings. The pilot runs used seeds 843 and 844.
+Fresh holdouts used seeds 910–938 per stratum, with a 600-input-second and
+270-wall-second cap per trial. All 87 fresh trials acquired at the initial
+marker, recovered the exact authenticated bytes and measured at least six
+seconds of physical quiet after the modeled propagation tail. No LDPC frame
+failed. Each 29/29 stratum has a one-sided 95% exact lower bound of 90.19% for
+this source class and modeled channel. DATA airtime below excludes training,
+markers, pilots and quiet.
+
+| Mode | Source bytes | DATA airtime | Input to completion | Quiet after tail | Peak receiver push |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HF Typical QPSK, 250 symbols/s | 4,200 | 229.376 s | 563.37–563.80 s | 6.56–6.95 s | 174 ms |
+| HF Common QPSK, 125 symbols/s | 1,024 | 196.608 s | 491.09–491.95 s | 7.24–8.01 s | 112 ms |
+| HF Common four-tone FSK, 31.25 symbols/s | 100 | 229.376 s | 449.15–456.36 s | 7.16–14.33 s | 121 ms |
+
+The integrated probe SHA-256 was
+`96727462a1e51f913172df550d5d0c48a53abac8397e8764b25ccb76545dcde3`.
+Peak reported DSP workspace was 204,217,216 bytes for QPSK and 209,198,286
+bytes for four-tone FSK. On the local Ryzen 5 PRO 5650U, the maximum offline
+receiver wall-to-input ratio under concurrent runs stayed below 0.149 for QPSK
+and 0.017 for four-tone FSK. These metrics describe the tested streams and machine.
+
 ## Fast bounded startup and synchronization — 30 November 2026
 
 Fast now requires at least 3 seconds of active startup for clean short acoustic,

@@ -7,6 +7,14 @@
 
 namespace datapump::fast::detail {
 
+inline bool uses_local_ssb_tracking(const Profile& p) noexcept {
+    return p.channel==Channel::ssb && p.modulation==ModulationFamily::qam && !p.acoustic_ofdm &&
+        p.constellation==4 && p.code_rate==CodeRate::half && p.interleave_depth==1 &&
+        p.ldpc_frame_bits==16200 && p.pilot_spacing_symbols==16 &&
+        p.carrier_hz==1500. && p.rolloff==.10 &&
+        p.symbol_rate>=125. && p.symbol_rate<=250.;
+}
+
 // Fixed public geometry for an already validated single-carrier profile. No
 // received contents or source lengths participate in this schedule.
 class SingleCarrierSchedule {

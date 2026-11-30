@@ -27,6 +27,9 @@ struct ChannelAssumptions {
 };
 
 void validate(const ChannelAssumptions&);
+inline bool requires_extended_training(const ChannelAssumptions& a) noexcept {
+    return a.delay_ms>0.||a.doppler_hz>0.||a.selective_slow_depth>0.||a.selective_fast_depth>0.;
+}
 // Fixed local waveform compatibility, before source reads or DSP allocation.
 // Delay is maximum differential support for an arbitrary diffuse power-delay
 // profile; Doppler is its RMS-moment width, not a bounded frequency offset.

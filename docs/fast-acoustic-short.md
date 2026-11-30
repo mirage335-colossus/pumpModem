@@ -16,13 +16,17 @@ The 31.25-baud FSK modes are the required path for configurations with declared
 Doppler/delay spread, subject to a shared physical compatibility calculation.
 All nonzero declared or injected spread is considered diffuse. Existing
 high-rate QAM and OFDM spread trials documented below are historical
-experiments; their successes against particular Gaussian/two-ray fixtures do
-not qualify or permit QAM/OFDM with nonzero spread now. Tests that inject spread
-without declaring it are also invalid.
+experiments for their original geometries. Current short-acoustic QAM and
+OFDM require zero spread. Injected effects pass the same preflight constraints
+as declared spread.
 
-The supported catalog contains `4-31.25spacing_31.25rate-FSK` and
+The catalog contains `4-125spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both use 31.25 symbols/s, giving 32 ms per
-symbol. The narrower catalog reflects processing cost and coherent-SNR
+symbol with 125 Hz spacing for four tones and 62.5 Hz for two tones.
+In the short acoustic profile, choose
+13 dB Expected SNR before selecting FSK, or select Manual explicitly to clear
+the numeric assumption. These modes use at least 40 seconds of startup.
+The catalog reflects processing cost and coherent-SNR
 tradeoffs of the other geometries. The shared finite-window calculation and
 native FSK receiver are implemented. Historical tests passed clean
 fixed-interval roundtrips for all seven former modes through both native

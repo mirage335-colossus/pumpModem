@@ -45,7 +45,7 @@ std::size_t select_mode(std::string_view value) {
 }
 
 struct Options {
-    std::size_t mode=0; // Four tones at 31.25 baud and 31.25 Hz spacing.
+    std::size_t mode=0; // Four-tone catalog mode.
     std::uint32_t sample_rate=48000;
     std::optional<double> noise_dbm_hz;
     std::optional<double> snr_2500_db;

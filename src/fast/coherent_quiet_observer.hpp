@@ -42,6 +42,9 @@ public:
     void acquisition_anchor(std::uint64_t source_symbol,double first_tick,double last_tick,
         std::uint64_t consumed_past_last_tick);
     void tracking_hint(std::uint64_t source_symbol,double processing_tick,double period,double frequency);
+    // Verified local public pilots can only veto absence. They cannot credit
+    // quiet or narrow the independent time and frequency search family.
+    void observe_public_presence(double processing_past_last_tick);
     void public_symbol(std::uint64_t source_symbol,std::complex<double> known,
         std::uint64_t covered_first_source_symbol,std::uint64_t covered_past_last_source_symbol,
         const CoherentQuietWord& frozen_filter);

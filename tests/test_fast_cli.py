@@ -75,7 +75,7 @@ class FastCLI(unittest.TestCase):
 
     def test_fsk_catalog_cli_admission(self):
         modes = (
-            ("4-31.25spacing_31.25rate-FSK", 4, 31.25),
+            ("4-125spacing_31.25rate-FSK", 4, 125),
             ("2-62.5spacing_31.25rate-FSK", 2, 62.5),
         )
         for mode, tones, spacing in modes:

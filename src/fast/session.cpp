@@ -9,6 +9,7 @@
 #include "../audio_rates.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/compression.hpp"
+#include "datapump/fast/channel_assumptions.hpp"
 #include "datapump/fast/attachment.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
@@ -104,54 +105,63 @@ Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry
         [&telemetry](std::complex<float> input) noexcept {telemetry.record_input(input);},stop,settings.receiver_assumptions,
         std::move(native_input));
 }
-std::string_view cable_failure(detail::CableEnd end,bool fsk=false) noexcept {
+std::string_view cable_failure(detail::CableEnd end) noexcept {
     switch(end) {
     case detail::CableEnd::capture_eof:return "capture ended before reception completed";
     case detail::CableEnd::capture_timeout:return "audio input supplied no usable capture before the startup limit";
     case detail::CableEnd::playback_eof:return "playback ended before supplying the selected source";
     case detail::CableEnd::no_completion:return "no complete message after playback and the receive tail";
-    case detail::CableEnd::audio_limit:return fsk?"source-derived FSK audio limit reached":"75-second audio limit reached";
-    case detail::CableEnd::wall_limit:return fsk?"source-derived FSK time limit reached":"110-second time limit reached";
+    case detail::CableEnd::audio_limit:return "source-derived audio limit reached";
+    case detail::CableEnd::wall_limit:return "source-derived time limit reached";
     case detail::CableEnd::cancelled:return "cancelled";
     default:return "the receiver did not establish completion";
     }
 }
 }
 LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effects,const TransmitEstimate& estimate) {
-    validate(p,effects,ChannelPurpose::live_playback);
-    const auto preroll=detail::cable_capture_preroll(p.sample_rate);
-    const auto seconds=static_cast<double>(estimate.samples)/p.sample_rate;
-    const auto requested=receiver_assumption_bounds(p,channel_assumptions(effects)).requested;
+    auto effective_profile=p;
+    const auto assumptions=channel_assumptions(effects);
+    if(requires_extended_training(assumptions)||detail::selective_am_active(effects))
+        effective_profile.extended_training=true;
+    validate(effective_profile,effects,ChannelPurpose::live_playback);
+    const auto preroll=detail::cable_capture_preroll(effective_profile.sample_rate);
+    auto source_samples=estimate.samples;
+    if(effective_profile.extended_training!=p.extended_training) {
+        const auto extended_waveform=transmission_samples(effective_profile,estimate.intervals);
+        const auto extended_quiet=end_silence_samples(effective_profile);
+        if(extended_waveform>std::numeric_limits<std::uint64_t>::max()-extended_quiet)
+            throw Error("Fast loopback extended-training estimate overflow");
+        const auto extended_estimate=extended_waveform+extended_quiet;
+        source_samples=std::max(source_samples,extended_estimate);
+    }
+    const auto seconds=static_cast<double>(source_samples)/effective_profile.sample_rate;
+    const auto requested=receiver_assumption_bounds(effective_profile,assumptions).requested;
     const auto clock=requested.clock_ppm*1e-6L;
     if(!(clock>=0.&&clock<1.))throw Error("Invalid Fast loopback clock bound");
     const auto selective_tail=detail::selective_am_active(effects)?
-        detail::selective_am_tail_samples(p.sample_rate*(1.+static_cast<double>(clock)),
-            detail::selective_am_spacing_hz(p)):0;
-    if(p.modulation!=ModulationFamily::fsk) {
-        const auto limit=75ULL*p.sample_rate;
-        if(preroll>limit||selective_tail>limit-preroll||estimate.samples>limit-preroll-selective_tail)
-            throw Error("The selected Fast source and profile exceed the 75-second cable test audio limit");
-        return {limit,110.,seconds};
-    }
-    const auto hard_limit=1200ULL*p.sample_rate;
-    const auto too_long=[] {throw Error("The selected Fast FSK source and profile exceed the 1200-second loopback audio limit");};
-    if(estimate.samples>hard_limit)too_long();
-    const auto quiet=end_silence_samples(p);
-    if(estimate.samples<quiet)throw Error("Invalid local Fast FSK source estimate");
+        detail::selective_am_tail_samples(effective_profile.sample_rate*(1.+static_cast<double>(clock)),
+            detail::selective_am_spacing_hz(effective_profile)):0;
+    const auto hard_limit=1200ULL*effective_profile.sample_rate;
+    const auto too_long=[fsk=p.modulation==ModulationFamily::fsk] {
+        throw Error(std::string("The selected Fast ")+(fsk?"FSK ":"")+"source and profile exceed the 1200-second loopback audio limit");
+    };
+    if(source_samples>hard_limit)too_long();
+    const auto quiet=end_silence_samples(effective_profile);
+    if(source_samples<quiet)throw Error("Invalid local Fast source estimate");
     // Match the native channel's finite support, without rendering samples.
     // The estimate already includes physical quiet; scale only its waveform.
     const auto padding=effects.baseband_ppm>0.?
-        std::ceil(audio::Resampler::source_support_seconds(p.sample_rate,p.sample_rate,true)*p.sample_rate)+1.:0.;
-    const auto channel_tail=(effects.delay_ms>0.?std::ceil(requested.delay_ms*.001L*p.sample_rate)+3.:0.)+
+        std::ceil(audio::Resampler::source_support_seconds(effective_profile.sample_rate,effective_profile.sample_rate,true)*effective_profile.sample_rate)+1.:0.;
+    const auto channel_tail=(effects.delay_ms>0.?std::ceil(requested.delay_ms*.001L*effective_profile.sample_rate)+3.:0.)+
         selective_tail;
-    const auto waveform=std::ceil((estimate.samples-quiet+padding)/(1.-clock));
+    const auto waveform=std::ceil((source_samples-quiet+padding)/(1.-clock));
     // Reserve capture preroll, device opening, and the existing two-second
     // post-playback grace. These are local bounds, never receiver completion.
-    const auto samples=waveform+channel_tail+quiet+preroll+7ULL*p.sample_rate+
-        audio::native_roundtrip_filter_halo_samples(p.sample_rate);
+    const auto samples=waveform+channel_tail+quiet+preroll+7ULL*effective_profile.sample_rate+
+        audio::native_roundtrip_filter_halo_samples(effective_profile.sample_rate);
     if(!std::isfinite(samples)||samples>hard_limit)too_long();
     const auto audio_limit=static_cast<std::uint64_t>(std::ceil(samples));
-    const auto wall=std::min(1200.,std::ceil(20.+1.25*static_cast<double>(audio_limit)/p.sample_rate));
+    const auto wall=std::min(1200.,std::ceil(20.+1.25*static_cast<double>(audio_limit)/effective_profile.sample_rate));
     return {audio_limit,wall,seconds};
 }
 struct Session::Impl {
@@ -388,7 +398,7 @@ struct Session::Impl {
                   const std::optional<LoopbackBudget>& requested_budget) {
         const bool fsk=s.profile.modulation==ModulationFamily::fsk;
         const auto operation_start=started;
-        const auto hard_wall_seconds=fsk?1200:110;
+        const auto hard_wall_seconds=1200;
         const auto requested_wall=requested_budget?
             std::min(static_cast<double>(hard_wall_seconds),requested_budget->wall_limit_seconds):hard_wall_seconds;
         auto preparation_deadline=operation_start+
@@ -592,12 +602,12 @@ struct Session::Impl {
                     " received ("+std::to_string(source_bytes)+" bytes)";
             } else {
                 const auto reason=!transport.error.empty()?transport.error:
-                    timed_out?std::string(cable_failure(detail::CableEnd::wall_limit,fsk)):
+                    timed_out?std::string(cable_failure(detail::CableEnd::wall_limit)):
                     early_completion?std::string("receiver ended before playback reached quiet"):
                     end?(decoded.complete?std::string("received source differed from the selected input"):decoded.status):
                         transport.end==detail::CableEnd::no_completion&&!acquired?
                             std::string("no Fast training acquired before playback and the receive tail ended"):
-                            std::string(cable_failure(transport.end,fsk));
+                            std::string(cable_failure(transport.end));
                 out.status="Cable test incomplete · "+reason;
             }
             if(!complete&&publish)out.error=out.status;
@@ -667,8 +677,8 @@ struct Session::Impl {
                 applied_effects=receiver_assumptions_for_effects(settings.profile,*cable,
                     settings.receiver_assumptions,ChannelPurpose::live_playback);
                 if(text?text->empty():path.empty())throw Error("Choose nonempty Fast cable test text or a source file");
-                const auto max_audio=settings.profile.modulation==ModulationFamily::fsk?1200ULL:75ULL;
-                const auto max_wall=settings.profile.modulation==ModulationFamily::fsk?1200.:110.;
+                const auto max_audio=1200ULL;
+                const auto max_wall=1200.;
                 if(budget&&(!budget->audio_limit_samples||budget->audio_limit_samples>max_audio*settings.profile.sample_rate||
                    !std::isfinite(budget->wall_limit_seconds)||budget->wall_limit_seconds<=0.||
                    budget->wall_limit_seconds>max_wall||!std::isfinite(budget->estimated_seconds)||
@@ -681,7 +691,8 @@ struct Session::Impl {
             if(text&&(text->size()>text_byte_limit||text->size()>settings.quota_bytes))
                 throw Error("Fast text exceeds the local 32768-byte limit");
             s=settings;
-            if(cable&&detail::selective_am_active(*cable))s.profile.extended_training=true;
+            if((applied_effects&&requires_extended_training(*applied_effects))||
+               (cable&&detail::selective_am_active(*cable)))s.profile.extended_training=true;
             if(applied_effects)s.receiver_assumptions=*applied_effects;
             else if(s.simulation&&!s.receiver_assumptions)
                 s.receiver_assumptions=channel_assumptions(*s.simulation);
@@ -696,9 +707,9 @@ struct Session::Impl {
                 current.loopback_stage="Preparing source";
                 current.loopback_audio_limit_seconds=budget?
                     static_cast<double>(budget->audio_limit_samples)/s.profile.sample_rate:
-                    (s.profile.modulation==ModulationFamily::fsk?1200.:75.);
+                    1200.;
                 current.loopback_wall_limit_seconds=budget?budget->wall_limit_seconds:
-                    (s.profile.modulation==ModulationFamily::fsk?1200.:110.);
+                    1200.;
                 if(budget&&budget->deadline!=Clock::time_point{})
                     current.loopback_wall_limit_seconds=std::min(current.loopback_wall_limit_seconds,
                         std::chrono::duration<double>(budget->deadline-started).count());
@@ -736,7 +747,10 @@ Session::Session():impl_(std::make_unique<Impl>()){}
 Session::~Session()=default;
 void Session::configure(const Settings& s) {
     auto configured=s;
-    if(configured.simulation&&detail::selective_am_active(*configured.simulation))
+    if(configured.receiver_assumptions&&requires_extended_training(*configured.receiver_assumptions))
+        configured.profile.extended_training=true;
+    if(configured.simulation&&(requires_extended_training(channel_assumptions(*configured.simulation))||
+       detail::selective_am_active(*configured.simulation)))
         configured.profile.extended_training=true;
     check_settings(configured);std::lock_guard lock(impl_->mutex);
     if(impl_->current.active)throw Error("Stop fast audio before changing its settings");

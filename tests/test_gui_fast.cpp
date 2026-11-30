@@ -39,6 +39,18 @@ void rate_and_spectrum_presentation() {
         "Displayed expected rate omitted outer parity, integrity or modem framing");
     check(fast_ui::expected_modem_bitrate(profile,true)<payload,
         "Encryption overhead did not reduce expected payload bitrate");
+    for(const auto channel:{fast::Channel::ssb,fast::Channel::fm,fast::Channel::acoustic_short}) {
+        const auto snr=fast::default_expected_snr(channel);
+        const auto candidate=fast::resolve_snr_preset(channel,snr).profile;
+        const auto rate=fast_ui::expected_modem_bitrate(candidate,false);
+        check(rate>0&&fast_ui::expected_modem_rate_label(rate).find("0.00 kbit/s")==std::string::npos,
+            "A radio or short-acoustic profile displayed a zero or rounded-away expected rate");
+    }
+    auto slow_fsk=fast::profile(fast::Channel::acoustic_short);
+    fast::apply_fsk_mode(slow_fsk,"2-62.5spacing_31.25rate-FSK");
+    const auto slow_fsk_rate=fast_ui::expected_modem_bitrate(slow_fsk,false);
+    check(slow_fsk_rate>0&&fast_ui::expected_modem_rate_label(slow_fsk_rate).find("bit/s")!=std::string::npos,
+        "A low-rate FSK mode was rounded to 0.00 kbit/s instead of showing its payload bit rate");
     using Clock=fast::Telemetry::Clock;
     const auto now=Clock::now();
     auto d=std::make_shared<fast::Diagnostics>();
@@ -252,7 +264,9 @@ void fast_simulation_controls() {
     check(!loopback.enabled(C::fast_listen)&&!loopback.enabled(C::fast_transmit)&&acquisitions==1&&loopback.active()&&
           loopback.field(F::fast_volume).enabled&&
           loopback.command_label(C::fast_transmit)=="Run loopback test"&&
-          loopback.field(F::fast_detail).text.find("selected Console text")!=std::string::npos,
+          loopback.field(F::fast_detail).text.find("selected Console text")!=std::string::npos&&
+          loopback.field(F::fast_detail).text.find("source-derived audio and elapsed-time limits up to 1200 s")!=std::string::npos&&
+          loopback.field(F::fast_detail).text.find("75 s audio")==std::string::npos,
           "Loopback mode did not request monitoring independently of an empty test source");
     for(const auto field:{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise})
         check(!loopback.field(field).enabled&&loopback.field(field).disabled_text=="Simulation only",
@@ -318,7 +332,7 @@ void fast_fsk_catalog_ui() {
           std::string_view(control(F::fast_constellation).help).find("two supported FSK modes")!=std::string_view::npos,
         "Fast UI did not label and explain the shared QAM/FSK selector");
     const std::array expected{
-        std::pair{"4-31.25spacing_31.25rate-FSK",4U},
+        std::pair{"4-125spacing_31.25rate-FSK",4U},
         std::pair{"2-62.5spacing_31.25rate-FSK",2U},
     };
     for(const auto& [id,tones]:expected) {
@@ -361,25 +375,77 @@ void fast_fsk_catalog_ui() {
     low_snr.select(F::fast_expected_snr,"-20");
     check(low_snr.field(F::fast_expected_snr).selected!="-20",
         "An unsupported SSB expected-SNR selection changed the configured target");
-    low_snr.select(F::fast_constellation,"4-31.25spacing_31.25rate-FSK");
-    check(low_snr.field(F::fast_constellation).selected!="4-31.25spacing_31.25rate-FSK"&&
-          low_snr.field(F::fast_status).text.find("Fast FSK")!=std::string::npos,
-        "An FSK mode rejected for the actual SSB spread tuple did not report its receiver preflight failure");
     low_snr.close();
 
     fast_ui::Controller supported_snr([] {return false;});
-    supported_snr.select(F::fast_profile,"wire");
-    supported_snr.select(F::fast_sim_spread,"none");
-    supported_snr.select(F::fast_expected_snr,"manual");
-    supported_snr.select(F::fast_constellation,"4-31.25spacing_31.25rate-FSK");
-    const auto supported_manual_fsk=supported_snr.field(F::fast_constellation).selected!="4-31.25spacing_31.25rate-FSK"&&
-          supported_snr.field(F::fast_expected_snr).selected=="manual"&&
-          supported_snr.field(F::fast_status).text.find("Fast FSK")!=std::string::npos;
-    const auto supported_manual_fsk_diagnostic="A rejected FSK choice changed Manual SNR or omitted its receiver preflight reason; selected="+
-          supported_snr.field(F::fast_constellation).selected+", expected="+supported_snr.field(F::fast_expected_snr).selected+
-          ", status=["+supported_snr.field(F::fast_status).text+"]";
-    check(supported_manual_fsk,supported_manual_fsk_diagnostic.c_str());
+    supported_snr.select(F::fast_profile,"ssb");
+    for(const auto& [id,spacing]:{std::pair{"2-62.5spacing_31.25rate-FSK","62.50 Hz"},
+            std::pair{"4-125spacing_31.25rate-FSK","125.00 Hz"}}) {
+        supported_snr.select(F::fast_constellation,id);
+        const auto& selected=supported_snr.field(F::fast_constellation).selected;
+        const auto& status=supported_snr.field(F::fast_status).text;
+        const auto selection_diagnostic="SSB HF Common rejected an explicitly selected, admitted FSK mode; selected="+
+            selected+", expected=manual, status=["+status+"]";
+        check(selected==id&&supported_snr.field(F::fast_expected_snr).selected=="manual"&&
+              supported_snr.field(F::fast_detail).text.find("retained 20 dB expected SNR")!=std::string::npos&&
+              status.find("Fast FSK")==std::string::npos,
+            selection_diagnostic.c_str());
+        const auto& fsk_detail=supported_snr.field(F::fast_detail).text;
+        check(fsk_detail.find(std::string(spacing)+" tone spacing")!=std::string::npos&&
+              fsk_detail.find("31.2500 symbols/s")!=std::string::npos&&
+              fsk_detail.find("Public pre-data training: at least 40 s")!=std::string::npos,
+            "The selected SSB FSK mode displayed the wrong tone spacing, symbol rate or training duration");
+        supported_snr.select(F::fast_constellation,"4");
+        const auto detail=supported_snr.field(F::fast_detail).text;
+        const auto rate_marker=detail.find(" symbols/s");
+        const auto rate_start=detail.rfind(" · ",rate_marker);
+        const auto detail_rate=std::stod(detail.substr(rate_start+3,rate_marker-rate_start-3));
+        const auto automatic=std::find_if(supported_snr.field(F::fast_symbol_rate).options.begin(),
+            supported_snr.field(F::fast_symbol_rate).options.end(),[](const auto& option){return option.id=="auto";});
+        const auto auto_rate=automatic==supported_snr.field(F::fast_symbol_rate).options.end()?0.:
+            std::stod(automatic->label.substr(automatic->label.find("Auto · ")+7));
+        check(supported_snr.field(F::fast_constellation).selected=="4"&&
+              supported_snr.field(F::fast_expected_snr).selected=="manual"&&
+              detail.find("retained 20 dB expected SNR")!=std::string::npos&&
+              detail.find("Public pre-data training: at least 40 s")!=std::string::npos&&
+              detail_rate>=125.&&detail_rate<=250.&&
+              automatic!=supported_snr.field(F::fast_symbol_rate).options.end()&&
+              std::abs(detail_rate-auto_rate)<0.01,
+            "Switching from spread FSK to QPSK lost its retained SNR, 40-second training, or matching Auto rate");
+        supported_snr.select(F::fast_symbol_rate,"auto");
+        check(supported_snr.field(F::fast_constellation).selected=="4"&&
+              supported_snr.field(F::fast_symbol_rate).selected=="auto"&&
+              supported_snr.field(F::fast_detail).text.find("Public pre-data training: at least 40 s")!=std::string::npos,
+            "Manual Auto timing did not keep the admitted spread-QPSK waveform");
+    }
     supported_snr.close();
+
+    fast_ui::Controller short_modes([] {return false;});
+    check(short_modes.field(F::fast_expected_snr).selected=="-6"&&
+          short_modes.field(F::fast_detail).text.find("Select 13 dB")!=std::string::npos&&
+          short_modes.field(F::fast_detail).text.find("choose Manual")!=std::string::npos,
+        "Short-acoustic FSK did not explain its supported SNR paths at the default setting");
+    short_modes.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
+    check(short_modes.field(F::fast_constellation).selected!="2-62.5spacing_31.25rate-FSK"&&
+          short_modes.field(F::fast_status).text.find("choose Manual")!=std::string::npos,
+        "Short-acoustic FSK bypassed the selected −6 dB service screen or omitted the Manual path");
+    short_modes.select(F::fast_expected_snr,"13");
+    short_modes.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
+    check(short_modes.field(F::fast_constellation).selected=="2-62.5spacing_31.25rate-FSK"&&
+          short_modes.field(F::fast_expected_snr).selected=="manual"&&
+          short_modes.field(F::fast_detail).text.find("retained 13 dB expected SNR")!=std::string::npos&&
+          short_modes.field(F::fast_detail).text.find("Expected modem payload: 0.00 kbit/s")==std::string::npos&&
+          short_modes.field(F::fast_diagnostics).text.find("bit/s")!=std::string::npos,
+        "Short-acoustic 2-FSK remained inaccessible above the C/N0 floor or hid its actual rate units");
+    short_modes.close();
+
+    fast_ui::Controller short_manual([] {return false;});
+    short_manual.select(F::fast_expected_snr,"manual");
+    short_manual.select(F::fast_constellation,"4-125spacing_31.25rate-FSK");
+    check(short_manual.field(F::fast_constellation).selected=="4-125spacing_31.25rate-FSK"&&
+          short_manual.field(F::fast_expected_snr).selected=="manual",
+        "Explicit Manual did not permit short-acoustic FSK with unknown SNR");
+    short_manual.close();
 }
 void fast_fsk_loopback_preflight() {
     using F=ui::Field;using C=ui::Command;

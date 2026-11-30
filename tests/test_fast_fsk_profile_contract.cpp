@@ -1,12 +1,15 @@
 #include "fast_test_key.hpp"
 #include "fast/fsk_schedule.hpp"
+#include "fast/fsk_compatibility.hpp"
 #include "datapump/fast/codec.hpp"
+#include "datapump/fast/modem.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -22,7 +25,7 @@ void rejected(auto&& action,const char* message) {
     check(did_reject,message);
 }
 constexpr std::array<std::string_view,2> expected_ids{{
-    "4-31.25spacing_31.25rate-FSK",
+    "4-125spacing_31.25rate-FSK",
     "2-62.5spacing_31.25rate-FSK"
 }};
 constexpr std::array<std::string_view,7> retired_ids{{
@@ -98,7 +101,7 @@ void identities() {
     validate(unused);
     check(profile_id(unused)==original,"unused FSK fields changed the QAM profile identity");
 
-    auto fsk=capacity_profile(Channel::wire);apply_fsk_mode(fsk,"4-31.25spacing_31.25rate-FSK");
+    auto fsk=capacity_profile(Channel::wire);apply_fsk_mode(fsk,"4-125spacing_31.25rate-FSK");
     const auto fixed=profile_id(fsk);
     auto local=fsk;local.amplitude=.7;
     check(profile_id(local)==fixed,"local output amplitude changed FSK peer identity");
@@ -132,7 +135,7 @@ std::uint64_t read_u64(const Bytes& bytes,std::size_t offset) {
     return value;
 }
 void identity_binds_final_schedule() {
-    auto p=capacity_profile(Channel::wire);apply_fsk_mode(p,"4-31.25spacing_31.25rate-FSK");
+    auto p=capacity_profile(Channel::wire);apply_fsk_mode(p,"4-125spacing_31.25rate-FSK");
     const auto identity=profile_id(p);
     constexpr std::string_view domain="datapump/fast/fsk/v2";
     check(identity.size()>=domain.size()&&std::equal(domain.begin(),domain.end(),identity.begin()),
@@ -193,8 +196,45 @@ void codec_roundtrips() {
               "FSK source cycle lost keyed authentication or public checksum status");
     }
 }
+void four_tone_ssb_hf_common_receipt() {
+    auto p=capacity_profile(Channel::ssb);
+    apply_fsk_mode(p,"4-125spacing_31.25rate-FSK");
+    ChannelAssumptions a;
+    a.baseband_ppm=100.;
+    a.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+    a.delay_ms=2.;a.doppler_hz=1.;
+    const auto receipt=detail::fsk_compatibility(p,a,{48000,true});
+    check(receipt.admitted,receipt.reason.c_str());
+    check(std::abs(receipt.timing_base_seconds-.00525)<1.e-12,
+          "four-tone HF Common admission did not select its largest independently certified timing reserve");
+    check(receipt.bucket_half_width==0,
+          "four-tone HF Common receipt unnecessarily expanded its center tone buckets");
+    const auto work=detail::fsk_operational_work(p,receipt);
+    check(work.admitted,work.reason.c_str());
+    detail::validate_fsk_operational_work(p,receipt);
+    detail::validate_fsk_supported_expected_snr(20.,2400.);
+    check(receipt.fsk_tones==4&&receipt.fsk_spacing_hz==125.&&receipt.delay_ms>=2.&&
+          receipt.doppler_hz>=1.&&receipt.sample_rate==48000&&receipt.unconverted_input&&
+          receipt.input_support_seconds>0.&&receipt.correct_energy_lower>=.75&&
+          receipt.correct_energy_lower>=3.*receipt.competing_energy_upper,
+          "4-FSK common-spread receipt omitted its physical, raw-input, or energy margins");
+    check(work.tone_bin_pair_evaluations_upper>0&&work.reference_work_units_upper>0,
+          "4-FSK common-spread receipt omitted its bounded acquisition-work charge");
+    std::cout<<"4fsk_auto_timing_reserve_ms="<<receipt.timing_base_seconds*1000.
+        <<" core_s="<<receipt.core_seconds<<'\n';
+    check(end_silence_samples(p)>=static_cast<std::uint64_t>(std::ceil(20.608*p.sample_rate)),
+          "FSK physical tail omitted its independently scored quiet reserve");
+    std::cout<<"ssb_hf_common_4fsk_receipt raw_Fs="<<receipt.sample_rate
+        <<" timing_reserve_ms="<<receipt.timing_base_seconds*1000.
+        <<" bucket_half_width="<<receipt.bucket_half_width
+        <<" core_s="<<receipt.core_seconds
+        <<" correct_lower="<<receipt.correct_energy_lower
+        <<" competing_upper="<<receipt.competing_energy_upper
+        <<" work_units="<<work.reference_work_units_upper<<'\n';
+}
 }
 int main() try {
-    catalog_and_rates();application_and_channel_geometry();identities();identity_binds_final_schedule();codec_roundtrips();
+    catalog_and_rates();application_and_channel_geometry();identities();identity_binds_final_schedule();
+    four_tone_ssb_hf_common_receipt();codec_roundtrips();
     std::cout<<"Fast FSK profile and codec contracts passed\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

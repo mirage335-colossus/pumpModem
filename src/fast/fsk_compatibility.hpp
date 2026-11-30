@@ -73,6 +73,15 @@ struct FskCompatibility {
 inline constexpr std::array<double,5> fsk_timing_base_candidates{
     fsk::symbol_period/8,7*fsk::symbol_period/64,
     fsk::symbol_period/16,fsk::symbol_period/32,fsk::symbol_period/256};
+// Four-tone spacing needs a more conservative finite-window timing reserve
+// to retain a full core over the public HF Common spread bound. Two-tone
+// geometry deliberately keeps its existing candidate order and ceiling.
+inline constexpr std::array<double,10> fsk_four_tone_timing_base_candidates{
+    21*fsk::symbol_period/128,5*fsk::symbol_period/32,
+    19*fsk::symbol_period/128,9*fsk::symbol_period/64,
+    17*fsk::symbol_period/128,fsk::symbol_period/8,
+    7*fsk::symbol_period/64,fsk::symbol_period/16,
+    fsk::symbol_period/32,fsk::symbol_period/256};
 inline constexpr double fsk_bucket_bin_hz=6.25;
 FskCompatibility fsk_compatibility(const Profile&,const ChannelAssumptions&);
 // Explicit physical-admission calculation for prospective timing reserves.

@@ -279,6 +279,22 @@ int main() {try {
     require(profile_id(resolve_snr_preset(Channel::acoustic_short,3,clean).profile)==profile_id(short_default)&&
             profile_id(resolve_snr_preset(Channel::ssb,20,clean).profile)==profile_id(capacity_profile(Channel::ssb)),
         "Clean oscillator declarations changed acoustic or nominal SSB geometry");
+    auto common=clean;
+    common.delay_ms=2.;common.doppler_hz=1.;
+    const auto tracked=spread_qpsk_profile(Channel::ssb,common);
+    require(tracked&&tracked->symbol_rate==125.&&tracked->constellation==4&&
+        tracked->ldpc_frame_bits==16200&&minimum_preamble_seconds(*tracked)==40,
+        "The HF Common declaration did not resolve to bounded SSB QPSK timing");
+    validate_receiver_assumptions(*tracked,common);
+    validate_fast_expected_snr(*tracked,20.);
+    rejects([&]{validate_fast_expected_snr(*tracked,19.);});
+    auto typical=common;typical.delay_ms=1.;typical.doppler_hz=.5;
+    const auto faster=spread_qpsk_profile(Channel::ssb,typical);
+    require(faster&&faster->symbol_rate==250.,"HF Typical did not retain the faster admitted timing");
+    rejects([&]{validate_receiver_assumptions(*faster,common);});
+    auto worst=common;worst.delay_ms=7.;worst.doppler_hz=30.;
+    require(!spread_qpsk_profile(Channel::ssb,worst)&&!spread_qpsk_profile(Channel::fm,typical),
+        "An unqualified channel selected tracked SSB QPSK");
     for(const auto channel:{Channel::wire,Channel::ssb,Channel::fm,Channel::acoustic,Channel::acoustic_short}) {
         auto qam=resolve_snr_preset(channel,channel==Channel::acoustic_short?-6.:default_expected_snr(channel)).profile;
         const auto manual=capacity_profile(channel);

@@ -13,12 +13,14 @@ for the current simulation and bounds checks.
 
 This guide preserves historical IC-7100 QAM/SSB investigations. Its former
 high-rate HF/EME spread rows and sparse/two-path passes do not qualify the
-current configuration rule: every nonzero expected or injected delay/Doppler
-spread is diffuse, and QAM/phase/amplitude/OFDM are inadmissible with spread.
+current receiver. Every nonzero expected or injected delay/Doppler spread
+is diffuse. The narrow [tracked SSB QPSK profile](fast-snr-presets.md#current-diffuse-channel-rule)
+uses local pilots and fixed bounds. Faster coherent radio waveforms require
+zero spread.
 The [selective-AM diagnostics](channel-models.md) apply to explicit tests of
 the selected waveform. They provide no additional receiver qualification.
 
-The supported FSK catalog contains `4-31.25spacing_31.25rate-FSK` and
+The supported FSK catalog contains `4-125spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`, both at 31.25 symbols/s. The narrower catalog
 reflects processing cost and coherent-SNR tradeoffs. The shared finite-window
 calculation and native FSK receive path are implemented. Historical four-OFF

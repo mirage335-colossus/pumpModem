@@ -218,7 +218,7 @@ void usage() {
         "  [--seed N] [--source-bytes N] [--text UTF8] [--max-audio-seconds S] [--max-wall-seconds S]\n"
         "  [--bootstrap-gate]                Continue the short SSB trial only after a verified bootstrap\n"
         "  [--bootstrap-only]                Stop an offline gated trial at the first coding cycle\n"
-        "  [--profile-override [--expected-snr dB] [--constellation N] [--code-rate R] [--depth N]\n"
+        "  [--profile-override [--expected-snr dB] [--fsk-mode ID] [--constellation N] [--code-rate R] [--depth N]\n"
         "     [--symbol-rate baud] [--pilot-spacing N] [--marker-spacing N] [--rolloff R] [--ldpc-bits 16200|64800]]\n"
         "  [--live (--device NAME | --capture-device NAME --playback-device NAME) [--tx-gain G]\n"
         "     [--retain-capture NEW_F32LE_PATH]]\n"
@@ -247,7 +247,7 @@ Options parse(int argc, char** argv) {
     Channel channel = Channel::ssb;
     std::optional<double> expected_snr, symbol_rate, rolloff;
     std::optional<unsigned> constellation, depth, pilot_spacing, marker_spacing, ldpc_bits;
-    std::optional<std::string> code_rate;
+    std::optional<std::string> code_rate, fsk_mode;
     std::string assume_base = "off", assume_shift = "off", assume_spread = "none";
     const auto declared = [&]() -> ChannelAssumptions& {
         if(!o.assumptions)o.assumptions.emplace();
@@ -314,6 +314,7 @@ Options parse(int argc, char** argv) {
         else if (option == "--bootstrap-gate") o.bootstrap_gate = true;
         else if (option == "--bootstrap-only") o.bootstrap_only = true;
         else if (option == "--profile-override") o.profile_override = true;
+        else if (option == "--fsk-mode") fsk_mode = value();
         else if (option == "--expected-snr") expected_snr = number(value(), "expected SNR");
         else if (option == "--constellation") constellation = integer<unsigned>(value(), "constellation");
         else if (option == "--code-rate") code_rate = value();
@@ -343,7 +344,7 @@ Options parse(int argc, char** argv) {
         else throw Error("unknown option: " + option);
     }
     const bool has_override = expected_snr || constellation || code_rate || depth ||
-        symbol_rate || pilot_spacing || marker_spacing || rolloff || ldpc_bits;
+        symbol_rate || pilot_spacing || marker_spacing || rolloff || ldpc_bits || fsk_mode;
     if(o.text_specified && o.source_bytes_specified)
         throw Error("--text and --source-bytes are mutually exclusive");
     if(o.text_specified && (o.text.empty() || o.text.size()>512*1024 || !valid_utf8(o.text)))
@@ -374,7 +375,9 @@ Options parse(int argc, char** argv) {
         a->doppler_hz=spread.doppler_hz;
     }
     const auto snr = expected_snr.value_or(default_expected_snr(channel));
-    o.profile = (o.assumptions?resolve_snr_preset(channel,snr,*o.assumptions):resolve_snr_preset(channel,snr)).profile;
+    o.profile = fsk_mode ? datapump::fast::profile(channel) :
+        (o.assumptions?resolve_snr_preset(channel,snr,*o.assumptions):resolve_snr_preset(channel,snr)).profile;
+    if(fsk_mode)apply_fsk_mode(o.profile,*fsk_mode);
     if (constellation) o.profile.constellation = *constellation;
     if (code_rate) o.profile.code_rate = parse_code_rate(*code_rate);
     if (depth) o.profile.interleave_depth = *depth;
@@ -422,6 +425,8 @@ Options parse(int argc, char** argv) {
     o.channel.doppler_hz = spread.doppler_hz;
     o.channel.delay_ms = spread.delay_ms;
     o.channel.seed = o.seed;
+    o.profile.extended_training |= requires_extended_training(channel_assumptions(o.channel))||
+        (o.assumptions&&requires_extended_training(*o.assumptions));
     // Injected effects independently constrain the waveform, even when the
     // caller supplied no receiver declaration. Reject before constructing
     // the encoder/transmitter or requesting any source samples.
@@ -429,8 +434,8 @@ Options parse(int argc, char** argv) {
     // Captured PCM already includes the actual audio environment and any
     // selected TX-side stress. The report must not imply a second modeled
     // receive link budget/noise stage was applied during replay.
-    validate(o.profile, o.channel,(o.live||!o.replay_capture.empty())?
-        ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation);
+    o.assumptions=receiver_assumptions_for_effects(o.profile,o.channel,o.assumptions,
+        (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation);
     if(o.bootstrap_gate && (o.profile.ldpc_frame_bits!=16200 || !ssb_capacity_framing(o.profile)))
         throw Error("the bootstrap gate requires the standard short Fast SSB profile");
     return o;

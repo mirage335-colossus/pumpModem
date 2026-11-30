@@ -309,7 +309,7 @@ bool same_geometry(const Profile& a,const Profile& b) {
 }
 unsigned maximum_bucket_half_width(const Profile& p) {
     // Additional side bins are eligible only for the wider tone spacing.
-    return p.fsk_spacing_hz==62.5?4U:0U;
+    return p.fsk_spacing_hz>=62.5?4U:0U;
 }
 void validate_projection_request(const Profile& p,const FskCompatibility& receipt,double offset) {
     validate(p);
@@ -658,10 +658,15 @@ FskCompatibility fsk_compatibility(const Profile& p,const ChannelAssumptions& a)
 FskCompatibility fsk_compatibility(const Profile& p,const ChannelAssumptions& a,FskReceiveGeometry geometry) {
     if(p.modulation!=ModulationFamily::fsk)return fsk_compatibility(p,a,geometry,fsk::symbol_period/256);
     FskCompatibility receipt;
-    for(const auto reserve:fsk_timing_base_candidates) {
-        receipt=fsk_compatibility(p,a,geometry,reserve);
-        if(receipt.admitted)return receipt;
-    }
+    const auto try_reserves=[&](const auto& candidates) {
+        for(const auto reserve:candidates) {
+            receipt=fsk_compatibility(p,a,geometry,reserve);
+            if(receipt.admitted)return true;
+        }
+        return false;
+    };
+    if(p.fsk_tones==4)try_reserves(fsk_four_tone_timing_base_candidates);
+    else try_reserves(fsk_timing_base_candidates);
     // Preserve the smallest-reserve rejection rather than returning an
     // untested fallback or weakening the physical energy/SNR gates.
     return receipt;

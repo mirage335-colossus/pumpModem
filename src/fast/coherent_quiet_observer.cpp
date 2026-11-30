@@ -242,15 +242,19 @@ struct CoherentQuietObserver::Impl {
             candidate.first_source>=previous.past_last_source&&candidate.first_tick>=previous.past_last_tick;
     }
 
+    void retain_signal(std::uint64_t past_last) {
+        latest_present=std::max(latest_present,past_last);
+        if(guard>std::numeric_limits<std::uint64_t>::max()-latest_present)
+            throw Error("Fast coherent quiet guard exceeds native timing");
+        eligible_after=std::max(eligible_after,latest_present+guard);
+    }
+
     void signal_guard(const CoherentQuietEvidence& point) {
         // Guard only actually positive words, never the later end of a rolling
         // unit that also contains quiet. This receipt authorizes no absence.
-        const auto retain=[&](const CoherentQuietPositiveWord& word) {if(word.present) {
-            latest_present=std::max(latest_present,word.physical_past_last_tick);
-            if(guard>std::numeric_limits<std::uint64_t>::max()-latest_present)
-                throw Error("Fast coherent quiet guard exceeds native timing");
-            eligible_after=std::max(eligible_after,latest_present+guard);
-        }};
+        const auto retain=[&](const CoherentQuietPositiveWord& word) {
+            if(word.present)retain_signal(word.physical_past_last_tick);
+        };
         for(const auto& word:point.nonabsence_words)retain(word);
         for(const auto& word:point.positive_words)retain(word);
     }
@@ -490,6 +494,12 @@ void CoherentQuietObserver::tracking_hint(std::uint64_t source,double time,doubl
     const auto reference=static_cast<std::uint64_t>(std::floor(time));
     p.hint=Impl::Hint{source,reference,time-double(reference),period,frequency};
 }
+void CoherentQuietObserver::observe_public_presence(double past_last) {
+    auto& p=*impl_;
+    if(!p.anchor)return;
+    p.interrupt();
+    p.retain_signal(tick(past_last));
+}
 void CoherentQuietObserver::public_symbol(std::uint64_t source,std::complex<double> known,
     std::uint64_t first,std::uint64_t end,const CoherentQuietWord& filter) {
     if(!impl_->anchor)return;
@@ -524,7 +534,7 @@ std::uint64_t coherent_quiet_tail_samples(const Profile& p) {
     const auto preparation=3*public_window*(2*clock/(1-clock*clock));
     // A transition unit may still contain the last present pilot. Reserve
     // one more quiet run in the wide wire family for interrupted scoring.
-    const auto quiet_budget=supports_wide_wire_tracking(p)?12.L:6.L;
+    const auto quiet_budget=supports_wide_wire_tracking(p)||uses_local_ssb_tracking(p)?12.L:6.L;
     const auto evidence_window=public_window+quiet_budget+fragment_step;
     const auto observation=evidence_window+pulse+.024L+
         16.L/p.symbol_rate+clock*(quiet_budget+public_window)+preparation+4.L/p.sample_rate;

@@ -493,6 +493,12 @@ struct Receiver::Impl {
     std::array<float,physical_interval_bits> soft{};
     std::array<Complex,1024> capacity_group{};
     std::array<Complex,21> equalizer{};
+    struct PilotChannel {
+        Complex gain=0.;
+        double residual=0.,quality=0.;
+        bool usable() const {return quality>.55 && std::norm(gain)>1e-12;}
+    };
+    PilotChannel previous_channel;
     std::optional<WireDecisionFeedback> wire_feedback;
     std::unique_ptr<detail::CoherentQuietObserver> public_quiet;
     detail::CoherentQuietWord public_pilot_filter;
@@ -505,6 +511,7 @@ struct Receiver::Impl {
     static constexpr std::size_t equalizer_size=21;
     ModemProgress state;
     unsigned bps;
+    const bool local_tracking;
     std::size_t low_rate_factor;
     double processing_rate,sps,omega;
     std::uint64_t sample=0,input_sample=0;
@@ -529,7 +536,8 @@ struct Receiver::Impl {
          std::stop_token cancel={}):config(p),sink(std::move(target)),observer(std::move(observe)),
         input_observer(std::move(observe_input)),
         coherent_stop(cancel),
-        bps(label_bits(p.constellation)),low_rate_factor(low_rate_decimation(p)),
+        bps(label_bits(p.constellation)),local_tracking(detail::uses_local_ssb_tracking(p)),
+        low_rate_factor(low_rate_decimation(p)),
         processing_rate(static_cast<double>(p.sample_rate)/low_rate_factor),sps(processing_rate/p.symbol_rate),
         omega(2*pi*p.carrier_hz/p.sample_rate),clock_period(sps) {
         validate(p);
@@ -575,7 +583,10 @@ struct Receiver::Impl {
     detail::CoherentQuietWord frozen_public_filter() const {
         detail::CoherentQuietWord result;
         result.weights.fill(0.);
-        if(wire_feedback) {
+        if(local_tracking) {
+            result.filter_taps=1;
+            result.weights[0]=1.;
+        } else if(wire_feedback) {
             result.filter_taps=WireDecisionFeedback::feedforward_count;
             for(std::size_t j=0;j<result.filter_taps;++j)
                 result.weights[j]=wire_feedback->weights[j]*
@@ -1092,6 +1103,7 @@ struct Receiver::Impl {
         } else if(!initial)public_marker(frozen);
     }
     void accept_marker_impl(double end,bool initial) {
+        if(local_tracking){accept_local_marker(end,initial);return;}
         if(wire_feedback){accept_wire_marker(end);return;}
         if(compact_acoustic_framing(config)){accept_compact_marker(end,initial);return;}
         // A missed marker widens only the next scheduled marker's local
@@ -1185,6 +1197,117 @@ struct Receiver::Impl {
         state.carrier_error_hz=frequency*config.symbol_rate/(2*pi);
         soft.fill(0);
     }
+    template<class Known>
+    PilotChannel local_channel(double first,Known known,bool coarse=false) const {
+        Complex fitted=0.,checked=0.;
+        double energy=0.;
+        constexpr auto count=capacity_pilot_symbols;
+        // Exclude the edges next to unknown DATA. Compare independent
+        // interleaved halves before using their combined channel estimate.
+        for(std::size_t k=2;k<count-2;++k) {
+            const auto time=first+k*clock_period;
+            const auto z=coarse?at_cubic(time):at(time);
+            (k%2?checked:fitted)+=z*std::conj(known(k));
+            energy+=std::norm(z);
+        }
+        const auto n=static_cast<double>(count-4);
+        const auto gain=(fitted+checked)/n;
+        const auto fidelity=4.*std::real(fitted*std::conj(checked))/(n*energy+1e-30);
+        return {gain,std::max(energy/n-std::norm(gain),1e-12),fidelity};
+    }
+    double local_marker_quality(double end,bool coarse) const {
+        double strongest=0.,next=0.;
+        // Spread the fitting windows across the marker. A fade near its
+        // beginning must not erase a later strong timing observation.
+        for(std::size_t start=0;start<marker_length(config);start+=sync_symbols) {
+            const auto first=end-(marker_length(config)-1-start)*clock_period;
+            const auto scored=local_channel(first,[&](auto k){return marker[start+k];},coarse);
+            const auto quality=std::clamp(scored.quality,0.,1.);
+            next=std::max(next,std::min(strongest,quality));
+            strongest=std::max(strongest,quality);
+        }
+        return .5*(strongest+next);
+    }
+    void accept_local_marker(double end,bool initial) {
+        double best=end,quality=local_marker_quality(end,false);
+        const auto radius=(initial?.7:.48)*clock_period;
+        for(int i=-4;i<=4;++i) {
+            const auto time=end+i*radius/4.;
+            const auto candidate=local_marker_quality(time,false);
+            if(candidate>quality){quality=candidate;best=time;}
+        }
+        note_public_endpoint(best);
+        PilotChannel edge;
+        unsigned verified=0;
+        constexpr auto count=capacity_pilot_symbols;
+        // Verify only on the portion of the marker excluded from timing.
+        // Separate short pieces keep a localized fade from cancelling it.
+        for(std::size_t start=count;start<marker_length(config);start+=count) {
+            if(start%sync_symbols==0)continue;
+            const auto first=best-(marker_length(config)-1-start)*clock_period;
+            const auto scored=local_channel(first,[&](auto k){return marker[start+k];});
+            if(scored.usable())++verified;
+            edge=scored;
+        }
+        const bool present=quality>.6 && verified>=6;
+        if(!present&&initial)return;
+        if(present) {
+            if(!initial)clock_period=std::clamp(clock_period+.03*(best-end)/interval_symbols(config,interval_index),
+                sps*.9997,sps*1.0003);
+            previous_channel=edge;
+        } else previous_channel={};
+        marker_present=capacity_interval_present=present;
+        marker_good=present;
+        locked=state.acquired=true;
+        state.clock_error_ppm=(clock_period/sps-1)*1e6;
+        next_time=(present?best:end)+clock_period;
+        position=marker_length(config);
+        soft.fill(0);
+    }
+    void complete_local_group(std::size_t start,std::size_t available) {
+        const auto count=pilot_length(config);
+        const auto first=next_time-(count-1)*clock_period;
+        auto current=local_channel(first,pilot);
+        double adjustment=0.,quality=current.quality;
+        for(const auto step:{-.14,.14}) {
+            const auto q=local_channel(first+step*clock_period,pilot).quality;
+            if(q>quality) {quality=q;adjustment=step*clock_period;}
+        }
+        if(current.usable()) {
+            observe_present_group(available+count);
+            if(previous_channel.usable()) {
+                public_quiet->observe_public_presence(next_time+.5*clock_period);
+                // Two adjacent, independently verified pilot words can
+                // restore local tracking at the existing ordinal after a
+                // missed marker. The first good word establishes an endpoint
+                // only. No timing search can jump a public group or interval.
+                marker_good=capacity_interval_present=true;
+                const auto nv=current.residual+previous_channel.residual;
+                const auto scale=4.*std::numbers::sqrt2/nv;
+                double squared_error=0.;
+                std::size_t observed=0;
+                for(std::size_t index=0;index<available;++index) {
+                    const auto fraction=(index+.5*(count+1.))/(available+count);
+                    const auto h=previous_channel.gain*(1.-fraction)+current.gain*fraction;
+                    const auto projected=capacity_group[index]*std::conj(h);
+                    const auto offset=(start+index)*2;
+                    soft[offset]=static_cast<float>(std::clamp(projected.real()*scale,-24.,24.));
+                    if(offset+1<soft.size())soft[offset+1]=static_cast<float>(std::clamp(projected.imag()*scale,-24.,24.));
+                    if(std::norm(h)>1e-12) {
+                        const auto value=projected/std::norm(h);
+                        const auto closest=Complex(std::copysign(std::numbers::sqrt2*.5,value.real()),
+                            std::copysign(std::numbers::sqrt2*.5,value.imag()));
+                        squared_error+=std::norm(value-closest);
+                        ++observed;
+                        if(observer)try{observer(static_cast<std::complex<float>>(value));}catch(...){}
+                    }
+                }
+                if(observed)state.evm=std::sqrt(.95*state.evm*state.evm+.05*squared_error/observed);
+            }
+            next_time+=.16*adjustment;
+        }
+        previous_channel=current;
+    }
     Complex equalized(double time,std::array<Complex,21>& input) const {
         Complex value=0;
         for(std::size_t k=0;k<equalizer_size;++k) {
@@ -1263,7 +1386,7 @@ struct Receiver::Impl {
             value=observed+feedback;
             constexpr auto center=WireDecisionFeedback::feedforward_count/2;
             wire_signal=std::norm(x[0])+std::norm(x[center])+std::norm(x[2*center])>.02;
-        } else value=equalized(next_time,input);
+        } else value=local_tracking?at(next_time):equalized(next_time,input);
         const auto adapt=[&](Complex expected,bool known) {
             if(!wire_feedback) {
                 track(value,expected,input,known);
@@ -1283,9 +1406,18 @@ struct Receiver::Impl {
         const auto available=std::min(stride,data_count-start);
         if(within<available) {
             capacity_group[within]=value;
-            std::array<double,22> metrics;
-            const auto closest=square_qam_soft_demodulate(config.constellation,value,std::span<double>(metrics).first(bps));
-            adapt(detail::square_qam_point(config.constellation,closest),false);
+            if(!local_tracking) {
+                std::array<double,22> metrics;
+                const auto closest=square_qam_soft_demodulate(config.constellation,value,std::span<double>(metrics).first(bps));
+                adapt(detail::square_qam_point(config.constellation,closest),false);
+            }
+        } else if(local_tracking) {
+            const auto index=within-available;
+            if(index==0)public_pilot_filter=frozen_public_filter();
+            if(index+1==pilot_length(config)) {
+                public_pilot(position-index,available);
+                complete_local_group(start,available);
+            }
         } else {
             const auto index=within-available;
             if(index==0) {
@@ -1403,8 +1535,8 @@ struct Receiver::Impl {
             if(time<static_cast<double>(marker_length(config)+2)*sps)return;
             // The coarse search only proposes a timing hypothesis. The
             // full-precision fit and exact marker bits still admit it.
-            const auto fit=correlation(time,false);
-            const auto threshold=wire_feedback_eligible()?.32:
+            const auto fit=local_tracking?Correlation{local_marker_quality(time,true),{},1.}:correlation(time,false);
+            const auto threshold=local_tracking?.65:wire_feedback_eligible()?.32:
                 (config.channel==Channel::acoustic||config.channel==Channel::acoustic_short)?.55:.72;
             if(fit.quality>threshold && fit.energy>1e-12 && fit.quality>best_quality) {
                 best_quality=fit.quality;best_time=time;

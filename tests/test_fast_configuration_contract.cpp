@@ -249,7 +249,7 @@ void public_entry_points_reject_before_io(std::span<const RejectionCase> qam_eff
         if (effects.empty()) continue;
         for (const auto channel : channels) {
             auto profile = capacity_profile(channel);
-            if (fsk) apply_fsk_mode(profile, "4-31.25spacing_31.25rate-FSK");
+            if (fsk) apply_fsk_mode(profile, "4-125spacing_31.25rate-FSK");
             Settings clean;
             clean.profile = profile;
             clean.device = "admission-no-audio";
@@ -468,10 +468,10 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
         "an FSK constellation outside the reduced catalog remained valid");
 
     auto fsk = capacity_profile(Channel::wire);
-    apply_fsk_mode(fsk, "4-31.25spacing_31.25rate-FSK");
+    apply_fsk_mode(fsk, "4-125spacing_31.25rate-FSK");
     require(fsk.modulation == ModulationFamily::fsk && fsk.symbol_rate == 31.25 &&
-        fsk.fsk_tones == 4 && fsk.fsk_spacing_hz == 31.25,
-        "FSK preset changed the requested 31.25-Hz spacing or 31.25-baud geometry");
+        fsk.fsk_tones == 4 && fsk.fsk_spacing_hz == 125.,
+        "FSK preset changed the requested 125-Hz spacing or 31.25-baud geometry");
 
     auto long_delay = clean;
     long_delay.delay_ms = 100.; // D=0.1 s >= half the 31.25-baud symbol period (0.016 s).
@@ -483,7 +483,7 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
                 std::pair{"delay>=T/2", long_delay},
                 std::pair{"B=1000Hz", high_doppler}}) {
             auto candidate = capacity_profile(channel);
-            apply_fsk_mode(candidate, "4-31.25spacing_31.25rate-FSK");
+            apply_fsk_mode(candidate, "4-125spacing_31.25rate-FSK");
             const auto receipt = detail::fsk_compatibility(candidate, assumptions);
             require(!receipt.admitted && !receipt.reason.empty(),
                 "FSK compatibility receipt admitted a physically impossible diffuse case");
@@ -506,7 +506,7 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
                 std::pair{"delay>=T/2", SimulationSettings{.delay_ms=100.}},
                 std::pair{"B=1000Hz", SimulationSettings{.doppler_hz=1000.}}}) {
             auto candidate = capacity_profile(channel);
-            apply_fsk_mode(candidate, "4-31.25spacing_31.25rate-FSK");
+            apply_fsk_mode(candidate, "4-125spacing_31.25rate-FSK");
             std::size_t source_pulls = 0;
             rejects_with([&] {
                 SimulationChannel simulation(candidate, settings,

@@ -287,7 +287,8 @@ struct Controller::Impl {
     }
     void commit_profile(fast::Profile candidate,std::optional<double> expected_snr={},bool check_assumptions=true) {
         candidate=fast::normalize_ssb_frame_size(std::move(candidate));
-        candidate.extended_training=f(F::fast_sim_selective).selected!="off";
+        candidate.extended_training=f(F::fast_sim_selective).selected!="off"||
+            fast::requires_extended_training(settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
         fast::validate(candidate);
         if(!expected_snr)expected_snr=settings.expected_snr_db;
         if(!expected_snr&&f(F::fast_expected_snr).selected!="manual")
@@ -301,14 +302,22 @@ struct Controller::Impl {
         return f(F::fast_expected_snr).selected=="manual"?fast::profile(settings.profile.channel):
             resolved_preset(settings.profile.channel,std::stod(f(F::fast_expected_snr).selected)).profile;
     }
+    fast::Profile manual_auto_profile() {
+        if(settings.profile.modulation==fast::ModulationFamily::qam&&settings.profile.constellation==4&&
+           settings.receiver_assumptions) {
+            if(auto spread=fast::spread_qpsk_profile(settings.profile.channel,*settings.receiver_assumptions))
+                return *spread;
+        }
+        return fast::apply_symbol_rate_option(settings.profile,"auto");
+    }
     void sync_rate_options() {
         auto& rate=f(F::fast_symbol_rate);rate.options.clear();
         for(const auto& option:fast::symbol_rate_options(settings.profile))
             rate.options.push_back({option.id,option.label});
-        // The Auto label follows the SNR preset, but Manual uses the selected
-        // waveform's channel-default timing. Explicit IDs retain actual timing.
+        // Manual QPSK may have a declared spread-specific Auto rate. Keep its
+        // label tied to that admitted waveform, with explicit IDs as actual timing.
         const auto timing=f(F::fast_expected_snr).selected=="manual"?
-            fast::apply_symbol_rate_option(settings.profile,"auto"):settings.profile;
+            manual_auto_profile():settings.profile;
         for(const auto& option:fast::symbol_rate_options(timing))if(option.id=="auto")
             for(auto& existing:rate.options)if(existing.id=="auto")existing.label=option.label;
     }
@@ -510,6 +519,11 @@ struct Controller::Impl {
     PendingLoopback loopback_request() const {
         if(!simulation_validation_error.empty())throw Error(simulation_validation_error);
         auto effective=effective_settings(false);
+        const auto effects_assumptions=fast::channel_assumptions(simulation_settings);
+        const auto declared_assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
+        if(fast::requires_extended_training(effects_assumptions)||
+           fast::requires_extended_training(declared_assumptions))
+            effective.profile.extended_training=true;
         fast::validate(effective.profile,simulation_settings,fast::ChannelPurpose::live_playback);
         const bool text_source=f(F::fast_source).selected=="text";
         const auto& source=f(text_source?F::fast_text:F::fast_file).text;
@@ -644,7 +658,8 @@ struct Controller::Impl {
     }
     void revalidate_channel_settings() {
         simulation_validation_error.clear();
-        settings.profile.extended_training=f(F::fast_sim_selective).selected!="off";
+        settings.profile.extended_training=f(F::fast_sim_selective).selected!="off"||
+            fast::requires_extended_training(settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
         if(settings.receiver_assumptions) {
             // A still-valid previous waveform cannot clear an Auto rejection
             // for the current declaration merely because the test mode changed.
@@ -816,6 +831,12 @@ struct Controller::Impl {
             +(f(F::fast_encryption).checked?"Serpent + AES-CBC + HMAC":"public checksum");
         f(F::fast_detail).text+="\nPublic pre-data training: at least "+
             std::to_string(fast::minimum_preamble_seconds(p))+" s";
+        if(p.channel==fast::Channel::acoustic_short&&p.modulation!=fast::ModulationFamily::fsk) {
+            const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
+            const auto minimum=fast::detail::fsk_supported_cn0_floor_db_hz()-10.*std::log10(reference);
+            f(F::fast_detail).text+="\nFSK needs at least "+number(minimum,1)+
+                " dB expected SNR here. Select 13 dB, then choose an FSK mode, or choose Manual to clear the SNR assumption.";
+        }
         if(!declaration_error.empty()&&mode!="loopback")f(F::fast_detail).text+="\nReceiver assumptions need correction before starting.";
         else if(mode=="live")f(F::fast_detail).text+="\nLive audio · Uses declared receiver bounds with captured audio.";
         else if(mode=="simulation")f(F::fast_detail).text+="\nSimulation applies the declared channel effects.";
@@ -825,11 +846,11 @@ struct Controller::Impl {
                 std::string(f(F::fast_source).selected=="text"?"text":"file")+
                 " exactly with declared effects; a nonempty source is required; draft preserved.\nUses TX volume · ";
             f(F::fast_detail).text+=p.modulation==fast::ModulationFamily::fsk?
-                "preflights the exact local XZ source and tail · 1200 s audio cap · source-derived wall deadline up to 1200 s.":
-                "limits: 75 s audio / 110 s wall time · oversized sources are rejected without truncation.";
+                "preflights the exact local XZ source and tail · source-derived audio and elapsed-time limits up to 1200 s, including preparation and receiver guards.":
+                "source-derived audio and elapsed-time limits up to 1200 s, including preparation and receiver guards; oversized sources are rejected without truncation.";
         }
         f(F::fast_detail).text+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+" bits · Expected modem payload: "+
-            number(expected_modem_bitrate(p,f(F::fast_encryption).checked)/1000,2)+" kbit/s";
+            expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).checked));
         const bool active_loopback=snapshot.active&&snapshot.loopback_test;
         const auto loopback_stage=stopping_loopback?"Stopping loopback test":
             snapshot.loopback_stage.empty()?"Loopback test":snapshot.loopback_stage;
@@ -868,7 +889,8 @@ struct Controller::Impl {
         if(snapshot.estimated_seconds>0&&!snapshot.loopback_test)
             f(F::fast_progress).text+=" · "+number(snapshot.transmit_fraction*100,1)+"% · "+number(snapshot.estimated_seconds)+" s estimated total";
         const auto bandwidth=fast::occupied_bandwidth_hz(p);
-        f(F::fast_diagnostics).text="Expected "+number(expected_modem_bitrate(p,f(F::fast_encryption).checked)/1000,2)+" kbit/s · Shannon–Hartley ";
+        f(F::fast_diagnostics).text="Expected "+
+            expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).checked))+" · Shannon–Hartley ";
         if(f(F::fast_expected_snr).selected=="manual"&&!settings.expected_snr_db)f(F::fast_diagnostics).text+="—";
         else {
             const auto snr=f(F::fast_expected_snr).selected=="manual"?
@@ -1246,7 +1268,7 @@ void Controller::select(F field,std::string id) {
         else if(field==F::fast_symbol_rate) {
             auto candidate=id=="auto"?
                 (p.f(F::fast_expected_snr).selected=="manual"?
-                    fast::apply_symbol_rate_option(p.settings.profile,"auto"):p.automatic_profile()):
+                    p.manual_auto_profile():p.automatic_profile()):
                 fast::apply_symbol_rate_option(p.settings.profile,id);
             p.commit_profile(std::move(candidate));
             if(id!="auto")p.make_manual();
@@ -1271,7 +1293,13 @@ void Controller::select(F field,std::string id) {
                 }
             }
             else {
-                if(candidate.modulation==fast::ModulationFamily::fsk)candidate=fast::profile(candidate.channel);
+                if(candidate.modulation==fast::ModulationFamily::fsk) {
+                    candidate=fast::profile(candidate.channel);
+                    if(id=="4"&&p.settings.receiver_assumptions) {
+                        if(auto spread=fast::spread_qpsk_profile(candidate.channel,*p.settings.receiver_assumptions))
+                            candidate=std::move(*spread);
+                    }
+                }
                 candidate.modulation=fast::ModulationFamily::qam;
                 candidate.constellation=static_cast<unsigned>(std::stoul(id));
             }
@@ -1311,6 +1339,8 @@ void Controller::select(F field,std::string id) {
         p.f(field).selected=std::move(id);p.sync_profile_fields();p.estimate_key.clear();
         const bool waveform_edit=field==F::fast_profile||field==F::fast_expected_snr||field==F::fast_symbol_rate||
             field==F::fast_constellation||field==F::fast_coding||field==F::fast_depth;
+        if(waveform_edit&&p.status_message.starts_with("Fast FSK signal level is below"))
+            p.status_message.clear();
         if(waveform_edit)p.revalidate_channel_settings();
         // A valid waveform can still exceed the declared receiver's bounds.
         // Keep the prior admitted monitor until that draft is corrected, just
@@ -1319,7 +1349,17 @@ void Controller::select(F field,std::string id) {
         if(field!=F::fast_source&&field!=F::fast_mono&&field!=F::fast_qr_brightness&&
            (!waveform_edit||p.receiver_ready()))p.settings_changed();
         ++p.revision;p.refresh();
-    }catch(const std::exception& e) {report_error(e.what());}
+    }catch(const std::exception& e) {
+        std::string message=e.what();
+        if(field==F::fast_constellation&&std::any_of(fast::fsk_modes().begin(),fast::fsk_modes().end(),
+           [&](const auto& mode){return mode.id==id;})&&p.settings.expected_snr_db) {
+            const auto reference=fast::expected_snr_reference_band(p.settings.profile.channel).bandwidth_hz();
+            const auto minimum=fast::detail::fsk_supported_cn0_floor_db_hz()-10.*std::log10(reference);
+            if(*p.settings.expected_snr_db<minimum)
+                message+=" Select Expected SNR at "+number(minimum,1)+" dB or higher, or choose Manual to clear the SNR assumption.";
+        }
+        report_error(std::move(message));
+    }
 }
 void Controller::toggle(F field,bool value) {
     auto& p=*impl_;

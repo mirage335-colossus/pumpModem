@@ -2,6 +2,7 @@
 #include "datapump/fast/compression.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/session.hpp"
+#include <cmath>
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -27,14 +28,39 @@ int main() {
     const auto qam_estimate=estimate(qam,"budget");
     includes_quiet_tail(qam,qam_estimate);
     const auto qam_budget=loopback_budget(qam,effects,qam_estimate);
-    check(qam_budget.audio_limit_samples==75ULL*qam.sample_rate&&qam_budget.wall_limit_seconds==110.,
-        "Legacy QAM cable-test audio/wall bounds changed");
-    check(qam_estimate.samples<qam_budget.audio_limit_samples&&
+    check(qam_budget.audio_limit_samples>=qam_estimate.samples&&
+          qam_budget.audio_limit_samples<=1200ULL*qam.sample_rate&&qam_budget.wall_limit_seconds>qam_estimate.seconds&&
           qam_budget.deadline==std::chrono::steady_clock::time_point{},
-        "Legacy QAM budget did not admit a small exact source or changed relative-deadline behavior");
+        "QAM budget omitted the exact source or local guards, exceeded its finite cap, or changed relative-deadline behavior");
+
+    auto selective=effects;
+    selective.selective_slow_depth=.25;
+    const auto selective_budget=loopback_budget(qam,selective,qam_estimate);
+    auto extended_qam=qam;
+    extended_qam.extended_training=true;
+    const auto extended_qam_estimate=estimate(extended_qam,"budget");
+    check(selective_budget.estimated_seconds==extended_qam_estimate.seconds&&
+          extended_qam_estimate.samples>qam_estimate.samples,
+          "Selective-AM loopback budget omitted its rounded extended-training samples");
+
+    // The IC-7100 FM voice-band and SSB 2.4 kHz profiles can carry long
+    // selected files. A real modem schedule with more than 75 seconds of
+    // transmitted waveform must fit the finite source-derived budget.
+    for(const auto channel:{Channel::fm,Channel::ssb}) {
+        const auto radio=capacity_profile(channel);
+        const auto long_radio_source=estimate_transmission(radio,false,100'000);
+        check(transmission_samples(radio,long_radio_source.intervals)>=75ULL*radio.sample_rate,
+              "Radio fixture did not produce 75 seconds of actual transmitted waveform");
+        const auto radio_budget=loopback_budget(radio,effects,long_radio_source);
+        check(radio_budget.audio_limit_samples>long_radio_source.samples&&
+              radio_budget.audio_limit_samples<1200ULL*radio.sample_rate,
+              "Radio QAM cable budget rejected the selected schedule or omitted finite capture guards");
+        check(radio_budget.wall_limit_seconds>long_radio_source.seconds&&radio_budget.wall_limit_seconds<=1200.,
+              "Radio QAM source-derived wall budget did not include playback margin or stay under its cap");
+    }
 
     auto fsk=profile(Channel::wire);
-    apply_fsk_mode(fsk,"4-31.25spacing_31.25rate-FSK");
+    apply_fsk_mode(fsk,fsk_modes().front().id);
     const auto fsk_estimate=estimate(fsk,"budget");
     includes_quiet_tail(fsk,fsk_estimate);
     const auto fsk_budget=loopback_budget(fsk,effects,fsk_estimate);

@@ -3,11 +3,11 @@
 The **Expected SNR** dropdown is a local signal assumption used to select and
 admit a waveform; it is not a measurement or a promise of reception. Fast has
 one capacity format and one coherent single-carrier QAM receive path. Classic
-APSK/convolutional operation is retired. Every nonzero declared or injected
-spread rejects QAM/phase/amplitude/OFDM before waveform generation or source
-access; bounded FSK is the supported spread mode. The current FSK catalog has
-two 31.25-symbol/s modes. Auto applies finite-window/work checks and the known-
-C/N0 admission gate, then rejects if no mode passes. Clean QAM candidates also face the
+APSK/convolutional operation is retired. Fast bounds every nonzero declared or
+injected spread before waveform generation or source access. Narrow tracked
+SSB QPSK and finite-window FSK have separate geometry screens. The FSK catalog
+has two 31.25-symbol/s modes. Auto considers the two-tone mode first, then
+four-tone FSK and tracked SSB QPSK. Clean QAM candidates also face the
 exact asymptotic source-rate and public-marker screens below. These screens
 are engineering admission rules, not sensitivity or success-probability
 claims.
@@ -101,29 +101,33 @@ public-marker screen requires more than 13 dB symbol Es/N0 for ordinary
 single-carrier profiles and more than 6 dB for short-acoustic/OFDM acquisition.
 These optimistic and conservative screens answer different admission
 questions; neither predicts finite-message decoding or whole-transfer
-reliability. QAM, phase, amplitude and OFDM remain invalid under nonzero spread.
+reliability.
 
 ## Current diffuse-channel rule
 
 Every nonzero configured or injected delay/Doppler spread is treated as
-diffuse. QAM, phase, amplitude and OFDM configurations are invalid with any
-nonzero spread or nonzero synthetic selective-AM percentage. This rejection
-must occur before waveform generation, source access or a channel trial; a
-sparse simulated path does not grant an exception. Acoustic profiles with
-spread and AM set to None retain their acoustic receiver protections.
+diffuse. IC-7100 SSB can select narrow tracked QPSK by choosing 4-QAM under a
+supported spread declaration. At HF Typical (0.5 Hz / 1 ms) this selects
+250 symbols/s. At HF Common (1 Hz / 2 ms) it selects 125 symbols/s. The
+half-rate 16,200-bit profile uses a 1,500 Hz carrier, 0.10 RRC rolloff, and a
+pilot after every 16 DATA symbols. The margin-adjusted limits are 2.01 ms,
+1.01 Hz, `DR ≤ 0.26`, `B/R ≤ 0.0081`, 100 ppm nominal relative audio clock,
+no separate RF offset, and a 20 dB known SNR floor in 2.4 kHz. Other QAM/OFDM
+spread configurations remain disabled. Live selective AM remains unsupported.
 
-The current supported catalog contains `4-31.25spacing_31.25rate-FSK` and
-`2-62.5spacing_31.25rate-FSK`. Both run at 31.25 symbols/s, with a 32 ms
-symbol. The finite-window and bounded-work checks determine configuration
-admission. Their limits are engineering bounds. The measured cases use
-48 kHz SSB audio, two-tone FSK, 20 dB reference SNR, 100 ppm nominal crystal
-error and zero RF shift. Each of the 0.5 Hz / 1 ms and 1 Hz / 2 ms holdouts
-completed all 29 trials with exact authenticated content and scored physical
-quiet. Each gives a one-sided 95% lower bound of 90.19%. A general practical
-floor and hardware performance remain unqualified. The
-same crystal/RF setup with HF Worst (30 Hz / 7 ms) is rejected by finite-Gram
-admission before waveform generation. See the
-[30 November validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
+The current catalog contains `4-125spacing_31.25rate-FSK` and
+`2-62.5spacing_31.25rate-FSK`. Both run at 31.25 symbols/s. The four-tone
+mode's wider spacing permits a larger independently checked timing reserve.
+The finite-window and bounded-work checks determine configuration
+admission. The named 48 kHz SSB holdouts use 20 dB reference SNR, nominal
+100 ppm crystal error and zero RF shift. Two-tone FSK completed all 29 trials
+for each of HF Typical and Common. Four-tone FSK completed all 29 for HF
+Common. These require exact authenticated content and scored physical quiet.
+Each stratum gives a one-sided 95% lower bound of 90.19%. Practical hardware
+performance and a sensitivity floor remain unqualified. Both catalog modes
+fail finite-Gram admission at HF Worst (30 Hz / 7 ms) under those oscillator
+assumptions. [Four-tone validation](validation.md#four-tone-fsk-timing-holdover),
+[two-tone validation](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 Historical four-OFF schedule checks passed clean fixed-interval plain/typed
 roundtrips for seven former modes, three strict timing cases and source-codec
 controls; seed-461 stationary/interior white/colored and terminal-noise-rise
@@ -251,14 +255,14 @@ checks, superseded by the diffuse-channel rule above. Under the former policy,
 shared admission checked public constructors and some modeled single carriers
 against Doppler-width and recurring-marker bounds. Previous geometry checks
 also bounded marker observations and source support for a 25-tap bank, and
-allowed separate sparse-only cases. Those checks and their menu pass counts do
-not qualify the required FSK detector or permit QAM under nonzero diffuse
-spread.
+allowed separate sparse-only cases. Their menu pass counts apply to those
+historical receivers. The current narrow SSB and FSK receivers have their own
+admission checks.
 
 The following lower-setting comparisons are historical square-QAM/LDPC results
 using estimated 50 MB source throughput and their stated cycle, marker, pilot
-and padding overhead. A clean declaration permits clean-channel waveform
-selection; any nonzero spread still invalidates QAM, phase, amplitude and OFDM.
+and padding overhead. The rows use clean-channel waveform selection. The
+current spread QPSK profile has different geometry and tracking.
 Injected effects must pass the same preflight as declared expectations before a
 simulation or loopback waveform is generated.
 

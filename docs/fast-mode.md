@@ -15,15 +15,17 @@ reference convention in ITU-R F.1487. Both declarations are enlarged by the
 configured margin before rate checks. QAM requires symbol duration
 `T ≥ 2D` and rate `R ≥ 5B`. OFDM also requires carrier spacing greater than
 `B`. If those QAM conditions cannot both hold, the profile must use FSK or be
-rejected. All nonzero-spread QAM/OFDM remains outside the qualified operating
-set until a suitable complete receiver path is qualified. Fast Auto may select
-a geometrically compliant FSK mode after the finite-window and computational
-work checks, or reject the configuration. Those checks may narrow this policy
-envelope, but they do not establish success probability. The selected rate
-relations are conservative operating rules, not universal channel limits.
+rejected. IC-7100 SSB can use tracked single-carrier 4-QAM (QPSK) for narrow
+diffuse declarations. Selecting 4-QAM uses 250 symbols/s for HF Typical and
+125 symbols/s for HF Common, half-rate 16,200-bit LDPC and dense public pilots.
+The receiver also checks normalized delay and Doppler, the fixed carrier and
+pulse, the relative clock and the RF offset. With a known SNR it requires at
+least 20 dB in the 2.4 kHz reference band. OFDM continues to require zero
+spread. Auto checks two-tone FSK first for its decision margin, then wider
+four-tone FSK and finally tracked SSB QPSK if neither FSK mode fits.
 
-The current FSK catalog has four- and two-tone modes, both at 31.25 symbols/s,
-with tone spacing of 31.25 Hz and 62.5 Hz respectively. FSK requires
+The current FSK catalog has four- and two-tone modes at 31.25 symbols/s with
+125 Hz and 62.5 Hz spacing, respectively. FSK requires
 `R ≤ 31.25`, symbol duration greater than `D`, and tone spacing greater than
 `B`, after margin. A configuration that fails the finite-window compatibility
 or bounded-work checks is rejected. The FSK literature shows why these are
@@ -47,8 +49,12 @@ Completion still requires scored quiet symbols.
 
 The 40-second FSK startup uses the lowest tone in its selected catalog mode
 for bounded front-end settling, followed by its short bracketed multitone
-synchronization word. QAM
-single-carrier sends repeated in-band training and fits a fixed recent suffix.
+synchronization word. Single-carrier QAM sends repeated in-band training.
+Tracked SSB fits timing from short windows distributed over the marker and
+verifies against other windows. It interpolates complex gain between adjacent
+public pilot words. Two verified local pilots can restore data tracking at
+the scheduled ordinal. Verified pilots can veto physical quiet while the
+independent public search still has to score absence.
 OFDM sends independent known blocks while keeping its acquisition fit bounded.
 These are local waveform choices, not a receiver assumption that the signal
 began at capture time zero.
@@ -79,17 +85,16 @@ threshold. Their different scopes and complexity tradeoffs are retained in the
 [Ji and Wu (2026)](https://doi.org/10.3390/s26051640),
 [Xia (2025)](https://doi.org/10.1016/j.jiixd.2025.02.002).
 
-The latest FSK holdout covers one simulated stratum only: 48 kHz SSB audio,
-two-tone FSK, 20 dB Expected SNR in the 2.4 kHz reference band, 100 ppm nominal
-crystal error and zero separate RF shift. Both the 0.5 Hz / 1 ms and
-1 Hz / 2 ms holdouts recovered the exact authenticated source and scored
-physical quiet in 29 of 29 trials. Each has a one-sided 95% exact-binomial
-lower bound of 90.19%. These cases leave practical sensitivity,
-physical-device performance, other profiles and real-time capacity
-unqualified. Under the same crystal and RF settings,
-HF Worst (30 Hz / 7 ms) is rejected by the finite-Gram admission check before
-waveform generation; neither catalog FSK mode passes that geometry. See the
-[30 November validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
+The named 48 kHz SSB holdouts use 20 dB in 2.4 kHz, nominal 100 ppm crystal
+error and zero separate RF shift. Two-tone FSK and tracked QPSK each recovered
+the authenticated source and scored physical quiet in 29 of 29 trials for
+both HF Typical and HF Common. Four-tone FSK completed 29 of 29 for HF Common.
+Each measured stratum has a one-sided 95% exact lower bound of 90.19%.
+Practical sensitivity, connected radios and sustained device throughput
+remain unqualified. Both catalog FSK modes fail the finite-Gram admission
+check at HF Worst (30 Hz / 7 ms) under the same crystal and RF settings.
+[QPSK and four-tone validation](validation.md#fast-tracked-ssb-qpsk-and-radio-cable-admission--30-november-2026),
+[two-tone validation](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 
 The preserved research currently includes finite-window FSK geometry and
 selected component and simulated service cases. Those do not establish
@@ -217,12 +222,13 @@ twice RMS diffuse Doppler width. These two values do not determine a universal
 maximum symbol rate: actual detector windows, frequency response, oscillator
 search, timing uncertainty, delay guard and channel passband must be included.
 A sparse or two-path simulation success cannot grant admission. The supported
-FSK catalog contains `4-31.25spacing_31.25rate-FSK` and
+FSK catalog contains `4-125spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both use 31.25 symbols/s, so each symbol lasts
 32 ms. Current FSK transmissions also include forty seconds of active settling
 on the lowest catalog tone and the short public synchronization word, as
-described in the operating bounds above. The 0.4 ms transition ramp retains
-the former fraction of one eightieth of a symbol. The new catalog reflects the processing cost and
+described in the operating bounds above. The carrier has constant amplitude
+and continuous phase across adjacent active tones. The 0.4 ms ramp applies
+at edges next to OFF intervals. The catalog reflects the processing cost and
 coherent-SNR tradeoffs of the retired geometries. Shared preflight
 calculates finite-window energy against the configured diffuse delay/Doppler
 bounds and oscillator/timing assumptions; it is an engineering configuration
@@ -469,14 +475,14 @@ oscillator, spread and selective-AM effects into the waveform before physical
 playback and capture. Idle receive-only monitoring in Live loopback mode remains
 clean, like ordinary Live. The complete source is prepared and its encoded
 airtime checked before audio opens.
-The test uses the selected TX volume. FSK loopback first preflights the exact
-compressed source asynchronously and cancellably before opening audio, then
-uses a 1,200-second cap and an actual-source duration estimate. Current non-FSK
-formats retain the **75-second audio** and **110-second elapsed-time** maxima,
-including source preparation. Pure duration-budget checks pass; GUI runtime
-verification remains pending. Capture must start within **5 seconds**. A source/profile
-combination exceeding the audio budget is rejected, never truncated or replaced
-with a fixture. After the complete emitted source and its canonical quiet tail,
+The test uses the selected TX volume. Loopback preflights the exact compressed
+source asynchronously and cancellably before opening audio. All formats use a
+1,200-second hard cap. The audio budget is derived from the prepared source,
+capture preroll, clock correction, channel and filter tails, and completion
+grace. Its wall budget includes source preparation. Capture must start within
+**5 seconds**. A source/profile combination exceeding the audio budget is
+rejected, never truncated or replaced with a fixture. After the complete emitted
+source and its canonical quiet tail,
 the receiver has up to **2 seconds of captured audio** to establish physical
 completion. This is a failure deadline, not a synthetic completion signal.
 Playback continues with silence while the receiver finishes, avoiding an audio

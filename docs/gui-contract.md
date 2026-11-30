@@ -136,6 +136,12 @@ Live audio or idle loopback monitoring, and they do not qualify reception. See
 waveform and profile declarations are validated by the same profile-specific
 bounds.
 
+The shared Modulation / QAM selector includes the currently admitted 2-FSK and
+4-FSK modes. The short Speakers / mic profile defaults to −6 dB expected SNR,
+below the Fast FSK supported-service floor. To choose FSK there, select 13 dB
+Expected SNR first, or explicitly select Manual to clear that numeric
+assumption. Manual does not claim or measure a received signal level.
+
 Profile and waveform changes revalidate the retained receiver declarations.
 Invalid receiver declarations keep their fields editable but block new listening,
 transmission, Simulation, and loopback start in every mode. Separately, invalid
@@ -160,9 +166,12 @@ loopback path into the native Fast receiver. Transmit power, path loss and noise
 apply only to software Simulation; they are disabled and retained in Live
 loopback mode. Oscillator, spread and selective-AM effects remain available as
 synthetic waveform stress before playback. Playback uses the selected TX volume,
-with no mixer change or automatic level adjustment. The test retains its
-75-second audio and 110-second overall elapsed maxima, including source
-preparation. Capture must begin within 5 seconds. After the complete source and
+with no mixer change or automatic level adjustment. The test derives audio and
+elapsed-time limits from the complete selected source, waveform, declared clock
+and channel tails, and receiver guards, with a maximum of 1,200 seconds for
+each. The elapsed-time limit includes source preparation. Oversized
+source/profile combinations are rejected before audio without truncation or a
+substitute source. Capture must begin within 5 seconds. After the complete source and
 canonical quiet tail are produced, up to 2 seconds of captured audio are allowed
 for receiver completion; this grace can declare failure only and cannot
 manufacture successful completion. Silence continues while the receiver

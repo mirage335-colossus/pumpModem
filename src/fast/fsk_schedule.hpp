@@ -83,8 +83,10 @@ private:
 };
 
 // Canonical ON/OFF envelope at an actual sample inside one symbol. The offset
-// must be in [0,symbol_sample_count). Timing projectors use this same function;
-// there is no frequency-transition ramp between adjacent ON symbols.
+// must be in [0,symbol_sample_count). Analytic FSK keeps a constant envelope
+// and continuous phase through active-tone changes. Only ON/OFF edges ramp;
+// frequency changes between adjacent ON symbols do not reduce amplitude.
+// Timing projectors use this same function.
 double amplitude_envelope(const Schedule::Position&,std::uint64_t sample_offset,
     std::uint64_t symbol_sample_count,std::uint32_t sample_rate);
 

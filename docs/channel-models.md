@@ -52,20 +52,24 @@ spread is treated as diffuse. Use D for maximum differential-delay support and
 B = 2σ for diffuse Doppler width; these values alone do not specify an
 arbitrary power-delay profile or Doppler spectrum. A sparse or two-path simulation pass cannot grant admission. The shared
 finite-window calculation and native FSK detector implement configuration
-admission. The current FSK catalog is limited to the 4-tone, 31.25 Hz spacing
-and 2-tone, 62.5 Hz spacing modes, both at 31.25 symbols/s. Auto may select
+admission. The four-tone mode uses 125 Hz spacing and the two-tone mode uses
+62.5 Hz spacing. Both operate at 31.25 symbols/s. Auto may select
 only a mode that passes the configured spread, finite-window/work and known
 signal-level checks; otherwise it rejects the configuration. The current
 FSK C/N0 screen is an engineering admission boundary, not a demonstrated
 sensitivity threshold. A manual waveform edit switches the selector to Manual
 but retains the last numeric assumption for admission; explicitly selecting
 Manual in the Expected SNR control clears it. Actual live C/N0 remains unknown
-unless measured. Additional current-mode FSK measurements remain under
-diagnosis; the holdout below supports only its named simulated stratum. See the
-[validation record](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026).
+unless measured. The SSB holdouts cover their named Gaussian model strata.
+[Tracked QPSK and four-tone FSK validation](validation.md#fast-tracked-ssb-qpsk-and-radio-cable-admission--30-november-2026),
+[two-tone FSK validation](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 
 Fast uses one coherent path for single-carrier QAM reception, with bounded
-training-based synchronization and tracking. Active public training lasts at
+training-based synchronization and tracking. Narrow SSB QPSK tracks changing
+complex gain in short public pilot windows. The remaining spread-enabled
+routes use FSK. [Declared bounds](fast-snr-presets.md#current-diffuse-channel-rule).
+
+Active public training lasts at
 least 3 seconds for Speakers / mic · short, 20 seconds for other clean profiles,
 and 40 seconds for FSK or a selected adverse spread/selective-AM condition.
 FSK spends its forty-second startup on its lowest catalog tone for front-end
@@ -176,11 +180,11 @@ ordinary Live use clean input. Playback uses the selected TX
 volume and does not change the system mixer or apply an automatic gain change.
 The selected nonempty Console text or file is preflighted before audio opens;
 it is neither truncated nor replaced by a fixture. Capture must start within
-5 seconds. FSK loopback preflights the exact compressed source asynchronously and
-cancellably before opening audio, then uses a 1,200-second cap with an
-actual-source duration estimate. Current non-FSK formats retain the
-75-second audio and 110-second elapsed caps. Pure duration-budget checks pass;
-GUI runtime verification remains pending. After the full emitted source and canonical quiet tail, at
+5 seconds. Loopback preflights the exact compressed source asynchronously and
+cancellably before opening audio. All formats use a 1,200-second hard cap. The
+audio budget is derived from the prepared source plus capture preroll, clock
+correction, channel and filter tails, and completion grace. Its wall budget
+includes source preparation. After the full emitted source and canonical quiet tail, at
 most 2 seconds of captured samples are allowed for receiver completion. This
 grace can only report failure; it cannot synthesize physical completion.
 Silence is maintained during this wait to avoid waiting indefinitely for audio
@@ -206,10 +210,10 @@ required frequency range, available sampled band and oscillator/channel
 allowances, and blocks listening and transmission in every mode while leaving
 fields editable. Invalid injected test effects disable Simulation and explicit
 loopback, but not ordinary Live. Earlier 231-baud and 1,000-baud acoustic QAM
-Gaussian-ray trials, including their passes and failures, are historical
-experiments only. They do not establish admission under the current diffuse
-rule and must not be used to select or test QAM with nonzero spread. Their
-original geometries and limits remain in the [scoped acoustic results](fast-acoustic-short.md#earlier-validation-evidence)
+Gaussian-ray trials, including their passes and failures, are historical.
+Current spread-QPSK admission applies to the tracked narrow SSB geometry.
+The original acoustic geometries and limits remain in the
+[scoped acoustic results](fast-acoustic-short.md#earlier-validation-evidence)
 and [validation record](validation.md).
 See [Fast mode](fast-mode.md#fast-simulation) for the test workflow and limits.
 

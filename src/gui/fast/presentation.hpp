@@ -6,6 +6,8 @@
 #include <cmath>
 #include <numeric>
 #include <optional>
+#include <iomanip>
+#include <sstream>
 
 namespace datapump::gui::fast_ui {
 // Steady modem payload rate: local fixed source geometry divided by physical
@@ -18,6 +20,13 @@ inline double expected_modem_bitrate(const fast::Profile& p,bool encrypted) {
     const double bytes=fast::capacity_source_bytes_per_cycle(p,encrypted);
     const auto samples=fast::transmission_samples(p,period*2)-fast::transmission_samples(p,period);
     return samples?bytes*8.*cycles*p.sample_rate/samples:0.;
+}
+inline std::string expected_modem_rate_label(double bits_per_second) {
+    std::ostringstream out;
+    out<<std::fixed<<std::setprecision(bits_per_second<10.?2:1);
+    if(bits_per_second<1000.)out<<bits_per_second<<" bit/s";
+    else out<<std::setprecision(2)<<bits_per_second/1000.<<" kbit/s";
+    return out.str();
 }
 inline bool fresh_input(const fast::Diagnostics& d,fast::Telemetry::Clock::time_point now) {
     return !d.transmitting && d.waveform_count && d.captured_at!=fast::Telemetry::Clock::time_point{} &&

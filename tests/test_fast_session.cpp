@@ -17,6 +17,7 @@
 #include <limits>
 #include <mutex>
 #include <numbers>
+#include <random>
 #include <thread>
 
 using namespace datapump;
@@ -441,6 +442,42 @@ void cable_transport_bounds() {
               "Playback failure after source EOF fabricated receiver completion or leaked audio workers");
     }
 }
+void radio_cable_admission() {
+    Bytes payload(100'000);
+    std::mt19937 rng(0x7100cab1);
+    for(auto& byte:payload)byte=static_cast<std::uint8_t>(rng());
+
+    for(const auto channel:{fast::Channel::fm,fast::Channel::ssb}) {
+        const auto path=std::filesystem::temp_directory_path()/(
+            "datapump-fast-radio-budget-"+std::to_string(static_cast<unsigned>(channel))+"-"+
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
+        {std::ofstream file(path,std::ios::binary);file.write(
+            reinterpret_cast<const char*>(payload.data()),static_cast<std::streamsize>(payload.size()));}
+        struct Remove {std::filesystem::path path;~Remove(){std::error_code error;std::filesystem::remove(path,error);}} cleanup{path};
+
+        fast::Settings settings;settings.device="fixture";settings.profile=fast::capacity_profile(channel);
+        fast::Session session;session.configure(settings);
+        fixture::reset({},true);
+        const auto opened_before=fixture::opened.load();
+        const auto played_before=fixture::played.load();
+        session.test_loopback_file(fast::SimulationSettings{},path);
+        await([&]{return fixture::opened>opened_before||!session.active();},
+              "Long radio cable source failed before opening capture");
+        const auto admitted=session.poll();
+        const auto active_seconds=admitted.estimated_seconds-
+            static_cast<double>(fast::end_silence_samples(settings.profile))/settings.profile.sample_rate;
+        const bool within_budget=admitted.loopback_audio_limit_seconds>=admitted.estimated_seconds&&
+            admitted.loopback_audio_limit_seconds<=1200.&&admitted.loopback_wall_limit_seconds>admitted.estimated_seconds&&
+            admitted.loopback_wall_limit_seconds<=1200.;
+        session.cancel();
+        await_cable([&]{return !session.active();},"Long radio cable preflight cancellation did not join");
+        const auto cancelled=session.poll();
+        check(fixture::opened>opened_before&&fixture::played==played_before&&active_seconds>=75.&&within_budget&&
+              cancelled.cancelled&&!cancelled.complete&&!cancelled.physical_complete&&!cancelled.file,
+              "Long FM/SSB cable source did not pass its derived budget or cancel before playback");
+        session.close();
+    }
+}
 void cable_test() {
     fast::Settings settings;
     settings.device="fixture";
@@ -557,7 +594,7 @@ void cable_test() {
           "Fast cable output error was lost or completed the transfer");
 
     settings.profile=fast::capacity_profile(fast::Channel::wire);
-    settings.profile.constellation=4;settings.profile.symbol_rate=64;
+    settings.profile.constellation=4;settings.profile.symbol_rate=12000;settings.profile.carrier_hz=10000;
     session.configure(settings);
     fixture::reset();
     const auto before=fixture::opened.load();
@@ -566,19 +603,26 @@ void cable_test() {
     try {session.test_loopback_text(channel,std::string(fast::text_byte_limit+1,'x'));}catch(const Error&){oversize_refused=true;}
     check(empty_refused&&oversize_refused&&!session.active()&&fixture::opened==before,
           "Fast cable test opened audio or truncated invalid selected text");
-    session.test_loopback_text(channel,draft);
+    const auto source_estimate=fast::estimate_xz_transmission(settings.profile,settings.key.has_value(),
+        fast::byte_source(Bytes(draft.begin(),draft.end())));
+    auto short_local_budget=fast::loopback_budget(settings.profile,channel,source_estimate);
+    short_local_budget.audio_limit_samples=1;
+    session.test_loopback_text(channel,draft,short_local_budget);
     await([&]{return !session.active();},"Oversized Fast cable test was not rejected");
     const auto limited=session.poll();
-    check(!limited.complete&&limited.error.find("75-second")!=std::string::npos&&fixture::opened==before,
-          "Fast cable test opened audio for a profile outside its local time bound");
+    check(!limited.complete&&limited.error.find("preflight loopback audio budget")!=std::string::npos&&fixture::opened==before,
+          "Fast cable test opened audio beyond its caller's finite local budget");
     cable_display_during_receiver_work();
     cable_transport_bounds();
+    radio_cable_admission();
 }
 int main(int argc,char** argv) try {
     if(argc==1) {
         fast_cancel();text_audio_roundtrip();damaged_cycle_continues();
-    } else if(argc!=2 || std::string_view(argv[1])!="--cable")return 2;
-    cable_test();
+        cable_test();
+    } else if(argc==2&&std::string_view(argv[1])=="--cable")cable_test();
+    else if(argc==2&&std::string_view(argv[1])=="--radio-cable-admission")radio_cable_admission();
+    else return 2;
     std::cout<<"Fast Session checks passed\n";
     return 0;
 } catch(const std::exception& e) {

@@ -71,9 +71,12 @@ disabled and retained in Live loopback mode. Selected waveform impairments
 remain before playback, and the physical captured samples feed the receiver
 and plots. Playback uses the selected TX volume, with no mixer change or
 automatic level adjustment. Capture starts before playback using the normal
-shared-audio handoff. The test allows at most 75 seconds of audio and 110
-seconds elapsed overall, including source preparation. Capture must start
-within 5 seconds. After the full source and canonical quiet tail, up to 2
+shared-audio handoff. The test derives audio and elapsed-time limits from the
+complete selected source, waveform, declared clock and channel tails, and
+receiver guards, with a maximum of 1,200 seconds for each. The elapsed-time
+limit includes source preparation. Oversized source/profile combinations are
+rejected before audio without truncation or a substitute source. Capture must
+start within 5 seconds. After the full source and canonical quiet tail, up to 2
 seconds of captured audio are allowed for receiver completion; this grace can
 declare failure only and cannot manufacture completion. Playback continues
 with silence while reception finishes, avoiding an audio-server drain wait.

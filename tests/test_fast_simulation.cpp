@@ -420,13 +420,30 @@ void measured_clock_and_shift() {
             "Fast clock/shift error was not realized at the predicted audio frequency");
 }
 
-void encrypted_session() {
+void encrypted_session(bool spread = false) {
     Settings settings;
     settings.profile = profile(Channel::ssb);
     settings.device.clear();
     settings.key = fast_test::key(Bytes(32, 0x64));
     settings.simulation.emplace();
     settings.simulation->seed = 702;
+    if (spread) {
+        auto& channel = *settings.simulation;
+        channel.seed = 417;
+        channel.delay_ms = 1.;
+        channel.doppler_hz = .5;
+        channel.baseband_ppm = 100.;
+        channel.baseband_phase_rad_sqrt_s = .5 * std::numbers::pi / 180.;
+        channel.transmit_watts = 1.;
+        channel.path_loss_db = 149.99788758288;
+        channel.noise_dbm_hz = -173.8;
+        settings.expected_snr_db = 20.;
+        const auto selected = spread_qpsk_profile(Channel::ssb, channel_assumptions(channel));
+        require(selected && selected->symbol_rate == 250., "Fast simulation could not select tracked SSB QPSK");
+        settings.profile = *selected;
+        // Verify Session config adds actual training for injected spread.
+        settings.profile.extended_training = false;
+    }
     Session session;
     session.configure(settings);
     const std::string message = "Encrypted Fast simulation\nExact bytes";
@@ -446,6 +463,12 @@ void encrypted_session() {
             *result.physical_completion_input_tick >= *result.simulation->quiet_start_sample+6ULL*settings.profile.sample_rate,
             "Fast simulated receive did not observe six seconds of quiet through the modeled receiver");
     require(std::ranges::equal(result.file->bytes(), message), "Fast simulation changed the authenticated text");
+    if (spread) {
+        auto effective = settings.profile;
+        effective.extended_training = true;
+        require(result.simulation->source_samples >= transmission_samples(effective, 2*cycle_intervals(effective)),
+            "Fast simulation omitted extended training for injected spread");
+    }
 }
 
 void cancel_simulation() {
@@ -621,6 +644,7 @@ int main() try {
     continuous_noise_and_oscillators();
     measured_clock_and_shift();
     encrypted_session();
+    encrypted_session(true);
     cancel_simulation();
     compact_fading_rejection();
     public_receiver_dispatch();
