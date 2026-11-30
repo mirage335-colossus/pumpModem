@@ -24,7 +24,7 @@ Fast Modem needs some new rules.
 
 - In all cases in which the dropdown for expected spread, etc (eg. frequency selective amplitude modulation) is set to anything other than none, 0, etc - if deleterious conditions are expected - then:
   - At least 40seconds must be transmitted before data.
-  - Either a QAM constellation meeting these rules or an FSK constellation meeting these rules must be used.
+  - Only QAM constellation meeting these rules or FSK constellations meeting these rules may be used.
   - QAM rate must be at least 2x slower than the delay spread.
   - QAM rate must be 5x faster than the doppler spread.
   - If these QAM rate limits cannot both easily be satisfied than an FSK constellation must be used.
