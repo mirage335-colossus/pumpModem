@@ -1,5 +1,5 @@
-#include "../../src/fast/cable_loopback.hpp"
-#include "../../src/fast/receive_pcm_queue.hpp"
+#include "fast/cable_loopback.hpp"
+#include "fast/receive_pcm_queue.hpp"
 #include <array>
 #include <atomic>
 #include <chrono>

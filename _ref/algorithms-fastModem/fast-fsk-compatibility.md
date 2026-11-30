@@ -1059,9 +1059,11 @@ native archive
 `d0d3f175c349aa267c4d3671138c3617719bc41ee3ed4ac40b131197a7aaf9f7`,
 and appraisal executable
 `25e529e0a26c9b8b308008ec08ab8d57e3bde956e46827361cb0a78a95feae7e`.
-The retained source is
+The original source was
 `_appraisal/algorithms-fastModem/fast_fsk_modem_contract.cpp`, invoked as
 `build/dev/test_fast_fsk_modem_contract --case 3 --tail=zero`.
+The maintained [roundtrip regression](../../tests/test_fast_fsk_modem_contract.cpp)
+now lives under `tests/`.
 This raw physical-interval control does not qualify source-codec integrity,
 diffuse reception, nonzero-clock/phase reception, noisy completion, sensitivity,
 dropout recovery or complete-receiver CPU ceilings.

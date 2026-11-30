@@ -1,4 +1,4 @@
-#include "../../tests/fast_test_key.hpp"
+#include "fast_test_key.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/simulation.hpp"

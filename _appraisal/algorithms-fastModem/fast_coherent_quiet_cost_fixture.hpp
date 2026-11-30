@@ -1,6 +1,6 @@
 #pragma once
 
-#include "fast/coherent_quiet.hpp"
+#include "../../tests/fast_coherent_quiet_fixture.hpp"
 
 #include <openssl/evp.h>
 
@@ -22,67 +22,10 @@
 
 namespace datapump::fast::appraisal {
 
-// One shared component input, not waveform generation or matched filtering.
-// The seed431 generator and geometry are extracted unchanged from the original
-// bounded quiet-helper cost probe. Hashes bind the actual generated doubles;
-// libm or arithmetic differences must not masquerade as identical inputs.
-struct FastCoherentQuietCostFixture {
-    static constexpr std::uint64_t seed = 431;
-    static constexpr double processing_hz = 48000.;
-    static constexpr double baud = 18000. / 1.02;
-    static constexpr double period = 2.72;
-    static constexpr double clock_fraction = 300.e-6 / (1. - 300. * .5e-6);
-    static constexpr double tube_seconds = 6.;
-    static constexpr double anchor_halfwidth_symbols = .125;
-
-    std::vector<std::complex<double>> ring = std::vector<std::complex<double>>(16384);
-    std::uint64_t reference = 8192;
-    std::uint64_t past_last = 16384;
-    std::array<detail::CoherentQuietWord, detail::coherent_quiet_words> words{};
-    detail::CoherentQuietCell cell{};
-    detail::CoherentQuietLimits limits{1024, 24};
-
-    detail::CoherentQuietHistory history() const { return {ring, past_last}; }
-};
-
-inline FastCoherentQuietCostFixture make_fast_coherent_quiet_cost_fixture() {
-    using F = FastCoherentQuietCostFixture;
-    using C = std::complex<double>;
-    constexpr double center_halfwidth = F::tube_seconds * F::processing_hz * F::clock_fraction +
-        F::anchor_halfwidth_symbols * F::period;
-    constexpr double cfo_halfwidth = 2. * std::numbers::pi * (9300. * F::clock_fraction) / F::processing_hz;
-
-    F f;
-    f.cell = {-center_halfwidth, center_halfwidth,
-        F::period / (1. + F::clock_fraction), F::period / (1. - F::clock_fraction),
-        -cfo_halfwidth, cfo_halfwidth};
-    // Fixed public mathematical template, not a native pilot/keyed trial.
-    constexpr std::array<C, 4> alphabet{C(1.), C(0., 1.), C(-1.), C(0., -1.)};
-    for (std::size_t w = 0; w < f.words.size(); ++w) {
-        auto& word = f.words[w];
-        word.first_symbol_offset = 110. * w - 392.;
-        word.filter_taps = 21;
-        word.weights.fill({});
-        word.weights[10] = 1.;
-        for (std::size_t k = 0; k < word.count; ++k)
-            word.known[k] = alphabet[(k * k + 3 * k + 1) % alphabet.size()];
-    }
-    std::uint64_t state = F::seed;
-    const auto next = [&]() {
-        auto value = (state += 0x9e3779b97f4a7c15ULL);
-        value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
-        return value ^ (value >> 31);
-    };
-    for (auto& value : f.ring) {
-        const auto u = std::ldexp(static_cast<double>((next() >> 12) + 1), -52);
-        const auto angle = 2. * std::numbers::pi *
-            std::ldexp(static_cast<double>(next() >> 11), -53);
-        const auto magnitude = std::sqrt(-std::log(u));
-        value = std::polar(magnitude, angle);
-    }
-    return f;
-}
+// Keep the existing research API names while sourcing deterministic fixture
+// generation from the standalone test-owned header.
+using FastCoherentQuietCostFixture = datapump::fast::test::FastCoherentQuietCostFixture;
+using datapump::fast::test::make_fast_coherent_quiet_cost_fixture;
 
 struct FastCoherentQuietCostHashes {
     std::string ring_sha256, geometry_sha256, input_sha256;

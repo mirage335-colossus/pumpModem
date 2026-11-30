@@ -691,7 +691,8 @@ literal zero, large finite values, nonfinite input and cancellation; the
 four-lane numerical owner is also exercised. This preserves the native QR
 algorithm, not equality with an independently thresholded SVD.
 
-The isolated compile/run command was:
+The original isolated compile/run command, recorded here with its historical
+source path, was:
 
 ```
 c++ -std=c++20 -O3 -DNDEBUG -ffp-contract=off -fno-fast-math \

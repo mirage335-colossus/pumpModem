@@ -304,12 +304,13 @@ native output itself preserves `diffuse_timing_coverage=unqualified` and
 
 ## Reproduction and acceptance state
 
-The coordinator can register `test_fast_fsk_off_timing_bound`, link the source
-to the existing `datapump_fast` and `datapump` libraries, and add the private
-`src` include directory. The expected command is
+Build this retained calculation through the explicit Fast appraisal entry
+point, which links the canonical `datapump_fast` and `datapump` libraries and
+adds the private `src` include directory. The expected commands are
 
 ```
-build/dev/test_fast_fsk_off_timing_bound
+./_appraisal/algorithms-fastModem/build.sh build test_fast_fsk_off_timing_bound
+build/fast-appraisal/test_fast_fsk_off_timing_bound
 ```
 
 At author handoff the C++20 syntax check passed. Independent source/math review

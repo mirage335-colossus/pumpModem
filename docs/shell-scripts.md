@@ -16,6 +16,7 @@ and hosted-runner behavior is outside the local build-wrapper portability checks
 | Script | Purpose | Interpreter and external tools |
 | --- | --- | --- |
 | [`build.sh`](../build.sh) | Select the build profile, configure/build, run test groups and verify local packages | Bourne/Dash `/bin/sh`; CMake, CTest, `dirname`, `printf`, shell builtin physical `pwd`; `sed`/`cut`/`expr` for compiler/cache/SDK options; optional Python for capacity detection or browser package verification |
+| [`_appraisal/algorithms-fastModem/build.sh`](../_appraisal/algorithms-fastModem/build.sh) | Configure and build selected Fast research appraisals against the canonical native libraries | POSIX `/bin/sh`; repository `build.sh`, CMake, `sed`; optional Python for build-capacity selection |
 | [`tools/ci-apt.sh`](../tools/ci-apt.sh) | Signed distribution mirror configuration and bounded APT fetch recovery | Modern POSIX `/bin/sh`, unchanged; Debian/Ubuntu APT, dpkg, coreutils, sed and grep |
 | [`tools/install-release-cmake.sh`](../tools/install-release-cmake.sh) | Explicit CI installation of the pinned release CMake tool | Modern POSIX `/bin/sh`, unchanged; Linux, curl, SHA-256 tools, tar, coreutils and `mktemp` |
 | [`tools/diagnose-linux-rev-graphics.sh`](../tools/diagnose-linux-rev-graphics.sh) | Bounded capture of Linux Rev graphics/loader diagnostics; already compatible and unchanged | Bourne/Dash `/bin/sh`; Linux `timeout`, `glxinfo`, `readelf`, Python 3 and an existing application package |

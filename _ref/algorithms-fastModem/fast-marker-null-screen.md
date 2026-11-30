@@ -296,7 +296,7 @@ executable SHA-256:
 
 The coordinator next assigned an actual operating-path discriminator, separate
 from the oracle component screen. Its new source is
-[`fast_quiet_continuation_contract.cpp`](../../_appraisal/algorithms-fastModem/fast_quiet_continuation_contract.cpp).
+[`test_fast_quiet_continuation_contract.cpp`](../../tests/test_fast_quiet_continuation_contract.cpp).
 It uses canonical native `Receiver`, production codec/`Transmitter`, actual
 acquisition/model selection, and an uncompressed fixed 1024-byte source. No
 synthetic acquisition lock, atom list or 0.001 regularization prior enters this

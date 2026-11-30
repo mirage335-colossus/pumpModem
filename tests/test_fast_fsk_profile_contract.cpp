@@ -1,5 +1,5 @@
-#include "../../tests/fast_test_key.hpp"
-#include "../../src/fast/fsk_schedule.hpp"
+#include "fast_test_key.hpp"
+#include "fast/fsk_schedule.hpp"
 #include "datapump/fast/codec.hpp"
 #include <algorithm>
 #include <array>

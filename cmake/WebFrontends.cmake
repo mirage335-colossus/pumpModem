@@ -105,7 +105,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_host_audio PRIVATE datapump_host_audio datapump)
   add_test(NAME host_audio COMMAND test_host_audio)
   add_executable(test_fast_native_capture_host_contract
-    _appraisal/algorithms-fastModem/fast_native_capture_host_contract.cpp)
+    tests/test_fast_native_capture_host_contract.cpp)
   target_include_directories(test_fast_native_capture_host_contract PRIVATE src)
   target_link_libraries(test_fast_native_capture_host_contract PRIVATE
     datapump_host_audio datapump Threads::Threads)

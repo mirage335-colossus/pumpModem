@@ -315,7 +315,7 @@ capture FIFO headroom must be verified at high symbol rates and noisy thresholds
 
 ## Verification
 
-The [first-source contract test](../_appraisal/algorithms-fastModem/fast_source_bootstrap_contract.cpp)
+The [first-source contract test](../tests/test_fast_source_bootstrap_contract.cpp)
 checks the revised short family at rates 1/2, 2/3 and 3/4, depths one and two,
 in public and keyed modes. It covers empty/exact-boundary sources, independent
 public byte layout and SHA-256 input, first-cycle-zero validated feedback,

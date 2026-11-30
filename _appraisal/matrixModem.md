@@ -181,8 +181,8 @@ Both transmitter and receiver must be designed to maximize computational ceiling
   - Shift
   - Doppler
 
-  - FSK spacing (eg. 6.25Hz)
-  - FSK tone rate (eg. 6.25 tones/s)
+  - FSK spacing (eg. 6.25Hz, 31.25Hz)
+  - FSK tone rate (eg. 6.25 tones/s, 31.25 tones/s)
 
   - Total bandwidth (eg. 2.2kHz)
 

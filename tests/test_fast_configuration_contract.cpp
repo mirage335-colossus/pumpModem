@@ -3,7 +3,7 @@
 #include "datapump/fast/simulation.hpp"
 #include "datapump/fast/file_transfer.hpp"
 #include "datapump/tuning.hpp"
-#include "../../src/fast/fsk_compatibility.hpp"
+#include "fast/fsk_compatibility.hpp"
 
 #include <algorithm>
 #include <array>

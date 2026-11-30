@@ -180,12 +180,17 @@ cannot reset timing precision or grant physical quiet credit.
 
 ## Reproduction and current validation
 
-The coordinator can register `test_fast_fsk_timing_model_bound`, link it to
-`datapump_fast` and `datapump`, and add the private `src` include directory.
-Running `--analytic-only` prints only the inexpensive ideal table. Running
-without arguments additionally asks the current canonical preflight for the
-two native geometries. This is a retained significant theoretical calculation;
-its source, formulas and eventual numerical output are research material.
+Build this retained calculation through the explicit Fast appraisal entry
+point, which links the canonical `datapump_fast` and `datapump` libraries and
+adds the private `src` include directory. Running `--analytic-only` prints only
+the inexpensive ideal table. Running without arguments additionally asks the
+current canonical preflight for the two native geometries. Its source, formulas
+and numerical output remain research material.
+
+```sh
+./_appraisal/algorithms-fastModem/build.sh build test_fast_fsk_timing_model_bound
+build/fast-appraisal/test_fast_fsk_timing_model_bound --analytic-only
+```
 
 At source handoff, only the author's C++20 syntax check had executed. The
 coordinator subsequently built the registered target with GCC 14.2.0 in Release

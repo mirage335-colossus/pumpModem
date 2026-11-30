@@ -15,7 +15,7 @@ template<class... Rest> void capture(const std::vector<Complex>& unknown,const s
 }
 }
 #define DATAPUMP_FAST_APPRAISAL_MARKER_MATRICES(...) component_appraisal::capture(__VA_ARGS__)
-#include "../../src/fast/ssb_local_fir.cpp"
+#include "../src/fast/ssb_local_fir.cpp"
 #undef DATAPUMP_FAST_APPRAISAL_MARKER_MATRICES
 #include "datapump/fast/preset.hpp"
 #include <chrono>

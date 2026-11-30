@@ -501,14 +501,35 @@ not modem benchmarks.
 ### Fast modem
 
 Normal Fast tests assure functionality across supported configurations, using
-explicit fixtures where needed. Configuration admission and rejection checks
-may validate declarations before generating channel samples. Dedicated
-performance testing for Doppler/delay spread, selective AM, modulation versus
-spread, or high-fidelity channel qualification requires an explicit user
-request. The standalone
-`test_fast_fsk_compatibility` executable is an appraisal and is not part of
-default CTest groups. Its no-argument run sweeps FSK modes against spread
-levels, so build and run it only after that explicit request.
+explicit fixtures where needed. Maintained checks are sourced from `tests/` and
+run through the normal group:
+
+```sh
+./build.sh test fast
+```
+
+Scientific calculations, receiver appraisals, and compatibility sweeps are kept
+in `_appraisal/algorithms-fastModem/`. They are configured separately against
+the canonical native libraries, so the normal application and test configuration
+does not require either research directory. Use the appraisal entry point to
+configure its dedicated build tree or build a selected target:
+
+```sh
+./_appraisal/algorithms-fastModem/build.sh configure
+./_appraisal/algorithms-fastModem/build.sh build test_fast_fsk_compatibility
+```
+
+Set `FAST_APPRAISAL_BUILD_DIR` to select another dedicated output directory.
+The `fast_quiet_joint_rank` and `fast_weak_direction_body` calculators need
+CMake 3.22 or newer and LAPACK with 32-bit integer arguments. The other
+appraisal targets have no LAPACK dependency.
+The FSK compatibility matrix is a research appraisal, not a routine CTest case.
+Build and run it only after an explicit request. Former appraisal CTest checks
+can be selected after building their target, for example with
+`ctest --test-dir build/fast-appraisal -R '^fast_fsk_timing_interval$'`.
+Performance testing for Doppler/delay spread, selective AM, modulation versus
+spread, or high-fidelity channel qualification also requires an explicit user
+request.
 
 ### CI package downloads
 

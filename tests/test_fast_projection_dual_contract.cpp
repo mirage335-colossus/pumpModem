@@ -1,7 +1,7 @@
 // Exact ridge-projector algebra on the production native pulse/Projection.
 // Including the canonical implementation exposes its private numerical helper
 // to this bounded component test; there is no copied receiver implementation.
-#include "../../src/fast/ssb_local_fir.cpp"
+#include "../src/fast/ssb_local_fir.cpp"
 #include <chrono>
 #include <iostream>
 #include <random>
