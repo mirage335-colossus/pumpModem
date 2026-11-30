@@ -20,12 +20,16 @@ experiments for their original geometries. Current short-acoustic QAM and
 OFDM require zero spread. Injected effects pass the same preflight constraints
 as declared spread.
 
-The catalog contains `4-125spacing_31.25rate-FSK` and
+The catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both use 31.25 symbols/s, giving 32 ms per
-symbol with 125 Hz spacing for four tones and 62.5 Hz for two tones.
-In the short acoustic profile, choose
-13 dB Expected SNR before selecting FSK, or select Manual explicitly to clear
-the numeric assumption. These modes use at least 40 seconds of startup.
+symbol, with 31.25 Hz spacing for four tones and 62.5 Hz for two tones. The
+current FSK numeric engineering floor is 40.5 dB-Hz, equivalent to −1.930 dB
+in the 17.5 kHz short-acoustic reference band. The existing 0 dB Expected-SNR
+setting allows either FSK mode; the default −6 dB setting is below the floor
+and known FSK requests at that level must reject. Selecting Manual clears the
+numeric assumption, but actual live C/N0 remains unknown. This floor is not a
+measured sensitivity or a guarantee of reception. Both modes use at least 40
+seconds of startup.
 The catalog reflects processing cost and coherent-SNR
 tradeoffs of the other geometries. The shared finite-window calculation and
 native FSK receiver are implemented. Historical tests passed clean

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -99,6 +100,12 @@ struct FskTimingWhiteEnergyUpper {
 FskTimingWhiteEnergyUpper fsk_timing_simultaneous_white_energy_upper(
     long double sigma2_upper,std::uint64_t sample_count,
     std::uint64_t block_sample_count_upper,long double tail_alpha=.0025L);
+
+// Exact chi-square(2) upper tail for fixed real quadrature subspaces (rank
+// at most 2). The caller counts every predetermined length, frequency and
+// start in the pinned white-Gaussian block, including unqueried choices.
+std::optional<long double> fsk_timing_white_quadrature_upper(long double sigma2_upper,
+    std::uint64_t hypothesis_count_upper,long double tail_alpha);
 
 struct FskTimingScoreCell {
     long double lo=0,hi=0; // Absolute input ticks at the supplied reference.

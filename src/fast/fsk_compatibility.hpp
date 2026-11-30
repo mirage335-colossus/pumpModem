@@ -23,6 +23,7 @@ struct FskReceiveGeometry {
 // A public-geometry engineering certificate. It concerns expected bucket
 // energy under arbitrary diffuse Doppler spectra with the declared second
 // moment. It is neither a BER bound nor permission to score physical absence.
+// Competing energy is the bound for any single wrong-tone projection.
 struct FskCompatibility {
     bool admitted=false;
     std::string reason;
@@ -108,10 +109,10 @@ FskCompatibility fsk_waveform_reference(const Profile& wire,const ChannelAssumpt
 // CPU theorem. Broad30MHz RF searches exceed the supported synchronous class.
 inline constexpr std::uint64_t fsk_initial_work_limit=1ULL<<17;
 inline constexpr std::uint32_t fsk_initial_work_reference_rate=48000;
-// ceil(raw tone-bin/fine-pair count * working Fs /48000), checked in integers.
+// Weight raw tone-bin/fine-pair count by working Fs and public query width.
 // Actual runtime counts use this SAME rule before constructing search plans.
-std::uint64_t fsk_initial_reference_work_units(std::uint64_t raw_tone_bin_pairs,std::uint32_t working_rate);
-void validate_fsk_initial_work(std::uint64_t raw_tone_bin_pairs,std::uint32_t working_rate);
+std::uint64_t fsk_initial_reference_work_units(std::uint64_t raw_tone_bin_pairs,std::uint32_t working_rate,unsigned tones);
+void validate_fsk_initial_work(std::uint64_t raw_tone_bin_pairs,std::uint32_t working_rate,unsigned tones);
 struct FskOperationalWork {
     bool admitted=false;
     std::string reason;

@@ -99,6 +99,37 @@ std::size_t capacity_info_bytes(const Profile& p) {
 }
 std::size_t capacity_data_bytes(const Profile& p) {return (capacity_info_bytes(p)&~std::size_t{1})-2*capacity_parity_symbols(p);}
 std::size_t systematic_bytes(const Profile& p) {return capacity_data_bytes(p);}
+struct CapacityAlignmentPrior {
+    std::size_t first_bit=0;
+    std::array<bool,8> informative{},hard{};
+    bool applied=false;
+};
+CapacityAlignmentPrior impose_capacity_alignment_prior(const Profile& p,unsigned block,std::vector<float>& input) {
+    CapacityAlignmentPrior prior;
+    const auto frame_bytes=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;
+    if((capacity_info_bytes(p)&1U) && block+1==p.interleave_depth) {
+        // The odd concatenated information width has one fixed zero byte
+        // outside the byte-aligned outer RS word. Feed its known value to the
+        // LDPC decoder as strong evidence, then retain the exact post-decode
+        // canonical check below in case a noncanonical codeword was sent.
+        prior.first_bit=(frame_bytes-1)*8;prior.applied=true;
+        for(std::size_t bit=0;bit<8;++bit) {
+            prior.informative[bit]=input[prior.first_bit+bit]!=0;
+            prior.hard[bit]=input[prior.first_bit+bit]>0;
+        }
+        std::fill(input.begin()+static_cast<std::ptrdiff_t>(prior.first_bit),
+                  input.begin()+static_cast<std::ptrdiff_t>(frame_bytes*8),-50.F);
+    }
+    return prior;
+}
+bool changed_from_received(const std::vector<float>& input,const CapacityAlignmentPrior& prior,
+                           std::size_t bit,bool decoded) {
+    if(prior.applied && bit>=prior.first_bit && bit<prior.first_bit+prior.hard.size()) {
+        const auto local=bit-prior.first_bit;
+        return prior.informative[local] && prior.hard[local]!=decoded;
+    }
+    return input[bit]!=0 && ((input[bit]>0)!=decoded);
+}
 std::size_t protected_area_bytes(const Profile& p) {
     return systematic_bytes(p)-(source_bootstrap_framing(p)?32:0);
 }
@@ -257,11 +288,12 @@ Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapsho
             // A failed LDPC syndrome can still leave only a few erroneous symbols.
             // Let the outer RS repair those; the full-cycle digest is mandatory.
             auto input=ldpc::deinterleave(block_soft,p.ldpc_frame_bits);
+            const auto prior=impose_capacity_alignment_prior(p,static_cast<unsigned>(block),input);
             auto result=ldpc::decode(input,p.code_rate,ldpc::default_iterations,p.ldpc_frame_bits);
             ++stats.ldpc_frames;stats.ldpc_iterations+=result.iterations;
             if(!result.converged)++stats.ldpc_failed_frames;
             for(std::size_t bit=0;bit<result.bytes.size()*8;++bit)
-                if(input[bit]!=0 && ((input[bit]>0)!=bool((result.bytes[bit/8]>>(7-bit%8))&1U)))++stats.ldpc_changed_bits;
+                if(changed_from_received(input,prior,bit,bool((result.bytes[bit/8]>>(7-bit%8))&1U)))++stats.ldpc_changed_bits;
             append(decoded,result.bytes);
             execution::checkpoint();
         }
@@ -282,10 +314,11 @@ Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapsho
                     std::vector<float> block_soft(p.ldpc_frame_bits);
                     for(std::size_t column=0;column<p.ldpc_frame_bits;++column)
                         block_soft[column]=wire[column*p.interleave_depth+(block+rotations[column])%p.interleave_depth];
-                    const auto input=ldpc::deinterleave(block_soft,p.ldpc_frame_bits);
+                    auto input=ldpc::deinterleave(block_soft,p.ldpc_frame_bits);
+                    const auto prior=impose_capacity_alignment_prior(p,block,input);
                     frame.result=ldpc::decode(input,p.code_rate,ldpc::default_iterations,p.ldpc_frame_bits);
                     for(std::size_t bit=0;bit<frame.result.bytes.size()*8;++bit)
-                        if(input[bit]!=0 && ((input[bit]>0)!=bool((frame.result.bytes[bit/8]>>(7-bit%8))&1U)))++frame.changed_bits;
+                        if(changed_from_received(input,prior,bit,bool((frame.result.bytes[bit/8]>>(7-bit%8))&1U)))++frame.changed_bits;
                 }catch(...) {frame.error=std::current_exception();}
                 execution::checkpoint();
             }
@@ -309,6 +342,8 @@ Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapsho
         }
     }
     if(decoded.size()%2) {
+        // The known-zero prior repairs ordinary received errors, while this
+        // guard still rejects any decoded noncanonical transmitted codeword.
         if(decoded.back())throw CorruptCycle("Noncanonical capacity LDPC alignment fill");
         decoded.pop_back();
     }

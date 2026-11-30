@@ -239,6 +239,16 @@ FskTimingWhiteEnergyUpper fsk_timing_simultaneous_white_energy_upper(Real sigma2
     result.qualified=true;return result;
 }
 
+std::optional<Real> fsk_timing_white_quadrature_upper(Real sigma2_upper,
+    std::uint64_t hypothesis_count_upper,Real tail_alpha) {
+    Real per_comparison=0,h=0;
+    if(!arithmetic_environment()||!nonnegative(sigma2_upper)||
+       !budget(tail_alpha,1,hypothesis_count_upper,per_comparison,h))return {};
+    const auto bound=multiply_positive(sigma2_upper,multiply_positive(2,h));
+    if(!nonnegative(bound))return {};
+    return bound;
+}
+
 FskTimingWhiteHull fsk_timing_white_hull(std::span<const FskTimingScoreCell> cells,
     unsigned rank,const FskTimingWhiteScale& scale,Real model_gap_energy,
     std::uint64_t reference_tick,Real tail_alpha,std::uint64_t max_decisions,

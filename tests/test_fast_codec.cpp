@@ -61,9 +61,12 @@ Bytes systematic(const Profile& p,std::span<const std::uint8_t> cycle,std::uint6
     }
     out.resize((out.size()&~std::size_t{1})-2*capacity_parity_symbols(p));return out;
 }
-Bytes code_systematic(const Profile& p,std::span<const std::uint8_t> systematic,std::uint64_t cycle_ordinal=1) {
+Bytes code_systematic(const Profile& p,std::span<const std::uint8_t> systematic,std::uint64_t cycle_ordinal=1,
+                      std::uint8_t alignment_fill=0) {
     auto rs=outer_rs::encode(systematic,capacity_parity_symbols(p));
-    const auto k=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;rs.resize(k*p.interleave_depth);Bytes wire(cycle_intervals(p)*physical_interval_bits);
+    const auto k=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;rs.resize(k*p.interleave_depth);
+    if(rs.size()&1U)rs.back()=alignment_fill;
+    Bytes wire(cycle_intervals(p)*physical_interval_bits);
     for(std::size_t block=0;block<p.interleave_depth;++block) {
         const auto bits=ldpc::interleave(ldpc::encode(std::span(rs).subspan(block*k,k),p.code_rate,p.ldpc_frame_bits),p.ldpc_frame_bits);
         for(std::size_t col=0;col<bits.size();++col)
@@ -682,6 +685,70 @@ void small_ldpc_contracts() {
         feed(wrong,wire);wrong.finish(true);check(!wrong.result(),"small LDPC wrong key or mode fails closed");
     }
 }
+void capacity_alignment_fill_recovery() {
+    // The 1,296-bit, 3/4 code has an odd information-byte count per frame.
+    // Three frames therefore leave a fixed zero byte outside the RS word.
+    // Send a deliberately wrong decoded value there in a middle FSK cycle;
+    // the receiver knows the fill value and must still verify this and later
+    // cycles without relaxing source integrity or physical completion.
+    auto p=capacity_profile(Channel::acoustic_short);p.constellation=4;
+    p.ldpc_frame_bits=1296;p.code_rate=CodeRate::three_quarters;p.interleave_depth=3;
+    const auto capacity=capacity_source_bytes_per_cycle(p,false);
+    Bytes source(capacity*2+7);
+    for(std::size_t i=0;i<source.size();++i)source[i]=static_cast<std::uint8_t>(i*73U+11U);
+    source.back()=0;
+    const auto canonical=transmit(p,std::nullopt,source);
+    const auto width=cycle_intervals(p)*physical_interval_bits;
+    auto wire=canonical;
+    const auto frame_bytes=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;
+    std::size_t first_fill_position=0;
+    for(std::size_t bit=(frame_bytes-1)*8;bit<frame_bytes*8;++bit) {
+        std::size_t column=0;
+        while(column<p.ldpc_frame_bits && ldpc::interleave_index(column,p.ldpc_frame_bits)!=bit)++column;
+        check(column<p.ldpc_frame_bits,"alignment fill maps to transmitted LDPC position");
+        const auto at=width+column*p.interleave_depth+
+            (p.interleave_depth-1+fast::testing::capacity_interleave_rotation(p,column))%p.interleave_depth;
+        if(!first_fill_position)first_fill_position=at;
+        wire[at]^=1U;
+    }
+
+    StreamDecoder rx(p,std::nullopt);feed(rx,wire);
+    check(rx.snapshot().coding_cycles==wire.size()/width && !rx.snapshot().failed_cycles,
+        "fixed LDPC alignment fill is recovered as known zero and later FSK cycles decode");
+    rx.finish(true);
+    check(rx.snapshot().complete && rx.result() &&
+          Bytes(rx.result()->bytes().begin(),rx.result()->bytes().end())==source,
+        "alignment fill recovery preserves checksum and physical-end requirements");
+
+    StreamDecoder nonfinite(p,std::nullopt);
+    std::array<float,physical_interval_bits> evidence{};
+    for(std::size_t at=0;at<canonical.size();at+=physical_interval_bits) {
+        for(std::size_t i=0;i<evidence.size();++i)evidence[i]=canonical[at+i]?12.F:-12.F;
+        if(first_fill_position>=at && first_fill_position<at+evidence.size())
+            evidence[first_fill_position-at]=std::numeric_limits<float>::quiet_NaN();
+        nonfinite.push_interval(evidence);
+    }
+    check(nonfinite.snapshot().failed && nonfinite.snapshot().decoding_stopped &&
+          nonfinite.snapshot().status=="Non-finite fast soft evidence",
+        "known-zero alignment evidence cannot mask non-finite received LLRs");
+
+    // A parity-consistent alternate LDPC word carrying nonzero alignment must
+    // either be rejected, or reconstruct the exact canonical source under the
+    // fixed-zero prior and pass the independent full-source checksum.
+    auto malformed=canonical;
+    const auto middle=systematic(p,std::span(canonical).subspan(width,width),1);
+    const auto alternate=code_systematic(p,middle,1,0x80);
+    std::copy(alternate.begin(),alternate.end(),malformed.begin()+static_cast<std::ptrdiff_t>(width));
+    StreamDecoder alternate_rx(p,std::nullopt);feed(alternate_rx,malformed);alternate_rx.finish(true);
+    const auto alternate_result=alternate_rx.result();
+    const bool reconstructed=alternate_rx.snapshot().complete && !alternate_rx.snapshot().failed_cycles &&
+        alternate_result && Bytes(alternate_result->bytes().begin(),alternate_result->bytes().end())==source;
+    const bool rejected=alternate_rx.snapshot().physical_end && alternate_rx.snapshot().failed_cycles==1 &&
+        !alternate_rx.snapshot().decoding_stopped && alternate_rx.snapshot().checksum_groups>=2 &&
+        fast::testing::retained_source_area(alternate_rx,2).has_value() && !alternate_result;
+    check(reconstructed||rejected,
+        "alternate alignment either reconstructs exact checksummed source under fixed zero or is rejected while later cycles decode");
+}
 void streamed(std::size_t total,bool encrypted=true) {
     auto p=capacity_profile();p.interleave_depth=4;const auto crypto=encrypted?std::optional<Crypto>(key()):std::nullopt;std::size_t generated=0,max_request=0;
     StreamEncoder tx(p,crypto,[&](std::span<std::uint8_t> output) {
@@ -715,7 +782,7 @@ int main(int argc,char** argv) {
             continue_after_damaged_cycle();std::cout<<"fast damaged-cycle continuation tests passed\n";return 0;
         }
         independent_vectors();
-        capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);small_ldpc_contracts();continue_after_damaged_cycle();capacity_acoustic_contracts();capacity_ofdm_context();capacity_parallel_decode();
+        capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);small_ldpc_contracts();capacity_alignment_fill_recovery();continue_after_damaged_cycle();capacity_acoustic_contracts();capacity_ofdm_context();capacity_parallel_decode();
         streamed(1024);streamed(1024,false);
         std::cout<<"fast fixed-cadence crypto/FEC/source tests passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

@@ -831,12 +831,6 @@ struct Controller::Impl {
             +(f(F::fast_encryption).checked?"Serpent + AES-CBC + HMAC":"public checksum");
         f(F::fast_detail).text+="\nPublic pre-data training: at least "+
             std::to_string(fast::minimum_preamble_seconds(p))+" s";
-        if(p.channel==fast::Channel::acoustic_short&&p.modulation!=fast::ModulationFamily::fsk) {
-            const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
-            const auto minimum=fast::detail::fsk_supported_cn0_floor_db_hz()-10.*std::log10(reference);
-            f(F::fast_detail).text+="\nFSK needs at least "+number(minimum,1)+
-                " dB expected SNR here. Select 13 dB, then choose an FSK mode, or choose Manual to clear the SNR assumption.";
-        }
         if(!declaration_error.empty()&&mode!="loopback")f(F::fast_detail).text+="\nReceiver assumptions need correction before starting.";
         else if(mode=="live")f(F::fast_detail).text+="\nLive audio · Uses declared receiver bounds with captured audio.";
         else if(mode=="simulation")f(F::fast_detail).text+="\nSimulation applies the declared channel effects.";

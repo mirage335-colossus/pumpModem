@@ -1,3 +1,5 @@
+#include "fast_test_key.hpp"
+#include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
 #include "fast/fsk_schedule.hpp"
 #include "fast/fsk_receiver.hpp"
@@ -11,6 +13,8 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <numbers>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <span>
@@ -24,7 +28,37 @@ namespace {
 using Bits=std::array<std::uint8_t,physical_interval_bits>;
 using Soft=std::array<float,physical_interval_bits>;
 void check(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
-enum class Tail {zero,noise};
+enum class Tail {zero,noise,ssb_white,ssb_band};
+
+// Filter only the Gaussian innovations. Both SSB cases add the same
+// noise density at the carrier to the same unfiltered desired waveform.
+class SsbNoiseFilter {
+public:
+    SsbNoiseFilter(std::uint32_t sample_rate,double carrier_hz) {
+        constexpr double pi=std::numbers::pi;
+        constexpr int half=static_cast<int>(tap_count/2);
+        const double lower=300./sample_rate,upper=2700./sample_rate;
+        double center_gain=0;
+        for(int lag=-half;lag<=half;++lag) {
+            const double ideal=lag==0?2*(upper-lower):
+                (std::sin(2*pi*upper*lag)-std::sin(2*pi*lower*lag))/(pi*lag);
+            auto& tap=taps_[static_cast<std::size_t>(lag+half)];
+            tap=ideal*(.5+.5*std::cos(pi*lag/half));
+            center_gain+=tap*std::cos(2*pi*carrier_hz*lag/sample_rate);
+        }
+        for(auto& tap:taps_)tap/=center_gain;
+    }
+    float push(float innovation) {
+        history_[cursor_]=history_[cursor_+tap_count]=innovation;
+        if(++cursor_==tap_count)cursor_=0;
+        return static_cast<float>(std::inner_product(taps_.begin(),taps_.end(),history_.begin()+cursor_,0.));
+    }
+private:
+    static constexpr std::size_t tap_count=129;
+    std::array<double,tap_count> taps_{};
+    std::array<float,2*tap_count> history_{};
+    std::size_t cursor_=0;
+};
 
 std::size_t case_index(std::string_view value) {
     for(std::size_t i=0;i<fsk_modes().size();++i)if(fsk_modes()[i].id==value)return i;
@@ -48,14 +82,19 @@ Bits payload(std::size_t index) {
 }
 struct Captured {
     Soft values{};
-    std::size_t count=0;
-    void accept(std::span<const float> soft,const Bits& expected) {
+    std::size_t count=0,erasures=0,sign_errors=0;
+    void accept(std::span<const float> soft,const Bits& expected,bool permit_errors=false) {
         check(soft.size()==physical_interval_bits,"FSK receiver changed its fixed physical interval size");
         check(count==0,"FSK receiver manufactured an extra physical interval");
         for(std::size_t i=0;i<soft.size();++i) {
-            check(std::isfinite(soft[i])&&soft[i]!=0.F,"Clean FSK data contains missing or nonfinite soft evidence");
-            check((soft[i]>0.F)==bool(expected[i]),"FSK receiver changed a fixed-interval payload bit");
+            check(std::isfinite(soft[i]),"FSK data contains nonfinite soft evidence");
+            if(soft[i]==0.F)++erasures;
+            else if((soft[i]>0.F)!=bool(expected[i]))++sign_errors;
             values[i]=soft[i];
+        }
+        if(!permit_errors) {
+            check(erasures==0,"Clean FSK data contains missing soft evidence");
+            check(sign_errors==0,"FSK receiver changed a fixed-interval payload bit");
         }
         ++count;
     }
@@ -86,18 +125,19 @@ void quiet_diagnostics(std::string_view label,const Receiver& receiver) {
     if(const auto* native=detail::ReceiverDiagnostics::fsk(receiver))quiet_diagnostics(label,native->quiet_progress());
 }
 
-void run(std::size_t index,Tail tail) {
-    auto p=profile(case_channel(index));
+void run(std::size_t index,Tail tail,double snr_db) {
+    const bool matched_ssb=tail==Tail::ssb_white||tail==Tail::ssb_band;
+    auto p=profile(matched_ssb?Channel::ssb:case_channel(index));
     apply_fsk_mode(p,fsk_modes()[index].id);
     const ChannelAssumptions clean;
     // No source is requested and no PCM is generated before shared admission.
     // Root must separately clear the theoretical certificate before executing
     // this operating fixture. Success here cannot expand its admitted envelope.
     validate_receiver_assumptions(p,clean);
-    if(tail==Tail::noise) {
-        constexpr double sigma=.0005;
+    const double sigma=matched_ssb?
+        p.amplitude*std::sqrt(p.sample_rate/(4*2400.*std::pow(10.,snr_db/10))):.0005;
+    if(tail!=Tail::zero)
         detail::validate_fsk_supported_cn0(10*std::log10(p.amplitude*p.amplitude*p.sample_rate/(4*sigma*sigma)));
-    }
     const auto emitted=transmission_samples(p,1),quiet=end_silence_samples(p);
     check(emitted>0&&quiet>=std::uint64_t{6}*p.sample_rate,
         "FSK fixed framing omitted the required physical quiet");
@@ -106,20 +146,38 @@ void run(std::size_t index,Tail tail) {
     // The longest one-interval input remains bounded by this explicit limit.
     check(emitted+quiet<=std::uint64_t{360}*p.sample_rate,
         "FSK one-interval appraisal exceeds its predeclared 360-second input budget");
-    const auto expected=payload(index);
+    auto expected=payload(index);
+    const Bytes source{'F','S','K'};
+    std::optional<StreamEncoder> encoder;
+    std::optional<StreamDecoder> decoder;
+    if(matched_ssb) {
+        const auto key=std::optional<Crypto>(fast_test::sequence_key());
+        check(estimate_transmission(p,true,source.size()).intervals==1,
+            "Matched SSB source no longer fits its fixed bootstrap interval");
+        encoder.emplace(fast::testing::deterministic_encoder(p,key,byte_source(source),41,SourceEncoding::raw));
+        decoder.emplace(p,key,1U<<20,SourceEncoding::raw);
+    }
     std::size_t source_calls=0;
     Transmitter tx(p,[&](std::span<std::uint8_t> output) {
         check(output.size()==physical_interval_bits,"FSK transmitter changed its fixed interval request");
-        if(source_calls++)return false;
+        const auto call=source_calls++;
+        if(encoder) {
+            const auto available=encoder->next_interval(output);
+            if(available)std::ranges::copy(output,expected.begin());
+            return available;
+        }
+        if(call)return false;
         std::ranges::copy(expected,output.begin());return true;
     });
     check(source_calls==0,"FSK transmitter pulled source during construction");
     Captured plain_result,typed_result;
     // Synthetic input and recordings use the same synchronous receiver.
     constexpr auto reference_model=ReceiverInputModel::unknown;
-    Receiver plain(p,IntervalSink([&](std::span<const float> soft){plain_result.accept(soft,expected);}),{},{},{},reference_model);
+    Receiver plain(p,IntervalSink([&](std::span<const float> soft){plain_result.accept(soft,expected,matched_ssb);}),{},{},{},reference_model);
     Receiver typed(p,ValidatedIntervalSink([&](std::span<const float> soft,bool) -> std::optional<ValidatedCapacityCycle> {
-        typed_result.accept(soft,expected);return {};
+        typed_result.accept(soft,expected,matched_ssb);
+        if(decoder)decoder->push_interval(soft);
+        return {};
     }),{},{},{},clean,{},reference_model);
     check(plain.backend_name()=="noncoherent-fsk"&&typed.backend_name()==plain.backend_name(),
         "Canonical Fast receiver APIs selected different FSK operating paths");
@@ -130,10 +188,6 @@ void run(std::size_t index,Tail tail) {
     auto eof=std::make_unique<Receiver>(p,IntervalSink([](std::span<const float>) {
         throw std::runtime_error("FSK prefix unexpectedly delivered a complete physical interval");
     }),SymbolObserver{},SymbolObserver{},std::optional<NativeReceiverInput>{},reference_model);
-    // Start between coarse FFT hops and away from the receiver's input origin.
-    std::array<float,137> leading{};
-    for(auto* receiver:{&plain,&typed,eof.get()})
-        check(receiver->consume(leading)==leading.size(),"FSK receiver rejected leading idle samples");
     const fsk::Schedule eof_schedule(p);
     const auto eof_limit=fsk::symbol_tick(p.sample_rate,fsk::settling_symbols+
         eof_schedule.preamble_symbols()+eof_schedule.group_symbols(0)+2);
@@ -145,10 +199,25 @@ void run(std::size_t index,Tail tail) {
     std::mt19937_64 random(0x46534b524f554e44ULL+index);
     // The explicit later noise gate has stationary AWGN throughout ON, OFF and
     // trailing observations. It does not change signal power only at EOF.
-    std::normal_distribution<float> gaussian(0.F,.0005F);
+    std::normal_distribution<float> gaussian(0.F,static_cast<float>(sigma));
+    std::optional<SsbNoiseFilter> radio_noise;
+    if(tail==Tail::ssb_band)radio_noise.emplace(p.sample_rate,p.carrier_hz);
     const auto add_noise=[&](std::span<float> samples) {
-        if(tail==Tail::noise)for(auto& value:samples)value+=gaussian(random);
+        if(tail==Tail::zero)return;
+        for(auto& value:samples) {
+            const auto innovation=gaussian(random);
+            value+=radio_noise?radio_noise->push(innovation):innovation;
+        }
     };
+    // Start between coarse FFT hops. Prime the filter before recording and
+    // advance the white reference's identical innovation sequence as well.
+    std::array<float,137> leading{};
+    if(matched_ssb) {
+        std::array<float,256> prime{};
+        add_noise(prime);add_noise(leading);
+    }
+    for(auto* receiver:{&plain,&typed,eof.get()})
+        check(receiver->consume(leading)==leading.size(),"FSK receiver rejected leading idle samples");
     const auto start=std::chrono::steady_clock::now();
     const auto deadline=[&] {
         if(std::chrono::steady_clock::now()-start>std::chrono::seconds(180))
@@ -224,6 +293,27 @@ void run(std::size_t index,Tail tail) {
                 "FSK receiver completed before six seconds of observed post-source quiet");
     }
     plain.finish();typed.finish();
+    if(decoder) {
+        const auto* native=detail::ReceiverDiagnostics::fsk(plain);
+        check(native!=nullptr,"Missing native SSB receiver diagnostics");
+        const auto receipt=native->quiet_progress();
+        const auto true_epoch=leading.size()+fsk::symbol_tick(p.sample_rate,fsk::settling_symbols);
+        check(!decoder->result(),"Matched SSB source became available before the physical quiet gate");
+        decoder->finish(typed.progress().physical_complete);
+        const auto decode=decoder->snapshot();
+        const auto received=decoder->result();
+        std::cout<<"ssb_band_noise="<<(tail==Tail::ssb_band)<<" expected_snr_2400_db="<<snr_db
+            <<" epoch_tick="<<true_epoch<<" lower_relative_to_true="<<receipt.timing_relative_lower_max-true_epoch
+            <<" upper_relative_to_true="<<receipt.timing_relative_upper_min-true_epoch<<" timing_conflicts="<<receipt.timing_conflicts
+            <<" stale_groups="<<receipt.stale_timing<<" payload_erasures="<<plain_result.erasures
+            <<" payload_sign_errors="<<plain_result.sign_errors<<" physical_complete="<<plain.progress().physical_complete
+            <<" authenticated="<<decode.authenticated<<" decoded_bytes="<<decode.source_bytes<<'\n';
+        check(receipt.timing_qualified_publications&&receipt.timing_relative_lower_max<=true_epoch&&
+              receipt.timing_relative_upper_min>=true_epoch&&receipt.timing_conflicts==0,
+              "FSK SSB timing discarded the actual epoch or encountered a conflicting observation");
+        check(decode.complete&&decode.authenticated&&received&&std::ranges::equal(received->bytes(),source),
+              "Matched SSB fixture failed to receive exact authenticated bytes after physical quiet");
+    }
     check(plain_result.count==1&&typed_result.count==1&&plain_result.values==typed_result.values,
         "Canonical FSK receiver APIs disagree on their fixed payload evidence");
     if(!plain.progress().physical_complete||!typed.progress().physical_complete) {
@@ -246,7 +336,8 @@ void run(std::size_t index,Tail tail) {
           typed_native->started_helpers()<typed_native->worker_budget(),
           "FSK operating helpers exceeded their caller-inclusive budget");
     std::cout<<"fsk_case="<<index<<" mode="<<fsk_modes()[index].id<<" channel="<<channel_name(p.channel)
-        <<" tail="<<(tail==Tail::zero?"zero":"stationary-noise")
+        <<" tail="<<(tail==Tail::zero?"zero":tail==Tail::ssb_band?"ssb-band":
+            tail==Tail::ssb_white?"ssb-white":"stationary-noise")
         <<" source_bits="<<expected.size()<<" tx_samples="<<emitted<<" observed_quiet_samples="<<quiet_delivered
         <<" ideal_reference_model_assumed=0"
         <<" completion_tick="<<*plain_tick<<" plain_workspace="<<plain.workspace_bytes()
@@ -258,7 +349,7 @@ void run(std::size_t index,Tail tail) {
 }
 
 int main(int argc,char** argv) try {
-    std::size_t selected=0;Tail tail=Tail::zero;
+    std::size_t selected=0;Tail tail=Tail::zero;double snr_db=20.;
     for(int i=1;i<argc;++i) {
         const std::string_view argument(argv[i]);
         if(argument=="--list") {
@@ -269,10 +360,18 @@ int main(int argc,char** argv) try {
         if(argument.starts_with("--case="))selected=case_index(argument.substr(7));
         else if(argument=="--tail=zero")tail=Tail::zero;
         else if(argument=="--tail=noise")tail=Tail::noise;
+        else if(argument=="--tail=ssb-white")tail=Tail::ssb_white;
+        else if(argument=="--tail=ssb-band")tail=Tail::ssb_band;
+        else if(argument.starts_with("--snr-db=")) {
+            const auto value=argument.substr(9);
+            const auto parsed=std::from_chars(value.data(),value.data()+value.size(),snr_db);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!std::isfinite(snr_db))
+                throw Error("FSK reference SNR must be a finite number");
+        }
         else if(argument=="--ideal-timing-reference")
             throw Error("Operating ideal timing references are unsupported; use the common synchronous receiver");
-        else throw Error("Use --case=0..1 or a catalog ID, --tail=zero|noise, --ideal-timing-reference, or --list");
+        else throw Error("Use --case=0..1 or a catalog ID, --tail=zero|noise|ssb-white|ssb-band, --snr-db=dB, or --list");
     }
-    run(selected,tail);
+    run(selected,tail,snr_db);
     std::cout<<"Fast FSK canonical roundtrip and physical-completion contract passed\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

@@ -69,6 +69,9 @@ foreach(fsk_case RANGE 0 1)
   set_tests_properties(fast_fsk_clean_${fsk_case} fast_fsk_stationary_noise_${fsk_case}
     PROPERTIES TIMEOUT 190)
 endforeach()
+add_test(NAME fast_fsk_ssb_band_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --tail=ssb-band --snr-db=13)
+set_tests_properties(fast_fsk_ssb_band_4 PROPERTIES TIMEOUT 60)
 add_executable(test_fast_fsk_codec_contract
   tests/test_fast_fsk_codec_contract.cpp)
 target_include_directories(test_fast_fsk_codec_contract PRIVATE src)

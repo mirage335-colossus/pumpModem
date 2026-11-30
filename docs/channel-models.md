@@ -46,21 +46,74 @@ HF common 1Hz 2ms. FT8 is a protocol and waveform, not an atmospheric
 condition; its historical measured rows remain comparison evidence in the
 [research synthesis](../_ref/algorithms-fastModem/fast-channel-defaults-2026-11.md)
 and [diffuse-FSK policy](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md).
+Recent HF observations also resolve multiple propagation modes and regional
+impulse-response variability. They motivate testing distinct measured channel
+laws; their delay or timing values do not directly qualify the Fast receiver.
+[HamSCI HF multipath study (2026)](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1723511/full),
+[Java NVIS impulse-response study (2024)](https://doi.org/10.1029/2023RS007877).
 
 For Fast configuration, every nonzero expected or injected delay/Doppler
 spread is treated as diffuse. Use D for maximum differential-delay support and
 B = 2σ for diffuse Doppler width; these values alone do not specify an
 arbitrary power-delay profile or Doppler spectrum. A sparse or two-path simulation pass cannot grant admission. The shared
 finite-window calculation and native FSK detector implement configuration
-admission. The four-tone mode uses 125 Hz spacing and the two-tone mode uses
-62.5 Hz spacing. Both operate at 31.25 symbols/s. Auto may select
-only a mode that passes the configured spread, finite-window/work and known
-signal-level checks; otherwise it rejects the configuration. The current
-FSK C/N0 screen is an engineering admission boundary, not a demonstrated
-sensitivity threshold. A manual waveform edit switches the selector to Manual
+admission. The active catalog is `4-31.25spacing_31.25rate-FSK` and
+`2-62.5spacing_31.25rate-FSK`: both run at 31.25 symbols/s, with 31.25 Hz
+and 62.5 Hz tone spacing, respectively. The waveform holds constant analytic
+power through each active symbol and adjacent tone change; scheduled OFF
+symbols are quiet, with small amplitude ramps at ON/OFF edges. Thus the tone
+plots describe active tone centers and do not imply continuous transmission
+or average message power. Auto checks the physically qualified tracked SSB
+QPSK points first, then ordinary four-tone FSK and finally two-tone FSK. It
+can choose only a candidate passing spread, finite-window, bounded-work and
+known-signal checks; otherwise it rejects the configuration.
+
+The paired finite-window projection uses causal multipath leading trim and
+symmetric clock, both converter supports, ramps and rounding. Its `R` is the
+lower bound on wanted-tone projected energy; `C` is the upper bound for the
+strongest individual competing tone. Competing-tone bounds are not summed.
+Four-tone admission requires `R − C ≥ 0.375` and `R ≥ 0.75`; two-tone admission
+requires at least 3:1 against the strongest competitor and `R ≥ 0.75`. These
+are conservative finite-window engineering conditions; the work cap can
+further restrict admitted cases. They do not predict uncoded BER, coded
+transfer success or sensitivity. The current FSK numeric engineering floor is
+40.5 dB-Hz, equivalent to +6.698 dB in the 2.4 kHz SSB/FM reference bands and
+−1.930 dB in the 17.5 kHz short-acoustic reference band. The short-acoustic
+0 dB value can therefore admit either FSK mode; −6 dB is below the floor and
+known requests reject. This is not measured sensitivity. A manual waveform edit switches the selector to Manual
 but retains the last numeric assumption for admission; explicitly selecting
 Manual in the Expected SNR control clears it. Actual live C/N0 remains unknown
-unless measured. The SSB holdouts cover their named Gaussian model strata.
+unless measured. The named SSB QPSK physical proof is scoped to 125/250
+symbols/s under the 20 dB SSB reference condition; lower-level and broader
+diffuse transfers remain in progress. Existing FSK holdouts cover their named
+Gaussian simulation strata, not certification or a broad service claim.
+The paired preflight receipts admit four-tone under None/Typical/Common/Aurora-best and
+two-tone under Moderate/Worst/Aurora-best, with Aurora-worst rejected. The
+four-tone HF Common 29/29 holdout used the retired 125 Hz spacing and does not
+qualify the active 31.25 Hz geometry. The shared service preflight also
+requires timing reserve greater than `D/2 + converter support + 6 s × declared_relative_clock`;
+at 100 ppm it rejects two-tone HF Worst even though its pure finite-Gram test
+passes. Full native 20 dB trials at that point ended with DATA erasures/RS
+failure and no scored quiet. Other receiver support limits and service
+outcomes remain under test.
+
+The current quiet scorer extends its provisional acquisition window earlier by
+`D`. It compares leading and trailing OFF references with different causal
+support treatment (the leading interval is trimmed by `D`), projects full-input
+tone hypotheses, and checks them against a budgeted Gaussian-white exact
+`χ²₂` tail. It rejects color-looking projected references and retains the raw
+sample fallback. At an informative change point it uses the midpoint while
+freezing already usable quiet coordinates; narrowing the interval without
+moving the committed epoch preserves the quiet ledger. These bounded rules
+remain under matched support and false-quiet validation; they do not prove
+universal silence detection under arbitrary noise changes.
+Matched 300–2700 Hz bandpass-Gaussian versus white-noise controls at equal
+nominal in-band PSD recovered exact authenticated bytes and six-second quiet
+for four-tone at 13 and 20 dB and two-tone at 20 dB. They used exact clock and
+zero fading, so they cover these controlled noise comparisons only. The exact
+white-noise tail still depends on its covariance assumption; projected
+coloration vetoes remain diagnostic. See the
+[research reconciliation](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md).
 [Tracked QPSK and four-tone FSK validation](validation.md#fast-tracked-ssb-qpsk-and-radio-cable-admission--30-november-2026),
 [two-tone FSK validation](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 
@@ -94,10 +147,12 @@ The 0.5 Hz / 1 ms and 1 Hz / 2 ms simulated holdouts used 48 kHz SSB audio,
 two-tone FSK, 20 dB Expected SNR in the 2.4 kHz reference band, 100 ppm nominal
 crystal error and zero RF shift. Each recovered exact authenticated content
 and scored physical quiet in 29 of 29 trials. The separate one-sided 95%
-exact-binomial lower bound for each is 90.19%. A practical SNR floor,
-physical-device performance and broader service remain unqualified. Under the same
-crystal and RF settings, HF Worst (30 Hz / 7 ms) is rejected by the finite-Gram
-admission check before waveform generation; neither current FSK mode passes.
+exact-binomial lower bound for each is 90.19%. These are simulated holdouts,
+not certification. Separately, scoped physical proof covers tracked SSB QPSK
+at 125/250 symbols/s under the 20 dB SSB reference setting. Actual sensitivity,
+broader physical-device performance and service remain unqualified. The
+paired finite-Gram test admits two-tone HF Worst, but the shared timing-reserve
+gate rejects it; full native 20 dB trials failed DATA/RS and scored no quiet.
 See the [30 November validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 See [Fast operating bounds](fast-mode.md#current-bounded-operating-policy).
 

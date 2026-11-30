@@ -101,7 +101,8 @@ std::string FastPlots::title(B id,bool loopback_test) const {
     if(id==B::fast_waveform)return test+prefix+direction+"waveform";
     if(id==B::fast_waterfall)return test+prefix+direction+"waterfall";
     if(id==B::fast_constellation)return test+prefix+direction+
-        (d&&input_view(*d)?"input I/Q":d&&!d->transmitting?"equalized constellation":"constellation");
+        (d&&input_view(*d)?"input I/Q":d&&d->fsk?(d->transmitting?"FSK tone symbols":"FSK tone decisions"):
+         d&&!d->transmitting?"equalized constellation":"constellation");
     return {};
 }
 std::string FastPlots::caption(B id,unsigned width) const {
@@ -120,8 +121,13 @@ std::string FastPlots::caption(B id,unsigned width) const {
     }
     if(id==B::fast_constellation) {
         if(input_view(*d)&&d->input_count)return std::string(d->acoustic_ofdm?"Unsynchronized · sampled · auto ±":"Unsynchronized · auto ±")+input_scale(frame_->extent);
-        if(!d->constellation_count)return d->transmitting?"Waiting for mapped payload symbols":
-            d->acoustic_ofdm?"Awaiting OFDM synchronization":"Awaiting APSK synchronization";
+        if(!d->constellation_count)return d->transmitting?
+            (d->fsk?"Waiting for mapped FSK tone symbols":"Waiting for mapped payload symbols"):
+            d->fsk?"Awaiting FSK synchronization":d->acoustic_ofdm?"Awaiting OFDM synchronization":"Awaiting APSK synchronization";
+        if(d->fsk)return std::to_string(std::min(d->constellation_count,d->constellation_points.size()))+
+            (d->transmitting?" mapped tone symbols · tone-index glyph (not amplitude or power)":
+                " tone decisions · tone-index glyph (not amplitude or power)")+
+            (!d->transmitting&&!d->acquired?" · reacquiring":"");
         return std::to_string(std::min(d->constellation_count,d->constellation_points.size()))+
             (d->acoustic_ofdm?" sampled points · I/Q ±":" points · I/Q ±")+number(frame_->extent)+
             (!d->transmitting&&!d->acquired?" · reacquiring":"");

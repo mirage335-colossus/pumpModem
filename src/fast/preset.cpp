@@ -421,6 +421,15 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
     if(reserve_for_fades) {
         if(assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)
             throw Error("Fast receiver declarations do not support selective amplitude modulation; apply it as a diagnostic simulation effect");
+        if(const auto coherent=spread_qpsk_profile(c,assumptions)) {
+            try {
+                validate_fast_expected_snr(*coherent,expected);
+                return {*coherent,expected,reference_bandwidth(c),
+                    "Tracked single-carrier QPSK fits the declared SSB spread and the known signal-level floor."};
+            } catch(const Error&) {
+                // A slower FSK profile may be usable at this signal level.
+            }
+        }
         detail::validate_fsk_supported_expected_snr(expected,reference_bandwidth(c));
         SnrPreset result{profile(c),expected,reference_bandwidth(c),
             "Diffuse declarations select noncoherent FSK using the actual finite-window compatibility bound. "
@@ -428,10 +437,8 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
             "Both ends must use the same waveform settings; the local input format is certified separately."};
         double lowest_noise_snr=std::numeric_limits<double>::infinity();
         std::string physical_reason;
-        // Prefer the two-tone mode when both fit. The extra hypotheses and
-        // narrower decision margin of four tones are an explicit choice.
-        for(auto it=fsk_modes().rbegin();it!=fsk_modes().rend();++it) {
-            const auto& mode=*it;
+        // The catalog lists normal four-tone FSK before the wider fallback.
+        for(const auto& mode:fsk_modes()) {
             auto candidate=profile(c);
             apply_fsk_mode(candidate,mode.id);
             try {
@@ -470,12 +477,6 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                 validate_fast_expected_snr(result.profile,expected);
                 return result;
             } catch(const Error& error) {physical_reason=error.what();}
-        }
-        if(const auto coherent=spread_qpsk_profile(c,assumptions)) {
-            validate_fast_expected_snr(*coherent,expected);
-            result.profile=*coherent;
-            result.note="Tracked single-carrier QPSK fits the declared narrow SSB spread and the known signal-level floor.";
-            return result;
         }
         if(std::isfinite(lowest_noise_snr))
             throw Error("No Fast FSK waveform is covered by the conservative Auto noise screen for this diffuse channel and Expected SNR; it requires at least "+

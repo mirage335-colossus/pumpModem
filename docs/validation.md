@@ -51,6 +51,159 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Fast 31.25 Hz four-tone FSK and receive timing — 30 November 2026
+
+The current four-tone format uses 31.25 Hz tone spacing and 31.25 symbols/s.
+Two-tone FSK uses the same symbol rate with 62.5 Hz spacing. The single
+carrier waveform checks verify the steady analytic envelope and phase across
+active tone changes. The public OFF intervals and 0.4 ms edge ramps are
+included in the test. The GUI now labels FSK points as tone indices.
+Tracked SSB QPSK takes precedence in Auto at the existing qualified 125 and
+250 symbols/s settings. The historical 125 Hz-spaced four-tone trials are
+recorded separately below.
+
+Restoring the 31.25 Hz spacing exposed a timing failure at SSB 20 dB in
+the modeled 1 Hz / 2 ms HF Common channel. In three seeded trials the receiver
+acquired the public tones yet erased almost every DATA group. Timing
+contraction now uses shorter fixed-frequency projections as evidence of
+energy inside a putative OFF gap. The projected threshold counts all fixed
+edge lengths, frequencies and sample starts in each pinned block under the
+white Gaussian reference. A test in the common OFF interior can veto
+projection-based contraction when noise concentrates at the modem tones.
+The resulting timing bounds account for causal path delay at the leading
+edge and converter support at both edges. Narrowing an interval at a fixed
+epoch preserves already scored quiet. A changed epoch still resets the
+quiet episode.
+
+The native SSB fixtures combined the same deterministic encoded source with
+white Gaussian or 300–2700 Hz FIR-filtered Gaussian noise at matched density
+around the modem tones. Four-tone FSK completed at 13 and 20 dB and two-tone
+FSK completed at 20 dB with each noise shape. All six runs used exact sample
+clocks, zero diffuse spread and 48 kHz input. Each preserved the actual
+timing epoch, recovered three authenticated bytes and observed six seconds
+of physical quiet. Clock drift, passband shape and nonstationary interference
+on connected radios require their own observations.
+
+The final probe also passed the two bandpass controls at 7 dB, close to the
+known-signal floor. Both preserved the actual timing tick, had zero timing
+conflicts, stale groups, payload erasures or sign errors, and recovered
+three authenticated bytes after 347,905 quiet samples at 48 kHz. These
+controls also used exact clocks and zero diffuse spread.
+
+The shared 40.5 dB-Hz known-signal floor reserves timing margin. This is
+equivalent to 6.70 dB in the SSB/FM reference bandwidth and −1.93 dB in
+17.5 kHz. Both FSK modes completed longer clean modeled transfers at 7 dB
+SSB and 0 dB short acoustic with nominal 100 ppm crystal and 0.5°/√s
+baseband phase diffusion. The −6 dB short-acoustic test lost FSK timing
+and remains below the floor. Auto continues to use QAM there. At 30 Hz /
+7 ms HF Worst and SSB 20 dB, two-tone FSK could separate its projected
+tones in preflight but failed keyed decoding and physical completion. The
+service check now also requires enough timing reserve to cover half the
+declared delay span, the converter support and clock drift during quiet.
+At the named 100 ppm setting it rejects four-tone Aurora Best and two-tone
+HF Moderate and HF Worst. Two-tone Aurora Best retains enough reserve.
+
+The codec now uses the locally known zero alignment byte as LDPC evidence.
+The deterministic regression flips all eight received fill LLRs and
+recovers the exact source after physical quiet. It also checks rejection
+of a parity-consistent nonzero decoded byte and a nonfinite received
+value. The reported IC-7100 capture was unavailable for replay.
+
+#### Startup and receiver service
+
+On the demanding 7.074 MHz IC-7100 model, the constant settling tone
+occasionally satisfied the coarse wanted-to-noise screen and triggered
+repeated costly fine searches. The coarse check now requires changing
+tones in the public preamble and compares both public words with their
+scheduled OFF references before fine search. The detailed fine grid, work
+ceiling and final verification of the public words still apply. The
+coarse contrast is an engineering nomination rule with tested channel scope.
+
+On a RunPod AMD EPYC 9575F allocation with 32 logical CPUs, 128 GB and
+64 receiver workers, isolated 48 kHz trials used Gaussian two-ray fading,
+100 ppm nominal relative crystal bounds, the IC-7100 shift-oscillator model
+and 20 dB in 2.4 kHz. Both current trials recovered authenticated attachment
+bytes and confirmed more than six seconds after the actual simulated end
+of the propagation tail.
+
+| Profile and seed | Input to completion | Largest receiver push | Modeled peak backlog |
+| --- | ---: | ---: | ---: |
+| HF Common 4-FSK, 111000, before the coarse fix | 391.808 s | 0.415 s | 1.025 s |
+| HF Common 4-FSK, 111000, coarse-screen revision | 391.808 s | 0.384 s | 0.384 s |
+| Aurora Best 2-FSK, 113053, coarse-screen revision | 506.496 s | 0.284 s | 0.384 s |
+| HF Common 4-FSK, 111000, current | 391.808 s | 0.341 s | 0.341 s |
+| Aurora Best 2-FSK, 113053, current | 506.496 s | 0.280 s | 0.280 s |
+
+On a two-CPU RunPod lane the earlier Aurora seed 113053 hit the 180-second
+wall cap after processing 17.323 seconds of audio. An independent local
+Ryzen 5 PRO 5650U trial before the coarse fix reached 7.68 seconds of audio
+at the 165-second cap. The same local seed 9061 then completed with 0.706
+seconds of modeled backlog. These measurements address the named startup
+load in the simulated route. A connected radio also depends on capture
+scheduling, device filters and its actual noise.
+
+The coarse-screen revision then locked two symbols early on Aurora seed
+203429. The receiver had validated the trailing half of its putative first
+recurring OFF gap. Both halves of that gap now contribute to coarse and
+fine two-tone acquisition. The larger half-gap reference penalizes the
+shifted word even if its other half is silent. Initial work admission
+accounts for the two additional fine windows. A replay with the same seed
+and two-CPU RunPod allocation recovered all 20 authenticated bytes after
+506.539 seconds of sampled input in the current build, with 0.399 seconds
+modeled backlog. The acquired epoch moved from tick 1,917,144 to 1,920,180,
+with zero timing conflicts, zero stale timing groups and 7.164 seconds
+of observed quiet after the modeled tail.
+
+#### Independent long-transfer holdouts
+
+The 48 kHz native probe used seeded Gaussian noise, a 100 ppm nominal
+relative crystal bound, 0.5°/√s baseband phase diffusion, and the settings
+below. Each trial required exact authenticated attachment bytes and at least
+six seconds after the modeled propagation tail. Successes covered 344.064
+seconds of coded intervals for 4-FSK and 458.752 seconds for 2-FSK, excluding
+settling, initial sync and physical quiet. A stratum stopped at its first
+failure. Runs were grouped into independent two-CPU lanes for throughput
+of the experiment. The isolated all-32 runs above are the latency
+comparison for the full receiver allocation.
+
+| Profile | Spread and SNR | First seed | Complete |
+| --- | --- | ---: | ---: |
+| IC-7100 SSB 4-FSK | HF Common, 20 dB, 7.074 MHz | 201000 | 29/29 |
+| IC-7100 SSB 4-FSK | Clean, 7 dB | 205106 | 29/29 |
+| Speakers / mic · short 4-FSK | Clean, 0 dB | 209212 | 29/29 |
+| IC-7100 SSB 2-FSK | Aurora Best, 20 dB, 7.074 MHz | 303053 | 29/29 |
+| IC-7100 SSB 2-FSK | Clean, 7 dB | 307159 | 29/29 |
+| Speakers / mic · short 2-FSK | Clean, 0 dB | 311265 | 29/29 |
+
+Each cohort used 29 seeds with step 47. Each 29/29 row gives a separate
+one-sided 95% exact lower probability bound of 90.19% for that modeled
+stratum. The four-tone cohorts used probe SHA-256
+`7432b815c731c392f3ea43ed112f19d8eb258c13f81d9a21f36f14f28030f5a6`.
+The current probe SHA-256
+`702c435f5b8ba882eed4e03c29b603454b3c0218d2814b5aae1d0e49c3644fd5`
+ran the three fresh two-tone cohorts and 3/3 new four-tone controls in
+each of the three four-tone strata. The last changes add two-tone
+acquisition evidence and stricter shared timing admission. The four-tone
+detector uses the same data and timing work once it admits those settings.
+The earlier Aurora cohort stopped at 8/9 after the two-symbol early lock
+described above. The tested Aurora Best model has 10 Hz Doppler width and
+3 ms delay. These observations leave stronger diffuse spread and physical
+IC-7100 operation outside the measured scope.
+
+RunPod received approximately 12 MiB of binaries, libraries and scenario
+scripts. The CPU pod was deleted after 19 minutes at $1.472/hour, with
+estimated compute and temporary disk charges of $0.47. The provider's
+itemized charge had yet to post. The experiment used ephemeral disk.
+
+The final `./build.sh test fast --jobs 5 --build-jobs 4` passed all 73 tests.
+The paced mock `fast_session` ran serially and passed in 329.31 seconds.
+An earlier intermediate group run hit its accelerated wire-TX deadline.
+A targeted rerun alongside other local workloads completed TX, verified two
+wire-QAM LDPC frames, then reported a bounded capture overrun. The final
+serial run provides the end-to-end mock result. A separate FM/SSB cable
+preflight check accepted fixtures beyond 75 seconds and cancelled their
+mock capture cleanly.
+
 ## Fast tracked SSB QPSK and radio cable admission — 30 November 2026
 
 The first tracked-QPSK pilot version acquired later than the first marker on

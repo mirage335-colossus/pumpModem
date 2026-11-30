@@ -33,6 +33,10 @@ inline constexpr std::array<std::uint8_t,preamble_on_symbols> preamble_pattern{
 inline constexpr std::array<std::uint8_t,sync_on_symbols> sync_pattern{
     0x00,0xff,0x55,0xaa,0xe0,0x20,0x80,0x60};
 
+constexpr std::size_t initial_sync_off_reference_count(unsigned tones) noexcept {
+    return tones==2?group_off_symbols:leading_off_symbols;
+}
+
 constexpr std::uint64_t symbol_samples_floor(std::uint32_t sample_rate) noexcept {
     return symbol_period_numerator*sample_rate/symbol_period_denominator;
 }

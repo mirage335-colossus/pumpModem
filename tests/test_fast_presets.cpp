@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 using namespace datapump;
@@ -137,9 +138,13 @@ int main() {try {
     validate_fast_cn0(narrow_short,short_cn0);
     auto floor_fsk=capacity_profile(Channel::wire);
     apply_fsk_mode(floor_fsk,fsk_modes().front().id);
-    const auto fsk_floor=20.+10.*std::log10(2400.);
+    constexpr double fsk_floor=40.5;
     rejects([&]{validate_fast_cn0(floor_fsk,fsk_floor-0.1);});
     validate_fast_cn0(floor_fsk,fsk_floor);
+    auto short_fsk=capacity_profile(Channel::acoustic_short);
+    apply_fsk_mode(short_fsk,fsk_modes().front().id);
+    rejects([&]{validate_fast_expected_snr(short_fsk,default_expected_snr(Channel::acoustic_short));});
+    validate_fast_expected_snr(short_fsk,0.);
     auto ofdm_lock=resolve_snr_preset(Channel::acoustic,3.).profile;
     const auto first_bin=std::ceil(ofdm_lock.ofdm_low_hz*ofdm_lock.ofdm_fft_size/ofdm_lock.sample_rate);
     const auto last_bin=std::floor(ofdm_lock.ofdm_high_hz*ofdm_lock.ofdm_fft_size/ofdm_lock.sample_rate);
@@ -280,6 +285,7 @@ int main() {try {
             profile_id(resolve_snr_preset(Channel::ssb,20,clean).profile)==profile_id(capacity_profile(Channel::ssb)),
         "Clean oscillator declarations changed acoustic or nominal SSB geometry");
     auto common=clean;
+    common.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
     common.delay_ms=2.;common.doppler_hz=1.;
     const auto tracked=spread_qpsk_profile(Channel::ssb,common);
     require(tracked&&tracked->symbol_rate==125.&&tracked->constellation==4&&
@@ -288,10 +294,23 @@ int main() {try {
     validate_receiver_assumptions(*tracked,common);
     validate_fast_expected_snr(*tracked,20.);
     rejects([&]{validate_fast_expected_snr(*tracked,19.);});
+    require(profile_id(resolve_snr_preset(Channel::ssb,20.,common).profile)==profile_id(*tracked),
+        "Auto selected slower FSK despite qualified HF Common QPSK");
+    const auto fallback=resolve_snr_preset(Channel::ssb,19.,common).profile;
+    require(fallback.modulation==ModulationFamily::fsk&&fallback.fsk_tones==4&&
+            fallback.fsk_spacing_hz==31.25,
+        "Auto did not select normal four-tone FSK below qualified QPSK support");
     auto typical=common;typical.delay_ms=1.;typical.doppler_hz=.5;
     const auto faster=spread_qpsk_profile(Channel::ssb,typical);
     require(faster&&faster->symbol_rate==250.,"HF Typical did not retain the faster admitted timing");
+    require(profile_id(resolve_snr_preset(Channel::ssb,20.,typical).profile)==profile_id(*faster),
+        "Auto did not select the fastest qualified HF Typical QPSK timing");
     rejects([&]{validate_receiver_assumptions(*faster,common);});
+    auto aurora=common;
+    aurora.delay_ms=3.;aurora.doppler_hz=10.;
+    const auto wide=resolve_snr_preset(Channel::ssb,20.,aurora).profile;
+    require(wide.modulation==ModulationFamily::fsk&&wide.fsk_tones==2&&wide.fsk_spacing_hz==62.5,
+        "Auto did not fall back to wider two-tone FSK at the Aurora Best bound");
     auto worst=common;worst.delay_ms=7.;worst.doppler_hz=30.;
     require(!spread_qpsk_profile(Channel::ssb,worst)&&!spread_qpsk_profile(Channel::fm,typical),
         "An unqualified channel selected tracked SSB QPSK");

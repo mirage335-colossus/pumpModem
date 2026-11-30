@@ -332,7 +332,7 @@ void fast_fsk_catalog_ui() {
           std::string_view(control(F::fast_constellation).help).find("two supported FSK modes")!=std::string_view::npos,
         "Fast UI did not label and explain the shared QAM/FSK selector");
     const std::array expected{
-        std::pair{"4-125spacing_31.25rate-FSK",4U},
+        std::pair{"4-31.25spacing_31.25rate-FSK",4U},
         std::pair{"2-62.5spacing_31.25rate-FSK",2U},
     };
     for(const auto& [id,tones]:expected) {
@@ -379,8 +379,17 @@ void fast_fsk_catalog_ui() {
 
     fast_ui::Controller supported_snr([] {return false;});
     supported_snr.select(F::fast_profile,"ssb");
+    const auto initial_ssb_detail=supported_snr.field(F::fast_detail).text;
+    check(supported_snr.field(F::fast_constellation).selected=="4"&&
+          supported_snr.field(F::fast_symbol_rate).selected=="auto"&&
+          supported_snr.field(F::fast_expected_snr).selected=="20"&&
+          initial_ssb_detail.find("125.00 symbols/s")!=std::string::npos&&
+          initial_ssb_detail.find("Expected modem payload: 0.00")==std::string::npos&&
+          initial_ssb_detail.find("Expected modem payload: ")!=std::string::npos&&
+          initial_ssb_detail.find(" bit/s")!=std::string::npos,
+        "Default SSB Auto did not present its supported 125-baud spread QPSK profile and nonzero expected payload rate");
     for(const auto& [id,spacing]:{std::pair{"2-62.5spacing_31.25rate-FSK","62.50 Hz"},
-            std::pair{"4-125spacing_31.25rate-FSK","125.00 Hz"}}) {
+            std::pair{"4-31.25spacing_31.25rate-FSK","31.25 Hz"}}) {
         supported_snr.select(F::fast_constellation,id);
         const auto& selected=supported_snr.field(F::fast_constellation).selected;
         const auto& status=supported_snr.field(F::fast_status).text;
@@ -422,27 +431,27 @@ void fast_fsk_catalog_ui() {
 
     fast_ui::Controller short_modes([] {return false;});
     check(short_modes.field(F::fast_expected_snr).selected=="-6"&&
-          short_modes.field(F::fast_detail).text.find("Select 13 dB")!=std::string::npos&&
-          short_modes.field(F::fast_detail).text.find("choose Manual")!=std::string::npos,
-        "Short-acoustic FSK did not explain its supported SNR paths at the default setting");
-    short_modes.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
-    check(short_modes.field(F::fast_constellation).selected!="2-62.5spacing_31.25rate-FSK"&&
-          short_modes.field(F::fast_status).text.find("choose Manual")!=std::string::npos,
-        "Short-acoustic FSK bypassed the selected −6 dB service screen or omitted the Manual path");
-    short_modes.select(F::fast_expected_snr,"13");
-    short_modes.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
-    check(short_modes.field(F::fast_constellation).selected=="2-62.5spacing_31.25rate-FSK"&&
-          short_modes.field(F::fast_expected_snr).selected=="manual"&&
-          short_modes.field(F::fast_detail).text.find("retained 13 dB expected SNR")!=std::string::npos&&
-          short_modes.field(F::fast_detail).text.find("Expected modem payload: 0.00 kbit/s")==std::string::npos&&
-          short_modes.field(F::fast_diagnostics).text.find("bit/s")!=std::string::npos,
-        "Short-acoustic 2-FSK remained inaccessible above the C/N0 floor or hid its actual rate units");
+          short_modes.field(F::fast_detail).text.find("Select 13 dB")==std::string::npos,
+        "Short-acoustic details retained stale hardcoded FSK SNR advice");
+    short_modes.select(F::fast_constellation,"4-31.25spacing_31.25rate-FSK");
+    check(short_modes.field(F::fast_constellation).selected!="4-31.25spacing_31.25rate-FSK",
+        "Short-acoustic FSK accepted a numeric SNR outside its timing service");
+    short_modes.select(F::fast_expected_snr,"0");
+    for(const auto id:{"2-62.5spacing_31.25rate-FSK","4-31.25spacing_31.25rate-FSK"}) {
+        short_modes.select(F::fast_constellation,id);
+        check(short_modes.field(F::fast_constellation).selected==id&&
+              short_modes.field(F::fast_expected_snr).selected=="manual"&&
+              short_modes.field(F::fast_detail).text.find("retained 0 dB expected SNR")!=std::string::npos&&
+              short_modes.field(F::fast_detail).text.find("Expected modem payload: 0.00 kbit/s")==std::string::npos&&
+              short_modes.field(F::fast_diagnostics).text.find("bit/s")!=std::string::npos,
+            "Short-acoustic FSK was unavailable at 0 dB or hid its actual rate units");
+    }
     short_modes.close();
 
     fast_ui::Controller short_manual([] {return false;});
     short_manual.select(F::fast_expected_snr,"manual");
-    short_manual.select(F::fast_constellation,"4-125spacing_31.25rate-FSK");
-    check(short_manual.field(F::fast_constellation).selected=="4-125spacing_31.25rate-FSK"&&
+    short_manual.select(F::fast_constellation,"4-31.25spacing_31.25rate-FSK");
+    check(short_manual.field(F::fast_constellation).selected=="4-31.25spacing_31.25rate-FSK"&&
           short_manual.field(F::fast_expected_snr).selected=="manual",
         "Explicit Manual did not permit short-acoustic FSK with unknown SNR");
     short_manual.close();
@@ -1114,6 +1123,29 @@ void live_plot_presentation() {
         "RX plot mislabeled actual equalized observations");
     check(plots.caption(B::fast_waveform).find("21.3 ms")!=std::string::npos&&plots.caption(B::fast_waterfall,310).find("120")!=std::string::npos,
         "Fast plot scale metadata did not use the captured sample rate and fixed dBFS scale");
+    P fsk_plots;
+    auto fsk_data=std::make_shared<fast::Diagnostics>(*data);++fsk_data->revision;fsk_data->fsk=true;
+    fsk_plots.update(fsk_data,true,start);
+    check(fsk_plots.title(B::fast_constellation)=="Live RX FSK tone decisions"&&
+          fsk_plots.caption(B::fast_constellation).find("3 tone decisions · tone-index glyph (not amplitude or power)")!=std::string::npos&&
+          fsk_plots.caption(B::fast_waveform).find("RMS")!=std::string::npos,
+          "FSK display confused tone-index decisions with measured amplitude or changed waveform amplitude reporting");
+    fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
+    fsk_data->constellation_count=0;fsk_data->input_count=0;
+    fsk_plots.update(fsk_data,true,start);
+    check(fsk_plots.caption(B::fast_constellation)=="Awaiting FSK synchronization",
+          "Empty FSK plot was mislabeled as awaiting APSK acquisition");
+    fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
+    fsk_data->input_count=1;
+    fsk_plots.update(fsk_data,true,start);
+    check(fsk_plots.title(B::fast_constellation)=="Live RX input I/Q",
+          "Unsynchronized FSK matched-filter observations were mislabeled as tone decisions");
+    fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
+    fsk_data->input_count=0;fsk_data->constellation_count=1;fsk_data->transmitting=true;
+    fsk_plots.update(fsk_data,true,start);
+    check(fsk_plots.title(B::fast_constellation)=="Live TX FSK tone symbols"&&
+          fsk_plots.caption(B::fast_constellation).find("tone-index glyph (not amplitude or power)")!=std::string::npos,
+          "Transmitted FSK symbols were presented as measured I/Q amplitude or power");
     const auto paint=[](const BitmapSource& source,BitmapRequest request,bool preference=true) {
         BitmapImage image(request.width,request.height);source.paint(request,[&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);},preference);return image;
     };

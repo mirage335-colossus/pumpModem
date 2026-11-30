@@ -18,22 +18,44 @@ configured margin before rate checks. QAM requires symbol duration
 rejected. IC-7100 SSB can use tracked single-carrier 4-QAM (QPSK) for narrow
 diffuse declarations. Selecting 4-QAM uses 250 symbols/s for HF Typical and
 125 symbols/s for HF Common, half-rate 16,200-bit LDPC and dense public pilots.
+These are the only currently qualified diffuse QAM points; the evidence is
+scoped to tracked SSB QPSK at the 20 dB SSB reference setting and tested
+physical conditions. Other diffuse QAM configurations remain unqualified.
 The receiver also checks normalized delay and Doppler, the fixed carrier and
-pulse, the relative clock and the RF offset. With a known SNR it requires at
-least 20 dB in the 2.4 kHz reference band. OFDM continues to require zero
-spread. Auto checks two-tone FSK first for its decision margin, then wider
-four-tone FSK and finally tracked SSB QPSK if neither FSK mode fits.
+pulse, the relative clock and the RF offset. Tracked SSB QPSK requires at
+least 20 dB known SNR in the 2.4 kHz reference band. OFDM continues to require zero
+spread. Auto checks the physically qualified tracked SSB QPSK points first,
+then ordinary four-tone FSK and finally two-tone FSK. It rejects the request
+if no candidate passes geometry, compatibility, work and signal-level checks.
 
-The current FSK catalog has four- and two-tone modes at 31.25 symbols/s with
-125 Hz and 62.5 Hz spacing, respectively. FSK requires
-`R ≤ 31.25`, symbol duration greater than `D`, and tone spacing greater than
-`B`, after margin. A configuration that fails the finite-window compatibility
-or bounded-work checks is rejected. The FSK literature shows why these are
+The current FSK catalog has `4-31.25spacing_31.25rate-FSK` and
+`2-62.5spacing_31.25rate-FSK`, with 31.25 and 62.5 Hz tone spacing,
+respectively. FSK requires `R ≤ 31.25`, symbol duration greater than `D`,
+and tone spacing greater than `B`, after margin. Paired finite-window
+preflight also includes causal multipath leading trim and symmetric clock,
+both converter supports, the small ON/OFF ramps and rounding. In the
+compatibility receipt's separate notation, `R` (not symbol rate) is the lower
+bound on wanted-tone projected energy, and `C` is the upper bound for
+the strongest individual competing tone; competing tones are never summed.
+Four-tone admission requires `R − C ≥ 0.375` and `R ≥ 0.75`; two-tone admission
+retains a 3:1 margin over the strongest competitor and `R ≥ 0.75`. Bounded-work
+checks can further tighten the admitted set; failure rejects the configuration.
+Paired finite-Gram receipts admit four-tone under None/Typical/Common/Aurora-best and
+two-tone under Moderate/Worst/Aurora-best; Aurora-worst rejects. The shared
+service preflight further requires timing reserve greater than
+`D/2 + converter support + 6 s × declared_relative_clock`, since an earliest path may be
+unobservable. At 100 ppm this rejects two-tone HF Worst even though its pure
+finite-Gram check passes. Full native 20 dB HF Worst trials ended with DATA
+erasures/RS failure and no scored quiet. That geometry is unsupported;
+lower-level and other diffuse transfer checks continue. These are admission
+and bounded failure results, not complete qualification. The FSK
+literature shows why these are
 engineering screens rather than proofs of physical impossibility: FT8 results
 vary with spacing, decoder information and channel conditions, while its
 low-rate waveform is designed for weak-signal decoding outside Fast's intended
 operating range. [ITU-R F.1487](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I!!PDF-E.pdf),
-[Franke, Somerville and Taylor, QEX (2020)](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf).
+[FT4 protocol](https://wsjt.sourceforge.io/FT4_Protocol.pdf), [Franke,
+Somerville and Taylor, QEX (2020)](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf).
 
 Every transmission uses active public training before data. It lasts at least
 3 seconds for the short Speakers / mic profile, at least 20 seconds for other
@@ -60,13 +82,20 @@ These are local waveform choices, not a receiver assumption that the signal
 began at capture time zero.
 
 Expected SNR is stated over the original channel reference bandwidth, before
-any waveform narrowing. For a flat AWGN reference band of width `W` and net
-information rate `r`, the ideal Gaussian-input Shannon bound requires
+any waveform narrowing. The current FSK numeric engineering floor is 40.5
+dB-Hz, equivalent to +6.698 dB in the 2.4 kHz SSB/FM reference bands and
+−1.930 dB in the 17.5 kHz short-acoustic reference band. Therefore the
+existing 0 dB short-acoustic setting can select either FSK mode, while a
+retained −6 dB setting is below the floor and must reject FSK. Explicitly
+clearing the numeric assumption leaves actual live C/N0 unknown. This floor is
+not a sensitivity or service result. For a flat AWGN reference band of width
+`W` and net information rate `r`, the ideal Gaussian-input Shannon bound requires
 `SNR ≥ 2^(r/W) − 1`. This optimistic information bound can reject an impossible
 fixed-rate setting, but cannot establish practical QAM lock, finite-message
 success or success under fading. It is distinct from the conservative marker
-or FSK admission screens used by automatic configuration. Known simulated
-C/N0 can be checked against those screens. Actual live C/N0 remains unknown
+and FSK engineering floors used by automatic configuration; neither is a
+measured sensitivity threshold. Known simulated C/N0 can be checked against
+those bounds. Actual live C/N0 remains unknown
 unless measured; a retained Expected SNR is only a configured admission
 assumption, not a measurement. Selecting Manual in the Expected SNR control
 clears that assumption; manual waveform edits alone retain it. No value is
@@ -88,11 +117,16 @@ threshold. Their different scopes and complexity tradeoffs are retained in the
 The named 48 kHz SSB holdouts use 20 dB in 2.4 kHz, nominal 100 ppm crystal
 error and zero separate RF shift. Two-tone FSK and tracked QPSK each recovered
 the authenticated source and scored physical quiet in 29 of 29 trials for
-both HF Typical and HF Common. Four-tone FSK completed 29 of 29 for HF Common.
-Each measured stratum has a one-sided 95% exact lower bound of 90.19%.
-Practical sensitivity, connected radios and sustained device throughput
-remain unqualified. Both catalog FSK modes fail the finite-Gram admission
-check at HF Worst (30 Hz / 7 ms) under the same crystal and RF settings.
+both HF Typical and HF Common. The four-tone HF Common 29/29 row used retired
+125 Hz spacing, not the active 31.25 Hz geometry.
+Each measured stratum has a one-sided 95% exact lower bound of 90.19%. The
+29/29 figures are simulated strata, not certification. Separately, scoped
+physical proof covers tracked QPSK at 125/250 symbols/s under the 20 dB SSB
+reference setting. Practical sensitivity beyond that scope, broader connected-
+radio performance and sustained device throughput remain unqualified. The
+paired finite-Gram check admits two-tone HF Worst, but the shared service gate
+rejects it on timing reserve; full native 20 dB trials also failed DATA and
+physical completion as described above.
 [QPSK and four-tone validation](validation.md#fast-tracked-ssb-qpsk-and-radio-cable-admission--30-november-2026),
 [two-tone validation](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 
@@ -222,13 +256,13 @@ twice RMS diffuse Doppler width. These two values do not determine a universal
 maximum symbol rate: actual detector windows, frequency response, oscillator
 search, timing uncertainty, delay guard and channel passband must be included.
 A sparse or two-path simulation success cannot grant admission. The supported
-FSK catalog contains `4-125spacing_31.25rate-FSK` and
+FSK catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both use 31.25 symbols/s, so each symbol lasts
 32 ms. Current FSK transmissions also include forty seconds of active settling
 on the lowest catalog tone and the short public synchronization word, as
-described in the operating bounds above. The carrier has constant amplitude
-and continuous phase across adjacent active tones. The 0.4 ms ramp applies
-at edges next to OFF intervals. The catalog reflects the processing cost and
+described in the operating bounds above. The active envelope has constant
+analytic power and continuous phase across adjacent tones; scheduled OFF
+symbols are silent. The small 0.4 ms ramp applies at ON/OFF edges. The catalog reflects the processing cost and
 coherent-SNR tradeoffs of the retired geometries. Shared preflight
 calculates finite-window energy against the configured diffuse delay/Doppler
 bounds and oscillator/timing assumptions; it is an engineering configuration
@@ -277,10 +311,13 @@ converted 48 kHz check supported 5 ms/J=2. This is geometry evidence, not a phys
 input guarantee. FSK WAV input must declare the exact nominal wire rate;
 mismatch is rejected rather than silently reassigned. QAM WAV
 behavior is unchanged. Saved channel declarations, including the new SSB
-default, restore through the existing per-profile draft path. The shared FSK
-service screen requires known C/N0 of at least
-`20 + 10 log10(2400) = 53.8021124 dB Hz`; the 16-epsilon calculation allowance
-only closes floating-point reconstruction at the boundary. Numeric Expected
+default, restore through the existing per-profile draft path. The FSK numeric
+engineering floor is 40.5 dB-Hz, equivalent to +6.698 dB in the 2.4 kHz
+SSB/FM reference bands and −1.930 dB in the 17.5 kHz short-acoustic reference
+band. The existing 0 dB short-acoustic setting is above this floor; −6 dB is
+below it, and known FSK requests at that level reject before source access.
+This floor is not measured sensitivity or a general service result.
+Numeric Expected
 SNR is converted using its reference bandwidth, and known simulation or
 explicit known-SNR GUI declarations are rejected before source access when
 below the known-C/N0 admission boundary. This
@@ -437,10 +474,11 @@ clean unknown-input control for the former 256-tone catalog mode completed.
 Ideal-ON results are
 conditional and do not replace the unknown-input failure. This weak unknown-
 input point is unsupported and outside the intended cheap synchronous scope,
-and is not a promised weak-signal campaign. The known-FSK C/N0 service gate is
-implemented at `20 + 10 log10(2400) = 53.8021124 dB Hz`; known numeric SNR
-requests below it reject before source access, while unknown live SNR is not
-invented. The experimental ideal-ON operating path has been removed and public
+and is not a promised weak-signal campaign. The FSK numeric engineering floor
+is 40.5 dB-Hz; known numeric Expected SNR below its equivalent original-band
+value rejects before source access, while unknown live SNR is not invented.
+This is a configuration bound, not measured sensitivity. The experimental
+ideal-ON operating path has been removed and public
 non-unknown input-model opt-ins reject; historical ideal-ON results remain
 conditional research evidence. Native 44.1/48/96 kHz Session cases, GUI checks
 and mock-provider transport checks pass; broader resampler/presentation and

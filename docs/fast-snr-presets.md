@@ -6,8 +6,8 @@ one capacity format and one coherent single-carrier QAM receive path. Classic
 APSK/convolutional operation is retired. Fast bounds every nonzero declared or
 injected spread before waveform generation or source access. Narrow tracked
 SSB QPSK and finite-window FSK have separate geometry screens. The FSK catalog
-has two 31.25-symbol/s modes. Auto considers the two-tone mode first, then
-four-tone FSK and tracked SSB QPSK. Clean QAM candidates also face the
+has two 31.25-symbol/s modes. Auto considers physically qualified tracked SSB
+QPSK first, then ordinary four-tone FSK and finally two-tone FSK. Clean QAM candidates also face the
 exact asymptotic source-rate and public-marker screens below. These screens
 are engineering admission rules, not sensitivity or success-probability
 claims.
@@ -84,10 +84,15 @@ waveform.
 ## Current signal-level and rate admission
 
 Expected SNR is converted using the original reference bandwidth and flat-noise
-assumption to the declared C/N0. For FSK, known C/N0 must be at least
-`20 + 10 log10(2400) = 53.8021124 dB Hz` (equivalent to 20 dB in the 2.4 kHz
-radio reference band). This is an engineering admission gate, not a measured
-FSK sensitivity threshold. A numeric Expected SNR may remain as a configured
+assumption to the declared C/N0. The active FSK numeric engineering floor is
+40.5 dB-Hz, equivalent to +6.698 dB in the 2.4 kHz SSB/FM reference band and
+−1.930 dB in the 17.5 kHz short-acoustic reference band. Thus the existing
+0 dB short-acoustic Expected-SNR value is eligible for either FSK mode, while
+−6 dB is below the floor and a known FSK request at that setting rejects
+before source access. This is an engineering configuration floor, not measured
+sensitivity or service qualification. Selecting Manual explicitly clears the
+numeric assumption; actual live C/N0 remains unknown unless measured. A
+numeric Expected SNR may remain as a configured
 bound after a waveform edit while the selector says Manual; explicitly
 selecting Manual in the Expected SNR dropdown clears it. Actual live C/N0
 remains unknown unless independently measured, and the software does not infer
@@ -112,21 +117,34 @@ supported spread declaration. At HF Typical (0.5 Hz / 1 ms) this selects
 half-rate 16,200-bit profile uses a 1,500 Hz carrier, 0.10 RRC rolloff, and a
 pilot after every 16 DATA symbols. The margin-adjusted limits are 2.01 ms,
 1.01 Hz, `DR ≤ 0.26`, `B/R ≤ 0.0081`, 100 ppm nominal relative audio clock,
-no separate RF offset, and a 20 dB known SNR floor in 2.4 kHz. Other QAM/OFDM
+no separate RF offset, and the 20 dB known SNR requirement in the 2.4 kHz SSB
+reference setting. This is a scoped configuration condition, not measured
+sensitivity. Other QAM/OFDM
 spread configurations remain disabled. Live selective AM remains unsupported.
 
-The current catalog contains `4-125spacing_31.25rate-FSK` and
+The current catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both run at 31.25 symbols/s. The four-tone
-mode's wider spacing permits a larger independently checked timing reserve.
-The finite-window and bounded-work checks determine configuration
-admission. The named 48 kHz SSB holdouts use 20 dB reference SNR, nominal
+mode uses 31.25 Hz spacing; two-tone uses 62.5 Hz. The paired finite-window
+preflight includes causal multipath leading trim and symmetric clock, both
+converter supports, ramps and rounding. It compares the wanted-tone lower
+bound `R` with the strongest individual competing-tone upper bound `C`, never
+the sum of competing tones. Four-tone admission requires `R − C ≥ 0.375` and
+`R ≥ 0.75`; two-tone admission retains at least 3:1 against the strongest
+competitor and `R ≥ 0.75`. The bounded-work check can tighten these limits.
+The named 48 kHz SSB holdouts use 20 dB reference SNR, nominal
 100 ppm crystal error and zero RF shift. Two-tone FSK completed all 29 trials
 for each of HF Typical and Common. Four-tone FSK completed all 29 for HF
-Common. These require exact authenticated content and scored physical quiet.
-Each stratum gives a one-sided 95% lower bound of 90.19%. Practical hardware
-performance and a sensitivity floor remain unqualified. Both catalog modes
-fail finite-Gram admission at HF Worst (30 Hz / 7 ms) under those oscillator
-assumptions. [Four-tone validation](validation.md#four-tone-fsk-timing-holdover),
+Common using the retired 125 Hz spacing, not the active 31.25 Hz geometry.
+These require exact authenticated content and scored physical quiet.
+Each stratum gives a one-sided 95% lower bound of 90.19%. These are scoped
+simulated strata, not certification or practical sensitivity evidence. Tracked
+SSB QPSK has separate scoped physical proof at 125/250 symbols/s under the
+20 dB SSB setting. Lower-level and broader diffuse transfers remain in
+progress. The paired finite-Gram receipt admits two-tone HF Worst, but the
+shared service preflight requires timing reserve greater than
+`D/2 + converter support + 6 s × declared_relative_clock` because the earliest path may be
+unobservable. At 100 ppm it rejects that geometry; full native 20 dB trials
+also failed DATA/RS and scored no quiet. [Four-tone validation](validation.md#four-tone-fsk-timing-holdover),
 [two-tone validation](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 Historical four-OFF schedule checks passed clean fixed-interval plain/typed
 roundtrips for seven former modes, three strict timing cases and source-codec
@@ -191,9 +209,10 @@ current public gate. Public FSK v2 binds immutable nominal `wireFs` and a
 reference checks supported 20 ms/J=1; a converted 48 kHz check supported only
 5 ms/J=2. These were route-specific geometry checks, not current-mode service
 results. See [Fast mode](fast-mode.md) for the peer/WAV sample-rate contract.
-The current shared FSK service screen requires known C/N0 of at least
-`20 + 10 log10(2400) = 53.8021124 dB Hz`; 16-epsilon closure is only a
-floating-point boundary allowance. Numeric Expected SNR is converted using
+The 40.5 dB-Hz FSK numeric floor is applied after conversion from the original
+reference bandwidth; it is not the same as the optimistic Gaussian capacity
+bound or the conservative marker screen for QAM/OFDM. Numeric Expected SNR is
+converted using
 its reference bandwidth, and known simulation/explicit GUI declarations are
 rejected before source access below this admission boundary. An unknown live
 C/N0 is never invented; if Manual waveform edits retain a numeric Expected

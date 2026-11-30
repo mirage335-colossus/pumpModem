@@ -14,6 +14,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <stop_token>
@@ -249,7 +250,7 @@ void public_entry_points_reject_before_io(std::span<const RejectionCase> qam_eff
         if (effects.empty()) continue;
         for (const auto channel : channels) {
             auto profile = capacity_profile(channel);
-            if (fsk) apply_fsk_mode(profile, "4-125spacing_31.25rate-FSK");
+            if (fsk) apply_fsk_mode(profile, "4-31.25spacing_31.25rate-FSK");
             Settings clean;
             clean.profile = profile;
             clean.device = "admission-no-audio";
@@ -421,7 +422,7 @@ void qam_phase_engineering_boundary() {
               << " policy_only=1 generated_samples=0\n";
 }
 
-void auto_spread_preset_never_returns_qam() {
+void auto_spread_preset_uses_supported_waveforms() {
     const auto channels = {Channel::wire, Channel::ssb, Channel::fm,
         Channel::acoustic, Channel::acoustic_short};
     struct Declaration { const char* name; void (*declare)(ChannelAssumptions&); };
@@ -433,18 +434,17 @@ void auto_spread_preset_never_returns_qam() {
         for (const auto& effect : diffuse_declarations) {
             auto assumptions = ChannelAssumptions{};
             effect.declare(assumptions);
+            if(channel==Channel::ssb) {
+                const auto selected=resolve_snr_preset(channel,default_expected_snr(channel),assumptions);
+                require(selected.profile.modulation==ModulationFamily::qam&&
+                    selected.profile.constellation==4&&selected.profile.symbol_rate==250.,
+                    "Auto did not prefer the highest qualified tracked SSB QPSK rate");
+                validate_waveform_assumptions(selected.profile,assumptions);
+                continue;
+            }
+            std::optional<SnrPreset> selected;
             try {
-                const auto selected = resolve_snr_preset(channel,
-                    default_expected_snr(channel), assumptions);
-                require(selected.profile.modulation == ModulationFamily::fsk,
-                    "Auto returned QAM/OFDM for a nonzero diffuse declaration");
-                const auto receipt = detail::fsk_compatibility(selected.profile, assumptions);
-                require(receipt.admitted,
-                    "Auto returned FSK without an admitted finite-window compatibility receipt");
-                std::cout << "auto_spread channel=" << channel_name(channel)
-                          << " effect=" << effect.name << " selected=FSK core_s="
-                          << receipt.core_seconds << " correct_energy_lower="
-                          << receipt.correct_energy_lower << '\n';
+                selected=resolve_snr_preset(channel,default_expected_snr(channel),assumptions);
             } catch (const Error& error) {
                 const std::string_view message(error.what());
                 require(message.find("FSK") != std::string_view::npos ||
@@ -452,6 +452,12 @@ void auto_spread_preset_never_returns_qam() {
                     "Auto rejected diffuse declaration without an actionable FSK/diffuse reason");
                 std::cout << "auto_spread channel=" << channel_name(channel)
                           << " effect=" << effect.name << " rejected=" << error.what() << '\n';
+            }
+            if(selected) {
+                require(selected->profile.modulation==ModulationFamily::fsk,
+                    "Auto selected an unqualified diffuse QAM/OFDM waveform");
+                const auto receipt=detail::fsk_compatibility(selected->profile,assumptions);
+                require(receipt.admitted,"Auto FSK did not have an admitted finite-window receipt");
             }
         }
     }
@@ -468,10 +474,10 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
         "an FSK constellation outside the reduced catalog remained valid");
 
     auto fsk = capacity_profile(Channel::wire);
-    apply_fsk_mode(fsk, "4-125spacing_31.25rate-FSK");
+    apply_fsk_mode(fsk, "4-31.25spacing_31.25rate-FSK");
     require(fsk.modulation == ModulationFamily::fsk && fsk.symbol_rate == 31.25 &&
-        fsk.fsk_tones == 4 && fsk.fsk_spacing_hz == 125.,
-        "FSK preset changed the requested 125-Hz spacing or 31.25-baud geometry");
+        fsk.fsk_tones == 4 && fsk.fsk_spacing_hz == 31.25,
+        "FSK preset changed the requested 31.25-Hz spacing or 31.25-baud geometry");
 
     auto long_delay = clean;
     long_delay.delay_ms = 100.; // D=0.1 s >= half the 31.25-baud symbol period (0.016 s).
@@ -483,7 +489,7 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
                 std::pair{"delay>=T/2", long_delay},
                 std::pair{"B=1000Hz", high_doppler}}) {
             auto candidate = capacity_profile(channel);
-            apply_fsk_mode(candidate, "4-125spacing_31.25rate-FSK");
+            apply_fsk_mode(candidate, "4-31.25spacing_31.25rate-FSK");
             const auto receipt = detail::fsk_compatibility(candidate, assumptions);
             require(!receipt.admitted && !receipt.reason.empty(),
                 "FSK compatibility receipt admitted a physically impossible diffuse case");
@@ -506,7 +512,7 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
                 std::pair{"delay>=T/2", SimulationSettings{.delay_ms=100.}},
                 std::pair{"B=1000Hz", SimulationSettings{.doppler_hz=1000.}}}) {
             auto candidate = capacity_profile(channel);
-            apply_fsk_mode(candidate, "4-125spacing_31.25rate-FSK");
+            apply_fsk_mode(candidate, "4-31.25spacing_31.25rate-FSK");
             std::size_t source_pulls = 0;
             rejects_with([&] {
                 SimulationChannel simulation(candidate, settings,
@@ -534,7 +540,7 @@ void run_admission_only() {
     qam_phase_engineering_boundary();
     injected_effects_reject_before_simulation_source_pull(phase_cases);
     public_entry_points_reject_before_io(phase_cases, {}, "phase");
-    auto_spread_preset_never_returns_qam();
+    auto_spread_preset_uses_supported_waveforms();
     fsk_geometry_catalog_band_boundary_and_receipts();
     known_fsk_noise_rejects_before_source();
 }

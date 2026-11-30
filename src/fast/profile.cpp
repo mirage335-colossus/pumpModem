@@ -11,7 +11,7 @@ namespace {
 constexpr double radio_symbol_rate=2400/1.10, radio_carrier_hz=1500, radio_rolloff=.10;
 constexpr unsigned fm_marker_spacing=4, ssb_marker_spacing=1, ssb_pilot_spacing=16;
 constexpr std::array<FskMode,2> fsk_catalog{{
-    {"4-125spacing_31.25rate-FSK",4,125.,fsk::symbol_rate},
+    {"4-31.25spacing_31.25rate-FSK",4,31.25,fsk::symbol_rate},
     {"2-62.5spacing_31.25rate-FSK",2,62.5,fsk::symbol_rate}
 }};
 }

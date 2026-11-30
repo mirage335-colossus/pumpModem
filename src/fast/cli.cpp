@@ -38,7 +38,7 @@ Matching local settings (no negotiation or received lengths):
   --qam 4|16|64|256|1024|4096|16384|65536|262144|1048576|4194304
                                     Cable default 4194304-QAM, LDPC 8/9
   --fsk-mode ID                     Select a supported 31.25-symbol/s waveform:
-                                    4-125spacing_31.25rate-FSK or
+                                    4-31.25spacing_31.25rate-FSK or
                                     2-62.5spacing_31.25rate-FSK
                                     Conflicts with --qam; Expected SNR, if supplied, must support it
   --code-rate 1/2|2/3|3/4|7/9|8/9|9/10   LDPC rates; short acoustic permits a subset

@@ -1,4 +1,5 @@
 #include "fsk_compatibility.hpp"
+#include "ssb_quiet.hpp"
 #include "ssb_acquisition_workers.hpp"
 #include "datapump/resampler.hpp"
 #include "datapump/audio.hpp"
@@ -343,6 +344,13 @@ struct IdealGeometry {
     double spacing,low,high,sigma;
     bool operator==(const IdealGeometry&) const = default;
 };
+bool energy_separated(const Profile& p,double correct,double competing) noexcept {
+    if(correct<.75)return false;
+    // At one-baud spacing preserve a positive pairwise margin of 3/8 of
+    // input energy while budgeting enough aperture for timing holdover.
+    // The wider two-tone mode keeps its stricter leakage ratio.
+    return p.fsk_tones==4?correct-competing>=.375:correct>=3*competing;
+}
 IdealCertificate calculate_ideal(const Profile& p,const FskCompatibility& r,double low,double high) {
     IdealCertificate result;
     const auto reject=[&](const char* why) {result.reason=why;return result;};
@@ -370,26 +378,28 @@ IdealCertificate calculate_ideal(const Profile& p,const FskCompatibility& r,doub
     const auto image_inner=image_kernel_bound(2*low-extent,2*high+extent,r.core_count,p.sample_rate);
     const auto e=response.gram.norm_upper*bins*image_inner;
     if(!(e<.5))return reject("Fast FSK diffuse image envelope is insufficiently conditioned");
-    const auto wrong_image=(p.fsk_tones-1)*response.gram.norm_upper*bins*image_inner*image_inner;
+    const auto wrong_image=response.gram.norm_upper*bins*image_inner*image_inner;
     std::vector<double> correct(steps+1),competing(steps+1),coordinates(steps+1);
     const auto spacing_bins=static_cast<std::size_t>(p.fsk_spacing_hz/grid_step);
     const auto tone_offset_bins=(p.fsk_tones-1)*spacing_bins;
     std::vector<double> sampled_response(steps+1+2*tone_offset_bins);
     for(std::size_t index=0;index<sampled_response.size();++index)
         sampled_response[index]=response((static_cast<double>(index)-tone_offset_bins)*grid_step);
-    std::vector<double> shifted(2*p.fsk_tones-1),prefix(shifted.size()+1);
     for(std::size_t index=0;index<=steps;++index) {
         const auto frequency=index*grid_step;
         coordinates[index]=frequency*frequency;
-        for(std::size_t tone=0;tone<shifted.size();++tone)
-            shifted[tone]=sampled_response[index+(shifted.size()-1-tone)*spacing_bins];
-        prefix[0]=0;std::partial_sum(shifted.begin(),shifted.end(),prefix.begin()+1);
-        const auto own=shifted[p.fsk_tones-1];
+        const auto own=sampled_response[index+tone_offset_bins];
+        // Every pair of tone hypotheses is compared individually by the
+        // receiver. Bound the strongest wrong projection, including either
+        // sign of the spacing, across every allowed spectral line.
         double wrong=0;
-        for(unsigned tone=0;tone<p.fsk_tones;++tone)
-            wrong=std::max(wrong,prefix[tone+p.fsk_tones]-prefix[tone]-own);
+        for(unsigned separation=1;separation<p.fsk_tones;++separation) {
+            const auto shift=separation*spacing_bins;
+            wrong=std::max({wrong,sampled_response[index+tone_offset_bins-shift],
+                sampled_response[index+tone_offset_bins+shift]});
+        }
         correct[index]=std::max(0.,own-response.error)/(1+e);
-        competing[index]=(wrong+(p.fsk_tones-1)*response.error+wrong_image)/(1-e);
+        competing[index]=(wrong+response.error+wrong_image)/(1-e);
     }
     const auto tmax=(r.core_count-1)*.5/p.sample_rate;
     const auto curvature=16*std::numbers::pi*std::numbers::pi*tmax*tmax;
@@ -412,7 +422,7 @@ IdealCertificate calculate_ideal(const Profile& p,const FskCompatibility& r,doub
     }
     result.correct=std::clamp(correct_bound,0.,1.);
     result.competing=std::max(0.,competing_bound);
-    if(result.correct<.75||result.correct<3*result.competing)
+    if(!energy_separated(p,result.correct,result.competing))
         return reject("Fast FSK diffuse spread exceeds the certified finite-window energy margin");
     result.admitted=true;return result;
 }
@@ -540,14 +550,20 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
         r.transmit_ramp_support_seconds=fsk::ramp_seconds/(1-clock_fraction);
         r.transmit_boundary_samples=static_cast<std::size_t>(std::ceil(
             static_cast<long double>(p.sample_rate)/(wire.sample_rate*(1.L-clock_fraction))));
-        const auto guard_seconds=r.delay_ms*.001+r.timing_error_seconds+
-            r.transmit_ramp_support_seconds+r.input_support_seconds;
-        r.guard_samples=static_cast<std::size_t>(std::ceil(p.sample_rate*guard_seconds))+r.transmit_boundary_samples;
-        r.core_first=r.guard_samples;
-        if(2*r.guard_samples>=r.full_count) {
+        const auto edge_guard=r.timing_error_seconds+r.transmit_ramp_support_seconds+r.input_support_seconds;
+        const auto leading=static_cast<std::size_t>(std::ceil(p.sample_rate*(edge_guard+r.delay_ms*.001)))+
+            r.transmit_boundary_samples;
+        const auto trailing=static_cast<std::size_t>(std::ceil(p.sample_rate*edge_guard))+r.transmit_boundary_samples;
+        // Relative to the earliest arrival, delayed paths extend the old
+        // symbol at the start. The next symbol cannot arrive early through
+        // a causal path. Clock, both converter halos and TX ramps still
+        // contribute at both edges.
+        r.guard_samples=leading;
+        r.core_first=leading;
+        if(leading+trailing>=r.full_count) {
             r.reason="Fast FSK diffuse delay and timing guards leave no observation core";continue;
         }
-        r.core_count=r.full_count-2*r.guard_samples;
+        r.core_count=r.full_count-leading-trailing;
         r.core_seconds=static_cast<double>(r.core_count)/p.sample_rate;
         const auto ideal=ideal_certificate(p,r,low,high);
         const auto correct_bound=ideal.correct,competing_bound=ideal.competing;
@@ -560,7 +576,9 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
         const auto input=input_envelope(wire,floor,geometry.unconverted_input,source_clock_conversion);
         if(!input.bounded) {r.reason="Fast FSK canonical input-filter response certificate is unavailable";continue;}
         r.minimum_hardware_rate=floor;
-        const auto competing_operator=std::min<double>(p.fsk_tones-1,r.bank_operator_upper);
+        // A single orthogonal projection is a contraction in the norm used
+        // by the normalized energy bounds. The whole bank need not be.
+        constexpr double competing_operator=1.;
         const auto scale_support=1./((1-audio::Resampler::maximum_rate_correction)*
             (1-audio::Resampler::maximum_rate_correction));
         r.input_filter_post_support_seconds=input.post_support*scale_support;
@@ -634,7 +652,7 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
             std::pow(std::max(0.,std::sqrt(r.correct_energy_lower_before_phase)-perturbation),2)-1.e-12);
         r.competing_energy_upper=std::pow(std::sqrt(r.competing_energy_upper_before_phase)+
             std::sqrt(competing_operator)*perturbation,2)+1.e-12;
-        if(r.correct_energy_lower>=.75&&r.correct_energy_lower>=3*r.competing_energy_upper) {
+        if(energy_separated(p,r.correct_energy_lower,r.competing_energy_upper)) {
             r.admitted=true;r.reason="Fast FSK finite-window diffuse energy and native input margins admitted";
             return r;
         }
@@ -723,16 +741,20 @@ FskCompatibility fsk_waveform_reference(const Profile& wire,const ChannelAssumpt
     reference.fsk_minimum_hardware_rate=0;
     return fsk_compatibility(reference,assumptions,FskReceiveGeometry{wire.sample_rate,true});
 }
-std::uint64_t fsk_initial_reference_work_units(std::uint64_t raw,std::uint32_t fs) {
+std::uint64_t fsk_initial_reference_work_units(std::uint64_t raw,std::uint32_t fs,unsigned tones) {
     if(fs<44100||fs>192000)
         throw Error("Fast FSK synchronous work requires a supported actual sample rate");
-    if(raw>std::numeric_limits<std::uint64_t>::max()/fs)
+    constexpr auto shared_queries=fsk::Schedule::preamble_symbols()+fsk::sync_on_symbols;
+    constexpr auto reference_queries=shared_queries+fsk::leading_off_symbols;
+    const auto query_weight=fs*(shared_queries+fsk::initial_sync_off_reference_count(tones));
+    if(raw>std::numeric_limits<std::uint64_t>::max()/query_weight)
         throw Error("Fast FSK synchronous work exceeds its bounded integer range");
-    const auto weighted=raw*fs;
-    return weighted/fsk_initial_work_reference_rate+(weighted%fsk_initial_work_reference_rate!=0);
+    const auto weighted=raw*query_weight;
+    constexpr auto reference_weight=reference_queries*fsk_initial_work_reference_rate;
+    return weighted/reference_weight+(weighted%reference_weight!=0);
 }
-void validate_fsk_initial_work(std::uint64_t raw,std::uint32_t fs) {
-    if(fsk_initial_reference_work_units(raw,fs)>fsk_initial_work_limit)
+void validate_fsk_initial_work(std::uint64_t raw,std::uint32_t fs,unsigned tones) {
+    if(fsk_initial_reference_work_units(raw,fs,tones)>fsk_initial_work_limit)
         throw Error("Fast FSK acquisition exceeds the supported synchronous work limit; choose fewer tones or a different modem");
 }
 namespace {
@@ -759,7 +781,7 @@ FskOperationalWork work_bound(std::uint32_t fs,unsigned tones,unsigned bins,doub
     };
     result.fine_pairs_upper=multiply(result.timing_hypotheses_upper,result.frequency_hypotheses_upper);
     result.tone_bin_pair_evaluations_upper=multiply(multiply(tones,bins),result.fine_pairs_upper);
-    result.reference_work_units_upper=fsk_initial_reference_work_units(result.tone_bin_pair_evaluations_upper,fs);
+    result.reference_work_units_upper=fsk_initial_reference_work_units(result.tone_bin_pair_evaluations_upper,fs,tones);
     result.admitted=result.reference_work_units_upper<=fsk_initial_work_limit;
     result.reason=result.admitted?"Fast FSK acquisition is within the supported synchronous work limit":
         "Fast FSK acquisition exceeds the supported synchronous work limit; choose fewer tones or a different modem";
@@ -790,22 +812,36 @@ FskOperationalWork fsk_operational_work(const Profile& wire,const FskCompatibili
         result.reason="Fast FSK synchronous admission requires a matching physical compatibility receipt";
         return result;
     }
-    return work_bound(fs,wire.fsk_tones,receipt.bins_per_tone,receipt.common_frequency_hz);
+    auto result=work_bound(fs,wire.fsk_tones,receipt.bins_per_tone,receipt.common_frequency_hz);
+    // The OFF measurement cannot see a suppressed earliest path or resolve
+    // the boundary inside its converter support. Reserve half the ambiguity
+    // span of the paths, both converter edges, and the quiet clock holdover.
+    const auto timing_holdover=receipt.delay_ms*.0005+receipt.input_support_seconds+
+        physical_quiet_seconds*receipt.clock_ppm*1.e-6;
+    if(result.admitted&&receipt.timing_error_seconds<=timing_holdover) {
+        result.admitted=false;
+        result.reason="Fast FSK timing reserve cannot cover path delay, converter support and clock holdover through physical quiet";
+    }
+    return result;
 }
 void validate_fsk_operational_work(const Profile& wire,const FskCompatibility& receipt) {
     const auto result=fsk_operational_work(wire,receipt);
     if(!result.admitted)throw Error(result.reason);
 }
-double fsk_supported_cn0_floor_db_hz() noexcept {return 20.+10.*std::log10(2400.);}
+double fsk_supported_cn0_floor_db_hz() noexcept {
+    // The complete reference needs timing lock as well as tone decisions.
+    // Keep a margin over the lower-SNR timing checks with both catalog modes.
+    return 40.5;
+}
 void validate_fsk_supported_cn0(double cn0) {
     if(!std::isfinite(cn0))throw Error("Fast FSK supported-service admission requires a finite configured C/N0");
     const auto floor=fsk_supported_cn0_floor_db_hz();
-    // The same20dB point can be reconstructed by several dB additions and
+    // The same point can be reconstructed by several dB additions and
     // subtractions. Close their FP64 rounding discrepancy(about2e-13dB here),
     // not a physical signal-margin concession or another supported SNR class.
     const auto reconstruction=16*std::numeric_limits<double>::epsilon()*std::max({1.,std::abs(cn0),std::abs(floor)});
     if(cn0<floor&&floor-cn0>reconstruction)
-        throw Error("Fast FSK signal level is below the supported service C/N0 floor (20 dB in 2.4 kHz)");
+        throw Error("Fast FSK signal level is below the supported service C/N0 floor (40.5 dB-Hz for timing)");
 }
 void validate_fsk_supported_expected_snr(double expected,double bandwidth) {
     if(!std::isfinite(expected)||!std::isfinite(bandwidth)||!(bandwidth>0))

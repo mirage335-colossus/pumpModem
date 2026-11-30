@@ -24,7 +24,7 @@ struct Diagnostics {
     std::uint64_t stream_id=0,revision=0,samples=0;
     std::uint32_t sample_rate=0;
     unsigned constellation=0;
-    bool transmitting=false,acquired=false,spectrum_valid=false,acoustic_ofdm=false;
+    bool transmitting=false,acquired=false,spectrum_valid=false,acoustic_ofdm=false,fsk=false;
     std::optional<LoopbackSnrEstimate> last_loopback_snr;
     std::chrono::steady_clock::time_point captured_at{};
     // Local PCM coordinates of the last finite observations. These only tell
@@ -66,7 +66,7 @@ private:
     std::uint64_t stream_id_,revision_=0,samples_=0;
     std::uint32_t sample_rate_;
     unsigned constellation_;
-    bool transmitting_,acoustic_ofdm_,published_=false;
+    bool transmitting_,acoustic_ofdm_,fsk_,published_=false;
     Clock::time_point last_publication_{};
     std::array<float,1024> waveform_{};
     std::array<std::complex<float>,512> points_{};

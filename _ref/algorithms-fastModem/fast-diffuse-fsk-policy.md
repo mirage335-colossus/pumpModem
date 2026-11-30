@@ -615,3 +615,162 @@ spectral regrowth under nonlinear amplification for related continuous-phase
 waveforms. Effects of the audio path and a connected radio PA require their own
 measurements. [Pasupathy (1979)](https://doi.org/10.1109/MCOM.1979.1089999),
 [ITU-R SM.328](https://www.itu.int/dms_pubrec/itu-r/rec/sm/R-REC-SM.328-11-200605-S%21%21PDF-E.pdf).
+
+## Current operating reconciliation — 30 November 2026
+
+This addendum records the current catalog and admission contract. The seven
+6.25-baud geometries, former 16-/4-wide selectors, partial-Gram reports and
+older noise thresholds above are retained as historical research. They do not
+describe today's operating modes or establish their reception performance.
+The current FSK identities are `4-31.25spacing_31.25rate-FSK` and
+`2-62.5spacing_31.25rate-FSK`, both at 31.25 symbols/s. Their actual tone
+spacings are 31.25 and 62.5 Hz; don't infer active center spacing or required
+bandwidth from an older wide-spaced row.
+
+For every nonzero declared or injected spread, QAM eligibility uses
+margin-expanded `T ≥ 2D` and `R ≥ 5B`; OFDM additionally needs tone spacing
+greater than `B`, and current OFDM continues to require zero spread. Tracked
+SSB QPSK has scoped physical proof at 125 and 250 symbols/s under the 20 dB
+SSB reference condition. Those are the only diffuse QAM points selected ahead
+of FSK in Auto. All other diffuse QAM remains unqualified. Auto then tries
+ordinary four-tone FSK before two-tone FSK and rejects if no candidate passes.
+This ordering is a supported-choice rule, not a claim that QPSK universally
+outperforms FSK.
+
+FSK's symbol-rate limit is `R ≤ 31.25`, with `T > D` and tone spacing
+`Δf > B`, after configured margin. In the paired compatibility receipt's
+separate notation, `R` is the lower correct-tone projected-energy fraction
+(not the symbol rate) and `C` is the upper fraction for the strongest
+individual competing
+tone. Competitor bounds are not added together. Four-tone admission requires
+`R − C ≥ 0.375` and `R ≥ 0.75`; two-tone admission requires at least 3:1 over
+its strongest competitor and `R ≥ 0.75`. The actual finite-window and work
+checks can tighten these limits. This is a configuration certificate under
+its stated waveform, oscillator, channel-envelope and input-conversion
+assumptions; it is not a BER, outage, sensitivity or successful-transfer
+claim. Current paired finite-Gram receipts admit four-tone under
+None/Typical/Common/Aurora-best and two-tone under Moderate/Worst/Aurora-best; Aurora-worst
+is rejected. The shared service preflight additionally requires timing reserve
+greater than `D/2 + converter support + 6 s × declared_relative_clock`, because an earliest path
+may be unobservable. At 100 ppm it rejects two-tone HF Worst even though its
+finite-Gram check passes. Full native 20 dB HF Worst trials ended with DATA
+erasures/RS failure and no scored quiet. The four-tone HF Common 29/29 row
+used retired 125 Hz spacing, not the active 31.25 Hz geometry. These distinct
+geometry, service-gate and trial results leave current receiver support limits
+under test; they do not complete channel qualification.
+
+The current receiver path extends the provisional acquisition window toward
+an earlier possible arrival by `D`. Its OFF-reference comparison treats the
+leading OFF interval causally, trimming `D`, while the trailing interval needs
+no causal leading trim. It projects fixed full-input OFF tone hypotheses and
+tests the resulting statistic against a budgeted Gaussian-white exact
+`χ²₂` tail. A colored-looking projected reference is rejected and the raw
+sample reference is retained as fallback. At an informative change point, the
+comparison uses the midpoint while freezing already usable quiet coordinates.
+Narrowing the comparison interval without moving the committed epoch preserves
+the quiet ledger. These are bounded decision rules under the stated noise and
+support assumptions, not universal tests for silence versus arbitrary noise
+change. Matched receiver support and false-quiet validation remains in
+progress; no general physical-completion claim follows from these rules alone.
+
+The exact `χ²₂` tail assumes a Gaussian white covariance for the projected
+reference. Hsu, Kakade and Zhang show that quadratic-form concentration in
+general depends on covariance trace and operator behavior, so raw RMS alone
+does not justify the white-noise threshold. A small veto for projected
+coloration is a diagnostic; it cannot prove that remaining noise is white.
+Matched 300–2700 Hz bandpass-Gaussian-versus-white controls at the same nominal
+in-band PSD did recover exact authenticated bytes and six-second quiet for
+four-tone at 13 and 20 dB and two-tone at 20 dB. These bounded tests used ideal
+exact clock and zero fading; they do not establish arbitrary colored-noise or
+diffuse service. [Hsu, Kakade and Zhang (2012)](https://www.cs.columbia.edu/~djhsu/papers/quadratic-ecp.pdf).
+
+Recent channel observations reinforce why a named spread pair or two-ray
+comparison cannot represent every regional path. HamSCI's 2026 amateur-radio
+study extracts HF multipath propagation modes from audio time-difference
+measurements. A 2024 low-cost-SDR NVIS study reports three local multihop
+classes with measured mean delay-spread ranges of 0–100, 100–500 and
+500–1,300 ms. These are observational,
+geographically and propagation-mode scoped studies, not Fast receiver
+thresholds or evidence that any one larger delay applies to this catalog. They
+support retaining alternative measured channel laws and keeping configured
+admission separate from physical qualification.
+[Cerwin et al. (2026), HamSCI HF multipath propagation modes](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1723511/full),
+[Java NVIS impulse-response measurements (2024)](https://doi.org/10.1029/2023RS007877).
+The Java study's propagation-mode delay-spread groupings are on a different
+scale and use a different measurement convention from Fast's `D`; they should
+not be substituted directly into its preflight.
+
+The RF 7.074 MHz Aurora-best initial-acquisition baseline timed out before
+7.68 seconds of audio after repeated false neighborhoods from the 40-second
+settled tone. A bounded coarse repair now includes both initial training and
+the scheduled first recurring OFF/sync word. Each word must show wanted-bucket
+energy greater than 1.5 times its matched OFF reference, and at least two
+distinguishable public tones must each occur in two or more training slots.
+The coarse relative-rival thresholds are 0.75 for two-tone and 0.60 for
+four-tone. Original SNR checks remain on initial training only; the unchanged
+fine stage verifies the full original pair family with stronger expected
+contrast. This repair targets false coarse neighborhoods under the long
+settling tone; its support across the full admitted geometry still needs
+holdouts.
+
+An earlier bounded Aurora-best RF 0 check passed. After the coarse repair,
+exact local 24-worker cold/full trials completed for Aurora-best two-tone seed
+9061 (506.496 seconds reported duration, 7.164 seconds after tail, 0.6003
+seconds maximum push, 0.7057 seconds backlog) and HF Common four-tone seed
+111000 (391.808 seconds, 7.1652 seconds after tail, 0.8072 seconds maximum
+push/backlog). The isolated RunPod EPYC 9575F Common trial on the same seed
+reduced modeled backlog from 1.025 to 0.384 seconds after coarse screening.
+The current [validation entry](../../docs/validation.md#fast-3125-hz-four-tone-fsk-and-receive-timing--30-november-2026)
+records the matched scope and successive holdouts.
+
+The first substantial Aurora-best holdout after that repair found a
+two-symbol early lock on seed 203429. The binary training word
+`0101010110101010` has 12 of 16 matches to its two-symbol shift, enough
+to satisfy the initial word's three-quarter occupancy rule in principle.
+The falsely nominated first recurring gap placed its last two OFF
+references on real OFF samples, leaving the earlier two claimed OFF
+slots unchecked. Both acquisition stages now check the stronger of the
+two half-gap noise references for two-tone sync. This preserves evidence
+from contamination of either half. The work cap charges 30 public
+windows per binary fine pair against 28 for ordinary four-tone acquisition.
+The exact failure replay restored the timing epoch from tick 1,917,144
+to 1,920,180 and delivered all 20 authenticated bytes after physical quiet.
+An aperiodic training word could further limit shifts if other shifted
+acquisition failures appear. [Dabora, Goldberg and Messer on data-aided
+CPM timing in time-selective fading](https://doi.org/10.1109/TSP.2002.1003070),
+[Liu et al. on CPM timing and carrier tracking under their signal
+model](https://ietresearch.onlinelibrary.wiley.com/doi/10.1049/cmu2.12809).
+
+The active FSK envelope has constant analytic power during each active symbol
+and adjacent tone change. Scheduled OFF symbols are true silence; small ramps
+occur at ON/OFF edges. Thus energy or tone plots for active symbols do not
+represent full-message average power. FSK startup transmits 40 seconds of its
+lowest catalog tone for settling, followed by a short public synchronization
+word. The receiver does not assume the waveform started at capture time zero.
+
+Expected SNR remains referenced to the channel's original bandwidth, before
+any waveform narrowing. The current active FSK numeric engineering floor is
+40.5 dB-Hz, equivalent to +6.698 dB in the 2.4 kHz SSB/FM reference bands and
+−1.930 dB in the 17.5 kHz short-acoustic reference band. Thus its existing
+0 dB short-acoustic setting can select either FSK mode; a retained −6 dB
+setting is below the floor and a known FSK request at that level rejects
+before source access. A cleared Manual assumption leaves live C/N0 unknown.
+These are engineering configuration rules, not measured sensitivity. A
+conservative marker screen and the optimistic Gaussian-input capacity bound
+answer different questions from this FSK level gate. None is an observation of actual
+live C/N0 or a receiver performance result. Asymptotic AWGN capacity and
+uncoded BER formulas do not equal coded message rate or end-to-end transfer
+probability; finite framing, pilots, training, quiet, fading, synchronization
+and decoder behavior remain material. [ITU-R F.1487](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I!!PDF-E.pdf),
+[FT4 protocol](https://wsjt.sourceforge.io/FT4_Protocol.pdf), [FT4/FT8
+channel study, QEX (2020)](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf),
+[MathWorks uncoded BER formulas](https://www.mathworks.com/help/comm/ug/analytical-expressions-used-in-berawgn-function-and-bit-error-rate-analysis-app.html),
+[Polyanskiy, Poor and Verdú (2010)](https://www.math.chalmers.se/~hegarty/finite_block.pdf).
+
+The existing simulated FSK holdouts and scoped physical QPSK proof are kept
+separate from lower-level and broader diffuse transfers, which remain in
+progress. No certification or general-purpose diffuse-service claim follows
+from preflight admission or those bounded results. The model and detector
+limitations documented above remain live design constraints: theoretical
+outage, timing, false-quiet, conversion, and computational-ceiling failures
+must continue to be treated as real potential counterexamples.

@@ -82,6 +82,7 @@ Diagnostics metadata(const Profile& profile,bool tx,std::uint64_t stream) {
     Diagnostics result;
     result.stream_id=stream;result.sample_rate=profile.sample_rate;result.constellation=profile.constellation;
     result.transmitting=tx;result.acoustic_ofdm=profile.acoustic_ofdm;
+    result.fsk=profile.modulation==ModulationFamily::fsk;
     return result;
 }
 }
@@ -98,7 +99,8 @@ std::shared_ptr<const Diagnostics> initial_diagnostics(const Profile& p,bool tx,
     }catch(...) {return {};}
 }
 Telemetry::Telemetry(const Profile& p,bool tx,std::uint64_t id) noexcept:
-    stream_id_(id),sample_rate_(p.sample_rate),constellation_(p.constellation),transmitting_(tx),acoustic_ofdm_(p.acoustic_ofdm){}
+    stream_id_(id),sample_rate_(p.sample_rate),constellation_(p.constellation),transmitting_(tx),
+    acoustic_ofdm_(p.acoustic_ofdm),fsk_(p.modulation==ModulationFamily::fsk){}
 void Telemetry::record_samples(std::span<const float> values) noexcept {
     for(const auto value:values) {
         waveform_[waveform_position_]=std::isfinite(value)?value:0;
@@ -130,7 +132,8 @@ std::shared_ptr<const Diagnostics> Telemetry::publish(bool acquired,Clock::time_
         auto frame=std::make_shared<Diagnostics>();
         frame->stream_id=stream_id_;frame->revision=revision_+1;frame->samples=samples_;
         frame->sample_rate=sample_rate_;frame->constellation=constellation_;frame->transmitting=transmitting_;frame->acquired=acquired;
-        frame->acoustic_ofdm=acoustic_ofdm_;frame->constellation_sample=point_sample_;frame->input_sample=input_sample_;
+        frame->acoustic_ofdm=acoustic_ofdm_;frame->fsk=fsk_;
+        frame->constellation_sample=point_sample_;frame->input_sample=input_sample_;
         frame->waveform_count=waveform_count_;frame->constellation_count=point_count_;frame->input_count=input_count_;
         const auto first_sample=(waveform_position_+waveform_.size()-waveform_count_)%waveform_.size();
         for(std::size_t i=0;i<waveform_count_;++i)

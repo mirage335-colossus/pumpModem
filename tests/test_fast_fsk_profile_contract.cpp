@@ -25,10 +25,11 @@ void rejected(auto&& action,const char* message) {
     check(did_reject,message);
 }
 constexpr std::array<std::string_view,2> expected_ids{{
-    "4-125spacing_31.25rate-FSK",
+    "4-31.25spacing_31.25rate-FSK",
     "2-62.5spacing_31.25rate-FSK"
 }};
-constexpr std::array<std::string_view,7> retired_ids{{
+constexpr std::array<std::string_view,8> retired_ids{{
+    "4-125spacing_31.25rate-FSK",
     "256-6.25spacing_6.25rate-FSK",
     "64-6.25spacing_6.25rate-FSK",
     "16-6.25spacing_6.25rate-FSK",
@@ -101,7 +102,7 @@ void identities() {
     validate(unused);
     check(profile_id(unused)==original,"unused FSK fields changed the QAM profile identity");
 
-    auto fsk=capacity_profile(Channel::wire);apply_fsk_mode(fsk,"4-125spacing_31.25rate-FSK");
+    auto fsk=capacity_profile(Channel::wire);apply_fsk_mode(fsk,"4-31.25spacing_31.25rate-FSK");
     const auto fixed=profile_id(fsk);
     auto local=fsk;local.amplitude=.7;
     check(profile_id(local)==fixed,"local output amplitude changed FSK peer identity");
@@ -135,7 +136,7 @@ std::uint64_t read_u64(const Bytes& bytes,std::size_t offset) {
     return value;
 }
 void identity_binds_final_schedule() {
-    auto p=capacity_profile(Channel::wire);apply_fsk_mode(p,"4-125spacing_31.25rate-FSK");
+    auto p=capacity_profile(Channel::wire);apply_fsk_mode(p,"4-31.25spacing_31.25rate-FSK");
     const auto identity=profile_id(p);
     constexpr std::string_view domain="datapump/fast/fsk/v2";
     check(identity.size()>=domain.size()&&std::equal(domain.begin(),domain.end(),identity.begin()),
@@ -196,28 +197,75 @@ void codec_roundtrips() {
               "FSK source cycle lost keyed authentication or public checksum status");
     }
 }
+void independent_four_tone_spectral_trace(const Profile& p,const detail::FskCompatibility& receipt) {
+    const auto mass=std::pow(receipt.doppler_hz*.5/3.025,2);
+    const std::array<double,3> offsets{{0.,3.025,-3.025}};
+    const std::array<double,3> weights{{1.-mass,.5*mass,.5*mass}};
+    const detail::FskProjectionBank bank(p,receipt);
+    for(unsigned sent=0;sent<p.fsk_tones;++sent) {
+        const auto incoming=p.carrier_hz+(sent-(p.fsk_tones-1)*.5)*p.fsk_spacing_hz;
+        std::array<double,4> traces{};
+        // Use direct real sinusoid sums and an off-grid three-line PSD.
+        // Its second moment is exactly (B/2)^2 and it need not be Gaussian.
+        for(std::size_t line=0;line<offsets.size();++line) {
+            for(unsigned candidate=0;candidate<p.fsk_tones;++candidate) {
+                const auto frequency=bank.frequencies_hz(candidate).front();
+                std::array<double,1> cc{},cs{},sc{},ss{};
+                for(std::size_t n=0;n<receipt.core_count;++n) {
+                    const auto t=(n-(receipt.core_count-1)*.5)/p.sample_rate;
+                    const auto input_phase=2*std::numbers::pi*(incoming+offsets[line])*t;
+                    const auto basis_phase=2*std::numbers::pi*frequency*t;
+                    cc[0]+=std::cos(input_phase)*std::cos(basis_phase);
+                    cs[0]+=std::cos(input_phase)*std::sin(basis_phase);
+                    sc[0]+=std::sin(input_phase)*std::cos(basis_phase);
+                    ss[0]+=std::sin(input_phase)*std::sin(basis_phase);
+                }
+                traces[candidate]+=weights[line]*(bank.score(candidate,cc,cs)+bank.score(candidate,sc,ss))/
+                    receipt.core_count;
+            }
+        }
+        check(traces[sent]+1.e-10>=receipt.ideal_correct_energy_lower,
+              "off-grid spectral trace fell below the correct-tone certificate");
+        traces[sent]=0.;
+        check(std::ranges::max(traces)<=receipt.ideal_competing_energy_upper+1.e-10,
+              "off-grid spectral trace exceeded the strongest competing tone certificate");
+    }
+}
 void four_tone_ssb_hf_common_receipt() {
     auto p=capacity_profile(Channel::ssb);
-    apply_fsk_mode(p,"4-125spacing_31.25rate-FSK");
+    apply_fsk_mode(p,"4-31.25spacing_31.25rate-FSK");
     ChannelAssumptions a;
     a.baseband_ppm=100.;
     a.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
     a.delay_ms=2.;a.doppler_hz=1.;
-    const auto receipt=detail::fsk_compatibility(p,a,{48000,true});
+    const detail::FskReceiveGeometry geometry{48000,true};
+    const auto receipt=detail::fsk_compatibility(p,a,geometry);
     check(receipt.admitted,receipt.reason.c_str());
-    check(std::abs(receipt.timing_base_seconds-.00525)<1.e-12,
-          "four-tone HF Common admission did not select its largest independently certified timing reserve");
+    for(const auto reserve:detail::fsk_four_tone_timing_base_candidates) {
+        if(reserve<=receipt.timing_base_seconds)break;
+        check(!detail::fsk_compatibility(p,a,geometry,reserve).admitted,
+              "four-tone HF Common skipped a larger independently certified timing reserve");
+    }
     check(receipt.bucket_half_width==0,
           "four-tone HF Common receipt unnecessarily expanded its center tone buckets");
     const auto work=detail::fsk_operational_work(p,receipt);
     check(work.admitted,work.reason.c_str());
     detail::validate_fsk_operational_work(p,receipt);
     detail::validate_fsk_supported_expected_snr(20.,2400.);
-    check(receipt.fsk_tones==4&&receipt.fsk_spacing_hz==125.&&receipt.delay_ms>=2.&&
+    check(receipt.fsk_tones==4&&receipt.fsk_spacing_hz==31.25&&receipt.delay_ms>=2.&&
           receipt.doppler_hz>=1.&&receipt.sample_rate==48000&&receipt.unconverted_input&&
           receipt.input_support_seconds>0.&&receipt.correct_energy_lower>=.75&&
-          receipt.correct_energy_lower>=3.*receipt.competing_energy_upper,
+          receipt.correct_energy_lower-receipt.competing_energy_upper>=.375,
           "4-FSK common-spread receipt omitted its physical, raw-input, or energy margins");
+    const auto edge=receipt.timing_error_seconds+receipt.transmit_ramp_support_seconds+
+        receipt.input_support_seconds;
+    const auto leading=static_cast<std::size_t>(std::ceil(receipt.sample_rate*(edge+.001*receipt.delay_ms)))+
+        receipt.transmit_boundary_samples;
+    const auto trailing=static_cast<std::size_t>(std::ceil(receipt.sample_rate*edge))+
+        receipt.transmit_boundary_samples;
+    check(receipt.core_first==leading&&receipt.core_count+leading+trailing==receipt.full_count,
+          "coherent tone core omitted an input edge guard or misapplied causal delay");
+    independent_four_tone_spectral_trace(p,receipt);
     check(work.tone_bin_pair_evaluations_upper>0&&work.reference_work_units_upper>0,
           "4-FSK common-spread receipt omitted its bounded acquisition-work charge");
     std::cout<<"4fsk_auto_timing_reserve_ms="<<receipt.timing_base_seconds*1000.
@@ -232,9 +280,35 @@ void four_tone_ssb_hf_common_receipt() {
         <<" competing_upper="<<receipt.competing_energy_upper
         <<" work_units="<<work.reference_work_units_upper<<'\n';
 }
+void two_tone_ssb_aurora_receipt() {
+    const detail::FskReceiveGeometry geometry{48000,true};
+    ChannelAssumptions a;
+    a.baseband_ppm=100.;
+    a.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+    a.delay_ms=3.;a.doppler_hz=10.;
+    auto p=capacity_profile(Channel::ssb);
+    apply_fsk_mode(p,expected_ids[0]);
+    const auto tight=detail::fsk_compatibility(p,a,geometry);
+    check(tight.admitted&&!detail::fsk_operational_work(p,tight).admitted,
+          "Four-tone Aurora Best selection lacked the physical-quiet timing reserve check");
+    apply_fsk_mode(p,expected_ids[1]);
+    const auto receipt=detail::fsk_compatibility(p,a,geometry);
+    check(receipt.admitted,receipt.reason.c_str());
+    check(receipt.fsk_spacing_hz==62.5&&receipt.correct_energy_lower>=.75&&
+          receipt.correct_energy_lower>=3.*receipt.competing_energy_upper,
+          "wide two-tone fallback omitted its spacing or protected energy ratio");
+    detail::validate_fsk_operational_work(p,receipt);
+
+    a.delay_ms=7.;a.doppler_hz=30.;
+    const auto worst=detail::fsk_compatibility(p,a,geometry);
+    check(worst.admitted,"HF Worst fixture lost its physically separated tone projection");
+    const auto service=detail::fsk_operational_work(p,worst);
+    check(!service.admitted&&service.reason.find("timing reserve")!=std::string::npos,
+          "Tone separation alone admitted HF Worst without physical-quiet timing holdover");
+}
 }
 int main() try {
     catalog_and_rates();application_and_channel_geometry();identities();identity_binds_final_schedule();
-    four_tone_ssb_hf_common_receipt();codec_roundtrips();
+    four_tone_ssb_hf_common_receipt();two_tone_ssb_aurora_receipt();codec_roundtrips();
     std::cout<<"Fast FSK profile and codec contracts passed\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
