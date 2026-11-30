@@ -40,6 +40,7 @@ struct QuietProgress {
     double last_departure_raw_ratio=0,last_departure_color_ratio=0;
     std::size_t episodes_started=0,reference_not_ready=0,invalid_reference=0;
     std::size_t discontinuities=0,raw_vetoes=0,body_vetoes=0,ratio_vetoes=0,accepted_episodes=0,exact_zero_units=0;
+    std::size_t terminal_noise_groups=0,terminal_noise_vetoes=0;
     std::size_t prior_off_count=0,episode_groups=0;
     std::uint64_t received_tick=0,next_required_tick=0,last_group_first=0,last_group_past=0;
     std::uint64_t last_verified_sync_tick=0,quiet_eligible_tick=0,ledger_ticks=0,longest_ledger_ticks=0,last_episode_ticks=0;

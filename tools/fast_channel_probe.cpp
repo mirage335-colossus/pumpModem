@@ -12,9 +12,11 @@
 #include "fast/ssb_receiver.hpp"
 #include "fast/fsk_receiver.hpp"
 #include "fast/fsk_compatibility.hpp"
+#include "fast/fsk_schedule.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <charconv>
 #include <chrono>
@@ -496,7 +498,9 @@ struct Probe {
               return true;
           }),
           channel(o.profile, o.channel, [&](std::span<std::complex<float>> out) { return tx.read_analytic(out); },
-              (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation),
+              (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation,
+              fsk::uses_terminal_noise(o.profile)&&o.replay_capture.empty()?
+                std::optional{fsk::data_transmission_samples(o.profile,estimate.intervals)}:std::nullopt),
           decoder(o.profile, key, decoder_quota, SourceEncoding::xz),
           receiver(make_receiver(o,stop.get_token())),intervals_per_cycle(o.profile.capacity_mode?cycle_intervals(o.profile):0),
           // Allow public pilot lookahead and, for cable, the actual capture
@@ -747,22 +751,22 @@ bool receive_block(Probe& probe,std::span<const float> pcm,Run& run) {
 
 Run offline(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
     Run run;
+    const auto& profile=probe.options.profile;
     std::array<float, block_samples> pcm{};
     while (probe.samples < probe.input_limit(limit) && Clock::now() < deadline) {
         const auto request = static_cast<std::size_t>(std::min<std::uint64_t>(pcm.size(), probe.input_limit(limit) - probe.samples));
-        const auto before_quiet = probe.channel.report().quiet_start_sample.has_value();
+        const auto after_preceding_tail=simulation_completion_guard_sample(profile,probe.channel.report()).has_value();
         const auto n = probe.produce(std::span(pcm).first(request));
         if (!n) { run.end_reason = "simulated_channel_eof"; return run; }
         if(!receive_block(probe,std::span(pcm).first(n),run))return run;
         if(const auto reason=probe.bootstrap_end_reason()) { run.end_reason=reason; return run; }
         if (probe.progress().physical_complete) {
             if(probe.bootstrap_pending()) { run.end_reason="bootstrap_missing"; return run; }
-            bool after_tail=before_quiet;
-            if (probe.completion_tick()) {
-                const auto complete=probe.completion_tick();
-                const auto quiet=probe.channel.report().quiet_start_sample;
-                after_tail=complete && quiet && *complete>=*quiet &&
-                    *complete-*quiet>=std::uint64_t{6}*probe.options.profile.sample_rate;
+            bool after_tail=after_preceding_tail;
+            if (const auto complete=probe.completion_tick()) {
+                // The modeled endpoint is an external validation guard only.
+                const auto tail=simulation_completion_guard_sample(profile,probe.channel.report());
+                after_tail=tail&&*complete>=*tail&&*complete-*tail>=std::uint64_t{6}*profile.sample_rate;
             }
             run.end_reason = after_tail ? "physical_completion" : "early_physical_completion";
             return run;
@@ -896,17 +900,22 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
     const native::CableOptions options{o.profile,o.capture_device,o.playback_device,audio::ChannelMode::left_mono,
         o.tx_gain,native::cable_upper_hz(o.profile,probe.channel.report()),false,limit,deadline};
     native::CableCallbacks callbacks;
+    const bool terminal_noise=fsk::uses_terminal_noise(o.profile);
+    std::atomic<bool> data_tail_published=false;
     callbacks.produce=[&](std::span<float> pcm) {
         const auto count=probe.produce(pcm);
-        return native::CableProduced{count,probe.channel.report().quiet_start_sample.has_value()};
+        const auto& report=probe.channel.report();
+        if(terminal_noise&&report.data_end_sample)data_tail_published.store(true,std::memory_order_release);
+        return native::CableProduced{count,report.quiet_start_sample.has_value()};
     };
-    callbacks.consume=[&](std::span<const float> pcm,bool quiet_before) {
+    callbacks.consume=[&](std::span<const float> pcm,bool quiet_before_input) {
+        const auto tail_before_input=terminal_noise?data_tail_published.load(std::memory_order_acquire):quiet_before_input;
         const auto previous=probe.samples;
         if(receive_block(probe,pcm,run)) {
             if(const auto reason=probe.bootstrap_end_reason())run.end_reason=reason;
             else if(probe.progress().physical_complete)
                 run.end_reason=probe.bootstrap_pending()?"bootstrap_missing":
-                    quiet_before?"physical_completion":"early_physical_completion";
+                    tail_before_input?"physical_completion":"early_physical_completion";
         }
         return native::CableConsumed{static_cast<std::size_t>(probe.samples-previous),!run.end_reason.empty()};
     };
@@ -937,6 +946,12 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
             run.end_reason=transport.end==native::CableEnd::audio_limit?probe.input_limit_reason(limit):
                 std::string(native::cable_end_name(transport.end));
         }
+    }
+    if(terminal_noise&&run.end_reason=="physical_completion") {
+        const auto complete=probe.completion_tick();
+        const auto minimum=native::cable_fsk_terminal_completion_minimum(o.profile,probe.channel.report(),
+            *o.assumptions,transport);
+        if(!complete||!minimum||*complete<*minimum)run.end_reason="early_physical_completion";
     }
     if(run.retained_capture) {
         auto& receipt=*run.retained_capture;
@@ -1028,13 +1043,21 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"quiet_start_sample\":";
     if(o.replay_capture.empty())optional_json(cr.quiet_start_sample);else std::cout << "null";
     std::cout << ",\"physical_completion_input_tick\":";
-    optional_json(probe.completion_tick());
+    const auto completion_tick=probe.completion_tick();
+    optional_json(completion_tick);
+    const auto elapsed_from_model_output=[&](std::optional<std::uint64_t> start_tick) -> std::optional<double> {
+        // Only offline simulation delivers PCM on the modeled output clock.
+        if(o.live||!o.replay_capture.empty()||!completion_tick||!start_tick||*completion_tick<*start_tick)
+            return {};
+        return static_cast<double>(*completion_tick-*start_tick)/p.sample_rate;
+    };
     std::cout << ",\"observed_quiet_after_tail_seconds\":";
-    std::optional<double> quiet_seconds;
-    if (!o.live && o.replay_capture.empty() && probe.completion_tick() && cr.quiet_start_sample &&
-        *probe.completion_tick()>=*cr.quiet_start_sample)
-        quiet_seconds=static_cast<double>(*probe.completion_tick()-*cr.quiet_start_sample)/p.sample_rate;
-    optional_json(quiet_seconds);
+    optional_json(elapsed_from_model_output(cr.quiet_start_sample));
+    const auto modeled_data_tail=o.replay_capture.empty()?cr.data_end_sample:std::nullopt;
+    std::cout << ",\"modeled_data_tail_end_sample\":";
+    optional_json(modeled_data_tail);
+    std::cout << ",\"observed_seconds_after_modeled_data_tail\":";
+    optional_json(elapsed_from_model_output(modeled_data_tail));
     std::cout << ",\"offline_prefix_comparison\":[";
     for(std::size_t i=0;i<probe.prefix_compared;++i) {
         if(i)std::cout << ',';

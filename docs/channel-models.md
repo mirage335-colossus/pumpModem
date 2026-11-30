@@ -254,6 +254,12 @@ do not authenticate a sender; encrypted mode requires authentication. Live
 loopback's synthetic effects describe a modeled stress overlaid on an acoustic
 path, not RF propagation performance.
 
+Acoustic FSK can score six seconds of valid-symbol absence during the active
+terminal noise. Simulation and the loopback evaluator check the separate
+modeled end of DATA influence, including the selected converter and modeled
+propagation support. The source receipt can reject an early test result. The
+receiver still scores completion independently from its captured samples.
+
 While Live loopback mode is selected and idle, the GUI runs ordinary receive-only
 monitoring. Before a test, that session closes so the bounded duplex test can
 own the device; monitoring restarts afterward. Tab switches do not stop it, and

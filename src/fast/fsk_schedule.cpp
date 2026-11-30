@@ -115,8 +115,19 @@ std::size_t interval_symbols(const Profile& p,std::size_t) {return Schedule(p).i
 std::size_t preamble_symbols(const Profile& p) {
     return settling_symbols+Schedule(p).preamble_symbols();
 }
-std::uint64_t transmission_samples(const Profile& p,std::size_t intervals) {
+bool uses_terminal_noise(const Profile& p) noexcept {
+    return p.modulation==ModulationFamily::fsk&&(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
+        p.carrier_hz==4000.&&(p.fsk_tones==2||p.fsk_tones==4);
+}
+std::uint64_t data_transmission_samples(const Profile& p,std::size_t intervals) {
     return symbol_tick(p.sample_rate,Schedule(p).total_symbols(intervals));
+}
+std::uint64_t transmission_samples(const Profile& p,std::size_t intervals) {
+    const auto symbols=static_cast<std::uint64_t>(Schedule(p).total_symbols(intervals));
+    if(!symbols||!uses_terminal_noise(p))return symbol_tick(p.sample_rate,symbols);
+    if(symbols>std::numeric_limits<std::uint64_t>::max()-terminal_noise_symbol_count)
+        throw Error("Fast FSK terminal symbol count overflow");
+    return symbol_tick(p.sample_rate,symbols+terminal_noise_symbol_count);
 }
 
 } // namespace datapump::fast::fsk

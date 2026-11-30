@@ -5,7 +5,9 @@
 #include "session_state.hpp"
 #include "fsk_compatibility.hpp"
 #include "fsk_receiver.hpp"
+#include "fsk_schedule.hpp"
 #include "simulation_details.hpp"
+#include "ssb_quiet.hpp"
 #include "ssb_receiver.hpp"
 #include "telemetry.hpp"
 #include "../audio_rates.hpp"
@@ -23,10 +25,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <iomanip>
 #include <limits>
+#include <locale>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <sstream>
 #include <thread>
 
 namespace datapump::fast {
@@ -107,6 +112,32 @@ Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry
         [&telemetry](std::complex<float> input) noexcept {telemetry.record_input(input);},stop,settings.receiver_assumptions,
         std::move(native_input));
 }
+std::string first_cycle_timing_diagnostic(const fsk::Receiver& receiver,const Settings& settings,bool native_audio) {
+    const auto timing=receiver.quiet_progress();
+    const auto erased=timing.stale_timing+timing.history_lost_groups;
+    if(!erased)return {};
+    std::ostringstream message;
+    message.imbue(std::locale::classic());
+    message<<"FSK timing erased "<<erased<<" groups while receiving the first coding cycle ("
+        <<timing.timing_conflicts<<" timing conflicts). Timing uncertainty "<<std::fixed<<std::setprecision(3);
+    if(std::isfinite(timing.timing_uncertainty_seconds))message<<timing.timing_uncertainty_seconds*1000.<<" ms";
+    else message<<"unknown";
+    message<<" with a "<<timing.timing_budget_seconds*1000.<<" ms budget";
+    if(!timing.timing_reference_qualified)message<<" and an unqualified timing reference";
+    message<<".";
+    if(settings.profile.channel==Channel::acoustic||settings.profile.channel==Channel::acoustic_short) {
+        message<<" Acoustic echo recovery attempts "<<timing.acoustic_echo_recovery_attempts;
+        if(timing.acoustic_echo_recovery_ms>0.)message<<", active "<<timing.acoustic_echo_recovery_ms<<" ms echo guard";
+        else message<<", no active echo guard";
+        message<<".";
+    }
+    if(native_audio)message<<" Native input "<<receiver.input_sample_rate()<<" Hz.";
+    if(const auto& declared=settings.receiver_assumptions;declared&&(declared->delay_ms>0.||declared->doppler_hz>0.)) {
+        message<<std::defaultfloat<<" Declared delay support "<<declared->delay_ms<<" ms, Doppler width "
+            <<declared->doppler_hz<<" Hz.";
+    }
+    return message.str();
+}
 std::string_view cable_failure(detail::CableEnd end) noexcept {
     switch(end) {
     case detail::CableEnd::capture_eof:return "capture ended before reception completed";
@@ -185,7 +216,7 @@ struct Session::Impl {
         if(auto diagnostics=capture_display.publish())
             update([&](auto& out){out.diagnostics=std::move(diagnostics);});
     }
-    void observe_receive(std::span<const float> samples, const Receiver& receiver,
+    void observe_receive(const Settings& s,std::span<const float> samples, const Receiver& receiver,
                          const StreamDecoder& decoder, Telemetry& telemetry,
                          const SimulationReport* simulation = nullptr, std::uint64_t estimated_samples = 0,
                          detail::CaptureTelemetry* capture_display = nullptr) {
@@ -203,17 +234,9 @@ struct Session::Impl {
             out.corrected_bytes=coding.corrected_bytes;out.erased_bytes=coding.erased_bytes;
             out.ldpc_frames=coding.ldpc_frames;out.ldpc_failed_frames=coding.ldpc_failed_frames;
             out.ldpc_iterations=coding.ldpc_iterations;out.ldpc_changed_bits=coding.ldpc_changed_bits;
-            if(!out.decoding_stopped&&coding.decoding_stopped&&coding.coding_cycles==1) {
-                if(const auto* fsk=detail::ReceiverDiagnostics::fsk(receiver)) {
-                    const auto timing=fsk->quiet_progress();
-                    if(timing.stale_timing||timing.history_lost_groups) {
-                        out.timing_diagnostic="FSK timing erased "+
-                            std::to_string(timing.stale_timing+timing.history_lost_groups)+
-                            " groups while receiving the first coding cycle ("+
-                            std::to_string(timing.timing_conflicts)+" timing conflicts).";
-                    }
-                }
-            }
+            if(!out.decoding_stopped&&coding.decoding_stopped&&coding.coding_cycles==1)
+                if(const auto* fsk=detail::ReceiverDiagnostics::fsk(receiver))
+                    out.timing_diagnostic=first_cycle_timing_diagnostic(*fsk,s,capture_display!=nullptr);
             out.decoding_stopped=coding.decoding_stopped;out.coding_cycles=coding.coding_cycles;
             out.failed_cycles=coding.failed_cycles;out.verified_bytes=coding.verified_bytes;
             out.evm=dsp.evm;out.carrier_error_hz=dsp.carrier_error_hz;out.clock_error_ppm=dsp.clock_error_ppm;
@@ -231,9 +254,9 @@ struct Session::Impl {
         });
     }
     void finish_receive(std::stop_token stop, Receiver& receiver, StreamDecoder& decoder,
-                        bool early_simulation_completion = false) {
+                        std::string_view simulation_completion_error = {}) {
         receiver.finish();
-        const bool end=!stop.stop_requested()&&receiver.progress().physical_complete&&!early_simulation_completion;
+        const bool end=!stop.stop_requested()&&receiver.progress().physical_complete&&simulation_completion_error.empty();
         decoder.finish(end);
         const auto result=decoder.snapshot();
         update([&](auto& out) {
@@ -248,7 +271,7 @@ struct Session::Impl {
             if(result.decoding_stopped&&!out.timing_diagnostic.empty())
                 out.status+=". "+out.timing_diagnostic;
             if(out.simulated) {
-                if(early_simulation_completion)out.status="Receiver ended before the simulated quiet window";
+                if(!simulation_completion_error.empty())out.status=simulation_completion_error;
                 out.status="Simulation · "+out.status;
                 if(!stop.stop_requested())out.transmit_fraction=1;
             }
@@ -365,7 +388,7 @@ struct Session::Impl {
             if(!count)break;
             const auto samples=std::span<const float>(block).first(count);
             const auto consumed=receiver->consume(samples);
-            observe_receive(samples.first(consumed),*receiver,decoder,*telemetry,nullptr,0,capture_display.get());
+            observe_receive(s,samples.first(consumed),*receiver,decoder,*telemetry,nullptr,0,capture_display.get());
             if(receiver->progress().physical_complete)break;
         }
         capture.request_stop();capture.join();
@@ -380,12 +403,14 @@ struct Session::Impl {
         finish_receive(stop,*receiver,decoder);
     }
     void simulate(std::stop_token stop, const Settings& s, Transmitter& transmitter,
-                  Telemetry& telemetry, std::uint64_t estimated_samples) {
+                  Telemetry& telemetry, const TransmitEstimate& estimate) {
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz);
         auto receiver=make_receiver(s,decoder,telemetry,stop);
+        const auto data_end=fsk::uses_terminal_noise(s.profile)?
+            std::optional(fsk::data_transmission_samples(s.profile,estimate.intervals)):std::nullopt;
         SimulationChannel channel(s.profile,*s.simulation,[&](std::span<std::complex<float>> output) {
             return stop.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
-        });
+        },ChannelPurpose::receiver_simulation,data_end);
         std::array<float,1024> block{};
         bool early_completion=false;
         while(!stop.stop_requested()) {
@@ -395,19 +420,21 @@ struct Session::Impl {
             if(!count||stop.stop_requested())break;
             const auto samples=std::span<const float>(block).first(count);
             const auto consumed=receiver.consume(samples);
-            observe_receive(samples.first(consumed),receiver,decoder,telemetry,&channel.report(),estimated_samples);
+            observe_receive(s,samples.first(consumed),receiver,decoder,telemetry,&channel.report(),estimate.samples);
             if(receiver.progress().physical_complete) {
                 // Source/channel state can invalidate a simulation result, but
                 // only the receiver's scored absence can complete it.
-                if(ssb_capacity_framing(s.profile)) {
+                if(data_end||ssb_capacity_framing(s.profile)) {
                     const auto end=receiver.physical_completion_input_tick();
-                    const auto start=channel.report().quiet_start_sample;
-                    early_completion=!end || !start || *end<*start || *end-*start<6ULL*s.profile.sample_rate;
+                    const auto start=simulation_completion_guard_sample(s.profile,channel.report());
+                    early_completion=!end||!start||*end<*start||
+                        *end-*start<std::uint64_t(detail::physical_quiet_seconds)*s.profile.sample_rate;
                 } else early_completion=!quiet;
                 break;
             }
         }
-        finish_receive(stop,receiver,decoder,early_completion);
+        finish_receive(stop,receiver,decoder,early_completion?
+            (data_end?"Receiver ended before the simulated post-DATA window":"Receiver ended before the simulated quiet window"):"");
     }
     void loopback(std::stop_token stop,const Settings& s,const SimulationSettings& effects,std::uint64_t stream_id,
                   const std::filesystem::path& path,const std::optional<std::string>& text,
@@ -486,9 +513,11 @@ struct Session::Impl {
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             return !token.stop_requested() && encoder.next_interval(bits);
         });
+        const auto data_end=fsk::uses_terminal_noise(s.profile)?
+            std::optional(fsk::data_transmission_samples(s.profile,estimate.intervals)):std::nullopt;
         SimulationChannel channel(s.profile,effects,[&](std::span<std::complex<float>> output) {
             return token.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
-        },ChannelPurpose::live_playback);
+        },ChannelPurpose::live_playback,data_end);
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz);
         std::unique_ptr<Telemetry> telemetry;
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
@@ -555,16 +584,21 @@ struct Session::Impl {
         };
         callbacks.consume=[&](std::span<const float> pcm,bool quiet_before) {
             if(!receiver||!telemetry)throw Error("Fast receiver was not prepared before captured PCM");
+            bool source_boundary_posted=quiet_before;
+            if(data_end) {
+                std::lock_guard lock(report_mutex);
+                source_boundary_posted=published.data_end_sample.has_value();
+            }
             const auto consumed=receiver->consume(pcm);
             SimulationReport report;
             {
                 const std::lock_guard lock(report_mutex);
                 report=published;
             }
-            observe_receive(pcm.first(consumed),*receiver,decoder,*telemetry,&report,estimate.samples,capture_display.get());
+            observe_receive(s,pcm.first(consumed),*receiver,decoder,*telemetry,&report,estimate.samples,capture_display.get());
             const auto ended=receiver->progress().physical_complete;
             acquired=acquired||receiver->progress().acquired;
-            early_completion=ended&&!quiet_before;
+            early_completion=ended&&!source_boundary_posted;
             return detail::CableConsumed{consumed,ended};
         };
         preparation_guard.request_stop();preparation_guard.join();
@@ -575,6 +609,12 @@ struct Session::Impl {
         if(!receiver||!telemetry)throw Error(transport.error.empty()?"Fast audio capture ended before receiver setup":transport.error);
         update([&](auto& out){out.loopback_stage="Verifying received source";});
         receiver->finish();
+        if(data_end&&!early_completion&&transport.end==detail::CableEnd::receiver) {
+            const auto minimum=detail::cable_fsk_terminal_completion_minimum(s.profile,channel.report(),
+                s.receiver_assumptions.value_or(ChannelAssumptions{}),transport);
+            const auto completed=receiver->physical_completion_input_tick();
+            early_completion=!minimum||!completed||*completed<*minimum||*completed>transport.consumed_samples;
+        }
         const bool end=!stop.stop_requested() && transport.end==detail::CableEnd::receiver &&
             transport.error.empty() && receiver->progress().physical_complete && !early_completion;
         decoder.finish(end);
@@ -619,7 +659,8 @@ struct Session::Impl {
             } else {
                 const auto reason=!transport.error.empty()?transport.error:
                     timed_out?std::string(cable_failure(detail::CableEnd::wall_limit)):
-                    early_completion?std::string("receiver ended before playback reached quiet"):
+                    early_completion?std::string(data_end?"receiver ended before the captured post-DATA window":
+                        "receiver ended before playback reached quiet"):
                     end?(decoded.complete?std::string("received source differed from the selected input"):decoded.status):
                         transport.end==detail::CableEnd::no_completion&&!acquired?
                             std::string("no Fast training acquired before playback and the receive tail ended"):
@@ -643,7 +684,7 @@ struct Session::Impl {
             return encoder.next_interval(bits);
         },[&](std::complex<float> symbol) noexcept {if(!s.simulation)telemetry.record_symbol(symbol);});
         if(s.simulation) {
-            simulate(stop,s,transmitter,telemetry,estimate.samples);
+            simulate(stop,s,transmitter,telemetry,estimate);
             return;
         }
         // The playback producer is bounded; unlike capture it can wait for the

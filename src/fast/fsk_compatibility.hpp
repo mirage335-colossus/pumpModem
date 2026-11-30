@@ -68,9 +68,12 @@ struct FskCompatibility {
     double competing_energy_upper_before_phase=0;
     // Complete-bank operator bound, including real-input negative images.
     double bank_operator_upper=0;
+    // This DATA aperture has a separately certified quiet projection.
+    bool clock_tracked_data=false;
 };
-// Prefer the largest independently certified timing reserve. This is one
-// shared local receiver policy, not a change to the transmitted waveform.
+// Prefer the largest independently certified timing reserve. The existing
+// combined bank stays preferred when admitted. With larger clock uncertainty
+// the receiver can certify separate DATA and quiet apertures.
 inline constexpr std::array<double,5> fsk_timing_base_candidates{
     fsk::symbol_period/8,7*fsk::symbol_period/64,
     fsk::symbol_period/16,fsk::symbol_period/32,fsk::symbol_period/256};
@@ -85,7 +88,7 @@ inline constexpr std::array<double,10> fsk_four_tone_timing_base_candidates{
     fsk::symbol_period/32,fsk::symbol_period/256};
 inline constexpr double fsk_bucket_bin_hz=6.25;
 FskCompatibility fsk_compatibility(const Profile&,const ChannelAssumptions&);
-// Explicit physical-admission calculation for prospective timing reserves.
+// Explicit combined-bank calculation for prospective timing reserves.
 // This overload never selects a reserve or changes waveform geometry.
 // Require finite 0 <= timing_base_seconds < T/2.
 FskCompatibility fsk_compatibility(const Profile&,const ChannelAssumptions&,double timing_base_seconds);
@@ -97,6 +100,8 @@ FskCompatibility fsk_compatibility(const Profile&,const ChannelAssumptions&,doub
 FskCompatibility fsk_compatibility(const Profile& wire,const ChannelAssumptions&,FskReceiveGeometry);
 FskCompatibility fsk_compatibility(const Profile& wire,const ChannelAssumptions&,FskReceiveGeometry,
                                  double timing_base_seconds);
+std::optional<FskCompatibility> fsk_clock_holdover_quiet(const Profile& wire,
+    const ChannelAssumptions&,const FskCompatibility& data);
 // A receive-only, same-frequency-bank candidate for a direct acoustic
 // declaration contradicted by the observed OFF timing. The candidate
 // meets the physical energy and synchronous work bounds. The receiver
@@ -110,6 +115,14 @@ std::optional<FskCompatibility> fsk_acoustic_echo_recovery(const Profile& wire,
 std::optional<FskCompatibility> fsk_acoustic_echo_tiled_data(const Profile& wire,
     const ChannelAssumptions&,const FskCompatibility& nominal);
 std::optional<FskCompatibility> fsk_acoustic_echo_wide_quiet(const Profile& wire,
+    const ChannelAssumptions&,const FskCompatibility& nominal);
+// The 16 ms four-tone candidate is receive-only. A finite DATA projection
+// with positive expected separation is usable only when the current noise
+// reference and every covering tile resolve the same bit. The independent
+// quiet bank retains wanted energy and cannot supply DATA signs.
+std::optional<FskCompatibility> fsk_acoustic_echo_resolved_data(const Profile& wire,
+    const ChannelAssumptions&,const FskCompatibility& nominal);
+std::optional<FskCompatibility> fsk_acoustic_echo_resolved_quiet(const Profile& wire,
     const ChannelAssumptions&,const FskCompatibility& nominal);
 // Shared configured-waveform reference for Auto and generic waveform checks.
 // Uses unconverted input at the identity-bound WIRE rate, irrespective of the

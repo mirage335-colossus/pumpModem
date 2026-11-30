@@ -199,6 +199,8 @@ void run(const Options& option,bool encrypted) {
     // bounded diagnostic space for these and all subsequent quiet groups.
     std::array<OriginSample,256> origin_samples{};std::size_t origin_sample_count=0;
     const auto transmitted=transmission_samples(p,1);
+    const auto transmitted_data=fsk::data_transmission_samples(p,1);
+    const auto terminal_samples=transmitted-transmitted_data;
     const auto quiet=end_silence_samples(p);
     const auto propagation_allowance=static_cast<std::uint64_t>(std::ceil(
         settings.delay_ms*.001*settings.margin*p.sample_rate));
@@ -254,6 +256,7 @@ void run(const Options& option,bool encrypted) {
         }
         samples+=count;
     }
+    const auto completion=receiver.physical_completion_input_tick();
     receiver.finish();
     const auto timing_progress=native->quiet_progress();
     observe_timing_intervals(timing_progress,receiver_observed);
@@ -262,10 +265,18 @@ void run(const Options& option,bool encrypted) {
         std::isfinite(timing_progress.timing_relative_upper_min)&&
         timing_progress.timing_relative_lower_max<=expected_origin&&
         timing_progress.timing_relative_upper_min>=expected_origin;
-    const auto quiet_start=channel.report().quiet_start_sample;
-    const auto completion=receiver.physical_completion_input_tick();
     const auto stream_snapshot=decoder.snapshot();
     const auto& stream_report=channel.report();
+    const auto quiet_start=stream_report.quiet_start_sample;
+    // This fixture has no sample-clock conversion. The simulator's appended
+    // quiet starts after all TX samples and delayed propagation support. The
+    // DATA support ends one terminal segment earlier for the acoustic format.
+    check(stream_report.sample_clock_error_ppm==0.&&quiet_start&&
+          *quiet_start==transmitted+stream_report.propagation_tail_samples,
+          "FSK codec fixture lost its independent post-DATA reference");
+    const auto data_quiet_start=transmitted_data+stream_report.propagation_tail_samples;
+    check(data_quiet_start+terminal_samples==*quiet_start,
+          "FSK codec fixture used inconsistent DATA and terminal boundaries");
     std::cout<<"fsk_trial_progress mode="<<fsk_modes()[option.mode].id
         <<" scenario_seed="<<option.seed<<" encrypted="<<encrypted
         <<" input_model=unknown model_assumed=0 model_scope=unknown"
@@ -275,6 +286,7 @@ void run(const Options& option,bool encrypted) {
         <<" receiver_observed_samples="<<receiver_observed
         <<" simulation_samples="<<samples
         <<" completion_tick="<<(completion?std::to_string(*completion):"none")
+        <<" data_quiet_start="<<data_quiet_start
         <<" quiet_start="<<(quiet_start?std::to_string(*quiet_start):"none")
         <<" decoder_intervals="<<stream_snapshot.intervals
         <<" ldpc_frames="<<stream_snapshot.ldpc_frames
@@ -340,9 +352,11 @@ void run(const Options& option,bool encrypted) {
           "FSK source encoder changed its fixed one-interval bootstrap");
     check(receiver.progress().acquired&&receiver.progress().physical_complete,
           "Native FSK detector did not complete after SimulationChannel quiet");
-    check(quiet_start&&completion&&*completion>=*quiet_start+std::uint64_t{6}*p.sample_rate&&
+    const auto minimum_quiet=std::uint64_t{6}*p.sample_rate;
+    check(completion&&completion==receiver.physical_completion_input_tick()&&
+          *completion>=data_quiet_start+minimum_quiet&&timing_progress.longest_ledger_ticks>=minimum_quiet&&
           *completion<=receiver_observed&&receiver_observed<=samples,
-          "FSK physical completion was not scored from observed quiet while the channel drained to EOF");
+          "FSK must score six seconds of observed post-DATA absence before finish");
     check(!decoder.result(),"Source became visible before physical completion authorization");
     eof_decoder.finish(false);
     check(!eof_decoder.result()&&!eof_decoder.snapshot().physical_end,
@@ -365,7 +379,8 @@ void run(const Options& option,bool encrypted) {
         <<" encrypted="<<encrypted<<" intervals="<<snapshot.intervals
         <<" plaintext_bytes="<<decoded->bytes().size()<<" authenticated="<<snapshot.authenticated
         <<" physical_complete="<<receiver.progress().physical_complete
-        <<" quiet_samples="<<samples-*quiet_start<<" total_samples="<<samples
+        <<" quiet_samples="<<*completion-data_quiet_start
+        <<" appended_quiet_samples="<<samples-*quiet_start<<" total_samples="<<samples
         <<" delay_ms="<<settings.delay_ms<<" doppler_hz="<<settings.doppler_hz;
     if(settings.noise_dbm_hz&&report.cn0_db_hz) {
         const auto esn0=*report.cn0_db_hz-10*std::log10(p.symbol_rate);

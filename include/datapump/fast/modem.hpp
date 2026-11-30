@@ -77,7 +77,8 @@ std::size_t interval_symbols(const Profile& profile, std::size_t interval_index=
 std::size_t total_interval_symbols(const Profile& profile, std::size_t interval_count);
 std::size_t pulse_tail_symbols(const Profile& profile);
 std::size_t preamble_symbols(const Profile& profile);
-// Exact waveform length before physical-end silence, from local geometry only.
+// Exact transmit waveform length from local geometry, including any active
+// terminal waveform and excluding the subsequent silence.
 std::uint64_t transmission_samples(const Profile& profile, std::size_t interval_count);
 // Real transmitted silence sufficient for whole-symbol absence scoring. Slow
 // single-carrier groups also cover the complete marker/pilot recovery windows;
@@ -92,8 +93,8 @@ public:
     Transmitter& operator=(Transmitter&&) noexcept;
     Transmitter(const Transmitter&) = delete;
     Transmitter& operator=(const Transmitter&) = delete;
-    // Ends after the pulse-shaping tail. The physical channel must subsequently
-    // supply silence; TX EOF is never forwarded as receiver completion.
+    // Includes pulse-shaping and any active terminal waveform. The channel
+    // supplies subsequent receive samples independently of transmitter EOF.
     std::size_t read(std::span<float> output);
     // The analytic audio waveform has the same real projection as read().
     // Choose one output method for the lifetime of a transmitter.

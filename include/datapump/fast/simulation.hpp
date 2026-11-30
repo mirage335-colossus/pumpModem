@@ -53,6 +53,10 @@ struct SimulationReport {
     std::uint64_t source_samples = 0;
     std::uint64_t output_samples = 0;
     std::uint64_t propagation_tail_samples = 0;
+    // Exclusive DATA influence endpoint in nominal channel-output samples,
+    // published once the producer has rendered through it. Includes the
+    // simulated clock, converter and propagation, ahead of any audio device.
+    std::optional<std::uint64_t> data_end_sample;
     std::optional<std::uint64_t> quiet_start_sample;
     double received_power_dbm = 0;
     std::optional<double> cn0_db_hz;
@@ -80,6 +84,8 @@ void validate(const Profile& profile, const SimulationSettings& settings,
 ChannelAssumptions receiver_assumptions_for_effects(const Profile&,const SimulationSettings&,
     const std::optional<ChannelAssumptions>& declaration = {},
     ChannelPurpose purpose = ChannelPurpose::receiver_simulation);
+// Source-side receipt for test validation after independent receiver completion.
+std::optional<std::uint64_t> simulation_completion_guard_sample(const Profile&,const SimulationReport&) noexcept;
 
 // The source supplies the whole analytic audio waveform, including its pulse
 // tail. Its real part is the modem's ordinary PCM. A zero read ends the source.
@@ -93,8 +99,11 @@ class SimulationChannel {
 public:
     using Source = std::function<std::size_t(std::span<std::complex<float>>)>;
 
+    // The optional exclusive source DATA endpoint is in transmitter samples,
+    // when the source contains an acoustic FSK terminal noise segment.
     SimulationChannel(const Profile& profile, const SimulationSettings& settings, Source source,
-                      ChannelPurpose purpose = ChannelPurpose::receiver_simulation);
+                      ChannelPurpose purpose = ChannelPurpose::receiver_simulation,
+                      std::optional<std::uint64_t> source_data_end_sample = {});
     ~SimulationChannel();
     SimulationChannel(SimulationChannel&&) noexcept;
     SimulationChannel& operator=(SimulationChannel&&) noexcept;

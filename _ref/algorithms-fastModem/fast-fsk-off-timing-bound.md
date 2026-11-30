@@ -663,6 +663,160 @@ numbers to the modem. [Shi et al. (2023)](https://personalpages.surrey.ac.uk/w.w
 
 ## Valid-symbol absence under changing noise power
 
+### Active acoustic non-symbol signaling
+
+An active non-symbol waveform can supply a positive observation of a guard
+or terminal interval. Linear superposition still leaves the old DATA echo in
+the observation. Its support must be charged or its contribution estimated.
+The known guard sequence in [Huemer, Hofbauer and Huber](https://arxiv.org/abs/1001.1298)
+illustrates estimation from such an interval in an OFDM system. The
+[phone channel-sounding study by Lan et al.](https://arxiv.org/html/2512.10778v1#S4.SS1)
+used much longer chirps and a two-way exchange. It does not certify an acoustic
+FSK speaker or microphone response. [Harris's finite-window analysis](https://www.mit.edu/~gari/PAPERS/FOURIER/HarrisWindows.pdf)
+and the [matched-subspace detector analysis](https://doi.org/10.1109/78.301849)
+give separate tools for bounding leakage and identifying a known waveform.
+
+A bounded native experiment used two distinct 32 ms public noise words with
+77 reproducible random phases on carriers from 5.000 to 7.375 kHz and 1.25 ms
+cosine edges. The recurring word occupied the first of four existing OFF
+symbols and left a 96 ms interval for independent reference samples. The
+terminal word repeated for 10.752 s. The DATA constellation, period and code
+calendar were unchanged. The experiment used a private peer identity.
+Ideal finite-window measurements at 44.1 and 48 kHz gave a maximum recurring
+autocorrelation of 0.103 over 2–22 ms and leakage equivalent to 0.0153 of a
+unit-amplitude FSK tone over 9.33 ms. The 16 canonical converter comparisons
+at ±75 ppm retained at least 0.99968 template coherence. These measurements
+used the digital waveforms and converters without speaker and microphone
+response bounds.
+
+The native matcher detected both arrivals in all 24 paired cases with 5,
+16 or 30 ms delay and 10% or equal voltage, and all three arrivals in two
+additional colored-noise cases. It rejected white noise, FSK alone, unrelated
+noise in the guard band and comparable overlapping distinct guard words.
+The maximum pinned call was 1.32 ms with about 1.03 MB of matcher workspace.
+A detectable guard still needs an independently established transfer bound
+before it can constrain timing near the FSK tones. An absent guard can be
+caused by a device passband and supplies no timing observation.
+
+For terminal observations, a separate 385-tap Blackman low-pass filter
+protected the FSK check from the guard band. A discrete response screen at
+44.1 and 48 kHz found at least 75 dB attenuation from 4.995 to 7.380 kHz and
+less than 0.002 dB departure from unity at 3.950–4.050 kHz. The discrete
+frequency screen does not cover nonlinear products or all transition
+skirts. The receiver required two terminal matches per public group and
+independent FSK projections against a previously measured noise scale.
+Adjacent accepted groups were used as overlapping physical observations.
+Only the newly covered portion of their common observed range contributed
+to the six-second completion requirement.
+
+The integrated private recurrent-and-terminal design recovered the exact
+authenticated source in both late 16 ms echo replays. Scoring completed
+about 6.25 s after the last DATA echo while the terminal noise was still
+playing. The matched simultaneous-terminal-and-FSK controls faded the
+continuing DATA from −20 to −27 dB over 10.752 s. All 12 affected public
+groups vetoed terminal completion, both transfers eventually authenticated,
+and both final completion ticks matched their own control. The prototype
+erased 416 first-cycle LLRs in each mixed case. A 45% echo at 16 ms plus a
+negative 13% copy at 7 ms completed when introduced during DATA. It failed
+before DATA when both echoes were present initially. A 385-tap crossover
+with 20 dB guard-band loss still completed the weaker late-echo case while
+the noise was playing, with 512 erased LLRs. About 72 dB guard-band loss
+erased all DATA even on the direct path. An 8 ms additional guard-band
+delay on the late-echo input reproduced 53 stale groups and 54 conflicts.
+These tests establish a value for active terminal observations and a
+failure mode for making DATA timing depend on the sideband.
+
+A second private native comparison placed 41 random-phase tones from
+3.4375 to 4.6875 kHz inside the first 32 ms of the recurring 128 ms gap.
+The receiver excluded that slot from the OFF projection and retained the
+following three reference slots. It did not infer a DATA time from a
+sideband arrival. At 48 kHz/−75 ppm with a late 16 ms, 10%-voltage echo,
+the full-level word and the unmodified schedule both recovered all 2,048
+soft bits and completed 6.252 s after the final DATA echo. With the same
+receiver mask and the marker absent, all DATA bits were neutral. The
+remaining pure OFF observations had lost the early boundary constraint
+needed for a usable DATA aperture. At 44.1 kHz/+75 ppm, the ordinary direct
+0 dB case recovered exactly while the full-level, on-time in-band trial
+erased all 2,048 bits. At 20 dB, attenuating the marker to 2% voltage or
+delaying it 24 ms also erased the full DATA block. Thus neither this
+placement nor the earlier separate-band prototype qualified a recurring
+replacement. The principle of known non-symbol occupancy remains useful
+when protected reference support and device response are established.
+
+The production transmitter uses the terminal word alone. On the same late
+16 ms echo input, a 385-tap crossover delayed the terminal band another
+8 ms while keeping its sampled passband response within about 0.003 dB.
+The receiver recovered every payload decision and scored absence 6.241 s
+after the last DATA echo. A second crossover removed 69–81 dB from the
+terminal band. It suppressed all terminal matches while the ordinary
+observer recovered the exact source and completed after 7.148 s. These
+linear filters isolate passband and group-delay sensitivity from other
+loudspeaker effects. In particular, they do not bound clipping or harmonic
+products.
+
+The cold 16 ms/+0.45 plus 7 ms/−0.13 acquisition failure measured a
+3,082-sample bilateral search at 48 kHz against a 3,072-sample cap. The
+initial acquisition reference could be at a delayed arrival, so the wider
+physical test needs the added search support on the earlier side. The
+bounded causal search produced an independently verified OFF fit with a
+2.621 ms half-radius inside 4.021 ms available. At −75 ppm/48 kHz with
+0.004 RMS white noise, all 64 DATA groups qualified without erasures. The
+isolated 44.1 kHz/+75 ppm run with noise limited to 600–7000 Hz also
+qualified and contained the actual origin. A moving channel can invalidate
+an already contracted timing fit in either direction, so later recovery
+keeps the bilateral search.
+
+The historical OFF reference alone gave a false early physical completion
+when the entire input fell 60 dB during overlapping DATA and terminal noise.
+It accumulated credited time with only 12 of 13 intervals received. The
+file remained withheld. The final detector uses a fresh, physically
+guarded OFF sample independent of the ON checks for both the original and
+filtered apertures. It additionally vetoes concentrated tone energy
+relative to the simultaneous filtered full-window energy. The matched
+control with this decision recovered all 13 intervals, with 294 neutral
+soft bits and no wrong signs, and completed 6.251 s after final DATA
+propagation. The scale-invariant veto is an engineering discriminator on
+these tested paths. It is not a distribution certificate for arbitrary
+colored noise or gain changing within a symbol. [Native validation](../../docs/validation.md#recognizable-terminal-noise-for-acoustic-fsk).
+
+Two 2026 measurements qualify the design trade-off for still longer
+reflections. Alldritt and Braun observed lower error rates for cyclic-prefix
+OFDM than for BFSK across their air, water and steel tests, using different
+ultrasonic transducers and waveforms from Fast's 4 kHz audio path. Their
+reported comparisons do not supply a measured room impulse-response bound.
+Wang et al. used an LFM preamble and a finer interference model to improve
+underwater OFDM-MFSK in a field trial. That receiver estimates a channel
+response and fits interfering carriers jointly. For Fast, these support
+investigating explicitly estimated interference if delayed DATA occupies
+too much of the 32 ms symbol. They provide no basis for treating a
+terminal-band arrival as a reliable estimate of DATA-band propagation.
+[Alldritt and Braun (2026)](https://doi.org/10.3390/electronics15081717),
+[Wang et al. (2026)](https://doi.org/10.1121/10.0046651).
+
+### Clock holdover and a separate quiet aperture
+
+Using six seconds as a combined DATA and quiet clock allowance can admit
+exact DATA while losing quiet before six seconds of observation have been
+credited. The last useful OFF fit can precede the end of DATA. The receiver
+then pays the forward support guard and processes complete noisy two-group
+decisions. For the wider-clock route, the separate presence bank adds
+six seconds of clock drift and four maximum public-group periods to the
+certified DATA aperture. One group covers the time from the last OFF fit to
+the end of DATA, one covers the support guard and alignment, and two cover
+rounding to a complete noise decision. Each group is at most 0.896 s. The
+receiver still checks the predicted interval and observable PCM at runtime.
+
+This calculation does not let the direct-path quiet aperture carry through
+an arbitrary echo change. At the tested 400 ppm Short 4-FSK and 500 ppm
+Short 2-FSK bounds, the qualified direct quiet half-apertures were 10.280
+and 11.836 ms. With 10 ms delayed support and about 2.22 ms converter
+support, a nonempty settled core in a 32 ms symbol limits the half-aperture
+to about 8.3 ms before further margin. The 4-FSK DATA bank also failed its
+separation check in the tested 10 ms geometry. A single fixed projection
+cannot retain the same quiet support through that change. Tighter measured
+timing or separate tiled quiet statistics would require new evidence.
+[Clock holdover validation](../../docs/validation.md#separate-fsk-apertures-for-larger-clock-error).
+
 Native 4-FSK finished with a steady broadband postamble still present at
 nominal receive carrier power. An abrupt step needed an OFF-reference
 rebuild and increased measured completion time in the matched echo replay.

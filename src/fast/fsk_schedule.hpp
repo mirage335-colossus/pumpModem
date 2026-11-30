@@ -18,6 +18,7 @@ inline constexpr std::size_t group_off_symbols=4;
 inline constexpr std::size_t sync_on_symbols=8;
 inline constexpr std::size_t data_per_group=16;
 inline constexpr std::size_t maximum_group_symbols=group_off_symbols+sync_on_symbols+data_per_group;
+inline constexpr std::size_t terminal_noise_symbol_count=12*maximum_group_symbols;
 inline constexpr std::uint64_t symbol_period_numerator=4,symbol_period_denominator=125;
 inline constexpr double symbol_period=double(symbol_period_numerator)/symbol_period_denominator;
 inline constexpr double symbol_rate=double(symbol_period_denominator)/symbol_period_numerator;
@@ -96,6 +97,8 @@ double amplitude_envelope(const Schedule::Position&,std::uint64_t sample_offset,
 
 std::size_t interval_symbols(const Profile&,std::size_t interval=0);
 std::size_t preamble_symbols(const Profile&);
+bool uses_terminal_noise(const Profile&) noexcept;
+std::uint64_t data_transmission_samples(const Profile&,std::size_t intervals);
 std::uint64_t transmission_samples(const Profile&,std::size_t intervals);
 
 } // namespace datapump::fast::fsk

@@ -184,6 +184,48 @@ void channel_tails() {
         "Fast selective-AM settings changed the declared Doppler/delay spread");
 }
 
+void fsk_terminal_data_endpoint() {
+    auto p = profile(Channel::acoustic_short);
+    apply_fsk_mode(p, fsk_modes()[0].id);
+    const std::size_t data_end = p.sample_rate / 8;
+    const std::size_t waveform_end = data_end * 3;
+    const auto source = [&](bool include_data) -> SimulationChannel::Source {
+        return [=, pos=std::size_t{0}](std::span<std::complex<float>> pcm) mutable {
+            const auto count = std::min(pcm.size(), waveform_end - pos);
+            for (auto& value : pcm.first(count)) {
+                value = pos >= data_end ? .2f : (include_data && pos + 1 == data_end ? 1.f : 0.f);
+                ++pos;
+            }
+            return count;
+        };
+    };
+    SimulationSettings effects;
+    effects.seed = 7401;
+    effects.noise_dbm_hz.reset();
+    effects.baseband_ppm = 75;
+    effects.delay_ms = .375;
+    SimulationChannel measured(p, effects, source(true), ChannelPurpose::live_playback, data_end);
+    SimulationChannel unmarked(p, effects, source(true), ChannelPurpose::live_playback);
+    SimulationChannel without_data(p, effects, source(false), ChannelPurpose::live_playback);
+    std::array<float, 4093> before{};
+    require(measured.read(before) == before.size() && !measured.report().data_end_sample,
+            "Fast channel announced the DATA endpoint before producing it");
+    auto pcm = collect(measured, 509);
+    pcm.insert(pcm.begin(), before.begin(), before.end());
+    require(pcm == collect(unmarked, 701), "Fast DATA endpoint observation changed the modeled PCM");
+    const auto terminal = collect(without_data, 997);
+    const auto& report = measured.report();
+    require(report.data_end_sample && report.quiet_start_sample && report.propagation_tail_samples > 0 &&
+            report.sample_clock_error_ppm != 0 && *report.data_end_sample < *report.quiet_start_sample &&
+            simulation_completion_guard_sample(p, report) == report.data_end_sample,
+            "Fast channel confused final DATA support with the end of terminal audio");
+    const auto split = static_cast<std::ptrdiff_t>(*report.data_end_sample);
+    require(pcm.size() == terminal.size() &&
+            !std::equal(pcm.begin(), pcm.begin() + split, terminal.begin()) &&
+            std::equal(pcm.begin() + split, pcm.end(), terminal.begin() + split),
+            "Fast channel allowed DATA influence past its modeled endpoint");
+}
+
 void selective_am_effects() {
     const auto p = profile(Channel::ssb);
     constexpr std::size_t signal_samples = 4 * 48000;
@@ -638,6 +680,7 @@ int main() try {
     analytic_parity(low_rate);
     analytic_parity(profile(Channel::acoustic_short));
     channel_tails();
+    fsk_terminal_data_endpoint();
     selective_am_effects();
     gaussian_spread_continuity();
     live_playback_excludes_synthetic_link_budget();

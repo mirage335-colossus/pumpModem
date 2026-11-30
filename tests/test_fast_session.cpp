@@ -34,11 +34,13 @@ std::vector<float> output;
 std::size_t offset=0,capture_limit=0;
 bool hold=false,record=false,loopback=false,pace_playback=false;
 bool playback_active=false;
+std::chrono::milliseconds block_period=50ms;
 std::atomic<bool> fail_playback=false;
-void reset(std::vector<float> samples={},bool pause=false,bool record_output=false,bool loop=false,bool fail=false,bool paced=false) {
+void reset(std::vector<float> samples={},bool pause=false,bool record_output=false,bool loop=false,bool fail=false,bool paced=false,
+           std::chrono::milliseconds period=50ms) {
     std::lock_guard lock(mutex);
     input=std::move(samples);offset=0;capture_limit=0;hold=pause;record=record_output;
-    loopback=loop;pace_playback=paced;playback_active=false;fail_playback=fail;output.clear();
+    loopback=loop;pace_playback=paced;playback_active=false;block_period=period;fail_playback=fail;output.clear();
     input_ready.notify_all();
 }
 }
@@ -48,7 +50,11 @@ namespace datapump::audio {
 void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format) {
     ++fixture::opened;++fixture::active;
     struct Done {~Done(){--fixture::active;}} done;
-    if(format)format({rate,rate,rate*.49,4096});
+    if(format) {
+        StreamFormat stream{rate,rate,rate*.49,4096};
+        stream.capture_transport={CaptureTransportKind::fixed_nominal_audio,rate,rate};
+        format(stream);
+    }
     std::size_t delivered=0;
     while(!stop.stop_requested()) {
         std::vector<float> block;
@@ -70,7 +76,7 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
         // Capacity decoding is intentionally exercised against the production
         // bounded FIFO. Feed Fast's 50 ms blocks at audio pace; the old 3 ms
         // fixture clock imposed an unrelated 16.7x real-time requirement.
-        std::this_thread::sleep_for(rate>=44100?50ms:3ms);
+        std::this_thread::sleep_for(rate>=44100?fixture::block_period:3ms);
     }
 }
 void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode channels) {
@@ -106,7 +112,7 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
         // The cable loopback fixture represents a physical audio device: keep
         // its captured sample clock contiguous instead of draining playback
         // many times faster than capture. Other tests retain the fast fixture.
-        std::this_thread::sleep_for(paced_playback&&rate>=44100?50ms:3ms);
+        std::this_thread::sleep_for(paced_playback&&rate>=44100?fixture::block_period:3ms);
     }
 }
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format,Options options) {
@@ -616,12 +622,52 @@ void cable_test() {
     cable_transport_bounds();
     radio_cable_admission();
 }
+void acoustic_fsk_active_tail_session() {
+    fast::Settings settings;
+    settings.device="fixture";
+    settings.profile=fast::profile(fast::Channel::acoustic_short);
+    fast::apply_fsk_mode(settings.profile,fast::fsk_modes()[0].id);
+    settings.key=fast_test::key(Bytes(32,0x73));
+    fast::SimulationSettings effects;
+    effects.noise_dbm_hz.reset();
+    effects.baseband_ppm=75;
+    effects.seed=7401;
+    const std::string draft="fox";
+    for(const bool cable:{false,true}) {
+        // Pace both device endpoints at the same accelerated rate. Keep the
+        // transmitted PCM and the native input sample count unmodified.
+        fixture::reset({},false,false,cable,false,false,20ms);
+        settings.simulation=cable?std::nullopt:std::optional(effects);
+        fast::Session session;
+        session.configure(settings);
+        if(cable)session.test_loopback_text(effects,draft);
+        else session.transmit_text(draft);
+        const auto deadline=std::chrono::steady_clock::now()+130s;
+        while(session.active()) {
+            if(std::chrono::steady_clock::now()>deadline)
+                throw Error(cable?"Acoustic FSK cable Session did not finish":"Acoustic FSK simulation did not finish");
+            std::this_thread::sleep_for(10ms);
+        }
+        const auto complete=session.poll();
+        if(!complete.complete)throw Error(complete.status+" ("+complete.error+")");
+        check(complete.loopback_test==cable&&complete.simulated!=cable&&
+              complete.physical_complete&&complete.physical_completion_input_tick&&complete.authenticated&&
+              complete.file&&complete.file->bytes().size()==draft.size()&&
+              std::equal(draft.begin(),draft.end(),complete.file->bytes().begin())&&
+              complete.simulation&&complete.simulation->data_end_sample&&
+              !complete.simulation->quiet_start_sample&&fixture::active==0,
+              "Acoustic FSK Session did not expose the exact source during active terminal noise");
+        std::cout<<"Acoustic FSK "<<(cable?"cable":"simulation")
+                 <<" completed during terminal noise at capture tick "<<*complete.physical_completion_input_tick<<'\n';
+    }
+}
 int main(int argc,char** argv) try {
     if(argc==1) {
         fast_cancel();text_audio_roundtrip();damaged_cycle_continues();
         cable_test();
     } else if(argc==2&&std::string_view(argv[1])=="--cable")cable_test();
     else if(argc==2&&std::string_view(argv[1])=="--radio-cable-admission")radio_cable_admission();
+    else if(argc==2&&std::string_view(argv[1])=="--acoustic-fsk-active-tail")acoustic_fsk_active_tail_session();
     else return 2;
     std::cout<<"Fast Session checks passed\n";
     return 0;

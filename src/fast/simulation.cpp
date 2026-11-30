@@ -3,6 +3,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/resampler.hpp"
 #include "fsk_compatibility.hpp"
+#include "fsk_schedule.hpp"
 #include "simulation_details.hpp"
 #include "../channel_random_process.hpp"
 
@@ -141,9 +142,18 @@ ChannelAssumptions receiver_assumptions_for_effects(const Profile& profile,const
     return *declaration;
 }
 
+std::optional<std::uint64_t> simulation_completion_guard_sample(const Profile& profile,
+    const SimulationReport& report) noexcept {
+    return fsk::uses_terminal_noise(profile)?report.data_end_sample:report.quiet_start_sample;
+}
+
 struct SimulationChannel::Impl {
     Source source;
     SimulationReport report;
+    const std::optional<std::uint64_t> source_data_end;
+    const std::uint32_t sample_rate;
+    std::optional<long double> converter_data_end_seconds;
+    std::optional<std::uint64_t> converted_data_end;
     std::array<std::complex<float>, chunk_samples> analytic{};
     std::array<float, chunk_samples> in_real{}, in_imag{}, out_real{}, out_imag{};
     std::optional<audio::Resampler> real_resampler, imag_resampler;
@@ -167,11 +177,11 @@ struct SimulationChannel::Impl {
     double phase_sigma = 0, noise_sigma = 0;
     bool rotate = false;
 
-    Impl(const Profile& profile, const SimulationSettings& settings, Source read, ChannelPurpose purpose)
-        : source(std::move(read)) {
+    Impl(const Profile& profile, const SimulationSettings& settings, Source read, ChannelPurpose purpose,
+         std::optional<std::uint64_t> source_data_end_sample)
+        : source(std::move(read)), source_data_end(source_data_end_sample), sample_rate(profile.sample_rate) {
         const auto assumptions=channel_assumptions(settings);
 
-        const auto sample_rate = profile.sample_rate;
         report.link_budget_applied = purpose == ChannelPurpose::receiver_simulation;
         report.seed = settings.seed ? *settings.seed : random_seed();
         report.spread_evolution = assumptions.spread_evolution;
@@ -213,6 +223,11 @@ struct SimulationChannel::Impl {
             imag_resampler->initialize_timing(0, clock * 1e-6);
             resampler_padding = static_cast<std::size_t>(
                 std::ceil(real_resampler->source_lookahead_seconds() * sample_rate));
+            if(source_data_end)
+                converter_data_end_seconds=static_cast<long double>(*source_data_end)/sample_rate+
+                    audio::Resampler::source_support_seconds(sample_rate,sample_rate,true);
+        } else {
+            converted_data_end=source_data_end;
         }
 
         const double shift_ppm = relative_shift_ppm(assumptions);
@@ -326,12 +341,33 @@ struct SimulationChannel::Impl {
         }
         while (!real_resampler->finished()) {
             if (in_position == in_count && !source_ended) load_source();
+            auto capacity=out_real.size();
+            const bool locate_data_end=converter_data_end_seconds&&!converted_data_end&&
+                report.source_samples>=*source_data_end;
+            if(locate_data_end) {
+                const auto remaining=*converter_data_end_seconds-real_resampler->source_seconds();
+                if(remaining<=0.)converted_data_end=report.output_samples;
+                else {
+                    // Approach the coordinate in one block, then step across
+                    // the edge. A one-sample cushion covers the estimate's
+                    // rounding, while the actual converter clock below
+                    // certifies the endpoint. No per-sample callback needed.
+                    const auto steps=remaining*sample_rate/(1+real_resampler->rate_correction());
+                    if(steps<=static_cast<long double>(capacity)+2.)
+                        capacity=std::clamp(static_cast<std::size_t>(steps),std::size_t{2},capacity+1)-1;
+                }
+            }
             const auto r = real_resampler->process(std::span(in_real).first(in_count).subspan(in_position),
-                out_real, source_ended);
+                std::span(out_real).first(capacity), source_ended);
             const auto i = imag_resampler->process(std::span(in_imag).first(in_count).subspan(in_position),
-                out_imag, source_ended);
+                std::span(out_imag).first(capacity), source_ended);
             if (r.consumed != i.consumed || r.produced != i.produced)
                 throw Error("Fast simulation resampler channels lost sample alignment");
+            if(locate_data_end&&!converted_data_end&&real_resampler->source_seconds()>=*converter_data_end_seconds) {
+                if(report.output_samples>std::numeric_limits<std::uint64_t>::max()-r.produced)
+                    throw Error("Fast simulation DATA endpoint exceeds the sample counter range");
+                converted_data_end=report.output_samples+r.produced;
+            }
             in_position += r.consumed;
             wave_count = r.produced;
             if (wave_count != 0) return true;
@@ -399,6 +435,10 @@ struct SimulationChannel::Impl {
             ++report.output_samples;
             ++written;
         }
+        if(converted_data_end&&!report.data_end_sample&&report.source_samples>=*source_data_end&&
+           report.output_samples>=*converted_data_end&&
+           report.output_samples-*converted_data_end>=report.propagation_tail_samples)
+            report.data_end_sample=*converted_data_end+report.propagation_tail_samples;
         return written;
     }
 
@@ -411,11 +451,13 @@ struct SimulationChannel::Impl {
 };
 
 SimulationChannel::SimulationChannel(const Profile& profile, const SimulationSettings& settings, Source source,
-                                     ChannelPurpose purpose)
+                                     ChannelPurpose purpose,std::optional<std::uint64_t> source_data_end_sample)
 {
     validate(profile,settings,purpose);
     if(!source)throw Error("Fast simulation requires an emitted source");
-    impl_=std::make_unique<Impl>(profile,settings,std::move(source),purpose);
+    if(source_data_end_sample&&(!*source_data_end_sample||!fsk::uses_terminal_noise(profile)))
+        throw Error("Fast simulation DATA endpoint requires a nonempty acoustic FSK waveform with terminal noise");
+    impl_=std::make_unique<Impl>(profile,settings,std::move(source),purpose,source_data_end_sample);
 }
 SimulationChannel::~SimulationChannel() = default;
 SimulationChannel::SimulationChannel(SimulationChannel&&) noexcept = default;

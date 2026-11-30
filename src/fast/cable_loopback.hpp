@@ -74,6 +74,10 @@ std::uint64_t cable_rescale_samples_ceil(std::uint64_t samples,std::uint32_t fro
 // Floors hard quota limits so rate conversion can never admit an extra frame.
 std::uint64_t cable_rescale_samples_floor(std::uint64_t samples,std::uint32_t from_rate,
                                           std::uint32_t to_rate);
+// Earliest defensible completion in native capture coordinates for a known
+// local acoustic FSK test source. The physical receiver never uses this bound.
+std::optional<std::uint64_t> cable_fsk_terminal_completion_minimum(const Profile&,const SimulationReport&,
+    const ChannelAssumptions&,const CableResult&);
 // Non-receiver terminal results retain their cause and cancel pending DSP
 // before the caller closes its receiver stream.
 CableResult run_cable_loopback(const CableOptions&,const CableCallbacks&,std::stop_source& receiver_stop);

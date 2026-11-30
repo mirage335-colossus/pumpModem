@@ -10,6 +10,7 @@
 #include "datapump/fast/session.hpp"
 #include "datapump/resampler.hpp"
 #include "fast/cable_loopback.hpp"
+#include "fast/fsk_schedule.hpp"
 #include "fast/receive_pcm_queue.hpp"
 
 #include <algorithm>
@@ -341,8 +342,14 @@ void controls() {
             return CableConsumed{pcm.size(),consumed==count};
         };
         const auto result=run_cable_loopback(cable_options(),callbacks,stop);
-        check(result.end==CableEnd::receiver&&result.consumed_samples==count&&result.captured_samples==count&&
-              provider::state.delivered==count&&result.capture_sample_rate==rate,
+        const bool counters_match=result.end==CableEnd::receiver&&result.consumed_samples==count&&
+            result.captured_samples==count&&provider::state.delivered==count&&result.capture_sample_rate==rate;
+        if(!counters_match)
+            std::cerr<<"native_controls_end="<<static_cast<int>(result.end)<<" actual_rate="<<result.capture_sample_rate
+                <<" requested_rate="<<rate<<" expected="<<count<<" consumed="<<result.consumed_samples
+                <<" captured="<<result.captured_samples<<" delivered="<<provider::state.delivered
+                <<" error="<<std::quoted(result.error)<<'\n';
+        check(counters_match,
               "Cable counters did not retain actual capture units");
         auto actual_profile=wire_profile();actual_profile.sample_rate=rate;
         check(result.capacity_samples==receive_pcm_capacity(actual_profile)&&result.peak_samples<=result.capacity_samples,
@@ -450,6 +457,8 @@ void session_termination(bool cancel) {
     const auto result=session.poll();
     check(!result.complete&&!result.physical_complete&&!result.physical_completion_input_tick&&!result.file,
           "Provider EOF/cancellation manufactured modem completion");
+    check(result.simulation&&!result.simulation->data_end_sample&&!result.simulation->quiet_start_sample,
+          "The truncated prefix claimed to have emitted through its DATA or appended quiet boundary");
     check(provider::state.active==0&&provider::state.prefix_reached&&provider::state.delivered==prefix&&
           provider::state.playback_wire_frames>0,"Termination control did not observe its bounded canonical waveform prefix");
     check(result.capture_sample_rate==48000&&result.captured_samples==prefix&&provider::state.format_calls==1,
@@ -476,6 +485,10 @@ void session_rate(std::uint32_t rate) {
     std::array<std::uint8_t,fast::physical_interval_bits> bits{};std::uint64_t intervals=0;
     while(encoder.next_interval(bits))++intervals;
     check(intervals==estimate.intervals&&intervals==2,"Canonical Session XZ interval estimate changed");
+    const auto data_wire=fast::fsk::data_transmission_samples(settings.profile,estimate.intervals);
+    const auto waveform_wire=fast::transmission_samples(settings.profile,estimate.intervals);
+    check(fast::fsk::uses_terminal_noise(settings.profile)&&data_wire<waveform_wire,
+          "Native Session rate fixture lost its acoustic FSK terminal segment");
     fast::SimulationSettings effects;effects.seed=431;
     const auto canonical_budget=fast::loopback_budget(settings.profile,effects,estimate);
     check(estimate.samples<=900ULL*48000&&canonical_budget.audio_limit_samples<=900ULL*48000,
@@ -504,23 +517,36 @@ void session_rate(std::uint32_t rate) {
           "Actual Session did not finish from scored physical quiet");
     check(!result.encrypted&&!result.authenticated&&result.checksum_groups>0&&result.source_bytes==source.size()&&
           std::ranges::equal(result.file->bytes(),source),"Actual Session source/checksum result changed");
-    check(result.loopback_test&&!result.simulated&&result.simulation&&!result.simulation->link_budget_applied&&
-          result.simulation->quiet_start_sample,"Session did not use actual duplex PCM plus canonical physical quiet");
-    const auto quiet_wire=*result.simulation->quiet_start_sample;
-    const auto quiet_input=fast::detail::cable_capture_preroll(rate)+
-        fast::detail::cable_rescale_samples_floor(quiet_wire,48000,rate);
+    check(result.loopback_test&&!result.simulated&&result.simulation&&!result.simulation->link_budget_applied,
+          "Session did not use actual duplex PCM plus canonical physical quiet");
+    const auto& simulation=*result.simulation;
+    check(simulation.sample_clock_error_ppm==0.&&simulation.propagation_tail_samples==0&&
+          simulation.data_end_sample==data_wire&&
+          simulation.source_samples>=data_wire&&simulation.source_samples<=waveform_wire&&
+          simulation.output_samples<=result.transmitted_samples,
+          "Native provider lost the exact wire DATA and propagation geometry");
+    if(simulation.quiet_start_sample)
+        check(*simulation.quiet_start_sample==waveform_wire,
+              "The appended post-waveform quiet marker changed its exact wire boundary");
+    else
+        check(simulation.output_samples<=waveform_wire,
+              "Playback reported no appended quiet marker after entering appended quiet");
+    const auto preroll=fast::detail::cable_capture_preroll(rate);
+    const auto data_input=preroll+fast::detail::cable_rescale_samples_floor(data_wire,48000,rate);
+    const auto waveform_input=preroll+fast::detail::cable_rescale_samples_floor(waveform_wire,48000,rate);
     const auto playback_support=static_cast<std::uint64_t>(std::ceil(
         audio::Resampler::source_support_seconds(48000,rate,false)*rate));
-    // The symmetric playback FIR can overlap quiet before its nominal onset.
-    // Grant only that explicitly bounded support; EOF or immediate quiet can
-    // never replace the receiver's existing six seconds of scored absence.
-    const auto earliest_quiet=quiet_input>playback_support?quiet_input-playback_support:0;
+    // The symmetric playback FIR can overlap terminal noise before its
+    // nominal onset. Its support is the only early allowance in this oracle.
+    const auto earliest_quiet=data_input>playback_support?data_input-playback_support:0;
     const auto minimum_completion=earliest_quiet+6ULL*rate;
-    std::cout<<"quiet_bound wire_quiet_start="<<quiet_wire<<" mapped_capture_quiet_start="<<quiet_input
+    std::cout<<"quiet_bound wire_data_end="<<data_wire<<" wire_waveform_end="<<waveform_wire
+             <<" mapped_capture_data_end="<<data_input<<" mapped_capture_waveform_end="<<waveform_input
+             <<" appended_quiet_sent="<<simulation.quiet_start_sample.has_value()
              <<" playback_support_allowance="<<playback_support<<" minimum_completion_tick="<<minimum_completion
              <<" actual_completion_tick="<<*result.physical_completion_input_tick<<std::endl;
     check(*result.physical_completion_input_tick>=minimum_completion&&*result.physical_completion_input_tick<=result.captured_samples,
-          "Physical completion lacks six actual seconds after conservative observed quiet onset");
+          "Physical completion lacks six actual seconds of observed post-DATA absence");
     check(result.capture_sample_rate==rate&&provider::state.requested_wire_rate==48000&&
           fast::profile_id(settings.profile)==wire_id,"Native capture changed wire profile or sample units");
     check(result.captured_samples==provider::state.delivered&&

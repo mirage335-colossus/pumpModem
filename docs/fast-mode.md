@@ -64,6 +64,23 @@ up to 10 ms of delay. DATA decisions require agreement across the observed
 timing interval. Quiet still requires the delayed guard and scored samples.
 [Acoustic FSK recovery checks](validation.md#fast-acoustic-fsk-echo-recovery).
 
+For Short 4-FSK, a single opening OFF departure can trigger recovery only
+when the same incoming group contains a positive public sync word. Each
+prepared candidate is tried at most once for that group. A timing conflict
+can also trigger this bounded path. The receiver re-measures guarded OFF
+timing, fits physical support, then enables DATA projections; it keeps the
+group pending until the timing fit is usable. DATA-only projections cover the
+live timing hull with at most eight alignments, without reserving static drift
+time. On the resolved short-projection route, each of those alignments uses
+guarded tone projections for sync. A common OFF-derived noise scale is
+retained for the overlapping tone projections, with the established 8 ms
+noise scale. The finite iid projection certificate and the empirical
+colored-noise check have separate roles: the latter can reduce bit confidence
+when the measured gap between square roots of the best zero and one tone
+energies is at most `2√max(iid_allowance, 8 × common_noise)`. This check does
+not alter the iid certificate. Physical completion still uses its independent
+scored absence path and full support guard.
+
 Every transmission uses active public training before data. It lasts at least
 3 seconds for the short Speakers / mic profile, at least 20 seconds for other
 clean profiles, and at least 40 seconds for FSK or a profile with a selected
@@ -81,18 +98,21 @@ For FSK, the receiver expands the last observed timing interval by the
 declared clock bound and checks the resulting interval for each group.
 Incoming OFF observations can narrow or recenter it. The acoustic recovery
 can use several DATA alignments when the observed interval exceeds one
-projection's aperture. The nominal 32-second term is used in prospective
-geometry and tail sizing. Runtime tracking uses the current sample-derived
+projection's aperture. Runtime tracking uses the current sample-derived
 interval. The local OFF search admits an interval at most two symbols wide
 and requires a common observable OFF core inside it. An unscored window
 cannot count toward completion. In a [40-second outage replay](validation.md#fast-acoustic-fsk-echo-recovery),
 fresh public support restored an interval beyond the single-aperture DATA
 budget within three resumed groups.
-The standard aperture model can reject large declared clock errors before
-capture. For example, at 500 ppm its 32-second term is 16 ms at each edge
-of a 32 ms symbol. A group-local DATA aperture with a separate quiet
-projection can avoid this particular static limit when the measured timing,
-physical bounds and receiver work all support it.
+
+Preflight first tries the established combined bank with its wider 32-second
+prospective clock allowance. If none of those apertures qualifies, it can
+admit separate DATA and quiet projections. The DATA projection must still
+separate tones, and the wider quiet projection must retain enough energy to
+detect a valid tone. Its clock allowance includes the scored observation,
+the delay and converter guards, and the public-group scheduling around the
+last timing fit. Both routes apply the same receiver work limits. A quiet
+window can still expire if it has insufficient physical support. [Wider-clock validation](validation.md#separate-fsk-apertures-for-larger-clock-error).
 
 Fast FSK evaluates the expected recurring multitone sync and the scheduled
 DATA tone windows. Positive evidence interrupts completion. In groups
@@ -102,6 +122,26 @@ includes stationary nonzero noise that passes these checks. A change in
 noise power or spectral balance can interrupt the observation while the
 receiver re-establishes the reference. The six-second decision window uses
 the observed sample clock, including the delayed support guard.
+
+Nominal 4 kHz Speakers / mic 2-FSK and 4-FSK send a known broadband noise
+word after DATA. It uses 5.000–7.375 kHz and repeats for 336 symbol periods,
+or 10.752 seconds. Airtime estimates include this transmission, followed
+by the ordinary end silence. The recurring DATA and OFF schedule stays
+common with the radio modes. An unobservable or delayed noise band cannot
+change the receiver's DATA timing.
+
+Two matching terminal observations in a group only select an additional
+physical scoring path. The receiver separately checks full FSK symbols
+after removing the noise band and checks causally settled apertures on the
+original PCM. Each comparison uses the measured timing interval and a
+separate current OFF reference with the same projection and physical guard.
+The full-symbol check also compares tone energy with the energy in the same
+window, which stays invariant under a common gain change. A valid or
+ambiguous FSK observation interrupts terminal completion. The first accepted group
+leaves its opening OFF interval outside the credited span. Adjacent accepted
+groups supply inward-rounded, contiguous observed samples to the existing
+six-second ledger. With no usable terminal match the ordinary physical
+observer can complete from the subsequent input. [Active non-symbol research](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#active-acoustic-non-symbol-signaling).
 
 The 40-second FSK startup uses the lowest tone in its selected catalog mode
 for bounded front-end settling, followed by its short bracketed multitone

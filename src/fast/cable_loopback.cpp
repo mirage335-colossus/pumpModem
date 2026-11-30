@@ -1,5 +1,7 @@
 #include "cable_loopback.hpp"
+#include "datapump/resampler.hpp"
 #include "receive_pcm_queue.hpp"
+#include "ssb_quiet.hpp"
 #include "../audio_rates.hpp"
 #include <algorithm>
 #include <array>
@@ -61,6 +63,26 @@ std::uint64_t cable_rescale_samples_floor(std::uint64_t samples,std::uint32_t fr
     if(base>std::numeric_limits<std::uint64_t>::max()-fraction)
         throw Error("Fast cable sample-rate bound overflow");
     return base+fraction;
+}
+
+std::optional<std::uint64_t> cable_fsk_terminal_completion_minimum(const Profile& profile,
+    const SimulationReport& channel,const ChannelAssumptions& assumptions,const CableResult& cable) {
+    const auto capture_rate=cable.capture_sample_rate;
+    if(!channel.data_end_sample||!capture_rate||!cable.playback_format)return {};
+    const auto clock=receiver_assumption_bounds(profile,assumptions).requested.clock_ppm*1.e-6L;
+    const auto nominal=cable_rescale_samples_floor(*channel.data_end_sample,profile.sample_rate,capture_rate);
+    const auto earliest=std::floor(static_cast<long double>(nominal)/(1+clock));
+    const auto hardware_rate=cable.playback_format->hardware_rate;
+    const auto support=std::ceil(audio::Resampler::source_support_seconds(profile.sample_rate,hardware_rate,false)*
+        capture_rate/(1+clock));
+    // Capture may have buffered more before playback began. Only the
+    // consumed preroll is guaranteed. The symmetric playback FIR may mix
+    // in terminal noise earlier than the nominal DATA endpoint.
+    const auto prefix=cable_capture_preroll(capture_rate)+std::uint64_t(physical_quiet_seconds)*capture_rate;
+    const auto after_preroll=std::max(0.L,earliest-support);
+    if(after_preroll>=static_cast<long double>(std::numeric_limits<std::uint64_t>::max()-prefix))
+        throw Error("Fast cable terminal completion sample bound overflow");
+    return prefix+static_cast<std::uint64_t>(after_preroll);
 }
 
 CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks& callbacks,

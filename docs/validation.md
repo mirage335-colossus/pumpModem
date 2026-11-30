@@ -226,6 +226,47 @@ ordinary explicit delay/Doppler declaration also remained outside the
 supported acquisition bounds.
 Room and radio hardware performance still need device observations.
 
+### Short 4-FSK late-echo failure and bounded recovery
+
+A near-native reproduction of the reported Short 4-FSK failure used 48 kHz
+input, a declared 100 ppm relative clock, a 16 ms reflection at 10% of the
+direct voltage, and 0.004 RMS AWGN. The reflection began in DATA group 9 at
+49.024 s. The reproduced
+pre-repair run had 53 timing-erased groups, one OFF quarantine, 1,728 neutral
+LLRs and zero wrong-sign LLRs; only 63 of 64 sync words were accepted. Reed–
+Solomon decoding failed, and the timing ledger contained 54 conflicts by the
+tail. This reproduces the failure mechanism for the specified synthetic
+input; it does not establish the identity or acoustics of the user's room.
+
+The production recovery keeps the normal finite-window R/C geometry
+conditional on its declared support. A single opening OFF departure is
+eligible only with a positive current public sync word. Each candidate gets
+at most one recovery attempt per incoming group. Recovery remeasures guarded
+OFF timing over the causal support and enables a DATA bank only after the
+physical timing fit is usable. DATA projections span the live timing hull
+with no more than eight alignments; they do not reserve the static drift
+allowance used by standard preflight, whose 32-second geometry remains in
+place. For the resolved short-projection route, each alignment uses guarded
+tone projections for sync. The common OFF-derived noise scale remains shared
+across overlapping tone projections, and the established 8 ms noise scale is
+retained. The finite iid projection certificate is a white-noise bound. The
+separately measured bit-energy gap is empirical: compare the absolute
+difference between the square roots of the strongest zero-label and one-label
+tone energies against `2√max(iid_allowance, 8 × common_noise)`. A gap at or
+below this threshold makes the bit neutral. Colored-noise checks can reduce
+bit confidence without changing that iid certificate. The threshold is
+waveform-dependent; no universal numerical bit-gap value is claimed here.
+This receiver revision retained the independent scored completion path and
+delayed-support guard. The active terminal waveform was evaluated separately.
+
+After the repair, 13 of 13 focused production tests passed in 50.47 s on the
+integrated production code. The group included short 16 ms weak-late recovery,
+a 44.1 kHz colored-noise case
+band-limited to 600–7000 Hz, and a 384-byte case with a continuing 6.25 s
+fade to −24 dB. These tests exercise the repaired receiver and its limits;
+they do not establish broad room or radio performance, nor do they show that
+the original 53/54 user transfer completed successfully.
+
 ### Acoustic FSK completion in noise and during a fade
 
 The native 10 ms, 5%-voltage echo regression also runs with an independent
@@ -260,9 +301,8 @@ prevented completion throughout a 36 s observation. The latter had 40 DATA
 energy vetoes and three public-sync positives with valid timing. Both kept
 the file pending. These are nonstationary interference limitations. The
 absence ledger still treats unclassified energy as ambiguity when the
-receiver lacks a qualified noise model. The observed postamble penalty
-supplies no latency benefit for an equal-power broadband transmit tail in
-these matched acoustic inputs.
+receiver lacks a qualified noise model. The unstructured equal-power
+postamble supplied no latency benefit in these matched acoustic inputs.
 
 The standard Fast suite passed all 80 cases on the updated receiver. The
 13 affected FSK cases passed again after adding the broadband-postamble
@@ -270,6 +310,97 @@ fixture, including the new case. The FLTK and GCC 15.3 source-SDK Rev Fast
 adapters passed their native input and compact-layout checks under Xvfb.
 Rev completed 564 frames with no failed frames. The separate Clang 19 Rev
 build stopped in the existing Triad `std::optional::emplace` compilation path.
+
+### Recognizable terminal noise for acoustic FSK
+
+The nominal 4 kHz Speakers / mic profiles send a known broadband noise word
+for 10.752 s after DATA. The operating design leaves the recurring FSK
+calendar independent of the noise band. A terminal match enables a second
+way to score physical absence. This still requires observed, contiguous
+input with no valid FSK for six seconds, including the possible delayed
+arrivals. Full-symbol projections on filtered PCM and settled-aperture
+projections on the original PCM use separate current OFF references. A
+gain-invariant tone concentration check also vetoes a present waveform.
+
+The authenticated Short 4-FSK fixture passed at 44.1 kHz/−75 ppm and
+48 kHz/+75 ppm with the late 16 ms, 10%-voltage echo and 0.004 RMS noise.
+With an added 8 ms relative delay in the terminal band, it completed 6.241 s
+after the last DATA echo while the noise word was still playing. With
+69–81 dB attenuation in the terminal band, the ordinary observer completed
+in 7.148 s with no matched terminal groups. Short 2-FSK completed at
+6.267 s in a separate direct 48 kHz/−75 ppm fixture with 0 dB configured SNR
+in the Short reference band. A cold 48 kHz/−75 ppm 4-FSK fixture with
+16 ms/+45% and 7 ms/−13% reflections recovered the exact file with zero stale
+groups and zero wrong signs. The causal startup search covers earlier
+arrivals relative to the initial acquisition envelope within its original
+scan budget. Later timing recovery can search both directions.
+
+An overlapping terminal word during a 10.752 s continuing fade exercised
+both short and 384-byte sources. In the long common-gain control, the whole
+mixture dropped 60 dB while DATA was still present. The old terminal
+decision ended early with 12 of 13 intervals and withheld the file. The
+current decision recovered all 13 intervals and the exact authenticated
+file, with 294 neutral soft bits and zero wrong signs. It completed 6.251 s
+after the final DATA echo. A separate timing-isolation replay with no
+terminal waveform, 24 ms/+28% and 21 ms/−15% arrivals switched in during
+DATA, and the same 48 kHz/−75 ppm and 0.004 RMS noise left 1,728 neutral soft
+bits and released no file. Its support exceeds the Short recovery geometry.
+These sampled results cover native modeled paths. The original Speakers / mic
+hardware case has no capture for replay.
+
+The native Session provider tests received the exact Short 2-FSK source at
+44.1, 48 and 96 kHz, about 6.271–6.272 s after final DATA. At each rate the
+channel was still producing terminal noise. Early EOF and cancellation kept
+the source pending. The native probe separately verified the 4-FSK case with
+a realized relative clock error, and a cut after DATA but before receiver
+completion withheld the file. The channel reports the rendered DATA boundary
+and the subsequent quiet boundary separately. Neither is passed to receiver
+DSP. The normal Session Simulation and Cable Test also recovered the exact
+keyed Short 4-FSK source during terminal noise with a 75 ppm clock setting.
+The Cable Test used a paced PCM device fixture.
+
+### Separate FSK apertures for larger clock error
+
+The 32-second prospective drift term can consume the DATA aperture before
+decoding begins. At 500 ppm it contributes 16 ms per edge to a 32 ms symbol.
+A branch using only six seconds at preflight recovered every DATA bit in
+controlled Short 2-FSK, Short 4-FSK and SSB 4-FSK trials but lost the timing
+bound during ordinary stationary-noise completion. The credited absence
+duration leaves out time since the last useful OFF fit, the forward guard and
+rounding to complete groups. A schedule-sized allowance in a single joint
+projection still failed those ordinary completion trials.
+
+The qualified route adds a separate wider projection for presence and
+absence, protects an independent 8 ms raw OFF reference, and keeps the
+narrower tone-separating projection for DATA. It tries the established common
+bank first. In controlled Short tests with the terminal signal suppressed,
+2-FSK at 48 kHz with 500 ppm declared and +450 ppm applied, and 4-FSK at
+44.1 kHz with 400 ppm declared and −360 ppm applied, recovered all bits at
+0 dB reference-band SNR. Both scored ordinary absence at about 7.17 s. A
+20 dB SSB 4-FSK trial at 48 kHz and 500/+450 ppm did the same. A separate
+Short 4-FSK holdout recovered 384 bytes across all 13 intervals at
+400/+360 ppm, with the terminal observer completing after 6.265 s. These
+are qualified points in the modeled geometry. In particular nominal 4 kHz
+4-FSK at a 500 ppm declaration still fails the finite-window tone-separation
+screen in the tested geometry.
+
+Matched high-clock controls added a 10%-voltage echo at 49.024 s during DATA,
+with 0.004 RMS noise and the terminal signal suppressed. Both 5 ms controls
+recovered the exact file. Both 10 ms controls withheld the file. The 2-FSK
+run had 1,888 neutral soft bits and 65 timing conflicts, and the 4-FSK run
+had 1,728 neutral bits and 55 conflicts. Their combined clock and delay
+bounds are wider than the successful direct geometry. In a separate 384-byte
+Short 4-FSK continuation at 400/+360 ppm and 20 dB SNR, a 60 dB common
+gain drop during overlapping terminal noise and genuine DATA did not end the
+transfer. All 13 intervals arrived with 32 neutral bits and zero wrong signs.
+
+The full Fast suite passed 90 of 90 tests after the echo recovery, terminal
+noise and Session changes. The final split-aperture source passed 40 of 40
+affected tests covering FSK, preflight, presets, native transport and
+Simulation, plus the GUI selector and the active-tail Session regression.
+The latest native GUI passed its self-check. The delayed and blocked
+terminal-band controls and the 44.1, 48 and 96 kHz native provider tests were
+also repeated with that source. These are simulated and mock-device results.
 
 ## Fast 31.25 Hz four-tone FSK and receive timing — 30 November 2026
 

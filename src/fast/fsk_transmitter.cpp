@@ -1,4 +1,5 @@
 #include "fsk_transmitter.hpp"
+#include "fsk_noise_tail_wave.hpp"
 #include "fsk_schedule.hpp"
 #include <algorithm>
 #include <array>
@@ -20,6 +21,8 @@ struct Transmitter::Impl {
     SymbolObserver observer;
     std::array<std::uint8_t,physical_interval_bits> bits{};
     std::uint64_t symbol=0,samples=0,first_tick=0,past_tick=0;
+    std::uint64_t terminal_past_symbol=0;
+    std::vector<std::complex<float>> terminal_word;
     std::size_t interval_ordinal=0,within_interval=0;
     bool have_interval=false,done=false,preamble=true,prepared=false;
     Schedule::Position position{Schedule::Kind::off,0,0,false,false};
@@ -34,7 +37,16 @@ struct Transmitter::Impl {
     }
 
     bool load_interval() {
-        if(!source(bits)) {done=true;return false;}
+        if(!source(bits)) {
+            if(!samples||!uses_terminal_noise(profile)) {done=true;return false;}
+            if(symbol>std::numeric_limits<std::uint64_t>::max()-terminal_noise_symbol_count)
+                throw Error("Fast FSK terminal symbol count overflow");
+            const auto end_symbol=symbol+terminal_noise_symbol_count;
+            (void)symbol_tick(profile.sample_rate,end_symbol);
+            terminal_word=terminal_noise_template(profile.sample_rate);
+            terminal_past_symbol=end_symbol;
+            return true;
+        }
         if(std::any_of(bits.begin(),bits.end(),[](auto bit){return bit>1;}))
             throw Error("Non-bit Fast FSK source");
         have_interval=true;
@@ -42,7 +54,12 @@ struct Transmitter::Impl {
     }
     bool prepare() {
         if(done)return false;
-        if(!have_interval&&!load_interval())return false;
+        if(!have_interval&&!terminal_past_symbol&&!load_interval())return false;
+        if(symbol==std::numeric_limits<std::uint64_t>::max())
+            throw Error("Fast FSK symbol ordinal overflow");
+        first_tick=symbol_tick(profile.sample_rate,symbol);
+        past_tick=symbol_tick(profile.sample_rate,symbol+1);
+        if(terminal_past_symbol) {prepared=true;return true;}
         if(preamble&&symbol<settling_symbols)
             position=schedule.settling_position(static_cast<std::size_t>(symbol));
         else if(preamble&&symbol<settling_symbols+schedule.preamble_symbols())
@@ -66,10 +83,6 @@ struct Transmitter::Impl {
                 observer({static_cast<float>(2.*tone/(schedule.tones()-1)-1.),0});
             } catch(...) {}
         }
-        if(symbol==std::numeric_limits<std::uint64_t>::max())
-            throw Error("Fast FSK symbol ordinal overflow");
-        first_tick=symbol_tick(profile.sample_rate,symbol);
-        past_tick=symbol_tick(profile.sample_rate,symbol+1);
         const auto frequency=position.kind==Schedule::Kind::settling?
             schedule.tone_frequency(0):position.kind==Schedule::Kind::off?
             profile.carrier_hz:schedule.tone_frequency(tone);
@@ -95,6 +108,14 @@ struct Transmitter::Impl {
     }
     Complex next() {
         const auto offset=samples-first_tick;
+        if(terminal_past_symbol) {
+            const auto value=terminal_word[static_cast<std::size_t>(offset)]*static_cast<float>(profile.amplitude);
+            if(++samples==past_tick) {
+                done=++symbol==terminal_past_symbol;
+                prepared=false;
+            }
+            return static_cast<Complex>(value);
+        }
         // Reanchor on fixed symbol-local positions, independently of read()
         // chunk boundaries. The oscillator also advances through OFF symbols.
         if((offset&255U)==0)rotation=std::polar(1.,start_phase+omega*static_cast<double>(offset));
@@ -133,6 +154,8 @@ std::size_t Transmitter::read_analytic(std::span<std::complex<float>> output) {
 }
 bool Transmitter::finished() const {return impl_->done;}
 std::uint64_t Transmitter::samples_generated() const {return impl_->samples;}
-std::size_t Transmitter::workspace_bytes() const {return sizeof(*this)+sizeof(Impl);}
+std::size_t Transmitter::workspace_bytes() const {
+    return sizeof(*this)+sizeof(Impl)+impl_->terminal_word.capacity()*sizeof(std::complex<float>);
+}
 
 } // namespace datapump::fast::fsk

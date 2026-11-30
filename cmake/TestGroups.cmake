@@ -39,6 +39,7 @@ set(_aliases
   "fast_quiet_continuation_wide_declaration=test_fast_quiet_continuation_contract"
   "fast_configuration_admission=test_fast_configuration_contract"
   "fast_native_session_transport_contract=test_fast_native_session_rate_contract"
+  "fast_session_acoustic_fsk_active_tail=test_fast_session"
   "gui_self_check=datapump-gui" "gui_workflow=datapump-gui"
   "tui_self_check=datapump-tui" "tui_terminal=datapump_tui_adapter_test"
   "tui_paste_boundaries=datapump_tui_adapter_test" "tui_winconsole=test_winconsole"
@@ -81,7 +82,11 @@ foreach(_fsk_case RANGE 0 1)
   set(_prerequisites_fast_fsk_stationary_noise_${_fsk_case} test_fast_fsk_modem_contract)
 endforeach()
 set(_prerequisites_fast_fsk_ssb_band_4 test_fast_fsk_modem_contract)
-foreach(_fsk_acoustic_case weak_echo_4 weak_echo_2 weak_echo_10ms broadband_postamble room_4 late_echo_4 direct_reference short_direct_reference)
+foreach(_fsk_acoustic_case weak_echo_4 weak_echo_2 weak_echo_10ms broadband_postamble room_4 late_echo_4
+    direct_reference short_direct_reference short_live_16ms_echo_4 short_live_16ms_band_4
+    short_live_16ms_terminal_fade_4 short_live_16ms_long_terminal_fade_4 short_live_16ms_common_gain_step_4
+    short_terminal_active_44100 short_terminal_active_48000 short_cold_16ms_echo_7ms_negative_4
+    short_clock_holdover_2 short_clock_holdover_4)
   set(_prerequisites_fast_fsk_acoustic_${_fsk_acoustic_case} test_fast_fsk_modem_contract)
 endforeach()
 set(_prerequisites_fast_fsk_binary_codec_contract test_fast_fsk_codec_contract)
