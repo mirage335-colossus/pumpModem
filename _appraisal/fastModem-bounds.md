@@ -32,9 +32,27 @@ Fast Modem needs some new rules.
   - FSK rate must be slower than the expected delay spread.
   - FSK tone spacing must be greater than the expected doppler spread in Hz.
 
+- OFDM, if used, must have carrier spacing more than expected doppler spread, and OFDM subcarrier constellations must follow the symbol rate and constellation rules.
+
 
 
 # Advice
+
+## Dropdowns for Spread Expectations and Spread Simulation
+
+For transmission and reception configuration, the dropdowns for Doppler/delay spread and Frequency-Selective-Amplitude-Modulation, configure expectations. Modulation symbol rate and constellation must be chosen to reasonably assure accommodation, as per the rules.
+
+For live testing with a loopback cable and mamually run GUI simulation, in addition to defining the transmitter and receiver modulation rate and constellation, these dropdowns enable modulation, which while possibly not accurately totally diffuse, nevertheless should do somewhat equivalently bad things to simulated communications, etc, which are not properly configured to expect the specified amount of deleterious conditions.
+
+
+The Doppler/delay spread dropdown configures the limitations on the symbol rate and constellation and in GUI simulation applies some corresponding amount of adverse modulation. This does not necessarily imply Frequency-Selective-Amplitude-Modulation, which is a completely separate adverse conditions testing feature.
+
+Frequency-Selective-Amplitude-Modulation applies specific adverse modulation possibly differently and possibly in different amounts to different carriers used by receivers jointly receiving multiple carriers, and/or to different portions of the frequency band used by a constellation. This is a manually used testing feature to determine how well a receiver tolerates adverse modulation of some part of the bandwidth used. The Doppler/delay spread dropdown does not necessarily imply this separate Frequency-Selective-Amplitude-Modulation.
+
+
+The amounts of Doppler/delay spread configured by the dropdown are intended to represent researched realistic examples (eg. HF Worst having 30Hz doppler 7ms delay). The adverse modualation applied during GUI testing is not necessarily realistic.
+
+
 
 ## Challenging Conditions
 
@@ -47,6 +65,17 @@ Testing should assume worst-case diffuse spread, etc.
 Tricks to get past non-diffuse spread should not be implemented for Fast Modem.
 
 If a combination of SNR, diffuse spread, oscillator drift, shift frequency, baud rate, and bit rate, is not reliably usable with the simple Inter-Symbol-Interference minimization servo loop lock - if this does not lock within the preamble and does not stay locked enough to reliably receive at least several minutes of transmitted data with a better than 90% successful whole message/file receive probability - that configuration should be regarded as unsupported, removed from automatic testing, disabled in the GUI, etc.
+
+
+Just because the model used for doppler/delay spread simulation, frequency selective amplitude modulation, etc, can be overcome does not mean such tricks realistically will actually work.
+
+Excepting that tone adding may be attempted for real reception in case of less than worst-case diffuse spread, an algorithm which is not obviously designed to work according to known principles appropriate for the worst-case diffuse spread, or which only passes testing, simulation, etc, without diffuse spread, is considered a failure.
+
+Such an algorithm, along with testing for it, should be removed.
+
+A receiver which happens to sometimes work under worse deleterious conditions than expected due to coherent tone adding may be useful to keep communications working under worsening situations.
+
+Getting a little more bitrate by a workaround to some particular less than diffuse narrow case of spread, is not useful.
 
 
 ## Intensive FFT
