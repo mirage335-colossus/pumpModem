@@ -180,10 +180,10 @@
                                     native->name==selected->label&&ofdm->dropdownText&&
                                     ofdm->dropdownText->content.get()==selected->label;
                             }
-                            require(ofdm&&ofdm->dropdownText&&!ofdm_binding.element->resolved.hidden&&!allows_input(ofdm)&&
+                            require(ofdm&&ofdm->dropdownText&&!ofdm_binding.element->resolved.hidden&&allows_input(ofdm)&&
                                 selected!=state.options.end()&&ofdm->params.value==state.selected&&
                                 native_matches,
-                                "Rev Modem details did not display the resolved read-only OFDM choice");
+                                "Rev Modem details did not display the editable OFDM policy");
                         };
                         verify_ofdm();
                         for(const auto field:{ui::Field::fast_profile,ui::Field::fast_expected_snr,ui::Field::fast_symbol_rate,ui::Field::fast_mono}) {

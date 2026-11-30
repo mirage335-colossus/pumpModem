@@ -15,16 +15,16 @@ reference convention in ITU-R F.1487. Both declarations are enlarged by the
 configured margin before rate checks. QAM requires symbol duration
 `T ≥ 2D` and rate `R ≥ 5B`. OFDM also requires carrier spacing greater than
 `B`. If those QAM conditions cannot both hold, the profile must use FSK or be
-rejected. IC-7100 SSB can use tracked single-carrier 4-QAM (QPSK) for narrow
-diffuse declarations. Selecting 4-QAM uses 250 symbols/s for HF Typical and
-125 symbols/s for HF Common, half-rate 16,200-bit LDPC and dense public pilots.
-These are the only currently qualified diffuse QAM points; the evidence is
-scoped to tracked SSB QPSK at the 20 dB SSB reference setting and tested
-physical conditions. Other diffuse QAM configurations remain unqualified.
+rejected. IC-7100 SSB can use tracked single-carrier QAM for narrow diffuse
+declarations. HF Typical uses 250 symbols/s and HF Common uses 125 symbols/s,
+with half-rate 16,200-bit LDPC and dense public pilots. At 20–25 dB in the
+2.4 kHz reference band Auto selects 4-QAM (QPSK). From 26 dB, Auto selects
+16-QAM for those same bounded declarations. The 16-QAM simulated holdouts
+used several minutes of coded DATA with the declared crystal and diffuse
+channel model. See the [tracked 16-QAM validation](validation.md#fast-ssb-higher-snr-and-tracked-16-qam).
 The receiver also checks normalized delay and Doppler, the fixed carrier and
-pulse, the relative clock and the RF offset. Tracked SSB QPSK requires at
-least 20 dB known SNR in the 2.4 kHz reference band. OFDM continues to require zero
-spread. Auto checks the physically qualified tracked SSB QPSK points first,
+the pulse, the relative clock and the RF offset. OFDM continues to require zero
+spread. Auto checks the supported tracked SSB QAM points first,
 then ordinary four-tone FSK and finally two-tone FSK. It rejects the request
 if no candidate passes geometry, compatibility, work and signal-level checks.
 
@@ -57,6 +57,13 @@ operating range. [ITU-R F.1487](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC
 [FT4 protocol](https://wsjt.sourceforge.io/FT4_Protocol.pdf), [Franke,
 Somerville and Taylor, QEX (2020)](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf).
 
+On a direct acoustic declaration with a contradictory OFF edge and a strong
+current public sync word, the receiver can measure a wider causal support.
+Native capture geometries can use separate DATA and quiet apertures for
+up to 10 ms of delay. DATA decisions require agreement across the observed
+timing interval. Quiet still requires the delayed guard and scored samples.
+[Acoustic FSK recovery checks](validation.md#fast-acoustic-fsk-echo-recovery).
+
 Every transmission uses active public training before data. It lasts at least
 3 seconds for the short Speakers / mic profile, at least 20 seconds for other
 clean profiles, and at least 40 seconds for FSK or a profile with a selected
@@ -67,7 +74,34 @@ bounded, then verify the public alignment word before delivering data. A
 duration increase alone does not qualify synchronization. If lock is lost,
 missed positions remain erasures while the receiver seeks a new bounded public
 sync; transport EOF and decoder status do not establish physical completion.
-Completion still requires scored quiet symbols.
+Completion uses a consecutive interval in which the receiver scores the
+absence of supported modem activity from actual input samples.
+
+For FSK, the receiver expands the last observed timing interval by the
+declared clock bound and checks the resulting interval for each group.
+Incoming OFF observations can narrow or recenter it. The acoustic recovery
+can use several DATA alignments when the observed interval exceeds one
+projection's aperture. The nominal 32-second term is used in prospective
+geometry and tail sizing. Runtime tracking uses the current sample-derived
+interval. The local OFF search admits an interval at most two symbols wide
+and requires a common observable OFF core inside it. An unscored window
+cannot count toward completion. In a [40-second outage replay](validation.md#fast-acoustic-fsk-echo-recovery),
+fresh public support restored an interval beyond the single-aperture DATA
+budget within three resumed groups.
+The standard aperture model can reject large declared clock errors before
+capture. For example, at 500 ppm its 32-second term is 16 ms at each edge
+of a 32 ms symbol. A group-local DATA aperture with a separate quiet
+projection can avoid this particular static limit when the measured timing,
+physical bounds and receiver work all support it.
+
+Fast FSK evaluates the expected recurring multitone sync and the scheduled
+DATA tone windows. Positive evidence interrupts completion. In groups
+without that evidence, the receiver compares its fixed tone projections
+and broadband energy with prior OFF observations. “Scored quiet” therefore
+includes stationary nonzero noise that passes these checks. A change in
+noise power or spectral balance can interrupt the observation while the
+receiver re-establishes the reference. The six-second decision window uses
+the observed sample clock, including the delayed support guard.
 
 The 40-second FSK startup uses the lowest tone in its selected catalog mode
 for bounded front-end settling, followed by its short bracketed multitone
@@ -141,11 +175,11 @@ Desktop launches select it with Speakers / mic · short and listen continuously.
 The modem dropdown lists Fast Modem, Robust Modem and Legacy Modem. Explicit Robust simulation or
 settings launches retain their workflow. Console opens first. Developer mode
 reveals **Sim / live** and **Modem details**; both pages are hidden otherwise.
-Modem details includes a read-only **OFDM** dropdown showing whether the
-resolved settings use single carrier or OFDM. The channel profile and Expected
-SNR preset select that waveform; the dropdown makes the choice visible but does
-not override it. The page also retains manual symbol rate, constellation and
-coding controls.
+The **OFDM** control in Modem details offers **Auto** and **Force Disable**.
+Auto permits the qualified acoustic OFDM presets. Force Disable resolves
+an OFDM preset to an admitted single-carrier choice. Modem details shows
+the active waveform family and also offers manual symbol rate, constellation
+and coding controls.
 Channel profile and Expected SNR sit below the diagnostic plots. Cable defaults
 to an expected 36 dB SNR; speakers/microphone defaults to 3 dB and its short
 profile to −6 dB. Switching channel
@@ -349,8 +383,8 @@ work 121,716 under the reviewed cap and passed one modeled two-interval service
 smoke. These outcomes do not qualify the two current catalog modes. See
 validation for the original fixture and limits. See the [validation record](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026)
 and [compatibility research](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
-The known-C/N0 admission screen applies to FSK. Acoustic coherent profiles retain their −6 dB
-profile setting and ten-second short-message duration behavior.
+The known-C/N0 admission screen applies to FSK. The short acoustic coherent
+profile retains its −6 dB setting and the [wireless clipboard latency goal](fast-acoustic-short.md).
 
 For the operating coherent quiet search, geometry is checked before receiver
 construction against a 1,024-cell/depth-24 family budget and a 500,000,000

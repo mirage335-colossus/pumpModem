@@ -1,5 +1,70 @@
 # Fast SSB Gaussian acquisition and physical-null observability
 
+## Current appraisal of narrow radio OFDM
+
+The acoustic OFDM receiver requires at least 512 active tones and an
+independent verification word. A 2.4 kHz band with that many tones needs
+spacing at most about 4.69 Hz and at least 213 ms of useful symbol time.
+At 48 kHz, the corresponding existing power-of-two geometry needs at
+least 16,384 FFT points and has at most 2.93 blocks/s even before the cyclic
+prefix. HF Common's 1 Hz Doppler declaration requires at least five QAM
+symbols/s under the current Fast specification. The acoustic receiver also
+refits per-bin coefficients on the coding-cycle cadence and tracks common
+gain between those fits. A changing delay profile can invalidate those
+coefficients during DATA and make a present signal fail the old absence
+check. These constraints exclude that receiver from spread SSB Auto.
+
+A prospective design calculation for 48 kHz with a 2,048-point FFT and a
+384-sample cyclic prefix gives 23.4375 Hz spacing, an 8 ms guard and
+19.74 blocks/s. Between 400 and 2,600 Hz, a budget of 60–70 DATA tones
+would yield roughly 1.18–1.38 kbit/s for QPSK at code rate 1/2 before
+other framing overhead. If the prefix isolates blocks and the residual
+CFO is 0.15 Hz, the mean normalized ICI is at most
+`π²(B²/4 + δ²)·(N/Fs)²·(1 − N⁻²)/3` for a zero-mean Doppler spectrum
+with width `B = 2σ` and constant residual offset `δ`. This follows from
+`1 − cos(x) ≤ x²/2` applied to the squared magnitude of the mean
+within-block complex rotation. At 1 Hz width that bound is about −27.9 dB.
+The mean bound does not constrain per-symbol reliability during a fade.
+A shorter block would need CFO correction before its FFT, current
+delay-bounded channel estimates, independent presence evidence for six
+seconds of physical quiet, and measured peak-power backoff. The current
+native acoustic waveform's nominal RMS at its default level is about
+7.6 dB below the nominal single-carrier SSB RMS. An equal-peak comparison
+needs to preserve that headroom and measure clipped samples.
+
+Recent doubly selective OFDM methods make stronger design assumptions
+explicit. The 2024 DD-OFDM study uses a different frame precoder and a
+sparse channel model. The 2025 zero-padded study estimates fast and slow
+channel changes separately and equalizes multiple local channel responses.
+In wider HF simulation, the reported OFDM versus cyclic-prefix single-carrier
+ranking also reversed with disturbance. These are design alternatives and
+counterexamples to general OFDM superiority, with no validation of the
+present 2.4 kHz Fast waveform. [Gopalam et al. (2024)](https://researchers.mq.edu.au/files/339686431/337927197.pdf),
+[Lorca Hernando et al. (2025)](https://e-archivo.uc3m.es/bitstreams/4a795872-c652-4a44-927c-d20a0e3bad38/download),
+[Ibrahim, Abdelaziz and Salah (2021)](https://link.springer.com/article/10.1007/s11235-021-00781-2),
+[Li and Cimini (2001)](https://doi.org/10.1109/26.911445).
+
+## Qualification boundaries for higher-order radio QAM
+
+Watterson simulations with two taps, 6 ms delay, 3.6 Hz Doppler shift and
+7.2 Hz spread reported high-order QAM degradation even at 30 dB. Separate HF work on 2,400-baud
+STANAG waveforms in doubly selective fading found that a blockwise
+frequency-domain equalizer lost performance when the channel changed inside
+its processing block. Their better result used a time-varying channel model
+and a different receiver. These findings are consistent with treating modeled
+SNR, delay relative to symbol time, and the time from the DATA to its pilots
+as separate admission conditions. [Ismail and Mohamedpour (2023)](https://doi.org/10.1049/cmu2.12643),
+[Low-complexity frequency-domain turbo equalisation (2017)](https://doi.org/10.1049/iet-com.2017.0021).
+
+Longer-waveform or different SNR-reference comparisons also retain the
+scope of their channel models. A 2025 HF timing paper notes that the fixed
+Watterson process does not model long-term changes in HF channel statistics.
+A 2026 comparison develops a nonstationary model for moving platforms,
+with time-varying path conditions. Neither paper validates the Fast 16-QAM
+tracker, and the fixed several-minute Fast cohorts do not describe
+nonstationary long transfers or aeronautical geometry. [Adaptive Modulation Tracking (2025)](https://pmc.ncbi.nlm.nih.gov/articles/PMC12300668/),
+[Time-varying HF channel simulation (2026)](https://www.sciencedirect.com/science/article/pii/S1874490726001692).
+
 Research and theoretical calculation, 29 November 2026. This note records
 negative results and possible remedies for the Gaussian channel selections in
 [the channel-defaults review](fast-channel-defaults-2026-11.md). It does not

@@ -666,13 +666,19 @@ void fast_mode_visibility() {
             const auto selected=std::find_if(state.options.begin(),state.options.end(),[&](const auto& option) {
                 return option.id==state.selected;
             });
-            require(ofdm&&ofdm->visible_r()&&!ofdm->active_r()&&selected!=state.options.end()&&
+            require(ofdm&&ofdm->visible_r()&&ofdm->active_r()&&selected!=state.options.end()&&
                     ofdm->value()==static_cast<int>(std::distance(state.options.begin(),selected))&&
                     ofdm->text(ofdm->value())&&selected->label==ofdm->text(ofdm->value()),
-                "FLTK Modem details did not display the resolved read-only OFDM choice");
+                "FLTK Modem details did not display the editable OFDM policy");
         };
         require(ofdm,"Fast Modem details did not materialize its OFDM dropdown");
         verify_ofdm();
+        for(const auto index:{1,0}) {
+            ofdm->picked(ofdm->menu()+index);refresh();
+            verify_ofdm();
+            require(app.application.field(ui::Field::fast_ofdm).selected==(index==0?"auto":"disabled"),
+                "FLTK did not synchronize the changed OFDM policy");
+        }
         auto* modulation=field_widget.template operator()<NativeChoice>("Modulation / QAM");
         const auto& modulation_state=app.application.field(ui::Field::fast_constellation);
         for(const auto& option:modulation_state.options)if(option.id.ends_with("-FSK")) {

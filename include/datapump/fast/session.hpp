@@ -65,6 +65,8 @@ struct Snapshot {
     std::string_view receiver_backend;
     std::optional<std::uint64_t> physical_completion_input_tick;
     std::string status="Fast mode ready",error;
+    // Supplementary receive evidence captured at the failed bootstrap.
+    std::string timing_diagnostic;
     std::shared_ptr<const ReceivedFile> file;
     std::shared_ptr<const Diagnostics> diagnostics;
     std::optional<SimulationReport> simulation;

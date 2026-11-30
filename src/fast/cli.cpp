@@ -33,7 +33,8 @@ Matching local settings (no negotiation or received lengths):
   --profile wire|ssb|fm|acoustic|acoustic-short   Default wire
   --expected-snr DB                  Select modeled defaults over the ORIGINAL channel bandwidth
                                     Cable 65..25 dB / 18 kHz; acoustic 13..-27 dB / 17.5 kHz
-                                    SSB/FM 20..-20 dB / 2.4 kHz; weak presets narrow bandwidth
+                                    SSB 40..-20 and FM 20..-20 dB / 2.4 kHz
+                                    Weak presets narrow the occupied bandwidth.
                                     Assumed, not measured or negotiated. Explicit waveform and coding overrides are checked against this assumption.
   --qam 4|16|64|256|1024|4096|16384|65536|262144|1048576|4194304
                                     Cable default 4194304-QAM, LDPC 8/9

@@ -9,7 +9,7 @@
 
 namespace datapump::fast {
 namespace {
-bool bounded_diffuse_qpsk(const Profile& p,double delay,double doppler) {
+bool bounded_diffuse_ssb(const Profile& p,double delay,double doppler) {
     // This pilot tracker is exercised in a narrower envelope than the
     // general rate rule. Keep both the absolute and normalized limits.
     return detail::uses_local_ssb_tracking(p) && delay<=.00201 && doppler<=1.01 &&
@@ -29,7 +29,7 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
         if(2.*delay*baud>1.||baud<5.*doppler||
            (p.acoustic_ofdm&&double(p.sample_rate)/p.ofdm_fft_size<=doppler))
             throw Error("Fast QAM symbol duration, Doppler or OFDM spacing is outside the diffuse channel spread limits; choose a compatible FSK waveform");
-        if(selective||(spread&&!bounded_diffuse_qpsk(p,delay,doppler)))
+        if(selective||(spread&&!bounded_diffuse_ssb(p,delay,doppler)))
             throw Error("Fast QAM and OFDM are not qualified for a diffuse channel with delay, Doppler or selective amplitude modulation; choose a compatible FSK waveform");
         // Common CFO does not cover Wiener phase diffusion. Limit QAM to the
         // exercised crystal + IC-7100 RF phase envelope while a route-specific

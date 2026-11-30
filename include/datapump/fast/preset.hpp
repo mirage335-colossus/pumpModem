@@ -1,6 +1,7 @@
 #pragma once
 #include "datapump/fast/channel_assumptions.hpp"
 #include "datapump/fast/profile.hpp"
+#include <concepts>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,9 +19,11 @@ struct SnrReferenceBand {
     double lower_hz,upper_hz;
     double bandwidth_hz() const noexcept {return upper_hz-lower_hz;}
 };
+enum class OfdmPolicy { automatic, disabled };
+
 SnrReferenceBand expected_snr_reference_band(Channel channel);
 double default_expected_snr(Channel channel);
-std::vector<double> expected_snr_options(Channel channel);
+std::vector<double> expected_snr_options(Channel channel,OfdmPolicy policy=OfdmPolicy::automatic);
 // Expected SNR is signal power divided by noise power in the channel's fixed
 // reference bandwidth. These checks cover optimistic AWGN information rate
 // and the current public marker-lock energy screen, not a channel guarantee.
@@ -29,7 +32,14 @@ void validate_fast_expected_snr(const Profile&, double expected_snr_db);
 // simulation link budgets. It is not a band-integrated SNR value.
 void validate_fast_cn0(const Profile&, double cn0_db_hz);
 SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db);
-SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,const ChannelAssumptions&);
+SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,const ChannelAssumptions&,
+                             OfdmPolicy policy=OfdmPolicy::automatic);
+// A typed policy can stand alone while an empty braced third argument
+// continues to select the channel assumptions overload.
+template<std::same_as<OfdmPolicy> Policy>
+SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,Policy policy) {
+    return resolve_snr_preset(channel,expected_snr_db,ChannelAssumptions{},policy);
+}
 // Returns a tracked SSB QPSK profile for an admitted nonzero spread declaration.
 // Signal level is validated separately when it is known.
 std::optional<Profile> spread_qpsk_profile(Channel,const ChannelAssumptions&);

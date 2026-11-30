@@ -1286,17 +1286,31 @@ struct Receiver::Impl {
                 const auto scale=4.*std::numbers::sqrt2/nv;
                 double squared_error=0.;
                 std::size_t observed=0;
+                std::array<double,22> metrics;
                 for(std::size_t index=0;index<available;++index) {
                     const auto fraction=(index+.5*(count+1.))/(available+count);
                     const auto h=previous_channel.gain*(1.-fraction)+current.gain*fraction;
                     const auto projected=capacity_group[index]*std::conj(h);
-                    const auto offset=(start+index)*2;
-                    soft[offset]=static_cast<float>(std::clamp(projected.real()*scale,-24.,24.));
-                    if(offset+1<soft.size())soft[offset+1]=static_cast<float>(std::clamp(projected.imag()*scale,-24.,24.));
-                    if(std::norm(h)>1e-12) {
-                        const auto value=projected/std::norm(h);
-                        const auto closest=Complex(std::copysign(std::numbers::sqrt2*.5,value.real()),
-                            std::copysign(std::numbers::sqrt2*.5,value.imag()));
+                    const auto offset=(start+index)*bps;
+                    const auto channel_power=std::norm(h);
+                    if(config.constellation==4) {
+                        soft[offset]=static_cast<float>(std::clamp(projected.real()*scale,-24.,24.));
+                        if(offset+1<soft.size())soft[offset+1]=static_cast<float>(std::clamp(projected.imag()*scale,-24.,24.));
+                    }
+                    if(channel_power>1e-12) {
+                        const auto value=projected/channel_power;
+                        Complex closest;
+                        if(config.constellation==4) {
+                            closest={std::copysign(std::numbers::sqrt2*.5,value.real()),
+                                std::copysign(std::numbers::sqrt2*.5,value.imag())};
+                        } else {
+                            const auto label=square_qam_soft_demodulate(config.constellation,value,
+                                std::span<double>(metrics).first(bps));
+                            closest=detail::square_qam_point(config.constellation,label);
+                            const auto reliability=2.*channel_power/nv;
+                            for(unsigned bit=0;bit<bps&&offset+bit<soft.size();++bit)
+                                soft[offset+bit]=static_cast<float>(std::clamp(metrics[bit]*reliability,-24.,24.));
+                        }
                         squared_error+=std::norm(value-closest);
                         ++observed;
                         if(observer)try{observer(static_cast<std::complex<float>>(value));}catch(...){}

@@ -25,11 +25,13 @@ The catalog contains `4-31.25spacing_31.25rate-FSK` and
 symbol, with 31.25 Hz spacing for four tones and 62.5 Hz for two tones. The
 current FSK numeric engineering floor is 40.5 dB-Hz, equivalent to −1.930 dB
 in the 17.5 kHz short-acoustic reference band. The existing 0 dB Expected-SNR
-setting allows either FSK mode; the default −6 dB setting is below the floor
-and known FSK requests at that level must reject. Selecting Manual clears the
-numeric assumption, but actual live C/N0 remains unknown. This floor is not a
-measured sensitivity or a guarantee of reception. Both modes use at least 40
-seconds of startup.
+setting allows either FSK mode. At the −6 dB default, choosing a mode marked
+**Switch to Manual SNR** clears the numeric assumption. Known simulated
+and API levels still pass the engineering floor before source access. Both
+modes use at least 40 seconds of startup.
+The same acoustic FSK timing recovery can use a wider receive aperture when
+an observed reflection contradicts the direct-path timing. [Acoustic FSK
+recovery checks](validation.md#fast-acoustic-fsk-echo-recovery).
 The catalog reflects processing cost and coherent-SNR
 tradeoffs of the other geometries. The shared finite-window calculation and
 native FSK receiver are implemented. Historical tests passed clean

@@ -55,16 +55,20 @@ template<class F> void rejects(F f) {
 int main() {try {
     for(const auto channel:{Channel::wire,Channel::acoustic,Channel::ssb,Channel::fm}) {
         const auto options=expected_snr_options(channel);
-        const auto top=channel==Channel::wire?65.:channel==Channel::acoustic?13.:20.;
+        const auto nominal=channel==Channel::wire?65.:channel==Channel::acoustic?13.:20.;
+        const auto top=channel==Channel::ssb?40.:nominal;
+        const auto bottom=nominal-40.;
         require(default_expected_snr(channel)==(channel==Channel::wire?36.:channel==Channel::acoustic?3.:20.),
             "Default expected SNR changed");
         require(std::find(options.begin(),options.end(),default_expected_snr(channel))!=options.end(),
             "Default expected SNR missing from options");
-        require(options.front()==top&&options.back()>=top-40&&options.back()<top,
+        require(options.front()==top&&options.back()>=bottom&&options.back()<top,
             "SNR menu includes an unsupported lower operating margin or omits its supported upper bound");
         require(std::is_sorted(options.begin(),options.end(),std::greater<>()),"SNR menu is not descending");
         require(std::adjacent_find(options.begin(),options.end())==options.end(),"duplicate SNR options");
-        require(profile_id(resolve_snr_preset(channel,top).profile)==profile_id(profile(channel)),"nominal profile changed");
+        require(profile_id(resolve_snr_preset(channel,nominal).profile)==profile_id(profile(channel)),"nominal profile changed");
+        if(channel==Channel::ssb)for(double snr:{23.,26.,30.,33.,36.,40.})
+            require(std::find(options.begin(),options.end(),snr)!=options.end(),"Strong SSB Expected SNR missing");
         auto previous=std::numeric_limits<double>::infinity();
         for(const auto snr:options) {
             const auto preset=resolve_snr_preset(channel,snr);const auto& p=preset.profile;
@@ -76,24 +80,22 @@ int main() {try {
             check_preamble_duration(p);
             require(p.code_rate!=CodeRate::half||p.constellation<=16,"Auto selected unqualified dense rate-1/2 QAM");
             const auto bandwidth=occupied_bandwidth_hz(p);
-            if(snr<top) {
+            if(snr<nominal) {
                 const auto canonical=std::ldexp(p.acoustic_ofdm?p.ofdm_high_hz:p.symbol_rate,20);
                 require(canonical==std::floor(canonical),"computed preset is not canonical across peer math libraries");
             }
             require(bandwidth<=preset.reference_bandwidth_hz+1e-8,"preset escaped reference band");
             const auto actual=estimate_transmission(p,false,50000000).source_bps;
             if(channel==Channel::ssb)
-                require(p.ldpc_frame_bits==(snr==top?16200U:64800U),"SSB SNR preset selected the wrong frame size");
+                require(p.ldpc_frame_bits==(snr>=nominal&&snr<30.?16200U:64800U),"SSB SNR preset selected the wrong frame size");
             // The resilient SSB standard and modeled long-frame settings
             // have distinct overhead. Verify monotonicity within the family.
-            if(channel!=Channel::ssb||snr<top) {
-                require(actual<=previous+1e-7,"lower SNR increased bulk throughput within the preset family");
-                previous=actual;
-            }
+            require(actual<=previous+1e-7,"lower SNR increased bulk throughput within the preset family");
+            previous=channel==Channel::ssb&&snr==nominal?std::numeric_limits<double>::infinity():actual;
             const auto shannon=preset.reference_bandwidth_hz*std::log2(1+std::pow(10.,snr/10.));
             require(actual<shannon,"preset exceeds reference-band Gaussian capacity");
             const auto selected=snr+10*std::log10(preset.reference_bandwidth_hz/bandwidth);
-            if(snr<top&&!p.acoustic_ofdm)require(selected>=12.99,"weak SC preset ignores exact-marker SNR requirement");
+            if(snr<nominal&&!p.acoustic_ofdm)require(selected>=12.99,"weak SC preset ignores exact-marker SNR requirement");
             if(snr<0)require(bandwidth<preset.reference_bandwidth_hz,"negative reference SNR needs narrower waveform");
             const auto rates=symbol_rate_options(p);
             require(rates.front().id=="auto","Auto rate missing");
@@ -111,7 +113,7 @@ int main() {try {
                 <<" "<<(p.acoustic_ofdm?"OFDM":"SC")<<" "<<bandwidth<<"Hz "<<actual<<"bit/s\n";
         }
         rejects([&]{resolve_snr_preset(channel,top+.1);});
-        rejects([&]{resolve_snr_preset(channel,top-40.1);});
+        rejects([&]{resolve_snr_preset(channel,bottom-.1);});
         rejects([&]{resolve_snr_preset(channel,std::numeric_limits<double>::quiet_NaN());});
         rejects([&]{resolve_snr_preset(channel,std::numeric_limits<double>::infinity());});
     }
@@ -284,8 +286,31 @@ int main() {try {
     require(profile_id(resolve_snr_preset(Channel::acoustic_short,3,clean).profile)==profile_id(short_default)&&
             profile_id(resolve_snr_preset(Channel::ssb,20,clean).profile)==profile_id(capacity_profile(Channel::ssb)),
         "Clean oscillator declarations changed acoustic or nominal SSB geometry");
+    clean.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+    const auto standard_ssb=profile(Channel::ssb);
+    const auto strong_ssb=resolve_snr_preset(Channel::ssb,30.,clean).profile;
+    require(profile_id(resolve_snr_preset(Channel::ssb,29.999,clean).profile)==profile_id(standard_ssb),
+        "Unqualified SSB SNR selected the strong flat waveform");
+    require(!strong_ssb.acoustic_ofdm&&strong_ssb.constellation==64&&strong_ssb.symbol_rate==750.&&
+            strong_ssb.rolloff==.5&&strong_ssb.code_rate==CodeRate::three_quarters&&
+            strong_ssb.ldpc_frame_bits==64800&&strong_ssb.pilot_spacing_symbols==16&&
+            strong_ssb.marker_spacing_intervals==1&&strong_ssb.interleave_depth==1&&
+            estimate_transmission(strong_ssb,false,50'000'000).source_bps>
+                estimate_transmission(standard_ssb,false,50'000'000).source_bps*1.4,
+        "Strong flat SSB profile lost its qualified timing or material bit-rate gain");
+    require(profile_id(resolve_snr_preset(Channel::ssb,40.,clean,OfdmPolicy::disabled).profile)==
+            profile_id(strong_ssb),"Force Disable changed the qualified flat SSB waveform");
+    validate_receiver_assumptions(strong_ssb,clean);
+    auto wider_clock=clean;
+    wider_clock.baseband_ppm=101.;
+    require(profile_id(resolve_snr_preset(Channel::ssb,40.,wider_clock).profile)==profile_id(standard_ssb),
+        "Wider clock declaration selected an unqualified strong SSB waveform");
+    auto shifted_phase=clean;
+    shifted_phase.shift_hz=30e6;
+    shifted_phase.shift_phase_rad_sqrt_s=.01*std::numbers::pi/180.;
+    require(profile_id(resolve_snr_preset(Channel::ssb,40.,shifted_phase).profile)==profile_id(standard_ssb),
+        "Differential RF phase selected an unqualified strong SSB waveform");
     auto common=clean;
-    common.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
     common.delay_ms=2.;common.doppler_hz=1.;
     const auto tracked=spread_qpsk_profile(Channel::ssb,common);
     require(tracked&&tracked->symbol_rate==125.&&tracked->constellation==4&&
@@ -296,6 +321,16 @@ int main() {try {
     rejects([&]{validate_fast_expected_snr(*tracked,19.);});
     require(profile_id(resolve_snr_preset(Channel::ssb,20.,common).profile)==profile_id(*tracked),
         "Auto selected slower FSK despite qualified HF Common QPSK");
+    const auto high_common=resolve_snr_preset(Channel::ssb,40.,common,OfdmPolicy::disabled);
+    require(high_common.expected_snr_db==40.&&high_common.reference_bandwidth_hz==2400.&&
+            !high_common.profile.acoustic_ofdm&&high_common.profile.modulation==ModulationFamily::qam&&
+            high_common.profile.constellation==16&&high_common.profile.symbol_rate==tracked->symbol_rate,
+        "Strong SSB assumption lost tracked 16-QAM or its original reference band");
+    validate_receiver_assumptions(high_common.profile,common);
+    rejects([&]{resolve_snr_preset(Channel::ssb,40.1,common);});
+    rejects([&]{validate_fast_expected_snr(high_common.profile,25.);});
+    require(profile_id(resolve_snr_preset(Channel::ssb,23.,common).profile)==profile_id(*tracked),
+        "Auto promoted tracked 16-QAM below its service floor");
     const auto fallback=resolve_snr_preset(Channel::ssb,19.,common).profile;
     require(fallback.modulation==ModulationFamily::fsk&&fallback.fsk_tones==4&&
             fallback.fsk_spacing_hz==31.25,
@@ -305,6 +340,16 @@ int main() {try {
     require(faster&&faster->symbol_rate==250.,"HF Typical did not retain the faster admitted timing");
     require(profile_id(resolve_snr_preset(Channel::ssb,20.,typical).profile)==profile_id(*faster),
         "Auto did not select the fastest qualified HF Typical QPSK timing");
+    for(const auto& assumptions:{common,typical}) {
+        const auto qpsk=resolve_snr_preset(Channel::ssb,20.,assumptions).profile;
+        const auto qam=resolve_snr_preset(Channel::ssb,26.,assumptions).profile;
+        require(qam.constellation==16&&qam.ldpc_frame_bits==16200&&qam.code_rate==CodeRate::half&&
+                qam.symbol_rate==qpsk.symbol_rate&&minimum_preamble_seconds(qam)==40&&
+                estimate_transmission(qam,false,50000000).source_bps>
+                    1.7*estimate_transmission(qpsk,false,50000000).source_bps,
+            "Tracked 16-QAM did not improve the exact coded SSB payload rate at its service floor");
+        validate_receiver_assumptions(qam,assumptions);
+    }
     rejects([&]{validate_receiver_assumptions(*faster,common);});
     auto aurora=common;
     aurora.delay_ms=3.;aurora.doppler_hz=10.;
@@ -394,6 +439,20 @@ int main() {try {
             "acoustic menu retained a waveform below its marker or baud admission floor");
     const auto nominal_acoustic=profile(Channel::acoustic);
     const auto nominal_refresh=total_interval_symbols(nominal_acoustic,cycle_intervals(nominal_acoustic))+1;
+    const auto disabled=OfdmPolicy::disabled;
+    const auto fixed_acoustic=resolve_snr_preset(Channel::acoustic,13.,disabled).profile;
+    require(!fixed_acoustic.acoustic_ofdm&&fixed_acoustic.channel==Channel::acoustic,
+        "Force Disable used the default acoustic OFDM profile");
+    for(auto channel:{Channel::acoustic,Channel::acoustic_short}) {
+        const auto single_options=expected_snr_options(channel,disabled);
+        require(std::find(single_options.begin(),single_options.end(),default_expected_snr(channel))!=single_options.end(),
+            "Force Disable omitted the admitted default SNR");
+        for(const auto snr:single_options) {
+            const auto p=resolve_snr_preset(channel,snr,ChannelAssumptions{},disabled).profile;
+            require(!p.acoustic_ofdm&&p.channel==channel,"Force Disable offered an OFDM waveform");
+            validate_fast_expected_snr(p,snr);
+        }
+    }
     for(const auto snr:acoustic) {
         const auto p=resolve_snr_preset(Channel::acoustic,snr).profile;
         if(p.acoustic_ofdm)

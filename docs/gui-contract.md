@@ -92,10 +92,12 @@ See [current architecture](robust-current.md) and
 
 Fast Modem opens to **Console**. The developer-only **Sim / live** page and
 **Modem details** are hidden unless Developer mode is checked. Sim / live offers
-**Live audio** (the default), **Simulation**, and **Live loopback test**. Modem details includes
-a read-only **OFDM** dropdown that shows the single-carrier or OFDM geometry
-resolved from the channel and Expected SNR presets; it does not override that
-selection. Ordinary Live uses the selected audio device and clean application
+**Live audio** (the default), **Simulation**, and **Live loopback test**.
+The **OFDM** choice in Modem details offers **Auto** and **Force Disable**.
+The details show which waveform Auto resolved. Force Disable excludes OFDM
+from new presets and replaces an active OFDM selection with a compatible
+single-carrier profile. The policy persists while switching Fast channel
+profiles. Ordinary Live uses the selected audio device and clean application
 PCM. The compact Console row declares Baseband and Shift oscillator bounds,
 Doppler/delay spread, selective AM, receiver search margin, and RF Shift
 coordinate. Oscillator, spread, margin and RF shift declarations bound the
@@ -138,9 +140,11 @@ bounds.
 
 The shared Modulation / QAM selector includes the currently admitted 2-FSK and
 4-FSK modes. The short Speakers / mic profile defaults to −6 dB expected SNR,
-below the Fast FSK supported-service floor. To choose FSK there, select 13 dB
-Expected SNR first, or explicitly select Manual to clear that numeric
-assumption. Manual does not claim or measure a received signal level.
+below the Fast FSK supported-service floor. Selecting FSK directly from this
+setting switches Expected SNR to Manual and reports the cleared assumption.
+To keep a numeric assumption, select an offered SNR at or above the FSK
+floor, such as +13 dB. Manual does not claim or measure a received signal
+level.
 
 Profile and waveform changes revalidate the retained receiver declarations.
 Invalid receiver declarations keep their fields editable but block new listening,

@@ -4,7 +4,9 @@
 #include "receive_pcm_queue.hpp"
 #include "session_state.hpp"
 #include "fsk_compatibility.hpp"
+#include "fsk_receiver.hpp"
 #include "simulation_details.hpp"
+#include "ssb_receiver.hpp"
 #include "telemetry.hpp"
 #include "../audio_rates.hpp"
 #include "datapump/fast/codec.hpp"
@@ -201,12 +203,24 @@ struct Session::Impl {
             out.corrected_bytes=coding.corrected_bytes;out.erased_bytes=coding.erased_bytes;
             out.ldpc_frames=coding.ldpc_frames;out.ldpc_failed_frames=coding.ldpc_failed_frames;
             out.ldpc_iterations=coding.ldpc_iterations;out.ldpc_changed_bits=coding.ldpc_changed_bits;
+            if(!out.decoding_stopped&&coding.decoding_stopped&&coding.coding_cycles==1) {
+                if(const auto* fsk=detail::ReceiverDiagnostics::fsk(receiver)) {
+                    const auto timing=fsk->quiet_progress();
+                    if(timing.stale_timing||timing.history_lost_groups) {
+                        out.timing_diagnostic="FSK timing erased "+
+                            std::to_string(timing.stale_timing+timing.history_lost_groups)+
+                            " groups while receiving the first coding cycle ("+
+                            std::to_string(timing.timing_conflicts)+" timing conflicts).";
+                    }
+                }
+            }
             out.decoding_stopped=coding.decoding_stopped;out.coding_cycles=coding.coding_cycles;
             out.failed_cycles=coding.failed_cycles;out.verified_bytes=coding.verified_bytes;
             out.evm=dsp.evm;out.carrier_error_hz=dsp.carrier_error_hz;out.clock_error_ppm=dsp.clock_error_ppm;
-            const auto status=coding.decoding_stopped?"File decoding stopped: "+coding.status:
+            auto status=coding.decoding_stopped?"File decoding stopped: "+coding.status:
                 coding.failed_cycles?"Receiving fast stream with missing data; continuing decoding":
                 dsp.acquired?"Receiving fast stream; content pending":"Listening for Fast modem training";
+            if(!out.timing_diagnostic.empty())status+=". "+out.timing_diagnostic;
             out.status=out.loopback_test?"Cable test · "+status:simulation?"Simulation · "+status:status;
             out.receiver_backend=receiver.backend_name();
             if(simulation) {
@@ -231,6 +245,8 @@ struct Session::Impl {
             out.decoding_stopped=result.decoding_stopped;out.coding_cycles=result.coding_cycles;
             out.failed_cycles=result.failed_cycles;out.verified_bytes=result.verified_bytes;
             out.file=decoder.result();out.status=result.status;
+            if(result.decoding_stopped&&!out.timing_diagnostic.empty())
+                out.status+=". "+out.timing_diagnostic;
             if(out.simulated) {
                 if(early_simulation_completion)out.status="Receiver ended before the simulated quiet window";
                 out.status="Simulation · "+out.status;
@@ -609,6 +625,8 @@ struct Session::Impl {
                             std::string("no Fast training acquired before playback and the receive tail ended"):
                             std::string(cable_failure(transport.end));
                 out.status="Cable test incomplete · "+reason;
+                if(decoded.decoding_stopped&&!out.timing_diagnostic.empty())
+                    out.status+=". "+out.timing_diagnostic;
             }
             if(!complete&&publish)out.error=out.status;
         });

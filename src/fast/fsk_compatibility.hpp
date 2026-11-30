@@ -97,6 +97,20 @@ FskCompatibility fsk_compatibility(const Profile&,const ChannelAssumptions&,doub
 FskCompatibility fsk_compatibility(const Profile& wire,const ChannelAssumptions&,FskReceiveGeometry);
 FskCompatibility fsk_compatibility(const Profile& wire,const ChannelAssumptions&,FskReceiveGeometry,
                                  double timing_base_seconds);
+// A receive-only, same-frequency-bank candidate for a direct acoustic
+// declaration contradicted by the observed OFF timing. The candidate
+// meets the physical energy and synchronous work bounds. The receiver
+// must qualify timing and quiet from incoming samples to use it.
+std::optional<FskCompatibility> fsk_acoustic_echo_recovery(const Profile& wire,
+    const ChannelAssumptions&,const FskCompatibility& nominal);
+// The 10 ms recovery uses separate projected apertures. The DATA bank keeps
+// pairwise tone separation and covers the measured timing interval at more
+// than one alignment if necessary. The quiet bank retains wanted energy over
+// a wider timing interval for OFF/noise and presence scoring only.
+std::optional<FskCompatibility> fsk_acoustic_echo_tiled_data(const Profile& wire,
+    const ChannelAssumptions&,const FskCompatibility& nominal);
+std::optional<FskCompatibility> fsk_acoustic_echo_wide_quiet(const Profile& wire,
+    const ChannelAssumptions&,const FskCompatibility& nominal);
 // Shared configured-waveform reference for Auto and generic waveform checks.
 // Uses unconverted input at the identity-bound WIRE rate, irrespective of the
 // eventual local device. Clears only the local hardware-rate hint. This is

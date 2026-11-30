@@ -54,6 +54,8 @@ struct QuietProgress {
     long double timing_interval_lo=0,timing_interval_hi=0;
     std::uint64_t timing_reference_nominal_tick=0;
     std::size_t timing_updates=0,timing_conflicts=0;
+    std::size_t acoustic_echo_recovery_attempts=0;
+    double acoustic_echo_recovery_ms=0.;
     // Read-only aggregates over EVERY published interval, including multiple
     // updates inside one consume(). Relative bounds subtract the public
     // reference tick; no transmitted epoch or test oracle enters this state.

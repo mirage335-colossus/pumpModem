@@ -192,8 +192,9 @@ double image_kernel_bound(double low,double high,std::size_t n,double fs) {
     if(!(denominator>0))return std::numeric_limits<double>::infinity();
     return 1./(n*denominator)+kernel_error;
 }
+enum class ProjectionUse { standard, acoustic_echo_data, acoustic_echo_quiet };
 struct CacheEntry {Profile profile;ChannelAssumptions assumptions;FskReceiveGeometry geometry;
-    double timing_base;FskCompatibility receipt;};
+    double timing_base;ProjectionUse use;FskCompatibility receipt;};
 std::pair<double,double> channel_band(Channel channel) {
     switch(channel) {
     case Channel::wire:return {300,18300};
@@ -344,8 +345,9 @@ struct IdealGeometry {
     double spacing,low,high,sigma;
     bool operator==(const IdealGeometry&) const = default;
 };
+constexpr double minimum_wanted_energy=.75;
 bool energy_separated(const Profile& p,double correct,double competing) noexcept {
-    if(correct<.75)return false;
+    if(correct<minimum_wanted_energy)return false;
     // At one-baud spacing preserve a positive pairwise margin of 3/8 of
     // input energy while budgeting enough aperture for timing holdover.
     // The wider two-tone mode keeps its stricter leakage ratio.
@@ -470,7 +472,7 @@ double common_frequency_bound(const Profile& p,const ChannelAssumptions& a) {
     return (p.carrier_hz*a.baseband_ppm+a.shift_hz*shift_ppm)*a.margin*1.e-6/(1-a.baseband_ppm*.5e-6);
 }
 FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a,unsigned half_width,
-    double timing_base,FskReceiveGeometry geometry) {
+    double timing_base,FskReceiveGeometry geometry,ProjectionUse use) {
     auto p=wire;p.sample_rate=geometry.sample_rate;
     FskCompatibility r;
     r.channel=p.channel;r.sample_rate=p.sample_rate;r.fsk_tones=p.fsk_tones;
@@ -501,7 +503,11 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
     if(r.clock_ppm>1000||r.common_frequency_hz>500)
         return reject("Fast FSK oscillator declaration exceeds the bounded 1000 ppm / 500 Hz search");
     r.full_count=static_cast<std::size_t>(fsk::symbol_samples_rounded(p.sample_rate));
-    r.timing_error_seconds=timing_base+clock_fraction*32+1./p.sample_rate;
+    // The acoustic recovery banks use an independently chosen aperture.
+    // The receiver tests the full physical clock prediction against it for
+    // each observed group. The oscillator uncertainty itself is unchanged.
+    const auto aperture_holdover=use==ProjectionUse::standard?32.:physical_quiet_seconds;
+    r.timing_error_seconds=timing_base+clock_fraction*aperture_holdover+1./p.sample_rate;
     // The simulator bypasses the adjustable source converter at zero clock
     // error and uses fractional-delay interpolation only for nonzero delay.
     const auto source_clock_conversion=clock_fraction>0;
@@ -572,7 +578,13 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
         r.competing_energy_upper_before_phase=competing_bound;
         r.ideal_correct_energy_lower=correct_bound;r.ideal_competing_energy_upper=competing_bound;
         r.correct_energy_lower=r.retained_energy_lower=correct_bound;r.competing_energy_upper=competing_bound;
-        if(!ideal.admitted){r.reason=ideal.reason;continue;}
+        const bool quiet_only=use==ProjectionUse::acoustic_echo_quiet;
+        // A quiet bank rejects presence in any applicable projection. Its
+        // retention proof needs the wanted-energy bound independently of
+        // how much of that energy also appears in competing buckets.
+        if(!ideal.admitted&&(!quiet_only||ideal.correct<minimum_wanted_energy)) {
+            r.reason=ideal.reason;continue;
+        }
         const auto input=input_envelope(wire,floor,geometry.unconverted_input,source_clock_conversion);
         if(!input.bounded) {r.reason="Fast FSK canonical input-filter response certificate is unavailable";continue;}
         r.minimum_hardware_rate=floor;
@@ -652,19 +664,24 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
             std::pow(std::max(0.,std::sqrt(r.correct_energy_lower_before_phase)-perturbation),2)-1.e-12);
         r.competing_energy_upper=std::pow(std::sqrt(r.competing_energy_upper_before_phase)+
             std::sqrt(competing_operator)*perturbation,2)+1.e-12;
-        if(energy_separated(p,r.correct_energy_lower,r.competing_energy_upper)) {
-            r.admitted=true;r.reason="Fast FSK finite-window diffuse energy and native input margins admitted";
+        const auto energy_admitted=quiet_only?r.correct_energy_lower>=minimum_wanted_energy:
+            energy_separated(p,r.correct_energy_lower,r.competing_energy_upper);
+        if(energy_admitted) {
+            r.admitted=true;
+            r.reason=quiet_only?"Fast FSK quiet projection retains the wanted energy with native input margins":
+                "Fast FSK finite-window diffuse energy and native input margins admitted";
             return r;
         }
         r.reason="Fast FSK native input-filter coupling exceeds the certified energy margin";
     }
     return r;
 }
-FskCompatibility calculate(const Profile& p,const ChannelAssumptions& a,double timing_base,FskReceiveGeometry geometry) {
+FskCompatibility calculate(const Profile& p,const ChannelAssumptions& a,double timing_base,
+        FskReceiveGeometry geometry,ProjectionUse use) {
     const auto maximum=maximum_bucket_half_width(p);
     FskCompatibility receipt;
     for(unsigned width=0;width<=maximum;++width) {
-        receipt=calculate_width(p,a,width,timing_base,geometry);
+        receipt=calculate_width(p,a,width,timing_base,geometry,use);
         if(receipt.admitted)return receipt;
     }
     return receipt;
@@ -692,7 +709,9 @@ FskCompatibility fsk_compatibility(const Profile& p,const ChannelAssumptions& a,
 FskCompatibility fsk_compatibility(const Profile& p,const ChannelAssumptions& a,double timing_base) {
     return fsk_compatibility(p,a,FskReceiveGeometry{},timing_base);
 }
-FskCompatibility fsk_compatibility(const Profile& p,const ChannelAssumptions& a,FskReceiveGeometry geometry,double timing_base) {
+namespace {
+FskCompatibility cached_compatibility(const Profile& p,const ChannelAssumptions& a,
+        FskReceiveGeometry geometry,double timing_base,ProjectionUse use) {
     validate(p);validate(a);
     if(!std::isfinite(timing_base)||timing_base<0||timing_base>=fsk::symbol_period*.5)
         throw Error("Fast FSK timing reserve must be finite, nonnegative and shorter than half a symbol");
@@ -723,12 +742,17 @@ FskCompatibility fsk_compatibility(const Profile& p,const ChannelAssumptions& a,
     {
         std::lock_guard lock(mutex);
         for(const auto& item:cache)if(same_geometry(item.profile,p)&&item.assumptions==a&&
-            item.geometry==geometry&&item.timing_base==timing_base)return item.receipt;
+            item.geometry==geometry&&item.timing_base==timing_base&&item.use==use)return item.receipt;
     }
-    auto receipt=calculate(p,a,timing_base,geometry);
+    auto receipt=calculate(p,a,timing_base,geometry,use);
     std::lock_guard lock(mutex);
     if(cache.size()==32)cache.erase(cache.begin());
-    cache.push_back({p,a,geometry,timing_base,receipt});return receipt;
+    cache.push_back({p,a,geometry,timing_base,use,receipt});return receipt;
+}
+} // namespace
+FskCompatibility fsk_compatibility(const Profile& p,const ChannelAssumptions& a,
+        FskReceiveGeometry geometry,double timing_base) {
+    return cached_compatibility(p,a,geometry,timing_base,ProjectionUse::standard);
 }
 std::uint32_t fsk_minimum_hardware_rate(const Profile& p,const ChannelAssumptions& a) {
     const auto receipt=fsk_compatibility(p,a);
@@ -787,16 +811,7 @@ FskOperationalWork work_bound(std::uint32_t fs,unsigned tones,unsigned bins,doub
         "Fast FSK acquisition exceeds the supported synchronous work limit; choose fewer tones or a different modem";
     return result;
 }
-} // namespace
-void validate_fsk_minimum_reference_work(const Profile& wire,const ChannelAssumptions& assumptions) {
-    // A one-bin bucket is the cheapest possible width. A failure here
-    // cannot be rescued by any physical certificate for the wire geometry.
-    const auto extent=common_frequency_bound(wire,assumptions);
-    if(wire.sample_rate<44100||wire.sample_rate>192000||!std::isfinite(extent)||extent<0.||extent>500.)return;
-    const auto result=work_bound(wire.sample_rate,wire.fsk_tones,1,extent);
-    if(!result.admitted)throw Error(result.reason);
-}
-FskOperationalWork fsk_operational_work(const Profile& wire,const FskCompatibility& receipt) {
+FskOperationalWork operational_work(const Profile& wire,const FskCompatibility& receipt,bool require_quiet_holdover) {
     validate(wire);
     const auto fs=receipt.sample_rate;
     const auto count=static_cast<std::size_t>(fsk::symbol_samples_rounded(fs));
@@ -818,11 +833,61 @@ FskOperationalWork fsk_operational_work(const Profile& wire,const FskCompatibili
     // span of the paths, both converter edges, and the quiet clock holdover.
     const auto timing_holdover=receipt.delay_ms*.0005+receipt.input_support_seconds+
         physical_quiet_seconds*receipt.clock_ppm*1.e-6;
-    if(result.admitted&&receipt.timing_error_seconds<=timing_holdover) {
+    if(result.admitted&&require_quiet_holdover&&receipt.timing_error_seconds<=timing_holdover) {
         result.admitted=false;
         result.reason="Fast FSK timing reserve cannot cover path delay, converter support and clock holdover through physical quiet";
     }
     return result;
+}
+std::optional<FskCompatibility> acoustic_echo_geometry(const Profile& wire,
+        const ChannelAssumptions& assumptions,const FskCompatibility& nominal,
+        double delay_ms,std::span<const double> reserves,ProjectionUse use) {
+    if(wire.modulation!=ModulationFamily::fsk||
+       (wire.channel!=Channel::acoustic&&wire.channel!=Channel::acoustic_short)||
+       requires_extended_training(assumptions)||!nominal.admitted)return {};
+    validate(assumptions);
+    const FskReceiveGeometry geometry{nominal.sample_rate,nominal.unconverted_input};
+    if(geometry.unconverted_input&&geometry.sample_rate<wire.fsk_minimum_hardware_rate)return {};
+
+    auto recovery=assumptions;
+    recovery.delay_ms=delay_ms/assumptions.margin;
+    for(const auto reserve:reserves) {
+        auto receipt=cached_compatibility(wire,recovery,geometry,reserve,use);
+        if(!receipt.admitted||receipt.bins_per_tone!=nominal.bins_per_tone)continue;
+        // Recovery has to establish timing from the actual receive samples
+        // before DATA or quiet can use this narrower window. Only the normal
+        // one-shot admission promises prospective full-quiet holdover.
+        if(operational_work(wire,receipt,false).admitted)return receipt;
+    }
+    return {};
+}
+} // namespace
+std::optional<FskCompatibility> fsk_acoustic_echo_recovery(const Profile& wire,
+        const ChannelAssumptions& assumptions,const FskCompatibility& nominal) {
+    // Retain the original pairwise margin with the nominal frequency bank.
+    constexpr std::array reserves{.004,.0035,.003,.0025,.002,.00175,.0015,.00125,.001,.00075,.0005,.000125};
+    return acoustic_echo_geometry(wire,assumptions,nominal,5.,reserves,ProjectionUse::standard);
+}
+std::optional<FskCompatibility> fsk_acoustic_echo_tiled_data(const Profile& wire,
+        const ChannelAssumptions& assumptions,const FskCompatibility& nominal) {
+    constexpr std::array reserves{.0025,.002,.00175,.0015,.0014,.00125,.001,.00075,.0005,.000125};
+    return acoustic_echo_geometry(wire,assumptions,nominal,10.,reserves,ProjectionUse::acoustic_echo_data);
+}
+std::optional<FskCompatibility> fsk_acoustic_echo_wide_quiet(const Profile& wire,
+        const ChannelAssumptions& assumptions,const FskCompatibility& nominal) {
+    constexpr std::array reserves{.0044};
+    return acoustic_echo_geometry(wire,assumptions,nominal,10.,reserves,ProjectionUse::acoustic_echo_quiet);
+}
+void validate_fsk_minimum_reference_work(const Profile& wire,const ChannelAssumptions& assumptions) {
+    // A one-bin bucket is the cheapest possible width. A failure here
+    // cannot be rescued by any physical certificate for the wire geometry.
+    const auto extent=common_frequency_bound(wire,assumptions);
+    if(wire.sample_rate<44100||wire.sample_rate>192000||!std::isfinite(extent)||extent<0.||extent>500.)return;
+    const auto result=work_bound(wire.sample_rate,wire.fsk_tones,1,extent);
+    if(!result.admitted)throw Error(result.reason);
+}
+FskOperationalWork fsk_operational_work(const Profile& wire,const FskCompatibility& receipt) {
+    return operational_work(wire,receipt,true);
 }
 void validate_fsk_operational_work(const Profile& wire,const FskCompatibility& receipt) {
     const auto result=fsk_operational_work(wire,receipt);

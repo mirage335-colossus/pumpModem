@@ -1,6 +1,8 @@
 #include "fast_test_key.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/fast/preset.hpp"
+#include "datapump/fast/simulation.hpp"
 #include "fast/fsk_schedule.hpp"
 #include "fast/fsk_receiver.hpp"
 #include "fast/fsk_compatibility.hpp"
@@ -29,15 +31,18 @@ using Bits=std::array<std::uint8_t,physical_interval_bits>;
 using Soft=std::array<float,physical_interval_bits>;
 void check(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
 enum class Tail {zero,noise,ssb_white,ssb_band};
+enum class AcousticPath {
+    room,weak_echo,weak_echo_10ms,late_echo,late_echo_10ms,direct,extended,short_reference,ordinary_reference
+};
 
 // Filter only the Gaussian innovations. Both SSB cases add the same
 // noise density at the carrier to the same unfiltered desired waveform.
-class SsbNoiseFilter {
+class BandNoiseFilter {
 public:
-    SsbNoiseFilter(std::uint32_t sample_rate,double carrier_hz) {
+    BandNoiseFilter(std::uint32_t sample_rate,double carrier_hz,SnrReferenceBand band) {
         constexpr double pi=std::numbers::pi;
         constexpr int half=static_cast<int>(tap_count/2);
-        const double lower=300./sample_rate,upper=2700./sample_rate;
+        const double lower=band.lower_hz/sample_rate,upper=band.upper_hz/sample_rate;
         double center_gain=0;
         for(int lag=-half;lag<=half;++lag) {
             const double ideal=lag==0?2*(upper-lower):
@@ -48,6 +53,7 @@ public:
         }
         for(auto& tap:taps_)tap/=center_gain;
     }
+    double rms_gain() const {return std::sqrt(std::inner_product(taps_.begin(),taps_.end(),taps_.begin(),0.));}
     float push(float innovation) {
         history_[cursor_]=history_[cursor_+tap_count]=innovation;
         if(++cursor_==tap_count)cursor_=0;
@@ -125,6 +131,183 @@ void quiet_diagnostics(std::string_view label,const Receiver& receiver) {
     if(const auto* native=detail::ReceiverDiagnostics::fsk(receiver))quiet_diagnostics(label,native->quiet_progress());
 }
 
+void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int clock_ppm,bool add_noise,
+                         std::optional<double> expected_snr,bool long_payload,bool broadband_tail) {
+    const bool short_reference=path==AcousticPath::short_reference;
+    const bool ordinary_reference=path==AcousticPath::ordinary_reference;
+    const bool weak_echo=path==AcousticPath::weak_echo||path==AcousticPath::weak_echo_10ms||
+                         path==AcousticPath::late_echo_10ms;
+    const bool late_echo=path==AcousticPath::late_echo||path==AcousticPath::late_echo_10ms;
+    const bool longer_echo=path==AcousticPath::weak_echo_10ms||path==AcousticPath::late_echo_10ms;
+    const bool quiet_room_echo=longer_echo&&!expected_snr;
+    const bool modeled_echo=path==AcousticPath::room||weak_echo||late_echo;
+    const bool extended=path==AcousticPath::extended;
+    auto profile=fast::profile(short_reference?Channel::acoustic_short:Channel::acoustic);
+    apply_fsk_mode(profile,fsk_modes()[index].id);
+    ChannelAssumptions declared;
+    declared.baseband_ppm=100;
+    declared.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180;
+    const auto wire=detail::fsk_waveform_reference(profile,declared);
+    const auto capture=detail::fsk_compatibility(profile,declared,detail::FskReceiveGeometry{rate,true});
+    for(const auto* geometry:{&wire,&capture}) {
+        check(geometry->admitted&&geometry->delay_ms==0.,
+            "Speakers/mic FSK direct-path configuration added a delay estimate");
+        detail::validate_fsk_operational_work(profile,*geometry);
+    }
+    constexpr double recovery_delay_ms=5.;
+    if(modeled_echo) {
+        const auto recovery=detail::fsk_acoustic_echo_recovery(profile,declared,capture);
+        check(recovery&&recovery->delay_ms>=recovery_delay_ms&&recovery->delay_ms<recovery_delay_ms+.001&&
+              recovery->bins_per_tone==capture.bins_per_tone,
+              "Speakers/mic FSK omitted its qualified echo recovery geometry");
+    }
+    SimulationSettings effects;
+    effects.noise_dbm_hz.reset();
+    SimulationChannel off(profile,effects,[](std::span<std::complex<float>>){return std::size_t{0};},
+        ChannelPurpose::live_playback);
+    check(off.report().propagation_tail_samples==0&&off.report().spread_delay_ms==0&&
+          off.report().spread_doppler_hz==0,"Receiver echo recovery enabled simulated propagation");
+    const auto echo_ms=longer_echo?10.:modeled_echo?recovery_delay_ms:extended?(index==0?10.:22.):0.;
+    const double echo_gain=weak_echo?.05:.45;
+    const auto echo_ticks=echo_ms*.001*profile.sample_rate;
+    const fsk::Schedule schedule(profile);
+    const auto echo_onset=late_echo?fsk::symbol_tick(profile.sample_rate,
+        fsk::settling_symbols+schedule.preamble_symbols()+schedule.group_start(1)+
+        fsk::group_off_symbols+fsk::sync_on_symbols):0;
+    constexpr double gain=.9;
+    constexpr std::uint64_t head=19213;
+    const auto wire_per_input=(1.+clock_ppm*1.e-6)*profile.sample_rate/rate;
+    Bytes source{'F','S','K'};
+    if(long_payload) {
+        source.resize(384);
+        std::mt19937 source_bytes(0xae13db7U);
+        for(auto& byte:source)byte=static_cast<std::uint8_t>(source_bytes());
+    }
+    const auto key=std::optional<Crypto>(fast_test::sequence_key());
+    const auto estimate=estimate_transmission(profile,true,source.size());
+    if(long_payload)
+        check(estimate.intervals>1&&transmission_samples(profile,estimate.intervals)>180ULL*profile.sample_rate,
+            "Long acoustic FSK must exercise at least three minutes of physical transmission");
+    else
+        check(estimate.intervals==1,"Acoustic FSK fixture no longer fits its fixed bootstrap interval");
+    auto encoder=fast::testing::deterministic_encoder(profile,key,byte_source(source),41,SourceEncoding::raw);
+    std::vector<Bits> expected;
+    expected.reserve(estimate.intervals);
+    Transmitter transmitter(profile,[&](std::span<std::uint8_t> bits) {
+        if(!encoder.next_interval(bits))return false;
+        std::ranges::copy(bits,expected.emplace_back().begin());
+        return true;
+    });
+    std::array<float,4093> block{};
+    std::vector<float> pcm;
+    pcm.reserve(transmission_samples(profile,estimate.intervals));
+    while(const auto count=transmitter.read(block))pcm.insert(pcm.end(),block.begin(),block.begin()+count);
+    check(expected.size()==estimate.intervals,"Acoustic FSK emitted an unexpected physical interval count");
+    const auto sample=[&](double tick) -> double {
+        if(tick<0||tick>=pcm.size())return 0.;
+        const auto first=static_cast<std::size_t>(tick);
+        const auto next=first+1<pcm.size()?pcm[first+1]:0.F;
+        return std::lerp(double(pcm[first]),double(next),tick-first);
+    };
+    const auto direct_end=head+static_cast<std::uint64_t>(std::ceil(pcm.size()/wire_per_input));
+    const auto waveform_end=head+static_cast<std::uint64_t>(std::ceil((pcm.size()+echo_ticks)/wire_per_input));
+    const auto total=waveform_end+static_cast<std::uint64_t>(std::ceil(end_silence_samples(profile)/wire_per_input));
+    StreamDecoder decoder(profile,key,1U<<20,SourceEncoding::raw);
+    std::size_t received_intervals=0,payload_erasures=0,payload_sign_errors=0;
+    Receiver receiver(profile,ValidatedIntervalSink([&](std::span<const float> evidence,bool feedback) {
+        if(received_intervals<expected.size()) {
+            Captured received;
+            received.accept(evidence,expected[received_intervals],true);
+            payload_erasures+=received.erasures;
+            payload_sign_errors+=received.sign_errors;
+        }
+        ++received_intervals;
+        return decoder.push_interval(evidence,feedback);
+    }),{},{},{},declared,NativeReceiverInput{{audio::CaptureTransportKind::fixed_nominal_audio,rate,rate}});
+    const auto* native=detail::ReceiverDiagnostics::fsk(receiver);
+    check(native!=nullptr,"Acoustic FSK fixture did not select the native receiver");
+    // The 10 ms regression needs a small, positive reference scale. An
+    // exact-zero tail alone misses erroneous per-tone likelihood scaling.
+    double sigma=quiet_room_echo?.0002:.004;
+    if(!expected_snr) {
+        if(short_reference)expected_snr=0.;
+        else if(ordinary_reference)expected_snr=3.;
+        else if(path==AcousticPath::room)expected_snr=18.;
+    }
+    if(expected_snr) {
+        validate_fast_expected_snr(profile,*expected_snr);
+        const auto bandwidth=expected_snr_reference_band(profile.channel).bandwidth_hz();
+        sigma=gain*profile.amplitude*std::sqrt(rate/(4.*bandwidth*std::pow(10.,*expected_snr/10)));
+    }
+    std::mt19937 random(122075);
+    std::normal_distribution<float> noise(0.F,static_cast<float>(sigma));
+    std::optional<BandNoiseFilter> postamble;
+    std::mt19937 postamble_random(153940);
+    float postamble_sigma=1.F;
+    if(broadband_tail) {
+        postamble.emplace(rate,profile.carrier_hz,expected_snr_reference_band(profile.channel));
+        // Match the nominal direct tone RMS within the acoustic passband.
+        // The independent noise starts at the direct endpoint and continues
+        // throughout the delayed copy and all subsequent input samples.
+        postamble_sigma=static_cast<float>(gain*profile.amplitude/(std::numbers::sqrt2*postamble->rms_gain()));
+    }
+    std::normal_distribution<float> postamble_noise(0.F,postamble_sigma);
+    const auto started=std::chrono::steady_clock::now();
+    const auto deadline=started+std::chrono::seconds(90);
+    std::uint64_t supplied=0;
+    while(supplied<total&&!receiver.progress().physical_complete) {
+        check(std::chrono::steady_clock::now()<deadline,"Acoustic FSK fixture exceeded its local wall budget");
+        const auto count=std::min<std::uint64_t>(total-supplied,block.size());
+        for(std::uint64_t i=0;i<count;++i) {
+            const auto tick=(static_cast<double>(supplied+i)-head)*wire_per_input;
+            const auto late=echo_ms>0&&tick>=echo_onset?echo_gain*sample(tick-echo_ticks):0.;
+            const auto early=path==AcousticPath::room?.12*sample(tick-echo_ticks/3):0.;
+            block[i]=static_cast<float>(gain*(sample(tick)+early+late))+(add_noise?noise(random):0.F);
+            if(postamble&&supplied+i>=direct_end)
+                block[i]+=postamble->push(postamble_noise(postamble_random));
+        }
+        const auto count_consumed=receiver.consume(std::span(block).first(count));
+        check(count_consumed==count||receiver.progress().physical_complete,"Acoustic FSK capture stopped before physical quiet");
+        supplied+=count_consumed;
+    }
+    receiver.finish();
+    check(!decoder.result(),"Acoustic FSK exposed bytes before the physical quiet gate");
+    const auto completed=receiver.physical_completion_input_tick();
+    decoder.finish(completed.has_value());
+    const auto result=decoder.snapshot();
+    const auto file=decoder.result();
+    const auto progress=native->quiet_progress();
+    const auto wall=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
+    std::cout<<"acoustic_fsk="<<profile.fsk_tones<<" native_rate="<<rate<<" clock_ppm="<<clock_ppm
+        <<" source_bytes="<<source.size()<<" tx_intervals="<<expected.size()<<" rx_intervals="<<received_intervals
+        <<" echo_ms="<<echo_ms<<" echo_gain="<<(echo_ms>0?echo_gain:0.)
+        <<" echo_onset_s="<<double(echo_onset)/profile.sample_rate
+        <<" noise_sigma="<<(add_noise?sigma:0.)
+        <<" broadband_tail="<<broadband_tail
+        <<" timing_conflicts="<<progress.timing_conflicts<<" stale_groups="<<progress.stale_timing
+        <<" echo_recovery_ms="<<progress.acoustic_echo_recovery_ms<<" echo_recovery_attempts="<<progress.acoustic_echo_recovery_attempts
+        <<" payload_erasures="<<payload_erasures<<" payload_sign_errors="<<payload_sign_errors
+        <<" receive_wall_s="<<wall<<" input_span_s="<<double(supplied)/rate
+        <<" post_echo_quiet_s="<<(completed&&*completed>=waveform_end?double(*completed-waveform_end)/rate:0.)
+        <<" physical="<<completed.has_value()<<" authenticated="<<result.authenticated<<'\n';
+    check(!completed||(*completed>=waveform_end+std::uint64_t{6}*rate&&*completed<=supplied),
+        "Acoustic FSK did not complete on six seconds of observed post-echo quiet");
+    if(extended&&!result.complete) {
+        check(!file,"Undecoded acoustic FSK exposed bytes from an out-of-envelope echo");
+        return;
+    }
+    check(completed.has_value(),"Acoustic FSK did not confirm physical completion");
+    check(received_intervals==expected.size(),"Acoustic FSK changed the number of received data intervals");
+    check(result.complete&&result.authenticated&&file&&std::ranges::equal(file->bytes(),source),
+        "Acoustic FSK failed to recover the exact authenticated source");
+    if((weak_echo||late_echo)&&(!add_noise||quiet_room_echo))
+        check(progress.acoustic_echo_recovery_ms>=echo_ms&&progress.acoustic_echo_recovery_ms<echo_ms+.001,
+            "The quiet-room echo fixture did not exercise the alternate receive geometry");
+    if(short_reference||ordinary_reference||path==AcousticPath::direct)
+        check(progress.acoustic_echo_recovery_ms==0.,
+            "Acoustic FSK changed the receive geometry on a direct-path control");
+}
+
 void run(std::size_t index,Tail tail,double snr_db) {
     const bool matched_ssb=tail==Tail::ssb_white||tail==Tail::ssb_band;
     auto p=profile(matched_ssb?Channel::ssb:case_channel(index));
@@ -200,8 +383,8 @@ void run(std::size_t index,Tail tail,double snr_db) {
     // The explicit later noise gate has stationary AWGN throughout ON, OFF and
     // trailing observations. It does not change signal power only at EOF.
     std::normal_distribution<float> gaussian(0.F,static_cast<float>(sigma));
-    std::optional<SsbNoiseFilter> radio_noise;
-    if(tail==Tail::ssb_band)radio_noise.emplace(p.sample_rate,p.carrier_hz);
+    std::optional<BandNoiseFilter> radio_noise;
+    if(tail==Tail::ssb_band)radio_noise.emplace(p.sample_rate,p.carrier_hz,expected_snr_reference_band(p.channel));
     const auto add_noise=[&](std::span<float> samples) {
         if(tail==Tail::zero)return;
         for(auto& value:samples) {
@@ -349,7 +532,14 @@ void run(std::size_t index,Tail tail,double snr_db) {
 }
 
 int main(int argc,char** argv) try {
-    std::size_t selected=0;Tail tail=Tail::zero;double snr_db=20.;
+    std::size_t selected=0;Tail tail=Tail::zero;
+    std::optional<double> snr_db;
+    std::optional<AcousticPath> acoustic;
+    unsigned native_rate=48000;
+    int clock_ppm=-75;
+    bool add_noise=true;
+    bool long_acoustic_payload=false;
+    bool broadband_tail=false;
     for(int i=1;i<argc;++i) {
         const std::string_view argument(argv[i]);
         if(argument=="--list") {
@@ -362,16 +552,39 @@ int main(int argc,char** argv) try {
         else if(argument=="--tail=noise")tail=Tail::noise;
         else if(argument=="--tail=ssb-white")tail=Tail::ssb_white;
         else if(argument=="--tail=ssb-band")tail=Tail::ssb_band;
+        else if(argument=="--acoustic-path=room")acoustic=AcousticPath::room;
+        else if(argument=="--acoustic-path=weak-echo")acoustic=AcousticPath::weak_echo;
+        else if(argument=="--acoustic-path=weak-echo-10ms")acoustic=AcousticPath::weak_echo_10ms;
+        else if(argument=="--acoustic-path=late-echo")acoustic=AcousticPath::late_echo;
+        else if(argument=="--acoustic-path=late-echo-10ms")acoustic=AcousticPath::late_echo_10ms;
+        else if(argument=="--acoustic-path=direct")acoustic=AcousticPath::direct;
+        else if(argument=="--acoustic-path=extended")acoustic=AcousticPath::extended;
+        else if(argument=="--acoustic-path=short-reference")acoustic=AcousticPath::short_reference;
+        else if(argument=="--acoustic-path=ordinary-reference")acoustic=AcousticPath::ordinary_reference;
+        else if(argument=="--no-added-noise")add_noise=false;
+        else if(argument=="--long-acoustic-payload")long_acoustic_payload=true;
+        else if(argument=="--broadband-postamble")broadband_tail=true;
+        else if(argument=="--native-rate=44100")native_rate=44100;
+        else if(argument=="--native-rate=48000")native_rate=48000;
+        else if(argument=="--clock-ppm=75")clock_ppm=75;
+        else if(argument=="--clock-ppm=-75")clock_ppm=-75;
         else if(argument.starts_with("--snr-db=")) {
             const auto value=argument.substr(9);
-            const auto parsed=std::from_chars(value.data(),value.data()+value.size(),snr_db);
-            if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!std::isfinite(snr_db))
+            auto& reference=snr_db.emplace();
+            const auto parsed=std::from_chars(value.data(),value.data()+value.size(),reference);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!std::isfinite(reference))
                 throw Error("FSK reference SNR must be a finite number");
         }
         else if(argument=="--ideal-timing-reference")
             throw Error("Operating ideal timing references are unsupported; use the common synchronous receiver");
-        else throw Error("Use --case=0..1 or a catalog ID, --tail=zero|noise|ssb-white|ssb-band, --snr-db=dB, or --list");
+        else throw Error("Use --case=0..1 or a catalog ID, --tail=zero|noise|ssb-white|ssb-band, --snr-db=dB, "
+            "--acoustic-path=room|weak-echo|weak-echo-10ms|late-echo|late-echo-10ms|direct|extended|"
+            "short-reference|ordinary-reference, "
+            "--native-rate=44100|48000, --clock-ppm=-75|75, --no-added-noise, --long-acoustic-payload, "
+            "--broadband-postamble, or --list");
     }
-    run(selected,tail,snr_db);
+    if((long_acoustic_payload||broadband_tail)&&!acoustic)throw Error("Acoustic payload and postamble controls require an acoustic path");
+    if(acoustic)run_acoustic_capture(selected,*acoustic,native_rate,clock_ppm,add_noise,snr_db,long_acoustic_payload,broadband_tail);
+    else run(selected,tail,snr_db.value_or(20.));
     std::cout<<"Fast FSK canonical roundtrip and physical-completion contract passed\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

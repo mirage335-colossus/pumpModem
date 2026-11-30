@@ -28,6 +28,7 @@
 #include <numbers>
 #include <sstream>
 #include <thread>
+#include <tuple>
 
 namespace datapump::gui::fast_ui {
 using F=ui::Field;using C=ui::Command;
@@ -38,6 +39,10 @@ constexpr std::array declaration_numbers{F::fast_sim_margin,F::fast_sim_shift_hz
 constexpr std::array simulation_budget_fields{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise};
 std::string number(double value,int precision=1) {
     std::ostringstream out;out<<std::fixed<<std::setprecision(precision)<<value;return out.str();
+}
+double fsk_reference_floor(fast::Channel channel) {
+    const auto bandwidth=fast::expected_snr_reference_band(channel).bandwidth_hz();
+    return fast::detail::fsk_supported_cn0_floor_db_hz()-10.*std::log10(bandwidth);
 }
 std::string coding_id(fast::CodeRate r) {
     switch(r) {
@@ -76,7 +81,7 @@ struct Controller::Impl {
     };
     std::map<fast::Channel,DeclarationDraft> declarations;
     std::map<fast::Channel,audio::ChannelMode> profile_routing;
-    std::map<std::pair<fast::Channel,double>,fast::SnrPreset> resolved_presets;
+    std::map<std::tuple<fast::Channel,double,fast::OfdmPolicy>,fast::SnrPreset> resolved_presets;
     std::optional<fast::Channel> selected_channel;
     fast::Snapshot snapshot;
     std::string status_message="Choose matching settings at both ends.";
@@ -183,8 +188,8 @@ struct Controller::Impl {
         f(F::fast_coding).options={{"half","LDPC 1/2"},{"two-thirds","LDPC 2/3"},{"three-quarters","LDPC 3/4"}};
         f(F::fast_depth).options={{"1","1 LDPC block"},{"2","2 LDPC blocks"},{"4","4 LDPC blocks"},{"8","8 LDPC blocks"},{"16","16 LDPC blocks"}};
         f(F::fast_fec).options={{"sparse","Interleaved Reed–Solomon"}};
-        f(F::fast_ofdm).options={{"single-carrier","Single carrier"},{"ofdm","OFDM"}};
-        f(F::fast_ofdm).enabled=false;
+        f(F::fast_ofdm).options={{"auto","Auto"},{"disabled","Force Disable"}};
+        f(F::fast_ofdm).selected="auto";
         f(F::fast_device).text="default";
         f(F::fast_device).selected="default";
         f(F::fast_device).options={{"default","Default audio device"}};
@@ -203,6 +208,21 @@ struct Controller::Impl {
     ~Impl() {session.close();if(worker.joinable())worker.join();}
     void remember_routing() {
         if(selected_channel)profile_routing[*selected_channel]=settings.channel_mode;
+    }
+    fast::OfdmPolicy ofdm_policy() const {
+        return f(F::fast_ofdm).selected=="disabled"?fast::OfdmPolicy::disabled:fast::OfdmPolicy::automatic;
+    }
+    bool short_fsk_clears_expected_snr() const {
+        return settings.profile.channel==fast::Channel::acoustic_short&&settings.expected_snr_db&&
+            *settings.expected_snr_db<fsk_reference_floor(settings.profile.channel);
+    }
+    fast::Profile base_qam_profile() const {
+        const auto channel=settings.profile.channel;
+        auto candidate=fast::profile(channel);
+        if(candidate.acoustic_ofdm&&ofdm_policy()==fast::OfdmPolicy::disabled)
+            candidate=fast::resolve_snr_preset(channel,
+                settings.expected_snr_db.value_or(fast::default_expected_snr(channel)),ofdm_policy()).profile;
+        return candidate;
     }
     void sync_coding_options() {
         if(settings.profile.modulation==fast::ModulationFamily::fsk) {
@@ -236,12 +256,14 @@ struct Controller::Impl {
                 "RS · "+std::to_string(2*fast::capacity_parity_symbols(settings.profile))+" parity bytes":
                 "RS · approximately 0.3%"}};
         }
+        const std::string_view snr_action=short_fsk_clears_expected_snr()?" · Switch to Manual SNR":"";
         for(const auto& mode:fast::fsk_modes()) {
             const auto tones=std::to_string(mode.tones);
             const auto spacing=number(mode.spacing_hz,2);
-            f(F::fast_constellation).options.push_back({std::string(mode.id),
-                tones+"-FSK · "+spacing+" Hz spacing · "+
-                number(mode.symbol_rate,2)+" symbols/s"});
+            auto label=tones+"-FSK";
+            label+=snr_action;
+            label+=" · "+spacing+" Hz spacing · "+number(mode.symbol_rate,2)+" symbols/s";
+            f(F::fast_constellation).options.push_back({std::string(mode.id),std::move(label)});
         }
     }
     void sync_profile_fields() {
@@ -256,20 +278,23 @@ struct Controller::Impl {
         f(F::fast_coding).selected=coding_id(settings.profile.code_rate);
         f(F::fast_fec).selected="sparse";
     }
-    const fast::SnrPreset& resolved_preset(fast::Channel channel,double snr) {
-        const auto key=std::pair{channel,snr};const auto found=resolved_presets.find(key);
+    const fast::SnrPreset& resolved_preset(fast::Channel channel,double snr,fast::OfdmPolicy policy) {
+        const auto key=std::tuple{channel,snr,policy};const auto found=resolved_presets.find(key);
         if(found!=resolved_presets.end())return found->second;
         auto preset=settings.receiver_assumptions?
-            fast::resolve_snr_preset(channel,snr,*settings.receiver_assumptions):
-            fast::resolve_snr_preset(channel,snr);
+            fast::resolve_snr_preset(channel,snr,*settings.receiver_assumptions,policy):
+            fast::resolve_snr_preset(channel,snr,policy);
         return resolved_presets.emplace(key,std::move(preset)).first->second;
+    }
+    const fast::SnrPreset& resolved_preset(fast::Channel channel,double snr) {
+        return resolved_preset(channel,snr,ofdm_policy());
     }
     void sync_snr_options() {
         auto& options=f(F::fast_expected_snr).options;
         options={{"manual","Manual"}};
         const auto channel=settings.profile.channel;
         const auto reference=" · ref "+number(fast::expected_snr_reference_band(channel).bandwidth_hz()/1000)+" kHz";
-        if(settings.receiver_assumptions)for(const auto snr:fast::expected_snr_options(channel)) {
+        if(settings.receiver_assumptions)for(const auto snr:fast::expected_snr_options(channel,ofdm_policy())) {
             const auto id=number(snr,0);
             try {
                 const auto& preset=resolved_preset(channel,snr);
@@ -285,28 +310,28 @@ struct Controller::Impl {
         if(selected!="manual"&&std::none_of(options.begin(),options.end(),[&](const auto& option){return option.id==selected;}))
             options.push_back({selected,selected+" dB SNR · unsupported by receiver declaration",false});
     }
-    void commit_profile(fast::Profile candidate,std::optional<double> expected_snr={},bool check_assumptions=true) {
+    void commit_profile(fast::Profile candidate,std::optional<double> expected_snr,bool check_assumptions=true) {
         candidate=fast::normalize_ssb_frame_size(std::move(candidate));
         candidate.extended_training=f(F::fast_sim_selective).selected!="off"||
             fast::requires_extended_training(settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
         fast::validate(candidate);
-        if(!expected_snr)expected_snr=settings.expected_snr_db;
-        if(!expected_snr&&f(F::fast_expected_snr).selected!="manual")
-            expected_snr=std::stod(f(F::fast_expected_snr).selected);
         if(expected_snr)fast::validate_fast_expected_snr(candidate,*expected_snr);
         if(check_assumptions)
             fast::validate_receiver_assumptions(candidate,settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
         settings.profile=std::move(candidate);
     }
     fast::Profile automatic_profile() {
-        return f(F::fast_expected_snr).selected=="manual"?fast::profile(settings.profile.channel):
+        return f(F::fast_expected_snr).selected=="manual"?base_qam_profile():
             resolved_preset(settings.profile.channel,std::stod(f(F::fast_expected_snr).selected)).profile;
     }
     fast::Profile manual_auto_profile() {
-        if(settings.profile.modulation==fast::ModulationFamily::qam&&settings.profile.constellation==4&&
+        const auto order=settings.profile.constellation;
+        if(settings.profile.modulation==fast::ModulationFamily::qam&&(order==4||order==16)&&
            settings.receiver_assumptions) {
-            if(auto spread=fast::spread_qpsk_profile(settings.profile.channel,*settings.receiver_assumptions))
+            if(auto spread=fast::spread_qpsk_profile(settings.profile.channel,*settings.receiver_assumptions)) {
+                spread->constellation=order;
                 return *spread;
+            }
         }
         return fast::apply_symbol_rate_option(settings.profile,"auto");
     }
@@ -357,7 +382,7 @@ struct Controller::Impl {
             // Its display still needs a valid waveform from the newly selected
             // channel; the clean preset never grants admission to this draft.
             preset_error=error.what();
-            commit_profile(fast::resolve_snr_preset(channel,snr).profile,snr,false);
+            commit_profile(fast::resolve_snr_preset(channel,snr,ofdm_policy()).profile,snr,false);
         }
         f(F::fast_expected_snr).selected=number(snr,0);
         f(F::fast_symbol_rate).selected="auto";
@@ -799,7 +824,7 @@ struct Controller::Impl {
     }
     void refresh() {
         const bool edit=editable();
-        for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_source,F::fast_text,F::fast_file})f(field).enabled=edit;
+        for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_ofdm,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_source,F::fast_text,F::fast_file})f(field).enabled=edit;
         f(F::fast_exclusive).enabled=edit&&audio::exclusive_supported();
         const auto mode=f(F::fast_simulation).selected;
         const bool simulated=mode=="simulation";
@@ -817,8 +842,6 @@ struct Controller::Impl {
         f(F::fast_file).visible=!f(F::fast_text).visible;
         update_qr();
         const auto& p=settings.profile;
-        f(F::fast_ofdm).selected=p.acoustic_ofdm?"ofdm":"single-carrier";
-        f(F::fast_ofdm).enabled=false;
         const double gross=fast::gross_bitrate(p);
         const auto waveform=p.modulation==fast::ModulationFamily::fsk?
             std::to_string(p.fsk_tones)+"-FSK · "+number(p.fsk_spacing_hz,2)+" Hz tone spacing · "+
@@ -826,7 +849,8 @@ struct Controller::Impl {
             "OFDM · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · "+
                 number(1000.*p.ofdm_prefix_samples/p.sample_rate)+" ms echo guard · "+
                 number(1000.*(p.ofdm_fft_size+p.ofdm_prefix_samples)/p.sample_rate)+" ms blocks":
-            number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<1000?2:0)+" symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
+            "Single carrier · "+number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<1000?2:0)+
+                " symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
         f(F::fast_detail).text="Next: "+std::string(fast::channel_name(p.channel))+" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "
             +(f(F::fast_encryption).checked?"Serpent + AES-CBC + HMAC":"public checksum");
         f(F::fast_detail).text+="\nPublic pre-data training: at least "+
@@ -838,10 +862,10 @@ struct Controller::Impl {
             f(F::fast_detail).text+=std::string("\nLOOPBACK TEST")+
                 (declaration_error.empty()?"":" blocked")+" · sends the selected Console "+
                 std::string(f(F::fast_source).selected=="text"?"text":"file")+
-                " exactly with declared effects; a nonempty source is required; draft preserved.\nUses TX volume · ";
+                " with declared effects. Enter a source to start.\nUses TX volume · ";
             f(F::fast_detail).text+=p.modulation==fast::ModulationFamily::fsk?
-                "preflights the exact local XZ source and tail · source-derived audio and elapsed-time limits up to 1200 s, including preparation and receiver guards.":
-                "source-derived audio and elapsed-time limits up to 1200 s, including preparation and receiver guards; oversized sources are rejected without truncation.";
+                "preflights the XZ source and tail with source-derived audio and elapsed-time limits up to 1200 s.":
+                "source-derived audio and elapsed-time limits up to 1200 s, including preparation and receiver guards.";
         }
         f(F::fast_detail).text+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+" bits · Expected modem payload: "+
             expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).checked));
@@ -925,8 +949,7 @@ struct Controller::Impl {
             f(F::fast_detail).text+="\nAuto preset · "+
                 number(snr,0)+" dB SNR (assumed) over "+number(reference,0)+
                 " Hz reference bandwidth · occupied "+number(bandwidth,1)+" Hz";
-            f(F::fast_detail).text+="\nWaveform-specific synchronization symbols and tracking are selected with the modulation family.";
-            f(F::fast_detail).text+="\nBoth peers must match all settings. Auto uses assumed SNR; it does not measure or negotiate the link.";
+            f(F::fast_detail).text+="\nAuto uses the entered SNR. Match waveform settings at both ends.";
             const auto capacity=reference*std::log2(1+std::pow(10.,snr/10.));
             f(F::fast_detail).text+="\nShannon-Hartley ideal in reference band: "+number(capacity/1000,3)+" kbit/s.";
             f(F::fast_detail).text+="\nEstimated rate is not measured throughput or receiver qualification. Actual reliability requires link testing.";
@@ -1228,6 +1251,7 @@ void Controller::select(F field,std::string id) {
     const auto& options=p.f(field).options;
     if(std::none_of(options.begin(),options.end(),[&](const auto& option){return option.id==id&&option.enabled;}))return;
     try {
+        std::optional<double> cleared_fsk_snr;
         if(field==F::fast_simulation) {
             if(id==p.f(field).selected)return;
             const bool was_live=p.live_audio_mode();
@@ -1259,12 +1283,30 @@ void Controller::select(F field,std::string id) {
             }
             p.f(field).selected=id;p.sync_profile_fields();p.sync_rate_options();
         }
+        else if(field==F::fast_ofdm) {
+            if(id==p.f(field).selected)return;
+            const auto policy=id=="disabled"?fast::OfdmPolicy::disabled:fast::OfdmPolicy::automatic;
+            const bool preset=p.f(F::fast_expected_snr).selected!="manual";
+            if(!preset&&(!p.settings.profile.acoustic_ofdm||policy!=fast::OfdmPolicy::disabled)) {
+                p.f(field).selected=std::move(id);
+                p.sync_snr_options();
+                ++p.revision;p.refresh();return;
+            }
+            const auto channel=p.settings.profile.channel;
+            const auto expected=p.settings.expected_snr_db;
+            p.commit_profile(p.resolved_preset(channel,expected.value_or(fast::default_expected_snr(channel)),policy).profile,
+                expected);
+            p.preset_error.clear();
+            p.f(field).selected=id;
+            p.f(F::fast_symbol_rate).selected=preset?"auto":fast::symbol_rate_option_id(p.settings.profile);
+            p.sync_snr_options();p.sync_rate_options();
+        }
         else if(field==F::fast_symbol_rate) {
             auto candidate=id=="auto"?
                 (p.f(F::fast_expected_snr).selected=="manual"?
                     p.manual_auto_profile():p.automatic_profile()):
                 fast::apply_symbol_rate_option(p.settings.profile,id);
-            p.commit_profile(std::move(candidate));
+            p.commit_profile(std::move(candidate),p.settings.expected_snr_db);
             if(id!="auto")p.make_manual();
             p.sync_profile_fields();p.sync_rate_options();
         }
@@ -1273,23 +1315,22 @@ void Controller::select(F field,std::string id) {
                 return mode.id==id;
             });
             auto candidate=p.settings.profile;
+            auto expected_snr=p.settings.expected_snr_db;
             if(fsk_mode!=fast::fsk_modes().end()) {
                 candidate=fast::profile(candidate.channel);
                 fast::apply_fsk_mode(candidate,id);
-                // An explicit FSK choice inherits the currently selected
-                // numeric SNR assumption for admission. Manual/unknown SNR
-                // stays unknown; selecting the FSK waveform then switches to
-                // Manual below and does not invent a C/N0 value.
-                if(p.settings.expected_snr_db) {
-                    const auto expected=*p.settings.expected_snr_db;
-                    const auto bandwidth=fast::expected_snr_reference_band(candidate.channel).bandwidth_hz();
-                    fast::detail::validate_fsk_supported_expected_snr(expected,bandwidth);
+                // The Short acoustic option explicitly offers to switch to
+                // Manual SNR when the retained assumption is below the FSK
+                // floor. Commit the drop only after validating the waveform.
+                if(p.short_fsk_clears_expected_snr()) {
+                    cleared_fsk_snr=expected_snr;
+                    expected_snr.reset();
                 }
             }
             else {
                 if(candidate.modulation==fast::ModulationFamily::fsk) {
-                    candidate=fast::profile(candidate.channel);
-                    if(id=="4"&&p.settings.receiver_assumptions) {
+                    candidate=p.base_qam_profile();
+                    if((id=="4"||id=="16")&&p.settings.receiver_assumptions) {
                         if(auto spread=fast::spread_qpsk_profile(candidate.channel,*p.settings.receiver_assumptions))
                             candidate=std::move(*spread);
                     }
@@ -1297,15 +1338,16 @@ void Controller::select(F field,std::string id) {
                 candidate.modulation=fast::ModulationFamily::qam;
                 candidate.constellation=static_cast<unsigned>(std::stoul(id));
             }
-            p.commit_profile(std::move(candidate));p.make_manual();p.sync_rate_options();
+            p.commit_profile(std::move(candidate),expected_snr);
+            p.settings.expected_snr_db=expected_snr;p.make_manual();p.sync_rate_options();
         }
         else if(field==F::fast_coding) {
             auto candidate=p.settings.profile;candidate.code_rate=coding_rate(id);
-            p.commit_profile(std::move(candidate));p.make_manual();p.sync_rate_options();
+            p.commit_profile(std::move(candidate),p.settings.expected_snr_db);p.make_manual();p.sync_rate_options();
         }
         else if(field==F::fast_depth) {
             auto candidate=p.settings.profile;candidate.interleave_depth=static_cast<unsigned>(std::stoul(id));
-            p.commit_profile(std::move(candidate));p.make_manual();p.sync_rate_options();
+            p.commit_profile(std::move(candidate),p.settings.expected_snr_db);p.make_manual();p.sync_rate_options();
         }
         else if(field==F::fast_mono) {
             p.settings.channel_mode=id=="left"?audio::ChannelMode::left_mono:id=="right"?audio::ChannelMode::right_mono:audio::ChannelMode::stereo;
@@ -1332,8 +1374,11 @@ void Controller::select(F field,std::string id) {
         else return;
         p.f(field).selected=std::move(id);p.sync_profile_fields();p.estimate_key.clear();
         const bool waveform_edit=field==F::fast_profile||field==F::fast_expected_snr||field==F::fast_symbol_rate||
-            field==F::fast_constellation||field==F::fast_coding||field==F::fast_depth;
-        if(waveform_edit&&p.status_message.starts_with("Fast FSK signal level is below"))
+            field==F::fast_constellation||field==F::fast_coding||field==F::fast_depth||field==F::fast_ofdm;
+        if(cleared_fsk_snr)
+            p.status_message="Manual SNR for FSK. Cleared the "+number(*cleared_fsk_snr,0)+" dB Expected SNR assumption.";
+        else if(waveform_edit&&(p.status_message.starts_with("Fast FSK signal level is below")||
+                 p.status_message.starts_with("Manual SNR for FSK.")))
             p.status_message.clear();
         if(waveform_edit)p.revalidate_channel_settings();
         // A valid waveform can still exceed the declared receiver's bounds.
@@ -1347,8 +1392,7 @@ void Controller::select(F field,std::string id) {
         std::string message=e.what();
         if(field==F::fast_constellation&&std::any_of(fast::fsk_modes().begin(),fast::fsk_modes().end(),
            [&](const auto& mode){return mode.id==id;})&&p.settings.expected_snr_db) {
-            const auto reference=fast::expected_snr_reference_band(p.settings.profile.channel).bandwidth_hz();
-            const auto minimum=fast::detail::fsk_supported_cn0_floor_db_hz()-10.*std::log10(reference);
+            const auto minimum=fsk_reference_floor(p.settings.profile.channel);
             if(*p.settings.expected_snr_db<minimum)
                 message+=" Select Expected SNR at "+number(minimum,1)+" dB or higher, or choose Manual to clear the SNR assumption.";
         }

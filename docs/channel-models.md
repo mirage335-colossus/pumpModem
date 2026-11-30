@@ -149,7 +149,9 @@ crystal error and zero RF shift. Each recovered exact authenticated content
 and scored physical quiet in 29 of 29 trials. The separate one-sided 95%
 exact-binomial lower bound for each is 90.19%. These are simulated holdouts,
 not certification. Separately, scoped physical proof covers tracked SSB QPSK
-at 125/250 symbols/s under the 20 dB SSB reference setting. Actual sensitivity,
+at 125/250 symbols/s under the 20 dB SSB reference setting. At the same symbol
+rates, tracked 16-QAM passed [simulated holdouts at 26 dB](validation.md#fast-ssb-higher-snr-and-tracked-16-qam).
+Actual sensitivity,
 broader physical-device performance and service remain unqualified. The
 paired finite-Gram test admits two-tone HF Worst, but the shared timing-reserve
 gate rejects it; full native 20 dB trials failed DATA/RS and scored no quiet.

@@ -51,6 +51,226 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Fast SSB higher SNR and tracked 16-QAM
+
+The IC-7100 SSB menu extends to +40 dB in its original 2.4 kHz reference
+band. Its default stays at 20 dB. At +26 dB and above, the supported HF Common
+and HF Typical declarations select tracked 16-QAM with the existing fixed
+public markers, pilot words and physical quiet observer. A 4-QAM control
+at 20 dB selects the existing half-rate QPSK geometry. The larger
+constellation uses the same 125 and 250 symbols/s settings, half-rate
+16,200-bit LDPC and 16 DATA symbols per pilot word.
+
+The staged native transfer checks used 48 kHz nominal audio, 100 ppm nominal
+baseband crystal difference, 0.5 degree per square root second of phase
+diffusion, zero separate RF shift and Gaussian Watterson-reference spread.
+Each required exact authenticated bytes and at least six seconds of scored
+physical quiet. The trial threshold was 29/29 per stratum for a one-sided 95%
+exact-binomial lower bound above 90%. Both +26 dB strata met it independently.
+
+| Declared spread | Known SNR | Coded transmission after training | Authenticated source | Successes | Keyed bulk estimate | Longest push/model backlog |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| HF Common, 1 Hz / 2 ms | 26 dB | 247.224 s | 1,270 B | 29/29 | 82.71 bit/s | 0.054 s |
+| HF Typical, 0.5 Hz / 1 ms | 26 dB | 205.500 s | 3,260 B | 29/29 | 165.42 bit/s | 0.061 s |
+
+The lower bound is 90.19% for each stratum, conditional on the model. A fresh
++40 dB upper-endpoint trial in each stratum also passed. Up to two logical
+EPYC 7713 CPUs were assigned per holdout. Separate isolated 32-vCPU native
+checks confirmed exact transfers and yielded maximum individual receiver calls
+and modeled backlogs of 0.093 and 0.088 seconds for the two geometries. The
+cohorts concern this production DSP and reference model. Live radio, greater
+spread, independent RF offset and rarer fades still need separate evidence.
+Strong individual pilot fades can still cause DATA erasures.
+The holdout seeds were `51001 + 97 i` for Common and `61703 + 97 i` for
+Typical, `0 ≤ i < 29`. The isolated service seeds were 41001 and 51703,
+and the +40 dB controls used 57187 and 68003.
+
+### Flat SSB 64-QAM
+
+The +30 dB entry condition for 750-symbol/s 64-QAM, rolloff 0.50, rate-3/4
+64,800-bit LDPC and depth one passed 29/29 independent flat-channel tests.
+The tests ran on the same EPYC host and used the same nominal crystal model
+with zero separate RF offset. Every run carried 283.820 s of post-training
+modem DATA, recovered 34,000 exact authenticated bytes and scored 6.059 s
+of physical quiet. The maximum two-CPU modeled backlog was 0.238 s across
+the cohort. The independent 32-vCPU run had 0.287 s maximum push/backlog and
+127.891 s of receiver service for 309.931 s of audio. RunPod pod deletion
+was verified 18 minutes and 12 seconds after creation. Estimated compute
+and ephemeral storage cost was $0.39. Clean cohort seeds were `72019 + 97 i`,
+`0 ≤ i < 29`, with isolated service seed 62019. A local 34 KiB +30 dB run on
+one Ryzen 5 PRO 5650U physical core
+also completed, at 899 bit/s whole-file goodput and a 0.241 s maximum push.
+An independent +40 dB 4 KiB local endpoint completed with exact bytes and
+physical quiet. The steady keyed estimate is 1,184 bit/s compared with about
+802 bit/s for the clean 4-QAM preset. The modulation keeps the full marker
+cadence and 16-DATA-symbol pilot spacing.
+
+At 2,000 symbols/s and +30 dB, a matched higher-baud 64-QAM candidate recovered
+DATA but missed physical completion. Its modeled backlog reached 66.4 s on
+the pinned local core. The 750-symbol/s choice reaches the existing twofold
+input decimation, and its timing and full-transfer service remain bounded
+under the qualified clean assumptions.
+
+An exploratory +40 dB flat-channel trial of 256-QAM, LDPC 8/9 at
+2,181.818 symbols/s and 64-DATA-symbol pilot spacing recovered an exact
+authenticated 1 KiB source. It delivered about 191 bit/s whole-file and
+estimated 6.74 kbit/s bulk. This single short trial supplies a higher-rate
+reference. Several-minute coverage and independent complete-receiver service
+evidence are still needed for that geometry.
+
+### Spread OFDM
+
+Acoustic OFDM's 512-tone minimum and coding-cycle refit remain unsuitable for
+2.4 kHz spread SSB. The [radio OFDM appraisal](../_ref/algorithms-fastModem/fast-ssb-gaussian-observability.md#current-appraisal-of-narrow-radio-ofdm)
+records a shorter-block calculation and the additional channel estimation,
+power utilization and physical presence work it would require.
+
+## Fast acoustic FSK echo recovery
+
+With the direct acoustic declaration, a 5 ms echo at 5% of direct voltage
+reproduced the first-cycle Reed–Solomon failure without added noise at both
+44.1 and 48 kHz input. The nominal OFF check rejected all timing candidates
+and all 2,048 first-cycle LLRs were neutral. Turning a 45% echo on during the
+transfer erased 1,984 first-cycle LLRs in a matched baseline, with zero wrong
+signs among the remaining decisions. The plot shows tone indices for accepted
+symbols. Whole omitted groups are independently recorded as timing erasures.
+
+For direct acoustic declarations the receiver prepares a finite projection
+geometry for up to 5 ms of causal delay. A timing contradiction
+or departure confined to the first OFF core can activate a bounded retry
+using the current positive public sync word. With strong sync on multiple
+expected tones, the receiver scores the wider OFF support. It switches only
+after its timing bound supports DATA. The same public group stays pending
+during this retry. The new quiet observation uses the full delayed guard
+and a rebuilt noise reference. Successful file completion still needs a
+valid integrity receipt and six seconds of scored physical quiet. [Timing analysis](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#dominant-path-acoustic-timing-and-weaker-reflections).
+
+On native 44.1 and 48 kHz inputs with both signs of 75 ppm relative error,
+the tested 4-FSK and 2-FSK weak-echo cases recovered the authenticated source
+and scored true quiet. With an ordinary acoustic 4-FSK declaration at +3 dB,
+the additional 5 ms/45% and 1.67 ms/12% echoes completed at both rates and
+clock signs on the original direct geometry. The direct +3 dB ordinary and
++0 dB short controls also completed. Separate late-onset 4-FSK tests exercised
+recovery during DATA. A fixed single-core run with 5 ms echoes used at most
+53.4 MB of charged DSP workspace, a 0.143 s maximum input call and a 0.008 s
+maximum call after acquisition. The matched controls establish recovery for
+these room models and input clocks. Live hardware and longer, evolving room
+reflections retain separate qualification.
+
+The five-millisecond geometry still erased all DATA with a 10 ms echo at
+5% of direct voltage. A single wider projection also fell short. The measured
+OFF fit retained a 2.437 ms timing radius, while the four-tone DATA projection
+could retain its required tone separation over a radius of about 2.02 ms.
+Reducing the configured timing aperture alone could not validate the measured
+interval. A positive-tone-only trial could recover the short DATA cycle, but
+with either clock sign it failed to keep a physical timing anchor through a
+several-minute transfer.
+
+The 10 ms route measures the full causal OFF support and scores narrow DATA
+projections at a bounded set of alignments covering that measured timing
+interval. An alignment covers the physical arrival within the DATA aperture
+including clock motion across the group. A bit keeps only the weakest
+agreeing sign. Two central OFF cores set a common conservative likelihood
+scale. At small positive noise, independent per-tone scales had reversed
+energy order and caused hundreds of incorrect LLR signs. The common scale
+preserves the ordering used by the DATA projection certificate. The
+independently certified wide-aperture bank evaluates
+OFF noise, projected signal presence and six seconds of observed quiet.
+Strong DATA energy vetoes quiet even when the DATA signs disagree. The
+four-tone wider bank retained a wanted-tone energy lower bound above 0.98
+in both raw capture geometries used for reception tests. The 10 ms, 5% echo
+tests used both native sample rates and both signs of 75 ppm, with the echo
+present from the start or introduced during DATA. The eight short tests
+recovered the exact authenticated bytes with zero DATA erasures and scored
+6.262 seconds of quiet after the echo tail. Four additional cases with
+positive broadband noise at RMS amplitudes 0.0002 and 0.0005 on normalized
+PCM also exercised the 10 ms path, recovered exact bytes and passed scored
+quiet at both rates and clock signs. The maximum measured call in those
+single-core runs was 0.134 s and the maximum after acquisition was 0.011 s.
+Charged receiver workspace was at most 52.1 MB. A replay with two interior groups
+absent and a later resumption supplied 64 neutral LLRs. It still recovered
+the exact payload and completed after the final echo. The long checks used
+384 raw bytes across 13 intervals and approximately 793 seconds of native
+PCM. Two variable-clock replays reversed the relative clock between −75
+and +75 ppm during the waveform and near the tail. The waveform's timing
+excursion exceeded 11.25 ms. Both recovered exact authenticated bytes and
+verified 7.158 s of post-echo absence. A five-group, 4.48 s interior gap in
+the 48 kHz replay produced 160 neutral LLRs and at most 3.565 s of scored
+interior absence. Public timing and DATA recovered at the original ordinal.
+
+A separate 48 kHz replay replaced the brief gap with a 40.323 s outage
+containing independent Gaussian pulses. The physical absence ledger stayed
+at zero. At resumption the timing radius was 6.722 ms, beyond the 5.021 ms
+single-aperture DATA budget. Within three public groups the receiver scored
+all three syncs and two DATA groups, and the timing radius contracted to
+2.719 ms. The following 656 groups incurred no stale timing. The 1,472
+neutral LLRs exceeded FEC capacity, so the receiver released no file. It
+scored physical completion 7.158 s after the actual final echo. This is a
+reacquisition measurement at the original public ordinal under a bounded
+clock trajectory.
+
+An additional 22 ms two-tone stress at −75 ppm and 48 kHz with a 45%
+reflection and 0.004 RMS broadband noise erased all first-cycle LLRs and
+produced no authenticated file. The [larger-delay aperture calculation](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#dominant-path-acoustic-timing-and-weaker-reflections)
+explains the finite-tone-separation limit of the current recovery geometry.
+A private wider 250 Hz two-tone trial at the same 31.25 baud scored all
+2,048 coded signs exactly at both rates under the 22 ms stress. Its measured
+timing uncertainty exceeded the maximum physical aperture for a single
+absence check. A subsequent private receiver required absence across
+overlapping groups at every covered alignment and released the exact file
+7.143 s after the echo at both tested rates. The matched −20 to −27 dB
+fade controls also completed with no erased bits and no early release.
+In two exploratory equal-power diffuse replays at 0.5 Hz Doppler width, one
+seed completed with the exact file and the other did not acquire. The
+ordinary explicit delay/Doppler declaration also remained outside the
+supported acquisition bounds.
+Room and radio hardware performance still need device observations.
+
+### Acoustic FSK completion in noise and during a fade
+
+The native 10 ms, 5%-voltage echo regression also runs with an independent
+500 Hz–18 kHz Gaussian postamble at the nominal received carrier RMS. It
+starts at the direct transmitter endpoint, overlaps the final echo, and
+continues through physical completion. At 44.1 kHz/−75 ppm and 48 kHz/+75 ppm
+the exact authenticated file was released 9.846 s after the last echo with
+noise still present. The corresponding stationary-background runs completed
+after 7.158 s. The power-matched postamble caused one OFF reference reset
+and did not produce a valid sync or DATA positive after the last waveform.
+A gradually rising AGC-like Gaussian background completed after 12.534 s.
+The tested continuous tone and seven-second tone ringdown also qualified
+absence before their source ended, after re-establishing the OFF reference.
+In a matched comparison, a near-end resonant tone at 3,984.375 Hz began at
+5% of the direct voltage and decayed with a seven-second amplitude time
+constant. With and without the equal-power broadband postamble, the
+receiver finished at the same input tick at both rates, about 9.846 s after
+the final finite echo. The ringdown was still present in both versions.
+
+The matched continuation carried genuine scheduled FSK through a 10.75 s
+fade from −8 to −24 dB and then resumed at the original power. The weakest
+modeled local C/N0 stayed above approximately 41 dB-Hz. The receiver kept
+the stream open, recovered the exact authenticated bytes through a
+two-group quarantine, and completed after the actual final echo. A
+twofold white-noise power step during the fade also retained the continuing
+source. Thus the observed absence check has different outcomes for a
+stationary noise tail and lower-power valid symbols.
+
+An independently generated white tail with periodic non-calendar power
+bursts and a separate white tail gated to the expected ON positions each
+prevented completion throughout a 36 s observation. The latter had 40 DATA
+energy vetoes and three public-sync positives with valid timing. Both kept
+the file pending. These are nonstationary interference limitations. The
+absence ledger still treats unclassified energy as ambiguity when the
+receiver lacks a qualified noise model. The observed postamble penalty
+supplies no latency benefit for an equal-power broadband transmit tail in
+these matched acoustic inputs.
+
+The standard Fast suite passed all 80 cases on the updated receiver. The
+13 affected FSK cases passed again after adding the broadband-postamble
+fixture, including the new case. The FLTK and GCC 15.3 source-SDK Rev Fast
+adapters passed their native input and compact-layout checks under Xvfb.
+Rev completed 564 frames with no failed frames. The separate Clang 19 Rev
+build stopped in the existing Triad `std::optional::emplace` compilation path.
+
 ## Fast 31.25 Hz four-tone FSK and receive timing — 30 November 2026
 
 The current four-tone format uses 31.25 Hz tone spacing and 31.25 symbols/s.

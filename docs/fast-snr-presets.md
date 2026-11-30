@@ -5,9 +5,9 @@ admit a waveform; it is not a measurement or a promise of reception. Fast has
 one capacity format and one coherent single-carrier QAM receive path. Classic
 APSK/convolutional operation is retired. Fast bounds every nonzero declared or
 injected spread before waveform generation or source access. Narrow tracked
-SSB QPSK and finite-window FSK have separate geometry screens. The FSK catalog
-has two 31.25-symbol/s modes. Auto considers physically qualified tracked SSB
-QPSK first, then ordinary four-tone FSK and finally two-tone FSK. Clean QAM candidates also face the
+SSB QAM and finite-window FSK have separate geometry screens. The FSK catalog
+has two 31.25-symbol/s modes. Auto considers tracked SSB 16-QAM or QPSK first,
+then ordinary four-tone FSK and finally two-tone FSK. Clean QAM candidates also face the
 exact asymptotic source-rate and public-marker screens below. These screens
 are engineering admission rules, not sensitivity or success-probability
 claims.
@@ -51,11 +51,18 @@ physical SNR value.
 | Audio cable | 36 dB | 65 to 25 dB | 18,000 Hz |
 | Speakers/microphone | 3 dB | 13 to −27 dB | 17,500 Hz |
 | Speakers/mic · short | −6 dB | 13 to −27 dB | 17,500 Hz |
-| IC-7100 SSB | 20 dB | 20 to −20 dB | 2,400 Hz |
+| IC-7100 SSB | 20 dB | 40 to −20 dB | 2,400 Hz |
 | IC-7100 FM | 20 dB | 20 to −20 dB | 2,400 Hz |
 
 Menus include the endpoints and notable 3/10 dB values. For example, acoustic
 offers 13, 10, 6, 3, 0, −3, −6, −10, −13, −16, −20, −23, −26 and −27 dB.
+Above the default 20 dB assumption, SSB offers 23, 26, 30, 33, 36 and 40 dB.
+The configured oscillator and spread still participate in admission and rate
+selection at these levels. Icom's HF preamp-on specification quotes a typical
+0.15 µV sensitivity at 10 dB S/N in 2.4 kHz. At the same noise level, 40 dB
+S/N would require a signal 31.6 times larger in voltage, about 4.7 µV.
+Local and atmospheric noise, AGC, RF linearity and receiver filtering can
+change the actual SNR. [Icom IC-7100 specifications](https://www.icomjapan.com/lineup/products/129/).
 *The menu range is a range of assumptions, not an admitted operating envelope.*
 The default assumptions are 36 dB for an audio cable, 3 dB for
 speakers/microphone and −6 dB for speakers/mic · short. The earlier 65/13 dB
@@ -87,11 +94,11 @@ Expected SNR is converted using the original reference bandwidth and flat-noise
 assumption to the declared C/N0. The active FSK numeric engineering floor is
 40.5 dB-Hz, equivalent to +6.698 dB in the 2.4 kHz SSB/FM reference band and
 −1.930 dB in the 17.5 kHz short-acoustic reference band. Thus the existing
-0 dB short-acoustic Expected-SNR value is eligible for either FSK mode, while
-−6 dB is below the floor and a known FSK request at that setting rejects
-before source access. This is an engineering configuration floor, not measured
-sensitivity or service qualification. Selecting Manual explicitly clears the
-numeric assumption; actual live C/N0 remains unknown unless measured. A
+0 dB short-acoustic Expected-SNR value is eligible for either FSK mode.
+When starting from the default −6 dB, either FSK choice marked **Switch to
+Manual SNR** clears the local numeric assumption. Known simulated and API
+levels still pass the engineering floor before source access, and actual
+live C/N0 remains unknown unless measured. A
 numeric Expected SNR may remain as a configured
 bound after a waveform edit while the selector says Manual; explicitly
 selecting Manual in the Expected SNR dropdown clears it. Actual live C/N0
@@ -111,16 +118,20 @@ reliability.
 ## Current diffuse-channel rule
 
 Every nonzero configured or injected delay/Doppler spread is treated as
-diffuse. IC-7100 SSB can select narrow tracked QPSK by choosing 4-QAM under a
-supported spread declaration. At HF Typical (0.5 Hz / 1 ms) this selects
-250 symbols/s. At HF Common (1 Hz / 2 ms) it selects 125 symbols/s. The
+diffuse. IC-7100 SSB can select narrow tracked 4-QAM (QPSK) or 16-QAM under a
+supported spread declaration. HF Typical (0.5 Hz / 1 ms) uses 250 symbols/s.
+HF Common (1 Hz / 2 ms) uses 125 symbols/s. The
 half-rate 16,200-bit profile uses a 1,500 Hz carrier, 0.10 RRC rolloff, and a
-pilot after every 16 DATA symbols. The margin-adjusted limits are 2.01 ms,
+16-symbol pilot word after every 16 DATA symbols. The margin-adjusted limits are 2.01 ms,
 1.01 Hz, `DR ≤ 0.26`, `B/R ≤ 0.0081`, 100 ppm nominal relative audio clock,
-no separate RF offset, and the 20 dB known SNR requirement in the 2.4 kHz SSB
-reference setting. This is a scoped configuration condition, not measured
-sensitivity. Other QAM/OFDM
-spread configurations remain disabled. Live selective AM remains unsupported.
+and no separate RF offset. In the 2.4 kHz reference band the known SNR floors
+are 20 dB for QPSK and 26 dB for 16-QAM. For sustained public DATA, the
+expected payload rate moves from 46.8 to 84.3 bit/s in HF Common and from
+93.6 to 168.6 bit/s in HF Typical. The 46.8 bit/s rate includes a 256-symbol
+marker and 1,024 pilot symbols alongside 1,024 DATA symbols per interval,
+then LDPC and Reed–Solomon overhead. Actual short-file goodput also includes
+startup and the physical quiet tail. [Native SSB validation](validation.md#fast-ssb-higher-snr-and-tracked-16-qam).
+Spread OFDM remains unavailable. Live selective AM remains unsupported.
 
 The current catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both run at 31.25 symbols/s. The four-tone
@@ -186,6 +197,14 @@ geometry. They remain useful for that clean-channel implementation history,
 but do not authorize nonzero-spread QAM after this rule.
 
 ## Selection and limits
+
+At 30 dB and above with zero declared spread, the IC-7100 SSB preset can use
+64-QAM, rate-3/4 LDPC at 750 symbols/s and 0.50 rolloff. Admission to this Auto
+tier requires at most 100 ppm nominal relative audio clock, at most 0.5°/√s of
+baseband phase diffusion after margin, and zero differential RF oscillator
+contribution. The resulting occupied bandwidth is 1,125 Hz. Its modeled
+steady keyed payload is about 1.18 kbit/s. Receiver tests covered several
+minutes at the entry SNR. [Clean SSB validation](validation.md#flat-ssb-64-qam).
 
 Acoustic capacity single-carrier presets transmit public training and recurring
 pilot words; these remain receiver protections for clean acoustic operation.

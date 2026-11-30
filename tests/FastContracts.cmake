@@ -72,6 +72,34 @@ endforeach()
 add_test(NAME fast_fsk_ssb_band_4
   COMMAND test_fast_fsk_modem_contract --case=0 --tail=ssb-band --snr-db=13)
 set_tests_properties(fast_fsk_ssb_band_4 PROPERTIES TIMEOUT 60)
+add_test(NAME fast_fsk_acoustic_weak_echo_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=weak-echo
+    --native-rate=44100 --clock-ppm=-75 --no-added-noise)
+add_test(NAME fast_fsk_acoustic_weak_echo_2
+  COMMAND test_fast_fsk_modem_contract --case=1 --acoustic-path=weak-echo
+    --native-rate=48000 --clock-ppm=75 --no-added-noise)
+add_test(NAME fast_fsk_acoustic_weak_echo_10ms
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=weak-echo-10ms
+    --native-rate=44100 --clock-ppm=-75)
+add_test(NAME fast_fsk_acoustic_broadband_postamble
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=weak-echo-10ms
+    --native-rate=44100 --clock-ppm=-75 --broadband-postamble)
+add_test(NAME fast_fsk_acoustic_room_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=room
+    --native-rate=44100 --clock-ppm=75 --snr-db=18)
+add_test(NAME fast_fsk_acoustic_late_echo_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=late-echo
+    --native-rate=48000 --clock-ppm=75 --no-added-noise)
+add_test(NAME fast_fsk_acoustic_direct_reference
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=ordinary-reference
+    --native-rate=48000 --clock-ppm=-75)
+add_test(NAME fast_fsk_acoustic_short_direct_reference
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-reference
+    --native-rate=44100 --clock-ppm=-75)
+set_tests_properties(fast_fsk_acoustic_weak_echo_4 fast_fsk_acoustic_weak_echo_2 fast_fsk_acoustic_room_4
+  fast_fsk_acoustic_broadband_postamble
+  fast_fsk_acoustic_weak_echo_10ms fast_fsk_acoustic_late_echo_4 fast_fsk_acoustic_direct_reference
+  fast_fsk_acoustic_short_direct_reference PROPERTIES TIMEOUT 120)
 add_executable(test_fast_fsk_codec_contract
   tests/test_fast_fsk_codec_contract.cpp)
 target_include_directories(test_fast_fsk_codec_contract PRIVATE src)

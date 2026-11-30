@@ -199,6 +199,7 @@ struct Receiver::Impl {
     std::int64_t origin=0;
     double frequency=0.;
     std::unique_ptr<FskProjectionBank> bank;
+    std::unique_ptr<FskProjectionBank> echo_data_bank;
     std::unique_ptr<TimingPlan> timing_bank;
     std::size_t interval=0,group=0;
     std::array<float,physical_interval_bits> soft{};
@@ -214,6 +215,8 @@ struct Receiver::Impl {
     std::optional<std::uint64_t> last_verified_sync,quiet_eligible;
     std::optional<detail::FskTimingInterval> timing_interval;
     bool timing_reference_qualified=false,timing_conflict=false;
+    std::optional<FskCompatibility> echo_recovery_geometry,echo_quiet_geometry,echo_data_geometry;
+    std::array<std::optional<std::uint64_t>,2> last_echo_recovery_trial_blocks;
     struct TimingRawBlock {std::uint64_t first=0,count=0;};
     std::array<std::uint64_t,2> timing_seen_blocks{
         std::numeric_limits<std::uint64_t>::max(),std::numeric_limits<std::uint64_t>::max()};
@@ -247,6 +250,14 @@ struct Receiver::Impl {
          spectrum(profile,compatibility,cancel),quiet(profile.sample_rate,1) {
         if(!compatibility.admitted)throw Error(compatibility.reason);
         if(!sink)throw Error("Fast FSK receiver requires an interval sink");
+        auto local_wire=wire_profile;
+        if(!native_capture_input)local_wire.fsk_minimum_hardware_rate=0;
+        echo_recovery_geometry=detail::fsk_acoustic_echo_recovery(local_wire,assumptions,compatibility);
+        echo_data_geometry=detail::fsk_acoustic_echo_tiled_data(local_wire,assumptions,compatibility);
+        if(echo_data_geometry)
+            echo_quiet_geometry=detail::fsk_acoustic_echo_wide_quiet(local_wire,assumptions,compatibility);
+        if(!echo_quiet_geometry)echo_data_geometry.reset();
+        if(stop.stop_requested())throw Error("Fast FSK preparation cancelled");
         spectrum.prepare(spectrum_scratch,stop);
         const auto& p=profile;
         const auto half=(p.fsk_tones-1)*p.fsk_spacing_hz*.5;
@@ -317,6 +328,7 @@ struct Receiver::Impl {
         auto total=sizeof(*this)+input.capacity()*sizeof(float)+noise_energy.capacity()*sizeof(double)+
             spectrum.workspace_bytes()+spectrum_scratch.workspace_bytes()+noise_bins.capacity()*sizeof(double)+
             proposals.size()*sizeof(Proposal)+(bank?bank->workspace_bytes():0)+(timing_bank?timing_bank->workspace_bytes():0)+
+            (echo_data_bank?echo_data_bank->workspace_bytes():0)+
             (workers?workers->reserved_bytes(stack_bytes):0);
         for(const auto& frame:spectra)total+=sizeof(frame)+frame.powers.capacity()*sizeof(double);
         for(const auto& core:off_history)total+=sizeof(core)+core.energies.capacity()*sizeof(double);
@@ -325,7 +337,8 @@ struct Receiver::Impl {
             reference_alarm.reason.capacity();
         peak_workspace=std::max(peak_workspace,total+temporary);
     }
-    void prepare_quiet_threshold(std::size_t retained_temporary) {
+    bool prepare_quiet_threshold(const FskProjectionBank& candidate,std::size_t retained_temporary,
+                                 bool require_threshold) {
         std::array<unsigned,sync_on_symbols> tones{};
         for(std::size_t k=0;k<tones.size();++k)tones[k]=unsigned(sync_pattern[k])*profile.fsk_tones/256;
         // Assembly has at most eight 9-column factors and two 72-column
@@ -333,29 +346,33 @@ struct Receiver::Impl {
         // the returned blocks are charged separately at their live capacity.
         constexpr std::size_t assembly_workspace=64*1024;
         measure_workspace(retained_temporary+assembly_workspace+2*72*72*sizeof(double));
-        const auto gram=bank->projector_sum_gram(tones);
+        const auto gram=candidate.projector_sum_gram(tones);
         std::size_t gram_bytes=sizeof(gram);
         for(const auto& block:gram.blocks)gram_bytes+=block.values.capacity()*sizeof(double);
-        auto threshold=detail::fsk_quiet_threshold(gram,bank->rank());
+        auto threshold=detail::fsk_quiet_threshold(gram,candidate.rank());
         measure_workspace(retained_temporary+gram_bytes+threshold.workspace_bytes_upper);
-        quiet_threshold=std::move(threshold);
-        if(!quiet_threshold.bounded||!std::isfinite(quiet_threshold.ratio_cutoff)||
-           !(quiet_threshold.ratio_cutoff>0.))
-            throw Error("Fast FSK acquired geometry has no bounded quiet reference: "+quiet_threshold.reason);
-        quiet_ratio_cutoff=quiet_threshold.ratio_cutoff;
-        measure_workspace(retained_temporary+gram_bytes+quiet_threshold.workspace_bytes_upper);
+        if(!threshold.bounded||!std::isfinite(threshold.ratio_cutoff)||!(threshold.ratio_cutoff>0.)) {
+            if(require_threshold)throw Error("Fast FSK acquired geometry has no bounded quiet reference: "+threshold.reason);
+            return false;
+        }
         auto minimum_group_symbols=schedule.group_symbols(0);
         for(std::size_t g=1;g<schedule.groups_per_interval;++g)
             minimum_group_symbols=std::min(minimum_group_symbols,schedule.group_symbols(g));
         // One extra check covers a calendar window's initial partial group.
         constexpr auto symbols_per_hour=3600*symbol_period_denominator/symbol_period_numerator;
         const auto maximum_checks=group_off_symbols*(1+(symbols_per_hour+minimum_group_symbols-1)/minimum_group_symbols);
-        reference_alarm=detail::fsk_reference_alarm_bounds(gram,maximum_checks,compatibility.core_count);
-        measure_workspace(retained_temporary+gram_bytes+reference_alarm.workspace_bytes_upper);
-        if(!reference_alarm.bounded||!std::isfinite(reference_alarm.lower_ratio)||!std::isfinite(reference_alarm.upper_ratio)||
-           !(reference_alarm.lower_ratio>0.)||
-           !(reference_alarm.upper_ratio>reference_alarm.lower_ratio))
-            throw Error("Fast FSK acquired geometry has no bounded OFF reference alarm: "+reference_alarm.reason);
+        auto alarm=detail::fsk_reference_alarm_bounds(gram,maximum_checks,compatibility.core_count);
+        measure_workspace(retained_temporary+gram_bytes+threshold.denominator_eigenvalues_lower.capacity()*sizeof(double)+
+            threshold.reason.capacity()+alarm.workspace_bytes_upper);
+        if(!alarm.bounded||!std::isfinite(alarm.lower_ratio)||!std::isfinite(alarm.upper_ratio)||
+           !(alarm.lower_ratio>0.)||!(alarm.upper_ratio>alarm.lower_ratio)) {
+            if(require_threshold)throw Error("Fast FSK acquired geometry has no bounded OFF reference alarm: "+alarm.reason);
+            return false;
+        }
+        quiet_ratio_cutoff=threshold.ratio_cutoff;
+        quiet_threshold=std::move(threshold);
+        reference_alarm=std::move(alarm);
+        return true;
     }
     std::optional<std::span<const float>> view(std::int64_t first,std::size_t count) const {
         if(first<0||std::uint64_t(first)<input_first)return {};
@@ -618,6 +635,101 @@ struct Receiver::Impl {
         }
         return true;
     }
+    bool try_acoustic_echo_geometry(std::size_t first_symbol,std::size_t past_symbol,
+        const detail::FskTimingInterval& prior,const FskCompatibility& candidate,
+        const FskCompatibility* data_geometry,std::size_t retained_temporary) {
+        const auto reference=symbol_tick(profile.sample_rate,first_symbol);
+        const auto predicted=detail::fsk_timing_predict(prior,reference,compatibility.clock_ppm);
+        if(!predicted.qualified)return false;
+
+        // Start from the uncontracted incoming timing bound for this group.
+        // A newly visible late arrival can invalidate a narrower survey's
+        // apparent epoch. Include its possible displacement in both
+        // directions and measure the full causal OFF support again.
+        if(candidate.projection_rank!=compatibility.projection_rank||
+           candidate.bins_per_tone!=compatibility.bins_per_tone||
+           candidate.full_count!=compatibility.full_count||
+           candidate.common_frequency_hz!=compatibility.common_frequency_hz)return false;
+        ++quiet_diagnostics.acoustic_echo_recovery_attempts;
+        const auto nominal_diagnostics=quiet_diagnostics;
+        const auto nominal_origin=origin;
+        const auto nominal_interval=timing_interval;
+        const auto nominal_qualified=timing_reference_qualified;
+        const auto nominal_conflict=timing_conflict;
+        auto nominal_geometry=std::move(compatibility);
+        compatibility=candidate;
+        const auto extra=std::ceil(candidate.delay_ms*.001L*profile.sample_rate);
+        timing_interval=detail::FskTimingInterval{std::max(0.L,predicted.interval.lo-extra),
+            predicted.interval.hi+extra,reference};
+        timing_reference_qualified=false;
+        timing_conflict=false;
+        const auto restore_nominal=[&] {
+            compatibility=std::move(nominal_geometry);
+            origin=nominal_origin;
+            timing_interval=nominal_interval;
+            timing_reference_qualified=nominal_qualified;
+            timing_conflict=nominal_conflict;
+            quiet_diagnostics=nominal_diagnostics;
+            reset_noise_epoch();
+        };
+        if(!measure_off_timing(first_symbol,retained_temporary)||!timing_supported(tick(past_symbol))||
+           !view(tick(first_symbol),compatibility.full_count)) {
+            restore_nominal();return false;
+        }
+        const auto recovered=detail::fsk_timing_predict(*timing_interval,reference,compatibility.clock_ppm);
+        if(!recovered.qualified||std::max(0.L,std::floor(recovered.interval.lo)-
+           compatibility.transmit_boundary_samples-1)<input_first) {
+            restore_nominal();return false;
+        }
+        try {
+            auto recovered_bank=std::make_unique<FskProjectionBank>(profile,compatibility,frequency);
+            auto data_candidate=data_geometry?std::make_unique<FskProjectionBank>(profile,*data_geometry,frequency):nullptr;
+            const auto retained=retained_temporary+recovered_bank->workspace_bytes()+
+                (data_candidate?data_candidate->workspace_bytes():0);
+            measure_workspace(retained);
+            if(!prepare_quiet_threshold(*recovered_bank,retained,false)) {
+                restore_nominal();return false;
+            }
+            bank=std::move(recovered_bank);
+            echo_data_bank=std::move(data_candidate);
+        }catch(const Error&) {restore_nominal();return false;}
+        quiet_diagnostics.acoustic_echo_recovery_ms=candidate.delay_ms;
+        last_verified_sync=static_cast<std::uint64_t>(tick(first_symbol+group_off_symbols+sync_on_symbols));
+        mark_present(*last_verified_sync);
+        return true;
+    }
+    bool recover_acoustic_echo(std::size_t first_symbol,std::size_t past_symbol,
+                               detail::FskTimingInterval prior,std::size_t retained_temporary) {
+        // An OFF conflict calls for a new physical measurement. Require a
+        // current positive public word before trying wider support. Silence
+        // and unresolved words cannot enable either retry.
+        const auto block=symbol_tick(profile.sample_rate,first_symbol)/(32ULL*profile.sample_rate);
+        const bool try_echo=echo_recovery_geometry&&last_echo_recovery_trial_blocks[0]!=block;
+        const bool try_wide=echo_quiet_geometry&&last_echo_recovery_trial_blocks[1]!=block;
+        if(!try_echo&&!try_wide)return false;
+        const auto sync=pattern(*timing_bank,origin,first_symbol+group_off_symbols,sync_pattern,true,
+            /*report_resolved_tones=*/true);
+        if(!strong_acoustic_word(sync))return false;
+
+        if(try_echo) {
+            last_echo_recovery_trial_blocks[0]=block;
+            if(try_acoustic_echo_geometry(first_symbol,past_symbol,prior,*echo_recovery_geometry,
+                nullptr,retained_temporary)) {
+                echo_recovery_geometry.reset();
+                return true;
+            }
+        }
+        if(try_wide) {
+            last_echo_recovery_trial_blocks[1]=block;
+            if(try_acoustic_echo_geometry(first_symbol,past_symbol,prior,*echo_quiet_geometry,
+                &*echo_data_geometry,retained_temporary)) {
+                echo_recovery_geometry.reset();
+                echo_quiet_geometry.reset();
+                return true;
+            }
+        }
+        return false;
+    }
     struct NoiseView {std::span<const double> energies;double power,reference;};
     double noise_for(unsigned tone,const NoiseView& noise) const {
         const auto rank=double(compatibility.projection_rank);
@@ -635,9 +747,12 @@ struct Receiver::Impl {
     struct Pattern {
         bool available=false,present=false;
         double strength=0.,signal_energy=0.,wanted=0.,winner=0.,background=0.,raw_energy=0.;
-        std::size_t projected_windows=0;
+        std::size_t projected_windows=0,resolved_tones=0;
         std::uint64_t projection_sample_products=0;
     };
+    static bool strong_acoustic_word(const Pattern& word) noexcept {
+        return word.present&&word.resolved_tones>=6&&word.wanted>8*word.background&&word.wanted>.8*word.winner;
+    }
     std::size_t public_symbol_samples(std::size_t symbol) const {
         return static_cast<std::size_t>(symbol_tick(profile.sample_rate,symbol+1)-symbol_tick(profile.sample_rate,symbol));
     }
@@ -647,7 +762,8 @@ struct Receiver::Impl {
         return schedule.position(relative/schedule.interval_symbols(),relative%schedule.interval_symbols());
     }
     Pattern pattern(const TimingPlan& candidate,std::int64_t candidate_origin,
-                    std::size_t first_symbol,std::span<const std::uint8_t> word,bool parallel=false) const {
+                    std::size_t first_symbol,std::span<const std::uint8_t> word,bool parallel=false,
+                    bool report_resolved_tones=false) const {
         Pattern result;double wanted=0.,background=0.,winner=0.,raw_energy=0.;
         std::vector<double> reference(profile.fsk_tones);
         unsigned reference_count=0;
@@ -684,6 +800,12 @@ struct Receiver::Impl {
             ++result.projected_windows;
             result.projection_sample_products+=std::uint64_t(count)*profile.fsk_tones*compatibility.bins_per_tone;
             wanted+=(*energies)[tone];winner+=*std::max_element(energies->begin(),energies->end());
+            if(report_resolved_tones) {
+                double other=0.;
+                for(unsigned alternate=0;alternate<profile.fsk_tones;++alternate)
+                    if(alternate!=tone)other=std::max(other,(*energies)[alternate]);
+                result.resolved_tones+=(*energies)[tone]>std::max(1.1*other,3*reference[tone]);
+            }
             raw_energy+=mean_power(*raw)*raw->size();
             background+=reference[tone];
         }
@@ -1197,7 +1319,6 @@ struct Receiver::Impl {
         for(auto& value:noise_energy)value/=noise_observations;
         // This immutable statistic belongs to the selected certified bank,
         // not to a timing/CFO proposal or to candidate quiet observations.
-        prepare_quiet_threshold(retained_scratch);
         state.acquired=true;state.carrier_error_hz=frequency;
         // Acquisition accuracy remains a separately qualified initial receipt.
         // Include its public observation aperture in subsequent clock exposure
@@ -1211,7 +1332,11 @@ struct Receiver::Impl {
         // envelope before it can authorize DATA or physical absence.
         timing_reference_qualified=false;
         publish_timing_diagnostic(false);
+        const auto provisional=*timing_interval;
         measure_off_timing(Schedule::preamble_symbols(),retained_scratch);
+        if(!timing_conflict||!recover_acoustic_echo(Schedule::preamble_symbols(),
+            Schedule::preamble_symbols()+schedule.group_symbols(0),provisional,retained_scratch))
+            prepare_quiet_threshold(*bank,retained_scratch,true);
         soft_reference=pattern(*timing_bank,origin,Schedule::preamble_symbols()+group_off_symbols,sync_pattern).signal_energy;
         last_verified_sync=static_cast<std::uint64_t>(tick(Schedule::preamble_symbols()+group_off_symbols+sync_on_symbols));
         mark_present(*last_verified_sync);measure_workspace();
@@ -1335,16 +1460,16 @@ struct Receiver::Impl {
         result.bit_count=std::min<std::size_t>(result.symbols*schedule.bits_per_symbol,physical_interval_bits-result.first_bit);
         return result;
     }
-    std::optional<DataObservation> score_data(std::uint64_t data_first,
-        std::uint64_t past_symbol,const NoiseView& noise,
-        std::size_t retained_temporary=0) {
+    std::optional<DataObservation> score_data(std::uint64_t data_first,std::uint64_t past_symbol,
+        const NoiseView& noise,const FskProjectionBank& projection,std::size_t retained_temporary,
+        std::int64_t displacement,bool report_symbols) {
         DataObservation result;
-        const auto rank=double(bank->rank());
+        const auto rank=double(projection.rank());
         const auto x=std::log(profile.fsk_tones/1.e-6);
         const auto threshold=rank+2*std::sqrt(rank*x)+2*x;
         for(auto symbol=data_first;symbol<past_symbol;++symbol) {
-            const auto raw=view(tick(symbol),compatibility.full_count);if(!raw)return {};
-            const auto energies=bank->score(*raw,stop,workers.get());if(!energies)return {};
+            const auto raw=symbol_view(symbol,displacement);if(!raw)return {};
+            const auto energies=projection.score(*raw,stop,workers.get());if(!energies)return {};
             const auto maximum=*std::max_element(energies->begin(),energies->end());
             result.peak_tone_energy[result.symbols++]=maximum;
             std::vector<double> metrics(profile.fsk_tones);
@@ -1357,7 +1482,7 @@ struct Receiver::Impl {
                 metrics[tone]=((*energies)[tone]-reference)/reference;
                 if(metrics[tone]>best){best=metrics[tone];selected_tone=tone;}
                 if((*energies)[tone]>std::max(threshold*noise.power,threshold/rank*noise_for(tone,noise))) {
-                    result.present=true;result.present_end=static_cast<std::uint64_t>(tick(symbol+1));
+                    result.present=true;result.present_end=static_cast<std::uint64_t>(tick(symbol+1)+displacement);
                 }
             }
             const auto local=static_cast<std::size_t>(symbol-Schedule::preamble_symbols()-schedule.total_interval_symbols(interval));
@@ -1375,10 +1500,101 @@ struct Receiver::Impl {
                 }
                 result.bits[result.bit_count++]=static_cast<float>(std::clamp(one-zero,-12.,12.));
             }
-            display(observer,selected_tone,profile.fsk_tones);++state.symbols;
+            if(report_symbols) {display(observer,selected_tone,profile.fsk_tones);++state.symbols;}
             measure_workspace(retained_temporary+(energies->capacity()+metrics.capacity())*sizeof(double));
         }
         return result;
+    }
+    std::optional<DataObservation> score_echo_data(std::uint64_t first_symbol,std::uint64_t past_symbol,
+        std::size_t retained_temporary) {
+        const auto sync_first=first_symbol+group_off_symbols;
+        const auto data_first=sync_first+sync_on_symbols;
+        const auto first=symbol_tick(profile.sample_rate,first_symbol);
+        const auto past=symbol_tick(profile.sample_rate,past_symbol);
+        const auto reference=first+(past-first)/2;
+        const auto hull=detail::fsk_timing_predict(*timing_interval,reference,compatibility.clock_ppm);
+        if(!hull.qualified)return {};
+        const auto lower=hull.interval.lo-reference,upper=hull.interval.hi-reference;
+        const auto within_group=static_cast<long double>(past-reference)*compatibility.clock_ppm*1.e-6L;
+        // Cover the entire physical clock interval at the group midpoint.
+        // Reserve a sample for integer rounding and the full within-group
+        // clock excursion before choosing the number of DATA apertures.
+        const auto radius=static_cast<long double>(echo_data_geometry->timing_error_seconds)*
+            profile.sample_rate-within_group-1.L;
+        if(!(radius>0))return {};
+        constexpr unsigned maximum_apertures=8;
+        const auto count=std::max(1.L,std::ceil((upper-lower)/(2*radius)));
+        if(count>maximum_apertures)return {};
+        const auto apertures=static_cast<unsigned>(count);
+
+        // Only the middle OFF symbols are clear of both adjacent ON words
+        // for the narrower DATA bank at the quiet bank's clock center.
+        // These scales affect positive evidence alone. Physical absence
+        // keeps its own bank, independent prior reference and clock bounds.
+        constexpr auto reference_cores=group_off_symbols-2;
+        std::array<double,4> positive_noise{};
+        double raw_noise=0.;
+        for(std::size_t k=1;k+1<group_off_symbols;++k) {
+            const auto raw=symbol_view(first_symbol+k);
+            if(!raw)return {};
+            const auto powers=echo_data_bank->score(*raw,stop,workers.get());
+            if(!powers)return {};
+            for(unsigned tone=0;tone<profile.fsk_tones;++tone)
+                positive_noise[tone]+=(*powers)[tone]/double(reference_cores);
+            raw_noise+=mean_power(raw->subspan(echo_data_geometry->core_first,echo_data_geometry->core_count))/
+                double(reference_cores);
+        }
+        // The finite-aperture certificate compares raw tone energies. Its
+        // overlapping buckets must share one likelihood scale. Dividing by
+        // separate estimates from two OFF cores can invert the energy order
+        // even for a very strong signal in a small amount of white noise.
+        const auto common_noise=std::max(double(echo_data_bank->rank())*raw_noise,
+            *std::max_element(positive_noise.begin(),positive_noise.end()));
+        positive_noise.fill(common_noise);
+        auto data=empty_data(interval,data_first,past_symbol);
+        for(unsigned aperture=0;aperture<apertures;++aperture) {
+            const auto selected=std::llround(std::lerp(lower,upper,(aperture+.5L)/apertures));
+            const auto displacement=selected-origin;
+            const auto sync=pattern(*timing_bank,selected,sync_first,sync_pattern,true,
+                /*report_resolved_tones=*/true);
+            if(!sync.available)return {};
+            const auto candidate=score_data(data_first,past_symbol,{positive_noise,raw_noise,sync.signal_energy},
+                *echo_data_bank,retained_temporary+sizeof(data)+sizeof(positive_noise),displacement,false);
+            if(!candidate)return {};
+            const auto word_present=strong_acoustic_word(sync);
+            if(word_present) {
+                data.present=true;
+                data.present_end=std::max(data.present_end,static_cast<std::uint64_t>(tick_at(data_first,selected)));
+            }
+            if(candidate->present) {
+                // Any narrow aperture with strong DATA energy can veto
+                // quiet, including when the apertures disagree on bits.
+                data.present=true;
+                data.present_end=std::max(data.present_end,candidate->present_end);
+            }
+            for(std::size_t bit=0;bit<data.bit_count;++bit) {
+                const auto evidence=candidate->bits[bit];
+                const auto next=word_present&&candidate->present&&std::abs(evidence)>=2.5?evidence:0.F;
+                auto& accepted=data.bits[bit];
+                if(!aperture)accepted=next;
+                else if((accepted>0&&next>0)||(accepted<0&&next<0))
+                    accepted=std::copysign(std::min(std::abs(accepted),std::abs(next)),accepted);
+                else accepted=0.F;
+            }
+        }
+        return data;
+    }
+    void display_echo_data(const DataObservation& data) {
+        const auto stride=schedule.bits_per_symbol;
+        for(std::size_t i=0;i+stride<=data.bit_count;i+=stride) {
+            unsigned label=0;bool valid=true;
+            for(unsigned bit=0;bit<stride;++bit) {
+                const auto value=data.bits[i+bit];
+                label=(label<<1)|(value>0);
+                valid=valid&&value!=0;
+            }
+            if(valid)display(observer,label_to_tone(label),profile.fsk_tones);
+        }
     }
     void commit_data(std::size_t ordinal,std::size_t public_group,const DataObservation& data,bool positive) {
         if(ordinal!=output_interval||public_group!=output_group)
@@ -1417,26 +1633,42 @@ struct Receiver::Impl {
         // burst value can alter tracking, detection scales or quiet history.
         const bool prior_timing_valid=timing_supported(past);
         std::array<OffCore,group_off_symbols> burst;
-        bool departure=false;std::size_t burst_bytes=sizeof(burst);
+        std::size_t departures=0,burst_bytes=sizeof(burst);
+        bool opening_departure=false;
         for(std::size_t off=0;off<group_off_symbols;++off) {
             const auto raw=symbol_view(first_symbol+off);if(!raw)return;
             auto energies=bank->score(*raw,stop,workers.get());if(!energies)return;
             burst[off]={std::move(*energies),mean_power(raw->subspan(compatibility.core_first,compatibility.core_count))};
             burst_bytes+=burst[off].energies.capacity()*sizeof(double);
-            if(prior_timing_valid)departure=off_departure(burst[off].energies,burst[off].raw_power)||departure;
+            if(prior_timing_valid&&off_departure(burst[off].energies,burst[off].raw_power)) {
+                ++departures;
+                opening_departure|=off==0;
+            }
         }
         measure_workspace(burst_bytes);
-        if(departure) {
+        if(departures) {
+            reset_noise_epoch();
+            // A newly visible echo can contaminate the opening OFF core.
+            // Multiple departing cores still quarantine this noise epoch.
+            if(departures==1&&opening_departure&&timing_interval&&
+               recover_acoustic_echo(first_symbol,past_symbol,*timing_interval,burst_bytes))return;
             ++quiet_diagnostics.off_departures;
             quiet_diagnostics.last_group_first=static_cast<std::uint64_t>(std::max<std::int64_t>(0,first));
             quiet_diagnostics.last_group_past=static_cast<std::uint64_t>(std::max<std::int64_t>(0,past));
-            reset_noise_epoch();
             // No core in a confirmed change's group seeds its own replacement
             // reference; its fixed DATA positions are explicitly erased.
             quarantine_group(first_symbol,past_symbol);return;
         }
         if(prior_timing_valid)for(const auto& core:burst)update_noise(core);
+        const auto previous_timing=timing_interval;
+        const auto previous_conflicts=quiet_diagnostics.timing_conflicts;
         measure_off_timing(first_symbol,burst_bytes);
+        if(previous_timing&&quiet_diagnostics.timing_conflicts>previous_conflicts&&
+           recover_acoustic_echo(first_symbol,past_symbol,*previous_timing,burst_bytes)) {
+            // These OFF cores belong to the old geometry. Let the same
+            // uncommitted group restart with the recovered bank.
+            return;
+        }
         auto sync=pattern(*timing_bank,origin,first_symbol+group_off_symbols,sync_pattern,true);
         if(!sync.available)return;
         if(stop.stop_requested())return;
@@ -1487,11 +1719,25 @@ struct Receiver::Impl {
         std::uint64_t present_end=0;bool present_end_valid=false;
         if(sync.present&&last_verified_sync){present_end=*last_verified_sync;present_end_valid=true;}
         const auto data=score_data(first_symbol+group_off_symbols+sync_on_symbols,past_symbol,
-            {noise_energy,noise_power,soft_reference},burst_bytes);
+            {noise_energy,noise_power,soft_reference},*bank,burst_bytes,0,!echo_data_bank);
         if(!data)return;
-        const bool data_present=data->present;
-        if(data_present){present=true;present_end=data->present_end;present_end_valid=true;}
-        commit_data(interval,group,*data,present);
+        const DataObservation* decoded=&*data;
+        std::optional<DataObservation> echo_decoded;
+        if(echo_data_bank) {
+            echo_decoded=score_echo_data(first_symbol,past_symbol,burst_bytes+sizeof(data));
+            if(!echo_decoded) {
+                ambiguous=true;
+                echo_decoded=empty_data(interval,first_symbol+group_off_symbols+sync_on_symbols,past_symbol);
+            }
+            decoded=&*echo_decoded;
+            state.symbols+=decoded->symbols;
+            display_echo_data(*decoded);
+        }
+        const bool data_present=data->present||decoded->present;
+        if(data_present) {
+            present=true;present_end=std::max({present_end,data->present_end,decoded->present_end});present_end_valid=true;
+        }
+        commit_data(interval,group,*decoded,present);
         const auto scored_first=std::max<std::uint64_t>(static_cast<std::uint64_t>(std::max<std::int64_t>(0,first)),quiet_eligible.value_or(0));
         if(present) {if(present_end_valid)mark_present(present_end);}
         else if(scored_first<static_cast<std::uint64_t>(past)) {
@@ -1504,7 +1750,7 @@ struct Receiver::Impl {
                 ++quiet_diagnostics.exact_zero_units;
                 quiet_diagnostics.longest_ledger_ticks=std::max(quiet_diagnostics.longest_ledger_ticks,quiet.elapsed_input_ticks());
                 measure_workspace(burst_bytes+observed.capacity()*sizeof(C));
-            } else if(ambiguous||departure||!actual)interrupt_quiet();
+            } else if(ambiguous||!actual)interrupt_quiet();
             else {
                 begin_episode(scored_first);
                 if(episode) {
@@ -1567,8 +1813,9 @@ struct Receiver::Impl {
         if(!state.acquired)acquire();
         if(state.acquired)while(!stop.stop_requested()&&!state.physical_complete) {
             const auto previous_group=group,previous_interval=interval;
+            const auto previous_delay=compatibility.delay_ms;
             process_group();
-            if(group==previous_group&&interval==previous_interval)break;
+            if(group==previous_group&&interval==previous_interval&&compatibility.delay_ms==previous_delay)break;
         }
         std::uint64_t keep=received>8ULL*profile.sample_rate?received-8ULL*profile.sample_rate:0;
         if(state.acquired) {
@@ -1581,7 +1828,12 @@ struct Receiver::Impl {
                     const auto predicted=detail::fsk_timing_predict(*timing_interval,
                         symbol_tick(profile.sample_rate,group_symbol()),compatibility.clock_ppm);
                     if(predicted.qualified) {
-                        const auto lower=std::floor(predicted.interval.lo)-compatibility.transmit_boundary_samples-1;
+                        // Preserve the extra leading support of a pending
+                        // echo retry for this uncommitted group only.
+                        const auto delay=echo_quiet_geometry?echo_quiet_geometry->delay_ms:
+                            echo_recovery_geometry?echo_recovery_geometry->delay_ms:0.;
+                        const auto extra=std::ceil(delay*.001L*profile.sample_rate);
+                        const auto lower=std::floor(predicted.interval.lo)-extra-compatibility.transmit_boundary_samples-1;
                         const auto earliest=lower>0&&lower<=std::numeric_limits<std::uint64_t>::max()?
                             static_cast<std::uint64_t>(lower):0;
                         keep=std::min(keep,earliest);

@@ -14,9 +14,9 @@ for the current simulation and bounds checks.
 This guide preserves historical IC-7100 QAM/SSB investigations. Its former
 high-rate HF/EME spread rows and sparse/two-path passes do not qualify the
 current receiver. Every nonzero expected or injected delay/Doppler spread
-is diffuse. The narrow [tracked SSB QPSK profile](fast-snr-presets.md#current-diffuse-channel-rule)
-uses local pilots and fixed bounds. Faster coherent radio waveforms require
-zero spread.
+is diffuse. The narrow [tracked SSB QAM profiles](fast-snr-presets.md#current-diffuse-channel-rule)
+use local pilots and fixed bounds. Their Auto choices are QPSK from 20 dB and
+16-QAM from 26 dB. Faster symbol rates require zero spread.
 The [selective-AM diagnostics](channel-models.md) apply to explicit tests of
 the selected waveform. They provide no additional receiver qualification.
 

@@ -453,3 +453,237 @@ table, communication result or operating qualification follows from it. The
 source, derivations and references remain retained research; the earlier
 forecast and all its recorded scientific values remain intact. No further
 refinement or execution is planned under this stopped assignment.
+
+## Dominant-path acoustic timing and weaker reflections
+
+The retained diffuse limits concern unknown distributed path energy. A
+stationary dominant path and one weaker reflection provide a different
+discriminator for a receiver fault. With normalized direct amplitude and
+reflection amplitude `a < 1`, a settled tone at frequency `f` has complex
+gain `1 + a exp(-i 2π f τ)`. Its squared magnitude is at least `(1-a)^2`
+for every phase. At `a = 0.45` the bound is −5.19 dB. A 5 ms reflection
+overlaps the previous symbol for about 16% of a 32 ms symbol, before other
+timing uncertainty and converter support are charged. This bound does not
+apply to multiple reflections by limiting each one individually. Their
+combined amplitude can cancel the direct path on particular tones.
+
+In an ideal full-symbol complex projection at exact timing and tone spacing
+`1/T`, an orthogonal wrong bucket gets at most `2aτ/T` in amplitude from the
+two delayed symbol segments. The current segment's cross-tone integral is
+the negative of the omitted edge integral, and the previous segment spans
+only the edge. The correct bucket is at least `1-a`, since the delayed
+signal has amplitude `a` throughout the window. For `T=32 ms` and `a=0.45`
+these loose bounds give wanted-to-competing power ratios of at least 15.3
+at 5 ms or 3.8 at 10 ms under the idealized assumptions. The physical finite
+window includes ramps, filters, clock and spectral uncertainty, so these
+ratios do not replace its admission certificate.
+
+With the current four-tone format and a strong direct path, a 10 ms, 0.45
+amplitude delayed copy reproduced the first-cycle Reed–Solomon failure at
+44.1 kHz native input and −75 ppm with zero added noise. With declared
+delay None, the estimator treated energy from the echo at the left of the
+OFF gap as impossible in every timing cell. The first cycle then contained
+2048 neutral log-likelihood values. A matched direct path completed. In a
+separate 3 dB broadband-noise control, a blanket 3 ms guard resulted in
+1504–1632 neutral values even without an echo. A longer guard alone can
+resolve the contradiction and simultaneously remove the timing information
+needed to keep the clock qualified. These are deterministic diagnoses of
+the estimator, with no inferred frequency of either outcome in a room.
+
+The design distinction is between positive public timing evidence and
+absence. The former can use the known ON word and the maximizing path,
+subject to the timing and DATA geometry bounds. The latter must still
+charge causal delayed support and score physical quiet from independently
+qualified input. [Schmidt et al. (2024)](https://ace.czasopisma.pan.pl/Content/133211/PDF/11-4763-J.Schmidt-sk-new.pdf)
+observed that guard intervals make energy detection robust to a displaced
+analysis window in shallow-water MFSK. In a different in-motion towing-tank
+geometry, known pilots gave lower BER than alternative timing and Doppler
+probes. Neither experiment qualifies indoor delay, a particular score
+threshold, or the Fast receiver's physical quiet policy. [Czapiewska et al. (2024)](https://doi.org/10.1109/ACCESS.2024.3385441)
+
+The raw 44.1/48 kHz four-tone model at 100 ppm retained timing radius about
+2.02 ms with the normal DATA pair margin at 10 ms of causal support. A
+strong-signal OFF fit could still retain radius 2.437 ms. Shortening the
+prospective timing reserve did not change that observed radius. In the
+covering construction, let `E` be the DATA radius in samples, let `δ` be
+the maximum clock motion from the group midpoint to either end, and take
+midpoints of equal pieces of the measured interval of width at most
+`2(E−δ−1)`. Rounding those midpoints to input ticks still places one aperture
+within its certified radius of the physical trajectory. Every other
+aperture can only veto or lower a signed bit decision. The wider projection
+retains wanted energy for physical OFF and presence scoring even when it
+has insufficient pairwise separation for DATA. It uses the actual
+fixed-window quiet statistic and the full causal guard. The independent
+DATA bank can add presence vetoes. [Integrated validation](../../docs/validation.md#fast-acoustic-fsk-echo-recovery).
+
+At 22 ms of full causal support, a near-best-case calculation reserved one
+native sample of epoch error and charged no elapsed clock holdover to the
+DATA aperture. Native 44.1 and 48 kHz 2-FSK retained fully settled cores of
+only 4.65 and 4.58 ms. The wanted bound was 0.991 and the competing bound
+was 0.759 and 0.766, respectively, failing the required wanted-to-competing
+ratio of 3. At the same inputs four-tone competing bounds exceeded 0.94.
+In an ideal rectangular core of duration `T_c`, normalized adjacent-tone
+coupling is `sinc²(Δf T_c)` with `sinc(x) = sin(πx)/(πx)`. Increasing
+spacing improves discrimination for an available core. At 4.58 ms even
+the ideal 3:1 comparison would need about 120 Hz spacing and remains
+conditional on having those samples after timing and delay guards. A
+native static aperture calculation kept 31.25 baud and screened wider
+two-tone spacings at 22 ms with 100 ppm clock difference, 0.5°/√s phase
+diffusion and both raw input rates. At 125 Hz the DATA projection passed
+with one sample of epoch error (roughly 0.02 ms) and failed at 0.52 ms.
+At 250 Hz it passed at 1.02 ms (`R≈.975, C≤.205`) and failed at 1.52 ms
+(`C≥.565`). The independent wanted-energy check for the quiet aperture
+passed at these test points for all three spacings. The wider spacings
+improve isolation within the existing symbol. Actual tracking precision,
+physical completion, supported frequency ranges and reception would require
+separate qualification with the wider tones.
+
+The 250 Hz same-baud native comparison used the matched 22 ms reflection at
+45% of direct voltage, 48 kHz raw input, −75 ppm clock and 0.004 RMS noise.
+The standard symmetric echo retry widened the interval beyond its
+two-symbol OFF search. Limiting the acquisition expansion to earlier
+arrivals, as the declared-delay acquisition already does, let the current
+OFF evidence retain 242 cells across 5.042 ms. The timing radius at the end
+of the first group was 2.621 ms. The widest certified single quiet aperture
+had 2.221 ms radius, with only 10 raw samples left. Even a zero-length core
+would allow at most about 2.29 ms before charging further clock drift.
+
+A guarded-sync variant kept the DATA calculation running independently of
+that quiet failure. At most three DATA apertures covered each group. The
+matched burst scored all 2,048 coded bit signs exactly. Timing radius during
+DATA stayed at 2.600–2.621 ms and later reached 4.617 ms without a new
+timing observation. A 44.1 kHz/+75 ppm holdout scored the same 2,048 signs
+exactly and retained a 2.573–2.595 ms active radius. The larger measured
+single-core consume time across both cases was 0.078 s, and the maximum
+after lock was 0.006 s. There was no modeled backlog. Charged workspace was
+under 39 MB. Neither run released a file. A future multiple-center quiet
+calculation would have to cover the full clock interval, pass the absence
+test at every applicable alignment, and credit only their common observed
+sample range. Overlapping successive scoring windows can preserve
+contiguous coverage. The shared OFF reference would need an independent
+physical support check and simultaneous noise calibration.
+The private DATA fixture binary had SHA-256
+`8dff9e350846cc11b5ddc8c19879a640a8db14a77b77de068c5e9f1aae53629b`.
+
+A subsequent private receiver tested the overlapping construction. Each
+two-group observation froze the timing family and referenced eight earlier,
+disjoint cores in the common physical OFF interval. The raw-power alarm
+used eight-millisecond cores, so it kept the existing bound on reference
+departures per hour. The matched tone and rank statistics used the same
+approximately 2.6 ms projection shape in the reference and the observation.
+Every covered alignment had to score absence. Each accepted pair appended
+only new contiguous samples within the definitely observed intersection and
+after the full echo guard.
+
+The matched 22 ms, 45%-voltage echo controls passed at 48 kHz/−75 ppm and
+44.1 kHz/+75 ppm with 0.004 RMS white noise. In two matched variants the
+source transmitted through a 10.752 s fade from −20 to −27 dB and then
+returned to the original level. All four runs recovered the 2,048 coded
+signs exactly and delivered the exact authenticated file. Physical
+completion occurred 7.143 s after the last echo with the noise still
+present. Each used at most four quiet apertures and five overlapping
+suffix appends. Across one-core runs, the maximum consume call was 0.082 s
+and the maximum after lock was 0.009 s. There was no modeled backlog and
+charged workspace stayed below 39 MB. These are tests of the private
+250 Hz two-tone geometry and the stationary reflection and fade model.
+A separate 48 kHz/−75 ppm replay with the same fade recovered 384 exact
+authenticated bytes in 13 intervals and 1,664 positive DATA groups. It
+processed 1,539.22 s of input with no erasures, wrong signs or stale timing,
+and scored completion 7.143 s after the final echo. The private overlapping
+fixture binary had SHA-256
+`28eb93a6177d36d38fd8fa3e4813399028dd983e1058c0c2f3cdc0be1c0d71f9`.
+
+Two further native cases used independent, zero-mean Gaussian rays with
+equal mean power, 0 and 22 ms path delays, and 0.5 Hz Doppler width at
+48 kHz/−75 ppm and 0.004 RMS white noise. The ordinary explicit delay and
+Doppler declaration failed preflight because its acquisition guards left
+no observation core. A private nominal zero-delay acquisition admitted
+the Doppler width and carried it through the 22 ms DATA and quiet projection
+certificates. Seed 72317 recovered the exact authenticated file, with one
+neutral LLR and no wrong signs, and completed 7.143 s after the tail. Seed
+71101 never acquired and released no file. All projections admitting at the
+declared Doppler width is insufficient while startup can miss a diffuse
+arrival. These two exploratory cases support continued research into
+acquisition and do not qualify a new operating profile. The diffuse
+fixture binary had SHA-256
+`905817dd6df320ae0edc0634247704843cf749ad1b8a21b36eb5f7f4f9ae7a80`.
+
+[Lidström (2024)](https://doi.org/10.1121/10.0025130) measured joint
+time/Doppler synchronization and noncoherent decoding in replayed and real
+shallow-water channels. Its hypothesis tree and signals differ from this
+bounded, already-acquired Fast calendar. For the separate presence problem,
+the adaptive-subspace constructions of [Orlando, Ricci and Scharf (2021)](https://arxiv.org/abs/2107.02235)
+explicitly model signal-free secondary data and a shared covariance shape.
+Reusing a common OFF reference across timing apertures therefore needs a
+model for covariance and simultaneous decisions. It cannot be justified as
+independent new evidence at every aperture.
+
+More alignments cannot improve an aperture's frequency separation. A
+deterministic long-delay nuisance experiment with an independently supplied
+5.5% aggregate delayed-voltage limit worked on a 10 ms discriminator, but
+the received public word alone supplies no such channel bound. That oracle
+experiment therefore established a possible alternative for an independently
+measured model and no additional operating envelope.
+
+Doubling the symbol duration to 64 ms is a separate candidate for long
+delay support. A finite-window calculation used the same 31.25/62.5 Hz
+tone spacings, raw 44.1/48 kHz hardware, 100 ppm nominal clock difference,
+0.5°/√s declared phase diffusion, 22 ms causal support, and the existing
+0.4 ms ramp and converter envelopes. At an aperture radius of about
+12.02 ms, the 64 ms symbol leaves a 12.58–12.65 ms settled core. Four-tone
+`R≈.987, C≤.610` and two-tone `R≈.987, C≤.072` both pass DATA geometry.
+At an aperture radius of about 14.02 ms, the settled core shrinks to
+8.58–8.64 ms. Four-tone `C≈.79` and two-tone `C=.346–.351` miss their
+ordinary pairwise gates. This motivates separate timing and DATA apertures
+if a slower profile is qualified. A different wire symbol clock needs an
+explicit peer identity, generalized sample and synchronization calendars,
+and fresh physical completion and work measurements.
+
+A private native counterfactual used 15.625 symbols/s at the existing
+62.5 Hz two-tone spacing, a 40 s settling tone, 0.4 ms ramps and separate
+22 ms DATA and quiet apertures. It recovered exact authenticated bytes over
+a 229.376 s coded interval with a 45%-voltage 22 ms echo and RMS broadband
+noise of 0.0002. The native 44.1 kHz/−75 ppm and 48 kHz/+75 ppm captures
+each confirmed about 7.146 s of physical quiet after the last echo. In the
+latter, 12 groups continued under attenuated gain for 21.502 s and resumed
+at the original level. All 12 retained public sync and DATA presence with
+zero payload erasures. The matched RAW 48 kHz/−75 ppm run at RMS noise
+0.004 also recovered exact authenticated bytes with zero erasures and
+scored 7.146 s after the echo. One physical core spent at most 0.086 s in
+one call and 0.009 s after acquisition, with no modeled input backlog and
+less than 39.31 MB of charged receiver workspace. These cases establish
+feasibility under their private 64 ms wire identity. The user selected
+the 31.25-baud operating modes for this revision.
+
+Other acoustic geometries can have significantly longer tails or a delayed
+arrival stronger than the earliest one. Shi et al.'s 18 kHz-class corridor
+measurements contain both effects, including significant path spans near
+50–94 ms. The different carrier and space limit transfer of their measured
+numbers to the modem. [Shi et al. (2023)](https://personalpages.surrey.ac.uk/w.wang/papers/Shi%20et%20al_PhysicalCommunication_2023.pdf).
+
+## Valid-symbol absence under changing noise power
+
+Native 4-FSK finished with a steady broadband postamble still present at
+nominal receive carrier power. An abrupt step needed an OFF-reference
+rebuild and increased measured completion time in the matched echo replay.
+In a different replay, continuing above-floor FSK through a 10.75 s gain
+fade retained positive structured activity and finished only after the true
+end. Power envelopes alone are ambiguous. Independent broadband noise gated
+to the public ON times produced high absolute DATA projection scores and
+blocked completion, even without an encoded word. [Native completion checks](../../docs/validation.md#acoustic-fsk-completion-in-noise-and-during-a-fade).
+
+For a known orthogonal projection `P` of rank `r` over `N` real samples,
+`||P y||² / ||y||²` has distribution `Beta(r/2, (N−r)/2)` under fixed
+spherical Gaussian noise. The ratio is invariant to a common local scale.
+For a deterministic present tone, the numerator and complementary projected
+energies divided by noise variance are independent noncentral chi-squares.
+A physical wanted-energy bound supplies the lower bound on the numerator
+noncentrality and the corresponding upper bound on the leaked signal in the
+complement. A receiver can consider both a positive test and a lower-tail
+exclusion test at a supported local signal level, with an indeterminate
+region between them. This avoids equating a failed positive test with
+absence. All configured timing cells, expected sync positions and possible
+DATA tones need to be counted. Correlated noise or gain changes within a
+window need measured covariance bounds or a separate applicable model.
+A fade that removes observability at the local signal level limits any
+finite-sample completion test. [Scharf and Friedlander (1994)](https://mountainscholar.org/items/06a68de8-560b-47ac-93a8-c9839b17aab3).
