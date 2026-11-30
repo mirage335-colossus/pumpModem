@@ -262,7 +262,8 @@ struct Controller::Impl {
             const auto tones=std::to_string(mode.tones);
             const auto spacing=number(mode.spacing_hz,2);
             f(F::fast_constellation).options.push_back({std::string(mode.id),
-                tones+"-FSK · "+spacing+" Hz spacing · 6.25 baud"});
+                tones+"-FSK · "+spacing+" Hz spacing · "+
+                number(mode.symbol_rate,2)+" symbols/s"});
         }
     }
     void sync_profile_fields() {
@@ -1248,7 +1249,6 @@ void Controller::select(F field,std::string id) {
             else {
                 if(candidate.modulation==fast::ModulationFamily::fsk)candidate=fast::profile(candidate.channel);
                 candidate.modulation=fast::ModulationFamily::qam;
-                candidate.fsk_tones=4;candidate.fsk_spacing_hz=6.25;
                 candidate.constellation=static_cast<unsigned>(std::stoul(id));
             }
             p.commit_profile(std::move(candidate));p.make_manual();p.sync_rate_options();

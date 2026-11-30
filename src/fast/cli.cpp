@@ -40,9 +40,9 @@ Matching local settings (no negotiation or received lengths):
                                     Assumed, not measured or negotiated. Explicit options override.
   --qam 4|16|64|256|1024|4096|16384|65536|262144|1048576|4194304
                                     Cable default 4194304-QAM, LDPC 8/9
-  --fsk-mode ID                     Select a fixed 6.25-baud catalog waveform:
-                                    256/64/16/4-6.25spacing_6.25rate-FSK or
-                                    64/16/4-62.5spacing_6.25rate-FSK
+  --fsk-mode ID                     Select a supported 31.25-symbol/s waveform:
+                                    4-31.25spacing_31.25rate-FSK or
+                                    2-62.5spacing_31.25rate-FSK
                                     Conflicts with --qam/--apsk/--expected-snr; capacity only
   --apsk 4|16|64|256                 Select classic format; default 256 (classic wire)
   --code-rate 1/2|2/3|3/4|7/8|7/9|8/9|9/10   Capacity supports 1/2, 2/3, 3/4, 7/9, 8/9, 9/10 LDPC

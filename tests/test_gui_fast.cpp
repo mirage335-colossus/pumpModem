@@ -284,16 +284,11 @@ void fast_fsk_catalog_ui() {
     // numeric Auto assumptions have their own supported-C/N0 admission check.
     controller.select(F::fast_expected_snr,"manual");
     check(std::string_view(control(F::fast_constellation).label)=="Modulation / QAM"&&
-          std::string_view(control(F::fast_constellation).help).find("seven fixed 6.25-baud FSK catalog modes")!=std::string_view::npos,
+          std::string_view(control(F::fast_constellation).help).find("two supported FSK modes")!=std::string_view::npos,
         "Fast UI did not label and explain the shared QAM/FSK selector");
     const std::array expected{
-        std::pair{"256-6.25spacing_6.25rate-FSK",256U},
-        std::pair{"64-6.25spacing_6.25rate-FSK",64U},
-        std::pair{"16-6.25spacing_6.25rate-FSK",16U},
-        std::pair{"4-6.25spacing_6.25rate-FSK",4U},
-        std::pair{"64-62.5spacing_6.25rate-FSK",64U},
-        std::pair{"16-62.5spacing_6.25rate-FSK",16U},
-        std::pair{"4-62.5spacing_6.25rate-FSK",4U},
+        std::pair{"4-31.25spacing_31.25rate-FSK",4U},
+        std::pair{"2-62.5spacing_31.25rate-FSK",2U},
     };
     for(const auto& [id,tones]:expected) {
         const auto& modulation=controller.field(F::fast_constellation);
@@ -301,7 +296,7 @@ void fast_fsk_catalog_ui() {
             return item.id==id;
         });
         check(option!=modulation.options.end()&&option->label.find(std::to_string(tones)+"-FSK")!=std::string::npos&&
-              option->label.find("6.25 baud")!=std::string::npos,
+              option->label.find("31.25 symbols/s")!=std::string::npos,
             "Fast Modulation / QAM control omitted an explicit fixed FSK catalog choice");
         controller.select(F::fast_constellation,id);
         check(controller.field(F::fast_constellation).selected==id&&
@@ -309,8 +304,8 @@ void fast_fsk_catalog_ui() {
             "Fast FSK selection did not resolve to a family-aware waveform detail");
         const auto& rate_options=controller.field(F::fast_symbol_rate).options;
         const auto automatic=std::find_if(rate_options.begin(),rate_options.end(),[](const auto& item){return item.id=="auto";});
-        const auto fixed=std::find_if(rate_options.begin(),rate_options.end(),[](const auto& item){return item.id=="fsk:6.25";});
-        check(automatic!=rate_options.end()&&automatic->label.find("6.25")!=std::string::npos&&fixed!=rate_options.end(),
+        const auto fixed=std::find_if(rate_options.begin(),rate_options.end(),[](const auto& item){return item.id=="fsk:31.25";});
+        check(automatic!=rate_options.end()&&automatic->label.find("31.25")!=std::string::npos&&fixed!=rate_options.end(),
             "Fast Auto symbol rate did not reflect the selected FSK profile");
         check(controller.field(F::fast_coding).options.size()==1&&
               controller.field(F::fast_depth).options.size()==1,
@@ -327,16 +322,16 @@ void fast_fsk_catalog_ui() {
     low_snr.select(F::fast_sim_spread,"none");
     low_snr.select(F::fast_sim_selective,"off");
     low_snr.select(F::fast_expected_snr,"-20");
-    low_snr.select(F::fast_constellation,"4-6.25spacing_6.25rate-FSK");
-    check(low_snr.field(F::fast_constellation).selected!="4-6.25spacing_6.25rate-FSK"&&
+    low_snr.select(F::fast_constellation,"4-31.25spacing_31.25rate-FSK");
+    check(low_snr.field(F::fast_constellation).selected!="4-31.25spacing_31.25rate-FSK"&&
           low_snr.field(F::fast_status).text.find("supported service C/N0 floor")!=std::string::npos,
         "Explicit FSK selection ignored a configured SNR below the shared C/N0 support floor");
     low_snr.close();
 
     fast_ui::Controller supported_snr([] {return false;});
     supported_snr.select(F::fast_profile,"ssb");
-    supported_snr.select(F::fast_constellation,"4-6.25spacing_6.25rate-FSK");
-    check(supported_snr.field(F::fast_constellation).selected=="4-6.25spacing_6.25rate-FSK"&&
+    supported_snr.select(F::fast_constellation,"4-31.25spacing_31.25rate-FSK");
+    check(supported_snr.field(F::fast_constellation).selected=="4-31.25spacing_31.25rate-FSK"&&
           supported_snr.field(F::fast_expected_snr).selected=="manual",
         "An admitted manual FSK choice did not preserve unknown SNR as Manual");
     supported_snr.close();
@@ -360,7 +355,7 @@ void fast_fsk_loopback_preflight() {
     unsigned acquisitions=0;
     fast_ui::Controller controller([&]{++acquisitions;return false;});
     controller.select(F::fast_profile,"wire");
-    controller.select(F::fast_constellation,"4-6.25spacing_6.25rate-FSK");
+    controller.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
     controller.select(F::fast_source,"file");
     controller.edit(F::fast_file,path.string());
     controller.select(F::fast_simulation,"loopback");
@@ -382,7 +377,7 @@ void fast_fsk_loopback_preflight() {
     unsigned small_acquisitions=0;
     fast_ui::Controller small([&]{++small_acquisitions;return false;});
     small.select(F::fast_profile,"wire");
-    small.select(F::fast_constellation,"4-6.25spacing_6.25rate-FSK");
+    small.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
     small.edit(F::fast_text,"fox");
     small.select(F::fast_simulation,"loopback");
     small.activate(C::fast_transmit);
@@ -411,7 +406,7 @@ void fast_fsk_loopback_preflight() {
     unsigned cancelled_acquisitions=0;
     fast_ui::Controller cancelled([&]{++cancelled_acquisitions;return false;});
     cancelled.select(F::fast_profile,"wire");
-    cancelled.select(F::fast_constellation,"4-6.25spacing_6.25rate-FSK");
+    cancelled.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
     cancelled.select(F::fast_source,"file");cancelled.edit(F::fast_file,cancel_path.string());
     cancelled.select(F::fast_simulation,"loopback");cancelled.activate(C::fast_transmit);
     cancelled.poll();
@@ -682,7 +677,7 @@ void snr_and_symbol_rate_controls() {
         controller.field(F::fast_coding).options[0].label=="LDPC 1/2"&&
         controller.field(F::fast_depth).options.size()==16&&
         qam_catalog_count(controller.field(F::fast_constellation))==1&&
-        fsk_catalog_count(controller.field(F::fast_constellation))==7,
+        fsk_catalog_count(controller.field(F::fast_constellation))==2,
         "Weak short profile did not expose its small LDPC coding geometry");
     controller.select(F::fast_coding,"half");
     check(controller.field(F::fast_coding).selected=="half"&&
@@ -789,7 +784,7 @@ void presentation_and_retention() {
     check(profiles.size()==5&&profiles[0].id=="wire"&&profiles[1].id=="ssb"&&
         profiles[2].id=="fm"&&profiles[3].id=="acoustic"&&profiles[4].id=="acoustic-short"&&
           profiles[4].label=="Speakers / mic · short"&&
-          qam_catalog_count(app.field(F::fast_constellation))==1&&fsk_catalog_count(app.field(F::fast_constellation))==7,
+          qam_catalog_count(app.field(F::fast_constellation))==1&&fsk_catalog_count(app.field(F::fast_constellation))==2,
           "Fast channel/constellation selections are incomplete");
     check(!app.field(F::fast_encryption).checked&&app.enabled(C::fast_listen)&&!app.enabled(C::fast_transmit),"Fast defaults must allow plain reception and require nonempty transmit text");
     check(!app.field(F::fast_key).enabled&&!app.enabled(C::fast_open_key)&&!app.enabled(C::fast_generate_key),"Plain mode retained active key controls");

@@ -54,7 +54,7 @@ std::uint64_t hash_bytes(std::span<const std::uint8_t> bytes) {
 }
 fast::Profile wire_profile() {
     auto p=fast::capacity_profile(fast::Channel::acoustic_short);
-    fast::apply_fsk_mode(p,fast::fsk_modes()[6].id);
+    fast::apply_fsk_mode(p,fast::fsk_modes()[1].id);
     p.sample_rate=48000;p.amplitude=.001;
     fast::validate(p);fast::validate_receiver_assumptions(p,fast::ChannelAssumptions{});
     return p;

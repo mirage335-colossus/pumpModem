@@ -12,7 +12,7 @@ physical interval. The first-source integrity accounting is recorded in the
 
 ## Current diffuse-channel rule and qualification status
 
-The 6.25-baud FSK family is the required path for configurations with declared
+The 31.25-baud FSK modes are the required path for configurations with declared
 Doppler/delay spread, subject to a shared physical compatibility calculation.
 All nonzero declared or injected spread is considered diffuse. Existing
 high-rate QAM and OFDM spread trials documented below are historical
@@ -20,12 +20,15 @@ experiments; their successes against particular Gaussian/two-ray fixtures do
 not qualify or permit QAM/OFDM with nonzero spread now. Tests that inject spread
 without declaring it are also invalid.
 
-The required catalog is 256/64/16/4 tones at 6.25 Hz spacing plus 64/16/4 tones
-at 62.5 Hz spacing, all at 6.25 baud. The 64-tone wider-spaced bank cannot fit
-the 2.4 kHz SSB profile. The shared finite-window calculation and native FSK
-receiver are implemented. All seven modes pass clean fixed-interval roundtrips
-through both native receiver APIs under the four-OFF schedule, including
-EOF-without-completion and completion only after observed quiet. Three strict
+The supported catalog contains `4-31.25spacing_31.25rate-FSK` and
+`2-62.5spacing_31.25rate-FSK`. Both use 31.25 symbols/s, giving 32 ms per
+symbol. The narrower catalog reflects processing cost and coherent-SNR
+tradeoffs of the other geometries. The shared finite-window calculation and
+native FSK receiver are implemented. Historical tests passed clean
+fixed-interval roundtrips for all seven former modes through both native
+receiver APIs under the four-OFF schedule, including EOF-without-completion
+and completion only after observed quiet. Those results do not qualify the
+current modes. Three strict
 clean timing cases pass at 0/17/1 samples against the 31-sample component
 bound; source-codec public/keyed cases also pass. Seed-461 stationary,
 interior white/colored and terminal-noise-rise controls complete on actual
@@ -47,12 +50,19 @@ single 3.41049-second elapsed time is not a throughput comparison. Separate
 zero-spread −10 dB white/None public-codec intervals pass for four-wide seed
 503 and 16-wide seed 509. Point-origin budget checks do not yet establish
 interval containment. These are additional clean/no-spread cases only.
-current calendar uses four OFF, eight sync and up to sixteen DATA symbols per
-group, with expected fixed-interval counts 448/606/896/1792 and nominal
-throughput 25/28 of the former schedule. One quarantined group plus two
-reference and two quiet groups takes 22.4 s; the 24.96 s anchor leaves 7.04 s
-inside the unchanged 32 s physical guard. Alarm dimensions are N=3220 normally
-and N=5004 for M=64. Read the
+The four-OFF calendar uses four OFF, eight sync and up to sixteen DATA symbols
+per group. At 31.25 symbols/s, the fixed interval contains 1,792 symbols
+(57.344 s) for four tones and 3,584 symbols (114.688 s) for two tones. The
+18-symbol preamble adds 0.576 s. These are calculated schedule durations, not
+measured airtime. Physical completion still requires six seconds of scored
+quiet. The current tail budget reserves one quarantine group, two OFF-reference
+rebuild groups and four two-group quiet scoring units. At 0.896 s per group this
+is 9.856 s before clock/support guards, roughly 10 s total. This is a calculated
+budget, not a measured completion time. Former throughput, quarantine, anchor
+and alarm figures below describe the earlier rate and geometries. Updated
+physical-completion timing and service qualification for the current modes
+remain separate checks.
+Read the
 [diffuse-FSK research record](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md)
 for the assumptions, literature and scope limits.
 
@@ -173,9 +183,9 @@ received power and flat noise density. The local preset jointly selects
 constellation, coding and symbol rate; it does not adjust transmit power in
 response to measured link conditions. The historical QAM Auto profiles and receiver paths described in this document
 are not valid choices under any nonzero declared or injected spread. Their
-prior baud and impairment bounds do not qualify diffuse reception. The required
-6.25-baud FSK detector has clean fixed-interval synchronization and physical
-completion controls under the four-OFF calendar. The strict clean and matched
+prior baud and impairment bounds do not qualify diffuse reception. Earlier
+6.25-symbol/s FSK modes passed clean fixed-interval synchronization and
+physical-completion controls under the four-OFF calendar. The strict clean and matched
 union-window timing checks report errors 0/17/1 samples, each below the
 31-sample component bound. A separate noisy-prefix 16-wide test first failed
 at 343 samples and now passes at 17 after the matched repair. See the

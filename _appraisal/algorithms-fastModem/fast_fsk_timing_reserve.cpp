@@ -244,6 +244,8 @@ void run(std::size_t index,std::span<const std::size_t> selected) {
 } // namespace
 
 int main(int argc,char** argv) try {
+    if(fsk_modes().size()!=7)
+        throw std::runtime_error("The historical seven-mode Fast FSK timing appraisal requires revision b64fb966");
     std::optional<std::size_t> selected_case=7,selected_reserve;
     for(int i=1;i<argc;++i) {
         const std::string_view argument(argv[i]);

@@ -516,7 +516,7 @@ configure its dedicated build tree or build a selected target:
 
 ```sh
 ./_appraisal/algorithms-fastModem/build.sh configure
-./_appraisal/algorithms-fastModem/build.sh build test_fast_fsk_compatibility
+./_appraisal/algorithms-fastModem/build.sh build test_fast_resampler_certificate
 ```
 
 Set `FAST_APPRAISAL_BUILD_DIR` to select another dedicated output directory.
@@ -527,6 +527,12 @@ The FSK compatibility matrix is a research appraisal, not a routine CTest case.
 Build and run it only after an explicit request. Former appraisal CTest checks
 can be selected after building their target, for example with
 `ctest --test-dir build/fast-appraisal -R '^fast_fsk_timing_interval$'`.
+The former `test_fast_fsk_compatibility` matrix and related probes describe the
+seven-mode, 6.25-symbol/s catalog. To reproduce that historical matrix, use its
+original catalogue revision, `b64fb966`. Its mode results do not qualify the
+current two-mode, 31.25-symbol/s catalog. Use current native contract tests for
+current-mode checks; do not interpret a historical matrix failure against the
+reduced catalog as a current-waveform failure.
 Performance testing for Doppler/delay spread, selective AM, modulation versus
 spread, or high-fidelity channel qualification also requires an explicit user
 request.

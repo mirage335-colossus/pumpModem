@@ -47,7 +47,7 @@ struct Profile {
     // retain their historical meaning.
     ModulationFamily modulation=ModulationFamily::qam;
     unsigned fsk_tones=4;
-    double fsk_spacing_hz=6.25;
+    double fsk_spacing_hz=31.25;
     // Local minimum host audio rate for FSK discovery; zero uses automatic minimum.
     // It is not peer waveform geometry and never enters profile_id().
     std::uint32_t fsk_minimum_hardware_rate=0;
@@ -56,8 +56,9 @@ struct FskMode {
     std::string_view id;
     unsigned tones;
     double spacing_hz;
+    double symbol_rate;
 };
-const std::array<FskMode,7>& fsk_modes() noexcept;
+const std::array<FskMode,2>& fsk_modes() noexcept;
 FskMode parse_fsk_mode(std::string_view id);
 void apply_fsk_mode(Profile& profile, std::string_view id);
 unsigned modulation_bits_per_symbol(const Profile& profile);

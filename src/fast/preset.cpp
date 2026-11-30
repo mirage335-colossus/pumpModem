@@ -311,13 +311,8 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
             "Both ends must use the same waveform settings; the local input format is certified separately."};
         double lowest_noise_snr=std::numeric_limits<double>::infinity();
         std::string physical_reason;
-        auto modes=fsk_modes();
-        // Every mode has the same baud rate. Check higher bit rates first,
-        // with the tighter spacing winning ties as in the ordinary selector.
-        std::sort(modes.begin(),modes.end(),[](const auto& a,const auto& b) {
-            return a.tones!=b.tones?a.tones>b.tones:a.spacing_hz<b.spacing_hz;
-        });
-        for(const auto& mode:modes) {
+        // The fixed-rate catalog lists the higher bit rate first.
+        for(const auto& mode:fsk_modes()) {
             auto candidate=profile(c);
             apply_fsk_mode(candidate,mode.id);
             try {
@@ -375,14 +370,16 @@ Profile normalize_ssb_frame_size(Profile p) noexcept {
 }
 std::string symbol_rate_option_id(const Profile& p) {
     validate(p);
-    if(p.modulation==ModulationFamily::fsk)return "fsk:6.25";
+    if(p.modulation==ModulationFamily::fsk)return "fsk:"+number(p.symbol_rate);
     return p.acoustic_ofdm?"ofdm:"+std::to_string(p.ofdm_fft_size):
         "sc:"+number(p.symbol_rate,std::numeric_limits<double>::max_digits10);
 }
 std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
     validate(p);
-    if(p.modulation==ModulationFamily::fsk)
-        return {{"auto","Auto · 6.25 symbols/s"},{"fsk:6.25","6.25 symbols/s"}};
+    if(p.modulation==ModulationFamily::fsk) {
+        const auto label=number(p.symbol_rate)+" symbols/s";
+        return {{"auto","Auto · "+label},{symbol_rate_option_id(p),label}};
+    }
     const auto current_baud=p.acoustic_ofdm?double(p.sample_rate)/(p.ofdm_fft_size+p.ofdm_prefix_samples):p.symbol_rate;
     const auto auto_label="Auto · "+number(current_baud,5)+(p.acoustic_ofdm?
         " /s/tone · "+number(1000./current_baud,5)+" ms":" symbols/s");
@@ -419,8 +416,8 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
 Profile apply_symbol_rate_option(Profile p,std::string_view id) {
     validate(p);
     if(p.modulation==ModulationFamily::fsk) {
-        if(id!="auto"&&id!="fsk:6.25")
-            throw Error("The selected Fast FSK mode has a fixed 6.25-symbol/s rate");
+        if(id!="auto"&&id!=symbol_rate_option_id(p))
+            throw Error("The selected Fast FSK mode has a fixed "+number(p.symbol_rate)+"-symbol/s rate");
         return p;
     }
     if(id=="auto") {

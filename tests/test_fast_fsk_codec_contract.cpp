@@ -39,12 +39,12 @@ std::size_t select_mode(std::string_view value) {
     std::size_t index=0;
     const auto parsed=std::from_chars(value.data(),value.data()+value.size(),index);
     if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||index>=modes.size())
-        throw Error("Mode must be a catalog ID or index 0..6");
+        throw Error("Mode must be a catalog ID or index 0..1");
     return index;
 }
 
 struct Options {
-    std::size_t mode=3; // Four tones, 6.25 Hz spacing and rate.
+    std::size_t mode=0; // Four tones at 31.25 baud and 31.25 Hz spacing.
     std::uint32_t sample_rate=48000;
     std::optional<double> noise_dbm_hz;
     std::optional<double> snr_2500_db;
@@ -83,7 +83,7 @@ Options options(int argc,char** argv) {
         else if(arg.starts_with("--seed=")) {
             const auto v=value("--seed=");const auto parsed=std::from_chars(v.data(),v.data()+v.size(),out.seed);
             if(parsed.ec!=std::errc{}||parsed.ptr!=v.data()+v.size()) throw Error("Invalid random seed");
-        } else throw Error("Options: --mode=ID|0..6 --sample-rate=Hz --noise-dbm-hz=dBm/Hz OR --snr-2500-db=dB --encrypted=public|keyed|both --delay-ms=ms --doppler-hz=Hz --selective-slow=fraction --selective-fast=fraction --seed=N (input model: unknown)");
+        } else throw Error("Options: --mode=ID|0..1 --sample-rate=Hz --noise-dbm-hz=dBm/Hz OR --snr-2500-db=dB --encrypted=public|keyed|both --delay-ms=ms --doppler-hz=Hz --selective-slow=fraction --selective-fast=fraction --seed=N (input model: unknown)");
     }
     if(out.noise_dbm_hz&&out.snr_2500_db)
         throw Error("Use either --noise-dbm-hz or --snr-2500-db, not both");
@@ -191,17 +191,15 @@ void run(const Options& option,bool encrypted) {
                 progress.timing_qualified_publications,progress.timing_unqualified_publications};
     };
     struct OriginSample {std::uint64_t observed;std::size_t completed_groups;std::int64_t origin;};
-    // Public one-interval bounds: at most64 DATA groups plus the fixed tail.
-    // This is diagnostic storage, independent of received content.
-    std::array<OriginSample,128> origin_samples{};std::size_t origin_sample_count=0;
+    // The binary mode has 128 DATA groups in one public interval. Keep
+    // bounded diagnostic space for these and all subsequent quiet groups.
+    std::array<OriginSample,256> origin_samples{};std::size_t origin_sample_count=0;
     const auto transmitted=transmission_samples(p,1);
     const auto quiet=end_silence_samples(p);
     const auto propagation_allowance=static_cast<std::uint64_t>(std::ceil(
         settings.delay_ms*.001*settings.margin*p.sample_rate));
-    // Four OFF + eight sync + up to sixteen data symbols per group makes
-    // the longest single interval 1,792 body symbols at 6.25 baud. Including
-    // the 18-symbol preamble and 22.4-second five-maximum-groups quiet tail,
-    // the one-interval audio bound is about 312.4 seconds.
+    // The longest single interval is 3,584 binary-mode symbols. This
+    // independent budget includes the public preamble and scored tail.
     const auto sample_budget=std::uint64_t{360}*p.sample_rate;
     check(transmitted+quiet<=sample_budget&&
           transmitted+quiet+propagation_allowance<=sample_budget,

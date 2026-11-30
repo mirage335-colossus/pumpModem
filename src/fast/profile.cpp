@@ -9,18 +9,13 @@ namespace datapump::fast {
 namespace {
 constexpr double radio_symbol_rate=2400/1.10, radio_carrier_hz=1500, radio_rolloff=.10;
 constexpr unsigned fm_marker_spacing=4, ssb_marker_spacing=1, ssb_pilot_spacing=16;
-constexpr std::array<FskMode,7> fsk_catalog{{
-    {"256-6.25spacing_6.25rate-FSK",256,6.25},
-    {"64-6.25spacing_6.25rate-FSK",64,6.25},
-    {"16-6.25spacing_6.25rate-FSK",16,6.25},
-    {"4-6.25spacing_6.25rate-FSK",4,6.25},
-    {"64-62.5spacing_6.25rate-FSK",64,62.5},
-    {"16-62.5spacing_6.25rate-FSK",16,62.5},
-    {"4-62.5spacing_6.25rate-FSK",4,62.5}
+constexpr std::array<FskMode,2> fsk_catalog{{
+    {"4-31.25spacing_31.25rate-FSK",4,31.25,fsk::symbol_rate},
+    {"2-62.5spacing_31.25rate-FSK",2,62.5,fsk::symbol_rate}
 }};
 }
 
-const std::array<FskMode,7>& fsk_modes() noexcept {return fsk_catalog;}
+const std::array<FskMode,2>& fsk_modes() noexcept {return fsk_catalog;}
 FskMode parse_fsk_mode(std::string_view id) {
     for(const auto& mode:fsk_catalog)if(mode.id==id)return mode;
     throw Error("Unknown Fast FSK mode");
@@ -31,7 +26,7 @@ void apply_fsk_mode(Profile& p,std::string_view id) {
     p.modulation=ModulationFamily::fsk;p.fsk_tones=mode.tones;p.fsk_spacing_hz=mode.spacing_hz;
     p.fsk_minimum_hardware_rate=0;
     p.constellation=4;p.code_rate=CodeRate::half;p.ldpc_frame_bits=1944;p.interleave_depth=1;
-    p.symbol_rate=6.25;p.robust=false;
+    p.symbol_rate=mode.symbol_rate;p.robust=false;
     p.ofdm_training_blocks=16;
     p.marker_spacing_intervals=p.channel==Channel::ssb?ssb_marker_spacing:
         p.channel==Channel::fm?fm_marker_spacing:1;
@@ -165,10 +160,11 @@ void validate(const Profile& p) {
            (p.fsk_minimum_hardware_rate<64||p.fsk_minimum_hardware_rate>120000000))
             throw Error("Fast FSK local hardware-rate hint must be zero or 64..120000000 Hz");
         const auto mode=std::find_if(fsk_catalog.begin(),fsk_catalog.end(),[&](const auto& candidate) {
-            return candidate.tones==p.fsk_tones&&candidate.spacing_hz==p.fsk_spacing_hz;
+            return candidate.tones==p.fsk_tones&&candidate.spacing_hz==p.fsk_spacing_hz&&
+                candidate.symbol_rate==p.symbol_rate;
         });
-        if(mode==fsk_catalog.end()||p.symbol_rate!=6.25)
-            throw Error("Fast FSK must use one of the fixed 6.25-symbol/s catalog modes");
+        if(mode==fsk_catalog.end())
+            throw Error("Fast FSK must use one of the fixed 31.25-symbol/s catalog modes");
         if(!p.capacity_mode||p.acoustic_ofdm||p.compact_convolutional||p.robust||p.constellation!=4||
            p.ldpc_frame_bits!=1944||p.code_rate!=CodeRate::half||p.interleave_depth!=1)
             throw Error("Fast FSK requires its fixed 1944-bit half-rate LDPC source-bootstrap format");
@@ -276,11 +272,10 @@ Bytes profile_id(const Profile& p) {
         append(physical_interval_bits);
         append(fsk::leading_off_symbols);append(fsk::preamble_on_symbols);
         append(fsk::group_off_symbols);append(fsk::sync_on_symbols);append(fsk::data_per_group);
-        append(fsk::ramp_milliseconds);
         append(std::bit_cast<std::uint64_t>(fsk::ramp_seconds));
         append_pattern(fsk::preamble_pattern);append_pattern(fsk::sync_pattern);
         append_text("DataPump/Fast/FSK/continuous-phase/v1");
-        append_text("DataPump/Fast/FSK/absolute-symbol-clock-4-over-25-seconds/v1");
+        append_text("DataPump/Fast/FSK/absolute-symbol-clock-4-over-125-seconds/v1");
         append_text("DataPump/Fast/FSK/tone-centers-symmetric-about-carrier/v1");
         append_text("DataPump/Fast/FSK/no-frequency-transition-ramp/v1");
         append_text("DataPump/Fast/FSK/raised-cosine-on-off-amplitude-ramp/v1");

@@ -21,7 +21,7 @@ NativeReceiverInput input(std::uint32_t rate) {
 }
 int main() try {
     auto wire=capacity_profile(Channel::acoustic_short);
-    apply_fsk_mode(wire,fsk_modes()[6].id);
+    apply_fsk_mode(wire,fsk_modes()[0].id);
     wire.sample_rate=48000;wire.amplitude=.001;
     const auto identity=profile_id(wire);
     const ChannelAssumptions clean;

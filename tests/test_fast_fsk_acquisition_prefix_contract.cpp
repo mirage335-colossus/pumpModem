@@ -60,15 +60,20 @@ struct Fixture {
 
     explicit Fixture(std::uint32_t rate) {
         auto wire=capacity_profile(Channel::ssb);
-        apply_fsk_mode(wire,"16-62.5spacing_6.25rate-FSK");
+        apply_fsk_mode(wire,"2-62.5spacing_31.25rate-FSK");
         ChannelAssumptions assumptions;
         assumptions.baseband_ppm=100;assumptions.shift_ppm=1;assumptions.shift_hz=30000000;
         assumptions.delay_ms=3;assumptions.doppler_hz=10;
-        receipt=fsk_compatibility(wire,assumptions,FskReceiveGeometry{rate,true},.16/256);
+        receipt=fsk_compatibility(wire,assumptions,FskReceiveGeometry{rate,true},.032/256);
         check(receipt.admitted,"Predeclared acquisition component geometry was not admitted");
+        // Exercise an explicit three-bin projector. Runtime admission may
+        // choose a single bin and is tested by the configuration contracts.
+        receipt.bucket_half_width=1;
+        receipt.bins_per_tone=3;
+        receipt.projection_rank=6;
         processing=wire;processing.sample_rate=rate;
-        const auto floor=static_cast<std::size_t>(4ULL*rate/25);
-        const auto ceil=static_cast<std::size_t>((4ULL*rate+24)/25);
+        const auto floor=static_cast<std::size_t>(4ULL*rate/125);
+        const auto ceil=static_cast<std::size_t>((4ULL*rate+124)/125);
         noise.resize(ceil+513);impulses.assign(noise.size(),0.f);
         // Fixed dyadic float values avoid a standard-library random-distribution
         // dependency. This is a finite input vector, not an AWGN-model claim.
@@ -88,7 +93,7 @@ struct Fixture {
                 queries.push_back({input_first+start,bank});raw_windows.emplace(input_first+start,count);
                 // Impulses straddle canonical ramp endpoints and both ends of
                 // every requested window. Some contributions deliberately cancel.
-                const auto ramp=static_cast<std::size_t>(std::ceil(rate*.002));
+                const auto ramp=static_cast<std::size_t>(std::ceil(rate*fsk::ramp_seconds));
                 for(const auto edge:std::array<std::size_t,6>{0,1,ramp-1,ramp,count-ramp,count-1})
                     impulses[start+edge]+=((start+edge)%3==0?.75f:(start+edge)%3==1?-.5f:.125f);
             }
@@ -205,8 +210,9 @@ void finite_matrix(std::uint32_t rate) {
           "Prefix metadata bound is empty");
     // Exact .25-Hz families stay distinct. A +6.25-Hz CFO overlaps existing
     // neighboring bucket columns, producing real reuse across CFO banks.
-    check(fixture.receipt.bins_per_tone>=3&&fixture.frequency_bits.size()==2*16*(fixture.receipt.bins_per_tone+1)&&
-          fixture.frequency_bits.size()<4*16*fixture.receipt.bins_per_tone,
+    const auto tones=static_cast<std::size_t>(fixture.processing.fsk_tones);
+    check(fixture.receipt.bins_per_tone>=3&&fixture.frequency_bits.size()==2*tones*(fixture.receipt.bins_per_tone+1)&&
+          fixture.frequency_bits.size()<4*tones*fixture.receipt.bins_per_tone,
           "Predeclared shared-frequency fixture no longer exercises exact CFO overlap");
     Diagnostics diagnostics;
     const auto noise=plan.measure(fixture.noise,Fixture::input_first);
@@ -214,9 +220,9 @@ void finite_matrix(std::uint32_t rate) {
     const auto impulses=plan.measure(fixture.impulses,Fixture::input_first);
     check_result(fixture,fixture.impulses,impulses,serial_budget,diagnostics);
     for(const auto& [first,last]:fixture.bank_query_ranges)for(const auto query:{first,last})
-        for(const auto tone:{std::size_t{0},std::size_t{15}}) {
+        for(const auto tone:{std::size_t{0},tones-1}) {
             const auto oracle=independent_sparse_basis(*fixture.queries[query].bank,fixture.window(fixture.impulses,query),tone);
-            const auto index=query*16+tone;
+            const auto index=query*tones+tone;
             check(std::abs(Real(impulses.energies[index])-oracle.energy)<=Real(impulses.absolute_energy_errors[index])+oracle.allowance,
                   "Independent sparse mathematical basis escaped the prefix enclosure plus stated oracle allowance");
             diagnostics.maximum_oracle_allowance=std::max(diagnostics.maximum_oracle_allowance,oracle.allowance);
@@ -263,8 +269,8 @@ void invalid_and_cancelled() {
         incomplete(plan.measure(fixture.noise,Fixture::input_first));
     }
     check(!plan.workspace_bound(0).qualified,"Zero-lane workspace was admitted");
-    rejects([]{(void)FskAcquisitionPrefix::metadata_bound(0,16,3);},"Empty metadata family was admitted");
-    rejects([]{(void)FskAcquisitionPrefix::metadata_bound(std::numeric_limits<std::size_t>::max(),16,3);},
+    rejects([]{(void)FskAcquisitionPrefix::metadata_bound(0,2,3);},"Empty metadata family was admitted");
+    rejects([]{(void)FskAcquisitionPrefix::metadata_bound(std::numeric_limits<std::size_t>::max(),2,3);},
             "Metadata size overflow was admitted");
     rejects([]{FskAcquisitionPrefix empty(std::span<const FskAcquisitionWindow>{});},"Empty query list was admitted");
     const std::array null{FskAcquisitionWindow{0,nullptr}};

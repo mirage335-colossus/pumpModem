@@ -53,6 +53,51 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Fast channel defaults and receiver consolidation — 29 November 2026
 
+The supported FSK catalog now contains `4-31.25spacing_31.25rate-FSK` and
+`2-62.5spacing_31.25rate-FSK`, both at 31.25 symbols/s. The 18-symbol
+preamble lasts 0.576 s. Fixed intervals contain 1,792 symbols (57.344 s) for
+four tones and 3,584 symbols (114.688 s) for two tones. These are calculated
+schedule durations. The physical quiet requirement remains six seconds. The
+tail budget covers one quarantine group, two OFF-reference rebuild groups,
+four two-group scoring units and two extra units for interrupted scoring.
+At 0.896 s per group this gives 13.44 s before clock and filter support guards.
+
+The current ramp is 0.4 ms, preserving the former one-eightieth-symbol
+transition fraction. A bounded diagnostic using the inherited 2 ms ramp found
+OFF timing uncertainty above 2 ms, which erased all four-tone data. A two-tone
+diagnostic initially produced no fine proposals because adjacent-tone leakage
+raised the narrow noise-floor median. The median aperture grew while the
+searched frequencies stayed fixed. Acquisition after a 137-sample prefix also
+exposed support charged for a synthetic clock converter even when the declared
+clock error was zero. Source converter and delay interpolation support now
+follow the declared effects. The native playback and capture bounds still apply.
+The first two-tone stationary-noise tail stopped before six consecutive seconds
+of scored quiet after body vetoes, so the tail now includes extra observation
+units for interrupted scoring.
+
+Bounded 48 kHz native tests recovered the full 2,048-bit physical interval and
+completed after scored physical quiet through both receiver APIs for
+four-tone SSB and two-tone acoustic-short. Both modes were checked with a
+137-sample prefix and exact-zero quiet or stationary noise at the fixture's
+fixed seed and amplitude. These checks cover the specified fixtures.
+The CLI also recovered exact text with physical completion from an SSB WAV
+at 48 kHz and an acoustic-short WAV at 44.1 kHz. Current hardware and diffuse
+service for these modes remain unqualified.
+
+The wider Fast test run was interrupted after short-acoustic LDPC,
+short-acoustic convolutional and one-baud workspace assertions failed,
+along with the SSB tail-clock physical completion check. The earlier FSK
+profile fault in that run came from indexing the codec cache with a one-bit
+symbol width. The cache now has a dedicated one-bit slot and the profile
+contract passes. Keep the wider run log in
+`local-evidence/fast-fsk-catalog-test.log` until the remaining failures are
+triaged. The two-mode change does not establish a Fast suite pass.
+
+All seven-mode waveform, timing, noise, alarm, work and service results below
+are retained as historical evidence for the former 6.25-symbol/s geometries.
+They do not qualify the two current modes. Their old interval counts, 22.4 s
+quiet-recovery estimate and 24.96 s anchor were tied to the prior schedule rate.
+
 On a Ryzen 5 PRO 5650U, fresh Release processes took 2.43–2.61 s to select
 IC-7100 SSB through the application callback before the cold-path change and
 95–104 ms after it. Both selected 64-tone FSK with 6.25 Hz spacing and the
@@ -73,16 +118,16 @@ their successes do not qualify the revised operating envelope. The failed fresh
 sparse fallback has been removed after it declared completion during continuing
 weak traffic. Its exact failure remains in the Gaussian observability record.
 
-The current revision adds seven FSK choices at **6.25 symbols/s**, with
+That earlier revision added seven FSK choices at **6.25 symbols/s**, with
 6.25 Hz or 62.5 Hz spacing. Shared preflight must reject every incompatible
 declared or injected condition before waveform generation. Phase/amplitude and
 OFDM modes receive no sparse-path or equalizer credit for diffuse declarations.
 The shared admission gate now uses the native finite-window FSK compatibility
 receipt. The earlier one-OFF results remain source-bound historical evidence.
-The four-OFF calendar passes all seven clean real-PCM roundtrips of one fixed
+The earlier four-OFF calendar passed all seven clean real-PCM roundtrips of one fixed
 2048-bit interval through both receiver APIs, with identical soft evidence.
 Transport EOF does not complete; completion requires observed physical quiet
-(433,858 supplied samples, about 9.04 seconds). Public/keyed source-codec
+(433,858 supplied samples, about 9.04 seconds, under the former rate). Public/keyed source-codec
 controls and all three strict clean timing cases also pass. These are bounded
 component results, not diffuse reception, hardware or complete-receiver
 capacity qualification. The revision provides four reference-silence symbols
@@ -93,7 +138,7 @@ groups and two quiet groups after the trigger require a 22.4-second tail at
 the longest geometry. With the last valid sync near EOF, the last decision is
 24.96 seconds after that sync, inside the unchanged 32-second timing horizon.
 An older anchor after a long terminal fade is not covered by this calculation.
-The four-OFF calendar now passes all seven clean real-PCM roundtrips through
+At that revision, the four-OFF calendar passed all seven clean real-PCM roundtrips through
 both receiver APIs, all three strict prefix-timing cases (0/17/1 sample maximum
 errors against 31 allowed), and the three-byte public/keyed source-codec
 roundtrips. Completion followed actual quiet; transport EOF did not complete.
@@ -389,9 +434,9 @@ must be read with this raw-versus-converted distinction.
 
 ### Frozen bounded synchronous operating policy — 29 November 2026
 
-The seven catalog modes remain physically/configurationally defined and in the
-catalog; operational work admission is separate and does not prune those
-choices. Shared prospective Auto, public preflight and native receive checks
+At that revision, seven catalog modes were physically/configurationally
+defined; the operational work admission did not prune those choices. Shared
+prospective Auto, public preflight and native receive checks
 use the same work ceiling before plans or batches are built, then check the
 exact retained runtime count without truncating hypotheses. For tone count
 `M`, selected bins per tone `b`, admitted fine-pair count `Fmax`, `Tmax` and

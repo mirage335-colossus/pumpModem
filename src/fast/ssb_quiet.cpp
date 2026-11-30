@@ -117,7 +117,7 @@ SsbPublicPresence classify_ssb_quiet_unit(std::span<const SsbQuietGroupProjectio
 }
 
 SsbQuietRun::SsbQuietRun(std::uint32_t input_rate,std::size_t center_stride)
-    : required_ticks_(std::uint64_t(input_rate)*6),stride_(center_stride) {
+    : required_ticks_(std::uint64_t(input_rate)*physical_quiet_seconds),stride_(center_stride) {
     if(!required_ticks_ || !stride_)
         throw std::invalid_argument("Fast SSB quiet timing requires a native sample grid");
 }

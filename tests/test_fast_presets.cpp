@@ -261,13 +261,13 @@ int main() {try {
         auto fsk=capacity_profile(Channel::wire);apply_fsk_mode(fsk,mode.id);validate(fsk);
         const auto identity=profile_id(fsk);
         const auto options=symbol_rate_options(fsk);
-        require(symbol_rate_option_id(fsk)=="fsk:6.25"&&options.size()==2&&
-                options[0].id=="auto"&&options[1].id=="fsk:6.25",
+        require(symbol_rate_option_id(fsk)=="fsk:31.25"&&options.size()==2&&
+                options[0].id=="auto"&&options[1].id=="fsk:31.25",
                 "Fixed FSK rate helper offered non-FSK timing choices");
-        for(const auto id:{std::string_view("auto"),std::string_view("fsk:6.25")}) {
+        for(const auto id:{std::string_view("auto"),std::string_view("fsk:31.25")}) {
             const auto selected=apply_symbol_rate_option(fsk,id);
             require(selected.modulation==ModulationFamily::fsk&&selected.fsk_tones==mode.tones&&
-                    selected.fsk_spacing_hz==mode.spacing_hz&&selected.symbol_rate==6.25&&
+                    selected.fsk_spacing_hz==mode.spacing_hz&&selected.symbol_rate==31.25&&
                     profile_id(selected)==identity,
                     "FSK timing helper changed the selected family, constellation or identity");
         }

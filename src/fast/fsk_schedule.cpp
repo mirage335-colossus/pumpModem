@@ -21,9 +21,10 @@ std::size_t checked_product(std::size_t a,std::size_t b) {
 
 std::uint64_t symbol_tick(std::uint32_t sample_rate,std::uint64_t symbol) {
     if(!sample_rate)throw Error("Fast FSK sample rate is zero");
-    const auto numerator=std::uint64_t{4}*sample_rate;
-    const auto whole=symbol/25;
-    const auto remainder=((symbol%25)*numerator+24)/25;
+    const auto numerator=symbol_period_numerator*sample_rate;
+    const auto whole=symbol/symbol_period_denominator;
+    const auto remainder=((symbol%symbol_period_denominator)*numerator+
+        symbol_period_denominator-1)/symbol_period_denominator;
     const auto maximum=std::numeric_limits<std::uint64_t>::max();
     if(whole>(maximum-remainder)/numerator)
         throw Error("Fast FSK sample count overflow");

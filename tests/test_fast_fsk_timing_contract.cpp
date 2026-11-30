@@ -49,8 +49,7 @@ std::size_t mode_index(std::string_view value) {
     return index_value(value,fsk_modes().size()-1);
 }
 Channel mode_channel(std::size_t mode) {
-    if(mode==4)return Channel::wire;
-    return mode==3||mode==6?Channel::acoustic_short:Channel::ssb;
+    return mode==0?Channel::ssb:Channel::acoustic_short;
 }
 void run(std::size_t selected,std::size_t mode,std::optional<double> snr_2500_db,std::uint64_t seed) {
     auto profile=capacity_profile(mode_channel(mode));apply_fsk_mode(profile,fsk_modes()[mode].id);
@@ -327,7 +326,7 @@ void run(std::size_t selected,std::size_t mode,std::optional<double> snr_2500_db
 }
 }
 int main(int argc,char** argv) try {
-    std::size_t selected=1,mode=3;
+    std::size_t selected=1,mode=0;
     std::optional<double> snr_2500_db;
     std::uint64_t seed=521;
     for(int i=1;i<argc;++i) {
@@ -344,7 +343,7 @@ int main(int argc,char** argv) try {
             for(std::size_t index=0;index<fsk_modes().size();++index)
                 std::cout<<"mode "<<index<<": "<<fsk_modes()[index].id<<'\n';
             return 0;
-        } else throw Error("Use --case=0..2, --mode=0..6 or a catalog ID, --snr-2500-db=dB, --seed=N, or --list (input model: unknown)");
+        } else throw Error("Use --case=0..2, --mode=0..1 or a catalog ID, --snr-2500-db=dB, --seed=N, or --list (input model: unknown)");
     }
     run(selected,mode,snr_2500_db,seed);
     std::cout<<"Fast FSK "<<(snr_2500_db?"noisy":"clean")<<" public-prefix timing contract passed\n";

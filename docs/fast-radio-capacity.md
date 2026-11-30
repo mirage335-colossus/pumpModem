@@ -18,23 +18,30 @@ spread is diffuse, and QAM/phase/amplitude/OFDM are inadmissible with spread.
 The [selective-AM diagnostics](channel-models.md) apply to explicit tests of
 the selected waveform. They provide no additional receiver qualification.
 
-The required FSK catalog runs at 6.25 baud with 6.25 Hz spacing for 256/64/16/4
-tones and 62.5 Hz spacing for 64/16/4 tones. The wider 64-tone bank spans
-3937.5 Hz between tone centers and cannot fit this 2.4 kHz channel. The shared finite-window calculation and native FSK receive path are
-implemented. The four-OFF schedule passes clean fixed-interval roundtrips for
-all seven catalog modes, strict clean timing cases, source-codec controls and
-bounded seed-461 noise-change controls. A separate fresh noisy-prefix 16-wide
+The supported FSK catalog contains `4-31.25spacing_31.25rate-FSK` and
+`2-62.5spacing_31.25rate-FSK`, both at 31.25 symbols/s. The narrower catalog
+reflects processing cost and coherent-SNR tradeoffs. The shared finite-window
+calculation and native FSK receive path are implemented. Historical four-OFF
+schedule checks passed clean fixed-interval roundtrips for all seven former
+catalog modes, strict clean timing cases, source-codec controls and bounded
+seed-461 noise-change controls. Those checks do not qualify either current
+mode. A separate fresh noisy-prefix 16-wide
 case initially failed its timing bound because the local window omitted the
 true origin; the matched union-window repair now passes that same case at
 17 samples, while clean-zero and noisy 7679-sample-prefix controls also pass
 within 31 samples. Exact provenance and the original failure are in the
 [native compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
-The schedule uses four OFF, eight sync and up to sixteen DATA symbols per
-group, with expected canonical counts 448/606/896/1792 and nominal throughput
-25/28 of the former schedule. One quarantined group plus two reference and two
-quiet groups takes 22.4 s; the 24.96 s anchor leaves 7.04 s inside the
-unchanged 32 s physical guard. Alarm dimensions are N=3220 normally and
-N=5004 for M=64. These are not diffuse HF or hardware qualification. SSB now
+The four-OFF schedule uses four OFF, eight sync and up to sixteen DATA symbols
+per group. At 31.25 symbols/s, fixed intervals contain 1,792 symbols (57.344 s)
+for four tones and 3,584 symbols (114.688 s) for two tones. The 18-symbol
+preamble adds 0.576 s. These are calculated schedule durations, not measured
+airtime. Physical completion still requires six seconds of scored quiet. The
+current tail budget reserves one quarantine group, two OFF-reference rebuild
+groups and four two-group quiet scoring units. At 0.896 s per group this is
+9.856 s before clock/support guards, roughly 10 s total. This is calculated,
+not a measured completion time. Former 22.4 s quarantine, 24.96 s anchor and alarm values describe
+the prior rate and geometry, and do not qualify physical completion for the
+current modes. These are not diffuse HF or hardware qualification. SSB now
 defaults to **HF common 1Hz 2ms** with selective AM set to **None**. The
 independent Doppler/delay dropdown orders **HF typical 0.5Hz 1ms**, **HF common
 1Hz 2ms**, then **HF moderate 10Hz 6ms**. These are physical comparison

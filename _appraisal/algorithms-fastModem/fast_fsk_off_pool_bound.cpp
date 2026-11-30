@@ -210,6 +210,8 @@ void math_controls() {
 }
 
 int main() try {
+    if(fsk_modes().size()!=7)
+        throw std::runtime_error("The historical Fast FSK OFF family appraisal requires revision b64fb966");
     math_controls();
     auto profile=capacity_profile(Channel::acoustic_short);
     apply_fsk_mode(profile,"4-62.5spacing_6.25rate-FSK");
@@ -222,7 +224,8 @@ int main() try {
         "None discriminator acquired an undeclared physical effect");
     const auto support=R(fs)*(receipt.delay_ms*.001L+receipt.input_support_seconds);
     const auto guard=static_cast<std::uint64_t>(std::ceil(support))+receipt.transmit_boundary_samples+1;
-    const auto ramp=static_cast<std::uint64_t>(fsk::ramp_milliseconds)*fs/1000;
+    constexpr std::uint64_t historical_ramp_milliseconds=2;
+    const auto ramp=historical_ramp_milliseconds*fs/1000;
     const fsk::Schedule schedule(profile);
     const auto family=shapes(schedule,guard);
     std::uint64_t public_count=0;

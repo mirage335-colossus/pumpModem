@@ -3,7 +3,8 @@
 The **Expected SNR** dropdown selects a local waveform profile, subject to the
 shared channel-compatibility rule. This guide preserves legacy QAM SNR/rate
 selection evidence; diffuse QAM presets described below are historical and
-are not currently valid under nonzero spread. The seven-mode 6.25-baud FSK catalog, finite-window compatibility calculation
+are not currently valid under nonzero spread. The supported FSK catalog now
+contains two 31.25-symbol/s modes. The finite-window compatibility calculation
 and native detector are implemented. Auto selects only a mode admitted by the
 calculation and the conservative expected-SNR screen. **Symbol rate** allows an explicit
 timing override for modes that support it. No measurement, negotiation
@@ -62,15 +63,17 @@ must occur before waveform generation, source access or a channel trial; a
 sparse simulated path does not grant an exception. Acoustic profiles with
 spread and AM set to None retain their acoustic receiver protections.
 
-The required FSK catalog has seven choices: 256/64/16/4 tones at 6.25 Hz
-spacing and 64/16/4 tones at 62.5 Hz spacing, all at 6.25 baud. The 64-tone,
-62.5-Hz choice cannot fit the 2.4 kHz SSB passband. The finite-window
-calculation determines configuration admission. Its result is a conservative
-expected-energy engineering boundary, not a BER guarantee or evidence of
-successful communication. The four-OFF schedule passes clean fixed-interval
-plain/typed receiver roundtrips for all seven modes, three strict timing cases
-and source-codec controls; seed-461 stationary/interior white/colored and
-terminal-noise-rise controls also complete on actual quiet. The weak episodes
+The supported catalog contains `4-31.25spacing_31.25rate-FSK` and
+`2-62.5spacing_31.25rate-FSK`. Both run at 31.25 symbols/s, with a 32 ms
+symbol. The narrowed catalog reflects the processing cost and coherent-SNR
+tradeoffs of the other geometries. The finite-window calculation determines
+configuration admission. Its result is a conservative expected-energy
+engineering boundary, not a BER guarantee or evidence of successful
+communication. Earlier four-OFF schedule checks passed clean fixed-interval
+plain/typed receiver roundtrips for all seven former modes, three strict timing
+cases and source-codec controls; seed-461 stationary/interior white/colored and
+terminal-noise-rise controls also completed on actual quiet. Those controls do
+not qualify either current mode. The weak episodes
 retain bit errors/erasures and are not coded-transfer qualification. A fresh
 137-sample-prefix noisy 16-wide case initially failed timing by 343 samples
 because the local window excluded the true origin; the matched union-window
@@ -78,12 +81,20 @@ repair now passes that input at 17 samples. Clean zero-prefix and noisy
 7679-sample-prefix controls also pass within 31 samples. All results remain
 bounded; their exact provenance and earlier
 failures are retained in the [native compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
-The current four-OFF schedule uses 4 OFF + 8 sync + up to 16 DATA symbols per group, with
-expected canonical fixed-interval counts of 448, 606, 896 and 1792 symbols.
-Nominal throughput is 25/28 of the former schedule. One quarantined group, two
-reference groups and two quiet groups take 22.4 s; the anchor at 24.96 s leaves
-7.04 s inside the unchanged 32 s physical guard. Alarm dimensions are N=3220
-normally and N=5004 for M=64. These are schedule and alarm-budget figures;
+The four-OFF schedule uses 4 OFF + 8 sync + up to 16 DATA symbols per group.
+At 31.25 symbols/s, the fixed interval has 1,792 symbols (57.344 s) for the
+four-tone mode and 3,584 symbols (114.688 s) for the two-tone mode. The
+18-symbol preamble adds 0.576 s. These are schedule calculations, not measured
+airtime or service qualification. Physical completion still requires six
+seconds of scored quiet. The current tail budget reserves one quarantine group,
+two OFF-reference rebuild groups, four two-group quiet scoring units and two
+extra units for interrupted scoring. This gives 13.44 s before clock and support
+guards. Former
+throughput, timing and alarm figures
+below apply to the prior geometries and do not establish the current modes;
+the current alarm dimensions and physical-completion timing require the revised
+geometry checks. Earlier N=3220 and N=5004 values were for the prior 4- and
+64-tone modes. These are schedule and alarm-budget figures;
 No four-OFF diffuse or HF condition is qualified by these controls. Hardware
 and complete-receiver capacity remain unqualified. The clean timing cases and
 matched union-window timing cases pass the 31-sample component bound; broader
@@ -145,10 +156,12 @@ unknown PCM, and are not exposed through an operating input-model opt-in.
 The −10 dB unknown-input point is unsupported and outside the intended cheap
 synchronous scope; it is not a promised weak-signal campaign. A prior RF 30 MHz
 diffuse trial used 16-wide FSK and incurred a 76.944-second receiver push; it
-does not qualify the current 4-wide Auto geometry. The RF30 bounded 4-wide check failed the one-second push budget (1.874422377 s
-maximum push, 1.958 s receiver work), so the frozen `2^17` cap rejects it before
-PCM. The normal 7.074 MHz, 20 dB Auto 4-wide point passes one modeled two-interval
-service smoke, not hardware or broad service qualification; see [validation](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026).
+does not qualify either current catalog mode. The former RF30 4-wide check
+failed the one-second push budget (1.874422377 s maximum push, 1.958 s receiver
+work) under the old geometry. Its old `2^17` cap decision is not a current-mode
+measurement. The former 7.074 MHz, 20 dB Auto 4-wide point passed one modeled
+two-interval service smoke under that geometry, not hardware or broad service
+qualification; see [validation](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026).
 
 The previously measured QAM marker geometry and decoder limits below describe
 the legacy implementation. They do not establish current diffuse-channel

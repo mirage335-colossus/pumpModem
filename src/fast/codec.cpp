@@ -240,10 +240,11 @@ const Bytes& capacity_rotations(const Profile& p) {
     struct Cached {std::once_flag once;Bytes rotations;};
     // The finite frame/depth/modulation grid bounds this cache (under 15 MiB).
     // Normal use initializes only the selected depth/bit-width pair, before audio.
-    static std::array<std::array<std::array<Cached,11>,16>,5> cache;
+    // One-bit FSK occupies slot zero. The even bit widths 2..22 follow.
+    static std::array<std::array<std::array<Cached,12>,16>,5> cache;
     const auto frame_slot=p.ldpc_frame_bits==64800?0:p.ldpc_frame_bits==16200?1:
         p.ldpc_frame_bits==648?2:p.ldpc_frame_bits==1296?3:4;
-    auto& entry=cache[frame_slot][depth-1][bps/2-1];
+    auto& entry=cache[frame_slot][depth-1][bps/2];
     std::call_once(entry.once,[&] {
         std::array<std::array<unsigned,22>,16> counts{};
         entry.rotations.resize(p.ldpc_frame_bits);

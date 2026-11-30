@@ -442,12 +442,12 @@ FskTimingWordWorkspace FskTimingWord::workspace_bound(const Profile& p,const Fsk
         require(known>0&&known<=maximum_symbols&&origins>0&&origins<=2*receipt.full_count+1&&
             samples>0&&samples<=33ULL*p.sample_rate&&lanes>0,"FSK timing word workspace geometry is unsupported");
         const auto owned=FskTimingProjector::owned_workspace_upper_bound(p,receipt);
-        const auto shared=FskTimingProjector::shared_weights_upper_bound(p.sample_rate,(4ULL*p.sample_rate+24)/25);
+        const auto shared=FskTimingProjector::shared_weights_upper_bound(p.sample_rate,fsk::symbol_samples_ceil(p.sample_rate));
         const auto bins=std::size_t(receipt.bins_per_tone);
         require(bins>0&&bins<=maximum_bins,"FSK timing word workspace rank is unsupported");
         const auto assignments=multiply_size(known,bins),geometries=multiply_size(known,origins);
         const auto plans=add_size(multiply_size(2,origins),multiply_size(4,known));
-        const std::size_t actual_counts=(4ULL*p.sample_rate)%25?2:1;
+        const std::size_t actual_counts=fsk::symbol_samples_floor(p.sample_rate)!=fsk::symbol_samples_ceil(p.sample_rate)?2:1;
         const auto full_plans=add_size(known,std::min(known,actual_counts));
         const auto weight_shapes=std::min(multiply_size(2,known),multiply_size(4,actual_counts));
         auto retained=sizeof(FskTimingWord)+sizeof(Impl)+256;

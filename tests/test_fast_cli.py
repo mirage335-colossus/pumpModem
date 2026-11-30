@@ -78,13 +78,8 @@ class FastCLI(unittest.TestCase):
 
     def test_fsk_catalog_cli_admission(self):
         modes = (
-            ("256-6.25spacing_6.25rate-FSK", 256, 6.25),
-            ("64-6.25spacing_6.25rate-FSK", 64, 6.25),
-            ("16-6.25spacing_6.25rate-FSK", 16, 6.25),
-            ("4-6.25spacing_6.25rate-FSK", 4, 6.25),
-            ("64-62.5spacing_6.25rate-FSK", 64, 62.5),
-            ("16-62.5spacing_6.25rate-FSK", 16, 62.5),
-            ("4-62.5spacing_6.25rate-FSK", 4, 62.5),
+            ("4-31.25spacing_31.25rate-FSK", 4, 31.25),
+            ("2-62.5spacing_31.25rate-FSK", 2, 62.5),
         )
         for mode, tones, spacing in modes:
             with self.subTest(mode=mode):
@@ -95,9 +90,9 @@ class FastCLI(unittest.TestCase):
                 self.assertNotIn("constellation", info)
                 self.assertEqual(info["fsk_tones"], tones)
                 self.assertAlmostEqual(info["fsk_spacing_hz"], spacing)
-                self.assertEqual(info["symbol_rate"], 6.25)
+                self.assertEqual(info["symbol_rate"], 31.25)
                 self.assertEqual(info["code_rate"], "1/2")
-        self.run_pump("fast-info", "--profile", "ssb", "--fsk-mode", modes[4][0], ok=False)
+        self.run_pump("fast-info", "--profile", "ssb", "--fsk-mode", "8-62.5spacing_31.25rate-FSK", ok=False)
         self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--qam", "16", ok=False)
         self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--expected-snr", "-6", ok=False)
         self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--format", "classic", ok=False)

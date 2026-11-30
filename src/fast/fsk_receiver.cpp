@@ -21,8 +21,7 @@
 
 namespace datapump::fast::fsk {
 namespace {
-constexpr double period=.16,maximum_anchor_age=32.;
-constexpr std::size_t fft_hops_per_symbol=16;
+constexpr double maximum_anchor_age=32.;
 constexpr std::size_t maximum_pending_proposals=4096;
 constexpr std::size_t acquisition_shared_reservation=64ULL*1024*1024;
 using C=std::complex<double>;
@@ -81,8 +80,8 @@ struct TimingPlan {
     struct Variant {std::size_t samples;bool up,down;std::unique_ptr<FskTimingBank> bank;};
     std::vector<Variant> variants;
     TimingPlan(const Profile& p,const FskCompatibility& geometry,double frequency) {
-        const auto numerator=4ULL*p.sample_rate;
-        const auto floor=static_cast<std::size_t>(numerator/25),ceil=static_cast<std::size_t>((numerator+24)/25);
+        const auto floor=static_cast<std::size_t>(symbol_samples_floor(p.sample_rate));
+        const auto ceil=static_cast<std::size_t>(symbol_samples_ceil(p.sample_rate));
         constexpr std::array shapes{std::pair{false,false},std::pair{true,false},std::pair{false,true}};
         for(const auto count:{floor,ceil}) {
             if(count==ceil&&ceil==floor&&!variants.empty())continue;
@@ -134,6 +133,8 @@ struct Receiver::Impl {
     std::uint64_t input_first=0,received=0,fft_hop=0,input_observation=0;
     bool input_closed=false;
     std::size_t first_bin=0,bin_count=0;
+    std::size_t first_noise_bin=0;
+    std::vector<double> noise_bins;
     std::deque<SpectrumFrame> spectra;
     std::deque<Proposal> proposals;
     std::int64_t origin=0;
@@ -188,12 +189,19 @@ struct Receiver::Impl {
         spectrum.prepare(spectrum_scratch,stop);
         const auto& p=profile;
         const auto half=(p.fsk_tones-1)*p.fsk_spacing_hz*.5;
-        const auto side=compatibility.bucket_half_width*6.25;
+        const auto side=compatibility.bucket_half_width*detail::fsk_bucket_bin_hz;
         const auto low=p.carrier_hz-half-side-compatibility.common_frequency_hz-2*spectrum.df();
         const auto high=p.carrier_hz+half+side+compatibility.common_frequency_hz+2*spectrum.df();
         first_bin=static_cast<std::size_t>(std::max(0.,std::floor(low/spectrum.df())));
         const auto last=std::min(spectrum.positive_bin_count()-1,static_cast<std::size_t>(std::ceil(high/spectrum.df())));
         bin_count=last-first_bin+1;
+        // Sample the noise median past the central lobe of a held tone.
+        // The comparison band does not expand the searched hypotheses.
+        const auto noise_guard=std::max(0.,2/compatibility.core_seconds-2*spectrum.df());
+        first_noise_bin=static_cast<std::size_t>(std::max(0.,std::floor((low-noise_guard)/spectrum.df())));
+        const auto last_noise_bin=static_cast<std::size_t>(std::min(
+            double(spectrum.positive_bin_count()-1),std::ceil((high+noise_guard)/spectrum.df())));
+        noise_bins.resize(last_noise_bin-first_noise_bin+1);
         // Recent acquisition support and the current two-group quiet episode
         // are bounded independently of received headers or source length.
         // DATA is committed synchronously; there is no historical backfill.
@@ -206,7 +214,7 @@ struct Receiver::Impl {
                 stack_bytes=execution::worker_stack_bytes();
                 const auto common=std::uint64_t(input.capacity()*sizeof(float)+
                     260ULL*bin_count*sizeof(double)+spectrum.workspace_bytes()+spectrum.workspace_bound())+
-                    timing_workspace_bound()+acquisition_shared_reservation;
+                    noise_bins.capacity()*sizeof(double)+timing_workspace_bound()+acquisition_shared_reservation;
                 const auto available=*host.available_memory_bytes;
                 acquisition_memory_known=true;
                 const auto headroom=std::clamp<std::uint64_t>(available/10,512ULL*1024*1024,2048ULL*1024*1024);
@@ -232,9 +240,8 @@ struct Receiver::Impl {
         // Charge one complete CFO plan without relying on weak-cache sharing.
         // Acquisition reserves every block plan and the retained old winner;
         // the two-plan bound below also covers serial post-selection work.
-        const auto numerator=4ULL*profile.sample_rate;
-        const auto variants=3ULL*(numerator%25?2:1);
-        const auto count=(numerator+24)/25;
+        const auto count=symbol_samples_ceil(profile.sample_rate);
+        const auto variants=3ULL*(count!=symbol_samples_floor(profile.sample_rate)?2:1);
         const auto shape=FskTimingBank::shared_weights_upper_bound(profile.sample_rate,count);
         const auto owned=FskTimingBank::owned_workspace_upper_bound(profile,compatibility);
         return sizeof(TimingPlan)+2*variants*sizeof(TimingPlan::Variant)+variants*(shape+owned);
@@ -246,7 +253,7 @@ struct Receiver::Impl {
     }
     void measure_workspace(std::size_t temporary=0) {
         auto total=sizeof(*this)+input.capacity()*sizeof(float)+noise_energy.capacity()*sizeof(double)+
-            spectrum.workspace_bytes()+spectrum_scratch.workspace_bytes()+
+            spectrum.workspace_bytes()+spectrum_scratch.workspace_bytes()+noise_bins.capacity()*sizeof(double)+
             proposals.size()*sizeof(Proposal)+(bank?bank->workspace_bytes():0)+(timing_bank?timing_bank->workspace_bytes():0)+
             (workers?workers->reserved_bytes(stack_bytes):0);
         for(const auto& frame:spectra)total+=sizeof(frame)+frame.powers.capacity()*sizeof(double);
@@ -278,9 +285,9 @@ struct Receiver::Impl {
         auto minimum_group_symbols=schedule.group_symbols(0);
         for(std::size_t g=1;g<schedule.groups_per_interval;++g)
             minimum_group_symbols=std::min(minimum_group_symbols,schedule.group_symbols(g));
-        // 6.25 baud gives exactly 22500 public symbol periods per nominal hour.
         // One extra check covers a calendar window's initial partial group.
-        const auto maximum_checks=group_off_symbols*(1+(22500+minimum_group_symbols-1)/minimum_group_symbols);
+        constexpr auto symbols_per_hour=3600*symbol_period_denominator/symbol_period_numerator;
+        const auto maximum_checks=group_off_symbols*(1+(symbols_per_hour+minimum_group_symbols-1)/minimum_group_symbols);
         reference_alarm=detail::fsk_reference_alarm_bounds(gram,maximum_checks,compatibility.core_count);
         measure_workspace(retained_temporary+gram_bytes+reference_alarm.workspace_bytes_upper);
         if(!reference_alarm.bounded||!std::isfinite(reference_alarm.lower_ratio)||!std::isfinite(reference_alarm.upper_ratio)||
@@ -658,21 +665,21 @@ struct Receiver::Impl {
         return result;
     }
     void spectral_proposals() {
-        const auto hop_tick=[&] {return (fft_hop/100)*profile.sample_rate+
-            (fft_hop%100*profile.sample_rate+99)/100;};
+        const auto hop_tick=[&] {return (fft_hop/spectrum_hops_per_second)*profile.sample_rate+
+            (fft_hop%spectrum_hops_per_second*profile.sample_rate+spectrum_hops_per_second-1)/spectrum_hops_per_second;};
         while(!stop.stop_requested()) {
             const auto first=hop_tick();
             const auto raw=view(static_cast<std::int64_t>(first),compatibility.full_count);
             if(!raw)break;
             const auto values=spectrum.analyze(*raw,spectrum_scratch,stop);if(!values)return;
-            std::vector<double> selection(values->begin()+first_bin,values->begin()+first_bin+bin_count);
-            const auto middle=selection.begin()+selection.size()/2;
-            std::nth_element(selection.begin(),middle,selection.end());
+            std::copy_n(values->begin()+first_noise_bin,noise_bins.size(),noise_bins.begin());
+            const auto middle=noise_bins.begin()+noise_bins.size()/2;
+            std::nth_element(noise_bins.begin(),middle,noise_bins.end());
             const auto noise=std::max(*middle/std::log(2.),std::numeric_limits<double>::min());
             const auto raw_power=mean_power(raw->subspan(compatibility.core_first,compatibility.core_count));
             spectra.push_back({first,noise,raw_power,{values->begin()+first_bin,values->begin()+first_bin+bin_count}});
-            if(spectra.size()>1+(preamble_on_symbols-1)*fft_hops_per_symbol)spectra.pop_front();
-            if(spectra.size()==1+(preamble_on_symbols-1)*fft_hops_per_symbol) {
+            if(spectra.size()>1+(preamble_on_symbols-1)*spectrum_hops_per_symbol)spectra.pop_front();
+            if(spectra.size()==1+(preamble_on_symbols-1)*spectrum_hops_per_symbol) {
                 const auto frequency_step=spectrum.df();
                 const auto extent=compatibility.common_frequency_hz;
                 const auto bins=static_cast<std::size_t>(std::ceil(2*extent/frequency_step));
@@ -680,13 +687,13 @@ struct Receiver::Impl {
                     const auto offset=bins?std::min(extent,-extent+candidate*frequency_step):0.;
                     double score=0.,wanted_power=0.,total_power=0.;std::size_t represented=0;
                     for(std::size_t k=0;k<preamble_on_symbols;++k) {
-                        const auto& frame=spectra[k*fft_hops_per_symbol];
+                        const auto& frame=spectra[k*spectrum_hops_per_symbol];
                         const auto tone=unsigned(preamble_pattern[k])*profile.fsk_tones/256;
                         const auto frequency=schedule.tone_frequency(tone)+offset;
                         double power=0.;
                         const auto sides=static_cast<int>(compatibility.bucket_half_width);
                         for(int side=-sides;side<=sides;++side) {
-                            const auto absolute=std::llround((frequency+side*6.25)/frequency_step);
+                            const auto absolute=std::llround((frequency+side*detail::fsk_bucket_bin_hz)/frequency_step);
                             if(absolute>=std::int64_t(first_bin)&&std::uint64_t(absolute-first_bin)<frame.powers.size())
                                 power+=frame.powers[static_cast<std::size_t>(absolute-first_bin)];
                         }
@@ -716,7 +723,7 @@ struct Receiver::Impl {
         const auto extent=compatibility.common_frequency_hz;
         const auto radius=2*spectrum.df();
         constexpr int timing_steps=8;
-        const auto step=profile.sample_rate*period/128;
+        const auto step=double(profile.sample_rate)/fine_timing_steps_per_second;
         const auto radius_ticks=static_cast<std::int64_t>(std::llround(timing_steps*step));
         const auto leading_ticks=symbol_tick(profile.sample_rate,leading_off_symbols);
         if(leading_ticks>received||input_first>std::uint64_t(std::numeric_limits<std::int64_t>::max())||
@@ -787,7 +794,7 @@ struct Receiver::Impl {
         // origins into the already reserved shared allowance. The largest
         // two-group quiet copy and small retained control records coexist in
         // that allowance; no retrospective or ideal-word decoder is present.
-        const auto symbol_upper=static_cast<std::size_t>((4ULL*profile.sample_rate+24)/25);
+        const auto symbol_upper=static_cast<std::size_t>(symbol_samples_ceil(profile.sample_rate));
         const auto quiet_copy=acquisition_multiply(acquisition_multiply(2*maximum_group_symbols,symbol_upper),sizeof(C));
         const auto serial_shared=acquisition_add(quiet_copy,1024*1024);
         if(serial_shared>acquisition_shared_reservation||
@@ -1415,8 +1422,10 @@ struct Receiver::Impl {
             for(std::size_t i=0;i<block.size();++i) {
                 const auto value=block[i];
                 if(!std::isfinite(value))throw Error("Non-finite Fast FSK PCM input");
-                const auto observation_tick=(input_observation/25)*(2ULL*profile.sample_rate)+
-                    (input_observation%25*(2ULL*profile.sample_rate)+24)/25;
+                constexpr auto observations_per_period_numerator=symbol_period_numerator/2;
+                const auto numerator=observations_per_period_numerator*profile.sample_rate;
+                const auto observation_tick=(input_observation/symbol_period_denominator)*numerator+
+                    (input_observation%symbol_period_denominator*numerator+symbol_period_denominator-1)/symbol_period_denominator;
                 if(received+i==observation_tick) {
                     if(input_observer)try {input_observer({value,0.F});}catch(...) {}
                     ++input_observation;
@@ -1486,16 +1495,24 @@ std::uint64_t end_silence_samples(const Profile& p) {
     validate(p);
     // A nonempty two-sided core already requires D<T/2. Use that whole
     // envelope here; the actual certificate can admit a narrower subset.
-    constexpr double maximum_clock=.001,maximum_delay=period/2;
+    constexpr double maximum_clock=.001,maximum_delay=symbol_period/2;
     const auto timing_base=*std::max_element(detail::fsk_timing_base_candidates.begin(),detail::fsk_timing_base_candidates.end());
     // The peer wire clock and LOCAL working rate may differ. Bound both
     // roundings using the public minimum working rate, without guessing the
     // eventual device format or narrowing the remote TX route set.
     const auto working_rounding=1./fsk_public_minimum_hardware_rate;
     const auto transmit_rounding=1./(p.sample_rate*(1.-maximum_clock))+working_rounding;
-    const auto ramp=.002/(1.-maximum_clock);
-    const auto guard=2*maximum_delay+period+2*ramp+
+    const auto ramp=ramp_seconds/(1.-maximum_clock);
+    const auto guard=2*maximum_delay+symbol_period+2*ramp+
         2*(timing_base+maximum_anchor_age*maximum_clock+working_rounding+transmit_rounding);
-    return static_cast<std::uint64_t>(std::ceil(p.sample_rate*(5*maximum_group_symbols*period+guard)/(1.-maximum_clock)));
+    // Allow one quarantined group and two groups to rebuild the OFF
+    // reference, then round six seconds of scored absence up to two-group units.
+    // Supply two extra units for interrupted scoring during a noisy tail.
+    constexpr auto unit_symbols=2*maximum_group_symbols;
+    constexpr auto unit_numerator=unit_symbols*symbol_period_numerator;
+    constexpr auto required_numerator=detail::physical_quiet_seconds*symbol_period_denominator;
+    constexpr auto quiet_units=(required_numerator+unit_numerator-1)/unit_numerator;
+    constexpr auto tail_symbols=3*maximum_group_symbols+(quiet_units+2)*unit_symbols;
+    return static_cast<std::uint64_t>(std::ceil(p.sample_rate*(tail_symbols*symbol_period+guard)/(1.-maximum_clock)));
 }
 } // namespace datapump::fast::fsk

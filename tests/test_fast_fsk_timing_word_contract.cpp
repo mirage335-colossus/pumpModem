@@ -24,7 +24,7 @@ using namespace datapump::fast::detail;
 using R=long double;
 // Explicit component geometry, independent of the operating policy's ordered
 // timing-reserve selection. This appraisal does not qualify that default.
-constexpr double reference_timing_base=.16/256;
+constexpr double reference_timing_base=.032/256;
 std::size_t assertions=0,point_comparisons=0,continuous_comparisons=0,gram_solves=0;
 void check(bool value,const char* why) {++assertions;if(!value)throw std::runtime_error(why);}
 struct Fixture {
@@ -39,19 +39,26 @@ struct Fixture {
 };
 Fixture fixture(unsigned row) {
     Fixture f;f.profile=profile(Channel::wire);
-    apply_fsk_mode(f.profile,"4-62.5spacing_6.25rate-FSK");
+    apply_fsk_mode(f.profile,"2-62.5spacing_31.25rate-FSK");
     f.profile.sample_rate=row?48001:48000;
     ChannelAssumptions assumptions;assumptions.shift_hz=1000000;assumptions.shift_ppm=1;
     if(row==2) {assumptions.delay_ms=3;assumptions.doppler_hz=10;}
     f.receipt=fsk_compatibility(f.profile,assumptions,reference_timing_base);
     check(f.receipt.admitted,"Pure timing-word fixture failed shared profile admission");
+    if(row==2) {
+        // The numerical component also tests an explicit three-bin projector,
+        // independent of the width selected for the operating waveform.
+        f.receipt.bucket_half_width=1;
+        f.receipt.bins_per_tone=3;
+        f.receipt.projection_rank=6;
+    }
     check(row==2?f.receipt.projection_rank>2:f.receipt.projection_rank==2,
         "Pure timing-word fixture selected the wrong numerical rank stratum");
-    const auto low=static_cast<std::size_t>(4ULL*f.profile.sample_rate/25);
-    const auto high=static_cast<std::size_t>((4ULL*f.profile.sample_rate+24)/25);
+    const auto low=static_cast<std::size_t>(4ULL*f.profile.sample_rate/125);
+    const auto high=static_cast<std::size_t>((4ULL*f.profile.sample_rate+124)/125);
     const auto first_count=row==2?high:low,second_count=row==2?low:high;
     f.symbols={FskTimingKnownSymbol{0,first_count,0,true,false},
-        FskTimingKnownSymbol{first_count,second_count,2,false,true}};
+        FskTimingKnownSymbol{first_count,second_count,1,false,true}};
     // Large absolute ticks must never become oscillator phase arguments.
     f.first_input=row==1?(1ULL<<45):0;
     f.first_origin=static_cast<std::int64_t>(f.first_input+31);f.last_origin=f.first_origin+2;
@@ -128,10 +135,10 @@ void weight_owner_controls(const Fixture& f) {
     auto owner=std::make_unique<FskTimingProjector>(f.profile,f.receipt,count,true,true,0,0,count,f.cfo);
     const auto identity=owner->shared_weights_identity();
     const std::size_t first=7,past=count-11;
-    FskTimingProjector shared(f.profile,f.receipt,count,true,true,2,first,past,f.cfo,owner.get());
+    FskTimingProjector shared(f.profile,f.receipt,count,true,true,1,first,past,f.cfo,owner.get());
     check(shared.shared_weights_identity()==identity,"Clipped projector did not explicitly retain its owner's immutable weights");
     bool rejected=false;
-    try {FskTimingProjector invalid(f.profile,f.receipt,count,false,true,2,first,past,f.cfo,owner.get());}
+    try {FskTimingProjector invalid(f.profile,f.receipt,count,false,true,1,first,past,f.cfo,owner.get());}
     catch(const Error&) {rejected=true;}
     check(rejected,"Clipped projector accepted an owner with a different ramp shape");
     const auto input=std::span(f.input).first(past-first);
@@ -139,7 +146,7 @@ void weight_owner_controls(const Fixture& f) {
     owner.reset();
     // No other projector owns this both-ramped shape during this score.
     const auto retained_score=shared.score(input);
-    FskTimingProjector independent(f.profile,f.receipt,count,true,true,2,first,past,f.cfo);
+    FskTimingProjector independent(f.profile,f.receipt,count,true,true,1,first,past,f.cfo);
     const auto ordinary_score=independent.score(input);
     check(initial_score&&ordinary_score&&retained_score&&*initial_score==*retained_score&&*ordinary_score==*retained_score,
         "Explicitly shared projector changed its score or lost weights after owner destruction");
@@ -245,10 +252,10 @@ void controls() {
     catch(const Error&) {rejected=true;}
     check(rejected,"Malformed receipt rank reached timing-word allocation instead of early validation");
     auto operating_profile=profile(Channel::acoustic_short);
-    apply_fsk_mode(operating_profile,"4-62.5spacing_6.25rate-FSK");
+    apply_fsk_mode(operating_profile,"2-62.5spacing_31.25rate-FSK");
     const auto operating_receipt=fsk_compatibility(operating_profile,ChannelAssumptions{});
     check(operating_receipt.admitted,"Clean wide-FSK ownership preflight was not admitted");
-    const auto full_count=static_cast<std::size_t>((4ULL*operating_profile.sample_rate+24)/25);
+    const auto full_count=static_cast<std::size_t>((4ULL*operating_profile.sample_rate+124)/125);
     const auto origins=2*operating_receipt.full_count+1,common_samples=18*full_count+4;
     const auto budget=FskTimingWord::workspace_bound(operating_profile,operating_receipt,16,origins,common_samples,24);
     const auto old_repeated_weight_charge=2*(2*origins+4*16)*

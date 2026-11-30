@@ -163,7 +163,7 @@ void injected_effects_reject_before_simulation_source_pull(std::span<const Rejec
 
 void known_fsk_noise_rejects_before_source() {
     auto profile = capacity_profile(Channel::acoustic_short);
-    apply_fsk_mode(profile, "4-62.5spacing_6.25rate-FSK");
+    apply_fsk_mode(profile, "2-62.5spacing_31.25rate-FSK");
     SimulationSettings settings;
     const auto floor = detail::fsk_supported_cn0_floor_db_hz();
     const auto configured_cn0 = floor - 1.;
@@ -187,7 +187,7 @@ void known_fsk_noise_rejects_before_source() {
     }, reason, "Known subfloor FSK noise reached SimulationChannel without admission rejection");
     require(source_reads == 0, "Known subfloor FSK noise pulled source samples before rejection");
     std::cout << "known_fsk_noise_rejection channel=" << channel_name(profile.channel)
-              << " mode=4-62.5spacing_6.25rate-FSK configured_cn0_db_hz=" << configured_cn0
+              << " mode=2-62.5spacing_31.25rate-FSK configured_cn0_db_hz=" << configured_cn0
               << " supported_cn0_floor_db_hz=" << floor
               << " validate_rejected=1 simulation_rejected=1 source_reads=" << source_reads
               << " generated_samples=0\n";
@@ -237,7 +237,7 @@ void public_entry_points_reject_before_io(std::span<const RejectionCase> qam_eff
         if (effects.empty()) continue;
         for (const auto channel : channels) {
             auto profile = capacity_profile(channel);
-            if (fsk) apply_fsk_mode(profile, "4-6.25spacing_6.25rate-FSK");
+            if (fsk) apply_fsk_mode(profile, "4-31.25spacing_31.25rate-FSK");
             Settings clean;
             clean.profile = profile;
             clean.device = "admission-no-audio";
@@ -448,18 +448,21 @@ void auto_spread_preset_never_returns_qam() {
 void fsk_geometry_catalog_band_boundary_and_receipts() {
     const ChannelAssumptions clean;
     auto wide = capacity_profile(Channel::ssb);
-    apply_fsk_mode(wide, "64-62.5spacing_6.25rate-FSK");
-    rejects_with([&] { validate(wide); }, "does not fit the 2.4 kHz radio channel",
-        "64-tone / 62.5-Hz FSK truncated or admitted outside the SSB channel band");
+    apply_fsk_mode(wide, "2-62.5spacing_31.25rate-FSK");
+    validate(wide);
+    auto unsupported = wide;
+    unsupported.fsk_tones = 8;
+    rejects_with([&] { validate(unsupported); }, "one of the fixed",
+        "an FSK constellation outside the reduced catalog remained valid");
 
     auto fsk = capacity_profile(Channel::wire);
-    apply_fsk_mode(fsk, "4-6.25spacing_6.25rate-FSK");
-    require(fsk.modulation == ModulationFamily::fsk && fsk.symbol_rate == 6.25 &&
-        fsk.fsk_tones == 4 && fsk.fsk_spacing_hz == 6.25,
-        "FSK preset changed the requested 6.25-Hz spacing or 6.25-baud geometry");
+    apply_fsk_mode(fsk, "4-31.25spacing_31.25rate-FSK");
+    require(fsk.modulation == ModulationFamily::fsk && fsk.symbol_rate == 31.25 &&
+        fsk.fsk_tones == 4 && fsk.fsk_spacing_hz == 31.25,
+        "FSK preset changed the requested 31.25-Hz spacing or 31.25-baud geometry");
 
     auto long_delay = clean;
-    long_delay.delay_ms = 100.; // D=0.1 s >= half the 6.25-baud symbol period (0.08 s).
+    long_delay.delay_ms = 100.; // D=0.1 s >= half the 31.25-baud symbol period (0.016 s).
     auto high_doppler = clean;
     high_doppler.doppler_hz = 1000.;
     for (const auto channel : {Channel::wire, Channel::ssb, Channel::fm,
@@ -468,7 +471,7 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
                 std::pair{"delay>=T/2", long_delay},
                 std::pair{"B=1000Hz", high_doppler}}) {
             auto candidate = capacity_profile(channel);
-            apply_fsk_mode(candidate, "4-6.25spacing_6.25rate-FSK");
+            apply_fsk_mode(candidate, "4-31.25spacing_31.25rate-FSK");
             const auto receipt = detail::fsk_compatibility(candidate, assumptions);
             require(!receipt.admitted && !receipt.reason.empty(),
                 "FSK compatibility receipt admitted a physically impossible diffuse case");
@@ -491,7 +494,7 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
                 std::pair{"delay>=T/2", SimulationSettings{.delay_ms=100.}},
                 std::pair{"B=1000Hz", SimulationSettings{.doppler_hz=1000.}}}) {
             auto candidate = capacity_profile(channel);
-            apply_fsk_mode(candidate, "4-6.25spacing_6.25rate-FSK");
+            apply_fsk_mode(candidate, "4-31.25spacing_31.25rate-FSK");
             std::size_t source_pulls = 0;
             rejects_with([&] {
                 SimulationChannel simulation(candidate, settings,

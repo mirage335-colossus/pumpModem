@@ -1,7 +1,6 @@
 # Fast text and file transfer
 
-Fast Modem is a native streaming modem with legacy QAM/LDPC and classic APSK formats, plus the 6.25-baud FSK family. The four-OFF calendar passes seven clean fixed-interval roundtrips, strict clean timing controls and public/keyed source-codec controls. Prior fixed-input noise/replay controls include seed-461 stationary, interior white/colored and terminal-noise-rise cases; the weak blocks retain errors. These fixtures are scoped component evidence, not current unknown-input, weak-signal or variable-clock qualification. A noisy-prefix timing failure was corrected by union-window coverage, and matched controls now pass the 31-sample bound. Earlier simulated diffuse trials recovered exact text on their prior 16-wide geometry, but RF 30 MHz incurred a 76.944-second receiver burst. A bounded Auto 4-wide RF30 service trial also failed the one-second push budget (1.874422377 s maximum push; 1.958 s total work); the frozen cap now rejects that tuple before PCM. A normal 7.074 MHz, 20 dB four-wide simulated service point now passes in two
-intervals; this single point does not qualify hardware or general service. General diffuse sensitivity, hardware input and complete-receiver capacity remain unqualified. Clock-error and full-CFO-envelope qualification also remain open.
+Fast Modem is a native streaming modem with legacy QAM/LDPC and classic APSK formats, plus two supported FSK modes at 31.25 baud. The four-OFF calendar previously passed seven clean fixed-interval roundtrips, strict clean timing controls and public/keyed source-codec controls at the former FSK geometries. Prior fixed-input noise/replay controls include seed-461 stationary, interior white/colored and terminal-noise-rise cases; the weak blocks retain errors. These fixtures are scoped component evidence, not current unknown-input, weak-signal or variable-clock qualification. A noisy-prefix timing failure was corrected by union-window coverage, and matched controls now pass the 31-sample bound. Earlier simulated diffuse trials recovered exact text on their prior 16-wide geometry, but RF 30 MHz incurred a 76.944-second receiver burst. A bounded Auto 4-wide RF30 service trial also failed the one-second push budget (1.874422377 s maximum push; 1.958 s total work); the frozen cap now rejects that tuple before PCM. A normal 7.074 MHz, 20 dB four-wide simulated service point passed in two intervals under a former FSK geometry. These results do not qualify either current catalog mode, hardware or general service. General diffuse sensitivity, hardware input and complete-receiver capacity remain unqualified. Clock-error and full-CFO-envelope qualification also remain open.
 
 The legacy classic 500-baud quiet-tail window now uses the derived
 `public_window` duration followed by six scored seconds, plus fragment-step
@@ -128,13 +127,17 @@ For configuration, D means maximum differential-delay support and B means
 twice RMS diffuse Doppler width. These two values do not determine a universal
 maximum symbol rate: actual detector windows, frequency response, oscillator
 search, timing uncertainty, delay guard and channel passband must be included.
-A sparse or two-path simulation success cannot grant admission. The required
-FSK catalog is 256/64/16/4 tones at 6.25 Hz spacing and 64/16/4 tones at
-62.5 Hz spacing, all at 6.25 baud. The 64-tone/62.5-Hz option cannot fit the
-2.4 kHz SSB passband. The native FSK detector and shared preflight are implemented. Admission
+A sparse or two-path simulation success cannot grant admission. The supported
+FSK catalog contains `4-31.25spacing_31.25rate-FSK` and
+`2-62.5spacing_31.25rate-FSK`. Both use 31.25 symbols/s, so each symbol lasts
+32 ms. The 0.4 ms transition ramp retains the former fraction of one
+eightieth of a symbol. The new catalog reflects the processing cost and
+coherent-SNR tradeoffs of the retired geometries. Shared preflight
 calculates finite-window energy against the configured diffuse delay/Doppler
 bounds and oscillator/timing assumptions; it is an engineering configuration
-rule, not a BER or reception guarantee. The earlier partial-Gram calculation
+rule, not a BER or reception guarantee. Existing FSK qualification below used
+former 6.25-symbol/s geometries and does not establish performance for these
+two modes. The earlier partial-Gram calculation
 selected 4-62.5spacing_6.25rate-FSK with J=2 and rank 10. The later shared-
 reference Auto check selected 16-62.5spacing_6.25rate-FSK at 20 dB, 10 Hz /
 3 ms, RF 0 and 30 MHz, with J=1/rank 6. An intermediate `2^19` work-cap
@@ -143,27 +146,33 @@ calculation then proposed 4-wide at the RF 30 MHz, 48 kHz point. The final
 reference-waveform calculation; neither intermediate selection is a current
 RF30 admission or reception result. The earlier 20.5 dB rejection belongs to a converted-48-kHz/rank-one reference route and is
 historical, not the current public default gate. Current Auto uses a named
-raw-`wireFs` reference and separately checks actual input geometry. The current
-four-OFF native
-calendar uses four OFF symbols, eight sync symbols and up to sixteen DATA
-symbols per group. Canonical fixed-interval counts are expected to be 448,
-606, 896 or 1792 symbols, with nominal throughput 25/28 of the former
-schedule. This revision addresses true EOF-noise changes that could not rebuild
-K=8 references before the 32-second anchor aged out on the former four-second
-cadence. Quarantining one group, requiring two reference groups and then two
-quiet groups takes 22.4 seconds; the next anchor at 24.96 seconds leaves 7.04
-seconds inside the unchanged 32-second physical guard. Alarm dimensions are
-N=3220 normally and N=5004 for M=64. These are schedule and alarm-budget
-figures; the bounded clean and noise controls are summarized below. Two default-
+raw-`wireFs` reference and separately checks actual input geometry. The four-OFF
+native calendar uses four OFF symbols, eight sync symbols and up to sixteen
+DATA symbols per group. At 31.25 symbols/s, the fixed schedule has 1,792
+symbols per 2-bit (four-tone) interval, or 57.344 seconds, and 3,584 symbols
+per 1-bit (two-tone) interval, or 114.688 seconds. An 18-symbol preamble adds
+0.576 seconds to a transmission. These are calculated schedule durations, not
+measured airtime or a service qualification. Former cadence, anchor, and alarm
+timing measurements used the 6.25-symbol/s geometry and do not establish timing
+behavior at the new rate. Earlier schedule work addressed true EOF-noise changes
+that could not rebuild K=8 references before the 32-second anchor aged out on
+the former four-second cadence. Alarm dimensions N=3220 normally and N=5004
+for M=64 belong to those former geometry checks. These are schedule and
+alarm-budget figures; the bounded clean and noise controls are summarized
+below. Physical completion still requires six seconds of scored quiet. The
+current tail budget reserves one quarantine group, two OFF-reference rebuild
+groups, four two-group quiet scoring units and two extra units for
+interrupted scoring. At 0.896 seconds per group this gives 13.44 seconds
+before clock and support guards. Two historical default-
 point simulated diffuse trials pass exact text and quiet, but RF 30 MHz has a
 76.944-second receiver burst, so they do not qualify live service. Those trials
-used the prior 16-wide geometry; they do not qualify the current 4-wide Auto
-selection or its complete service. The public FSK v2 identity binds
+used a prior 16-wide geometry; they do not qualify either mode in the current
+catalog or its complete service. The public FSK v2 identity binds
 nominal wire sample rate and a 44.1 kHz minimum native hardware rate. Native
 capture keeps its actual sample rate separate from immutable wireFs; it is not
-silently converted to the nominal rate. Raw 44.1/48/96 kHz references support
-the tested 20 ms/J=1 geometry, while converted 48 kHz supports only 5 ms/J=2
-in the current pure check. This is geometry evidence, not a physical hardware
+silently converted to the nominal rate. For the former constellation, raw
+44.1/48/96 kHz references supported the tested 20 ms/J=1 geometry and the
+converted 48 kHz check supported 5 ms/J=2. This is geometry evidence, not a physical hardware
 input guarantee. FSK WAV input must declare the exact nominal wire rate;
 mismatch is rejected rather than silently reassigned. QAM WAV
 behavior is unchanged. Saved channel declarations, including the new SSB
@@ -176,9 +185,9 @@ explicit known-SNR GUI declarations are rejected before source access when
 below the floor. Unknown manual/live SNR is not inferred or fabricated. This
 engineering support boundary is not a universal sensitivity claim.
 
-The seven FSK catalog modes remain available as physical/configuration choices;
-the operational work gate can reject a specific geometry without pruning the
-catalog. For tone count `M`, selected bins/tone `b`, admitted fine-pair count
+Only the two catalog modes above are available as physical/configuration
+choices; the operational work gate can still reject a supported geometry.
+For tone count `M`, selected bins/tone `b`, admitted fine-pair count
 `Fmax` and `Tmax`, the earlier permissive trial used
 `ceil(M*b*Fmax*Tmax*actualFs/48000) <= 2^19`; its live-service failure showed
 that value was too loose. The frozen shared cap is `2^17` weighted 48 kHz
@@ -189,14 +198,15 @@ allowance; failed candidates cannot reset it.
 Let `F` be the admitted common-CFO half-width and
 `df = Fs/bit_ceil(2*full_count)`; then `Fmax=1` for `F=0`, otherwise
 `Fmax=2*floor(4F)+1 + 2*(ceil(2F/df)+1)`. `Tmax` is 147 only when
-`Fs % 800 == 0`, and 323 otherwise, to handle half-sample ties conservatively.
-At the 48 kHz RF30 default, prospective Auto proposes 4-wide but the tuple
-exceeds the frozen cap and is rejected before PCM. Broad-CFO 44.1/96 kHz routes are unsupported by this
-work bound; None-spread 44.1/48/96 kHz routes remain valid. These are
-engineering limits, not universal CPU proofs. The normal 7.074 MHz, 20 dB
-four-wide Auto case has prospective work 121,716 under the reviewed cap and
-passes one modeled two-interval service smoke. See validation for its fixture
-and limits. See the [validation record](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026)
+`Fs % 4000 == 0`, and 323 otherwise, to handle half-sample ties conservatively.
+At the 48 kHz RF30 default, a former Auto evaluation proposed 4-wide but the
+tuple exceeded the frozen cap and was rejected before PCM. Broad-CFO 44.1/96
+kHz routes were unsupported by this work bound; None-spread 44.1/48/96 kHz
+routes remained valid. These are historical engineering limits, not universal
+CPU proofs. The former 7.074 MHz, 20 dB four-wide Auto case had prospective
+work 121,716 under the reviewed cap and passed one modeled two-interval service
+smoke. These outcomes do not qualify the two current catalog modes. See
+validation for the original fixture and limits. See the [validation record](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026)
 and [compatibility research](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
 The C/N0 floor applies to FSK. Acoustic coherent profiles retain their −6 dB
 profile setting and ten-second short-message duration behavior.
@@ -220,8 +230,8 @@ groups are committed as immediate fixed erasures. Retain only the most recent
 Session, telemetry, preset, prefix and GUI checks; see validation for exact
 results and the still-failing acoustic case.
 
-All seven modes pass clean plain/typed fixed-interval roundtrips under the
-four-OFF schedule, including incomplete EOF and completion only after observed
+Historical tests passed all seven former modes through clean plain/typed
+fixed-interval roundtrips under the four-OFF schedule, including incomplete EOF and completion only after observed
 quiet. The three clean timing controls report errors 0, 17 and 1 samples under
 the independent 31-sample bound. Public/keyed three-byte source-codec cases
 pass, as do the seed-461 stationary-noise, interior white/colored episode and

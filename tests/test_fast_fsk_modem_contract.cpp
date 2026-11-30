@@ -30,12 +30,11 @@ std::size_t case_index(std::string_view value) {
     std::size_t index=0;
     const auto parsed=std::from_chars(value.data(),value.data()+value.size(),index);
     if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||index>=fsk_modes().size())
-        throw Error("FSK contract case must be a catalog ID or index 0..6");
+        throw Error("FSK contract case must be a catalog ID or index 0..1");
     return index;
 }
 Channel case_channel(std::size_t index) {
-    if(index==4)return Channel::wire; // The complete wide 64-tone bank exceeds SSB.
-    return index==3||index==6?Channel::acoustic_short:Channel::ssb;
+    return index==0?Channel::ssb:Channel::acoustic_short;
 }
 Bits payload(std::size_t index) {
     Bits bits{};
@@ -101,11 +100,9 @@ void run(std::size_t index,Tail tail) {
     const auto emitted=transmission_samples(p,1),quiet=end_silence_samples(p);
     check(emitted>0&&quiet>=std::uint64_t{6}*p.sample_rate,
         "FSK fixed framing omitted the required physical quiet");
-    // Four public OFF symbols allow two groups to refresh eight references.
-    // A one-group quarantine, those two groups, and two quiet groups require
-    // 5*4.48=22.4 seconds before support/clock lookahead. The longest four-tone
-    // interval is 289.6 seconds, so this explicit input bound remains above
-    // its roughly 312.4-second complete observation without changing CPU time.
+    // The transmitter provides fifteen 28-symbol quiet groups, satisfying the
+    // receiver's six-second minimum after the 31.25-baud geometry change.
+    // The longest one-interval input remains bounded by this explicit limit.
     check(emitted+quiet<=std::uint64_t{360}*p.sample_rate,
         "FSK one-interval appraisal exceeds its predeclared 360-second input budget");
     const auto expected=payload(index);
@@ -131,6 +128,10 @@ void run(std::size_t index,Tail tail) {
     auto eof=std::make_unique<Receiver>(p,IntervalSink([](std::span<const float>) {
         throw std::runtime_error("FSK prefix unexpectedly delivered a complete physical interval");
     }),SymbolObserver{},SymbolObserver{},std::optional<NativeReceiverInput>{},reference_model);
+    // Start between coarse FFT hops and away from the receiver's input origin.
+    std::array<float,137> leading{};
+    for(auto* receiver:{&plain,&typed,eof.get()})
+        check(receiver->consume(leading)==leading.size(),"FSK receiver rejected leading idle samples");
     const auto eof_limit=std::uint64_t{8}*p.sample_rate;
     std::uint64_t eof_samples=0;
     bool eof_checked=false;
@@ -214,8 +215,9 @@ void run(std::size_t index,Tail tail) {
           plain.progress().physical_complete&&typed.progress().physical_complete,
           tail==Tail::zero?"FSK zero-tail physical completion failed":"FSK stationary-noise physical completion gate failed");
     const auto plain_tick=plain.physical_completion_input_tick(),typed_tick=typed.physical_completion_input_tick();
-    check(plain_tick&&plain_tick==typed_tick&&*plain_tick>=emitted+std::uint64_t{6}*p.sample_rate&&
-          *plain_tick<=emitted+quiet_delivered,"FSK completion tick escaped actual observed quiet or differs by API");
+    const auto waveform_end=leading.size()+emitted;
+    check(plain_tick&&plain_tick==typed_tick&&*plain_tick>=waveform_end+std::uint64_t{6}*p.sample_rate&&
+          *plain_tick<=waveform_end+quiet_delivered,"FSK completion tick escaped actual observed quiet or differs by API");
     check(plain.progress().intervals==1&&typed.progress().intervals==1&&
           plain.progress().erased_intervals==0&&typed.progress().erased_intervals==0,
           "FSK clean interval callback or erasure accounting changed");
@@ -237,7 +239,7 @@ void run(std::size_t index,Tail tail) {
 }
 
 int main(int argc,char** argv) try {
-    std::size_t selected=3;Tail tail=Tail::zero;
+    std::size_t selected=0;Tail tail=Tail::zero;
     for(int i=1;i<argc;++i) {
         const std::string_view argument(argv[i]);
         if(argument=="--list") {
@@ -250,7 +252,7 @@ int main(int argc,char** argv) try {
         else if(argument=="--tail=noise")tail=Tail::noise;
         else if(argument=="--ideal-timing-reference")
             throw Error("Operating ideal timing references are unsupported; use the common synchronous receiver");
-        else throw Error("Use --case=0..6 or a catalog ID, --tail=zero|noise, --ideal-timing-reference, or --list");
+        else throw Error("Use --case=0..1 or a catalog ID, --tail=zero|noise, --ideal-timing-reference, or --list");
     }
     run(selected,tail);
     std::cout<<"Fast FSK canonical roundtrip and physical-completion contract passed\n";

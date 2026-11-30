@@ -34,7 +34,7 @@ int main() {
         "Legacy QAM budget did not admit a small exact source or changed relative-deadline behavior");
 
     auto fsk=profile(Channel::wire);
-    apply_fsk_mode(fsk,"4-6.25spacing_6.25rate-FSK");
+    apply_fsk_mode(fsk,"4-31.25spacing_31.25rate-FSK");
     const auto fsk_estimate=estimate(fsk,"budget");
     includes_quiet_tail(fsk,fsk_estimate);
     const auto fsk_budget=loopback_budget(fsk,effects,fsk_estimate);

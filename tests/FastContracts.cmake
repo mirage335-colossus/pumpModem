@@ -56,7 +56,7 @@ add_executable(test_fast_fsk_modem_contract
   tests/test_fast_fsk_modem_contract.cpp)
 target_include_directories(test_fast_fsk_modem_contract PRIVATE src)
 target_link_libraries(test_fast_fsk_modem_contract PRIVATE datapump_fast datapump)
-foreach(fsk_case RANGE 0 6)
+foreach(fsk_case RANGE 0 1)
   add_test(NAME fast_fsk_clean_${fsk_case}
     COMMAND test_fast_fsk_modem_contract --case=${fsk_case} --tail=zero)
   set_tests_properties(fast_fsk_clean_${fsk_case} PROPERTIES TIMEOUT 190)
@@ -66,7 +66,8 @@ add_executable(test_fast_fsk_codec_contract
 target_include_directories(test_fast_fsk_codec_contract PRIVATE src)
 target_link_libraries(test_fast_fsk_codec_contract PRIVATE datapump_fast datapump)
 add_test(NAME fast_fsk_codec_contract COMMAND test_fast_fsk_codec_contract)
-set_tests_properties(fast_fsk_codec_contract PROPERTIES TIMEOUT 190)
+add_test(NAME fast_fsk_binary_codec_contract COMMAND test_fast_fsk_codec_contract --mode=1)
+set_tests_properties(fast_fsk_codec_contract fast_fsk_binary_codec_contract PROPERTIES TIMEOUT 190)
 add_executable(test_fast_fsk_wave_format_contract
   tests/test_fast_fsk_wave_format_contract.cpp)
 target_link_libraries(test_fast_fsk_wave_format_contract PRIVATE datapump_fast datapump)

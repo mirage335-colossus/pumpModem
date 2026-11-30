@@ -63,6 +63,7 @@ struct SsbQuietUnitDiagnostics {
 SsbPublicPresence classify_ssb_quiet_unit(std::span<const SsbQuietGroupProjection>,bool exact_zero,
     std::optional<double> noise_power={},SsbQuietUnitDiagnostics* diagnostics=nullptr);
 
+inline constexpr unsigned physical_quiet_seconds=6;
 // Accumulates consecutive complete native observation groups. A supplied
 // power ceiling must come from calibration independent of the current group.
 class SsbQuietRun {

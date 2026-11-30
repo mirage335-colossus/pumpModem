@@ -82,7 +82,7 @@ void envelope_geometry(const Profile& p) {
         "FSK first ON endpoint or interior ON amplitude changed");
     const auto ramp_end=static_cast<std::uint64_t>(std::ceil(p.sample_rate*fsk::ramp_seconds));
     check(value(rise,ramp_end)==1.&&value(fall,count-ramp_end)==1.,
-        "FSK public ramp extends beyond its two-millisecond support");
+        "FSK public ramp extends beyond its declared support");
     check(value(fall,count-1)>0.&&value(fall,count-1)<1.&&value(off,0)==0.,
         "FSK fall endpoint no longer meets the following OFF boundary");
     auto previous=value(rise,0);
@@ -97,7 +97,8 @@ void envelope_geometry(const Profile& p) {
         last_data=schedule.position(0,schedule.group_symbols(0)-1);
     check(value(first_sync,0)==0.&&value(last_sync,count-1)==1.&&value(last_data,count-1)==value(fall,count-1),
         "FSK sync-to-data boundary gained a ramp or data-to-OFF lost its ramp");
-    if(p.sample_rate==48000)check(std::abs(value(rise,48)-.5)<1.e-15&&std::abs(value(fall,count-48)-.5)<1.e-15,
+    if(p.sample_rate==48000)check(std::abs(value(rise,ramp_end/2)-.5)<.08&&
+        std::abs(value(fall,count-ramp_end/2)-.5)<.08,
         "FSK raised-cosine midpoint changed");
 }
 }
@@ -107,10 +108,8 @@ int main() try {
     for(const auto mode:fsk_modes()) {
         auto p=profile(Channel::wire);apply_fsk_mode(p,mode.id);
         switch(p.fsk_tones) {
-        case 256:count_schedule(p,256,448);break;
-        case 64:count_schedule(p,342,606);break;
-        case 16:count_schedule(p,512,896);break;
         case 4:count_schedule(p,1024,1792);break;
+        case 2:count_schedule(p,2048,3584);break;
         default:throw std::runtime_error("Unexpected FSK tone count");
         }
         for(unsigned tone=0;tone<p.fsk_tones;++tone) {
@@ -126,13 +125,13 @@ int main() try {
             check(fsk::transmission_samples(p,0)==0,"Empty FSK source acquired a preamble");
             check(fsk::transmission_samples(p,1)==fsk::symbol_tick(rate,schedule.total_symbols(1)),
                 "FSK transmission estimate disagrees with absolute timing");
-            for(const auto k:{0ULL,1ULL,24ULL,25ULL,1024ULL,1000000ULL}) {
-                check(fsk::symbol_tick(rate,k+25)-fsk::symbol_tick(rate,k)==std::uint64_t{4}*rate,
+            for(const auto k:{0ULL,1ULL,124ULL,125ULL,1024ULL,1000000ULL}) {
+                check(fsk::symbol_tick(rate,k+125)-fsk::symbol_tick(rate,k)==std::uint64_t{4}*rate,
                     "FSK absolute clock accumulates rounding drift");
                 const auto tick=fsk::symbol_tick(rate,k);
                 // For these bounded inputs, products fit and independently
-                // check ceil(4*Fs*k/25), including fractional sample periods.
-                check(tick==(std::uint64_t{4}*rate*k+24)/25,"FSK rational clock rounded incorrectly");
+                // check ceil(4*Fs*k/125), including fractional sample periods.
+                check(tick==(std::uint64_t{4}*rate*k+124)/125,"FSK rational clock rounded incorrectly");
             }
         }
     }

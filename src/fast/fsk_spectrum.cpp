@@ -12,7 +12,7 @@ std::size_t checked_count(const Profile& p,const FskCompatibility& receipt) {
     validate(p);
     if(p.modulation!=ModulationFamily::fsk||!receipt.admitted)
         throw Error("Fast FSK spectrum requires an admitted FSK profile");
-    const auto expected=static_cast<std::size_t>((4ULL*p.sample_rate+12)/25);
+    const auto expected=static_cast<std::size_t>(fsk::symbol_samples_rounded(p.sample_rate));
     if(receipt.full_count!=expected||receipt.full_count<2||
        receipt.full_count>maximum_transform_size/2||receipt.core_count<2||
        receipt.core_first>receipt.full_count||

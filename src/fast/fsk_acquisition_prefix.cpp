@@ -163,7 +163,7 @@ struct FskAcquisitionPrefix::Impl {
         sample_rate=first_bank.sample_rate();tones=first_bank.tones();bins=first_bank.bins_per_tone();
         (void)FskAcquisitionPrefix::metadata_bound(windows.size(),tones,bins);
         require(sample_rate>=44100&&sample_rate<=192000,"FSK acquisition prefix sample rate is unsupported");
-        const auto low=static_cast<std::size_t>(4ULL*sample_rate/25),high=static_cast<std::size_t>((4ULL*sample_rate+24)/25);
+        const auto low=static_cast<std::size_t>(fsk::symbol_samples_floor(sample_rate)),high=static_cast<std::size_t>(fsk::symbol_samples_ceil(sample_rate));
         std::vector<OrderedQuery> ordered;ordered.reserve(windows.size());
         for(std::size_t i=0;i<windows.size();++i) {
             checkpoint();

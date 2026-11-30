@@ -19,7 +19,6 @@
 namespace datapump::fast::detail {
 namespace {
 constexpr long double pi=3.141592653589793238462643383279502884L;
-constexpr double period=.16;
 // All trigonometric finite sums use a bounded Taylor polynomial after
 // reduction in units of pi. The explicit allowance also charges floating
 // reduction/division and inverse residuals; no sampled minimum alone admits.
@@ -151,7 +150,7 @@ struct TranslationResponse {
     TranslationResponse(std::size_t n,double sample_rate,std::size_t k):count(n),bins(k),fs(sample_rate) {
         Matrix h(k*k);
         for(std::size_t i=0;i<k;++i)for(std::size_t j=0;j<k;++j)
-            h[i*k+j]=dirichlet(n,fs,(static_cast<double>(i)-j)*6.25);
+            h[i*k+j]=dirichlet(n,fs,(static_cast<double>(i)-j)*fsk_bucket_bin_hz);
         gram=inverse(h,k,kernel_error);
         error=k*(gram.error_upper+gram.norm_upper*(2*kernel_error+kernel_error*kernel_error))+
             128*k*k*std::numeric_limits<double>::epsilon()*gram.norm_upper;
@@ -159,18 +158,21 @@ struct TranslationResponse {
     double operator()(double offset) const {
         std::array<double,9> values{};
         for(std::size_t i=0;i<bins;++i)
-            values[i]=dirichlet(count,fs,(static_cast<double>(i)-(bins-1)*.5)*6.25-offset);
+            values[i]=dirichlet(count,fs,(static_cast<double>(i)-(bins-1)*.5)*fsk_bucket_bin_hz-offset);
         return std::clamp(quadratic(gram.values,std::span(values).first(bins)),0.,1.);
     }
 };
-// All positive-frequency columns are on the public 6.25-Hz grid. Restricting
+// All positive-frequency columns are on the FSK bucket grid. Restricting
 // a longer frame to the actual core cannot increase its absolute frame bound.
 double full_complex_frame_bound(const Profile& p,std::size_t full_count,std::size_t bins) {
-    if(static_cast<std::uint64_t>(full_count)*25==static_cast<std::uint64_t>(p.sample_rate)*4)return 1.;
-    const int stride=static_cast<int>(std::llround(p.fsk_spacing_hz/6.25));
+    // Both catalog tone spacings are integer multiples of the symbol rate.
+    // Side bins are closer together and require the finite Gram bound.
+    if(bins==1&&full_count==fsk::symbol_samples_floor(p.sample_rate)&&
+       full_count==fsk::symbol_samples_ceil(p.sample_rate))return 1.;
+    const int stride=static_cast<int>(std::llround(p.fsk_spacing_hz/fsk_bucket_bin_hz));
     const int extent=(p.fsk_tones-1)*stride+static_cast<int>(bins)-1;
     std::vector<double> differences(extent+1);
-    for(int i=0;i<=extent;++i)differences[i]=std::abs(dirichlet(full_count,p.sample_rate,i*6.25))+kernel_error;
+    for(int i=0;i<=extent;++i)differences[i]=std::abs(dirichlet(full_count,p.sample_rate,i*fsk_bucket_bin_hz))+kernel_error;
     double largest=0;
     for(unsigned tone=0;tone<p.fsk_tones;++tone)for(std::size_t side=0;side<bins;++side) {
         double row=0;
@@ -244,7 +246,7 @@ struct InputEnvelope {
     double post_lag_moment=0;
     double rounding_rms=0;
 };
-InputEnvelope input_envelope(const Profile& p,std::uint32_t minimum_rate,bool unconverted_input=false) {
+InputEnvelope input_envelope(const Profile& p,std::uint32_t minimum_rate,bool unconverted_input,bool source_clock_conversion) {
     const auto [low,high]=channel_band(p.channel);
     // The remote transmitter promises only the public FSK baseline. A local
     // receiver hint may narrow capture routes, never remote playback routes.
@@ -253,10 +255,14 @@ InputEnvelope input_envelope(const Profile& p,std::uint32_t minimum_rate,bool un
         audio::detail::rate_candidates(p.sample_rate,minimum_rate);
     // The synthetic affine clock converter precedes propagation. Its error
     // is a uniform held-tone response error; it does not filter diffuse noise.
-    const auto source=filter_route(p.sample_rate,p.sample_rate,low,std::min(high,.42*p.sample_rate));
     InputEnvelope envelope;
-    if(!source.bounded)return envelope;
-    envelope.source_error=source.tx_error;envelope.source_gain=source.tx_gain;
+    std::size_t source_stages=0;
+    if(source_clock_conversion) {
+        const auto source=filter_route(p.sample_rate,p.sample_rate,low,std::min(high,.42*p.sample_rate));
+        if(!source.bounded)return envelope;
+        envelope.source_error=source.tx_error;envelope.source_gain=source.tx_gain;
+        source_stages=source.tx_stages;
+    }
     double tx_error=0,rx_error=0,tx_gain=1,rx_gain=1,tx_lipschitz=0,rx_lipschitz=0;
     double tx_support=0,rx_support=0;
     double tx_lag_moment=0,rx_lag_moment=0;
@@ -293,13 +299,17 @@ InputEnvelope input_envelope(const Profile& p,std::uint32_t minimum_rate,bool un
     // epsilons in RMS. All coefficient-blend arithmetic is already charged in
     // response_bound(). Include source/channel projections and stage outputs.
     envelope.rounding_rms=4*std::numeric_limits<float>::epsilon()*
-        envelope.post_gain*envelope.source_gain*(tx_stages+rx_stages+source.tx_stages+4);
+        envelope.post_gain*envelope.source_gain*(tx_stages+rx_stages+source_stages+4);
     envelope.bounded=true;return envelope;
 }
 bool same_geometry(const Profile& a,const Profile& b) {
     return a.channel==b.channel&&a.modulation==b.modulation&&a.sample_rate==b.sample_rate&&
         a.carrier_hz==b.carrier_hz&&a.fsk_tones==b.fsk_tones&&a.fsk_spacing_hz==b.fsk_spacing_hz&&
         a.fsk_minimum_hardware_rate==b.fsk_minimum_hardware_rate;
+}
+unsigned maximum_bucket_half_width(const Profile& p) {
+    // Additional side bins are eligible only for the wider tone spacing.
+    return p.fsk_spacing_hz==62.5?4U:0U;
 }
 void validate_projection_request(const Profile& p,const FskCompatibility& receipt,double offset) {
     validate(p);
@@ -313,8 +323,8 @@ void validate_projection_request(const Profile& p,const FskCompatibility& receip
        receipt.minimum_hardware_rate<fsk_public_minimum_hardware_rate||
        receipt.geometry_hardware_rate_floor!=receipt.minimum_hardware_rate||
        !std::isfinite(receipt.timing_base_seconds)||receipt.timing_base_seconds<0||
-       receipt.timing_base_seconds>=period*.5||
-       receipt.bucket_half_width>4||(p.fsk_spacing_hz==6.25&&receipt.bucket_half_width!=0)||
+       receipt.timing_base_seconds>=fsk::symbol_period*.5||
+       receipt.bucket_half_width>maximum_bucket_half_width(p)||
        receipt.bins_per_tone!=2*receipt.bucket_half_width+1||receipt.projection_rank!=2*receipt.bins_per_tone||
        receipt.core_first>receipt.full_count||receipt.core_count>receipt.full_count-receipt.core_first||
        !std::isfinite(offset)||std::abs(offset)>receipt.common_frequency_hz+1.e-8)
@@ -351,7 +361,7 @@ IdealCertificate calculate_ideal(const Profile& p,const FskCompatibility& r,doub
     const auto complex_operator=full_ratio*full_complex*response.gram.norm_upper;
     // Both public tone spacings are exact shifts of this dyadic grid. The
     // shifted tone windows can share a single set of response samples.
-    constexpr double grid_step=6.25/128;
+    constexpr double grid_step=fsk_bucket_bin_hz/128;
     const auto available_extent=std::min(128.,low*.75);
     if(!(available_extent>=4))return reject("Fast FSK has insufficient image-free frequency coverage for the diffuse certificate");
     const auto steps=static_cast<std::size_t>(std::floor(available_extent/grid_step));
@@ -476,12 +486,17 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
     r.phase_variance_rate=a.margin*a.margin*(a.baseband_phase_rad_sqrt_s*a.baseband_phase_rad_sqrt_s+rf_phase*rf_phase)/clock_scale;
     if(r.clock_ppm>1000||r.common_frequency_hz>500)
         return reject("Fast FSK oscillator declaration exceeds the bounded 1000 ppm / 500 Hz search");
-    r.full_count=static_cast<std::size_t>((4ULL*p.sample_rate+12)/25);
+    r.full_count=static_cast<std::size_t>(fsk::symbol_samples_rounded(p.sample_rate));
     r.timing_error_seconds=timing_base+clock_fraction*32+1./p.sample_rate;
-    const auto source_support=(audio::Resampler::source_support_seconds(wire.sample_rate,wire.sample_rate,true)+
-        3./wire.sample_rate)/(1-clock_fraction);
+    // The simulator bypasses the adjustable source converter at zero clock
+    // error and uses fractional-delay interpolation only for nonzero delay.
+    const auto source_clock_conversion=clock_fraction>0;
+    const auto clock_support=source_clock_conversion?
+        audio::Resampler::source_support_seconds(wire.sample_rate,wire.sample_rate,true):0.;
+    const auto delay_interpolation_support=r.delay_ms>0?3./wire.sample_rate:0.;
+    const auto source_support=(clock_support+delay_interpolation_support)/(1-clock_fraction);
     const std::size_t bins=r.bins_per_tone;
-    const auto side_extent=(bins-1)*3.125;
+    const auto side_extent=(bins-1)*fsk_bucket_bin_hz*.5;
     const auto half_span=(p.fsk_tones-1)*p.fsk_spacing_hz*.5;
     r.residual_frequency_hz=.125+(half_span+side_extent)*clock_fraction;
     const auto low=p.carrier_hz-half_span-side_extent-r.common_frequency_hz-r.residual_frequency_hz;
@@ -515,10 +530,10 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
         } else r.native_filter_halo_samples=audio::native_roundtrip_filter_halo_samples(wire.sample_rate,
             fsk_public_minimum_hardware_rate,floor);
         r.input_support_seconds=static_cast<double>(r.native_filter_halo_samples)/p.sample_rate+source_support;
-        // Both the canonical2ms TX ramp and a one-wire-sample boundary
+        // Both the public TX ramp and a one-wire-sample boundary
         // interval are mapped through the physical clock. Charge that stretch
         // explicitly, including at integral working/wire rate ratios.
-        r.transmit_ramp_support_seconds=.002/(1-clock_fraction);
+        r.transmit_ramp_support_seconds=fsk::ramp_seconds/(1-clock_fraction);
         r.transmit_boundary_samples=static_cast<std::size_t>(std::ceil(
             static_cast<long double>(p.sample_rate)/(wire.sample_rate*(1.L-clock_fraction))));
         const auto guard_seconds=r.delay_ms*.001+r.timing_error_seconds+
@@ -538,7 +553,7 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
         r.ideal_correct_energy_lower=correct_bound;r.ideal_competing_energy_upper=competing_bound;
         r.correct_energy_lower=r.retained_energy_lower=correct_bound;r.competing_energy_upper=competing_bound;
         if(!ideal.admitted){r.reason=ideal.reason;continue;}
-        const auto input=input_envelope(wire,floor,geometry.unconverted_input);
+        const auto input=input_envelope(wire,floor,geometry.unconverted_input,source_clock_conversion);
         if(!input.bounded) {r.reason="Fast FSK canonical input-filter response certificate is unavailable";continue;}
         r.minimum_hardware_rate=floor;
         const auto competing_operator=std::min<double>(p.fsk_tones-1,r.bank_operator_upper);
@@ -624,7 +639,7 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
     return r;
 }
 FskCompatibility calculate(const Profile& p,const ChannelAssumptions& a,double timing_base,FskReceiveGeometry geometry) {
-    const auto maximum=p.fsk_spacing_hz==62.5?4U:0U;
+    const auto maximum=maximum_bucket_half_width(p);
     FskCompatibility receipt;
     for(unsigned width=0;width<=maximum;++width) {
         receipt=calculate_width(p,a,width,timing_base,geometry);
@@ -637,7 +652,7 @@ FskCompatibility fsk_compatibility(const Profile& p,const ChannelAssumptions& a)
     return fsk_compatibility(p,a,FskReceiveGeometry{});
 }
 FskCompatibility fsk_compatibility(const Profile& p,const ChannelAssumptions& a,FskReceiveGeometry geometry) {
-    if(p.modulation!=ModulationFamily::fsk)return fsk_compatibility(p,a,geometry,period/256);
+    if(p.modulation!=ModulationFamily::fsk)return fsk_compatibility(p,a,geometry,fsk::symbol_period/256);
     FskCompatibility receipt;
     for(const auto reserve:fsk_timing_base_candidates) {
         receipt=fsk_compatibility(p,a,geometry,reserve);
@@ -652,7 +667,7 @@ FskCompatibility fsk_compatibility(const Profile& p,const ChannelAssumptions& a,
 }
 FskCompatibility fsk_compatibility(const Profile& p,const ChannelAssumptions& a,FskReceiveGeometry geometry,double timing_base) {
     validate(p);validate(a);
-    if(!std::isfinite(timing_base)||timing_base<0||timing_base>=period*.5)
+    if(!std::isfinite(timing_base)||timing_base<0||timing_base>=fsk::symbol_period*.5)
         throw Error("Fast FSK timing reserve must be finite, nonnegative and shorter than half a symbol");
     if(geometry.unconverted_input) {
         if(geometry.sample_rate<44100||geometry.sample_rate>192000)
@@ -714,15 +729,14 @@ void validate_fsk_initial_work(std::uint64_t raw,std::uint32_t fs) {
 namespace {
 FskOperationalWork work_bound(std::uint32_t fs,unsigned tones,unsigned bins,double extent) {
     FskOperationalWork result;
-    const auto count=static_cast<std::size_t>((4ULL*fs+12)/25);
+    const auto count=static_cast<std::size_t>(fsk::symbol_samples_rounded(fs));
     result.transform_size=std::bit_ceil(2*count);
     result.fft_bin_hz=static_cast<double>(fs)/result.transform_size;
-    // At most17 coarse10ms starts lie in one160ms neighborhood. Each has
-    //17 ordinary fine points and at most2 observability-clipped endpoints.
-    // With an INTEGER fine step(Fs/800), their union lies on one145-point
-    // lattice plus2 shared clipped endpoints. Mere Fs%100==0 is insufficient:
-    // llround half ties away from zero can split adjacent-cell midpoints.
-    result.timing_hypotheses_upper=fs%800==0?147:323;
+    // A one-symbol neighborhood contains at most 17 coarse starts.
+    // Each has 17 fine points and up to two observability-clipped endpoints.
+    // With an integer fine step, the union lies on one 145-point lattice
+    // plus two clipped endpoints. Rounding can split noninteger steps.
+    result.timing_hypotheses_upper=fs%fsk::fine_timing_steps_per_second==0?147:323;
     if(extent==0)result.frequency_hypotheses_upper=1;
     else {
         const auto quarter_grid=2*static_cast<std::uint64_t>(std::floor(4*extent))+1;
@@ -754,12 +768,13 @@ void validate_fsk_minimum_reference_work(const Profile& wire,const ChannelAssump
 FskOperationalWork fsk_operational_work(const Profile& wire,const FskCompatibility& receipt) {
     validate(wire);
     const auto fs=receipt.sample_rate;
-    const auto count=static_cast<std::size_t>((4ULL*fs+12)/25);
+    const auto count=static_cast<std::size_t>(fsk::symbol_samples_rounded(fs));
     if(wire.modulation!=ModulationFamily::fsk||!receipt.admitted||fs<44100||fs>192000||
        receipt.wire_sample_rate!=wire.sample_rate||receipt.channel!=wire.channel||
        receipt.fsk_tones!=wire.fsk_tones||receipt.fsk_spacing_hz!=wire.fsk_spacing_hz||
        receipt.carrier_hz!=wire.carrier_hz||receipt.full_count!=count||
-       receipt.bucket_half_width>4||receipt.bins_per_tone!=2*receipt.bucket_half_width+1||
+       receipt.bucket_half_width>maximum_bucket_half_width(wire)||
+       receipt.bins_per_tone!=2*receipt.bucket_half_width+1||
        !std::isfinite(receipt.common_frequency_hz)||receipt.common_frequency_hz<0||
        receipt.common_frequency_hz>500) {
         FskOperationalWork result;
@@ -867,7 +882,7 @@ FskProjectionBank::FskProjectionBank(const Profile& p,const FskCompatibility& re
         for(std::size_t side=0;side<bins_;++side)
             bucket.frequencies[side]=p.carrier_hz+offset+
                 (static_cast<double>(tone)-(p.fsk_tones-1)*.5)*p.fsk_spacing_hz+
-                (static_cast<double>(side)-(bins_-1)*.5)*6.25;
+                (static_cast<double>(side)-(bins_-1)*.5)*fsk_bucket_bin_hz;
         Matrix cosine(bins_*bins_),sine(bins_*bins_);
         for(std::size_t i=0;i<bins_;++i)for(std::size_t j=0;j<bins_;++j) {
             const auto difference=dirichlet(count_,p.sample_rate,bucket.frequencies[i]-bucket.frequencies[j]);
@@ -1090,15 +1105,15 @@ std::shared_ptr<const FskTimingBank::Weights> FskTimingBank::make_weights(
         if(weight!=1)shape->corrections.emplace_back(i,weight*weight-1);
     }
     for(std::size_t i=0;i<shape->difference_moments.size();++i)
-        shape->difference_moments[i]=shape->moment(i*6.25);
+        shape->difference_moments[i]=shape->moment(i*fsk_bucket_bin_hz);
     if(cache.size()==32)cache.erase(cache.begin());
     cache.push_back({fs,count,up,down,shape});return shape;
 }
 FskTimingBank::FskTimingBank(const Profile& p,const FskCompatibility& receipt,
     std::size_t actual_count,bool up,bool down,double offset) {
     validate_projection_request(p,receipt,offset);
-    const auto floor=static_cast<std::size_t>(4ULL*p.sample_rate/25);
-    const auto ceil=static_cast<std::size_t>((4ULL*p.sample_rate+24)/25);
+    const auto floor=static_cast<std::size_t>(fsk::symbol_samples_floor(p.sample_rate));
+    const auto ceil=static_cast<std::size_t>(fsk::symbol_samples_ceil(p.sample_rate));
     if(actual_count!=floor&&actual_count!=ceil)
         throw Error("Fast FSK timing window must use its actual fixed public symbol sample count");
     count_=actual_count;sample_rate_=p.sample_rate;bins_=receipt.bins_per_tone;
@@ -1110,12 +1125,12 @@ FskTimingBank::FskTimingBank(const Profile& p,const FskCompatibility& receipt,
         for(std::size_t side=0;side<bins_;++side)
             bucket.frequencies[side]=p.carrier_hz+offset+
                 (static_cast<double>(tone)-(p.fsk_tones-1)*.5)*p.fsk_spacing_hz+
-                (static_cast<double>(side)-(bins_-1)*.5)*6.25;
+                (static_cast<double>(side)-(bins_-1)*.5)*fsk_bucket_bin_hz;
         // Only 2*b-1 distinct sum-frequency moments are needed for a tone.
         // Difference moments are shared across every tone and CFO hypothesis.
         std::vector<std::complex<double>> sum_moments(2*bins_-1);
         for(std::size_t i=0;i<sum_moments.size();++i)
-            sum_moments[i]=weights_->moment(2*bucket.frequencies.front()+i*6.25);
+            sum_moments[i]=weights_->moment(2*bucket.frequencies.front()+i*fsk_bucket_bin_hz);
         Matrix gram(dimension*dimension);
         for(std::size_t i=0;i<bins_;++i)for(std::size_t j=0;j<bins_;++j) {
             const auto difference=i>=j?weights_->difference_moments[i-j]:
@@ -1234,7 +1249,7 @@ std::size_t FskTimingBank::owned_workspace_upper_bound(const Profile& p,const Fs
     return sizeof(FskTimingBank)+2*m*sizeof(Bucket)+2*m*(b+4*b*b)*sizeof(double)+128*m+4096;
 }
 std::size_t FskTimingBank::shared_weights_upper_bound(std::uint32_t fs,std::size_t count) {
-    const auto floor=static_cast<std::size_t>(4ULL*fs/25),ceil=static_cast<std::size_t>((4ULL*fs+24)/25);
+    const auto floor=static_cast<std::size_t>(fsk::symbol_samples_floor(fs)),ceil=static_cast<std::size_t>(fsk::symbol_samples_ceil(fs));
     if(fs<44100||fs>192000||(count!=floor&&count!=ceil))
         throw Error("Invalid Fast FSK public timing-weight geometry");
     const auto edges=std::min<std::size_t>(count,2*static_cast<std::size_t>(std::ceil(fs*fsk::ramp_seconds)));
@@ -1250,8 +1265,8 @@ FskTimingProjector::FskTimingProjector(const Profile& p,const FskCompatibility& 
     std::size_t actual_count,bool up,bool down,std::size_t tone,std::size_t first,
     std::size_t past,double offset,const FskTimingProjector* weights_owner) {
     validate_projection_request(p,receipt,offset);
-    const auto floor=static_cast<std::size_t>(4ULL*p.sample_rate/25);
-    const auto ceil=static_cast<std::size_t>((4ULL*p.sample_rate+24)/25);
+    const auto floor=static_cast<std::size_t>(fsk::symbol_samples_floor(p.sample_rate));
+    const auto ceil=static_cast<std::size_t>(fsk::symbol_samples_ceil(p.sample_rate));
     if((actual_count!=floor&&actual_count!=ceil)||first>=past||past>actual_count||tone>=p.fsk_tones)
         throw Error("Invalid Fast FSK retained public timing geometry");
     if(std::fegetround()!=FE_TONEAREST)
@@ -1269,7 +1284,7 @@ FskTimingProjector::FskTimingProjector(const Profile& p,const FskCompatibility& 
     for(std::size_t side=0;side<bins_;++side)
         frequencies_[side]=p.carrier_hz+offset+
             (static_cast<double>(tone)-(p.fsk_tones-1)*.5)*p.fsk_spacing_hz+
-            (static_cast<double>(side)-(bins_-1)*.5)*6.25;
+            (static_cast<double>(side)-(bins_-1)*.5)*fsk_bucket_bin_hz;
     const auto rotation=[&](double frequency,std::size_t index) {
         const auto phase=2*static_cast<long double>(frequency)/sample_rate_*
             (static_cast<long double>(index)-(count_-1)*.5L);
@@ -1288,8 +1303,8 @@ FskTimingProjector::FskTimingProjector(const Profile& p,const FskCompatibility& 
     };
     std::array<std::complex<double>,9> differences{};
     std::array<std::complex<double>,17> sums{};
-    for(std::size_t i=0;i<bins_;++i)differences[i]=moment(i*6.25);
-    for(std::size_t i=0;i<2*bins_-1;++i)sums[i]=moment(2*frequencies_.front()+i*6.25);
+    for(std::size_t i=0;i<bins_;++i)differences[i]=moment(i*fsk_bucket_bin_hz);
+    for(std::size_t i=0;i<2*bins_-1;++i)sums[i]=moment(2*frequencies_.front()+i*fsk_bucket_bin_hz);
     Matrix gram(dimension*dimension);
     for(std::size_t i=0;i<bins_;++i)for(std::size_t j=0;j<bins_;++j) {
         const auto difference=i>=j?differences[i-j]:std::conj(differences[j-i]);
