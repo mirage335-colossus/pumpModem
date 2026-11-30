@@ -100,8 +100,9 @@ formula is not their established capacity.
 
 ## Constellation and mapping results
 
-`tools/fast_capacity.cpp` uses the production APSK coordinates and labels,
-and independently constructs conventional Gray square QAM for comparison.
+`tools/fast_capacity.cpp` reproduces the historical Fast APSK coordinates and
+labels within the standalone calculation and independently constructs
+conventional Gray square QAM for comparison.
 It uses unit mean symbol energy, complex Gaussian noise, perfect timing and
 known noise variance. There are 30,000 independent symbol observations per
 point, with deterministic seeds. This is not sampled PCM receiver performance.
@@ -475,12 +476,10 @@ probability.
 
 ## Reproducing the information-rate calculation
 
-From the repository root after the normal Release build:
+From the repository root, build the standalone calculation with a C++20 compiler.
 
 ```sh
-c++ -O3 -std=c++20 -Iinclude tools/fast_capacity.cpp -o /tmp/fast_capacity \
-  build/libdatapump_fast.a build/libdatapump.a -lcrypto -ldl \
-  build/third_party/xz/liblzma.a
+c++ -O3 -std=c++20 tools/fast_capacity.cpp -o /tmp/fast_capacity
 /tmp/fast_capacity 30000 > /tmp/capacity.csv
 ```
 

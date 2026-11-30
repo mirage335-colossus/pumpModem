@@ -36,10 +36,6 @@ constexpr std::array declaration_choices{F::fast_sim_baseband_oscillator,F::fast
     F::fast_sim_spread,F::fast_sim_selective};
 constexpr std::array declaration_numbers{F::fast_sim_margin,F::fast_sim_shift_hz};
 constexpr std::array simulation_budget_fields{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise};
-// Fast's midlatitude Gaussian-ray preset uses a full 2-sigma Doppler width.
-constexpr tuning::SpreadPreset hf_common_spread{"ft8-disturbed","HF common 1Hz 2ms",2.,1.,false,
-    tuning::SpreadPreset::DopplerLaw::gaussian_rays};
-
 std::string number(double value,int precision=1) {
     std::ostringstream out;out<<std::fixed<<std::setprecision(precision)<<value;return out.str();
 }
@@ -172,7 +168,8 @@ struct Controller::Impl {
         for(const auto& preset:tuning::spread_presets()) {
             f(F::fast_sim_spread).options.push_back({std::string(preset.id),std::string(preset.name)});
             if(preset.id=="hf-midlatitude-moderate")
-                f(F::fast_sim_spread).options.push_back({std::string(hf_common_spread.id),std::string(hf_common_spread.name)});
+                f(F::fast_sim_spread).options.push_back({std::string(tuning::fast_hf_common_spread.id),
+                    std::string(tuning::fast_hf_common_spread.name)});
         }
         f(F::fast_sim_selective).options.push_back({"off","None"});
         for(const auto* kind:{"slow","fast","each"}) for(const auto depth:{1,5,10,25,65}) {
@@ -182,10 +179,10 @@ struct Controller::Impl {
         }
         f(F::fast_profile).options={{"wire","Audio cable · QAM / LDPC"},{"ssb","IC-7100 SSB · 2.4 kHz"},{"fm","IC-7100 FM · voice band"},{"acoustic","Speakers / microphone"},{"acoustic-short","Speakers / mic · short"}};
         f(F::fast_profile).selected="acoustic-short";
-        f(F::fast_constellation).options={{"4","QPSK (4 points)"},{"16","16-APSK"},{"64","64-APSK"},{"256","256-APSK"}};
-        f(F::fast_coding).options={{"half","Rate 1/2 · strongest"},{"three-quarters","Rate 3/4"},{"seven-eighths","Rate 7/8 · highest rate"}};
-        f(F::fast_depth).options={{"1","1 · short messages"},{"4","4"},{"5","5 · acoustic"},{"16","16 · radio"},{"62","62 · long cable transfers"},{"64","64"}};
-        f(F::fast_fec).options={{"robust","RS(128,112) · robust"},{"high-rate","RS(128,120) · high rate"}};
+        f(F::fast_constellation).options={{"4","QPSK (4 points)"},{"16","16-QAM"},{"64","64-QAM"},{"256","256-QAM"}};
+        f(F::fast_coding).options={{"half","LDPC 1/2"},{"two-thirds","LDPC 2/3"},{"three-quarters","LDPC 3/4"}};
+        f(F::fast_depth).options={{"1","1 LDPC block"},{"2","2 LDPC blocks"},{"4","4 LDPC blocks"},{"8","8 LDPC blocks"},{"16","16 LDPC blocks"}};
+        f(F::fast_fec).options={{"sparse","Interleaved Reed–Solomon"}};
         f(F::fast_ofdm).options={{"single-carrier","Single carrier"},{"ofdm","OFDM"}};
         f(F::fast_ofdm).enabled=false;
         f(F::fast_device).text="default";
@@ -208,35 +205,21 @@ struct Controller::Impl {
         if(selected_channel)profile_routing[*selected_channel]=settings.channel_mode;
     }
     void sync_coding_options() {
-        const bool capacity=settings.profile.capacity_mode;
         if(settings.profile.modulation==fast::ModulationFamily::fsk) {
             // FSK fixes its source-bootstrap LDPC geometry. Keep the QAM
             // choices visible so a manual family switch remains possible,
             // while exposing only coding/depth options admitted for FSK.
             const auto qam=fast::profile(settings.profile.channel);
-            if(qam.capacity_mode) {
-                f(F::fast_constellation).options={{"4","4-QAM"},{"16","16-QAM"},{"64","64-QAM"},
-                    {"256","256-QAM"},{"1024","1024-QAM"},{"4096","4096-QAM"},
-                    {"16384","16384-QAM"},{"65536","65536-QAM"},{"262144","262144-QAM"},
-                    {"1048576","1048576-QAM"},{"4194304","4194304-QAM"}};
-                if(qam.ldpc_frame_bits!=64800&&!qam.acoustic_ofdm)
-                    f(F::fast_constellation).options={{"4","4-QAM"}};
-            } else f(F::fast_constellation).options={{"4","QPSK (4 points)"},{"16","16-APSK"},
-                {"64","64-APSK"},{"256","256-APSK"}};
+            f(F::fast_constellation).options={{"4","4-QAM"},{"16","16-QAM"},{"64","64-QAM"},
+                {"256","256-QAM"},{"1024","1024-QAM"},{"4096","4096-QAM"},
+                {"16384","16384-QAM"},{"65536","65536-QAM"},{"262144","262144-QAM"},
+                {"1048576","1048576-QAM"},{"4194304","4194304-QAM"}};
+            if(qam.ldpc_frame_bits!=64800&&!qam.acoustic_ofdm)
+                f(F::fast_constellation).options={{"4","4-QAM"}};
             f(F::fast_coding).options={{"half","LDPC 1/2 · fixed for FSK"}};
             f(F::fast_depth).options={{"1","1 LDPC block · fixed for FSK"}};
             f(F::fast_fec).options={{"sparse","RS · fixed FSK source-bootstrap"}};
-        } else if(settings.profile.compact_convolutional) {
-            f(F::fast_constellation).options={{"4","QPSK (4 points)"}};
-            if(settings.profile.acoustic_ofdm)
-                for(const auto order:{16U,64U,256U,1024U,4096U,16384U,65536U,262144U,1048576U,4194304U})
-                    f(F::fast_constellation).options.push_back({std::to_string(order),std::to_string(order)+"-QAM"});
-            f(F::fast_coding).options={{"half","Convolutional 1/2"},{"three-quarters","Convolutional 3/4"}};
-            f(F::fast_depth).options.clear();
-            for(unsigned depth=1;depth<=16;++depth)
-                f(F::fast_depth).options.push_back({std::to_string(depth),std::to_string(depth)+" × compact block"});
-            f(F::fast_fec).options={{"sparse","RS · "+std::to_string(2*fast::capacity_parity_symbols(settings.profile))+" parity bytes"}};
-        } else if(capacity) {
+        } else {
             f(F::fast_constellation).options={{"4","4-QAM"},{"16","16-QAM"},{"64","64-QAM"},{"256","256-QAM"},{"1024","1024-QAM"},{"4096","4096-QAM"},{"16384","16384-QAM"},{"65536","65536-QAM"},{"262144","262144-QAM"},{"1048576","1048576-QAM"},{"4194304","4194304-QAM"}};
             f(F::fast_coding).options={{"half","LDPC 1/2"},{"two-thirds","LDPC 2/3"},{"three-quarters","LDPC 3/4"},{"seven-ninths","LDPC 7/9"},{"eight-ninths","LDPC 8/9"},{"nine-tenths","LDPC 9/10"}};
             if(settings.profile.ldpc_frame_bits!=64800&&settings.profile.channel!=fast::Channel::ssb)
@@ -252,11 +235,6 @@ struct Controller::Impl {
             f(F::fast_fec).options={{"sparse",fast::small_ldpc_frame(settings.profile.ldpc_frame_bits)?
                 "RS · "+std::to_string(2*fast::capacity_parity_symbols(settings.profile))+" parity bytes":
                 "RS · approximately 0.3%"}};
-        } else {
-            f(F::fast_constellation).options={{"4","QPSK (4 points)"},{"16","16-APSK"},{"64","64-APSK"},{"256","256-APSK"}};
-            f(F::fast_coding).options={{"half","Rate 1/2"},{"three-quarters","Rate 3/4"},{"seven-eighths","Rate 7/8"}};
-            f(F::fast_depth).options={{"1","1 · short messages"},{"4","4"},{"5","5 · acoustic"},{"16","16 · radio"},{"62","62 · long transfers"},{"64","64"}};
-            f(F::fast_fec).options={{"robust","RS(128,112) · robust"},{"high-rate","RS(128,120) · high rate"}};
         }
         for(const auto& mode:fast::fsk_modes()) {
             const auto tones=std::to_string(mode.tones);
@@ -276,7 +254,7 @@ struct Controller::Impl {
             f(F::fast_constellation).selected=mode==fast::fsk_modes().end()?std::string{}:std::string(mode->id);
         } else f(F::fast_constellation).selected=std::to_string(settings.profile.constellation);
         f(F::fast_coding).selected=coding_id(settings.profile.code_rate);
-        f(F::fast_fec).selected=settings.profile.capacity_mode?"sparse":settings.profile.robust?"robust":"high-rate";
+        f(F::fast_fec).selected="sparse";
     }
     const fast::SnrPreset& resolved_preset(fast::Channel channel,double snr) {
         const auto key=std::pair{channel,snr};const auto found=resolved_presets.find(key);
@@ -286,9 +264,37 @@ struct Controller::Impl {
             fast::resolve_snr_preset(channel,snr);
         return resolved_presets.emplace(key,std::move(preset)).first->second;
     }
-    void commit_profile(fast::Profile candidate) {
+    void sync_snr_options() {
+        auto& options=f(F::fast_expected_snr).options;
+        options={{"manual","Manual"}};
+        const auto channel=settings.profile.channel;
+        const auto reference=" · ref "+number(fast::expected_snr_reference_band(channel).bandwidth_hz()/1000)+" kHz";
+        if(settings.receiver_assumptions)for(const auto snr:fast::expected_snr_options(channel)) {
+            const auto id=number(snr,0);
+            try {
+                const auto& preset=resolved_preset(channel,snr);
+                fast::validate_fast_expected_snr(preset.profile,snr);
+                fast::validate_receiver_assumptions(preset.profile,*settings.receiver_assumptions);
+                const auto label=channel==fast::Channel::ssb?
+                    "Preset · "+id+" dB SNR":
+                    "Auto: "+id+" dB SNR";
+                options.push_back({id,label+reference});
+            } catch(const std::exception&) {}
+        }
+        const auto selected=f(F::fast_expected_snr).selected;
+        if(selected!="manual"&&std::none_of(options.begin(),options.end(),[&](const auto& option){return option.id==selected;}))
+            options.push_back({selected,selected+" dB SNR · unsupported by receiver declaration",false});
+    }
+    void commit_profile(fast::Profile candidate,std::optional<double> expected_snr={},bool check_assumptions=true) {
         candidate=fast::normalize_ssb_frame_size(std::move(candidate));
+        candidate.extended_training=f(F::fast_sim_selective).selected!="off";
         fast::validate(candidate);
+        if(!expected_snr)expected_snr=settings.expected_snr_db;
+        if(!expected_snr&&f(F::fast_expected_snr).selected!="manual")
+            expected_snr=std::stod(f(F::fast_expected_snr).selected);
+        if(expected_snr)fast::validate_fast_expected_snr(candidate,*expected_snr);
+        if(check_assumptions)
+            fast::validate_receiver_assumptions(candidate,settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
         settings.profile=std::move(candidate);
     }
     fast::Profile automatic_profile() {
@@ -324,7 +330,7 @@ struct Controller::Impl {
         const bool radio=channel==fast::Channel::ssb;
         const bool acoustic_short=channel==fast::Channel::acoustic_short;
         const DeclarationDraft initial{{"crystal",radio||acoustic_short?"ic-7100":"crystal",
-            std::string(radio?hf_common_spread.id:"none"),"off"},{"1","0"}};
+            std::string(radio?tuning::fast_hf_common_spread.id:"none"),"off"},{"1","0"}};
         const auto& draft=retained==declarations.end()?initial:retained->second;
         for(std::size_t i=0;i<declaration_choices.size();++i)
             f(declaration_choices[i]).selected=draft.choices[i];
@@ -332,35 +338,27 @@ struct Controller::Impl {
             f(declaration_numbers[i]).text=draft.numbers[i];
         selected_channel=channel;
         const auto snr=fast::default_expected_snr(channel);
+        settings.expected_snr_db=snr;
         // Profile selection and receiver declarations change independently of
         // whether the current mode injects those effects into a test.
         read_declaration();
-        try {commit_profile(resolved_preset(channel,snr).profile);}
+        try {commit_profile(resolved_preset(channel,snr).profile,snr,false);}
         catch(const std::exception& error) {
             // Retain an unsupported declaration as an editable, blocked draft.
             // Its display still needs a valid waveform from the newly selected
             // channel; the clean preset never grants admission to this draft.
             preset_error=error.what();
-            commit_profile(fast::resolve_snr_preset(channel,snr).profile);
+            commit_profile(fast::resolve_snr_preset(channel,snr).profile,snr,false);
         }
         f(F::fast_expected_snr).selected=number(snr,0);
         f(F::fast_symbol_rate).selected="auto";
         const auto saved=profile_routing.find(channel);
         settings.channel_mode=saved==profile_routing.end()?audio::ChannelMode::left_mono:saved->second;
         settings.mono=settings.channel_mode!=audio::ChannelMode::stereo;
-        f(F::fast_expected_snr).options={{"manual","Manual"}};
-        const auto reference=" · ref "+number(fast::expected_snr_reference_band(channel).bandwidth_hz()/1000)+" kHz";
-        for(const auto snr:fast::expected_snr_options(channel)) {
-            const auto id=number(snr,0);
-            const auto label=channel==fast::Channel::ssb?
-                "Preset · "+id+" dB SNR":
-                "Auto: "+id+" dB SNR";
-            f(F::fast_expected_snr).options.push_back({id,label+reference});
-        }
         f(F::fast_mono).checked=settings.mono;
         f(F::fast_mono).selected=settings.channel_mode==audio::ChannelMode::left_mono?"left":
             settings.channel_mode==audio::ChannelMode::right_mono?"right":"stereo";
-        sync_profile_fields();sync_rate_options();revalidate_channel_settings();
+        sync_profile_fields();sync_rate_options();sync_snr_options();revalidate_channel_settings();
     }
     bool editable() const {
         // The worker can release audio between UI polls. Keep controls locked
@@ -499,6 +497,10 @@ struct Controller::Impl {
     }
     fast::Settings effective_settings(bool include_simulation) const {
         if(!receiver_ready())throw Error(declaration_error.empty()?"Select receiver channel assumptions":declaration_error);
+        if(settings.expected_snr_db)
+            fast::validate_fast_expected_snr(settings.profile,*settings.expected_snr_db);
+        fast::validate_receiver_assumptions(settings.profile,
+            settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
         auto effective=settings;effective.device=f(F::fast_device).selected;
         effective.simulation=include_simulation?std::optional<fast::SimulationSettings>(simulation_settings):std::nullopt;
         if(effective.simulation&&!simulation_validation_error.empty())throw Error(simulation_validation_error);
@@ -607,8 +609,14 @@ struct Controller::Impl {
         value.shift_phase_rad_sqrt_s=value.shared_reference?0.:
             shift.phase_noise_degrees_per_sqrt_second*std::numbers::pi/180.;
         const auto spread_id=f(F::fast_sim_spread).selected;
-        const auto spread=spread_id==hf_common_spread.id?hf_common_spread:tuning::parse_spread_preset(spread_id);
+        const auto spread=tuning::parse_fast_spread_preset(spread_id);
         value.delay_ms=spread.delay_ms;value.doppler_hz=spread.doppler_hz;
+        const auto& selective=f(F::fast_sim_selective).selected;
+        if(selective!="off") {
+            const auto depth=std::stod(selective.substr(selective.find('-')+1))/100.;
+            if(selective.starts_with("slow-")||selective.starts_with("each-"))value.selective_slow_depth=depth;
+            if(selective.starts_with("fast-")||selective.starts_with("each-"))value.selective_fast_depth=depth;
+        }
         value.margin=simulation_number(F::fast_sim_margin,"Search margin");
         value.shift_hz=simulation_number(F::fast_sim_shift_hz,"Shift frequency");
         return value;
@@ -621,6 +629,12 @@ struct Controller::Impl {
         try {
             auto value=read_effects();
             auto assumptions=fast::channel_assumptions(value);
+            // Live declarations describe service requirements. Explicit
+            // diagnostics exercise the synthetic selective-AM filter.
+            if(f(F::fast_simulation).selected=="live") {
+                assumptions.selective_slow_depth=value.selective_slow_depth;
+                assumptions.selective_fast_depth=value.selective_fast_depth;
+            }
             fast::validate(assumptions);
             declared_effects=std::move(value);
             settings.receiver_assumptions=std::move(assumptions);
@@ -630,12 +644,15 @@ struct Controller::Impl {
     }
     void revalidate_channel_settings() {
         simulation_validation_error.clear();
+        settings.profile.extended_training=f(F::fast_sim_selective).selected!="off";
         if(settings.receiver_assumptions) {
             // A still-valid previous waveform cannot clear an Auto rejection
             // for the current declaration merely because the test mode changed.
             declaration_error=preset_error;
             if(declaration_error.empty()) {
                 try {
+                    if(settings.expected_snr_db)
+                        fast::validate_fast_expected_snr(settings.profile,*settings.expected_snr_db);
                     fast::validate_receiver_assumptions(settings.profile,*settings.receiver_assumptions);
                 } catch(const std::exception& e) {
                     declaration_error=e.what();
@@ -645,13 +662,6 @@ struct Controller::Impl {
         if(!receiver_ready()||f(F::fast_simulation).selected=="live")return;
         try {
             auto value=declared_effects;
-            const auto& selective=f(F::fast_sim_selective).selected;
-            if(selective!="off") {
-                const auto dash=selective.find('-');
-                const auto depth=std::stod(selective.substr(dash+1))/100.;
-                if(selective.starts_with("slow-")||selective.starts_with("each-"))value.selective_slow_depth=depth;
-                if(selective.starts_with("fast-")||selective.starts_with("each-"))value.selective_fast_depth=depth;
-            }
             // Search margin expands receiver coverage, without adding
             // stronger impairments to the explicit test channel.
             value.margin=1;
@@ -670,18 +680,21 @@ struct Controller::Impl {
             simulation_validation_error=e.what();
         }
     }
-    void declaration_changed() {
+    void declaration_changed(bool ownership_changed=false) {
         read_declaration();
-        if(settings.receiver_assumptions&&f(F::fast_expected_snr).selected!="manual") {
+        if(settings.receiver_assumptions&&settings.expected_snr_db) {
             try {
-                commit_profile(automatic_profile());
-                sync_profile_fields();sync_rate_options();
+                if(f(F::fast_expected_snr).selected!="manual") {
+                    commit_profile(automatic_profile(),settings.expected_snr_db);
+                    sync_profile_fields();sync_rate_options();
+                } else commit_profile(settings.profile,settings.expected_snr_db);
             } catch(const std::exception& error) {
                 preset_error=error.what();
             }
         }
         revalidate_channel_settings();
-        if(receiver_ready())settings_changed();
+        sync_snr_options();
+        if(ownership_changed||receiver_ready())settings_changed();
         else estimate_key.clear();
     }
     void settings_changed() {
@@ -801,6 +814,8 @@ struct Controller::Impl {
             number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<1000?2:0)+" symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
         f(F::fast_detail).text="Next: "+std::string(fast::channel_name(p.channel))+" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "
             +(f(F::fast_encryption).checked?"Serpent + AES-CBC + HMAC":"public checksum");
+        f(F::fast_detail).text+="\nPublic pre-data training: at least "+
+            std::to_string(fast::minimum_preamble_seconds(p))+" s";
         if(!declaration_error.empty()&&mode!="loopback")f(F::fast_detail).text+="\nReceiver assumptions need correction before starting.";
         else if(mode=="live")f(F::fast_detail).text+="\nLive audio · Uses declared receiver bounds with captured audio.";
         else if(mode=="simulation")f(F::fast_detail).text+="\nSimulation applies the declared channel effects.";
@@ -813,7 +828,7 @@ struct Controller::Impl {
                 "preflights the exact local XZ source and tail · 1200 s audio cap · source-derived wall deadline up to 1200 s.":
                 "limits: 75 s audio / 110 s wall time · oversized sources are rejected without truncation.";
         }
-        if(p.capacity_mode)f(F::fast_detail).text+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+" bits · Expected modem payload: "+
+        f(F::fast_detail).text+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+" bits · Expected modem payload: "+
             number(expected_modem_bitrate(p,f(F::fast_encryption).checked)/1000,2)+" kbit/s";
         const bool active_loopback=snapshot.active&&snapshot.loopback_test;
         const auto loopback_stage=stopping_loopback?"Stopping loopback test":
@@ -854,12 +869,14 @@ struct Controller::Impl {
             f(F::fast_progress).text+=" · "+number(snapshot.transmit_fraction*100,1)+"% · "+number(snapshot.estimated_seconds)+" s estimated total";
         const auto bandwidth=fast::occupied_bandwidth_hz(p);
         f(F::fast_diagnostics).text="Expected "+number(expected_modem_bitrate(p,f(F::fast_encryption).checked)/1000,2)+" kbit/s · Shannon–Hartley ";
-        if(f(F::fast_expected_snr).selected=="manual")f(F::fast_diagnostics).text+="—";
+        if(f(F::fast_expected_snr).selected=="manual"&&!settings.expected_snr_db)f(F::fast_diagnostics).text+="—";
         else {
-            const auto snr=std::stod(f(F::fast_expected_snr).selected);
+            const auto snr=f(F::fast_expected_snr).selected=="manual"?
+                *settings.expected_snr_db:std::stod(f(F::fast_expected_snr).selected);
             const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
             const auto limit=reference*std::log2(1+std::pow(10.,snr/10.));
-            f(F::fast_diagnostics).text+=number(limit/1000,2)+" kbit/s";
+            f(F::fast_diagnostics).text+=number(limit/1000,2)+" kbit/s"+
+                (f(F::fast_expected_snr).selected=="manual"?" · retained "+number(snr,0)+" dB SNR":"");
         }
         f(F::fast_diagnostics).text+=" · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · BW "+number(bandwidth,0)+" Hz";
         const auto now=fast::Telemetry::Clock::now();
@@ -873,9 +890,19 @@ struct Controller::Impl {
             if(!input->acquired)f(F::fast_snr).text+=" · No Fast signal acquired";
         } else f(F::fast_snr).text="Receive level —";
         if(f(F::fast_expected_snr).selected=="manual") {
-            f(F::fast_detail).text+="\nManual settings · occupied bandwidth "+number(bandwidth,1)+" Hz · no expected-SNR target.";
+            if(settings.expected_snr_db) {
+                const auto snr=*settings.expected_snr_db;
+                const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
+                f(F::fast_detail).text+="\nManual waveform · retained "+number(snr,0)+
+                    " dB expected SNR over "+number(reference,0)+" Hz reference bandwidth for admission.";
+                f(F::fast_detail).text+="\nThe retained SNR is an assumption, not a measurement; it no longer selects the waveform.";
+                f(F::fast_detail).text+="\nShannon-Hartley ideal in reference band: "+
+                    number(reference*std::log2(1+std::pow(10.,snr/10.))/1000,3)+" kbit/s.";
+            } else {
+                f(F::fast_detail).text+="\nManual settings · occupied bandwidth "+number(bandwidth,1)+" Hz · no expected-SNR target.";
+                f(F::fast_detail).text+="\nShannon-Hartley: C = B log2(1 + S/N). Manual settings have no measured or guaranteed SNR margin.";
+            }
             f(F::fast_detail).text+="\nBoth peers must match profile, modulation, symbol rate, coding and encryption.";
-            f(F::fast_detail).text+="\nShannon-Hartley: C = B log2(1 + S/N). Manual settings have no measured or guaranteed SNR margin.";
         } else {
             const auto snr=std::stod(f(F::fast_expected_snr).selected);
             const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
@@ -897,10 +924,8 @@ struct Controller::Impl {
                 (d->waveform_peak>=.999?" · CLIPPING":"")+"\n"+
                 (d->acquired?"Modem synchronized · awaiting first interval":"No modem lock · check input, level and matching profile");
         }
-        f(F::fast_correction).text="RS: "+std::to_string(snapshot.corrected_bytes)+" corrected bytes · "+std::to_string(snapshot.erased_bytes)+(p.compact_convolutional?" uncertain bytes":" erasures");
-        if(p.compact_convolutional)f(F::fast_correction).text+="\nConvolutional error correction";
-        else if(p.capacity_mode)f(F::fast_correction).text+="\nLDPC: "+std::to_string(snapshot.ldpc_frames)+" blocks · "+std::to_string(snapshot.ldpc_failed_frames)+" unconverged · "+std::to_string(snapshot.ldpc_changed_bits)+" changed bits";
-        else f(F::fast_correction).text+="\nInterleave depth "+std::to_string(p.interleave_depth);
+        f(F::fast_correction).text="RS: "+std::to_string(snapshot.corrected_bytes)+" corrected bytes · "+std::to_string(snapshot.erased_bytes)+" erasures";
+        f(F::fast_correction).text+="\nLDPC: "+std::to_string(snapshot.ldpc_frames)+" blocks · "+std::to_string(snapshot.ldpc_failed_frames)+" unconverged · "+std::to_string(snapshot.ldpc_changed_bits)+" changed bits";
         f(F::fast_auth).text=integrity_label(snapshot);
         f(F::fast_progress).text_tone=snapshot.complete?ui::TextTone::data:ui::TextTone::normal;
     }
@@ -1191,10 +1216,7 @@ void Controller::select(F field,std::string id) {
             if(id==p.f(field).selected)return;
             const bool was_live=p.live_audio_mode();
             p.f(field).selected=std::move(id);
-            // Mode changes affect only test injection and hardware ownership.
-            p.revalidate_channel_settings();
-            if(was_live!=p.live_audio_mode())p.settings_changed();
-            else p.estimate_key.clear();
+            p.declaration_changed(was_live!=p.live_audio_mode());
             ++p.revision;p.refresh();return;
         }
         if(field==F::fast_volume) {
@@ -1211,9 +1233,11 @@ void Controller::select(F field,std::string id) {
             p.set_profile(fast::parse_channel(id));
         }
         else if(field==F::fast_expected_snr) {
-            if(id=="manual")p.make_manual();
+            if(id=="manual") {p.settings.expected_snr_db.reset();p.make_manual();}
             else {
-                p.commit_profile(p.resolved_preset(p.settings.profile.channel,std::stod(id)).profile);
+                const auto expected=std::stod(id);
+                p.commit_profile(p.resolved_preset(p.settings.profile.channel,expected).profile,expected);
+                p.settings.expected_snr_db=expected;
                 p.preset_error.clear();
                 p.f(F::fast_symbol_rate).selected="auto";
             }
@@ -1240,8 +1264,8 @@ void Controller::select(F field,std::string id) {
                 // numeric SNR assumption for admission. Manual/unknown SNR
                 // stays unknown; selecting the FSK waveform then switches to
                 // Manual below and does not invent a C/N0 value.
-                if(p.f(F::fast_expected_snr).selected!="manual") {
-                    const auto expected=std::stod(p.f(F::fast_expected_snr).selected);
+                if(p.settings.expected_snr_db) {
+                    const auto expected=*p.settings.expected_snr_db;
                     const auto bandwidth=fast::expected_snr_reference_band(candidate.channel).bandwidth_hz();
                     fast::detail::validate_fsk_supported_expected_snr(expected,bandwidth);
                 }
@@ -1261,17 +1285,13 @@ void Controller::select(F field,std::string id) {
             auto candidate=p.settings.profile;candidate.interleave_depth=static_cast<unsigned>(std::stoul(id));
             p.commit_profile(std::move(candidate));p.make_manual();p.sync_rate_options();
         }
-        else if(field==F::fast_fec) {
-            auto candidate=p.settings.profile;candidate.robust=id=="robust";
-            p.commit_profile(std::move(candidate));p.make_manual();p.sync_rate_options();
-        }
         else if(field==F::fast_mono) {
             p.settings.channel_mode=id=="left"?audio::ChannelMode::left_mono:id=="right"?audio::ChannelMode::right_mono:audio::ChannelMode::stereo;
             p.settings.mono=id!="stereo";p.f(field).checked=p.settings.mono;
         }
         else if(field==F::fast_key) {p.discard_pending_key();p.settings.key=p.keys.at(std::stoul(id)).key;}
         else if(field==F::fast_sim_selective) {
-            p.f(field).selected=std::move(id);p.revalidate_channel_settings();
+            p.f(field).selected=std::move(id);p.declaration_changed();
             ++p.revision;p.refresh();return;
         }
         else if(field==F::fast_sim_baseband_oscillator||field==F::fast_sim_shift_oscillator||
@@ -1290,7 +1310,7 @@ void Controller::select(F field,std::string id) {
         else return;
         p.f(field).selected=std::move(id);p.sync_profile_fields();p.estimate_key.clear();
         const bool waveform_edit=field==F::fast_profile||field==F::fast_expected_snr||field==F::fast_symbol_rate||
-            field==F::fast_constellation||field==F::fast_coding||field==F::fast_depth||field==F::fast_fec;
+            field==F::fast_constellation||field==F::fast_coding||field==F::fast_depth;
         if(waveform_edit)p.revalidate_channel_settings();
         // A valid waveform can still exceed the declared receiver's bounds.
         // Keep the prior admitted monitor until that draft is corrected, just

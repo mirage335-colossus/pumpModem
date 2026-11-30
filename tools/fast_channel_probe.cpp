@@ -58,13 +58,6 @@ constexpr std::string_view filename = "fast-test.bin";
 constexpr std::size_t block_samples = 4096;
 constexpr std::size_t retained_capture_samples = 75*48000;
 
-tuning::SpreadPreset fast_spread(std::string_view id) {
-    const auto spread = tuning::parse_spread_preset(id);
-    if (spread.doppler_law != tuning::SpreadPreset::DopplerLaw::bounded)
-        throw Error("Fast channel probe supports bounded Doppler spread presets only");
-    return spread;
-}
-
 struct Options {
     Profile profile = capacity_profile(Channel::ssb);
     SimulationSettings channel;
@@ -376,7 +369,7 @@ Options parse(int argc, char** argv) {
             a->shift_ppm=shift.clock_error_ppm;
             a->shift_phase_rad_sqrt_s=shift.phase_noise_degrees_per_sqrt_second*radians;
         }
-        const auto spread=fast_spread(assume_spread);
+        const auto spread=tuning::parse_fast_spread_preset(assume_spread);
         a->delay_ms=spread.delay_ms;
         a->doppler_hz=spread.doppler_hz;
     }
@@ -391,6 +384,8 @@ Options parse(int argc, char** argv) {
     if (rolloff) o.profile.rolloff = *rolloff;
     if (ldpc_bits) o.profile.ldpc_frame_bits = *ldpc_bits;
     else o.profile=normalize_ssb_frame_size(o.profile);
+    validate_fast_expected_snr(o.profile,snr);
+    o.profile.extended_training=o.channel.selective_slow_depth>0.||o.channel.selective_fast_depth>0.;
     if (o.max_audio_seconds < .05 || o.max_audio_seconds > 600 ||
         o.max_wall_seconds < .05 || o.max_wall_seconds > 900 ||
         !o.source_bytes || o.source_bytes > 512 * 1024)
@@ -422,7 +417,7 @@ Options parse(int argc, char** argv) {
         o.channel.shift_phase_rad_sqrt_s = shift.phase_noise_degrees_per_sqrt_second * radians;
         o.shift_oscillator = shift.id;
     }
-    const auto spread = fast_spread(o.spread);
+    const auto spread = tuning::parse_fast_spread_preset(o.spread);
     o.spread = spread.id;
     o.channel.doppler_hz = spread.doppler_hz;
     o.channel.delay_ms = spread.delay_ms;
@@ -436,8 +431,7 @@ Options parse(int argc, char** argv) {
     // receive link budget/noise stage was applied during replay.
     validate(o.profile, o.channel,(o.live||!o.replay_capture.empty())?
         ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation);
-    if(o.bootstrap_gate && (o.profile.ldpc_frame_bits!=16200 ||
-       !datapump::fast::detail::supports_modeled_ssb_receiver(o.profile)))
+    if(o.bootstrap_gate && (o.profile.ldpc_frame_bits!=16200 || !ssb_capacity_framing(o.profile)))
         throw Error("the bootstrap gate requires the standard short Fast SSB profile");
     return o;
 }
@@ -450,7 +444,6 @@ struct Probe {
     struct MemoryObservation {
         std::string_view stage;
         std::optional<std::uint64_t> wire_cycle;
-        std::optional<std::uint64_t> receiver_consumed_input_samples;
         double receiver_wall_seconds = 0;
         std::optional<ProcessMemory> memory;
     };
@@ -507,32 +500,11 @@ struct Probe {
               o.profile.sample_rate/(o.live?2:4):0),
           receiver_stop(stop) {
         record_memory("receiver_ready");
-        namespace native=datapump::fast::detail;
-        if(auto* modem=native::ReceiverDiagnostics::ssb(receiver))modem->set_cycle_observer(
-            [this](std::uint64_t cycle,native::SsbCycleObservation observation) {
-                using Stage=native::SsbCycleObservation;
-                switch(observation) {
-                    case Stage::before_refinement:
-                        receiver_stage="cycle_refinement";
-                        record_memory("before_refinement",cycle);
-                        break;
-                    case Stage::after_refinement:
-                        record_memory("after_refinement",cycle);
-                        receiver_stage="receiver_dsp";
-                        break;
-                    case Stage::refinement_failed:
-                        record_memory("refinement_failed",cycle);
-                        break;
-                }
-            });
     }
 
     void record_memory(std::string_view stage,std::optional<std::uint64_t> cycle={}) noexcept {
-        std::optional<std::uint64_t> consumed;
-        if(const auto* modem=resilient())consumed=modem->consumed_input_samples();
-        else if(!receiver_work_started)consumed=samples;
         const auto service=receiver_wall+(receiver_work_started?elapsed(*receiver_work_started):0.);
-        memory_trace[memory_observations++%memory_trace.size()]={stage,cycle,consumed,service,process_memory()};
+        memory_trace[memory_observations++%memory_trace.size()]={stage,cycle,service,process_memory()};
     }
 
     Receiver make_receiver(const Options& o,std::stop_token stop) {
@@ -581,9 +553,6 @@ struct Probe {
 
     const ModemProgress& progress() const {
         return receiver.progress();
-    }
-    const datapump::fast::detail::SsbReceiver* resilient() const {
-        return datapump::fast::detail::ReceiverDiagnostics::ssb(receiver);
     }
     std::optional<std::uint64_t> completion_tick() const {
         return receiver.physical_completion_input_tick();
@@ -687,6 +656,21 @@ void write_fsk_acquisition_json(const Receiver& receiver) {
         <<",\"timing_scope\":\"preparation_includes_Gram_factorization_scoring_includes_correlations_and_Gram_quadratics\""
         <<",\"worker_budget\":"<<native->worker_budget()<<",\"started_helpers\":"<<native->started_helpers()
         <<",\"receiver_peak_workspace_bytes\":"<<receiver.workspace_bytes()<<'}';
+    const auto q=native->quiet_progress();
+    std::cout<<",\"fsk_quiet\":{\"received_tick\":"<<q.received_tick
+        <<",\"next_required_tick\":"<<q.next_required_tick
+        <<",\"last_verified_sync_tick\":"<<q.last_verified_sync_tick
+        <<",\"quiet_eligible_tick\":"<<q.quiet_eligible_tick
+        <<",\"longest_ledger_ticks\":"<<q.longest_ledger_ticks
+        <<",\"ledger_ticks\":"<<q.ledger_ticks
+        <<",\"timing_qualified\":"<<q.timing_reference_qualified
+        <<",\"timing_conflicts\":"<<q.timing_conflicts
+        <<",\"stale_timing_groups\":"<<q.stale_timing
+        <<",\"off_departures\":"<<q.off_departures
+        <<",\"body_vetoes\":"<<q.body_vetoes
+        <<",\"ratio_vetoes\":"<<q.ratio_vetoes
+        <<",\"raw_vetoes\":"<<q.raw_vetoes
+        <<",\"accepted_episodes\":"<<q.accepted_episodes<<'}';
 }
 
 struct RetainedCapture {
@@ -985,10 +969,6 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     const auto transport_finished=Clock::now();
     probe.record_memory("transport_stopped");
     const bool physical = run.end_reason == "physical_completion" && !probe.bootstrap_pending();
-    std::optional<std::size_t> pending_before_finish;
-    if(run.replay_pacing) {
-        if(const auto* modem=probe.resilient())pending_before_finish=modem->acquisition_worker_progress().pending_fits;
-    }
     const auto finish_started = Clock::now();
     probe.receiver_work_started=finish_started;
     probe.receiver.finish();
@@ -1062,121 +1042,6 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         std::cout << '}';
     }
     std::cout << ']';
-    if (const auto* modem=probe.resilient()) {
-        const auto& acquisition=modem->acquisition_progress();
-        const auto& workers=modem->acquisition_worker_progress();
-        const auto& fit=modem->last_acquisition_diagnostics();
-        using FitStatus=datapump::fast::detail::SsbAcquisitionDiagnostics::Status;
-        const auto fit_status=[](FitStatus status) -> std::string_view {
-            switch(status) {
-                case FitStatus::insufficient_support:return "insufficient_support";
-                case FitStatus::no_periodic_model:return "no_periodic_model";
-                case FitStatus::no_verified_marker:return "no_verified_marker";
-                case FitStatus::cancelled:return "cancelled";
-                case FitStatus::locked:return "locked";
-            }
-            return "unknown";
-        };
-        std::cout << ",\"acquisition_projected_windows\":" << acquisition.projected_windows
-                  << ",\"acquisition_training_proposals\":" << acquisition.training_proposals
-                  << ",\"acquisition_fit_requests\":" << acquisition.fit_requests
-                  << ",\"acquisition_workers\":{\"hardware_threads\":" << workers.hardware_threads
-                  << ",\"worker_budget\":" << workers.worker_budget
-                  << ",\"owner_limit\":" << workers.owner_limit
-                  << ",\"started_helpers\":" << workers.started_helpers
-                  << ",\"fit_lease_bytes\":" << workers.fit_lease_bytes
-                  << ",\"peak_reserved_bytes\":" << workers.peak_reserved_bytes
-                  << ",\"peak_pending_fits\":" << workers.peak_pending_fits
-                  << ",\"peak_active_fits\":" << workers.peak_active_fits
-                  << ",\"pending_fits\":" << workers.pending_fits
-                  << ",\"committed_fits\":" << workers.committed_fits
-                  << ",\"discarded_fits\":" << workers.discarded_fits << '}'
-                  << ",\"acquisition_last_fit_status\":";
-        if(acquisition.fit_requests)std::cout << json_string(fit_status(fit.status));
-        else std::cout << "null";
-        std::cout << ",\"acquisition_last_marker_decoy_evaluated\":" << fit.marker_decoy_evaluated;
-        std::cout << ",\"acquisition_first_fit_attempts\":[";
-        bool first_attempt=true;
-        for(const auto& attempt:modem->first_acquisition_attempts()) {
-            if(!first_attempt)std::cout << ',';
-            first_attempt=false;
-            std::cout << "{\"training_first_center_tick\":" << attempt.training_first_center_tick
-                      << ",\"observed_past_last_center_tick\":" << attempt.observed_past_last_center_tick
-                      << ",\"earliest_epoch_from_training_ticks\":" << attempt.earliest_epoch_from_training_ticks
-                      << ",\"latest_epoch_from_training_ticks\":" << attempt.latest_epoch_from_training_ticks
-                      << ",\"wall_seconds\":" << attempt.wall_seconds
-                      << ",\"training_nmse\":" << attempt.training_nmse
-                      << ",\"status\":" << json_string(fit_status(attempt.status))
-                      << ",\"marker_evaluations\":" << attempt.marker_evaluations
-                      << ",\"marker_primary_rejections\":" << attempt.marker_primary_rejections
-                      << ",\"marker_decoy_banks\":" << attempt.marker_decoy_banks
-                      << ",\"marker_primary_seconds\":" << attempt.marker_primary_seconds
-                      << ",\"marker_decoy_seconds\":" << attempt.marker_decoy_seconds
-                      << ",\"marker_row_seconds\":" << attempt.marker_row_seconds
-                      << ",\"marker_gram_seconds\":" << attempt.marker_gram_seconds
-                      << ",\"marker_factor_seconds\":" << attempt.marker_factor_seconds << '}';
-        }
-        std::cout << ']';
-        const auto& selection=modem->model_progress();
-        std::cout << ",\"resilient_model\":";
-        if(selection.selected)std::cout << json_string(
-            *selection.selected==datapump::fast::detail::SsbReceiverModel::local_fir ?
-                "local-fir" : "sparse-delay-doppler");
-        else std::cout << "null";
-        std::cout << ",\"local_fir_eligible\":" << selection.local_eligible
-                  << ",\"local_fir_tested\":" << selection.local_tested
-                  << ",\"local_fir_admission_present\":" << selection.local_admission_present
-                  << ",\"local_fir_prospective_present\":" << selection.local_prospective_present
-                  << ",\"local_fir_admission_nmse\":";
-        optional_json(selection.local_admission_nmse);
-        std::cout << ",\"local_fir_prospective_nmse\":";
-        optional_json(selection.local_prospective_nmse);
-        std::cout << ",\"local_fir_pooled_nmse\":";
-        optional_json(selection.local_pooled_nmse);
-        const auto& refinement=modem->refinement_progress();
-        std::cout << ",\"cycle_refinement_attempted\":" << refinement.attempted
-                  << ",\"cycle_refinement_accepted\":" << refinement.accepted
-                  << ",\"cycle_refinement_rate_updates\":" << refinement.rate_updates
-                  << ",\"cycle_refinement_phase_updates\":" << refinement.phase_updates
-                  << ",\"first_accepted_refinement_wire_ordinal\":";
-        optional_json(refinement.first_accepted_wire_ordinal);
-        std::cout << ",\"first_phase_update_wire_ordinal\":";
-        optional_json(refinement.first_phase_update_wire_ordinal);
-        const auto& quiet=modem->quiet_progress();
-        const auto write_range=[](const auto& range) {
-            if(range)std::cout << '[' << range->first << ',' << range->past_last << ']';
-            else std::cout << "null";
-        };
-        const auto write_scores=[&](std::string_view name,const auto& score) {
-            std::cout << ',' << json_string(name) << ":{\"units\":" << score.units << ",\"last_input_ticks\":";
-            write_range(score.last);
-            std::cout << ",\"last_groups\":" << score.last_groups
-                      << ",\"last_observable_groups\":" << score.last_observable_groups
-                      << ",\"last_squared_coherence\":" << score.last_squared_coherence
-                      << ",\"last_projected_to_raw_energy\":" << score.last_projected_to_raw_energy << '}';
-        };
-        std::cout << ",\"quiet_progress\":{\"longest_ticks\":" << quiet.longest_quiet_ticks
-                  << ",\"no_detection_unobservable_units\":" << quiet.no_detection_unobservable_units
-                  << ",\"unscored_payload_intervals\":" << quiet.unscored_payload_intervals
-                  << ",\"low_power_calibrated_units\":" << quiet.low_power_calibrated_units
-                  << ",\"low_power_coherent_veto_units\":" << quiet.low_power_coherent_veto_units
-                  << ",\"low_power_ceiling\":";
-        optional_json(quiet.low_power_ceiling);
-        std::cout
-                  << ",\"current_input_ticks\":";
-        write_range(quiet.current_quiet_run);
-        std::cout << ",\"pending_input_ticks\":";
-        write_range(quiet.pending_observation);
-        std::cout << ",\"last_predictive_payload_input_ticks\":";
-        write_range(quiet.last_predictive_payload);
-        std::cout << ",\"eligible_after_input_tick\":";
-        optional_json(quiet.quiet_eligible_after_tick);
-        write_scores("absent",quiet.absent);
-        write_scores("present",quiet.present);
-        write_scores("no_detection",quiet.no_detection);
-        write_scores("unscored",quiet.unscored);
-        std::cout << '}';
-    }
     std::cout << ",\"sampled_seconds\":" << sampled << ",\"wall_seconds\":" << wall
         << ",\"process_cpu_seconds\":" << cpu << ",\"receiver_wall_seconds\":" << probe.receiver_wall
         << ",\"maximum_receiver_push_wall_seconds\":" << probe.max_push_wall
@@ -1256,9 +1121,7 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
                       << ",\"comparison_live_fifo_capacity_samples\":" << live_capacity
                       << ",\"arrival_queue_exceeds_comparison_capacity\":" <<
                             (pacing->maximum_waiting_samples>live_capacity)
-                      << ",\"pending_fits_before_finish\":";
-            optional_json(pending_before_finish);
-            std::cout << '}';
+                      << '}';
         }
         std::cout << '}';
     } else std::cout << "null";
@@ -1284,8 +1147,6 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         const auto& reading=probe.memory_trace[(first+i)%probe.memory_trace.size()];
         std::cout << "{\"stage\":" << json_string(reading.stage) << ",\"wire_cycle\":";
         optional_json(reading.wire_cycle);
-        std::cout << ",\"receiver_consumed_input_samples\":";
-        optional_json(reading.receiver_consumed_input_samples);
         std::cout << ",\"receiver_wall_seconds\":" << reading.receiver_wall_seconds << ",\"memory\":";
         memory_json(reading.memory);
         std::cout << '}';
@@ -1339,7 +1200,7 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         write_bounds(bounds.requested);
         std::cout << ",\"admitted\":";
         write_bounds(bounds.admitted);
-        std::cout << ",\"sparse_search\":" << bounds.sparse_search << '}';
+        std::cout << '}';
     } else std::cout << "null";
     std::cout << ",\"max_audio_seconds\":" << o.max_audio_seconds << ",\"max_wall_seconds\":" << o.max_wall_seconds
         << ",\"capture_device\":" << json_string(o.capture_device) << ",\"playback_device\":" << json_string(o.playback_device)
@@ -1366,7 +1227,7 @@ int main(int argc, char** argv) try {
     Probe probe(options, source, key, prepared,
                 receiver_stop);
     std::jthread watchdog;
-    if (!options.live && (probe.resilient() || options.profile.modulation==ModulationFamily::fsk ||
+    if (!options.live && (options.profile.modulation==ModulationFamily::fsk ||
                          options.replay_paced)) watchdog=std::jthread([&](std::stop_token stop) {
         std::mutex mutex;
         std::condition_variable_any condition;

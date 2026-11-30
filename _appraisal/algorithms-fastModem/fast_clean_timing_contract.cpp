@@ -74,7 +74,7 @@ struct Fixture {
     Profile profile=resolve_snr_preset(Channel::acoustic_short,-3.,{}).profile;
     SingleCarrierSchedule schedule{profile};
     SsbFrontendGeometry frontend=make_ssb_frontend_geometry(profile.sample_rate,profile.carrier_hz,
-        occupied_bandwidth_hz(profile)*.5+SsbAcquisitionRequest{}.max_abs_doppler_hz,
+        occupied_bandwidth_hz(profile)*.5+ssb_research_doppler_bound_hz,
         static_cast<std::size_t>(profile.sample_rate/(5.5*profile.symbol_rate)));
     double clock=0.,noise_power=0.;
     std::uint64_t signal_past_last=0;
@@ -141,11 +141,12 @@ struct Fixture {
     }
     double beta() const {return profile.symbol_rate/profile.sample_rate;}
     double radius() const {return single_carrier_pulse_radius(profile);}
+    double extra_training() const {return double(preamble_symbols(profile)-schedule.training_count);}
     double true_coordinate(double tick) const {
-        return (source_fraction+(1.+clock)*tick-startup_samples)*beta()-radius();
+        return (source_fraction+(1.+clock)*tick-startup_samples)*beta()-radius()-extra_training();
     }
     double true_tick(double coordinate) const {
-        return (startup_samples-source_fraction+(coordinate+radius())/beta())/(1.+clock);
+        return (startup_samples-source_fraction+(coordinate+radius()+extra_training())/beta())/(1.+clock);
     }
     SsbAcquisitionView view() const {return {frontend.radius(),frontend.decimation,samples};}
     SsbAcquisitionLock lock(double model_clock) const {

@@ -152,7 +152,12 @@ void fast_cancel() {
 void text_audio_roundtrip() {
     const auto text=std::string("Fast text: café\nline two")+std::string(1,'\0')+" tail";
     for(bool encrypted:{false,true})for(bool attachment:{false,true}) {
-        fast::Settings s;s.device="fixture";s.profile.interleave_depth=1;
+        fast::Settings s;s.device="fixture";s.profile=fast::capacity_profile(fast::Channel::wire);
+        // Keep the session roundtrip on a modest current capacity profile.
+        // The fixture still streams the fixed 20-second training at audio pace;
+        // 4M-QAM would make decoding needlessly expensive.
+        s.profile.constellation=4;s.profile.code_rate=fast::CodeRate::three_quarters;
+        s.profile.interleave_depth=1;s.profile.symbol_rate=12000;s.profile.carrier_hz=10000;
         s.channel_mode=encrypted?audio::ChannelMode::right_mono:audio::ChannelMode::stereo;
         s.mono=encrypted; // Explicit local routing overrides stay usable.
         s.transmit_gain=encrypted?1.75:.1;s.exclusive=encrypted&&audio::exclusive_supported();
@@ -181,7 +186,7 @@ void text_audio_roundtrip() {
         fast::Session rx;rx.configure(s);
         const auto receive_started=std::chrono::steady_clock::now();
         rx.listen();
-        await([&]{return !rx.active();},"text audio RX did not finish");
+        await_cable([&]{return !rx.active();},"text audio RX did not finish");
         const auto received=rx.poll();
         if(!received.complete || !received.physical_complete || !received.file || !received.error.empty()) {
             std::size_t delivered=0,total=0;
@@ -226,11 +231,15 @@ void text_audio_roundtrip() {
     }
 }
 void damaged_cycle_continues() {
-    fast::Settings s;s.device="fixture";s.profile=fast::classic_profile(fast::Channel::wire);
+    fast::Settings s;s.device="fixture";s.profile=fast::capacity_profile(fast::Channel::wire);
     s.profile.constellation=4;s.profile.code_rate=fast::CodeRate::three_quarters;
     s.profile.interleave_depth=1;s.profile.symbol_rate=12000;s.profile.carrier_hz=10000;
     const auto cycle=fast::cycle_intervals(s.profile);
-    Bytes source(440);std::uint32_t random=417;
+    // The previous Classic fixture's 440 bytes spanned three short source
+    // groups. Current capacity cycles are much larger, so size the random
+    // source beyond two actual encoded capacities to retain exactly three.
+    const auto source_capacity=fast::capacity_source_bytes_per_cycle(s.profile,false);
+    Bytes source(2*source_capacity+512);std::uint32_t random=417;
     for(auto& byte:source){random^=random<<13;random^=random>>17;random^=random<<5;byte=static_cast<std::uint8_t>(random);}
     fast::StreamEncoder encoder(s.profile,std::nullopt,fast::xz_source(fast::byte_source(std::move(source))),fast::SourceEncoding::xz);
     std::size_t intervals=0;
@@ -249,7 +258,7 @@ void damaged_cycle_continues() {
     wave.resize(wave.size()+s.profile.sample_rate/10,0);
     fixture::reset(std::move(wave),true);
     fast::Session rx;rx.configure(s);rx.listen();
-    await([&]{const auto r=rx.poll();return r.coding_cycles==4||!r.active;},"Later sampled cycle was not decoded after damage");
+    await_cable([&]{const auto r=rx.poll();return r.coding_cycles==4||!r.active;},"Later sampled cycle was not decoded after damage");
     const auto pending=rx.poll();
     check(pending.active&&!pending.decoding_stopped&&pending.failed_cycles==1&&pending.checksum_groups==2,
         "Session stopped processing valid cycles after a damaged cycle");
@@ -263,7 +272,7 @@ void damaged_cycle_continues() {
         !stopping_before_end.physical_complete&&!stopping_before_end.file,
         "Stopping before physical end manufactured a completed result");
     {std::lock_guard lock(fixture::mutex);fixture::input.resize(fixture::input.size()+fast::end_silence_samples(s.profile),0);}
-    await([&]{return !rx.active();},"Damaged reception did not end after real physical absence");
+    await_cable([&]{return !rx.active();},"Damaged reception did not end after real physical absence");
     const auto result=rx.poll();
     check(result.physical_complete&&!result.complete&&!result.file&&!result.error.empty()&&
         result.failed_cycles==1&&result.checksum_groups==2&&!result.decoding_stopped,
@@ -273,7 +282,7 @@ void damaged_cycle_continues() {
 }
 }
 void cable_display_during_receiver_work() {
-    const auto profile=fast::classic_profile(fast::Channel::wire);
+    const auto profile=fast::capacity_profile(fast::Channel::wire);
     const auto rate=profile.sample_rate;
     const auto stream=fast::next_diagnostics_stream_id();
     fast::detail::CaptureTelemetry display(profile,stream);
@@ -318,7 +327,7 @@ void cable_display_during_receiver_work() {
           "Cable display worker leaked audio or began playback during paused preroll");
 }
 void cable_transport_bounds() {
-    const auto profile=fast::classic_profile(fast::Channel::wire);
+    const auto profile=fast::capacity_profile(fast::Channel::wire);
     const auto rate=profile.sample_rate;
     {
         fixture::reset({},true);
@@ -435,7 +444,7 @@ void cable_transport_bounds() {
 void cable_test() {
     fast::Settings settings;
     settings.device="fixture";
-    settings.profile=fast::classic_profile(fast::Channel::wire);
+    settings.profile=fast::capacity_profile(fast::Channel::wire);
     settings.profile.constellation=4;settings.profile.code_rate=fast::CodeRate::three_quarters;
     settings.profile.interleave_depth=1;settings.profile.symbol_rate=12000;settings.profile.carrier_hz=10000;
     settings.key=fast_test::key(Bytes(32,0x73));
@@ -548,7 +557,7 @@ void cable_test() {
           "Fast cable output error was lost or completed the transfer");
 
     settings.profile=fast::capacity_profile(fast::Channel::wire);
-    settings.profile.constellation=4;settings.profile.symbol_rate=1;
+    settings.profile.constellation=4;settings.profile.symbol_rate=64;
     session.configure(settings);
     fixture::reset();
     const auto before=fixture::opened.load();

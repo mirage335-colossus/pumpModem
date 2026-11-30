@@ -25,8 +25,7 @@ struct Profile {
     unsigned ofdm_pilot_stride=8;
     unsigned ofdm_training_blocks=16;
     unsigned ldpc_frame_bits=64800;
-    // The short-acoustic preset can use one compact terminated K=7 code
-    // instead of LDPC, retaining the capacity source and integrity format.
+    // Current Fast accepts LDPC coding only.
     bool compact_convolutional=false;
     double ofdm_low_hz=500;
     double ofdm_high_hz=18000;
@@ -51,6 +50,9 @@ struct Profile {
     // Local minimum host audio rate for FSK discovery; zero uses automatic minimum.
     // It is not peer waveform geometry and never enters profile_id().
     std::uint32_t fsk_minimum_hardware_rate=0;
+    // Extra settling before the bounded acquisition suffix. Receivers can
+    // start partway through startup, so this does not change payload identity.
+    bool extended_training=false;
 };
 struct FskMode {
     std::string_view id;
@@ -63,7 +65,7 @@ FskMode parse_fsk_mode(std::string_view id);
 void apply_fsk_mode(Profile& profile, std::string_view id);
 unsigned modulation_bits_per_symbol(const Profile& profile);
 Profile profile(Channel channel);
-Profile classic_profile(Channel channel);
+unsigned minimum_preamble_seconds(const Profile&) noexcept;
 // Bulk-file capacity presets; acoustic uses its independently tested OFDM path,
 // and the IC-7100 profiles use a 300..2700 Hz single-carrier audio waveform.
 // SSB capacity sends its fixed 256-symbol public marker every interval.
@@ -82,12 +84,6 @@ inline bool small_ldpc_frame(unsigned bits) {return bits==648||bits==1296||bits=
 inline bool source_bootstrap_framing(const Profile& p) noexcept {
     return p.capacity_mode&&!p.acoustic_ofdm&&!p.compact_convolutional&&p.ldpc_frame_bits==1944&&
         (p.modulation==ModulationFamily::fsk||p.channel==Channel::acoustic_short);
-}
-inline bool dense_acoustic_framing(const Profile& p) noexcept {
-    return p.modulation==ModulationFamily::qam&&p.channel==Channel::acoustic_short&&p.capacity_mode&&!p.acoustic_ofdm&&
-        p.sample_rate==48000&&p.constellation==4&&p.ldpc_frame_bits==1944&&
-        p.symbol_rate==1000.&&p.carrier_hz==1800.&&p.rolloff==.20&&
-        p.marker_spacing_intervals==1&&p.interleave_depth==1&&p.pilot_spacing_symbols==4;
 }
 inline bool compact_acoustic_framing(const Profile& p) {
     return p.modulation==ModulationFamily::qam&&

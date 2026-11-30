@@ -52,7 +52,7 @@ std::string quoted(const std::string& value) {
     return out+'\"';
 }
 struct Options {
-    Profile p=classic_profile(Channel::wire);
+    Profile p=capacity_profile(Channel::wire);
     std::string mode="raw",device="default",capture_save,replay,tx_bits_save,rx_symbols_save;
     std::uint64_t intervals=100,bytes=4096,seed=417;
     double pre=1,tail=8,training_gain_start=1;
@@ -322,8 +322,8 @@ int run(const Options& o) {
     std::cout<<std::setprecision(10)<<"{\"mode\":"<<quoted(o.mode)<<",\"offline\":"<<o.offline
         <<",\"profile\":"<<quoted(std::string(channel_name(p.channel)))
         <<",\"device\":"<<quoted(o.device)<<",\"stereo\":"<<o.stereo
-        <<",\"apsk\":"<<p.constellation<<",\"code_rate\":"<<code_rate_value(p.code_rate)
-        <<",\"format\":"<<quoted(p.capacity_mode?"capacity":"classic")
+        <<",\"qam_order\":"<<p.constellation<<",\"code_rate\":"<<code_rate_value(p.code_rate)
+        <<",\"format\":\"capacity\""
         <<",\"waveform\":"<<quoted(p.acoustic_ofdm?"ofdm":"single-carrier")
         <<",\"ofdm_fft_size\":"<<p.ofdm_fft_size<<",\"ofdm_prefix_samples\":"<<p.ofdm_prefix_samples
         <<",\"ofdm_pilot_stride\":"<<p.ofdm_pilot_stride
@@ -331,8 +331,8 @@ int run(const Options& o) {
         <<",\"preamble_symbols\":"<<preamble_symbols(p)
         <<",\"training_gain_start\":"<<o.training_gain_start
         <<",\"aborted_on_decode_failure\":"<<(o.abort_on_failure&&decode_failed.load())
-        <<",\"marker_spacing\":"<<(p.capacity_mode?p.marker_spacing_intervals:1)<<",\"pilot_spacing\":"<<(p.capacity_mode?p.pilot_spacing_symbols:32)
-        <<",\"rs\":"<<quoted(p.capacity_mode?"0.3%":p.robust?"robust":"high-rate")<<",\"depth\":"<<p.interleave_depth
+        <<",\"marker_spacing\":"<<p.marker_spacing_intervals<<",\"pilot_spacing\":"<<p.pilot_spacing_symbols
+        <<",\"rs\":\"0.3%\",\"depth\":"<<p.interleave_depth
         <<",\"sample_rate\":"<<p.sample_rate<<",\"symbol_rate\":"<<p.symbol_rate<<",\"carrier_hz\":"<<p.carrier_hz
         <<",\"rolloff\":"<<p.rolloff<<",\"amplitude\":"<<p.amplitude<<",\"seed\":"<<o.seed<<",\"source_bytes\":"<<(encoder?o.bytes:0)
         <<",\"source_sha256\":"<<quoted(encoder&&o.replay.empty()?source_hash.finish():"")<<",\"received_sha256\":"<<quoted(received_sha256)
@@ -377,27 +377,25 @@ int run(const Options& o) {
 int main(int argc,char** argv) {try {
     Options o;
     Channel selected_channel=Channel::wire;
-    bool capacity=false;
     for(int i=1;i<argc;++i) {
         const std::string_view option=argv[i];
-        if(option=="--capacity"||option=="--qam")capacity=true;
         if(option=="--profile") {
             if(i+1==argc)throw Error("Missing option value: --profile");
             selected_channel=parse_channel(argv[++i]);
         }
     }
-    o.p=capacity?capacity_profile(selected_channel):classic_profile(selected_channel);
+    o.p=capacity_profile(selected_channel);
     for(int i=1;i<argc;++i) {
         const std::string option=argv[i];
         if(option=="--help") {
-            std::cout<<"fast_cable_probe [--offline | --replay PCM.f32] [--profile wire|acoustic|ssb|fm] [--capacity] [--mode raw|codec] [--intervals N] [--bytes N]\n"
-                <<"  [--qam power-of-four:4..4194304 | --apsk 4|16|64|256] [--code-rate 1/2|3/4|7/8|7/9|8/9|9/10]\n"
-                <<"  [--rs robust|high-rate|0.3%] [--depth 1..16(capacity)|1..64(classic)] [--marker-spacing 1..16] [--pilot-spacing 16..1024]\n"
+            std::cout<<"fast_cable_probe [--offline | --replay PCM.f32] [--profile wire|acoustic|acoustic-short|ssb|fm] [--mode raw|codec] [--intervals N] [--bytes N]\n"
+                <<"  [--qam power-of-four:4..4194304] [--code-rate 1/2|2/3|3/4|7/9|8/9|9/10]\n"
+                <<"  [--depth 1..16] [--marker-spacing 1..16] [--pilot-spacing 16..1024]\n"
                 <<"  [--amplitude 0..0.8] [--symbol-rate Hz] [--carrier Hz] [--rolloff 0.02..0.5] [--sample-rate Hz]\n"
                 <<"  [--seed N] [--device default] [--stereo] [--pre seconds] [--tail seconds>=6.5] [--quiet] [--require-success]\n"
                 <<"  [--abort-on-failure] [--capture-save PCM.f32] [--tx-bits-save BITS.u8]\n"
                 <<"  [--training-gain-start 0.05..1] Diagnostic OFDM startup gain ramp, reaching unity after training.\n"
-                <<"Default is classic cable; --capacity or --qam selects the capacity preset. Without --offline/--replay, uses real capture/playback simultaneously.\n"
+                <<"Uses the current capacity format. Without --offline/--replay, uses real capture/playback simultaneously.\n"
                 <<"Diagnostic routing defaults to right-only; --stereo matches the cable application's both-channel default. JSON stdout, progress stderr.\n"
                 <<"Capture/replay files are headerless native float32 mono at --sample-rate, from the production S16 hardware path. TX bits are literal uint8 values 0 or 1.\n"
                 <<"Replay requires the exact original profile/source fixture and wire revision. Level ratio is fullband and uncalibrated, not demodulator SNR.\n"
@@ -406,7 +404,6 @@ int main(int argc,char** argv) {try {
             return 0;
         }
         if(option=="--offline"){o.offline=true;continue;}
-        if(option=="--capacity")continue;
         if(option=="--single-carrier"){o.p.acoustic_ofdm=false;continue;}
         if(option=="--stereo"){o.stereo=true;continue;}
         if(option=="--quiet"){o.quiet=true;continue;}
@@ -424,7 +421,7 @@ int main(int argc,char** argv) {try {
         else if(option=="--intervals")o.intervals=std::stoull(value);
         else if(option=="--bytes")o.bytes=std::stoull(value);
         else if(option=="--seed")o.seed=std::stoull(value);
-        else if(option=="--apsk"||option=="--qam")o.p.constellation=std::stoul(value);
+        else if(option=="--qam")o.p.constellation=std::stoul(value);
         else if(option=="--marker-spacing")o.p.marker_spacing_intervals=std::stoul(value);
         else if(option=="--pilot-spacing")o.p.pilot_spacing_symbols=std::stoul(value);
         else if(option=="--depth")o.p.interleave_depth=std::stoul(value);
@@ -441,12 +438,7 @@ int main(int argc,char** argv) {try {
         else if(option=="--pre")o.pre=std::stod(value);
         else if(option=="--tail")o.tail=std::stod(value);
         else if(option=="--training-gain-start")o.training_gain_start=std::stod(value);
-        else if(option=="--rs") {
-            if(value=="robust")o.p.robust=true;
-            else if(value=="high-rate")o.p.robust=false;
-            else if(value=="0.3%"&&o.p.capacity_mode)o.p.robust=false;
-            else throw Error("RS must be robust or high-rate");
-        } else if(option=="--code-rate") {
+        else if(option=="--code-rate") {
             o.p.code_rate=parse_code_rate(value);
         } else throw Error("Unknown option: "+option);
     }

@@ -1,14 +1,102 @@
 # Fast text and file transfer
 
-Fast Modem is a native streaming modem with legacy QAM/LDPC and classic APSK formats, plus two supported FSK modes at 31.25 baud. The four-OFF calendar previously passed seven clean fixed-interval roundtrips, strict clean timing controls and public/keyed source-codec controls at the former FSK geometries. Prior fixed-input noise/replay controls include seed-461 stationary, interior white/colored and terminal-noise-rise cases; the weak blocks retain errors. These fixtures are scoped component evidence, not current unknown-input, weak-signal or variable-clock qualification. A noisy-prefix timing failure was corrected by union-window coverage, and matched controls now pass the 31-sample bound. Earlier simulated diffuse trials recovered exact text on their prior 16-wide geometry, but RF 30 MHz incurred a 76.944-second receiver burst. A bounded Auto 4-wide RF30 service trial also failed the one-second push budget (1.874422377 s maximum push; 1.958 s total work); the frozen cap now rejects that tuple before PCM. A normal 7.074 MHz, 20 dB four-wide simulated service point passed in two intervals under a former FSK geometry. These results do not qualify either current catalog mode, hardware or general service. General diffuse sensitivity, hardware input and complete-receiver capacity remain unqualified. Clock-error and full-CFO-envelope qualification also remain open.
+Fast Modem is a native streaming modem with one current capacity format. A
+profile selects its configured QAM, OFDM or FSK waveform and fixed coding
+geometry. Earlier format and channel results retain their historical scope and
+do not qualify current operation. The [Fast design bounds](../_appraisal/fastModem-bounds.md)
+govern supported symbol rates, pre-data training, acquisition and signal
+admission.
 
-The legacy classic 500-baud quiet-tail window now uses the derived
-`public_window` duration followed by six scored seconds, plus fragment-step
-and guard allowances, preserving the 10.422-second short-acoustic duration.
-The final hostile-tail contract check passes for unchanged wire and acoustic
-fixtures with safe incomplete outcomes; noisy-tail liveness and the precise
-quiet-veto cause remain unqualified. See
-[current validation](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026).
+## Current bounded operating policy
+
+For spread admission, `D` is the declared maximum differential-delay support
+and `B` is the declared diffuse Doppler width, defined as `2σ` for the Gaussian
+reference convention in ITU-R F.1487. Both declarations are enlarged by the
+configured margin before rate checks. QAM requires symbol duration
+`T ≥ 2D` and rate `R ≥ 5B`. OFDM also requires carrier spacing greater than
+`B`. If those QAM conditions cannot both hold, the profile must use FSK or be
+rejected. All nonzero-spread QAM/OFDM remains outside the qualified operating
+set until a suitable complete receiver path is qualified. Fast Auto may select
+a geometrically compliant FSK mode after the finite-window and computational
+work checks, or reject the configuration. Those checks may narrow this policy
+envelope, but they do not establish success probability. The selected rate
+relations are conservative operating rules, not universal channel limits.
+
+The current FSK catalog has four- and two-tone modes, both at 31.25 symbols/s,
+with tone spacing of 31.25 Hz and 62.5 Hz respectively. FSK requires
+`R ≤ 31.25`, symbol duration greater than `D`, and tone spacing greater than
+`B`, after margin. A configuration that fails the finite-window compatibility
+or bounded-work checks is rejected. The FSK literature shows why these are
+engineering screens rather than proofs of physical impossibility: FT8 results
+vary with spacing, decoder information and channel conditions, while its
+low-rate waveform is designed for weak-signal decoding outside Fast's intended
+operating range. [ITU-R F.1487](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I!!PDF-E.pdf),
+[Franke, Somerville and Taylor, QEX (2020)](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf).
+
+Every transmission uses active public training before data. It lasts at least
+3 seconds for the short Speakers / mic profile, at least 20 seconds for other
+clean profiles, and at least 40 seconds for FSK or a profile with a selected
+adverse spread or selective-amplitude diagnostic. Training uses the selected
+waveform and provides incoming energy for synchronization and channel settling.
+The receiver must keep acquisition work and its retained fitting window
+bounded, then verify the public alignment word before delivering data. A
+duration increase alone does not qualify synchronization. If lock is lost,
+missed positions remain erasures while the receiver seeks a new bounded public
+sync; transport EOF and decoder status do not establish physical completion.
+Completion still requires scored quiet symbols.
+
+The 40-second FSK startup uses the lowest tone in its selected catalog mode
+for bounded front-end settling, followed by its short bracketed multitone
+synchronization word. QAM
+single-carrier sends repeated in-band training and fits a fixed recent suffix.
+OFDM sends independent known blocks while keeping its acquisition fit bounded.
+These are local waveform choices, not a receiver assumption that the signal
+began at capture time zero.
+
+Expected SNR is stated over the original channel reference bandwidth, before
+any waveform narrowing. For a flat AWGN reference band of width `W` and net
+information rate `r`, the ideal Gaussian-input Shannon bound requires
+`SNR ≥ 2^(r/W) − 1`. This optimistic information bound can reject an impossible
+fixed-rate setting, but cannot establish practical QAM lock, finite-message
+success or success under fading. It is distinct from the conservative marker
+or FSK admission screens used by automatic configuration. Known simulated
+C/N0 can be checked against those screens. Actual live C/N0 remains unknown
+unless measured; a retained Expected SNR is only a configured admission
+assumption, not a measurement. Selecting Manual in the Expected SNR control
+clears that assumption; manual waveform edits alone retain it. No value is
+invented when it is unknown.
+Finite-blocklength AWGN bounds likewise depend on message length and target
+error probability, and do not remove the need to test the actual receiver.
+[Polyanskiy, Poor and Verdú (2010)](https://www.math.chalmers.se/~hegarty/finite_block.pdf).
+
+The research cautions against treating a favorable sparse-path simulation or
+modulation choice as a universal solution. ITU-R F.1487 defines representative
+statistical HF conditions, not every possible channel. Ji and Wu's 2026 study
+concerns time-of-arrival estimation, and Xia's 2025 review concerns a
+deterministic path-dependent Doppler model; neither supplies a Fast decoding
+threshold. Their different scopes and complexity tradeoffs are retained in the
+[Fast diffuse-channel research](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md).
+[Ji and Wu (2026)](https://doi.org/10.3390/s26051640),
+[Xia (2025)](https://doi.org/10.1016/j.jiixd.2025.02.002).
+
+The latest FSK holdout covers one simulated stratum only: 48 kHz SSB audio,
+two-tone FSK, 20 dB Expected SNR in the 2.4 kHz reference band, 100 ppm nominal
+crystal error and zero separate RF shift. Both the 0.5 Hz / 1 ms and
+1 Hz / 2 ms holdouts recovered the exact authenticated source and scored
+physical quiet in 29 of 29 trials. Each has a one-sided 95% exact-binomial
+lower bound of 90.19%. These cases leave practical sensitivity,
+physical-device performance, other profiles and real-time capacity
+unqualified. Under the same crystal and RF settings,
+HF Worst (30 Hz / 7 ms) is rejected by the finite-Gram admission check before
+waveform generation; neither catalog FSK mode passes that geometry. See the
+[30 November validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
+
+The preserved research currently includes finite-window FSK geometry and
+selected component and simulated service cases. Those do not establish
+complete-message reliability for every admitted profile, broad diffuse
+sensitivity, physical-device behavior, lock-loss reacquisition or
+complete-receiver capacity. These limits remain attached to the original
+results in [validation](validation.md).
 
 Desktop launches select it with Speakers / mic · short and listen continuously.
 The modem dropdown lists Fast Modem, Robust Modem and Legacy Modem. Explicit Robust simulation or
@@ -117,10 +205,11 @@ native three-band finite delayed filter with sinusoidal coefficients, centered
 on the active occupied-band center and spaced by
 `max(occupied_bandwidth_hz/3, 10Hz)`. Their phases are independently seeded,
 and Each enables both diagnostics. The effect runs before oscillator and noise
-processing, with its delayed tail drained. It is injected by manual Simulation
-and explicitly started loopback tests only. It does not change expected spread,
-Auto selection, ordinary Live audio or idle loopback monitoring, and it does
-not qualify reception.
+processing, with its delayed tail drained. Manual Simulation and explicit
+loopback tests inject the effect and use at least 40 seconds of pre-data
+training. The control remains independent of the Doppler/delay declaration.
+A nonzero Live audio declaration is currently unsupported and blocks a new
+transfer. Diagnostic success leaves practical selective-AM service unqualified.
 
 Every nonzero declared or injected Doppler/delay spread is treated as diffuse.
 For configuration, D means maximum differential-delay support and B means
@@ -130,8 +219,10 @@ search, timing uncertainty, delay guard and channel passband must be included.
 A sparse or two-path simulation success cannot grant admission. The supported
 FSK catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both use 31.25 symbols/s, so each symbol lasts
-32 ms. The 0.4 ms transition ramp retains the former fraction of one
-eightieth of a symbol. The new catalog reflects the processing cost and
+32 ms. Current FSK transmissions also include forty seconds of active settling
+on the lowest catalog tone and the short public synchronization word, as
+described in the operating bounds above. The 0.4 ms transition ramp retains
+the former fraction of one eightieth of a symbol. The new catalog reflects the processing cost and
 coherent-SNR tradeoffs of the retired geometries. Shared preflight
 calculates finite-window energy against the configured diffuse delay/Doppler
 bounds and oscillator/timing assumptions; it is an engineering configuration
@@ -146,25 +237,29 @@ calculation then proposed 4-wide at the RF 30 MHz, 48 kHz point. The final
 reference-waveform calculation; neither intermediate selection is a current
 RF30 admission or reception result. The earlier 20.5 dB rejection belongs to a converted-48-kHz/rank-one reference route and is
 historical, not the current public default gate. Current Auto uses a named
-raw-`wireFs` reference and separately checks actual input geometry. The four-OFF
-native calendar uses four OFF symbols, eight sync symbols and up to sixteen
-DATA symbols per group. At 31.25 symbols/s, the fixed schedule has 1,792
-symbols per 2-bit (four-tone) interval, or 57.344 seconds, and 3,584 symbols
-per 1-bit (two-tone) interval, or 114.688 seconds. An 18-symbol preamble adds
-0.576 seconds to a transmission. These are calculated schedule durations, not
-measured airtime or a service qualification. Former cadence, anchor, and alarm
+raw-`wireFs` reference and separately checks actual input geometry. The
+The current four-OFF calendar uses four OFF symbols, eight sync symbols and up
+to sixteen DATA symbols per group. At 31.25 symbols/s, its fixed intervals are
+1,792 symbols (57.344 s) for four tones and 3,584 symbols (114.688 s) for two
+tones. The 18-symbol public preamble adds
+0.576 seconds after the 40-second lowest-tone settling interval. These are
+calculated schedule durations, not measured service or airtime qualification.
+Former cadence, anchor, and alarm
 timing measurements used the 6.25-symbol/s geometry and do not establish timing
 behavior at the new rate. Earlier schedule work addressed true EOF-noise changes
 that could not rebuild K=8 references before the 32-second anchor aged out on
 the former four-second cadence. Alarm dimensions N=3220 normally and N=5004
-for M=64 belong to those former geometry checks. These are schedule and
-alarm-budget figures; the bounded clean and noise controls are summarized
-below. Physical completion still requires six seconds of scored quiet. The
-current tail budget reserves one quarantine group, two OFF-reference rebuild
-groups, four two-group quiet scoring units and two extra units for
-interrupted scoring. At 0.896 seconds per group this gives 13.44 seconds
-before clock and support guards. Two historical default-
-point simulated diffuse trials pass exact text and quiet, but RF 30 MHz has a
+for M=64 belong to those former geometry checks. These are historical alarm
+figures, not current limits. Physical completion still requires six seconds
+of scored quiet. The current tail reserves one quarantine group, two
+OFF-reference rebuild groups, four two-group units for minimum quiet, and six
+more two-group units for interrupted scoring. With 28 symbols per group at
+31.25 symbols/s this gives
+`(3 + 2*(4+6))*28/31.25 = 20.608 s` before clock and support guards. The
+earlier four-unit budget was 9.856 seconds; an intermediate six-unit estimate
+was 13.44 seconds. Both predate the current ten-unit reserve. These are
+calculated budgets, not measured completion times. Two historical default-
+point simulated diffuse trials passed exact text and quiet, but RF 30 MHz had a
 76.944-second receiver burst, so they do not qualify live service. Those trials
 used a prior 16-wide geometry; they do not qualify either mode in the current
 catalog or its complete service. The public FSK v2 identity binds
@@ -182,8 +277,11 @@ service screen requires known C/N0 of at least
 only closes floating-point reconstruction at the boundary. Numeric Expected
 SNR is converted using its reference bandwidth, and known simulation or
 explicit known-SNR GUI declarations are rejected before source access when
-below the floor. Unknown manual/live SNR is not inferred or fabricated. This
-engineering support boundary is not a universal sensitivity claim.
+below the known-C/N0 admission boundary. This
+known-signal admission boundary is not a practical sensitivity claim. Manual
+waveform edits retain the last numeric Expected SNR as an admission assumption;
+selecting Manual in the Expected SNR control explicitly clears it. Actual live
+C/N0 remains unknown unless measured.
 
 Only the two catalog modes above are available as physical/configuration
 choices; the operational work gate can still reject a supported geometry.
@@ -208,7 +306,7 @@ work 121,716 under the reviewed cap and passed one modeled two-interval service
 smoke. These outcomes do not qualify the two current catalog modes. See
 validation for the original fixture and limits. See the [validation record](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026)
 and [compatibility research](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
-The C/N0 floor applies to FSK. Acoustic coherent profiles retain their −6 dB
+The known-C/N0 admission screen applies to FSK. Acoustic coherent profiles retain their −6 dB
 profile setting and ten-second short-message duration behavior.
 
 For the operating coherent quiet search, geometry is checked before receiver
@@ -244,10 +342,10 @@ matched union-window repair now passes that same input at origin 120 (17-sample
 error). Clean origin zero remains zero, and a separate noisy 7679-sample
 prefix case passes at one sample. The previous failure is retained in evidence;
 these matched cases do not establish timing across clock drift or the full
-admitted CFO range. Exact source and executable provenance, including earlier
-is retained in the [native FSK compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
-Two bounded 20 dB/10 Hz/3 ms Gaussian channel-probe trials now recover exact
-text and physical quiet at RF 0 and 30 MHz, but the RF 30 MHz receiver has a
+admitted CFO range. The exact sources, executable provenance and original
+failure are retained in the [native FSK compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
+Two historical bounded 20 dB/10 Hz/3 ms Gaussian channel-probe trials recovered
+exact text and physical quiet at RF 0 and 30 MHz, but the RF 30 MHz receiver had a
 76.944-second initial processing burst against a live FIFO of about one second.
 These trials do not qualify real-time or general diffuse reception. No hardware
 sensitivity, dropout-recovery or complete-receiver capacity is established. The
@@ -309,8 +407,9 @@ The default-point trials establish only their two simulated channel outcomes,
 not live service or broader diffuse reception; they used the earlier 16-wide
 geometry. An intermediate preflight proposed 4-wide FSK at RF 30 MHz/48 kHz,
 but the final frozen cap rejects that tuple before PCM. Its bounded trial
-failed the one-second push budget. The normal 7.074 MHz, 20 dB simulated service point passes one bounded case;
-this is not broad service qualification. Fast remains a cheap synchronous modem;
+failed the one-second push budget. A former 7.074 MHz, 20 dB simulated service
+point passed one bounded case under its earlier geometry; it does not qualify
+current-mode service. Fast remains a cheap synchronous modem;
 historical search and extremely weak-signal operation are outside its current
 scope. Follow-up is limited to that bounded service smoke, with no expanded
 campaign.
@@ -328,7 +427,8 @@ Historical ideal-ON experiments remain conditional research evidence and are
 not used to score ordinary WAV, live audio or Session input.
 The unknown-input −10 dB four-wide case acquired but retained a 3,840-tick
 timing hull against a 961-tick radius, emitted no DATA and did not complete. A
-clean unknown-input 256-tone case does complete. Ideal-ON results are
+clean unknown-input control for the former 256-tone catalog mode completed.
+Ideal-ON results are
 conditional and do not replace the unknown-input failure. This weak unknown-
 input point is unsupported and outside the intended cheap synchronous scope,
 and is not a promised weak-signal campaign. The known-FSK C/N0 service gate is
@@ -524,9 +624,10 @@ smaller heights; profile, audio and action controls remain accessible across tab
 ## Channel profiles
 
 The raw API/CLI profiles below include the fixed SSB standard and the high-SNR
-cable, FM and acoustic reference points. The GUI resolves its Expected SNR (36 dB cable, 3 dB acoustic,
-−6 dB acoustic short) into the corresponding lower-order settings; the CLI does likewise when passed
-`--expected-snr`. See [SNR presets](fast-snr-presets.md).
+cable, FM and acoustic reference points. The GUI resolves Expected SNR to a
+profile that passes current signal and geometry admission. The CLI applies the
+same checks when passed `--expected-snr`. Expected SNR is an assumption, not a
+measurement. See [SNR presets](fast-snr-presets.md).
 
 The high-SNR **Audio cable · QAM / LDPC** reference uses **4,194,304-QAM,
 LDPC 8/9, four LDPC frames per coding cycle, approximately 0.3% outer RS,
@@ -546,20 +647,19 @@ maximum capture backlog of 0.304 seconds, below that cable profile's one-second 
 **One successful whole-file trial does not establish an 80% success rate.**
 Earlier 1,048,576-QAM / LDPC 9/10 development trials also transferred 5 MB
 exactly; one used 139.043 seconds of signal with all 696 LDPC frames converged.
-Those earlier 5 MB trials used a shorter preamble. Current capacity single-carrier
-estimates include 2,048 training symbols and sixteen-symbol pilot words; the
-historical timings do not qualify this revised geometry. The
+Those earlier 5 MB trials used a shorter preamble. Current single-carrier
+estimates include at least the applicable active-training duration and
+sixteen-symbol pilot words; the historical timings do not qualify this revised
+geometry. The
 [capacity cable study](fast-capacity-live-study.md) records wire revisions,
 measured trials, failures and limits.
 
 | Profile | Format | Symbols/s | Carrier | Ideal shaped support | Default constellation | Gross mapper rate |
 | --- | --- | ---: | ---: | --- | --- | ---: |
 | `wire` | Capacity | 17,647.0588 | 9,300 Hz | 300–18,300 Hz | 4,194,304-QAM | 388.24 kbit/s |
-| `wire --format classic` | Classic | 15,000 | 9,300 Hz | 300–18,300 Hz | 256-APSK | 120 kbit/s |
 | `ssb` | Capacity | 2,181.8182 | 1,500 Hz | 300–2,700 Hz | QPSK | 4.36 kbit/s |
 | `fm` | Capacity | 2,181.8182 | 1,500 Hz | 300–2,700 Hz | 64-QAM | 13.09 kbit/s |
 | `acoustic` | Capacity OFDM | 1.302 blocks/s | Multicarrier | 501–18,000 Hz | 16-QAM | 52.10 kbit/s coded |
-| `acoustic --format classic` | Classic | 500 | 1,800 Hz | 1,500–2,100 Hz | QPSK | 1 kbit/s |
 
 The acoustic raw API/CLI reference uses a 32,768-point FFT, an 85.33 ms cyclic prefix,
 pilot stride 16, LDPC 3/4, depth 8, nominal waveform amplitude 0.40, and
@@ -574,47 +674,34 @@ to reproduce the earlier preset; matching QAM is required at both peers.
 The GUI channel selector offers **Audio cable · QAM / LDPC**, **IC-7100 SSB ·
 2.4 kHz**, **IC-7100 FM · voice band**, **Speakers / microphone**, and
 **Speakers / mic · short**. The separate [short acoustic profile](fast-acoustic-short.md)
-uses smaller fixed coding blocks and sets a 10-second minimum for small-message
-transmission under ordinary Auto settings. Its clean −6 dB single-carrier
-default is QPSK, rate-2/3 LDPC, depth one and 920.146 baud; the 60-byte keyed
-estimate is 10.4222 seconds including scored quiet. Lower Expected SNR and
-longer sources can take more time. Short OFDM selects 6–16 fixed public training
-blocks to observe the same minimum. Use the actual-source airtime estimate
-because profile geometry and source cycles affect duration. Earlier fade-capped,
+uses smaller fixed coding blocks. Its single-carrier and OFDM profiles transmit
+at least three seconds of active public training before data. Total airtime also
+includes coding, source cycles and scored quiet. Use the actual-source airtime
+estimate because profile geometry and source cycles affect duration. Earlier
+fade-capped,
 two-cycle estimates are preserved as historical results in the
 [short-profile guide](fast-acoustic-short.md).
-All four classic presets remain available through the CLI with
-`--format classic`.
 
-The SSB capacity default uses **QPSK, one 16,200-bit LDPC frame per coding
-cycle, depth 1, and 16 known pilots per 16 payload symbols**. The selected
-DVB-S2 short-table code is labeled **1/2**, but its actual information size is
-**7,200 bits**: the information fraction is 4/9 before outer coding and source
-protection. The FM default uses 64-QAM and four rate-3/4 frames per cycle,
-with sixteen pilots per 64 payload
-symbols. Both use 10% RRC rolloff and amplitude 0.30 after a 2,048-symbol
-preamble. SSB capacity now has a fixed 256-symbol public marker every interval;
-FM retains its 64-symbol marker every four intervals. Fine SSB pilots remain
-sixteen known symbols per sixteen payload symbols. The SSB profile identity is
-v6 and binds the marker length. Its first 64 marker symbols retain the
-independent acquisition aperture; use of the remaining 192 symbols for local
-channel refresh and a noise witness is still being implemented. Native build
-and full validation are pending, so the new receiver use is not yet qualified.
-This remains a matching one-way transmission format; receiver-local processing
-does not negotiate or change it. The [radio study](fast-radio-capacity.md)
-records historical results and the limits of current qualification.
+The radio profile rates, coding settings and historical marker measurements
+below describe earlier capacity revisions. Current radio operation follows
+the same active-training bounds as other clean profiles and the one current
+capacity format; these earlier profile details do not define a second format
+or qualify present reception. The [radio study](fast-radio-capacity.md)
+retains the original settings and measurement limits.
 
 ### Current fixed SSB dispatch
 
-Fixed SSB uses the existing **standard-ssb** backend only when the complete
-request lies inside the coherent receiver envelope. Shared preflight rejects
-unsupported requests before reading source data. It does not force a sparse or
-search fallback, clip the requested coverage, or add receiver-side retry time.
-The original public tail is retained. The following resilient-SSB and
-alternative-dispatch details record historical routing only; they do not
-describe current fixed-SSB selection.
+Each supported fixed SSB configuration uses one direct coherent receiver path.
+Shared preflight rejects unsupported requests before reading source data.
+There is no competing sparse-acquisition race or historical search fallback.
+The following routing and timing details record prior implementations and
+measurements only.
 
 ### Historical receiver routing (superseded)
+
+The routing claims in this subsection record earlier implementations only.
+They are superseded by the single current direct coherent path described above;
+they do not specify current dispatch, search, or fallback behavior.
 
 Every capacity single-carrier profile transmits the same length of public
 training and sixteen-symbol pilot words, while baud, constellation, coding,
@@ -669,20 +756,19 @@ needs about ±320 symbols of support, exceeding the 384-row bound, and was
 rejected. See [current Fast validation](validation.md#fast-live-channel-and-cable-receiver-follow-up--12-november-2026)
 for the evidence and its limits.
 
-**Expected SNR** uses original-band assumptions: cable 65 dB over 18 kHz,
-acoustic 13 dB over 17.5 kHz, and radio 20 dB over 2.4 kHz. Each menu extends
-40 dB downward, with notable 3/10 dB steps. Weak settings narrow bandwidth
-and reduce rate; the lowest acoustic settings switch from OFDM to a narrow
-single carrier. The menu neither measures nor negotiates SNR. Both ends need
-the same settings. SSB's nominal 20 dB choice retains the short QPSK standard;
-other SSB choices use long LDPC frames. Every capacity single-carrier choice
-retains public training and recurring pilot words. Estimated rates are not
-measured throughput or receiver qualification, and presets do not adapt the
+**Expected SNR** uses the original channel reference bandwidth. Numeric choices
+are screened against the optimistic AWGN information bound and the applicable
+conservative synchronization or FSK screen before preset selection. A passing
+screen is not a throughput or reception guarantee. The menu neither measures
+nor negotiates SNR. Both ends need matching settings. Every supported profile
+retains public training and recurring pilots. Presets do not adapt a
 transmission to receiver feedback.
 See [SNR presets](fast-snr-presets.md) for the noise model,
 synchronization limits and qualification status.
 
-Manual rate/QAM/LDPC/depth changes mark the SNR selector **Manual**.
+Manual rate/QAM/LDPC/depth changes mark the SNR selector **Manual** while
+retaining the last numeric Expected SNR as an admission bound. Explicitly
+select **Manual** in the Expected SNR control to clear that assumption.
 The rate menu shows actual symbols/s; OFDM values are **per tone** and include
 block duration. Rate **Auto** with a manual constellation restores timing while
 retaining that constellation and coding. Selecting an expected-SNR value
@@ -697,14 +783,10 @@ number of LDPC frames in one locally fixed cycle. Marker spacing and pilot
 spacing are additional matching CLI settings. There is no over-air negotiation,
 automatic transmitted-format fallback, or adaptive bit loading.
 
-The CLI's `--profile wire --format classic` preserves the earlier cable preset: 256-APSK,
-convolutional 7/8, RS(128,120), depth 62, amplitude 0.35, and 20% rolloff.
-Explicit classic SSB/FM retain convolutional 3/4, robust RS, depth 16 and amplitude 0.5;
-classic acoustic retains QPSK, convolutional 3/4, robust RS, depth 5 and amplitude
-0.35. All classic profiles offer QPSK and 16/64/256-APSK. Their pulse span
-remains 16 symbols. The [earlier cable study](fast-cable-live-study.md) and
-44.14 kbit/s sampled 2 MiB benchmark describe this classic implementation,
-not the capacity default.
+### Retired Classic settings
+
+Former Classic APSK presets and measurements are historical. They do not
+represent current profile defaults or accepted operation.
 
 Dense QAM requires low residual distortion, accurate timing and a linear audio
 path. A high sine-wave SNR does not establish those properties by itself.
@@ -761,10 +843,10 @@ inspection can invalidate its estimate.
 Use `fast-info --profile wire --estimate-bytes N` for the selected build's
 cable estimate. The sixteen-symbol pilot words change recurring airtime from
 the earlier four-pilot format; earlier cable estimates are not current-format
-throughput measurements. At the preserved classic cable preset, the
-public 50 MB estimate remains 7,275.599 seconds, about 2h 01m; encryption raises
-it to 7,882.072 seconds. Classic throughput is retained as a reference, rather
-than a physical capacity limit.
+throughput measurements. The 7,275.599-second public and 7,882.072-second
+encrypted 50 MB estimates belong to a retired Classic preset and are retained
+only as historical comparison values; they do not describe current capacity
+profiles or a physical capacity limit.
 
 Shannon-Hartley capacity is `C = B log2(1 + S/N)`. For an ideal 18 kHz Gaussian
 noise channel this gives approximately 239.18 kbit/s at 40 dB and 358.77 kbit/s
@@ -800,8 +882,10 @@ profiles. Allocation and boundaries follow matching local settings. Attachment
 filenames belong to the post-completion source interpretation, never modem
 framing. Source completion flags never choose a modem boundary.
 
-All capacity single-carrier profiles start with **2,048 known QPSK training symbols**
-and use **sixteen-symbol known QPSK pilot words**. The cable reference's
+Single-carrier profiles transmit at least three, twenty or forty seconds of
+active public training as selected by the operating bounds, then use a fixed
+recent training suffix for bounded fitting. They use **sixteen-symbol known
+QPSK pilot words**. The cable reference's
 full 64-symbol public QPSK marker precedes interval zero and every 16th interval
 thereafter by default. Its length is preserved; the frequency of insertion is
 reduced. Sixteen known QPSK pilots follow every group of up to 256 data symbols.
@@ -811,27 +895,19 @@ the 2,048-bit codec span. An interval therefore uses 110 symbols without a
 marker or 174 with one. The 2% RRC pulse has a 640-symbol finite span to reduce
 filter truncation error in dense QAM.
 
-SSB capacity keeps the 2,048-symbol preamble, sixteen known pilots after each
-group of up to sixteen payload symbols, and inserts its fixed 256-symbol marker
-every interval. The first 64 marker symbols are the existing independent
-acquisition aperture; the remaining 192 are reserved for evolving-channel
-refresh and a noise witness, whose receiver implementation and validation are
-pending. Compact single-carrier acoustic formats remain unchanged: they use the
-same capacity training and sixteen pilots after groups of up to 32 payload
-symbols, with their existing 192-symbol marker (64 fit symbols and 128 held-out
-verification symbols). The acoustic-short source profile remains v5. Short
-OFDM retains separate training geometry; see
+The earlier SSB marker and compact acoustic marker geometries are historical
+profile details and do not define current acquisition. Current single-carrier
+transmissions repeat in-band training and fit a bounded recent suffix. OFDM
+uses independent known training blocks and its own bounded fit; see
 [short acoustic transfers](fast-acoustic-short.md).
 
 Square QAM uses independent Gray-labelled amplitude axes and unit mean symbol
 energy. Demapping computes bit likelihoods from nearest alternative axis levels,
-without scanning millions of constellation points. Coherent single-carrier
-reception uses longer fractional interpolation, a 21-tap fractionally spaced equalizer,
-training-based timing/phase/frequency fits and pilot/decision tracking. The
-bounded delay/Doppler backend uses the native learned-channel forward model
-and interval inversion within the admission limits described above. These SSB
-LDPC matrices are from DVB-S2;
-this application is not a DVB wire protocol.
+without scanning millions of constellation points. These implementation
+details and historical equalizer/backend measurements do not qualify diffuse
+QAM; current spread admission is governed by the operating bounds above. The
+LDPC matrices described in the historical SSB results are from DVB-S2; this
+application is not a DVB wire protocol.
 
 ## Capacity coding and source bytes
 
@@ -870,43 +946,16 @@ not confirmed corrections until integrity succeeds. Exact geometry, algorithms,
 independent vectors and memory limits are in the
 [capacity codec specification](fast-capacity-codec.md).
 
-## Classic format and reference regressions
+## Historical Classic format and reference regressions
 
-Classic transmission retains its 128-symbol preamble, a full marker before
-every interval, and four QPSK pilots after up to 32 data symbols. Its interval
-lengths, including markers/pilots, are 1,216 symbols for QPSK, 640 for 16-APSK,
-450 for 64-APSK and 352 for 256-APSK. The last 64-APSK symbol has four fixed fill
-bits. Gray-labelled ring geometry and independent wire vectors are unchanged.
-
-| Classic RS choice | Codewords per group | Systematic bytes | Encrypted source area | Public source area |
-| --- | --- | ---: | ---: | ---: |
-| Robust | 2 × RS(128,112) | 224 | 176 | 192 |
-| High rate | 2 × RS(128,120) | 240 | 192 | 208 |
-
-Classic high-rate RS costs 6.67% parity/data, or 6.25% of coded RS bytes; robust
-RS doubles the correction budget. A depth-D cycle interleaves 2D RS rows, then
-uses K=7 convolutional coding with generators 0171 and 0133. Rates 1/2, 3/4 and
-7/8 use puncture pairs `[11]`, `[11,10,01]` and
-`[11,10,10,10,01,01,01]`. Each cycle starts in state/phase zero and includes six
-zero trellis tail bits. The receiver uses soft Viterbi and RS erasure correction.
-
-Classic source cells remain nine bits: `1` followed by the eight source bits.
-The endpoint is a nine-bit zero cell followed by zero fill. This is 12.5%
-source expansion; it does not apply to capacity mode. The classic cable preset
-has 71 physical intervals per cycle and depth 62; radio depth 16 at rate 3/4
-uses 22 intervals, and acoustic depth 5 uses seven.
-
-Historical sampled interruption tests recover selected 1/10/50 ms erasures
-and a 10 ms additive effect, while a 500 ms destructive interruption fails
-closed. These tests pin classic settings; they are not dense-QAM guarantees.
-Classic acoustic reception keeps its separate 21-tap trained equalizer,
-coherence threshold and conservative soft-evidence handling. Radio/classic
-cable retain their five-tap equalizer. Existing classic peers can use
-`--format classic`; both sides must match their complete local settings.
+Classic APSK, convolutional coding and its separate codec wire format are
+retired. Their prior measurements and failure cases remain in the historical
+[Fast studies](indexes/fast.md) and research files. They are not current Fast
+profiles or supported CLI options.
 
 ## Integrity, physical completion and bounded storage
 
-Both formats use fresh 32-byte transfer salts and a fixed bootstrap cycle,
+The capacity format uses fresh 32-byte transfer salts and a fixed bootstrap cycle,
 protected by the selected FEC. A bootstrap has no length or profile fields.
 Public mode uses SHA-256; encrypted mode encrypts with Serpent-256-CBC followed
 by AES-256-CBC, without cipher padding, and uses encrypt-then-HMAC-SHA256. Each
@@ -932,10 +981,8 @@ OFDM retains `datapump/fast/v2` with its
 `/ofdm/v3` subdomain and separate training geometry. These profile contexts do
 not rename the capacity cipher domains. Both SSB peers need the v6 geometry;
 other capacity single-carrier peers need matching v4 or acoustic-short v5
-settings. OFDM and classic identities are unchanged.
-Encrypted classic uses `DataPump/fast/v1/serpent-aes-v4/...` and its classic
-`datapump/fast/v1` profile context. Public
-checksum domains remain separate. The cipher layers derive their keys from
+settings. OFDM retains its historical capacity profile identity. Public checksum domains
+remain separate. The cipher layers derive their keys from
 separate Serpent and AES roots. Bootstrap authentication XORs the full
 HMAC-SHA256 outputs under independently derived lane keys. The same two-lane
 construction roots the salted group authentication key; each group then carries
@@ -959,8 +1006,7 @@ storage leave no completed source.
 An uncorrectable source cycle leaves a hole at its fixed position; the decoder
 continues FEC and integrity checks on later cycles. Locally counted cycle and
 group ordinals advance through the hole, preserving whitening and independent
-group verification. Classic cycles also retain intact groups alongside a bad
-group. The GUI reports missing data while its verified-group count can continue
+group verification. The GUI reports missing data while its verified-group count can continue
 to increase. This does not reconstruct the missing bytes or enable saving an
 incomplete file. Failed bootstrap context, invalid numeric input, quota and
 internal errors still stop source decoding. See the
@@ -971,7 +1017,7 @@ intervals are held as a bounded count and delivered only if a later marker
 resumes the stream, avoiding fictitious source data during end silence.
 A capture overrun with unknown missing time fails the transfer. Capture runs
 separately from DSP/FEC with a bounded queue: eight seconds for profiles
-admitted to the delay/Doppler model, including competing startup acquisition,
+admitted to the delay/Doppler model, including active startup training,
 four seconds for acoustic OFDM, and one second for other single-carrier
 profiles. Full-size wire LDPC adds half a second per locally selected frame:
 three seconds at depth four, bounded at nine seconds for depth sixteen. This
@@ -987,7 +1033,7 @@ physical completion. Missing areas consume their full fixed logical space in
 that quota, preventing corrupt streams from creating unlimited positions or
 integrity attempts. A separately bounded validity map uses one byte per area.
 Capacity requires the encoded XZ bytes plus one flag per cycle
-and final-cycle fill; classic additionally needs its 1.125 encoded-source expansion.
+and final-cycle fill.
 PCM, FEC, diagnostics and shared code tables have separately bounded storage;
 the source quota is not a process RSS limit. Source reads and waveform generation
 use bounded chunks. Production TX first prepares its XZ source in bounded RAM
@@ -1025,10 +1071,9 @@ S16 PCM with an explicit classic-RIFF 4 GiB limit.
 ./build/pump fast-tx --profile wire --keyfile keys.bin --device default \
   --input source.bin
 
-# Select a less dense capacity constellation, or the preserved classic format.
+# Select another capacity constellation for a supported clean configuration.
 ./build/pump fast-info --profile wire --qam 4096 --code-rate 7/9
 ./build/pump fast-info --profile wire --qam 16384 --code-rate 8/9
-./build/pump fast-info --profile wire --format classic --apsk 256 --code-rate 7/8
 ```
 
 `fast-tx` takes exactly one of `--text TEXT` and `--input FILE`. An empty text
@@ -1040,12 +1085,11 @@ mode and skips loading any supplied key options. These flags conflict.
 explicitly selects public mode. Invalid keys never cause a public fallback.
 
 `fast-listen` handles one reception. Ctrl+C or `--seconds N` cancels without
-manufacturing completion. `--format capacity|classic`, `--qam`, `--apsk`,
-`--code-rate`, `--rs`, `--interleave`, `--sample-rate`, `--quota-mb`, `--mono`
-and `--stereo` select local settings. Capacity requires `--rs 0.3%`, accepts
-`--marker-spacing 1..16` and `--pilot-spacing 16..1024`, and supports LDPC rates
-3/4, 7/9, 8/9 and 9/10. `--apsk` selects classic unless contradicted by an explicit
-format. Current-format named keyfiles and optional pad-backed keyfiles remain available;
+manufacturing completion. `--qam`, `--code-rate`, `--rs`, `--interleave`, `--sample-rate`, `--quota-mb`,
+`--mono` and `--stereo` select local settings. `--rs 0.3%` is fixed, and the
+CLI accepts `--marker-spacing 1..16`, `--pilot-spacing 16..1024`, and LDPC rates
+3/4, 7/9, 8/9 and 9/10. Current-format named keyfiles and optional pad-backed
+keyfiles remain available;
 older keyfile versions are rejected.
 `fast-info` reports local geometry and selected protection without loading a key.
 Completed receive output contains metadata only; JSON distinguishes
@@ -1056,55 +1100,11 @@ Receive exit code 2
 means incomplete; unsuccessful saves report an error. No radio PTT/CAT control
 is implemented.
 
-## SNR-only regression tool
+## SNR regression evidence
 
-`fast_regression` is built only with `BUILD_TESTING` and explicitly pins the
-classic APSK/convolutional format. It is separate from the
-regular channel simulator, link planner and probability estimates, and is not
-installed as a user simulation interface. With no `--snr`, it runs 10 through
-120 dB inclusive in 5 dB increments. Fixtures use deterministic test-only
-salt/IV generation for reproducible waveforms; production uses OpenSSL random
-generation and exposes no setting for this fixture generator.
-
-```sh
-./build/fast_regression --profile wire --apsk 16 --code-rate 3/4 \
-  --rs robust --depth 16 --amplitude 0.5 --bytes 1024 --seed 417 > wire.csv
-./build/fast_regression --profile ssb --bytes 1024 --seed 417 > ssb.csv
-./build/fast_regression --profile fm --bytes 1024 --seed 417 > fm.csv
-./build/fast_regression --profile acoustic --bytes 1024 --seed 417 > acoustic.csv
-./build/fast_regression --profile wire --apsk 256 --code-rate 7/8 \
-  --rs robust --depth 16 --amplitude 0.5 --bytes 2097152 --snr 60 --seed 417 --require-success > large.csv
-```
-
-SNR refers to signal power versus noise in the declared shaped bandwidth
-`B = symbol_rate × (1 + rolloff)`. The tool measures the generated waveform's
-mean power before adding noise, then sets real full-band AWGN variance to
-`Ps × 10^(-SNR/10) × Fs/(2B)`. CSV includes measured matched-filter noise
-bandwidth, Es/N0, exact-file comparison, physical completion, EVM, correction
-counts, source goodput including end silence, scratch/spool bytes and CPU/wall
-time. Callback timing is reported separately from mean real-time ratio;
-occasional FEC work exceeds one PCM chunk duration and requires the live queue.
-
-The recorded four-profile sweep contains 92 seeded sampled tests. The previous
-classic wire and classic SSB presets use 16-APSK, fail closed at 10 dB and recover
-exact files at 15–120 dB;
-FM and acoustic default QPSK recover at every tested point. A single seed and
-file per point do not estimate a reliable BER/PER curve. Separate DSP tests
-cover fractional start phase, 44.1 kHz, sample-clock offset, additive impulses,
-hum, phase slips, missing markers and non-signal input.
-
-When Python is available, CTest's `fast_snr` runs this entire matrix and checks
-exact completion at the established passing points, all 23 levels, argument
-bounds and option-order independence. The original wire settings remain explicit
-in this matrix; its separate 30 dB bulk test also pins the classic cable preset.
-Capacity coding/QAM tests and live trials are separate from this matrix.
-Improvements at lower SNR are allowed;
-any completed file with incorrect bytes is always a failure.
-
-Measured results and CSV artifacts are recorded in [validation](validation.md).
-No physical DAC/ADC, loudspeaker, IC-7100, FM/SSB RF, emissions-mask or Windows
-audio qualification follows from these software tests. High-SNR sweeps up to
-120 dB are numerical regressions, not claims about 16-bit converter dynamic range.
+Former Classic APSK/convolutional sweeps are historical component evidence.
+They do not qualify the current capacity format, current synchronization
+screens or complete-message reception.
 
 ## Code and compatibility boundary
 

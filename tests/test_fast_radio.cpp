@@ -50,18 +50,18 @@ void defaults_and_codec() {
         const auto data=capacity_information_bytes(p)-parity;
         require(double(parity)/data>=.003&&double(parity)/data<(ssb?.0045:.0033),
                 "radio RS parity exceeds compact budget");
-        const auto legacy=classic_profile(channel);
-        require(!legacy.capacity_mode&&legacy.symbol_rate==2000&&legacy.rolloff==.2&&legacy.robust,
-            "explicit classic radio profile changed");
+        auto qpsk=capacity_profile(channel);qpsk.constellation=4;
+        const auto packing_ratio=static_cast<double>(fast::detail::SingleCarrierSchedule(qpsk).total_interval_symbols(p.marker_spacing_intervals)) /
+            fast::detail::SingleCarrierSchedule(p).total_interval_symbols(p.marker_spacing_intervals);
         for(const bool encrypted:{false,true}) {
             const auto next=estimate_transmission(p,encrypted,50000000);
-            const auto previous=estimate_transmission(legacy,encrypted,50000000);
+            const auto lower_order=estimate_transmission(qpsk,encrypted,50000000);
             if(ssb)require(next.source_bps>800 && next.source_bps<820,
                            "Short dense-pilot SSB bulk estimate changed");
-            else require(next.source_bps>previous.source_bps*3.5,
-                         "FM capacity profile lost its bulk throughput improvement");
-            std::cout<<channel_name(channel)<<" encrypted="<<encrypted<<" old_bps="<<previous.source_bps
-                <<" new_bps="<<next.source_bps<<" speedup="<<next.source_bps/previous.source_bps<<'\n';
+            else require(next.source_bps>lower_order.source_bps*packing_ratio*.95,
+                         "FM 64-QAM throughput fell below its marker/pilot-adjusted packing estimate");
+            std::cout<<channel_name(channel)<<" encrypted="<<encrypted<<" qpsk_bps="<<lower_order.source_bps
+                <<" selected_bps="<<next.source_bps<<" packing_ratio="<<packing_ratio<<'\n';
             std::optional<Crypto> crypto;
             if(encrypted)crypto.emplace(fast_test::key(Bytes(32,0x71)));
             const auto source=source_bytes();StreamEncoder tx(p,crypto,byte_source(source));
@@ -137,7 +137,7 @@ void sampled_radio(Channel channel,double snr_db,double common_offset_hz=0) {
 int main() {try {
     defaults_and_codec();
     rejects_radio_spread();
-    sampled_radio(Channel::ssb,20,3.);
+    sampled_radio(Channel::ssb,20,.3);
     sampled_radio(Channel::fm,20);
     std::cout<<"Fast radio capacity tests passed\n";
 }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}}

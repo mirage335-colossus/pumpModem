@@ -1,6 +1,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
+#include "acoustic_ofdm.hpp"
 #include "fsk_compatibility.hpp"
 #include <algorithm>
 #include <array>
@@ -9,9 +10,14 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <numeric>
+#include <optional>
 #include <sstream>
 
 namespace datapump::fast {
+// The smallest valid OFDM map has 512 active bins. A 0.01 dB margin exceeds
+// the worst one-bin bandwidth quantization step (about 0.0085 dB there).
+constexpr double marker_bin_quantization_margin_db=.01;
 SnrReferenceBand expected_snr_reference_band(Channel channel) {
     switch(channel) {
     case Channel::wire:return {300,18300};
@@ -31,6 +37,60 @@ double maximum_expected_snr(Channel c) {
 }
 double reference_bandwidth(Channel c) {
     return expected_snr_reference_band(c).bandwidth_hz();
+}
+double source_information_rate(const Profile& p) {
+    const auto coding_cycle=cycle_intervals(p);
+    const auto cadence=p.acoustic_ofdm?coding_cycle:
+        std::lcm(coding_cycle,static_cast<std::size_t>(p.marker_spacing_intervals));
+    const auto samples=transmission_samples(p,2*cadence)-transmission_samples(p,cadence);
+    if(!samples)throw Error("Fast coding cycle has zero duration");
+    const auto cycles=cadence/coding_cycle;
+    return 8.*capacity_source_bytes_per_cycle(p,false)*cycles*p.sample_rate/samples;
+}
+double marker_esn0_db(const Profile& p,double cn0_db_hz) {
+    if(p.acoustic_ofdm) {
+        // Include every active marker, tracking and data bin. The receiver's
+        // FFT observes only the useful transform interval. Repeated cyclic
+        // prefix samples do not add independent marker energy.
+        const auto first=std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate);
+        const auto last=std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate);
+        const auto active_bins=last-first+1.;
+        const auto useful_seconds=static_cast<double>(p.ofdm_fft_size)/p.sample_rate;
+        return cn0_db_hz-10.*std::log10(active_bins/useful_seconds);
+    }
+    return cn0_db_hz-10.*std::log10(p.symbol_rate);
+}
+void validate_snr_admission(const Profile& p,double cn0_db_hz) {
+    validate(p);
+    if(!std::isfinite(cn0_db_hz))
+        throw Error("Fast SNR admission requires a finite C/N0");
+    if(p.modulation==ModulationFamily::fsk) {
+        detail::validate_fsk_supported_cn0(cn0_db_hz);
+        return;
+    }
+
+    const auto bandwidth=occupied_bandwidth_hz(p);
+    const auto information_rate=source_information_rate(p);
+    if(!std::isfinite(bandwidth)||!(bandwidth>0.)||!std::isfinite(information_rate)||
+       !(information_rate>0.))
+        throw Error("Fast SNR admission requires positive finite waveform bandwidth and information rate");
+
+    // Compare exact asymptotic source bytes per complete coding cycle with the
+    // Gaussian bound. The coding-cycle duration includes markers, pilots,
+    // public training amortized across repeated cycles, and OFDM guard time.
+    // Equality leaves no margin for finite blocks or channel mismatch.
+    const auto cn0=std::pow(10.,cn0_db_hz/10.);
+    const auto capacity=bandwidth*std::log2(1.+cn0/bandwidth);
+    const auto numeric_margin=64.*std::numeric_limits<double>::epsilon();
+    if(std::isfinite(capacity)&&information_rate>=capacity*(1.-numeric_margin))
+        throw Error("Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound");
+
+    const auto marker_floor=(p.acoustic_ofdm||compact_acoustic_framing(p))?6.:13.;
+    const auto marker_esn0=marker_esn0_db(p,cn0_db_hz);
+    const auto marker_margin=64.*std::numeric_limits<double>::epsilon()*
+        std::max({1.,std::abs(marker_esn0),marker_floor});
+    if(marker_esn0<=marker_floor+marker_margin)
+        throw Error("Fast waveform is below the current public marker-acquisition SNR screen");
 }
 std::string number(double value,int precision=6) {
     std::ostringstream out;out<<std::setprecision(precision)<<value;return out.str();
@@ -101,28 +161,25 @@ double parse_rate(std::string_view text) {
         throw Error("Invalid Fast symbol-rate selection");
     return result;
 }
-Profile search_short_acoustic(double expected,double target_seconds,bool include_small=true) {
+std::optional<Profile> search_short_acoustic(double expected,double target_seconds,bool include_small=true) {
     Profile best;double best_minimum=std::numeric_limits<double>::infinity(),best_rate=-1;
     bool within_target=false;
-    for(const unsigned frame:{16200U,0U,648U,1296U,1944U})for(const bool ofdm:{true,false})for(const unsigned order:{4U,16U})
+    for(const unsigned frame:{16200U,648U,1296U,1944U})for(const bool ofdm:{true,false})for(const unsigned order:{4U,16U})
     for(const auto rate:{CodeRate::half,CodeRate::two_thirds,CodeRate::three_quarters}) {
-        const bool compact=frame==0,small=small_ldpc_frame(frame);
+        const bool small=small_ldpc_frame(frame);
         if(small&&!include_small)continue;
-        // Small QC blocks share compact QPSK tracking. Larger/higher-order
-        // acoustic choices keep OFDM's frequency-selective channel fitting.
-        if(compact&&rate==CodeRate::two_thirds)continue;
-        if(!ofdm&&(!compact&&!small))continue;
-        if(!ofdm&&(order!=4||(compact&&rate!=CodeRate::half)))continue;
-        const auto selected_snr=compact?(order==4?(rate==CodeRate::half?6.:8.):
-            (rate==CodeRate::half?10.:14.)):
-            std::max(6.,decoder_snr(order,rate,Channel::acoustic_short)+(small?3.:2.));
-        // The small QPSK 3/4 code passed the ideal sweep at 5 dB Es/N0.
-        // Retain the sampled compact link's stronger 6 dB in-band target.
-        const auto target_snr=small&&order==4?6.:selected_snr;
+        // Small LDPC blocks share compact QPSK tracking. Larger and higher-
+        // order acoustic choices keep OFDM frequency-selective channel fitting.
+        if(!ofdm&&(!small||order!=4))continue;
+        const auto selected_snr=std::max(6.+marker_bin_quantization_margin_db,
+            decoder_snr(order,rate,Channel::acoustic_short)+(small?3.:2.));
+        // The small QPSK 3/4 LDPC code passed the ideal sweep at 5 dB Es/N0.
+        // Retain the sampled link's stronger marker-lock target.
+        const auto target_snr=small&&order==4?6.+marker_bin_quantization_margin_db:selected_snr;
         const auto band=reference_bandwidth(Channel::acoustic_short)*std::min(1.,std::pow(10.,(expected-target_snr)/10.));
         auto base=ofdm?profile(Channel::acoustic_short):single_carrier_base(Channel::acoustic_short);
-        base.compact_convolutional=compact;base.constellation=order;base.code_rate=rate;
-        if(frame)base.ldpc_frame_bits=frame;
+        base.compact_convolutional=false;base.constellation=order;base.code_rate=rate;
+        base.ldpc_frame_bits=frame;
         base.marker_spacing_intervals=1;
         if(ofdm) {
             if(band<1000)continue;
@@ -163,7 +220,7 @@ Profile search_short_acoustic(double expected,double target_seconds,bool include
             }
         }
     }
-    if(best_rate<0)throw Error("No short acoustic waveform fits the requested SNR");
+    if(best_rate<0)return std::nullopt;
     return best;
 }
 Profile short_acoustic_preset(double expected,bool require_single_carrier) {
@@ -182,8 +239,18 @@ Profile short_acoustic_preset(double expected,bool require_single_carrier) {
         // message target. A marginal bulk-rate gain is not worth replacing
         // their longer-code sensitivity with a less robust short QC block.
         const auto established=search_short_acoustic(expected,10.5,false);
-        selected=estimate_transmission(established,true,60).seconds<=10.5?
-            established:search_short_acoustic(expected,10.5);
+        if(established&&estimate_transmission(*established,true,60).seconds<=10.5)
+            selected=*established;
+        else {
+            // At narrow SNRs the established 16200-bit family may have no
+            // waveform at all (the OFDM band falls below its minimum and its
+            // single-carrier option cannot use the shorter source cycles).
+            // Continue with admitted small LDPC candidates instead of making
+            // that absence fatal before the fallback search can run.
+            const auto small=search_short_acoustic(expected,10.5);
+            if(!small)throw Error("No short acoustic waveform fits the requested SNR");
+            selected=*small;
+        }
     }
     if(!selected.acoustic_ofdm&&small_ldpc_frame(selected.ldpc_frame_bits)&&selected.constellation==4) {
         // Retain stronger coding when it preserves the small-message allocation.
@@ -207,15 +274,36 @@ double default_expected_snr(Channel c) {
     }
     throw Error("Unknown Fast SNR channel");
 }
+void validate_fast_expected_snr(const Profile& p,double expected_snr_db) {
+    validate(p);
+    if(!std::isfinite(expected_snr_db))
+        throw Error("Fast Expected SNR must be finite");
+    const auto reference=reference_bandwidth(p.channel);
+    validate_snr_admission(p,expected_snr_db+10.*std::log10(reference));
+}
+void validate_fast_cn0(const Profile& p,double cn0_db_hz) {
+    validate_snr_admission(p,cn0_db_hz);
+}
 std::vector<double> expected_snr_options(Channel c) {
     const auto top=maximum_expected_snr(c),bottom=top-40;
-    std::vector<double> values{top,bottom,default_expected_snr(c)};
+    std::vector<double> candidates{top,bottom,default_expected_snr(c)};
     for(int n=static_cast<int>(std::ceil(bottom));n<=static_cast<int>(top);++n) {
         const auto digit=std::abs(n)%10;
-        if(digit==0||digit==3||digit==6)values.push_back(n);
+        if(digit==0||digit==3||digit==6)candidates.push_back(n);
     }
-    std::sort(values.begin(),values.end(),std::greater<>());
-    values.erase(std::unique(values.begin(),values.end()),values.end());return values;
+    std::sort(candidates.begin(),candidates.end(),std::greater<>());
+    candidates.erase(std::unique(candidates.begin(),candidates.end()),candidates.end());
+    std::vector<double> values;
+    for(const auto expected:candidates) {
+        try {
+            (void)resolve_snr_preset(c,expected);
+            values.push_back(expected);
+        } catch(const Error&) {
+            // Menu values are operating choices only when their resolved
+            // waveform satisfies the same screens as transmit preflight.
+        }
+    }
+    return values;
 }
 namespace {
 SnrPreset resolve_snr_preset_impl(Channel c,double expected,bool require_single_carrier) {
@@ -231,7 +319,10 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,bool require_single_
         return result;
     }
     // The nominal point uses each channel's standard waveform.
-    if(expected==nominal)return result;
+    if(expected==nominal) {
+        validate_fast_expected_snr(result.profile,expected);
+        return result;
+    }
     const auto default_profile=c==Channel::ssb?single_carrier_base(c):profile(c);
     const auto refresh_blocks=default_profile.acoustic_ofdm?
         total_interval_symbols(default_profile,cycle_intervals(default_profile))+1:0;
@@ -255,7 +346,8 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,bool require_single_
             // marker, OFDM has 256 held-out signs with an error allowance.
             // Do not advertise low-SNR LDPC operating points while ignoring
             // the stronger SNR needed to acquire/retain physical framing.
-            const auto target=std::max(ofdm?6.:13.,decoder_snr(order,rate,c)+3.);
+            const auto marker_floor=ofdm?6.+marker_bin_quantization_margin_db:13.;
+            const auto target=std::max(marker_floor,decoder_snr(order,rate,c)+3.);
             const auto usable_band=band*std::min(1.,std::pow(10.,(expected-target)/10.));
             if(ofdm) {
                 if(usable_band<1000)continue;
@@ -282,6 +374,7 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,bool require_single_
         }
     }
     if(best==-1)throw Error("No implemented Fast waveform fits the requested SNR");
+    validate_fast_expected_snr(result.profile,expected);
     if(!result.profile.acoustic_ofdm&&occupied_bandwidth_hz(result.profile)<band*.99)
         result.note+=" Narrow single-carrier presets retain about 13 dB selected-band SNR for marker acquisition.";
     return result;
@@ -348,6 +441,7 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                 lowest_noise_snr=std::min(lowest_noise_snr,required_snr);
                 if(expected<required_snr)continue;
                 result.profile=candidate;
+                validate_fast_expected_snr(result.profile,expected);
                 return result;
             } catch(const Error& error) {physical_reason=error.what();}
         }
@@ -399,8 +493,8 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
         std::sort(choices.begin(),choices.end(),[](const auto& a,const auto& b){return a.ofdm_fft_size<b.ofdm_fft_size;});
     } else {
         auto q=p;const auto top=maximum_baud(p);
-        for(double baud=top;baud>=1;baud/=2) {q.symbol_rate=baud;add(q);}
-        for(double baud:{10000.,8000.,4000.,2000.,1000.,500.,250.,125.,100.,62.5,31.25,15.625,7.8125,4.,2.,1.}) {
+        for(double baud=top;baud>=64;baud/=2) {q.symbol_rate=baud;add(q);}
+        for(double baud:{10000.,8000.,4000.,2000.,1000.,500.,250.,125.,100.,64.}) {
             if(baud>top)continue;
             q.symbol_rate=baud;add(q);
         }
@@ -422,7 +516,6 @@ Profile apply_symbol_rate_option(Profile p,std::string_view id) {
     }
     if(id=="auto") {
         const auto base=compact_acoustic_framing(p)&&!p.acoustic_ofdm?resolve_snr_preset(p.channel,-6).profile:
-            !p.capacity_mode?classic_profile(p.channel):
             p.acoustic_ofdm?profile(p.channel):single_carrier_base(p.channel);
         if(p.acoustic_ofdm) {
             p.ofdm_fft_size=base.ofdm_fft_size;p.ofdm_prefix_samples=base.ofdm_prefix_samples;

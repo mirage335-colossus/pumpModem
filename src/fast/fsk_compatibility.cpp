@@ -482,6 +482,10 @@ FskCompatibility calculate_width(const Profile& wire,const ChannelAssumptions& a
     // coordinates use nominal receiver PCM time, so bound both clock scales.
     r.delay_ms=a.delay_ms*a.margin*(1+a.baseband_ppm*.5e-6);
     r.doppler_hz=a.doppler_hz*a.margin/clock_scale;
+    if(r.delay_ms>=1000.*fsk::symbol_period)
+        return reject("Fast FSK symbol duration must exceed expected differential delay");
+    if(p.fsk_spacing_hz<=r.doppler_hz)
+        return reject("Fast FSK tone spacing must exceed expected Doppler spread");
     const auto rf_phase=a.shift_hz>0&&!a.shared_reference?a.shift_phase_rad_sqrt_s:0.;
     r.phase_variance_rate=a.margin*a.margin*(a.baseband_phase_rad_sqrt_s*a.baseband_phase_rad_sqrt_s+rf_phase*rf_phase)/clock_scale;
     if(r.clock_ppm>1000||r.common_frequency_hz>500)

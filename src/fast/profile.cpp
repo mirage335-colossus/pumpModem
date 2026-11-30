@@ -55,23 +55,9 @@ bool supports_short_ssb_frame(const Profile& p) noexcept {
     return p.modulation==ModulationFamily::qam && p.constellation==4 && p.code_rate==CodeRate::half && p.interleave_depth==1 && standard_ssb_capacity_timing(p);
 }
 
-Profile classic_profile(Channel channel) {
-    Profile p;p.channel=channel;
-    p.capacity_mode=false;p.marker_spacing_intervals=4;
-    p.constellation=256;p.code_rate=CodeRate::seven_eighths;
-    p.interleave_depth=62;p.symbol_rate=15000;p.rolloff=.20;p.amplitude=.35;
-    if(channel!=Channel::wire) {
-        p.constellation=16;p.code_rate=CodeRate::three_quarters;
-        p.robust=true;p.interleave_depth=16;p.amplitude=.5;
-    }
-    switch(channel) {
-    case Channel::wire: break;
-    case Channel::ssb: p.symbol_rate=2000;p.carrier_hz=1500;break;
-    case Channel::fm: p.symbol_rate=2000;p.carrier_hz=1500;p.constellation=4;break;
-    case Channel::acoustic: case Channel::acoustic_short: p.symbol_rate=500;p.carrier_hz=1800;p.constellation=4;p.amplitude=.35;p.interleave_depth=5;break;
-    default: throw Error("Unknown fast channel profile");
-    }
-    return p;
+unsigned minimum_preamble_seconds(const Profile& p) noexcept {
+    if(p.modulation==ModulationFamily::fsk||p.extended_training)return 40;
+    return p.channel==Channel::acoustic_short?3:20;
 }
 Profile profile(Channel channel) {return capacity_profile(channel);}
 Profile capacity_profile(Channel channel) {
@@ -153,6 +139,8 @@ CodeRate parse_code_rate(std::string_view name) {
 }
 void validate(const Profile& p) {
     (void)channel_name(p.channel);(void)code_rate_value(p.code_rate);
+    if(!p.capacity_mode||p.robust)throw Error("Fast requires the current capacity format");
+    if(p.compact_convolutional)throw Error("Fast requires the current LDPC coding format");
     const bool fsk=p.modulation==ModulationFamily::fsk;
     if(p.modulation!=ModulationFamily::qam&&!fsk)throw Error("Unknown Fast modulation family");
     if(fsk) {
@@ -171,11 +159,6 @@ void validate(const Profile& p) {
     }
     if(ssb_capacity_framing(p)&&p.marker_spacing_intervals!=1)
         throw Error("SSB capacity requires its fixed 256-symbol public marker every interval");
-    if(p.compact_convolutional&&(p.channel!=Channel::acoustic_short||
-       !p.capacity_mode||p.interleave_depth<1||p.interleave_depth>16||
-       (!p.acoustic_ofdm&&(p.constellation!=4||p.marker_spacing_intervals!=1))||
-       (p.code_rate!=CodeRate::half&&p.code_rate!=CodeRate::three_quarters)))
-        throw Error("Compact Fast coding requires the acoustic-short profile, depth 1..16, and rate 1/2 or 3/4");
     if(p.acoustic_ofdm) {
         if(!p.capacity_mode||(p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short))
             throw Error("Acoustic OFDM requires the acoustic capacity profile");
@@ -204,40 +187,35 @@ void validate(const Profile& p) {
         if(!short_ssb && !short_acoustic && !short_fsk)
             throw Error("Short LDPC frames require acoustic-short capacity, FSK source-bootstrap, or fixed 16200-bit SSB geometry");
     }
-    if(p.capacity_mode) {
-        if(p.ldpc_frame_bits!=64800&&p.code_rate!=CodeRate::half&&
-           p.code_rate!=CodeRate::two_thirds&&p.code_rate!=CodeRate::three_quarters)
-            throw Error("Short Fast LDPC rate must be 1/2, 2/3 or 3/4");
-        if(!fsk&&(p.constellation<4||p.constellation>4194304||!std::has_single_bit(p.constellation)||std::countr_zero(p.constellation)%2))
-            throw Error("Fast QAM order must be a power of four from 4 through 4194304");
-        if(p.code_rate!=CodeRate::half&&p.code_rate!=CodeRate::two_thirds&&p.code_rate!=CodeRate::three_quarters&&p.code_rate!=CodeRate::seven_ninths&&
-           p.code_rate!=CodeRate::eight_ninths&&p.code_rate!=CodeRate::nine_tenths)
-            throw Error("Fast capacity LDPC rate must be 1/2, 2/3, 3/4, 7/9, 8/9 or 9/10");
-        if(p.robust)throw Error("Capacity format uses the approximately 0.3% outer RS code");
-        if(!p.interleave_depth||p.interleave_depth>16)throw Error("Fast LDPC interleave depth must be 1..16");
-        if(small_ldpc_frame(p.ldpc_frame_bits)) {
-            if(p.compact_convolutional)throw Error("Small LDPC frames cannot select convolutional coding");
-            if(!p.acoustic_ofdm&&!fsk&&p.constellation!=4)throw Error("Small LDPC single carrier requires QPSK");
-            const auto k=p.code_rate==CodeRate::half?p.ldpc_frame_bits/2:
-                p.code_rate==CodeRate::two_thirds?p.ldpc_frame_bits*2/3:p.ldpc_frame_bits*3/4;
-            if((k/8)*p.interleave_depth<80)throw Error("Small LDPC cycle cannot hold the fixed bootstrap and source protection");
-        }
-        if(!p.marker_spacing_intervals||p.marker_spacing_intervals>16)throw Error("Fast marker spacing must be 1..16 intervals");
-        if((p.pilot_spacing_symbols<16&&!dense_acoustic_framing(p))||p.pilot_spacing_symbols>1024)
-            throw Error("Fast pilot spacing must be 16..1024 symbols or the fixed dense short-acoustic cadence");
-    } else if(!fsk&&p.constellation!=4&&p.constellation!=16&&p.constellation!=64&&p.constellation!=256)
-        throw Error("Fast constellation must be 4, 16, 64 or 256");
-    if(!p.capacity_mode&&p.code_rate!=CodeRate::half&&p.code_rate!=CodeRate::three_quarters&&p.code_rate!=CodeRate::seven_eighths)
-        throw Error("Classic Fast format requires a convolutional code rate");
-    if(!p.interleave_depth||p.interleave_depth>64)
-        throw Error("Fast interleave depth must be 1..64");
+    if(p.ldpc_frame_bits!=64800&&p.code_rate!=CodeRate::half&&
+       p.code_rate!=CodeRate::two_thirds&&p.code_rate!=CodeRate::three_quarters)
+        throw Error("Short Fast LDPC rate must be 1/2, 2/3 or 3/4");
+    if(!fsk&&(p.constellation<4||p.constellation>4194304||!std::has_single_bit(p.constellation)||std::countr_zero(p.constellation)%2))
+        throw Error("Fast QAM order must be a power of four from 4 through 4194304");
+    if(p.code_rate!=CodeRate::half&&p.code_rate!=CodeRate::two_thirds&&p.code_rate!=CodeRate::three_quarters&&p.code_rate!=CodeRate::seven_ninths&&
+       p.code_rate!=CodeRate::eight_ninths&&p.code_rate!=CodeRate::nine_tenths)
+        throw Error("Fast capacity LDPC rate must be 1/2, 2/3, 3/4, 7/9, 8/9 or 9/10");
+    if(!p.interleave_depth||p.interleave_depth>16)throw Error("Fast LDPC interleave depth must be 1..16");
+    if(small_ldpc_frame(p.ldpc_frame_bits)) {
+        if(!p.acoustic_ofdm&&!fsk&&p.constellation!=4)throw Error("Small LDPC single carrier requires QPSK");
+        const auto k=p.code_rate==CodeRate::half?p.ldpc_frame_bits/2:
+            p.code_rate==CodeRate::two_thirds?p.ldpc_frame_bits*2/3:p.ldpc_frame_bits*3/4;
+        if((k/8)*p.interleave_depth<80)throw Error("Small LDPC cycle cannot hold the fixed bootstrap and source protection");
+    }
+    if(!p.marker_spacing_intervals||p.marker_spacing_intervals>16)throw Error("Fast marker spacing must be 1..16 intervals");
+    if(p.pilot_spacing_symbols<16||p.pilot_spacing_symbols>1024)
+        throw Error("Fast pilot spacing must be 16..1024 symbols");
     if(p.sample_rate<44100||p.sample_rate>192000)
         throw Error("Fast sample rate must be 44100..192000 Hz");
     // The 18 kHz / 1.02 cable waveform has 2.499 samples/symbol at
     // 44.1 kHz. Keep peer baud fixed when only the local device rate changes.
-    if(!std::isfinite(p.symbol_rate)||p.symbol_rate<(p.capacity_mode?1.:100.)||p.symbol_rate>p.sample_rate/(p.capacity_mode?2.49:2.5))
+    if(!std::isfinite(p.symbol_rate)||p.symbol_rate<1.||p.symbol_rate>p.sample_rate/2.49)
         throw Error("Invalid fast symbol rate");
-    if(!std::isfinite(p.rolloff)||p.rolloff<(p.capacity_mode?.02:.1)||p.rolloff>.5)
+    // The coherent fit observes 2048 known symbols. Limit this window to
+    // 32 seconds even at the slowest supported single-carrier QAM setting.
+    if(!fsk&&!p.acoustic_ofdm&&p.symbol_rate<64.)
+        throw Error("Fast coherent single-carrier rate must be at least 64 symbols/s for bounded synchronization");
+    if(!std::isfinite(p.rolloff)||p.rolloff<.02||p.rolloff>.5)
         throw Error("Fast RRC rolloff is outside the selected format's range");
     const auto half=fsk?(p.fsk_tones-1)*p.fsk_spacing_hz/2:p.symbol_rate*(1+p.rolloff)/2;
     if(fsk&&(p.channel==Channel::ssb||p.channel==Channel::fm)&&
@@ -297,24 +275,22 @@ Bytes profile_id(const Profile& p) {
     }
     Bytes out{'d','a','t','a','p','u','m','p','/','f','a','s','t','/','v','1'};
     out.reserve(192); // The complete fixed local context is smaller than this.
-    if(p.capacity_mode)out.back()=p.acoustic_ofdm?'2':ssb_capacity_framing(p)?'6':'4';
+    out.back()=p.acoustic_ofdm?'2':ssb_capacity_framing(p)?'6':'4';
     if(source_bootstrap_framing(p)) {
         out.back()='5';
         constexpr std::string_view context="/source-bootstrap/v1";
         out.insert(out.end(),context.begin(),context.end());
     }
     const auto append=[&](std::uint64_t n) {for(int i=7;i>=0;--i)out.push_back(static_cast<std::uint8_t>(n>>(i*8)));};
-    if(p.compact_convolutional)
-        out.insert(out.end(),{'/','c','o','m','p','a','c','t','/','v','1'});
     append(static_cast<unsigned>(p.channel));append(p.constellation);
-    append(static_cast<unsigned>(p.code_rate));append(p.robust);append(p.interleave_depth);
+    append(static_cast<unsigned>(p.code_rate));append(0);append(p.interleave_depth);
     if(p.ldpc_frame_bits!=64800||p.ofdm_training_blocks!=16) {
         out.insert(out.end(),{'/','s','h','o','r','t','/','v','1'});
         append(p.ldpc_frame_bits);append(p.ofdm_training_blocks);
     }
     if(p.acoustic_ofdm) {
         // Bind every active OFDM wire parameter, with a separate domain.
-        // Existing cable/classic IDs remain byte-for-byte unchanged.
+        // Cable capacity identification keeps its own unchanged domain.
         out.insert(out.end(),{'/','o','f','d','m','/','v','3'});
         append(p.sample_rate);append(p.ofdm_fft_size);append(p.ofdm_prefix_samples);append(p.ofdm_pilot_stride);
         append(std::bit_cast<std::uint64_t>(p.ofdm_low_hz));
@@ -325,12 +301,10 @@ Bytes profile_id(const Profile& p) {
     append(std::bit_cast<std::uint64_t>(p.symbol_rate));
     append(std::bit_cast<std::uint64_t>(p.carrier_hz));
     append(std::bit_cast<std::uint64_t>(p.rolloff));
-    if(p.capacity_mode) {
-        append(p.marker_spacing_intervals);
-        if(ssb_capacity_framing(p))append(ssb_capacity_marker_symbols);
-        append(p.pilot_spacing_symbols);
-        append(capacity_pilot_symbols);
-    }
+    append(p.marker_spacing_intervals);
+    if(ssb_capacity_framing(p))append(ssb_capacity_marker_symbols);
+    append(p.pilot_spacing_symbols);
+    append(capacity_pilot_symbols);
     return out;
 }
 double gross_bitrate(const Profile& p) {validate(p);return p.acoustic_ofdm?acoustic_ofdm::gross_bitrate(p):p.symbol_rate*modulation_bits_per_symbol(p);}

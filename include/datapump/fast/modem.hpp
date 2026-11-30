@@ -18,12 +18,9 @@
 namespace datapump::fast {
 namespace acoustic_ofdm { class Transmitter; class Receiver; }
 namespace fsk { class Transmitter; class Receiver; }
-namespace detail { class SsbReceiver; class DenseAcousticReceiver; struct ReceiverDiagnostics; }
+namespace detail { struct ReceiverDiagnostics; }
 
 inline constexpr std::size_t sync_symbols = 64;
-inline constexpr std::size_t training_symbols = 128;
-inline constexpr std::size_t pilot_spacing = 32;
-inline constexpr std::size_t pilot_symbols = 4;
 
 // Both callbacks always receive exactly physical_interval_bits elements. Bits
 // are MSB-first within a constellation label. Soft evidence is positive for one;
@@ -69,8 +66,6 @@ enum class ReceiverInputModel {
     unknown,ideal_unfiltered_fsk_awgn_reference
 };
 
-// Public wire primitives make independent constellation/filter vectors possible.
-std::vector<std::complex<double>> constellation(unsigned order);
 // Cartesian Gray-labelled QAM with unit average symbol energy.
 std::vector<std::complex<double>> square_qam_constellation(unsigned order);
 // Exact max-log squared-distance differences, positive for label bit one.
@@ -147,8 +142,6 @@ public:
     void finish();
     const ModemProgress& progress() const;
     std::size_t workspace_bytes() const;
-    bool uses_delay_doppler() const noexcept;
-    bool uses_resilient_ssb() const noexcept;
     std::string_view backend_name() const noexcept;
     std::uint32_t input_sample_rate() const noexcept;
     ReceiverInputModel input_model() const noexcept;
@@ -156,20 +149,12 @@ public:
 private:
     friend struct detail::ReceiverDiagnostics;
     struct Impl;
-    struct DenseArbiter;
     void initialize_standard(Profile,IntervalSink,SymbolObserver,SymbolObserver,ChannelBounds);
-    std::size_t acquire_single_carrier(std::span<const float> samples);
     std::unique_ptr<Impl> impl_;
     std::unique_ptr<acoustic_ofdm::Receiver> acoustic_;
     std::unique_ptr<fsk::Receiver> fsk_;
-    std::unique_ptr<detail::SsbReceiver> ssb_;
-    std::unique_ptr<DenseArbiter> dense_acoustic_;
     std::stop_token stop_;
-    SymbolObserver delayed_input_observer_;
-    std::size_t coherent_acquisition_grace_ = 0;
-    std::size_t acquisition_workspace_ = 0;
     bool standard_ssb_ = false;
-    bool modeled_ssb_ = false;
     std::uint32_t input_sample_rate_ = 0;
     ReceiverInputModel input_model_ = ReceiverInputModel::unknown;
 };

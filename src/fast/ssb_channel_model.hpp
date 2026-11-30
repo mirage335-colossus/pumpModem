@@ -1,16 +1,12 @@
 #pragma once
 
 #include "ssb_acquisition.hpp"
+#include "ssb_pulse.hpp"
 #include <array>
 #include <optional>
 #include <utility>
 
 namespace datapump::fast::detail {
-
-struct SsbCenterRange {
-    std::uint64_t first;
-    std::uint64_t past_last;
-};
 
 inline constexpr std::size_t ssb_tracker_parameters = 6;
 using SsbTrackerStep = std::array<double, ssb_tracker_parameters>;

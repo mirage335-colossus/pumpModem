@@ -52,9 +52,10 @@ std::size_t Schedule::total_interval_symbols(std::size_t count) const {
 std::size_t Schedule::total_symbols(std::size_t intervals) const {
     if(!intervals)return 0;
     const auto body=total_interval_symbols(intervals);
-    if(body>std::numeric_limits<std::size_t>::max()-preamble_symbols())
+    const auto startup_symbols=settling_symbols+preamble_symbols();
+    if(body>std::numeric_limits<std::size_t>::max()-startup_symbols)
         throw Error("Fast FSK preamble length overflow");
-    return body+preamble_symbols();
+    return body+startup_symbols;
 }
 std::size_t Schedule::group_start(std::size_t group) const {
     if(group>=groups_per_interval)throw Error("Fast FSK group index is out of range");
@@ -88,6 +89,11 @@ Schedule::Position Schedule::preamble_position(std::size_t symbol_within) const 
     return {Kind::preamble,index,static_cast<unsigned>(preamble_pattern[index])*tones_/256,
         index==0,index+1==preamble_on_symbols};
 }
+Schedule::Position Schedule::settling_position(std::size_t symbol_within) const {
+    if(symbol_within>=settling_symbols)throw Error("Fast FSK settling symbol is out of range");
+    return {Kind::settling,symbol_within,0,symbol_within==0,
+        symbol_within+1==settling_symbols};
+}
 double Schedule::tone_frequency(unsigned tone) const {
     if(tone>=tones_)throw Error("Fast FSK tone is out of range");
     return carrier_hz_+(static_cast<double>(tone)-(tones_-1)*.5)*spacing_hz_;
@@ -106,7 +112,9 @@ double amplitude_envelope(const Schedule::Position& position,std::uint64_t offse
     return envelope;
 }
 std::size_t interval_symbols(const Profile& p,std::size_t) {return Schedule(p).interval_symbols();}
-std::size_t preamble_symbols(const Profile& p) {return Schedule(p).preamble_symbols();}
+std::size_t preamble_symbols(const Profile& p) {
+    return settling_symbols+Schedule(p).preamble_symbols();
+}
 std::uint64_t transmission_samples(const Profile& p,std::size_t intervals) {
     return symbol_tick(p.sample_rate,Schedule(p).total_symbols(intervals));
 }

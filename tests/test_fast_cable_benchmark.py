@@ -53,7 +53,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertAlmostEqual(BENCH.binomial_tail(10, 5, upper, False), 0.05)
 
     def test_no_cross_size_probability_extrapolation(self):
-        candidate = BENCH.parse_candidate("256:7/8:high-rate:62")
+        candidate = BENCH.parse_candidate("256:8/9:4")
         records = [{"candidate": candidate.name, "source_bytes": 100000,
                     "attempted": True, "exact": True, "wall_seconds": 20} for _ in range(14)]
         records.append({"candidate": candidate.name, "source_bytes": 100000,
@@ -99,9 +99,10 @@ time.sleep(20)
             args = SimpleNamespace(output=directory, pump=fake, startup_seconds=setup_seconds,
                                    timeout_factor=1.5, timeout_margin=2, sample_rate=48000,
                                    stereo=False, mono=False, input_device="unused", output_device="unused", keep_received=False)
-            candidate = BENCH.parse_candidate("256:7/8:high-rate:64")
-            info = {"source_bytes_per_group": 208, "cycle_intervals": 74,
-                    "interval_symbols": 352, "sample_rate": 48000, "symbol_rate": 15000}
+            candidate = BENCH.parse_candidate("256:8/9:4")
+            info = {"estimated_seconds": 10, "estimated_intervals": 4,
+                    "estimate_bytes_input": BENCH.encoded_attachment_bound(4096),
+                    "audio_channels": "left"}
             started = time.monotonic()
             record = BENCH.run_trial(args, candidate, 4096, 1, info, directory / "unused.bin", "unused")
             self.assertLess(time.monotonic() - started, 3)
@@ -133,7 +134,7 @@ time.sleep(20)
 class GeometryTests(unittest.TestCase):
     def test_plan_records_effective_cli_routing(self):
         base = [sys.executable, str(ROOT / "tools/fast_cable_benchmark.py"),
-                "--pump", str(PUMP), "--sizes", "4096", "--candidate", "256:7/8:high-rate:62"]
+                "--pump", str(PUMP), "--sizes", "4096", "--candidate", "256:8/9:4"]
         for flags, expected_request, expected_effective in (
                 ([], "profile-default", "left-only"),
                 (["--stereo"], "both-channels", "both-channels"),
@@ -142,7 +143,7 @@ class GeometryTests(unittest.TestCase):
             result = subprocess.run([*base, *flags], check=True, capture_output=True, text=True, timeout=15)
             plan = json.loads(result.stdout)
             self.assertEqual(plan["mode"], "plan")
-            self.assertEqual(plan["output_routing"]["apsk256-r7_8-high-rate-d62"],
+            self.assertEqual(plan["output_routing"]["qam256-r8_9-d4"],
                              {"requested": expected_request, "effective": expected_effective, "evidence": "fast-info"})
         result = subprocess.run([*base, "--mono", "--stereo"], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 2)
@@ -150,17 +151,18 @@ class GeometryTests(unittest.TestCase):
 
     def test_estimates_match_actual_waveform_generation(self):
         with tempfile.TemporaryDirectory() as directory:
-            for index, specification in enumerate(("16:3/4:robust:16", "64:1/2:robust:5", "256:7/8:high-rate:62")):
+            for index, specification in enumerate(("16:3/4:4", "64:1/2:5", "256:8/9:4")):
                 candidate = BENCH.parse_candidate(specification)
+                upper = BENCH.encoded_attachment_bound(60)
                 common = ["--profile", "wire", *candidate.options(), "--no-encryption"]
-                result = subprocess.run([str(PUMP), "fast-info", *common], check=True, capture_output=True, text=True, timeout=15)
-                estimate = BENCH.airtime(json.loads(result.stdout), candidate, 60)
+                result = subprocess.run([str(PUMP), "fast-info", *common, "--estimate-bytes", str(upper)], check=True, capture_output=True, text=True, timeout=15)
+                estimate = BENCH.airtime(json.loads(result.stdout) | {"estimate_bytes_input": upper}, 60)
                 wave = Path(directory) / f"{index}.wav"
                 result = subprocess.run([str(PUMP), "fast-tx", *common, "--text", "x" * 60,
                                          "--output", str(wave), "--json"], check=True, capture_output=True, text=True, timeout=30)
                 actual = json.loads(result.stdout)
-                self.assertAlmostEqual(estimate["seconds"], actual["estimated_seconds"], delta=0.0001)
-                self.assertEqual(estimate["intervals"], actual["intervals"])
+                self.assertLessEqual(actual["estimated_seconds"], estimate["seconds"] + 0.0001)
+                self.assertLessEqual(actual["intervals"], estimate["intervals"])
 
 
 if __name__ == "__main__":

@@ -18,12 +18,12 @@ void check_profile_caps() {
     ssb.ldpc_frame_bits=64800;
     require(receive_pcm_capacity(ssb)==8*ssb.sample_rate,"The full-frame SSB capture budget changed");
     ssb.pilot_spacing_symbols=128;
-    require(receive_pcm_capacity(ssb)==ssb.sample_rate,"A different SSB geometry inherited an unqualified capture budget");
+    require(receive_pcm_capacity(ssb)==8*ssb.sample_rate,"SSB backlog reserve changed with pilot geometry");
     auto dense=capacity_profile(Channel::ssb);
     dense.ldpc_frame_bits=64800;dense.constellation=4096;dense.code_rate=CodeRate::eight_ninths;
     require(receive_pcm_capacity(dense)==8*dense.sample_rate,"Qualified high-rate SSB lost its modeled capture budget");
     dense.sample_rate=44100;
-    require(receive_pcm_capacity(dense)==dense.sample_rate,"Unsupported SSB input rate inherited a modeled capture budget");
+    require(receive_pcm_capacity(dense)==8*dense.sample_rate,"SSB backlog reserve changed with sample rate");
     const auto ofdm=capacity_profile(Channel::acoustic);
     require(receive_pcm_capacity(ofdm)==4*ofdm.sample_rate,"OFDM capture queue changed its existing limit");
     auto wire=capacity_profile(Channel::wire);
@@ -40,8 +40,8 @@ void check_profile_caps() {
         catch(const std::invalid_argument&) { rejected=true; }
         require(rejected,"Wire capture accepted an invalid local coding depth");
     }
-    const auto classic=classic_profile(Channel::wire);
-    require(receive_pcm_capacity(classic)==classic.sample_rate,"Classic capture queue changed its existing limit");
+    const auto fm=capacity_profile(Channel::fm);
+    require(receive_pcm_capacity(fm)==fm.sample_rate,"Unsupported single-carrier geometry inherited a modeled capture budget");
 }
 
 void check_wire_coding_burst() {

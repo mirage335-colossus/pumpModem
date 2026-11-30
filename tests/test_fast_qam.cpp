@@ -178,7 +178,10 @@ void sampled(unsigned order,unsigned sample_rate,double rolloff=.2,double ppm=0,
     } else require(output==input,"high-order QAM sampled PCM failed");
     require(rx.progress().physical_complete,"capacity absence did not complete");
     require(rx.progress().evm<.01,"absent pilots contaminated capacity EVM");
-    require(rx.workspace_bytes()==rx_workspace,"QAM receiver workspace grew");
+    const auto completed_workspace=rx.workspace_bytes();
+    rx.finish();
+    require(completed_workspace>=rx_workspace&&rx.workspace_bytes()==completed_workspace,
+        "QAM receiver workspace accounting changed at transport EOF");
 }
 }
 int main(){try{

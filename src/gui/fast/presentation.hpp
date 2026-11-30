@@ -13,10 +13,9 @@ namespace datapump::gui::fast_ui {
 // guards, but excludes source compression, startup and the final absence wait.
 inline double expected_modem_bitrate(const fast::Profile& p,bool encrypted) {
     const auto intervals=fast::cycle_intervals(p);
-    const auto period=p.capacity_mode?std::lcm(intervals,static_cast<std::size_t>(p.marker_spacing_intervals)):intervals;
+    const auto period=std::lcm(intervals,static_cast<std::size_t>(p.marker_spacing_intervals));
     const auto cycles=period/intervals;
-    const double bytes=p.capacity_mode?fast::capacity_source_bytes_per_cycle(p,encrypted):
-        static_cast<double>(p.interleave_depth)*fast::source_bytes_per_group(p,encrypted)*8./9.;
+    const double bytes=fast::capacity_source_bytes_per_cycle(p,encrypted);
     const auto samples=fast::transmission_samples(p,period*2)-fast::transmission_samples(p,period);
     return samples?bytes*8.*cycles*p.sample_rate/samples:0.;
 }

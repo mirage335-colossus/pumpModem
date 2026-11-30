@@ -24,7 +24,7 @@ pump-fast \- transfer text and files with the Fast modem
 These are subcommands of
 .BR pump (1).
 Fast transfers text and files through audio hardware or WAV files, using its
-own QAM/LDPC or classic APSK format. Text and files are compressed with XZ.
+QAM/LDPC or FSK waveforms. Text and files are compressed with XZ.
 The receiver reports status and metadata; use
 .B \-\-save
 to write completed content.
@@ -138,50 +138,31 @@ Acoustic profiles are for speakers and microphones; acoustic-short uses
 shorter coding blocks and training. Radio profiles do not control a radio
 or provide PTT.
 .TP
-.BI \-\-format " name"
-Select
-.BR capacity " (default) or " classic .
-Capacity uses QAM and LDPC; modeled short-acoustic presets may use a compact
-convolutional code. Classic uses QPSK/APSK and convolutional coding.
-.TP
 .BI \-\-expected\-snr " db"
 Resolve a modeled capacity preset from the assumed SNR over the original
 channel bandwidth: 25..65 dB over 18 kHz for wire, \-27..13 dB over 17.5 kHz
 for acoustic profiles, and \-20..20 dB over 2.4 kHz for SSB/FM.
 Weak presets narrow the bandwidth and may switch acoustic OFDM to a single
-carrier. SNR is assumed, not measured or negotiated. Explicit waveform and
-coding options override the preset regardless of argument order.
+carrier. SNR is assumed, not measured or negotiated. Explicit waveform and coding
+options override the selected geometry, then the resolved profile is checked
+against this assumption. The listed numeric ranges are input limits. The
+receiver's theoretical information-rate and public-marker acquisition screens
+can reject configurations within those ranges when their signal level is too low.
 .TP
 .BI \-\-qam " order"
 Select a capacity constellation: 4, 16, 64, 256, 1024, 4096, 16384, 65536,
 262144, 1048576 or 4194304.
 Defaults: wire 4194304, SSB/FM 64, acoustic profiles 16.
 .TP
-.BI \-\-apsk " order"
-Select classic format and constellation 4, 16, 64 or 256.
-Conflicts with
-.B \-\-qam
-or an explicit capacity format. Classic defaults: wire 256, SSB 16,
-FM and acoustic profiles 4.
-.TP
 .BI \-\-code\-rate " rate"
 Capacity rates: 1/2, 2/3, 3/4, 7/9, 8/9 or 9/10.
 Short acoustic coding permits a subset depending on the selected preset.
-Classic rates: 1/2, 3/4 or 7/8.
-Defaults: capacity wire 8/9, classic wire 7/8, other profiles 3/4.
-.TP
-.BI \-\-rs " mode"
-Select outer Reed\-Solomon coding.
-Capacity requires
-.BR 0.3% .
-Classic accepts
-.BR robust " or " high-rate ;
-its defaults are high-rate for wire and robust for other profiles.
+Defaults: wire 8/9, SSB 1/2, FM and acoustic profiles 3/4.
+The outer Reed\-Solomon code uses fixed profile parameters.
 .TP
 .BI \-\-interleave " n"
-Set coding depth: 1..16 for capacity, 1..64 for classic.
-Capacity defaults: wire/SSB/FM 4, acoustic 8, acoustic-short 1.
-Classic defaults: wire 62, SSB/FM 16, acoustic profiles 5.
+Set LDPC coding depth from 1 through 16. Defaults: wire/SSB/FM 4,
+acoustic 8, acoustic-short 1.
 .SS Audio and waveform
 .TP
 .BI \-\-sample\-rate " hz"
@@ -193,8 +174,7 @@ uses the recording's sample rate.
 .TP
 .BI \-\-amplitude " n"
 Set waveform amplitude, greater than zero and at most 0.8.
-Capacity defaults: wire/SSB/FM 0.30, acoustic profiles 0.40.
-Classic defaults: wire/acoustic profiles 0.35, SSB/FM 0.50.
+Defaults: wire/SSB/FM 0.30, acoustic profiles 0.40.
 .TP
 .B \-\-mono
 Send on the left output only. This is the default.
@@ -215,16 +195,14 @@ The selected band must fit the processing audio rate.
 .TP
 .BI \-\-symbol\-rate " hz"
 Set symbols per second; fractional values are accepted.
-Capacity defaults: wire 18000/1.02, SSB/FM 2400/1.10.
-Classic defaults: wire 15000, SSB/FM 2000, acoustic profiles 500.
+Defaults: wire 18000/1.02, SSB/FM 2400/1.10, single-carrier acoustic 2400/1.20.
 .TP
 .BI \-\-carrier " hz"
-Set carrier frequency. Defaults: wire 9300, SSB/FM 1500,
-classic acoustic profiles 1800.
+Set carrier frequency. Defaults: wire 9300, SSB/FM 1500, single-carrier acoustic 1800.
 .TP
 .BI \-\-rolloff " n"
-Set root-raised-cosine rolloff: 0.02..0.5 for capacity, 0.1..0.5 for classic.
-Defaults: capacity wire 0.02, capacity SSB/FM 0.10, classic 0.20.
+Set root-raised-cosine rolloff from 0.02 through 0.5. Defaults: wire 0.02,
+SSB/FM 0.10, single-carrier acoustic 0.20.
 .TP
 .BI \-\-marker\-spacing " n"
 Set capacity intervals per full marker, 1..16.
@@ -301,11 +279,6 @@ pump fast-tx \-\-profile acoustic-short \-\-expected\-snr \-6 \e
     \-\-input source.bin \-\-device default
 .fi
 .PP
-Inspect a classic profile:
-.PP
-.nf
-pump fast-info \-\-format classic \-\-apsk 256 \-\-code\-rate 7/8
-.fi
 .SH EXIT STATUS
 .TP
 .B 0

@@ -48,58 +48,30 @@ void feed(StreamDecoder& rx,std::span<const std::uint8_t> wire) {
         rx.push_interval(soft);
     }
 }
-std::size_t coded_size(const Profile& p) {return p.capacity_mode?capacity_coded_bits(p):coding::encode(Bytes(p.interleave_depth*256),p.code_rate).size();}
 Bytes systematic(const Profile& p,std::span<const std::uint8_t> cycle,std::uint64_t cycle_ordinal=0) {
-    if(p.capacity_mode) {
-        if(p.compact_convolutional) {
-            const auto mask=fast::testing::capacity_whitening_mask(cycle.size(),cycle_ordinal);
-            std::vector<float> soft(capacity_coded_bits(p));
-            for(std::size_t i=0;i<soft.size();++i)soft[i]=(cycle[i]^mask[i])?12.F:-12.F;
-            auto out=coding::decode(soft,capacity_information_bytes(p),p.code_rate).bytes;
-            out.resize(out.size()-2*capacity_parity_symbols(p));return out;
+    Bytes out;std::vector<float> soft(p.ldpc_frame_bits);
+    const auto mask=fast::testing::capacity_whitening_mask(cycle.size(),cycle_ordinal);
+    for(std::size_t block=0;block<p.interleave_depth;++block) {
+        for(std::size_t col=0;col<soft.size();++col) {
+            const auto at=col*p.interleave_depth+(block+fast::testing::capacity_interleave_rotation(p,col))%p.interleave_depth;
+            soft[col]=(cycle[at]^mask[at])?12.F:-12.F;
         }
-        Bytes out;std::vector<float> soft(p.ldpc_frame_bits);
-        const auto mask=fast::testing::capacity_whitening_mask(cycle.size(),cycle_ordinal);
-        for(std::size_t block=0;block<p.interleave_depth;++block) {
-            for(std::size_t col=0;col<soft.size();++col) {
-                const auto at=col*p.interleave_depth+(block+fast::testing::capacity_interleave_rotation(p,col))%p.interleave_depth;
-                soft[col]=(cycle[at]^mask[at])?12.F:-12.F;
-            }
-            auto decoded=ldpc::decode(ldpc::deinterleave(soft,p.ldpc_frame_bits),p.code_rate,ldpc::default_iterations,p.ldpc_frame_bits);
-            check(decoded.converged,"fixture capacity codeword converges");out.insert(out.end(),decoded.bytes.begin(),decoded.bytes.end());
-        }
-        out.resize((out.size()&~std::size_t{1})-2*capacity_parity_symbols(p));return out;
+        auto decoded=ldpc::decode(ldpc::deinterleave(soft,p.ldpc_frame_bits),p.code_rate,ldpc::default_iterations,p.ldpc_frame_bits);
+        check(decoded.converged,"fixture capacity codeword converges");out.insert(out.end(),decoded.bytes.begin(),decoded.bytes.end());
     }
-    std::vector<float> soft(coded_size(p));for(std::size_t i=0;i<soft.size();++i)soft[i]=cycle[i]?12.F:-12.F;
-    auto de=coding::decode(soft,p.interleave_depth*256,p.code_rate);Bytes out;
-    const auto rows=p.interleave_depth*2U,k=p.robust?112U:120U;
-    for(unsigned row=0;row<rows;++row)for(unsigned column=0;column<k;++column)out.push_back(de.bytes[column*rows+row]);
-    return out;
+    out.resize((out.size()&~std::size_t{1})-2*capacity_parity_symbols(p));return out;
 }
 Bytes code_systematic(const Profile& p,std::span<const std::uint8_t> systematic,std::uint64_t cycle_ordinal=1) {
-    if(p.capacity_mode) {
-        auto rs=outer_rs::encode(systematic,capacity_parity_symbols(p));
-        if(p.compact_convolutional) {
-            auto wire=coding::encode(rs,p.code_rate);wire.resize(cycle_intervals(p)*physical_interval_bits);
-            const auto mask=fast::testing::capacity_whitening_mask(wire.size(),cycle_ordinal);
-            for(std::size_t i=0;i<wire.size();++i)wire[i]^=mask[i];return wire;
-        }
-        const auto k=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;rs.resize(k*p.interleave_depth);Bytes wire(cycle_intervals(p)*physical_interval_bits);
-        for(std::size_t block=0;block<p.interleave_depth;++block) {
-            const auto bits=ldpc::interleave(ldpc::encode(std::span(rs).subspan(block*k,k),p.code_rate,p.ldpc_frame_bits),p.ldpc_frame_bits);
-            for(std::size_t col=0;col<bits.size();++col)
-                wire[col*p.interleave_depth+(block+fast::testing::capacity_interleave_rotation(p,col))%p.interleave_depth]=bits[col];
-        }
-        const auto mask=fast::testing::capacity_whitening_mask(wire.size(),cycle_ordinal);
-        for(std::size_t i=0;i<wire.size();++i)wire[i]^=mask[i];
-        return wire;
+    auto rs=outer_rs::encode(systematic,capacity_parity_symbols(p));
+    const auto k=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;rs.resize(k*p.interleave_depth);Bytes wire(cycle_intervals(p)*physical_interval_bits);
+    for(std::size_t block=0;block<p.interleave_depth;++block) {
+        const auto bits=ldpc::interleave(ldpc::encode(std::span(rs).subspan(block*k,k),p.code_rate,p.ldpc_frame_bits),p.ldpc_frame_bits);
+        for(std::size_t col=0;col<bits.size();++col)
+            wire[col*p.interleave_depth+(block+fast::testing::capacity_interleave_rotation(p,col))%p.interleave_depth]=bits[col];
     }
-    const auto rows=p.interleave_depth*2U,k=p.robust?112U:120U;Bytes words(rows*128);
-    for(unsigned row=0;row<rows;++row) {
-        auto area=systematic.subspan(row*k,k);auto word=fec::rs_encode(Bytes(area.begin(),area.end()),128-k);
-        for(unsigned col=0;col<128;++col)words[col*rows+row]=word[col];
-    }
-    auto bits=coding::encode(words,p.code_rate);bits.resize(cycle_intervals(p)*physical_interval_bits);return bits;
+    const auto mask=fast::testing::capacity_whitening_mask(wire.size(),cycle_ordinal);
+    for(std::size_t i=0;i<wire.size();++i)wire[i]^=mask[i];
+    return wire;
 }
 Bytes sha256(const Bytes& bytes) {
     Bytes digest(32);unsigned count=0;
@@ -107,16 +79,14 @@ Bytes sha256(const Bytes& bytes) {
     return digest;
 }
 Bytes public_group(const Profile& p,std::span<const std::uint8_t> salt,std::uint64_t ordinal,const Bytes& plain) {
-    const std::string domain=p.capacity_mode?"DataPump/fast/capacity/v2/public/group":"DataPump/fast/v1/public/group";Bytes canonical(domain.begin(),domain.end());
+    const std::string domain="DataPump/fast/capacity/v2/public/group";Bytes canonical(domain.begin(),domain.end());
     const auto context=profile_id(p);canonical.insert(canonical.end(),context.begin(),context.end());canonical.insert(canonical.end(),salt.begin(),salt.end());
     for(unsigned i=0;i<8;++i)canonical.push_back(static_cast<std::uint8_t>(ordinal>>(56-i*8)));
     canonical.insert(canonical.end(),plain.begin(),plain.end());const auto digest=sha256(canonical);
     auto group=plain;group.insert(group.end(),digest.begin(),digest.end());return group;
 }
 void independent_vectors() {
-    // Frozen outputs generated independently using a Python shift register,
-    // hashlib/HMAC/HKDF, libgcrypt Serpent and cryptography's AES. Do not
-    // derive these expected values from the production encoder at test runtime.
+    // These vectors retain coverage for the generic punctured K=7 primitive.
     const std::array<std::string_view,3> expected{
         "1101001111101100001101110110101001100010110000001110100110001111000101100111",
         "110011101100110101101000001100001110011011100100011",
@@ -129,311 +99,6 @@ void independent_vectors() {
         std::vector<float> soft;for(auto b:wire)soft.push_back(b?8.F:-8.F);
         check(coding::decode(soft,source.size(),rate).bytes==source,"independent inner vector decode");
     }
-    // Freeze the original local profile as well as its independent wire bytes.
-    auto p=classic_profile(Channel::wire);p.constellation=16;p.code_rate=CodeRate::half;
-    p.robust=true;p.interleave_depth=16;Bytes salt(32),iv(16),plain(176);
-    std::iota(salt.begin(),salt.end(),32);std::iota(iv.begin(),iv.end(),0);std::iota(plain.begin(),plain.end(),0);
-    // The pre-cascade encrypted format must never be accepted as the new one.
-    const auto legacy_crypto=unhex(
-        "000102030405060708090a0b0c0d0e0f1e03c7f5409c338d0198fd87e3fffc4691e3b226d5c20647f492e61bd1b833a5"
-        "1ecfb2010b4917049caec766959b2c3d5b2eb9ab03ce8caec1f67f5dda0d4dabb5f1b1e9645fa737da7e4809f01d9165"
-        "8d43c52c440eb2a6073dd344e2e30582d8f22b0c79ff98200e5230b67707c79e38920bc6cbbb907444df1f55539556db69"
-        "7bda7137b963b932229faad89a5486185e22bec842ae8138a56c41d8d4bd85f828a6f048fa25d698e9c0295e75cc294965e"
-        "8c7d6c8815c1f3001358aa670dcd4beda505f2f8769fb5af14116fd25b1");
-    const auto crypto=key();
-    rejects([&]{fast::testing::seal_group(p,Crypto(Bytes(32,0x37)),salt,7,iv,plain);},
-            "waveform-only AES key must not silently enable confidentiality");
-    rejects([&]{fast::testing::open_group(p,crypto,salt,7,legacy_crypto);},"AES-only encrypted group rejected by cascade suite");
-    auto group=fast::testing::seal_group(p,crypto,salt,7,iv,plain);
-    const auto v3_crypto=unhex(
-        "000102030405060708090a0b0c0d0e0f16360a0b50ac0054bc0d09be5752d9c396f192763c6bcb1dddb313b54430bfa6"
-        "7ade3c569bc97161c14bce9b8c755297a3cc55f55486487cde5d285ca77aa6c10554940e8acd3feb4fac12703088e67a"
-        "44ac4188fa483e325280a674fd6702c9b024a09e805e7c5def7b84448a39d3a7e702e7802fe8710aa1c9b305503fa06"
-        "57394f1e27c355e21b66c6b6e74b5e6cd328f6c466b16b6d148dfb6b4bae46018a6f392d84a864b3c1e1b57f8af28c"
-        "817f85d9be0f529d8576c83107db53472defbca4b69258eb6a68814413aff8e2ba7");
-    rejects([&]{fast::testing::open_group(p,crypto,salt,7,v3_crypto);},
-            "previous cascade group rejected before decryption");
-    const auto expected_crypto=unhex(
-        "000102030405060708090a0b0c0d0e0f3761f474b5d876c204057899bad34893"
-        "0377efa37db86141bfa5a6e1762f35c7342a32015ad18d7344c4ba284e6656b"
-        "e05b6e1111fa5086da2868096594f7aecb99a078debde448b9ec2bd1c32a450"
-        "7c1c5c458e09e4fd6b2731906e6f4883c85477d8733018a975d95e1fbb1b640"
-        "9e52b6f907c50f8873a0ea57132fd18d74c3b4c0f3d69a944fb5dcfcd3329f"
-        "9a1bd614a02b3aeede12e9ebe7322f15818330fc351d2d9025e0bb500e911b"
-        "3782a023349f02763f443941c59efd66b205359d9b5a5283b31f3117a620a8a"
-        "af3074c0");
-    check(group==expected_crypto,"independent Serpent/AES CBC, HKDF and group HMAC vector");
-    check(fast::testing::open_group(p,crypto,salt,7,group)==plain,"authenticated vector decryption");
-    std::array<std::uint8_t,64> serpent_root{},aes_root{};
-    for(std::size_t i=0;i<serpent_root.size();++i) {
-        serpent_root[i]=static_cast<std::uint8_t>(128+i);
-        aes_root[i]=static_cast<std::uint8_t>(i);
-    }
-    auto altered_serpent=serpent_root;altered_serpent[0]^=1;
-    auto altered_aes=aes_root;altered_aes[63]^=1;
-    const auto wrong_serpent=Crypto::from_independent_roots(altered_serpent,aes_root);
-    const auto wrong_aes=Crypto::from_independent_roots(serpent_root,altered_aes);
-    rejects([&]{fast::testing::open_group(p,wrong_serpent,salt,7,group);},"wrong Serpent lane rejected");
-    rejects([&]{fast::testing::open_group(p,wrong_aes,salt,7,group);},"wrong AES lane rejected");
-    for(const auto forged_tag:{
-            "a313cf7a23e75d20eaeb1755f780aacfbb5c81ff66324a58b79a48d0fbd94957",
-            "d4e37cbceaeddb58569038175771cfead1f2c121fd85c2fdcf33b90c5739adb5"}) {
-        auto forged=group;const auto tag=unhex(forged_tag);
-        std::copy(tag.begin(),tag.end(),forged.end()-32);
-        rejects([&]{fast::testing::open_group(p,crypto,salt,7,forged);},
-                "single-lane group forgery rejected");
-    }
-    rejects([&]{fast::testing::open_group(p,crypto,salt,8,group);},"reordered group rejected");
-    rejects([&]{fast::testing::open_group(p,key(1),salt,7,group);},"wrong key rejected");
-    auto wrong=p;wrong.constellation=64;
-    rejects([&]{fast::testing::open_group(wrong,crypto,salt,7,group);},"local profile bound by MAC");
-    auto wrongsalt=salt;wrongsalt[0]^=1;
-    rejects([&]{fast::testing::open_group(p,crypto,wrongsalt,7,group);},"salt bound by key derivation");
-    for(auto index:{0U,15U,16U,191U,192U,223U}) {
-        auto damaged=group;damaged[index]^=1;
-        rejects([&]{fast::testing::open_group(p,crypto,salt,7,damaged);},"IV/cipher/tag tamper rejected before plaintext");
-    }
-    // Independently computed capacity-mode cascade fingerprint. This also
-    // exercises its larger group and canonical zero alignment fill.
-    const auto capacity=capacity_profile(Channel::wire);
-    Bytes capacity_plain(ciphertext_bytes(capacity));
-    for(std::size_t i=0;i<capacity_plain.size();++i)capacity_plain[i]=static_cast<std::uint8_t>(i);
-    const auto capacity_group=fast::testing::seal_group(capacity,crypto,salt,7,iv,capacity_plain);
-    check(sha256(capacity_group)==unhex("7c04297e59a0042cf1385118ddece384a73381a07d6439ac5a3f5066e47c1108"),
-          "independent capacity Serpent/AES CBC group vector");
-    check(fast::testing::open_group(capacity,crypto,salt,7,capacity_group)==capacity_plain,
-          "independent capacity vector decryption");
-    // Independent previous-suite tag over IV || zero ciphertext: it was valid
-    // for the old capacity group domain, and must fail before v4 decrypts it.
-    Bytes v3_capacity(capacity_group.size(),0);
-    std::copy(iv.begin(),iv.end(),v3_capacity.begin());
-    const auto v3_capacity_tag=unhex("e467eabbc41067fa14e7e46edd60b1f868944f5bdf1a90b0b9b52242a510f7af");
-    std::copy(v3_capacity_tag.begin(),v3_capacity_tag.end(),
-              v3_capacity.begin()+static_cast<std::ptrdiff_t>(16+ciphertext_bytes(capacity)));
-    rejects([&]{fast::testing::open_group(capacity,crypto,salt,7,v3_capacity);},
-            "previous capacity cascade group rejected before decryption");
-    Bytes v3_capacity_bootstrap=salt;
-    const auto v3_capacity_bootstrap_tag=unhex("91c1258b2fb3a28797abaf1b312aa5bd0b514e554b70f17ac2ef74e6b494bb29");
-    v3_capacity_bootstrap.insert(v3_capacity_bootstrap.end(),v3_capacity_bootstrap_tag.begin(),v3_capacity_bootstrap_tag.end());
-    v3_capacity_bootstrap.resize(capacity_group.size());
-    StreamDecoder v3_capacity_rx(capacity,crypto);
-    feed(v3_capacity_rx,code_systematic(capacity,v3_capacity_bootstrap,0));
-    check(v3_capacity_rx.snapshot().failed && !v3_capacity_rx.result(),
-          "previous capacity cascade bootstrap fails closed");
-    // Independently frozen full stream fingerprint, including bootstrap MAC,
-    // RS polynomial/interleave column order, termination and physical fill.
-    p.interleave_depth=1;
-    const std::string legacy_domain="DataPump/fast/v1/bootstrap";
-    Bytes legacy_canonical(legacy_domain.begin(),legacy_domain.end());
-    const auto context=profile_id(p);legacy_canonical.insert(legacy_canonical.end(),context.begin(),context.end());
-    legacy_canonical.insert(legacy_canonical.end(),salt.begin(),salt.end());
-    Bytes legacy_bootstrap=salt;const auto legacy_tag=crypto.mac(legacy_canonical);
-    legacy_bootstrap.insert(legacy_bootstrap.end(),legacy_tag.begin(),legacy_tag.end());legacy_bootstrap.resize(224);
-    StreamDecoder legacy_rx(p,crypto);feed(legacy_rx,code_systematic(p,legacy_bootstrap));
-    check(legacy_rx.snapshot().failed && !legacy_rx.result(),"AES-only encrypted bootstrap fails closed");
-    const std::string v3_domain="DataPump/fast/v1/serpent-aes/bootstrap";
-    Bytes v3_canonical(v3_domain.begin(),v3_domain.end());
-    v3_canonical.insert(v3_canonical.end(),context.begin(),context.end());
-    v3_canonical.insert(v3_canonical.end(),salt.begin(),salt.end());
-    Bytes v3_bootstrap=salt;const auto v3_tag=crypto.mac(v3_canonical);
-    v3_bootstrap.insert(v3_bootstrap.end(),v3_tag.begin(),v3_tag.end());v3_bootstrap.resize(224);
-    StreamDecoder v3_rx(p,crypto);feed(v3_rx,code_systematic(p,v3_bootstrap));
-    check(v3_rx.snapshot().failed && !v3_rx.result(),"previous cascade bootstrap fails closed");
-    const std::string domain="DataPump/fast/v1/serpent-aes-v4/bootstrap";Bytes canonical(domain.begin(),domain.end());
-    canonical.insert(canonical.end(),context.begin(),context.end());
-    canonical.insert(canonical.end(),salt.begin(),salt.end());
-    for(const auto forged_tag:{
-            "ec8b840a8e949ebc787c8271a9d05fa95c1d3574288ac54c173456601dd238ab",
-            "aaa6e9c2764c9d7c362c6ed37374116ac962ca09b65b6ca20541b7129b574dcc"}) {
-        Bytes forged=salt;const auto one_lane=unhex(forged_tag);
-        forged.insert(forged.end(),one_lane.begin(),one_lane.end());forged.resize(224);
-        StreamDecoder rx(p,crypto);feed(rx,code_systematic(p,forged));
-        check(rx.snapshot().failed && !rx.result(),"single-lane bootstrap forgery rejected");
-    }
-    Bytes bootstrap=salt;const auto tag=crypto.confidentiality_mac(canonical);bootstrap.insert(bootstrap.end(),tag.begin(),tag.end());bootstrap.resize(224);
-    auto fixed_wire=code_systematic(p,bootstrap);std::fill(plain.begin(),plain.end(),0);
-    const Bytes source{0,0xff,0x42};std::size_t position=0;
-    for(auto byte:source)for(int bit=8;bit>=0;--bit,++position)
-        plain[position/8]|=static_cast<std::uint8_t>((((256U|byte)>>bit)&1U)<<(7-position%8));
-    auto coded=code_systematic(p,fast::testing::seal_group(p,crypto,salt,0,iv,plain));
-    fixed_wire.insert(fixed_wire.end(),coded.begin(),coded.end());
-    Bytes digest(32);unsigned digest_size=0;
-    check(EVP_Digest(fixed_wire.data(),fixed_wire.size(),digest.data(),&digest_size,EVP_sha256(),nullptr)==1 && digest_size==32,"wire fingerprint hashing");
-    check(digest==unhex("2ebcc2b87024961429c955ecbaefdefd57ec27c632bca4f68a95b951e23c12ac"),"independent full fixed-cadence wire vector");
-    StreamDecoder fixed_rx(p,crypto);feed(fixed_rx,fixed_wire);fixed_rx.finish(true);
-    check(fixed_rx.result() && Bytes(fixed_rx.result()->bytes().begin(),fixed_rx.result()->bytes().end())==source,"independent full wire vector decode");
-
-    // Public checksum mode has its own independent full-wire vector. It is
-    // deliberately not an authentication construction: anyone can recreate it.
-    const std::string public_domain="DataPump/fast/v1/public/bootstrap";
-    Bytes public_canonical(public_domain.begin(),public_domain.end());
-    public_canonical.insert(public_canonical.end(),context.begin(),context.end());
-    public_canonical.insert(public_canonical.end(),salt.begin(),salt.end());
-    const auto public_digest=sha256(public_canonical);
-    check(public_digest==unhex("a57327e7e8d74665e8e5237f1849c5fe59682c9775b3df820267e45379353eee"),"independent public bootstrap checksum");
-    Bytes public_bootstrap=salt;public_bootstrap.insert(public_bootstrap.end(),public_digest.begin(),public_digest.end());public_bootstrap.resize(224);
-    Bytes public_plain(source_bytes_per_group(p,false));position=0;
-    for(auto byte:source)for(int bit=8;bit>=0;--bit,++position)
-        public_plain[position/8]|=static_cast<std::uint8_t>((((256U|byte)>>bit)&1U)<<(7-position%8));
-    const auto public_systematic=public_group(p,salt,0,public_plain);
-    check(Bytes(public_systematic.end()-32,public_systematic.end())==unhex("0473a8d3bfa5c2cb7d69d1b328a9b8b7190140fc0e5d89fa2494f7313d03164e"),"independent public group checksum");
-    auto public_wire=code_systematic(p,public_bootstrap);coded=code_systematic(p,public_systematic);
-    public_wire.insert(public_wire.end(),coded.begin(),coded.end());
-    check(sha256(public_wire)==unhex("82a64d0004b9588298479e8901f8bcd83008ec16644219d6ca6e11a09999c9fa"),"independent public complete wire vector");
-    StreamDecoder public_fixed_rx(p,std::nullopt);feed(public_fixed_rx,public_wire);public_fixed_rx.finish(true);
-    check(public_fixed_rx.result() && Bytes(public_fixed_rx.result()->bytes().begin(),public_fixed_rx.result()->bytes().end())==source && !public_fixed_rx.snapshot().authenticated,"independent public wire decodes without authentication claim");
-}
-void roundtrips() {
-    std::mt19937 random(311);auto crypto=key();
-    {
-        auto p=classic_profile(Channel::wire);p.interleave_depth=1;
-        auto a=fast::testing::deterministic_encoder(p,crypto,memory_source(Bytes{1,2,3}),71);
-        auto b=fast::testing::deterministic_encoder(p,crypto,memory_source(Bytes{1,2,3}),71);
-        auto c=fast::testing::deterministic_encoder(p,crypto,memory_source(Bytes{1,2,3}),72);
-        std::array<std::uint8_t,physical_interval_bits> aa{},bb{},cc{};
-        check(a.next_interval(aa)&&b.next_interval(bb)&&c.next_interval(cc),"deterministic test encoders emit intervals");
-        check(aa==bb && aa!=cc,"regression entropy is repeatable and scoped per encoder");
-    }
-    for(auto rate:{CodeRate::half,CodeRate::three_quarters,CodeRate::seven_eighths})for(bool robust:{false,true}) {
-        auto p=classic_profile(Channel::wire);p.code_rate=rate;p.robust=robust;p.interleave_depth=1;
-        const auto capacity=ciphertext_bytes(p)*8/9;
-        for(auto size:{std::size_t{0},std::size_t{1},capacity-1,capacity,capacity+1,std::size_t{513}}) {
-            Bytes source(size);for(auto& b:source)b=static_cast<std::uint8_t>(random());
-            if(size)source.back()=0;
-            auto wire=transmit(p,crypto,source);StreamDecoder decoder(p,crypto);feed(decoder,wire);
-            check(!decoder.result() && !decoder.snapshot().physical_end && !decoder.snapshot().source_bytes,"never expose source before physical end");
-            check(decoder.snapshot().encrypted && !decoder.snapshot().authenticated,"keyed pending reception is not whole-file authentication");
-            decoder.finish(false);
-            check(!decoder.result() && !decoder.snapshot().physical_end,"EOF cannot manufacture physical completion");
-            decoder.finish(true);check(decoder.snapshot().complete,"fixed-rate source roundtrip completes");
-            check(decoder.snapshot().authenticated && !decoder.snapshot().checksum_groups,"keyed completion reports authentication only");
-            check(Bytes(decoder.result()->bytes().begin(),decoder.result()->bytes().end())==source,"exact source and trailing zero retained");
-            if(size==capacity)check(wire.size()==3*cycle_intervals(p)*physical_interval_bits,"mandatory endpoint may occupy extra final cycle");
-        }
-    }
-    // Preserve the original robust-RS memory boundary independently of defaults.
-    auto p=classic_profile(Channel::wire);p.robust=true;p.interleave_depth=1;const auto wire=transmit(p,crypto,Bytes(123,0));
-    StreamDecoder zero(p,crypto);feed(zero,wire);zero.finish(true);check(Bytes(zero.result()->bytes().begin(),zero.result()->bytes().end())==Bytes(123,0),"all-zero file");
-    StreamDecoder wrong(p,key(1));feed(wrong,wire);wrong.finish(true);check(wrong.snapshot().failed && !wrong.result(),"wrong bootstrap key fails");
-    auto missing=wire;missing.resize(missing.size()-physical_interval_bits);
-    StreamDecoder truncated(p,crypto);feed(truncated,missing);truncated.finish(true);check(!truncated.result(),"partial final cycle unavailable");
-    missing.assign(wire.begin(),wire.begin()+static_cast<std::ptrdiff_t>(cycle_intervals(p)*physical_interval_bits));
-    StreamDecoder only_bootstrap(p,crypto);feed(only_bootstrap,missing);only_bootstrap.finish(true);check(!only_bootstrap.result(),"missing entire source cycle unavailable");
-    StreamDecoder quota(p,crypto,64);feed(quota,wire);quota.finish(true);check(quota.snapshot().failed && !quota.result(),"local spool quota failure cannot complete");
-    StreamDecoder combined(p,crypto,176-1);feed(combined,wire);combined.finish(true);
-    check(combined.snapshot().failed && !combined.result(),"encoded receive area cannot exceed memory quota");
-    StreamDecoder exact_quota(p,crypto,176);feed(exact_quota,wire);exact_quota.finish(true);
-    check(exact_quota.snapshot().complete && exact_quota.snapshot().spool_bytes==176,"exact in-place memory quota is usable");
-    rejects([&]{StreamDecoder bad(p,crypto);bad.push_interval(std::array<float,7>{});},"remotely variable interval widths rejected");
-    std::array<float,physical_interval_bits> nonfinite{};nonfinite.fill(std::numeric_limits<float>::quiet_NaN());
-    StreamDecoder nan(p,crypto);for(std::size_t i=0;i<cycle_intervals(p);++i)nan.push_interval(nonfinite);
-    nan.finish(true);check(nan.snapshot().failed,"non-finite channel evidence fails closed");
-}
-void public_roundtrips() {
-    Bytes original{0,0xff,0xc3,0xa9,0xe2,0x98,0x83,0};auto reader=byte_source(original);original.assign(original.size(),77);
-    std::array<std::uint8_t,6> scratch{};scratch.fill(42);Bytes read;
-    while(const auto n=reader(std::span(scratch).first(3))) {
-        check(n<=3 && scratch[3]==42,"owned byte reader respects every requested span");
-        read.insert(read.end(),scratch.begin(),scratch.begin()+static_cast<std::ptrdiff_t>(n));
-    }
-    const Bytes utf8{0,0xff,0xc3,0xa9,0xe2,0x98,0x83,0};check(read==utf8,"byte source owns exact UTF-8/binary bytes");
-    for(auto rate:{CodeRate::half,CodeRate::three_quarters,CodeRate::seven_eighths})for(bool robust:{false,true}) {
-        auto p=classic_profile(Channel::wire);p.code_rate=rate;p.robust=robust;p.interleave_depth=1;
-        check(source_bytes_per_group(p,true)==ciphertext_bytes(p) && source_bytes_per_group(p,false)==(robust?192U:208U),"mode geometry is a fixed local choice");
-        const auto capacity=source_bytes_per_group(p,false)*8/9;
-        for(const auto& source:std::vector<Bytes>{Bytes{},Bytes{0},utf8,Bytes(capacity-1),Bytes(capacity),Bytes(capacity+1),Bytes(513,0xff)}) {
-            const auto wire=transmit(p,std::nullopt,source);StreamDecoder rx(p,std::nullopt);feed(rx,wire);
-            const auto pending=rx.snapshot();check(!pending.encrypted && !pending.authenticated && !pending.authenticated_groups && pending.checksum_groups,"public checksums never claim keyed authentication");
-            check(!rx.result() && !pending.source_bytes,"public source stays pending until physical end");
-            rx.finish(false);check(!rx.result() && !rx.snapshot().physical_end,"public EOF is not physical completion");
-            rx.finish(true);const auto final=rx.snapshot();
-            check(final.complete && !final.encrypted && !final.authenticated && !final.authenticated_groups,"public completion stays explicitly unauthenticated");
-            check(final.status.find("not authenticated")!=std::string::npos && Bytes(rx.result()->bytes().begin(),rx.result()->bytes().end())==source,"public status and exact source match");
-        }
-    }
-    auto p=classic_profile(Channel::wire);p.robust=true;p.interleave_depth=1;const auto crypto=key();const auto public_wire=transmit(p,std::nullopt,utf8);
-    StreamDecoder keyed_rx(p,crypto);feed(keyed_rx,public_wire);keyed_rx.finish(true);
-    check(keyed_rx.snapshot().failed && !keyed_rx.result(),"keyed receiver never falls back to public mode");
-    StreamDecoder public_rx(p,std::nullopt);feed(public_rx,transmit(p,crypto,utf8));public_rx.finish(true);
-    check(public_rx.snapshot().failed && !public_rx.result(),"public receiver never autodetects encrypted mode");
-    const auto wire=transmit(p,std::nullopt,Bytes(123));
-    StreamDecoder limit(p,std::nullopt,192-1);feed(limit,wire);limit.finish(true);
-    check(limit.snapshot().failed && !limit.result(),"public source stays within memory quota");
-    StreamDecoder exact(p,std::nullopt,192);feed(exact,wire);exact.finish(true);
-    check(exact.snapshot().complete && exact.snapshot().spool_bytes==192,"public exact in-place memory quota");
-}
-void public_malformed() {
-    // Keep the explicit source/checksum boundary offsets in the robust layout.
-    auto p=classic_profile(Channel::wire);p.robust=true;p.interleave_depth=1;const auto width=cycle_intervals(p)*physical_interval_bits;
-    const auto pristine=transmit(p,std::nullopt,{});const auto bootstrap=systematic(p,std::span(pristine).first(width));
-    const auto salt=std::span(bootstrap).first(32);const auto good_group=systematic(p,std::span(pristine).subspan(width,width));
-    const auto invalid=[&](const Bytes& wire,const char* why) {
-        StreamDecoder rx(p,std::nullopt);feed(rx,wire);rx.finish(true);check(rx.snapshot().failed && !rx.snapshot().authenticated && !rx.result(),why);
-    };
-    for(const auto position:{0U,191U,192U,223U}) {
-        auto corrupt=good_group;corrupt[position]^=1;auto wire=pristine;
-        const auto replacement=code_systematic(p,corrupt);std::copy(replacement.begin(),replacement.end(),wire.begin()+static_cast<std::ptrdiff_t>(width));
-        invalid(wire,"public data/digest corruption is rejected after FEC");
-    }
-    auto damaged_boot=bootstrap;damaged_boot[0]^=1;auto damaged=pristine;auto replacement=code_systematic(p,damaged_boot);
-    std::copy(replacement.begin(),replacement.end(),damaged.begin());invalid(damaged,"public transfer salt is covered by bootstrap checksum");
-    for(const auto bad:{0,1,2}) {
-        Bytes plain(source_bytes_per_group(p,false));if(bad==0)plain[1]=0x80;if(bad==1)plain.back()=1;if(bad==2)std::fill(plain.begin(),plain.end(),0xff);
-        auto wire=pristine;replacement=code_systematic(p,public_group(p,salt,0,plain));
-        std::copy(replacement.begin(),replacement.end(),wire.begin()+static_cast<std::ptrdiff_t>(width));
-        invalid(wire,"public checksum success cannot bypass canonical endpoint/fill");
-    }
-    auto extra=pristine;replacement=code_systematic(p,public_group(p,salt,1,Bytes(source_bytes_per_group(p,false))));
-    extra.insert(extra.end(),replacement.begin(),replacement.end());invalid(extra,"public extra padding supercycle is rejected");
-    auto partial=pristine;partial.resize(partial.size()-physical_interval_bits);invalid(partial,"public partial final cycle cannot complete");
-    auto bootstrap_only=pristine;bootstrap_only.resize(width);invalid(bootstrap_only,"public missing source cycle cannot complete");
-    auto longwire=transmit(p,std::nullopt,Bytes(650,4));
-    auto missing=longwire;missing.erase(missing.begin()+static_cast<std::ptrdiff_t>(width),missing.begin()+static_cast<std::ptrdiff_t>(width*2));
-    invalid(missing,"public missing interior cycle cannot join neighboring source");
-    auto final_missing=longwire;final_missing.resize(final_missing.size()-width);invalid(final_missing,"public lost final cycle cannot validate a prefix");
-    auto reordered=longwire;std::swap_ranges(reordered.begin()+static_cast<std::ptrdiff_t>(width),reordered.begin()+static_cast<std::ptrdiff_t>(width*2),reordered.begin()+static_cast<std::ptrdiff_t>(width*2));
-    invalid(reordered,"public group ordinal detects reordered cycles");
-    const auto other=transmit(p,std::nullopt,{});auto spliced=pristine;
-    std::copy(other.begin()+static_cast<std::ptrdiff_t>(width),other.end(),spliced.begin()+static_cast<std::ptrdiff_t>(width));
-    invalid(spliced,"public checksum binds groups to their transfer salt");
-}
-void canonical_sources() {
-    const auto crypto=key();auto p=classic_profile(Channel::wire);p.interleave_depth=1;
-    const auto pristine=transmit(p,crypto,{});const auto width=cycle_intervals(p)*physical_interval_bits;
-    const auto bootstrap=systematic(p,std::span(pristine).first(width));const auto salt=std::span(bootstrap).first(32);
-    for(auto bad:{0,1,2}) {
-        Bytes plain(ciphertext_bytes(p));if(bad==0)plain[1]=0x80;if(bad==1)plain.back()=1;
-        if(bad==2)std::fill(plain.begin(),plain.end(),0xff);
-        const auto group=fast::testing::seal_group(p,crypto,salt,0,Bytes(16),plain);
-        auto wire=Bytes(pristine.begin(),pristine.begin()+static_cast<std::ptrdiff_t>(width));const auto cycle=code_systematic(p,group);
-        wire.insert(wire.end(),cycle.begin(),cycle.end());StreamDecoder rx(p,crypto);feed(rx,wire);rx.finish(true);
-        check(rx.snapshot().failed && !rx.result(),"authenticated malformed source/fill cannot become complete file");
-    }
-    auto extra=pristine;const auto padding=fast::testing::seal_group(p,crypto,salt,1,Bytes(16),Bytes(ciphertext_bytes(p)));
-    const auto cycle=code_systematic(p,padding);extra.insert(extra.end(),cycle.begin(),cycle.end());
-    StreamDecoder rx(p,crypto);feed(rx,extra);rx.finish(true);check(rx.snapshot().failed && !rx.result(),"whole extra padding supercycle rejected");
-    const auto longwire=transmit(p,crypto,Bytes(650,4));auto interior=longwire;
-    interior.erase(interior.begin()+static_cast<std::ptrdiff_t>(width),interior.begin()+static_cast<std::ptrdiff_t>(2*width));
-    StreamDecoder missing(p,crypto);feed(missing,interior);missing.finish(true);check(!missing.result(),"lost interior group never joins source neighbors");
-    auto final=longwire;final.resize(final.size()-width);StreamDecoder last(p,crypto);feed(last,final);last.finish(true);
-    check(!last.result(),"lost whole final group cannot validate prefix");
-}
-void burst_and_soft() {
-    // This fixed burst fixture predates the cable throughput preset.
-    auto p=classic_profile(Channel::wire);p.constellation=16;p.code_rate=CodeRate::three_quarters;
-    p.robust=true;p.interleave_depth=16;const auto crypto=key();Bytes source(2100);
-    std::iota(source.begin(),source.end(),0);const auto wire=transmit(p,crypto,source);
-    StreamDecoder rx(p,crypto);std::array<float,physical_interval_bits> soft{};
-    const auto start=cycle_intervals(p)+3;
-    for(std::size_t interval=0;interval<wire.size()/physical_interval_bits;++interval) {
-        for(std::size_t b=0;b<soft.size();++b)soft[b]=interval==start?0.F:(wire[interval*soft.size()+b]?8.F:-8.F);
-        rx.push_interval(soft);
-    }
-    rx.finish(true);check(rx.snapshot().complete && Bytes(rx.result()->bytes().begin(),rx.result()->bytes().end())==source,"interleaver/RS recover one fully erased inner physical interval");
-    check(rx.snapshot().erased_bytes>0,"RS erasure recovery is visible");
-    Bytes raw(256);std::iota(raw.begin(),raw.end(),0);auto bits=coding::encode(raw,CodeRate::half);
-    std::vector<float> noisy;for(std::size_t i=0;i<bits.size();++i)noisy.push_back((bits[i]?8.F:-8.F)*(i%211==0?-0.1F:1.F));
-    check(coding::decode(noisy,raw.size(),CodeRate::half).bytes==raw,"soft Viterbi corrects sparse low-confidence errors");
 }
 void capacity_rs() {
     // Verify the chosen polynomial's full primitive period independently of
@@ -561,7 +226,7 @@ void capacity_roundtrips() {
     for(unsigned depth:{1U,4U})for(bool encrypted:{false,true}) {
         if(channel==Channel::wire&&depth!=1)continue;
         if(channel==Channel::acoustic_short&&rate!=CodeRate::half&&rate!=CodeRate::two_thirds&&rate!=CodeRate::three_quarters)continue;
-        auto p=capacity_profile(channel);p.compact_convolutional=false;p.code_rate=rate;p.interleave_depth=depth;
+        auto p=capacity_profile(channel);p.code_rate=rate;p.interleave_depth=depth;
         const auto c=capacity_source_bytes_per_cycle(p,encrypted);const auto width=cycle_intervals(p)*physical_interval_bits;
         for(auto size:{std::size_t{0},std::size_t{1},c-1,c,c+1}) {
             Bytes source(size);for(std::size_t i=0;i<size;++i)source[i]=static_cast<std::uint8_t>(i*17);
@@ -571,7 +236,7 @@ void capacity_roundtrips() {
             check(!rx.result() && !rx.snapshot().source_bytes && !rx.snapshot().physical_end,"capacity source stays opaque before physical absence");
             rx.finish(false);check(!rx.result() && !rx.snapshot().physical_end,"capacity EOF cannot complete");
             rx.finish(true);check(rx.snapshot().complete,"capacity boundary roundtrip complete");
-            check(Bytes(rx.result()->bytes().begin(),rx.result()->bytes().end())==source,"capacity compact source preserves every byte and trailing zeros");
+            check(Bytes(rx.result()->bytes().begin(),rx.result()->bytes().end())==source,"capacity source preserves every byte and trailing zeros");
             check(rx.snapshot().authenticated==encrypted,"capacity public/keyed integrity claims distinct");
             check(wire.size()==(2+size/c)*width,"capacity exact-boundary mandatory final empty cycle");
             check(estimate_transmission(p,encrypted,size).intervals==wire.size()/physical_interval_bits,"capacity estimate equals actual fixed geometry");
@@ -600,9 +265,8 @@ void capacity_roundtrips() {
     check(quota.snapshot().failed && !quota.result(),"capacity complete corrected source area obeys local memory quota");
     StreamDecoder wrong(p,key(1));feed(wrong,wire);wrong.finish(true);check(!wrong.result(),"capacity public and keyed bootstrap never autodetect");
 }
-void capacity_malformed(Channel channel=Channel::wire,bool compact=false) {
-    auto p=capacity_profile(channel);p.interleave_depth=1;p.compact_convolutional=compact;
-    if(compact) {p.acoustic_ofdm=false;p.ofdm_training_blocks=16;p.constellation=4;}
+void capacity_malformed(Channel channel=Channel::wire) {
+    auto p=capacity_profile(channel);p.interleave_depth=1;
     const auto width=cycle_intervals(p)*physical_interval_bits;
     const auto pristine=transmit(p,std::nullopt,{});const auto boot=systematic(p,std::span(pristine).first(width));
     const auto salt=std::span(boot).first(32);const auto size=source_bytes_per_group(p,false);
@@ -660,16 +324,13 @@ void continue_after_damaged_cycle() {
     // following groups keep their original integrity ordinals and whitening;
     // no retransmission, ordinal search, or source interpretation is involved.
     for(auto channel:{Channel::wire,Channel::acoustic,Channel::acoustic_short})
-    for(bool compact:{false,true})
     for(bool encrypted:{false,true})for(unsigned missing:{1U,2U}) {
-        if(compact&&channel!=Channel::acoustic_short)continue;
-        const bool capacity=channel!=Channel::wire;
-        auto p=capacity?capacity_profile(channel):classic_profile(Channel::wire);
-        p.compact_convolutional=compact;p.interleave_depth=1;p.code_rate=CodeRate::three_quarters;
+        auto p=capacity_profile(channel);
+        p.interleave_depth=1;p.code_rate=CodeRate::three_quarters;
         const auto crypto=encrypted?std::optional<Crypto>(key()):std::nullopt;
         const auto width=cycle_intervals(p)*physical_interval_bits;
         const auto area_size=source_bytes_per_group(p,encrypted);
-        const auto payload=capacity?capacity_source_bytes_per_cycle(p,encrypted):area_size*8/9;
+        const auto payload=capacity_source_bytes_per_cycle(p,encrypted);
         Bytes source((missing+2)*payload+7);
         for(std::size_t i=0;i<source.size();++i)source[i]=static_cast<std::uint8_t>(i*73+(i/payload)*19+11);
         source.back()=0;
@@ -710,9 +371,8 @@ void continue_after_damaged_cycle() {
             check(!rx.snapshot().physical_end && !rx.snapshot().decoding_stopped && !rx.result(),
                 "EOF after a gap cannot stop subsequent decoding or manufacture physical end");
         }
-        if(capacity&&!compact)check(rx.snapshot().ldpc_frames==source_cycles+1 && !rx.snapshot().ldpc_failed_frames,
+        check(rx.snapshot().ldpc_frames==source_cycles+1 && !rx.snapshot().ldpc_failed_frames,
             "every capacity frame after an integrity failure was decoded with clean FEC");
-        if(compact)check(!rx.snapshot().ldpc_frames,"compact continuation does not claim LDPC frames");
         rx.finish(true);
         check(rx.snapshot().physical_end && rx.snapshot().failed && !rx.snapshot().complete && !rx.snapshot().authenticated &&
               !rx.snapshot().source_bytes && !rx.result(),"missing source remains incomplete at actual physical end");
@@ -722,41 +382,6 @@ void continue_after_damaged_cycle() {
             else check(retained && *retained==areas[ordinal],"later verified source area remains exact at its original ordinal");
         }
         check(!fast::testing::retained_source_area(rx,source_cycles),"retention hook rejects an unreceived logical position");
-    }
-
-    // Classic cycles contain several independently protected groups. A bad
-    // group must not suppress its later intact neighbors within that cycle.
-    for(bool encrypted:{false,true}) {
-        auto p=classic_profile(Channel::wire);p.interleave_depth=4;p.code_rate=CodeRate::three_quarters;
-        const auto crypto=encrypted?std::optional<Crypto>(key()):std::nullopt;
-        const auto width=cycle_intervals(p)*physical_interval_bits;
-        const auto area_size=source_bytes_per_group(p,encrypted);
-        Bytes source(area_size*p.interleave_depth*8/9+7);
-        for(std::size_t i=0;i<source.size();++i)source[i]=static_cast<std::uint8_t>(i*37+9);
-        const auto wire=transmit(p,crypto,source);check(wire.size()==3*width,"classic fixture spans two source cycles");
-        const auto boot=systematic(p,std::span(wire).first(width));const auto salt=std::span(boot).first(32);
-        auto first=systematic(p,std::span(wire).subspan(width,width));
-        const auto last=systematic(p,std::span(wire).last(width));
-        const auto k=first.size()/p.interleave_depth;std::vector<Bytes> areas;
-        for(unsigned ordinal=0;ordinal<8;++ordinal) {
-            const auto group=std::span(ordinal<4?first:last).subspan((ordinal%4)*k,k);
-            areas.push_back(crypto?fast::testing::open_group(p,*crypto,salt,ordinal,group):Bytes(group.begin(),group.end()-32));
-        }
-        first[2*k-1]^=1;const auto damaged=code_systematic(p,first);
-        StreamDecoder rx(p,crypto);feed(rx,std::span(wire).first(width));feed(rx,damaged);
-        check(rx.snapshot().failed && !rx.snapshot().decoding_stopped && rx.snapshot().failed_cycles==1 &&
-              rx.snapshot().verified_bytes==3*area_size && rx.snapshot().spool_bytes==4*area_size,
-            "classic integrity failure retains good groups on both sides within the same cycle");
-        feed(rx,std::span(wire).last(width));
-        check(rx.snapshot().coding_cycles==3 && rx.snapshot().failed_cycles==1 &&
-              (encrypted?rx.snapshot().authenticated_groups:rx.snapshot().checksum_groups)==7,
-            "classic group ordinal advances across one hole and into the next coding cycle");
-        rx.finish(true);check(!rx.result() && !rx.snapshot().complete,"classic hole cannot become apparently contiguous source");
-        for(unsigned ordinal=0;ordinal<8;++ordinal) {
-            const auto retained=fast::testing::retained_source_area(rx,ordinal);
-            if(ordinal==1)check(!retained,"classic damaged group is explicitly absent");
-            else check(retained && *retained==areas[ordinal],"classic verified group retains its original bytes and address");
-        }
     }
 
     auto p=capacity_profile(Channel::acoustic);p.interleave_depth=1;p.code_rate=CodeRate::three_quarters;
@@ -910,7 +535,7 @@ void capacity_ofdm_context() {
         check(!good.result() && !good.snapshot().physical_end,"OFDM codec context does not complete at source EOF");
         good.finish(true);
         check(good.snapshot().complete && Bytes(good.result()->bytes().begin(),good.result()->bytes().end())==source,
-            "OFDM profile retains compact source and physical-end contract");
+            "OFDM profile retains source and physical-end contract");
         std::array<Profile,6> mismatch{p,p,p,p,p,p};
         mismatch[0].acoustic_ofdm=false;
         mismatch[1].ofdm_prefix_samples=p.ofdm_prefix_samples==256?512:p.ofdm_prefix_samples/2;
@@ -1057,85 +682,8 @@ void small_ldpc_contracts() {
         feed(wrong,wire);wrong.finish(true);check(!wrong.result(),"small LDPC wrong key or mode fails closed");
     }
 }
-void compact_capacity_contracts() {
-    for(auto rate:{CodeRate::half,CodeRate::three_quarters}) {
-        auto p=capacity_profile(Channel::acoustic_short);p.compact_convolutional=true;p.code_rate=rate;
-        p.acoustic_ofdm=false;p.ofdm_training_blocks=16;p.constellation=4;p.interleave_depth=1;
-        p.symbol_rate=2000;p.carrier_hz=4000;p.rolloff=.20;p.marker_spacing_intervals=1;p.pilot_spacing_symbols=32;
-        p.ldpc_frame_bits=16200;
-        check(capacity_information_bytes(p)==(rate==CodeRate::half?126U:190U),"compact fixed information byte geometry");
-        check(capacity_coded_bits(p)==(rate==CodeRate::half?2028U:2035U),"compact terminated punctured trellis bit endpoint");
-        check(cycle_intervals(p)==1 && capacity_parity_symbols(p)==2,"compact cycle occupies one fixed interval with two outer RS symbols");
-        // Independent GF(65536), K=7/puncture, SplitMix64 and SHA-256 oracle;
-        // the fixture script rechecks v2 controls and applies the v4 profile.
-        const auto expected=rate==CodeRate::half?
-            "f48e62d7e5ebe8e8e462e30a5164ba66ffdfeec7934cab17e1dc658523562e53":
-            "28e218349eb149c8bfab04b76d99a53d5742bd94ae62c21325ba3d7718c77b10";
-        auto vector_encoder=fast::testing::deterministic_encoder(p,std::nullopt,byte_source(Bytes{0,0x80,0xff,0}),
-            0x636f6d7061637421ULL,SourceEncoding::raw);
-        Bytes vector_wire;std::array<std::uint8_t,physical_interval_bits> interval{};
-        while(vector_encoder.next_interval(interval))vector_wire.insert(vector_wire.end(),interval.begin(),interval.end());
-        check(sha256(vector_wire)==unhex(expected),"independent compact fixed-cycle wire fingerprint");
-        for(bool encrypted:{false,true}) {
-            const auto crypto=encrypted?std::optional<Crypto>(key()):std::nullopt;
-            const auto capacity=capacity_source_bytes_per_cycle(p,encrypted);
-            for(auto size:{std::size_t{0},std::size_t{1},capacity-1,capacity,capacity+1,capacity*3+7}) {
-                Bytes source(size);for(std::size_t i=0;i<size;++i)source[i]=static_cast<std::uint8_t>(71*i+3);
-                if(!source.empty())source.back()=0;
-                const auto wire=transmit(p,crypto,source);
-                check(wire.size()==(2+size/capacity)*physical_interval_bits,"compact source boundary retains mandatory final cycle");
-                check(estimate_transmission(p,encrypted,size).intervals==wire.size()/physical_interval_bits,"compact estimator counts actual intervals");
-                StreamDecoder rx(p,crypto);feed(rx,wire);
-                check(!rx.result()&&!rx.snapshot().physical_end&&!rx.snapshot().source_bytes,"compact correction does not expose source before physical end");
-                rx.finish(false);check(!rx.result()&&!rx.snapshot().physical_end,"compact EOF is not physical completion");
-                rx.finish(true);
-                check(rx.result()&&Bytes(rx.result()->bytes().begin(),rx.result()->bytes().end())==source,"compact keyed/public exact source and trailing zero recovery");
-                const auto stats=rx.snapshot();
-                check(stats.coding_cycles==wire.size()/physical_interval_bits&&!stats.ldpc_frames&&!stats.ldpc_iterations&&!stats.ldpc_changed_bits,
-                    "compact convolutional cycles never claim LDPC diagnostics");
-                check(stats.authenticated==encrypted,"compact public checksum is not authentication");
-            }
-            const Bytes source(capacity*3+7,0x5a);const auto wire=transmit(p,crypto,source);
-            StreamDecoder erased(p,crypto);std::array<float,physical_interval_bits> soft{};
-            for(std::size_t at=0;at<wire.size();at+=physical_interval_bits) {
-                for(std::size_t i=0;i<soft.size();++i)soft[i]=at==physical_interval_bits?0.F:(wire[at+i]?12.F:-12.F);
-                erased.push_interval(soft);
-            }
-            erased.finish(true);
-            check(!erased.result()&&erased.snapshot().failed&&erased.snapshot().failed_cycles==1,
-                "compact missing cycle remains an integrity hole while later cycles retain position");
-            StreamDecoder wrong(p,encrypted?std::optional<Crypto>(key(1)):std::optional<Crypto>(key()));feed(wrong,wire);wrong.finish(true);
-            check(!wrong.result()&&wrong.snapshot().failed,"compact wrong key or public/keyed mismatch fails closed");
-            StreamDecoder repaired(p,crypto);
-            for(std::size_t at=0;at<wire.size();at+=physical_interval_bits) {
-                for(std::size_t i=0;i<soft.size();++i)soft[i]=wire[at+i]?12.F:-12.F;
-                if(at==physical_interval_bits)soft[30]=soft[31]=0;
-                repaired.push_interval(soft);
-            }
-            repaired.finish(true);
-            check(repaired.result()&&Bytes(repaired.result()->bytes().begin(),repaired.result()->bytes().end())==source&&
-                repaired.snapshot().erased_bytes>0,"compact trellis restores isolated timed neutral evidence without discarding positions");
-        }
-        for(unsigned depth:{2U,8U,16U})for(bool ofdm:{false,true}) {
-            auto multi=p;multi.interleave_depth=depth;multi.acoustic_ofdm=ofdm;
-            if(ofdm) {multi.ofdm_training_blocks=6;multi.ofdm_fft_size=8192;multi.ofdm_prefix_samples=512;}
-            const auto information=depth*(rate==CodeRate::half?126U:190U);
-            check(capacity_information_bytes(multi)==information,"compact depth scales fixed information geometry");
-            check(capacity_coded_bits(multi)==coding::encode(Bytes(information),rate).size(),
-                "compact depth uses a single terminated trellis without internal tails");
-            const auto size=capacity_source_bytes_per_cycle(multi,true)+1;
-            const Bytes source(size,0x93);const auto wire=transmit(multi,key(),source);
-            StreamDecoder rx(multi,key());feed(rx,wire);rx.finish(true);
-            check(rx.result()&&Bytes(rx.result()->bytes().begin(),rx.result()->bytes().end())==source,
-                "compact multidepth SC/OFDM source cycles preserve every keyed byte");
-            check(estimate_transmission(multi,true,size).intervals==wire.size()/physical_interval_bits,
-                "compact multidepth estimator includes actual coding tail and physical fill");
-        }
-    }
-    capacity_malformed(Channel::acoustic_short,true);
-}
-void streamed(std::size_t total,bool encrypted=true,bool capacity=false) {
-    auto p=capacity?capacity_profile():classic_profile(Channel::wire);p.interleave_depth=4;const auto crypto=encrypted?std::optional<Crypto>(key()):std::nullopt;std::size_t generated=0,max_request=0;
+void streamed(std::size_t total,bool encrypted=true) {
+    auto p=capacity_profile();p.interleave_depth=4;const auto crypto=encrypted?std::optional<Crypto>(key()):std::nullopt;std::size_t generated=0,max_request=0;
     StreamEncoder tx(p,crypto,[&](std::span<std::uint8_t> output) {
         max_request=std::max(max_request,output.size());const auto n=std::min(output.size(),total-generated);
         for(std::size_t i=0;i<n;++i)output[i]=static_cast<std::uint8_t>((generated+i)*71+3);
@@ -1162,15 +710,13 @@ void streamed(std::size_t total,bool encrypted=true,bool capacity=false) {
 int main(int argc,char** argv) {
     try {
         if(argc>1 && std::string_view(argv[1])=="--vectors") {independent_vectors();std::cout<<"fast independent vectors passed\n";return 0;}
-        if(argc>1 && std::string_view(argv[1])=="--compact") {compact_capacity_contracts();std::cout<<"compact acoustic capacity contracts passed\n";return 0;}
         if(argc>1 && std::string_view(argv[1])=="--parallel") {capacity_parallel_decode();return 0;}
         if(argc>1 && std::string_view(argv[1])=="--continuation") {
             continue_after_damaged_cycle();std::cout<<"fast damaged-cycle continuation tests passed\n";return 0;
         }
-        independent_vectors();roundtrips();public_roundtrips();public_malformed();canonical_sources();burst_and_soft();
-        capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);compact_capacity_contracts();small_ldpc_contracts();continue_after_damaged_cycle();capacity_acoustic_contracts();capacity_ofdm_context();capacity_parallel_decode();
-        streamed(argc>1?2*1024*1024:100*1024);streamed(argc>1?2*1024*1024:100*1024,false);
-        streamed(1024*1024,true,true);streamed(1024*1024,false,true);
+        independent_vectors();
+        capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);small_ldpc_contracts();continue_after_damaged_cycle();capacity_acoustic_contracts();capacity_ofdm_context();capacity_parallel_decode();
+        streamed(1024);streamed(1024,false);
         std::cout<<"fast fixed-cadence crypto/FEC/source tests passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

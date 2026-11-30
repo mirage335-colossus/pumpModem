@@ -1,7 +1,9 @@
 #pragma once
 
-#include "ssb_channel_model.hpp"
+#include "ssb_acquisition.hpp"
+#include "single_carrier_waveform.hpp"
 #include <array>
+#include <optional>
 
 namespace datapump::fast::detail {
 

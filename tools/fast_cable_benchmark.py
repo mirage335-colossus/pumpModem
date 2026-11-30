@@ -4,10 +4,10 @@
 Examples (decimal bytes; a plan never opens an audio device):
   python3 tools/fast_cable_benchmark.py --sizes 4096 --trials 1
   python3 tools/fast_cable_benchmark.py --live --output /tmp/cable-screen \
-      --sizes 4096 --trials 1 --candidate 256:7/8:high-rate:64
+      --sizes 4096 --trials 1 --candidate 256:8/9:4
   python3 tools/fast_cable_benchmark.py --live --output /tmp/cable-long \
       --sizes 100000 5000000 50000000 --trials 14 \
-      --candidate 256:7/8:high-rate:64
+      --candidate 256:8/9:4
 
 The tool uses the existing public/checksum-protected CLI. No simulation or WAV
 fallback is allowed. Source fixtures are deterministic; production bootstrap
@@ -33,39 +33,37 @@ import time
 
 
 DEFAULT_CANDIDATES = (
-    "16:3/4:robust:16", "64:3/4:robust:16", "256:3/4:robust:16",
-    "256:7/8:robust:16", "256:7/8:high-rate:16", "256:7/8:high-rate:64",
-    "256:7/8:high-rate:62",
+    "16:3/4:4", "64:3/4:4", "256:3/4:4", "256:8/9:4", "1024:8/9:4",
 )
 
 
 @dataclass(frozen=True)
 class Candidate:
-    apsk: int
+    qam: int
     code_rate: str
-    rs: str
     interleave: int
 
     @property
     def name(self):
-        return f"apsk{self.apsk}-r{self.code_rate.replace('/', '_')}-{self.rs}-d{self.interleave}"
+        return f"qam{self.qam}-r{self.code_rate.replace('/', '_')}-d{self.interleave}"
 
     def options(self):
-        return ["--apsk", str(self.apsk), "--code-rate", self.code_rate,
-                "--rs", self.rs, "--interleave", str(self.interleave)]
+        return ["--qam", str(self.qam), "--code-rate", self.code_rate,
+                "--interleave", str(self.interleave)]
 
 
 def parse_candidate(text):
     try:
-        apsk, rate, rs, depth = text.split(":")
-        value = Candidate(int(apsk), rate, rs, int(depth))
-        if (value.apsk not in (4, 16, 64, 256) or rate not in ("1/2", "3/4", "7/8")
-                or rs not in ("robust", "high-rate") or not 1 <= value.interleave <= 64):
+        qam, rate, depth = text.split(":")
+        value = Candidate(int(qam), rate, int(depth))
+        if (value.qam not in (4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304)
+                or rate not in ("1/2", "2/3", "3/4", "7/9", "8/9", "9/10")
+                or not 1 <= value.interleave <= 16):
             raise ValueError()
         return value
     except ValueError as error:
         raise argparse.ArgumentTypeError(
-            "candidate must be APSK:RATE:RS:DEPTH, e.g. 256:7/8:high-rate:64") from error
+            "candidate must be QAM:RATE:DEPTH, e.g. 256:8/9:4") from error
 
 
 def bounded_integer(minimum, maximum):
@@ -90,16 +88,17 @@ def finite_positive(text):
     return result
 
 
-def airtime(info, candidate, source_bytes):
-    """Current wire geometry, independently cross-checkable with TX result."""
-    capacity = candidate.interleave * info["source_bytes_per_group"] * 8
-    cycles = 1 + (9 * (source_bytes + 1) + capacity - 1) // capacity
-    intervals = cycles * info["cycle_intervals"]
-    symbols = 128 + intervals * info["interval_symbols"] - 1 + 16
-    samples = math.floor(symbols * info["sample_rate"] / info["symbol_rate"]) + 1
-    samples += info["sample_rate"] * 25 // 4
-    return {"intervals": intervals, "seconds": samples / info["sample_rate"],
-            "source_bps": 8 * source_bytes * info["sample_rate"] / samples}
+def encoded_attachment_bound(source_bytes):
+    """Conservative bound for the fixed attachment envelope and streaming XZ."""
+    attachment_prefix_limit = len("#ATTACHMENT### ") + 255 + len(" #ATTACHMENT### ")
+    content_bytes = source_bytes + attachment_prefix_limit
+    return content_bytes + 6 * (content_bytes // 1024 + 1) + 128
+
+
+def airtime(info, source_bytes):
+    """Read the production estimator's fixed-capacity geometry and timing."""
+    return {"intervals": info["estimated_intervals"], "seconds": info["estimated_seconds"],
+            "source_bps": 8 * source_bytes / info["estimated_seconds"]}
 
 
 def routing_options(args):
@@ -198,7 +197,7 @@ def run_trial(args, candidate, size, trial, info, source, source_hash):
     directory = args.output / f"{candidate.name}-bytes{size}-trial{trial:04d}"
     directory.mkdir()
     received = directory / "received.bin"
-    estimate = airtime(info, candidate, size)
+    estimate = airtime(info, size)
     deadline_seconds = args.startup_seconds + estimate["seconds"] * args.timeout_factor + args.timeout_margin
     common = ["--profile", "wire", "--no-encryption", *candidate.options(),
               "--sample-rate", str(args.sample_rate), "--json", *routing_options(args)]
@@ -207,6 +206,7 @@ def run_trial(args, candidate, size, trial, info, source, source_hash):
     tx_command = [str(args.pump), "fast-tx", *common, "--device", args.output_device,
                   "--input", str(source), "--seconds", str(math.ceil(deadline_seconds))]
     record = {"candidate": candidate.name, **asdict(candidate), "source_bytes": size,
+              "encoded_bytes_upper_bound": info["estimate_bytes_input"],
               "trial": trial, "source_sha256": source_hash, "estimated_seconds": estimate["seconds"],
               "expected_intervals": estimate["intervals"], "started_utc": datetime.now(timezone.utc).isoformat(),
               "rx_command": rx_command, "tx_command": tx_command,
@@ -273,8 +273,11 @@ def run_trial(args, candidate, size, trial, info, source, source_hash):
     record["rx"] = load_report(directory / "rx.stdout.json")
     record["tx"] = load_report(directory / "tx.stdout.json")
     reported_estimate = record["tx"].get("estimated_seconds")
-    record["airtime_estimate_matches_cli"] = (math.isclose(reported_estimate, estimate["seconds"], rel_tol=1e-5, abs_tol=1e-4)
-                                               if isinstance(reported_estimate, (int, float)) else None)
+    reported_intervals = record["tx"].get("intervals")
+    record["airtime_estimate_covers_cli"] = (
+        isinstance(reported_estimate, (int, float)) and isinstance(reported_intervals, int)
+        and reported_estimate <= estimate["seconds"] + 1e-4
+        and reported_intervals <= estimate["intervals"])
     record["rx_stderr"] = (directory / "rx.stderr.txt").read_text(errors="replace")
     record["tx_stderr"] = (directory / "tx.stderr.txt").read_text(errors="replace")
     record["received_bytes"] = received.stat().st_size if received.exists() else None
@@ -282,7 +285,7 @@ def run_trial(args, candidate, size, trial, info, source, source_hash):
     record["exact"] = (record["received_bytes"] == size and record["received_sha256"] == source_hash
                        and record["rx"].get("complete") is True and record["rx"].get("physical_complete") is True
                        and record["rx_returncode"] == 0 and record["tx_returncode"] == 0 and not record["timeout"]
-                       and not record["premature_receive_completion"] and record["airtime_estimate_matches_cli"] is True)
+                       and not record["premature_receive_completion"] and record["airtime_estimate_covers_cli"] is True)
     duration = record["receive_delivery_seconds"]
     record["verified_goodput_bps"] = 8 * size / duration if record["exact"] and duration and duration > 0 else 0.0
     if received.exists() and not args.keep_received:
@@ -323,6 +326,18 @@ def write_summary(args, records, candidates):
         writer.writerows(summary)
 
 
+def query_info(pump, candidate, sample_rate, estimate_bytes=None, routing=()):
+    command = [str(pump), "fast-info", "--profile", "wire", "--no-encryption",
+               *candidate.options(), "--sample-rate", str(sample_rate), *routing]
+    if estimate_bytes is not None:
+        command.extend(("--estimate-bytes", str(estimate_bytes)))
+    process = subprocess.run(command, capture_output=True, text=True, timeout=15, check=True)
+    info = json.loads(process.stdout)
+    if estimate_bytes is not None:
+        info["estimate_bytes_input"] = estimate_bytes
+    return info
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--pump", type=Path, default=Path(__file__).resolve().parents[1] / "build/pump")
@@ -330,7 +345,7 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, help="new directory for live trial artifacts; must not already exist")
     parser.add_argument("--sizes", type=bounded_integer(1, 100000000), nargs="+", default=[100000, 5000000, 50000000], help="source sizes in decimal bytes")
     parser.add_argument("--trials", type=bounded_integer(1, 1000), default=1)
-    parser.add_argument("--candidate", type=parse_candidate, action="append", help="repeatable APSK:RATE:RS:DEPTH")
+    parser.add_argument("--candidate", type=parse_candidate, action="append", help="repeatable QAM:RATE:DEPTH")
     parser.add_argument("--sample-rate", type=bounded_integer(44100, 192000), default=48000)
     parser.add_argument("--input-device", default="default")
     parser.add_argument("--output-device", default="default")
@@ -352,14 +367,14 @@ def main(argv=None):
     information = {}
     plan = []
     for candidate in candidates:
-        process = subprocess.run([str(args.pump), "fast-info", "--profile", "wire", "--no-encryption",
-                                  *candidate.options(), "--sample-rate", str(args.sample_rate), *routing_options(args)],
-                                 capture_output=True, text=True, timeout=15, check=True)
-        info = json.loads(process.stdout)
+        info = query_info(args.pump, candidate, args.sample_rate, routing=routing_options(args))
         information[candidate.name] = info
         for size in args.sizes:
+            estimate_info = query_info(args.pump, candidate, args.sample_rate,
+                                       encoded_attachment_bound(size), routing_options(args))
             plan.append({"candidate": candidate.name, "source_bytes": size, "trials": args.trials,
-                         **airtime(info, candidate, size)})
+                         "encoded_bytes_upper_bound": estimate_info["estimate_bytes_input"],
+                         **airtime(estimate_info, size)})
     metadata = {"mode": "live" if args.live else "plan", "pump": str(args.pump),
                 "pump_sha256": hash_file(args.pump), "input_device": args.input_device,
                 "output_device": args.output_device, "explicit_stereo": args.stereo,
@@ -384,7 +399,9 @@ def main(argv=None):
             try:
                 for candidate in order:
                     print(f"Live trial {trial}/{args.trials}: {candidate.name}, {size} bytes", file=sys.stderr, flush=True)
-                    record = run_trial(args, candidate, size, trial, information[candidate.name], source, source_hash)
+                    estimate_info = query_info(args.pump, candidate, args.sample_rate,
+                                               encoded_attachment_bound(size), routing_options(args))
+                    record = run_trial(args, candidate, size, trial, estimate_info, source, source_hash)
                     records.append(record)
                     with (args.output / "trials.jsonl").open("a") as handle:
                         handle.write(json.dumps(record) + "\n")

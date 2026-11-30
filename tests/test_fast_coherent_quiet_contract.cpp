@@ -1,4 +1,5 @@
 #include "fast/coherent_quiet.hpp"
+#include "fast/coherent_quiet_curve.hpp"
 #include "fast/coherent_quiet_polynomial.hpp"
 #include "fast/filter_history.hpp"
 #include "fast_coherent_quiet_fixture.hpp"
@@ -350,6 +351,14 @@ void cache_bounds_cover_native_points(CoherentQuietCurveCache& cache, const Roll
 
 void rolling_public_fragment_curve_cache() {
     auto f = datapump::fast::test::make_fast_coherent_quiet_cost_fixture();
+    const CoherentQuietCell radio{-150.,150.,21.99,22.01,-.001,.001};
+    const auto rounded_period=std::nextafter(22.,std::numeric_limits<double>::infinity());
+    require(CoherentQuietCurve::counted_operation_bound(f.words.front(),false,radio,rounded_period)==
+        CoherentQuietCurve::counted_operation_bound(f.words.front(),false,radio,22.),
+        "A rounded integral half-period inflated the coherent preparation work bound");
+    require(CoherentQuietCurve::workspace_bound(f.words.front(),false,radio,rounded_period,2)==
+        CoherentQuietCurve::workspace_bound(f.words.front(),false,radio,22.,2),
+        "A rounded integral half-period inflated the coherent segment reservation");
     constexpr double future_source_extent = 2000.;
     CoherentQuietCurveCache cache(RollingFixture::period, {}, future_source_extent);
     std::uint64_t source_reference = 10000;

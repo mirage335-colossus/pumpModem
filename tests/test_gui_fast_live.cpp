@@ -381,7 +381,7 @@ void continuous_console() {
         fixture::transmitted.clear();fixture::input.clear();fixture::position=0;
     }
     fast_ui::Controller controller([] {return true;});
-    controller.select(F::fast_profile,"wire");
+    controller.select(F::fast_profile,"acoustic-short");
     const auto initial_opens=fixture::capture_opens.load();
     controller.edit(F::fast_device,"fixture");controller.set_selected(true);controller.poll();
     check(controller.active()&&controller.field(F::fast_text).enabled,"Selected Fast mode did not automatically listen with an editable draft");
@@ -533,10 +533,10 @@ void incomplete_history_reason() {
         fixture::transmitted.clear();fixture::input.clear();fixture::position=0;fixture::capture_error.clear();
     }
     fast_ui::Controller controller([] {return true;});
-    controller.select(F::fast_profile,"wire");controller.edit(F::fast_device,"fixture");
+    controller.select(F::fast_profile,"acoustic-short");controller.edit(F::fast_device,"fixture");
     controller.edit(F::fast_text,"hi");controller.activate(C::fast_transmit);
     const auto wait=[&](auto predicate,const char* message) {
-        const auto deadline=std::chrono::steady_clock::now()+15s;
+        const auto deadline=std::chrono::steady_clock::now()+30s;
         do {
             controller.poll();if(predicate())return;
             check(std::chrono::steady_clock::now()<deadline,message);std::this_thread::sleep_for(5ms);
@@ -778,10 +778,16 @@ void application_loopback() {
           "Switching to Simulation hid the last loopback outcome");
     const auto capture_opens=fixture::capture_opens.load();
     const auto samples_before_model=fixture::capture_samples.load();
-    app.select(F::fast_sim_shift_hz,"30000000");
-    check(app.field(F::fast_sim_shift_hz).text=="30000000"&&app.enabled(C::fast_transmit),
+    app.select(F::fast_sim_shift_oscillator,"gpsdo-tcxo");
+    check(app.field(F::fast_sim_shift_oscillator).selected=="gpsdo-tcxo"&&app.enabled(C::fast_transmit),
           "A valid receiver declaration did not admit its monitor handoff");
-    app.select(F::fast_sim_shift_hz,"5800000000");
+    app.select(F::fast_sim_shift_oscillator,"ic-7100");
+    // This is a free-form numeric declaration; select() only accepts the
+    // preset choices listed by the field, so edit the deliberately large but
+    // finite value to exercise the sampled-band admission path.
+    app.edit(F::fast_sim_shift_hz,"23000000000");
+    check(app.field(F::fast_sim_shift_hz).text=="23000000000",
+          "The invalid receiver-bound fixture did not install its numeric shift");
     const auto rejected_audio_band=[&] {
         const auto& error=app.field(F::fast_sim_status).text;
         return error.starts_with("Fast receiver assumptions exceed the sampled audio band");
@@ -824,6 +830,7 @@ void application_loopback() {
     app.select(F::fast_symbol_rate,"sc:125");
     check_monitor(app.field(F::fast_symbol_rate).selected=="sc:125"&&
           app.field(F::fast_expected_snr).selected=="manual"&&
+          app.field(F::fast_detail).text.find("retained "+valid_snr+" dB expected SNR")!=std::string::npos&&
           app.enabled(C::fast_transmit),
           "A valid manual-rate selection did not remain available",waveform_opens);
     app.select_page(ui::Page::console);
@@ -936,10 +943,10 @@ void completion_between_polls() {
         fixture::input=fixture::transmitted;fixture::position=0;
     }
     fast_ui::Controller controller([] {return true;});
-    controller.select(F::fast_profile,"wire");
+    controller.select(F::fast_profile,"acoustic-short");
     controller.edit(F::fast_device,"fixture");controller.edit(F::fast_text,"Next transmission");
     controller.activate(C::fast_listen);
-    const auto deadline=std::chrono::steady_clock::now()+45s;
+    auto deadline=std::chrono::steady_clock::now()+45s;
     while(controller.field(F::fast_history).records.empty()) {
         controller.poll();check(std::chrono::steady_clock::now()<deadline,"Delayed-poll fixture never acquired a pending reception");
         std::this_thread::sleep_for(5ms);
@@ -965,6 +972,7 @@ void completion_between_polls() {
         "Draining the terminal snapshot bypassed restricted received presentation");
     // Again allow the worker to finish without a UI poll. Clear must consume
     // this new terminal revision as well as the previously retained reception.
+    deadline=std::chrono::steady_clock::now()+45s;
     while(controller.active()) {
         check(std::chrono::steady_clock::now()<deadline,"Delayed-poll fixture did not finish its second transmission");
         std::this_thread::sleep_for(5ms);
@@ -975,6 +983,7 @@ void completion_between_polls() {
     {
         std::lock_guard lock(fixture::mutex);fixture::position=0;
     }
+    deadline=std::chrono::steady_clock::now()+45s;
     controller.activate(C::fast_listen);
     while(controller.field(F::fast_history).records.size()==1) {
         controller.poll();check(std::chrono::steady_clock::now()<deadline,"Second delayed-poll reception never appeared");

@@ -70,8 +70,9 @@ struct FskCompatibility {
 };
 // Prefer the largest independently certified timing reserve. This is one
 // shared local receiver policy, not a change to the transmitted waveform.
-inline constexpr std::array<double,4> fsk_timing_base_candidates{
-    fsk::symbol_period/8,fsk::symbol_period/16,fsk::symbol_period/32,fsk::symbol_period/256};
+inline constexpr std::array<double,5> fsk_timing_base_candidates{
+    fsk::symbol_period/8,7*fsk::symbol_period/64,
+    fsk::symbol_period/16,fsk::symbol_period/32,fsk::symbol_period/256};
 inline constexpr double fsk_bucket_bin_hz=6.25;
 FskCompatibility fsk_compatibility(const Profile&,const ChannelAssumptions&);
 // Explicit physical-admission calculation for prospective timing reserves.

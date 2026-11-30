@@ -23,7 +23,7 @@ namespace datapump::fast {
 namespace {
 volatile std::sig_atomic_t interrupted=0;
 void on_interrupt(int){interrupted=1;}
-const char* help=R"(Fast QAM/LDPC, FSK and APSK text and file transfer (separate from regular mode)
+const char* help=R"(Fast QAM/LDPC and FSK text and file transfer (separate from regular mode)
   pump fast-info [profile options]
   pump fast-tx (--text TEXT | --input FILE) (--output WAV | --device DEVICE)
   pump fast-rx --input WAV [--save FILE]
@@ -31,23 +31,18 @@ const char* help=R"(Fast QAM/LDPC, FSK and APSK text and file transfer (separate
 
 Matching local settings (no negotiation or received lengths):
   --profile wire|ssb|fm|acoustic|acoustic-short   Default wire
-  --format classic|capacity          Default capacity for every channel
-                                    Acoustic: OFDM, 16-QAM, LDPC 3/4, depth 8
-                                    Acoustic-short: separate shorter-transfer acoustic profile
   --expected-snr DB                  Select modeled defaults over the ORIGINAL channel bandwidth
                                     Cable 65..25 dB / 18 kHz; acoustic 13..-27 dB / 17.5 kHz
                                     SSB/FM 20..-20 dB / 2.4 kHz; weak presets narrow bandwidth
-                                    Assumed, not measured or negotiated. Explicit options override.
+                                    Assumed, not measured or negotiated. Explicit waveform and coding overrides are checked against this assumption.
   --qam 4|16|64|256|1024|4096|16384|65536|262144|1048576|4194304
                                     Cable default 4194304-QAM, LDPC 8/9
   --fsk-mode ID                     Select a supported 31.25-symbol/s waveform:
                                     4-31.25spacing_31.25rate-FSK or
                                     2-62.5spacing_31.25rate-FSK
-                                    Conflicts with --qam/--apsk/--expected-snr; capacity only
-  --apsk 4|16|64|256                 Select classic format; default 256 (classic wire)
-  --code-rate 1/2|2/3|3/4|7/8|7/9|8/9|9/10   Capacity supports 1/2, 2/3, 3/4, 7/9, 8/9, 9/10 LDPC
-  --rs robust|high-rate|0.3%          Capacity uses approximately 0.3% parity/data
-  --interleave 1..16 (capacity), 1..64 (classic); defaults: cable/radio 4, acoustic 8, acoustic-short 1
+                                    Conflicts with --qam; Expected SNR, if supplied, must support it
+  --code-rate 1/2|2/3|3/4|7/9|8/9|9/10   LDPC rates; short acoustic permits a subset
+  --interleave 1..16                 Defaults: cable/radio 4, acoustic 8, acoustic-short 1
   --sample-rate 44100..192000        Default 48000 Hz
   --symbol-rate HZ --carrier HZ --rolloff N --amplitude N
   --marker-spacing 1..16            Single-carrier capacity intervals per full marker (16)
@@ -78,7 +73,7 @@ struct Args {
     std::map<std::string,std::string> values;
     Args(int argc,char** argv) {
         const std::set<std::string> flags{"help","json","stereo","mono","right-mono","encrypt","no-encryption"};
-        const std::set<std::string> options{"input","text","output","save","keyfile","key-name","pad","profile","format","qam","apsk","fsk-mode","code-rate","rs","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","ofdm-fft","ofdm-prefix","ofdm-low","ofdm-high","ofdm-pilots","expected-snr"};
+        const std::set<std::string> options{"input","text","output","save","keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","ofdm-fft","ofdm-prefix","ofdm-low","ofdm-high","ofdm-pilots","expected-snr"};
         for(int i=2;i<argc;++i) {
             std::string name=argv[i];if(!name.starts_with("--"))throw Error("Expected a fast --option");name.erase(0,2);
             if(values.contains(name))throw Error("Duplicate fast option: "+name);
@@ -118,35 +113,22 @@ bool encryption_enabled(const Args& a) {
 }
 Settings settings(const Args& a,bool load_key) {
     Settings s;const auto channel=parse_channel(a.get("profile","wire"));
-    if(a.has("qam")&&a.has("apsk"))throw Error("--qam and --apsk conflict");
-    if(a.has("fsk-mode")&&(a.has("qam")||a.has("apsk")))throw Error("--fsk-mode conflicts with --qam and --apsk");
-    if(a.has("fsk-mode")&&a.has("expected-snr"))throw Error("--fsk-mode is a manual waveform choice and cannot use --expected-snr presets");
-    const auto format=a.get("format",a.has("apsk")?"classic":"capacity");
-    if(format!="classic"&&format!="capacity")throw Error("Fast format must be classic or capacity");
-    if(a.has("fsk-mode")&&format!="capacity")throw Error("--fsk-mode requires capacity format");
-    if((format=="classic"&&a.has("qam"))||(format=="capacity"&&a.has("apsk")))throw Error("Constellation option conflicts with selected format");
-    s.profile=a.has("fsk-mode")?profile(channel):
-        format=="capacity"?capacity_profile(channel):classic_profile(channel);
+    if(a.has("fsk-mode")&&a.has("qam"))throw Error("--fsk-mode conflicts with --qam");
+    if(a.has("expected-snr"))s.expected_snr_db=a.real("expected-snr",default_expected_snr(channel));
+    s.profile=capacity_profile(channel);
     if(a.has("fsk-mode"))apply_fsk_mode(s.profile,a.get("fsk-mode"));
-    else if(a.has("expected-snr")) {
-        if(format!="capacity")throw Error("Expected-SNR presets require capacity format");
-        s.profile=resolve_snr_preset(channel,a.real("expected-snr",default_expected_snr(channel))).profile;
-    }
+    else if(s.expected_snr_db)s.profile=resolve_snr_preset(channel,*s.expected_snr_db).profile;
     if(a.has("fsk-mode")&&((a.has("code-rate")&&a.get("code-rate")!="1/2")||
        (a.has("interleave")&&a.integer("interleave",1)!=1)))
         throw Error("Fast FSK requires its fixed 1/2 coding rate and interleave depth 1");
-    const auto order=a.integer(a.has("qam")?"qam":"apsk",s.profile.constellation),depth=a.integer("interleave",s.profile.interleave_depth),rate=a.integer("sample-rate",48000);
-    if(order>4194304||depth>64||rate>192000)throw Error("Fast profile value exceeds local bound");
+    const auto order=a.integer("qam",s.profile.constellation),depth=a.integer("interleave",s.profile.interleave_depth),rate=a.integer("sample-rate",48000);
+    if(order>4194304||depth>16||rate>192000)throw Error("Fast profile value exceeds local bound");
     s.profile.constellation=static_cast<unsigned>(order);s.profile.interleave_depth=static_cast<unsigned>(depth);s.profile.sample_rate=static_cast<std::uint32_t>(rate);
     s.profile.code_rate=parse_code_rate(a.get("code-rate",std::string(code_rate_name(s.profile.code_rate))));
-    const auto rs=a.get("rs",s.profile.capacity_mode?"0.3%":s.profile.robust?"robust":"high-rate");
-    if(s.profile.capacity_mode?rs!="0.3%":(rs!="robust"&&rs!="high-rate"))throw Error("RS selection does not match Fast format");
-    s.profile.robust=rs=="robust";
     s.profile.symbol_rate=a.real("symbol-rate",s.profile.symbol_rate);s.profile.carrier_hz=a.real("carrier",s.profile.carrier_hz);
     s.profile.rolloff=a.real("rolloff",s.profile.rolloff);s.profile.amplitude=a.real("amplitude",s.profile.amplitude);
     const auto markers=a.integer("marker-spacing",s.profile.marker_spacing_intervals),pilots=a.integer("pilot-spacing",s.profile.pilot_spacing_symbols);
     if(markers>16||pilots>1024)throw Error("Fast marker/pilot spacing exceeds local bound");
-    if(!s.profile.capacity_mode&&(a.has("marker-spacing")||a.has("pilot-spacing")))throw Error("Marker/pilot spacing options require capacity format");
     s.profile.marker_spacing_intervals=static_cast<unsigned>(markers);s.profile.pilot_spacing_symbols=static_cast<unsigned>(pilots);
     if(s.profile.acoustic_ofdm) {
         for(const auto* option:{"symbol-rate","carrier","rolloff","marker-spacing","pilot-spacing"})
@@ -169,6 +151,7 @@ Settings settings(const Args& a,bool load_key) {
     auto quota=a.integer("quota-mb",256);if(!quota||quota>256)throw Error("Fast quota must be 1..256 MiB");s.quota_bytes=quota*1024*1024;
     s.profile=normalize_ssb_frame_size(std::move(s.profile));
     validate(s.profile);
+    if(s.expected_snr_db)validate_fast_expected_snr(s.profile,*s.expected_snr_db);
     if(encryption_enabled(a)&&load_key) {
         auto ring=load_keyring(a.get("keyfile"),a.has("pad")?std::optional<std::filesystem::path>(a.get("pad")):std::nullopt);
         if(ring.empty())throw Error("Fast keyfile has no keys");
@@ -228,7 +211,7 @@ int cli_main(int argc,char** argv) {
         } else modulation_configuration=",\"constellation\":"+std::to_string(p.constellation);
         std::cout<<std::setprecision(std::numeric_limits<double>::max_digits10);
         std::cout<<"{\"profile\":\""<<channel_name(p.channel)<<"\",\"sample_rate\":"<<p.sample_rate<<",\"symbol_rate\":"<<(p.acoustic_ofdm?double(p.sample_rate)/(p.ofdm_fft_size+p.ofdm_prefix_samples):p.symbol_rate)
-            <<",\"format\":\""<<(p.capacity_mode?"capacity":"classic")<<"\",\"code_rate\":\""<<code_rate_name(p.code_rate)<<"\""
+            <<",\"format\":\"capacity\",\"code_rate\":\""<<code_rate_name(p.code_rate)<<"\""
             <<",\"carrier_hz\":"<<(p.acoustic_ofdm?(occupied_lower_hz(p)+occupied_upper_hz(p))*.5:p.carrier_hz)<<",\"occupied_bandwidth_hz\":"<<occupied_bandwidth_hz(p)
             <<",\"modulation\":\""<<(p.modulation==ModulationFamily::fsk?"fsk":"qam")<<"\""
             <<modulation_configuration
@@ -241,33 +224,32 @@ int cli_main(int argc,char** argv) {
             <<",\"gross_bitrate\":"<<gross_bitrate(p)<<",\"physical_interval_bits\":2048,\"interval_symbols\":"<<interval_symbols(p)
             <<",\"cycle_intervals\":"<<cycle_intervals(p)<<",\"ciphertext_bytes\":"<<ciphertext_bytes(p)
             <<",\"encrypted\":"<<(encrypted?"true":"false")<<",\"source_bytes_per_group\":"<<source_bytes_per_group(p,encrypted);
-        if(p.capacity_mode) {
+        {
             const auto parity=capacity_parity_symbols(p)*2;
             const auto info=capacity_information_bytes(p);
             std::cout<<",\"source_bytes_per_cycle\":"<<capacity_source_bytes_per_cycle(p,encrypted);
-            if(p.compact_convolutional)
-                std::cout<<",\"inner_code\":\"convolutional\",\"inner_information_bytes\":"<<info
-                    <<",\"inner_coded_bits\":"<<capacity_coded_bits(p);
-            else std::cout<<",\"ldpc_blocks_per_cycle\":"<<p.interleave_depth;
+            std::cout<<",\"ldpc_blocks_per_cycle\":"<<p.interleave_depth;
             std::cout<<",\"rs_parity_bytes\":"<<parity<<",\"rs_parity_data_ratio\":"<<static_cast<double>(parity)/((info&~std::size_t{1})-parity);
             if(!p.acoustic_ofdm)std::cout<<",\"marker_spacing_intervals\":"<<p.marker_spacing_intervals<<",\"pilot_spacing_symbols\":"<<p.pilot_spacing_symbols;
         }
         std::cout<<",\"waveform\":\""<<(p.modulation==ModulationFamily::fsk?"fsk":p.acoustic_ofdm?"ofdm":"single-carrier")<<"\"";
-        if(p.capacity_mode&&p.modulation==ModulationFamily::qam) {
-            const auto preset=resolve_snr_preset(p.channel,a.real("expected-snr",default_expected_snr(p.channel)));
-            const auto reference=preset.reference_bandwidth_hz;
-            const auto selected=preset.expected_snr_db+10*std::log10(reference/occupied_bandwidth_hz(p));
-            std::cout<<",\"expected_snr_db\":"<<preset.expected_snr_db<<",\"snr_reference_bandwidth_hz\":"<<reference
+        if(s.expected_snr_db) {
+            const auto expected=*s.expected_snr_db;
+            const auto reference=expected_snr_reference_band(p.channel).bandwidth_hz();
+            const auto selected=expected+10*std::log10(reference/occupied_bandwidth_hz(p));
+            const bool automatic= !a.has("fsk-mode");
+            const auto preset=automatic?std::optional<SnrPreset>(resolve_snr_preset(p.channel,expected)):std::nullopt;
+            std::cout<<",\"expected_snr_db\":"<<expected<<",\"snr_reference_bandwidth_hz\":"<<reference
                 <<",\"selected_band_snr_db_assumed\":"<<selected
-                <<",\"snr_preset_unmodified\":"<<(profile_id(p)==profile_id(preset.profile)?"true":"false")
-                <<",\"reference_band_shannon_capacity_bps\":"<<reference*std::log2(1+std::pow(10.,preset.expected_snr_db/10.));
+                <<",\"snr_preset_unmodified\":"<<(preset&&profile_id(p)==profile_id(preset->profile)?"true":"false")
+                <<",\"reference_band_shannon_capacity_bps\":"<<reference*std::log2(1+std::pow(10.,expected/10.));
         }
         if(p.acoustic_ofdm)std::cout<<",\"ofdm_fft_size\":"<<p.ofdm_fft_size<<",\"ofdm_prefix_samples\":"<<p.ofdm_prefix_samples<<",\"ofdm_pilot_stride\":"<<p.ofdm_pilot_stride
             <<",\"ofdm_low_hz\":"<<p.ofdm_low_hz<<",\"ofdm_high_hz\":"<<p.ofdm_high_hz
             <<",\"occupied_lower_hz\":"<<occupied_lower_hz(p)<<",\"occupied_upper_hz\":"<<occupied_upper_hz(p);
-        if(p.channel==Channel::acoustic_short&&p.capacity_mode&&!p.compact_convolutional)
+        if(p.channel==Channel::acoustic_short)
             std::cout<<",\"ldpc_frame_bits\":"<<p.ldpc_frame_bits<<",\"ofdm_training_blocks\":"<<p.ofdm_training_blocks;
-        if(p.channel==Channel::ssb&&p.capacity_mode)
+        if(p.channel==Channel::ssb)
             std::cout<<",\"ldpc_frame_bits\":"<<p.ldpc_frame_bits;
         if(a.has("estimate-bytes")) {
             const auto estimate=estimate_transmission(p,encrypted,a.integer("estimate-bytes",0));

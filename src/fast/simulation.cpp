@@ -1,5 +1,6 @@
 #include "datapump/fast/simulation.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/fast/preset.hpp"
 #include "datapump/resampler.hpp"
 #include "fsk_compatibility.hpp"
 #include "simulation_details.hpp"
@@ -92,9 +93,8 @@ void validate(const Profile& profile, const SimulationSettings& settings, Channe
         throw Error("Fast simulated link budget is outside the supported ranges");
 
     // This service screen applies only to a known simulated carrier/noise ratio.
-    if (profile.modulation == ModulationFamily::fsk &&
-        purpose == ChannelPurpose::receiver_simulation && settings.noise_dbm_hz)
-        detail::validate_fsk_supported_cn0(30 + 10 * std::log10(settings.transmit_watts) -
+    if (purpose == ChannelPurpose::receiver_simulation && settings.noise_dbm_hz)
+        validate_fast_cn0(profile, 30 + 10 * std::log10(settings.transmit_watts) -
             settings.path_loss_db - *settings.noise_dbm_hz);
 
     const double clock = relative_clock_bound(assumptions) * 1e-6;

@@ -41,6 +41,8 @@ struct Settings {
     bool exclusive=false;
     std::optional<SimulationSettings> simulation;
     std::optional<ChannelAssumptions> receiver_assumptions;
+    // SNR in the original profile reference band. Empty means unknown.
+    std::optional<double> expected_snr_db;
 };
 struct Snapshot {
     bool active=false,transmitting=false,listening=false;

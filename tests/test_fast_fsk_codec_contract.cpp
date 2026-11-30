@@ -4,6 +4,7 @@
 #include "datapump/fast/simulation.hpp"
 #include "fast/fsk_compatibility.hpp"
 #include "fast/fsk_receiver.hpp"
+#include "fast/fsk_schedule.hpp"
 #include "fast/ssb_receiver.hpp"
 
 #include <algorithm>
@@ -168,7 +169,9 @@ void run(const Options& option,bool encrypted) {
     const auto compatibility=detail::fsk_waveform_reference(p,assumptions);
     const auto timing_limit=static_cast<long double>(compatibility.timing_error_seconds)*p.sample_rate;
     std::optional<std::int64_t> first_origin,final_origin,minimum_origin,maximum_origin;
-    long double maximum_absolute_origin=0.;
+    const auto expected_origin=static_cast<long double>(
+        fsk::symbol_tick(p.sample_rate,fsk::settling_symbols));
+    long double maximum_absolute_origin_error=0.;
     std::uint64_t first_origin_observed_tick=0,maximum_origin_observed_tick=0;
     std::size_t maximum_origin_completed_groups=0;
     std::optional<std::uint64_t> first_origin_exit_observed_tick;
@@ -180,12 +183,13 @@ void run(const Options& option,bool encrypted) {
     std::optional<IntervalExclusion> first_observed_interval_exclusion;
     const auto observe_timing_intervals=[&](const auto& progress,std::uint64_t observed_tick) {
         // Each qualified publication uses absolute input ticks at its nominal
-        // public reference. With zero timing effects, the true input reference
-        // is that nominal tick. The native extrema cover EVERY inner update,
+        // public reference. With zero timing effects, the expected input
+        // reference includes the fixed startup segment. The native extrema cover EVERY inner update,
         // so a later interval cannot hide an earlier exclusion inside consume().
         // This oracle is read-only and never enters the receiver.
         if(zero_timing_effects&&progress.timing_qualified_publications&&
-           (progress.timing_relative_lower_max>0||progress.timing_relative_upper_min<0)&&
+           (progress.timing_relative_lower_max>expected_origin||
+            progress.timing_relative_upper_min<expected_origin)&&
            !first_observed_interval_exclusion)
             first_observed_interval_exclusion=IntervalExclusion{observed_tick,
                 progress.timing_qualified_publications,progress.timing_unqualified_publications};
@@ -219,10 +223,11 @@ void run(const Options& option,bool encrypted) {
             const auto timing_progress=native->quiet_progress();
             observe_timing_intervals(timing_progress,receiver_observed);
             if(receiver.progress().acquired) {
-                // Read-only state: configured zero clock/delay has true epoch
-                // zero. No source bits or timing oracle enter the receiver.
+                // Read-only state: configured zero clock/delay leaves the
+                // transmitter's fixed startup epoch unchanged. No source bits
+                // or timing oracle enter the receiver.
                 const auto observed_origin=native->timing_origin_input_tick();
-                const auto absolute=std::abs(static_cast<long double>(observed_origin));
+                const auto error=std::abs(static_cast<long double>(observed_origin)-expected_origin);
                 if(!first_origin) {
                     first_origin=observed_origin;minimum_origin=maximum_origin=observed_origin;
                     first_origin_observed_tick=receiver_observed;
@@ -235,11 +240,11 @@ void run(const Options& option,bool encrypted) {
                     check(origin_sample_count<origin_samples.size(),"FSK timing diagnostics exceeded fixed public storage");
                     origin_samples[origin_sample_count++]={receiver_observed,completed_groups,observed_origin};
                 }
-                if(absolute>maximum_absolute_origin||maximum_origin_observed_tick==0) {
-                    maximum_absolute_origin=absolute;maximum_origin_observed_tick=receiver_observed;
+                if(error>maximum_absolute_origin_error||maximum_origin_observed_tick==0) {
+                    maximum_absolute_origin_error=error;maximum_origin_observed_tick=receiver_observed;
                     maximum_origin_completed_groups=completed_groups;
                 }
-                if(absolute>timing_limit&&!first_origin_exit_observed_tick) {
+                if(error>timing_limit&&!first_origin_exit_observed_tick) {
                     first_origin_exit_observed_tick=receiver_observed;
                     first_origin_exit_completed_groups=completed_groups;
                 }
@@ -255,7 +260,8 @@ void run(const Options& option,bool encrypted) {
     const bool qualified_intervals_contain_truth=timing_progress.timing_qualified_publications>0&&
         std::isfinite(timing_progress.timing_relative_lower_max)&&
         std::isfinite(timing_progress.timing_relative_upper_min)&&
-        timing_progress.timing_relative_lower_max<=0&&timing_progress.timing_relative_upper_min>=0;
+        timing_progress.timing_relative_lower_max<=expected_origin&&
+        timing_progress.timing_relative_upper_min>=expected_origin;
     const auto quiet_start=channel.report().quiet_start_sample;
     const auto completion=receiver.physical_completion_input_tick();
     const auto stream_snapshot=decoder.snapshot();
@@ -279,14 +285,15 @@ void run(const Options& option,bool encrypted) {
         <<" final_origin="<<(final_origin?std::to_string(*final_origin):"none")
         <<" minimum_origin="<<(minimum_origin?std::to_string(*minimum_origin):"none")
         <<" maximum_origin="<<(maximum_origin?std::to_string(*maximum_origin):"none")
-        <<" maximum_absolute_origin_ticks="<<maximum_absolute_origin
+        <<" expected_origin_ticks="<<expected_origin
+        <<" maximum_absolute_origin_error_ticks="<<maximum_absolute_origin_error
         <<" first_origin_observed_tick="<<first_origin_observed_tick
         <<" maximum_origin_observed_tick="<<maximum_origin_observed_tick
         <<" maximum_origin_completed_groups="<<maximum_origin_completed_groups
         <<" first_origin_budget_exit_tick="<<(first_origin_exit_observed_tick?std::to_string(*first_origin_exit_observed_tick):"none")
         <<" first_origin_budget_exit_groups="<<(first_origin_exit_completed_groups?std::to_string(*first_origin_exit_completed_groups):"none")
         <<" timing_limit_ticks="<<timing_limit<<" zero_effect_timing_asserted="<<zero_timing_effects
-        <<" origin_within_timing_budget="<<(first_origin&&maximum_absolute_origin<=timing_limit);
+        <<" origin_within_timing_budget="<<(first_origin&&maximum_absolute_origin_error<=timing_limit);
     if(settings.noise_dbm_hz&&stream_report.cn0_db_hz) {
         std::cout<<" noise_reference_dbm_hz="<<*settings.noise_dbm_hz
             <<" cn0_db_hz="<<*stream_report.cn0_db_hz
@@ -369,11 +376,11 @@ void run(const Options& option,bool encrypted) {
             std::cout<<" snr_reference_hz=2500 snr_2500_db="<<*option.snr_2500_db;
     } else std::cout<<" noise=off";
     std::cout<<" wall_seconds="<<std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count()<<'\n';
-    if(zero_timing_effects&&maximum_absolute_origin>timing_limit)
+    if(zero_timing_effects&&maximum_absolute_origin_error>timing_limit)
         for(const auto& sample:std::span(origin_samples).first(origin_sample_count))
             std::cout<<"fsk_origin_trace observed="<<sample.observed<<" completed_groups="<<sample.completed_groups
                 <<" accepted_origin="<<sample.origin<<'\n';
-    if(zero_timing_effects)check(first_origin&&maximum_absolute_origin<=timing_limit,
+    if(zero_timing_effects)check(first_origin&&maximum_absolute_origin_error<=timing_limit,
         "Noisy FSK native origin exceeded the independent zero-effect timing budget");
     if(zero_timing_effects) {
         check(qualified_intervals_contain_truth,

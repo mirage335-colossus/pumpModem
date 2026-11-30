@@ -44,7 +44,6 @@ std::vector<Profile> qam_profiles() {
     for (const auto channel : {Channel::wire, Channel::ssb, Channel::fm,
             Channel::acoustic, Channel::acoustic_short}) {
         result.push_back(capacity_profile(channel));
-        result.push_back(classic_profile(channel));
     }
     return result;
 }
@@ -83,7 +82,7 @@ constexpr std::array phase_cases{
 
 constexpr std::array invalid_fsk_effects{
     RejectionCase{"delay>=T/2", [](ChannelAssumptions& a) { a.delay_ms = 100.; },
-        [](SimulationSettings& s) { s.delay_ms = 100.; }, "no observation core"},
+        [](SimulationSettings& s) { s.delay_ms = 100.; }, "symbol duration must exceed"},
 };
 
 void clean_qam_and_menu_rows_remain_admitted() {
@@ -110,7 +109,7 @@ void clean_qam_and_menu_rows_remain_admitted() {
     for (const auto& profile : qam_profiles()) {
         validate(profile);
         require(profile.modulation == ModulationFamily::qam,
-            "legacy QAM/OFDM profile changed its modulation family");
+            "current QAM/OFDM profile changed its modulation family");
         validate_waveform_assumptions(profile, clean);
     }
     std::cout << "clean_qam_menu_rows=" << rows << " profiles=" << qam_profiles().size()
@@ -209,6 +208,19 @@ void public_entry_points_reject_before_io(std::span<const RejectionCase> qam_eff
         require(!std::filesystem::exists(missing_parent) && !std::filesystem::exists(output_wave),
             "rejected admission created an output or its parent");
     };
+    Settings impossible;
+    impossible.profile=profile(Channel::wire);
+    impossible.expected_snr_db=-20.;
+    Session no_audio;
+    constexpr auto capacity_reason="optimistic Gaussian AWGN capacity bound";
+    rejects_with([&] { no_audio.configure(impossible); },capacity_reason,
+        "Session omitted the declared Expected SNR admission check");
+    rejects_with([&] { (void)transmit_text_wave(impossible,"admission",output_wave); },capacity_reason,
+        "Fast text WAV generation omitted the declared Expected SNR admission check");
+    rejects_with([&] { (void)transmit_wave(impossible,missing_source,output_wave); },capacity_reason,
+        "Fast file WAV generation reached the source before checking the declared Expected SNR");
+    require(!no_audio.active(),"rejected Expected SNR started audio");
+    no_output();
     // These are secondary safety fuses, never the expected rejection reason.
     // Missing input/output paths and cancellation prevent PCM even if the
     // earlier shared admission gate accidentally regresses.

@@ -16,7 +16,7 @@ class CoherentQuietCurveInputUnavailable:public Error {
 public:
     using Error::Error;
 };
-class CoherentQuietPreparationLimit:public Error {
+class CoherentQuietCurveCapacityUnavailable:public Error {
 public:
     using Error::Error;
 };

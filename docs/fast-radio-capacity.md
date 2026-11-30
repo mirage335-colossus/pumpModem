@@ -35,14 +35,25 @@ The four-OFF schedule uses four OFF, eight sync and up to sixteen DATA symbols
 per group. At 31.25 symbols/s, fixed intervals contain 1,792 symbols (57.344 s)
 for four tones and 3,584 symbols (114.688 s) for two tones. The 18-symbol
 preamble adds 0.576 s. These are calculated schedule durations, not measured
-airtime. Physical completion still requires six seconds of scored quiet. The
-current tail budget reserves one quarantine group, two OFF-reference rebuild
-groups and four two-group quiet scoring units. At 0.896 s per group this is
-9.856 s before clock/support guards, roughly 10 s total. This is calculated,
-not a measured completion time. Former 22.4 s quarantine, 24.96 s anchor and alarm values describe
-the prior rate and geometry, and do not qualify physical completion for the
-current modes. These are not diffuse HF or hardware qualification. SSB now
-defaults to **HF common 1Hz 2ms** with selective AM set to **None**. The
+airtime. Before the 18-symbol synchronization word (0.576 s), the transmitter
+sends 40 seconds of the lowest catalog tone for settling. Physical completion
+still requires six seconds of scored quiet. The current tail reserves one
+quarantine group, two OFF-reference rebuild groups, four two-group units for
+the minimum quiet, and six additional two-group units for interrupted scoring.
+At 28 symbols per group this is `(3 + 2*(4+6))*28/31.25 = 20.608 s` before
+clock/support guards. Earlier 9.856 s (four-unit) and 13.44 s (intermediate
+six-unit) estimates predate the current ten-unit reserve. These are calculated
+budgets, not measured completion times. Former 22.4 s quarantine, 24.96 s
+anchor and alarm values describe the prior rate and geometry, and do not
+qualify physical completion for the current modes. These are not diffuse HF or
+hardware qualification. SSB now defaults to **HF common 1Hz 2ms** with
+selective AM set to **None**. Two initial simulations decoded all four
+intervals but ran out of admitted clock holdover before confirming quiet.
+A wider, independently admitted timing reserve repaired both replays.
+At 20 dB in the original 2.4 kHz band, 29 fresh runs recovered the exact
+authenticated source and confirmed physical quiet. This result applies to
+the simulated geometry and oscillator settings in the
+[validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026). The
 independent Doppler/delay dropdown orders **HF typical 0.5Hz 1ms**, **HF common
 1Hz 2ms**, then **HF moderate 10Hz 6ms**. These are physical comparison
 conditions, not promises of communication success. The published

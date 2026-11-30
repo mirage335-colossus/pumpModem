@@ -1,5 +1,6 @@
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/fast/preset.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -27,8 +28,8 @@ std::uint64_t integer_option(std::string_view text,std::string_view name,std::ui
 double snr_option(std::string_view text) {
     double value=0;
     const auto parsed=std::from_chars(text.data(),text.data()+text.size(),value,std::chars_format::general);
-    if(parsed.ec!=std::errc{} || parsed.ptr!=text.data()+text.size() || !std::isfinite(value) || value<10 || value>120)
-        throw Error("SNR must be a finite number in 10..120 dB");
+    if(parsed.ec!=std::errc{} || parsed.ptr!=text.data()+text.size() || !std::isfinite(value) || value<20 || value>120)
+        throw Error("SNR must be a finite number in 20..120 dB");
     return value;
 }
 double amplitude_option(std::string_view text) {
@@ -60,6 +61,8 @@ double equivalent_bandwidth(const Profile& p) {
     return p.sample_rate*square/(sum*sum);
 }
 bool run(const Profile& p,std::uint64_t bytes,std::uint64_t seed,double snr) {
+    const auto bandwidth=occupied_bandwidth_hz(p);
+    validate_fast_cn0(p,snr+10*std::log10(bandwidth));
     const auto started=std::chrono::steady_clock::now();
     const auto cpu_started=std::clock();
     // Deterministic, separate synthetic roots for this regression only.
@@ -91,7 +94,6 @@ bool run(const Profile& p,std::uint64_t bytes,std::uint64_t seed,double snr) {
     StreamDecoder decoder(p,crypto,std::max<std::uint64_t>(1<<20,bytes*4+(1<<20)));
     Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);});
     Receiver rx(p,[&](std::span<const float> soft){decoder.push_interval(soft);});
-    const auto bandwidth=p.symbol_rate*(1+p.rolloff);
     const auto measured_power=measured_energy/static_cast<double>(measured_samples);
     const auto noise_variance=measured_power*std::pow(10.,-snr/10)*p.sample_rate/(2*bandwidth);
     std::mt19937_64 rng(seed);std::normal_distribution<double> noise(0,std::sqrt(noise_variance));
@@ -113,10 +115,11 @@ bool run(const Profile& p,std::uint64_t bytes,std::uint64_t seed,double snr) {
         signal_samples+=count;channel(std::span<float>(pcm).first(count));
     }
     const auto prematurely_complete=decoder.snapshot().complete;
-    std::uint64_t tail=static_cast<std::uint64_t>(p.sample_rate)*7;
-    while(tail) {
-        const auto count=static_cast<std::size_t>(std::min<std::uint64_t>(tail,pcm.size()));
-        std::fill(pcm.begin(),pcm.end(),0);channel(std::span<float>(pcm).first(count));tail-=count;
+    const auto tail_samples=end_silence_samples(p);
+    auto tail_remaining=tail_samples;
+    while(tail_remaining) {
+        const auto count=static_cast<std::size_t>(std::min<std::uint64_t>(tail_remaining,pcm.size()));
+        std::fill(pcm.begin(),pcm.end(),0);channel(std::span<float>(pcm).first(count));tail_remaining-=count;
     }
     rx.finish();decoder.finish(rx.progress().physical_complete);
     const auto decoded=decoder.snapshot();
@@ -130,8 +133,8 @@ bool run(const Profile& p,std::uint64_t bytes,std::uint64_t seed,double snr) {
         <<encoder.intervals_emitted()<<','<<rx.progress().intervals<<','<<decoded.corrected_bytes<<','<<decoded.erased_bytes<<','
         <<rx.progress().evm<<','<<(exact?bytes*8/(seconds+6):0)<<','<<energy/static_cast<double>(signal_samples)<<','
         <<noise_variance<<','<<bandwidth<<','<<equivalent_bandwidth(p)<<','<<snr+10*std::log10(bandwidth/p.symbol_rate)<<','
-        <<workspace<<','<<decoded.spool_bytes<<','<<wall<<','<<cpu<<','<<(wall/(seconds+7))<<','<<maximum_callback<<','<<callback_deadline_misses
-        <<','<<p.interleave_depth<<','<<(p.robust?"robust":"high-rate")<<','<<p.amplitude<<'\n';
+        <<workspace<<','<<decoded.spool_bytes<<','<<wall<<','<<cpu<<','<<(wall/(seconds+static_cast<double>(tail_samples)/p.sample_rate))<<','<<maximum_callback<<','<<callback_deadline_misses
+        <<','<<p.interleave_depth<<','<<p.amplitude<<'\n';
     if(prematurely_complete)throw Error("Fast decoder completed before physical absence");
     if(decoded.complete && !exact)throw Error("Fast decoder claimed completion with incorrect file contents");
     return exact;
@@ -139,9 +142,8 @@ bool run(const Profile& p,std::uint64_t bytes,std::uint64_t seed,double snr) {
 }
 int main(int argc,char** argv) {try {
     auto selected_channel=Channel::wire;std::uint64_t bytes=100000,seed=417;
-    std::optional<unsigned> apsk,depth;
+    std::optional<unsigned> qam,depth;
     std::optional<CodeRate> rate;
-    std::optional<bool> robust;
     std::optional<double> snr,amplitude;bool require_success=false;
     // Options select local waveform/coding configuration. SNR is the sole
     // channel-quality parameter; this utility is never exposed in the GUI.
@@ -149,41 +151,42 @@ int main(int argc,char** argv) {try {
         const std::string_view option(argv[i]);
         if(option=="--require-success") {require_success=true;continue;}
         if(option=="--help") {
-            std::cout<<"fast_regression [--snr 10..120] [--profile wire|ssb|fm|acoustic] [--apsk 4|16|64|256] [--bytes 0..67108864] [--seed N] [--code-rate 1/2|3/4|7/8] [--rs robust|high-rate] [--depth 1..64] [--amplitude (0,0.8]] [--require-success]\n"
-                <<"This historical regression tool pins the classic APSK/convolutional wire format.\n"
-                <<"Default source is 100,000 bytes. Without --snr, runs all 23 levels, 10 to 120 dB inclusive. Source, test-only IV/salt and AWGN seeds are reproducible.\n";return 0;
+            std::cout<<"fast_regression [--snr 20..120] [--profile wire|ssb|fm|acoustic] [--qam 4..4194304] [--bytes 0..67108864] [--seed N] [--code-rate 1/2|2/3|3/4] [--depth 1..16] [--amplitude (0,0.8]] [--require-success]\n"
+                <<"Runs the current capacity format against reproducible in-band Gaussian noise.\n"
+                <<"Default source is 100,000 bytes. Without --snr, runs admitted levels from 20 to 120 dB inclusive in 5 dB steps. Source, test-only IV/salt and AWGN seeds are reproducible.\n";return 0;
         }
         if(i+1==argc)throw Error("Missing regression option value");
         const std::string value(argv[++i]);
         if(option=="--profile")selected_channel=parse_channel(value);
-        else if(option=="--apsk")apsk=static_cast<unsigned>(integer_option(value,option,4,256));
+        else if(option=="--qam")qam=static_cast<unsigned>(integer_option(value,option,4,4194304));
         else if(option=="--bytes")bytes=integer_option(value,option,0,64ULL*1024*1024);
         else if(option=="--seed")seed=integer_option(value,option,0,std::numeric_limits<std::uint64_t>::max());
         else if(option=="--snr")snr=snr_option(value);
         else if(option=="--amplitude")amplitude=amplitude_option(value);
-        else if(option=="--depth")depth=static_cast<unsigned>(integer_option(value,option,1,64));
-        else if(option=="--rs") {
-            if(value=="robust")robust=true;
-            else if(value=="high-rate")robust=false;
-            else throw Error("Fast regression RS must be robust or high-rate");
-        }
+        else if(option=="--depth")depth=static_cast<unsigned>(integer_option(value,option,1,16));
         else if(option=="--code-rate") {
             if(value=="1/2")rate=CodeRate::half;
+            else if(value=="2/3")rate=CodeRate::two_thirds;
             else if(value=="3/4")rate=CodeRate::three_quarters;
-            else if(value=="7/8")rate=CodeRate::seven_eighths;
             else throw Error("Unsupported regression code rate");
         } else throw Error("Unknown regression option");
     }
-    auto p=classic_profile(selected_channel);
-    if(apsk)p.constellation=*apsk;
+    auto p=capacity_profile(selected_channel);
+    if(qam)p.constellation=*qam;
     if(depth)p.interleave_depth=*depth;
     if(rate)p.code_rate=*rate;
-    if(robust)p.robust=*robust;
     if(amplitude)p.amplitude=*amplitude;
     validate(p);
-    std::cout<<std::setprecision(9)<<"profile,apsk,code_rate,source_bytes,seed,snr_db,acquired,physical_end,complete,exact,tx_intervals,rx_intervals,corrected_bytes,erased_bytes,evm,goodput_bps,signal_power,fullband_noise_variance,declared_bandwidth_hz,matched_enbw_hz,es_n0_db,modem_and_soft_workspace_bytes,spool_bytes,wall_seconds,cpu_seconds,realtime_ratio,max_rx_callback_seconds,callback_deadline_misses,interleave_depth,rs,amplitude\n";
+    std::cout<<std::setprecision(9)<<"profile,qam_order,code_rate,source_bytes,seed,snr_db,acquired,physical_end,complete,exact,tx_intervals,rx_intervals,corrected_bytes,erased_bytes,evm,goodput_bps,signal_power,fullband_noise_variance,declared_bandwidth_hz,matched_enbw_hz,es_n0_db,modem_and_soft_workspace_bytes,spool_bytes,wall_seconds,cpu_seconds,realtime_ratio,max_rx_callback_seconds,callback_deadline_misses,interleave_depth,amplitude\n";
     bool success=true;
     if(snr)success=run(p,bytes,seed,*snr);
-    else for(int level=10;level<=120;level+=5)success=run(p,bytes,seed,level)&&success;
+    else {
+        const auto noise_band_reference=10*std::log10(occupied_bandwidth_hz(p));
+        for(int level=20;level<=120;level+=5) {
+            try {validate_fast_cn0(p,level+noise_band_reference);}
+            catch(const Error& error) {std::cerr<<"Skipping "<<level<<" dB: "<<error.what()<<'\n';continue;}
+            success=run(p,bytes,seed,level)&&success;
+        }
+    }
     return require_success && !success?1:0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 2;}}

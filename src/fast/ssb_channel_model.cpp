@@ -53,7 +53,7 @@ SsbChannelModel::SsbChannelModel(const Profile& p, const SsbFrontendGeometry& g,
     if (!stride_ || reference_tick_ < g.radius() || (reference_tick_ - g.radius()) % stride_ ||
         !std::isfinite(epoch_) || std::abs(epoch_) > maximum_epoch_ticks ||
         !std::isfinite(clock_) || std::abs(clock_) > maximum_clock || atoms_.empty() ||
-        atoms_.size() > DelayDopplerFit::maximum_atoms)
+        atoms_.size() > ssb_maximum_path_atoms)
         throw std::invalid_argument("Invalid Fast SSB acquired channel coordinates");
     for (const auto& a : atoms_) {
         if (!std::isfinite(a.delay_ticks) || a.delay_ticks < -double(stride_) ||

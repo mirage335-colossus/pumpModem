@@ -5,7 +5,7 @@
 #undef main
 
 int main() try {
-    const auto profile=fast::classic_profile(fast::Channel::wire);
+    const auto profile=fast::profile(fast::Channel::wire);
     const auto rate=profile.sample_rate;
     fixture::reset({},false,false,true);
     fast::detail::CableOptions options{profile,"fixture","fixture",audio::ChannelMode::left_mono,

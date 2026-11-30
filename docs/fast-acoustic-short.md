@@ -50,50 +50,44 @@ single 3.41049-second elapsed time is not a throughput comparison. Separate
 zero-spread −10 dB white/None public-codec intervals pass for four-wide seed
 503 and 16-wide seed 509. Point-origin budget checks do not yet establish
 interval containment. These are additional clean/no-spread cases only.
-The four-OFF calendar uses four OFF, eight sync and up to sixteen DATA symbols
-per group. At 31.25 symbols/s, the fixed interval contains 1,792 symbols
-(57.344 s) for four tones and 3,584 symbols (114.688 s) for two tones. The
-18-symbol preamble adds 0.576 s. These are calculated schedule durations, not
-measured airtime. Physical completion still requires six seconds of scored
-quiet. The current tail budget reserves one quarantine group, two OFF-reference
-rebuild groups and four two-group quiet scoring units. At 0.896 s per group this
-is 9.856 s before clock/support guards, roughly 10 s total. This is a calculated
-budget, not a measured completion time. Former throughput, quarantine, anchor
-and alarm figures below describe the earlier rate and geometries. Updated
-physical-completion timing and service qualification for the current modes
-remain separate checks.
+The current four-OFF calendar uses four OFF, eight sync and up to sixteen DATA
+symbols per group. At 31.25 symbols/s, a fixed interval contains 1,792 symbols
+(57.344 s) for four tones and 3,584 symbols (114.688 s) for two tones. Before
+the 18-symbol synchronization word (0.576 s), the transmitter sends forty
+seconds of the lowest catalog tone for settling. These are calculated schedule
+durations, not measured full airtime. Physical completion still requires six
+seconds of scored quiet. The current tail reserves one quarantine group, two
+OFF-reference rebuild groups, four two-group units for the minimum quiet, and
+six more two-group units for interrupted scoring. At 28 symbols per group this
+is `(3 + 2*(4+6))*28/31.25 = 20.608 s` before clock/support guards. Earlier
+four-unit and intermediate six-unit estimates were 9.856 s and 13.44 s; both
+predate the current ten-unit reserve. These are calculated budgets, not
+measured completion times. Former throughput, quarantine, anchor and alarm
+figures below describe earlier rates and geometries. The current modes remain
+unqualified for broad diffuse service; physical-completion and service evidence
+is scoped to the controls above.
 Read the
 [diffuse-FSK research record](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md)
 for the assumptions, literature and scope limits.
 
-The ordinary acoustic short profile still defaults spread and selective AM to
-None, retains its acoustic receiver concessions, and targets a ten-second
-minimum transmit duration for small QAM messages. That floor is not an FSK
-airtime target; the fixed 2048-bit FSK interval and revised public schedule
-take substantially longer. The four-OFF calendar change applies to FSK; normal
-acoustic OFDM and the short-profile QAM duration behavior are unchanged. The
-previous QAM airtime values
-below describe that clean-channel profile revision only; they do not qualify
-the required FSK schedule or diffuse reception. The [selective-AM
+The ordinary short-acoustic profile defaults spread and selective AM to None.
+The clipboard objective is about ten seconds to present a small message over
+wireless audio, when the default settings permit. Declared spread uses the separately
+admitted FSK waveform and its longer public calendar. The [selective-AM
 diagnostics](channel-models.md) are available in Simulation and explicit
 loopback.
 
 ## Airtime and throughput across SNR settings
 
-Automatic short profiles set a **10-second minimum transmission duration**
-for ordinary small-message settings; the 60-byte keyed estimate at −6 dB is
-10.4222 seconds, including 6.25 seconds of supplied physical quiet. Native
-public/keyed `fox` fixtures compressed to 56 bytes and exercised the same
-one-interval duration with exact source recovery. These observations establish the configured floor for those
-source/profile cases, not a physical-room sensitivity guarantee. Auto settings
-at expected SNR −6 dB and higher normally estimate 10–10.5 seconds for small
-sources. Larger sources require more coding cycles and take longer. At −10 dB,
-the selected rate is 366.317 baud and the 60-byte keyed estimate is
-18.2977 seconds; the 10-second floor does not imply every SNR can fit a message
-within ten seconds.
-Explicit manual waveforms retain their chosen geometry and can be shorter;
-the automatic floor is obtained from fixed waveform/source geometry, not a
-received length or a receiver completion timer.
+At the clean −6 dB default, QPSK runs at 918.030 baud and an interval has
+1,024 DATA symbols. Even ignoring markers, pilots and filter support, three
+seconds of startup, those DATA symbols and six seconds of scored quiet take
+at least 10.115 seconds. At 48 kHz, a native seeded simulation decoded the
+exact authenticated `fox` message (56 encoded XZ bytes) and recorded physical
+completion at input tick 534,955, or 11.145 seconds. Its transmitted budget
+was 12.037 seconds. The declared band was 17.5 kHz with no spread or oscillator
+impairment. Device and CPU service can add elapsed time. See the
+[validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 
 The −6 dB default is a clean channel declaration: Doppler/delay spread and
 selective AM are None. This leaves the modem's clock assumptions, public
@@ -139,10 +133,9 @@ effects, but omission of the declaration cannot bypass the diffuse rule.
 Ordinary Live PCM and idle loopback remain free of synthetic propagation.
 
 Estimates include public training, source framing, complete coding cycles,
-tracking, pulse tails and scored physical absence. The short-profile minimum is
-10 seconds; the 60-byte keyed estimate is 10.4222 seconds, of which
-6.25 seconds is quiet. Audio-device startup can add delay, and additional source
-cycles increase total duration. Expected bitrate counts FEC, integrity and
+tracking, pulse tails and enough transmitted quiet for the configured score.
+Playback can continue after the receiver confirms physical completion.
+Additional source cycles increase total duration. Expected bitrate counts FEC, integrity and
 recurring framing overhead, but excludes compression gains, startup and final
 silence. The composer separately estimates each actual compressed message,
 filename envelope and final padding.

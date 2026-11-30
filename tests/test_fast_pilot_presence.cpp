@@ -34,8 +34,9 @@ void interrupted_pilot(Profile p,bool noisy_tail,bool phase_step=false) {
     bool eof_checked=!noisy_tail;
     // Mute only the short waveform section centered on the first pilot word.
     // The 64 preceding payload symbols and all subsequent groups remain live.
-    // A 5-baud word tests that a <6-second disturbance cannot turn its much
-    // longer payload-plus-pilot group into six seconds of observed absence.
+    // This admitted 1000-baud profile keeps the short disturbance well below
+    // the six-second physical-absence threshold while its following groups
+    // provide fresh, independently checked pilot evidence.
     const double pulse_delay=std::ceil(6.4/p.rolloff);
     const auto pilot=preamble_symbols(p)+sync_symbols+p.pilot_spacing_symbols;
     const auto midpoint=(pilot+capacity_pilot_symbols*.5+pulse_delay)*p.sample_rate/p.symbol_rate;
@@ -103,7 +104,7 @@ void noise_only(Profile p) {
     std::mt19937 random(88216);std::normal_distribution<float> noise(0,.015F);
     std::size_t intervals=0;Receiver rx(p,[&](std::span<const float>){++intervals;});
     std::array<float,4093> block{};
-    auto left=static_cast<std::uint64_t>(p.sample_rate)*14;
+    auto left=static_cast<std::uint64_t>(minimum_preamble_seconds(p)+1)*p.sample_rate;
     while(left) {
         const auto n=std::min<std::uint64_t>(left,block.size());
         for(std::size_t j=0;j<n;++j)block[j]=noise(random);
@@ -116,8 +117,8 @@ void noise_only(Profile p) {
 
 void interrupted_marker(Profile p) {
     constexpr std::size_t count=12;
-    require(p.symbol_rate==5&&p.marker_spacing_intervals==4,
-        "marker phase fixture must cover a twelve-second scheduled marker");
+    require(p.channel==Channel::fm&&p.marker_spacing_intervals==4,
+        "marker phase fixture must cover the supported recurring FM marker schedule");
     std::mt19937 random(57931);
     std::vector<std::uint8_t> source(count*physical_interval_bits);
     for(auto& bit:source)bit=static_cast<std::uint8_t>(random()&1);
@@ -165,6 +166,18 @@ void interrupted_marker(Profile p) {
             std::cerr<<"premature marker end: baud="<<p.symbol_rate<<" seconds="<<double(at)/p.sample_rate<<'\n';
         require(!rx.progress().physical_complete,"mid-marker phase step ended a continuing signal");
     }
+    // Faster supported profiles may finish their remaining fixed intervals
+    // before six seconds of absence have elapsed, so explicitly provide the
+    // complete scored physical tail to both loss controls.
+    auto tail=end_silence_samples(p);
+    while(tail) {
+        const auto n=static_cast<std::size_t>(std::min<std::uint64_t>(tail,block.size()));
+        std::fill_n(silent.begin(),n,0.F);
+        for(std::size_t j=0;j<n;++j)noisy[j]=noise(random);
+        if(!silence_probe.progress().physical_complete)silence_probe.push(std::span<const float>(silent).first(n));
+        if(!noise_probe.progress().physical_complete)noise_probe.push(std::span<const float>(noisy).first(n));
+        tail-=n;
+    }
     require(silence_probe.progress().physical_complete&&noise_probe.progress().physical_complete,
         "scheduled marker silence/noise manufactured continuing presence");
     // Leave the final pulse and equalizer lookahead enough time to drain, but
@@ -194,13 +207,16 @@ void interrupted_marker(Profile p) {
 }
 }
 int main() {try {
-    const auto p=resolve_snr_preset(Channel::acoustic,-10).profile;
-    require(!p.acoustic_ofdm&&p.symbol_rate>70&&p.symbol_rate<80&&p.marker_spacing_intervals==4,
-        "acoustic pilot regression no longer covers the reported preset");
+    auto p=capacity_profile(Channel::acoustic);
+    p.acoustic_ofdm=false;
+    p.constellation=16;
+    p.symbol_rate=1000;
+    validate_fast_expected_snr(p,13.);
+    require(!p.acoustic_ofdm&&p.symbol_rate==1000&&p.marker_spacing_intervals==1,
+        "acoustic pilot regression no longer covers the admitted single-carrier profile");
     interrupted_pilot(p,true);
     interrupted_pilot(p,false,true);
-    auto slow=p;slow.symbol_rate=5;interrupted_pilot(slow,false);
-    interrupted_marker(slow);
     noise_only(p);
+    interrupted_marker(capacity_profile(Channel::fm));
     std::cout<<"Fast pilot presence tests passed\n";
 }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}}

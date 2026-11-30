@@ -3,6 +3,7 @@
 #include "coherent_quiet_curve.hpp"
 #include "single_carrier_waveform.hpp"
 #include "ssb_quiet.hpp"
+#include "ssb_receiver.hpp"
 #include "ssb_acquisition_workers.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/execution_resources.hpp"
@@ -378,12 +379,8 @@ struct CoherentQuietObserver::Impl {
             if(full) {
                 configure_curves(unit,geometry);
                 ++diagnostics.family_calls;
-                try {
-                    evidence=coherent_quiet_family(input,unit.words,geometry.reference,geometry.cell,operating_work_limits,stop,
-                        curves.get(),unit.source_reference);
-                } catch(const CoherentQuietPreparationLimit&) {
-                    interrupt();throw;
-                }
+                evidence=coherent_quiet_family(input,unit.words,geometry.reference,geometry.cell,operating_work_limits,stop,
+                    curves.get(),unit.source_reference);
                 if(family_diagnostic)family_diagnostic(input,unit,geometry.reference,geometry.cell,evidence,*curves);
             } else {
                 // A measured nonabsence point interrupts quiet but neither
@@ -441,7 +438,16 @@ struct CoherentQuietObserver::Impl {
                 if(end>input.past_last_tick) {retry_after=end;return;}
                 if(begin<end)absent(input,begin,end);
                 else interrupt();
-            } else {interrupt();if(!evidence.fully_observed)++diagnostics.stale_units;}
+            } else if(!evidence.fully_observed||!evidence.family_partition_complete||!evidence.has_compatible_cell_hull||
+                      evidence.presence!=CoherentQuietPresence::unscored||evidence.has_nonabsence_point||
+                      diagnostics.support_limited) {
+                interrupt();
+                if(!evidence.fully_observed)++diagnostics.stale_units;
+            }
+            // A fully evaluated ambiguous window supplies no quiet ticks.
+            // A later complete absence certificate can extend a prior run
+            // only where its common physical coverage overlaps or touches
+            // the certified endpoint. The ledger restarts at any real gap.
             pop();
         }
     }
@@ -516,14 +522,12 @@ std::uint64_t coherent_quiet_tail_samples(const Profile& p) {
     const auto fragment_step=L(pilot_words*(schedule.pilot_stride+schedule.pilot_count))/p.symbol_rate;
     const auto pulse=2*single_carrier_pulse_radius(p)/p.symbol_rate;
     const auto preparation=3*public_window*(2*clock/(1-clock*clock));
-    // A classic transition unit can be erased through its complete observed
-    // support before quiet credit begins. Cover that fixed public window,
-    // six receiver-clock seconds and the final whole fragment. Capacity
-    // keeps its existing overlapping-window allowance.
-    const auto evidence_window=p.capacity_mode?std::max(6.L+fragment_step,public_window):
-        public_window+6.L+fragment_step;
+    // A transition unit may still contain the last present pilot. Reserve
+    // one more quiet run in the wide wire family for interrupted scoring.
+    const auto quiet_budget=supports_wide_wire_tracking(p)?12.L:6.L;
+    const auto evidence_window=public_window+quiet_budget+fragment_step;
     const auto observation=evidence_window+pulse+.024L+
-        16.L/p.symbol_rate+clock*(6.L+public_window)+preparation+4.L/p.sample_rate;
+        16.L/p.symbol_rate+clock*(quiet_budget+public_window)+preparation+4.L/p.sample_rate;
     const auto seconds=std::max(6.25L,observation/(1-clock));
     return tick(seconds*p.sample_rate);
 }

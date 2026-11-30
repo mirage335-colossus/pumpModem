@@ -11,6 +11,7 @@
 #include "datapump/fast/compression.hpp"
 #include "datapump/fast/attachment.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/fast/preset.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/resampler.hpp"
 #include <openssl/evp.h>
@@ -72,6 +73,7 @@ std::uint32_t fsk_audio_rate_floor(const Profile& profile) {
     return floor;
 }
 void check_settings(const Settings& s) {
+    if(s.expected_snr_db)validate_fast_expected_snr(s.profile,*s.expected_snr_db);
     if(s.profile.modulation==ModulationFamily::fsk)(void)fsk_audio_rate_floor(s.profile);
     if(s.simulation)(void)receiver_assumptions_for_effects(s.profile,*s.simulation,s.receiver_assumptions);
     else {
@@ -371,7 +373,7 @@ struct Session::Impl {
             if(receiver.progress().physical_complete) {
                 // Source/channel state can invalidate a simulation result, but
                 // only the receiver's scored absence can complete it.
-                if(receiver.uses_delay_doppler()||ssb_capacity_framing(s.profile)) {
+                if(ssb_capacity_framing(s.profile)) {
                     const auto end=receiver.physical_completion_input_tick();
                     const auto start=channel.report().quiet_start_sample;
                     early_completion=!end || !start || *end<*start || *end-*start<6ULL*s.profile.sample_rate;
@@ -679,6 +681,7 @@ struct Session::Impl {
             if(text&&(text->size()>text_byte_limit||text->size()>settings.quota_bytes))
                 throw Error("Fast text exceeds the local 32768-byte limit");
             s=settings;
+            if(cable&&detail::selective_am_active(*cable))s.profile.extended_training=true;
             if(applied_effects)s.receiver_assumptions=*applied_effects;
             else if(s.simulation&&!s.receiver_assumptions)
                 s.receiver_assumptions=channel_assumptions(*s.simulation);
@@ -732,9 +735,12 @@ struct Session::Impl {
 Session::Session():impl_(std::make_unique<Impl>()){}
 Session::~Session()=default;
 void Session::configure(const Settings& s) {
-    check_settings(s);std::lock_guard lock(impl_->mutex);
+    auto configured=s;
+    if(configured.simulation&&detail::selective_am_active(*configured.simulation))
+        configured.profile.extended_training=true;
+    check_settings(configured);std::lock_guard lock(impl_->mutex);
     if(impl_->current.active)throw Error("Stop fast audio before changing its settings");
-    impl_->settings=s;
+    impl_->settings=std::move(configured);
 }
 void Session::transmit(const std::filesystem::path& source){impl_->launch(true,source);}
 void Session::transmit_text(const std::string& text) {

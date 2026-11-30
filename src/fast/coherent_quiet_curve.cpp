@@ -103,6 +103,12 @@ Geometry geometry(const CoherentQuietWord& word,bool raw,CoherentQuietCell initi
         initial.period_low>0&&initial.period_low<=initial.period_high&&std::isfinite(initial.frequency_low)&&
         std::isfinite(initial.frequency_high)&&initial.frequency_low<=initial.frequency_high,
         "Coherent quiet curve invalid physical family");
+    // An integral half-period puts cubic joins on exact sample
+    // boundaries. Near it, avoid artificial joins a few ulps apart. The
+    // exact period endpoints are still charged against this reference below.
+    const auto aligned=std::round(g.p0*.5L)*2.L;
+    if(aligned>0.&&std::abs(aligned-g.p0)<=8*std::numeric_limits<double>::epsilon()*g.p0)
+        g.p0=aligned;
     require(word.count==coherent_quiet_word_symbols&&word.filter_taps&&
         word.filter_taps<=coherent_quiet_filter_taps&&(word.filter_taps&1)&&std::isfinite(word.first_symbol_offset),
         "Coherent quiet curve invalid public word");
@@ -161,7 +167,9 @@ Geometry geometry(const CoherentQuietWord& word,bool raw,CoherentQuietCell initi
     g.primitives=static_cast<std::size_t>(std::unique(shifts.begin(),shifts.begin()+shift_count)-shifts.begin());
     // Each primitive has at most one interior knot in a <=1-sample block.
     // The flat parallel record buffer obeys this cap, not B*(Q+1) capacities.
-    g.segment_capacity=std::min(maximum_segments,bytes(g.block_capacity,g.primitives+1));
+    const auto aligned_half_period=g.p0*.5L==std::floor(g.p0*.5L);
+    g.segment_capacity=std::min(maximum_segments,aligned_half_period?g.block_capacity:
+        bytes(g.block_capacity,g.primitives+1));
     return g;
 }
 CoherentQuietCurveSupport support(const Geometry& g,std::uint64_t reference) {
@@ -215,13 +223,13 @@ struct CoherentQuietCurve::Impl {
 
     Impl(CoherentQuietHistory history,CoherentQuietWord descriptor,bool identity,std::uint64_t reference,
         CoherentQuietCell initial,double nominal,std::shared_ptr<SsbWorkPool> workers,std::stop_token stop)
-        :word(descriptor),raw(identity),p0(nominal) {
+        :word(descriptor),raw(identity) {
         cancelled(stop);
         require(history.ring.size()>=4,"Coherent quiet curve invalid history");
         const auto g=geometry(word,raw,initial,nominal);
         const auto workspace_limit=allocation_bound(g,workers?workers->worker_budget():1,
             sizeof(CoherentQuietCurve)+sizeof(Impl));
-        low=g.low;high=g.high;
+        low=g.low;high=g.high;p0=g.p0;
         const auto midpoint=g.midpoint,template_energy=g.template_energy,weight_sum=g.weight_sum;
         const auto delta_p=g.delta_p,lever_squared=g.lever_squared;
         const auto required=support(g,reference);
@@ -278,7 +286,8 @@ struct CoherentQuietCurve::Impl {
         };
         const auto append=[&](const SweepSegment& segment) {
             cancelled(stop);
-            require(segments.size()<g.segment_capacity,"Coherent quiet curve exceeds its reserved segment bound");
+            if(segments.size()>=g.segment_capacity)
+                throw CoherentQuietCurveCapacityUnavailable("Coherent quiet curve exceeds its reserved segment bound");
             require(segment.low==knots.back()&&segment.high>segment.low,"Coherent quiet curve segment coverage gap");
             std::array<C,4> cross{};std::array<R,7> energy{},numerator{};
             for(std::size_t i=0;i<4;++i)cross[i]=wide(segment.cross[i]);
@@ -350,7 +359,8 @@ struct CoherentQuietCurve::Impl {
                 block.work=sweep_quiet_polynomials(word,raw,p0,block.low,block.high,read,[&](const SweepSegment& segment) {
                     cancelled(stop);
                     const auto slot=segment_count.fetch_add(1,std::memory_order_relaxed);
-                    require(slot<g.segment_capacity,"Coherent quiet curve exceeds its reserved segment bound");
+                    if(slot>=g.segment_capacity)
+                        throw CoherentQuietCurveCapacityUnavailable("Coherent quiet curve exceeds its reserved segment bound");
                     prepared[slot].segment=segment;
                     if(block.last!=no_record)prepared[block.last].next=slot;else block.first=slot;
                     block.last=slot;++block.count;

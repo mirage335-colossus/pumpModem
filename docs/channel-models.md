@@ -52,34 +52,89 @@ spread is treated as diffuse. Use D for maximum differential-delay support and
 B = 2σ for diffuse Doppler width; these values alone do not specify an
 arbitrary power-delay profile or Doppler spectrum. A sparse or two-path simulation pass cannot grant admission. The shared
 finite-window calculation and native FSK detector implement configuration
-admission. The four-OFF calendar now passes clean fixed-interval real-PCM
-roundtrips for all seven modes through both receiver APIs, three strict clean
-timing controls, and public/keyed source-codec controls. Seed-461 stationary,
-interior white/colored, and terminal-noise-rise controls also completed on
-actual quiet, while the weak sections retained errors/erasures. These remain
-scoped results. Two earlier simulated FSK trials at the then-current default
-point recovered
-exact text and physical quiet at RF 0 and 30 MHz under 10 Hz / 3 ms, but used
-the prior 16-wide geometry; the 30 MHz case incurred a 76.944-second receiver
-push and is not real-time. They do not qualify the current 4-wide Auto
-selection, broader diffuse channels or physical hardware; see the
+admission. The current FSK catalog is limited to the 4-tone, 31.25 Hz spacing
+and 2-tone, 62.5 Hz spacing modes, both at 31.25 symbols/s. Auto may select
+only a mode that passes the configured spread, finite-window/work and known
+signal-level checks; otherwise it rejects the configuration. The current
+FSK C/N0 screen is an engineering admission boundary, not a demonstrated
+sensitivity threshold. A manual waveform edit switches the selector to Manual
+but retains the last numeric assumption for admission; explicitly selecting
+Manual in the Expected SNR control clears it. Actual live C/N0 remains unknown
+unless measured. Additional current-mode FSK measurements remain under
+diagnosis; the holdout below supports only its named simulated stratum. See the
 [validation record](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026).
-The RF30 4-wide bounded service check failed the one-second push budget
-(1.874422377 s maximum push; 1.958 s total receiver work), so it is
-unsupported under the reviewed 2^17 cap before PCM. The normal 7.074 MHz,
-20 dB Auto 4-wide simulated service point now passes one bounded case, not
-broad service qualification. Fast's intended
-scope is cheap synchronous operation, not historical search or extremely weak
-reception; the failed −10 dB unknown-input point is unsupported, not an ongoing
-campaign. No expanded search campaign or experimental production dispatch is
-authorized by the present component calculations.
+
+Fast uses one coherent path for single-carrier QAM reception, with bounded
+training-based synchronization and tracking. Active public training lasts at
+least 3 seconds for Speakers / mic · short, 20 seconds for other clean profiles,
+and 40 seconds for FSK or a selected adverse spread/selective-AM condition.
+FSK spends its forty-second startup on its lowest catalog tone for front-end
+settling, followed by the bounded public synchronization word. This is
+transmitted energy for local settling and acquisition, not a capture-start
+assumption or a weak-signal search. Physical completion still requires six
+seconds of scored quiet; cancellation, EOF and receiver timeouts cannot supply
+that evidence. The current FSK calendar uses four OFF symbols, eight sync
+symbols and up to sixteen DATA symbols per group. Its fixed intervals contain
+1,792 symbols (57.344 s) for four tones and 3,584 symbols (114.688 s) for two
+tones. The 18-symbol public preamble follows the 40-second settling interval;
+these are calculated schedule values, not measured airtime or service.
+The six-second scored-quiet completion guard is protected by a longer
+transmitter tail: one quarantine group, two OFF-reference rebuild groups, four
+two-group units for minimum quiet, and six additional two-group units for
+interrupted scoring. At 28 symbols per group and 31.25 symbols/s, that is
+`(3 + 2*(4+6))*28/31.25 = 20.608 s` before clock and support guards. Earlier
+four-unit and intermediate six-unit estimates were 9.856 and 13.44 seconds;
+both predate the current ten-unit reserve.
+
+The 0.5 Hz / 1 ms and 1 Hz / 2 ms simulated holdouts used 48 kHz SSB audio,
+two-tone FSK, 20 dB Expected SNR in the 2.4 kHz reference band, 100 ppm nominal
+crystal error and zero RF shift. Each recovered exact authenticated content
+and scored physical quiet in 29 of 29 trials. The separate one-sided 95%
+exact-binomial lower bound for each is 90.19%. A practical SNR floor,
+physical-device performance and broader service remain unqualified. Under the same
+crystal and RF settings, HF Worst (30 Hz / 7 ms) is rejected by the finite-Gram
+admission check before waveform generation; neither current FSK mode passes.
+See the [30 November validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
+See [Fast operating bounds](fast-mode.md#current-bounded-operating-policy).
+
+Fast's intended scope is bounded synchronous operation, not historical search
+or extremely weak reception. A passing component gate or simulated trial does
+not establish reception probability, physical-device behavior or complete
+service. The failed −10 dB unknown-input point remains unsupported, not an
+ongoing campaign. No expanded search campaign or experimental production
+dispatch follows from the component calculations.
+
+### Historical FSK geometries and measurements
+
+The following reports preserve their original scope and are not current catalog
+or current-mode qualification. The former catalog used seven 6.25-baud modes:
+256, 64, 16 or 4 tones at 6.25 Hz spacing, and 64, 16 or 4 tones at 62.5 Hz
+spacing. The wider 64-tone choice spanned 3937.5 Hz between tone centers and
+could not fit a 2.4 kHz SSB channel. See the original
+[diffuse-FSK policy](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md).
+The earlier four-OFF calendar passed clean fixed-interval real-PCM roundtrips
+for those seven modes through both receiver APIs, three strict clean timing
+controls, and public/keyed source-codec controls. Seed-461 stationary, interior
+white/colored, and terminal-noise-rise controls also completed on actual quiet;
+weak sections retained errors/erasures. These are scoped component results.
+
+Two earlier simulated FSK trials recovered exact text and physical quiet at RF
+0 and 30 MHz under 10 Hz / 3 ms, using prior 16-wide geometry; the 30 MHz case
+incurred a 76.944-second receiver push and was not real-time. The RF30 4-wide
+bounded service check failed the one-second push budget (1.874422377 s maximum
+push; 1.958 s total receiver work). A normal 7.074 MHz, 20 dB Auto 4-wide
+simulated point passed one bounded service case under that former geometry.
+None qualifies a current catalog mode, broader diffuse channel or physical
+hardware. These results and limits remain in the
+[validation record](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026).
+
 An additional −10 dB coded source set passed at zero prefix. A fresh
 137-sample-prefix 16-wide case first missed timing by 343 samples because its
 local search window omitted the true origin; the matched union-window repair
-now passes that case at 17 samples, with clean-zero and noisy 7679-sample
-prefix controls also within the 31-sample bound. This does not qualify clock
-error or the full admitted CFO range. Exact source/executable provenance and
-the original failure are retained in the
+passed that case at 17 samples, with clean-zero and noisy 7679-sample-prefix
+controls also within the 31-sample bound. This does not qualify clock error or
+the full admitted CFO range. Exact source/executable provenance and the
+original failure are retained in the
 [native compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
 Nonzero spread may not be used to enable or test existing QAM,
 phase, amplitude or OFDM waveforms. The Slow 0.1Hz and Fast 1Hz selective-AM
@@ -93,39 +148,22 @@ uses its separate Doppler/delay declaration for bounds and Auto selection.
 The initial SSB
 selective-AM value is None.
 
-The required FSK choices all use 6.25 baud: 256, 64, 16 or 4 tones at 6.25 Hz
-spacing, and 64, 16 or 4 tones at 62.5 Hz spacing. The wider 64-tone choice
-spans 3937.5 Hz between tone centers and cannot fit a 2.4 kHz SSB channel.
-These are catalog requirements, not reception qualification. See the
-[diffuse-FSK policy](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md).
-All seven remain in the physical/configuration catalog; the shared operating
-work ceiling can reject a particular FSK tuple without removing a mode. The
-RF30/48 kHz Auto proposal is 4-wide, but its bounded service check failed
-(1.874422377 s maximum push against the 1 s budget); the frozen `2^17` cap
-rejects it before PCM. One normal 7.074 MHz, 20 dB Auto 4-wide modeled
-two-interval service smoke passes; it does not qualify hardware or general
-service.
-The known-C/N0 support floor and the actual-rate work ceiling are specified in
-[Fast mode](fast-mode.md).
-The raw-clock pure check supports a 20 ms/J=1 reference at 44.1, 48 and 96 kHz.
-Converted 48 kHz supports only the 5 ms/J=2 route; it has no 20 ms route in
-that check. The shared-reference Auto result is a pure geometry calculation,
-not a matched public noise-gate result. These checks are not received-waveform
-or diffuse-channel qualification. See
-`local-evidence/fast-fsk-auto-shared-reference-check.txt` and
-`local-evidence/fast-fsk-clock-raw-check.txt`.
+Historical finite-window and sample-rate checks for the seven former FSK modes
+are preserved in the dated research and local-evidence records; they are not
+admission values for today's two-mode catalog. The current known-C/N0 gate and
+work checks are described in [Fast mode](fast-mode.md). Current-mode performance is
+not established by those earlier raw-clock or calendar results.
 
-The revised native calendar uses four OFF symbols, eight sync symbols and up
-to sixteen DATA symbols per group. Expected canonical fixed-interval counts
-are 448, 606, 896 and 1792 symbols. Relative to the former calendar, nominal
-throughput is 25/28 (about 10.7%) lower. The change addresses a true EOF-noise
-change that could not rebuild K=8 references before the anchor aged out under
-the former four-second cadence. Quarantining one group, requiring two reference
-groups and then two quiet groups takes 22.4 seconds; the next anchor at 24.96
-seconds leaves 7.04 seconds inside the unchanged 32-second physical guard.
-Alarm dimensions are N=3220 for normal modes and N=5004 for M=64. These are
-design/implementation figures, not waveform results. Normal acoustic OFDM and
-the short acoustic profile's 10-second QAM duration behavior are unaffected.
+The former calendar, rate and guard calculations are retained as dated
+implementation evidence only. Its fixed-interval counts were 448, 606, 896
+and 1792 symbols. Relative to its predecessor, nominal throughput was 25/28
+(about 10.7%) lower. The change addressed an EOF-noise transition that could
+not rebuild K=8 references before the anchor aged out under the former
+four-second cadence. Quarantining one group, requiring two reference groups
+and then two quiet groups took 22.4 seconds; the next anchor at 24.96 seconds
+left 7.04 seconds inside the then-used 32-second physical guard. Alarm
+dimensions were N=3220 for normal modes and N=5004 for M=64. These are
+design/implementation figures, not current alarm or completion guards.
 
 **Live loopback test** uses physical audio capture and playback with the Fast
 receiver. Transmit power, path loss and modeled receiver noise are Simulation
@@ -171,7 +209,7 @@ loopback, but not ordinary Live. Earlier 231-baud and 1,000-baud acoustic QAM
 Gaussian-ray trials, including their passes and failures, are historical
 experiments only. They do not establish admission under the current diffuse
 rule and must not be used to select or test QAM with nonzero spread. Their
-original geometries and limits remain in the [scoped acoustic results](fast-acoustic-short.md#validation-scope)
+original geometries and limits remain in the [scoped acoustic results](fast-acoustic-short.md#earlier-validation-evidence)
 and [validation record](validation.md).
 See [Fast mode](fast-mode.md#fast-simulation) for the test workflow and limits.
 

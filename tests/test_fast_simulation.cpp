@@ -35,7 +35,7 @@ void rejects_spread_before_source(const Profile& profile, const SimulationSettin
     bool declared_rejected = false;
     try { validate_receiver_assumptions(profile, channel_assumptions(settings)); }
     catch (const Error& error) {
-        declared_rejected = std::string_view(error.what()).find("diffuse channel") != std::string_view::npos;
+        declared_rejected = std::string_view(error.what()).find("spread") != std::string_view::npos;
     }
     require(declared_rejected, "Fast accepted a QAM receiver with declared diffuse spread");
     for (const auto purpose : {ChannelPurpose::receiver_simulation, ChannelPurpose::live_playback}) {
@@ -49,7 +49,7 @@ void rejects_spread_before_source(const Profile& profile, const SimulationSettin
             std::array<float, 1> output{};
             (void)channel.read(output);
         } catch (const Error& error) {
-            rejected = std::string_view(error.what()).find("diffuse channel") != std::string_view::npos;
+            rejected = std::string_view(error.what()).find("spread") != std::string_view::npos;
         }
         require(rejected && !source_calls,
             "Fast injected diffuse spread bypassed admission or consumed source samples before rejection");
@@ -71,9 +71,12 @@ void simulation_audio_bounds() {
     config.baseband_ppm = 100;
     config.shift_ppm = 1;
     config.shift_hz = 30e6;
-    validate(p, config); // Common RF uncertainty is about 30 Hz; spread is Off.
-    config.shift_hz = 200e6;
-    validate(p, config); // Modeled energy may extend beyond the nominal occupied band.
+    bool unsupported_common_offset=false;
+    try {validate(p,config);}
+    catch(const Error& e) {
+        unsupported_common_offset=std::string_view(e.what()).find("coherent receiver")!=std::string_view::npos;
+    }
+    require(unsupported_common_offset,"Fast acoustic-short admitted a common RF offset outside coherent coverage");
 
     config.shift_hz = 30e6;
     config.shift_ppm = 100;
@@ -449,7 +452,7 @@ void cancel_simulation() {
     Settings settings;
     settings.profile = profile(Channel::ssb);
     settings.profile.ldpc_frame_bits = 64800;
-    settings.profile.symbol_rate = 15;
+    settings.profile.symbol_rate = 64;
     settings.profile.interleave_depth = 1;
     settings.device.clear();
     settings.simulation.emplace();
@@ -488,7 +491,7 @@ void public_receiver_dispatch() {
         if(++input_points==1)throw std::runtime_error("Display observer failure");
     },stop.get_token());
     const std::array<float,4096> pcm{};
-    require(modeled.backend_name()=="standard-ssb" && !modeled.uses_delay_doppler() &&
+    require(modeled.backend_name()=="standard-ssb" &&
             modeled.consume(pcm)==pcm.size() && input_points>0,
         "Public typed SSB receiver did not consume actual PCM and report input I/Q");
     stop.request_stop();
@@ -501,7 +504,7 @@ void public_receiver_dispatch() {
         throw std::runtime_error("Quiet Fast receiver emitted a coding interval");
     };
     Receiver ordinary(p,ordinary_sink);
-    require(ordinary.backend_name()==modeled.backend_name() && !ordinary.uses_delay_doppler() &&
+    require(ordinary.backend_name()==modeled.backend_name() &&
             ordinary.consume(pcm)==pcm.size(),
         "Plain interval sink bypassed the standard SSB receiver");
     ordinary.finish();
@@ -516,13 +519,13 @@ void public_receiver_dispatch() {
     bool wider_rejected=false;
     try {Receiver unsupported(p,sink,{},{},{},wider);}
     catch(const Error& e) {
-        wider_rejected=std::string_view(e.what()).find("fixed SSB coherent receiver")!=std::string_view::npos;
+        wider_rejected=std::string_view(e.what()).find("the coherent receiver")!=std::string_view::npos;
     }
     require(wider_rejected,"Fixed SSB clipped a wider request or entered historical sparse search");
     wider_rejected=false;
     try {validate_receiver_assumptions(p,wider);}
     catch(const Error& e) {
-        wider_rejected=std::string_view(e.what()).find("fixed SSB coherent receiver")!=std::string_view::npos;
+        wider_rejected=std::string_view(e.what()).find("the coherent receiver")!=std::string_view::npos;
     }
     require(wider_rejected,"Fixed SSB shared preflight accepted a wider coherent request");
     SimulationSettings wider_effects;wider_effects.baseband_ppm=500.;
@@ -534,7 +537,7 @@ void public_receiver_dispatch() {
             return std::size_t{0};
         });
     } catch(const Error& e) {
-        wider_rejected=std::string_view(e.what()).find("fixed SSB coherent receiver")!=std::string_view::npos;
+        wider_rejected=std::string_view(e.what()).find("the coherent receiver")!=std::string_view::npos;
     }
     require(wider_rejected&&unsupported_source_reads==0,
         "Fixed SSB Simulation did not reject a wider request before source access");
@@ -545,7 +548,7 @@ void public_receiver_dispatch() {
         "Unsupported native input rate did not report the standard SSB receiver");
     p.sample_rate=48000;p.constellation=4096;p.code_rate=CodeRate::eight_ninths;p.ldpc_frame_bits=64800;
     Receiver high_rate(p,sink,{},{},{});
-    require(high_rate.backend_name()=="standard-ssb" && !high_rate.uses_delay_doppler(),
+    require(high_rate.backend_name()=="standard-ssb",
         "The exact high-rate SSB profile entered historical sparse search");
     p.pilot_spacing_symbols=64;
     Receiver custom(p,sink,{},{},{});
@@ -564,25 +567,20 @@ void public_receiver_dispatch() {
     compact.pilot_spacing_symbols=32;
     Receiver compact_startup(compact,sink,{},[&](std::complex<float>) {compact_stop.request_stop();},
         compact_stop.get_token());
-    require(compact_startup.backend_name()=="single-carrier-acquisition" && !compact_startup.uses_delay_doppler(),
+    require(compact_startup.backend_name()=="standard-fast",
         "Compact Fast reported an acquisition candidate as already selected");
     const auto consumed=compact_startup.consume(pcm);
     require(consumed>0 && consumed<pcm.size() && compact_startup.consume(pcm)==0,
-        "Stopped competing Fast startup reported unconsumed capture samples");
+        "Stopped coherent Fast startup reported unconsumed capture samples");
     compact_startup.finish();
     require(!compact_startup.progress().acquired && !compact_startup.progress().physical_complete &&
             !compact_startup.physical_completion_input_tick(),
         "Cancelled compact startup or EOF fabricated acquisition or physical end");
 
-    auto dense=compact;
-    dense.symbol_rate=1000.;
-    dense.pilot_spacing_symbols=4;
-    for(const auto& candidate:{compact,dense,capacity_profile(Channel::wire),capacity_profile(Channel::acoustic)}) {
+    for(const auto& candidate:{compact,capacity_profile(Channel::wire),capacity_profile(Channel::acoustic)}) {
         Receiver plain(candidate,ordinary_sink);
         Receiver typed(candidate,sink,{},{},{});
-        require(plain.backend_name()==typed.backend_name() &&
-                plain.uses_delay_doppler()==typed.uses_delay_doppler() &&
-                plain.uses_resilient_ssb()==typed.uses_resilient_ssb(),
+        require(plain.backend_name()==typed.backend_name(),
             "Fast receiver model selection depends on the callback signature");
         require(plain.consume(pcm)==typed.consume(pcm) &&
                 plain.progress().acquired==typed.progress().acquired &&

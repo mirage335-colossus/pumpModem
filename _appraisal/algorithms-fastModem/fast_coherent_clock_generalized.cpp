@@ -88,8 +88,13 @@ Case capacity_case(const Fixture& original) {
 }
 
 Case classic_case(const Fixture& original) {
-    Case out{original,classic_profile(Channel::wire),{},0,0,128,"C_classic_spaced_dense21"};
-    out.bounds=receiver_assumption_bounds(out.profile,ChannelAssumptions{});
+    // Freeze the historical Classic geometry for this synthetic calculation.
+    // The waveform associated with these coordinates has been retired.
+    Case out{original,profile(Channel::wire),{},0,0,128,"C_classic_spaced_dense21"};
+    out.profile.constellation=256;
+    out.profile.symbol_rate=15000.;
+    constexpr double clock_ppm=300./(1.-300.*.5e-6);
+    out.bounds={{0.,0.,0.},{clock_ppm,9300.*clock_ppm*1.e-6,0.},false};
     out.nominal_period=double(out.profile.sample_rate)/out.profile.symbol_rate;
     out.clock_fraction=out.bounds.admitted.clock_ppm*1.e-6;
     require(out.profile.sample_rate==Fixture::processing_hz&&out.nominal_period==3.2,

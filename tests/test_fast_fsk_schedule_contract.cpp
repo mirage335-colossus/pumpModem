@@ -19,11 +19,17 @@ void rejects(auto&& call,const char* message) {
 }
 void count_schedule(const Profile& p,std::size_t expected_data,std::size_t expected_interval) {
     const fsk::Schedule schedule(p);
-    check(schedule.preamble_symbols()==18,"FSK public preamble changed");
+    check(schedule.preamble_symbols()==18,"FSK bounded acquisition word changed");
     check(schedule.data_symbols==expected_data&&schedule.interval_symbols()==expected_interval,
         "FSK fixed interval geometry changed");
-    check(schedule.total_symbols(0)==0&&schedule.total_symbols(1)==18+expected_interval&&
-          schedule.total_symbols(2)==18+2*expected_interval,"FSK source-independent totals changed");
+    check(schedule.total_symbols(0)==0&&
+          schedule.total_symbols(1)==fsk::settling_symbols+18+expected_interval&&
+          schedule.total_symbols(2)==fsk::settling_symbols+18+2*expected_interval,
+          "FSK source-independent totals changed");
+    check(fsk::preamble_symbols(p)==fsk::settling_symbols+18&&
+          fsk::symbol_tick(p.sample_rate,fsk::settling_symbols)==
+              std::uint64_t{40}*p.sample_rate,
+          "FSK active settling duration is not exactly forty seconds");
     std::size_t data=0,sync=0,off=0,ramp_up=0,ramp_down=0;
     for(std::size_t k=0;k<schedule.interval_symbols();++k) {
         const auto current=schedule.position(0,k),later=schedule.position(19,k);
@@ -52,6 +58,15 @@ void count_schedule(const Profile& p,std::size_t expected_data,std::size_t expec
         group_end+=size;
     }
     check(group_end==expected_interval,"FSK last partial group lost symbols");
+    const auto first_settling=schedule.settling_position(0);
+    const auto last_settling=schedule.settling_position(fsk::settling_symbols-1);
+    check(first_settling.kind==fsk::Schedule::Kind::settling&&first_settling.ramp_up&&
+          first_settling.index==0&&last_settling.kind==fsk::Schedule::Kind::settling&&
+          last_settling.ramp_down&&last_settling.index==fsk::settling_symbols-1&&
+          first_settling.tone==0&&last_settling.tone==0,
+          "FSK settling waveform lost its first catalog tone or bounded start/end ramps");
+    rejects([&]{(void)schedule.settling_position(fsk::settling_symbols);},
+        "FSK out-of-range settling symbol accepted");
     for(std::size_t k=0;k<schedule.preamble_symbols();++k) {
         const auto pos=schedule.preamble_position(k);
         if(k<2)check(pos.kind==fsk::Schedule::Kind::off&&!pos.ramp_up&&!pos.ramp_down,

@@ -35,6 +35,9 @@ Fast Modem needs some new rules.
 - OFDM, if used, must have carrier spacing more than expected doppler spread, and OFDM subcarrier constellations must follow the symbol rate and constellation rules.
 
 
+- Some noise may be transmitted after data transmission finishes, to prevent echoes from being misinterpreted as additional symbols at lower amplitude. This does not necessarily count against the 10second limit for the short-message Speakers / mic use case, and may be made longer, as long as the receiver time to present a completely received message is not extended. The 10second limit for short message reception is a conveninence so the user may receive clipboard content quickly, extra transmit time after the receiver will have finished is irrelevant. Also, the 10second limit does not apply to all configurations, only to the default configuration for the short-message Speakers / mic channel profile, and only if feasible. This 10second limit also does not apply except as an aspirational goal that some such capability be achieved for the wireless acoustic use case.
+
+
 
 # Advice
 

@@ -59,7 +59,10 @@ target_link_libraries(test_fast_fsk_modem_contract PRIVATE datapump_fast datapum
 foreach(fsk_case RANGE 0 1)
   add_test(NAME fast_fsk_clean_${fsk_case}
     COMMAND test_fast_fsk_modem_contract --case=${fsk_case} --tail=zero)
-  set_tests_properties(fast_fsk_clean_${fsk_case} PROPERTIES TIMEOUT 190)
+  add_test(NAME fast_fsk_stationary_noise_${fsk_case}
+    COMMAND test_fast_fsk_modem_contract --case=${fsk_case} --tail=noise)
+  set_tests_properties(fast_fsk_clean_${fsk_case} fast_fsk_stationary_noise_${fsk_case}
+    PROPERTIES TIMEOUT 190)
 endforeach()
 add_executable(test_fast_fsk_codec_contract
   tests/test_fast_fsk_codec_contract.cpp)
@@ -104,34 +107,8 @@ add_executable(test_fast_quiet_continuation_contract tests/test_fast_quiet_conti
 target_link_libraries(test_fast_quiet_continuation_contract PRIVATE datapump_fast datapump)
 target_include_directories(test_fast_quiet_continuation_contract PRIVATE src)
 add_test(NAME fast_quiet_continuation_contract COMMAND test_fast_quiet_continuation_contract)
-add_test(NAME fast_quiet_continuation_echo_rejected COMMAND test_fast_quiet_continuation_contract --modeled-echo)
-add_test(NAME fast_quiet_continuation_wide_declaration COMMAND test_fast_quiet_continuation_contract --modeled-echo-wide-declaration)
-add_executable(test_fast_ssb_frontend_covariance
-  tests/test_fast_ssb_frontend_covariance.cpp)
-target_link_libraries(test_fast_ssb_frontend_covariance PRIVATE datapump_fast datapump)
-target_include_directories(test_fast_ssb_frontend_covariance PRIVATE src)
-add_test(NAME fast_ssb_frontend_covariance COMMAND test_fast_ssb_frontend_covariance)
-add_executable(test_fast_projection_dual_contract
-  tests/test_fast_projection_dual_contract.cpp)
-target_link_libraries(test_fast_projection_dual_contract PRIVATE datapump_fast datapump)
-target_include_directories(test_fast_projection_dual_contract PRIVATE src)
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-  target_compile_options(test_fast_projection_dual_contract PRIVATE -Wno-subobject-linkage)
-endif()
-add_test(NAME fast_projection_dual_contract COMMAND test_fast_projection_dual_contract)
-add_executable(test_fast_quiet_component_qr
-  tests/test_fast_quiet_component_qr.cpp)
-target_link_libraries(test_fast_quiet_component_qr PRIVATE datapump_fast datapump)
-target_include_directories(test_fast_quiet_component_qr PRIVATE src)
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-  target_compile_options(test_fast_quiet_component_qr PRIVATE -Wno-subobject-linkage)
-endif()
-add_test(NAME fast_quiet_component_qr COMMAND test_fast_quiet_component_qr)
-add_executable(test_fast_marker_null_numerical
-  tests/test_fast_marker_null_numerical.cpp)
-target_link_libraries(test_fast_marker_null_numerical PRIVATE datapump_fast datapump)
-target_include_directories(test_fast_marker_null_numerical PRIVATE src)
-add_test(NAME fast_marker_null_numerical COMMAND test_fast_marker_null_numerical)
+add_test(NAME fast_quiet_continuation_echo_rejected COMMAND test_fast_quiet_continuation_contract --diffuse-echo)
+add_test(NAME fast_quiet_continuation_wide_declaration COMMAND test_fast_quiet_continuation_contract --diffuse-echo-wide-declaration)
 add_executable(test_fast_work_pool_contract
   tests/test_fast_work_pool_contract.cpp)
 target_link_libraries(test_fast_work_pool_contract PRIVATE datapump)

@@ -98,6 +98,13 @@ std::uint64_t checked_product(std::uint64_t a,std::uint64_t b) {
     if(b&&a>std::numeric_limits<std::uint64_t>::max()/b)throw Error("Acoustic OFDM duration overflow");
     return a*b;
 }
+std::size_t additional_training_blocks(const Profile& p) {
+    const auto length=static_cast<std::uint64_t>(p.ofdm_fft_size)+p.ofdm_prefix_samples;
+    const auto required_samples=static_cast<std::uint64_t>(minimum_preamble_seconds(p))*p.sample_rate;
+    const auto required_blocks=(required_samples+length-1)/length;
+    return required_blocks>p.ofdm_training_blocks?
+        static_cast<std::size_t>(required_blocks-p.ofdm_training_blocks):0;
+}
 }
 
 bool enabled(const Profile& p){return p.acoustic_ofdm;}
@@ -106,11 +113,12 @@ std::uint64_t transmission_samples(const Profile& p,std::size_t intervals) {
     if(intervals%g.cycle_intervals)throw Error("Acoustic OFDM requires complete fixed coding cycles");
     const auto cycles=intervals/g.cycle_intervals;
     const auto blocks=checked_product(cycles,g.blocks+1)-1;
-    if(blocks>std::numeric_limits<std::uint64_t>::max()-p.ofdm_training_blocks)throw Error("Acoustic OFDM duration overflow");
-    return checked_product(blocks+p.ofdm_training_blocks,g.length);
+    const auto preamble=static_cast<std::uint64_t>(p.ofdm_training_blocks)+additional_training_blocks(p);
+    if(blocks>std::numeric_limits<std::uint64_t>::max()-preamble)throw Error("Acoustic OFDM duration overflow");
+    return checked_product(blocks+preamble,g.length);
 }
 std::size_t interval_symbols(const Profile& p,std::size_t){Geometry g(p);return (g.blocks+g.cycle_intervals-1)/g.cycle_intervals;}
-std::size_t preamble_symbols(const Profile& p){return p.ofdm_training_blocks;}
+std::size_t preamble_symbols(const Profile& p){return p.ofdm_training_blocks+additional_training_blocks(p);}
 std::size_t pulse_tail_symbols(const Profile&){return 0;}
 double occupied_lower(const Profile& p){return std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate)*p.sample_rate/p.ofdm_fft_size;}
 double occupied_upper(const Profile& p){return std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate)*p.sample_rate/p.ofdm_fft_size;}
@@ -121,7 +129,7 @@ struct Transmitter::Impl {
     Bytes bits;
     std::vector<float> pcm;
     std::vector<std::complex<float>> analytic;
-    std::size_t position=0,block_in_cycle=0;
+    std::size_t position=0,block_in_cycle=0,warmup_position=0;
     std::uint64_t block=0,samples=0;bool done=false,have_cycle=false,refresh=false;
     Impl(Profile config,IntervalReader reader,SymbolObserver cb):p(checked(config)),g(p),source(std::move(reader)),observer(std::move(cb)),bits(g.cycle_bits) {
         validate(p);if(!source)throw Error("Missing acoustic OFDM source");
@@ -141,27 +149,37 @@ struct Transmitter::Impl {
     bool next(std::vector<Sample>& output) {
         if(!have_cycle&&!load_cycle()){done=true;return false;}
         std::vector<C> spectrum(g.n);
-        if(block<p.ofdm_training_blocks) {
-            for(const auto k:g.active)spectrum[k]=known(k,block<2?0:block);
-        } else if(refresh) {
-            for(const auto k:g.active)spectrum[k]=known(k,block);
-            refresh=false;
+        const auto warmup_blocks=additional_training_blocks(p);
+        if(warmup_position<warmup_blocks) {
+            // Active, changing known blocks settle the audio chain and avoid
+            // presenting the synchronization receiver with a repeated sync
+            // signature until its bounded fitting suffix begins.
+            for(const auto k:g.active)spectrum[k]=known(k,0x7761726dULL+warmup_position);
+            ++warmup_position;
         } else {
-            for(const auto k:g.track)spectrum[k]=known(k,block);
-            for(const auto k:g.verify)spectrum[k]=known(k,block);
-            auto offset=block_in_cycle*g.data.size()*g.bps;
-            for(const auto k:g.data) {
-                if(offset>=bits.size()) {
-                    // Unused cycle coordinates still need a noise-like waveform;
-                    // a bank of identical QAM corners creates a clipping impulse.
-                    spectrum[k]=known(k,block+0x66696c6cULL);continue;
+            if(block<p.ofdm_training_blocks) {
+                for(const auto k:g.active)spectrum[k]=known(k,block<2?0:block);
+            } else if(refresh) {
+                for(const auto k:g.active)spectrum[k]=known(k,block);
+                refresh=false;
+            } else {
+                for(const auto k:g.track)spectrum[k]=known(k,block);
+                for(const auto k:g.verify)spectrum[k]=known(k,block);
+                auto offset=block_in_cycle*g.data.size()*g.bps;
+                for(const auto k:g.data) {
+                    if(offset>=bits.size()) {
+                        // Unused cycle coordinates still need a noise-like waveform;
+                        // a bank of identical QAM corners creates a clipping impulse.
+                        spectrum[k]=known(k,block+0x66696c6cULL);continue;
+                    }
+                    unsigned label=0;
+                    const auto fill=mix(k^mix(block+0x66696c6cULL));
+                    for(unsigned b=0;b<g.bps;++b,++offset)label=(label<<1)|(offset<bits.size()?bits[offset]:((fill>>b)&1));
+                    spectrum[k]=qam(p.constellation,label);observe(observer,spectrum[k]);
                 }
-                unsigned label=0;
-                const auto fill=mix(k^mix(block+0x66696c6cULL));
-                for(unsigned b=0;b<g.bps;++b,++offset)label=(label<<1)|(offset<bits.size()?bits[offset]:((fill>>b)&1));
-                spectrum[k]=qam(p.constellation,label);observe(observer,spectrum[k]);
+                if(++block_in_cycle==g.blocks)have_cycle=false;
             }
-            if(++block_in_cycle==g.blocks)have_cycle=false;
+            ++block;
         }
         if constexpr(std::is_same_v<Sample,float>)
             for(const auto k:g.active)spectrum[g.n-k]=std::conj(spectrum[k]);
@@ -178,7 +196,7 @@ struct Transmitter::Impl {
                 // doubles the positive bins to reproduce that same real part.
                 output[i]=static_cast<std::complex<float>>(value*(2*scale));
         }
-        ++block;position=0;return true;
+        position=0;return true;
     }
     template<class Sample>
     std::size_t read(std::span<Sample> out,std::vector<Sample>& buffer) {
@@ -210,7 +228,12 @@ struct Receiver::Impl {
         for(auto k:g.active){ref[k]=known(k,0);ref[g.n-k]=std::conj(ref[k]);}
         fft(ref,true);
         for(std::size_t i=0;i<g.n;++i){reference_fft[i]=ref[i];reference_energy+=std::norm(ref[i]);}
-        fft(reference_fft);next_search=2*g.n;
+        fft(reference_fft);
+        // Capture can begin at any point in the public training sequence, so
+        // keep the existing bounded rolling acquisition search active from
+        // the first complete window. Its workspace and cadence do not depend
+        // on the added AGC-settling duration.
+        next_search=2*g.n;
     }
     double sample_at(double time) const {
         // Keep a legal fallback element even for empty storage. Selecting the
@@ -371,7 +394,7 @@ struct Receiver::Impl {
             !verify(verification,p.ofdm_training_blocks-1,check,common,final_delay)){pending=false;return;}
         signature=strongest(g.verify);locked=true;pending=false;state.acquired=true;
         next_window=candidate+p.ofdm_training_blocks*g.length*period+final_delay*.8;
-        state.clock_error_ppm=(period-1)*1e6;state.symbols=p.ofdm_training_blocks;
+        state.clock_error_ppm=(period-1)*1e6;state.symbols=fast::preamble_symbols(p);
     }
     void process_block() {
         auto y=spectrum(next_window,period);std::vector<C> cross(g.n);

@@ -3,6 +3,8 @@
 #include "datapump/fast/compression.hpp"
 #include "datapump/fast/attachment.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/fast/preset.hpp"
+#include "simulation_details.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -107,18 +109,21 @@ struct Reader {
     }
 };
 void check_settings(const Settings& s) {
+    if(s.expected_snr_db)validate_fast_expected_snr(s.profile,*s.expected_snr_db);
     if(s.simulation)(void)receiver_assumptions_for_effects(s.profile,*s.simulation,s.receiver_assumptions);
     else validate_receiver_assumptions(s.profile,s.receiver_assumptions.value_or(ChannelAssumptions{}));
     if(s.quota_bytes<65536||s.quota_bytes>256ULL*1024*1024)
         throw Error("Fast storage quota must be 64 KiB..256 MiB");
 }
 Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
-    const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size());
+    auto profile=s.profile;
+    if(s.simulation&&detail::selective_am_active(*s.simulation))profile.extended_training=true;
+    const auto estimate=estimate_transmission(profile,s.key.has_value(),input.encoded.size());
     std::uint64_t generated=0;
     const auto source_bytes=input.source_bytes;
-    StreamEncoder codec(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz);
-    Transmitter modem(s.profile,[&](auto bits){return codec.next_interval(bits);});
-    Writer writer(wave,s.profile.sample_rate);std::array<float,4096> block{};Snapshot result;result.transmitting=true;result.encrypted=s.key.has_value();result.estimated_seconds=estimate.seconds;
+    StreamEncoder codec(profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz);
+    Transmitter modem(profile,[&](auto bits){return codec.next_interval(bits);});
+    Writer writer(wave,profile.sample_rate);std::array<float,4096> block{};Snapshot result;result.transmitting=true;result.encrypted=s.key.has_value();result.estimated_seconds=estimate.seconds;
     const auto start=std::chrono::steady_clock::now();
     while(!stop.stop_requested()) {
         const auto n=modem.read(block);if(!n)break;writer.write(std::span(block).first(n));
@@ -127,7 +132,7 @@ Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std
         if(progress)progress(result);
     }
     if(stop.stop_requested())throw Error("Fast WAV transmission cancelled");
-    block.fill(0);auto silence=end_silence_samples(s.profile);
+    block.fill(0);auto silence=end_silence_samples(profile);
     while(silence){if(stop.stop_requested())throw Error("Fast WAV transmission cancelled");auto n=static_cast<std::size_t>(std::min<std::uint64_t>(silence,block.size()));writer.write(std::span(block).first(n));silence-=n;}
     writer.finish();result.transmit_fraction=1;result.transmitting=false;result.status="Fast waveform saved with observed-silence tail";
     result.elapsed_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();return result;

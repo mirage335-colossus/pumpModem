@@ -3,16 +3,19 @@
 [Documentation index](../README.md) · [Security and compatibility](security.md) ·
 [Interfaces](interfaces.md) · [Evidence collections](evidence.md#fast-measurements-and-reproduction)
 
-Fast has its own formats and signal paths. Study results retain their original
-settings, source revisions, hardware and limitations; earlier defaults and
-negative results remain relevant when investigating related behavior.
+Fast has one current capacity format with configured QAM/OFDM or FSK waveforms.
+Study results retain their original settings, source revisions, hardware and
+limitations; earlier formats and negative results remain historical evidence.
 Its native implementation lives in `src/fast`, with public interfaces in
 `include/datapump/fast`. Fast and Matrix are separate modem implementations.
 
 Fast has dedicated [research notes](../../_ref/algorithms-fastModem/) and
-[appraisals and experiment code](../../_appraisal/algorithms-fastModem/). The
-[design bounds note](../../_appraisal/algorithms-fastModem/fastModem-bounds.md)
-records user-stated constraints and historical requests. Maintained operating
+[appraisals and experiment code](../../_appraisal/algorithms-fastModem/).
+The appraisal launcher builds the retained SSB numerical models and their
+checks in its own build profile. The native application uses the common
+synchronous receiver and the operating Fast checks.
+The [current design bounds](../../_appraisal/fastModem-bounds.md) state its
+operating constraints. Maintained operating
 behavior and current qualification remain defined by the reference documents
 and evidence indexed here.
 

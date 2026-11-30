@@ -267,11 +267,10 @@ struct CoherentQuietCurveCache::Impl {
                 preparation_domain.center_high=std::nextafter(double(L(domain.center_high)+padding),
                     std::numeric_limits<double>::infinity());
             }
-            const auto admit=[&](bool raw,std::size_t extra) {
+            const auto admit=[&](bool raw,std::size_t extra) -> std::optional<std::size_t> {
                 const auto operations=CoherentQuietCurve::counted_operation_bound(words[i],raw,preparation_domain,nominal);
                 if(operations>remaining_preparation_operations)
-                    throw CoherentQuietPreparationLimit("Fast coherent reception is incomplete: physical completion "
-                        "is unsupported within the 500-million-operation counted sweep preparation budget");
+                    return {};
                 remaining_preparation_operations-=operations;
                 const auto bound=CoherentQuietCurve::workspace_bound(words[i],raw,preparation_domain,nominal,
                     workers?workers->worker_budget():1);
@@ -295,13 +294,23 @@ struct CoherentQuietCurveCache::Impl {
                 return;
             }
             try {
-                peak=std::max(peak,admit(true,sizeof(Entry)));
+                const auto raw=admit(true,sizeof(Entry));
+                // Curves only tighten the complete family's direct interval
+                // bounds. A missing curve leaves the original bound in force.
+                if(!raw)continue;
+                peak=std::max(peak,*raw);
                 candidate->raw=std::make_unique<CoherentQuietCurve>(input,words[i],true,reference,preparation_domain,nominal,workers,stop);
                 if(!identity_filter(words[i])) {
-                    peak=std::max(peak,admit(false,sizeof(Entry)+candidate->raw->diagnostics().retained_bytes));
+                    const auto filtered=admit(false,sizeof(Entry)+candidate->raw->diagnostics().retained_bytes);
+                    if(!filtered)continue;
+                    peak=std::max(peak,*filtered);
                     candidate->filtered=std::make_unique<CoherentQuietCurve>(
                         input,words[i],false,reference,preparation_domain,nominal,workers,stop);
                 }
+            } catch(const CoherentQuietCurveCapacityUnavailable&) {
+                // Segment reservations are ceilings on an optional bound.
+                // The complete direct interval family still has to be scored.
+                continue;
             } catch(const CoherentQuietCurveInputUnavailable&) {
                 // The geometry preflight normally schedules this support.
                 // An unexpected missing observation cannot fall through to

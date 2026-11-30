@@ -35,17 +35,10 @@ set(_aliases
   "windows_audio_contract=test_windows_audio"
   "gui_fast_loopback=test_gui_fast_live"
   "gui_fast_keygen=test_gui_fast_live"
-  "fast_acoustic_short_convolutional=test_fast_acoustic_short_weak"
   "fast_quiet_continuation_echo_rejected=test_fast_quiet_continuation_contract"
   "fast_quiet_continuation_wide_declaration=test_fast_quiet_continuation_contract"
   "fast_configuration_admission=test_fast_configuration_contract"
   "fast_native_session_transport_contract=test_fast_native_session_rate_contract"
-  "fast_ssb_tail_clock=test_fast_ssb_receiver"
-  "fast_ssb_weak_terminal=test_fast_ssb_receiver"
-  "fast_acoustic_dense_contract=test_fast_ssb_receiver" "fast_acoustic_diffuse_rejection=test_fast_ssb_receiver"
-  "fast_acoustic_dense_carrier_edges=test_fast_ssb_receiver"
-  "fast_acoustic_dense_marker_clock=test_fast_ssb_receiver" "fast_acoustic_dense_marker_reentry=test_fast_ssb_receiver"
-  "fast_acoustic_dense_recurring_epoch=test_fast_ssb_receiver"
   "gui_self_check=datapump-gui" "gui_workflow=datapump-gui"
   "tui_self_check=datapump-tui" "tui_terminal=datapump_tui_adapter_test"
   "tui_paste_boundaries=datapump_tui_adapter_test" "tui_winconsole=test_winconsole"
@@ -85,6 +78,7 @@ endforeach()
 set(_prerequisites_fast_manual_cases "")
 foreach(_fsk_case RANGE 0 1)
   set(_prerequisites_fast_fsk_clean_${_fsk_case} test_fast_fsk_modem_contract)
+  set(_prerequisites_fast_fsk_stationary_noise_${_fsk_case} test_fast_fsk_modem_contract)
 endforeach()
 set(_prerequisites_fast_fsk_binary_codec_contract test_fast_fsk_codec_contract)
 foreach(_test IN LISTS _tests)

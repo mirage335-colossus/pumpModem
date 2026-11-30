@@ -1,18 +1,39 @@
 # Fast expected-SNR and symbol-rate controls
 
-The **Expected SNR** dropdown selects a local waveform profile, subject to the
-shared channel-compatibility rule. This guide preserves legacy QAM SNR/rate
-selection evidence; diffuse QAM presets described below are historical and
-are not currently valid under nonzero spread. The supported FSK catalog now
-contains two 31.25-symbol/s modes. The finite-window compatibility calculation
-and native detector are implemented. Auto selects only a mode admitted by the
-calculation and the conservative expected-SNR screen. **Symbol rate** allows an explicit
-timing override for modes that support it. No measurement, negotiation
-or change during a transmission is performed. Configure both peers with matching
-resolved waveform settings and declarations. Manual rate, QAM, LDPC or depth changes make the SNR
-selector **Manual**. Switching channel profiles restores the selected channel's
-default SNR and its corresponding waveform settings. Speakers/mic · short is the
-initial GUI channel; output routing selections remain retained.
+The **Expected SNR** dropdown is a local signal assumption used to select and
+admit a waveform; it is not a measurement or a promise of reception. Fast has
+one capacity format and one coherent single-carrier QAM receive path. Classic
+APSK/convolutional operation is retired. Every nonzero declared or injected
+spread rejects QAM/phase/amplitude/OFDM before waveform generation or source
+access; bounded FSK is the supported spread mode. The current FSK catalog has
+two 31.25-symbol/s modes. Auto applies finite-window/work checks and the known-
+C/N0 admission gate, then rejects if no mode passes. Clean QAM candidates also face the
+exact asymptotic source-rate and public-marker screens below. These screens
+are engineering admission rules, not sensitivity or success-probability
+claims.
+
+Native pre-data training lasts at least 3 seconds for Speakers / mic · short,
+20 seconds for other clean profiles, and 40 seconds for FSK or a selected
+adverse spread/selective-AM condition. FSK uses the lowest catalog tone during
+its 40-second settling interval before the short public synchronization word.
+Single-carrier acquisition fits a bounded recent training suffix; OFDM uses
+bounded independent training blocks. Single-carrier QAM is limited to at least
+64 symbols/s so its 2,048-symbol coherent fit stays within 32 seconds. Loss of
+lock leaves missed positions as erasures until bounded public synchronization
+returns. Physical completion requires six seconds of scored quiet.
+
+No measurement, negotiation or setting change occurs during transmission.
+Configure both peers with matching resolved waveform settings and declarations.
+Manual rate, QAM, LDPC or depth changes make the SNR selector **Manual**.
+Switching channel profiles restores that channel's default assumption and
+waveform settings. Speakers/mic · short is the initial GUI channel; output
+routing selections remain retained.
+
+This **Manual** state after a waveform edit retains the last numeric Expected
+SNR as an admission bound; it stops selecting the waveform but does not clear
+the assumption. To remove that bound, explicitly select **Manual** in the
+Expected SNR dropdown. Once cleared, actual live C/N0 remains unknown unless
+independently measured.
 
 Expected SNR remains a transmitter/receiver configuration assumption, not a
 measurement of a live room or a feedback control. The GUI's separate measured
@@ -25,7 +46,7 @@ physical SNR value.
 
 ## Reference bandwidth
 
-| Channel | Default assumption | Menu range | Original reference bandwidth |
+| Channel | Default assumption | Available declaration range* | Original reference bandwidth |
 | --- | ---: | ---: | ---: |
 | Audio cable | 36 dB | 65 to 25 dB | 18,000 Hz |
 | Speakers/microphone | 3 dB | 13 to −27 dB | 17,500 Hz |
@@ -35,13 +56,16 @@ physical SNR value.
 
 Menus include the endpoints and notable 3/10 dB values. For example, acoustic
 offers 13, 10, 6, 3, 0, −3, −6, −10, −13, −16, −20, −23, −26 and −27 dB.
+*The menu range is a range of assumptions, not an admitted operating envelope.*
 The default assumptions are 36 dB for an audio cable, 3 dB for
 speakers/microphone and −6 dB for speakers/mic · short. The earlier 65/13 dB
-settings remain available; these values are operating assumptions, not measurements of ambient room noise. The original information-equivalent metric
-must not be mistaken for independently measured band-integrated SNR.
+settings remain available as menu values; they do not override the applicable
+signal-level, asymptotic-capacity or marker admission checks. The original
+information-equivalent metric must not be mistaken for independently measured
+band-integrated SNR.
 
-The user-authorized weak presets may narrow bandwidth. SNR remains referenced
-to **total received signal power divided by noise power in the original band**.
+Some presets narrow bandwidth. SNR remains referenced to **total received
+signal power divided by noise power in the original band**.
 With flat noise density and unchanged total signal power, selecting a band
 `B_selected` from `B_reference` gives
 
@@ -52,7 +76,32 @@ SNR_selected_dB = SNR_reference_dB + 10 log10(B_reference / B_selected)
 Negative menu values therefore do not imply negative SNR at a narrow QAM
 decision point. A real speaker or radio may have different gain and noise in
 the selected band; movement, resonances, fading, distortion and interferers
-can invalidate this white-noise model. The UI displays both bandwidths.
+can invalidate this white-noise model. The UI displays both bandwidths. A
+numerical value can still be rejected if its resolved profile fails the
+separate admission screens; it does not force Auto to choose a very weak
+waveform.
+
+## Current signal-level and rate admission
+
+Expected SNR is converted using the original reference bandwidth and flat-noise
+assumption to the declared C/N0. For FSK, known C/N0 must be at least
+`20 + 10 log10(2400) = 53.8021124 dB Hz` (equivalent to 20 dB in the 2.4 kHz
+radio reference band). This is an engineering admission gate, not a measured
+FSK sensitivity threshold. A numeric Expected SNR may remain as a configured
+bound after a waveform edit while the selector says Manual; explicitly
+selecting Manual in the Expected SNR dropdown clears it. Actual live C/N0
+remains unknown unless independently measured, and the software does not infer
+a measurement from the retained assumption.
+
+For coherent QAM/OFDM candidates, the optimistic Gaussian capacity check uses
+the exact asymptotic source-information rate over complete coding cycles,
+including their fixed markers, pilots, training amortization, and OFDM guard
+time. A candidate whose rate reaches that capacity is rejected. A separate
+public-marker screen requires more than 13 dB symbol Es/N0 for ordinary
+single-carrier profiles and more than 6 dB for short-acoustic/OFDM acquisition.
+These optimistic and conservative screens answer different admission
+questions; neither predicts finite-message decoding or whole-transfer
+reliability. QAM, phase, amplitude and OFDM remain invalid under nonzero spread.
 
 ## Current diffuse-channel rule
 
@@ -63,42 +112,45 @@ must occur before waveform generation, source access or a channel trial; a
 sparse simulated path does not grant an exception. Acoustic profiles with
 spread and AM set to None retain their acoustic receiver protections.
 
-The supported catalog contains `4-31.25spacing_31.25rate-FSK` and
+The current supported catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both run at 31.25 symbols/s, with a 32 ms
-symbol. The narrowed catalog reflects the processing cost and coherent-SNR
-tradeoffs of the other geometries. The finite-window calculation determines
-configuration admission. Its result is a conservative expected-energy
-engineering boundary, not a BER guarantee or evidence of successful
-communication. Earlier four-OFF schedule checks passed clean fixed-interval
-plain/typed receiver roundtrips for all seven former modes, three strict timing
-cases and source-codec controls; seed-461 stationary/interior white/colored and
-terminal-noise-rise controls also completed on actual quiet. Those controls do
-not qualify either current mode. The weak episodes
-retain bit errors/erasures and are not coded-transfer qualification. A fresh
+symbol. The finite-window and bounded-work checks determine configuration
+admission. Their limits are engineering bounds. The measured cases use
+48 kHz SSB audio, two-tone FSK, 20 dB reference SNR, 100 ppm nominal crystal
+error and zero RF shift. Each of the 0.5 Hz / 1 ms and 1 Hz / 2 ms holdouts
+completed all 29 trials with exact authenticated content and scored physical
+quiet. Each gives a one-sided 95% lower bound of 90.19%. A general practical
+floor and hardware performance remain unqualified. The
+same crystal/RF setup with HF Worst (30 Hz / 7 ms) is rejected by finite-Gram
+admission before waveform generation. See the
+[30 November validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
+Historical four-OFF schedule checks passed clean fixed-interval plain/typed
+roundtrips for seven former modes, three strict timing cases and source-codec
+controls; seed-461 stationary/interior white/colored and terminal-noise-rise
+controls also completed on actual quiet. Those controls do not qualify either
+current mode. Weak episodes retained bit errors/erasures and are not
+coded-transfer qualification. A fresh
 137-sample-prefix noisy 16-wide case initially failed timing by 343 samples
 because the local window excluded the true origin; the matched union-window
 repair now passes that input at 17 samples. Clean zero-prefix and noisy
 7679-sample-prefix controls also pass within 31 samples. All results remain
 bounded; their exact provenance and earlier
 failures are retained in the [native compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
-The four-OFF schedule uses 4 OFF + 8 sync + up to 16 DATA symbols per group.
-At 31.25 symbols/s, the fixed interval has 1,792 symbols (57.344 s) for the
-four-tone mode and 3,584 symbols (114.688 s) for the two-tone mode. The
-18-symbol preamble adds 0.576 s. These are schedule calculations, not measured
-airtime or service qualification. Physical completion still requires six
-seconds of scored quiet. The current tail budget reserves one quarantine group,
-two OFF-reference rebuild groups, four two-group quiet scoring units and two
-extra units for interrupted scoring. This gives 13.44 s before clock and support
-guards. Former
-throughput, timing and alarm figures
-below apply to the prior geometries and do not establish the current modes;
-the current alarm dimensions and physical-completion timing require the revised
-geometry checks. Earlier N=3220 and N=5004 values were for the prior 4- and
-64-tone modes. These are schedule and alarm-budget figures;
-No four-OFF diffuse or HF condition is qualified by these controls. Hardware
-and complete-receiver capacity remain unqualified. The clean timing cases and
-matched union-window timing cases pass the 31-sample component bound; broader
-clock/CFO timing remains open.
+The current four-OFF calendar uses four OFF symbols, eight sync symbols and up
+to sixteen DATA symbols per group. Its fixed intervals contain 1,792 symbols
+(57.344 s) for four tones and 3,584 symbols (114.688 s) for two tones. The
+18-symbol public synchronization word follows the 40-second lowest-tone
+settling interval, so these body counts are not full transmission airtime.
+Physical completion requires six seconds of scored quiet; the bounded current
+tail reserves one quarantine group, two OFF-reference rebuild groups, four
+two-group units for minimum quiet, and six more two-group units for interrupted
+scoring. With 28 symbols per group at 31.25 symbols/s, this is
+`(3 + 2*(4+6))*28/31.25 = 20.608 s` before clock/support guards. The former
+four-unit budget was 9.856 seconds; an intermediate six-unit estimate was
+13.44 seconds. Both predate the current ten-unit reserve. These are schedule
+calculations, not measured service or a throughput qualification.
+Broader clock/CFO timing, hardware and complete-receiver capacity remain
+unqualified.
 The independent Doppler/delay dropdown orders **HF typical 0.5Hz 1ms**,
 **HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. HF common 1Hz 2ms is the
 SSB default. The published 10 Hz / 3 ms high-latitude-moderate comparison
@@ -129,28 +181,33 @@ An intermediate work-cap preflight then proposed 4-wide FSK at the RF 30 MHz,
 48 kHz point, but the final frozen cap rejects that tuple before PCM. Neither
 calculation establishes admitted RF30 reception. The
 older 20.5 dB rejection is for a different converted route and is not the
-current public gate. Public FSK v2 binds immutable nominal `wireFs` and a 44.1 kHz
-minimum native hardware rate; native capture retains its actual `actualFs`
-and does not rewrite it to `wireFs`. Raw 44.1/48/96 kHz reference routes support
-20 ms/J=1 in the current pure check; converted 48 kHz supports only 5 ms/J=2.
-See [Fast mode](fast-mode.md) for the peer/WAV sample-rate contract.
-The shared FSK service screen requires known C/N0 of at least
+current public gate. Public FSK v2 binds immutable nominal `wireFs` and a
+44.1 kHz minimum native hardware rate; native capture retains its actual
+`actualFs` and does not rewrite it to `wireFs`. Earlier raw 44.1/48/96 kHz
+reference checks supported 20 ms/J=1; a converted 48 kHz check supported only
+5 ms/J=2. These were route-specific geometry checks, not current-mode service
+results. See [Fast mode](fast-mode.md) for the peer/WAV sample-rate contract.
+The current shared FSK service screen requires known C/N0 of at least
 `20 + 10 log10(2400) = 53.8021124 dB Hz`; 16-epsilon closure is only a
 floating-point boundary allowance. Numeric Expected SNR is converted using
-its reference bandwidth, and known simulation/explicit GUI SNR declarations
-are rejected before source access below the floor. Unknown live/manual SNR is
-not invented. This is an engineering support boundary, not a universal
-sensitivity guarantee. The recorded 20.5 dB rejection is historical evidence for
-a converted-48-kHz/rank-one alternative route, not the current raw-wire public
-default (`local-evidence/fast-fsk-ordered-auto-hf-check.txt`). Preserve the
-route-specific negative result without treating it as today's admission gate.
-Later synthetic channel-probe runs at this nominal point recovered exact text
-and physical quiet for RF 0 and 30 MHz. RF 30 MHz incurred a 76.944-second
-receiver push against a roughly one-second live FIFO, so this is not a
-real-time pass. See [current validation](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026).
-For actual unknown input, the −10 dB four-wide case acquired but retained a
-3,840-tick timing hull against a 961-tick radius, emitted no DATA and did not
-complete; the clean unknown-input 256-tone control passes. Synthetic ideal-ON
+its reference bandwidth, and known simulation/explicit GUI declarations are
+rejected before source access below this admission boundary. An unknown live
+C/N0 is never invented; if Manual waveform edits retain a numeric Expected
+SNR, that assumption remains an admission bound until Manual is explicitly
+selected in the Expected SNR dropdown. This is an engineering support boundary,
+not a universal sensitivity guarantee. The recorded 20.5 dB rejection is historical evidence for a
+converted-48-kHz/rank-one alternative route, not today's public gate
+(`local-evidence/fast-fsk-ordered-auto-hf-check.txt`). Preserve the route-specific
+negative result without treating it as current-mode performance.
+Earlier synthetic probes using prior 16-wide geometry recovered exact text
+and physical quiet at RF 0 and 30 MHz. The RF 30 MHz case incurred a
+76.944-second receiver push against a roughly one-second live FIFO, so it was
+not a real-time pass. This does not qualify current modes; see
+[validation](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026).
+For actual unknown input, the former −10 dB four-wide case acquired but
+retained a 3,840-tick timing hull against a 961-tick radius, emitted no DATA
+and did not complete; a clean control for the former 256-tone catalog mode
+passed. Synthetic ideal-ON
 results are conditional historical research evidence, do not transfer to
 unknown PCM, and are not exposed through an operating input-model opt-in.
 The −10 dB unknown-input point is unsupported and outside the intended cheap
@@ -180,12 +237,14 @@ CPU capacity.
 
 The public interval-callback constructor delegates to the canonical Fast
 receiver dispatch and shares its acquisition and demodulation selection. Only
-the typed feedback path can provide a validated coding receipt. The single-carrier
-receiver's acquisition strategies and supported configurations are under active
-implementation; current changes do not qualify reception across rates, bandwidths,
-constellations or channel conditions. OFDM retains its waveform-specific receiver
-for its distinct block geometry and pilots. Reception remains local and does not
-negotiate or change the transmitted format.
+the typed feedback path can provide a validated coding receipt. Current
+single-carrier QAM uses one coherent receive path with bounded acquisition and
+tracking; it has no competing dense/sparse acquisition race or historical
+search fallback. OFDM retains waveform-specific processing for its distinct
+block geometry and pilots, and FSK retains its bounded detector. These path
+descriptions do not qualify reception across rates, bandwidths, constellations
+or channel conditions. Reception remains local and does not negotiate or change
+the transmitted format.
 
 The following receiver-admission figures are historical QAM implementation
 checks, superseded by the diffuse-channel rule above. Under the former policy,
@@ -203,27 +262,25 @@ selection; any nonzero spread still invalidates QAM, phase, amplitude and OFDM.
 Injected effects must pass the same preflight as declared expectations before a
 simulation or loopback waveform is generated.
 
-The separate [short acoustic profile](fast-acoustic-short.md) now prioritizes a
-10-second minimum transmission duration for small sources. The −6 dB clean
-single-carrier preset uses QPSK, rate-2/3 QC LDPC and depth one at 920.146 baud.
-Its first-source framing carries salt and protected source in one coding cycle;
-the 60-byte keyed estimate is 10.4222 seconds, including 6.25 seconds of scored
-quiet. Native public/keyed `fox` fixtures (56 encoded XZ bytes) exercised the
-same one-interval duration. These cases establish current configuration
-behavior, not acoustic sensitivity. Larger sources require more cycles.
+The [short acoustic profile](fast-acoustic-short.md) has a clean-channel
+Auto allocation for small sources. Its geometry search uses existing 10- and
+10.5-second airtime selection heuristics. The default-only clipboard objective
+concerns the receiver's actual completion time. At −6 dB, the default uses
+QPSK, rate-2/3 QC LDPC and depth one at 918.030 baud. Its first-source framing
+carries salt and protected source in one coding cycle. The 60-byte keyed
+estimate is 12.037 seconds including the transmitted quiet budget.
+The native seeded `fox` fixture confirmed physical completion after 11.145
+seconds of input. Larger sources require more cycles.
 
-Higher-SNR Auto choices normally target 10–10.5 seconds for small sources. At
-−10 dB, the clean preset uses 366.317 baud; its 60-byte keyed estimate is
-18.2977 seconds. Thus the minimum is a base duration policy, not a
-promise that all Expected SNR settings or messages finish in ten seconds.
-The historical clean-channel short OFDM profile used 6–16 public training
-blocks to meet the same minimum. The chosen block count was fixed locally and
-independent of received length. These results do not permit OFDM with nonzero
-spread.
-The ten-second floor applies to automatic short selection; explicit manual
-waveforms retain their configured geometry. Reserving 32 bytes in every v5
-short coding cycle makes the first source immediately available to the code,
-at the cost of smaller later source areas and more cycles for larger files.
+At −10 dB, the selected rate is 365.474 baud and the 60-byte keyed estimate is
+19.009 seconds. The waveform and quiet budget depend on the locally configured
+profile and encoded source. The OFDM training count comes from the profile
+and its pre-data time floor. Neither
+this selector nor clean acoustic settings permit OFDM with nonzero spread.
+Explicit manual waveforms retain their configured geometry. Reserving 32 bytes
+in every v5 short coding cycle makes the first source immediately available to
+the code, at the cost of smaller later source areas and more cycles for larger
+files.
 
 Earlier short-profile studies used a 231.130-baud fade cap, different source
 framing and two-cycle bootstrap. Their 32.67-second −6 dB `fox` estimate and
@@ -248,15 +305,13 @@ physical alignment failure remains unexplained; those later passes do not
 establish its cause or qualify actual weak acoustic sensitivity.
 The [validation record](validation.md) gives exact cases and limits.
 
-The compact acoustic-short delay/Doppler receiver path covers QPSK at 48 kHz
-from 180 baud to below 800 baud, with up to ±100 Hz frequency offset. A separate
-coherent acquisition extension covers targeted reference-AWGN at about 90 baud;
-this does not lower the delay/Doppler floor or qualify physical HF-worst
-reception. Higher-SNR Auto geometry is under diagnosis. Explicit manual settings
-keep their configured geometry.
-At slower baud rates the receiver resolves long-startup CFO phase aliases with
-the public repeated 64-symbol sequence. This acquisition change preserves the
-independent marker check and does not change the presets.
+Earlier acoustic-short iterations used a delay/Doppler path at 180–800 baud and
+a separate coherent acquisition extension near 90 baud, with a repeated
+64-symbol sequence to resolve long-startup CFO aliases. These are historical
+receiver configurations and do not describe a second current receive path or
+current low-rate admission. Current single-carrier QAM uses the shared coherent
+path and rejects rates below 64 symbols/s. The dated results below retain the
+original range, frequency-offset and qualification limits.
 The local presets never use measured link SNR to adjust transmit power or
 symbol rate; both peers must use matching settings. Use the current
 transmission estimate for the selected waveform and actual source. Historical
@@ -285,17 +340,17 @@ AWGN frames each. The [104-frame screen and exact sources](https://github.com/mi
 include deliberate failed candidates and additional nearby points; these
 decoder tests do not constitute full acoustic or cable waveform trials.
 
-Synchronization imposes an additional floor. Ordinary narrow single-carrier
-selection retains a conservative **13 dB selected-band target** inherited from
-the earlier exact-marker receiver. The short acoustic acquisition model's **6 dB
-target** remains a baseline assumption. A prior fade-capped short preset added
-margin to that baseline: about 12 dB selected-band SNR at −6 dB reference and
-8 dB at −10 dB; those values do not describe the current clean default.
-These are selection assumptions, not measured sensitivity limits for the
-revised receiver. Independent acquisition evidence remains required even when
-LDPC payload symbols could decode at lower SNR. OFDM acquisition has 256
-independently checked marker signs with at most 16 disagreements; its selection
-floor is **6 dB**. After
+Current automatic admission applies a public-marker screen of more than 13 dB
+symbol Es/N0 for ordinary single-carrier profiles and more than 6 dB for
+short-acoustic and OFDM profiles. These are conservative configuration screens,
+not practical sensitivity floors or measured receiver limits. A prior
+fade-capped short preset added margin to its 6 dB baseline: about 12 dB
+selected-band SNR at −6 dB reference and 8 dB at −10 dB; those values do not
+describe the current clean default. Independent acquisition evidence remains
+required even when LDPC payload symbols could decode at lower SNR. OFDM
+acquisition has 256
+independently checked marker signs with at most 16 disagreements; its current
+marker screen is the **6 dB** symbol Es/N0 check above. After
 acquisition, maintenance at the established block ordinal permits at most
 32 disagreements with the same residual-energy guard. Tracking fits still
 exclude the current verification tones, and maintenance does not search a new
@@ -335,12 +390,13 @@ retaining a 0.15-sample search grid. The
 [OFDM recovery diagnosis](fast-acoustic-ofdm-recovery.md) records the evidence
 and remaining limitations.
 
-Extremely weak presets reach roughly 1–2 symbols/s. Their 2,048-symbol
-single-carrier preamble alone can last many minutes, and the 64,800-bit LDPC
-frames make even tiny sources slow. Airtime estimates include this cost and
-actual silence long enough to finish complete absence observations. EOF and
-cancellation still do not complete reception. This is a consequence of the
-existing bulk-file code, not hidden short-message latency.
+Earlier very-low-rate menus permitted single-carrier settings near 1–2
+symbols/s, where a 2,048-symbol preamble alone could last many minutes. Those
+settings are not current operating choices: coherent single-carrier QAM now
+requires at least 64 symbols/s, keeping its 2,048-symbol fit within 32 seconds.
+Old airtime and decoder reports at slower rates remain historical, not current
+menu or reception qualification. EOF and cancellation still do not complete
+reception; physical completion requires scored quiet.
 
 Narrow carriers also require correspondingly precise frequency alignment.
 The presets do not add a wide RF frequency search; a radio offset harmless to
@@ -348,8 +404,8 @@ the nominal 2.4 kHz waveform can prevent acquisition at one or two baud.
 
 ## Manual timing and CLI
 
-Single-carrier choices report symbols/s, including the exact fractional
-nominal rates and lower rates down to one symbol/s. OFDM choices report
+Single-carrier choices report symbols/s, including exact fractional nominal
+rates; coherent QAM rates below 64 symbols/s are rejected. OFDM choices report
 symbols/s **per tone**, plus block duration; they select FFT size while
 preserving the current cyclic prefix and passband. Invalid combinations are
 omitted. Changing symbol rate retains QAM, coding rate and depth. An SSB
@@ -369,17 +425,16 @@ pump fast-info --profile wire --expected-snr 40 --qam 4096
 ```
 
 Explicit CLI values override the preset independently of argument order.
-`--expected-snr` requires capacity format. `--format classic` preserves the
-earlier waveforms. The JSON report gives `expected_snr_db`,
+`--expected-snr` uses the current capacity format. The retired Classic
+APSK/convolutional format has no current CLI selection. The JSON report gives `expected_snr_db`,
 `snr_reference_bandwidth_hz`, `selected_band_snr_db_assumed`,
 `reference_band_shannon_capacity_bps` and `snr_preset_unmodified`.
 
 Other capacity single carriers use the v4 profile context, including the
-sixteen-symbol pilot-word revision and selected LDPC rate. SSB capacity now
-uses v6 to bind the 256-symbol marker length and every-interval cadence; the
-acoustic-short first-source format remains v5. Update both peers to matching
-profile contexts and settings. Acoustic OFDM and classic identities are
-unchanged.
+sixteen-symbol pilot-word revision and selected LDPC rate. SSB capacity uses
+v6 to bind its marker geometry and cadence; the acoustic-short first-source
+format remains v5. Update both peers to matching profile contexts and settings.
+Retired Classic identities do not describe a current operating format.
 
 ## Verification
 

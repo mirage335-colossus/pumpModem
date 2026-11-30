@@ -84,12 +84,14 @@ void run(std::size_t selected,std::size_t mode,std::optional<double> snr_2500_db
     const auto symbol_samples=fsk::symbol_tick(profile.sample_rate,1);
     const std::array<std::uint64_t,3> prefixes{0,137,symbol_samples-1};
     const auto prefix=prefixes[selected];
-    // End after the preamble, first complete public group, and two symbols of
-    // actual lookahead. This cannot include a whole 2048-bit physical interval.
+    // End after active settling, the bounded acquisition word, the first
+    // complete public group, and two symbols of actual lookahead. This cannot
+    // include a whole 2048-bit physical interval.
     const auto source_samples=fsk::symbol_tick(profile.sample_rate,
-        schedule.preamble_symbols()+schedule.group_symbols(0)+2);
-    check(prefix+source_samples<std::uint64_t{8}*profile.sample_rate,
-        "FSK timing oracle exceeded its eight-second input budget");
+        fsk::settling_symbols+schedule.preamble_symbols()+schedule.group_symbols(0)+2);
+    const auto truth_origin=fsk::symbol_tick(profile.sample_rate,fsk::settling_symbols)+prefix;
+    check(prefix+source_samples<std::uint64_t{42}*profile.sample_rate,
+        "FSK timing oracle exceeded its forty-two-second input budget");
     check(source_samples<transmission_samples(profile,1),
         "FSK timing oracle unexpectedly includes a whole physical interval");
     std::array<std::uint8_t,physical_interval_bits> bits{};
@@ -133,9 +135,10 @@ void run(std::size_t selected,std::size_t mode,std::optional<double> snr_2500_db
         // With the declared identity clock and no propagation, the true input
         // reference is nominal_reference_tick + prefix. Native relative
         // extrema include every qualified publication inside consume(), not
-        // just the latest interval. The exact prefix remains a test-only oracle.
+        // just the latest interval. The known zero-sample prefix and fixed
+        // settling duration remain test-only timing oracles.
         if(progress.timing_qualified_publications&&
-           (progress.timing_relative_lower_max>prefix||progress.timing_relative_upper_min<prefix)&&
+           (progress.timing_relative_lower_max>truth_origin||progress.timing_relative_upper_min<truth_origin)&&
            !first_observed_interval_exclusion)
             first_observed_interval_exclusion=IntervalExclusion{observed,
                 progress.timing_qualified_publications,progress.timing_unqualified_publications};
@@ -163,12 +166,12 @@ void run(std::size_t selected,std::size_t mode,std::optional<double> snr_2500_db
                 first_uncertainty_seconds=uncertainty;
             }
             last_origin=origin;
-            const auto error=std::abs(static_cast<long double>(origin)-prefix);
+            const auto error=std::abs(static_cast<long double>(origin)-truth_origin);
             maximum_error=std::max(maximum_error,error);
             maximum_uncertainty_seconds=std::max(maximum_uncertainty_seconds,uncertainty);
         }
-        if(std::chrono::steady_clock::now()-start>std::chrono::seconds(60))
-            throw Error("FSK prefix timing oracle exceeded its bounded 60-second local wall budget");
+        if(std::chrono::steady_clock::now()-start>std::chrono::seconds(120))
+            throw Error("FSK prefix timing oracle exceeded its bounded 120-second local wall budget");
     };
     // The zero-valued source prefix shifts arrival only; feed adds the same
     // stationary receiver noise as during the waveform. This is not delay spread
@@ -191,8 +194,8 @@ void run(std::size_t selected,std::size_t mode,std::optional<double> snr_2500_db
         "FSK partial-input EOF fabricated observed quiet completion");
     check(first_origin&&last_origin,"FSK public prefix did not acquire timing");
     check(native->started_helpers()<native->worker_budget(),"FSK timing helpers exceeded their caller-inclusive budget");
-    const auto first_error=static_cast<long double>(*first_origin)-prefix;
-    const auto final_error=static_cast<long double>(*last_origin)-prefix;
+    const auto first_error=static_cast<long double>(*first_origin)-truth_origin;
+    const auto final_error=static_cast<long double>(*last_origin)-truth_origin;
     const auto timing=native->quiet_progress();
     // This constructor consumes identity input at the profile's sample rate.
     // Use the actual receiver reserve and verify the preflight receipt still
@@ -208,9 +211,9 @@ void run(std::size_t selected,std::size_t mode,std::optional<double> snr_2500_db
     observe_timing_intervals(timing);
     const bool qualified_intervals_contain_truth=timing.timing_qualified_publications>0&&
         std::isfinite(timing.timing_relative_lower_max)&&std::isfinite(timing.timing_relative_upper_min)&&
-        timing.timing_relative_lower_max<=prefix&&timing.timing_relative_upper_min>=prefix;
+        timing.timing_relative_lower_max<=truth_origin&&timing.timing_relative_upper_min>=truth_origin;
     std::cout<<std::setprecision(12)<<"timing_case="<<selected<<" mode="<<fsk_modes()[mode].id
-        <<" channel="<<channel_name(profile.channel)<<" expected_origin="<<prefix
+        <<" channel="<<channel_name(profile.channel)<<" expected_origin="<<truth_origin
         <<" input_model=unknown model_assumed=0 model_scope=unknown"
         <<" model_is_float_pcm_distribution_proof=0"
         <<" snr_2500_db="<<(snr_2500_db?std::to_string(*snr_2500_db):"off")
@@ -246,7 +249,7 @@ void run(std::size_t selected,std::size_t mode,std::optional<double> snr_2500_db
     const auto previous_precision=std::cout.precision();
     std::cout<<std::setprecision(std::numeric_limits<long double>::max_digits10)
         <<"timing_interval_coverage case="<<selected<<" mode="<<fsk_modes()[mode].id
-        <<" seed="<<seed<<" true_relative_reference_ticks="<<prefix
+        <<" seed="<<seed<<" true_relative_reference_ticks="<<truth_origin
         <<" qualified_publications="<<timing.timing_qualified_publications
         <<" unqualified_publications="<<timing.timing_unqualified_publications
         <<" all_qualified_intervals_contain_truth="<<qualified_intervals_contain_truth;

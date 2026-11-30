@@ -51,9 +51,164 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Fast bounded startup and synchronization — 30 November 2026
+
+Fast now requires at least 3 seconds of active startup for clean short acoustic,
+20 seconds for other clean profiles and 40 seconds for FSK and selected
+adverse diagnostics. The native receiver keeps a fixed recent acquisition
+window. The current source removed Classic framing, compact convolutional
+capacity coding and the competing dense and sparse QAM receivers.
+
+On the Ryzen 5 PRO 5650U, the new constant midpoint FSK settling tone initially
+caused a false lock in the clean two-tone control and a physical completion
+at capture tick 457,920 before data. Using the lowest catalog tone and requiring
+resolved occurrences of two different tones repaired the clean control. The
+bounded schedule and both clean catalog roundtrips passed. A subsequent full
+encrypted native simulation used the 62.5-Hz two-tone mode at 48 kHz, assumed
+and injected 100 ppm crystal error, 0.5-Hz Gaussian Doppler width and 1-ms delay,
+and 20 dB reference SNR in 2.4 kHz (53.8021 dB-Hz). Seed 418 still acquired at
+tick 1,906,200, approximately nine symbols early, and failed the first coding
+cycle. The candidate's purported sync matched part of the actual preamble.
+Measuring the final two OFF regions before the sync as its independent local
+noise reference moved the lock to 1,920,024. The matched repeat delivered exact
+authenticated text and scored quiet in 506.539 s of input.
+
+A follow-up with seeds 419, 420 and 421 kept waveform parameters fixed. Seed
+419 exposed an approximately two-symbol alias. Requiring individually resolved
+expected tones at three quarters of the positions in each acquisition word
+moved the matched origin to 1,920,012 and recovered the complete text. Seed 420
+completed with the local OFF-reference correction. Fresh seed 422 completed
+with both corrections. Seed 421 decoded all four coding intervals but still
+ended with only 3.584 s of consecutive scored quiet. Its timing was qualified
+and the receiver recorded three body-energy vetoes. The transmit tail now
+allows additional whole quiet windows. That change repaired the matched seed
+421 and passed seed 423. A staged holdout stopped after a later miss. Seed 434
+decoded all four intervals at the correct timing and logged six body vetoes
+during the terminal noise. Its longest scored run was still 3.584 s. Increasing
+the tail alone was insufficient.
+
+The body veto now compares each of 32 DATA peak-tone projections from a
+two-group observation with eight frozen prior OFF projections. It vetoes at
+197 strictly greater pairs out of 256. With fixed timing, independent
+continuous noise scores, and the same projection bank for both sets, the
+single-look null tail is `706237 / C(40,8) = 0.0091833`. This follows from
+counting the ordered labelings with the Mann–Whitney recurrence
+`N(i,j,u) = N(i,j-1,u) + N(i-1,j,u-j)`, with `N(0,0,0)=1`.
+The bound applies to one fixed experiment. Changing noise, selection,
+serially correlated capture and repeated episode attempts require separate
+analysis. The sync, raw-energy and per-symbol positive checks still apply.
+The rank test has limited power against sparse residual energy, and a complete
+fade can be indistinguishable from silence under the same noise.
+[Mann and Whitney (1947)](https://doi.org/10.1214/aoms/1177730491),
+[Romano and Tirlea (2022)](https://doi.org/10.1111/jtsa.12638).
+
+The rank veto repaired matched seed 434 and passed fresh seed 437. Both
+recovered the exact authenticated source in about 506.5 s of input,
+including 7.16 s of scored terminal quiet and zero body vetoes. Both
+catalog modes also passed their native stationary-noise physical completion
+controls. The exact-zero controls and input-EOF rejection are separate
+checks.
+
+A fresh holdout kept that one 0.5 Hz / 1 ms two-tone geometry, reference
+SNR and authenticated source fixed. Seeds 440–468 varied the modeled channel,
+crystal realization and noise. The plan allowed at most 29 trials and at most
+120 wall seconds and 600 input seconds per seed, with no further admissions
+after a miss. All 29 recovered the exact authenticated source and confirmed
+scored physical quiet. The one-sided 95% exact binomial lower bound is
+`0.05^(1/29) = 90.19%`, for this simulated stratum. Input through completion
+spanned 506.50–513.71 s, peak DSP workspace 203,220,854–204,446,574 bytes,
+and maximum push time across runs 38.5–150.3 ms. Some push times exceed their
+audio block duration. The Ryzen 5 PRO 5650U ran native Release probe SHA-256
+`5a1a3bec1b2f1183fbc0cb966d1b975832330a639bcc6bd5c88a667a532b8a96`
+with two admitted simulations and other host work. These timings are outside a
+practical real-time audio capacity measurement. The success bound applies to
+the named two-path Gaussian model and fixed source. Broader delay profiles,
+receiver device noise, extended loss and other source sizes remain unqualified.
+
+The coherent wire QPSK control at 60 dB decoded every interval, then reached
+279,570 of the required 288,000 consecutive quiet samples at 48 kHz. Two
+subsequent windows retained ambiguous timing cells under Gaussian noise.
+Each certified more than 99.8% of its timing family as absent, but the
+unresolved cells interrupted the ledger. A wider wire search now budgets
+an additional six seconds on the transmitter so it can tolerate an
+interrupted run. The longer budget alone still missed completion. A fully
+observed ambiguous window without any measured presence now contributes
+zero ticks. A later independent, complete certificate can continue the
+ledger only if its own physical range covers the previous endpoint.
+Measured positives, unsupported history, exhausted work, and actual gaps
+still interrupt quiet. The matched wire replay then delivered all 64
+intervals and completed on six consecutive scored seconds. A separate noisy SSB replay
+hit the counted curve preparation limit during an optional timing refresh
+while a checked point showed signal. Cached curves now supplement the
+direct family bounds within the existing budget. Missing optional curves
+leave those direct bounds in effect. The rounded SSB reference period was
+one floating-point increment above 22 samples. Snapping the curve reference
+to the integral half-period removes spurious near-duplicate polynomial knots.
+The deviation from both actual period endpoints is still in the bound.
+
+An earlier seed-417 prefix was capped at 600 s against a 1,659.8-s estimated
+transmission. It validated four intervals without reaching the transmitter
+tail and provides acquisition and service evidence only. The corrected
+seed-418 run measured a maximum receiver push of 0.0594 s and peak DSP
+workspace of 204,446,062 bytes with 24 software workers. Concurrent host work
+was present. The simulation and these isolated cases cannot qualify real-time
+audio, wider diffuse channels, indefinite outages, or the design goal of better
+than 90% full-message success.
+
+The SSB Auto configuration with the HF Worst declaration (30 Hz Doppler
+width and 7 ms differential delay), 100 ppm baseband crystal declaration, and
+zero separate RF shift was rejected before waveform generation. Neither
+catalog FSK mode had a sufficiently well-conditioned finite projection
+geometry for that declaration.
+
+The GUI default HF Common declaration (1 Hz and 2 ms) initially admitted the
+same two-tone waveform at 20 dB in 2.4 kHz. Both seeds 470 and 471 decoded all
+four intervals and missed physical completion. In the matched trace for seed
+470, the already centered clock interval grew to 5.238 ms of uncertainty
+against a 5.221 ms timing budget. This interrupted a 3.584 s scored quiet run.
+There was no new timing information in the terminal noise, so the interval
+continued widening. An intermediate 3.5 ms base reserve passes the same
+finite projection and work bounds and admits 6.721 ms total timing uncertainty.
+The 3.75 and 4 ms bases failed the projection bound for this geometry.
+At 3.5 ms, both matched seeds completed in 506.54 s of input and produced the
+exact authenticated text. Total stale groups decreased from 100 and 107 to
+seven and nine, respectively. The receiver still applies its admitted
+timing bound to each group before scoring quiet.
+
+The fresh HF Common holdout used the same fixed source, two-tone FSK at
+48 kHz, 20 dB in 2.4 kHz, 100 ppm crystal declaration and zero RF shift.
+It varied the modeled channel and noise across seeds 500–528. It used the
+same 29-trial, 120-wall-second and 600-input-second limits and stopped
+admission on any miss. All 29 recovered the exact authenticated source
+and confirmed scored physical quiet. The separate one-sided 95% exact
+binomial lower bound is 90.19%. Completion took 506.50–519.08 s of input.
+The peak DSP workspace was 204,457,478 bytes and the largest receiver push
+was 321.7 ms under concurrent host load. The qualification probe SHA-256
+was `0037614a9e526416ffc2c165fecc47161d9d4b240ced5fa833f130b80179fb55`.
+It used the native receiver and added only the GUI's HF Common spread
+definition to the probe parser. The production probe and GUI now share
+that definition. Repeating seed 470 with the production probe SHA-256
+`de3bae4261d61872e5850de9d2f510ee5a93606eea9ae2057c73dcdcbe524ef5`
+matched exact bytes, acquisition decisions and physical-quiet receipts.
+
+The default short wireless-acoustic clipboard check used `fox` (56 encoded
+XZ bytes), −6 dB in 17.5 kHz, 48 kHz PCM, seed 610, and zero declared or
+injected oscillator error and spread. The 918.030-baud QPSK waveform used
+5.018 s of active audio. The receiver returned the exact authenticated text
+with a physical completion tick of 534,955 (11.145 s). The transmitted
+allocation was 12.037 s. The conservative lower bound for that profile is
+`3 + 1024 / 918.030 + 6 = 10.115 s`, ignoring the additional marker,
+pilot and filter time. The matched replay against the final native probe
+took 5.403 s of receiver wall time outside the concurrent builds.
+Peak push time and modeled real-time backlog were both 0.269 s.
+During concurrent compilation the same replay took 18.683 s of receiver
+wall time and showed 9.763 s of modeled backlog. This single seeded case
+supports the aspirational clipboard goal in the simulated input. Physical
+audio-device latency and general real-time capacity remain unqualified.
+
 ## Fast channel defaults and receiver consolidation — 29 November 2026
 
-The supported FSK catalog now contains `4-31.25spacing_31.25rate-FSK` and
+The FSK catalog at this checkpoint contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`, both at 31.25 symbols/s. The 18-symbol
 preamble lasts 0.576 s. Fixed intervals contain 1,792 symbols (57.344 s) for
 four tones and 3,584 symbols (114.688 s) for two tones. These are calculated

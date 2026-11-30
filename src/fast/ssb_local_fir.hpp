@@ -1,10 +1,19 @@
 #pragma once
 
 #include "ssb_equalizer.hpp"
+#include "ssb_channel_model.hpp"
+#include "ssb_quiet.hpp"
 
 #include <array>
 #include <cmath>
+#include <complex>
+#include <cstdint>
 #include <limits>
+#include <memory>
+#include <optional>
+#include <span>
+#include <stop_token>
+#include <vector>
 
 namespace datapump::fast::detail {
 
@@ -13,6 +22,7 @@ inline constexpr double ssb_marker_null_maximum_excess=.15;
 
 struct SsbLocalFirProposal;
 class SsbWorkPool;
+class SsbDisplayPoints;
 
 struct SsbLocalFirHoldout {
     double admission_nmse = 0.;
@@ -139,10 +149,7 @@ public:
         std::uint64_t ordinal, std::size_t group_index, const SsbPublicTimingAnchor&,
         double admitted_abs_clock_ratio, std::stop_token stop = {},
         std::optional<double> noise_power = {}, SsbQuietUnitDiagnostics* diagnostics = nullptr) const;
-    bool commit_present(const SsbLocalFirEvidence&, SsbAcquisitionView, std::stop_token stop = {});
-    bool wants_cycle_feedback(std::uint64_t interval_ordinal) const noexcept;
-    SsbCycleRefinement finish_coding_cycle(std::uint64_t wire_ordinal,
-        const std::optional<ValidatedCapacityCycle>&, std::stop_token stop = {});
+    bool commit_present(const SsbLocalFirEvidence&, std::stop_token stop = {});
 
 private:
     struct Impl;
@@ -159,13 +166,6 @@ std::complex<double> ssb_affine_path(const SsbPulseKernelSample&, std::complex<d
 std::optional<SsbCenterRange> ssb_disjoint_fit_centers(SsbCenterRange fit,
     std::span<const SsbCenterRange> scored, std::size_t stride, std::size_t fir_radius);
 
-bool ssb_local_fir_cycle_feedback(const ValidatedCapacityCycle&, std::uint64_t wire_ordinal,
-    std::size_t protected_bits) noexcept;
-std::optional<std::size_t> ssb_local_protected_offset(std::size_t relative_interval,
-    std::size_t bit_offset, std::size_t bit_count, std::size_t protected_bits) noexcept;
-std::optional<double> ssb_local_coherent_delay(const SsbPulseCache&,
-    std::span<const std::complex<double>> gains, std::span<const std::complex<double>> slopes,
-    double first_delay, double symbols_per_tick, std::stop_token stop = {});
 bool ssb_local_phase_eligible(double current, double candidate, double heldout,
     double symbols_per_tick, double pilot_period) noexcept;
 
@@ -173,6 +173,5 @@ inline constexpr std::array ssb_local_clock_coarse_ppm{-50., -25., 0., 25., 50.}
 std::optional<double> ssb_local_clock_midpoint(
     const std::array<std::optional<double>, ssb_local_clock_coarse_ppm.size()>& scores,
     std::size_t coarse_winner) noexcept;
-bool ssb_local_clock_holdout_accepts(double nominal, double carried, double candidate) noexcept;
 
 } // namespace datapump::fast::detail

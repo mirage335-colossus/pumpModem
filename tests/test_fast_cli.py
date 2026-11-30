@@ -1,5 +1,6 @@
 """Fast CLI text/files with optional encryption and observed physical completion."""
 import json
+import math
 import pathlib
 import shutil
 import struct
@@ -11,7 +12,14 @@ import unittest
 
 PUMP = str(pathlib.Path(sys.argv.pop(1)).resolve())
 SOURCE_BYTES = b"\x00\x00fast fixed intervals\xff\x80" + bytes(range(32)) + b"\x00\x00"
-PROFILE = ("--profile", "wire", "--apsk", "4", "--interleave", "1")
+# General CLI round trips exercise the same framing with a short RRC. The
+# dedicated bulk and dense-QAM cases below retain the standard cable geometry.
+PROFILE = ("--profile", "wire", "--qam", "4", "--interleave", "1",
+           "--symbol-rate", "12000", "--rolloff", "0.2")
+
+
+def preamble_symbols(symbol_rate):
+    return max(2048, math.ceil(20 * symbol_rate / 64) * 64)
 
 
 class FastCLI(unittest.TestCase):
@@ -47,17 +55,6 @@ class FastCLI(unittest.TestCase):
             raise AssertionError(plain.stderr.decode(errors="replace"))
         cls.plain_tx = json.loads(plain.stdout)
 
-    def test_classic_bulk_defaults(self):
-        for profile, intervals in (("wire", 71), ("ssb", 22), ("fm", 22), ("acoustic", 7)):
-            result = self.run_pump("fast-info", "--format", "classic", "--profile", profile)
-            info = json.loads(result.stdout)
-            self.assertEqual(info["cycle_intervals"], intervals)
-            self.assertEqual(info["source_bytes_per_group"], 208 if profile == "wire" else 192)
-            self.assertEqual(info["constellation"], {"wire": 256, "ssb": 16, "fm": 4, "acoustic": 4}[profile])
-            self.assertEqual(info["amplitude"], 0.35 if profile in ("wire", "acoustic") else 0.5)
-            self.assertTrue(info["mono"])
-            self.assertEqual(info["audio_channels"], "left")
-
     def test_capacity_bulk_default(self):
         info = json.loads(self.run_pump("fast-info", "--estimate-bytes", "50000000").stdout)
         self.assertEqual(info["format"], "capacity")
@@ -70,7 +67,7 @@ class FastCLI(unittest.TestCase):
         self.assertLess(info["rs_parity_data_ratio"], 0.0031)
         intervals = 127 * (2 + 50_000_000 // 28_679)
         # 94 data symbols and the full 16-symbol public pilot per interval.
-        symbols = 2048 + intervals * 110 + ((intervals + 15) // 16) * 64 + 640 - 1
+        symbols = preamble_symbols(info["symbol_rate"]) + intervals * 110 + ((intervals + 15) // 16) * 64 + 640 - 1
         samples = int(symbols * (48_000 / (18_000 / 1.02))) + 1 + 300_000
         self.assertEqual(info["estimated_intervals"], intervals)
         self.assertEqual(info["estimated_samples"], samples)
@@ -95,7 +92,11 @@ class FastCLI(unittest.TestCase):
         self.run_pump("fast-info", "--profile", "ssb", "--fsk-mode", "8-62.5spacing_31.25rate-FSK", ok=False)
         self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--qam", "16", ok=False)
         self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--expected-snr", "-6", ok=False)
-        self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--format", "classic", ok=False)
+        admitted = json.loads(self.run_pump("fast-info", "--fsk-mode", modes[0][0],
+                                            "--expected-snr", "30").stdout)
+        self.assertEqual(admitted["modulation"], "fsk")
+        self.assertEqual(admitted["expected_snr_db"], 30)
+        self.assertFalse(admitted["snr_preset_unmodified"])
         self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--code-rate", "3/4", ok=False)
         self.run_pump("fast-info", "--fsk-mode", modes[0][0], "--interleave", "2", ok=False)
 
@@ -110,19 +111,19 @@ class FastCLI(unittest.TestCase):
         self.run_pump("fast-info", "--right-mono", "--stereo", ok=False)
 
     def test_short_acoustic_profile_is_separate(self):
-        options = ("--expected-snr", "3", "--estimate-bytes", "2560")
+        options = ("--expected-snr", "0", "--estimate-bytes", "2560")
         existing = json.loads(self.run_pump("fast-info", "--profile", "acoustic", *options).stdout)
         short = json.loads(self.run_pump("fast-info", "--profile", "acoustic-short", *options).stdout)
         self.assertEqual(short["profile"], "acoustic-short")
         self.assertEqual(short["format"], "capacity")
         self.assertEqual(short["waveform"], "ofdm")
-        self.assertEqual(short["expected_snr_db"], 3)
+        self.assertEqual(short["expected_snr_db"], 0)
         self.assertTrue(short["snr_preset_unmodified"])
         self.assertGreaterEqual(short["ofdm_training_blocks"], 6)
         self.assertLessEqual(short["ofdm_training_blocks"], 16)
         self.assertGreaterEqual(short["estimated_seconds"], 10)
         self.assertLess(short["estimated_seconds"], existing["estimated_seconds"])
-        self.assertEqual(existing["ldpc_blocks_per_cycle"], 2)
+        self.assertEqual(existing["ldpc_blocks_per_cycle"], 1)
         self.assertNotIn("ldpc_frame_bits", existing)
         for rate, systematic_bits in (("1/2", 7200), ("2/3", 10800), ("3/4", 11880)):
             report = json.loads(self.run_pump("fast-info", "--profile", "acoustic-short", "--code-rate", rate).stdout)
@@ -131,10 +132,6 @@ class FastCLI(unittest.TestCase):
             self.assertAlmostEqual(report["rs_parity_data_ratio"], parity / (aligned_bytes - parity))
         for rate in ("7/9", "8/9", "9/10"):
             self.run_pump("fast-info", "--profile", "acoustic-short", "--code-rate", rate, ok=False)
-        classic = json.loads(self.run_pump("fast-info", "--profile", "acoustic-short", "--format", "classic").stdout)
-        self.assertEqual(classic["profile"], "acoustic-short")
-        self.assertEqual(classic["format"], "classic")
-        self.assertEqual(classic["symbol_rate"], 500)
 
     def test_short_acoustic_default_minimum_and_first_source_area(self):
         args = ("--profile", "acoustic-short", "--expected-snr", "-6")
@@ -149,13 +146,13 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(info["cycle_intervals"], 1)
         self.assertEqual(info["estimated_intervals"], 1)
         self.assertEqual(info["pilot_spacing_symbols"], 32)
-        self.assertAlmostEqual(info["symbol_rate"], 920.146, places=3)
-        self.assertAlmostEqual(info["selected_band_snr_db_assumed"], 6, places=3)
+        self.assertAlmostEqual(info["symbol_rate"], 918.030, places=3)
+        self.assertAlmostEqual(info["selected_band_snr_db_assumed"], 6.01, places=2)
         # The first fixed source cycle carries its 32-byte salt/header and
-        # first protected source area; its local geometry gives a 10-second
-        # floor even when this tiny message fits one coded interval.
+        # protected source area. Active training and physical-end silence keep
+        # this tiny transfer above ten seconds despite fitting one interval.
         self.assertGreaterEqual(info["estimated_seconds"], 10)
-        self.assertLessEqual(info["estimated_seconds"], 10.5)
+        self.assertLessEqual(info["estimated_seconds"], 12.1)
         self.assertNotIn("inner_code", info)
         self.assertTrue(info["snr_preset_unmodified"])
         keyed = json.loads(self.run_pump("fast-info", *args, *self.key_options,
@@ -163,7 +160,7 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(keyed["source_bytes_per_group"], 64)
         self.assertEqual(keyed["source_bytes_per_cycle"], 63)
         self.assertGreaterEqual(keyed["estimated_seconds"], 10)
-        self.assertLessEqual(keyed["estimated_seconds"], 10.5)
+        self.assertLessEqual(keyed["estimated_seconds"], 12.1)
         stronger = json.loads(self.run_pump("fast-info", *args, "--code-rate", "1/2").stdout)
         self.assertEqual(stronger["code_rate"], "1/2")
         self.assertEqual(stronger["ldpc_frame_bits"], 1944)
@@ -173,12 +170,8 @@ class FastCLI(unittest.TestCase):
         self.run_pump("fast-info", *args, "--interleave", "17", ok=False)
         self.run_pump("fast-info", *args, "--qam", "16", ok=False)
 
-    def test_explicit_acoustic_capacity_profile(self):
-        legacy = json.loads(self.run_pump("fast-info", "--profile", "acoustic", "--format", "classic").stdout)
-        self.assertEqual(legacy["format"], "classic")
-        self.assertEqual(legacy["symbol_rate"], 500)
-        info = json.loads(self.run_pump("fast-info", "--profile", "acoustic",
-                                      "--format", "capacity").stdout)
+    def test_acoustic_profile(self):
+        info = json.loads(self.run_pump("fast-info", "--profile", "acoustic").stdout)
         self.assertEqual(info["profile"], "acoustic")
         self.assertEqual(info["format"], "capacity")
         self.assertEqual(info["constellation"], 16)
@@ -206,17 +199,16 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(dense["waveform"], "ofdm")
         self.assertFalse(dense["mono"])
         half = json.loads(self.run_pump("fast-info", "--profile", "acoustic",
-                                      "--format", "capacity", "--code-rate", "1/2", "--interleave", "1").stdout)
+                                      "--code-rate", "1/2", "--interleave", "1").stdout)
         self.assertEqual(half["profile"], "acoustic")
         self.assertEqual(half["code_rate"], "1/2")
         self.assertEqual(half["rs_parity_bytes"], 16)
         self.assertAlmostEqual(half["rs_parity_data_ratio"], 16 / 4034, delta=5e-9)
         two_thirds = json.loads(self.run_pump("fast-info", "--profile", "acoustic",
-            "--format", "capacity", "--code-rate", "2/3", "--interleave", "4").stdout)
+            "--code-rate", "2/3", "--interleave", "4").stdout)
         self.assertEqual(two_thirds["code_rate"], "2/3")
         self.assertEqual(two_thirds["rs_parity_bytes"], 68)
         self.assertEqual(two_thirds["source_bytes_per_cycle"], 21499)
-        self.run_pump("fast-info", "--format", "classic", "--code-rate", "2/3", ok=False)
 
     def test_radio_capacity_defaults(self):
         source_bytes = 50_000_000
@@ -236,23 +228,22 @@ class FastCLI(unittest.TestCase):
                 self.assertEqual(info["cycle_intervals"], 8)
                 self.assertEqual(info["source_bytes_per_cycle"], 863)
                 intervals = 8 * (2 + source_bytes // 863)
-                # Training, QPSK data plus pilots, each v6 256-symbol marker and RRC tail.
-                last_symbol = 2048 + intervals * (2048 + 256) + 128 - 1
-                # The 48 kHz waveform uses 22 samples per symbol and 6.25 seconds of quiet.
-                samples = 22 * last_symbol + 1 + 300_000
+                # The 20-second emitted training is followed by data, markers and RRC tail.
+                last_symbol = preamble_symbols(info["symbol_rate"]) + intervals * (2048 + 256) + 128 - 1
+                # The 48 kHz waveform appends the exact profile-specific physical quiet tail.
+                quiet_samples = 310_641 if profile == "ssb" else 311_698
+                samples = 22 * last_symbol + 1 + quiet_samples
                 self.assertEqual(info["estimated_intervals"], intervals)
                 self.assertEqual(info["estimated_samples"], samples)
                 self.assertAlmostEqual(info["estimated_source_bps"], 8 * source_bytes * 48000 / samples)
             else:
                 intervals = 127 * (2 + source_bytes // 24_191)
                 # 342 data symbols and six full known pilot groups per interval.
-                last_symbol = 2048 + intervals * 438 + ((intervals + 3) // 4) * 64 + 128 - 1
-                samples = 22 * last_symbol + 1 + 300_000
+                last_symbol = preamble_symbols(info["symbol_rate"]) + intervals * 438 + ((intervals + 3) // 4) * 64 + 128 - 1
+                samples = 22 * last_symbol + 1 + 311_698
                 self.assertEqual(info["estimated_intervals"], intervals)
                 self.assertEqual(info["estimated_samples"], samples)
                 self.assertAlmostEqual(info["estimated_source_bps"], 8 * source_bytes * 48000 / samples)
-            self.assertEqual(info["snr_reference_bandwidth_hz"], 2400)
-            self.assertEqual(info["expected_snr_db"], 20)
 
     def test_ssb_short_default_promotes_manual_long_geometry(self):
         short = json.loads(self.run_pump("fast-info", "--profile", "ssb",
@@ -276,32 +267,32 @@ class FastCLI(unittest.TestCase):
                          (4, "1/2", 1))
 
     def test_expected_snr_presets_and_overrides(self):
-        for profile, low, reference in (("wire", 25, 18000), ("acoustic", -27, 17500),
-                                         ("ssb", -20, 2400), ("fm", -20, 2400)):
+        for profile, supported_snr, reference in (("wire", 25, 18000), ("acoustic", 0, 17500),
+                                                   ("ssb", 0, 2400), ("fm", 0, 2400)):
             with self.subTest(profile=profile):
-                args = ("--profile", profile, "--expected-snr", low)
+                args = ("--profile", profile, "--expected-snr", supported_snr)
                 info = json.loads(self.run_pump("fast-info", *args).stdout)
-                self.assertEqual(info["expected_snr_db"], low)
+                self.assertEqual(info["expected_snr_db"], supported_snr)
                 self.assertEqual(info["snr_reference_bandwidth_hz"], reference)
                 self.assertTrue(info["snr_preset_unmodified"])
                 if profile == "ssb":
                     self.assertEqual(info["ldpc_frame_bits"], 64800)
                 self.assertLessEqual(info["occupied_bandwidth_hz"], reference)
-                if profile != "wire":
-                    self.assertLess(info["symbol_rate"], 10)
-                    self.assertEqual(info["waveform"], "single-carrier")
-                    self.assertGreaterEqual(info["selected_band_snr_db_assumed"], 12.99)
+                self.assertGreaterEqual(info["selected_band_snr_db_assumed"], 6)
                 manual = json.loads(self.run_pump("fast-info", "--qam", "4", *args).stdout)
                 self.assertEqual(manual["constellation"], 4)
                 self.assertEqual(manual["symbol_rate"], info["symbol_rate"])
-        for args in (("--format", "classic", "--expected-snr", "20"),
+        for args in (("--expected-snr", "20", "--qam", "4194304"),
+                     ("--profile", "acoustic", "--expected-snr", "-27"),
+                     ("--profile", "ssb", "--expected-snr", "-20"),
+                     ("--profile", "fm", "--expected-snr", "-20"),
                      ("--profile", "acoustic", "--expected-snr", "14"),
                      ("--profile", "fm", "--expected-snr", "-21"),
                      ("--expected-snr", "nan")):
             self.run_pump("fast-info", *args, ok=False)
 
     def test_acoustic_ofdm_geometry_validation(self):
-        acoustic = ("--profile", "acoustic", "--format", "capacity")
+        acoustic = ("--profile", "acoustic")
         for name, value in (("ofdm-fft", "3000"), ("ofdm-prefix", "0"),
                             ("ofdm-prefix", "65536"), ("ofdm-low", "19000"),
                             ("ofdm-high", "24000"), ("ofdm-pilots", "1"),
@@ -322,7 +313,7 @@ class FastCLI(unittest.TestCase):
         payload = bytes(range(256)) * 17 + bytes(1000)
         source.write_bytes(payload)
         for order, rate, keyed in ((4096, "7/9", False), (16384, "9/10", True)):
-            options = ("--format", "capacity", "--qam", str(order), "--code-rate", rate)
+            options = ("--qam", str(order), "--code-rate", rate)
             keys = self.key_options if keyed else ()
             info = json.loads(self.run_pump("fast-info", *options, *keys,
                                           "--estimate-bytes", len(payload)).stdout)
@@ -340,11 +331,10 @@ class FastCLI(unittest.TestCase):
             self.assertTrue(received["complete"] and received["physical_complete"])
             self.assertEqual(received["authenticated"], keyed)
             self.assertEqual(out.read_bytes(), payload)
-        for args in (("--format", "capacity", "--apsk", "256"),
-                     ("--format", "classic", "--qam", "4096"),
-                     ("--format", "capacity", "--interleave", "17"),
-                     ("--format", "capacity", "--code-rate", "7/8"),
-                     ("--format", "capacity", "--rs", "high-rate"),
+        for args in (("--apsk", "256"),
+                     ("--interleave", "17"),
+                     ("--code-rate", "7/8"),
+                     ("--rs", "high-rate"),
                      ("--qam", "4096", "--marker-spacing", "0")):
             self.run_pump("fast-info", *args, ok=False)
 
@@ -359,7 +349,7 @@ class FastCLI(unittest.TestCase):
             for sample_rate in (48000, 44100):
                 for keyed in (False, True):
                     with self.subTest(order=order, rate=rate, sample_rate=sample_rate, keyed=keyed):
-                        options = ("--format", "capacity", "--qam", order,
+                        options = ("--qam", order,
                                    "--code-rate", rate, "--sample-rate", sample_rate)
                         keys = self.key_options if keyed else ()
                         name = f"dense-{order}-{sample_rate}-{keyed}"
@@ -385,7 +375,7 @@ class FastCLI(unittest.TestCase):
                         self.assertEqual(out.read_bytes(), payload)
 
     def test_capacity_rs_ratio_excludes_alignment_byte(self):
-        info = json.loads(self.run_pump("fast-info", "--format", "capacity",
+        info = json.loads(self.run_pump("fast-info",
                                       "--code-rate", "3/4", "--interleave", "1").stdout)
         # K=48600 gives 6075 systematic bytes. GF(65536) uses 6074 bytes:
         # 20 parity bytes and 6054 data bytes, with one separate alignment byte.
@@ -399,31 +389,20 @@ class FastCLI(unittest.TestCase):
         return result
 
     def test_profiles_and_fixed_geometry(self):
-        for profile in ("wire", "ssb", "fm", "acoustic"):
+        for profile in ("wire", "ssb", "fm", "acoustic", "acoustic-short"):
             with self.subTest(profile=profile):
-                report = json.loads(self.run_pump("fast-info", "--format", "classic", "--profile", profile).stdout)
+                report = json.loads(self.run_pump("fast-info", "--profile", profile).stdout)
                 self.assertEqual(report["profile"], profile)
                 self.assertEqual(report["physical_interval_bits"], 2048)
                 self.assertGreater(report["cycle_intervals"], 0)
-                self.assertIn(report["ciphertext_bytes"], (176, 192))
+                self.assertGreater(report["ciphertext_bytes"], 0)
                 self.assertFalse(report["encrypted"])
-                self.assertEqual(report["source_bytes_per_group"], 208 if profile == "wire" else 192)
                 self.assertNotIn("packet_bytes", report)
-        for modulation in (4, 16, 64, 256):
-            report = json.loads(self.run_pump("fast-info", "--apsk", modulation).stdout)
-            self.assertEqual(report["constellation"], modulation)
-            self.assertEqual(report["physical_interval_bits"], 2048)
-        cycles = []
-        for rate in ("1/2", "3/4", "7/8"):
-            report = json.loads(self.run_pump("fast-info", "--format", "classic", "--code-rate", rate, "--interleave", "16").stdout)
-            cycles.append(report["cycle_intervals"])
-        self.assertEqual(cycles, [33, 22, 19])
-        encrypted = json.loads(self.run_pump("fast-info", "--format", "classic", *self.key_options).stdout)
+                self.assertEqual(report["format"], "capacity")
+        encrypted = json.loads(self.run_pump("fast-info", *self.key_options).stdout)
         self.assertTrue(encrypted["encrypted"])
-        self.assertEqual(encrypted["source_bytes_per_group"], 192)
-        public = json.loads(self.run_pump("fast-info", "--format", "classic", *self.key_options, "--no-encryption", "--rs", "high-rate").stdout)
+        public = json.loads(self.run_pump("fast-info", *self.key_options, "--no-encryption").stdout)
         self.assertFalse(public["encrypted"])
-        self.assertEqual(public["source_bytes_per_group"], 208)
 
     def test_help_and_invalid_local_options(self):
         help_text = self.run_pump("fast-tx", "--help").stdout
@@ -433,15 +412,16 @@ class FastCLI(unittest.TestCase):
         self.assertIn(b"--stereo", help_text)
         self.assertIn(b"acoustic-short", help_text)
         for option, value in (("profile", "unknown"), ("apsk", "32"),
-                              ("interleave", "0"), ("interleave", "65"),
+                              ("interleave", "0"), ("interleave", "17"),
                               ("sample-rate", "8000"), ("sample-rate", "192001"),
-                              ("code-rate", "2/5"), ("rs", "off"),
+                              ("code-rate", "2/5"),
                               ("quota-mb", "0"), ("quota-mb", "16385"),
-                              ("apsk", "18446744073709551616")):
+                              ("qam", "18446744073709551616")):
             with self.subTest(option=option, value=value):
                 self.run_pump("fast-info", "--" + option, value, ok=False)
         self.run_pump("fast-info", "--snr", "40", ok=False)
-        self.run_pump("fast-info", "--apsk", "4", "--apsk", "4", ok=False)
+        self.run_pump("fast-info", "--format", "classic", ok=False)
+        self.run_pump("fast-info", "--apsk", "4", ok=False)
         self.run_pump("fast-info", "--interleave", ok=False)
         self.run_pump("fast-tx", "--input", self.source, "--output", self.directory / "no-key.wav", "--encrypt", ok=False)
         self.run_pump("fast-info", "--encrypt", ok=False)
@@ -625,8 +605,18 @@ class FastCLI(unittest.TestCase):
                 self.assertEqual(header[36:40], b"data")
                 rate = struct.unpack_from("<I", header, 24)[0]
                 source_size = struct.unpack_from("<I", header, 40)[0]
-                retained = source_size - rate * 6 * 2  # leave only 0.25s silence
+                # Keep the emitted signal and five seconds of trailing samples.
+                # EOF arrives before the required six seconds of scored quiet.
+                pcm = file.read(source_size)
+                last_signal_byte = next(
+                    (offset for offset in range(len(pcm) - 2, -1, -2)
+                     if struct.unpack_from("<h", pcm, offset)[0] != 0),
+                    -2)
+                self.assertGreaterEqual(last_signal_byte, 0)
+                signal_end = last_signal_byte + 2
+                retained = signal_end + 2 * rate * 5
                 self.assertGreater(retained, 0)
+                self.assertLess(retained, source_size)
                 file.truncate(44 + retained)
                 file.seek(4)
                 file.write(struct.pack("<I", 36 + retained))
@@ -638,6 +628,7 @@ class FastCLI(unittest.TestCase):
                 *options, *PROFILE, "--json", ok=False).stdout)
             self.assertFalse(result["physical_complete"])
             self.assertFalse(result["complete"])
+            self.assertGreater(result["intervals"], 0)
             self.assertFalse(result["authenticated"])
             self.assertNotIn("text_preview", result)
             self.assertFalse(destination.exists())

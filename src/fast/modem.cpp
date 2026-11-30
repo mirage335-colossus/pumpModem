@@ -1,6 +1,5 @@
 #include "datapump/fast/modem.hpp"
 #include "acoustic_ofdm.hpp"
-#include "dense_acoustic_receiver.hpp"
 #include "coherent_quiet_observer.hpp"
 #include "fsk_receiver.hpp"
 #include "fsk_schedule.hpp"
@@ -8,7 +7,6 @@
 #include "filter_history.hpp"
 #include "single_carrier_waveform.hpp"
 #include "ssb_inverse.hpp"
-#include "ssb_quiet.hpp"
 #include "ssb_receiver.hpp"
 #include <algorithm>
 #include <array>
@@ -23,14 +21,18 @@ namespace datapump::fast {
 namespace {
 using Complex = std::complex<double>;
 constexpr double pi = std::numbers::pi;
-constexpr double legacy_pulse_radius = 8;
 double radius(const Profile& p) { return detail::single_carrier_pulse_radius(p); }
-std::size_t spacing(const Profile& p) { return p.capacity_mode ? p.pilot_spacing_symbols : pilot_spacing; }
-std::size_t pilot_length(const Profile& p) { return p.capacity_mode ? capacity_pilot_symbols : pilot_symbols; }
+std::size_t spacing(const Profile& p) { return p.pilot_spacing_symbols; }
+std::size_t pilot_length(const Profile&) { return capacity_pilot_symbols; }
 std::size_t marker_length(const Profile& p) {
     return ssb_capacity_framing(p)?ssb_capacity_marker_symbols:compact_acoustic_framing(p)?192:sync_symbols;
 }
-std::size_t marker_size(const Profile& p,std::size_t index) { return !p.capacity_mode || index%p.marker_spacing_intervals==0 ? marker_length(p) : 0; }
+std::size_t marker_size(const Profile& p,std::size_t index) { return index%p.marker_spacing_intervals==0 ? marker_length(p) : 0; }
+constexpr std::size_t coherent_training_symbols=2048;
+std::size_t emitted_training_symbols(const Profile& p) {
+    const auto words=std::ceil(minimum_preamble_seconds(p)*p.symbol_rate/sync_symbols);
+    return std::max(coherent_training_symbols, static_cast<std::size_t>(words)*sync_symbols);
+}
 constexpr unsigned table_resolution = 2048;
 unsigned label_bits(unsigned order) {
     for(unsigned bits=2;bits<=22;bits+=2)if(order==(1u<<bits))return bits;
@@ -120,9 +122,9 @@ SingleCarrierSchedule::SingleCarrierSchedule(const Profile& p):
     bits_per_symbol(label_bits(p.constellation)),
     data_symbols((physical_interval_bits+bits_per_symbol-1)/bits_per_symbol),
     pilot_stride(spacing(p)),pilot_count(pilot_length(p)),
-    marker_cadence(p.capacity_mode?p.marker_spacing_intervals:1),
+    marker_cadence(p.marker_spacing_intervals),
     marker_span(marker_length(p)),
-    training_count(p.capacity_mode?2048:training_symbols) {
+    training_count(coherent_training_symbols) {
     if(p.acoustic_ofdm)throw std::invalid_argument("single-carrier schedule requires a single-carrier profile");
 }
 std::size_t SingleCarrierSchedule::marker_symbols(std::size_t ordinal) const {
@@ -143,7 +145,7 @@ std::size_t SingleCarrierSchedule::total_interval_symbols(std::size_t count) con
 Complex SingleCarrierSchedule::training_symbol(std::size_t k) const {
     if(k>=training_count)throw std::out_of_range("single-carrier training position out of range");
     // Distinct from the alignment word, preserving the public preamble.
-    return marker[(k*17+9)%sync_symbols]*Complex(0,1);
+    return marker[((k%sync_symbols)*17+9)%sync_symbols]*Complex(0,1);
 }
 SingleCarrierSchedule::Position SingleCarrierSchedule::position(std::size_t ordinal,std::size_t k) const {
     if(k>=interval_symbols(ordinal))throw std::out_of_range("single-carrier interval position out of range");
@@ -171,10 +173,10 @@ Complex square_qam_point(unsigned order,unsigned label) {
     return {(2.*i+1-side)/scale,(2.*q+1-side)/scale};
 }
 double single_carrier_pulse_radius(const Profile& p) {
-    return p.capacity_mode?std::ceil(6.4/p.rolloff):legacy_pulse_radius;
+    return std::ceil(6.4/p.rolloff);
 }
 std::size_t single_carrier_low_rate_decimation(const Profile& p) {
-    if(!p.capacity_mode || p.acoustic_ofdm || p.symbol_rate>=1000)return 1;
+    if(p.acoustic_ofdm || p.symbol_rate>=1000)return 1;
     std::size_t factor=1;
     while(static_cast<double>(p.sample_rate)/(2*factor)>=32*p.symbol_rate)factor*=2;
     return factor;
@@ -249,30 +251,6 @@ unsigned square_qam_soft_demodulate(unsigned order,Complex value,std::span<doubl
     for(unsigned bit=0;bit<bps;++bit)metrics[bit]=zeros[bit]-ones[bit];
     return closest;
 }
-std::vector<Complex> constellation(unsigned order) {
-    (void)label_bits(order);
-    if(order>256)return square_qam_constellation(order);
-    // Concentric equally spaced Gray-labelled rings, normalized to unit mean
-    // symbol energy. These are the fast v1 geometries, not a DVB framing mode.
-    std::vector<unsigned> populations;
-    std::vector<double> radii;
-    if(order==4) {populations={4};radii={1};}
-    if(order==16) {populations={4,12};radii={1,2.85};}
-    if(order==64) {populations={4,12,20,28};radii={1,2.8,4.6,6.4};}
-    if(order==256) {populations={4,12,20,28,36,44,52,60};radii={1,2.8,4.6,6.4,8.2,10,11.8,13.6};}
-    double energy=0;
-    for(std::size_t r=0;r<radii.size();++r)energy+=populations[r]*radii[r]*radii[r];
-    const auto normalization=std::sqrt(energy/order);
-    std::vector<Complex> result(order);
-    unsigned label=0;
-    for(std::size_t r=0;r<radii.size();++r)for(unsigned p=0;p<populations[r];++p) {
-        const auto angle=2*pi*(static_cast<double>(p)+.5)/populations[r];
-        const auto gray=label^(label>>1);
-        result[gray]=std::polar(radii[r]/normalization,angle);
-        ++label;
-    }
-    return result;
-}
 double root_raised_cosine(double t,double alpha) {
     if(!std::isfinite(t) || !std::isfinite(alpha) || alpha<=0 || alpha>1)
         throw std::invalid_argument("invalid root-raised-cosine coordinate/rolloff");
@@ -295,75 +273,28 @@ std::size_t total_interval_symbols(const Profile& p,std::size_t count) {
     return detail::SingleCarrierSchedule(p).total_interval_symbols(count);
 }
 std::size_t pulse_tail_symbols(const Profile& p) {validate(p);if(p.modulation==ModulationFamily::fsk)return 0;return p.acoustic_ofdm?acoustic_ofdm::pulse_tail_symbols(p):static_cast<std::size_t>(2*radius(p));}
-std::size_t preamble_symbols(const Profile& p) {validate(p);if(p.modulation==ModulationFamily::fsk)return fsk::preamble_symbols(p);return p.acoustic_ofdm?acoustic_ofdm::preamble_symbols(p):detail::SingleCarrierSchedule(p).training_count;}
+std::size_t preamble_symbols(const Profile& p) {
+    validate(p);
+    if(p.modulation==ModulationFamily::fsk)return fsk::preamble_symbols(p);
+    return p.acoustic_ofdm?acoustic_ofdm::preamble_symbols(p):emitted_training_symbols(p);
+}
 std::uint64_t transmission_samples(const Profile& p,std::size_t count) {
     validate(p);
     if(p.modulation==ModulationFamily::fsk)return fsk::transmission_samples(p,count);
     if(p.acoustic_ofdm)return acoustic_ofdm::transmission_samples(p,count);
-    const auto symbols=preamble_symbols(p)+total_interval_symbols(p,count)-1+pulse_tail_symbols(p);
-    const auto samples=std::floor(static_cast<double>(symbols)*p.sample_rate/p.symbol_rate)+1;
+    const auto overhead=preamble_symbols(p)-1+pulse_tail_symbols(p);
+    const auto data=total_interval_symbols(p,count);
+    if(data>std::numeric_limits<std::size_t>::max()-overhead)
+        throw std::overflow_error("Fast transmission symbol count overflow");
+    const auto samples=std::floor(static_cast<double>(data+overhead)*p.sample_rate/p.symbol_rate)+1;
     if(samples>=static_cast<double>(std::numeric_limits<std::uint64_t>::max()))
         throw std::overflow_error("Fast transmission sample count overflow");
     return static_cast<std::uint64_t>(samples);
 }
-static std::uint64_t waveform_end_silence_samples(const Profile& p) {
+std::uint64_t end_silence_samples(const Profile& p) {
     validate(p);
     if(p.modulation==ModulationFamily::fsk)return fsk::end_silence_samples(p);
-    if(dense_acoustic_framing(p))return detail::dense_acoustic_end_silence_samples(p);
-    if(p.capacity_mode&&!p.acoustic_ofdm) {
-        // The next complete marker/pilot group can exceed the usual quarter
-        // second guard, even above 100 baud with sparse pilots. Feed actual
-        // silence through the filters and complete-symbol absence scorer.
-        const detail::SingleCarrierSchedule schedule(p);
-        if(ssb_capacity_framing(p)) {
-            std::size_t longest_unit=0;
-            for(const auto ordinal:{0U,1U}) {
-                const auto groups=detail::ssb_public_group_symbols(schedule,ordinal);
-                const auto include=[&](std::size_t first,std::size_t end) {
-                    longest_unit=std::max(longest_unit,groups[end-1].past_last-groups[first].first);
-                };
-                // Model selection can use either the complete legacy unit or
-                // a joint marker followed by independently scored body units.
-                for(const auto unit:detail::ssb_quiet_units(groups.size()))include(unit.first,unit.end);
-                if(schedule.marker_symbols(ordinal)) {
-                    include(0,2);
-                    for(const auto unit:detail::ssb_quiet_units(groups.size()-2))include(unit.first+2,unit.end+2);
-                }
-            }
-            const auto frontend=detail::make_ssb_frontend_geometry(p.sample_rate,p.carrier_hz);
-            constexpr double clock=detail::ssb_maximum_tracking_clock_ratio;
-            // receiver_assumption_bounds admits at most 24 ms excess delay.
-            // TX already includes its finite right pulse support; retain only
-            // its clock uncertainty and the final symbol-boundary difference.
-            const auto boundary=(1.+radius(p)*clock/(1.-clock))/p.symbol_rate;
-            const auto raw_support=double(2*frontend.radius()+2*frontend.decimation)/p.sample_rate;
-            const auto guard=longest_unit/(p.symbol_rate*(1.-clock))+.024/(1.-clock)+boundary+raw_support;
-            // This is a transmitter sample budget. Its whole observed tail,
-            // including the six receiver-clock seconds, can be compressed by
-            // the admitted relative clock error; scale the total duration.
-            const auto samples=std::ceil(p.sample_rate*std::max(6.25,(6.+guard)/(1.-clock)));
-            if(!std::isfinite(samples)||samples>=double(std::numeric_limits<std::uint64_t>::max()))
-                throw std::overflow_error("Fast SSB physical tail sample count overflow");
-            return static_cast<std::uint64_t>(samples);
-        }
-        if(detail::supports_narrow_acoustic_fit(p)) {
-            std::size_t longest_unit=0;
-            for(const auto ordinal:{0U,1U}) {
-                const auto groups=detail::ssb_public_group_symbols(schedule,ordinal);
-                for(const auto unit:detail::ssb_quiet_units(groups.size()))
-                    longest_unit=std::max(longest_unit,groups[unit.end-1].past_last-groups[unit.first].first);
-            }
-            // The modeled receiver can wait for a complete interval to
-            // score its first absent unit. Its final score can also extend
-            // to the end of a public unit after six seconds of absence.
-            const auto interval=schedule.interval_symbols(0)/p.symbol_rate;
-            const auto last_unit=6.+longest_unit/p.symbol_rate;
-            const auto covered=std::max(interval,last_unit);
-            return static_cast<std::uint64_t>(std::ceil(p.sample_rate*(.5+covered/
-                (1.-detail::ssb_maximum_tracking_clock_ratio))));
-        }
-    }
-    if(!p.acoustic_ofdm)return static_cast<std::uint64_t>(p.sample_rate)*25/4;
+    if(!p.acoustic_ofdm)return detail::coherent_quiet_tail_samples(p);
     const auto block=static_cast<double>(p.ofdm_fft_size+p.ofdm_prefix_samples);
     // Cover six seconds of complete blocks at the tracked clock extremes,
     // plus acquisition-window/prefix offset and one complete guard block.
@@ -371,23 +302,18 @@ static std::uint64_t waveform_end_silence_samples(const Profile& p) {
     return std::max(static_cast<std::uint64_t>(p.sample_rate)*25/4,
         static_cast<std::uint64_t>(std::ceil((absent_blocks+2)*block*1.001))+32);
 }
-std::uint64_t end_silence_samples(const Profile& p) {
-    const auto baseline=waveform_end_silence_samples(p);
-    if(p.modulation==ModulationFamily::fsk||p.acoustic_ofdm||dense_acoustic_framing(p))return baseline;
-    return std::max(baseline,detail::coherent_quiet_tail_samples(p));
-}
 
 struct Transmitter::Impl {
     Profile config;
     detail::SingleCarrierSchedule schedule;
     IntervalReader source;
     SymbolObserver observer;
-    std::vector<Complex> points;
     detail::RrcPulseTable pulse;
     std::array<std::uint8_t,physical_interval_bits> bits{};
     std::deque<std::pair<std::uint64_t,Complex>> history;
     std::uint64_t sample=0, symbol=0;
     std::size_t training=0, position=0, interval_index=0;
+    const std::size_t emitted_training;
     double sps,omega;
     double pulse_radius;
     std::size_t low_rate_factor=1;
@@ -396,18 +322,19 @@ struct Transmitter::Impl {
     Complex carrier=1,carrier_step=1;
     bool ended=false,done=false,have_interval=false;
     std::uint64_t last_symbol=0;
-    Impl(Profile p,IntervalReader reader,SymbolObserver observe):config(p),schedule(p),source(std::move(reader)),observer(std::move(observe)),points(p.capacity_mode?std::vector<Complex>{}:constellation(p.constellation)),
-        pulse(p.rolloff,radius(p)),sps(p.sample_rate/p.symbol_rate),omega(2*pi*p.carrier_hz/p.sample_rate),pulse_radius(radius(p)) {
+    Impl(Profile p,IntervalReader reader,SymbolObserver observe):config(p),schedule(p),source(std::move(reader)),observer(std::move(observe)),
+        pulse(p.rolloff,radius(p)),emitted_training(emitted_training_symbols(p)),
+        sps(p.sample_rate/p.symbol_rate),omega(2*pi*p.carrier_hz/p.sample_rate),pulse_radius(radius(p)) {
         validate(p);
         if(!source)throw std::invalid_argument("fast transmitter requires an interval source");
         low_rate_factor=low_rate_decimation(p);
         if(low_rate_factor>1)carrier_step=std::polar(1.,omega);
     }
     bool next(Complex& output) {
-        if(training<schedule.training_count) {
+        if(training<emitted_training) {
             // Training differs from the alignment word so it cannot announce a
             // spurious interval before the first real alignment boundary.
-            output=schedule.training_symbol(training);
+            output=schedule.training_symbol(training%sync_symbols);
             ++training; return true;
         }
         if(!have_interval) {
@@ -422,7 +349,7 @@ struct Transmitter::Impl {
             unsigned label=0;
             for(unsigned b=0;b<slot.bit_count;++b)label=(label<<1)|bits[slot.bit_offset+b];
             label<<=schedule.bits_per_symbol-slot.bit_count;
-            output=config.capacity_mode?detail::square_qam_point(config.constellation,label):points[label];
+            output=detail::square_qam_point(config.constellation,label);
             if(observer)try{observer(static_cast<std::complex<float>>(output));}catch(...){}
         }
         if(++position==schedule.interval_symbols(interval_index)) {have_interval=false;++interval_index;}
@@ -561,8 +488,7 @@ struct Receiver::Impl {
     IntervalSink sink;
     SymbolObserver observer;
     SymbolObserver input_observer;
-    detail::DenseReceiverObservers dense_observers;
-    std::vector<Complex> points,raw,filtered;
+    std::vector<Complex> raw,filtered;
     std::vector<double> taps;
     std::array<float,physical_interval_bits> soft{};
     std::array<Complex,1024> capacity_group{};
@@ -576,18 +502,16 @@ struct Receiver::Impl {
     mutable std::optional<std::pair<double,double>> public_endpoint_range;
     WirePrediction wire_pilot_prediction;
     std::vector<HalfBandDecimator> decimators;
-    std::size_t equalizer_size=5;
+    static constexpr std::size_t equalizer_size=21;
     ModemProgress state;
     unsigned bps;
     std::size_t low_rate_factor;
     double processing_rate,sps,omega;
     std::uint64_t sample=0,input_sample=0;
-    std::uint64_t acquisition_input_sample=0;
     std::optional<std::uint64_t> completion_input_tick;
     Complex mixer=1,mixer_step=1;
     bool eof=false,locked=false,marker_good=false,marker_present=false;
     bool capacity_pilot_present=true,capacity_interval_present=false;
-    bool early_pilot_confirmed=false;
     double next_time=0,clock_period=0,phase=0,frequency=0,gain=1;
     double next_input_time=0;
     double noise_variance=.001;
@@ -599,32 +523,16 @@ struct Receiver::Impl {
     Complex pilot_correlation=0;
     double pilot_energy=0,pilot_error=0,group_phase_anchor=0;
     unsigned pilot_disagreements=0;
-    struct DenseMarkerHint {
-        detail::DenseTiming timing;
-        std::size_t ordinal;
-        double end;
-    };
-    std::optional<DenseMarkerHint> dense_hint;
-    std::array<detail::DensePilotReceipt,detail::dense_units_per_interval> dense_units{};
-    std::vector<std::optional<std::complex<float>>> dense_points;
-    std::array<Complex,21> dense_pilot_weights{};
-    std::array<Complex,capacity_pilot_symbols> dense_pilot_predictions{};
-    double dense_interval_first=0.,dense_frequency_center=0.,dense_pilot_residual=0.;
-    unsigned dense_pilot_hits=0;
     struct Correlation { double quality=0; Complex gain=0; double energy=0; };
     Impl(Profile p,IntervalSink target,SymbolObserver observe,SymbolObserver observe_input,
-         bool dense_halfband=false,bool keep_dense_points=false,std::optional<ChannelBounds> quiet_bounds={},
+         std::optional<ChannelBounds> quiet_bounds={},
          std::stop_token cancel={}):config(p),sink(std::move(target)),observer(std::move(observe)),
-        input_observer(std::move(observe_input)),points(p.capacity_mode?std::vector<Complex>{}:constellation(p.constellation)),
+        input_observer(std::move(observe_input)),
         coherent_stop(cancel),
-        bps(label_bits(p.constellation)),low_rate_factor(dense_halfband?2:low_rate_decimation(p)),
+        bps(label_bits(p.constellation)),low_rate_factor(low_rate_decimation(p)),
         processing_rate(static_cast<double>(p.sample_rate)/low_rate_factor),sps(processing_rate/p.symbol_rate),
-        omega(2*pi*p.carrier_hz/p.sample_rate),clock_period(sps),
-        dense_points(keep_dense_points?detail::dense_points_per_interval:0) {
+        omega(2*pi*p.carrier_hz/p.sample_rate),clock_period(sps) {
         validate(p);
-        if((dense_halfband||keep_dense_points)&&!dense_acoustic_framing(p))
-            throw std::invalid_argument("dense coherent observation requires the dense acoustic profile");
-        equalizer_size=p.capacity_mode||(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)?21:5;
         equalizer[equalizer_size/2]=1.;
         if(!sink)throw std::invalid_argument("fast receiver requires an interval sink");
         for(auto factor=low_rate_factor;factor>1;factor/=2)decimators.emplace_back();
@@ -633,14 +541,12 @@ struct Receiver::Impl {
         taps.resize(2*half+1);raw.resize(taps.size());
         for(std::size_t k=0;k<taps.size();++k)
             taps[k]=root_raised_cosine((static_cast<double>(k)-static_cast<double>(half))/sps,p.rolloff)/sps;
-        filtered.resize(static_cast<std::size_t>(std::ceil((marker_length(p)+32+(p.capacity_mode?preamble_symbols(p):0))*sps))+64);
-        if(!dense_halfband) {
-            const auto bounds=quiet_bounds?quiet_bounds:detail::coherent_receiver_bounds(p,{});
-            if(!bounds)throw Error("Fast standard coherent receiver has no supported channel envelope");
-            public_quiet=std::make_unique<detail::CoherentQuietObserver>(p,*bounds,low_rate_factor,
-                static_cast<std::uint64_t>(raw_filter_delay()));
-            filtered.resize(std::max(filtered.size(),public_quiet->history_capacity()));
-        }
+        filtered.resize(static_cast<std::size_t>(std::ceil((marker_length(p)+32+coherent_training_symbols)*sps))+64);
+        const auto bounds=quiet_bounds?quiet_bounds:detail::coherent_receiver_bounds(p,{});
+        if(!bounds)throw Error("Fast standard coherent receiver has no supported channel envelope");
+        public_quiet=std::make_unique<detail::CoherentQuietObserver>(p,*bounds,low_rate_factor,
+            static_cast<std::uint64_t>(raw_filter_delay()));
+        filtered.resize(std::max(filtered.size(),public_quiet->history_capacity()));
     }
     std::uint64_t input_samples() const noexcept {return low_rate_factor==1?sample:input_sample;}
     double raw_filter_delay() const noexcept {
@@ -650,13 +556,6 @@ struct Receiver::Impl {
         return static_cast<double>(taps.size()/2*low_rate_factor+half_band_delay*(low_rate_factor-1));
     }
     double raw_center(double time) const noexcept {return time*low_rate_factor-raw_filter_delay();}
-    std::optional<ReceivedSignalRange> observed_support(double first,double past_last) const noexcept {
-        const auto begin=std::ceil(raw_center(first));
-        const auto end=std::ceil(raw_center(past_last));
-        const auto observed=input_samples()+(low_rate_factor>1?1:0);
-        if(!(begin>=0.&&end>begin&&end<=static_cast<double>(observed)))return {};
-        return ReceivedSignalRange{static_cast<std::uint64_t>(begin),static_cast<std::uint64_t>(end)};
-    }
     void note_public_endpoint(double endpoint) const {
         if(!capture_public_endpoints||!std::isfinite(endpoint))return;
         if(!public_endpoint_range)public_endpoint_range={{endpoint,endpoint}};
@@ -667,7 +566,7 @@ struct Receiver::Impl {
     }
     std::uint64_t public_source_symbol(std::size_t within) const {
         const auto before=total_interval_symbols(config,interval_index);
-        const auto training=preamble_symbols(config);
+        const auto training=coherent_training_symbols;
         if(before>std::numeric_limits<std::uint64_t>::max()-training||
            within>std::numeric_limits<std::uint64_t>::max()-before-training)
             throw Error("Fast public source-symbol coordinate exceeds native timing");
@@ -702,43 +601,22 @@ struct Receiver::Impl {
             public_quiet->public_symbol(first+k,pilot(k),first-available,end,public_pilot_filter);
         public_quiet->tracking_hint(first+pilot_length(config)-1,next_time,clock_period,frequency/clock_period);
     }
-    bool adopt_dense_timing(detail::DenseTiming timing,std::uint64_t next_ordinal) {
-        if(!dense_observers.interval||next_ordinal==0||!std::isfinite(timing.epoch)||
-           !std::isfinite(timing.samples_per_symbol)||!std::isfinite(timing.carrier_hz_offset))return false;
-        const auto nominal=static_cast<double>(config.sample_rate)/config.symbol_rate;
-        if(std::abs(timing.samples_per_symbol/nominal-1.)>.001||
-           std::abs(timing.carrier_hz_offset)>=config.symbol_rate/2.)return false;
-        const auto span=interval_symbols(config);
-        const auto head=preamble_symbols(config)+marker_length(config);
-        if(next_ordinal>(std::numeric_limits<std::size_t>::max()-head)/span||
-           (dense_hint&&next_ordinal<=dense_hint->ordinal))return false;
-        const auto ordinal=static_cast<std::size_t>(next_ordinal);
-        const auto marker_first=timing.epoch+(preamble_symbols(config)+ordinal*span+radius(config))*
-            timing.samples_per_symbol;
-        if(!(marker_first>=static_cast<double>(input_samples())&&
-             marker_first<=static_cast<double>(input_samples())+8.*config.sample_rate))return false;
-        const auto marker_last=marker_first+(marker_length(config)-1)*timing.samples_per_symbol;
-        dense_hint=DenseMarkerHint{timing,ordinal,(marker_last+raw_filter_delay())/low_rate_factor};
-        return true;
-    }
     Complex at(double time) const {
-        if(config.capacity_mode) {
-            constexpr int half=16;
-            if(time<half || time+half>=static_cast<double>(sample))return 0;
-            const auto i=static_cast<std::uint64_t>(time);
-            if(sample-i+half>filtered.size())return 0;
-            const auto fraction=time-static_cast<double>(i);
-            Complex result=0;
-            double total=0;
-            for(int k=-half+1;k<=half;++k) {
-                const auto t=static_cast<double>(k)-fraction;
-                const auto weight=interpolation_weight(t);
-                result+=filtered[(i+static_cast<std::uint64_t>(k))%filtered.size()]*weight;
-                total+=weight;
-            }
-            return result/total;
+        constexpr int half=16;
+        if(time<half || time+half>=static_cast<double>(sample))return 0;
+        const auto i=static_cast<std::uint64_t>(time);
+        if(sample-i+half>filtered.size())return 0;
+        const auto fraction=time-static_cast<double>(i);
+        Complex result=0;
+        double total=0;
+        for(int k=-half+1;k<=half;++k) {
+            const auto t=static_cast<double>(k)-fraction;
+            const auto weight=interpolation_weight(t);
+            result+=filtered[(i+static_cast<std::uint64_t>(k))%filtered.size()]*weight;
+            total+=weight;
         }
-        return at_cubic(time);
+        return result/total;
+
     }
     DATAPUMP_FAST_INLINE Complex at_cubic(double time) const {
         return detail::cubic_history(filtered,sample,time);
@@ -776,7 +654,7 @@ struct Receiver::Impl {
     struct CapacityFit {double quality=0,phase=0,frequency=0;};
     CapacityFit capacity_training_fit(double end,double period,bool preamble_only=false) const {
         note_public_endpoint(end);
-        const auto training_count=preamble_symbols(config);
+        const auto training_count=coherent_training_symbols;
         const auto count=training_count+(preamble_only?0:sync_symbols)-16;
         const auto unwrap_repetition=config.channel==Channel::wire||
             (config.channel==Channel::acoustic_short&&compact_acoustic_framing(config)&&
@@ -829,7 +707,7 @@ struct Receiver::Impl {
                 auto best=center;
                 auto quality=capacity_training_fit(end,period).quality;
                 const auto score=[&](double candidate) {
-                    const double center_age=(preamble_symbols(config)+sync_symbols-1)*.5+marker_length(config)-sync_symbols;
+                    const double center_age=(coherent_training_symbols+sync_symbols-1)*.5+marker_length(config)-sync_symbols;
                     return dimension?capacity_training_fit(end+center_age*(candidate-period),candidate).quality:capacity_training_fit(candidate,period).quality;
                 };
                 for(int k=-4;k<=4;++k) {
@@ -843,7 +721,7 @@ struct Receiver::Impl {
                 if(curvature< -1e-14)best+=std::clamp(.5*(left-right)/curvature,-1.,1.)*step;
                 if(dimension) {
                     best=std::clamp(best,sps*.999,sps*1.001);
-                    end+=((preamble_symbols(config)+sync_symbols-1)*.5+marker_length(config)-sync_symbols)*(best-period);
+                    end+=((coherent_training_symbols+sync_symbols-1)*.5+marker_length(config)-sync_symbols)*(best-period);
                     period=best;
                 }
                 else end=best;
@@ -859,7 +737,7 @@ struct Receiver::Impl {
         // reliably bootstrap a 128x128 constellation through channel tilt.
         constexpr std::size_t n=21;
         constexpr std::size_t guard=8;
-        const auto training=compact_acoustic_framing(config)&&initial?preamble_symbols(config):0;
+        const auto training=compact_acoustic_framing(config)&&initial?coherent_training_symbols:0;
         const auto fitting_count=training+sync_symbols;
         const auto expected=[&](std::size_t k) {return k<training?
             marker[(k*17+9)%sync_symbols]*Complex(0,1):marker[k-training];};
@@ -928,41 +806,6 @@ struct Receiver::Impl {
         for(std::size_t i=0;i<pending_absent_intervals;++i) {sink(erased);++state.intervals;}
         pending_absent_intervals=0;
     }
-    void observe_dense_marker(double end,bool acquired_now) {
-        if(!dense_observers.interval)return;
-        const auto marker_first=end-static_cast<double>(marker_length(config)-1)*clock_period;
-        dense_interval_first=marker_first-.5*clock_period;
-        if(acquired_now)dense_frequency_center=frequency;
-        if(marker_good&&dense_observers.timing) {
-            const auto period=clock_period*low_rate_factor;
-            const auto before=preamble_symbols(config)+total_interval_symbols(config,interval_index)+radius(config);
-            dense_observers.timing(interval_index,{raw_center(marker_first)-before*period,
-                period,frequency*config.symbol_rate/(2*pi)});
-        }
-        if(marker_good&&dense_observers.presence) {
-            if(const auto support=observed_support(dense_interval_first,end+.5*clock_period))
-                dense_observers.presence(*support);
-        }
-    }
-    bool dense_preamble_present(double end) const {
-        // Check separated pieces of the repeated preamble. Their phases may
-        // differ under common carrier error. The alignment word itself has
-        // an independent held-out check before it can establish ordinal zero.
-        unsigned matched=0;
-        const auto training=preamble_symbols(config);
-        for(const auto start:{256U,1024U,1792U}) {
-            Complex cross{};
-            double energy=0.;
-            for(std::size_t k=start;k<start+16;++k) {
-                const auto age=static_cast<double>(training+marker_length(config)-1-k);
-                const auto value=at(end-age*clock_period);
-                cross+=value*std::conj(marker[(k*17+9)%sync_symbols]*Complex(0,1));
-                energy+=std::norm(value);
-            }
-            matched+=energy>1e-12&&std::norm(cross)>.38*16.*energy;
-        }
-        return matched>=2;
-    }
     bool capacity_marker_parts_present(double end) const {
         // Only a previously acquired, locally scheduled marker can use this
         // physical-presence check. A phase step can cancel the whole-word
@@ -988,27 +831,27 @@ struct Receiver::Impl {
         // three independently coherent pieces also rejects isolated fragments.
         return present_parts>=3&&coherent_energy/(part_symbols*total_energy+1e-30)>threshold;
     }
-    void accept_compact_marker(double end,bool initial,std::optional<double> hinted_frequency={}) {
+    void accept_compact_marker(double end,bool initial) {
         // This profile spends 64 known symbols fitting the channel and 128
         // separate QPSK symbols verifying it. None of the 256 checked signs
         // select timing, phase, frequency or equalizer coefficients.
         const auto old_period=clock_period,old_gain=gain,old_phase=phase;
         const auto old_frequency=frequency,old_noise=noise_variance;
         const auto old_equalizer=equalizer;
-        const auto slope=hinted_frequency.value_or(dense_observers.interval&&!initial?old_frequency:0.);
-        auto fitted=refine(end,initial?.8:.18*clock_period,slope);
-        const auto trained=initial&&!hinted_frequency&&capacity_training_fit(fitted,clock_period).quality>.55;
+        const auto radius=(marker_good?.18:.5)*clock_period;
+        auto fitted=refine(end,initial?.8:radius);
+        const auto trained=initial&&capacity_training_fit(fitted,clock_period).quality>.55;
         if(trained) {
             fitted=fit_initial_capacity_clock(fitted);
             // The compact coherent path can acquire near its noise floor.
             // Shrink a noisy startup clock fit toward the local rate;
             // independently checked markers track it onward.
             const auto regularized=sps+.25*(clock_period-sps);
-            fitted+=((preamble_symbols(config)+sync_symbols-1)*.5+
+            fitted+=((coherent_training_symbols+sync_symbols-1)*.5+
                 marker_length(config)-sync_symbols)*(regularized-clock_period);
             clock_period=regularized;
         }
-        const auto fit=correlation(fitted,true,slope);
+        const auto fit=correlation(fitted);
         bool present=fit.quality>.55&&fit.energy>1e-12&&(initial||fit.energy>gain*gain*.06);
         if(present) {
             gain=std::abs(fit.gain);
@@ -1016,10 +859,10 @@ struct Receiver::Impl {
                 const auto training=capacity_training_fit(fitted,clock_period);
                 phase=training.phase;frequency=training.frequency;
             } else {
-                frequency=hinted_frequency.value_or(initial?0.:old_frequency);
+                frequency=initial?0.:old_frequency;
                 phase=std::arg(fit.gain)+frequency*(marker_length(config)-(sync_symbols+1)*.5);
             }
-            fit_capacity_equalizer(fitted,initial&&!hinted_frequency);
+            fit_capacity_equalizer(fitted,initial);
             unsigned errors=0;double residual=0;
             for(std::size_t k=sync_symbols;k<marker_length(config);++k) {
                 const auto age=static_cast<double>(marker_length(config)-1-k);
@@ -1034,8 +877,6 @@ struct Receiver::Impl {
             }
             present=errors<=16&&residual<128;
         }
-        if(present&&dense_observers.interval&&initial&&!hinted_frequency)
-            present=dense_preamble_present(fitted);
         marker_good=marker_present=present;
         if(!present) {
             clock_period=old_period;gain=old_gain;phase=old_phase;
@@ -1053,58 +894,15 @@ struct Receiver::Impl {
         state.clock_error_ppm=(clock_period/sps-1)*1e6;
         state.carrier_error_hz=frequency*config.symbol_rate/(2*pi);
         soft.fill(0);
-        if(initial&&present&&!hinted_frequency)dense_hint.reset();
-        observe_dense_marker(present?fitted:end,initial&&present);
-    }
-    void try_dense_marker() {
-        constexpr double search_symbols=24.;
-        if(!dense_hint || sample<=dense_hint->end+(search_symbols+9.)*sps+18.)return;
-        const auto hint=*dense_hint;
-        dense_hint.reset();
-        if(locked&&hint.ordinal<interval_index)return;
-        const auto old_period=clock_period;
-        clock_period=hint.timing.samples_per_symbol/low_rate_factor;
-        double best_end=hint.end,best_slope=0.,quality=.55;
-        const auto center=hint.timing.carrier_hz_offset;
-        // The first 64 public symbols choose one timing/carrier hypothesis.
-        // The other 128 symbols verify that hypothesis in accept_compact_marker.
-        for(const auto hertz:{center,center-3.,center+3.,center-6.,center+6.,0.}) {
-            const auto slope=hertz*(2*pi/config.symbol_rate);
-            for(int offset=-48;offset<=48;++offset) {
-                const auto end=hint.end+.5*offset*clock_period;
-                const auto score=correlation(end,false,slope);
-                if(score.energy>1e-12&&score.quality>quality) {
-                    best_end=end;best_slope=slope;quality=score.quality;
-                }
-            }
-        }
-        if(quality==.55) {
-            clock_period=old_period;
-            return;
-        }
-        const auto old_ordinal=interval_index;
-        const auto old_good=marker_good,old_present=marker_present;
-        interval_index=hint.ordinal;
-        accept_compact_marker(best_end,true,best_slope);
-        if(!marker_good) {
-            interval_index=old_ordinal;
-            clock_period=old_period;
-            marker_good=old_good;
-            marker_present=old_present;
-            return;
-        }
-        acquisition_input_sample=low_rate_factor==1?sample:input_sample+1;
-        state.symbols=preamble_symbols(config)+total_interval_symbols(config,interval_index)+marker_length(config);
-        reset_dense_receipt();
     }
     bool wire_feedback_eligible() const {
-        return config.channel==Channel::wire && config.capacity_mode &&
+        return config.channel==Channel::wire &&
             config.constellation<=4096 && config.symbol_rate>=4000.;
     }
     std::size_t wire_fit_workspace() const {
         if(!wire_feedback_eligible())return 0;
         constexpr auto width=WireDecisionFeedback::width;
-        const auto training_scratch=(preamble_symbols(config)+sync_symbols-16)*sizeof(Complex);
+        const auto training_scratch=(coherent_training_symbols+sync_symbols-16)*sizeof(Complex);
         const auto matrix_scratch=width*width*sizeof(Complex)+sizeof(detail::HermitianBand);
         // The long carrier-fit vector is released before the normal matrix
         // is built. Charge the largest temporary and fixed input/filter
@@ -1296,15 +1094,18 @@ struct Receiver::Impl {
     void accept_marker_impl(double end,bool initial) {
         if(wire_feedback){accept_wire_marker(end);return;}
         if(compact_acoustic_framing(config)){accept_compact_marker(end,initial);return;}
-        auto fitted=refine(end,initial?.8:.18*clock_period);
+        // A missed marker widens only the next scheduled marker's local
+        // fit. The public ordinal and already emitted DATA do not move.
+        const auto radius=(marker_good?.18:.5)*clock_period;
+        auto fitted=refine(end,initial?.8:radius);
         const auto old_period=clock_period;
         const auto old_frequency=frequency;
-        const bool known_training=config.capacity_mode&&initial&&capacity_training_fit(fitted,clock_period).quality>.85;
+        const bool known_training=initial&&capacity_training_fit(fitted,clock_period).quality>.85;
         if(known_training)fitted=fit_initial_capacity_clock(fitted);
         const auto fit=correlation(fitted);
         marker_present=fit.quality>((config.channel==Channel::acoustic||config.channel==Channel::acoustic_short)?.55:.72) && fit.energy>1e-12 && (initial || fit.energy>gain*gain*.06);
         marker_good=marker_present;
-        if(config.capacity_mode && marker_good) {
+        if(marker_good) {
             // Exact 128-sign agreement strengthens provisional sync. Adaptive
             // waveform/timing/clock searches have no certified raw false-lock
             // bound. Accepted byte alignment additionally requires the fixed
@@ -1319,22 +1120,20 @@ struct Receiver::Impl {
             }
             marker_good=disagreements==0;
         }
-        if(config.capacity_mode&&!initial&&!marker_present&&capacity_marker_parts_present(end))
+        if(!initial&&!marker_present&&capacity_marker_parts_present(end))
             marker_present=true;
-        if(config.capacity_mode && initial && !marker_good) {
+        if(initial && !marker_good) {
             clock_period=old_period;
             if(wire_feedback_eligible())try_wire_feedback(refine(end,.8));
             return;
         }
-        if(config.capacity_mode) {
-            capacity_interval_present=marker_present;
-            capacity_pilot_present=marker_present;
-        }
+        capacity_interval_present=marker_present;
+        capacity_pilot_present=marker_present;
         if(marker_good) {
             emit_pending_intervals();
             if(!initial) {
                 const auto correction=fitted-end;
-                const auto distance=config.capacity_mode?total_interval_symbols(config,config.marker_spacing_intervals):interval_symbols(config);
+                const auto distance=total_interval_symbols(config,config.marker_spacing_intervals);
                 clock_period=std::clamp(clock_period+.08*correction/static_cast<double>(distance),sps*.999,sps*1.001);
             }
             gain=std::abs(fit.gain);phase=std::arg(fit.gain);
@@ -1352,17 +1151,16 @@ struct Receiver::Impl {
             if(known_training) {
                 const auto trained=capacity_training_fit(fitted,clock_period);
                 phase=trained.phase;frequency=trained.frequency;
-            } else if(config.capacity_mode&&!initial) {
-                // A fresh 64-symbol slope is noisy enough to rotate a dense
-                // constellation appreciably before the next marker. Keep the
-                // long-training/pilot frequency estimate; refit common phase.
+            } else if(!initial) {
+                // Keep the long-training/pilot frequency estimate and refit
+                // only common phase from the recurring marker.
                 frequency=old_frequency;
                 phase=std::arg(fit.gain)+frequency*(sync_symbols-1)/2;
                 if(ssb_capacity_framing(config))phase+=frequency*(ssb_capacity_marker_symbols-sync_symbols);
             }
             next_time=fitted+clock_period;
             marker_end=fitted;
-            if(config.capacity_mode)group_phase_anchor=0;
+            group_phase_anchor=0;
             if(config.channel==Channel::acoustic||config.channel==Channel::acoustic_short) {
                 // Supervised fractional-spaced NLMS on the known marker. No
                 // payload decisions or source interpretation select a lock.
@@ -1379,8 +1177,8 @@ struct Receiver::Impl {
                         equalizer[j]+=.35*(target-actual)*std::conj(input[j])/power;
                 }
             }
-            noise_variance=std::clamp(1-fit.quality,config.capacity_mode?1e-9:1e-5,.3);
-            if(config.capacity_mode)fit_capacity_equalizer(fitted);
+            noise_variance=std::clamp(1-fit.quality,1e-9,.3);
+            fit_capacity_equalizer(fitted);
         } else next_time=end+clock_period;
         state.acquired=true;locked=true;position=marker_length(config);
         state.clock_error_ppm=(clock_period/sps-1)*1e6;
@@ -1399,17 +1197,10 @@ struct Receiver::Impl {
         if(!marker_good)return;
         const auto error=value-expected;
         const auto error_power=std::norm(error);
-        if(!config.capacity_mode)state.evm=std::sqrt(.99*state.evm*state.evm+.01*error_power);
-        // QPSK has a much wider decision region than dense APSK. Let the
-        // acoustic loop follow its larger phase/ISI errors instead of freezing
-        // precisely when tracking is needed most.
+        // Allow QPSK acoustic tracking to follow its larger phase and ISI
+        // errors instead of freezing when tracking is needed most.
         const auto tracking_limit=(config.channel==Channel::acoustic||config.channel==Channel::acoustic_short)&&config.constellation==4?.7:(train?.3:.08);
         if(error_power>tracking_limit)return;
-        if(!config.capacity_mode) {
-            const auto phase_error=std::arg(value*std::conj(expected));
-            phase+=.045*phase_error;
-            frequency=std::clamp(frequency+.00008*phase_error,-.06,.06);
-        }
         const auto target=expected*std::polar(1.,phase);
         const auto actual=value*std::polar(1.,phase);
         double power=.05;for(const auto x:input)power+=std::norm(x);
@@ -1430,8 +1221,6 @@ struct Receiver::Impl {
             const auto value=capacity_group[symbol_index]*std::polar(1.,-residual);
             const auto closest=square_qam_soft_demodulate(config.constellation,value,std::span<double>(metrics).first(bps));
             if(observer)try{observer(static_cast<std::complex<float>>(value));}catch(...){}
-            if(!dense_points.empty()&&std::isfinite(value.real())&&std::isfinite(value.imag()))
-                dense_points[start+symbol_index]=static_cast<std::complex<float>>(value);
             const auto offset=(start+symbol_index)*bps;
             if(std::norm(value)<6)for(unsigned bit=0;bit<bps&&offset+bit<soft.size();++bit)
                 soft[offset+bit]=static_cast<float>(std::clamp(metrics[bit]/std::max(1e-9,noise_variance),-24.,24.));
@@ -1456,66 +1245,6 @@ struct Receiver::Impl {
         if(range && begin>=range->first && begin<=range->past_last+1 && end>=range->past_last)
             range->past_last=end;
         else range=ReceivedSignalRange{begin,end};
-    }
-    std::optional<double> dense_word_residual() const {
-        constexpr auto half=capacity_pilot_symbols/2;
-        std::array<Complex,2> cross{};
-        std::array<double,2> energy{};
-        for(std::size_t k=0;k<dense_pilot_predictions.size();++k) {
-            cross[k/half]+=dense_pilot_predictions[k]*std::conj(pilot(k));
-            energy[k/half]+=std::norm(dense_pilot_predictions[k]);
-        }
-        // Use each half's fitted common phase only on the other half. The
-        // equalizer is frozen before this word and neither half trains it.
-        const std::array magnitude{std::abs(cross[0]),std::abs(cross[1])};
-        if(!(energy[0]>0.&&energy[1]>0.&&magnitude[0]>0.&&magnitude[1]>0.))return {};
-        double residual=0.;
-        unsigned disagreements=0;
-        for(std::size_t part=0;part<2;++part) {
-            const auto rotation=std::conj(cross[1-part])/magnitude[1-part];
-            const auto predicted=(cross[part]*rotation).real();
-            if(!(predicted>0.&&predicted*predicted>.4*half*energy[part]))return {};
-            residual+=energy[part]+half-2.*predicted;
-            for(std::size_t k=part*half;k<(part+1)*half;++k) {
-                const auto value=dense_pilot_predictions[k]*rotation;
-                const auto expected=pilot(k);
-                disagreements+=(value.real()>0)!=(expected.real()>0);
-                disagreements+=(value.imag()>0)!=(expected.imag()>0);
-            }
-        }
-        if(residual>.8*capacity_pilot_symbols||disagreements>2)return {};
-        return std::max(0.,residual)/capacity_pilot_symbols;
-    }
-    void observe_dense_group(std::size_t group,std::size_t group_symbols,bool demapped) {
-        const auto residual=dense_word_residual();
-        const auto past_last=next_time+.5*clock_period;
-        if(residual&&dense_observers.presence) {
-            if(const auto support=observed_support(past_last-capacity_pilot_symbols*clock_period,past_last))
-                dense_observers.presence(*support);
-        }
-        if(residual&&demapped) {
-            ++dense_pilot_hits;
-            dense_pilot_residual+=*residual;
-        }
-        constexpr auto groups=detail::dense_pilot_groups_per_unit;
-        if((group+1)%groups)return;
-        auto& unit=dense_units[group/groups];
-        unit.quality=static_cast<double>(dense_pilot_hits)/groups;
-        if(dense_pilot_hits>=2) {
-            unit.support=observed_support(past_last-groups*group_symbols*clock_period,past_last);
-            if(unit.support) {
-                unit.presence=detail::DensePresence::present;
-                unit.evm=std::sqrt(dense_pilot_residual/dense_pilot_hits);
-            }
-        }
-        dense_pilot_hits=0;
-        dense_pilot_residual=0.;
-    }
-    void reset_dense_receipt() {
-        dense_units.fill({});
-        std::ranges::fill(dense_points,std::nullopt);
-        dense_pilot_hits=0;
-        dense_pilot_residual=0.;
     }
     void process_symbol() {
         ++state.symbols;
@@ -1553,41 +1282,18 @@ struct Receiver::Impl {
         const auto start=group*stride;
         const auto available=std::min(stride,data_count-start);
         if(within<available) {
-            if(config.capacity_mode)capacity_group[within]=value;
-            else if(marker_good&&observer)try{observer(static_cast<std::complex<float>>(value));}catch(...){}
-            std::array<double,22> zeros,ones;
-            zeros.fill(std::numeric_limits<double>::infinity());ones.fill(std::numeric_limits<double>::infinity());
-            unsigned closest=0;double best=std::numeric_limits<double>::infinity();
-            if(config.capacity_mode) {
-                closest=square_qam_soft_demodulate(config.constellation,value,std::span<double>(zeros).first(bps));
-                ones.fill(0);
-            } else for(unsigned label=0;label<points.size();++label) {
-                const auto distance=std::norm(value-points[label]);
-                if(distance<best) {best=distance;closest=label;}
-                for(unsigned bit=0;bit<bps;++bit) {
-                    auto& metric=(label&(1u<<(bps-1-bit)))?ones[bit]:zeros[bit];
-                    metric=std::min(metric,distance);
-                }
-            }
-            const auto offset=(start+within)*bps;
-            if(!config.capacity_mode && marker_good && std::norm(value)>.002 && std::norm(value)<6)
-                for(unsigned bit=0;bit<bps && offset+bit<soft.size();++bit)
-                    soft[offset+bit]=static_cast<float>(std::clamp((zeros[bit]-ones[bit])/std::max(config.capacity_mode?1e-9:.002,noise_variance),-24.,24.));
-            adapt(config.capacity_mode?detail::square_qam_point(config.constellation,closest):points[closest],false);
+            capacity_group[within]=value;
+            std::array<double,22> metrics;
+            const auto closest=square_qam_soft_demodulate(config.constellation,value,std::span<double>(metrics).first(bps));
+            adapt(detail::square_qam_point(config.constellation,closest),false);
         } else {
             const auto index=within-available;
             if(index==0) {
                 pilot_correlation=0;pilot_energy=0;pilot_error=0;pilot_disagreements=0;
                 wire_pilot_prediction={};
-                if(dense_observers.interval)dense_pilot_weights=equalizer;
                 if(public_quiet)public_pilot_filter=frozen_public_filter();
             }
             const auto expected=pilot(index);
-            if(dense_observers.interval) {
-                Complex prediction{};
-                for(std::size_t j=0;j<equalizer_size;++j)prediction+=dense_pilot_weights[j]*input[j];
-                dense_pilot_predictions[index]=prediction*std::polar(1.,-phase);
-            }
             pilot_correlation+=value*std::conj(expected);pilot_energy+=std::norm(value);
             pilot_error+=std::norm(value-expected);
             pilot_disagreements+=(value.real()>0)!=(expected.real()>0);
@@ -1598,25 +1304,19 @@ struct Receiver::Impl {
                 public_pilot(position-index,available);
                 const bool incoherent=std::norm(pilot_correlation)<.4*pilot_length(config)*pilot_energy ||
                     (wire_feedback && !wire_pilot_prediction.present(pilot_length(config)));
-                bool capacity_group_present=false;
-                if(config.capacity_mode) {
-                    // Physical presence is independent of exact marker signs
-                    // and demapping phase. Evaluate this complete known word,
-                    // rather than latching a past bad pilot for every later
-                    // data symbol. A mere energy or nearest-QAM test would
-                    // let unrelated tones/noise manufacture presence.
-                    const auto prediction_error=(pilot_energy+pilot_length(config)-2*std::abs(pilot_correlation))/pilot_length(config);
-                    const bool present=!incoherent&&prediction_error<=(compact_acoustic_framing(config)?.8:.3)&&
-                        (!compact_acoustic_framing(config)||pilot_disagreements<=2);
-                    capacity_group_present=present;
-                    if(present) {
-                        early_pilot_confirmed=true;
-                        capacity_interval_present=true;
-                    }
-                    capacity_pilot_present=present;
+                // Physical presence is independent of exact marker signs
+                // and demapping phase. Evaluate this complete known word,
+                // rather than latching a past bad pilot for every later
+                // data symbol. A mere energy or nearest-QAM test would
+                // let unrelated tones/noise manufacture presence.
+                const auto prediction_error=(pilot_energy+pilot_length(config)-2*std::abs(pilot_correlation))/pilot_length(config);
+                const bool capacity_group_present=!incoherent&&prediction_error<=(compact_acoustic_framing(config)?.8:.3)&&
+                    (!compact_acoustic_framing(config)||pilot_disagreements<=2);
+                if(capacity_group_present) {
+                    capacity_interval_present=true;
                 }
+                capacity_pilot_present=capacity_group_present;
                 const auto demapped=pilot_error/pilot_length(config)<=(compact_acoustic_framing(config)?.8:.3)&&!incoherent;
-                if(dense_observers.interval)observe_dense_group(group,available+pilot_length(config),demapped&&marker_good);
                 if(!demapped) {
                     const auto begin=std::min(start*bps,soft.size()),end=std::min((start+available)*bps,soft.size());
                     // Coherent acoustic pilots can have substantial residual
@@ -1628,41 +1328,27 @@ struct Receiver::Impl {
                     // Capacity cadence remains established by the full marker.
                     // Only this group is erased; a later good pilot can resume
                     // demapping and tracking without waiting for a new marker.
-                    if(config.capacity_mode) {
-                        group_phase_anchor=0;
-                        // A coherent phase jump is signal, but its location
-                        // within this payload group is unknown. Erase the
-                        // group and re-anchor only common phase for the next
-                        // one; a phase step is not a frequency observation.
-                        if(marker_good&&capacity_group_present)phase+=std::arg(pilot_correlation);
-                    }
-                } else if(config.capacity_mode&&marker_good) {
+                    group_phase_anchor=0;
+                    // A coherent phase jump is signal. Re-anchor common
+                    // phase for the next group once the current word verifies.
+                    if(marker_good&&capacity_group_present)phase+=std::arg(pilot_correlation);
+                } else if(marker_good) {
                     // Known pilots carry unambiguous carrier evidence.
-                    // Dense decision-directed phase errors fold at each tiny
-                    // QAM decision cell and cannot reliably track slow drift.
                     const auto correction=std::arg(pilot_correlation);
                     complete_capacity_group(start,available,correction);
                     if(capacity_group_present)observe_present_group(available+pilot_length(config));
                     phase+=.8*correction;
-                    const auto center=dense_observers.interval?dense_frequency_center:0.;
-                    frequency=std::clamp(frequency+(compact_acoustic_framing(config)?.03:.15)*correction/static_cast<double>(available+pilot_length(config)),center-.06,center+.06);
+                    frequency=std::clamp(frequency+(compact_acoustic_framing(config)?.03:.15)*correction/static_cast<double>(available+pilot_length(config)),-.06,.06);
                     group_phase_anchor=.2*correction;
                     if(wire_feedback)
                         noise_variance=std::clamp(.8*noise_variance+.2*pilot_error/pilot_length(config),1e-9,.3);
-                } else if(!config.capacity_mode&&marker_good&&pilot_energy>.1*pilot_length(config))
-                    observe_present_group(available+pilot_length(config));
+                }
             }
         }
         next_time+=clock_period;
         if(++position==interval_symbols(config,interval_index)) {
             if(std::none_of(soft.begin(),soft.end(),[](float f){return f!=0;}))++state.erased_intervals;
-            if(dense_observers.interval) {
-                if(const auto support=observed_support(dense_interval_first,next_time-.5*clock_period)) {
-                    dense_observers.interval({interval_index,*support,dense_units,soft,dense_points});
-                    ++state.intervals;
-                }
-                reset_dense_receipt();
-            } else if(marker_good&&(!config.capacity_mode||capacity_interval_present)) {
+            if(marker_good&&capacity_interval_present) {
                 emit_pending_intervals();sink(soft);++state.intervals;
             }
             else ++pending_absent_intervals;
@@ -1712,13 +1398,12 @@ struct Receiver::Impl {
         }
         ++sample;
         if(state.physical_complete)return;
-        if(dense_hint)try_dense_marker();
         if(!locked) {
-            const auto time=static_cast<double>(sample)-(config.capacity_mode?8:((config.channel==Channel::acoustic||config.channel==Channel::acoustic_short)?6:2))*sps-(config.capacity_mode?18:3);
+            const auto time=static_cast<double>(sample)-8*sps-18;
             if(time<static_cast<double>(marker_length(config)+2)*sps)return;
             // The coarse search only proposes a timing hypothesis. The
             // full-precision fit and exact marker bits still admit it.
-            const auto fit=correlation(time,!config.capacity_mode);
+            const auto fit=correlation(time,false);
             const auto threshold=wire_feedback_eligible()?.32:
                 (config.channel==Channel::acoustic||config.channel==Channel::acoustic_short)?.55:.72;
             if(fit.quality>threshold && fit.energy>1e-12 && fit.quality>best_quality) {
@@ -1727,13 +1412,10 @@ struct Receiver::Impl {
             }
             if(candidate_until && time>=candidate_until) {
                 accept_marker(best_time,true);
-                // The full-rate branch has already advanced its sample
-                // counter. The decimated branch still owns this input tick.
-                if(locked)acquisition_input_sample=low_rate_factor==1?sample:input_sample+1;
                 best_quality=0;candidate_until=0;
             }
         }
-        while(locked && !state.physical_complete && static_cast<double>(sample)>next_time+(config.capacity_mode?8:((config.channel==Channel::acoustic||config.channel==Channel::acoustic_short)?6:2))*sps+(config.capacity_mode?18:4)) {
+        while(locked && !state.physical_complete && static_cast<double>(sample)>next_time+8*sps+18) {
             if(position==0 && marker_size(config,interval_index)) {
                 const auto end=next_time;
                 accept_marker(end,false);
@@ -1745,9 +1427,11 @@ struct Receiver::Impl {
             state.physical_complete=public_quiet->complete();
         }
     }
-    void push(std::span<const float> samples) {
+    std::size_t consume(std::span<const float> samples) {
         if(eof)throw std::logic_error("samples supplied after fast receiver EOF");
+        std::size_t used=0;
         for(const auto f:samples) {
+            if((used%256)==0&&coherent_stop.stop_requested())break;
             if(!std::isfinite(f))throw std::invalid_argument("nonfinite fast PCM input");
             if(low_rate_factor==1) {
                 // Preserve the established full-rate arithmetic and waveform.
@@ -1767,7 +1451,9 @@ struct Receiver::Impl {
             }
             if(state.physical_complete&&!completion_input_tick)
                 completion_input_tick=input_samples();
+            ++used;
         }
+        return used;
     }
 };
 
@@ -1800,232 +1486,7 @@ std::size_t Transmitter::read_analytic(std::span<std::complex<float>> out) {
 }
 bool Transmitter::finished() const{if(fsk_)return fsk_->finished();return acoustic_?acoustic_->finished():impl_->done;}
 std::uint64_t Transmitter::samples_generated() const{if(fsk_)return fsk_->samples_generated();return acoustic_?acoustic_->samples_generated():impl_->sample;}
-std::size_t Transmitter::workspace_bytes() const{if(fsk_)return fsk_->workspace_bytes();if(acoustic_)return acoustic_->workspace_bytes();return sizeof(Impl)+impl_->points.capacity()*sizeof(Complex)+impl_->pulse.workspace_bytes()+static_cast<std::size_t>(2*impl_->pulse_radius+4)*sizeof(std::pair<std::uint64_t,Complex>);}
-struct Receiver::DenseArbiter {
-    using DenseTiming=detail::DenseTiming;
-    using DenseReceipt=detail::DenseIntervalReceipt;
-    using DensePresence=detail::DensePresence;
-    using DisplayPoint=std::optional<std::complex<float>>;
-    struct Pending {
-        std::array<detail::DensePilotReceipt,detail::dense_units_per_interval> units;
-        std::array<float,physical_interval_bits> llrs;
-        std::array<DisplayPoint,detail::dense_points_per_interval> points;
-    };
-    struct MarkerTiming {
-        std::uint64_t ordinal;
-        DenseTiming observation;
-    };
-
-    const Profile profile;
-    const std::stop_token stop;
-    const double alignment_allowance;
-    ValidatedIntervalSink sink;
-    SymbolObserver display;
-    Impl coherent;
-    detail::DenseAcousticReceiver sparse;
-    std::array<std::optional<Pending>,2> pending;
-    std::array<std::optional<MarkerTiming>,2> timing;
-    std::array<std::optional<std::uint64_t>,2> adopted;
-    std::optional<DenseTiming> public_origin;
-    std::size_t origin=0;
-    std::uint64_t next_ordinal=0, settled_holes=0, received=0, latest_presence=0;
-    std::uint64_t next_settlement_tick=0;
-    std::optional<ReceivedSignalRange> quiet_run;
-    std::optional<std::uint64_t> quiet_candidate;
-    std::optional<std::uint64_t> completion;
-    ModemProgress state;
-
-    DenseArbiter(const Profile& p,ValidatedIntervalSink submit,SymbolObserver observer,SymbolObserver input,
-                 std::stop_token token,std::optional<ChannelBounds> bounds,
-                 std::optional<ChannelAssumptions> assumptions)
-        :profile(p),stop(token),alignment_allowance(p.sample_rate*(bounds?bounds->delay_ms+2.:24.)*.001),
-         sink(std::move(submit)),
-         display(std::move(observer)),
-         coherent(p,[](auto){},{},std::move(input),true,bool(display)),
-         sparse(p,{},display,{},stop,bounds,observers(1),assumptions) {
-        coherent.dense_observers=observers(0);
-    }
-
-    detail::DenseReceiverObservers observers(std::size_t branch) {
-        detail::DenseReceiverObservers result;
-        result.interval=[this,branch](const DenseReceipt& receipt) { retain(branch,receipt); };
-        result.presence=[this,branch](ReceivedSignalRange support) {
-            if(timing[branch]&&support.first<support.past_last) {
-                latest_presence=std::max(latest_presence,support.past_last);
-                if(quiet_run&&support.past_last>quiet_run->first) {
-                    quiet_run.reset();
-                    quiet_candidate.reset();
-                }
-            }
-        };
-        result.timing=[this,branch](std::uint64_t ordinal,DenseTiming found) { synchronize(branch,ordinal,found); };
-        if(branch==1)result.quiet=[this](ReceivedSignalRange support,bool absent) {observe_quiet(support,absent);};
-        return result;
-    }
-
-    bool aligned(std::size_t branch,std::uint64_t ordinal,DenseTiming other) const {
-        const auto& previous=timing[branch];
-        const auto& alternate=timing[1-branch];
-        if(previous&&ordinal<=previous->ordinal)return false;
-        const auto reference=previous?previous:alternate;
-        if(!reference)return ordinal==0;
-        return detail::dense_marker_timing_matches(profile,ordinal,reference->observation,other,alignment_allowance);
-    }
-
-    void synchronize(std::size_t branch,std::uint64_t ordinal,DenseTiming found) {
-        if(!std::isfinite(found.epoch)||!std::isfinite(found.samples_per_symbol)||
-           !std::isfinite(found.carrier_hz_offset)||found.samples_per_symbol<=0.)return;
-        if(!public_origin) {
-            if(ordinal!=0)return;
-            public_origin=found;
-            origin=branch;
-        }
-        if(ordinal>next_ordinal+1||!aligned(branch,ordinal,found))return;
-        timing[branch]=MarkerTiming{ordinal,found};
-        next_settlement_tick=public_end(next_ordinal)+profile.sample_rate/4;
-        state.acquired=true;
-        if(branch==origin) {
-            state.carrier_error_hz=found.carrier_hz_offset;
-            state.clock_error_ppm=(found.samples_per_symbol*profile.symbol_rate/profile.sample_rate-1.)*1e6;
-        }
-    }
-
-    std::uint64_t public_end(std::uint64_t ordinal) const {
-        const auto newest=std::max(timing[0]?timing[0]->ordinal:0,timing[1]?timing[1]->ordinal:0);
-        std::uint64_t tick=0;
-        for(const auto& branch:timing)if(branch&&branch->ordinal+1>=newest)
-            tick=std::max(tick,detail::dense_public_marker_tick(profile,ordinal+1,branch->observation));
-        return tick;
-    }
-
-    void recover_other_model() {
-        if(!public_origin)return;
-        for(std::size_t branch=0;branch<timing.size();++branch) {
-            if(timing[branch])continue;
-            const auto at=next_ordinal+1;
-            if(adopted[branch]&&*adopted[branch]>=at)continue;
-            const auto source=timing[1-branch]?timing[1-branch]->observation:*public_origin;
-            const auto accepted=branch==0?coherent.adopt_dense_timing(source,at):sparse.adopt_timing(source,at,true);
-            if(accepted) {
-                adopted[branch]=at;
-                // This installs the fixed public timetable only. No receipt
-                // from the branch is trusted until it verifies a marker.
-            }
-        }
-    }
-
-    void retain(std::size_t branch,const DenseReceipt& receipt) {
-        if(!timing[branch]||receipt.ordinal<next_ordinal||receipt.support.first>=receipt.support.past_last)return;
-        if(receipt.ordinal!=next_ordinal||receipt.llrs.size()!=physical_interval_bits||pending[branch])return;
-        auto& slot=pending[branch].emplace();
-        slot.units=receipt.units;
-        std::ranges::copy(receipt.llrs,slot.llrs.begin());
-        if(receipt.points.size()==slot.points.size())std::ranges::copy(receipt.points,slot.points.begin());
-        settle(false);
-    }
-
-    void settle(bool force) {
-        if(!public_origin||stop.stop_requested())return;
-        if(!force&&(!pending[0]||!pending[1]))return;
-        std::array<float,physical_interval_bits> selected{};
-        std::array<float,physical_interval_bits> erased{};
-        bool present=false;
-        double squared_evm=0.;
-        unsigned evm_units=0;
-        for(std::size_t unit=0;unit<detail::dense_units_per_interval;++unit) {
-            const Pending* best=nullptr;
-            for(std::size_t index:{origin,1-origin}) {
-                if(!pending[index])continue;
-                const auto& candidate=*pending[index];
-                const auto& score=candidate.units[unit];
-                if(score.presence==DensePresence::present&&(!best||score.quality>best->units[unit].quality))best=&candidate;
-            }
-            if(!best)continue;
-            present=true;
-            const auto start=unit*detail::dense_bits_per_unit;
-            const auto bits=std::span(best->llrs).subspan(start,detail::dense_bits_per_unit);
-            std::ranges::copy(bits,selected.begin()+start);
-            if(const auto support=best->units[unit].support;support&&support->first<support->past_last)
-                state.last_present_signal=support;
-            if(const auto evm=best->units[unit].evm;evm&&std::isfinite(*evm)&&*evm>=0.) {
-                squared_evm+=(*evm)*(*evm);
-                ++evm_units;
-            }
-            if(display)for(const auto& point:std::span(best->points).subspan(start/2,detail::dense_bits_per_unit/2))
-                if(point)try {display(*point);} catch(...) {}
-        }
-        if(evm_units)state.evm=std::sqrt(squared_evm/evm_units);
-        if(present) {
-            while(settled_holes&&!stop.stop_requested()) {
-                (void)sink(erased,false);
-                --settled_holes;
-                ++state.intervals;
-                ++state.erased_intervals;
-            }
-            if(!stop.stop_requested()) {
-                (void)sink(selected,false);
-                ++state.intervals;
-            }
-        } else ++settled_holes;
-        ++next_ordinal;
-        next_settlement_tick=public_end(next_ordinal)+profile.sample_rate/4;
-        pending.fill({});
-        state.symbols=preamble_symbols(profile)+total_interval_symbols(profile,next_ordinal);
-    }
-
-    void observe_quiet(ReceivedSignalRange support,bool absent) {
-        if(!public_origin||!absent||support.first<latest_presence||support.first>=support.past_last) {
-            quiet_run.reset();
-            quiet_candidate.reset();
-            return;
-        }
-        if(!quiet_run||quiet_run->past_last!=support.first) {
-            quiet_run=support;
-            quiet_candidate.reset();
-        }
-        else quiet_run->past_last=support.past_last;
-        if(!quiet_candidate&&quiet_run->past_last-quiet_run->first>=6ULL*profile.sample_rate)
-            quiet_candidate=quiet_run->past_last;
-    }
-
-    std::size_t consume(std::span<const float> input) {
-        if(coherent.eof)throw std::logic_error("samples supplied after Fast receiver EOF");
-        std::size_t used=0;
-        while(used<input.size()&&!stop.stop_requested()&&!completion) {
-            // Run coherent support just ahead of the centered sparse
-            // observations so a credible word can veto the same quiet unit.
-            const auto samples=input.subspan(used).first(std::min<std::size_t>(256,input.size()-used));
-            coherent.push(samples);
-            const auto count=sparse.consume(samples);
-            used+=count;
-            received+=count;
-            if(count!=samples.size())break;
-            if(public_origin&&received>=next_settlement_tick)settle(true);
-            recover_other_model();
-            const auto veto_guard=static_cast<std::uint64_t>(std::ceil(detail::dense_quiet_veto_lookahead*
-                profile.sample_rate/profile.symbol_rate));
-            if(quiet_candidate&&received>=*quiet_candidate+veto_guard)
-                completion=quiet_candidate;
-        }
-        state.physical_complete=completion.has_value();
-        return used;
-    }
-
-    void finish() noexcept {coherent.eof=true;sparse.finish();}
-    const ModemProgress& progress() const noexcept {return state;}
-    std::optional<std::uint64_t> completion_tick() const noexcept {return completion;}
-    std::size_t workspace_bytes() const noexcept {
-        return sizeof(*this)+sparse.workspace_bytes()+coherent_workspace(coherent);
-    }
-
-    static std::size_t coherent_workspace(const Impl& rx) noexcept {
-        return (rx.points.capacity()+rx.raw.capacity()+rx.filtered.capacity())*sizeof(Complex)+
-            rx.taps.capacity()*sizeof(double)+rx.decimators.capacity()*sizeof(HalfBandDecimator)+
-            rx.dense_points.capacity()*sizeof(DisplayPoint)+rx.wire_fit_workspace()+
-            (rx.public_quiet?rx.public_quiet->workspace_bytes():0);
-    }
-};
-
+std::size_t Transmitter::workspace_bytes() const{if(fsk_)return fsk_->workspace_bytes();if(acoustic_)return acoustic_->workspace_bytes();return sizeof(Impl)+impl_->pulse.workspace_bytes()+static_cast<std::size_t>(2*impl_->pulse_radius+4)*sizeof(std::pair<std::uint64_t,Complex>);}
 Receiver::Receiver(Profile p,IntervalSink sink,SymbolObserver observer,SymbolObserver input_observer,
                    std::optional<NativeReceiverInput> native_input,ReceiverInputModel model)
     : Receiver(p,validated_sink(std::move(sink)),std::move(observer),std::move(input_observer),{},{},native_input,model) {}
@@ -2034,7 +1495,7 @@ void Receiver::initialize_standard(Profile p,IntervalSink sink,SymbolObserver ob
     standard_ssb_=ssb_capacity_framing(p);
     if(p.acoustic_ofdm)acoustic_=std::make_unique<acoustic_ofdm::Receiver>(p,std::move(sink),std::move(observer),std::move(input_observer));
     else impl_=std::make_unique<Impl>(p,std::move(sink),std::move(observer),std::move(input_observer),
-        false,false,bounds,stop_);
+        bounds,stop_);
 }
 Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,SymbolObserver input_observer,
                    std::stop_token stop,std::optional<ChannelAssumptions> assumptions,
@@ -2059,47 +1520,10 @@ Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,
         return;
     }
     const auto admission=receiver_assumption_bounds(p,assumptions.value_or(ChannelAssumptions{}));
-    const auto bounds=assumptions?std::optional(admission.admitted):std::nullopt;
-    const auto declared_delay_ms=assumptions?assumptions->delay_ms*assumptions->margin:0.;
-    const auto declared_doppler_hz=assumptions?assumptions->doppler_hz*assumptions->margin:0.;
-    if(dense_acoustic_framing(p)) {
-        dense_acoustic_=std::make_unique<DenseArbiter>(p,std::move(sink),
-            std::move(observer),std::move(input_observer),stop,bounds,assumptions);
-        return;
-    }
-    const auto standard_bounds=p.acoustic_ofdm?std::optional<ChannelBounds>(admission.admitted):
-        detail::coherent_receiver_bounds(p,assumptions.value_or(ChannelAssumptions{}));
-    if(detail::supports_modeled_ssb_receiver(p)) {
-        // Fixed None-spread SSB uses the existing synchronous coherent path.
-        // A wider request is unsupported, rather than silently entering the
-        // historical sparse/local-FIR search or clipping its configured hull.
-        if(!standard_bounds)
-            throw Error("Fast fixed SSB receiver exceeds the supported coherent envelope; choose a supported FSK waveform");
-        auto standard=IntervalSink([submit=std::move(sink)](std::span<const float> soft) {
-            (void)submit(soft,false);
-        });
-        initialize_standard(p,std::move(standard),std::move(observer),std::move(input_observer),*standard_bounds);
-        return;
-    }
-    if(detail::supports_delay_doppler_receiver(p)) {
-        modeled_ssb_=ssb_capacity_framing(p);
-        ssb_=std::make_unique<detail::SsbReceiver>(detail::make_delay_doppler_receiver(p,sink,stop,observer,{},bounds,
-            declared_delay_ms,declared_doppler_hz));
-        if(!standard_bounds) {
-            // This declaration belongs to the admitted sparse backend. Do
-            // not enter a narrower coherent race or clip its requested space.
-            ssb_->set_input_observer(std::move(input_observer));
-            return;
-        }
-        delayed_input_observer_=input_observer;
-        // Allow one public four-word proposal cadence after coherent lock.
-        coherent_acquisition_grace_=static_cast<std::size_t>(std::ceil(4. * sync_symbols * p.sample_rate / p.symbol_rate));
-    }
     auto standard=IntervalSink([submit=std::move(sink)](std::span<const float> soft) {
         (void)submit(soft,false);
     });
-    if(!standard_bounds)throw Error("Fast standard coherent receiver has no supported channel envelope");
-    initialize_standard(p,std::move(standard),std::move(observer),std::move(input_observer),*standard_bounds);
+    initialize_standard(p,std::move(standard),std::move(observer),std::move(input_observer),admission.admitted);
 }
 Receiver::~Receiver()=default;
 std::uint32_t Receiver::input_sample_rate() const noexcept {return input_sample_rate_;}
@@ -2107,88 +1531,34 @@ ReceiverInputModel Receiver::input_model() const noexcept {return input_model_;}
 Receiver::Receiver(Receiver&&) noexcept=default;
 Receiver& Receiver::operator=(Receiver&&) noexcept=default;
 void Receiver::push(std::span<const float> samples){(void)consume(samples);}
-std::size_t Receiver::acquire_single_carrier(std::span<const float> samples) {
-    std::size_t total=0;
-    while(total<samples.size() && ssb_ && impl_ && !stop_.stop_requested()) {
-        auto chunk_size=std::min<std::size_t>(1024,samples.size()-total);
-        if(impl_->state.acquired) {
-            const auto observed_after_lock=impl_->input_samples()-impl_->acquisition_input_sample;
-            const auto remaining=coherent_acquisition_grace_-static_cast<std::size_t>(observed_after_lock);
-            chunk_size=std::min(chunk_size,remaining);
-        }
-        const auto chunk=samples.subspan(total).first(chunk_size);
-        const auto count=ssb_->push(chunk);
-        acquisition_workspace_=std::max(acquisition_workspace_,workspace_bytes());
-        total+=count;
-        if(ssb_->progress().acquired) {
-            impl_.reset();
-            ssb_->set_input_observer(std::move(delayed_input_observer_));
-        } else {
-            impl_->push(chunk.first(count));
-            // The original capture tick, not a caller's chunk boundary,
-            // sets the deadline. This is shorter than one payload interval
-            // in every profile where both startup fits are admitted.
-            if(impl_->state.acquired && impl_->input_samples()-impl_->acquisition_input_sample>=coherent_acquisition_grace_) {
-                if(compact_acoustic_framing(impl_->config) || impl_->early_pilot_confirmed) {
-                    ssb_.reset();
-                    delayed_input_observer_={};
-                } else {
-                    // A noncompact coherent lock fits its marker signs. It
-                    // needs fresh pilot evidence before giving up model search.
-                    impl_.reset();
-                    ssb_->set_input_observer(std::move(delayed_input_observer_));
-                }
-            }
-        }
-        if(!count)break;
-    }
-    return total;
-}
 std::size_t Receiver::consume(std::span<const float> samples) {
     if(stop_.stop_requested())return 0;
     if(fsk_)return fsk_->consume(samples);
-    if(dense_acoustic_)return dense_acoustic_->consume(samples);
-    std::size_t acquired_samples=0;
-    if(ssb_&&impl_) {
-        acquired_samples=acquire_single_carrier(samples);
-        if(acquired_samples==samples.size() || stop_.stop_requested() || (ssb_&&impl_))return acquired_samples;
-    }
-    samples=samples.subspan(acquired_samples);
-    if(ssb_)return acquired_samples+ssb_->push(samples);
-    if(acoustic_)acoustic_->push(samples);
-    else impl_->push(samples);
-    return acquired_samples+samples.size();
+    if(impl_)return impl_->consume(samples);
+    acoustic_->push(samples);
+    return samples.size();
 }
-void Receiver::finish(){if(fsk_)fsk_->finish();if(dense_acoustic_)dense_acoustic_->finish();if(ssb_)ssb_->finish();if(acoustic_)acoustic_->finish();if(impl_)impl_->eof=true;}
+void Receiver::finish(){if(fsk_)fsk_->finish();if(acoustic_)acoustic_->finish();if(impl_)impl_->eof=true;}
 const ModemProgress& Receiver::progress() const {
     if(fsk_)return fsk_->progress();
-    if(dense_acoustic_)return dense_acoustic_->progress();
-    if(ssb_)return ssb_->progress();
     return acoustic_?acoustic_->progress():impl_->state;
 }
 std::size_t Receiver::workspace_bytes() const {
     if(fsk_)return fsk_->workspace_bytes();
-    if(dense_acoustic_)return dense_acoustic_->workspace_bytes();
     if(acoustic_)return acoustic_->workspace_bytes();
-    const auto direct=impl_?sizeof(Impl)+(impl_->points.capacity()+impl_->raw.capacity()+impl_->filtered.capacity())*sizeof(Complex)+
+    const auto direct=impl_?sizeof(Impl)+(impl_->raw.capacity()+impl_->filtered.capacity())*sizeof(Complex)+
         impl_->taps.capacity()*sizeof(double)+impl_->decimators.capacity()*sizeof(HalfBandDecimator)+
         impl_->wire_fit_workspace()+(impl_->public_quiet?impl_->public_quiet->workspace_bytes():0):0;
-    return std::max(acquisition_workspace_,direct+(ssb_?ssb_->workspace_bytes():0));
+    return direct;
 }
-bool Receiver::uses_delay_doppler() const noexcept{return dense_acoustic_||(ssb_&&!impl_);}
-bool Receiver::uses_resilient_ssb() const noexcept{return uses_delay_doppler()&&modeled_ssb_;}
 std::string_view Receiver::backend_name() const noexcept {
     if(fsk_)return "noncoherent-fsk";
-    if(dense_acoustic_)return "dense-pilot-acoustic-sc";
-    if(ssb_&&impl_)return "single-carrier-acquisition";
-    if(ssb_)return modeled_ssb_?"resilient-ssb":"delay-doppler-sc";
+    if(acoustic_)return "acoustic-ofdm";
     if(impl_&&impl_->wire_feedback)return "wire-decision-feedback";
     return standard_ssb_?"standard-ssb":"standard-fast";
 }
 std::optional<std::uint64_t> Receiver::physical_completion_input_tick() const noexcept {
     if(fsk_)return fsk_->physical_completion_input_tick();
-    if(dense_acoustic_)return dense_acoustic_->completion_tick();
-    if(ssb_)return ssb_->completion_tick();
     return impl_?impl_->completion_input_tick:std::nullopt;
 }
 

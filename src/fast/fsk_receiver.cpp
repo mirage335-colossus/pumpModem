@@ -146,8 +146,9 @@ struct Receiver::Impl {
     bool interval_present=false;
     struct DataObservation {
         std::array<float,data_per_group*8> bits{};
+        std::array<double,data_per_group> peak_tone_energy{};
         std::size_t first_bit=0,bit_count=0,symbols=0;
-        double winner=0.;bool present=false;
+        bool present=false;
         std::uint64_t present_end=0;
     };
     std::size_t output_interval=0,output_group=0;
@@ -165,8 +166,9 @@ struct Receiver::Impl {
     struct QuietEpisode {
         std::uint64_t first=0,last=0;
         std::vector<double> means;
+        std::array<double,8> off_peak_tone_energy{};
         double raw_reference=0.,winner_reference=0.,wanted=0.,matched_reference=0.;
-        double body_winner=0.;std::size_t body_symbols=0,groups=0;
+        double body_winner=0.;std::size_t body_rank=0,groups=0;
     };
     std::optional<QuietEpisode> episode;
     std::optional<double> quiet_ratio_cutoff;
@@ -611,7 +613,8 @@ struct Receiver::Impl {
         bool qualified=false,ambiguous=false;
     };
     CertifiedPattern acquisition_pattern(const detail::FskAcquisitionPrefixResult& values,
-        std::size_t pair_query,std::size_t word_query,std::span<const std::uint8_t> word) const {
+        std::size_t pair_query,std::size_t reference_query,std::size_t word_query,
+        std::span<const std::uint8_t> word) const {
         using R=long double;
         struct Bounds {R low=0,high=0;};
         const auto down=[](R x){return std::nextafter(x,-std::numeric_limits<R>::infinity());};
@@ -626,14 +629,17 @@ struct Receiver::Impl {
         std::array<Bounds,256> reference_bounds{};
         for(unsigned tone=0;tone<profile.fsk_tones;++tone) {
             for(std::size_t off=0;off<leading_off_symbols;++off) {
-                reference[tone]+=values.energies[(pair_query+off)*profile.fsk_tones+tone];
-                reference_bounds[tone]=add(reference_bounds[tone],energy(pair_query+off,tone));
+                const auto query=pair_query+reference_query+off;
+                reference[tone]+=values.energies[query*profile.fsk_tones+tone];
+                reference_bounds[tone]=add(reference_bounds[tone],energy(query,tone));
             }
             reference[tone]/=leading_off_symbols;
             reference_bounds[tone]={std::max(R(0),down(reference_bounds[tone].low/leading_off_symbols)),
                 up(reference_bounds[tone].high/leading_off_symbols)};
         }
         CertifiedPattern result;Bounds wanted,background,winner,raw;
+        std::array<unsigned,4> observed_tones{};
+        std::size_t resolved_symbols=0;
         auto& central=result.central;
         for(std::size_t k=0;k<word.size();++k) {
             const auto query=pair_query+word_query+k;
@@ -644,8 +650,15 @@ struct Receiver::Impl {
             central.background+=reference[tone];central.raw_energy+=values.raw_energies[query];
             wanted=add(wanted,energy(query,tone));background=add(background,reference_bounds[tone]);
             Bounds maximum;
+            R other=0.;
             for(unsigned t=0;t<profile.fsk_tones;++t) {
                 const auto e=energy(query,t);maximum.low=std::max(maximum.low,e.low);maximum.high=std::max(maximum.high,e.high);
+                if(t!=tone)other=std::max(other,e.high);
+            }
+            const auto resolved=energy(query,tone).low;
+            if(resolved>up(1.125L*other)&&resolved>up(4.L*reference_bounds[tone].high)) {
+                ++observed_tones[tone];
+                ++resolved_symbols;
             }
             winner=add(winner,maximum);
             const R x=values.raw_energies[query],e=values.raw_energy_errors[query];
@@ -657,6 +670,15 @@ struct Receiver::Impl {
         // The literal gates retain their statistical meaning. Qualification
         // additionally certifies them against finite numerical error; this is
         // not a new noise/SNR cutoff or an ideal ON signal-model assumption.
+        // A strong continuous carrier between two bins can match both
+        // in the aggregate. Initial lock needs individually resolved
+        // occurrences of two different tones in their public positions.
+        const bool tone_changes=word_query!=leading_off_symbols||
+            std::count_if(observed_tones.begin(),observed_tones.end(),[](unsigned count){return count>=2;})>=2;
+        // A shifted word may match most of the energy while skipping entire
+        // positions. At least three quarters of each public word must carry
+        // individually resolved evidence at its own candidate position.
+        central.present=central.present&&tone_changes&&4*resolved_symbols>=3*word.size();
         result.qualified=central.present&&wanted.low>up(3*background.high)&&
             wanted.low>up(static_cast<R>(.65)*winner.high);
         result.ambiguous=central.present&&!result.qualified;
@@ -836,11 +858,12 @@ struct Receiver::Impl {
         if(diagnostics.initial_reference_work_units>remaining_initial_work)
             throw Error("Fast FSK acquisition burst exceeds its supported initial work allowance");
         remaining_initial_work-=diagnostics.initial_reference_work_units;
-        constexpr std::size_t queries_per_pair=leading_off_symbols+preamble_on_symbols+sync_on_symbols;
+        constexpr std::size_t gap_offset=leading_off_symbols+preamble_on_symbols;
+        constexpr std::size_t sync_offset=gap_offset+2;
+        constexpr std::size_t queries_per_pair=sync_offset+sync_on_symbols;
         std::array<std::size_t,queries_per_pair> query_symbols{};
-        for(std::size_t k=0;k<leading_off_symbols+preamble_on_symbols;++k)query_symbols[k]=k;
-        for(std::size_t k=0;k<sync_on_symbols;++k)
-            query_symbols[leading_off_symbols+preamble_on_symbols+k]=Schedule::preamble_symbols()+group_off_symbols+k;
+        for(std::size_t k=0;k<gap_offset;++k)query_symbols[k]=k;
+        for(std::size_t k=gap_offset;k<queries_per_pair;++k)query_symbols[k]=k+group_off_symbols-2;
         long double maximum_score_upper=-1,second_score_upper=-1;
         std::size_t maximum_upper_id=0,winner_id=0,pair_id=0;
         const auto observe_upper=[&](long double upper,std::size_t id) {
@@ -938,7 +961,7 @@ struct Receiver::Impl {
                     const auto evaluate=[&](std::size_t index) {
                         auto& entry=results[index];entry.timing.origin=set.origins[index];
                         const auto at=query_first+index*queries_per_pair;
-                        const auto train=acquisition_pattern(values,at,leading_off_symbols,preamble_pattern);
+                        const auto train=acquisition_pattern(values,at,0,leading_off_symbols,preamble_pattern);
                         ++entry.pattern_calls;entry.projected_windows+=leading_off_symbols+preamble_on_symbols;
                         for(std::size_t q=0;q<leading_off_symbols+preamble_on_symbols;++q)
                             entry.projection_sample_products+=std::uint64_t(queries[at+q].bank->sample_count())*
@@ -947,13 +970,14 @@ struct Receiver::Impl {
                         entry.timing.train_strength=train.central.strength;entry.timing.train_wanted=train.central.wanted;
                         entry.timing.train_raw_energy=train.central.raw_energy;
                         if(!train.central.present)return;
-                        const auto check=acquisition_pattern(values,at,leading_off_symbols+preamble_on_symbols,sync_pattern);
-                        ++entry.pattern_calls;entry.projected_windows+=leading_off_symbols+sync_on_symbols;
-                        for(std::size_t q=0;q<leading_off_symbols;++q)
+                        // The first recurring sync gets its own trailing two
+                        // OFF cores. A shifted word can alias a mixture of
+                        // settling and training but places ON energy in those
+                        // previously unchecked positions.
+                        const auto check=acquisition_pattern(values,at,gap_offset,sync_offset,sync_pattern);
+                        ++entry.pattern_calls;entry.projected_windows+=queries_per_pair-gap_offset;
+                        for(std::size_t q=gap_offset;q<queries_per_pair;++q)
                             entry.projection_sample_products+=std::uint64_t(queries[at+q].bank->sample_count())*
-                                profile.fsk_tones*compatibility.bins_per_tone;
-                        for(std::size_t q=0;q<sync_on_symbols;++q)
-                            entry.projection_sample_products+=std::uint64_t(queries[at+leading_off_symbols+preamble_on_symbols+q].bank->sample_count())*
                                 profile.fsk_tones*compatibility.bins_per_tone;
                         entry.timing.check_available=true;entry.timing.check_present=check.qualified;
                         entry.timing.check_strength=check.central.strength;entry.timing.check_wanted=check.central.wanted;
@@ -1146,9 +1170,12 @@ struct Receiver::Impl {
         if(off_history.size()!=8||!quiet_ratio_cutoff){++quiet_diagnostics.reference_not_ready;return;}
         QuietEpisode candidate;candidate.first=candidate.last=first;
         candidate.means.assign(profile.fsk_tones,0.);
-        for(const auto& core:off_history) {
+        for(std::size_t index=0;index<off_history.size();++index) {
+            const auto& core=off_history[index];
             candidate.raw_reference+=core.raw_power/8;
-            candidate.winner_reference+=*std::max_element(core.energies.begin(),core.energies.end())/8;
+            const auto winner=*std::max_element(core.energies.begin(),core.energies.end());
+            candidate.off_peak_tone_energy[index]=winner;
+            candidate.winner_reference+=winner/8;
             for(unsigned tone=0;tone<profile.fsk_tones;++tone)candidate.means[tone]+=core.energies[tone]/8;
         }
         if(!(candidate.raw_reference>0.&&candidate.winner_reference>0.)){++quiet_diagnostics.invalid_reference;return;}
@@ -1177,7 +1204,7 @@ struct Receiver::Impl {
             const auto raw=view(tick(symbol),compatibility.full_count);if(!raw)return {};
             const auto energies=bank->score(*raw,stop,workers.get());if(!energies)return {};
             const auto maximum=*std::max_element(energies->begin(),energies->end());
-            result.winner+=maximum;++result.symbols;
+            result.peak_tone_energy[result.symbols++]=maximum;
             std::vector<double> metrics(profile.fsk_tones);
             unsigned selected_tone=0;double best=-std::numeric_limits<double>::infinity();
             for(unsigned tone=0;tone<profile.fsk_tones;++tone) {
@@ -1294,8 +1321,20 @@ struct Receiver::Impl {
         quiet_diagnostics.sync_wanted_winner=sync.winner>0.?sync.wanted/sync.winner:0.;
         quiet_diagnostics.sync_present+=sync.present;
         quiet_diagnostics.stale_timing+=!timing_valid;
-        bool present=sync.present,ambiguous=!timing_valid||!noise_observations;
-        double known_sum=0.,body_winner_sum=0.;std::size_t body_count=0;
+        if(!timing_valid) {
+            // Timing may recover on later incoming OFF/sync words. This
+            // group's DATA cannot refine that fit or score physical quiet.
+            interrupt_quiet();
+            const auto erased=empty_data(interval,first_symbol+group_off_symbols+sync_on_symbols,past_symbol);
+            state.symbols+=erased.symbols;
+            commit_data(interval,group,erased,false);
+            ++quiet_diagnostics.erased_data_groups;
+            ++quiet_diagnostics.groups;
+            advance_group();
+            return;
+        }
+        bool present=sync.present,ambiguous=!noise_observations;
+        double known_sum=0.;
         for(std::size_t k=0;k<sync_on_symbols;++k) {
             const auto raw=symbol_view(first_symbol+group_off_symbols+k);if(!raw)return;
             const auto tone=unsigned(sync_pattern[k])*profile.fsk_tones/256;
@@ -1308,17 +1347,9 @@ struct Receiver::Impl {
         const auto data=score_data(first_symbol+group_off_symbols+sync_on_symbols,past_symbol,
             {noise_energy,noise_power,soft_reference},burst_bytes);
         if(!data)return;
-        body_winner_sum=data->winner;body_count=data->symbols;
         const bool data_present=data->present;
         if(data_present){present=true;present_end=data->present_end;present_end_valid=true;}
-        if(timing_valid)commit_data(interval,group,*data,present);
-        else {
-            // Invalid current timing is a fixed erasure now, never a request
-            // to decode these samples after some future synchronization.
-            const auto erased=empty_data(interval,first_symbol+group_off_symbols+sync_on_symbols,past_symbol);
-            commit_data(interval,group,erased,false);
-            ++quiet_diagnostics.erased_data_groups;
-        }
+        commit_data(interval,group,*data,present);
         const auto scored_first=std::max<std::uint64_t>(static_cast<std::uint64_t>(std::max<std::int64_t>(0,first)),quiet_eligible.value_or(0));
         if(present) {if(present_end_valid)mark_present(present_end);}
         else if(scored_first<static_cast<std::uint64_t>(past)) {
@@ -1337,13 +1368,25 @@ struct Receiver::Impl {
                 if(episode) {
                     if(episode->groups&&episode->last!=scored_first){++quiet_diagnostics.discontinuities;interrupt_quiet();}
                     else {
-                        episode->wanted+=known_sum;episode->body_winner+=body_winner_sum;
-                        episode->body_symbols+=body_count;++episode->groups;episode->last=static_cast<std::uint64_t>(past);
+                        episode->wanted+=known_sum;
+                        for(std::size_t k=0;k<data->symbols;++k) {
+                            const auto winner=data->peak_tone_energy[k];
+                            episode->body_winner+=winner;
+                            episode->body_rank+=std::ranges::count_if(episode->off_peak_tone_energy,
+                                [winner](double reference){return winner>reference;});
+                        }
+                        ++episode->groups;episode->last=static_cast<std::uint64_t>(past);
                         const auto actual_power=mean_power(*actual);
                         quiet_diagnostics.raw_ratio=actual_power/episode->raw_reference;
-                        quiet_diagnostics.body_ratio=episode->body_winner/(episode->body_symbols*episode->winner_reference);
+                        quiet_diagnostics.body_ratio=episode->body_winner/
+                            (episode->groups*data_per_group*episode->winner_reference);
                         const bool raw_veto=actual_power>3*episode->raw_reference;
-                        const bool body_veto=episode->body_winner>1.5*episode->body_symbols*episode->winner_reference;
+                        // Equal-size bank projections use the same score in OFF and DATA.
+                        // Of C(40,8) assignments of the eight OFF ranks, 706237 have
+                        // at least 197 strictly ordered pairs under a continuous fixed-
+                        // geometry IID null. Ties can only reduce this one-sided statistic.
+                        static_assert(data_per_group==16&&physical_interval_bits%(2*data_per_group)==0);
+                        const bool body_veto=episode->groups==2&&episode->body_rank>=197;
                         if(raw_veto||body_veto) {
                             quiet_diagnostics.raw_vetoes+=raw_veto;quiet_diagnostics.body_vetoes+=body_veto;
                             interrupt_quiet();
@@ -1507,12 +1550,14 @@ std::uint64_t end_silence_samples(const Profile& p) {
         2*(timing_base+maximum_anchor_age*maximum_clock+working_rounding+transmit_rounding);
     // Allow one quarantined group and two groups to rebuild the OFF
     // reference, then round six seconds of scored absence up to two-group units.
-    // Supply two extra units for interrupted scoring during a noisy tail.
+    // Leave additional whole units for interrupted scoring in a noisy tail.
+    // The finite reference can occasionally veto a noise-only unit. More
+    // observation time preserves those vetoes and the six-second requirement.
     constexpr auto unit_symbols=2*maximum_group_symbols;
     constexpr auto unit_numerator=unit_symbols*symbol_period_numerator;
     constexpr auto required_numerator=detail::physical_quiet_seconds*symbol_period_denominator;
     constexpr auto quiet_units=(required_numerator+unit_numerator-1)/unit_numerator;
-    constexpr auto tail_symbols=3*maximum_group_symbols+(quiet_units+2)*unit_symbols;
+    constexpr auto tail_symbols=3*maximum_group_symbols+(quiet_units+6)*unit_symbols;
     return static_cast<std::uint64_t>(std::ceil(p.sample_rate*(tail_symbols*symbol_period+guard)/(1.-maximum_clock)));
 }
 } // namespace datapump::fast::fsk

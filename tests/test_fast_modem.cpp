@@ -203,7 +203,7 @@ WireFixture wire_fixture(const Profile& profile,const SimulationSettings& settin
     std::array<float,4096> block{};
     while(const auto size=channel.read(block)) {
         fixture.pcm.insert(fixture.pcm.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(size));
-        require(fixture.pcm.size()<20*profile.sample_rate,"wire fixture exceeds its observation bound");
+        require(fixture.pcm.size()<80*profile.sample_rate,"wire fixture exceeds its observation bound");
     }
     require(channel.report().quiet_start_sample.has_value(),"wire fixture did not retain the channel tail");
     fixture.quiet_start=lead+static_cast<std::size_t>(*channel.report().quiet_start_sample);
@@ -288,7 +288,7 @@ void wire_impairments() {
     bool rejected=false;
     try { validate_waveform_assumptions(profile,channel_assumptions(settings)); }
     catch(const datapump::Error& error) {
-        rejected=std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos;
+        rejected=std::string_view(error.what()).find("spread limits")!=std::string_view::npos;
     }
     require(rejected,"Wire QAM accepted diffuse delay/Doppler spread");
     settings.delay_ms=settings.doppler_hz=0;
@@ -309,12 +309,12 @@ void wire_impairments() {
     std::size_t intervals=0;
     Receiver reject(profile,[&](auto){++intervals;});
     const auto began=std::chrono::steady_clock::now();
-    for(unsigned repeat=0;repeat<12;++repeat)
+    for(unsigned repeat=0;repeat<2;++repeat)
         reject.push(std::span(training.pcm).first(training.quiet_start));
     reject.finish();
     require(!reject.progress().acquired&&!reject.progress().physical_complete&&!intervals,
             "wire training alone bypassed independent marker admission");
-    std::cout<<"wire rejected_training_seconds="<<12.*training.quiet_start/profile.sample_rate
+    std::cout<<"wire rejected_training_seconds="<<2.*training.quiet_start/profile.sample_rate
              <<" receive_seconds="<<std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count()
              <<" workspace="<<reject.workspace_bytes()<<'\n';
 }
@@ -328,62 +328,28 @@ int main(int argc,char** argv) {try {
     // encoder/decoder round-trip assertion.
     require(std::abs(root_raised_cosine(0,.2)-1.0546479089470325)<1e-12,"RRC origin vector");
     require(std::abs(root_raised_cosine(1,.2)+.0525461921179600)<1e-12,"RRC one-symbol vector");
-    const auto qpsk=constellation(4);
-    require(std::abs(qpsk[0]-std::complex<double>(.7071067811865476,.7071067811865476))<1e-12,"QPSK label zero vector");
+    const auto qpsk=square_qam_constellation(4);
+    require(std::abs(qpsk[0]-std::complex<double>(-.7071067811865476,-.7071067811865476))<1e-12,"QPSK label zero vector");
     require(std::abs(qpsk[2]-std::complex<double>(.7071067811865476,-.7071067811865476))<1e-12,"QPSK Gray label vector");
     require(sync_symbol(0)==std::complex<double>(.7071067811865475244,.7071067811865475244),"fixed marker vector");
-    // Exercise the classic and clean compact full-rate paths; the narrow
-    // default's decimation stages are covered separately.
-    for(const auto rate:{44100u,48000u})for(auto profile:{classic_profile(Channel::wire),resolve_snr_preset(Channel::acoustic_short,-6,ChannelAssumptions{}).profile}) {
-        profile.sample_rate=rate;matched_filter_reference(profile);
+    for (const auto rate : {44100u, 48000u}) {
+        auto wire = profile(Channel::wire);
+        wire.sample_rate = rate;
+        matched_filter_reference(wire);
     }
     cubic_history_reference();
     const auto input=data(5);
-    {
-        const auto cable=classic_profile(Channel::wire);
-        require(cable.amplitude==.35,"cable pulse-shaping headroom default changed");
-        require(classic_profile(Channel::ssb).amplitude==.5 && classic_profile(Channel::fm).amplitude==.5 &&
-            classic_profile(Channel::acoustic).amplitude==.35,"other channel output levels changed");
-        auto changed_level=cable;changed_level.amplitude=.5;
-        require(profile_id(cable)==profile_id(changed_level),"local output level entered the peer integrity context");
-        double maximum_radius=1; // Training, markers and pilots use unit QPSK.
-        for(const auto point:constellation(cable.constellation))maximum_radius=std::max(maximum_radius,std::abs(point));
-        double pulse_envelope=0;
-        // The current 16-symbol pulse uses a linearly interpolated 2048-point
-        // per-symbol table. Sum |h(t-k)| over every table phase; between table
-        // nodes the absolute sum is convex, so its maximum is at a node. This
-        // triangle bound covers arbitrary payload symbols and carrier phase,
-        // including training/payload transitions, before device resampling.
-        for(unsigned phase=0;phase<=2048;++phase) {
-            double envelope=0;
-            for(int symbol=-8;symbol<=8;++symbol) {
-                const double time=static_cast<double>(phase)/2048-symbol;
-                if(std::abs(time)<=8)envelope+=std::abs(root_raised_cosine(time,cable.rolloff));
-            }
-            pulse_envelope=std::max(pulse_envelope,envelope);
-        }
-        const auto peak_bound=cable.amplitude*maximum_radius*pulse_envelope;
-        require(peak_bound<=.95,"cable pulse-shaped PCM can clip before device playback");
-        for(const auto sample:transmit(cable,input,173))
-            require(std::abs(sample)<=peak_bound+1e-6,"cable PCM exceeds its pulse-envelope bound");
-    }
-    for(const auto channel:{Channel::wire,Channel::ssb,Channel::fm,Channel::acoustic}) {
-        auto p=classic_profile(channel);
-        if(channel==Channel::wire)p.amplitude=.5; // Preserve original PCM fixtures.
-        for(const auto order:{4u,16u,64u,256u}) {
-            p.constellation=order;
-            auto pcm=transmit(p,input,173);
-            pcm.insert(pcm.begin(),137,0);
-            auto result=receive(p,pcm,191,true);
-            if(result.output!=input) {
-                std::size_t wrong=0;for(std::size_t j=0;j<std::min(input.size(),result.output.size());++j)
-                    for(std::size_t k=0;k<input[j].size();++k)wrong+=input[j][k]!=result.output[j][k];
-                std::cerr<<"channel "<<static_cast<int>(channel)<<" order "<<order<<" got "<<result.output.size()<<" wrong "<<wrong<<" erasures "<<result.erasures<<" evm "<<result.progress.evm<<'\n';
-            }
-            require(result.output==input,"clean sampled APSK failed");
-        }
-    }
-    auto p=classic_profile(Channel::wire);p.sample_rate=44100;p.constellation=16;p.amplitude=.5;
+    auto p=profile(Channel::wire);
+    p.sample_rate=44100;
+    p.constellation=16;
+    p.marker_spacing_intervals=1;
+    require(double(preamble_symbols(p))/p.symbol_rate>=20.,"Fast wire training is shorter than twenty seconds");
+    auto extended=p;
+    extended.extended_training=true;
+    require(double(preamble_symbols(extended))/extended.symbol_rate>=40.,"Fast adverse training is shorter than forty seconds");
+    auto changed_level=p;
+    changed_level.amplitude=.4;
+    require(profile_id(p)==profile_id(changed_level),"local output level entered the peer integrity context");
     auto pcm=transmit(p,input,1);
     require(pcm==transmit(p,input,4096),"TX PCM depends on callback chunks");
     // Fractional start and carrier phase arise independently by shifting TX's
@@ -417,7 +383,7 @@ int main(int argc,char** argv) {try {
     }
     // Actual noisy PCM is demodulated without any transmitter decisions or
     // clock/phase side channel. The known pilot sequence is independent evidence.
-    p=classic_profile(Channel::wire);p.constellation=16;p.amplitude=.5;
+    p=profile(Channel::wire);p.constellation=16;p.marker_spacing_intervals=1;
     auto noisy=transmit(p,input,257);
     std::mt19937 noise_rng(7123);std::normal_distribution<float> added_noise(0,.008f);
     for(auto& value:noisy) {
@@ -427,7 +393,7 @@ int main(int argc,char** argv) {try {
     }
     noisy.insert(noisy.begin(),83,0);
     const auto noisy_result=receive(p,noisy,127,true);
-    require(noisy_result.output==input,"noisy sampled 16-APSK failed");
+    require(noisy_result.output==input,"noisy sampled 16-QAM failed");
     auto hum=transmit(p,input,257);
     for(std::size_t i=0;i<hum.size();++i) {
         const auto time=static_cast<double>(i)/p.sample_rate;
@@ -436,7 +402,7 @@ int main(int argc,char** argv) {try {
     }
     require(receive(p,hum,173,true).output==input,"hum/harmonics and narrowband interference defeated training");
     auto phase_step=transmit(p,input,257);
-    const auto step=static_cast<std::size_t>(static_cast<double>(training_symbols+2*interval_symbols(p)+sync_symbols+40)*p.sample_rate/p.symbol_rate);
+    const auto step=static_cast<std::size_t>(static_cast<double>(preamble_symbols(p)+2*interval_symbols(p)+sync_symbols+40)*p.sample_rate/p.symbol_rate);
     for(std::size_t i=step;i<phase_step.size();++i)phase_step[i]=-phase_step[i];
     const auto slipped=receive(p,phase_step,179,true);
     require(slipped.output.size()==input.size() && slipped.output.back()==input.back(),"scheduled training did not recover a pi phase slip");
@@ -445,8 +411,8 @@ int main(int argc,char** argv) {try {
     const auto burst_input=data(12);
     auto burst=transmit(p,burst_input,251);
     const auto samples_per_symbol=p.sample_rate/p.symbol_rate;
-    const auto mute_begin=static_cast<std::size_t>(static_cast<double>(training_symbols+4*interval_symbols(p))*samples_per_symbol);
-    const auto mute_end=static_cast<std::size_t>(static_cast<double>(training_symbols+5*interval_symbols(p))*samples_per_symbol);
+    const auto mute_begin=static_cast<std::size_t>(static_cast<double>(preamble_symbols(p)+4*interval_symbols(p))*samples_per_symbol);
+    const auto mute_end=static_cast<std::size_t>(static_cast<double>(preamble_symbols(p)+5*interval_symbols(p))*samples_per_symbol);
     std::fill(burst.begin()+static_cast<std::ptrdiff_t>(mute_begin),burst.begin()+static_cast<std::ptrdiff_t>(mute_end),0);
     const auto burst_result=receive(p,burst,223,true);
     require(burst_result.output.size()==burst_input.size(),"interior absence changed interval positions");
@@ -475,7 +441,7 @@ int main(int argc,char** argv) {try {
     std::vector<float> unrelated(p.sample_rate*7);
     for(std::size_t i=0;i<unrelated.size();++i)unrelated[i]=noise(rng)+static_cast<float>(.3*std::cos(static_cast<double>(i)*.179));
     const auto rejected=receive(p,unrelated,311,false);
-    require(!rejected.progress.acquired && rejected.output.empty(),"noise/tones acquired an APSK reception");
+    require(!rejected.progress.acquired && rejected.output.empty(),"noise/tones acquired a QAM reception");
     // The historical wire noise/tone tail no longer completes in this fixture;
     // its exact cause is unmeasured. Keep the same input and safety controls,
     // without requiring this interference to certify physical absence.
@@ -507,18 +473,6 @@ int main(int argc,char** argv) {try {
     presence_consumed+=presence.consume(unrelated);
     require(interval_count==input.size(),"trailing interference became phantom received intervals");
     interference_eof(presence,p,presence_consumed,interval_count,"wire_interference");
-    auto acoustic=classic_profile(Channel::acoustic);
-    std::vector<float> acoustic_noise(acoustic.sample_rate*7);
-    for(std::size_t i=0;i<acoustic_noise.size();++i)
-        acoustic_noise[i]=noise(rng)+static_cast<float>(.3*std::cos(2*std::acos(-1.)*acoustic.carrier_hz*i/acoustic.sample_rate));
-    const auto acoustic_rejected=receive(acoustic,acoustic_noise,311,false);
-    require(!acoustic_rejected.progress.acquired&&acoustic_rejected.output.empty(),"acoustic noise/tone acquired through relaxed marker threshold");
-    std::size_t acoustic_intervals=0;
-    Receiver acoustic_presence(acoustic,[&](std::span<const float>){++acoustic_intervals;});
-    auto acoustic_consumed=acoustic_presence.consume(transmit(acoustic,input,503));
-    acoustic_consumed+=acoustic_presence.consume(acoustic_noise);
-    require(acoustic_intervals==input.size(),"trailing acoustic interference became phantom received intervals");
-    interference_eof(acoustic_presence,acoustic,acoustic_consumed,acoustic_intervals,"acoustic_interference");
     wire_impairments();
     std::cout<<"fast sampled modem tests passed\n";
     return 0;

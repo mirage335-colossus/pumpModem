@@ -1,6 +1,5 @@
 #include "receive_pcm_queue.hpp"
 #include "datapump/fast/ldpc.hpp"
-#include "ssb_receiver.hpp"
 #include <algorithm>
 #include <mutex>
 #include <stdexcept>
@@ -17,7 +16,9 @@ bool expected_audio_cancellation(const std::exception& error,std::stop_token sto
 
 std::size_t receive_pcm_capacity(const Profile& profile) {
     const auto rate=static_cast<std::size_t>(profile.sample_rate);
-    if(supports_delay_doppler_receiver(profile))return 8*rate;
+    // Coherent quiet scoring can prepare a new bounded workspace while live
+    // PCM keeps arriving. Keep the existing reserve on these SC routes.
+    if(ssb_capacity_framing(profile)||compact_acoustic_framing(profile))return 8*rate;
     if(profile.acoustic_ofdm)return 4*rate;
     if(profile.channel==Channel::wire && profile.capacity_mode &&
        !profile.compact_convolutional && profile.ldpc_frame_bits==ldpc::coded_bits) {

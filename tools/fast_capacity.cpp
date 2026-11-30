@@ -1,6 +1,5 @@
 // Offline information-rate study. Does not modify or exercise receiver framing.
-// Build against libdatapump_fast and libdatapump; see docs/fast-coding-study.md.
-#include "datapump/fast/modem.hpp"
+// See docs/fast-coding-study.md.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -9,6 +8,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <random>
 #include <string>
 #include <vector>
@@ -22,6 +22,28 @@ struct Moments {
     double se(unsigned n)const{return std::sqrt(std::max(0.,square/n-mean(n)*mean(n))/(n-1));}
 };
 double softplus(double x) {return std::max(x,0.)+std::log1p(std::exp(-std::abs(x)));}
+std::vector<std::complex<double>> historical_apsk(unsigned order) {
+    // Concentric equally spaced Gray-labelled rings, normalized to unit mean
+    // symbol energy. These were the coordinates and labels of Fast v1.
+    std::vector<unsigned> populations;
+    std::vector<double> radii;
+    if(order==4) {populations={4};radii={1};}
+    if(order==16) {populations={4,12};radii={1,2.85};}
+    if(order==64) {populations={4,12,20,28};radii={1,2.8,4.6,6.4};}
+    if(order==256) {populations={4,12,20,28,36,44,52,60};radii={1,2.8,4.6,6.4,8.2,10,11.8,13.6};}
+    double energy=0;
+    for(std::size_t r=0;r<radii.size();++r)energy+=populations[r]*radii[r]*radii[r];
+    const auto normalization=std::sqrt(energy/order);
+    std::vector<std::complex<double>> result(order);
+    unsigned label=0;
+    for(std::size_t r=0;r<radii.size();++r)for(unsigned p=0;p<populations[r];++p) {
+        const auto angle=2*std::numbers::pi*(static_cast<double>(p)+.5)/populations[r];
+        const auto gray=label^(label>>1);
+        result[gray]=std::polar(radii[r]/normalization,angle);
+        ++label;
+    }
+    return result;
+}
 std::vector<std::complex<double>> square_qam(unsigned m) {
     const unsigned side=static_cast<unsigned>(std::sqrt(m));
     std::vector<std::complex<double>> points(m);
@@ -39,7 +61,7 @@ int main(int argc,char** argv) {
         <<"mapping,order,snr_in_band_db,es_n0_db,samples,cm_bits_per_symbol,cm_standard_error,bit_gmi,bit_gmi_standard_error,maxlog_gmi_grid,maxlog_scale,gaussian_bits_per_symbol,occupied_capacity_bps\n";
     for(const std::string kind:{"apsk","qam"})for(unsigned order:{4u,16u,64u,256u,1024u}) {
         if((kind=="apsk"&&order==1024)||(kind=="qam"&&order==4))continue;
-        const auto points=kind=="apsk"?datapump::fast::constellation(order):square_qam(order);
+        const auto points=kind=="apsk"?historical_apsk(order):square_qam(order);
         const unsigned bits=static_cast<unsigned>(std::log2(order));
         for(double snr_db:{4.,8.,10.,12.,14.,16.,18.,20.,22.,24.,26.,28.,30.,35.,40.}) {
             // SNR is power/noise in B=1.2*Rs, as in fast_regression.

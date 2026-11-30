@@ -4,6 +4,7 @@
 #include "datapump/fast/session.hpp"
 #include "datapump/audio.hpp"
 #include "../src/fast/telemetry.hpp"
+#include "../src/fast/single_carrier_waveform.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -58,15 +59,15 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
 }
 namespace {
 void require(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
-template<class P> void await(P predicate,const char* message) {
-    const auto deadline=Telemetry::Clock::now()+5s;
+template<class P> void await(P predicate,const char* message,std::chrono::milliseconds timeout=5s) {
+    const auto deadline=Telemetry::Clock::now()+timeout;
     while(!predicate()) {
         if(Telemetry::Clock::now()>deadline)throw std::runtime_error(message);
         std::this_thread::sleep_for(2ms);
     }
 }
 void collector() {
-    const auto p=classic_profile(Channel::wire);
+    const auto p=capacity_profile(Channel::wire);
     const auto id=next_diagnostics_stream_id();
     const auto initial=initial_diagnostics(p,true,id);
     require(initial && initial->stream_id==id && !initial->revision && !initial->waveform_count
@@ -114,7 +115,7 @@ void collector() {
     require(quiet && !quiet->waveform_rms && !quiet->waveform_peak,"audio meters retained older loud samples");
 }
 void captured_pcm_and_receiver_points() {
-    const auto profile=classic_profile(Channel::wire);
+    const auto profile=capacity_profile(Channel::wire);
     const auto stream=next_diagnostics_stream_id();
     detail::CaptureTelemetry capture(profile,stream);
     Telemetry receiver(profile,false,stream);
@@ -291,7 +292,9 @@ void input_observations() {
     // A carrier tone cannot satisfy the independent random marker. Its actual
     // complex matched-filter response is still useful input instrumentation.
     for(const auto channel:{Channel::fm,Channel::acoustic}) {
-        const auto p=classic_profile(channel);
+        auto p=capacity_profile(channel);
+        p.acoustic_ofdm=false;p.symbol_rate=channel==Channel::fm?2000.:500.;
+        p.rolloff=.20;p.constellation=4;p.carrier_hz=channel==Channel::fm?1500.:1800.;
         constexpr double amplitude=.25,phase=.7;
         const auto omega=2*std::numbers::pi*p.carrier_hz/p.sample_rate;
         std::vector<float> pcm(12000);
@@ -310,31 +313,35 @@ void input_observations() {
         require(values==observe(197),"input I/Q depends on capture callback chunks");
         require(values.size()==static_cast<std::size_t>(std::ceil(2*static_cast<double>(pcm.size())*p.symbol_rate/p.sample_rate)),
                 "input I/Q cadence is not two observations per nominal symbol");
-        // Independent steady-state FIR frequency response, including the real-PCM
-        // mixer image, establishes amplitude, quadrature and filter delay.
-        const auto sps=p.sample_rate/p.symbol_rate;
-        const auto half=static_cast<std::size_t>(std::ceil(8*sps));
-        double dc=0;std::complex<double> image=0;
-        for(std::size_t k=0;k<=2*half;++k) {
-            const auto h=root_raised_cosine((static_cast<double>(k)-static_cast<double>(half))/sps,p.rolloff)/sps;
-            dc+=h;image+=h*std::polar(1.,2*omega*static_cast<double>(k));
-        }
-        for(std::size_t j=40;j<values.size();++j) {
-            // Fractional display intervals select integer PCM observations. Allow
-            // either adjacent sample at an exact floating-point cadence boundary.
-            const auto nominal=static_cast<double>(j)*sps*.5;
-            double error=1;
-            for(const auto sample:{std::ceil(nominal-1e-8),std::ceil(nominal+1e-8)}) {
-                const auto expected=amplitude*(std::polar(dc,phase)+std::polar(1.,-2*omega*sample-phase)*image);
-                error=std::min(error,std::abs(static_cast<std::complex<double>>(values[j])-expected));
+        const auto decimation=detail::single_carrier_low_rate_decimation(p);
+        if(decimation==1) {
+            // Independent steady-state FIR frequency response, including the
+            // real-PCM mixer image, establishes amplitude, quadrature and delay.
+            const auto sps=p.sample_rate/p.symbol_rate;
+            const auto half=static_cast<std::size_t>(std::ceil(detail::single_carrier_pulse_radius(p)*sps));
+            const auto steady_after=static_cast<std::size_t>(std::ceil(2.*half/(sps*.5)))+8;
+            double dc=0;std::complex<double> image=0;
+            for(std::size_t k=0;k<=2*half;++k) {
+                const auto h=root_raised_cosine((static_cast<double>(k)-static_cast<double>(half))/sps,p.rolloff)/sps;
+                dc+=h;image+=h*std::polar(1.,2*omega*static_cast<double>(k));
             }
-            require(error<1e-6,"input I/Q is not the actual uncorrected matched-filter response");
+            for(std::size_t j=steady_after;j<values.size();++j) {
+                // Fractional display intervals select integer PCM observations.
+                const auto nominal=static_cast<double>(j)*sps*.5;
+                double error=1;
+                for(const auto sample:{std::ceil(nominal-1e-8),std::ceil(nominal+1e-8)}) {
+                    const auto expected=amplitude*(std::polar(dc,phase)+std::polar(1.,-2*omega*sample-phase)*image);
+                    error=std::min(error,std::abs(static_cast<std::complex<double>>(values[j])-expected));
+                }
+                require(error<1e-6,"input I/Q is not the actual uncorrected matched-filter response");
+            }
         }
         require(values.back().imag()>.1f && std::abs(values.back())<.3f,"input I/Q fabricated unit-energy constellation points");
     }
 }
 void observers() {
-    auto p=classic_profile(Channel::wire);p.constellation=16;p.amplitude=.5;const auto bits=input();
+    auto p=capacity_profile(Channel::wire);p.constellation=16;p.code_rate=CodeRate::three_quarters;
+    p.amplitude=.5;const auto bits=input();
     const auto plain=transmit(p,bits);
     std::vector<std::complex<float>> mapped;
     const auto tapped=transmit(p,bits,[&](auto symbol){mapped.push_back(symbol);});
@@ -342,7 +349,7 @@ void observers() {
     const auto throwing=transmit(p,bits,[&](auto){++throwing_tx;throw std::runtime_error("display failed");});
     require(plain==tapped && plain==throwing,"display observer changed transmitted PCM");
     require(mapped.size()==bits.size()*physical_interval_bits/4 && throwing_tx==mapped.size(),"TX diagnostic tap included training or pilots");
-    const auto points=constellation(16);
+    const auto points=square_qam_constellation(16);
     std::size_t at=0;
     for(const auto& interval:bits)for(std::size_t bit=0;bit<interval.size();bit+=4) {
         unsigned label=0;for(unsigned b=0;b<4;++b)label=(label<<1)|interval[bit+b];
@@ -355,13 +362,13 @@ void observers() {
     std::stop_source stop;
     std::vector<float> typed_soft;
     Receiver typed(p,[&](std::span<const float> interval,bool feedback) -> std::optional<ValidatedCapacityCycle> {
-        require(!feedback,"Classic receiver requested capacity-cycle feedback");
+        require(!feedback,"Plain receiver unexpectedly requested a validated cycle receipt");
         typed_soft.insert(typed_soft.end(),interval.begin(),interval.end());
         return {};
     },{},{},stop.get_token());
     require(typed.consume(noisy)==noisy.size() && !typed_soft.empty() && typed_soft.size()<=baseline.soft.size() &&
             std::ranges::equal(typed_soft,std::span(baseline.soft).first(typed_soft.size())),
-            "Typed receiver sink changed classic source evidence");
+            "Typed receiver sink changed current source evidence");
     stop.request_stop();
     const auto typed_intervals=typed.progress().intervals;
     require(typed.consume(noisy)==0,"Stopped typed receiver consumed new samples");
@@ -398,14 +405,18 @@ void observers() {
     }
 }
 void sessions() {
-    Settings settings;settings.device="telemetry fixture";settings.profile=classic_profile(Channel::wire);settings.profile.interleave_depth=1;
+    Settings settings;settings.device="telemetry fixture";
+    // Exercise the real three-second short-acoustic preamble without paying
+    // the high-rate cable waveform's much larger pre-DATA mapper workload.
+    settings.profile=capacity_profile(Channel::acoustic_short);
     Session session;session.configure(settings);
     fixture::playback_ready=false;session.transmit_text("Actual fast diagnostics");
     const auto pending=session.poll().diagnostics;
     require(pending && pending->stream_id && pending->transmitting && !pending->revision && !pending->waveform_count,
             "new TX did not synchronously reset diagnostics identity");
     fixture::playback_ready=true;
-    await([&]{const auto state=session.poll();return state.diagnostics && state.diagnostics->constellation_count>0;},"TX diagnostics did not publish mapped data");
+    await([&]{const auto state=session.poll();return state.diagnostics && state.diagnostics->constellation_count>0;},
+        "TX diagnostics did not publish mapped data",std::chrono::seconds(minimum_preamble_seconds(settings.profile)+10));
     const auto transmitting=session.poll().diagnostics;
     require(transmitting->waveform_count && transmitting->spectrum_valid && transmitting->transmitting,"TX diagnostic waveform/spectrum missing");
     session.cancel();await([&]{return !session.active();},"TX cancellation stalled with telemetry");

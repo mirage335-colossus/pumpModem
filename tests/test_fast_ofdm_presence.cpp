@@ -97,8 +97,10 @@ void continuing_signal(const Fixture& f,Change change,const char* name) {
         require(received.size()+soft.size()<=f.bits.size(),"continuing OFDM signal invented extra interval positions");
         received.insert(received.end(),soft.begin(),soft.end());
     });
-    constexpr std::uint64_t event_seconds=20;
-    const auto event=event_seconds*p.sample_rate;
+    // Place the channel change after acquisition and two complete data blocks,
+    // independent of the profile's required pre-data training duration.
+    const auto event_block=preamble_symbols(p)+2;
+    const auto event=event_block*f.block_samples();
     const auto ratio=1+change.clock_ppm*1e-6;
     // A positive delay/clock step extends the last physical symbol. Retain it
     // completely rather than accidentally testing a truncated final block.
@@ -339,6 +341,21 @@ void noise_only(const Fixture& f) {
         "noise-only OFDM input invented acquisition or physical completion");
     std::cout<<"noise_only acquired=0 complete=0\n";
 }
+void preamble_duration_contract() {
+    for(const auto channel:{Channel::acoustic,Channel::acoustic_short}) {
+        auto p=profile(channel);
+        p.ofdm_training_blocks=channel==Channel::acoustic_short?6:16;
+        const auto block=static_cast<std::uint64_t>(p.ofdm_fft_size)+p.ofdm_prefix_samples;
+        const auto expected=static_cast<std::uint64_t>(minimum_preamble_seconds(p))*p.sample_rate;
+        require(preamble_symbols(p)*block>=expected,
+            "acoustic OFDM preamble is shorter than its required training duration");
+        if(channel==Channel::acoustic_short) {
+            p.extended_training=true;
+            require(preamble_symbols(p)*block>=40ULL*p.sample_rate,
+                "extended acoustic OFDM preamble is shorter than forty seconds");
+        }
+    }
+}
 }
 
 int main(int argc,char** argv) {try {
@@ -356,6 +373,7 @@ int main(int argc,char** argv) {try {
     run("muted_block_positions",[]{const Fixture three(3);muted_block_positions(three);});
     run("corrupted_acquisition",[]{const Fixture three(3);rejected_acquisition(three);});
     run("noise_only",[]{const Fixture zero(0);noise_only(zero);});
+    run("preamble_duration_contract",preamble_duration_contract);
     run("current_auto3_keyed_file_no_spread",[]{current_preset_keyed_file_no_spread(3,2);});
     run("current_auto0_keyed_file_no_spread",[]{current_preset_keyed_file_no_spread(0,1);});
     require(executed>0,"unknown OFDM presence test case");

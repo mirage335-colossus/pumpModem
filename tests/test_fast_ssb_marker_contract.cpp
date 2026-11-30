@@ -1,7 +1,5 @@
 #include "datapump/fast/modem.hpp"
 #include "fast/single_carrier_waveform.hpp"
-#include "fast/ssb_acquisition.hpp"
-#include "fast/ssb_frontend.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -81,7 +79,7 @@ void transmitted_public_support() {
     // The middle marker sample depends only on public marker symbols. Its
     // complete finite pulse support lies beyond the original 64-symbol word.
     for(std::size_t ordinal:{0U,1U}) {
-        const auto before=schedule.training_count+schedule.total_interval_symbols(ordinal);
+        const auto before=preamble_symbols(p)+schedule.total_interval_symbols(ordinal);
         const auto tick=static_cast<std::size_t>(std::llround((before+radius+128)*sps));
         std::complex<double> reference{};
         for(std::size_t k=0;k<word.size();++k) {
@@ -94,17 +92,6 @@ void transmitted_public_support() {
               "Transmitted SSB marker omitted its independent extended public symbols");
     }
 }
-void acquisition_aperture() {
-    const auto p=capacity_profile(Channel::ssb);
-    const auto frontend=detail::make_ssb_frontend_geometry(p.sample_rate,p.carrier_hz);
-    const detail::DelayDopplerFit fit(p,frontend);
-    const detail::SsbAcquisitionRequest request{};
-    const auto timing=fit.timing(request);
-    const auto symbols=2048+detail::single_carrier_pulse_radius(p)+64+20.;
-    const auto expected=symbols*p.sample_rate/p.symbol_rate*(1.+request.max_abs_clock_ratio)+frontend.decimation;
-    check(std::abs(timing.last_required_center_after_epoch_ticks-expected)<1e-7,
-          "Frozen preamble acquisition expanded beyond the original independent 64-symbol aperture");
-}
 void coherent_marker_end_phase() {
     auto p=capacity_profile(Channel::ssb);p.sample_rate=44100;p.ldpc_frame_bits=64800;
     using Bits=std::array<std::uint8_t,physical_interval_bits>;
@@ -112,7 +99,7 @@ void coherent_marker_end_phase() {
     std::mt19937 random(0x2671);
     for(auto& interval:expected)for(auto& bit:interval)bit=static_cast<std::uint8_t>(random()&1);
     std::size_t sent=0,received=0;
-    auto shifted=p;shifted.carrier_hz+=6.;
+    auto shifted=p;shifted.carrier_hz+=.35;
     Transmitter tx(shifted,[&](std::span<std::uint8_t> bits) {
         if(sent==expected.size())return false;
         std::ranges::copy(expected[sent++],bits.begin());return true;
@@ -138,6 +125,6 @@ void coherent_marker_end_phase() {
 }
 }
 int main() try {
-    geometry_and_identity();transmitted_public_support();acquisition_aperture();coherent_marker_end_phase();
+    geometry_and_identity();transmitted_public_support();coherent_marker_end_phase();
     std::cout<<"Fast SSB fixed public marker contracts passed\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

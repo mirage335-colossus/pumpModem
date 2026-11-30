@@ -10,6 +10,10 @@ namespace datapump::fast::fsk {
 // These are public wire constants. A change requires a new FSK profile identity.
 inline constexpr std::size_t leading_off_symbols=2;
 inline constexpr std::size_t preamble_on_symbols=16;
+// The bounded acquisition word is preceded by forty seconds of the lowest
+// catalog tone for local playback AGC and front-end settling. It remains
+// outside the acquisition geometry and carries no source data.
+inline constexpr std::size_t settling_symbols=1250;
 inline constexpr std::size_t group_off_symbols=4;
 inline constexpr std::size_t sync_on_symbols=8;
 inline constexpr std::size_t data_per_group=16;
@@ -45,7 +49,7 @@ unsigned label_to_tone(unsigned label) noexcept;
 
 class Schedule {
 public:
-    enum class Kind { off,preamble,sync,data };
+    enum class Kind { off,settling,preamble,sync,data };
     struct Position {
         Kind kind;
         // Data-symbol index within the fixed 2048-bit interval, or the known
@@ -69,6 +73,7 @@ public:
     std::size_t group_start(std::size_t group) const;
     Position position(std::size_t interval_ordinal,std::size_t symbol_within) const;
     Position preamble_position(std::size_t symbol_within) const;
+    Position settling_position(std::size_t symbol_within) const;
     double tone_frequency(unsigned tone) const;
     unsigned tones() const noexcept {return tones_;}
 

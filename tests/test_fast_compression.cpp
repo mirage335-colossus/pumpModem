@@ -82,8 +82,8 @@ void source_domain_isolation() {
     // An old literal file can itself be a valid XZ container. The new source
     // mode must reject it rather than silently turn it into a different file.
     const auto compressed=collect(xz_source(byte_source(Bytes{0,1,2,255,0})));
-    for(bool capacity:{false,true})for(bool encrypted:{false,true})for(bool tx_xz:{false,true}) {
-        auto profile=capacity?capacity_profile(Channel::wire):classic_profile(Channel::wire);
+    for(bool encrypted:{false,true})for(bool tx_xz:{false,true}) {
+        auto profile=capacity_profile(Channel::wire);
         profile.interleave_depth=1;
         const auto key=encrypted?std::optional<Crypto>(fast_test::key(Bytes(32,47))):std::nullopt;
         StreamEncoder encoder(profile,key,byte_source(compressed),tx_xz?SourceEncoding::xz:SourceEncoding::raw);
@@ -105,8 +105,8 @@ void physical_completion() {
     const Bytes source(65536,'x');
     const auto compressed=collect(xz_source(byte_source(source)));
     check(compressed.size()<1024,"Repeated source did not benefit from XZ");
-    for(bool capacity:{false,true})for(bool encrypted:{false,true})for(unsigned corruption=0;corruption<3;++corruption) {
-        auto profile=capacity?capacity_profile(Channel::wire):classic_profile(Channel::wire);
+    for(bool encrypted:{false,true})for(unsigned corruption=0;corruption<3;++corruption) {
+        auto profile=capacity_profile(Channel::wire);
         profile.interleave_depth=1;
         const auto key=encrypted?std::optional<Crypto>(fast_test::key(Bytes(32,41))):std::nullopt;
         auto content=compressed;

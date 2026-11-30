@@ -1,4 +1,5 @@
 #include "datapump/fast/modem.hpp"
+#include "fast/fsk_schedule.hpp"
 #include "fast/fsk_receiver.hpp"
 #include "fast/fsk_compatibility.hpp"
 #include "fast/ssb_receiver.hpp"
@@ -100,8 +101,8 @@ void run(std::size_t index,Tail tail) {
     const auto emitted=transmission_samples(p,1),quiet=end_silence_samples(p);
     check(emitted>0&&quiet>=std::uint64_t{6}*p.sample_rate,
         "FSK fixed framing omitted the required physical quiet");
-    // The transmitter provides fifteen 28-symbol quiet groups, satisfying the
-    // receiver's six-second minimum after the 31.25-baud geometry change.
+    // The transmitter supplies a fixed quiet budget with extra whole groups
+    // for interrupted observations above the six-second scoring minimum.
     // The longest one-interval input remains bounded by this explicit limit.
     check(emitted+quiet<=std::uint64_t{360}*p.sample_rate,
         "FSK one-interval appraisal exceeds its predeclared 360-second input budget");
@@ -122,9 +123,10 @@ void run(std::size_t index,Tail tail) {
     }),{},{},{},clean,{},reference_model);
     check(plain.backend_name()=="noncoherent-fsk"&&typed.backend_name()==plain.backend_name(),
         "Canonical Fast receiver APIs selected different FSK operating paths");
-    // A short independent acquired prefix checks that transport EOF cannot
-    // authorize physical completion. It is released after eight input seconds,
-    // keeping its extra receiver work separate from the full interval replay.
+    // An independent acquired prefix checks that transport EOF cannot
+    // authorize physical completion. It reaches the bounded acquisition word
+    // after the forty-second AGC settling segment, then includes one public
+    // group so acquisition can finish without generating a full interval.
     auto eof=std::make_unique<Receiver>(p,IntervalSink([](std::span<const float>) {
         throw std::runtime_error("FSK prefix unexpectedly delivered a complete physical interval");
     }),SymbolObserver{},SymbolObserver{},std::optional<NativeReceiverInput>{},reference_model);
@@ -132,7 +134,9 @@ void run(std::size_t index,Tail tail) {
     std::array<float,137> leading{};
     for(auto* receiver:{&plain,&typed,eof.get()})
         check(receiver->consume(leading)==leading.size(),"FSK receiver rejected leading idle samples");
-    const auto eof_limit=std::uint64_t{8}*p.sample_rate;
+    const fsk::Schedule eof_schedule(p);
+    const auto eof_limit=fsk::symbol_tick(p.sample_rate,fsk::settling_symbols+
+        eof_schedule.preamble_symbols()+eof_schedule.group_symbols(0)+2);
     std::uint64_t eof_samples=0;
     bool eof_checked=false;
     std::array<float,4093> block{};
@@ -156,8 +160,23 @@ void run(std::size_t index,Tail tail) {
         auto samples=std::span(block).first(count);add_noise(samples);
         check(plain.consume(samples)==count&&typed.consume(samples)==count,
             "FSK receiver stopped consuming a continuing transmission");
-        check(!plain.progress().physical_complete&&!typed.progress().physical_complete,
-            "FSK receiver completed during continuing fixed-interval data");
+        if(plain.progress().physical_complete||typed.progress().physical_complete) {
+            std::cerr<<"unexpected_continuing_completion mode="<<fsk_modes()[index].id
+                <<" transmitted_tick="<<delivered+count
+                <<" tx_samples_generated="<<tx.samples_generated()
+                <<" eof_acquired="<<(eof?eof->progress().acquired:0)
+                <<" plain_acquired="<<plain.progress().acquired
+                <<" typed_acquired="<<typed.progress().acquired
+                <<" plain_symbols="<<plain.progress().symbols
+                <<" typed_symbols="<<typed.progress().symbols
+                <<" plain_intervals="<<plain.progress().intervals
+                <<" typed_intervals="<<typed.progress().intervals
+                <<" plain_completion_tick="<<plain.physical_completion_input_tick().value_or(0)
+                <<" typed_completion_tick="<<typed.physical_completion_input_tick().value_or(0)<<'\n';
+            quiet_diagnostics("plain-unexpected",plain);
+            quiet_diagnostics("typed-unexpected",typed);
+            throw std::runtime_error("FSK receiver completed during continuing fixed-interval data");
+        }
         if(eof) {
             const auto part=static_cast<std::size_t>(std::min<std::uint64_t>(eof_limit-eof_samples,count));
             check(eof->consume(samples.first(part))==part,"FSK prefix receiver stopped before its input EOF");

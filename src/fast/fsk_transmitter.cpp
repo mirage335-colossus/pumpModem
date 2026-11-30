@@ -43,8 +43,10 @@ struct Transmitter::Impl {
     bool prepare() {
         if(done)return false;
         if(!have_interval&&!load_interval())return false;
-        if(preamble&&symbol<schedule.preamble_symbols())
-            position=schedule.preamble_position(static_cast<std::size_t>(symbol));
+        if(preamble&&symbol<settling_symbols)
+            position=schedule.settling_position(static_cast<std::size_t>(symbol));
+        else if(preamble&&symbol<settling_symbols+schedule.preamble_symbols())
+            position=schedule.preamble_position(static_cast<std::size_t>(symbol-settling_symbols));
         else {
             preamble=false;
             position=schedule.position(interval_ordinal,within_interval);
@@ -68,7 +70,8 @@ struct Transmitter::Impl {
             throw Error("Fast FSK symbol ordinal overflow");
         first_tick=symbol_tick(profile.sample_rate,symbol);
         past_tick=symbol_tick(profile.sample_rate,symbol+1);
-        const auto frequency=position.kind==Schedule::Kind::off?
+        const auto frequency=position.kind==Schedule::Kind::settling?
+            schedule.tone_frequency(0):position.kind==Schedule::Kind::off?
             profile.carrier_hz:schedule.tone_frequency(tone);
         omega=tau*frequency/profile.sample_rate;
         rotation=std::polar(1.,start_phase);

@@ -1,5 +1,4 @@
 #include "datapump/fast/codec.hpp"
-#include "fast/ssb_local_fir.hpp"
 #include "fast_test_key.hpp"
 #include <algorithm>
 #include <array>
@@ -59,12 +58,6 @@ void check_feedback(const Profile& profile,const std::optional<Crypto>& key) {
         const auto event=deliver_cycle(decoder,cycle,ordinal==1?Evidence::correctable:Evidence::exact);
         check(event && event->wire_ordinal==ordinal && event->validation==validation,"Missing or mislabeled validated cycle");
         check(std::ranges::equal(event->protected_bits,cycle.first(protected_bits)),"Tracking bits differ from protected TX prefix");
-        check(fast::detail::ssb_local_fir_cycle_feedback(*event,ordinal,protected_bits),
-            "Local FIR rejected a typed validated cycle at its actual wire ordinal");
-        check(!fast::detail::ssb_local_fir_cycle_feedback(*event,ordinal+1,protected_bits),
-            "Local FIR feedback accepted a mismatched wire ordinal");
-        check(!fast::detail::ssb_local_fir_cycle_feedback(*event,ordinal,protected_bits+1),
-            "Local FIR feedback accepted an unexpected protected codeword length");
     }
     check(!decoder.result()&&!decoder.snapshot().physical_end,"Tracking exposed a file before physical completion");
     decoder.finish(true);

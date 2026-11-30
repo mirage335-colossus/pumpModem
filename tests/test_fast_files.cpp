@@ -34,7 +34,7 @@ void put32(std::fstream& file,std::streamoff offset,std::uint32_t value) {
     file.seekp(offset);file.write(bytes.data(),bytes.size());
 }
 void test_files() {
-    Directory directory;Settings settings;settings.profile=classic_profile(Channel::wire);settings.profile.constellation=4;
+    Directory directory;Settings settings;settings.profile=capacity_profile(Channel::wire);settings.profile.constellation=4;
     settings.profile.interleave_depth=1;settings.key=fast_test::key(Bytes(32,4));settings.quota_bytes=1024*1024;
     const auto source=directory.path/"source.bin",wave=directory.path/"transfer.wav",destination=directory.path/"received.bin";
     const Bytes content{0,255,0x80,0,1,3,5,7,0,0};write(source,content);
@@ -55,11 +55,11 @@ void test_files() {
     auto wrong=settings;wrong.key=fast_test::key(Bytes(32,5));const auto bad=receive_wave(wrong,wave);
     check(!bad.complete && !bad.file,"wrong key cannot release received WAV source");
 
-    // The local WAV length remains valid after removing actual silence. Only
-    // observed symbol absence completes; a clean container EOF is insufficient.
+    // Remove the exact profile-specific tail so only active TX waveform remains.
+    // The tail can exceed the ordinary six-second floor; EOF itself is not absence.
     const auto no_tail=directory.path/"without-tail.wav";std::filesystem::copy_file(wave,no_tail);
     const auto old_size=std::filesystem::file_size(no_tail);
-    const auto removed=static_cast<std::uint64_t>(settings.profile.sample_rate)*6*2;
+    const auto removed=end_silence_samples(settings.profile)*2;
     check(old_size>removed+44,"tail fixture size");const auto new_size=old_size-removed;
     std::filesystem::resize_file(no_tail,new_size);
     {std::fstream file(no_tail,std::ios::in|std::ios::out|std::ios::binary);put32(file,4,static_cast<std::uint32_t>(new_size-8));put32(file,40,static_cast<std::uint32_t>(new_size-44));}
@@ -83,7 +83,7 @@ void test_files() {
     check(cancelled_rx.cancelled && !cancelled_rx.complete && !cancelled_rx.file,"cancelled RX cannot manufacture completion");
 }
 void text_wave_roundtrips() {
-    Directory directory;Settings settings;settings.profile=classic_profile(Channel::wire);
+    Directory directory;Settings settings;settings.profile=capacity_profile(Channel::wire);
     settings.profile.interleave_depth=1;settings.quota_bytes=1024*1024;
     const std::string text=std::string("Fast text: caf\xc3\xa9\nline two")+'\0'+std::string(" tail\0",6);
     const Bytes expected(text.begin(),text.end());
@@ -141,8 +141,8 @@ void text_wave_roundtrips() {
 }
 void dense_s16_file() {
     Directory directory;
-    Settings settings;settings.profile=classic_profile(Channel::wire);
-    settings.profile.constellation=256;settings.profile.code_rate=CodeRate::seven_eighths;
+    Settings settings;settings.profile=capacity_profile(Channel::wire);
+    settings.profile.constellation=256;settings.profile.code_rate=CodeRate::three_quarters;
     settings.key=fast_test::key(Bytes(32,7));settings.quota_bytes=1024*1024;
     const auto source=directory.path/"dense.bin",wave=directory.path/"dense.wav";
     Bytes content(32768);

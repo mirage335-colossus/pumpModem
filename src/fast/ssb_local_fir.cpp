@@ -57,10 +57,6 @@ constexpr double exact_tick_limit = double(std::uint64_t{1} << 52);
 constexpr double innovation_variance = .25;
 constexpr double pilot_margin = 4.;
 constexpr double inverse_margin = 6.;
-constexpr std::size_t clock_context_count = 4;
-constexpr std::size_t clock_fit_words = 5;
-constexpr std::size_t clock_tail_words = 8;
-constexpr double clock_trial_limit = ssb_local_clock_coarse_ppm.back() * 1e-6;
 using Gains = std::array<C, max_taps>;
 
 bool finite(C value) { return std::isfinite(value.real()) && std::isfinite(value.imag()); }
@@ -336,7 +332,7 @@ struct Geometry {
 
 std::optional<std::pair<double, std::size_t>> delay_grid(const Profile& profile,
     const SsbAcquisitionLock& lock, double declared_delay_ticks = 0.) {
-    if (lock.atoms.empty() || lock.atoms.size() > DelayDopplerFit::maximum_atoms || !profile.sample_rate ||
+    if (lock.atoms.empty() || lock.atoms.size() > ssb_maximum_path_atoms || !profile.sample_rate ||
         !std::isfinite(profile.symbol_rate) || profile.symbol_rate <= 0. ||
         !std::isfinite(lock.clock_ratio_error) || std::abs(lock.clock_ratio_error) > maximum_clock ||
         !std::isfinite(declared_delay_ticks) || declared_delay_ticks < 0.)
@@ -851,39 +847,6 @@ std::optional<DemapResult> demap_group(const Basis& basis, const Labels& labels,
 
 bool training_pilot(std::size_t index) noexcept { return (index + 1) % 4 != 0; }
 
-struct SavedWindow {
-    std::size_t ordinal;
-    std::size_t first_group;
-    std::uint64_t first_center;
-    std::vector<C> samples;
-    Grid carried_grid;
-    std::array<SsbCenterRange, clock_fit_words> fit{};
-    std::array<SsbCenterRange, clock_fit_words - 1> score{};
-
-    SsbAcquisitionView view(std::size_t stride) const { return {first_center, stride, samples}; }
-};
-
-struct ClockCapture {
-    std::uint64_t wire_cycle;
-    Grid base;
-    std::array<std::optional<SavedWindow>, clock_context_count> windows{};
-    std::optional<SavedWindow> tail{};
-
-    bool complete() const {
-        return tail && std::ranges::all_of(windows, [](const auto& item) { return item.has_value(); });
-    }
-};
-
-double clock_observation_guard(const SingleCarrierSchedule& schedule, std::size_t cycle_intervals) {
-    if (cycle_intervals < 8 || (schedule.data_symbols + schedule.pilot_stride - 1) / schedule.pilot_stride < 24)
-        return 0.;
-    const auto period = double(schedule.pilot_count + schedule.pilot_stride);
-    const auto horizon = double(cycle_intervals) * schedule.interval_symbols(0) + 2. * period;
-    const auto clock_slip = clock_trial_limit * horizon / (1. - maximum_clock);
-    // Reserve history on both sides of the permitted rate and phase movement.
-    return std::ceil((.5 * period + clock_slip) / (1. - maximum_clock)) + 2.;
-}
-
 constexpr std::array<std::size_t, 2> routing_words{3, 7};
 constexpr std::size_t routing_fit_groups = 9;
 // Word 8's padded fit rows overlap held-out word 7. Word 9 supplies
@@ -936,10 +899,8 @@ struct SsbLocalFir::Impl {
     bool quiet_only=false;
     bool joint_marker_supported=true;
     double marker_frequency_center=0.;
-    std::size_t cycle_intervals = 0, protected_bits = 0;
     std::uint64_t revision = 0;
     std::optional<std::uint64_t> last_present;
-    std::optional<ClockCapture> feedback;
     std::optional<SsbPublicTimingAnchor> public_anchor;
     std::array<SsbPublicTimingAnchor,8> public_timing_history{};
     std::size_t public_timing_count=0,public_timing_next=0;
@@ -955,8 +916,7 @@ struct SsbLocalFir::Impl {
           pulse(p, frontend),marker_noise_lags(ssb_frontend_noise_covariance(frontend,0.)),
           nominal{support.first, support.second, lock.clock_ratio_error, 0., 0.,
               std::make_shared<const SsbPulseCache>(pulse.make_cache(lock.clock_ratio_error, 0., stop))},
-          committed{nominal, {}}, acquisition(lock.atoms),
-          cycle_intervals(fast::cycle_intervals(p)), protected_bits(capacity_coded_bits(p)) {
+          committed{nominal, {}}, acquisition(lock.atoms) {
         if (!geometry.stride || geometry.reference < frontend.radius() ||
             (geometry.reference - frontend.radius()) % geometry.stride ||
             !std::isfinite(geometry.epoch) || std::abs(geometry.epoch) > 2. * p.sample_rate ||
@@ -975,9 +935,8 @@ struct SsbLocalFir::Impl {
         const auto centers_per_symbol = 1. / (geometry.beta * geometry.stride);
         ridge = signal_power * std::max(.001, centers_per_symbol * lock.diagnostics.public_holdout_nmse);
         const auto lookahead = schedule.marker_span + schedule.pilot_stride + schedule.pilot_count;
-        const auto guard = clock_observation_guard(schedule, cycle_intervals);
         const auto bound = std::ceil((schedule.interval_symbols(0) + lookahead + 2 * schedule.pilot_count + 24. +
-            2. * (guard + pilot_margin)) *
+            2. * pilot_margin) *
             centers_per_symbol / (1. - maximum_clock)) + 2.;
         if (!std::isfinite(bound) || bound > max_interval_centers)
             throw std::length_error("Fast SSB FIR interval exceeds its native observation bound");
@@ -1030,12 +989,6 @@ struct SsbLocalFir::Impl {
         const auto future = frame(f.ordinal + 1);
         const auto pre = f.ordinal ? inverse_margin : schedule.pilot_count + pilot_margin;
         auto range = geometry.range(grid, f.first - pre, future.groups.front().end + pilot_margin);
-        if (cycle_intervals && f.ordinal >= cycle_intervals && f.ordinal % cycle_intervals == cycle_intervals - 1 &&
-            f.groups.size() >= 24) {
-            const auto guarded = recurring_tail_range(grid, f);
-            range.first = std::min(range.first, guarded.first);
-            range.past_last = std::max(range.past_last, guarded.past_last);
-        }
         return range;
     }
 
@@ -1218,65 +1171,7 @@ struct SsbLocalFir::Impl {
         return translated;
     }
 
-    std::optional<std::pair<std::size_t, std::size_t>> clock_window(const Frame& f) const {
-        if (cycle_intervals < 8) return {};
-        const auto relative = f.ordinal % cycle_intervals;
-        const std::array<std::size_t, 4> ordinals{
-            cycle_intervals / 8 - 1, 3 * cycle_intervals / 8 - 1, 5 * cycle_intervals / 8 - 1, cycle_intervals - 1};
-        const auto found = std::ranges::find(ordinals, relative);
-        if (found == ordinals.end()) return {};
-        const auto index = static_cast<std::size_t>(found - ordinals.begin());
-        const auto n = f.groups.size();
-        if (n < 24) return {};
-        if (relative != ordinals.back()) return {{index, n / 4 - 3}};
-        const auto first_bit = relative * physical_interval_bits;
-        if (first_bit >= protected_bits) return {};
-        const auto bits = std::min<std::size_t>(physical_interval_bits, protected_bits - first_bit);
-        const auto complete = bits / (schedule.pilot_stride * schedule.bits_per_symbol);
-        if (complete < 12) return {};
-        auto group = 3 * complete / 4 - 1;
-        if (f.ordinal >= cycle_intervals) {
-            // The independently scored tail word contributes no labels to
-            // the protected fits, including their extended waveform basis.
-            const auto period = double(schedule.pilot_count + schedule.pilot_stride);
-            const auto gap = static_cast<std::size_t>(std::ceil((pulse.support_symbols(maximum_clock) +
-                .5 * max_taps + clock_observation_guard(schedule, cycle_intervals)) / period));
-            const auto witness = n - 6;
-            if (witness < gap + clock_fit_words) return {};
-            group = std::min(group, witness - gap - clock_fit_words);
-        }
-        if (group + clock_fit_words > n) return {};
-        return {{index, group}};
-    }
 
-    SsbCenterRange recurring_tail_range(const Grid& grid, const Frame& f) const {
-        const auto margin = pilot_margin + clock_observation_guard(schedule, cycle_intervals);
-        return geometry.range(grid, f.groups[f.groups.size() - clock_tail_words].pilot - margin, f.end + margin);
-    }
-
-    std::optional<SavedWindow> save(SsbAcquisitionView view, const Frame& f, std::size_t group,
-        SsbCenterRange range) const {
-        const auto samples = observed(view, range, geometry.stride);
-        if (!samples || samples->size() > observation_bound) return {};
-        return SavedWindow{f.ordinal, group, range.first, {samples->begin(), samples->end()}, committed.grid};
-    }
-
-    std::optional<SavedWindow> save_clock_context(SsbAcquisitionView view, const Frame& f, std::size_t group,
-        const Grid& capture_grid) const {
-        const auto range = geometry.range(capture_grid, f.groups[group].pilot,
-            f.groups[group + clock_fit_words - 1].end);
-        auto result = save(view, f, group, range);
-        if (!result) return {};
-        for (std::size_t i = 0; i < result->fit.size(); ++i) {
-            const auto& word = f.groups[group + i];
-            result->fit[i] = geometry.range(capture_grid, word.pilot, word.end);
-            if (i) {
-                const auto margin = (word.pilot - word.first) / 3;
-                result->score[i - 1] = geometry.range(capture_grid, word.first + margin, word.pilot - margin);
-            }
-        }
-        return result;
-    }
 };
 
 bool SsbLocalFir::eligible_quiet_geometry(const Profile& p, const SsbFrontendGeometry& frontend) {
@@ -1286,9 +1181,8 @@ bool SsbLocalFir::eligible_quiet_geometry(const Profile& p, const SsbFrontendGeo
     const SingleCarrierSchedule schedule(p);
     const auto centers_per_symbol = p.sample_rate / (p.symbol_rate * frontend.decimation * (1. - maximum_clock));
     const auto group = schedule.pilot_count + schedule.pilot_stride;
-    const auto guard = clock_observation_guard(schedule, fast::cycle_intervals(p));
     const auto extent = schedule.interval_symbols(0) + schedule.marker_span + group + 2 * schedule.pilot_count + 24. +
-        2. * (guard + pilot_margin);
+        2. * pilot_margin;
     return schedule.pilot_count == 16 && schedule.pilot_stride >= 8 && schedule.pilot_stride <= 64 &&
         schedule.marker_span >= schedule.pilot_count &&
         (schedule.marker_span>=160||
@@ -1718,21 +1612,15 @@ std::size_t SsbLocalFir::quiet_word_workspace_bound() const {
 std::size_t SsbLocalFir::shared_workspace_bound() const {
     const auto& p=*impl_;
     const auto cache=p.pulse.cache_storage_bound(maximum_clock);
-    // Future retained timing/feedback windows and all distinct local pulse
-    // caches are independent of received lengths and data contents.
-    const auto history=(clock_context_count+1)*p.observation_bound*sizeof(C);
-    // Saved carried grids can each own a different cache, alongside the
-    // nominal/committed/base grids and the current winning/trial grids.
+    // The nominal, committed and trial grids can retain distinct local pulse
+    // caches, independent of received lengths and data contents.
     // Public timing/family scoring can retain one bounded carrier-centered
-    // observation copy. The baseline carrier cache, rate-trial carrier cache
-    // and DATA-coordinate replacement cache can coexist during refinement.
-    // Reserve these separately from the older protected-feedback cache bound.
+    // observation copy alongside the trial and DATA-coordinate caches.
     const auto public_timing=max_interval_centers*sizeof(C)+3*cache.retained+cache.temporary+
         (routing_fit_groups+1)*sizeof(Knot)+sizeof(SsbLocalFirHoldout)+4*sizeof(double);
-    const auto tracking=history+(clock_context_count+8)*cache.retained+cache.temporary+public_timing;
-    // Helpers remain alive during serial pilot fitting, DATA demapping and
-    // protected feedback. Bound those larger windows too, rather than using
-    // the shorter quiet-word lane bound as a substitute for their storage.
+    const auto tracking=4*cache.retained+cache.temporary+public_timing;
+    // Bound fitting and DATA demapping windows rather than using the shorter
+    // quiet-word lane bound as a substitute for their storage.
     constexpr auto serial_rows=max_window_centers;
     constexpr auto serial_columns=SsbChannelModel::maximum_row_symbols;
     constexpr auto serial_lattice=2*(serial_columns-1)+max_taps;
@@ -1953,7 +1841,7 @@ std::size_t SsbLocalFir::workspace_bytes() const noexcept {
     const auto& p = *impl_;
     auto bytes = sizeof(Impl) + p.pulse.workspace_bytes() +
         p.acquisition.capacity() * sizeof(SsbAcquisitionAtom)+p.marker_noise_lags.capacity()*sizeof(C);
-    std::array<const SsbPulseCache*,clock_context_count+4> caches{};
+    std::array<const SsbPulseCache*,4> caches{};
     std::size_t cache_count=0;
     const auto note_cache=[&](const Grid& grid) {
         const auto* cache=grid.pulse.get();
@@ -1963,12 +1851,6 @@ std::size_t SsbLocalFir::workspace_bytes() const noexcept {
         }
     };
     note_cache(p.nominal);note_cache(p.committed.grid);
-    if (p.feedback) {
-        note_cache(p.feedback->base);
-        for (const auto& window : p.feedback->windows)
-            if (window) {bytes += window->samples.capacity() * sizeof(C);note_cache(window->carried_grid);}
-        if (p.feedback->tail) {bytes += p.feedback->tail->samples.capacity() * sizeof(C);note_cache(p.feedback->tail->carried_grid);}
-    }
     return bytes;
 }
 
@@ -2341,37 +2223,13 @@ std::optional<SsbLocalFirEvidence> SsbLocalFir::estimate(SsbAcquisitionView view
     return out;
 }
 
-bool SsbLocalFir::commit_present(const SsbLocalFirEvidence& estimate, SsbAcquisitionView view,
-    std::stop_token stop) {
+bool SsbLocalFir::commit_present(const SsbLocalFirEvidence& estimate, std::stop_token stop) {
     auto& p = *impl_;
     if(p.quiet_only)throw std::logic_error("Fast quiet-only FIR cannot commit DATA");
     if (stop.stop_requested() || !estimate.presence.present || !estimate.proposal_ ||
         estimate.proposal_->owner != &p || estimate.proposal_->revision != p.revision ||
         estimate.proposal_->ordinal != estimate.ordinal || (p.last_present && estimate.ordinal <= *p.last_present))
         return false;
-    const auto f = p.frame(estimate.ordinal);
-    if (p.cycle_intervals >= 8 && f.groups.size() >= 24) {
-        const auto cycle = f.ordinal / p.cycle_intervals;
-        if (!p.feedback || p.feedback->wire_cycle != cycle)
-            p.feedback = ClockCapture{cycle, cycle ? p.committed.grid : p.nominal};
-        auto& capture = *p.feedback;
-        if (const auto window = p.clock_window(f))
-            capture.windows[window->first] = p.save_clock_context(view, f, window->second, capture.base);
-        if (f.ordinal % p.cycle_intervals == p.cycle_intervals - 1) {
-            const auto first = f.groups.size() - 4;
-            if (cycle) {
-                capture.tail = p.save(view, f, first, p.recurring_tail_range(capture.base, f));
-            } else {
-                const auto anchor = p.geometry.tick(p.nominal, p.schedule.training_count);
-                const auto end = p.geometry.tick(p.nominal, f.end);
-                const auto drift = std::ceil(std::abs(end - anchor) * clock_trial_limit * p.geometry.beta /
-                    (1. - maximum_clock));
-                const auto margin = pilot_margin + drift + 2.;
-                capture.tail = p.save(view, f, first,
-                    p.geometry.range(p.nominal, f.groups[first].pilot - margin, f.end + margin));
-            }
-        }
-    }
     if (stop.stop_requested()) return false;
     const auto coordinate_shift=(p.committed.grid.first_delay-estimate.proposal_->state.grid.first_delay)*p.geometry.beta;
     if(coordinate_shift!=0.) {
@@ -2387,127 +2245,6 @@ bool SsbLocalFir::commit_present(const SsbLocalFirEvidence& estimate, SsbAcquisi
     return true;
 }
 
-bool SsbLocalFir::wants_cycle_feedback(std::uint64_t ordinal) const noexcept {
-    const auto& p = *impl_;
-    if(p.quiet_only)return false;
-    return p.cycle_intervals && p.feedback && p.feedback->wire_cycle == ordinal / p.cycle_intervals &&
-        ordinal % p.cycle_intervals == p.cycle_intervals - 1 && p.feedback->complete();
-}
-
-namespace {
-
-struct ProtectedKnot {
-    Knot center;
-    Gains slopes{};
-};
-
-template<class Label>
-std::optional<ProtectedKnot> fit_protected_affine(const Basis& basis, const Label& label, double tick, double scale,
-    double ridge, std::stop_token stop, std::size_t& workspace) {
-    const auto labels = make_labels(basis, label);
-    if (labels.count) return {};
-    const auto n = basis.taps, columns = 2 * n;
-    HermitianBand gram;
-    gram.reset(columns, columns - 1);
-    std::vector<C> rhs(columns);
-    std::array<C, 2 * max_taps> features{};
-    std::array<std::span<C>, 2 * max_taps> lower;
-    for (std::size_t i = 0; i < columns; ++i) lower[i] = gram.lower_row(i);
-    for (std::size_t row = 0; row < basis.samples.size(); ++row) {
-        if (row % 16 == 0 && stop.stop_requested()) return {};
-        features.fill(C{});
-        const auto elapsed = basis.tick(row) - tick;
-        for (std::size_t k = 0; k < basis.columns; ++k) {
-            const auto symbol = *labels.known[k];
-            for (std::size_t a = 0; a < n; ++a) {
-                const auto term = basis.at(row, k, a);
-                features[a] += symbol * term.value;
-                features[n + a] += (symbol / scale) * (elapsed * term.value - term.moment);
-            }
-        }
-        for (std::size_t a = 0; a < columns; ++a) {
-            const auto adjoint = std::conj(features[a]);
-            rhs[a] += adjoint * basis.samples[row];
-            for (std::size_t b = 0; b <= a; ++b) lower[a][b] += adjoint * features[b];
-        }
-    }
-    if (gram.factor(ridge, stop) != HermitianBand::FactorResult::complete ||
-        !gram.solve_in_place(rhs, stop)) return {};
-    ProtectedKnot result{{tick, {}}};
-    for (std::size_t a = 0; a < n; ++a) {
-        if (!finite(rhs[a])) return {};
-        result.center.gains[a] = rhs[a];
-        result.slopes[a] = rhs[n + a] / scale;
-    }
-    workspace = std::max(workspace, basis.workspace() + gram.workspace_bytes() + rhs.capacity() * sizeof(C));
-    return result;
-}
-
-template<class Label>
-std::optional<std::pair<double, double>> predict_protected(const Basis& basis, const Label& label,
-    const Bridge& bridge, std::stop_token stop, std::size_t& workspace) {
-    const auto labels = make_labels(basis, label);
-    if (labels.count) return {};
-    double error = 0., signal = 0.;
-    for (std::size_t row = 0; row < basis.samples.size(); ++row) {
-        if (row % 16 == 0 && stop.stop_requested()) return {};
-        const auto gain = bridge.at(basis.tick(row));
-        C expected{};
-        for (std::size_t k = 0; k < basis.columns; ++k)
-            expected += *labels.known[k] * coefficient(basis, row, k, gain, bridge.slopes,bridge.static_tap());
-        error += std::norm(basis.samples[row] - expected);
-        signal += std::norm(basis.samples[row]);
-    }
-    if (!std::isfinite(error) || !(signal > 0.)) return {};
-    workspace = std::max(workspace, basis.workspace());
-    return {{error, signal}};
-}
-
-} // namespace
-
-bool ssb_local_fir_cycle_feedback(const ValidatedCapacityCycle& event, std::uint64_t wire_ordinal,
-    std::size_t protected_bits) noexcept {
-    return event.wire_ordinal == wire_ordinal && event.protected_bits.size() == protected_bits &&
-        (event.validation == CapacityCycleValidation::authenticated ||
-            event.validation == CapacityCycleValidation::checksummed);
-}
-
-std::optional<std::size_t> ssb_local_protected_offset(std::size_t relative_interval, std::size_t bit_offset,
-    std::size_t bit_count, std::size_t protected_bits) noexcept {
-    if (relative_interval > protected_bits / physical_interval_bits || !bit_count ||
-        bit_count > physical_interval_bits || bit_offset > physical_interval_bits - bit_count) return {};
-    const auto base = relative_interval * physical_interval_bits;
-    const auto remaining = protected_bits - base;
-    if (bit_offset > remaining || bit_count > remaining - bit_offset) return {};
-    return base + bit_offset;
-}
-
-std::optional<double> ssb_local_coherent_delay(const SsbPulseCache& pulse, std::span<const C> gains,
-    std::span<const C> slopes, double first_delay, double symbols_per_tick, std::stop_token stop) {
-    if (gains.empty() || gains.size() != slopes.size() || gains.size() > max_taps ||
-        !std::isfinite(first_delay) || !std::isfinite(symbols_per_tick) || !(symbols_per_tick > 0.)) return {};
-    constexpr double resolution = 8.;
-    const auto first = static_cast<int>(std::floor(-pulse.support_symbols() * resolution));
-    const auto end = static_cast<int>(std::ceil((pulse.support_symbols() + .5 * (gains.size() - 1)) * resolution));
-    double mass = 0., moment = 0.;
-    std::array<SsbPulseKernelValue, max_taps> kernels;
-    for (auto i = first; i <= end; ++i) {
-        if ((i - first) % 64 == 0 && stop.stop_requested()) return {};
-        const auto symbol = i / resolution;
-        pulse.half_lattice_values(symbol, std::span(kernels).first(gains.size()));
-        C coherent{};
-        for (std::size_t tap = 0; tap < gains.size(); ++tap) {
-            const auto& kernel = kernels[tap];
-            coherent += ssb_affine_path({kernel.value, {}, kernel.moment, {}}, gains[tap], slopes[tap]);
-        }
-        const auto energy = std::norm(coherent);
-        mass += energy;
-        moment += symbol * energy;
-    }
-    if (!(mass > 0.) || !std::isfinite(mass) || !std::isfinite(moment)) return {};
-    const auto delay = first_delay + moment / (mass * symbols_per_tick);
-    return std::isfinite(delay) ? std::optional(delay) : std::nullopt;
-}
 
 bool ssb_local_phase_eligible(double current, double candidate, double heldout,
     double symbols_per_tick, double pilot_period) noexcept {
@@ -2532,268 +2269,5 @@ std::optional<double> ssb_local_clock_midpoint(
     return std::midpoint(ssb_local_clock_coarse_ppm[coarse_winner], ssb_local_clock_coarse_ppm[runner_up]);
 }
 
-bool ssb_local_clock_holdout_accepts(double nominal, double carried, double candidate) noexcept {
-    return candidate <= .10 && candidate <= .90 * nominal && candidate <= .90 * carried;
-}
-
-SsbCycleRefinement SsbLocalFir::finish_coding_cycle(std::uint64_t wire_ordinal,
-    const std::optional<ValidatedCapacityCycle>& event, std::stop_token stop) {
-    auto& p = *impl_;
-    SsbCycleRefinement result;
-    if(p.quiet_only)return result;
-    if (!p.feedback || p.feedback->wire_cycle != wire_ordinal || stop.stop_requested()) return result;
-    const auto capture = std::exchange(p.feedback, std::nullopt);
-    if (!event || !ssb_local_fir_cycle_feedback(*event, wire_ordinal, p.protected_bits) || !capture->complete()) return result;
-    const auto& base = capture->base;
-    const auto& tail = *capture->tail;
-    const auto final_frame = p.frame(tail.ordinal);
-    const auto first_frame = tail.ordinal - tail.ordinal % p.cycle_intervals;
-    const auto cadence = p.schedule.marker_cadence;
-    const auto next_marker = (cadence - first_frame % cadence) % cadence;
-    const auto anchor_frame = p.frame(first_frame + (next_marker < p.cycle_intervals ? next_marker : 0));
-    const auto anchor_symbol = next_marker < p.cycle_intervals ? anchor_frame.first : anchor_frame.groups.front().pilot;
-    const auto anchor = p.geometry.tick(base, anchor_symbol);
-    const auto* witness = wire_ordinal ? &final_frame.groups[final_frame.groups.size() - 6] : nullptr;
-    result.attempted = true;
-    // The saved observations remain alive throughout calibration. They
-    // are released before the receiver samples the retained workspace.
-    std::size_t saved_bytes = tail.samples.capacity() * sizeof(C) + sizeof(ClockCapture);
-    if (base.pulse != p.nominal.pulse) saved_bytes += base.pulse->workspace_bytes();
-    for (const auto& window : capture->windows) saved_bytes += window->samples.capacity() * sizeof(C);
-    const auto cache_build_bytes = [&](double clock) {
-        // Bound the sum of rounded transmit and FIR half-supports plus
-        // cache interpolation padding. During construction, three FFT
-        // arrays, a twiddle table, and both result kernels may coexist.
-        const auto half = static_cast<std::size_t>(std::ceil(
-            p.pulse.support_symbols(clock) * SsbPulseCache::samples_per_symbol)) + 3;
-        const auto values = 2 * half + 1;
-        const auto fft = std::bit_ceil(values);
-        return (4 * fft + 2 * values) * sizeof(C);
-    };
-    const auto trial = [&](double ppm) -> std::optional<Grid> {
-        auto grid = base;
-        grid.clock += ppm * 1e-6;
-        grid.offset += (base.clock - grid.clock) * anchor;
-        if (ppm) {
-            try {
-                grid.pulse = std::make_shared<const SsbPulseCache>(p.pulse.make_cache(grid.clock, 0., stop));
-            } catch (const std::runtime_error&) {
-                if (stop.stop_requested()) return {};
-                throw;
-            }
-        }
-        return grid;
-    };
-    struct ProtectedScore {
-        Impl::ScoreSum observations;
-        std::optional<double> delay;
-        double nmse() const { return observations.nmse(); }
-    };
-    const auto score = [&](const Grid& grid, const SavedWindow& window,
-        std::size_t& scratch_bytes, bool estimate_delay = false) -> std::optional<ProtectedScore> {
-        const auto f = p.frame(window.ordinal);
-        if (f.ordinal / p.cycle_intervals != wire_ordinal) return {};
-        const auto label = [&](std::size_t symbol) -> std::optional<C> {
-            if (symbol < f.first || symbol >= f.end) return {};
-            if (witness && symbol >= witness->pilot && symbol < witness->end) return {};
-            const auto position = p.schedule.position(f.ordinal, symbol - f.first);
-            if (position.kind != SingleCarrierSchedule::Kind::data) return position.known_value;
-            const auto offset = ssb_local_protected_offset(f.ordinal % p.cycle_intervals,
-                position.bit_offset, position.bit_count, event->protected_bits.size());
-            if (!offset) return {};
-            unsigned index = 0;
-            for (unsigned i = 0; i < position.bit_count; ++i) {
-                const auto bit = event->protected_bits[*offset + i];
-                if (bit > 1) return {};
-                index = (index << 1) | bit;
-            }
-            index <<= p.schedule.bits_per_symbol - position.bit_count;
-            return square_qam_point(p.profile.constellation, index);
-        };
-        std::array<ProtectedKnot, clock_fit_words> knots;
-        const auto view = window.view(p.geometry.stride);
-        const auto scale = (p.schedule.pilot_count + p.schedule.pilot_stride) / p.geometry.beta;
-        for (std::size_t i = 0; i < knots.size(); ++i) {
-            const auto& g = f.groups[window.first_group + i];
-            const auto basis = make_basis(p.geometry, grid, view, window.fit[i], stop);
-            if (!basis) return {};
-            const auto fit = fit_protected_affine(*basis, label, p.geometry.tick(grid, .5 * (g.pilot + g.end - 1)),
-                scale, p.ridge / innovation_variance, stop, scratch_bytes);
-            if (!fit) return {};
-            knots[i] = *fit;
-        }
-        ProtectedScore result;
-        for (std::size_t i = 1; i < knots.size(); ++i) {
-            const auto basis = make_basis(p.geometry, grid, view, window.score[i - 1], stop);
-            if (!basis) return {};
-            const auto prediction = predict_protected(*basis, label,
-                Bridge(knots[i - 1].center, knots[i].center), stop, scratch_bytes);
-            if (!prediction) return {};
-            result.observations.error += prediction->first;
-            result.observations.power += prediction->second;
-        }
-        if (estimate_delay) {
-            std::array<double, clock_fit_words> centers{};
-            for (std::size_t i = 0; i < knots.size(); ++i) {
-                const auto center = ssb_local_coherent_delay(*grid.pulse,
-                    std::span(knots[i].center.gains).first(grid.taps), std::span(knots[i].slopes).first(grid.taps),
-                    grid.first_delay, p.geometry.beta, stop);
-                if (!center) return result;
-                centers[i] = *center;
-            }
-            std::ranges::sort(centers);
-            result.delay = centers[centers.size() / 2];
-        }
-        return result;
-    };
-    double best = std::numeric_limits<double>::infinity();
-    double selected = 0.;
-    std::optional<Grid> winning;
-    const auto rank = [&](double ppm) -> std::optional<double> {
-        if (stop.stop_requested() || std::abs(base.clock + ppm * 1e-6) > maximum_clock) return {};
-        if (ppm) {
-            const auto retained_winner = winning && winning->pulse != base.pulse ?
-                winning->pulse->workspace_bytes() : 0;
-            result.workspace_bytes = std::max(result.workspace_bytes,
-                retained_winner + cache_build_bytes(base.clock + ppm * 1e-6));
-        }
-        auto grid = trial(ppm);
-        if (!grid) return {};
-        const auto bank_bytes = (grid->pulse == base.pulse ? 0 : grid->pulse->workspace_bytes()) +
-            (winning && winning->pulse != base.pulse ? winning->pulse->workspace_bytes() : 0);
-        std::size_t scratch_bytes = 0;
-        Impl::ScoreSum total;
-        bool valid = true;
-        for (const auto& window : std::span(capture->windows).first(3)) {
-            const auto observed = score(*grid, *window, scratch_bytes);
-            if (!observed) { valid = false; break; }
-            total.error += observed->observations.error;
-            total.power += observed->observations.power;
-        }
-        result.workspace_bytes = std::max(result.workspace_bytes, bank_bytes + scratch_bytes);
-        if (!valid) return {};
-        const auto nmse = total.nmse();
-        if (nmse < best) {
-            best = nmse;
-            selected = ppm;
-            winning = std::move(*grid);
-        }
-        return nmse;
-    };
-    std::array<std::optional<double>, ssb_local_clock_coarse_ppm.size()> scores;
-    // Keep the original zero-first coarse order for equal scores.
-    for (const auto index : {2U, 0U, 1U, 3U, 4U}) scores[index] = rank(ssb_local_clock_coarse_ppm[index]);
-    if (winning && !stop.stop_requested()) {
-        const auto winner = std::ranges::find(ssb_local_clock_coarse_ppm, selected) - ssb_local_clock_coarse_ppm.begin();
-        if (const auto midpoint = ssb_local_clock_midpoint(scores, static_cast<std::size_t>(winner)))
-            (void)rank(*midpoint);
-    }
-    std::size_t scratch_bytes = 0;
-    const auto tail_view = tail.view(p.geometry.stride);
-    const auto rebuild = [&](const Grid& grid, std::span<const SsbCenterRange> withheld = {}) -> std::optional<State> {
-        Knot fresh;
-        fresh.tick = p.geometry.tick(grid, final_frame.groups[tail.first_group].pilot) -
-            (p.schedule.pilot_stride + p.schedule.pilot_count) / p.geometry.beta;
-        for (auto i = tail.first_group; i < final_frame.groups.size(); ++i) {
-            const auto& group = final_frame.groups[i];
-            const auto rows = p.geometry.range(grid, group.pilot - pilot_margin, group.end + pilot_margin);
-            const auto fit = ssb_disjoint_fit_centers(rows, withheld, p.geometry.stride, p.geometry.fir_radius);
-            if (!fit) return {};
-            const auto next = p.fit_pilot(grid, tail_view, final_frame, group, fresh, stop, scratch_bytes, fit);
-            if (!next) return {};
-            fresh = *next;
-        }
-        return State{grid, fresh};
-    };
-    const auto& last = *capture->windows.back();
-    auto prospective = p.committed;
-    if (selected && winning && !stop.stop_requested()) {
-        const auto unchanged = score(base, last, scratch_bytes);
-        const auto carried = score(last.carried_grid, last, scratch_bytes);
-        const auto corrected = score(*winning, last, scratch_bytes);
-        if (carried) result.baseline_holdout_nmse = carried->nmse();
-        if (corrected) result.selected_holdout_nmse = corrected->nmse();
-        if (unchanged && carried && corrected &&
-            ssb_local_clock_holdout_accepts(unchanged->nmse(), carried->nmse(), corrected->nmse())) {
-            if (auto rebuilt = rebuild(*winning)) {
-                prospective = std::move(*rebuilt);
-                result.updated_rates = true;
-            }
-        }
-    }
-    const auto phase = [&]() -> std::optional<State> {
-        const auto& retained = prospective.grid;
-        // A closing interval's ordinary tracker may already have used this
-        // word. With no rate update, use the basis captured before that
-        // interval when constructing the independent phase witness.
-        const auto& phase_grid = result.updated_rates ? retained : tail.carried_grid;
-        std::array<double, clock_context_count - 1> proposals{};
-        for (std::size_t i = 0; i < proposals.size(); ++i) {
-            const auto observed = score(phase_grid, *capture->windows[i], scratch_bytes, true);
-            if (!observed || !observed->delay) return {};
-            proposals[i] = *observed->delay;
-        }
-        std::ranges::sort(proposals);
-        const auto candidate = proposals[proposals.size() / 2];
-        const auto holdout = score(phase_grid, last, scratch_bytes, true);
-        if (!holdout || !holdout->delay || !ssb_local_phase_eligible(retained.observation_delay,
-            candidate, *holdout->delay, p.geometry.beta, p.schedule.pilot_count + p.schedule.pilot_stride)) return {};
-        auto moved = phase_grid;
-        moved.observation_delay = candidate;
-        const auto old_range = p.geometry.range(retained, witness->pilot, witness->end);
-        const auto moved_range = p.geometry.range(moved, witness->pilot, witness->end);
-        if ((old_range.first == moved_range.first && old_range.past_last == moved_range.past_last) ||
-            !observed(tail_view, moved_range, p.geometry.stride)) return {};
-        const std::array withheld{moved_range};
-        const auto excludes_witness = [&](SsbCenterRange rows) {
-            const auto separated = ssb_disjoint_fit_centers(rows, withheld, p.geometry.stride, p.geometry.fir_radius);
-            return separated && separated->first == rows.first && separated->past_last == rows.past_last;
-        };
-        for (const auto& window : capture->windows)
-            if (!std::ranges::all_of(window->fit, excludes_witness) ||
-                !std::ranges::all_of(window->score, excludes_witness)) return {};
-
-        // Fit public words bracketing the withheld pilot on disjoint real
-        // FIR input apertures. No decoded or alignment labels enter here.
-        const auto count = final_frame.groups.size();
-        const std::array fit_groups{count - 8, count - 7, count - 5};
-        std::array<Knot, fit_groups.size()> knots;
-        Knot prior;
-        prior.tick = p.geometry.tick(moved, final_frame.groups[fit_groups.front()].pilot) -
-            (p.schedule.pilot_count + p.schedule.pilot_stride) / p.geometry.beta;
-        for (std::size_t i = 0; i < fit_groups.size(); ++i) {
-            const auto& group = final_frame.groups[fit_groups[i]];
-            const auto rows = p.geometry.range(moved, group.pilot - pilot_margin, group.end + pilot_margin);
-            const auto fit = ssb_disjoint_fit_centers(rows, withheld, p.geometry.stride, p.geometry.fir_radius);
-            if (!fit) return {};
-            const auto next = p.fit_pilot(moved, tail_view, final_frame, group, prior, stop, scratch_bytes, fit);
-            if (!next) return {};
-            knots[i] = prior = *next;
-        }
-        const auto verification = p.public_word(moved, tail_view, final_frame, witness->pilot, witness->end,
-            moved_range, Bridge(knots[1], knots[2]), 0., stop, scratch_bytes);
-        if (!verification || !verification->present) return {};
-        auto future_grid = retained;
-        future_grid.observation_delay = candidate;
-        return rebuild(future_grid, withheld);
-    };
-    if (witness && !stop.stop_requested()) {
-        if (auto moved = phase()) {
-            prospective = std::move(*moved);
-            result.updated_observation_phase = true;
-        }
-    }
-    if (!stop.stop_requested() && (result.updated_rates || result.updated_observation_phase)) {
-        p.committed = std::move(prospective);
-        ++p.revision;
-        result.accepted = true;
-    } else {
-        result.updated_rates = result.updated_observation_phase = false;
-    }
-    const auto bank_bytes = winning && winning->pulse != base.pulse ? winning->pulse->workspace_bytes() : 0;
-    result.workspace_bytes = std::max(result.workspace_bytes, bank_bytes + scratch_bytes);
-    result.workspace_bytes += saved_bytes;
-    return result;
-}
 
 } // namespace datapump::fast::detail

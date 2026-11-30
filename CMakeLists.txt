@@ -172,11 +172,9 @@ add_library(datapump_fast STATIC src/fast/profile.cpp src/fast/preset.cpp src/fa
   src/fast/fsk_quiet_threshold.cpp src/fast/fsk_timing_interval.cpp src/fast/fsk_timing_word.cpp
   src/fast/coherent_quiet.cpp src/fast/coherent_quiet_curve.cpp
   src/fast/coherent_quiet_observer.cpp
-  src/fast/receive_pcm_queue.cpp src/fast/cable_loopback.cpp src/fast/dense_acoustic_receiver.cpp
-  src/fast/ssb_acquisition.cpp src/fast/ssb_candidate_search.cpp src/fast/ssb_channel_model.cpp
-  src/fast/ssb_equalizer.cpp src/fast/ssb_folded_preamble.cpp src/fast/ssb_frontend.cpp
-  src/fast/ssb_inverse.cpp src/fast/ssb_local_fir.cpp src/fast/ssb_pulse.cpp src/fast/ssb_quiet.cpp
-  src/fast/ssb_quiet_low_power.cpp src/fast/ssb_receiver.cpp)
+  src/fast/receive_pcm_queue.cpp src/fast/cable_loopback.cpp
+  src/fast/ssb_inverse.cpp src/fast/ssb_quiet.cpp
+  src/fast/ssb_receiver.cpp)
 target_include_directories(datapump_fast PUBLIC include)
 target_include_directories(datapump_fast PRIVATE src third_party/xz/src/liblzma/api)
 # Crypto, GF(256), FFT and hardware primitives cross this boundary.
@@ -314,49 +312,23 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   endif()
   add_test(NAME gui_legacy_poll COMMAND test_gui_legacy_poll)
   set_tests_properties(gui_legacy_poll PROPERTIES LABELS "gui")
-  foreach(component codec cycle_feedback compression attachment modem files session transfer telemetry ldpc qam acoustic acoustic_short acoustic_short_weak ofdm_presence radio presets low_rate pilot_presence output_power simulation receive_pcm_queue ssb_acquisition ssb_candidate_search ssb_parallel ssb_equalizer ssb_folded_preamble ssb_frontend ssb_inverse ssb_local_fir ssb_pulse ssb_quiet ssb_quiet_low_power ssb_receiver)
+  foreach(component codec cycle_feedback compression attachment modem files session transfer telemetry ldpc qam acoustic acoustic_short ofdm_presence radio presets low_rate pilot_presence output_power simulation receive_pcm_queue ssb_inverse ssb_quiet)
     add_executable(test_fast_${component} tests/test_fast_${component}.cpp)
     target_link_libraries(test_fast_${component} PRIVATE datapump_fast datapump)
     add_test(NAME fast_${component} COMMAND test_fast_${component})
   endforeach()
+  # This session fixture feeds a recorded full PCM waveform at real-time pace.
+  # Heavy concurrent tests can starve capture long enough to overrun its bounded queue.
+  set_tests_properties(fast_session PROPERTIES RUN_SERIAL TRUE)
   target_include_directories(test_fast_acoustic_short PRIVATE src)
   include(tests/FastContracts.cmake)
-  target_include_directories(test_fast_cycle_feedback PRIVATE src)
   target_include_directories(test_fast_radio PRIVATE src)
   target_include_directories(test_fast_receive_pcm_queue PRIVATE src)
-  target_include_directories(test_fast_ssb_acquisition PRIVATE src)
   target_include_directories(test_fast_simulation PRIVATE src)
-  target_include_directories(test_fast_ssb_candidate_search PRIVATE src)
-  target_include_directories(test_fast_ssb_parallel PRIVATE src)
-  target_include_directories(test_fast_ssb_equalizer PRIVATE src)
-  target_include_directories(test_fast_ssb_folded_preamble PRIVATE src)
-  target_include_directories(test_fast_ssb_frontend PRIVATE src)
   target_include_directories(test_fast_ssb_inverse PRIVATE src)
-  target_include_directories(test_fast_ssb_local_fir PRIVATE src)
-  target_include_directories(test_fast_ssb_pulse PRIVATE src)
   target_include_directories(test_fast_ssb_quiet PRIVATE src)
-  target_include_directories(test_fast_ssb_quiet_low_power PRIVATE src)
-  target_include_directories(test_fast_ssb_receiver PRIVATE src)
-  add_test(NAME fast_acoustic_dense_contract COMMAND test_fast_ssb_receiver --dense-acoustic-contract)
-  add_test(NAME fast_acoustic_dense_carrier_edges COMMAND test_fast_ssb_receiver --dense-carrier-edges)
-  add_test(NAME fast_acoustic_diffuse_rejection COMMAND test_fast_ssb_receiver --dense-acoustic-transitions)
-  add_test(NAME fast_acoustic_dense_marker_clock COMMAND test_fast_ssb_receiver --dense-marker-clock)
-  add_test(NAME fast_acoustic_dense_marker_reentry COMMAND test_fast_ssb_receiver --dense-marker-reentry)
-  add_test(NAME fast_acoustic_dense_recurring_epoch COMMAND test_fast_ssb_receiver --dense-recurring-epoch)
-  add_test(NAME fast_ssb_tail_clock COMMAND test_fast_ssb_receiver --tail-clock)
-  add_test(NAME fast_ssb_weak_terminal COMMAND test_fast_ssb_receiver --weak-terminal)
-  set_tests_properties(fast_acoustic_dense_contract fast_acoustic_diffuse_rejection PROPERTIES TIMEOUT 35)
-  set_tests_properties(fast_acoustic_dense_recurring_epoch PROPERTIES TIMEOUT 35)
-  set_tests_properties(fast_acoustic_dense_carrier_edges PROPERTIES TIMEOUT 15)
-  add_test(NAME fast_acoustic_short_convolutional COMMAND test_fast_acoustic_short_weak --legacy-convolutional)
   foreach(snr -6 -3 0 6 13)
     foreach(fixture flat_text keyed_attachment_no_spread)
-      add_test(NAME fast_acoustic_short_snr_${snr}_${fixture}
-        COMMAND test_fast_acoustic_short --snr=${snr} ${fixture})
-    endforeach()
-  endforeach()
-  foreach(snr -10 -13 -16)
-    foreach(fixture flat_text echo_rejected)
       add_test(NAME fast_acoustic_short_snr_${snr}_${fixture}
         COMMAND test_fast_acoustic_short --snr=${snr} ${fixture})
     endforeach()
@@ -387,6 +359,9 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   add_test(NAME gui_fast_keygen COMMAND test_gui_fast_live --keygen-staging)
   set_tests_properties(gui_fast_live PROPERTIES LABELS "gui")
   set_tests_properties(gui_fast_loopback PROPERTIES LABELS "gui;fast" TIMEOUT 180)
+  # These tests feed sampled audio at real-time pace; parallel full-family
+  # DSP tests can starve capture and create artificial overruns.
+  set_tests_properties(gui_fast_live gui_fast_loopback PROPERTIES RUN_SERIAL TRUE)
   set_tests_properties(gui_fast_keygen PROPERTIES LABELS "gui;fast" TIMEOUT 90)
   add_test(NAME gui_robust_live COMMAND test_gui_robust_live)
   set_tests_properties(gui_robust_live PROPERTIES LABELS "gui;triad" TIMEOUT 120)

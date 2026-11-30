@@ -22,9 +22,9 @@ Bytes collect(SourceReader reader) {
 Bytes envelope(std::string_view name,const Bytes& payload) {
     auto result=bytes(attachment::prefix(name));result.insert(result.end(),payload.begin(),payload.end());return result;
 }
-std::shared_ptr<const ReceivedFile> receive(const Bytes& source,bool capacity,bool encrypted,
+std::shared_ptr<const ReceivedFile> receive(const Bytes& source,bool encrypted,
         std::uint64_t quota=1024*1024,bool raw=false,bool expect_success=true) {
-    auto profile=capacity?capacity_profile(Channel::wire):classic_profile(Channel::wire);profile.interleave_depth=1;
+    auto profile=capacity_profile(Channel::wire);profile.interleave_depth=1;
     const auto key=encrypted?std::optional<Crypto>(fast_test::key(Bytes(32,93))):std::nullopt;
     auto encoded=raw?source:prepare_xz_source(byte_source(source),attachment::source_limit(quota)).encoded;
     const auto encoding=raw?SourceEncoding::raw:SourceEncoding::xz;
@@ -83,9 +83,9 @@ void syntax() {
 }
 void completion_and_quotas() {
     const auto nested=envelope("inside.bin",Bytes{0,255,0});
-    for(bool capacity:{false,true})for(bool encrypted:{false,true})for(const auto payload:{Bytes{},Bytes{0,255,0,128,0},nested}) {
+    for(bool encrypted:{false,true})for(const auto payload:{Bytes{},Bytes{0,255,0,128,0},nested}) {
         const auto original=envelope("caf\xc3\xa9.bin",payload);
-        const auto result=receive(original,capacity,encrypted);
+        const auto result=receive(original,encrypted);
         check(result->is_attachment()&&result->filename()=="caf\xc3\xa9.bin"&&result->size()==payload.size()&&
             Bytes(result->bytes().begin(),result->bytes().end())==payload,"Completed attachment metadata/payload is not exact");
         const auto prepared=prepare_xz_attachment(byte_source(payload),"caf\xc3\xa9.bin",payload.size());
@@ -95,22 +95,22 @@ void completion_and_quotas() {
     for(const auto ordinary:{bytes("hello"),bytes("before #ATTACHMENT### name.bin #ATTACHMENT### body"),
                             bytes("#ATTACHMENT### ../bad #ATTACHMENT### body"),bytes("#ATTACHMENT### broken"),
                             bytes("#ATTACHMENT### old.bin ###ATTACHMENT# body")}) {
-        const auto result=receive(ordinary,true,false);
+        const auto result=receive(ordinary,false);
         check(!result->is_attachment()&&result->filename().empty()&&Bytes(result->bytes().begin(),result->bytes().end())==ordinary,
             "Ordinary or invalid-prefix data was changed/classified as an attachment");
     }
     const auto raw=envelope("raw.bin",Bytes{0,1,0});
-    const auto literal=receive(raw,false,false,1024*1024,true);
+    const auto literal=receive(raw,false,1024*1024,true);
     check(!literal->is_attachment()&&Bytes(literal->bytes().begin(),literal->bytes().end())==raw,"Raw wire-vector source interpretation changed");
     constexpr std::uint64_t quota=32768;
     const auto payload=Bytes(quota,'x');
     const auto maximum=envelope(std::string(255,'a'),payload);
-    const auto result=receive(maximum,true,true,quota);
+    const auto result=receive(maximum,true,quota);
     check(result->is_attachment()&&result->size()==quota,"Bounded prefix reduced the accepted content quota");
-    receive(envelope("file.bin",Bytes(quota+1,'x')),true,false,quota,false,false);
-    receive(Bytes(quota+1,'x'),true,false,quota,false,false);
+    receive(envelope("file.bin",Bytes(quota+1,'x')),false,quota,false,false);
+    receive(Bytes(quota+1,'x'),false,quota,false,false);
     auto invalid=bytes("#ATTACHMENT### ../bad #ATTACHMENT### ");invalid.resize(quota+1,'x');
-    receive(invalid,true,true,quota,false,false);
+    receive(invalid,true,quota,false,false);
     const auto path=std::filesystem::temp_directory_path()/("datapump-fast-envelope-"+
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
     struct Cleanup {std::filesystem::path path;~Cleanup(){std::error_code error;std::filesystem::remove(path,error);}} cleanup{path};

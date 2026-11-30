@@ -5,7 +5,6 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/simulation.hpp"
-#include "fast/ssb_receiver.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -46,10 +45,30 @@ Profile short_profile() {
         (!p.acoustic_ofdm||p.ofdm_training_blocks<=16)&&p.interleave_depth>=1&&p.interleave_depth<=16,
         "short acoustic regression no longer uses the separate short-frame profile");
     require(p.sample_rate==48000,"short acoustic fixture changed its sample rate");
-    require(estimate_transmission(p,true,0).seconds>=10.,
-        "automatic short acoustic preset omitted its ten-second minimum airtime");
-    if(reference_snr_db>=-6)require(estimate_transmission(p,true,60).seconds<=10.5,
-        "clean short acoustic preset lost its small-message airtime target");
+    // For single-carrier QAM this public count is symbols; OFDM exposes the
+    // same geometry as complete blocks, each with its prefix.
+    const auto predata_seconds=p.acoustic_ofdm?
+        double(preamble_symbols(p))*(p.ofdm_fft_size+p.ofdm_prefix_samples)/p.sample_rate:
+        double(preamble_symbols(p))/p.symbol_rate;
+    require(predata_seconds>=3.,"short acoustic waveform omitted its three-second pre-data acquisition interval");
+    const auto short_estimate=estimate_transmission(p,true,60);
+    const auto quiet_samples=end_silence_samples(p);
+    const auto active_samples=transmission_samples(p,short_estimate.intervals);
+    const auto predata_samples=p.acoustic_ofdm?
+        static_cast<std::uint64_t>(preamble_symbols(p))*(p.ofdm_fft_size+p.ofdm_prefix_samples):
+        static_cast<std::uint64_t>(std::floor(predata_seconds*p.sample_rate));
+    require(active_samples>predata_samples,
+        "small-message estimate has no positive DATA airtime after its public pre-data training");
+    const auto data_samples=active_samples-predata_samples;
+    const auto component_samples=predata_samples+data_samples+quiet_samples;
+    require(component_samples==short_estimate.samples&&short_estimate.samples==active_samples+quiet_samples,
+        "small-message estimate differs from actual pre-data, positive DATA, and scored-quiet samples");
+    if(reference_snr_db>=-6) {
+        const auto upper_seconds=p.acoustic_ofdm?14.:
+            (reference_snr_db==-6||reference_snr_db==-3?16.:0.);
+        if(upper_seconds>0.)require(short_estimate.seconds<=upper_seconds,
+            "clean short acoustic small-message estimate exceeded its format-specific airtime ceiling");
+    }
     return p;
 }
 
@@ -122,9 +141,8 @@ struct Fixture {
         if(attachment)require(prepared.encoded.size()>target_source_bytes,
             "short acoustic target fixture stopped exercising an incompressible 2.5 KiB file");
         estimate=estimate_transmission(profile,encrypted,prepared.encoded.size());
-        // Automatic short selection now prioritizes the first small message
-        // and a ten-second floor; the superseded 2.5 KiB/12-second bulk heuristic
-        // does not constrain larger files. Check exact emitted geometry below.
+        // The clipboard airtime target covers small sources. Check the exact
+        // emitted geometry below for the longer attachment fixture.
         auto encoder=fast::testing::deterministic_encoder(profile,key,byte_source(prepared.encoded),
             0x73686f7274617564ULL,SourceEncoding::xz);
         Transmitter tx(profile,[&](std::span<std::uint8_t> bits) {
@@ -180,50 +198,6 @@ std::vector<float> channel_signal(const Fixture& fixture,double ppm) {
     return resample(input,ppm);
 }
 
-void receiver_diagnostics(const char* label,const Receiver& receiver,std::size_t supplied_samples,
-    std::size_t signal_samples) {
-    const auto* ssb=fast::detail::ReceiverDiagnostics::ssb(receiver);
-    if(!ssb)return;
-    const auto& q=ssb->quiet_progress();const auto& model=ssb->model_progress();
-    const auto numerical=ssb->numerical_worker_progress();
-    const auto& workers=ssb->acquisition_worker_progress();
-    std::cerr<<label<<" supplied_samples="<<supplied_samples<<" signal_samples="<<signal_samples
-        <<" consumed_samples="<<ssb->consumed_input_samples()<<" intervals="<<receiver.progress().intervals
-        <<" erased_intervals="<<receiver.progress().erased_intervals
-        <<" local_selected="<<(model.selected?int(*model.selected):-1)<<" local_taps="<<model.local_taps
-        <<" local_first_delay="<<model.local_first_delay_ticks.value_or(0.)
-        <<" acquired_clock_ppm="<<model.acquired_clock_ratio_error.value_or(0.)*1e6
-        <<" local_admission_nmse="<<model.local_admission_nmse.value_or(-1.)
-        <<" local_prospective_nmse="<<model.local_prospective_nmse.value_or(-1.)
-        <<" longest_quiet_ticks="<<q.longest_quiet_ticks
-        <<" quiet_eligible_after="<<q.quiet_eligible_after_tick.value_or(0)
-        <<" absent_units="<<q.absent.units<<" present_units="<<q.present.units
-        <<" no_detection_units="<<q.no_detection.units<<" unscored_units="<<q.unscored.units
-        <<" unscored_payloads="<<q.unscored_payload_intervals
-        <<" joint_tests="<<q.joint_marker_tests<<" joint_nulls="<<q.joint_marker_nulls
-        <<" last_marker_T="<<q.last_joint_marker_fraction<<" last_marker_q="<<q.last_joint_noise_reference
-        <<" last_marker_Z="<<q.last_joint_normalized_excess
-        <<" low_power_units="<<q.low_power_calibrated_units<<" low_power_vetoes="<<q.low_power_coherent_veto_units
-        <<" low_power_ceiling="<<q.low_power_ceiling.value_or(-1.)
-        <<" public_timing_tests="<<q.public_timing_tests<<" public_timing_updates="<<q.public_timing_updates
-        <<" public_rate_updates="<<q.public_rate_updates
-        <<" public_clock_ppm="<<q.latest_public_clock_ratio.value_or(0.)*1e6
-        <<" timing_family_tests="<<q.timing_family_tests<<" timing_family_blocks="<<q.timing_family_blocks
-        <<" timing_family_unscored="<<q.timing_family_unscored
-        <<" worker_budget="<<workers.worker_budget<<" numerical_budget="<<numerical.worker_budget
-        <<" numerical_helpers="<<numerical.started_helpers<<" numerical_reserved="<<numerical.reserved_bytes
-        <<" numerical_shared="<<numerical.shared_reservation_bytes
-        <<" numerical_lane_scratch="<<numerical.per_lane_scratch_bytes
-        <<" workspace="<<receiver.workspace_bytes();
-    const auto range=[&](const char* name,const std::optional<fast::detail::SsbCenterRange>& value) {
-        std::cerr<<' '<<name<<'=';
-        if(value)std::cerr<<'['<<value->first<<','<<value->past_last<<')';else std::cerr<<"none";
-    };
-    range("quiet_run",q.current_quiet_run);range("last_predictive_payload",q.last_predictive_payload);
-    range("last_absent",q.absent.last);range("last_present",q.present.last);
-    std::cerr<<'\n';
-}
-
 void sampled_completion(const char* label,bool encrypted,bool attachment,bool short_text,
                         double ppm,std::uint32_t seed) {
     const Fixture f(encrypted,attachment,short_text);
@@ -231,8 +205,6 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
     StreamDecoder decoder(f.profile,f.key,memory_quota,SourceEncoding::xz);
     std::uint64_t intervals=0,hard_errors=0,unknown_bits=0;
     const auto weak_case=reference_snr_db==-10||reference_snr_db==-13||reference_snr_db==-16;
-    const auto modeled_fit=!f.profile.acoustic_ofdm&&f.profile.constellation<=16&&
-        f.profile.symbol_rate>=180&&f.profile.symbol_rate<=2500;
     const auto receive=[&](std::span<const float> soft,bool feedback) {
         require(++intervals<=f.estimate.intervals,"short acoustic receiver invented tail intervals");
         for(std::size_t i=0;i<soft.size();++i) {
@@ -252,7 +224,6 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
         const auto count=std::min(chunk.size(),signal.size()-at);
         for(std::size_t i=0;i<count;++i)chunk[i]=signal[at+i]+gaussian(random);
         receiver.push(std::span<const float>(chunk).first(count));at+=count;
-        if(receiver.progress().physical_complete)receiver_diagnostics(label,receiver,at,signal.size());
         require(!receiver.progress().physical_complete,
             std::string(label)+": continuing signal was classified complete");
         require(!decoder.snapshot().complete&&!decoder.result()&&!decoder.snapshot().source_bytes,
@@ -300,7 +271,6 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
         <<" hard_errors="<<hard_errors<<" unknown_bits="<<unknown_bits<<" changed_bits="<<state.ldpc_changed_bits<<" failed_frames="<<state.ldpc_failed_frames
         <<" receiver_workspace_bytes="<<receiver.workspace_bytes()
         <<" status="<<state.status<<'\n';
-    if(modeled_fit)receiver_diagnostics(label,receiver,signal.size()+end_silence_samples(f.profile),signal.size());
     require(receiver.progress().physical_complete&&state.physical_end&&state.complete&&result,
         std::string(label)+": noisy short acoustic source did not complete exactly");
     require(result->size()==f.source.size()&&state.source_bytes==f.source.size()&&
@@ -320,32 +290,13 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
     else require(state.ldpc_changed_bits>0&&
         state.ldpc_frames==state.coding_cycles*f.profile.interleave_depth,
         "short acoustic LDPC correction lost its frame or changed-bit evidence");
-    // Canonical modeled acquisition also covers the clean 920-baud default;
-    // its workspace is not limited to the older below-800-baud weak fixtures.
-    // The native pool additionally owns charged helper stacks. Keep the same
-    // DSP bound and account for that actual admitted reservation separately.
-    std::size_t numerical_reserved=0;
-    if(const auto* ssb=fast::detail::ReceiverDiagnostics::ssb(receiver)) {
-        const auto numerical=ssb->numerical_worker_progress();
-        const auto& workers=ssb->acquisition_worker_progress();
-        require(numerical.worker_budget>=1&&numerical.worker_budget<=workers.worker_budget&&
-            numerical.started_helpers<numerical.worker_budget,
-            "short acoustic numerical pool exceeded its resolved receiver worker budget");
-        numerical_reserved=numerical.reserved_bytes;
-        require(numerical_reserved<=receiver.workspace_bytes(),
-            "short acoustic pool reservation was omitted from complete receiver workspace");
-    }
     if(receiver.backend_name()!="standard-fast") {
-        const auto workspace_limit=modeled_fit?std::size_t{64*1024*1024}:std::size_t{8*1024*1024};
-        require(datapump::testing::benchmark_below(receiver.workspace_bytes()-numerical_reserved,workspace_limit,
-            "test_fast_acoustic_short.receiver_non_pool_workspace_bytes","workspace_bytes"),
+        require(datapump::testing::benchmark_below(receiver.workspace_bytes(),std::size_t{8*1024*1024},
+            "test_fast_acoustic_short.receiver_workspace_bytes","workspace_bytes"),
             "short acoustic receiver exceeded its profile-specific bounded workspace");
     }
-    // Standard coherent quiet owns a separately admitted lazy curve cache and
-    // native worker stacks, absent from the SSB-only reservation above. Its
-    // high-water report cannot use that older fixed non-pool cap. The existing
-    // tail/finish checks cover terminal retention only, not the full-stream RAM
-    // bound enforced by its geometry, cache admission and worker contracts.
+    // Standard coherent quiet owns its lazy curve cache and native worker
+    // stacks; the public high-water report covers the total retained workspace.
 }
 
 void incomplete_controls() {
