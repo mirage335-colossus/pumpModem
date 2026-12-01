@@ -40,7 +40,7 @@ This is not a physical-device timing qualification.
 
 Files selected with the ordinary browser picker stay local. Imports and explicit
 exports have a 256 MiB bound, matching the pipe interface and admitting normal
-128 MiB keyfiles. Browser memory limits may reject a large operation; low-memory
+16 MiB keyfiles. Browser memory limits may reject a large operation; low-memory
 phones are not qualified by this bound. Export buffers, Wasm memory and a Blob can
 coexist. A successful Blob download is described as **Download offered**, because
 the browser does not prove persistent storage completion. Files/keys are not

@@ -211,7 +211,7 @@ void test_production_keyfile() {
     const auto generated=create_keyfile(path,std::nullopt,fixture_keyfile::generation());
     check(generated.audio_used && generated.warning.empty(),"production keyfile lost audio provenance");
     check(std::chrono::steady_clock::now()-started>=std::chrono::seconds(1),"keyfile entropy collections were not separated by one second");
-    check(std::filesystem::file_size(path) == keyfile_header_bytes + 233, "production v4 header/entry dimensions changed");
+    check(std::filesystem::file_size(path) == 16ULL * 1024 * 1024 + 233, "wrong size for a new production v4 keyfile");
     std::ifstream input(path,std::ios::binary);std::array<char,8> magic{};input.read(magic.data(),magic.size());
     check(std::string_view(magic.data(),magic.size())=="DPMKEY04","production still writes an AES-only legacy keyfile");
     const auto first = load_keyfile(path).mac(bytes("production round trip"));

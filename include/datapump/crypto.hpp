@@ -87,7 +87,7 @@ private:
     const ConfidentialityMaterial* confidentiality_ = nullptr;
 };
 
-inline constexpr std::uint64_t keyfile_header_bytes = 128ULL * 1024 * 1024;
+inline constexpr std::uint64_t keyfile_header_bytes = 16ULL * 1024 * 1024;
 inline constexpr std::uint64_t minimum_keyfile_pad_bytes = 1024ULL * 1024 * 1024 + 1;
 
 // A fresh physical-audio provider streams selected mono samples at provider
@@ -133,7 +133,7 @@ Crypto load_keyfile(const std::filesystem::path& path,
 
 struct KeyEntry { std::string name; Crypto key; };
 // Version 4 stores independently derived cipher roots in an authenticated
-// cascade behind the 128 MiB random header. Older formats are rejected.
+// cascade behind the 16 MiB random header. Older formats are rejected.
 // No plaintext key export is exposed.
 [[nodiscard]] KeyfileGenerationResult create_keyring(const std::filesystem::path& path, const std::vector<std::string>& names,
                     const std::optional<std::filesystem::path>& pad = std::nullopt,

@@ -14,7 +14,7 @@ default unpadded fixture uses a 4,096-byte `0x5a` header, entry name `Fixture`,
 Serpent root bytes 128–191, AES root bytes 0–63, and nonce bytes 0–11. Pass
 `--write-fixture PATH` to exclusively create that complete synthetic keyring;
 the ordinary production loader rejects its reduced test-only header policy.
-`--header-bytes 134217728` can instead produce a production-sized synthetic
+`--header-bytes 16777216` can instead produce a production-sized synthetic
 header without storing the full header in memory.
 
 The same JSON includes a separately generated padded fixture with 4,097

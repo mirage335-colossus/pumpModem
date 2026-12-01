@@ -158,8 +158,8 @@ def cbc_vector(sroot=SROOT, aroot=AROOT):
 
 
 def keyring(header_bytes, output, *, patterned=False, pad=b"", pad_output=None):
-    if header_bytes <= 0 or header_bytes > 128 * 1024 * 1024:
-        raise ValueError("header must be in 1..128 MiB")
+    if header_bytes <= 0 or header_bytes > 16 * 1024 * 1024:
+        raise ValueError("header must contain 1 byte to 16 MiB")
     plain = struct.pack(">H", len(NAME)) + NAME + SROOT + AROOT
     prefix = (b"DPMKEY04" + struct.pack(">QQ", header_bytes, len(pad)) + bytes([2 | bool(pad), 0, 0, 0])
               + struct.pack(">I", 1) + NONCE + struct.pack(">I", len(plain)))

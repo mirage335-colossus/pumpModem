@@ -469,7 +469,8 @@ class FastCLI(unittest.TestCase):
                       "--output", self.directory / "utf8-too-large.wav", ok=False)
 
     def test_streamed_encrypted_wav_and_explicit_save(self):
-        self.assertGreaterEqual(self.key.stat().st_size, 128 * 1024 * 1024)
+        # The Fast and Other entries and fixed framing add 365 bytes.
+        self.assertEqual(self.key.stat().st_size, 16 * 1024 * 1024 + 365)
         self.assertEqual(self.tx["source_bytes"], len(SOURCE_BYTES))
         self.assertFalse(self.tx["complete"])
         self.assertTrue(self.tx["encrypted"])

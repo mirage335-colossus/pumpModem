@@ -171,7 +171,9 @@ lengths, flags, entry count, a random 12-byte nonce, and payload length. Each
 plaintext entry is a big-endian 16-bit name length, 1–64 printable UTF-8 name
 bytes, and the 64-byte Serpent and AES roots. The prefix is followed by the
 random header, ciphertext, a 16-byte AES-GCM tag, and a 32-byte Serpent HMAC.
-The optional pad must contain at least 1,073,741,825 bytes.
+Production keyfiles require a 16 MiB random header. A file containing one
+`Default` entry occupies 16,777,449 bytes. The optional pad must contain at
+least 1,073,741,825 bytes.
 
 Even-indexed header and pad bytes feed the Serpent wrapping derivation;
 odd-indexed bytes feed the AES derivation, with pad lengths framed in both.
@@ -182,11 +184,11 @@ ciphertext including the GCM tag; the loader verifies that tag before opening
 either cipher layer or releasing key entries.
 
 Production creation uses exclusive file creation, owner-only permissions and
-bounded working storage. The 128 MiB random header and optional pad must not be
-represented as guarantees of secure deletion or resistance to someone holding
-the complete keyfile. Secret buffers are cleansed where practical, but process
-memory, swap, crash dumps, caller-owned buffers, audio providers, operating
-systems and hardware remain outside that guarantee.
+bounded working storage. The random header and optional pad spread the
+wrapping-key dependency across their full lengths. Secure deletion depends on
+storage behavior and surviving copies. Secret buffers are cleansed where
+practical, with limits including process memory, swap, crash dumps,
+caller-owned buffers, audio providers, operating systems and hardware.
 
 ## Security limits and references
 
