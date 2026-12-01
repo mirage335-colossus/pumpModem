@@ -82,7 +82,9 @@ std::span<const SpreadPreset> spread_presets();
 SpreadPreset parse_spread_preset(std::string_view name);
 inline constexpr SpreadPreset fast_hf_common_spread{"ft8-disturbed","HF common 1Hz 2ms",2.,1.,false,
     SpreadPreset::DopplerLaw::gaussian_rays};
+inline constexpr SpreadPreset fast_room_echo{"room-echo","Room echo 0Hz 20ms",20.,0.,false};
 inline SpreadPreset parse_fast_spread_preset(std::string_view id) {
+    if(id==fast_room_echo.id)return fast_room_echo;
     return id==fast_hf_common_spread.id?fast_hf_common_spread:parse_spread_preset(id);
 }
 struct LinkBudget {

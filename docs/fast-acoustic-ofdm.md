@@ -14,9 +14,17 @@ held-out verification bins. The unique marker uses the configured full
 verification bank after acquisition. The final refresh position carries a
 distinct legal-symbol terminator, followed by scored physical absence.
 
-The nominal acoustic geometry is 16-QAM, LDPC 3/4, depth eight, N32768/P4096,
-pilot stride sixteen, 500–18,000 Hz and amplitude 0.40. The GUI starts in
-**Left mono**. The 11,947 active tones contain 747
+The current waveform repeats the first training block and copies the end of
+each OFDM block into its cyclic prefix. These copies and the fixed public
+reference symbols are part of the measured waveform. A requirement for
+fresh ciphertext at every waveform position would require a new acquisition
+and equalization design, with separate room and completion measurements.
+
+The original nominal acoustic geometry is 16-QAM, LDPC 3/4, depth eight,
+N32768/P4096, pilot stride sixteen, 500–18,000 Hz and amplitude 0.40.
+The measured-room bulk default uses 4-QAM at depth four, stereo playback
+and 70% TX volume. The original geometry's
+11,947 active tones contain 747
 pilots and 11,200 data tones. The prior wire format measured 38.80 kbit/s of
 public source capacity with twelve data blocks and a refresh per steady cycle.
 The present line coding changes cycle airtime. The previous 64-QAM preset
@@ -26,10 +34,22 @@ records that evidence and the more conservative default. Explicit 64-QAM and
 stereo output remain available. Both peers must select the same QAM setting.
 The waveform's startup and final silence remain significant for small files.
 
-## Strong-signal Auto
+## Measured-room and strong-signal Auto
 
-Ordinary **Speakers/microphone** Auto uses rate-8/9 LDPC at a declared 20 dB
-or higher in the 17.5 kHz reference band within the nominal crystal envelope.
+The room bulk profile estimates 16.75 kbit/s of steady encoded payload.
+Its 85.33 ms prefix protects the useful FFT window from stationary echo.
+For the **Room echo 0Hz 20ms** declaration, the receiver backs up half a
+prefix from the strongest training arrival. If the path-delay span is `D`,
+the FFT start is valid from `latest arrival − prefix` through `earliest
+arrival`. Centering leaves at least `prefix / 2 − D` on each side, regardless
+of which path is strongest. The admitted 40 ms after margin leaves 2.67 ms
+for timing and filter support. This bound describes window placement.
+Spectral nulls and changing paths still affect decoding.
+[Room validation](validation.md#fast-acoustic-room-presets).
+
+Outside the measured-room choice, **Speakers/microphone** Auto uses rate-8/9
+LDPC at a declared 20 dB or higher in the 17.5 kHz reference band within the
+nominal crystal envelope.
 It keeps the 16-QAM constellation, FFT, prefix, pilots and interleave depth.
 The margin-adjusted envelope is 100 ppm relative audio clock and 0.5°/√s
 common phase diffusion, with zero separate RF offset or diffusion and zero

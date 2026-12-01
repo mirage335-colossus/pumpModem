@@ -122,20 +122,26 @@ class FastCLI(unittest.TestCase):
         self.run_pump("fast-info", "--right-mono", "--stereo", ok=False)
 
     def test_short_acoustic_profile_is_separate(self):
-        options = ("--expected-snr", "0", "--estimate-bytes", "2560")
-        existing = json.loads(self.run_pump("fast-info", "--profile", "acoustic", *options).stdout)
-        short = json.loads(self.run_pump("fast-info", "--profile", "acoustic-short", *options).stdout)
+        # A representative 63-byte text encoded to 116 bytes in the room tests.
+        options = (*self.key_options, "--estimate-bytes", "116")
+        bulk = json.loads(self.run_pump("fast-info", "--profile", "acoustic", "--expected-snr", "25", *options).stdout)
+        short = json.loads(self.run_pump("fast-info", "--profile", "acoustic-short", "--expected-snr", "22", *options).stdout)
         self.assertEqual(short["profile"], "acoustic-short")
         self.assertEqual(short["format"], "capacity")
         self.assertEqual(short["waveform"], "ofdm")
-        self.assertEqual(short["expected_snr_db"], 0)
+        self.assertEqual(short["expected_snr_db"], 22)
         self.assertTrue(short["snr_preset_unmodified"])
         self.assertGreaterEqual(short["ofdm_training_blocks"], 6)
         self.assertLessEqual(short["ofdm_training_blocks"], 16)
+        self.assertEqual(short["ldpc_frame_bits"], 1944)
         self.assertGreaterEqual(short["estimated_seconds"], 10)
-        self.assertLess(short["estimated_seconds"], existing["estimated_seconds"])
-        self.assertEqual(existing["ldpc_blocks_per_cycle"], 1)
-        self.assertNotIn("ldpc_frame_bits", existing)
+        self.assertLess(short["estimated_seconds"], 13)
+        self.assertEqual(bulk["profile"], "acoustic")
+        self.assertEqual(bulk["waveform"], "ofdm")
+        self.assertEqual(bulk["expected_snr_db"], 25)
+        self.assertTrue(bulk["snr_preset_unmodified"])
+        self.assertNotIn("ldpc_frame_bits", bulk)
+        self.assertLess(short["estimated_seconds"], bulk["estimated_seconds"])
         for rate, systematic_bits in (("1/2", 7200), ("2/3", 10800), ("3/4", 11880)):
             report = json.loads(self.run_pump("fast-info", "--profile", "acoustic-short", "--code-rate", rate).stdout)
             parity = report["rs_parity_bytes"]
@@ -275,9 +281,10 @@ class FastCLI(unittest.TestCase):
 
     def test_expected_snr_presets_and_overrides(self):
         for profile, supported_snr, reference in (("wire", 25, 18000), ("acoustic", 0, 17500),
-                                                   ("acoustic", 30, 17500), ("acoustic-short", 30, 17500),
-                                                   ("ssb", 0, 2400), ("fm", 0, 2400)):
-            with self.subTest(profile=profile):
+                                                   ("acoustic", 30, 17500), ("acoustic-short", 0, 17500),
+                                                   ("acoustic-short", 30, 17500), ("ssb", 0, 2400),
+                                                   ("fm", 3, 2400)):
+            with self.subTest(profile=profile, snr=supported_snr):
                 args = ("--profile", profile, "--expected-snr", supported_snr)
                 info = json.loads(self.run_pump("fast-info", *args).stdout)
                 self.assertEqual(info["expected_snr_db"], supported_snr)
@@ -290,6 +297,8 @@ class FastCLI(unittest.TestCase):
                 manual = json.loads(self.run_pump("fast-info", "--qam", "4", *args).stdout)
                 self.assertEqual(manual["constellation"], 4)
                 self.assertEqual(manual["symbol_rate"], info["symbol_rate"])
+        fm_zero = self.run_pump("fast-info", "--profile", "fm", "--expected-snr", "0", ok=False)
+        self.assertIn(b"No qualified complete-receiver Auto preset", fm_zero.stderr)
         for args in (("--expected-snr", "20", "--qam", "4194304"),
                      ("--profile", "acoustic", "--expected-snr", "-27"),
                      ("--profile", "ssb", "--expected-snr", "-20"),
@@ -332,7 +341,11 @@ class FastCLI(unittest.TestCase):
             info = json.loads(self.run_pump("fast-info", *options, *keys,
                                           "--estimate-bytes", len(payload)).stdout)
             self.assertEqual(info["format"], "capacity")
-            self.assertEqual(info["cycle_intervals"], 146)
+            # 16384-QAM uses 14-bit labels. Each 2048-bit interval fits nine
+            # full blocks of sixteen labels with two reserved anchor labels
+            # per block. The final two labels cannot hold a three-label anchor.
+            useful_bits = 9 * 14 * 14
+            self.assertEqual(info["cycle_intervals"], math.ceil(4 * 64_800 / useful_bits))
             self.assertEqual(info["ldpc_blocks_per_cycle"], 4)
             self.assertLess(info["rs_parity_data_ratio"], .0031)
             self.assertGreaterEqual(info["rs_parity_data_ratio"], .003)

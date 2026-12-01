@@ -155,6 +155,15 @@ std::size_t additional_training_blocks(const Profile& p) {
 }
 
 bool enabled(const Profile& p){return p.acoustic_ofdm;}
+double stationary_room_delay_limit_ms(const Profile& p) noexcept {
+    // Keep the complete-waveform stationary echo envelope tied to the
+    // exercised bulk room geometry. Half the prefix covers either side of
+    // a strongest arrival, with the remaining 2.67 ms for timing and filters.
+    return p.channel==Channel::acoustic&&p.acoustic_ofdm&&p.ofdm_fft_size==32768&&
+        p.ofdm_prefix_samples==4096&&p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.&&
+        p.ofdm_pilot_stride==16&&p.constellation==4&&p.ldpc_frame_bits==64800&&
+        p.interleave_depth==4&&p.code_rate==CodeRate::three_quarters?40.:0.;
+}
 std::uint64_t transmission_samples(const Profile& p,std::size_t intervals) {
     validate(p);Geometry g(p);if(!intervals)return 0;
     if(intervals%g.cycle_intervals)throw Error("Acoustic OFDM requires complete fixed coding cycles");
@@ -268,15 +277,27 @@ struct Transmitter::Impl {
 
 struct Receiver::Impl {
     Profile p;Geometry g;IntervalSink sink;SymbolObserver observer,input_observer;DiagnosticObserver diagnostic;ModemProgress state;
-    std::vector<float> pcm,cycle_soft,pending_soft;std::uint64_t first=0,received=0,next_search=0,block=0;
+    const bool center_room_echo_window;
+    std::vector<float> pcm,cycle_soft;std::uint64_t first=0,received=0,next_search=0,block=0;
+    std::array<float,physical_interval_bits> first_pending_interval{};
+    std::size_t pending_intervals=0;
     std::vector<C> reference_fft,channel;std::vector<double> variance;
-    std::vector<std::size_t> signature;
+    std::vector<std::size_t> signature,terminal_candidates,terminal_signature;
     bool eof=false,pending=false,locked=false,refresh=false,terminal_seen=false;
     double candidate=0,next_window=0,period=1,quiet_seconds=0,reference_energy=0;
     std::size_t block_in_cycle=0,soft_count=0;
-    Impl(Profile config,IntervalSink target,SymbolObserver cb,SymbolObserver input,DiagnosticObserver diag):p(checked(config)),g(p),sink(std::move(target)),observer(std::move(cb)),input_observer(std::move(input)),diagnostic(std::move(diag)),
-        cycle_soft(g.cycle_bits),reference_fft(2*g.n),channel(g.n),variance(g.n,1) {
+    Impl(Profile config,IntervalSink target,SymbolObserver cb,SymbolObserver input,
+         DiagnosticObserver diag,bool center)
+        :p(checked(config)),g(p),sink(std::move(target)),observer(std::move(cb)),
+         input_observer(std::move(input)),diagnostic(std::move(diag)),center_room_echo_window(center),
+         cycle_soft(g.cycle_bits),reference_fft(2*g.n),channel(g.n),variance(g.n,1) {
         validate(p);if(!sink)throw Error("Missing acoustic OFDM sink");
+        if(p.frame_marker==FrameMarker::short_word&&
+           (p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)) {
+            terminal_candidates.reserve(g.active.size()-g.track.size());
+            for(const auto bin:g.active)
+                if(!std::binary_search(g.track.begin(),g.track.end(),bin))terminal_candidates.push_back(bin);
+        }
         block=p.ofdm_training_blocks;
         std::vector<C> ref(g.n);
         for(auto k:g.active){ref[k]=known(p,k,0);ref[g.n-k]=std::conj(ref[k]);}
@@ -341,8 +362,8 @@ struct Receiver::Impl {
             // Capture may begin within the first cyclic prefix. Do not reject
             // a complete training body merely because its optional precursor
             // allowance precedes the first available sample.
-            candidate=std::max(static_cast<double>(first),
-                static_cast<double>(start+offset)-std::min(48.,g.cp*.1));
+            const auto advance=center_room_echo_window?g.cp*.5:std::min(48.,g.cp*.1);
+            candidate=std::max(static_cast<double>(first),static_cast<double>(start+offset)-advance);
             pending=true;
         }
         next_search+=g.n/2;
@@ -372,6 +393,13 @@ struct Receiver::Impl {
         const auto count=p.frame_marker==FrameMarker::short_word?signature_tones:order.size();
         order.resize(count);return order;
     }
+    void select_tracking_signatures() {
+        signature=strongest(g.verify);
+        // Terminal blocks carry a known symbol even on DATA tones. Select
+        // the strongest held-out tones before observing a terminal, leaving
+        // every timing and gain fit pilot outside the verification bank.
+        if(!terminal_candidates.empty())terminal_signature=strongest(terminal_candidates);
+    }
     bool verify(const std::vector<C>& observed,std::uint64_t ordinal,std::span<const std::size_t> bins,C gain=1.,double delay=0,unsigned max_errors=signature_errors,bool terminal=false) const {
         unsigned errors=0;double signal=0,residual=0;
         for(auto k:bins) {
@@ -395,6 +423,16 @@ struct Receiver::Impl {
             estimated_noise+=variance[k]*reference_power;
         }
         return active_energy<=4*estimated_noise;
+    }
+    void commit_pending_intervals() {
+        if(!pending_intervals)return;
+        if(std::ranges::none_of(first_pending_interval,[](float v){return v!=0;}))++state.erased_intervals;
+        sink(first_pending_interval);++state.intervals;
+        static constexpr std::array<float,physical_interval_bits> erased{};
+        for(std::size_t i=1;i<pending_intervals;++i) {
+            sink(erased);++state.intervals;++state.erased_intervals;
+        }
+        pending_intervals=0;
     }
     void acquire() {
         auto a=spectrum(candidate,1.),b=spectrum(candidate+g.length,1.);
@@ -468,7 +506,7 @@ struct Receiver::Impl {
         if(std::abs(common)<=.1||std::abs(common)>=10||
             !verify(verification,p.ofdm_training_blocks-1,check,common,final_delay,
                 scaled_marker_errors(check.size(),signature_errors))){pending=false;return;}
-        signature=strongest(g.verify);locked=true;pending=false;state.acquired=true;
+        select_tracking_signatures();locked=true;pending=false;state.acquired=true;
         next_window=candidate+p.ofdm_training_blocks*g.length*period+final_delay*.8;
         state.clock_error_ppm=(period-1)*1e6;state.symbols=fast::preamble_symbols(p);
     }
@@ -498,11 +536,16 @@ struct Receiver::Impl {
             const auto fit=delay_fit(cross,g.track,24.);
             terminal_delay=fit.first;
             terminal_gain=terminal_normalization>1e-30?fit.second/terminal_normalization:C{};
+            const auto& end_signature=terminal_signature.empty()?signature:terminal_signature;
             terminal_marker=std::abs(terminal_gain)>.1&&std::abs(terminal_gain)<10&&
-                verify(y,block,signature,terminal_gain,terminal_delay,
-                    scaled_marker_errors(signature.size(),continuity_errors),true);
+                verify(y,block,end_signature,terminal_gain,terminal_delay,
+                    scaled_marker_errors(end_signature.size(),continuity_errors),true);
         }
         if(terminal_marker) {
+            // The verified terminal establishes the end of the fixed DATA
+            // schedule. A final block with failed pilots can still contribute
+            // erasures to FEC, just as it would before an ordinary refresh.
+            commit_pending_intervals();
             terminal_seen=true;quiet_seconds=0;refresh=false;
             next_window+=terminal_delay*.8;period=std::clamp(period+.03*terminal_delay/g.length,.999,1.001);
             ++block;next_window+=g.length*period;++state.symbols;return;
@@ -512,17 +555,10 @@ struct Receiver::Impl {
             if(quiet_signal(y))quiet_seconds+=g.length*period/p.sample_rate;
             else {terminal_seen=false;quiet_seconds=0;}
             if(terminal_seen&&quiet_seconds>=6) {
-                state.physical_complete=true;pending_soft.clear();return;
+                state.physical_complete=true;pending_intervals=0;return;
             }
         }
-        if(present) {
-            for(std::size_t i=0;i<pending_soft.size();i+=physical_interval_bits) {
-                auto part=std::span(pending_soft).subspan(i,physical_interval_bits);
-                if(std::none_of(part.begin(),part.end(),[](float v){return v!=0;}))++state.erased_intervals;
-                sink(part);++state.intervals;
-            }
-            pending_soft.clear();
-        }
+        if(present)commit_pending_intervals();
         std::vector<double> pilot_variance;pilot_variance.reserve(g.track.size());
         for(auto k:g.track) {
             const auto expected=channel[k]*known(p,k,block)*common*std::polar(1.,-2*pi*k*delay/g.n);
@@ -537,7 +573,7 @@ struct Receiver::Impl {
                 // Align the prior gain before combining independently phased blocks.
                 for(auto k:g.active)channel[k]=.75*channel[k]*common+
                     .25*y[k]*std::polar(1.,2*pi*k*delay/g.n)/known(p,k,block);
-                signature=strongest(g.verify);
+                select_tracking_signatures();
                 next_window+=delay*.8;period=std::clamp(period+.03*delay/g.length,.999,1.001);
                 state.clock_error_ppm=(period-1)*1e6;
             }
@@ -594,7 +630,15 @@ struct Receiver::Impl {
             if(present) {
                 if(std::none_of(part.begin(),part.end(),[](float v){return v!=0;}))++state.erased_intervals;
                 sink(part);++state.intervals;
-            } else pending_soft.insert(pending_soft.end(),part.begin(),part.end());
+            } else {
+                // At most the first pending interval still contains a prefix
+                // from a previously verified block. Later intervals are zero
+                // until verified presence commits the pending positions.
+                if(!pending_intervals)std::ranges::copy(part,first_pending_interval.begin());
+                if(pending_intervals==std::numeric_limits<std::size_t>::max())
+                    throw Error("Acoustic OFDM pending interval count overflow");
+                ++pending_intervals;
+            }
             ++soft_count;
         }
         if(block_in_cycle==g.blocks){block_in_cycle=0;soft_count=0;refresh=true;std::fill(cycle_soft.begin(),cycle_soft.end(),0);}
@@ -637,10 +681,18 @@ std::size_t Transmitter::read_analytic(std::span<std::complex<float>> out){retur
 bool Transmitter::finished()const{return impl_->done;}
 std::uint64_t Transmitter::samples_generated()const{return impl_->samples;}
 std::size_t Transmitter::workspace_bytes()const{return sizeof(Impl)+impl_->bits.capacity()+impl_->pcm.capacity()*sizeof(float)+impl_->analytic.capacity()*sizeof(std::complex<float>)+impl_->g.n*sizeof(C);}
-Receiver::Receiver(Profile p,IntervalSink s,SymbolObserver o,SymbolObserver i,DiagnosticObserver d):impl_(std::make_unique<Impl>(p,std::move(s),std::move(o),std::move(i),std::move(d))){}
+Receiver::Receiver(Profile p,IntervalSink s,SymbolObserver o,SymbolObserver i,
+                   DiagnosticObserver d,bool center_room_echo_window)
+    :impl_(std::make_unique<Impl>(p,std::move(s),std::move(o),std::move(i),std::move(d),center_room_echo_window)){}
 Receiver::~Receiver()=default;
 void Receiver::push(std::span<const float> values){impl_->push(values);}
 void Receiver::finish(){impl_->eof=true;}
 const ModemProgress& Receiver::progress()const{return impl_->state;}
-std::size_t Receiver::workspace_bytes()const{return sizeof(Impl)+(impl_->pcm.capacity()+impl_->cycle_soft.capacity()+impl_->pending_soft.capacity())*sizeof(float)+(impl_->reference_fft.capacity()+impl_->channel.capacity())*sizeof(C)+impl_->variance.capacity()*sizeof(double)+6*impl_->g.n*sizeof(C);}
+std::size_t Receiver::workspace_bytes()const {
+    const auto& rx=*impl_;
+    return sizeof(Impl)+(rx.pcm.capacity()+rx.cycle_soft.capacity())*sizeof(float)+
+        (rx.reference_fft.capacity()+rx.channel.capacity()+6*rx.g.n)*sizeof(C)+
+        rx.variance.capacity()*sizeof(double)+
+        (rx.terminal_candidates.capacity()+rx.terminal_signature.capacity())*sizeof(std::size_t);
+}
 }

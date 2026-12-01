@@ -64,7 +64,7 @@ int main() {try {
         const auto nominal=channel==Channel::wire?65.:channel==Channel::acoustic?13.:20.;
         const auto top=channel==Channel::ssb?40.:channel==Channel::acoustic?30.:nominal;
         const auto bottom=nominal-40.;
-        require(default_expected_snr(channel)==(channel==Channel::wire?36.:channel==Channel::acoustic?3.:20.),
+        require(default_expected_snr(channel)==(channel==Channel::wire?36.:channel==Channel::acoustic?25.:20.),
             "Default expected SNR changed");
         require(std::find(options.begin(),options.end(),default_expected_snr(channel))!=options.end(),
             "Default expected SNR missing from options");
@@ -95,10 +95,12 @@ int main() {try {
             const auto actual=estimate_transmission(p,false,50000000).source_bps;
             if(channel==Channel::ssb)
                 require(p.ldpc_frame_bits==(snr>=nominal&&snr<30.?16200U:64800U),"SSB SNR preset selected the wrong frame size");
-            // The resilient SSB standard and modeled long-frame settings
-            // have distinct overhead. Verify monotonicity within the family.
+            // The room point is independently chosen for measured echo
+            // tolerance. The SSB and FM transitions also change families.
+            // Check monotonicity across comparable selections.
             require(actual<=previous+1e-7,"lower SNR increased bulk throughput within the preset family");
-            previous=(channel==Channel::ssb&&snr==nominal)||(channel==Channel::fm&&snr==3.)?
+            previous=(channel==Channel::ssb&&snr==nominal)||(channel==Channel::fm&&snr==3.)||
+                (channel==Channel::acoustic&&snr==default_expected_snr(channel))?
                 std::numeric_limits<double>::infinity():actual;
             const auto shannon=preset.reference_bandwidth_hz*std::log2(1+std::pow(10.,snr/10.));
             require(actual<shannon,"preset exceeds reference-band Gaussian capacity");
@@ -153,7 +155,7 @@ int main() {try {
     validate_fast_cn0(floor_fsk,fsk_floor);
     auto short_fsk=capacity_profile(Channel::acoustic_short);
     apply_fsk_mode(short_fsk,fsk_modes().front().id);
-    rejects([&]{validate_fast_expected_snr(short_fsk,default_expected_snr(Channel::acoustic_short));});
+    rejects([&]{validate_fast_expected_snr(short_fsk,-6.);});
     validate_fast_expected_snr(short_fsk,0.);
     auto ofdm_lock=resolve_snr_preset(Channel::acoustic,3.).profile;
     const auto first_bin=std::ceil(ofdm_lock.ofdm_low_hz*ofdm_lock.ofdm_fft_size/ofdm_lock.sample_rate);
@@ -197,7 +199,16 @@ int main() {try {
     rejects([&]{validate(unsupported_ssb);});
     require(parse_channel("acoustic-short")==Channel::acoustic_short&&
         channel_name(Channel::acoustic_short)=="acoustic-short", "short profile name is not canonical");
-    require(default_expected_snr(Channel::acoustic_short)==-6,"short profile must default to -6 dB");
+    const auto short_room_snr=default_expected_snr(Channel::acoustic_short);
+    require(short_room_snr==22.,"short profile lost its room SNR");
+    const auto short_room=resolve_snr_preset(Channel::acoustic_short,short_room_snr).profile;
+    require(short_room.acoustic_ofdm&&short_room.constellation==4&&short_room.code_rate==CodeRate::half&&
+        short_room.ldpc_frame_bits==1944&&short_room.interleave_depth==2&&short_room.ofdm_fft_size==4096&&
+        short_room.ofdm_prefix_samples==4096&&short_room.ofdm_high_hz==14000.,
+        "short profile did not select the live-tested room geometry");
+    require(estimate_transmission(short_room,true,116).seconds<13.&&
+        estimate_transmission(short_room,false,116,true).seconds<13.,
+        "short room profile exceeds its authenticated airtime target");
     const auto short_options=expected_snr_options(Channel::acoustic_short);
     require(short_options.front()==30.&&
         std::find(short_options.begin(),short_options.end(),default_expected_snr(Channel::acoustic_short))!=short_options.end(),
@@ -308,7 +319,7 @@ int main() {try {
         "Clean oscillator declarations changed acoustic or nominal SSB geometry");
     clean.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
     const auto clean_wire=resolve_snr_preset(Channel::wire,36.,clean).profile;
-    auto matching_acoustic=resolve_snr_preset(Channel::acoustic,30.,clean).profile;
+    auto matching_acoustic=resolve_snr_preset(Channel::acoustic,20.,clean).profile;
     require(clean_wire.channel==Channel::wire&&clean_wire.acoustic_ofdm&&
             clean_wire.constellation==64&&clean_wire.code_rate==CodeRate::eight_ninths&&
             clean_wire.interleave_depth==8&&clean_wire.ofdm_fft_size==32768&&
@@ -520,8 +531,8 @@ int main() {try {
             for(const double expected:{16.,20.,23.,26.,30.})
                 require(std::ranges::find(options,expected)!=options.end(),"Acoustic SNR menu omitted a strong-signal choice");
             const auto upper=resolve_snr_preset(c,30.,policy).profile;
-            const auto expected_upper=c==Channel::acoustic&&policy==OfdmPolicy::automatic?
-                strong_acoustic:resolve_snr_preset(c,13.,policy).profile;
+            const auto expected_upper=resolve_snr_preset(c,
+                policy==OfdmPolicy::automatic?default_expected_snr(c):13.,policy).profile;
             require(profile_id(upper)==profile_id(expected_upper),"Acoustic Auto selected the wrong upper waveform");
         }
     }
@@ -559,8 +570,10 @@ int main() {try {
             if(effect==2){diffuse.delay_ms=1.;diffuse.doppler_hz=.5;} // HF Typical point.
             if(effect==3)diffuse.selective_slow_depth=.1;
             if(effect==4)diffuse.selective_fast_depth=.1;
-            rejects([&]{validate_waveform_assumptions(qam,diffuse);});
-            rejects([&]{validate_receiver_assumptions(qam,diffuse);});
+            if(channel!=Channel::acoustic||effect!=0) {
+                rejects([&]{validate_waveform_assumptions(qam,diffuse);});
+                rejects([&]{validate_receiver_assumptions(qam,diffuse);});
+            }
             rejects([&]{validate_waveform_assumptions(manual,diffuse);});
             rejects([&]{validate_receiver_assumptions(manual,diffuse);});
             // Delay/Doppler Auto may resolve to a compatible FSK profile once
@@ -570,6 +583,18 @@ int main() {try {
                 rejects([&]{resolve_snr_preset(channel,channel==Channel::acoustic_short?-6.:default_expected_snr(channel),diffuse);});
         }
     }
+    ChannelAssumptions room_echo;
+    room_echo.delay_ms=20.;room_echo.margin=2.;room_echo.baseband_ppm=50.;
+    const auto room_bulk=resolve_snr_preset(Channel::acoustic,25.,room_echo).profile;
+    require(room_bulk.acoustic_ofdm&&room_bulk.constellation==4&&room_bulk.ofdm_prefix_samples==4096&&
+        room_bulk.ofdm_fft_size==32768&&room_bulk.interleave_depth==4&&minimum_preamble_seconds(room_bulk)==40,
+        "stationary room echo did not select the qualified bulk OFDM geometry and training");
+    require(receiver_assumption_bounds(room_bulk,room_echo).admitted.delay_ms==40.,
+        "stationary room echo admission omitted its effective delay bound");
+    room_echo.delay_ms=20.01;
+    rejects([&]{validate_receiver_assumptions(room_bulk,room_echo);});
+    room_echo.delay_ms=20.;room_echo.doppler_hz=.1;
+    rejects([&]{validate_receiver_assumptions(room_bulk,room_echo);});
     auto fixed_ssb_excess=clean;
     fixed_ssb_excess.shift_ppm=1.;
     // This offset remains inside the audio band but exceeds the fixed SSB

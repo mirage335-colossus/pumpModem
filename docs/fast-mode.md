@@ -152,6 +152,59 @@ example. Fast's soft-decoder penalty under diffuse spread remains unmeasured.
 [ECMA-267 EFMPlus specification](https://www.ecma-international.org/wp-content/uploads/ECMA-267_3rd_edition_april_2001.pdf),
 [Fast design bounds](../_appraisal/fastModem-bounds.md#binary-constellation-differential-encoding).
 
+### Nonrepeating waveform feasibility
+
+The stricter [transmitter appraisal](../_appraisal/fastModem-bounds.md#transmitter-compliance-and-equalization)
+requires a matched physical-format change. The operating format still uses
+repeated training and pilots on some paths, deliberate line-code anchors,
+and an acoustic OFDM cyclic prefix. The tested room presets use that format.
+
+A matched DATA mapper would apply the outer AES mask to every physical
+label bit after FEC, differential coding and line coding. The demapper would
+reverse it by flipping the corresponding LLR signs before decoding the line
+code. Zero evidence remains zero. The validated-cycle feedback path would
+regenerate the identical masked labels, and the profile identity would bind
+the new order. Source encryption, the transfer salt, whole-source
+authentication and export policy have their existing responsibilities.
+An ideal-soft native check recovered all 384 test intervals with current
+4-QAM line codes, both differential choices and public and private masks.
+All erased intervals remained erased. Before masking, all 24,576 sampled
+anchors repeated a label. After masking, 6,096 repeated by chance, close to
+the one-quarter coincidence rate for independent four-point labels. The
+existing on-air exact exclusion of the short marker therefore no longer
+follows from the line code in this candidate.
+
+Acquisition, tracking, frame and terminal evidence need independent fresh
+reference positions at the same physical rate and in the same constellation
+as DATA. The receiver must have a bounded way to obtain the opening reference
+context before decoding the transfer salt. In a clock-assisted candidate,
+search only a configured current time window and fit the channel on one
+reference subset while verifying the alignment on a disjoint subset. A
+shared clock supplies a bounded search coordinate. The key and counter
+allocation must also ensure uniqueness across senders and restarts. A
+prearranged reference epoch isolates equalization in feasibility tests but
+does not exercise ordinary acquisition. If known reference pilots are also
+excluded, investigate non-data-aided acquisition and then decision-directed
+tracking. Keep the physical reference context available after a failed source
+bootstrap so any completion claim still uses a verified terminal and
+consecutive scored quiet. Test continuing and faded-resuming DATA, missing
+terminal, idle-noise changes and late capture while keeping fit and
+verification evidence disjoint. [NIST CTR review](https://doi.org/10.6028/NIST.IR.8459).
+
+For continuous single-carrier QAM, a channel fit on a known nonrepeating
+opening can initialize a bounded sparse decision-feedback equalizer. The
+current cable filter's short support and repetition-based acquisition are
+separate from the fit and feedback machinery. Under the existing declared
+spread rule, 40 ms permits at most 12.5 baud in single-carrier QAM, so this
+path would only target high rates when that declaration does not apply.
+For multicarrier transmission, estimate the linear convolution and then
+test overlap equalization or subtract a fresh known boundary tile before
+folding the captured echo tail. Both approaches require tracking sample
+clock and channel change within their chosen observation periods. The
+single-carrier and known-padding literature establishes candidate methods
+with its own channel and waveform assumptions. [Overlapping single-carrier equalization](https://phil-schniter.web.app/pdf/ciss07_single.pdf),
+[Known boundary words and overlap-add](https://doi.org/10.1186/s13638-016-0591-7).
+
 The former OFF-aperture FSK receiver used observation-driven interval
 contraction, a common OFF core and separate delay/clock allowances for DATA
 and quiet. Its replay and wider-clock findings identify how much support is
@@ -266,10 +319,10 @@ Auto permits the qualified acoustic OFDM presets. Force Disable resolves
 an OFDM preset to an admitted single-carrier choice. Modem details shows
 the active waveform family and also offers manual symbol rate, constellation
 and coding controls.
-Channel profile and Expected SNR sit below the diagnostic plots. Cable defaults
-to an expected 36 dB SNR; speakers/microphone defaults to 3 dB and its short
-profile to −6 dB. Switching channel
-profiles reapplies that profile's default SNR and waveform settings.
+Channel profile and Expected SNR sit below the diagnostic plots. The cable
+default is 36 dB. The room presets use 25 dB for Speakers / microphone and
+22 dB for Speakers / mic · short. Switching channel profiles reapplies the
+default SNR and waveform, and retains each profile's playback choices.
 The six receiver-assumption fields appear together in the compact Console row.
 Their drafts are retained independently for each channel profile.
 
@@ -482,7 +535,7 @@ smoke. These outcomes do not qualify the two current catalog modes. See
 validation for the original fixture and limits. See the [validation record](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026)
 and [compatibility research](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
 The known-C/N0 admission screen applies to FSK. The short acoustic coherent
-profile retains its −6 dB setting and the [wireless clipboard latency goal](fast-acoustic-short.md).
+profile retains its −6 dB choice and the [wireless clipboard latency goal](fast-acoustic-short.md).
 
 For the operating coherent quiet search, geometry is checked before receiver
 construction against a 1,024-cell/depth-24 family budget and a 500,000,000

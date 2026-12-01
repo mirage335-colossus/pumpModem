@@ -1,11 +1,15 @@
 # Fast acoustic short transfers
 
-Select **Speakers / mic · short** for speaker/microphone transfers with smaller
-coding blocks. In the CLI, use
-`--profile acoustic-short --expected-snr -6`. This is the initial GUI channel
-profile, with a default expected SNR of −6 dB. Its ordinary clean-channel
-single-carrier preset uses QPSK, rate-2/3 QC LDPC, interleave depth one and
-918.030 baud. The first-source format puts the salt and the first source area
+Select **Speakers / mic · short** for short messages over speakers and a
+microphone. The initial GUI uses 22 dB Expected SNR, stereo output and 50%
+TX volume. Its OFDM preset uses 4-QAM, half-rate 1,944-bit LDPC at depth two,
+FFT 4096, an 85.33 ms cyclic prefix, and a 500–14,000 Hz band. Its estimated
+airtime for a 63-byte example with 116 encoded bytes is 11.27 seconds with
+either a private MAC or an AMATEUR signature. The same preset can be selected
+with `--profile acoustic-short --expected-snr 22`.
+
+The clean −6 dB single-carrier choice uses 4-QAM, rate-2/3 QC LDPC,
+interleave depth one and 918.030 baud. The first-source format puts the salt and the first source area
 in the same coding cycle. A 60-byte encoded source fits in one public-zero
 interval and requires two intervals with the current 32-byte private MAC or
 64-byte AMATEUR signature. The first-source integrity accounting is recorded in the
@@ -18,12 +22,11 @@ at 250 symbols/s for bounded spread up to 0.5 Hz Doppler and 1 ms delay.
 Auto uses the coherent mode when its known signal-level floor, clock,
 and phase bounds hold. Its C/N₀ floors are 53.80 and 59.80 dB-Hz,
 equivalent to 11.37 and 17.37 dB in 17.5 kHz. The Expected SNR choices
-extend to +30 dB. The ordinary clean-channel presets retain their
-existing modem geometry. [Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
+extend to +30 dB. [Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 
 Spread outside the tracked QAM envelope can use 31.25-baud FSK subject
-to its own delay, Doppler and oscillator bounds. Current
-OFDM requires zero spread. Injected effects pass the same preflight
+to its own delay, Doppler and oscillator bounds. Short OFDM uses the cyclic
+prefix to handle room echoes and requires a zero spread declaration. Injected effects pass the same preflight
 constraints as receiver declarations.
 
 The catalog contains `4-31.25spacing_31.25rate-FSK` and
@@ -31,7 +34,7 @@ The catalog contains `4-31.25spacing_31.25rate-FSK` and
 symbol, with 31.25 Hz spacing for four tones and 62.5 Hz for two tones. The
 current FSK numeric engineering floor is 40.5 dB-Hz, equivalent to −1.930 dB
 in the 17.5 kHz short-acoustic reference band. The existing 0 dB Expected-SNR
-setting allows either FSK mode. At the −6 dB default, choosing a mode marked
+setting allows either FSK mode. At −6 dB, choosing a mode marked
 **Switch to Manual SNR** clears the numeric assumption. Known simulated
 and API levels still pass the engineering floor before source access. Both
 modes use at least 40 seconds of startup.
@@ -98,7 +101,7 @@ loopback.
 
 ## Airtime and throughput across SNR settings
 
-At the clean −6 dB default, QPSK runs at 918.030 baud and an interval has
+At the clean −6 dB choice, 4-QAM runs at 918.030 baud and an interval has
 1,024 DATA symbols. Even ignoring markers, pilots and filter support, three
 seconds of startup, those DATA symbols and six seconds of scored quiet take
 at least 10.115 seconds. Under the preceding format, a 48 kHz native seeded simulation decoded the
@@ -108,7 +111,7 @@ was 12.037 seconds. The declared band was 17.5 kHz with no spread or oscillator
 impairment. Device and CPU service can add elapsed time. See the
 [validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 
-The −6 dB default is a clean channel declaration: Doppler/delay spread and
+The −6 dB preset is a clean channel declaration: Doppler/delay spread and
 selective AM are None. This leaves the modem's clock assumptions, public
 training, pilots and acoustic equalization in place. Auto tries the bounded
 coherent spread mode before acoustic FSK and rejects conditions without

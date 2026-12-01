@@ -82,7 +82,11 @@ struct Controller::Impl {
         std::array<std::string,declaration_numbers.size()> numbers;
     };
     std::map<fast::Channel,DeclarationDraft> declarations;
-    std::map<fast::Channel,audio::ChannelMode> profile_routing;
+    struct AudioDraft {
+        audio::ChannelMode mode;
+        std::string volume;
+    };
+    std::map<fast::Channel,AudioDraft> profile_audio;
     std::map<std::tuple<fast::Channel,double,fast::OfdmPolicy>,fast::SnrPreset> resolved_presets;
     std::optional<fast::Channel> selected_channel;
     fast::Snapshot snapshot;
@@ -232,8 +236,8 @@ struct Controller::Impl {
         set_profile(fast::Channel::acoustic_short);refresh();
     }
     ~Impl() {session.close();if(worker.joinable())worker.join();}
-    void remember_routing() {
-        if(selected_channel)profile_routing[*selected_channel]=settings.channel_mode;
+    void remember_audio() {
+        if(selected_channel)profile_audio[*selected_channel]={settings.channel_mode,f(F::fast_volume).selected};
     }
     fast::OfdmPolicy ofdm_policy() const {
         return f(F::fast_ofdm).selected=="disabled"?fast::OfdmPolicy::disabled:fast::OfdmPolicy::automatic;
@@ -422,7 +426,7 @@ struct Controller::Impl {
         f(F::fast_symbol_rate).selected=fast::symbol_rate_option_id(settings.profile);
     }
     void set_profile(fast::Channel channel) {
-        remember_routing();
+        remember_audio();
         if(selected_channel) {
             auto& saved=declarations[*selected_channel];
             for(std::size_t i=0;i<declaration_choices.size();++i)
@@ -433,6 +437,11 @@ struct Controller::Impl {
         const auto retained=declarations.find(channel);
         const bool radio=channel==fast::Channel::ssb;
         const bool acoustic_short=channel==fast::Channel::acoustic_short;
+        auto& spread_choices=f(F::fast_sim_spread).options;
+        std::erase_if(spread_choices,[](const auto& option){return option.id==tuning::fast_room_echo.id;});
+        if(channel==fast::Channel::acoustic)
+            spread_choices.insert(spread_choices.begin()+1,
+                {std::string(tuning::fast_room_echo.id),std::string(tuning::fast_room_echo.name)});
         const DeclarationDraft initial{{"crystal",radio||acoustic_short?"ic-7100":"crystal",
             std::string(radio?tuning::fast_hf_common_spread.id:"none"),"off"},{"1","0"}};
         const auto& draft=retained==declarations.end()?initial:retained->second;
@@ -456,8 +465,14 @@ struct Controller::Impl {
         }
         f(F::fast_expected_snr).selected=number(snr,0);
         f(F::fast_symbol_rate).selected="auto";
-        const auto saved=profile_routing.find(channel);
-        settings.channel_mode=saved==profile_routing.end()?audio::ChannelMode::left_mono:saved->second;
+        const bool acoustic=channel==fast::Channel::acoustic||acoustic_short;
+        const auto saved=profile_audio.find(channel);
+        const AudioDraft initial_audio{acoustic?audio::ChannelMode::stereo:audio::ChannelMode::left_mono,
+            acoustic_short?"50":acoustic?"70":"100"};
+        const auto& audio_draft=saved==profile_audio.end()?initial_audio:saved->second;
+        settings.channel_mode=audio_draft.mode;
+        f(F::fast_volume).selected=audio_draft.volume;
+        settings.transmit_gain=audio_controls::volume_gain(audio_draft.volume);
         settings.mono=settings.channel_mode!=audio::ChannelMode::stereo;
         f(F::fast_mono).checked=settings.mono;
         f(F::fast_mono).selected=settings.channel_mode==audio::ChannelMode::left_mono?"left":

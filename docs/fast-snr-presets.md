@@ -54,10 +54,24 @@ physical SNR value.
 | Channel | Default assumption | Available declaration range* | Original reference bandwidth |
 | --- | ---: | ---: | ---: |
 | Audio cable | 36 dB | 65 to 25 dB | 18,000 Hz |
-| Speakers/microphone | 3 dB | 30 to −27 dB | 17,500 Hz |
-| Speakers/mic · short | −6 dB | 30 to −27 dB | 17,500 Hz |
+| Speakers/microphone | 25 dB | 30 to −27 dB | 17,500 Hz |
+| Speakers/mic · short | 22 dB | 30 to −27 dB | 17,500 Hz |
 | IC-7100 SSB | 20 dB | 40 to −20 dB | 2,400 Hz |
 | IC-7100 FM | 20 dB | 20 to −20 dB | 2,400 Hz |
+
+At the measured acoustic room settings, Auto uses 4-QAM OFDM and small
+half-rate LDPC blocks for short messages. It uses 4-QAM OFDM, rate 3/4 and
+depth four for bulk. Both room waveforms have 85.33 ms cyclic prefixes. The
+optional bulk **Room echo 0Hz 20ms** declaration keeps OFDM and centers the
+FFT window within the prefix. The declaration admits up to 40 ms after
+margin if clock and phase assumptions also fit. It retains the 40-second
+preamble required for a declared adverse channel. The short default handles
+natural room reflections with its prefix and retains its three-second
+minimum preamble. A nonzero Doppler declaration takes the separately
+qualified tracked-QAM or FSK paths.
+For the CLI, request these Auto geometries with `--profile acoustic
+--expected-snr 25` or `--profile acoustic-short --expected-snr 22`. A bare
+profile option selects the CLI's manual reference geometry.
 
 Across its admitted 25–65 dB SNR range, clean Audio cable Auto selects 64-QAM OFDM,
 rate-8/9 LDPC and eight 64,800-bit frames per coding cycle. The geometry uses
@@ -170,11 +184,10 @@ S/N would require a signal 31.6 times larger in voltage, about 4.7 µV.
 Local and atmospheric noise, AGC, RF linearity and receiver filtering can
 change the actual SNR. [Icom IC-7100 specifications](https://www.icomjapan.com/lineup/products/129/).
 *The menu range is a range of assumptions, not an admitted operating envelope.*
-The default assumptions are 36 dB for an audio cable, 3 dB for
-speakers/microphone and −6 dB for speakers/mic · short. The earlier 65/13 dB
-settings remain available as menu values; they do not override the applicable
-signal-level, asymptotic-capacity or marker admission checks. Measured
-band-integrated SNR is a separate quantity.
+The acoustic defaults are rounded values from the local room measurements.
+They are estimates for the selected acoustic waveform and playback gain.
+Changing rooms, hardware, gain or background noise changes the received SNR.
+[Room measurements and validation](validation.md#fast-acoustic-room-presets).
 
 Some presets narrow bandwidth. SNR remains referenced to **total received
 signal power divided by noise power in the original band**.
@@ -205,7 +218,7 @@ The tracked 250-symbol/s QPSK floor of 53.80 dB-Hz corresponds to 29.82 dB
 per symbol. These declared floors come from each waveform's synchronization
 and channel-tracking requirements. They compare different baud rates and
 cannot be used as a comparison of ideal FSK and QPSK sensitivity.
-When starting from the default −6 dB, either FSK choice marked **Switch to
+When starting from −6 dB, either FSK choice marked **Switch to
 Manual SNR** clears the local numeric assumption. Known simulated and API
 levels still pass the engineering floor before source access, and actual
 live C/N0 remains unknown unless measured. A
@@ -458,7 +471,7 @@ simulation or loopback waveform is generated.
 The [short acoustic profile](fast-acoustic-short.md) has a clean-channel
 Auto allocation for small sources. Its geometry search uses existing 10- and
 10.5-second airtime selection heuristics. The default-only clipboard objective
-concerns the receiver's actual completion time. At −6 dB, the default uses
+concerns the receiver's actual completion time. At −6 dB, the preset uses
 QPSK, rate-2/3 QC LDPC and depth one at 918.030 baud. Its first-source framing
 carries salt and protected source in one coding cycle. The 60-byte keyed
 estimate is 12.037 seconds including the transmitted quiet budget.
@@ -468,8 +481,8 @@ seconds of input. Larger sources require more cycles.
 At −10 dB, the selected rate is 365.474 baud and the 60-byte keyed estimate is
 19.009 seconds. The waveform and quiet budget depend on the locally configured
 profile and encoded source. The OFDM training count comes from the profile
-and its pre-data time floor. Neither
-this selector nor clean acoustic settings permit OFDM with nonzero spread.
+and its pre-data time floor. The short profile's OFDM admission requires a
+zero spread declaration.
 Explicit manual waveforms retain their configured geometry. Reserving 32 bytes
 in every v5 short coding cycle makes the first source immediately available to
 the code, at the cost of smaller later source areas and more cycles for larger

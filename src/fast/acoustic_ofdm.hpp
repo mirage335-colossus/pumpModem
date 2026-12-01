@@ -3,6 +3,7 @@
 
 namespace datapump::fast::acoustic_ofdm {
 bool enabled(const Profile&);
+double stationary_room_delay_limit_ms(const Profile&) noexcept;
 std::uint64_t transmission_samples(const Profile&,std::size_t intervals);
 std::size_t interval_symbols(const Profile&,std::size_t interval=0);
 std::size_t preamble_symbols(const Profile&);
@@ -33,7 +34,8 @@ private:
 };
 class Receiver {
 public:
-    Receiver(Profile,IntervalSink,SymbolObserver={},SymbolObserver={},DiagnosticObserver={});
+    Receiver(Profile,IntervalSink,SymbolObserver={},SymbolObserver={},DiagnosticObserver={},
+        bool center_room_echo_window=false);
     ~Receiver();
     void push(std::span<const float>);
     void finish();

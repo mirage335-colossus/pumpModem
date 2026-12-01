@@ -68,6 +68,70 @@ Fast Modem needs some new rules.
 
 # Advice
 
+## Transmitter Compliance and Equalization
+
+
+This arrangement is obviously unnecessarily fragile and unnecessarily transmits plaintext outside the outer encryption layer.
+
+- Per the rules, transmitter must transmit only pure ciphertext.
+
+- The line code is there to improve synchronization, distinguish markers from data, etc, not to strictly achieve outer DC balance which is reasonably sufficiently achieved by the cryptographic randomization. Thus, the line code can be under the outer keystream layer.
+
+- Repeating the symbols transmitted is not non-reused pure ciphertext, and thus is not allowed.
+
+- Only constellation symbols are allowed for transmission. 
+
+- Echo measurement should not rely on transmission characteristics. For all configurations, etc, the receiver should use a general purpose equalizer and/or similarly appropriate layers, servo constellation locked to minimize inter-symbol-interference.
+
+
+
+```Markdown
+The 85ms echo guard? How does that work? Is that fragile?
+```
+
+```Markdown
+The **85 ms echo guard** is a *cyclic prefix*. Before each OFDM block, the transmitter copies the block’s last 85.3 ms and plays that copy first. If an echo arrives late, the receiver can still pick a window in which the direct sound and its echoes all come from the **same block**. Each echo then mainly changes the strength and phase of each tone, which the receiver can estimate and correct. [OFDM cyclic-prefix explanation](https://web.stanford.edu/~dntse/papers/main.pdf#page=111)
+
+**It’s robust against stationary echoes when the receiver places that window correctly.** The strongest arrival can itself be an echo, so the bulk **Room echo** mode puts the window about half a prefix before that arrival. Its supported bound is **40 ms of total delay spread**, measured from the earliest to the latest path. Even if the strongest arrival is at either end, that leaves about **2.7 ms** of worst-case timing clearance. [Fast Modem’s echo-window design](/home/user/___quick/p/_cur/dataPump/pumpModem/docs/fast-acoustic-ofdm.md)
+
+The remaining weak spots are deep cancellations, reflections that change during a block, and significant reverberation beyond the guard. The live test completed with **20 ms of added echo**. With **40 ms added on top of the room’s existing reflections**, the receiver acquired the signal but failed to decode the opening frames. The practical distinction is that the **85 ms is the transmitted guard**, and the **40 ms bound includes the room’s own reflections**. [Room measurements and live tests](/home/user/___quick/p/_cur/dataPump/pumpModem/docs/validation.md#fast-acoustic-room-presets)
+```
+
+```Markdown
+Per the rules, the transmitter is supposed to transmit pure ciphertext, not repeated symbols, plaintext, etc.
+
+Does or can the receiver implement this as a servo constellation lock layer?
+```
+
+```Markdown
+**Fast’s acoustic OFDM receiver already has a constellation servo, but it still relies on repetition sent by the transmitter.** Known pilots drive adjustments to timing, sample clock, phase, and gain. The transmitter separately copies 85.3 ms of waveform into each cyclic prefix and repeats the first two training blocks. Its pilot and marker sequences use a public AES keystream. The prefix copies ciphertext-derived audio, so it introduces no plaintext, but it does introduce deliberate on-air repetition. Under the rule you stated, the current waveform falls short. [Transmitter](/home/user/___quick/p/_cur/dataPump/pumpModem/src/fast/acoustic_ofdm.cpp:224) · [Receiver tracking](/home/user/___quick/p/_cur/dataPump/pumpModem/src/fast/acoustic_ofdm.cpp:513) · [Public reference generation](/home/user/___quick/p/_cur/dataPump/pumpModem/src/fast/sync_keystream.cpp:11)
+
+**A receiver can use a servo to cancel echoes from a continuous ciphertext stream.** An adaptive equalizer can first look for the expected QAM constellation shape, then use reliable symbol decisions to reconstruct recently transmitted audio and subtract its predicted echoes. It can work entirely on ciphertext symbol decisions. The hard parts are acquiring lock and recovering it after a fade, because a wrong decision can feed back as a wrong echo estimate. [Research on blind equalization for OFDM without a cyclic prefix](https://search.ieice.org/bin/summary.php?abst=j&category=B&id=j102-b_8_624&lang=1&year=2019)
+
+Removing the prefix would therefore require a **matched waveform and receiver change**. Without it, echoes can carry energy across block boundaries and mix OFDM tones. The current timing and phase servo cannot undo that mixing on its own. A prefix-free version would need an equalizer that handles overlapping blocks, and its room-delay tolerance would need to be measured again. [OFDM interference analysis](https://arxiv.org/abs/2012.04527)
+```
+
+```Markdown
+Is there such an equalizer in the system? Does the transmitter otherwise violate the pure ciphertext rule?
+```
+
+```Markdown
+### Equalizer
+
+**Fast has a decision-feedback equalizer for some single-carrier cable modes. The acoustic OFDM path has no equalizer that can replace its cyclic prefix.** The cable equalizer uses recent symbol decisions to cancel trailing echoes. Ordinary single-carrier QAM also has an adaptive feedforward filter. Acoustic OFDM instead corrects each tone independently after the FFT, with pilots tracking timing, phase, and gain. That design relies on the prefix to keep echoes from mixing adjacent blocks. [Single-carrier equalizers](/home/user/___quick/p/_cur/dataPump/pumpModem/src/fast/modem.cpp:601) · [Acoustic OFDM equalization](/home/user/___quick/p/_cur/dataPump/pumpModem/src/fast/acoustic_ofdm.cpp:587)
+
+### Pure ciphertext
+
+**Yes. Beyond the cyclic prefix and repeated OFDM training block, the active waveform contains other deliberate structure.**
+
+- **The line code repeats symbols inside DATA.** Even the default **Arbitrary** line code copies a masked QAM or FSK label into two positions, then transmits a modified copy in the third. This happens **after** the outer AES mask, so the repeated labels are observable on air. [Line encoder](/home/user/___quick/p/_cur/dataPump/pumpModem/src/fast/line_code.cpp:53)
+- **Framing uses known symbols outside that mask.** QAM sends public training, pilots, and markers. FSK sends recurring public sync words and deliberate runs of the same tone. These are valid constellation symbols, but they are predictable. [QAM framing](/home/user/___quick/p/_cur/dataPump/pumpModem/src/fast/modem.cpp:301) · [FSK schedule](/home/user/___quick/p/_cur/dataPump/pumpModem/src/fast/fsk_schedule.cpp:156)
+
+The payload distinction matters. **Private mode encrypts the source**, and the outer AES mask also covers the coded data, including FEC and codec fill, before line coding. The bootstrap uses a public mask, and the AMATEUR modes use publicly reversible scrambling. AMATEUR authentication adds a signature. Under your no-repetition rule, the GUI’s **Pure Ciphertext Keystream** setting does not establish compliance for the complete transmitted waveform. [Payload and bootstrap protection](/home/user/___quick/p/_cur/dataPump/pumpModem/docs/fast-mode.md:1136)
+```
+
+
+
 ## Acoustic
 
 The Audio Cable, IC-7100 SSB, and IC-7100 FM, Channel profiles, are directly connected by audio cable, etc, and not through acoustic speakers / microphone. These are not relevant to test with Speakers / microphone , as the severe acoustic echo, frequency response, ambient nonuniform noise floor, mechanical transmitter distortion, etc, do not apply.

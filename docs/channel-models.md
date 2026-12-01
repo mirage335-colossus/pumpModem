@@ -53,10 +53,12 @@ laws; their delay or timing values do not directly qualify the Fast receiver.
 [HamSCI HF multipath study (2026)](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1723511/full),
 [Java NVIS impulse-response study (2024)](https://doi.org/10.1029/2023RS007877).
 
-For Fast configuration, every nonzero expected or injected delay/Doppler
-spread is treated as diffuse. Use D for maximum differential-delay support and
+For Fast configuration, use D for maximum differential-delay support and
 B = 2σ for diffuse Doppler width; these values alone do not specify an
-arbitrary power-delay profile or Doppler spectrum. A sparse or two-path simulation pass cannot grant admission. The shared
+arbitrary power-delay profile or Doppler spectrum. The bulk acoustic
+**Room echo 0Hz 20ms** choice declares time-invariant delay support and uses
+the supported OFDM room geometry. Nonzero Doppler retains diffuse semantics.
+A sparse or two-path simulation pass cannot grant admission. The shared
 finite-window calculation and native FSK detector implement configuration
 admission. The active catalog is `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`: both run at 31.25 symbols/s, with 31.25 Hz
@@ -204,8 +206,9 @@ controls also within the 31-sample bound. This does not qualify clock error or
 the full admitted CFO range. Exact source/executable provenance and the
 original failure are retained in the
 [native compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
-Nonzero spread may not be used to enable or test existing QAM,
-phase, amplitude or OFDM waveforms. The Slow 0.1Hz and Fast 1Hz selective-AM
+Only qualified Fast geometries may be used with declared spread. The
+stationary room OFDM geometry and tracked QAM profiles each have their own
+limits. The Slow 0.1Hz and Fast 1Hz selective-AM
 diagnostics use the native three-band finite delayed filter with sinusoidal
 coefficients. Its branches are centered on the active occupied-band center,
 spaced by `max(occupied_bandwidth_hz/3, 10Hz)`, and use independent seeded

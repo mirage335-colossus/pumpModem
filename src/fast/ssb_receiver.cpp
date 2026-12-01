@@ -1,4 +1,5 @@
 #include "ssb_receiver.hpp"
+#include "acoustic_ofdm.hpp"
 #include "fsk_active_receiver.hpp"
 #include "fsk_compatibility.hpp"
 #include "fsk_schedule.hpp"
@@ -36,7 +37,9 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
         if(2.*delay*baud>1.||baud<5.*doppler||
            (p.acoustic_ofdm&&double(p.sample_rate)/p.ofdm_fft_size<=doppler))
             throw Error("Fast QAM symbol duration, Doppler or OFDM spacing is outside the diffuse channel spread limits; choose a compatible FSK waveform");
-        if(selective||(spread&&!bounded_diffuse_qam(p,delay,doppler)))
+        const bool stationary_room=doppler==0.&&delay>0.&&
+            a.delay_ms*a.margin<=acoustic_ofdm::stationary_room_delay_limit_ms(p);
+        if(selective||(spread&&!stationary_room&&!bounded_diffuse_qam(p,delay,doppler)))
             throw Error("Fast QAM and OFDM are not qualified for a diffuse channel with delay, Doppler or selective amplitude modulation; choose a compatible FSK waveform");
         if(!detail::within_exercised_phase_envelope(a))
             throw Error("Fast QAM phase diffusion exceeds the exercised oscillator envelope; reduce phase noise or search margin");
@@ -123,7 +126,8 @@ ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const Chann
         // Convert the tested nominal relative clocks to the same two-end
         // ratio convention used for requests.
         constexpr double clock_limit=100./(1.-100.*.5e-6);
-        const auto prefix_ms=1000.*p.ofdm_prefix_samples/p.sample_rate;
+        const auto prefix_ms=requested.delay_ms>0.?acoustic_ofdm::stationary_room_delay_limit_ms(p):
+            1000.*p.ofdm_prefix_samples/p.sample_rate;
         if(clock_ppm>clock_limit||rf_offset>0.)
             reject("the acoustic OFDM receiver","Choose a waveform with supported oscillator coverage.");
         return {requested,{clock_limit,center*clock_limit*1e-6,prefix_ms},false};

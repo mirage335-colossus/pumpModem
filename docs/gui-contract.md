@@ -119,7 +119,8 @@ Modem details contains selectors for Pure Ciphertext Keystream, Line Coding,
 Differential Encoding, Timing Marker, Frame Marker, Terminator Marker, and
 Preamble Marker. Pure Ciphertext Keystream is the default. The menu greys out
 Force Disabled, Line Coding None and the discouraged timing and noise endpoint
-choices. Auto and Sync Words are available for timing. The selected line code,
+choices. Its help describes the current DATA mask order and repeated waveform
+positions. Auto and Sync Words are available for timing. The selected line code,
 differential setting, and marker choices form part of the peer configuration
 and must match at both ends. Unsupported combinations are rejected by the
 Fast encoder before transmission.
@@ -166,9 +167,10 @@ waveform and profile declarations are validated by the same profile-specific
 bounds.
 
 The shared Modulation / QAM selector includes the currently admitted 2-FSK and
-4-FSK modes. The short Speakers / mic profile defaults to −6 dB expected SNR,
-below the Fast FSK supported-service floor. Selecting FSK directly from this
-setting switches Expected SNR to Manual and reports the cleared assumption.
+4-FSK modes. The room defaults use 22 dB for short and 25 dB for bulk, with
+stereo output and per-profile TX volume. The −6 dB short-acoustic choice is
+below the Fast FSK supported-service floor. Selecting FSK directly from that
+choice switches Expected SNR to Manual and reports the cleared assumption.
 To keep a numeric assumption, select an offered SNR at or above the FSK
 floor, such as +13 dB. Manual does not claim or measure a received signal
 level.

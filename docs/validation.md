@@ -912,6 +912,398 @@ The shorter matched moving case also failed source authentication.
 This leaves OFDM spread disabled pending independent presence evidence
 and a contemporaneous channel estimate.
 
+## Fast acoustic room presets
+
+The 48 kHz local route used the ALC257 analog output and microphone through
+PipeWire's PulseAudio interface, speaker mixer 95% and capture mixer 30%.
+Stereo playback drives both speakers. The microphone input is the native
+mono capture route. The trials used the physical air path and generated only
+test payloads. Audio cable and the two IC-7100 profiles were outside these
+physical trials.
+
+Reference SNR was estimated from received PCM using Hann-windowed spectra.
+Subtract occupied-band noise from active occupied-band power, then divide by
+measured noise power across 500–18,000 Hz. Measure quiet before transmission
+and after the echo tail separately to expose background changes. The short
+50% stereo cohort's 58 measurements had a median of 21.63 dB and ranged from
+6.36 to 25.03 dB. The 22 dB Expected SNR is that median rounded to an integer.
+In the bulk test with 70% stereo playback, separate quiet windows measured
+25.64 dB for the 64-QAM comparison. The final 16-QAM long run with the
+microphone at 20% measured 24.82 and 24.84 dB. The rounded bulk Expected
+SNR is 25 dB. Both room estimates depend on the waveform, volume and
+background at capture time. The live defaults injected no synthetic noise.
+
+A separate estimate aligned 25 independent known OFDM training blocks of the
+100 kB bulk capture and fitted disjoint halves. Estimated coherent response
+energy outside ±20, ±40 and ±85 ms of the strongest path was 3.81%, 1.68%
+and 0.20%, respectively. The held-out linear prediction ratio was 20.62 dB
+and includes distortion, timing error and channel variation. These are
+different quantities from ambient reference SNR. The response motivates the
+85.33 ms prefix, with separate corner tests for a dominant late arrival.
+
+The short OFDM geometry uses FFT 4096, prefix 4096, 4-QAM, half-rate 1,944-bit
+LDPC at depth two, and 500–14,000 Hz. An initial room 16-QAM candidate failed
+LDPC. A trial of the stronger short geometry decoded 4/4 LDPC frames but
+rejected the actual terminal with 38/256 sign disagreements against the limit
+of 32. Selecting terminal verification tones from the strongest active tones
+outside the independent fit bank reduced that capture to 1/256 with the same
+limit. The original missing-terminal and DATA-continuation controls withheld
+physical completion. A causal echo regression increases a 10.67 ms path
+during the terminal and measures the original failure and revised completion.
+The verified terminal also commits pending final DATA positions to FEC as
+erasures. The masked-last-block control withheld those positions without the
+terminal, and release still required physical quiet.
+Pending erasures now use a fixed partial interval and a checked count. The
+missing-terminal fixture continues feeding noise beyond the initial quiet
+tail and checks that receiver workspace stays flat and positions stay held.
+
+The frozen short physical sequence recovered 29/29 exact authenticated
+63-byte messages (15 private and 14 signed AMATEUR), 116/116 LDPC frames.
+Reception and scored quiet took 11.225–11.275 seconds of input and
+11.282–11.397 seconds of elapsed time. No PCM samples clipped. The one-sided
+95% exact binomial lower bound is 90.19% under independent trials from this
+sampled operating condition. These trials shared the room, devices and time
+window, and do not establish that bound across rooms or each security mode
+separately. The waveform identity is unchanged between the 25 dB initial
+assumption used when selecting the explicit physical fixture and the 22 dB
+rounded room default.
+Three native GUI loops at 22 dB, 50% stereo and microphone 30% added the
+correct Signals rows and resumed monitoring after publishing in 11.40–11.46
+seconds. Two fresh authenticated 63-byte canaries also passed at microphone
+20%, which was selected subsequently for capture headroom.
+
+The bulk 16-QAM rate-3/4, depth-four FFT 32768 and prefix 4096 profile passed
+29/29 exact authenticated 512 KiB modeled trials at 25 dB. Each used two
+seeded signed stationary echo coefficients, magnitudes 0.45–0.92 at 20–40 ms
+and 0.08–0.25 at 1–20 ms, plus at most 100 ppm relative clock and 0.5°/√s
+phase diffusion. Each recovered 92/92 LDPC frames and physical quiet.
+The one-sided 95% independent-trial lower bound is 90.19% for this sampled
+synthetic distribution. A paired run with the revised terminal bank passed
+the same seeds. The 64-QAM rate-3/4 alternative failed the fifth 768 KiB
+synthetic trial at the same 25 dB despite detecting the terminal and quiet.
+Both stayed within the 85.33 ms nominal prefix. The bulk 16-QAM choice
+recovered the same source under that channel draw. This supports choosing the
+lower constellation for the room default while retaining the faster manual
+geometry. The 16-QAM rate-8/9 physical alternative decoded 18/18 LDPC frames,
+then a background transient interrupted quiet after 4.69 seconds and prevented
+delivery.
+
+In the room, the 64-QAM candidate gave 33.55 kbit/s source goodput for a
+512 KiB message at 70% stereo playback. The first 16-QAM comparison at
+microphone 30% suffered a one-second capture transient with 2,613 full-scale
+samples during DATA. It scored physical quiet but failed 4 of 92 LDPC frames
+and released no source. The repeated 512 KiB 16-QAM transfer at microphone
+20% had zero clipped samples, recovered and authenticated all bytes, and
+decoded 92/92 frames in 168.60 seconds of captured input. Source goodput
+was 24.88 kbit/s including startup and quiet, with 31.38 kbit/s estimated
+steady encoded payload. Synchronous receiver work took 3.41 seconds and
+maximum captured-input backlog was 0.35 seconds. These physical results
+reflect one output and microphone route.
+
+A separate frozen 16 KiB physical cohort at the same microphone 20% and
+stereo 70% stopped after 10 passes and one failure. The failed private trial
+used seed `12587823720641707422`, had 26.18/27.20 dB before/after reference
+SNR and no clipped samples. It acquired and confirmed physical quiet but
+failed all four bootstrap LDPC frames. Exact-bit diagnostics found 500–4 kHz
+GMI/bit about 0.93 in the bootstrap, and lower 0.51–0.60 values above 4 kHz.
+The fitted common timing correction varied by less than 0.06 samples across
+the DATA blocks in the native trace. A last-four-training-block fit and a
+disjoint current-pilot frequency correction improved residuals but each still
+failed the bootstrap. The observations distinguish a changing per-frequency
+response from the earlier clipping event. The original 10/11 sequence does
+not qualify the 90% target at the stated confidence criterion.
+
+A shorter 16-QAM waveform (FFT 16384, prefix 4096, pilot stride 8) decoded
+8/8 frames in its live 16 KiB test. A disturbance interrupted quiet at
+5.55 seconds and delivery was withheld. A 16-QAM half-rate live canary
+passed 12/12 at 24.38/24.92 dB. Its 512 KiB trial decoded 110/136 frames
+and withheld source. Before/after SNR changed from 26.10 to 13.45 dB while
+capture remained below clipping. The paired half-rate stationary model
+passed 29/29, and four separate centered near-40 ms crystal simulations
+passed. These variants emphasize the need for complete live checks.
+
+The selected bulk 4-QAM rate-3/4 waveform keeps FFT 32768, prefix 4096,
+pilot stride 16 and depth four. Fresh private and signed 16 KiB canaries
+each completed before selection. At 25 dB Expected SNR, a physical 256 KiB
+transfer with the same microphone and stereo gains decoded 48/48 frames,
+authenticated the exact bytes and scored quiet in 165.525 seconds. It
+delivered 12.67 kbit/s for that file, including training and quiet. Its
+estimated steady encoded rate is 16.75 kbit/s. The measured before/after
+SNR on that run was 26.15/25.88 dB. The GUI chooses the robust, lower-order
+room waveform after the higher-order candidates' observed misses.
+The selected geometry passed all 29 paired 512 KiB stationary-echo model
+draws at 25 dB, with all 92 LDPC frames and physical quiet in each. These
+are the same draws used to compare the denser waveforms. The one-sided 95%
+lower bound is 90.19% for this modeled distribution. A matched missing
+terminal and genuine continuing DATA each withheld delivery. The 512 KiB
+modeled airtime estimate is 293.38 seconds, or 14.30 kbit/s finite goodput.
+
+The frozen live 4-QAM 16 KiB series stopped at 24/25 authenticated complete
+deliveries (12 private, 12 signed AMATEUR), with ordinary completion in
+50.325–50.350 seconds. All 200 LDPC frames decoded. The attempted 25th
+transfer (`8535664246536022155`) verified its terminal and scored 2.304
+seconds of quiet before a disturbance raised active-band energy to 7.86 times
+the training noise estimate. The gate limit is four. Capture had 162
+full-scale samples and the before/after SNR estimate fell from 25.36 to
+10.31 dB. The first above-threshold window preceded the clipping by
+about three seconds. A replay attenuated to half amplitude left the energy
+ratio and withholding unchanged. The combined series had median
+reference SNR 26.24 dB. Its 96% observed completion clears 90% as a point
+estimate but misses the predeclared 29/29 reliability criterion. Rate and
+interleave changes cannot turn that noisy interval into certified quiet.
+
+The live continuation retains that failure and uses the same frozen 16 KiB
+profile, gain, input and alternating authentication modes. It stops at the
+second failure or at 67 attempts. Canaries at other source sizes or with
+injected effects are separate. Under independent trials with a constant
+success probability at most 90%, the probability of the original 29/29
+rule or a successful extension is bounded by
+`0.9^29 + 29 * 0.1 * 0.9^66 < 0.05`. This bound covers continuation after
+any single failure during the original stage. Room state can persist across
+trials, so the statistical interpretation is conditional on that model.
+
+The continuation ended at the second failure, on attempt 28. The complete
+live total was 26/28 (92.86% observed, 13 private and 13 signed deliveries)
+and did not pass the combined
+confidence criterion. The last receiver confirmed physical quiet but failed
+four of eight LDPC frames in the second coding cycle and withheld delivery.
+There was no clipping. Pre/post SNR was 26.97/21.57 dB, and short broadband
+disturbances appeared during source DATA, including a peak near 34.887 s.
+The acquisition-warmup and quiet observations do not quantify that DATA
+impairment. This outcome limits the measured-room reliability claim.
+All DATA blocks and the intermediate refresh passed pilot verification.
+Held-out 8–12 kHz prediction error grew several seconds before the largest
+burst and persisted through the source cycle. A scratch replay replacing the
+channel estimate at refresh lowered the next block's upper-band residual by
+about 6.1 dB. That improvement disappeared within one 768 ms block and all
+four source frames still failed. Reduced interleave depth would refresh more
+often but does not address this measured subsecond change by itself.
+The half-weight refresh and the disjoint per-block pilot correction also
+failed all four source frames in that capture. A separate
+shorter 4-QAM candidate (FFT 16384, prefix 4096, pilot stride 8, depth two)
+passed the matched near-40 ms stationary sample. It failed all bootstrap
+frames at both 0.1 and 0.2 Hz under the seeded moving-reflection test.
+Its estimated 14.10 kbit/s steady rate did not support selecting it over the
+current 16.75 kbit/s room profile. These trials retain the terminal and
+quiet rules.
+
+Using the exact short-message waveform for a 16 KiB attachment at its
+22 dB setting also failed. The same seeded two-path echo at 23.43 and
+9.30 ms was tested with a stationary tap and with Gaussian reflection
+widths of 0.1 and 0.2 Hz. All three trials acquired and scored physical
+quiet. Uncorrectable coding cycles prevented delivery in all three.
+Estimated airtime was 91.48 seconds and steady throughput was 1.64 kbit/s.
+The short waveform's good physical message results do not extend to this
+bulk waveform and echo combination.
+
+Separate production resolver tests selected the centered FFT path with a
+20 ms stationary declaration and a factor-two margin. Six flat-clock and
+four crystal-clock native samples recovered exact authenticated 512 kB
+sources at 25 dB with 40 ms or near-40 ms differential delay. All decoded
+92/92 frames. Their modeled input took about 188.3 seconds, including the
+40-second declared-spread preamble and scored quiet. Matched ongoing-DATA
+and omitted-terminal controls withheld delivery. These samples exercise
+the declared route separately from the 29-run echo model above.
+
+On the physical room route, adding a fixed 20 ms echo with the declared
+40 ms bound recovered a 16 KiB authenticated source, 8/8 frames and quiet,
+at 59.525 s. Adding 40 ms on top of the same natural room response acquired
+and scored quiet but failed the bootstrap. The added echo is distinct from
+the declared total differential delay, which already includes the room.
+Those physical controls used the 16-QAM rate-3/4 candidate. The final
+4-QAM rate-3/4 centered profile was tested at the same declared 40 ms margin
+with a crystal clock and three independent seeded native 512,000-byte
+examples at 25 dB. All 92 frames passed and exact, authenticated delivery
+followed scored quiet in each. The matched missing-terminal test decoded
+all 92 frames while withholding delivery through the noisy tail.
+
+One duration-matched live 512 KiB test used the stock Auto-resolved 4-QAM
+profile. It reached physical completion but failed all four bootstrap LDPC
+frames and withheld delivery. In this capture the preroll noise was −28.4
+dBFS in the reference band, above the whole-run active estimate of −35.7
+dBFS, and the final measured SNR was 20.8 dB. This was a strong room
+disturbance relative to the nominal 25 dB setting. The largest preroll
+event predated training, so the ambient measurements alone do not explain
+which impairment caused the bootstrap failure.
+
+The stock 512 KiB repeat measured a quiet start at −62.53 dBFS, meeting
+the predeclared −60 dBFS reference-band cutoff. Its actual before/after
+SNR was 26.71/14.68 dB. It decoded 62 of 92 LDPC frames, failed physical
+completion and withheld delivery after 295.634 seconds of input, with no
+capture clipping. The verified terminal scored 3.072 seconds of quiet
+before an over-limit energy window, separate from the DATA failures.
+Starting within the nominal SNR envelope did not ensure
+the same envelope throughout this longer transfer. The longest successful
+live transfer with the final 4-QAM geometry in these trials was 256 KiB.
+The 512 KiB model results and the two live misses have separate scope.
+
+A stock declaration-only 4-QAM live canary then selected the centered
+room-echo receiver with no added synthetic echo. Before/after estimates
+were 5.63/25.27 dB. Physical completion occurred after 70.275 seconds,
+but all four bootstrap frames failed and delivery was withheld. The earlier
+16-QAM declaration-only canary completed at approximately 25–27 dB.
+The centered 4-QAM simulations and this field outcome measure different
+conditions. The field miss is retained with the normal-listen result.
+The repeated stock declaration-only canary passed the quiet-start cutoff
+on its third measurement (−60.54 dBFS). It recovered and authenticated the
+exact 16 KiB source, passed 8/8 LDPC frames and confirmed quiet in 70.275
+seconds of input. Pre/post SNR was 26.87/26.77 dB, with no clipped samples.
+
+Moving OFDM was evaluated with FFT 4096, independently held-out pilots,
+current-block frequency-response interpolation and an explicit terminal.
+At 25 dB, 0.5 Hz Doppler and 2 ms diffuse differential delay, a matched
+240 kB private 16-QAM half-rate trial completed. Its omitted-terminal and
+continuing-DATA controls withheld release. One fresh two-ray trial decoded
+all encountered LDPC blocks but lost a final pending interval. Committing
+that fixed interval on the verified terminal repaired the replay. A fresh
+sequence with the repair and independently measured idle still stopped at
+27/28 when it missed a real terminal after decoding 47/47 frames. With
+the added 4, 11 and 18 ms fixed echo paths, the separate sequence stopped
+at 7/8 on one uncorrectable frame. Neither sequence establishes 90% mobile
+reception.
+
+A receiver that begins during transmission cannot assume its first PCM
+contains idle noise. A trial using minima before lock could treat a quiet
+portion of active training as idle. Without using preroll, disjoint fit,
+verification and terminal residual banks passed the white and colored
+background controls for a valid end, omitted terminal and faded resumed
+DATA. However, two four-point coding choices decoded the combined-echo
+counterexample while withholding completion. A denser terminal-only fit
+improved fitted contrast to 24.46× and 23.58×, below the experiment's 32×
+criterion. Paired noise-on and noise-off replays held the source, channel
+and receiver's fractional FFT windows fixed. True signal-to-additive-noise
+ratios on the same calibrated bins were 39.27× and 52.22×, so frequency-response
+interpolation error materially inflated the estimated residual in both cases.
+The original 16-QAM near-tail failure still missed the marker.
+These results preserve the distinction between a physical delay allowance
+and changing-path support. Moving OFDM remains experimental.
+
+The native browser worker and Wasm each replayed the default short
+waveform at 48 kHz and 44.1 kHz with stereo volume 50% and synthetic
+broadband noise calibrated to 22 dB in the 17.5 kHz reference band. The
+native fixture initially reused an absolute noise level from the lower-SNR
+waveform and did not acquire. Calibrating the original-band SNR preserved
+the existing idle, delayed capture bursts, exact source and physical-end
+checks. Both rates passed in each frontend. The Wasm cases each retained
+180 seconds of idle and a 2 ms runtime clock. These are audio-device
+simulations through the production host paths.
+
+Recent measured OFDM work supports separating cyclic-prefix protection
+from channel tracking. Broadband reverberation and nonlinear audio
+hardware further make a room's usable signal level vary across the band.
+The reported rates and BER of those experiments depend on their bandwidth,
+hardware and signal processing. They supply comparisons for design rather
+than protocol qualification. [Acoustic multipath OFDM experiment](https://doi.org/10.3390/electronics15081717),
+[BatComm acoustic OFDM experiment](https://doi.org/10.1145/3384419.3430773),
+[Doubly selective OFDM estimation](https://arxiv.org/abs/0903.2774).
+
+### Nonrepeating waveform checks
+
+The probes here isolate pieces of a stricter waveform. The room results
+above used the existing prefix and reference schedule. The proposed mapper
+and acquisition changes are described in [Fast waveform
+feasibility](fast-mode.md#nonrepeating-waveform-feasibility).
+
+The continuous-carrier probe used native RRC projection, Gray symbols and
+a Hermitian training solve. Fresh AES-CTR labels had separate fitting and
+decision sequences at 48 kHz and 12 kbaud. With known timing and common
+phase, the stock 21-by-24 feedback filter gave roughly 30–31% four-point
+symbol errors at reference SNRs 22 and 25 dB with the strong two delayed
+paths at 9.30 ms and 23.43 or 40.00 ms. A sparse 79-input filter fitting
+the delayed paths from 8,192 opening symbols recovered all 49,152 hard
+decisions in each stationary four-point and 16-point comparison. At a
+dominant +1.15 reflection near 40 ms it still recovered all four-point
+symbols and missed four 16-point symbols at 22 dB.
+
+Under a 0.2 Hz sinusoidal phase on the 23.43 ms reflection, the frozen
+sparse filter made 8,425 and 8,234 four-point symbol errors at 22 and 25 dB.
+Confidence-gated decision-directed updates reduced both to zero. For
+16-QAM, the results fell from 30,587 and 30,076 errors to 165 and 60.
+Independent known references at 64 in each 1,024 positions reduced the
+16-QAM errors to 77 and 17 among 46,080 separately scored DATA labels.
+At 22 dB with the dominant stationary echo, adaptation increased errors
+from four to 45 for decision-only tracking, or 48 with the reference
+refresh. Fitting took 31–41 ms and the tracking and slicing kernel took
+14–19 ms for 4.096 seconds of input. These are isolated native costs.
+Fitting acquisition from nonrepeating banks in separate ±100 ppm tests
+left 2.16–9.38 ppm of clock error. Running without timing updates for four
+seconds caused 32–57% 16-QAM errors. The tracking result assumes exact
+timing and common phase. The probe does not establish receiver acquisition,
+completion or the 12-kbaud waveform's admission at a declared delay.
+Recent underwater work improves tracking with sparse regularization and
+data reuse in clustered-path simulations. The study also identifies higher
+processing costs with increased reuse. The channel model and cost tradeoff
+require fresh room measurements. [Chen et al., 2026](https://doi.org/10.3390/s26092775).
+
+The multicarrier probe used the native FFT and QAM mapping at 48 kHz,
+with known stationary impulse response and timing. Matched 4-QAM vectors
+at 25 dB compared the current prefix, dropping the prefix with the same
+diagonal FFT, fresh known boundary tiles with echo subtraction
+and overlap-add, and receiver-only overlap MMSE. At the strong 23.44 ms
+echo the respective raw BER values were 0.253%, 2.316%, 0.257% and 0.220%.
+At a 40 ms echo of +0.92 relative to the direct path they were 0.255%,
+3.341%, 0.272% and 0.336%. Under equal-strength 40 ms echoes, they were
+1.025%, 4.652%, 1.062% and 1.759%. The 16-QAM overlap route performed
+worse at deep frequency nulls, reaching 10.968% errors in the last case,
+versus 2.064% with the independent boundary tiles. At FFT 4096, 22 dB and
+23.44 ms strong echo, short 4-QAM gave 0.369%, 9.288%, 0.488% and 0.288%.
+An additional run estimated a causal sparse channel spanning 0–1920 samples
+from three distinct legal-QAM training tiles. It selected up to eight tap
+positions from received correlations and verified the fit on a fourth tile.
+The estimated four-point boundary BER at 25 dB was 0.261% at 23.44 ms and
+0.268% at 40 ms for the +0.92 reflection. The short waveform reached 0.581%
+at 22 dB. At an equal-path 40 ms null, the hard BER was 1.026% and
+zero-forcing error magnitude became very large. Channel-aware likelihoods
+and erasures are required before using this geometry with FEC. The fit
+took 22–31 ms for bulk and 2.7 ms for short. This isolated native result
+retains the timing oracle. Both probes omit FEC, nonuniform room noise,
+device distortion, unknown-start acquisition and physical completion.
+
+A less sparse model used the first ALC257 sounder's middle-gain mean
+frequency response. An inverse FFT and the strongest 128 taps of a 40 ms
+window retained 89.48% of the measured impulse energy. The eight-tap fit
+failed on that model, with 19.24% raw 4-QAM bit errors on bulk DATA and a
+0.48 dB held-out prediction ratio. A dense causal fit used 12 preconditioned
+FFT updates on the same three distinct opening blocks. It improved held-out
+prediction to 23.56 dB for bulk and 19.67 dB for short. This stationary FIR
+model used additive noise at the same 25 and 22 dB reference assumptions.
+
+| Room model | OFDM setup | Prefix, known channel BER | Fresh boundary, fitted BER | Receiver-only overlap, fitted BER |
+| --- | --- | ---: | ---: | ---: |
+| Sounder FIR | Bulk 4-QAM | 0.582% | 0.621% | 0.583% |
+| Sounder FIR | Bulk 16-QAM | 2.000% | 2.170% | 2.041% |
+| Sounder FIR | Short 4-QAM | 0.998% | 1.877% | 1.204% |
+| Sounder FIR plus 0.9 delayed copy, 40 ms total support | Bulk 4-QAM | 2.718% | 2.919% | 2.959% |
+| Sounder FIR plus 0.9 delayed copy, 40 ms total support | Bulk 16-QAM | 5.835% | 6.092% | 8.764% |
+| Sounder FIR plus 0.9 delayed copy, 40 ms total support | Short 4-QAM | 3.657% | 5.550% | 4.731% |
+
+The receiver-only filter used only the acquisition training fit and an
+8,192-sample radius. It took 28–32 ms per 5.46 seconds of bulk DATA on the
+local native probe. This makes receiver-only overlap a candidate for
+four-point stationary OFDM without independent boundary tiles. The dense
+fit took about 161–180 ms for bulk and 17–18 ms for short. The saved sounder
+response represents one measured room route and gain, and the simulation
+uses a truncated linear version of it with oracle clock and block timing.
+Raw errors do not establish a passing code, physical completion or
+actual-room reliability for either candidate.
+
+A separate fresh-opening discriminator used 36 distinct 4-QAM OFDM
+tiles, a 250 ms start window, three configured epoch candidates, and
+unknown relative clocks up to ±100 ppm. Eight of eight native cases at
+22 dB selected the correct AES epoch for strong 23.43 and 40 ms echoes.
+The six clock-fitting tiles were separate from four verification tiles.
+Clock error was at most 0.291 ppm and verification timing residual was
+at most 0.115 samples. The stronger late arrival sometimes won the initial
+correlation, so the channel fit must admit precursors. A noise-only run
+and a true epoch outside the configured set failed the opening check.
+The isolated acquisition calculation took 7–9 ms. A separate single-carrier
+probe used a much narrower ±1.33 ms timing prior and picked the correct
+epoch in six cases. Its ongoing timing and phase updates with 12.5% fresh
+known references corrected up to 5,353 startup-only errors to zero in
+43,008 held-out 4-QAM decisions. These are programmed finite epoch sets.
+They do not implement epoch allocation, continuous clock recovery on the
+OFDM route, or physical completion under the proposed waveform.
+
 ## Fast short-acoustic physical loopback
 
 The 48 kHz local speaker and microphone path used one ALC257 device through

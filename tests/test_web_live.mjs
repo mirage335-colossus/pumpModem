@@ -152,6 +152,7 @@ function wasmTransport(factoryPath,wasmPath,onBytes,onFailure,metrics,clockResol
 }
 
 function physicalAudio(rate,metrics,fail) {
+    const replayPathGain=.65,acousticReferenceHz=17500;
     const contexts=[],recorded=[];let Processor,noise=0x51b4ca97,replay=null,noiseGain=.002;
     const realm=vm.createContext({AudioWorkletProcessor:class {constructor(){this.port={postMessage:()=>{}};}},
         registerProcessor:(_,value)=>{Processor=value;},Float32Array,Math,Number,String,BigInt,currentFrame:0,sampleRate:rate});
@@ -172,10 +173,8 @@ function physicalAudio(rate,metrics,fail) {
                     for(let i=0;i<input.length;i++){
                         noise^=noise<<13;noise^=noise>>>17;noise^=noise<<5;
                         const position=replay?this.frame+i-replay.start:-1;
-                        // Continue microphone noise through data and absence;
-                        // a perfect codeword followed by digital zero misses
-                        // noisy correction and live end-of-transmission work.
-                        input[i]=position>=0?.65*(replay.samples[position]||0)+.04*(noise/2147483648):noiseGain*(noise/2147483648);
+                        const signal=position>=0?replayPathGain*(replay.samples[position]||0):0;
+                        input[i]=signal+noiseGain*(noise/2147483648);
                     }
                     for(const node of this.nodes)if(node.connected){
                         const left=new Float32Array(128),right=new Float32Array(128);
@@ -192,7 +191,10 @@ function physicalAudio(rate,metrics,fail) {
             this.context=context;this.processor=new Processor({processorOptions:options.processorOptions});this.connected=false;this.expected=null;this.capturePositions=new Map();this.burst=[];this.burstStart=null;this.burstsFinished=0;context.nodes.push(this);
             this.port={onmessage:null,postMessage:message=>{
                 const copy=structuredClone(message);
-                if(copy.kind==='playback_start')this.expected={stream:String(copy.stream),gain:copy.gain,channels:copy.channels,start:null,blocks:[],index:0,end:null};
+                if(copy.kind==='playback_start') {
+                    this.expected={stream:String(copy.stream),gain:copy.gain,channels:copy.channels,start:null,blocks:[],index:0,end:null};
+                    metrics.playbackGain=copy.gain;metrics.playbackChannels=copy.channels;
+                }
                 if(copy.kind==='playback_pcm'){
                     assert(this.expected&&String(copy.stream)===this.expected.stream,'unexpected output stream');
                     if(copy.position===0)this.expected.start=copy.startFrame;
@@ -253,13 +255,27 @@ function physicalAudio(rate,metrics,fail) {
     const stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
     return {environment:{AudioContext:Context,AudioWorkletNode:AudioNode,performance,setTimeout,clearTimeout,
         navigator:{mediaDevices:{getUserMedia:async()=>stream}},URL:{createObjectURL:()=> 'blob:preloaded-worklet',revokeObjectURL(){}},Blob:class{}},
-        replay(){
+        replay(expectedSnrDb){
             assert(!replay,'only one incoming recording is expected');
             const samples=new Float32Array(metrics.playedFrames);let at=0;
             for(const block of recorded){samples.set(block,at);at+=block.length;}
             assert.equal(at,samples.length);assert(samples.length>6*rate,'recorded transmission lacks physical absence tail');
-            const context=contexts.at(-1);replay={samples,start:context.frame+Math.ceil(rate/2)};
             let lastSignal=samples.length-1;while(lastSignal>=0&&Math.abs(samples[lastSignal])<1e-6)--lastSignal;
+            assert(lastSignal>=0,'recorded transmission has no active signal');
+            let energy=0;
+            for(let i=0;i<=lastSignal;i++)energy+=(replayPathGain*samples[i])**2;
+            const signalPower=energy/(lastSignal+1);
+            // Uniform PCM noise has variance peak^2/3. Only the fraction in
+            // the original 17.5 kHz reference band contributes to Expected SNR.
+            const referenceNoisePower=signalPower/10**(expectedSnrDb/10);
+            noiseGain=Math.sqrt(3*referenceNoisePower*(rate/2)/acousticReferenceHz);
+            assert(Number.isFinite(noiseGain)&&noiseGain>0,'invalid replay noise calibration');
+            metrics.replayExpectedSnrDb=expectedSnrDb;
+            metrics.replaySignalRms=Math.sqrt(signalPower);
+            metrics.replayNoisePeak=noiseGain;
+            // Establish the same noise floor before training, during data and
+            // throughout the physical absence observation.
+            const context=contexts.at(-1);replay={samples,start:context.frame+Math.ceil(rate/2)};
             return {start:replay.start,end:replay.start+samples.length,absenceEnd:replay.start+lastSignal+6*rate};
         },
         noiseLevel(gain){noiseGain=gain;},
@@ -317,7 +333,8 @@ async function scenario(options,rate) {
         const control=label=>snapshot.controls.find(c=>c.label===label);
         const modem=snapshot.controls.find(c=>c.options?.some(o=>o.label==='Fast Modem'));
         assert(modem&&modem.options.find(o=>o.id===modem.selected)?.label==='Fast Modem','fixture must start in default Fast live mode');
-        assert.equal(control('Expected SNR')?.selected,'-6','fixture must use the default short acoustic Fast preset');
+        const expectedSnr=control('Expected SNR')?.selected;
+        assert.equal(expectedSnr,'22','fixture must use the default short acoustic room preset');
         assert(!snapshot.controls.some(c=>c.label==='Simulation'&&c.options?.find(o=>o.id===c.selected)?.label==='Yes'),'simulation must remain disabled');
         await audio.enable(readAsset('audio_worklet.js'),{microphone:true});
         await wait(()=>metrics.captureStarts===1&&metrics.captureFrames>=rate/5&&audio.clockOffset!==null,'live microphone subscription and clock');
@@ -338,6 +355,8 @@ async function scenario(options,rate) {
         const action=control('Transmit text'),next=++sequence;
         await transport.send(encodeEvent({version:1,generation:snapshot.generation,sequence:String(next),target:action.id,kind:4}));
         await wait(()=>metrics.pcmFrames>0,'actual C++ transmission PCM',30000);
+        assert.equal(metrics.playbackGain,.50,'short acoustic default lost its playback gain');
+        assert.equal(metrics.playbackChannels,2,'short acoustic default lost its both-speaker output');
         // The shared application locks the admitted message during TX, while
         // local presentation choices remain editable. Exercise an actual
         // allowed UI update without changing the physical transmission.
@@ -385,7 +404,7 @@ async function scenario(options,rate) {
         // capture probe misses acquisition, FEC and physical-end processing.
         // Use this same capture stream: a new local TX would cancel RX and
         // discard accumulated backlog, concealing sustained throughput failure.
-        const replay=incoming=physical.replay();let pendingId=null,received=null;
+        const replay=incoming=physical.replay(Number(expectedSnr));let pendingId=null,received=null;
         // Longer presets need their actual waveform and quiet tail before
         // the receiver can finish. Preserve a bounded allowance for processing
         // and presentation after the final required device frame.

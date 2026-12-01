@@ -33,6 +33,8 @@ namespace {
 constexpr double tracked_qpsk_minimum_snr_db=20.,tracked_qam16_minimum_snr_db=26.;
 constexpr double nominal_acoustic_snr_db=13.;
 constexpr double strong_acoustic_snr_db=20.;
+constexpr double short_room_snr_db=22.;
+constexpr double bulk_room_snr_db=25.;
 bool acoustic_channel(Channel c) {return c==Channel::acoustic||c==Channel::acoustic_short;}
 double maximum_expected_snr(Channel c) {
     switch(c) {
@@ -186,6 +188,12 @@ Profile single_carrier_base(Channel c) {
     }
     return p;
 }
+Profile bulk_room_profile() {
+    auto p=profile(Channel::acoustic);
+    p.constellation=4;
+    p.interleave_depth=4;
+    return p;
+}
 bool within_nominal_crystal_envelope(const ChannelAssumptions& assumptions) {
     constexpr auto crystal_phase=.5*std::numbers::pi/180.;
     const auto nominal_clock=assumptions.baseband_ppm*assumptions.margin;
@@ -337,8 +345,8 @@ Profile short_acoustic_preset(double expected,bool require_single_carrier) {
 double default_expected_snr(Channel c) {
     switch(c) {
     case Channel::wire:return 36;
-    case Channel::acoustic:return 3;
-    case Channel::acoustic_short:return -6;
+    case Channel::acoustic:return bulk_room_snr_db;
+    case Channel::acoustic_short:return short_room_snr_db;
     case Channel::ssb:case Channel::fm:return 20;
     }
     throw Error("Unknown Fast SNR channel");
@@ -423,7 +431,28 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         return result;
     }
     if(c==Channel::acoustic_short) {
-        result.profile=short_acoustic_preset(std::min(expected,nominal),force_single_carrier);
+        if(!force_single_carrier&&expected>=short_room_snr_db&&
+           assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
+            // A long cyclic prefix covers the room response while the small
+            // combined-bootstrap frames bound short authenticated airtime.
+            result.profile.constellation=4;
+            result.profile.code_rate=CodeRate::half;
+            result.profile.interleave_depth=2;
+            result.profile.ldpc_frame_bits=1944;
+            result.profile.ofdm_fft_size=4096;
+            result.profile.ofdm_prefix_samples=4096;
+            result.profile.ofdm_high_hz=14000.;
+            result.note+=" The room preset uses 4-QAM OFDM with an 85 ms cyclic prefix.";
+        } else {
+            result.profile=short_acoustic_preset(std::min(expected,nominal),force_single_carrier);
+        }
+        validate_fast_expected_snr(result.profile,expected);
+        return result;
+    }
+    if(c==Channel::acoustic&&expected>=bulk_room_snr_db&&!force_single_carrier&&
+       assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
+        result.profile=bulk_room_profile();
+        result.note+=" The room preset uses 4-QAM OFDM with an 85 ms cyclic prefix.";
         validate_fast_expected_snr(result.profile,expected);
         return result;
     }
@@ -571,6 +600,19 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
     if(reserve_for_fades) {
         if(assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)
             throw Error("Fast receiver declarations do not support selective amplitude modulation; apply it as a diagnostic simulation effect");
+        if(c==Channel::acoustic&&expected>=bulk_room_snr_db&&policy==OfdmPolicy::automatic&&
+           assumptions.doppler_hz==0.&&assumptions.shift_hz==0.) {
+            auto room=bulk_room_profile();
+            room.extended_training=true;
+            try {
+                validate_receiver_assumptions(room,assumptions);
+                validate_fast_expected_snr(room,expected);
+                return {room,expected,reference_bandwidth(c),
+                    "Acoustic OFDM uses a centered cyclic-prefix window for declared stationary room echoes."};
+            } catch(const Error&) {
+                // Check the other supported receivers outside the room envelope.
+            }
+        }
         const auto expected_cn0=expected+10.*std::log10(reference_bandwidth(c));
         for(const auto order:{16U,4U}) {
             if(!meets_tracked_qam_floor(order,expected_cn0))continue;
