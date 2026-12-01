@@ -240,6 +240,55 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(two_thirds["rs_parity_bytes"], 68)
         self.assertEqual(two_thirds["source_bytes_per_cycle"], 21499)
 
+    def test_declared_spread_selects_profile_and_binds_wav(self):
+        declaration = ("--profile", "acoustic", "--delay-ms", "20", "--spread-margin", "2")
+        clean = json.loads(self.run_pump("fast-info", "--profile", "acoustic", "--expected-snr", "25",
+                                         "--estimate-bytes", "64", *self.key_options).stdout)
+        spread = json.loads(self.run_pump("fast-info", *declaration,
+                                          "--estimate-bytes", "64", *self.key_options).stdout)
+        self.assertNotIn("receiver_assumptions", clean)
+        self.assertEqual(spread["receiver_assumptions"], {"delay_ms": 20, "doppler_hz": 0, "margin": 2})
+        self.assertEqual(spread["expected_snr_db"], 25)
+        self.assertTrue(spread["snr_preset_unmodified"])
+        self.assertEqual(spread["waveform"], "ofdm")
+        self.assertEqual(spread["symbol_rate"], spread["sample_rate"] / spread["ofdm_fft_size"])
+        self.assertGreaterEqual(spread["estimated_seconds"] - clean["estimated_seconds"], 19)
+
+        for delay_ms, doppler_hz, fft_size in ((0.5, 0.25, 4096), (1, 0.5, 2048)):
+            with self.subTest(doppler_hz=doppler_hz):
+                moving = json.loads(self.run_pump("fast-info", "--profile", "acoustic",
+                                                 "--expected-snr", "26", "--delay-ms", str(delay_ms),
+                                                 "--doppler-hz", str(doppler_hz), "--spread-margin", "2").stdout)
+                self.assertEqual(moving["receiver_assumptions"],
+                                 {"delay_ms": delay_ms, "doppler_hz": doppler_hz, "margin": 2})
+                self.assertEqual(moving["expected_snr_db"], 26)
+                self.assertTrue(moving["snr_preset_unmodified"])
+                self.assertEqual(moving["waveform"], "ofdm")
+                self.assertEqual(moving["ofdm_fft_size"], fft_size)
+                self.assertEqual(moving["symbol_rate"], moving["sample_rate"] / fft_size)
+
+        radio = json.loads(self.run_pump("fast-info", "--profile", "ssb", "--delay-ms", "1",
+                                          "--doppler-hz", "0.5", "--expected-snr", "20").stdout)
+        self.assertEqual(radio["receiver_assumptions"], {"delay_ms": 1, "doppler_hz": 0.5, "margin": 1})
+        self.assertEqual(radio["waveform"], "single-carrier")
+        self.assertTrue(radio["snr_preset_unmodified"])
+
+        wave = self.directory / "declared-spread.wav"
+        destination = self.directory / "declared-spread.txt"
+        message = "Match the channel declaration at both ends."
+        self.run_pump("fast-tx", "--text", message, "--output", wave,
+                      *declaration, *self.key_options)
+        result = json.loads(self.run_pump("fast-rx", "--input", wave, "--save", destination,
+                                          *declaration, *self.key_options, "--json").stdout)
+        self.assertTrue(result["physical_complete"])
+        self.assertTrue(result["authenticated"])
+        self.assertEqual(destination.read_text(), message)
+
+        rejected = self.directory / "incompatible-spread.wav"
+        self.run_pump("fast-tx", "--text", message, "--output", rejected, *declaration,
+                      "--ofdm-fft", "4096", "--ofdm-equalizer-memory", "512", ok=False)
+        self.assertFalse(rejected.exists())
+
     def test_radio_capacity_defaults(self):
         source_bytes = 50_000_000
         for profile in ("ssb", "fm"):
@@ -473,6 +522,8 @@ class FastCLI(unittest.TestCase):
                               ("interleave", "0"), ("interleave", "17"),
                               ("sample-rate", "8000"), ("sample-rate", "192001"),
                               ("code-rate", "2/5"),
+                              ("delay-ms", "-0.01"), ("doppler-hz", "nan"),
+                              ("doppler-hz", "1001"), ("spread-margin", "3.01"),
                               ("quota-mb", "0"), ("quota-mb", "16385"),
                               ("qam", "18446744073709551616")):
             with self.subTest(option=option, value=value):

@@ -58,8 +58,12 @@ B = 2σ for diffuse Doppler width; these values alone do not specify an
 arbitrary power-delay profile or Doppler spectrum. The bulk acoustic
 **Room echo 0Hz 20ms** choice declares time-invariant delay support and uses
 the OFDM room geometry with receiver overlap equalization. The current
-transmitter emits one FFT interval per block. Nonzero Doppler retains diffuse semantics.
-A sparse or two-path simulation pass cannot grant admission. The shared
+transmitter emits one FFT interval per block. Nonzero Doppler retains diffuse
+semantics. Shorter blocks and per-block channel fitting cover the bounded
+moving acoustic configurations. Individual propagation trials do not establish
+receiver performance for arbitrary power-delay profiles.
+[Adaptive acoustic OFDM](fast-acoustic-ofdm.md#timing-selected-by-declared-spread).
+The shared
 finite-window calculation and native FSK detector implement configuration
 admission. The active catalog is `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`: both run at 31.25 symbols/s, with 31.25 Hz
@@ -68,8 +72,8 @@ power through active training, DATA and adjacent tone changes. All FSK profiles
 verify a legal-tone terminal followed by scored quiet. SSB, FM and either
 speaker/microphone profile with nonzero Doppler use per-symbol tone apertures
 within 2 ms differential delay and 1 Hz diffuse Doppler after margin. The tone
-plots show the observed tone centers. Auto checks the supported tracked QAM
-points first, then ordinary four-tone FSK and finally two-tone FSK. It
+plots show the observed tone centers. Acoustic Auto checks supported OFDM,
+then tracked QAM, ordinary four-tone FSK and two-tone FSK. It
 can choose only a candidate passing spread, finite-window, bounded-work and
 known-signal checks; otherwise it rejects the configuration.
 
@@ -207,7 +211,7 @@ the full admitted CFO range. Exact source/executable provenance and the
 original failure are retained in the
 [native compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
 Only qualified Fast geometries may be used with declared spread. The
-stationary room OFDM geometry and tracked QAM profiles each have their own
+acoustic OFDM geometries and tracked QAM profiles each have their own
 limits. The Slow 0.1Hz and Fast 1Hz selective-AM
 diagnostics use the native three-band finite delayed filter with sinusoidal
 coefficients. Its branches are centered on the active occupied-band center,

@@ -909,8 +909,87 @@ the old receiver. Under 1 ms stationary multipath it recovered all
 it reported physical completion at 176.509 s while actual DATA was
 still being generated, after 72 verified and 141 failed coding cycles.
 The shorter matched moving case also failed source authentication.
-This leaves OFDM spread disabled pending independent presence evidence
-and a contemporaneous channel estimate.
+That receiver lacked an independent presence check and a contemporaneous
+channel estimate. The current qualification below uses both.
+
+## Fast acoustic OFDM with declared spread
+
+The stationary branch selects FFT timing and overlap from effective delay.
+The moving branch selects a shorter block as effective Doppler increases and
+estimates the current response from existing addressed tracking tones. A
+disjoint set verifies opening, nonce, DATA and terminal. The moving branch's
+quiet threshold uses held-out residuals and received terminal power. Both
+branches use continuous OFDM blocks of newly addressed ciphertext symbols.
+[Selected geometries](fast-acoustic-ofdm.md#timing-selected-by-declared-spread).
+
+Native modeled tests use continuous noise at the declared 20 dB short or
+25 dB bulk Expected SNR in 17.5 kHz, a 100 ppm relative clock declaration,
+0.5°/√s phase diffusion, and two- and four-ray paths. They check exact
+authenticated bytes and require the receiver's completion sample to follow
+the independent beginning of quiet by at least six seconds.
+
+Each moving bulk geometry recovered 29 of 29 independent 210,000-byte
+sources at 2 ms effective delay. Each cohort had 15 equal-power two-ray
+and 14 four-ray Gaussian-fading cases. Four-ray powers were
+0.45, 0.25, 0.20 and 0.10, with path lags of 0, 0.21, 0.53 and 1 times the
+declared delay. Acquisition and physical completion are included in the
+mean goodput of 8.05 kbit/s at 0.5 Hz effective Doppler and 5.85 kbit/s at
+1 Hz. There were zero failed LDPC frames. The one-sided exact 95% lower
+success bound is 90.19% for each geometry under its tested mixture. A
+210,000-byte zero-delay holdout passed with each FFT. Separate two-ray
+short-profile holdouts at 20 dB recovered 74,000 and 62,000 bytes respectively,
+each with more than 180 seconds of DATA and zero failed LDPC frames.
+For 63-byte short-profile transfers under the same ray mixture at 20 dB,
+29 of 29 succeeded at 0.5 Hz and 28 of 29 at 1 Hz. The one unsuccessful 1 Hz
+trial found the opening candidate and exceeded the independent sign-error
+limit at the held-out opening check. A scratch check verified the preceding
+opening tile and then failed to recover the protected nonce in the same
+fade. Every acquired trial recovered exact authenticated bytes with zero
+LDPC failures. The exact one-sided 95% lower success bound at 1 Hz was 84.66%.
+
+Matched tests withheld output when the final terminal was omitted, despite
+recovering all DATA. A separate valid waveform overlapping the quiet window
+and a continuing transmission after a provisional terminal also withheld
+completion. An eight-second DATA gap delayed completion until the actual
+terminal and subsequent quiet. The affected source did not authenticate.
+
+The smaller 4,096-sample stationary bulk geometry failed LDPC on a 12 ms
+case, so the 8,192-sample geometry is used there. Each of the 4 ms short,
+12 ms short, and 12 ms bulk stationary geometries recovered 29 of 29 whole
+sources with at least 180 seconds of DATA and zero erased intervals or failed
+LDPC frames. The stationary model used independently sampled complex Gaussian
+taps at the four relative lags above, scaled to the target total power. The
+one-sided exact 95% lower success bound is 90.19% for each geometry under
+this model. End-to-end goodput was about 2.16 kbit/s for the 61,568-byte short
+tests and 10.71 kbit/s for the 310,355-byte bulk tests.
+
+A trial at 3 ms and 1.5 Hz
+using 2,048-sample blocks with 512 samples of receive memory passed several
+four-ray cases and missed the opening on the tested two-ray cases. Auto keeps
+that joint spread outside OFDM admission. The spread configuration retains
+the specified 40 seconds before DATA and uses the final addressed opening
+tiles for acquisition. One of three short moving-path probes with an
+experimental three-second opening missed acquisition.
+
+In one physical speaker/microphone capture at the short profile's 12 ms
+stationary declaration, the receiver verified the terminal with zero sign
+errors and recovered the exact authenticated 47 bytes. An in-band noise
+burst broke the initial 4.10 seconds of quiet. Completion followed the next
+six seconds of uninterrupted quiet, about 52.8 seconds from capture start.
+Two direct live attempts decoded all LDPC frames but could not complete
+before the listener time limit. The instrumented attempt saw eight raw
+blocks above the quiet threshold and measured at most 5.80 consecutive
+seconds of quiet. A later direct run recovered the exact authenticated file
+after about 48.5 seconds from listener start with the same spread declaration.
+The short no-spread control completed physical scoring but failed source
+decoding. These tests used the physical default endpoints at 95% speaker
+volume and 20% microphone volume. The 12 ms declaration configured the
+receiver for the room's natural channel.
+
+The controlled path counts omit the richer time-varying response found in
+physical rooms. Measured acoustic trajectories show why testing a declared
+Doppler bound on hardware requires controlled motion and response measurements.
+[Damiano et al., measured room responses along a moving trajectory](https://doi.org/10.1186/s13636-026-00449-2).
 
 ## Fast ciphertext waveform and interruption recovery
 

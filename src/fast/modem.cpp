@@ -2096,10 +2096,10 @@ Receiver::Receiver(Profile p,IntervalSink sink,SymbolObserver observer,SymbolObs
                    std::optional<NativeReceiverInput> native_input,ReceiverInputModel model,WaveformSettings waveform)
     : Receiver(p,validated_sink(std::move(sink)),std::move(observer),std::move(input_observer),{},{},native_input,model,std::move(waveform)) {}
 void Receiver::initialize_standard(Profile p,IntervalSink sink,SymbolObserver observer,SymbolObserver input_observer,
-                                  const ReceiverAssumptionBounds& bounds,WaveformSettings waveform) {
+                                  const ReceiverAssumptionBounds& bounds,WaveformSettings waveform,bool track_channel) {
     standard_ssb_=ssb_capacity_framing(p);
     if(p.acoustic_ofdm)acoustic_=std::make_unique<acoustic_ofdm::Receiver>(p,std::move(sink),std::move(observer),
-        std::move(input_observer),acoustic_ofdm::DiagnosticObserver{},std::move(waveform));
+        std::move(input_observer),acoustic_ofdm::DiagnosticObserver{},std::move(waveform),track_channel);
     else impl_=std::make_unique<Impl>(p,std::move(sink),std::move(observer),std::move(input_observer),
         bounds.admitted,stop_,std::move(waveform));
 }
@@ -2128,7 +2128,8 @@ Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,
     auto standard=IntervalSink([submit=std::move(sink)](std::span<const float> soft) {
         (void)submit(soft,false);
     });
-    initialize_standard(p,std::move(standard),std::move(observer),std::move(input_observer),admission,std::move(waveform));
+    initialize_standard(p,std::move(standard),std::move(observer),std::move(input_observer),admission,
+        std::move(waveform),assumptions&&assumptions->doppler_hz>0.);
 }
 Receiver::~Receiver()=default;
 std::uint32_t Receiver::input_sample_rate() const noexcept {return input_sample_rate_;}
@@ -2165,6 +2166,7 @@ std::string_view Receiver::backend_name() const noexcept {
 }
 std::optional<std::uint64_t> Receiver::physical_completion_input_tick() const noexcept {
     if(fsk_)return fsk_->physical_completion_input_tick();
+    if(acoustic_)return acoustic_->physical_completion_input_tick();
     return impl_?impl_->completion_input_tick:std::nullopt;
 }
 

@@ -24,6 +24,32 @@ bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
     return delay<=.001*(1.+100.*.5e-6)&&doppler<=.5/(1.-100.*.5e-6);
 }
 
+double ofdm_spread_delay_limit_ms(const Profile& p,double doppler_hz) {
+    if(!p.acoustic_ofdm)return 0.;
+    if(doppler_hz==0.) {
+        const auto room=acoustic_ofdm::stationary_room_delay_limit_ms(p);
+        if(room>0.)return room;
+    }
+    const bool short_profile=p.channel==Channel::acoustic_short;
+    if((p.channel!=Channel::acoustic&&!short_profile)||p.constellation!=4||
+       p.interleave_depth!=2||p.ofdm_pilot_stride!=4||
+       p.ofdm_low_hz!=500.||p.ofdm_high_hz!=(short_profile?14000.:18000.)||
+       p.ldpc_frame_bits!=(short_profile?1944U:64800U)||
+       p.ofdm_training_blocks!=(short_profile?6U:16U))return 0.;
+    if(!short_profile&&doppler_hz==0.&&p.ofdm_fft_size==8192&&p.ofdm_receiver_memory_samples==2048&&
+       p.code_rate==CodeRate::two_thirds)
+        return 12.;
+    if(p.code_rate!=CodeRate::half)return 0.;
+    if(short_profile&&doppler_hz==0.) {
+        if(p.ofdm_fft_size==8192&&p.ofdm_receiver_memory_samples==2048)return 12.;
+        if(p.ofdm_fft_size==2048&&p.ofdm_receiver_memory_samples==512)return 4.;
+    }
+    if(p.ofdm_receiver_memory_samples==256&&
+       ((p.ofdm_fft_size==4096&&doppler_hz<=.5)||(p.ofdm_fft_size==2048&&doppler_hz<=1.)))
+        return 2.;
+    return 0.;
+}
+
 std::optional<detail::FskCompatibility> checked_waveform_assumptions(
     const Profile& p,const ChannelAssumptions& a) {
     validate(p);
@@ -37,9 +63,9 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
         if(2.*delay*baud>1.||baud<5.*doppler||
            (p.acoustic_ofdm&&double(p.sample_rate)/p.ofdm_fft_size<=doppler))
             throw Error("Fast QAM symbol duration, Doppler or OFDM spacing is outside the diffuse channel spread limits; choose a compatible FSK waveform");
-        const bool stationary_room=doppler==0.&&delay>0.&&
-            a.delay_ms*a.margin<=acoustic_ofdm::stationary_room_delay_limit_ms(p);
-        if(selective||(spread&&!stationary_room&&!bounded_diffuse_qam(p,delay,doppler)))
+        const auto ofdm_delay_limit=ofdm_spread_delay_limit_ms(p,a.doppler_hz*a.margin);
+        const bool supported_ofdm=ofdm_delay_limit>0.&&a.delay_ms*a.margin<=ofdm_delay_limit;
+        if(selective||(spread&&!supported_ofdm&&!bounded_diffuse_qam(p,delay,doppler)))
             throw Error("Fast QAM and OFDM are not qualified for a diffuse channel with delay, Doppler or selective amplitude modulation; choose a compatible FSK waveform");
         if(!detail::within_exercised_phase_envelope(a))
             throw Error("Fast QAM phase diffusion exceeds the exercised oscillator envelope; reduce phase noise or search margin");
@@ -126,8 +152,8 @@ ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const Chann
         // Convert the tested nominal relative clocks to the same two-end
         // ratio convention used for requests.
         constexpr double clock_limit=100./(1.-100.*.5e-6);
-        const auto equalizer_span_ms=requested.delay_ms>0.?acoustic_ofdm::stationary_room_delay_limit_ms(p):
-            1000.*p.ofdm_receiver_memory_samples/p.sample_rate;
+        const auto equalizer_span_ms=(a.delay_ms>0.||a.doppler_hz>0.)?
+            ofdm_spread_delay_limit_ms(p,doppler):1000.*p.ofdm_receiver_memory_samples/p.sample_rate;
         if(clock_ppm>clock_limit||rf_offset>0.)
             reject("the acoustic OFDM receiver","Choose a waveform with supported oscillator coverage.");
         return {requested,{clock_limit,center*clock_limit*1e-6,equalizer_span_ms},false};

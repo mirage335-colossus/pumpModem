@@ -57,18 +57,42 @@ linear response. The receiver estimates from two verified DATA tiles and
 checks the improvement on a disjoint third tile before accepting an update.
 A failed fit leaves the last accepted response in place.
 
+For declared motion, short blocks let the receiver estimate a fresh complex
+response from the existing addressed tracking tones on each block. Separate
+tones verify that response before the nonce, DATA, or terminal is accepted.
+The clock servo compares verified spectra when their relative response stays
+coherent. Terminal verification also bounds the raw in-band quiet threshold
+relative to the received terminal, so a poor opening fit cannot alone define
+quiet in a fade. The transmitted block and keystream addressing follow the
+same rules described above.
+
+## Timing selected by declared spread
+
 The measured-room Auto profiles use 4-QAM and a nominal 4,096-sample receive
 memory. At 48 kHz, the short profile uses 4,096-sample blocks and 11.71875 Hz
 spacing. The bulk profile uses 32,768-sample blocks and 1.46484 Hz spacing.
 A declared Doppler width after margin must be smaller than the spacing, and
 the existing QAM geometry screen additionally requires at least five symbols/s
-per hertz of effective Doppler width. The delay-spread screen evaluates symbol
-duration and receive equalizer support separately. Current OFDM qualification
-admits stationary propagation only. The bulk
-**Room echo 0Hz 20ms** declaration admits 40 ms of stationary differential
-delay after margin under the configured oscillator bounds. This is a declared
-limit for the selected geometry. It does not describe a recovery guarantee in
-moving or changing rooms. Earlier 85.33 ms copied guards, rates and room
+per hertz of effective Doppler width. Symbol duration must also be at least
+twice the effective delay. The delay-spread screen checks receiver support
+separately. The table gives delay and Doppler limits after the selected spread
+margin. The oscillator and sampled-band checks also apply.
+
+| Acoustic profile | Delay | Doppler width | FFT samples | Tone spacing | Receive memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short, stationary | 2 ms | 0 Hz | 2,048 | 23.44 Hz | 256 |
+| Short, stationary | 4 ms | 0 Hz | 2,048 | 23.44 Hz | 512 |
+| Short or bulk, stationary | 12 ms | 0 Hz | 8,192 | 5.86 Hz | 2,048 |
+| Bulk, stationary | 40 ms | 0 Hz | 32,768 | 1.46 Hz | 4,096 |
+| Short or bulk, moving | 2 ms | 0.5 Hz | 4,096 | 11.72 Hz | 256 |
+| Short or bulk, moving | 2 ms | 1 Hz | 2,048 | 23.44 Hz | 256 |
+
+Auto considers these geometries at 20 dB Expected SNR for short and 25 dB
+for bulk in the original 17.5 kHz acoustic reference band. A declared spread
+selects at least 40 seconds of pre-data training. The timing and memory choices
+are made before transmission and both peers need to select the same waveform.
+The bulk **Room echo 0Hz 20ms** declaration can still use 40 ms of stationary
+delay after margin. Earlier 85.33 ms copied guards, rates and room
 success counts describe the preceding waveform. [Room baseline and experiments](validation.md#fast-acoustic-room-presets).
 
 Published work on sliding-window equalization and independent overlap
@@ -77,7 +101,15 @@ estimation does not by itself establish performance under moving reflections.
 Underwater sparse pilot and Doppler-resampling studies use different channels
 and waveforms. [Overlap equalization](https://kazunorihayashi.github.io/paper/jssc2008.pdf),
 [Wan et al., sparse path estimation](https://mel2.xmu.edu.cn/member/upload_paper/202409161945280617.pdf),
-[Shimomura et al., differential OFDM experiments](https://ken.ieice.org/ken/paper/20250624gckC/eng/).
+[Shimomura et al., differential OFDM experiments](https://ken.ieice.org/ken/paper/20250624gckC/eng/),
+[Zou et al., comb-pilot mobile acoustic channel estimation](https://doi.org/10.3389/frcmn.2024.1465902).
+Finite pilot windows can cause aliasing even at similar delay–Doppler
+products. The separate delay and Doppler limits therefore both matter. The
+current per-block correction estimates a diagonal frequency response. A
+delay–Doppler equalizer that explicitly models interference between tones
+would need its own validation on this waveform before widening the bounds.
+[Gong et al., finite-window channel estimation](https://arxiv.org/abs/2408.09381),
+[Ma et al., delay–Doppler-aided OFDM](https://arxiv.org/abs/2508.04253v2).
 
 Parallel FSK groups have a separate 31.25 Hz tone grid determined by the
 existing 32 ms FSK symbols. Their possible packing and power tradeoffs are

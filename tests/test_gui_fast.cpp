@@ -579,20 +579,35 @@ void fast_fsk_catalog_ui() {
     fast_ui::Controller acoustic_tracking([] {return false;});
     for(const auto channel:{"acoustic-short","acoustic"}) {
         acoustic_tracking.select(F::fast_profile,channel);
+        acoustic_tracking.select(F::fast_sim_baseband_oscillator,"off");
         acoustic_tracking.select(F::fast_sim_spread,"hf-midlatitude-moderate");
-        acoustic_tracking.select(F::fast_expected_snr,"20");
+        const auto snr=std::string_view(channel)=="acoustic-short"?"20":"25";
+        acoustic_tracking.select(F::fast_expected_snr,snr);
+        const auto check_ofdm=[&](std::string_view fft_id,std::string_view detail) {
+            const auto& rates=acoustic_tracking.field(F::fast_symbol_rate);
+            check(acoustic_tracking.field(F::fast_expected_snr).selected==snr&&
+                  acoustic_tracking.field(F::fast_constellation).selected=="4"&&rates.selected=="auto"&&
+                  std::ranges::any_of(rates.options,[&](const auto& rate) {return rate.id==fft_id&&rate.enabled;})&&
+                  acoustic_tracking.field(F::fast_detail).text.find(detail)!=std::string::npos,
+                "Acoustic spread did not display its adaptive OFDM timing at the selected Expected SNR");
+        };
+        check_ofdm("ofdm:4096","85.3 ms blocks");
+        acoustic_tracking.edit(F::fast_sim_margin,"2");
+        check_ofdm("ofdm:2048","42.7 ms blocks");
+        acoustic_tracking.edit(F::fast_sim_margin,"1");
+        check_ofdm("ofdm:4096","85.3 ms blocks");
         const auto check_tracked=[&] {
             const auto& rates=acoustic_tracking.field(F::fast_symbol_rate).options;
-            check(acoustic_tracking.field(F::fast_expected_snr).selected=="20"&&
+            check(acoustic_tracking.field(F::fast_expected_snr).selected==snr&&
                   acoustic_tracking.field(F::fast_constellation).selected=="16"&&
                   std::ranges::any_of(rates,[](const auto& rate) {
                       return rate.id=="auto"&&rate.label.find("250 symbols/s")!=std::string::npos;
-                  }),"Acoustic mild spread did not select 250-symbol/s tracked 16-QAM");
+                  }),"Force Disable did not select 250-symbol/s tracked 16-QAM for the declared acoustic spread");
         };
-        check_tracked();
         acoustic_tracking.select(F::fast_ofdm,"disabled");
         check_tracked();
         acoustic_tracking.select(F::fast_ofdm,"auto");
+        check_ofdm("ofdm:4096","85.3 ms blocks");
     }
     acoustic_tracking.close();
 
@@ -913,11 +928,14 @@ void snr_and_symbol_rate_controls() {
         controller.field(F::fast_symbol_rate).selected=="auto"&&controller.field(F::fast_volume).selected=="70",
         "Acoustic expected-SNR default is not independent of cable settings");
     controller.select(F::fast_sim_spread,"room-echo");
+    const auto& room_detail=controller.field(F::fast_detail).text;
     check(controller.field(F::fast_sim_spread).selected=="room-echo"&&
         controller.field(F::fast_expected_snr).selected=="25"&&
-        controller.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos&&
+        room_detail.find(" · OFDM · ")!=std::string::npos&&
+        room_detail.find("85.3 ms equalizer memory · 682.7 ms blocks")!=std::string::npos&&
+        room_detail.find("Pre-data training: at least 40 s")!=std::string::npos&&
         controller.field(F::fast_constellation).selected=="4",
-        "A declared stationary room echo did not retain bulk OFDM");
+        "A declared stationary room echo did not retain Expected SNR and select long bulk OFDM timing");
     controller.select(F::fast_sim_spread,"none");
     const auto& choices=controller.field(F::fast_expected_snr).options;
     for(const auto id:{"13","10","6","3"})

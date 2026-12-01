@@ -602,6 +602,70 @@ int main() {try {
     rejects([&]{validate_receiver_assumptions(room_bulk,room_echo);});
     room_echo.delay_ms=20.;room_echo.doppler_hz=.1;
     rejects([&]{validate_receiver_assumptions(room_bulk,room_echo);});
+
+    ChannelAssumptions compact_echo;
+    compact_echo.delay_ms=6.;compact_echo.margin=2.;compact_echo.baseband_ppm=50.;
+    const auto compact_bulk=resolve_snr_preset(Channel::acoustic,25.,compact_echo);
+    const auto& compact_profile=compact_bulk.profile;
+    require(compact_bulk.expected_snr_db==25.&&compact_bulk.reference_bandwidth_hz==17500.&&
+        compact_profile.acoustic_ofdm&&compact_profile.constellation==4&&
+        compact_profile.code_rate==CodeRate::two_thirds&&compact_profile.interleave_depth==2&&
+        compact_profile.ofdm_fft_size==8192&&compact_profile.ofdm_receiver_memory_samples==2048&&
+        symbol_rate_option_id(compact_profile)=="ofdm:8192"&&minimum_preamble_seconds(compact_profile)==40,
+        "Bulk OFDM did not resolve the smaller stationary delay declaration at the selected SNR");
+    const auto compact_bounds=receiver_assumption_bounds(compact_profile,compact_echo);
+    require(compact_bounds.requested.delay_ms==12.&&compact_bounds.admitted.delay_ms==12.,
+        "Bulk OFDM did not apply the declared delay margin");
+    check_preamble_duration(compact_profile);
+    compact_echo.delay_ms=6.01;
+    rejects([&]{validate_receiver_assumptions(compact_profile,compact_echo);});
+    require(profile_id(resolve_snr_preset(Channel::acoustic,25.,compact_echo).profile)==profile_id(room_bulk),
+        "Bulk OFDM did not switch to long room geometry at the smaller delay limit");
+
+    ChannelAssumptions short_echo;
+    short_echo.margin=2.;short_echo.baseband_ppm=50.;
+    for(const auto delay:{1.,2.,6.}) {
+        short_echo.delay_ms=delay;
+        const auto selected=resolve_snr_preset(Channel::acoustic_short,20.,short_echo);
+        const auto& p=selected.profile;
+        const auto support=receiver_assumption_bounds(p,short_echo);
+        const auto memory=delay==1.?256U:delay==2.?512U:2048U;
+        require(selected.expected_snr_db==20.&&selected.reference_bandwidth_hz==17500.&&
+            p.acoustic_ofdm&&p.constellation==4&&p.code_rate==CodeRate::half&&p.ldpc_frame_bits==1944&&
+            p.ofdm_fft_size==(delay<=2.?2048U:8192U)&&p.ofdm_receiver_memory_samples==memory&&
+            support.requested.delay_ms==2.*delay&&support.admitted.delay_ms==2.*delay&&
+            minimum_preamble_seconds(p)==40,
+            "Short OFDM did not resolve receiver memory from the margin-adjusted stationary delay");
+        check_preamble_duration(p);
+        auto excessive_echo=short_echo;excessive_echo.delay_ms+=.01;
+        rejects([&]{validate_receiver_assumptions(p,excessive_echo);});
+    }
+    short_echo.delay_ms=.5;
+    const auto forced=resolve_snr_preset(Channel::acoustic_short,20.,short_echo,OfdmPolicy::disabled);
+    require(!forced.profile.acoustic_ofdm&&forced.expected_snr_db==20.&&
+        minimum_preamble_seconds(forced.profile)==40,
+        "Force Disable lost the retained SNR or selected OFDM for the declared spread");
+    for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
+        const auto expected=channel==Channel::acoustic_short?20.:25.;
+        ChannelAssumptions moving;
+        moving.delay_ms=.5;moving.doppler_hz=.25;moving.margin=2.;moving.baseband_ppm=50.;
+        const auto slow=resolve_snr_preset(channel,expected,moving);
+        moving.delay_ms=1.;moving.doppler_hz=.5;
+        const auto fast=resolve_snr_preset(channel,expected,moving);
+        require(slow.expected_snr_db==expected&&fast.expected_snr_db==expected&&
+            slow.profile.acoustic_ofdm&&fast.profile.acoustic_ofdm&&
+            slow.profile.ofdm_fft_size==4096&&fast.profile.ofdm_fft_size==2048,
+            "Moving acoustic spread did not widen OFDM spacing at the retained SNR");
+        for(const auto* p:{&slow.profile,&fast.profile}) {
+            require(p->constellation==4&&p->code_rate==CodeRate::half&&p->interleave_depth==2&&
+                p->ofdm_receiver_memory_samples==256&&minimum_preamble_seconds(*p)==40,
+                "Moving acoustic OFDM lost its tested receiver or preamble settings");
+            check_preamble_duration(*p);
+        }
+        require(receiver_assumption_bounds(fast.profile,moving).requested.delay_ms==2.,
+            "Moving acoustic OFDM omitted the margin-adjusted delay");
+        rejects([&]{validate_receiver_assumptions(slow.profile,moving);});
+    }
     auto fixed_ssb_excess=clean;
     fixed_ssb_excess.shift_ppm=1.;
     // This offset remains inside the audio band but exceeds the fixed SSB

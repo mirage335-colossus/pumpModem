@@ -194,6 +194,56 @@ Profile bulk_room_profile() {
     p.interleave_depth=4;
     return p;
 }
+std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,const ChannelAssumptions& assumptions) {
+    if(!acoustic_channel(channel)||assumptions.shift_hz!=0.)return {};
+    const bool short_profile=channel==Channel::acoustic_short;
+    if(expected<(short_profile?strong_acoustic_snr_db:bulk_room_snr_db))return {};
+
+    auto candidate=profile(channel);
+    candidate.extended_training=true;
+    candidate.constellation=4;
+    candidate.code_rate=CodeRate::half;
+    candidate.interleave_depth=2;
+    candidate.ofdm_pilot_stride=4;
+    if(short_profile) {
+        candidate.ldpc_frame_bits=1944;
+        candidate.ofdm_high_hz=14000.;
+    }
+    const auto admits=[&](const Profile& p) {
+        try {
+            validate_receiver_assumptions(p,assumptions);
+            validate_fast_expected_snr(p,expected);
+            return true;
+        } catch(const Error&) {return false;}
+    };
+    if(assumptions.doppler_hz==0.) {
+        if(short_profile) {
+            candidate.ofdm_fft_size=2048;
+            for(const auto memory:{256U,512U}) {
+                candidate.ofdm_receiver_memory_samples=memory;
+                if(admits(candidate))return candidate;
+            }
+            candidate.ofdm_fft_size=8192;
+            candidate.ofdm_receiver_memory_samples=2048;
+            if(admits(candidate))return candidate;
+        } else {
+            candidate.ofdm_fft_size=8192;
+            candidate.ofdm_receiver_memory_samples=2048;
+            candidate.code_rate=CodeRate::two_thirds;
+            if(admits(candidate))return candidate;
+            auto room=bulk_room_profile();
+            room.extended_training=true;
+            if(admits(room))return room;
+        }
+        return {};
+    }
+    candidate.ofdm_receiver_memory_samples=256;
+    for(const auto fft:{4096U,2048U}) {
+        candidate.ofdm_fft_size=fft;
+        if(admits(candidate))return candidate;
+    }
+    return {};
+}
 bool within_nominal_crystal_envelope(const ChannelAssumptions& assumptions) {
     constexpr auto crystal_phase=.5*std::numbers::pi/180.;
     const auto nominal_clock=assumptions.baseband_ppm*assumptions.margin;
@@ -599,18 +649,11 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
     if(reserve_for_fades) {
         if(assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)
             throw Error("Fast receiver declarations do not support selective amplitude modulation; apply it as a diagnostic simulation effect");
-        if(c==Channel::acoustic&&expected>=bulk_room_snr_db&&policy==OfdmPolicy::automatic&&
-           assumptions.doppler_hz==0.&&assumptions.shift_hz==0.) {
-            auto room=bulk_room_profile();
-            room.extended_training=true;
-            try {
-                validate_receiver_assumptions(room,assumptions);
-                validate_fast_expected_snr(room,expected);
-                return {room,expected,reference_bandwidth(c),
-                    "Acoustic OFDM equalizes declared stationary room echoes at reception."};
-            } catch(const Error&) {
-                // Check the other supported receivers outside the room envelope.
-            }
+        if(policy==OfdmPolicy::automatic) {
+            if(const auto ofdm=acoustic_spread_ofdm(c,expected,assumptions))
+                return {*ofdm,expected,reference_bandwidth(c),assumptions.doppler_hz>0.?
+                    "Acoustic OFDM uses wider tone spacing and tracks the declared changing paths at reception.":
+                    "Acoustic OFDM selects receiver overlap and timing for the declared stationary echoes."};
         }
         const auto expected_cn0=expected+10.*std::log10(reference_bandwidth(c));
         for(const auto order:{16U,4U}) {

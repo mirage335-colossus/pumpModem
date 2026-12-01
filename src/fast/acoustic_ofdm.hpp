@@ -35,11 +35,13 @@ private:
 };
 class Receiver {
 public:
-    Receiver(Profile,IntervalSink,SymbolObserver,SymbolObserver,DiagnosticObserver,WaveformSettings);
+    Receiver(Profile,IntervalSink,SymbolObserver,SymbolObserver,DiagnosticObserver,WaveformSettings,
+             bool track_channel=false);
     ~Receiver();
     void push(std::span<const float>);
     void finish();
     const ModemProgress& progress() const;
+    std::optional<std::uint64_t> physical_completion_input_tick() const noexcept;
     std::size_t workspace_bytes() const;
 private:
     struct Impl;std::unique_ptr<Impl> impl_;

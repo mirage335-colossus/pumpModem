@@ -169,7 +169,8 @@ public:
 private:
     friend struct detail::ReceiverDiagnostics;
     struct Impl;
-    void initialize_standard(Profile,IntervalSink,SymbolObserver,SymbolObserver,const ReceiverAssumptionBounds&,WaveformSettings);
+    void initialize_standard(Profile,IntervalSink,SymbolObserver,SymbolObserver,const ReceiverAssumptionBounds&,
+                             WaveformSettings,bool track_channel);
     std::unique_ptr<Impl> impl_;
     std::unique_ptr<acoustic_ofdm::Receiver> acoustic_;
     std::unique_ptr<fsk::Receiver> fsk_;

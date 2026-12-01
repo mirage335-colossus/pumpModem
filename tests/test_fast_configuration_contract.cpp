@@ -424,14 +424,14 @@ void qam_phase_engineering_boundary() {
 }
 
 void auto_spread_preset_uses_supported_waveforms() {
-    enum class Waveform { rejected, fsk, tracked_qpsk, tracked_qam16, room_ofdm };
+    enum class Waveform { rejected, fsk, tracked_qpsk, adaptive_ofdm };
     struct ChannelCase { Channel channel; Waveform stationary, moving; };
     constexpr std::array cases{
         ChannelCase{Channel::wire, Waveform::fsk, Waveform::rejected},
         ChannelCase{Channel::ssb, Waveform::tracked_qpsk, Waveform::tracked_qpsk},
         ChannelCase{Channel::fm, Waveform::fsk, Waveform::fsk},
-        ChannelCase{Channel::acoustic, Waveform::room_ofdm, Waveform::tracked_qam16},
-        ChannelCase{Channel::acoustic_short, Waveform::tracked_qam16, Waveform::tracked_qam16},
+        ChannelCase{Channel::acoustic, Waveform::adaptive_ofdm, Waveform::adaptive_ofdm},
+        ChannelCase{Channel::acoustic_short, Waveform::adaptive_ofdm, Waveform::adaptive_ofdm},
     };
     for (const auto& item : cases) {
         const auto expected_snr=default_expected_snr(item.channel);
@@ -454,21 +454,19 @@ void auto_spread_preset_uses_supported_waveforms() {
                     "Auto did not select the supported four-tone FSK profile");
                 const auto receipt=detail::fsk_compatibility(selected,assumptions);
                 require(receipt.admitted,"Auto FSK did not have an admitted finite-window receipt");
-            } else if (expected==Waveform::room_ofdm) {
+            } else if (expected==Waveform::adaptive_ofdm) {
+                const bool short_profile=item.channel==Channel::acoustic_short;
                 require(selected.modulation==ModulationFamily::qam&&selected.acoustic_ofdm&&
-                    selected.constellation==4&&selected.extended_training,
-                    "Auto did not select the stationary room OFDM profile");
-                ChannelAssumptions room;
-                room.delay_ms=20.;
-                room.margin=2.;
-                const auto bounds=receiver_assumption_bounds(selected,room);
-                require(bounds.admitted.delay_ms==40.,"Room OFDM lost its stationary delay bound");
-                room.delay_ms=20.01;
-                rejects_with([&] { validate_receiver_assumptions(selected,room); }, "diffuse channel",
-                    "Room OFDM admitted delay beyond its supported bound");
+                    selected.constellation==4&&selected.extended_training&&
+                    selected.ofdm_fft_size==(moving?4096U:short_profile?2048U:8192U),
+                    "Auto did not select acoustic OFDM timing for the declared spread");
+                const auto bounds=receiver_assumption_bounds(selected,assumptions);
+                if(!moving)
+                    require(bounds.admitted.delay_ms==(short_profile?2.:12.),
+                        "Adaptive stationary OFDM omitted the selected geometry's admitted delay bound");
             } else {
                 require(selected.modulation==ModulationFamily::qam&&!selected.acoustic_ofdm&&
-                    selected.constellation==(expected==Waveform::tracked_qpsk?4U:16U)&&
+                    selected.constellation==4&&
                     selected.symbol_rate==250.&&selected.extended_training,
                     "Auto did not select the supported tracked QAM profile");
             }
@@ -568,9 +566,9 @@ void acoustic_fsk_receiver_admission() {
         corner.delay_ms=2.;
         corner.doppler_hz=1.;
         validate_receiver_assumptions(profile,corner);
-        const auto automatic=resolve_snr_preset(channel,22.,corner);
+        const auto automatic=resolve_snr_preset(channel,22.,corner,OfdmPolicy::disabled);
         require(automatic.profile.modulation==ModulationFamily::fsk,
-            "Auto did not select a supported FSK waveform beyond the moving-acoustic QAM envelope");
+            "With OFDM disabled, Auto did not select FSK beyond the moving-acoustic single-carrier QAM envelope");
 
         auto with_margin=moving;
         with_margin.baseband_phase_rad_sqrt_s=.2*std::numbers::pi/180.;

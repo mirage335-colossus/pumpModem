@@ -2,6 +2,7 @@
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
+#include "datapump/fast/simulation.hpp"
 #include "../src/fast/sync_keystream.hpp"
 #include <algorithm>
 #include <array>
@@ -723,6 +724,176 @@ void valid_continuation_revokes_old_terminal() {
         "an authenticated-schedule continuation failed to revoke the preceding terminal");
 }
 
+struct SpreadCase {
+    Channel channel;
+    double expected_snr;
+    double delay_ms;
+    double doppler_hz;
+    unsigned fft_size;
+    unsigned memory_samples;
+    CodeRate rate;
+};
+
+constexpr SpreadCase short_stationary{Channel::acoustic_short,20.,4.,0.,2048,512,CodeRate::half};
+constexpr SpreadCase bulk_stationary{Channel::acoustic,25.,12.,0.,8192,2048,CodeRate::two_thirds};
+constexpr SpreadCase slow_moving{Channel::acoustic_short,20.,1.,.5,4096,256,CodeRate::half};
+constexpr SpreadCase faster_moving{Channel::acoustic_short,20.,2.,1.,2048,256,CodeRate::half};
+constexpr SpreadCase bulk_moving{Channel::acoustic,25.,2.,1.,2048,256,CodeRate::half};
+
+SimulationSettings spread_effects(const SpreadCase& link,unsigned seed) {
+    SimulationSettings effects;
+    effects.delay_ms=link.delay_ms;
+    effects.doppler_hz=link.doppler_hz;
+    effects.baseband_ppm=100.;
+    effects.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+    effects.seed=seed;
+    // Expected SNR uses the configured reference band throughout the stream.
+    const auto bandwidth=expected_snr_reference_band(link.channel).bandwidth_hz();
+    effects.noise_dbm_hz=30.+10*std::log10(effects.transmit_watts)-effects.path_loss_db-
+        link.expected_snr-10*std::log10(bandwidth);
+    return effects;
+}
+
+Profile resolved_spread_profile(const SpreadCase& link,const ChannelAssumptions& declaration) {
+    const auto p=resolve_snr_preset(link.channel,link.expected_snr,declaration).profile;
+    require(p.channel==link.channel&&p.acoustic_ofdm&&p.extended_training&&p.constellation==4&&
+        p.code_rate==link.rate&&p.interleave_depth==2&&p.ofdm_fft_size==link.fft_size&&
+        p.ofdm_receiver_memory_samples==link.memory_samples,
+        "declared spread did not use its qualified OFDM profile");
+    return p;
+}
+
+void spread_message(const SpreadCase& link,unsigned seed,std::size_t bytes,bool omit_terminal=false) {
+    const auto effects=spread_effects(link,seed);
+    const auto declaration=channel_assumptions(effects);
+    const auto p=resolved_spread_profile(link,declaration);
+    const auto key=fast_test::key(datapump::Bytes(32,0x48));
+    const WaveformSettings sending{key,193373,{},detail::WireNonce{41,17,32,61,6}};
+    auto receiving=sending;
+    receiving.nonce.reset();
+    std::mt19937 random(seed);
+    datapump::Bytes original(bytes);
+    for(auto& byte:original)byte=static_cast<std::uint8_t>(random());
+    auto encoder=testing::deterministic_encoder(p,key,byte_source(original),seed);
+    Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);},{},sending);
+    const auto plan=estimate_transmission(p,true,original.size());
+    const auto complete_samples=transmission_samples(p,plan.intervals);
+    const auto source_limit=omit_terminal?complete_samples-p.ofdm_fft_size:complete_samples;
+    std::uint64_t emitted=0;
+    SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> out) {
+        const auto capacity=std::min<std::uint64_t>(out.size(),source_limit-emitted);
+        const auto count=tx.read_analytic(out.first(capacity));
+        emitted+=count;
+        return count;
+    });
+    StreamDecoder decoder(p,key);
+    Receiver rx(p,[&](std::span<const float> bits,bool feedback){return decoder.push_interval(bits,feedback);},
+        {},{},{},declaration,{},ReceiverInputModel::unknown,receiving);
+    std::array<float,256> pcm{};
+    std::uint64_t received=0;
+    while(const auto count=channel.read(pcm)) {
+        rx.push(std::span<const float>(pcm).first(count));
+        received+=count;
+        if(rx.progress().physical_complete)break;
+    }
+    const auto& report=channel.report();
+    const auto bandwidth=expected_snr_reference_band(link.channel).bandwidth_hz();
+    require(report.cn0_db_hz&&std::abs(*report.cn0_db_hz-10*std::log10(bandwidth)-link.expected_snr)<1e-9&&
+        report.spread_delay_ms==link.delay_ms&&report.spread_doppler_hz==link.doppler_hz,
+        "simulation did not apply the declared spread and reference-band SNR");
+    require(emitted==source_limit&&rx.progress().acquired&&rx.progress().intervals==plan.intervals,
+        "adapted OFDM receiver did not process all scheduled source intervals");
+    const auto complete=rx.progress().physical_complete;
+    const auto completion=rx.physical_completion_input_tick();
+    require(report.quiet_start_sample&&received>=*report.quiet_start_sample+6ULL*p.sample_rate,
+        "OFDM fixture did not reach six seconds of independently measured quiet");
+    if(omit_terminal) {
+        require(!complete&&!completion,"quiet without an OFDM terminal authorized delivery");
+    } else {
+        require(complete&&completion&&*completion>=*report.quiet_start_sample+6ULL*p.sample_rate&&*completion<=received,
+            "OFDM did not report completion after six seconds of independently measured quiet");
+    }
+    require(!decoder.result(),"decoder published OFDM content before physical completion was committed");
+    rx.finish();
+    require(rx.progress().physical_complete==complete&&rx.physical_completion_input_tick()==completion,
+        "transport end changed OFDM physical completion");
+    decoder.finish(complete);
+    const auto result=decoder.result();
+    if(omit_terminal) {
+        require(!result,"decoder published private content without OFDM physical completion");
+    } else {
+        const auto state=decoder.snapshot();
+        require(result&&state.encrypted&&state.authenticated&&std::ranges::equal(original,result->bytes()),
+            "adapted OFDM did not recover the exact authenticated private content");
+    }
+    std::cout<<"declared_spread delay_ms="<<link.delay_ms<<" doppler_hz="<<link.doppler_hz
+        <<" expected_snr="<<link.expected_snr<<" fft="<<p.ofdm_fft_size<<" seed="<<seed
+        <<" bytes="<<bytes<<" terminal="<<!omit_terminal<<'\n';
+}
+
+void spread_continuation_revokes_old_terminal() {
+    const auto effects=spread_effects(slow_moving,417);
+    const auto declaration=channel_assumptions(effects);
+    const auto p=resolved_spread_profile(slow_moving,declaration);
+    const auto make_signal=[&](std::size_t cycles) {
+        std::mt19937 encoder(937741);
+        std::size_t left=cycles*cycle_intervals(p);
+        Transmitter tx(p,[&](std::span<std::uint8_t> out) {
+            if(!left)return false;
+            --left;
+            for(auto& bit:out)bit=static_cast<std::uint8_t>(encoder()&1);
+            return true;
+        },{},fixed_waveform);
+        std::array<std::complex<float>,4096> chunk{};
+        std::vector<std::complex<float>> signal;
+        while(const auto count=tx.read_analytic(chunk))
+            signal.insert(signal.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(count));
+        return signal;
+    };
+    const auto block=p.ofdm_fft_size;
+    const auto ended=make_signal(1);
+    auto continued=make_signal(8);
+    require(ended.size()>=block&&continued.size()>=ended.size()+6*block,
+        "spread continuation fixture lacks source blocks around the early terminal");
+    const auto early_terminal=ended.size()-block;
+    require(std::equal(ended.begin(),ended.begin()+static_cast<std::ptrdiff_t>(early_terminal),continued.begin()),
+        "spread continuation fixture changed the nonce or opening schedule");
+    std::copy(ended.end()-block,ended.end(),continued.begin()+static_cast<std::ptrdiff_t>(early_terminal));
+    std::fill(continued.begin()+static_cast<std::ptrdiff_t>(early_terminal+block),
+        continued.begin()+static_cast<std::ptrdiff_t>(early_terminal+6*block),std::complex<float>{});
+    continued.resize(continued.size()-block);
+    const auto check=[&](std::span<const std::complex<float>> signal,bool expect_complete) {
+        std::size_t position=0;
+        SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> out) {
+            const auto count=std::min(out.size(),signal.size()-position);
+            std::copy_n(signal.begin()+static_cast<std::ptrdiff_t>(position),count,out.begin());
+            position+=count;
+            return count;
+        });
+        std::size_t delivered=0;
+        Receiver rx(p,[&](std::span<const float>,bool)->std::optional<ValidatedCapacityCycle>{
+            ++delivered;return {};
+        },{},{},{},declaration,{},ReceiverInputModel::unknown,fixed_waveform);
+        std::array<float,256> pcm{};
+        while(const auto count=channel.read(pcm))rx.push(std::span<const float>(pcm).first(count));
+        const auto completion=rx.physical_completion_input_tick();
+        const auto quiet_start=channel.report().quiet_start_sample;
+        require(rx.progress().acquired&&quiet_start&&position==signal.size(),
+            "spread continuation fixture did not process the full native stream");
+        if(expect_complete) {
+            require(rx.progress().physical_complete&&completion&&*completion>=*quiet_start+6ULL*p.sample_rate,
+                "control stream did not validate the terminal used in the continuation fixture");
+        } else {
+            require(delivered>cycle_intervals(p)&&!rx.progress().physical_complete&&!completion,
+                "spread receiver completed from a stale terminal across later on-calendar DATA");
+        }
+    };
+    // Prove the spliced terminal is independently usable under the same
+    // continuous channel, then require later valid DATA to revoke it.
+    check(ended,true);
+    check(continued,false);
+}
+
 void preset_terminal_contract(Channel channel,double expected_snr) {
     const auto p=resolve_snr_preset(channel,expected_snr).profile;
     require(p.channel==channel&&p.acoustic_ofdm,
@@ -755,6 +926,12 @@ int main(int argc,char** argv) {try {
     run("uncoupled_noise_does_not_enlarge_quiet_limits",uncoupled_noise_does_not_enlarge_quiet_limits);
     run("valid_continuation_revokes_old_terminal",valid_continuation_revokes_old_terminal);
     run("stationary_room_file",stationary_room_file);
+    run("declared_stationary_short",[]{spread_message(short_stationary,417,63);});
+    run("declared_stationary_bulk",[]{spread_message(bulk_stationary,82763,8192);});
+    run("declared_moving_short",[]{spread_message(slow_moving,1781,63);spread_message(faster_moving,82763,63);});
+    run("declared_moving_bulk",[]{spread_message(bulk_moving,417,8192);});
+    run("declared_spread_missing_terminal",[]{spread_message(slow_moving,417,63,true);});
+    run("declared_spread_continuation",spread_continuation_revokes_old_terminal);
     run("wire_terminal_completion_contract",[]{preset_terminal_contract(Channel::wire,36);});
     run("fm3_terminal_completion_contract",[]{preset_terminal_contract(Channel::fm,3);});
     run("fm20_terminal_completion_contract",[]{preset_terminal_contract(Channel::fm,20);});

@@ -36,6 +36,9 @@ Matching local settings (no negotiation or received lengths):
                                     SSB 40..-20 and FM 20..-20 dB / 2.4 kHz
                                     Weak presets narrow the occupied bandwidth.
                                     Assumed, not measured or negotiated. Explicit waveform and coding overrides are checked against this assumption.
+  --delay-ms MS --doppler-hz HZ     Declare maximum differential delay and diffuse Doppler width (2 RMS)
+  --spread-margin N                 Multiply the declared spread bounds by 1..3 (default 1)
+                                    With nonzero spread, Auto uses the profile's default Expected SNR when omitted.
   --qam 4|16|64|256|1024|4096|16384|65536|262144|1048576|4194304
                                     Cable default 4194304-QAM, LDPC 8/9
   --fsk-mode ID                     Select a supported 31.25-symbol/s waveform:
@@ -80,7 +83,7 @@ struct Args {
     std::map<std::string,std::string> values;
     Args(int argc,char** argv) {
         const std::set<std::string> flags{"help","json","stereo","mono","right-mono","encrypt","no-encryption","amateur-zeros"};
-        const std::set<std::string> options{"input","text","output","save","keyfile","amateur-keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","ofdm-fft","ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots","expected-snr"};
+        const std::set<std::string> options{"input","text","output","save","keyfile","amateur-keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","ofdm-fft","ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots","expected-snr","delay-ms","doppler-hz","spread-margin"};
         for(int i=2;i<argc;++i) {
             std::string name=argv[i];if(!name.starts_with("--"))throw Error("Expected a fast --option");name.erase(0,2);
             if(values.contains(name))throw Error("Duplicate fast option: "+name);
@@ -124,10 +127,22 @@ bool encryption_enabled(const Args& a) {
 Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     Settings s;const auto channel=parse_channel(a.get("profile","wire"));
     if(a.has("fsk-mode")&&a.has("qam"))throw Error("--fsk-mode conflicts with --qam");
-    if(a.has("expected-snr"))s.expected_snr_db=a.real("expected-snr",default_expected_snr(channel));
+    if(a.has("delay-ms")||a.has("doppler-hz")||a.has("spread-margin")) {
+        auto& declared=s.receiver_assumptions.emplace();
+        declared.delay_ms=a.real("delay-ms",0.);
+        declared.doppler_hz=a.real("doppler-hz",0.);
+        declared.margin=a.real("spread-margin",1.);
+        validate(declared);
+    }
+    const auto declaration=s.receiver_assumptions.value_or(ChannelAssumptions{});
+    const bool extended_training=requires_extended_training(declaration);
+    if(a.has("expected-snr")||(extended_training&&!a.has("fsk-mode")))
+        s.expected_snr_db=a.real("expected-snr",default_expected_snr(channel));
     s.profile=capacity_profile(channel);
     if(a.has("fsk-mode"))apply_fsk_mode(s.profile,a.get("fsk-mode"));
-    else if(s.expected_snr_db)s.profile=resolve_snr_preset(channel,*s.expected_snr_db).profile;
+    else if(s.expected_snr_db)s.profile=resolve_snr_preset(channel,*s.expected_snr_db,declaration).profile;
+    if(a.has("qam")&&s.profile.modulation==ModulationFamily::fsk)
+        throw Error("--qam conflicts with the FSK profile selected for declared spread");
     if(a.has("fsk-mode")&&((a.has("code-rate")&&a.get("code-rate")!="1/2")||
        (a.has("interleave")&&a.integer("interleave",1)!=1)))
         throw Error("Fast FSK requires its fixed 1/2 coding rate and interleave depth 1");
@@ -162,7 +177,9 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
         s.mono?audio::ChannelMode::left_mono:audio::ChannelMode::stereo;
     auto quota=a.integer("quota-mb",256);if(!quota||quota>256)throw Error("Fast quota must be 1..256 MiB");s.quota_bytes=quota*1024*1024;
     s.profile=normalize_ssb_frame_size(std::move(s.profile));
-    validate(s.profile);
+    s.profile.extended_training|=extended_training;
+    if(s.receiver_assumptions)validate_receiver_assumptions(s.profile,declaration);
+    else validate(s.profile);
     if(s.expected_snr_db)validate_fast_expected_snr(s.profile,*s.expected_snr_db);
     if(encryption_enabled(a)&&load_key) {
         auto ring=load_keyring(a.get("keyfile"),a.has("pad")?std::optional<std::filesystem::path>(a.get("pad")):std::nullopt);
@@ -252,12 +269,17 @@ int cli_main(int argc,char** argv) {
             if(!p.acoustic_ofdm)std::cout<<",\"marker_spacing_intervals\":"<<p.marker_spacing_intervals<<",\"pilot_spacing_symbols\":"<<p.pilot_spacing_symbols;
         }
         std::cout<<",\"waveform\":\""<<(p.modulation==ModulationFamily::fsk?"fsk":p.acoustic_ofdm?"ofdm":"single-carrier")<<"\"";
+        if(const auto& declaration=s.receiver_assumptions) {
+            std::cout<<",\"receiver_assumptions\":{\"delay_ms\":"<<declaration->delay_ms
+                <<",\"doppler_hz\":"<<declaration->doppler_hz<<",\"margin\":"<<declaration->margin<<'}';
+        }
         if(s.expected_snr_db) {
             const auto expected=*s.expected_snr_db;
             const auto reference=expected_snr_reference_band(p.channel).bandwidth_hz();
             const auto selected=expected+10*std::log10(reference/occupied_bandwidth_hz(p));
             const bool automatic= !a.has("fsk-mode");
-            const auto preset=automatic?std::optional<SnrPreset>(resolve_snr_preset(p.channel,expected)):std::nullopt;
+            const auto preset=automatic?std::optional<SnrPreset>(resolve_snr_preset(p.channel,expected,
+                s.receiver_assumptions.value_or(ChannelAssumptions{}))):std::nullopt;
             std::cout<<",\"expected_snr_db\":"<<expected<<",\"snr_reference_bandwidth_hz\":"<<reference
                 <<",\"selected_band_snr_db_assumed\":"<<selected
                 <<",\"snr_preset_unmodified\":"<<(preset&&profile_id(p)==profile_id(preset->profile)?"true":"false")

@@ -30,10 +30,11 @@ as for tracked SSB, equivalent to about 11.37 dB for QPSK and 17.37 dB
 for 16-QAM in 17.5 kHz. The acoustic Expected SNR menus extend to +30 dB.
 [Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 The receiver also checks normalized delay and Doppler, the fixed carrier and
-the pulse, the relative clock and the RF offset. OFDM admits a specified
-stationary room envelope on the full acoustic profile. Auto checks the supported tracked QAM points first,
-then ordinary four-tone FSK and finally two-tone FSK. It rejects the request
-if no candidate passes geometry, compatibility, work and signal-level checks.
+the pulse, the relative clock and the RF offset. Acoustic Auto first checks
+the stationary and moving OFDM geometries for the declared spread and Expected
+SNR. It then checks tracked single-carrier QAM, four-tone FSK, and two-tone FSK.
+It rejects the request if no candidate passes geometry, compatibility, work
+and signal-level checks. [Adaptive OFDM geometries](fast-acoustic-ofdm.md#timing-selected-by-declared-spread).
 
 The current FSK catalog has `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`, with 31.25 and 62.5 Hz tone spacing,
@@ -1211,6 +1212,8 @@ S16 PCM with an explicit classic-RIFF 4 GiB limit.
 ```sh
 ./build/pump keygen --output keys.bin --key-names Fast
 ./build/pump fast-info --profile wire --estimate-bytes 50000000
+./build/pump fast-info --profile acoustic --expected-snr 25 \
+  --delay-ms 1 --doppler-hz 0.5 --spread-margin 2
 
 # The wire profile selects the dense QAM/LDPC capacity default.
 # Short public text uses AMATEUR zeros by default.
@@ -1250,6 +1253,10 @@ CLI accepts `--marker-spacing 1..16`, `--pilot-spacing 16..1024`, and LDPC rates
 keyfiles remain available;
 older keyfile versions are rejected.
 `fast-info` reports local geometry and selected protection without loading a key.
+`--delay-ms`, `--doppler-hz`, and `--spread-margin` set the declared spread on
+both transmit and receive commands. Use the same profile, spread and Expected
+SNR on both ends to select the same geometry. `fast-info --json` includes the
+declaration and resolved geometry.
 Completed receive output contains metadata only; JSON distinguishes
 `encrypted`, `authenticated`, and `checksum_groups`. The former `text_preview`
 and `preview_truncated` fields and preview API have been removed. Live transmit

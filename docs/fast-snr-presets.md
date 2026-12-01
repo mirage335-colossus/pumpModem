@@ -288,11 +288,16 @@ Doppler, with 100 ppm nominal relative audio clock, 0.5°/√s phase diffusion a
 zero separate RF offset in the qualification. The admission floors are 53.80
 dB-Hz for QPSK and 59.80 dB-Hz for 16-QAM, equivalent to about 11.37 dB and
 17.37 dB in 17.5 kHz. Separate modeled cohorts at 11.38 dB and 17.38 dB each
-completed 29 of 29 multi-minute transfers. With this spread declaration,
-**Auto** and **Force Disable** select the same single-carrier geometry.
+completed 29 of 29 multi-minute transfers. **Force Disable** uses the applicable
+single-carrier geometry. **Auto** can choose acoustic OFDM when the declaration
+fits one of its bounded geometries at the selected Expected SNR.
 [Native acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 
-Nonzero Doppler declarations have no OFDM choice. Live selective AM remains unsupported.
+Acoustic OFDM Auto chooses FFT spacing and receive memory from the declared
+Doppler and delay after margin. It keeps Expected SNR in the original band.
+When the declaration or selected SNR falls outside these OFDM configurations,
+Auto checks the other applicable receivers. Live selective AM remains unsupported.
+[Adaptive OFDM geometries](fast-acoustic-ofdm.md#timing-selected-by-declared-spread).
 
 The current catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both run at 31.25 symbols/s. The four-tone

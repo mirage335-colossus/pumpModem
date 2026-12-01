@@ -443,7 +443,7 @@ struct Session::Impl {
             if(receiver.progress().physical_complete) {
                 // Source/channel state can invalidate a simulation result, but
                 // only the receiver's scored absence can complete it.
-                if(data_end||ssb_capacity_framing(s.profile)) {
+                if(data_end||s.profile.acoustic_ofdm||ssb_capacity_framing(s.profile)) {
                     const auto end=receiver.physical_completion_input_tick();
                     const auto start=simulation_completion_guard_sample(s.profile,channel.report());
                     early_completion=!end||!start||*end<*start||
