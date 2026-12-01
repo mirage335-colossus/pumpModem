@@ -5,20 +5,25 @@ coding blocks. In the CLI, use
 `--profile acoustic-short --expected-snr -6`. This is the initial GUI channel
 profile, with a default expected SNR of −6 dB. Its ordinary clean-channel
 single-carrier preset uses QPSK, rate-2/3 QC LDPC, interleave depth one and
-920.146 baud. The current first-source format puts salt and the first protected
+918.030 baud. The current first-source format puts salt and the first protected
 source area in the same coding cycle, so a 60-byte keyed fixture fits one
 physical interval. The first-source integrity accounting is recorded in the
 [source-integrity note](../_ref/algorithms-fastModem/fast-short-source-integrity.md).
 
 ## Current diffuse-channel rule and qualification status
 
-The 31.25-baud FSK modes are the required path for configurations with declared
-Doppler/delay spread, subject to a shared physical compatibility calculation.
-All nonzero declared or injected spread is considered diffuse. Existing
-high-rate QAM and OFDM spread trials documented below are historical
-experiments for their original geometries. Current short-acoustic QAM and
-OFDM require zero spread. Injected effects pass the same preflight constraints
-as declared spread.
+Both acoustic profiles can use tracked single-carrier QPSK or 16-QAM
+at 250 symbols/s for bounded spread up to 0.5 Hz Doppler and 1 ms delay.
+Auto uses the coherent mode when its known signal-level floor, clock,
+and phase bounds hold. Its C/N₀ floors are 53.80 and 59.80 dB-Hz,
+equivalent to 11.37 and 17.37 dB in 17.5 kHz. The Expected SNR choices
+extend to +30 dB. The ordinary clean-channel presets retain their
+existing modem geometry. [Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
+
+Stationary delay spread outside the tracked QAM envelope can use
+31.25-baud FSK subject to its own delay and oscillator bounds. Current
+OFDM requires zero spread. Injected effects pass the same preflight
+constraints as receiver declarations.
 
 The catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both use 31.25 symbols/s, giving 32 ms per
@@ -29,9 +34,15 @@ setting allows either FSK mode. At the −6 dB default, choosing a mode marked
 **Switch to Manual SNR** clears the numeric assumption. Known simulated
 and API levels still pass the engineering floor before source access. Both
 modes use at least 40 seconds of startup.
-The same acoustic FSK timing recovery can use a wider receive aperture when
-an observed reflection contradicts the direct-path timing. [Acoustic FSK
-recovery checks](validation.md#fast-acoustic-fsk-echo-recovery).
+Acoustic 2-FSK and 4-FSK use uninterrupted active training and DATA. Known words
+on either side of each group let the receiver estimate the response of
+earlier symbols and retain delayed evidence. The last public word and a
+signed same-band terminal support physical completion while terminal
+audio is still arriving. [Current waveform](fast-mode.md#current-bounded-operating-policy).
+The acoustic FSK options admit stationary delay spread shorter than
+one symbol within the exercised oscillator phase envelope. A declared
+nonzero diffuse Doppler width disables both until the receiver qualifies
+independently moving paths.
 The catalog reflects processing cost and coherent-SNR
 tradeoffs of the other geometries. The shared finite-window calculation and
 native FSK receiver are implemented. Historical tests passed clean
@@ -60,30 +71,25 @@ single 3.41049-second elapsed time is not a throughput comparison. Separate
 zero-spread −10 dB white/None public-codec intervals pass for four-wide seed
 503 and 16-wide seed 509. Point-origin budget checks do not yet establish
 interval containment. These are additional clean/no-spread cases only.
-The current four-OFF calendar uses four OFF, eight sync and up to sixteen DATA
-symbols per group. At 31.25 symbols/s, a fixed interval contains 1,792 symbols
-(57.344 s) for four tones and 3,584 symbols (114.688 s) for two tones. Before
-the 18-symbol synchronization word (0.576 s), the transmitter sends forty
-seconds of the lowest catalog tone for settling. These are calculated schedule
-durations, not measured full airtime. Physical completion still requires six
-seconds of scored quiet. The current tail reserves one quarantine group, two
-OFF-reference rebuild groups, four two-group units for the minimum quiet, and
-six more two-group units for interrupted scoring. At 28 symbols per group this
-is `(3 + 2*(4+6))*28/31.25 = 20.608 s` before clock/support guards. Earlier
-four-unit and intermediate six-unit estimates were 9.856 s and 13.44 s; both
-predate the current ten-unit reserve. These are calculated budgets, not
-measured completion times. Former throughput, quarantine, anchor and alarm
-figures below describe earlier rates and geometries. The current modes remain
-unqualified for broad diffuse service; physical-completion and service evidence
-is scoped to the controls above.
+At 31.25 symbols/s, the 28 known tones and 16 DATA tones per group give
+2,816 symbols (90.112 s) per 4-FSK interval and 5,632 symbols (180.224 s)
+per 2-FSK interval. A one-interval transmission takes 149.888 or 238.592
+seconds respectively, including lead-in, closing word and 16 seconds of
+active terminal audio. The four-tone duration includes 44 known closing
+calibration symbols. Releasing verified data requires six seconds of
+observed terminal evidence and can finish before playback ends.
+
+Former throughput, quarantine, anchor and alarm figures below describe
+earlier rates and geometries. Current physical-completion evidence is scoped
+to the measured channel controls.
 Read the
 [diffuse-FSK research record](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md)
 for the assumptions, literature and scope limits.
 
 The ordinary short-acoustic profile defaults spread and selective AM to None.
 The clipboard objective is about ten seconds to present a small message over
-wireless audio, when the default settings permit. Declared spread uses the separately
-admitted FSK waveform and its longer public calendar. The [selective-AM
+wireless audio, when the default settings permit. Configurations with
+declared spread use their own longer public calendars. The [selective-AM
 diagnostics](channel-models.md) are available in Simulation and explicit
 loopback.
 
@@ -101,10 +107,10 @@ impairment. Device and CPU service can add elapsed time. See the
 
 The −6 dB default is a clean channel declaration: Doppler/delay spread and
 selective AM are None. This leaves the modem's clock assumptions, public
-training, pilots and acoustic equalization in place. Declared spread now selects an FSK mode through the shared compatibility
-preflight and conservative Auto noise screen. The estimate must be read for the
-actual compressed source because this fixed 2048-bit schedule is much longer
-than the clean acoustic QAM mode. Use the GUI estimate or
+training, pilots and acoustic equalization in place. Auto tries the bounded
+coherent spread mode before acoustic FSK and rejects conditions without
+an admitted waveform. The estimate uses the selected profile and actual
+compressed source size. Use the GUI estimate or
 `pump fast-info --profile acoustic-short --expected-snr -6 --estimate-bytes 60`
 for the current source/profile estimate.
 
@@ -143,7 +149,7 @@ effects, but omission of the declaration cannot bypass the diffuse rule.
 Ordinary Live PCM and idle loopback remain free of synthetic propagation.
 
 Estimates include public training, source framing, complete coding cycles,
-tracking, pulse tails and enough transmitted quiet for the configured score.
+tracking, pulse tails and the profile's physical completion waveform.
 Playback can continue after the receiver confirms physical completion.
 Additional source cycles increase total duration. Expected bitrate counts FEC, integrity and
 recurring framing overhead, but excludes compression gains, startup and final
@@ -239,12 +245,13 @@ reference-AWGN checks with flat and 30%-echo channels at +100 ppm. The
 delay/Doppler path still has a 180-baud floor. No physical HF-worst qualification
 is established at −16 dB.
 
-Received lengths never choose framing, allocation or completion. Source decoding,
-XZ and attachment interpretation wait for physical completion. Only fully
-observed absent symbols covering a complete physical quiet unit (including its
-inverse-interval bound) and at least six seconds can finish reception;
-EOF, cancellation and successful correction or integrity checks cannot replace
-that event. Missing data retain their positions. Both peers need matching
+Received lengths never choose framing, allocation or completion. Release and
+attachment interpretation wait for physical completion. For acoustic FSK,
+verified continuing guards and the active terminal establish absence of DATA
+over at least six seconds. The coherent modes described here score complete
+quiet units and their inverse-interval bounds. EOF and cancellation leave
+reception incomplete. Protected cycles can authenticate before physical
+completion, and missing data retain their positions. Both peers need matching
 software, channel profiles and settings. The first-source acoustic-short
 single-carrier framing uses a v5 profile context; older peers must be updated
 together. SSB capacity uses v6 for its 256-symbol every-interval marker;

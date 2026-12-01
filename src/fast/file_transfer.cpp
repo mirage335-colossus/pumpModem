@@ -135,9 +135,12 @@ Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std
         if(progress)progress(result);
     }
     if(stop.stop_requested())throw Error("Fast WAV transmission cancelled");
-    block.fill(0);auto silence=end_silence_samples(profile);
+    const auto silence_samples=end_silence_samples(profile);
+    block.fill(0);auto silence=silence_samples;
     while(silence){if(stop.stop_requested())throw Error("Fast WAV transmission cancelled");auto n=static_cast<std::size_t>(std::min<std::uint64_t>(silence,block.size()));writer.write(std::span(block).first(n));silence-=n;}
-    writer.finish();result.transmit_fraction=1;result.transmitting=false;result.status="Fast waveform saved with observed-silence tail";
+    writer.finish();result.transmit_fraction=1;result.transmitting=false;
+    result.status=silence_samples?"Fast waveform saved with observed-silence tail":
+        "Fast waveform saved with active terminal";
     result.elapsed_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();return result;
 }
 }
@@ -155,7 +158,7 @@ Snapshot transmit_text_wave(const Settings& s,const std::string& text,const std:
 Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
     check_settings(settings);
     Reader input(wave);
-    // FSK v2 binds the nominal processing rate into the peer identity. Input
+    // Fast FSK binds the nominal processing rate into the peer identity. Input
     // WAVs must already use that configured rate; a recorded hardware rate
     // cannot silently select a different identity or receiver geometry.
     if(settings.profile.modulation==ModulationFamily::fsk&&input.rate!=settings.profile.sample_rate)

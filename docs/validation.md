@@ -56,10 +56,10 @@ already overlap, so Helper overlap is inapplicable to that profile.
 The IC-7100 SSB menu extends to +40 dB in its original 2.4 kHz reference
 band. Its default stays at 20 dB. At +26 dB and above, the supported HF Common
 and HF Typical declarations select tracked 16-QAM with the existing fixed
-public markers, pilot words and physical quiet observer. A 4-QAM control
-at 20 dB selects the existing half-rate QPSK geometry. The larger
-constellation uses the same 125 and 250 symbols/s settings, half-rate
-16,200-bit LDPC and 16 DATA symbols per pilot word.
+public markers, pilot words and physical quiet observer. Common and Typical
+16-QAM use 125 and 250 symbols/s respectively, half-rate 16,200-bit LDPC,
+and 16 DATA symbols per pilot word. At 20 dB, Auto selects the half-rate
+QPSK geometries described below.
 
 The staged native transfer checks used 48 kHz nominal audio, 100 ppm nominal
 baseband crystal difference, 0.5 degree per square root second of phase
@@ -84,6 +84,45 @@ Strong individual pilot fades can still cause DATA erasures.
 The holdout seeds were `51001 + 97 i` for Common and `61703 + 97 i` for
 Typical, `0 ≤ i < 29`. The isolated service seeds were 41001 and 51703,
 and the +40 dB controls used 57187 and 68003.
+
+### Faster Common QPSK at 20 dB
+
+A staged 175-symbol/s QPSK candidate kept the 16-DATA-symbol pilot spacing.
+It raised the matched keyed estimate from 45.95 to 64.33 bit/s within the
+2 ms / 1 Hz rate limits. The directed endpoint-clock and heterogeneous
+path trials passed. The predeclared 29-seed RunPod cohort stopped at the
+first nonpass, with 19 of 20 attempted transfers passing. Seed 821591
+missed the initial marker and acquired at 55.678 s instead of 42.494 s.
+The receiver saw 23 of 24 intervals and physically confirmed the final
+quiet observation, but did not authenticate the source. The first-marker
+timing proposal passed at 0.881 against its 0.65 threshold. The independent
+scalar-gain verification accepted only 3 of 12 pieces, including rejections
+with measurable channel gain. The 125-symbol/s control accepted 10 of 12
+and recovered the exact source. The owned RunPod instance was deleted
+after 114.4 s ($0.0305 estimated compute).
+
+The 175-symbol/s acquisition now also verifies adjacent-symbol interference
+at the same proposed timing. Each fit uses three known QPSK symbols and six
+observations and must predict the opposite six. The verifier then exchanges
+the fitting and held observations. The minimum determinant across the 24
+finite Gram matrices is 72, and the minimum eigenvalue is at least 8/9.
+The timing threshold and the required number of held pieces are unchanged.
+The previously failing case supplied all 24 intervals and authenticated.
+Direct and diffuse controls that retained the four timing pieces but
+substituted legal QPSK symbols in all 12 verification pieces earned zero
+predicted pieces and withheld the source.
+
+The updated receiver passed all 29 fresh seeds `835541 + 101 i` at 20 dB
+in 2.4 kHz. Trials used the 1 Hz / 2 ms Gaussian reference at nominal
+7.074 MHz, 100 ppm nominal audio clock, 0.5°/√s phase diffusion and zero
+separate RF offset. Every trial acquired the first marker, authenticated
+the exact 1,270-byte source and scored physical completion after the
+modeled tail. Coded input after training was about 316 s per trial. The
+one-sided exact 95% lower bound is 90.19% in that channel population.
+The longest native push on two assigned EPYC 7702P logical CPUs was
+0.0556 s. The fresh RunPod instance was deleted after 149.1 s ($0.0398
+estimated compute). Common Auto now selects 175-symbol/s QPSK at 20–25 dB,
+and selects the faster 125-symbol/s 16-QAM preset from 26 dB.
 
 ### Flat SSB 64-QAM
 
@@ -125,7 +164,982 @@ Acoustic OFDM's 512-tone minimum and coding-cycle refit remain unsuitable for
 records a shorter-block calculation and the additional channel estimation,
 power utilization and physical presence work it would require.
 
+A private native diagnostic compared stationary 1 ms and independently
+moving 0.5 Hz / 1 ms channels at 22 dB, 48 kHz, using 16-QAM, a 2,048-sample
+useful block and 384-sample cyclic prefix. The stationary run recovered
+110,000 bytes exactly. The moving run rejected 569 of 1,546 wholly
+continuing blocks under the stale channel estimate. It credited six
+seconds of physical absence after only 3.43 seconds of actual tail.
+
+An independent prefix repeat statistic at the receiver's tracked clock
+and epoch saw every rejected continuing block at 144 or more raw
+quiet-normalized standard deviations on this trace. The true noise
+blocks reached at most 2.41. Fitting contemporaneous held-out pilots
+also distinguished all continuing blocks on the trace, but the broad
+delay-basis fit had at least 1,737× worst noise leverage at the edge.
+Those positive distinctions explain the stale-verification failure.
+A lack of repeat or pilot evidence alone still cannot certify absence.
+The raw diagnostic and exact fixture settings remain in
+`local-evidence/fast-ofdm-tracking-evaluation/` during the independent
+presence and pilot-conditioning work. Declared-spread OFDM stays disabled.
+
+A separate native waveform probe repeated the complete OFDM useful
+period and used a prolonged positive terminal with the opposite repeat
+sign. It evaluates sum and difference lanes over full causal sample
+support. A normal short prefix cannot carry the same exclusion claim.
+In one legal 16-QAM body, the short comparison covered only 0.0293%
+of the block energy. A lower-crest Rudin–Shapiro body still placed only
+4.11% there. The full-period comparison covers both cases. Cyclic
+prefix redundancy can establish timing and frequency estimates, with
+different assumptions for a physical end decision. [Van de Beek et al.](https://doi.org/10.1109/78.599949)
+
+The full-period probe classified the checked stationary and deterministic
+moving-path examples at 24.76 dB with 4× separation. Legal first- and
+last-slot overlays vetoed completion. At 22.316 dB, three genuine moving
+endings withheld under the first colored-noise bound. Using the actual
+signed interpolation covariance resolved all 24 checked rows at that
+same SNR. Minimum separation was 6.357× for stationary endings and
+4.112× for the bounded moving endings. All six actual continuations and
+four first- or last-slot overlays withheld.
+
+These moving cases bound the direct component, delayed amplitude sum
+and gain-weighted maximum Doppler. Arbitrary diffuse spectra require
+a separate bound. The independent two-reference clock/RF estimator withheld in a
+0.4 ms stationary path that nulled one reference. An interfering
+half-grid signal can imitate repeat sign, so the result still needs
+independent terminal identity over six contiguous seconds. The projected
+5.64 kbit/s keyed rate comes from geometry and codec overhead. Complete
+streaming and decoded payload tests remain open. Reproduction is in
+`local-evidence/fast-ofdm-repeat-parity/`.
+
+## Fast SSB-profile physical audio timing
+
+A two-peer native Session transmitted keyed `fox` at 31.25 baud
+with the IC-7100 SSB audio profile and four FSK tones. The 48 kHz
+laptop speaker/microphone path used software gain 0.35 and unchanged
+95% speaker and 30% microphone mixer levels. This exercises physical
+PCM for the SSB audio profile. The actual radio path remains untested
+in this run.
+
+The unmodified receiver detected 127 sync observations and retained
+only 224 and 512 of 2,048 DATA signs in its first two intervals. It
+authenticated zero cycles and reported an uncorrectable
+Reed–Solomon cycle. The complete Session ran to its diagnostic
+deadline without physical completion. Identical recording replays
+at declared delays of 0, 1 and 2 ms and clock limits of 0 or 100 ppm
+also failed. A 5 ms / 100 ppm request exceeded the existing OFF-path
+timing-reserve admission.
+
+At the acquired epoch, the receiver's leading 10 ms OFF energy
+exceeded its threshold in 42 of the first 64 DATA groups, while the
+trailing 10 ms exceeded it once. Median excess RMS was about 20.7%
+of preceding DATA at 10 ms and 9.67% at 48 ms. A positive-pilot
+diagnostic decoded both protected cycles from the same recording
+across eight tested DATA trims. A fixed-epoch ablation that bypassed
+both the OFF timing and the OFF-departure DATA erasures also
+authenticated the exact file and credited observed physical quiet.
+It retained all 4,096 signs. This ablation cannot serve as a timing
+certificate. A matched holdout at an independent 347 ppm sample
+clock lost the second coding cycle with point timing, and a stronger
+9 ms copy moved a passing point estimate about 8.5 ms later.
+
+A separate continuous-waveform prototype used the 1.5 kHz SSB
+center, 28 active pilot symbols per group, and an in-band positive
+terminal. On the same speaker and microphone path and levels it
+authenticated both coding cycles and released exact `fox` at input
+tick 11,144,508 (232.18 s). Peak capture backlog was 28,800 samples
+(0.60 s) against 318,336 samples of queue capacity. Stationary
+native controls recovered both cycles with all 4,096 signs across
+the 300–2,700 Hz filter, echo delays up to 54 ms, a dominant 9 ms
+reflection and separate common clock offsets of +347 and −513 ppm.
+The 54 ms case was outside the declared spread in that control.
+Removing the transmitted terminal withheld the already decoded
+source.
+
+The next prototype estimates sample-clock error and RF shift separately
+from two active settling tones, fits the end-marker carrier from positive
+observations, and checks the full delayed DATA footprint. In the repeat
+physical audio Session it authenticated both cycles and released exact
+`fox` at tick 11,147,484 (232.24 s) with a 0.375 s peak capture backlog.
+Three additional stationary simulations used simultaneous sample-clock
+and RF offsets, with a 4 Hz total center-displacement bound. On the
+−513 ppm, +2.90 Hz / 22 ms case a deliberately biased terminal estimate
+of +0.046 Hz still permitted 7.04 seconds of scored physical absence at
+17.90× separation after the positive carrier correction. Removing the
+marker or superimposing phase-continuous legal DATA withheld output
+through EOF despite both authenticated cycles. Real RF hardware and
+diffuse paths remain separate qualification work.
+
+A stationary two-reference control found a structural startup failure.
+At 48 kHz, the causal channel with coefficients `0.5`, `0.03644` and
+`0.463774` at delays of 0, 27 and 28 samples reduced the mandatory
+859.375 Hz reference amplitude to `2.14e−9`. All four legal tone
+amplitudes remained between 0.884 and 0.951. The direct control decoded
+both cycles and credited 7.04 seconds at 19.67×. Adding this 0.583 ms
+response left the receiver unacquired through EOF. A radio startup
+must derive independent clock and carrier information without relying
+on either fixed frequency remaining observable. Exact playback and
+verification are in `local-evidence/fast-stationary-no-gap-discriminator/`.
+
+A replacement startup sends six copies of an active broadband timing
+word within the same 8.192-second reference allocation. Repeated causal
+interiors share the stationary path response. Their different separations
+let the receiver keep a compatible sample-clock family and separate the
+RF phase aliases. The subsequent startup identity and terminal tests
+still use their own observations. The whole native direct and 0.583 ms
+null replays preserved the 42.368-second first DATA position and released
+the exact file with both coding cycles authenticated, zero erasures and
+7.04 seconds of physical evidence. Their minimum terminal margins were
+19.666× and 20.718×. The test preserves the declared clock family during
+DATA and feeds the observed carrier interval to the signed terminal.
+This comparison is a stationary 4-FSK bench result. The prototype
+and matched controls are in `local-evidence/fast-radio-multireference-clock/`.
+
+The complete direct, null and independent-offset cases used the
+inherited high-SNR, 0.004 raw-noise regression. The independent-offset
+pass used +347 ppm and −2.65 Hz, finished at 20.654× minimum terminal
+separation, and retained the actual offsets within the observed
+startup family. A matched continuing-DATA control withheld release.
+At 22 dB in 2.4 kHz, a sharper scalar noise comparison resolved one
+phase branch per clock cell in the standalone direct and single-null
+cases. The full native single-null replay at that level authenticated
+two cycles with zero wrong signs or erasures. It released the exact
+file after 7.04 seconds of physical evidence at 16.097× separation.
+A matched continuing-DATA overlay preserved both original cycles,
+earned zero terminal credit and withheld the exact source through EOF.
+The harder double-null broadband comparison kept the original broad
+clock family. Replacing that isolated word with repeated legal FSK
+tones recovered a unique RF branch per clock cell and retained the
+actual joint offset. Its 1,078 ppm clock span remains broad. These are
+stationary tests using synthetic PCM.
+
+A moving prototype used two opposite, continuously active 875–2,125 Hz
+chirps in the ordinary pilot schedule. Their joint clock, RF shift and
+delay fit reduced the retained arrival range to 3.90 and 4.31 ms in
+two native 1 Hz / 2 ms traces and contained the evaluated truth. A
+stationary trace exposed an unsigned beat-epoch conversion that had
+discarded negative offsets. Signed arithmetic restored containment.
+The corrected fit also contained both signed continuation controls.
+
+The subsequent 12-direction raw comparison distinguished the true
+marker from actual first- and last-slot DATA overlays. The smaller
+clean alternative distance was 64.14 projected thermal standard
+deviations. The independently bounded whole-family allowance for
+motion, phase and translation still exceeded 345. These controls use
+2.4 kHz bandlimited synthetic audio at 26 dB. They justify retaining
+the chirps as a timing method and leave a separate terminal
+observability requirement for moving radio FSK.
+
+In a same-noise replay of a weaker slot, the exact clean and legal-overlay
+waveforms differed by 42.80 thermal standard deviations across the full
+998-sample aperture. A held direction fitted on independent samples
+reduced the clean score to 13.32. Moving the marker to 1,500 Hz and
+projecting out its nominal overlap with legal tones left 8,201 of 24,941
+local channel, timing and RF combinations consistent with calibration.
+Some of those combinations produced a negative held score in the clean
+case. The three physical overlay controls were still held. Local
+channel and phase observability limit this design even with detectable
+raw signal. Temporary receipts remain in
+`local-evidence/fast-radio-q4-terminal/` during channel-estimation work.
+
+A subsequent native test injected fixed-tone first- and last-slot
+continuation into the same 1 Hz / 2 ms, 26 dB profile and used the
+unchanged DATA scorer. Both genuine marker apertures provided zero
+DATA soft weight. Both injected legal tones yielded positive soft
+weights in both bits. The comparison retained all 135 timing and
+frequency cells per slot. Reducing a matched isolated DATA response
+by 80 dB still produced nonzero soft weights because this scorer's
+sign rule is homogeneous in amplitude. A fixed absolute floor would
+discard existing soft evidence. The two captured apertures do not
+establish a continuous physical end. Temporary outputs are in
+`local-evidence/fast-radio-q4-terminal/observable-continuation/`.
+
+The exact recording and scoped diagnostics remain in
+`local-evidence/fast-active-qualification-final/` while the
+active radio timing and waveform are being corrected.
+
+### Native Fast channel probe
+
+The separately built `fast_channel_probe` uses the current active-
+training schedule for both simulated DATA boundaries and the cable
+completion check. A native Short Acoustic 4-FSK run at a declared
+0 dB expected SNR, with effects and injected noise disabled,
+authenticated and recovered exact `fox` after observed physical
+completion. The Fast manual-case check builds this probe as a
+prerequisite. The default application build remains independent of it.
+
+## Moving acoustic 4-FSK qualification trial
+
+A private continuous-format receiver tested 29 previously unused
+two-cycle seeds at 48 kHz. The declared channel used 0.5 Hz Gaussian
+diffuse Doppler, 1 ms two-ray separation, 22 dB in 17.5 kHz, a 100 ppm
+configured oscillator and 0.5 degrees per square root second of phase
+diffusion. The calibrated four-line marker was appended after the
+original signed terminal. Its longer test horizon let the prototype
+wait for positive legal-tone audibility through deep fades.
+
+The frozen binary completed 28 of 29 trials on the local Ryzen 5 PRO
+5650U. All 28 acquired trials authenticated both cycles, retained zero
+wrong signs and returned the exact source only after 335,999–337,324
+observed terminal samples. Minimum separation among completed trials
+was 4.906×. Seed 9371849575839249040 never acquired the preamble and
+produced no DATA. The one-sided 95% exact lower success bound is
+84.66%, below the required 90% for this modeled population. The
+configuration remains unqualified.
+
+The failed opening was observable. A diagnostic replay evaluated its
+true geometry and found all 18 initial tones at 134–445 projected
+thermal standard deviations. The native receiver nominated the
+opening and retained 28 viable arrival cells. Its positive test for
+the next public word used a 27-sample common aperture at 2 kHz. At
+that aperture even a noiseless 31.25 Hz-spaced tone has a wanted to
+nearest-rival power ratio of only 1.865, below the test's threshold
+of 2. The measured ratios were 1.640–1.964 and none of the 28 slots
+credited a witness. The matched control's aperture was 38 samples
+and all 28 slots credited a witness. The geometry and independent
+ordinary-DATA ambiguity are recorded in the [acquisition analysis](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#short-apertures-and-positive-acquisition).
+
+On a new staged replay of the failed seed, a positive startup marker
+and local projections confirmed all 26 remaining timing cells. The
+same native receiver authenticated both cycles with zero wrong signs,
+released at sample 12,328,258, and credited 337,182 terminal samples
+with 8.389× separation. A shorter marker ended before it accumulated
+the required contiguous evidence. The positive startup marker was
+also shown to have a two-ray spectral null outside the modeled 1 ms
+delay, so this replay carries no broader acquisition qualification.
+
+Independent first- and last-slot overlays, continuing DATA and EOF
+controls withheld release. A matched terminal with an exact legal-tone
+null withheld credit for its first 200 groups and released after five
+healthy groups. A separate native paced synthetic replay on the 5650U
+consumed 262.492 seconds of audio at the capture rate. It recovered
+both authenticated cycles with 4.901× separation, zero wrong signs and
+a queue high-water mark of 4,800 out of 318,336 samples. Maximum receive
+call time was 116 ms, with 58.53 MB of tracked DSP workspace and 1.27 MB
+for the queue. This service measurement used synthetic PCM, with no
+speaker or microphone in the path.
+
+The cohort's locally retained executable digest is
+`c2a5d3f997485804b1de1043d70f9bb40dbf5de7873dbd8848fe4bb30ddb2387`.
+The three RunPod capacity requests allocated no machines. The local
+cohort log and the replay failure remain in
+`local-evidence/fast-active-annex/local-cohort/` during acquisition work.
+
+A second frozen cohort used a same-band startup word and the extended
+positive terminal. It completed 22 of 29 fresh seeds. All 22 acquired
+transfers authenticated both cycles with zero wrong signs and released
+the exact file only after 336,107–337,322 credited terminal samples.
+Their minimum terminal separation was 4.467×. All seven failures
+withheld startup. In six, the opening lacked enough support to exclude
+all ordinary group phases. The seventh excluded those phases and still
+withheld because only one sustained tone was independently observable.
+The one-sided 95% lower success bound was 59.40%. The 48 kHz, 0.5 Hz,
+1 ms two-ray, 22 dB model remains unqualified. This trial isolates
+startup as the remaining cause of unsuccessful transfers in this cohort.
+
+Using the same executable, the continued legal waveform and isolated
+first- and last-slot overlays authenticated the previously received
+cycles but produced no terminal credit. Those controls consumed the
+full 579.808-second capture. RunPod again allocated no host, and the
+frozen native cohort ran locally. The digest `78acc50c04014abe…` and
+per-seed receipts are in `local-evidence/fast-active-annex/plateau-cohort-v2/`.
+
+A third cohort measured tone gain in a projection that excludes its
+first-order variation, while charging the calibrated curvature and
+clock uncertainty. The change recovered all seven earlier startup
+failures in paired replays. A separate frozen set completed 27 of 29
+fresh seeds, giving a one-sided 95% lower success bound of 79.84%.
+The completed transfers recovered both cycles with zero wrong signs
+and at least 4.320× measured terminal separation. One fresh capture
+withheld startup. The other acquired and produced strong terminal
+evidence, but a lost calibration observation prevented any later
+scale update. It retained 966 erasures in its second cycle and
+withheld the file after only one authenticated cycle. The measured
+state and source digest `f4c4899c312f484b…` remain in
+`local-evidence/fast-active-annex/plateau-cohort-v3/`.
+
+A fourth frozen native receiver used contained observations from either
+side of a long known-tone transition when the local edge itself faded. It
+also recalibrated from later positive pilots after a missing observation,
+using a covariance lower bound for every allowed retained subset. The
+two earlier failures then both passed, with no wrong signs or release
+before physical confirmation. An ordinary-calendar startup lookalike
+and a weak last-slot continuation still produced no release.
+
+The next 29 independent two-ray trials completed 29 of 29. Every trial
+authenticated both cycles with zero wrong signs and scored 335,804 to
+337,294 terminal samples. The minimum terminal separation was 4.31556×.
+The one-sided 95% lower success bound was 90.1855%. The 48 kHz, 0.5 Hz,
+1 ms, 22 dB waveform comparison is still a private native experiment.
+Its terminal's legal-tone power estimate assumes the two-ray structure.
+Additional delayed paths can preserve all four reference powers while
+canceling a legal tone, so this result does not open generic diffuse
+admission. The binary digest `fc6ed44950a44b42…` and replay receipts
+remain in `local-evidence/fast-active-annex/plateau-cohort-v4/` for the
+comparison with a delay-profile-independent terminal.
+
+The same moving DATA receiver was replayed at 48 kHz and 22 dB against
+independent 0.5 Hz paths using three other power-delay profiles across
+1 ms. Balanced five-path, skewed nine-path and late-dominant five-path
+fixtures authenticated both cycles with zero wrong signs. Erasure
+counts were 680/540, 552/502 and 522/482 against 724/466 for the exact
+two-ray reference. The generalized channel injector reproduced the
+reference PCM bit for bit before varying the tap profile. These are
+single-seed DATA comparisons, with no physical completion credit.
+The native fixtures and receipts in `local-evidence/fast-arbitrary-pdp-fixtures/`
+support the separate terminal evaluation.
+
+The corrected eight-reference terminal received the exact DATA in nine
+matched end/continuation comparisons using two-, five- and nine-path
+channels. Every genuine end and every first-, last- or continuing-DATA
+overlay withheld all terminal credit through the complete input. Its
+native projection independently recovered four constructed lawful-tone
+nulls, with interpolated gains below the analytic error bound. The failed
+genuine endings show the projection is insufficient as a streaming
+terminal. [Reference geometry](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#more-than-two-independent-acoustic-paths).
+
+In a matched diagnostic through 300 seconds, supplying the exact simulated
+arrival with a one-sample allowance still produced only three consecutive
+eligible groups (4.223 seconds). The six-second completion rule remained
+unsatisfied. Some legal DATA slots lacked separation at the true timing
+even when the independent positive marker check exceeded 7.7×. Narrowing
+the epoch alone cannot repair those observed losses.
+
+The combined native candidate uses the verified forward opening,
+the full fractional-delay and converter bounds, and the optimized
+terminal scorer. First DATA still starts at 42.368 seconds. The same
+observed post-opening calibration feeds DATA and terminal timing.
+Both the equal two-path and late-dominant five-path replays authenticated
+two cycles with zero wrong signs and returned the exact file. Each
+confirmed five received timing intervals containing the simulated
+earliest arrival. The completion ticks were 11,990,314 and
+12,057,907 at 48 kHz, after 337,270 and 337,272 observed terminal
+samples with minimum margins of 5.391× and 4.310×. First-slot,
+last-slot and continuing-DATA overlays authenticated both original
+cycles and withheld all terminal credit through the entire capture.
+Late ordinary, single-carrier and mixed-carrier controls ran for
+45 seconds without acquiring or supplying a calibration.
+
+These eight unpaced comparisons used common Gaussian Doppler of
+0.5 Hz, at most 1 ms differential delay and 22 dB in the 17.5 kHz
+reference bandwidth. The compiler-selected sources and receipts
+are in `local-evidence/fast-moving-integrated-candidate/` under
+executable digest `700d243f7eae7fd6…`. These comparisons cover the
+selected replays. The statistical success rate and arbitrary-spectrum
+service limit remain open.
+
+The same native scoring objects passed a paced 48 kHz replay through
+`ReceivePcmQueue` on three physical cores of the Ryzen 5 PRO 5650U.
+Each of the two direct and paced comparisons produced byte-identical
+transcripts of all 4,096 float32 DATA decisions. The observed terminal
+timing intervals, end ticks and minimum margins matched exactly.
+The 250.272 and 251.972-second runs each peaked at 28,553 of 318,336
+samples and reported zero overrun. The longest input calls were 0.632
+and 0.634 seconds against a 1.408-second pilot group cadence. These are
+software-paced input tests without the audio device in the path. The
+queue run executable digest is `335a440799b17aa…`.
+
+The frozen unpaced candidate passed all 29 preregistered independent
+late-dominant five-path trials. Every trial authenticated two cycles,
+retained zero wrong signs and released the exact file. The one-sided
+95% exact-binomial lower success bound is 90.1855% for that modeled
+population. Observed terminal credit ranged from 337,118 to 337,324
+samples at 48 kHz with minimum margins of 4.345–7.500×. The 169
+measured phase intervals retained the independent simulated earliest
+arrival. Elapsed input from the final DATA boundary to release varied
+from 25.335 to 43.638 seconds because credit can begin after earlier
+ambiguous terminal groups. RunPod could allocate neither requested CPU
+host. All 29 trials ran locally on the same frozen executable. This
+cohort qualifies the selected common-Gaussian simulation and late path
+profile for this candidate. It leaves other Doppler spectra and the
+deployed receiver admission unresolved. The verified records are in
+`local-evidence/fast-moving-integrated-candidate/cohort-verified.log`.
+
+A separate DATA-only branch used the older acquisition model with a
+second-moment motion allowance scaled by the current legal slot. It
+kept the 4× observed separation, with an experimental 1% per-aperture
+motion risk for the soft DATA evidence. On exactly matching Gaussian
+PCM, both original and experimental paths authenticated two cycles
+with zero wrong signs. The experimental scorer reduced erasures from
+724/466 to 546/462. A held two-ray proper Gaussian field with power only
+at `±0.25 Hz` also authenticated both cycles with zero wrong signs and
+518/524 erasures. The experiment disabled terminal scoring and withheld
+the file in all runs. Lazy projection preparation took up to 3.434
+seconds in one call. These are DATA and FEC results over selected PCM,
+with no live service or arbitrary-spectrum completion qualification.
+Reproduction is in `local-evidence/fast-moving-broad-rms-data/soft-cycles/`.
+
+The DATA perturbation rows are combinations of the eight actual
+sine and cosine rows. A finite geometric-sum evaluation reuses their
+frequency response and charges the rounding residual of that
+reconstruction. On 49 widths it preserved all 192 measured fourfold
+decisions and reduced the standalone operator calculation from 28.066
+to 0.463 seconds. Preparing the conservative 802-width geometry took
+6.693 seconds, or 15.125 seconds including the original level and
+relative scalar reductions. The retained scalar table needs 6,416 bytes.
+This measures preparation, with no capture-rate receiver claim.
+
+## Fast acoustic FSK startup identity
+
+A recording made from the existing lower settling tone followed by
+ordinary 4-FSK DATA and pilots made the prior receiver report startup
+at 26.368 seconds. The receiver had observed legal DATA tones and a
+real recurring pilot. A second frequency-reversed pilot alone also
+accepted that recording because its channel fit could absorb the
+frequency-label permutation.
+
+The current transmitter reserves four 48-symbol legal-tone runs
+inside the existing practice time, from 25.984 to 32.128 seconds. The
+receiver keeps all proposed arrival times and checks the received
+startup against every phase of the ordinary pilot and arbitrary DATA
+calendar. Only observations wholly inside a forced rival run, with
+causal propagation and clock support charged, can reject that phase.
+Independent disjoint apertures contribute pooled evidence at the
+same fourfold requirement. The source first emits DATA at 42.368
+seconds. Both peers need the new acoustic FSK profile identity.
+
+An independent review reproduced two other ways to imitate the
+initial version of this check. A genuine-looking opening followed
+by one sustained carrier could exclude the ordinary calendar. Two
+co-present carriers could also satisfy independent per-tone
+comparisons. Current confirmation also verifies at least two tones
+in their distinct scheduled runs and tests the competing-tone
+subspace against the bounded noise and motion residual. The native
+regression includes single and mixed tones. The 0 dB whole-transfer
+controls still pass in both modes.
+
+The native preintegration receiver rejected 44 ordinary symbol
+alignments in each mode, the former lookalike and a recording starting
+in the signed terminal. Five whole stationary transfers recovered
+all 2,048 input signs with zero errors or erasures and finished
+physically. The 0 dB 4-FSK case used 31.9 ms delay and −900 ppm and
+had 5.92× startup separation. The 0 dB 2-FSK case used 5 ms and
+−900 ppm and had 7.22×. A 12.034188 ms equal-ray channel that defeated
+the sparse startup marker passed 4-FSK at 22 dB with 38.15×.
+These cases used 0.5 degrees per square root second phase diffusion.
+An additional 50 ppm sinusoidal drift on ±400 ppm offsets passed
+both modes. An aggressive 450 ppm, 2.7-second sinusoid failed at
+the original narrow word, before startup confirmation.
+
+A 47,625 Hz binary control placed an exact spectral null on the
+lower tone with a 7.937 ms equal-strength echo. Removing the older
+coarse gate by itself let that signal acquire, but it returned 122
+wrong signs and no physical completion. Relative tap strengths of
+0.55 and 0.45 recovered all 2,048 signs and completed physically.
+The exact null therefore exposes a DATA observability limit as
+well as an acquisition limit.
+
+The integrated build recovered an exact keyed two-cycle `fox`
+transfer over the laptop's independent speaker and microphone streams
+at 48 kHz with 4-FSK. The mixer was at 95% output and 30% input and
+the application gain was 0.5. It released after 11,148,008 input
+samples, or 232.25 seconds. Both cycles authenticated. Queue high
+water was 28,800 samples out of 318,336. The 2-FSK run used the same
+settings and also authenticated both cycles and returned exact `fox`.
+It released at sample 19,732,912, or 411.10 seconds, and the queue
+high-water mark was 32,400 samples. The strengthened startup check
+also passed a new 4-FSK live transfer at those settings. It confirmed
+the exact source and both coding cycles at input sample 11,419,668
+(237.91 seconds). Queue high water was 45,600 samples out of 318,336.
+The strengthened 2-FSK receiver confirmed both cycles and the exact
+source at input sample 19,732,133 (411.09 seconds). Its queue high water
+was 36,000 samples. Both tests used the same native executable, digest
+`c15cf1e540efb16…`. The model proof covers stationary finite-delay paths
+with calibrated independent white noise, bounded sample-rate variation
+and common post-propagation phase variation. A physical room check does
+not establish that model for an arbitrary colored or time-varying
+acoustic channel.
+
+## Fast wire capture during physical completion
+
+The paced 12,000-symbol/s wire QPSK regression twice reached a capture
+overrun at 1,327,200 delivered samples with both protected source cycles
+already decoded. A matched instrumented run placed the largest calls in
+the first mixed DATA and quiet comparison. The receiver can now use a
+single exact zero bound for a curve whose entire required native support,
+including cubic, clock and filter edges, consists of observed binary64
+zeros. Other curves in the same family still use their normal bounds.
+Unavailable samples and nonzero subnormal values never take the shortcut.
+
+Under the same paced encrypted-text fixture, peak FIFO occupancy fell
+from 42,208 to 17,504 of 72,000 samples. The two largest matching calls
+fell from 0.330 and 0.494 s to 0.246 and 0.228 s. Both runs released the
+exact source and completed from scored physical input. The change
+preserves the tested FIFO limit and the complete waveform family.
+The Fast group completed 124 of 125 tests before this change, with the
+paced wire overrun as its one failure. The rebuilt full Session test and
+all seven affected quiet, marker and loopback checks subsequently passed.
+A complete rebuild and Fast group rerun passed all 125 tests, including
+the paced Session, active acoustic FSK Session, native GUI Live and
+GUI loopback.
+
+The next full Fast run reproduced the paced wire overrun at 1,322,400
+of 1,833,425 samples, with both protected cycles already decoded. The
+mixed-tail families still visited up to 1,024 timing cells. Within
+each cell, neighboring pilot symbols repeatedly evaluated the same
+cubic sample and derivative support for their overlapping filter taps.
+The receiver now computes those identical geometry observations once
+and reuses them in the original tap accumulation order. It retains all
+timing cells, coefficients and rounding allowances.
+
+Six native before-and-after controls returned byte-identical physical
+receipts, including fractional clocks, a mixed tail at a late epoch
+and unavailable input. The dense 1,023-cell control cut cubic evaluations
+from 2,880,768 to 417,384. In the separately instrumented 50 ms paced
+wire text case, the two largest receive calls fell from 249/245 ms to
+94/86 ms. Queue high water fell from 17,504 to 4,800 of 72,000 samples.
+The 363-assertion quiet contract also passed. The local exact-geometry
+measurements remain in `local-evidence/fast-wire-completion-regression/`
+for comparison if capture stalls recur. The complete rebuilt Fast suite
+passed all 125 tests, including the paced Session, active acoustic FSK
+Session, native GUI Live and GUI loopback. The CLI, GUI and standalone
+Fast probe all rebuilt from the same source.
+
+## Fast tracked acoustic QAM with mild spread
+
+The acoustic profiles share the native local pilot tracker at 4 kHz and
+250 symbols/s. At 48 kHz the fixed profile uses half-rate 16,200-bit LDPC,
+a 256-symbol public marker and 16 known pilots per 16 DATA symbols. At
+the supported 1 ms / 0.5 Hz endpoint, symbol time is four times the
+declared delay and the rate is 500 times the Doppler width. The public
+pilot centers are 128 ms apart. For the ideal Gaussian covariance, an
+affine temporal interpolation between these pilot centers has an RMS
+second-order error bound of `sqrt(3) (π B)² (0.128 s)² / 8`, about
+0.875% of tap RMS at 0.5 Hz before additive noise, oscillator and
+finite-aperture effects. The receiver independently checks marker lock
+and physical completion. The interpolation bound by itself does not
+establish decoded reliability.
+
+Native modeled trials used 100 ppm oscillator error and 0.5°/√s phase
+diffusion. At 11.38 dB in 17.5 kHz, short-acoustic tracked QPSK with a
+realized −80.06 ppm recovered all 1,760 bytes across 295.46 seconds of
+coded audio. At 17.38 dB, ordinary acoustic tracked 16-QAM with realized
+−92.76 ppm recovered all 3,260 bytes across 205.5 seconds of coded audio.
+Both authenticated the source and completed 6.562 seconds after modeled
+signal support ended. Individual peak receiver calls were 58.3 ms and
+57.7 ms, respectively, in the measured one-core setup.
+
+The predeclared 29-seed cohorts both finished 29/29 on an AMD EPYC
+9965 RunPod allocation with 32 visible logical CPUs. Independent trials
+ran on two-CPU lanes. Each cohort alternated the two acoustic profile
+labels with the same sample geometry, channel model and DSP. The QPSK
+cohort began at seed 650395 with step 97 and the 16-QAM cohort at
+571403 with step 101. Both authenticated the exact source and completed
+after the modeled signal tail. Coded intervals covered 295.612 seconds
+for QPSK and 205.5 seconds for 16-QAM. Each cohort has a one-sided 95%
+exact lower success bound of 90.19% for its modeled operating stratum.
+The native probe SHA-256 was
+`5a7fa5197a88a0239cc453b3f2c8194ab5ec415a24f39f26fd5baf5e9af03838`.
+The 1.7 MiB upload used ephemeral disk and the pod was deleted after
+198.5 seconds. The compute charge estimate was $0.053. Live radio or
+acoustic performance under independent moving paths requires its own
+device measurement.
+
+A separate controlled OFDM test bypassed spread admission to isolate
+the old receiver. Under 1 ms stationary multipath it recovered all
+400,000 bytes. With independent 0.5 Hz diffuse taps at the same 22 dB,
+it reported physical completion at 176.509 s while actual DATA was
+still being generated, after 72 verified and 141 failed coding cycles.
+The shorter matched moving case also failed source authentication.
+This leaves OFDM spread disabled pending independent presence evidence
+and a contemporaneous channel estimate.
+
+## Active acoustic 4-FSK public waveform
+
+The body and clock-servo results here use continuous DATA and the
+28-tone public pilot. Most terminal results in this section preceded
+the [complete DATA-footprint check](#active-four-tone-terminal-data-coverage).
+
+The native 28-tone pilot includes three consecutive symbols of every
+carrier. With delay support of at most one symbol, the terminal can
+observe the last two tones of each run after charging the timing and
+filter guards. The receiver keeps an early causal grid, renews it from
+known positive pilots, and retains up to four preceding labels in the
+fit. FEC uses the full observed causal window of each DATA symbol.
+Scheduled quiet and a received source length play no part in the
+acoustic 4-FSK clock, DATA, or physical completion decisions.
+The FSK display draws the selected tone labels at fixed coordinates.
+Timing measurements, soft bit evidence and authenticated coding-cycle
+counts provide the separate synchronization and integrity checks.
+
+In a simultaneous native `Session` test, the built-in speaker and
+internal microphone delivered the exact keyed XZ text `fox` at 48 kHz.
+Application playback gain was 0.5, the speaker mixer was at 95%, and
+the input mixer was at 30%. An independent recording during the test
+contained 11,108,352 samples, 0.07867 RMS, 0.41242 peak and zero clipped
+samples. The 238.592-second scheduled waveform yielded two authenticated
+coding cycles and zero failed cycles. The receiver completed at input
+tick 11,065,157 while the terminal was still playing. Peak live capture
+backlog was 60,000 of 318,336 samples, or 1.250 of 6.632 seconds.
+
+The earlier 234.368-second waveform with weaker signed tones also
+released exact `fox` on a separate native replay. It credited 7.04 seconds
+with a 6.60× margin. That replay's largest sampled input call was
+0.645 seconds at 1,937 samples per call. The current data and terminal
+qualifications below use the waveform with stronger signed tones.
+
+With the same recorded prefix and the same terminal algorithm, parallel
+timing-cell checks reduced the largest measured receive call from 1.203
+to 0.428 seconds and kept the same decisions and 23.60× partial terminal
+margin. That prefix supplied 5.632 credited seconds. The pool reported
+23 helpers and 225.4 MB of workspace including their stacks, up from
+32.3 MB in the serial replay. The 6.632-second native input FIFO reserves
+two paired comparison windows and one second of ordinary ingress.
+
+Independent native transmit and listen sessions subsequently recovered
+exact `fox` from the same wire format. The listener authenticated both
+cycles and completed at input tick 11,081,988 with a 20,400-sample
+peak backlog. Playback continued through the scheduled terminal.
+The 11,577,600-sample recording also released exact `fox` through
+the receiver with recurring carrier renewal. The independent replay
+credited 7.04 seconds at a minimum margin of 18.38× and its largest
+1,937-sample input call took 0.413 seconds with carrier correction
+applied to the pilot and DATA fits.
+
+At 44.1 and 48 kHz, native contracts exercise the exact transmitted
+phase, public clock cadence, source geometry, and signed terminal.
+An intact WAV completes. Cutting it after the closing word and before
+enough terminal observations leaves verified DATA withheld at EOF.
+The 5 ms reflected path at 44.1 kHz and −75 ppm, and the 16 ms path
+at 48 kHz and +75 ppm with 0.004 input noise RMS, complete their
+authenticated transfer. Matched controls retain ambiguity for
+an exact ongoing waveform overlaid with the signed probe, unexpected
+DATA, a blocked broadband band, and single coherent nearby lines.
+The active terminal can establish its signature from later received
+groups when the initial signed word is missing.
+
+White-noise trials at 0 dB in the 17.5 kHz reference bandwidth at
+−75 and −360 ppm recover every DATA sign and authenticate the complete
+cycle, then release it while the active terminal is present. Two noise
+seeds pass at both offsets. The second seed earned 7.04 seconds with
+minimum margins of 4.53× and 4.30×. The ordinary acoustic +3 dB case
+and a 10 ms echo with independent noise covering the whole terminal
+also pass. A 30 ms echo of relative gain 0.22 with 0.285741 RMS white
+noise is a combined receive test with the normal source codec and
+native input. The −360 and +360 ppm trials use independent seeds and
+retain all DATA signs. Both release the exact authenticated source and
+credit 7.04 seconds at minimum margins of 4.45774× and 4.01166×.
+Terminal-only controls also complete for two 31.95 ms echoes with the
+same noise level and those two clock offsets. The measured proof
+applies to the supported same-band path and disturbance margins.
+
+A matched 18 dB control introduced +0.15 Hz of common carrier drift
+over the final 12 seconds of DATA. With startup-only carrier tracking,
+all 2,048 DATA signs and the coding cycle authenticated while the
+terminal credited zero samples. Updating the carrier from adjacent
+verified public words released the exact source. Independent rounds
+at 48 kHz / −75 ppm / +0.15 Hz and 44.1 kHz / +75 ppm / −0.15 Hz
+retained all DATA signs and credited 7.04 seconds with margins of
+14.93× and 15.42×. A +0.8 Hz ramp through the adjacent-pilot phase
+ambiguity recovered all 76 positive pilots, every DATA sign and the
+exact source at 14.65× once the pilot and DATA fits also used the
+renewed carrier. The established sample-rate estimate still controls
+broadband word folding.
+
+At the default crystal phase setting of 0.5°/√s and a declared 100 ppm
+clock bound, the receiver recovered exact keyed `FSK` in two fresh
+native simulations. Each used 48 kHz, 22 dB SNR in 17.5 kHz, 1 ms stationary
+Gaussian multipath and one fixed interval. The realized clocks were
+69.84 and −33.76 ppm. Each run recovered all 76 pilots and every DATA bit
+and credited 7.04 seconds. Terminal margins were 17.16× and 18.25×,
+compared with 17.47× and 18.72× in matched zero-phase controls. The
+shared phase preflight enforces the exercised oscillator envelope.
+These two trials do not measure a probability of success under Wiener phase.
+
+Independent path motion remains a separate limitation. In the
+canonical 22 dB, 48 kHz case with 1 ms differential delay, two stationary
+Gaussian taps passed at 15.86×. Two time-varying Gaussian rays with
+0.5 Hz Doppler width yielded 47 of 76 positive pilots, 1,248 DATA
+erasures, two wrong non-erased signs and an uncorrectable source
+cycle. The receiver withheld the file. Both simulator cases use seed
+122075 and identical source and nominal noise parameters. An adaptive
+pilot fit with a slot-local gain authenticated the original moving case
+but failed both fresh path holdouts. The shared preflight and GUI now
+reject a declared nonzero diffuse Doppler width for acoustic 4-FSK.
+Stationary delay remains selectable. [Moving-path analysis](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#common-carrier-renewal-and-independently-moving-paths).
+
+A subsequent staged receiver used slot-local gain and slope fits with
+variance calibrated from the actual transmitted preamble. At the same
+0.5 Hz / 1 ms / 22 dB point, all eight fresh traces acquired and
+authenticated both 90.112-second coding cycles with zero wrong retained
+signs. Only four verified physical completion. Carrying positive
+broadband timing observations between adjacent terminal groups left the
+same four failures. Early EOF and an active terminal overlaid with
+continuing DATA withheld the file in both versions. These falsification
+results keep the declared moving-path setting disabled.
+[Full geometry and trace provenance](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#fresh-native-moving-acoustic-falsification).
+
+The final speaker/microphone capture and its compact receipt remain
+in ignored `local-evidence/fast-general-live/` and
+`local-evidence/fast-active-format/` while they serve as holdouts
+for the terminal separation work. The format proof, credited native
+measurements, and scope are recorded
+[in the active acoustic research](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#longer-pure-terminal-observations-and-the-28-tone-public-word).
+
+## Active four-tone terminal DATA coverage
+
+The previous alternating signed probe flipped at the first possible
+DATA symbol. Its steady-sign check clipped that interval from the
+raw tone veto. An independent 32 ms legal-amplitude tone at the first
+DATA slot after each reversal triggered premature release at 0 dB,
+with 30 ms of weak echo and ±360 ppm of clock error. A nominal-frequency
+overlay also triggered release, so a special carrier alias was unnecessary.
+Moving the reversal to the start of the next pilot rejected the early
+overlay and exposed the same failure at the last possible DATA slot.
+
+The revised four-tone probe reverses inside the public pilot at its
+24th zero-based slot. All four mandatory guard tone runs precede the
+reversal. DATA begins four symbol periods later. The receiver verifies
+that the entire possible DATA footprint, through the latest declared
+causal response, lies inside a settled terminal sign. It then tests
+overlapping apertures across that interval and requires observed support
+through the last one. The full continuing-group hypotheses and the
+fourfold separation test remain independent of the DATA veto. The
+transmitted duration and 31.25 Hz tone plan are unchanged.
+
+The 0 dB matched positives recovered every DATA sign with the 30 ms
+reflection. The 44.1 kHz clock endpoints gave minimum margins of 4.12×
+and 4.01× and more than six seconds of observed terminal evidence. A
+48 kHz +360 ppm case credited 7.04 seconds at 4.19×. Maintained first-
+and last-slot overlaps exercise both sides of the complete DATA window.
+An independently exercised +900 ppm case at 48 kHz, 18 dB and a 30 ms
+reflection recovered exact data and credited 7.04 s at 13.76×.
+
+The laptop speaker/microphone Session-to-Session test recovered exact
+keyed XZ `fox` in the revised four-tone format at 48 kHz, with 0.5
+software transmit gain and unchanged 95%/30% speaker/mic mixer levels.
+It authenticated both cycles and credited physical completion at input
+tick 11,081,549 (230.87 s), while the 238.592 s transmission was still
+playing. Peak capture backlog was 18,000 samples (0.375 s out of 6.632 s).
+
+A fresh 29-seed cohort of this intermediate four-tone format passed 29/29
+at 0 dB over 17.5 kHz, with 100 ppm clock bounds and 0.5°/√s phase
+diffusion. The three-cycle keyed attachments contained 270.336 seconds
+of coded audio each. All 6,144 DATA signs and all three authenticated
+cycles were exact in every trial. Minimum separation across trials was
+4.125×. The first seed was 17051483 with step 130363. The one-sided 95%
+exact lower success bound is 90.19% for this clean modeled stratum.
+The native probe SHA-256 was
+`bd3241103bf98b2465c12610513e05971c4b82c7de7bae84912aaa86280b2c03`.
+The 1.71 MB bundle ran on eight independent four-CPU lanes on a
+32-vCPU RunPod allocation. The pod was deleted after 161.6 seconds,
+with an estimated compute charge of $0.043.
+
+## Calibrated four-tone terminal under a late reflection
+
+An independently generated 123.4 ms path at 12% of direct amplitude
+and 26 dB retained all DATA signs and authenticated its cycle. With the
+intermediate marker it withheld release even though the mandatory guard
+comparison gave 17.4×–18.1×. The added response appeared at the first raw
+DATA apertures after each sign change.
+
+The calibrated waveform sends an additional group of known four-tone
+symbols after its closing pilot. The distinct next word supplies a
+full-rank 28-coefficient fit for eight symbols of causal response, with
+45 training slots and three independent holdouts. The remainder of
+the group preserves alignment to the fixed continuing DATA calendar.
+The added airtime is 1.408 s. A real signed contrast of the four legal
+cosines lets that fit predict the transition response. Held comparisons
+set the closed-model acceptance interval before the raw DATA windows
+are scored. The separate fourfold comparison still excludes all
+retained continuing group hypotheses.
+
+The 123.4 ms test passed after adding calibration. The independent
+44.1 kHz holdout at 156.7 ms, 18% relative amplitude and 25 dB also
+authenticated every bit and credited 7.04 observed seconds at 15.34×.
+These are weak late responses observed beyond the normal declared DATA
+delay. A separate 0 dB / +360 ppm trial with the 30 ms echo exposed a
+small guard reserve in the initial .30-per-tone real signed probe.
+At .32 per tone, the matched control gave 4.23× and 7.04 observed
+seconds. Under the maximum configured waveform amplitude of 0.8, the
+real probe and transmitted broadband have analytical peak below 0.989
+full scale. [Calibration derivation](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#airtime-alignment-for-four-tone-terminal-evidence).
+
+With the 123.4 ms reflection and a legal-amplitude tone overlaid at the
+first possible DATA position in every closing group, the receiver still
+authenticated the preceding cycle, credited zero terminal ticks and
+withheld release. Separate first- and last-position overlays at opposite
+clock and alias offsets also earned zero. The corresponding clean marker
+controls completed.
+
+At +900 ppm realized clock error in a declared 999 ppm envelope, the
+initial four-tone receiver discarded the entire DATA comparison once its
+full timing interval crossed the marker's sign-change response. The
+receiver now checks that entire footprint against the independent causal
+calibration while still requiring disjoint guard evidence. Both ±900 ppm
+tests at 18 dB with a 30 ms reflection at 22% of direct amplitude retained
+every bit, authenticated the cycle, and credited 7.04 s at 5.19× and 8.41×.
+A legal-amplitude tone repeated at the last DATA position at +900 ppm
+left the exact DATA authenticated and earned zero terminal credit.
+At 96 and 192 kHz native input, a separate +360 ppm, 18 dB trial with the
+same reflection also recovered every bit, at 14.68× and 15.16× terminal
+margin. The unpaced four-lane fixtures took 16.13 s and 23.76 s for about
+143 s of input on the Ryzen 5 PRO 5650U.
+
+A 4.224 s complete interior path dropout at 0 dB, 44.1 kHz and −75 ppm
+removed three pilot words. The receiver used the resumed public tones
+to restore the DATA clock, produced 128 bit erasures and zero wrong
+signs, authenticated the exact source, and completed at 4.74×.
+
+At 48 kHz through the laptop speakers and microphone, the calibrated
+four-tone native session recovered the exact keyed XZ text `fox` and
+authenticated both cycles. The software transmit gain was 0.5, and the
+speaker and microphone mixer levels were 95% and 30%. The receiver
+completed at sample 11,149,620 (232.284 s) while the 240 s transmission was
+still active. Peak input backlog was 15,600 of 318,336 samples (0.325 of
+6.632 s). Replay of the separately recorded PCM recovered all 4,096 DATA
+signs and confirmed 7.04 s of terminal evidence at 18.41× minimum margin.
+Adding a 27.896 ms, 60%-amplitude replica to that same recording preserved
+all DATA signs and brought the margin to 18.79× in the matched replay.
+The replica includes the recording's ambient noise and electronics response.
+
+A fresh native cohort passed 29 of 29 independent 0 dB attachment trials in
+the 17.5 kHz reference band. Each used 270.336 s of coded transmission,
+authenticated all three cycles and returned every DATA sign and the exact
+keyed XZ attachment. The clocks varied within the declared 100 ppm,
+with 0.5°/√s oscillator wander. Minimum measured terminal reserve was 4.35×.
+A second independent 29-transfer cohort on the receiver with the full
+long-clock footprint check also passed every trial, with 4.33× minimum
+reserve. This build reproduced the physical recording at 18.41×. The
+one-sided exact 95% lower success bound for each cohort is 90.19% for the
+declared direct-path population. The 32-vCPU RunPod CPU was used for
+independent trials, with four receiver lanes per trial. The owned instances
+were deleted after 148.1 s and 189.0 s ($0.0395 and $0.0504 estimated compute).
+
+### Bounded acoustic FSK DATA service
+
+In the native 13-cycle late-fade fixture, DATA scoring took 66.09 s of
+72.80 s of receiver processing on the Ryzen 5 PRO 5650U. Most of that
+cost came from separately rounding every sample in the complex gain
+projection. Four fixed binary64 accumulation lanes with an outward
+20-operation error enclosure now bound the same dot products and affine
+template energies. A near-zero template keeps the per-operation interval
+calculation. The receiver checks round-to-nearest, stored precision and
+gradual underflow before allowing either calculation.
+
+In the matched 1,224.83 s capture, elapsed native fixture receive time
+fell from 76.04 s to 18.25 s on two physical cores using four logical
+CPUs. Both runs returned 833 positive pilots, 384 bit erasures, no wrong
+signs or timing conflicts, 13 authenticated cycles, and physical completion.
+An independent gain-step fixture authenticated all 13 cycles in 19.03 s
+of measured receive time. The native DATA checks preserved all 360 signs
+and soft decisions across 43 compared groups. A separate 200,000-case
+long-double comparison covered cancellation, fractional interpolation,
+tiny and subnormal inputs. An exact cancellation example reproduced the
+unsafe residual under flush-to-zero and denormals-are-zero even when the
+reported rounding direction was nearest. The native regression rejects
+those altered environments on the tested binary64 SSE2 path.
+
+## Active acoustic 2-FSK public waveform
+
+The continuous acoustic format also covers the 62.5 Hz binary tone plan
+at 31.25 baud. Its 18-tone opening has a minimum Hamming distance of eight
+from every overlapping nonzero integer shift across the settling and first
+public word. A separate positive settling check covers 24 received tone
+periods. This is longer than any unbroken lower-tone run in the public
+pilot and DATA calendar, including the bounded delay guard. A false
+midstream opener built from 16 chosen DATA tones could otherwise acquire
+at an exactly valid recurring pilot. The settling check rejects it.
+
+At 0 dB in the 17.5 kHz acoustic reference band, two native independent
+noise trials used a 30 ms, 22%-amplitude reflection. The 44.1 kHz / −360 ppm
+case and the 48 kHz / +360 ppm case recovered every DATA sign and all 140
+public pilots after acquisition. Both authenticated the exact source and
+credited 7.04 seconds of terminal observation while the marker played.
+The current calibrated check gave at least 6.42× at 44.1 kHz and 7.85×
+at 48 kHz in the corresponding strict controls. A separate +450 ppm
+control recovered every bit and authenticated the source cycle.
+Suppressing only the active terminal left the source withheld through EOF.
+
+The original binary terminal authenticated the payload in a physical
+speaker/microphone recording and withheld it because a repeatable response
+to the sign reversal lasted approximately 125 ms after the broadband
+reference. The current waveform uses a real differential terminal. Its
+response is calibrated from the preceding two known DATA-band pilot words,
+and independent held-out pilot and raw terminal observations have to agree
+before the receiver can credit physical evidence. At 0 dB, a 32 ms
+legal-amplitude tone overlaid at the first DATA position after every sign
+reversal exposed an overly wide calibrated residual test. The repaired
+receiver credited zero at both native input rates and opposite clock and
+alias offsets, despite exact DATA authentication. The fourfold separation
+from continuing DATA remains in force.
+
+In the independent native Session-to-Session test using laptop speakers
+and microphone at 48 kHz, a 0.5 software transmit gain and speaker/mic
+mixer levels 95%/30%, the receiver returned the exact keyed XZ text `fox`
+after both protected source cycles. It confirmed physical completion at
+input sample 19,729,157, about 411.02 s, before the 418.816 s transmission
+ended. Peak input backlog was 34,800 of 318,336 samples (0.725 of 6.632 s).
+Replay of the separately recorded PCM through the strict overlap check
+also returned exact `fox` with all 4,096 DATA signs, no failed source
+cycles, and 7.04 seconds of physical evidence at 37.87× minimum margin.
+
+A 123.4 ms reflection with 12% of the direct amplitude at 26 dB also
+passed with over 10× observed terminal separation. A separate native
+44.1 kHz holdout with a 156.7 ms reflection at 18% and 25 dB passed at
+32.08×. These exercise a measurable late response beyond the declared
+30 ms DATA test geometry. The 30 ms declaration remains the supported
+DATA-delay ceiling. The terminal comparison also tests independently
+continuing groups, their joint continuation, wrong signed cadences and
+quiet. Independently moving paths still require the separate receiver
+qualification described in the [active FSK research](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#signed-transition-response-in-the-live-binary-test).
+The matched earlier binary recording and the full replay remain in
+`local-evidence/fast-acoustic-binary-live/` while they serve as failure
+and qualification holdouts for this waveform.
+
+## Independent native clean-acoustic FSK attachment holdouts
+
+A fresh two-mode cohort linked the integrated binary64 DATA receiver,
+wide-clock four-tone completion check and acoustic-only nominal carrier.
+The executable SHA-256 was
+`e4de908dd14c928752f3889d7016da8be4e4fd44b774f11daa3b205ee7afb4ea`.
+The 0 dB direct-path population used the 17.5 kHz noise band, nominal
+100 ppm relative audio clock and 0.5°/√s phase diffusion. Each mode
+returned every DATA sign, authenticated all three cycles, released the
+exact named XZ attachment and observed 7.04 s of terminal evidence.
+
+| Mode | Coded audio | Successes | Minimum terminal separation | Longest native push |
+| --- | ---: | ---: | ---: | ---: |
+| 2-FSK | 540.672 s | 29/29 | 5.15× | 0.731 s |
+| 4-FSK | 270.336 s | 29/29 | 4.43× | 0.752 s |
+
+The binary seeds started at `91983217`, the four-tone seeds at `73081243`,
+and both used stride `15485863`. Each stratum has a one-sided exact 95%
+lower success bound of 90.19%. RunPod used four logical EPYC 7713 CPUs per
+independent trial. The owned instance was deleted after 190.4 s ($0.0508
+estimated compute). The same archive replayed both recorded speaker/mic
+transfers at 18.41× for four tones and 37.87× for two tones, with all signs
+and exact authenticated `fox` in both replays.
+
+The earlier continuous acoustic FSK snapshot with the strict binary terminal
+check passed both predeclared 29-seed cohorts at 0 dB in 17.5 kHz, with
+100 ppm nominal crystal bounds, 0.5°/√s diffusion and zero declared
+propagation spread. Trials used three coding cycles per named keyed XZ
+attachment, covering 270.336 seconds of coded audio for 4-FSK and 540.672
+seconds for 2-FSK. Every trial authenticated all three cycles, recovered
+every DATA sign, and observed 7.04 seconds of terminal evidence before
+EOF. The four-tone seeds started at 5199247 and the two-tone seeds at
+6285539, both with step 104729. Their minimum observed terminal margins
+were 4.041× and 4.970×. Each 29/29 cohort gives a separate one-sided 95%
+exact lower bound of 90.19% for its modeled clean stratum.
+
+The native probe SHA-256 was
+`8de444b2f1e0f4b94bb2e129ada967e26690f2060dd0c53bc46b5530896e3da0`.
+Both modes used the same 32-vCPU AMD EPYC 9965 RunPod pod with two
+independent 16-CPU lanes. The first seed in each mode also passed on the
+local Ryzen 5650U and counts once. The 3 MiB upload used ephemeral disk,
+and the qualifying pod was deleted after 579.7 seconds at an estimated
+compute charge of $0.155. The clean cohorts do not model simultaneous
+legal DATA on the terminal and must be interpreted separately from
+overlap controls. The four-tone cohort predates the entire DATA-footprint
+check. Its current successor is recorded above.
+
 ## Fast acoustic FSK echo recovery
+
+The 4-FSK OFF-aperture measurements in this section apply to the former
+acoustic waveform. The active acoustic 4-FSK design removes the scheduled
+OFF intervals and uses a separate terminal observation. See the
+[active receiver results and assumptions](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#positive-servo-with-whole-symbol-causal-data-evidence).
 
 With the direct acoustic declaration, a 5 ms echo at 5% of direct voltage
 reproduced the first-cycle Reed–Solomon failure without added noise at both

@@ -499,7 +499,7 @@ struct Probe {
           }),
           channel(o.profile, o.channel, [&](std::span<std::complex<float>> out) { return tx.read_analytic(out); },
               (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation,
-              fsk::uses_terminal_noise(o.profile)&&o.replay_capture.empty()?
+              fsk::uses_active_training(o.profile)&&o.replay_capture.empty()?
                 std::optional{fsk::data_transmission_samples(o.profile,estimate.intervals)}:std::nullopt),
           decoder(o.profile, key, decoder_quota, SourceEncoding::xz),
           receiver(make_receiver(o,stop.get_token())),intervals_per_cycle(o.profile.capacity_mode?cycle_intervals(o.profile):0),
@@ -900,16 +900,16 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
     const native::CableOptions options{o.profile,o.capture_device,o.playback_device,audio::ChannelMode::left_mono,
         o.tx_gain,native::cable_upper_hz(o.profile,probe.channel.report()),false,limit,deadline};
     native::CableCallbacks callbacks;
-    const bool terminal_noise=fsk::uses_terminal_noise(o.profile);
+    const bool active_training=fsk::uses_active_training(o.profile);
     std::atomic<bool> data_tail_published=false;
     callbacks.produce=[&](std::span<float> pcm) {
         const auto count=probe.produce(pcm);
         const auto& report=probe.channel.report();
-        if(terminal_noise&&report.data_end_sample)data_tail_published.store(true,std::memory_order_release);
+        if(active_training&&report.data_end_sample)data_tail_published.store(true,std::memory_order_release);
         return native::CableProduced{count,report.quiet_start_sample.has_value()};
     };
     callbacks.consume=[&](std::span<const float> pcm,bool quiet_before_input) {
-        const auto tail_before_input=terminal_noise?data_tail_published.load(std::memory_order_acquire):quiet_before_input;
+        const auto tail_before_input=active_training?data_tail_published.load(std::memory_order_acquire):quiet_before_input;
         const auto previous=probe.samples;
         if(receive_block(probe,pcm,run)) {
             if(const auto reason=probe.bootstrap_end_reason())run.end_reason=reason;
@@ -947,7 +947,7 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
                 std::string(native::cable_end_name(transport.end));
         }
     }
-    if(terminal_noise&&run.end_reason=="physical_completion") {
+    if(active_training&&run.end_reason=="physical_completion") {
         const auto complete=probe.completion_tick();
         const auto minimum=native::cable_fsk_terminal_completion_minimum(o.profile,probe.channel.report(),
             *o.assumptions,transport);

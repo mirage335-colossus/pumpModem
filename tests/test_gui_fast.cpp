@@ -145,6 +145,7 @@ void fast_simulation_controls() {
     app.select(F::fast_sim_spread,"none");
     app.select(F::fast_sim_selective,"slow-5");
     check(app.field(F::fast_simulation).selected=="live"&&
+          std::string_view(control(F::fast_sim_selective).help).find("Select None for Live audio")!=std::string_view::npos&&
           app.field(F::fast_detail).text.find("Public pre-data training: at least 40 s")!=std::string::npos&&
           app.field(F::fast_status).text.find("selective amplitude modulation")!=std::string::npos&&
           !app.enabled(C::fast_transmit),
@@ -383,16 +384,26 @@ void fast_fsk_catalog_ui() {
     check(supported_snr.field(F::fast_constellation).selected=="4"&&
           supported_snr.field(F::fast_symbol_rate).selected=="auto"&&
           supported_snr.field(F::fast_expected_snr).selected=="20"&&
-          initial_ssb_detail.find("125.00 symbols/s")!=std::string::npos&&
+          initial_ssb_detail.find("175.00 symbols/s")!=std::string::npos&&
           initial_ssb_detail.find("Expected modem payload: 0.00")==std::string::npos&&
           initial_ssb_detail.find("Expected modem payload: ")!=std::string::npos&&
           initial_ssb_detail.find(" bit/s")!=std::string::npos,
-        "Default SSB Auto did not present its supported 125-baud spread QPSK profile and nonzero expected payload rate");
+        "Default SSB Auto did not present its supported 175-baud spread QPSK profile and nonzero expected payload rate");
     supported_snr.select(F::fast_expected_snr,"26");
     check(supported_snr.field(F::fast_constellation).selected=="16"&&
           supported_snr.field(F::fast_symbol_rate).selected=="auto"&&
           supported_snr.field(F::fast_detail).text.find("125.00 symbols/s")!=std::string::npos,
         "SSB Expected SNR 26 dB did not select the faster tracked constellation");
+    supported_snr.select(F::fast_constellation,"4-31.25spacing_31.25rate-FSK");
+    supported_snr.select(F::fast_constellation,"16");
+    check(supported_snr.field(F::fast_constellation).selected=="16"&&
+          supported_snr.field(F::fast_expected_snr).selected=="manual"&&
+          supported_snr.field(F::fast_detail).text.find("125.00 symbols/s")!=std::string::npos,
+        "The explicit Common 16-QAM selection inherited the QPSK rate");
+    supported_snr.select(F::fast_symbol_rate,"auto");
+    check(supported_snr.field(F::fast_symbol_rate).selected=="auto"&&
+          supported_snr.field(F::fast_detail).text.find("125.00 symbols/s")!=std::string::npos,
+        "Manual Common 16-QAM Auto timing selected the QPSK rate");
     supported_snr.select(F::fast_expected_snr,"20");
     for(const auto& [id,spacing]:{std::pair{"2-62.5spacing_31.25rate-FSK","62.50 Hz"},
             std::pair{"4-31.25spacing_31.25rate-FSK","31.25 Hz"}}) {
@@ -423,7 +434,7 @@ void fast_fsk_catalog_ui() {
               supported_snr.field(F::fast_expected_snr).selected=="manual"&&
               detail.find("retained 20 dB expected SNR")!=std::string::npos&&
               detail.find("Public pre-data training: at least 40 s")!=std::string::npos&&
-              detail_rate>=125.&&detail_rate<=250.&&
+              std::abs(detail_rate-175.)<0.01&&
               automatic!=supported_snr.field(F::fast_symbol_rate).options.end()&&
               std::abs(detail_rate-auto_rate)<0.01,
             "Switching from spread FSK to QPSK lost its retained SNR, 40-second training, or matching Auto rate");
@@ -433,12 +444,28 @@ void fast_fsk_catalog_ui() {
               supported_snr.field(F::fast_detail).text.find("Public pre-data training: at least 40 s")!=std::string::npos,
             "Manual Auto timing did not keep the admitted spread-QPSK waveform");
     }
+    for(const auto* spread:{"hf-worst","none","ft8-disturbed"}) {
+        supported_snr.select(F::fast_sim_spread,spread);
+        const bool admitted=std::string_view(spread)!="hf-worst";
+        for(const auto& [id,tones]:expected) {
+            const auto& modes=supported_snr.field(F::fast_constellation).options;
+            const auto option=std::ranges::find_if(modes,[&](const auto& item) {return item.id==id;});
+            check(option!=modes.end()&&option->enabled==admitted,
+                "SSB FSK choices did not follow receiver admission for the selected spread");
+        }
+    }
     supported_snr.close();
 
     fast_ui::Controller short_modes([] {return false;});
     check(short_modes.field(F::fast_expected_snr).selected=="-6"&&
           short_modes.field(F::fast_detail).text.find("Select 13 dB")==std::string::npos,
         "Short-acoustic details retained stale hardcoded FSK SNR advice");
+    for(const auto id:{"16","20","23","26","30"}) {
+        const auto& options=short_modes.field(F::fast_expected_snr).options;
+        check(std::ranges::any_of(options,[&](const auto& option) {
+            return option.id==id&&option.enabled&&option.label.find("17.5 kHz")!=std::string::npos;
+        }),"Short acoustic omitted an extended Expected SNR choice");
+    }
     for(const auto& item:expected) {
         const auto id=item.first;
         short_modes.select(F::fast_expected_snr,"-6");
@@ -466,6 +493,26 @@ void fast_fsk_catalog_ui() {
     }
     short_modes.close();
 
+    fast_ui::Controller acoustic_tracking([] {return false;});
+    for(const auto channel:{"acoustic-short","acoustic"}) {
+        acoustic_tracking.select(F::fast_profile,channel);
+        acoustic_tracking.select(F::fast_sim_spread,"hf-midlatitude-moderate");
+        acoustic_tracking.select(F::fast_expected_snr,"20");
+        const auto check_tracked=[&] {
+            const auto& rates=acoustic_tracking.field(F::fast_symbol_rate).options;
+            check(acoustic_tracking.field(F::fast_expected_snr).selected=="20"&&
+                  acoustic_tracking.field(F::fast_constellation).selected=="16"&&
+                  std::ranges::any_of(rates,[](const auto& rate) {
+                      return rate.id=="auto"&&rate.label.find("250 symbols/s")!=std::string::npos;
+                  }),"Acoustic mild spread did not select 250-symbol/s tracked 16-QAM");
+        };
+        check_tracked();
+        acoustic_tracking.select(F::fast_ofdm,"disabled");
+        check_tracked();
+        acoustic_tracking.select(F::fast_ofdm,"auto");
+    }
+    acoustic_tracking.close();
+
     fast_ui::Controller short_incompatible([] {return false;});
     short_incompatible.select(F::fast_sim_spread,"aurora-worst");
     short_incompatible.select(F::fast_constellation,expected.front().first);
@@ -492,6 +539,18 @@ void fast_fsk_catalog_ui() {
     check(short_manual.field(F::fast_constellation).selected=="4-31.25spacing_31.25rate-FSK"&&
           short_manual.field(F::fast_expected_snr).selected=="manual",
         "Explicit Manual did not permit short-acoustic FSK with unknown SNR");
+    const auto short_tone_available=[&](std::string_view mode) {
+        return std::ranges::any_of(short_manual.field(F::fast_constellation).options,[&](const auto& option) {
+            return option.id==mode&&option.enabled;
+        });
+    };
+    constexpr std::string_view four="4-31.25spacing_31.25rate-FSK",two="2-62.5spacing_31.25rate-FSK";
+    short_manual.select(F::fast_sim_spread,"hf-midlatitude-moderate");
+    check(!short_tone_available(four)&&!short_tone_available(two)&&!short_manual.enabled(ui::Command::fast_transmit),
+        "Acoustic FSK remained selectable under an unsupported moving diffuse declaration");
+    short_manual.select(F::fast_sim_spread,"none");
+    check(short_tone_available(four)&&short_tone_available(two),
+        "Removing the moving-path declaration did not restore acoustic FSK");
     short_manual.close();
 }
 void fast_fsk_loopback_preflight() {

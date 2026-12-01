@@ -4,6 +4,8 @@ add_executable(test_fast_configuration_contract
 target_link_libraries(test_fast_configuration_contract PRIVATE datapump_fast datapump)
 target_include_directories(test_fast_configuration_contract PRIVATE src)
 add_test(NAME fast_configuration_admission COMMAND test_fast_configuration_contract --admission-only)
+add_test(NAME fast_ssb_common_first_marker_contract COMMAND test_fast_simulation --ssb-first-marker)
+set_tests_properties(fast_ssb_common_first_marker_contract PROPERTIES TIMEOUT 60)
 add_executable(test_fast_fsk_profile_contract
   tests/test_fast_fsk_profile_contract.cpp)
 target_link_libraries(test_fast_fsk_profile_contract PRIVATE datapump_fast datapump)
@@ -39,6 +41,13 @@ add_executable(test_fast_fsk_waveform_contract
 target_include_directories(test_fast_fsk_waveform_contract PRIVATE src)
 target_link_libraries(test_fast_fsk_waveform_contract PRIVATE datapump_fast datapump)
 add_test(NAME fast_fsk_waveform_contract COMMAND test_fast_fsk_waveform_contract)
+foreach(component active_waveform active_word active_data active_acquisition active_servo
+                   active_stream active_terminal_probe active_binary_transition active_quaternary_transition)
+  add_executable(test_fast_fsk_${component}_contract tests/test_fast_fsk_${component}_contract.cpp)
+  target_include_directories(test_fast_fsk_${component}_contract PRIVATE src)
+  target_link_libraries(test_fast_fsk_${component}_contract PRIVATE datapump_fast datapump)
+  add_test(NAME fast_fsk_${component}_contract COMMAND test_fast_fsk_${component}_contract)
+endforeach()
 add_executable(test_fast_fsk_acquisition_prefix_contract
   tests/test_fast_fsk_acquisition_prefix_contract.cpp)
 target_include_directories(test_fast_fsk_acquisition_prefix_contract PRIVATE src)
@@ -98,6 +107,36 @@ add_test(NAME fast_fsk_acoustic_direct_reference
 add_test(NAME fast_fsk_acoustic_short_direct_reference
   COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-reference
     --native-rate=44100 --clock-ppm=-75)
+add_test(NAME fast_fsk_acoustic_short_direct_reference_2
+  COMMAND test_fast_fsk_modem_contract --case=1 --acoustic-path=short-reference
+    --native-rate=48000 --clock-ppm=75 --snr-db=18)
+add_test(NAME fast_fsk_acoustic_short_near_symbol_echo_2
+  COMMAND test_fast_fsk_modem_contract --case=1 --acoustic-path=short-near-symbol-echo
+    --native-rate=44100 --clock-ppm=-360)
+add_test(NAME fast_fsk_acoustic_short_near_symbol_echo_positive_clock_2
+  COMMAND test_fast_fsk_modem_contract --case=1 --acoustic-path=short-near-symbol-echo
+    --native-rate=48000 --clock-ppm=360)
+add_test(NAME fast_fsk_acoustic_short_terminal_overlap_negative_clock_2
+  COMMAND test_fast_fsk_modem_contract --case=1 --acoustic-path=short-terminal-overlap
+    --native-rate=44100 --clock-ppm=-360)
+add_test(NAME fast_fsk_acoustic_short_terminal_overlap_positive_clock_2
+  COMMAND test_fast_fsk_modem_contract --case=1 --acoustic-path=short-terminal-overlap
+    --native-rate=48000 --clock-ppm=360)
+add_test(NAME fast_fsk_acoustic_short_late_reflection_2
+  COMMAND test_fast_fsk_modem_contract --case=1 --acoustic-path=short-late-reflection
+    --native-rate=48000 --clock-ppm=75 --snr-db=26)
+add_test(NAME fast_fsk_acoustic_short_late_reflection_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-late-reflection
+    --native-rate=48000 --clock-ppm=75 --snr-db=26)
+add_test(NAME fast_fsk_acoustic_short_late_reflection_holdout_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-late-reflection-holdout
+    --native-rate=44100 --clock-ppm=-75 --snr-db=25)
+add_test(NAME fast_fsk_acoustic_short_late_reflection_overlap_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-late-reflection-overlap
+    --native-rate=48000 --clock-ppm=75 --snr-db=26)
+add_test(NAME fast_fsk_acoustic_short_interior_dropout_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-interior-dropout
+    --native-rate=44100 --clock-ppm=-75)
 add_test(NAME fast_fsk_acoustic_short_live_16ms_echo_4
   COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-echo-16ms
     --native-rate=48000 --clock-ppm=-75)
@@ -113,6 +152,10 @@ add_test(NAME fast_fsk_acoustic_short_live_16ms_long_terminal_fade_4
 add_test(NAME fast_fsk_acoustic_short_live_16ms_common_gain_step_4
   COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-echo-16ms-fade
     --native-rate=48000 --clock-ppm=-75 --long-acoustic-payload --common-gain-step)
+# These full-stream fixtures each use the available receiver allocation. Keep
+# their wall check independent of other CTest processes on the same host.
+set_tests_properties(fast_fsk_acoustic_short_live_16ms_long_terminal_fade_4
+  fast_fsk_acoustic_short_live_16ms_common_gain_step_4 PROPERTIES RUN_SERIAL TRUE)
 add_test(NAME fast_fsk_acoustic_short_terminal_active_44100
   COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-terminal-44100
     --native-rate=44100 --clock-ppm=-75)
@@ -128,15 +171,68 @@ add_test(NAME fast_fsk_acoustic_short_clock_holdover_2
 add_test(NAME fast_fsk_acoustic_short_clock_holdover_4
   COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-clock-holdover
     --native-rate=44100 --clock-ppm=-360)
+add_test(NAME fast_fsk_acoustic_short_clock_holdover_terminal_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-clock-holdover-terminal
+    --native-rate=44100 --clock-ppm=-360)
+add_test(NAME fast_fsk_acoustic_short_near_symbol_echo_negative_clock_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-near-symbol-echo
+    --native-rate=44100 --clock-ppm=-360)
+add_test(NAME fast_fsk_acoustic_short_near_symbol_echo_positive_clock_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-near-symbol-echo
+    --native-rate=44100 --clock-ppm=360)
+add_test(NAME fast_fsk_acoustic_short_near_symbol_echo_wide_positive_clock_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-near-symbol-echo
+    --native-rate=48000 --clock-ppm=900 --snr-db=18)
+add_test(NAME fast_fsk_acoustic_short_near_symbol_echo_wide_negative_clock_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-near-symbol-echo
+    --native-rate=44100 --clock-ppm=-900 --snr-db=18)
+add_test(NAME fast_fsk_acoustic_short_terminal_last_overlap_wide_clock_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-terminal-last-slot-overlap
+    --native-rate=48000 --clock-ppm=900 --snr-db=18)
+add_test(NAME fast_fsk_acoustic_short_terminal_first_overlap_negative_clock_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-terminal-overlap
+    --native-rate=44100 --clock-ppm=-360)
+add_test(NAME fast_fsk_acoustic_short_terminal_first_overlap_positive_clock_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-terminal-overlap
+    --native-rate=48000 --clock-ppm=360)
+add_test(NAME fast_fsk_acoustic_short_terminal_last_overlap_negative_clock_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-terminal-last-slot-overlap
+    --native-rate=44100 --clock-ppm=-360)
+add_test(NAME fast_fsk_acoustic_short_terminal_last_overlap_positive_clock_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-terminal-last-slot-overlap
+    --native-rate=48000 --clock-ppm=360)
+add_test(NAME fast_fsk_acoustic_short_carrier_drift_positive_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-reference
+    --snr-db=18 --native-rate=48000 --clock-ppm=-75 --carrier-drift-hz=0.15)
+add_test(NAME fast_fsk_acoustic_short_carrier_drift_negative_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-reference
+    --snr-db=18 --native-rate=44100 --clock-ppm=75 --carrier-drift-hz=-0.15)
+add_test(NAME fast_fsk_acoustic_short_carrier_drift_across_wrap_4
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-clock-holdover-terminal
+    --snr-db=18 --native-rate=48000 --clock-ppm=-75 --carrier-drift-hz=0.8)
 set_tests_properties(fast_fsk_acoustic_weak_echo_4 fast_fsk_acoustic_weak_echo_2 fast_fsk_acoustic_room_4
   fast_fsk_acoustic_broadband_postamble
   fast_fsk_acoustic_weak_echo_10ms fast_fsk_acoustic_late_echo_4 fast_fsk_acoustic_direct_reference
-  fast_fsk_acoustic_short_direct_reference fast_fsk_acoustic_short_live_16ms_echo_4
+  fast_fsk_acoustic_short_direct_reference fast_fsk_acoustic_short_direct_reference_2
+  fast_fsk_acoustic_short_near_symbol_echo_2 fast_fsk_acoustic_short_near_symbol_echo_positive_clock_2
+  fast_fsk_acoustic_short_terminal_overlap_negative_clock_2 fast_fsk_acoustic_short_terminal_overlap_positive_clock_2
+  fast_fsk_acoustic_short_late_reflection_2 fast_fsk_acoustic_short_late_reflection_4
+  fast_fsk_acoustic_short_late_reflection_holdout_4
+  fast_fsk_acoustic_short_late_reflection_overlap_4
+  fast_fsk_acoustic_short_interior_dropout_4
+  fast_fsk_acoustic_short_live_16ms_echo_4
   fast_fsk_acoustic_short_live_16ms_band_4 fast_fsk_acoustic_short_live_16ms_terminal_fade_4
   fast_fsk_acoustic_short_live_16ms_long_terminal_fade_4 fast_fsk_acoustic_short_live_16ms_common_gain_step_4
   fast_fsk_acoustic_short_terminal_active_44100 fast_fsk_acoustic_short_terminal_active_48000
   fast_fsk_acoustic_short_cold_16ms_echo_7ms_negative_4 fast_fsk_acoustic_short_clock_holdover_2
-  fast_fsk_acoustic_short_clock_holdover_4
+  fast_fsk_acoustic_short_clock_holdover_4 fast_fsk_acoustic_short_clock_holdover_terminal_4
+  fast_fsk_acoustic_short_near_symbol_echo_negative_clock_4 fast_fsk_acoustic_short_near_symbol_echo_positive_clock_4
+  fast_fsk_acoustic_short_near_symbol_echo_wide_positive_clock_4 fast_fsk_acoustic_short_near_symbol_echo_wide_negative_clock_4
+  fast_fsk_acoustic_short_terminal_last_overlap_wide_clock_4
+  fast_fsk_acoustic_short_terminal_first_overlap_negative_clock_4 fast_fsk_acoustic_short_terminal_first_overlap_positive_clock_4
+  fast_fsk_acoustic_short_terminal_last_overlap_negative_clock_4 fast_fsk_acoustic_short_terminal_last_overlap_positive_clock_4
+  fast_fsk_acoustic_short_carrier_drift_positive_4 fast_fsk_acoustic_short_carrier_drift_negative_4
+  fast_fsk_acoustic_short_carrier_drift_across_wrap_4
   PROPERTIES TIMEOUT 120)
 add_executable(test_fast_fsk_codec_contract
   tests/test_fast_fsk_codec_contract.cpp)

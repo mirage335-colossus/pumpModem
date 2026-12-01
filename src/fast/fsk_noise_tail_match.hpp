@@ -36,6 +36,13 @@ public:
     std::size_t fsk_filter_padding() const noexcept;
     bool filter_fsk(std::span<const float> input, std::span<float> output,
                     std::stop_token stop = {});
+
+    // Signed-terminal evidence uses a narrower fixed band around the four
+    // carriers, with the same centered support and absolute sample coordinates.
+    bool filter_signed_tones(std::span<const float> input, std::span<float> output,
+                             std::stop_token stop = {});
+    long double signed_tone_filter_l1_upper();
+    long double signed_tone_filter_roundoff_upper(long double input_peak);
     std::size_t workspace_bytes() const noexcept;
 
 private:

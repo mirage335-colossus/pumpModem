@@ -168,6 +168,12 @@ target_link_libraries(datapump_fft PRIVATE datapump)
 add_library(datapump_fast STATIC src/fast/profile.cpp src/fast/preset.cpp src/fast/codec.cpp src/fast/compression.cpp src/fast/attachment.cpp
   src/fast/modem.cpp src/fast/acoustic_ofdm.cpp src/fast/simulation.cpp src/fast/session.cpp src/fast/file_transfer.cpp src/fast/telemetry.cpp src/fast/ldpc.cpp
   src/fast/fsk_schedule.cpp src/fast/fsk_transmitter.cpp src/fast/fsk_compatibility.cpp src/fast/fsk_spectrum.cpp src/fast/fsk_receiver.cpp
+  src/fast/fsk_active_word.cpp src/fast/fsk_active_data.cpp
+  src/fast/fsk_active_acquisition.cpp src/fast/fsk_active_startup.cpp src/fast/fsk_active_servo.cpp
+  src/fast/fsk_active_stream.cpp
+  src/fast/fsk_active_receiver.cpp src/fast/fsk_active_terminal_probe.cpp src/fast/fsk_active_terminal_tracker.cpp
+  src/fast/fsk_active_binary_transition.cpp
+  src/fast/fsk_active_quaternary_transition.cpp
   src/fast/fsk_noise_tail_wave.cpp src/fast/fsk_noise_tail_match.cpp
   src/fast/fsk_acquisition_prefix.cpp
   src/fast/fsk_quiet_threshold.cpp src/fast/fsk_timing_interval.cpp src/fast/fsk_timing_word.cpp

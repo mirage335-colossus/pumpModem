@@ -649,6 +649,14 @@ void acoustic_fsk_active_tail_session() {
             std::this_thread::sleep_for(10ms);
         }
         const auto complete=session.poll();
+        if(cable) {
+            std::cout<<"Acoustic FSK cable capture "<<complete.captured_samples<<" samples at "
+                     <<complete.capture_sample_rate<<" Hz, transmitted "<<complete.transmitted_samples
+                     <<", post-channel DATA end "
+                     <<(complete.simulation?complete.simulation->data_end_sample.value_or(0):0)
+                     <<", FIFO peak "<<complete.peak_capture_backlog_samples<<" / "
+                     <<complete.capture_queue_capacity_samples<<" samples\n";
+        }
         if(!complete.complete)throw Error(complete.status+" ("+complete.error+")");
         check(complete.loopback_test==cable&&complete.simulated!=cable&&
               complete.physical_complete&&complete.physical_completion_input_tick&&complete.authenticated&&
@@ -657,6 +665,10 @@ void acoustic_fsk_active_tail_session() {
               complete.simulation&&complete.simulation->data_end_sample&&
               !complete.simulation->quiet_start_sample&&fixture::active==0,
               "Acoustic FSK Session did not expose the exact source during active terminal noise");
+        if(cable)
+            check(complete.peak_capture_backlog_samples>0&&
+                  complete.peak_capture_backlog_samples<complete.capture_queue_capacity_samples,
+                  "Acoustic FSK cable Session exhausted its finite capture reserve");
         std::cout<<"Acoustic FSK "<<(cable?"cable":"simulation")
                  <<" completed during terminal noise at capture tick "<<*complete.physical_completion_input_tick<<'\n';
     }

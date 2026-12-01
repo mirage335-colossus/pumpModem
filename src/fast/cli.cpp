@@ -32,7 +32,7 @@ const char* help=R"(Fast QAM/LDPC and FSK text and file transfer (separate from 
 Matching local settings (no negotiation or received lengths):
   --profile wire|ssb|fm|acoustic|acoustic-short   Default wire
   --expected-snr DB                  Select modeled defaults over the ORIGINAL channel bandwidth
-                                    Cable 65..25 dB / 18 kHz; acoustic 13..-27 dB / 17.5 kHz
+                                    Cable 65..25 dB / 18 kHz; acoustic 30..-27 dB / 17.5 kHz
                                     SSB 40..-20 and FM 20..-20 dB / 2.4 kHz
                                     Weak presets narrow the occupied bandwidth.
                                     Assumed, not measured or negotiated. Explicit waveform and coding overrides are checked against this assumption.
@@ -41,6 +41,7 @@ Matching local settings (no negotiation or received lengths):
   --fsk-mode ID                     Select a supported 31.25-symbol/s waveform:
                                     4-31.25spacing_31.25rate-FSK or
                                     2-62.5spacing_31.25rate-FSK
+                                    Acoustic FSK uses a fixed nominal 4000 Hz carrier
                                     Conflicts with --qam; Expected SNR, if supplied, must support it
   --code-rate 1/2|2/3|3/4|7/9|8/9|9/10   LDPC rates; short acoustic permits a subset
   --interleave 1..16                 Defaults: cable/radio 4, acoustic 8, acoustic-short 1
@@ -65,7 +66,8 @@ Matching local settings (no negotiation or received lengths):
 Every physical interval has 2048 inner-coded bits plus fixed sync/pilots.
 Encryption is off without --keyfile. Plaintext checksums do not authenticate.
 Text is at most 32768 UTF-8 bytes and uses the same wire format as file bytes.
-WAV output includes at least 6.25 seconds of silence, extended for complete OFDM blocks.
+WAV output includes the profile's physical completion waveform. Acoustic FSK
+uses an active terminal. Profiles with scored quiet include the required silence.
 EOF/cancellation is not physical end.
 SNR simulation is available only in the fast_regression test executable.
 Output routing is local; peers need not use the same --mono/--right-mono/--stereo setting.

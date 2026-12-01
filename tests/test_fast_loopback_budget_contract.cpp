@@ -70,6 +70,25 @@ int main() {
           fsk_budget.deadline==std::chrono::steady_clock::time_point{},
         "FSK source-derived budget omitted its quiet tail, exceeded its hard caps, or changed legacy deadline mode");
 
+    auto acoustic_fsk=profile(Channel::acoustic_short);
+    apply_fsk_mode(acoustic_fsk,fsk_modes().front().id);
+    for(const auto rate:{44100U,48000U}) {
+        acoustic_fsk.sample_rate=rate;
+        const auto acoustic_estimate=estimate(acoustic_fsk,"budget");
+        const auto symbol_tick=[&](std::uint64_t symbol) {return (symbol*4*rate+124)/125;};
+        const auto data_end=1296+2816*acoustic_estimate.intervals;
+        const auto waveform_end=symbol_tick(data_end+28+44+16+11*(28+16));
+        check(end_silence_samples(acoustic_fsk)==0&&acoustic_estimate.samples==waveform_end&&
+              transmission_samples(acoustic_fsk,acoustic_estimate.intervals)==waveform_end&&
+              acoustic_estimate.seconds==static_cast<double>(waveform_end)/rate,
+            "Active acoustic FSK budget did not include exact DATA, closing word and terminal boundaries");
+        const auto budget=loopback_budget(acoustic_fsk,effects,acoustic_estimate);
+        check(budget.estimated_seconds==acoustic_estimate.seconds&&budget.audio_limit_samples>waveform_end&&
+              budget.audio_limit_samples<=1200ULL*rate&&budget.wall_limit_seconds>acoustic_estimate.seconds&&
+              budget.wall_limit_seconds<=1200.&&budget.deadline==std::chrono::steady_clock::time_point{},
+            "Active acoustic FSK loopback budget omitted the waveform or exceeded its finite capture limits");
+    }
+
     bool fsk_wall_cap_reached=false;
     std::uint64_t low=1,high=10'000'000;
     while(low<=high) {

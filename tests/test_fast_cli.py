@@ -268,6 +268,7 @@ class FastCLI(unittest.TestCase):
 
     def test_expected_snr_presets_and_overrides(self):
         for profile, supported_snr, reference in (("wire", 25, 18000), ("acoustic", 0, 17500),
+                                                   ("acoustic", 30, 17500), ("acoustic-short", 30, 17500),
                                                    ("ssb", 0, 2400), ("fm", 0, 2400)):
             with self.subTest(profile=profile):
                 args = ("--profile", profile, "--expected-snr", supported_snr)
@@ -286,7 +287,8 @@ class FastCLI(unittest.TestCase):
                      ("--profile", "acoustic", "--expected-snr", "-27"),
                      ("--profile", "ssb", "--expected-snr", "-20"),
                      ("--profile", "fm", "--expected-snr", "-20"),
-                     ("--profile", "acoustic", "--expected-snr", "14"),
+                     ("--profile", "acoustic", "--expected-snr", "31"),
+                     ("--profile", "acoustic-short", "--expected-snr", "31"),
                      ("--profile", "fm", "--expected-snr", "-21"),
                      ("--expected-snr", "nan")):
             self.run_pump("fast-info", *args, ok=False)

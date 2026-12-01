@@ -16,22 +16,29 @@ configured margin before rate checks. QAM requires symbol duration
 `T ≥ 2D` and rate `R ≥ 5B`. OFDM also requires carrier spacing greater than
 `B`. If those QAM conditions cannot both hold, the profile must use FSK or be
 rejected. IC-7100 SSB can use tracked single-carrier QAM for narrow diffuse
-declarations. HF Typical uses 250 symbols/s and HF Common uses 125 symbols/s,
-with half-rate 16,200-bit LDPC and dense public pilots. At 20–25 dB in the
-2.4 kHz reference band Auto selects 4-QAM (QPSK). From 26 dB, Auto selects
-16-QAM for those same bounded declarations. The 16-QAM simulated holdouts
-used several minutes of coded DATA with the declared crystal and diffuse
-channel model. See the [tracked 16-QAM validation](validation.md#fast-ssb-higher-snr-and-tracked-16-qam).
+declarations, with half-rate 16,200-bit LDPC and dense public pilots. At
+20–25 dB in the 2.4 kHz reference band, Auto selects 250-symbol/s QPSK for
+HF Typical and 175-symbol/s QPSK for HF Common. From 26 dB, Auto selects
+16-QAM at 250 symbols/s for Typical and 125 symbols/s for Common. Common
+QPSK verifies its first marker with held predictions of adjacent-symbol
+interference when a scalar-gain fit is insufficient. Both constellations
+completed several-minute coded holdouts with the declared crystal and
+diffuse channel model. [Tracked SSB validation](validation.md#fast-ssb-higher-snr-and-tracked-16-qam).
+Both speaker/microphone profiles share the 250-symbol/s tracker at a 4 kHz
+carrier for bounded 0.5 Hz / 1 ms spread. Their C/N₀ floors are the same
+as for tracked SSB, equivalent to about 11.37 dB for QPSK and 17.37 dB
+for 16-QAM in 17.5 kHz. The acoustic Expected SNR menus extend to +30 dB.
+[Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 The receiver also checks normalized delay and Doppler, the fixed carrier and
 the pulse, the relative clock and the RF offset. OFDM continues to require zero
-spread. Auto checks the supported tracked SSB QAM points first,
+spread. Auto checks the supported tracked QAM points first,
 then ordinary four-tone FSK and finally two-tone FSK. It rejects the request
 if no candidate passes geometry, compatibility, work and signal-level checks.
 
 The current FSK catalog has `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`, with 31.25 and 62.5 Hz tone spacing,
 respectively. FSK requires `R ≤ 31.25`, symbol duration greater than `D`,
-and tone spacing greater than `B`, after margin. Paired finite-window
+and tone spacing greater than `B`, after margin. The OFF-aperture receiver's paired finite-window
 preflight also includes causal multipath leading trim and symmetric clock,
 both converter supports, the small ON/OFF ramps and rounding. In the
 compatibility receipt's separate notation, `R` (not symbol rate) is the lower
@@ -41,8 +48,8 @@ Four-tone admission requires `R − C ≥ 0.375` and `R ≥ 0.75`; two-tone admi
 retains a 3:1 margin over the strongest competitor and `R ≥ 0.75`. Bounded-work
 checks can further tighten the admitted set; failure rejects the configuration.
 Paired finite-Gram receipts admit four-tone under None/Typical/Common/Aurora-best and
-two-tone under Moderate/Worst/Aurora-best; Aurora-worst rejects. The shared
-service preflight further requires timing reserve greater than
+two-tone under Moderate/Worst/Aurora-best; Aurora-worst rejects. That
+receiver's service preflight further requires timing reserve greater than
 `D/2 + converter support + 6 s × declared_relative_clock`, since an earliest path may be
 unobservable. At 100 ppm this rejects two-tone HF Worst even though its pure
 finite-Gram check passes. Full native 20 dB HF Worst trials ended with DATA
@@ -57,29 +64,40 @@ operating range. [ITU-R F.1487](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC
 [FT4 protocol](https://wsjt.sourceforge.io/FT4_Protocol.pdf), [Franke,
 Somerville and Taylor, QEX (2020)](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf).
 
-On a direct acoustic declaration with a contradictory OFF edge and a strong
-current public sync word, the receiver can measure a wider causal support.
-Native capture geometries can use separate DATA and quiet apertures for
-up to 10 ms of delay. DATA decisions require agreement across the observed
-timing interval. Quiet still requires the delayed guard and scored samples.
-[Acoustic FSK recovery checks](validation.md#fast-acoustic-fsk-echo-recovery).
+The nominal 4 kHz waveform for both Speakers / mic profiles keeps its
+analytic amplitude constant through active training, pilots and DATA.
+Both FSK modes keep the 31.25-baud clock. Four-tone spacing is 31.25 Hz,
+and binary spacing is 62.5 Hz.
+After 24 seconds of settling and the public opening word, the transmitter
+sends the first 44-symbol practice group. Four known 1.536-second runs of
+legal tones then identify startup within the existing practice time. The
+receiver checks those runs against every possible ordinary group phase,
+with the clock and causal delay bounds included. An unusually similar
+sequence of DATA and pilot tones can nominate an arrival. Acceptance also
+requires the observations to exclude ordinary continuation. The remaining
+practice groups exercise the same tone transitions as DATA. The first
+source symbol starts at 42.368 seconds. Each regular group contains 28
+known tones and 16 DATA tones. A final copy of the public word brackets
+the last DATA group.
 
-For Short 4-FSK, a single opening OFF departure can trigger recovery only
-when the same incoming group contains a positive public sync word. Each
-prepared candidate is tried at most once for that group. A timing conflict
-can also trigger this bounded path. The receiver re-measures guarded OFF
-timing, fits physical support, then enables DATA projections; it keeps the
-group pending until the timing fit is usable. DATA-only projections cover the
-live timing hull with at most eight alignments, without reserving static drift
-time. On the resolved short-projection route, each of those alignments uses
-guarded tone projections for sync. A common OFF-derived noise scale is
-retained for the overlapping tone projections, with the established 8 ms
-noise scale. The finite iid projection certificate and the empirical
-colored-noise check have separate roles: the latter can reduce bit confidence
-when the measured gap between square roots of the best zero and one tone
-energies is at most `2√max(iid_allowance, 8 × common_noise)`. This check does
-not alter the iid certificate. Physical completion still uses its independent
-scored absence path and full support guard.
+The receiver updates the clock from observed public tones and fits the
+received response across the full causal history of each supported timing
+range. The pilots on both sides of a DATA group support interpolation
+and account for the delayed part of that group. Each soft bit uses a
+window long enough to observe the causal effect of its symbol. The decoder
+uses graded evidence from locked observations and erases positions whose
+possible interpretations disagree. Positive public observations and
+terminal samples supply their respective clock and completion evidence.
+[Acoustic FSK recovery research](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#positive-servo-with-whole-symbol-causal-data-evidence).
+
+Recurring public pilots track common carrier drift and renew the phase
+reference for pilot fitting, DATA and the signed terminal. The received
+sample-rate estimate continues to control broadband word alignment.
+The local fit supports stationary delay spread shorter than a symbol and
+limits phase diffusion to the exercised crystal and radio oscillator envelope.
+Declared nonzero diffuse Doppler disables these acoustic FSK options.
+Independent tap motion needs a local response estimate that can distinguish
+continuing DATA from the terminal marker. [Measured limits](validation.md#active-acoustic-4-fsk-public-waveform).
 
 Every transmission uses active public training before data. It lasts at least
 3 seconds for the short Speakers / mic profile, at least 20 seconds for other
@@ -94,16 +112,16 @@ sync; transport EOF and decoder status do not establish physical completion.
 Completion uses a consecutive interval in which the receiver scores the
 absence of supported modem activity from actual input samples.
 
-For FSK, the receiver expands the last observed timing interval by the
-declared clock bound and checks the resulting interval for each group.
-Incoming OFF observations can narrow or recenter it. The acoustic recovery
-can use several DATA alignments when the observed interval exceeds one
-projection's aperture. Runtime tracking uses the current sample-derived
-interval. The local OFF search admits an interval at most two symbols wide
-and requires a common observable OFF core inside it. An unscored window
-cannot count toward completion. In a [40-second outage replay](validation.md#fast-acoustic-fsk-echo-recovery),
-fresh public support restored an interval beyond the single-aperture DATA
-budget within three resumed groups.
+The radio and wire OFF-aperture FSK configurations use a receiver that expands
+the last observed timing interval by the declared clock bound and checks
+the resulting interval for each group.
+Incoming OFF observations can narrow or recenter it. When the observed
+interval exceeds one projection's aperture, the clock-holdover receiver can
+use several DATA alignments. The local OFF search admits an interval at most
+two symbols wide and requires a common observable OFF core inside it. Only
+scored observations count toward completion. The
+[earlier acoustic outage replay](validation.md#fast-acoustic-fsk-echo-recovery)
+documents the prior receiver.
 
 Preflight first tries the established combined bank with its wider 32-second
 prospective clock allowance. If none of those apertures qualifies, it can
@@ -114,7 +132,7 @@ the delay and converter guards, and the public-group scheduling around the
 last timing fit. Both routes apply the same receiver work limits. A quiet
 window can still expire if it has insufficient physical support. [Wider-clock validation](validation.md#separate-fsk-apertures-for-larger-clock-error).
 
-Fast FSK evaluates the expected recurring multitone sync and the scheduled
+The OFF-aperture FSK receiver evaluates the expected recurring multitone sync and the scheduled
 DATA tone windows. Positive evidence interrupts completion. In groups
 without that evidence, the receiver compares its fixed tone projections
 and broadband energy with prior OFF observations. “Scored quiet” therefore
@@ -123,27 +141,26 @@ noise power or spectral balance can interrupt the observation while the
 receiver re-establishes the reference. The six-second decision window uses
 the observed sample clock, including the delayed support guard.
 
-Nominal 4 kHz Speakers / mic 2-FSK and 4-FSK send a known broadband noise
-word after DATA. It uses 5.000–7.375 kHz and repeats for 336 symbol periods,
-or 10.752 seconds. Airtime estimates include this transmission, followed
-by the ordinary end silence. The recurring DATA and OFF schedule stays
-common with the radio modes. An unobservable or delayed noise band cannot
-change the receiver's DATA timing.
+Acoustic FSK sends the 5.000–7.375 kHz broadband terminal word together
+with signed tones at the actual DATA frequencies. The signed pattern provides
+current same-band channel observations. The receiver tests the mandatory
+continuing guard in each group separately and in both groups together,
+and independently checks the observed DATA positions. The four-tone marker
+changes sign within the known pilot so the receiver can check the complete
+possible DATA footprint, including its outer slots and delayed response.
+The four-tone format sends 44 known calibration symbols after the closing
+pilot and before the marker. In both modes the receiver can use
+independently observed pilots to check the signed transition response.
+The receiver credits at least
+six contiguous seconds of checked native input before releasing verified
+source bytes. The waveform carries 16 seconds of active terminal audio
+and ends when that audio is sent.
+The sender emits no scheduled silent interval. The fixed codec capacity
+is 2,048 bits per interval. One interval takes 149.888 seconds in
+4-FSK and 238.592 seconds in 2-FSK, including startup, closing pilot and
+terminal. [Active non-symbol research](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#longer-pure-terminal-observations-and-the-28-tone-public-word).
 
-Two matching terminal observations in a group only select an additional
-physical scoring path. The receiver separately checks full FSK symbols
-after removing the noise band and checks causally settled apertures on the
-original PCM. Each comparison uses the measured timing interval and a
-separate current OFF reference with the same projection and physical guard.
-The full-symbol check also compares tone energy with the energy in the same
-window, which stays invariant under a common gain change. A valid or
-ambiguous FSK observation interrupts terminal completion. The first accepted group
-leaves its opening OFF interval outside the credited span. Adjacent accepted
-groups supply inward-rounded, contiguous observed samples to the existing
-six-second ledger. With no usable terminal match the ordinary physical
-observer can complete from the subsequent input. [Active non-symbol research](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#active-acoustic-non-symbol-signaling).
-
-The 40-second FSK startup uses the lowest tone in its selected catalog mode
+The 40-second startup on the OFF-aperture FSK path uses the lowest tone in its selected catalog mode
 for bounded front-end settling, followed by its short bracketed multitone
 synchronization word. Single-carrier QAM sends repeated in-band training.
 Tracked SSB fits timing from short windows distributed over the marker and
@@ -188,11 +205,13 @@ threshold. Their different scopes and complexity tradeoffs are retained in the
 [Ji and Wu (2026)](https://doi.org/10.3390/s26051640),
 [Xia (2025)](https://doi.org/10.1016/j.jiixd.2025.02.002).
 
-The named 48 kHz SSB holdouts use 20 dB in 2.4 kHz, nominal 100 ppm crystal
-error and zero separate RF shift. Two-tone FSK and tracked QPSK each recovered
-the authenticated source and scored physical quiet in 29 of 29 trials for
-both HF Typical and HF Common. The four-tone HF Common 29/29 row used retired
-125 Hz spacing, not the active 31.25 Hz geometry.
+The named 48 kHz SSB holdouts use 20 dB in 2.4 kHz and nominal 100 ppm
+crystal error. With zero separate RF offset, tracked QPSK recovered the
+authenticated source and scored physical quiet in 29 of 29 trials on each
+of HF Typical and HF Common. The current 31.25 Hz four-tone radio format
+also passed 29 of 29 HF Common trials at modeled 7.074 MHz. The 62.5 Hz
+two-tone radio format passed 29 of 29 Aurora Best trials at that frequency.
+Earlier wide-spaced FSK trials remain a separate validation record.
 Each measured stratum has a one-sided 95% exact lower bound of 90.19%. The
 29/29 figures are simulated strata, not certification. Separately, scoped
 physical proof covers tracked QPSK at 125/250 symbols/s under the 20 dB SSB
@@ -201,8 +220,8 @@ radio performance and sustained device throughput remain unqualified. The
 paired finite-Gram check admits two-tone HF Worst, but the shared service gate
 rejects it on timing reserve; full native 20 dB trials also failed DATA and
 physical completion as described above.
-[QPSK and four-tone validation](validation.md#fast-tracked-ssb-qpsk-and-radio-cable-admission--30-november-2026),
-[two-tone validation](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
+[Tracked QPSK validation](validation.md#fast-tracked-ssb-qpsk-and-radio-cable-admission--30-november-2026),
+[current radio FSK validation](validation.md#fast-3125-hz-four-tone-fsk-and-receive-timing--30-november-2026).
 
 The preserved research currently includes finite-window FSK geometry and
 selected component and simulated service cases. Those do not establish
@@ -332,11 +351,12 @@ search, timing uncertainty, delay guard and channel passband must be included.
 A sparse or two-path simulation success cannot grant admission. The supported
 FSK catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both use 31.25 symbols/s, so each symbol lasts
-32 ms. Current FSK transmissions also include forty seconds of active settling
-on the lowest catalog tone and the short public synchronization word, as
-described in the operating bounds above. The active envelope has constant
-analytic power and continuous phase across adjacent tones; scheduled OFF
-symbols are silent. The small 0.4 ms ramp applies at ON/OFF edges. The catalog reflects the processing cost and
+32 ms. The active acoustic waveform uses the 42.368-second settling and
+active practice sequence described above. OFF-aperture FSK starts with
+forty seconds on the lowest catalog tone and the short synchronization
+word. Transmitted FSK tones have constant analytic power and continuous
+phase across adjacent tones. The 0.4 ms edge ramp applies wherever the
+selected waveform starts or stops an active tone run. The catalog reflects the processing cost and
 coherent-SNR tradeoffs of the retired geometries. Shared preflight
 calculates finite-window energy against the configured diffuse delay/Doppler
 bounds and oscillator/timing assumptions; it is an engineering configuration
@@ -639,8 +659,9 @@ and injection have different jobs:
 - Live loopback uses the selected TX volume, like ordinary transmission. It
   does not change the system mixer or apply an automatic gain adjustment.
 
-Simulation preserves modeled delayed tails and runs a scored quiet interval for
-completion.
+Simulation preserves modeled delayed tails. It propagates the active acoustic
+FSK terminal and supplies the post-transmit interval for receivers that score
+quiet.
 Changing a channel profile or declaration revalidates the receiver envelope and
 deterministic Auto profile. Unsupported receiver bounds disable new listening
 and transmit actions while keeping declarations editable. Separately invalid
@@ -1106,8 +1127,8 @@ HMAC-SHA256 outputs under independently derived lane keys. The same two-lane
 construction roots the salted group authentication key; each group then carries
 a full HMAC-SHA256 under that key. Capacity context
 also binds marker and pilot spacing. Actual device sample rate and local output
-level are excluded because they do not choose peer wire geometry; FSK v2
-separately binds its nominal processing rate and public 44.1 kHz floor.
+level are excluded because they do not choose peer wire geometry. The
+FSK profile binds its nominal processing rate and public 44.1 kHz floor.
 Public/encrypted
 mode remains a matching local choice; a failed key or tag never triggers a
 public fallback. The encrypted cascade requires upgraded peers on both ends;
@@ -1116,7 +1137,8 @@ earlier encrypted Fast suites are not automatically selected.
 Integrity-checked source areas accumulate in bounded RAM without interpretation.
 **Six seconds of fully scored physical absence** is the only end event.
 EOF, cancellation, quotas, a valid digest, or a final flag cannot substitute for
-it. WAV transmission includes 6.25 seconds of real silence after the pulse tail.
+it. WAV profiles that score quiet include a post-pulse quiet interval.
+Acoustic FSK carries its signed, broadband terminal in the WAV.
 Only then can flags/padding be interpreted and an explicit Save handle appear.
 Incomplete cycles, missing finals, invalid fill, integrity failure and exhausted
 storage leave no completed source.

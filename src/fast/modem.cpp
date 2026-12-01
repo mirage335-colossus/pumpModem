@@ -25,7 +25,8 @@ double radius(const Profile& p) { return detail::single_carrier_pulse_radius(p);
 std::size_t spacing(const Profile& p) { return p.pilot_spacing_symbols; }
 std::size_t pilot_length(const Profile&) { return capacity_pilot_symbols; }
 std::size_t marker_length(const Profile& p) {
-    return ssb_capacity_framing(p)?ssb_capacity_marker_symbols:compact_acoustic_framing(p)?192:sync_symbols;
+    return ssb_capacity_framing(p)||detail::uses_local_qam_tracking(p)?ssb_capacity_marker_symbols:
+        compact_acoustic_framing(p)?192:sync_symbols;
 }
 std::size_t marker_size(const Profile& p,std::size_t index) { return index%p.marker_spacing_intervals==0 ? marker_length(p) : 0; }
 constexpr std::size_t coherent_training_symbols=2048;
@@ -536,7 +537,7 @@ struct Receiver::Impl {
          std::stop_token cancel={}):config(p),sink(std::move(target)),observer(std::move(observe)),
         input_observer(std::move(observe_input)),
         coherent_stop(cancel),
-        bps(label_bits(p.constellation)),local_tracking(detail::uses_local_ssb_tracking(p)),
+        bps(label_bits(p.constellation)),local_tracking(detail::uses_local_qam_tracking(p)),
         low_rate_factor(low_rate_decimation(p)),
         processing_rate(static_cast<double>(p.sample_rate)/low_rate_factor),sps(processing_rate/p.symbol_rate),
         omega(2*pi*p.carrier_hz/p.sample_rate),clock_period(sps) {
@@ -1215,6 +1216,48 @@ struct Receiver::Impl {
         const auto fidelity=4.*std::real(fitted*std::conj(checked))/(n*energy+1e-30);
         return {gain,std::max(energy/n-std::norm(gain),1e-12),fidelity};
     }
+    double marker_prediction_quality(double first,std::size_t word_start) const {
+        // The symbol-spaced response of a shifted Nyquist pulse has adjacent
+        // ISI even though the underlying propagation is causal. Predict the
+        // matched samples from each symbol and its two known neighbors.
+        constexpr std::size_t taps=3;
+        constexpr auto count=capacity_pilot_symbols-4;
+        std::array<std::array<Complex,taps>,count> basis{};
+        std::array<Complex,count> observed{};
+        double energy=0.;
+        for(std::size_t row=0;row<count;++row) {
+            const auto symbol=row+2;
+            const auto known=word_start+symbol;
+            basis[row]={marker[known-1],marker[known],marker[known+1]};
+            observed[row]=at(first+symbol*clock_period);
+            energy+=std::norm(observed[row]);
+        }
+        if(!(energy>1e-12))return 0.;
+        detail::HermitianBand normal;
+        double error=0.;
+        for(std::size_t parity=0;parity<2;++parity) {
+            // Fit six samples and predict the opposite six. Over all 24
+            // fixed held-word/parity designs, det(X^H X) is at least 72.
+            std::array<Complex,taps> response{};
+            normal.reset(taps,taps-1);
+            for(std::size_t row=parity;row<count;row+=2) {
+                for(std::size_t column=0;column<taps;++column) {
+                    const auto adjoint=std::conj(basis[row][column]);
+                    auto gram=normal.lower_row(column);
+                    for(std::size_t j=0;j<=column;++j)gram[j]+=adjoint*basis[row][j];
+                    response[column]+=adjoint*observed[row];
+                }
+            }
+            if(normal.factor(0.,coherent_stop)!=detail::HermitianBand::FactorResult::complete||
+               !normal.solve_in_place(response,coherent_stop))return 0.;
+            for(std::size_t row=1-parity;row<count;row+=2) {
+                Complex prediction{};
+                for(std::size_t j=0;j<taps;++j)prediction+=basis[row][j]*response[j];
+                error+=std::norm(observed[row]-prediction);
+            }
+        }
+        return 1.-error/energy;
+    }
     double local_marker_quality(double end,bool coarse) const {
         double strongest=0.,next=0.;
         // Spread the fitting windows across the marker. A fade near its
@@ -1248,6 +1291,18 @@ struct Receiver::Impl {
             const auto scored=local_channel(first,[&](auto k){return marker[start+k];});
             if(scored.usable())++verified;
             edge=scored;
+        }
+        if(initial&&verified<6&&config.channel==Channel::ssb&&config.symbol_rate==175.&&config.constellation==4) {
+            // A scalar fit can fail under resolvable adjacent-symbol leakage.
+            // The same held words must independently predict the observation
+            // under one short, local response at the unchanged timing point.
+            unsigned predicted=0;
+            for(std::size_t start=count;start<marker_length(config);start+=count) {
+                if(start%sync_symbols==0)continue;
+                const auto first=best-(marker_length(config)-1-start)*clock_period;
+                if(marker_prediction_quality(first,start)>.55)++predicted;
+            }
+            verified=std::max(verified,predicted);
         }
         const bool present=quality>.6 && verified>=6;
         if(!present&&initial)return;
@@ -1658,7 +1713,6 @@ Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,
     // All public callbacks share complete-path admission, including callers
     // without an explicit declaration. Keep their previous search defaults.
     if(p.modulation==ModulationFamily::fsk) {
-        input_sample_rate_=fsk::validate_input_format(p,assumptions.value_or(ChannelAssumptions{}),native_input,stop,model);
         auto submit=IntervalSink([callback=std::move(sink)](std::span<const float> soft) {(void)callback(soft,false);});
         fsk_=std::make_unique<fsk::Receiver>(p,std::move(submit),assumptions.value_or(ChannelAssumptions{}),
             std::move(observer),std::move(input_observer),stop,native_input,model);

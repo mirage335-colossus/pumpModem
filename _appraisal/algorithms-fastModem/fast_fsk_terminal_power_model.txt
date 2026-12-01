@@ -1,0 +1,17 @@
+flat frequency=-46.875 true_power=0.16 power_range=0.141776693..0.178527119 local_power_range=0.143342984..0.176945016 delay_cells=16384 all_delay_weights_l1_upper=1.84398905
+flat frequency=-15.625 true_power=0.16 power_range=0.141484364..0.178818484 local_power_range=0.142295563..0.177992437 delay_cells=16384 all_delay_weights_l1_upper=1.87518415
+flat frequency=15.625 true_power=0.16 power_range=0.141484364..0.178818484 local_power_range=0.142295563..0.177992437 delay_cells=16384 all_delay_weights_l1_upper=1.87518415
+flat frequency=46.875 true_power=0.16 power_range=0.141776693..0.178527119 local_power_range=0.143342984..0.176945016 delay_cells=16384 all_delay_weights_l1_upper=1.84398905
+multipath frequency=-46.875 true_power=0.0948217739 power_range=0.0685724213..0.1266104 local_power_range=0.073640948..0.114608818 delay_cells=696 all_delay_weights_l1_upper=1.84398905
+multipath frequency=-15.625 true_power=0.126825207 power_range=0.0992107892..0.160273108 local_power_range=0.104383791..0.147574967 delay_cells=696 all_delay_weights_l1_upper=1.87518415
+multipath frequency=15.625 true_power=0.164480651 power_range=0.135436449..0.199395829 local_power_range=0.140873073..0.186375294 delay_cells=696 all_delay_weights_l1_upper=1.87518415
+multipath frequency=46.875 true_power=0.206883892 power_range=0.176419667..0.242987373 local_power_range=0.182264379..0.230111904 delay_cells=696 all_delay_weights_l1_upper=1.84398905
+legal-notch frequency=-46.875 true_power=0.0842651938 power_range=0.0532565703..0.103684588 local_power_range=0.0588630155..0.118323096 delay_cells=286 all_delay_weights_l1_upper=1.84398905
+legal-notch frequency=-15.625 true_power=0.0380602337 power_range=0.0082502476..0.0573335532 local_power_range=0.0134338428..0.0744718446 delay_cells=286 all_delay_weights_l1_upper=1.87518415
+legal-notch frequency=15.625 true_power=0.0096073598 power_range=0..0.0284664429 local_power_range=0..0.0458512142 delay_cells=286 all_delay_weights_l1_upper=1.87518415
+legal-notch frequency=46.875 true_power=0 power_range=0..0.0181511136 local_power_range=0..0.0332839994 delay_cells=286 all_delay_weights_l1_upper=1.84398905
+interperiod-change frequency=-46.875 true_power=0.00020028235 power_range=0..0.00108762876 local_power_range=0..0.000466912426 delay_cells=7226 all_delay_weights_l1_upper=1.84398905
+interperiod-change frequency=-15.625 true_power=0.000182883742 power_range=0..0.00108351542 local_power_range=0..0.000465598527 delay_cells=7226 all_delay_weights_l1_upper=1.87518415
+interperiod-change frequency=15.625 true_power=0.000181024214 power_range=0..0.0010832576 local_power_range=0..0.000463334868 delay_cells=7226 all_delay_weights_l1_upper=1.87518415
+interperiod-change frequency=46.875 true_power=0.000194748418 power_range=0..0.00108687654 local_power_range=0..0.000460162707 delay_cells=7226 all_delay_weights_l1_upper=1.84398905
+cells=49204 variance_lower=771061.937919 linear_spectral_error=0.0859516864869 quadratic_spectral_error=3733.96137989 power_error_per_observed_band_mean=0.00224895830815

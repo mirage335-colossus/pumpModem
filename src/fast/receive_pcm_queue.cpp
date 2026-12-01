@@ -1,5 +1,6 @@
 #include "receive_pcm_queue.hpp"
 #include "datapump/fast/ldpc.hpp"
+#include "fsk_schedule.hpp"
 #include <algorithm>
 #include <mutex>
 #include <stdexcept>
@@ -16,6 +17,14 @@ bool expected_audio_cancellation(const std::exception& error,std::stop_token sto
 
 std::size_t receive_pcm_capacity(const Profile& profile) {
     const auto rate=static_cast<std::size_t>(profile.sample_rate);
+    if(fsk::uses_active_training(profile)) {
+        // Capture continues while active terminal scoring compares paired
+        // groups. Reserve two comparison windows plus normal one-second
+        // ingress at the native capture rate. This buffers finite bursts.
+        constexpr auto comparison_symbols=2*fsk::active_group_symbols;
+        const auto reserve=fsk::symbol_tick(profile.sample_rate,2*comparison_symbols);
+        return rate+static_cast<std::size_t>(reserve);
+    }
     // Coherent quiet scoring can prepare a new bounded workspace while live
     // PCM keeps arriving. Keep the existing reserve on these SC routes.
     if(ssb_capacity_framing(profile)||compact_acoustic_framing(profile))return 8*rate;

@@ -144,7 +144,7 @@ ChannelAssumptions receiver_assumptions_for_effects(const Profile& profile,const
 
 std::optional<std::uint64_t> simulation_completion_guard_sample(const Profile& profile,
     const SimulationReport& report) noexcept {
-    return fsk::uses_terminal_noise(profile)?report.data_end_sample:report.quiet_start_sample;
+    return fsk::uses_active_training(profile)?report.data_end_sample:report.quiet_start_sample;
 }
 
 struct SimulationChannel::Impl {
@@ -455,7 +455,7 @@ SimulationChannel::SimulationChannel(const Profile& profile, const SimulationSet
 {
     validate(profile,settings,purpose);
     if(!source)throw Error("Fast simulation requires an emitted source");
-    if(source_data_end_sample&&(!*source_data_end_sample||!fsk::uses_terminal_noise(profile)))
+    if(source_data_end_sample&&(!*source_data_end_sample||!fsk::uses_active_training(profile)))
         throw Error("Fast simulation DATA endpoint requires a nonempty acoustic FSK waveform with terminal noise");
     impl_=std::make_unique<Impl>(profile,settings,std::move(source),purpose,source_data_end_sample);
 }

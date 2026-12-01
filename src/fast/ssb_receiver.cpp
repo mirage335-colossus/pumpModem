@@ -1,19 +1,26 @@
 #include "ssb_receiver.hpp"
+#include "fsk_active_receiver.hpp"
 #include "fsk_compatibility.hpp"
+#include "fsk_schedule.hpp"
+#include "phase_envelope.hpp"
 #include "single_carrier_waveform.hpp"
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 #include <sstream>
 #include <string_view>
 
 namespace datapump::fast {
 namespace {
-bool bounded_diffuse_ssb(const Profile& p,double delay,double doppler) {
+bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
     // This pilot tracker is exercised in a narrower envelope than the
     // general rate rule. Keep both the absolute and normalized limits.
-    return detail::uses_local_ssb_tracking(p) && delay<=.00201 && doppler<=1.01 &&
-        p.symbol_rate*delay<=.26 && doppler<=.0081*p.symbol_rate;
+    if(!detail::uses_local_qam_tracking(p))return false;
+    if(p.channel==Channel::ssb) {
+        if(p.constellation==4&&p.symbol_rate==175.)
+            return delay<=.002*(1.+100.*.5e-6)&&doppler<=1./(1.-100.*.5e-6);
+        return delay<=.00201&&doppler<=1.01&&p.symbol_rate*delay<=.26&&doppler<=.0081*p.symbol_rate;
+    }
+    return delay<=.001*(1.+100.*.5e-6)&&doppler<=.5/(1.-100.*.5e-6);
 }
 
 std::optional<detail::FskCompatibility> checked_waveform_assumptions(
@@ -29,22 +36,9 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
         if(2.*delay*baud>1.||baud<5.*doppler||
            (p.acoustic_ofdm&&double(p.sample_rate)/p.ofdm_fft_size<=doppler))
             throw Error("Fast QAM symbol duration, Doppler or OFDM spacing is outside the diffuse channel spread limits; choose a compatible FSK waveform");
-        if(selective||(spread&&!bounded_diffuse_ssb(p,delay,doppler)))
+        if(selective||(spread&&!bounded_diffuse_qam(p,delay,doppler)))
             throw Error("Fast QAM and OFDM are not qualified for a diffuse channel with delay, Doppler or selective amplitude modulation; choose a compatible FSK waveform");
-        // Common CFO does not cover Wiener phase diffusion. Limit QAM to the
-        // exercised crystal + IC-7100 RF phase envelope while a route-specific
-        // post-filter phase/ISI qualification remains open. This is an
-        // engineering applicability limit, not a Brownian support certificate.
-        constexpr double reference_base=.5*std::numbers::pi/180.;
-        constexpr double reference_rf=.05*std::numbers::pi/180.;
-        constexpr long double reference_variance=(
-            static_cast<long double>(reference_base)*reference_base+
-            static_cast<long double>(reference_rf)*reference_rf)/(1.L-100.L*.5e-6L);
-        const long double rf=a.shift_hz>0.&&!a.shared_reference?a.shift_phase_rad_sqrt_s:0.;
-        const auto variance=static_cast<long double>(a.margin)*a.margin*(
-            static_cast<long double>(a.baseband_phase_rad_sqrt_s)*a.baseband_phase_rad_sqrt_s+rf*rf)/
-            (1.L-static_cast<long double>(a.baseband_ppm)*.5e-6L);
-        if(variance>reference_variance)
+        if(!detail::within_exercised_phase_envelope(a))
             throw Error("Fast QAM phase diffusion exceeds the exercised oscillator envelope; reduce phase noise or search margin");
         return {};
     }
@@ -79,7 +73,7 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
     const auto frequency_reserve=tracked_wire?.1:0.;
     const auto maximum_rf=tracked_wire?30.01:0.;
     if(geometry.clock_ppm>clock_limit||geometry.rf_offset>maximum_rf)return {};
-    if(detail::uses_local_ssb_tracking(p)) {
+    if(detail::uses_local_qam_tracking(p)) {
         constexpr auto local_clock_limit=100./(1.-100.*.5e-6);
         if(geometry.clock_ppm>local_clock_limit)return {};
         return ChannelBounds{local_clock_limit,geometry.center*local_clock_limit*1e-6,geometry.requested.delay_ms};
@@ -89,7 +83,8 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
 } // namespace
 
 void validate_waveform_assumptions(const Profile& p,const ChannelAssumptions& a) {
-    (void)checked_waveform_assumptions(p,a);
+    if(fsk::uses_active_training(p)) (void)fsk::active::acoustic_receiver_bounds(p,a);
+    else (void)checked_waveform_assumptions(p,a);
 }
 
 std::optional<ChannelBounds> detail::coherent_receiver_bounds(const Profile& p,const ChannelAssumptions& a) {
@@ -99,6 +94,10 @@ std::optional<ChannelBounds> detail::coherent_receiver_bounds(const Profile& p,c
 }
 
 ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const ChannelAssumptions& a) {
+    if(fsk::uses_active_training(p)) {
+        const auto bounds=fsk::active::acoustic_receiver_bounds(p,a);
+        return {bounds,bounds,false};
+    }
     if(const auto receipt=checked_waveform_assumptions(p,a)) {
         const ChannelBounds bounds{receipt->requested_clock_ppm,receipt->common_frequency_hz,receipt->delay_ms};
         return {bounds,bounds,false};

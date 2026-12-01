@@ -1,4 +1,5 @@
 #include "datapump/fast/file_transfer.hpp"
+#include "datapump/fast/modem.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -25,7 +26,7 @@ struct TemporaryWave {
             const auto candidate=parent/(name+"-"+std::to_string(attempt));
             std::error_code error;
             if(std::filesystem::create_directory(candidate,error)) {
-                directory=candidate;path=directory/"empty-48000.wav";return;
+                directory=candidate;path=directory/"format-48000.wav";return;
             }
             if(error)throw std::runtime_error("Cannot create FSK WAV format fixture directory: "+error.message());
         }
@@ -58,11 +59,11 @@ void write_empty_wave(const std::filesystem::path& path) {
     if(!output)throw std::runtime_error("Cannot write FSK WAV format fixture");
 }
 
-void mismatched_nominal_rate_rejected() {
+void mismatched_nominal_rate_rejected(fast::Channel channel) {
     TemporaryWave fixture;write_empty_wave(fixture.path);
     check(std::filesystem::file_size(fixture.path)==44,"FSK format fixture unexpectedly contains PCM payload");
     fast::Settings settings;
-    settings.profile=fast::capacity_profile(fast::Channel::ssb);
+    settings.profile=fast::capacity_profile(channel);
     fast::apply_fsk_mode(settings.profile,"4-31.25spacing_31.25rate-FSK");
     settings.profile.sample_rate=44100;
     std::optional<fast::Snapshot> result;
@@ -77,9 +78,83 @@ void mismatched_nominal_rate_rejected() {
           "Mismatched FSK WAV rate produced receive progress or a decoded result");
     check(settings.profile.sample_rate==44100,"WAV input changed the configured FSK peer rate");
 }
+
+void clip_wave(const std::filesystem::path& path,std::uint32_t samples) {
+    const auto bytes=2*samples;
+    std::filesystem::resize_file(path,44+bytes);
+    std::fstream wave(path,std::ios::in|std::ios::out|std::ios::binary);
+    const auto put32=[&](std::size_t offset,std::uint32_t value) {
+        std::array<std::uint8_t,4> encoded{};
+        for(unsigned i=0;i<encoded.size();++i)encoded[i]=static_cast<std::uint8_t>(value>>(8*i));
+        wave.seekp(static_cast<std::streamoff>(offset));
+        wave.write(reinterpret_cast<const char*>(encoded.data()),static_cast<std::streamsize>(encoded.size()));
+    };
+    put32(4,36+bytes);
+    put32(40,bytes);
+    wave.close();
+    check(bool(wave),"Could not update the clipped WAV length fields");
+}
+
+void acoustic_active_roundtrip() {
+    using namespace fast;
+    constexpr std::uint32_t wire_rate=48000;
+    constexpr std::uint32_t samples_per_symbol=1536;
+    constexpr std::uint32_t startup_symbols=1296,interval_symbols=2816;
+    constexpr std::uint32_t closing_symbols=28;
+    constexpr std::uint32_t closing_calibration_symbols=44;
+    constexpr std::uint32_t terminal_symbols=16+11*(closing_symbols+16);
+    TemporaryWave fixture;
+    Settings settings;
+    auto& profile=settings.profile;
+    profile=capacity_profile(Channel::acoustic_short);
+    apply_fsk_mode(profile,"4-31.25spacing_31.25rate-FSK");
+    profile.sample_rate=wire_rate;
+    const auto peer_id=profile_id(profile);
+    auto alternate_peer=profile;
+    alternate_peer.sample_rate=44100;
+    check(profile_id(alternate_peer)!=peer_id,"The configured nominal rate did not bind the acoustic FSK peer identity");
+    std::size_t intervals=0;
+    Receiver native(profile,IntervalSink([&](auto){++intervals;}),{},{},NativeReceiverInput{{
+        audio::CaptureTransportKind::fixed_nominal_audio,44100,44100,0,0}});
+    check(native.input_sample_rate()==44100&&profile_id(profile)==peer_id&&intervals==0,
+        "Alternate native capture rate changed the acoustic FSK peer identity or emitted DATA");
+    native.finish();
+
+    const std::string message="fox";
+    const auto tx=transmit_text_wave(settings,message,fixture.path);
+    check(tx.intervals>0&&tx.status=="Fast waveform saved with active terminal"&&end_silence_samples(profile)==0,
+        "Acoustic FSK WAV did not report its active terminal or still appends quiet PCM");
+    const auto data_end=(startup_symbols+interval_symbols*tx.intervals)*samples_per_symbol;
+    const auto terminal_start=data_end+(closing_symbols+closing_calibration_symbols)*samples_per_symbol;
+    const auto past_end=terminal_start+terminal_symbols*samples_per_symbol;
+    check(transmission_samples(profile,tx.intervals)==past_end&&
+          tx.estimated_seconds==static_cast<double>(past_end)/wire_rate&&
+          std::filesystem::file_size(fixture.path)==44+2*past_end,
+        "Acoustic FSK WAV/estimate did not cover the exact DATA, closing word and terminal waveform");
+
+    const auto received=receive_wave(settings,fixture.path);
+    // Keep the closing pilot's receive support and a prefix of the terminal
+    // signal. This valid RIFF file ends well before six seconds of evidence.
+    clip_wave(fixture.path,static_cast<std::uint32_t>(terminal_start+2ULL*wire_rate));
+    const auto pending=receive_wave(settings,fixture.path);
+    check(pending.intervals==tx.intervals&&pending.checksum_groups>0&&pending.verified_bytes>0,
+        "Cutting the acoustic FSK terminal discarded already verified DATA");
+    check(!pending.physical_complete&&!pending.physical_completion_input_tick&&!pending.complete&&!pending.file,
+        "Acoustic FSK WAV EOF after its closing word invented physical completion");
+    if(!received.physical_complete||!received.physical_completion_input_tick)
+        throw std::runtime_error("Intact acoustic FSK WAV did not establish physical completion. "+received.status);
+    check(*received.physical_completion_input_tick>=terminal_start+6ULL*wire_rate&&
+          *received.physical_completion_input_tick<past_end,
+        "Acoustic FSK WAV did not score six seconds and complete inside its transmitted terminal");
+    check(received.complete&&received.file&&std::ranges::equal(received.file->bytes(),message)&&
+          received.checksum_groups==pending.checksum_groups,
+        "Acoustic FSK WAV roundtrip did not release the exact source");
+}
 }
 
 int main() try {
-    mismatched_nominal_rate_rejected();
-    std::cout<<"Fast FSK WAV nominal-rate format contract passed\n";
+    mismatched_nominal_rate_rejected(fast::Channel::ssb);
+    mismatched_nominal_rate_rejected(fast::Channel::acoustic_short);
+    acoustic_active_roundtrip();
+    std::cout<<"Fast FSK WAV nominal-rate and active terminal contracts passed\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

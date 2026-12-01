@@ -1,0 +1,24 @@
+band=exact-current-terminal analysis_rate=4000 window_ms=56 fitted_delay_ms=1 affine_degree=1 cols=10 marker_sigma_min_approx=0.12487032 marker_sigma_min_lower=0.10294554 held_noise_gain_approx=83.811907 held_noise_gain_upper=116.29029 noise_l2=0.53561959 epsilon=0.6536298
+  occupancy=-1 marker_ratio=1.9867805 off_fit_error=0.51717109 held_residual=5.9348741 ratios=-0.078079357(191.60537) -0.078079357(196.08947) -0.078079357(199.98611) -0.078079357(203.26624) 
+  occupancy=0 marker_ratio=1.9867805 off_fit_error=0.51717109 held_residual=18.558634 ratios=-0.24415787(191.60537) -0.24415787(196.08947) -0.24415787(199.98611) -0.24415787(203.26624) 
+  occupancy=1 marker_ratio=1.9867805 off_fit_error=0.51717109 held_residual=16.616168 ratios=-0.21860273(191.60537) -0.21860273(196.08947) -0.21860273(199.98611) -0.21860273(203.26624) 
+  occupancy=2 marker_ratio=1.9867805 off_fit_error=0.51717109 held_residual=15.783953 ratios=-0.2076541(191.60537) -0.2076541(196.08947) -0.2076541(199.98611) -0.2076541(203.26624) 
+  occupancy=3 marker_ratio=1.9867805 off_fit_error=0.51717109 held_residual=15.720666 ratios=-0.20682149(191.60537) -0.20682149(196.08947) -0.20682149(199.98611) -0.20682149(203.26624) 
+band=symmetric-retaining-signed-tones analysis_rate=4000 window_ms=56 fitted_delay_ms=1 affine_degree=1 cols=10 marker_sigma_min_approx=0.095836307 marker_sigma_min_lower=0.080023497 held_noise_gain_approx=15.173728 held_noise_gain_upper=20.899482 noise_l2=0.53561959 epsilon=0.6536298
+  occupancy=-1 marker_ratio=1.9914618 off_fit_error=0.51048427 held_residual=0.908732 ratios=-0.066522483(35.547135) -0.066522483(35.70995) -0.066522483(35.698681) -0.066522483(35.516664) 
+  occupancy=0 marker_ratio=1.9914618 off_fit_error=0.51048427 held_residual=17.934346 ratios=-1.3128593(35.547135) -1.3128593(35.70995) -1.3128593(35.698681) -1.3128593(35.516664) 
+  occupancy=1 marker_ratio=1.9914618 off_fit_error=0.51048427 held_residual=17.202196 ratios=-1.2592632(35.547135) -1.2592632(35.70995) -1.2592632(35.698681) -1.2592632(35.516664) 
+  occupancy=2 marker_ratio=1.9914618 off_fit_error=0.51048427 held_residual=16.346474 ratios=-1.1966213(35.547135) -1.1966213(35.70995) -1.1966213(35.698681) -1.1966213(35.516664) 
+  occupancy=3 marker_ratio=1.9914618 off_fit_error=0.51048427 held_residual=15.102543 ratios=-1.105561(35.547135) -1.105561(35.70995) -1.105561(35.698681) -1.105561(35.516664) 
+band=symmetric-full-crest-gap125 analysis_rate=4000 window_ms=56 fitted_delay_ms=1 affine_degree=1 cols=10 marker_sigma_min_approx=0.37567832 marker_sigma_min_lower=0.31369211 held_noise_gain_approx=1.0314178 held_noise_gain_upper=1.0471861 noise_l2=0.53561959 epsilon=0.6536298
+  occupancy=-1 marker_ratio=7.7416153 off_fit_error=0.51048427 held_residual=0.095747295 ratios=17.579298(9.0681467) 16.41059(9.1096812) 15.045451(9.1068064) 13.497745(9.0603734) 
+  occupancy=0 marker_ratio=7.7416153 off_fit_error=0.51048427 held_residual=18.104026 ratios=-8.7304371(9.0681467) -9.8991455(9.1096812) -11.264284(9.1068064) -12.81199(9.0603734) 
+  occupancy=1 marker_ratio=7.7416153 off_fit_error=0.51048427 held_residual=17.336569 ratios=-7.6091975(9.0681467) -8.7779059(9.1096812) -10.143044(9.1068064) -11.690751(9.0603734) 
+  occupancy=2 marker_ratio=7.7416153 off_fit_error=0.51048427 held_residual=16.394159 ratios=-6.2323544(9.0681467) -7.4010628(9.1096812) -8.7662014(9.1068064) -10.313908(9.0603734) 
+  occupancy=3 marker_ratio=7.7416153 off_fit_error=0.51048427 held_residual=15.285326 ratios=-4.6123726(9.0681467) -5.781081(9.1096812) -7.1462195(9.1068064) -8.6939258(9.0603734) 
+band=symmetric-full-crest-gap62.5 analysis_rate=4000 window_ms=56 fitted_delay_ms=1 affine_degree=1 cols=10 marker_sigma_min_approx=0.39885684 marker_sigma_min_lower=0.32963778 held_noise_gain_approx=1.0458584 held_noise_gain_upper=1.0858622 noise_l2=0.53561959 epsilon=0.6536298
+  occupancy=-1 marker_ratio=7.6614591 off_fit_error=0.51062387 held_residual=0.095658282 ratios=17.472807(8.6359375) 16.348328(8.678507) 15.025921(8.6836001) 13.519135(8.6516579) 
+  occupancy=0 marker_ratio=7.6614591 off_fit_error=0.51062387 held_residual=18.108406 ratios=-7.9061308(8.6359375) -9.0306096(8.678507) -10.353017(8.6836001) -11.859803(8.6516579) 
+  occupancy=1 marker_ratio=7.6614591 off_fit_error=0.51062387 held_residual=17.339371 ratios=-6.8226029(8.6359375) -7.9470816(8.678507) -9.2694889(8.6836001) -10.776275(8.6516579) 
+  occupancy=2 marker_ratio=7.6614591 off_fit_error=0.51062387 held_residual=16.394124 ratios=-5.4908041(8.6359375) -6.6152828(8.678507) -7.9376901(8.6836001) -9.444476(8.6516579) 
+  occupancy=3 marker_ratio=7.6614591 off_fit_error=0.51062387 held_residual=15.283071 ratios=-3.9253936(8.6359375) -5.0498724(8.678507) -6.3722796(8.6836001) -7.8790655(8.6516579) 

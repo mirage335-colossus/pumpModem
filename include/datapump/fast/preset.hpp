@@ -40,8 +40,9 @@ template<std::same_as<OfdmPolicy> Policy>
 SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,Policy policy) {
     return resolve_snr_preset(channel,expected_snr_db,ChannelAssumptions{},policy);
 }
-// Returns a tracked SSB QPSK profile for an admitted nonzero spread declaration.
+// Returns a pilot-tracked QAM profile for an admitted nonzero spread declaration.
 // Signal level is validated separately when it is known.
+std::optional<Profile> spread_qam_profile(Channel,const ChannelAssumptions&,unsigned constellation);
 std::optional<Profile> spread_qpsk_profile(Channel,const ChannelAssumptions&);
 // An explicit wire edit outside the supported short SSB geometries selects the
 // ordinary capacity frame. Matching edits retain the current frame size.
@@ -51,7 +52,7 @@ struct SymbolRateOption {std::string id,label;};
 std::vector<SymbolRateOption> symbol_rate_options(const Profile& profile);
 std::string symbol_rate_option_id(const Profile& profile);
 // Explicit rates retain QAM, coding rate, depth and passband centre. The
-// fixed short SSB frame requires its standard timing. Auto restores the
-// channel's default timing for the current waveform.
+// fixed short SSB frame requires its standard timing. Auto preserves the
+// tracked acoustic timing or restores the channel default for other shapes.
 Profile apply_symbol_rate_option(Profile profile,std::string_view id);
 }

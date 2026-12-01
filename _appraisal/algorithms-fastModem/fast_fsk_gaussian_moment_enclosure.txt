@@ -1,0 +1,1 @@
+bins=16384 normalized_clock_first_over_ideal=1.018970319884463 normalized_clock_second_over_ideal=1.272825019363859 interpolation_variance_lower=0.9997943500474429 interpolation_variance_upper=1.00000020995528

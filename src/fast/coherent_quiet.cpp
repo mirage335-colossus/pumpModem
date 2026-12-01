@@ -87,40 +87,92 @@ bool identity_filter(const CoherentQuietWord& word) {
         if(word.weights[j]!=(j==word.filter_taps/2?C(1):C{}))return false;
     return true;
 }
-bool prepare_word(const History& history,const CoherentQuietWord& word,std::uint64_t reference,
-    CoherentQuietCell cell,bool raw,std::span<SampleBound,coherent_quiet_word_symbols> output,
-    CoherentQuietEvidence& work) {
+
+constexpr auto raw_tap=coherent_quiet_filter_taps;
+constexpr auto sample_sites=coherent_quiet_word_symbols*(raw_tap+1);
+struct WordSamples {
+    std::array<double,sample_sites> offsets{};
+    std::array<std::array<unsigned,raw_tap+1>,coherent_quiet_word_symbols> indices{};
+    unsigned count=0;
+    bool identity=false;
+};
+
+WordSamples word_samples(const CoherentQuietWord& word) {
+    struct Site {double offset;unsigned symbol,tap;};
+    std::array<Site,sample_sites> sites;
+    unsigned count=0;
+    WordSamples plan;
+    plan.identity=identity_filter(word);
+    for(unsigned k=0;k<word.count;++k) {
+        const auto offset=word.first_symbol_offset+word.symbol_offsets[k];
+        sites[count++]={offset,k,raw_tap};
+        if(!plan.identity)for(unsigned j=0;j<word.filter_taps;++j) {
+            if(word.weights[j]!=C{})
+                sites[count++]={offset+(double(j)-double(word.filter_taps/2))*.5,k,j};
+        }
+    }
+    std::ranges::sort(std::span(sites).first(count),{},&Site::offset);
+    for(const auto& site:std::span(sites).first(count)) {
+        if(!plan.count||site.offset!=plan.offsets[plan.count-1])plan.offsets[plan.count++]=site.offset;
+        plan.indices[site.symbol][site.tap]=plan.count-1;
+    }
+    return plan;
+}
+
+struct ObservedSample {C value;L error,scale;};
+
+bool prepare_word(const History& history,const CoherentQuietWord& word,const WordSamples& plan,
+    std::uint64_t reference,CoherentQuietCell cell,
+    std::span<SampleBound,coherent_quiet_word_symbols> raw_output,
+    std::span<SampleBound,coherent_quiet_word_symbols> filtered_output,
+    std::span<ObservedSample,sample_sites> samples,CoherentQuietEvidence& work) {
     const auto center=std::midpoint(cell.center_low,cell.center_high);
     const auto period=std::midpoint(cell.period_low,cell.period_high);
     const auto half_center=(cell.center_high-cell.center_low)*.5;
     const auto half_period=(cell.period_high-cell.period_low)*.5;
-    for(std::size_t k=0;k<word.count;++k) {
-        C value{};L error=0,scale=0;
-        const auto taps=raw?1:word.filter_taps;
-        for(std::size_t j=0;j<taps;++j) {
-            const auto weight=raw?C(1):word.weights[j];
-            if(weight==C{})continue;
-            const auto offset=word.first_symbol_offset+word.symbol_offsets[k]+(raw?0.:(double(j)-double(taps/2))*.5);
-            const auto time=center+offset*period;
-            // The cell radius and coordinate-operation allowance cover the
-            // sampled point and both affine timing endpoints.
-            const auto rounding=arithmetic*(std::abs(L(center))+std::abs(L(offset)*period)+1);
-            const auto radius=upper(L(half_center)+std::abs(L(offset))*half_period+rounding);
-            const auto at=coordinate(reference,time),lo=coordinate(reference,time-radius),hi=coordinate(reference,time+radius);
-            if(!at||!lo||!hi||lo->integer<1||hi->integer>std::numeric_limits<std::uint64_t>::max()-3)return false;
-            const auto sample=cubic_history_point(history.input.ring,at->integer,at->fraction);
-            ++work.interpolation_samples;work.filter_macs+=!raw;
-            const auto local=magnitude(history.at(at->integer-1))+magnitude(history.at(at->integer))+
-                magnitude(history.at(at->integer+1))+magnitude(history.at(at->integer+2));
-            value+=weight*sample;
-            error+=magnitude(weight)*(history.derivative(lo->integer,hi->integer+1)*radius+arithmetic*local);
-            scale+=magnitude(weight)*local;
-        }
-        error+=arithmetic*scale;
-        if(!finite(value)||!std::isfinite(error))return false;
-        output[k]={value,error};
+    // Adjacent pilot symbols can use the same cubic input at overlapping
+    // filter taps. The point, radius and error are functions only of the
+    // effective offset and the common physical timing cell.
+    for(unsigned i=0;i<plan.count;++i) {
+        const auto offset=plan.offsets[i];
+        const auto time=center+offset*period;
+        const auto rounding=arithmetic*(std::abs(L(center))+std::abs(L(offset)*period)+1);
+        const auto radius=upper(L(half_center)+std::abs(L(offset))*half_period+rounding);
+        const auto at=coordinate(reference,time),lo=coordinate(reference,time-radius),hi=coordinate(reference,time+radius);
+        if(!at||!lo||!hi||lo->integer<1||hi->integer>std::numeric_limits<std::uint64_t>::max()-3)return false;
+        const auto sample=cubic_history_point(history.input.ring,at->integer,at->fraction);
+        ++work.interpolation_samples;
+        const auto local=magnitude(history.at(at->integer-1))+magnitude(history.at(at->integer))+
+            magnitude(history.at(at->integer+1))+magnitude(history.at(at->integer+2));
+        samples[i]={sample,history.derivative(lo->integer,hi->integer+1)*radius+arithmetic*local,local};
     }
-    return true;
+    const auto project=[&](bool raw,std::span<SampleBound,coherent_quiet_word_symbols> output) {
+        for(unsigned k=0;k<word.count;++k) {
+            C value{};L error=0,scale=0;
+            const auto first=raw?raw_tap:0;
+            const auto end=raw?raw_tap+1:word.filter_taps;
+            for(auto j=first;j<end;++j) {
+                const auto weight=raw?C(1):word.weights[j];
+                if(weight==C{})continue;
+                const auto& sample=samples[plan.indices[k][j]];
+                value+=weight*sample.value;
+                error+=magnitude(weight)*sample.error;
+                scale+=magnitude(weight)*sample.scale;
+                work.filter_macs+=!raw;
+            }
+            error+=arithmetic*scale;
+            if(!finite(value)||!std::isfinite(error))return false;
+            output[k]={value,error};
+        }
+        return true;
+    };
+    if(!project(true,raw_output))return false;
+    if(plan.identity) {
+        std::ranges::copy(raw_output,filtered_output.begin());
+        ++work.identity_projection_reuses;
+        return true;
+    }
+    return project(false,filtered_output);
 }
 void prepare_carrier(std::span<std::complex<L>> table,CoherentQuietCell cell) {
     const auto frequency=std::midpoint(cell.frequency_low,cell.frequency_high);
@@ -459,9 +511,13 @@ CoherentQuietEvidence family(CoherentQuietHistory input,
     std::vector<PreparedGeometry> cache;cache.reserve(geometry_cache_entries);
     std::size_t next_cache=0;
     std::vector<std::complex<L>> carrier(maximum_symbol_offset+1);
+    std::array<WordSamples,coherent_quiet_words> sample_plans;
+    for(std::size_t i=0;i<words.size();++i)sample_plans[i]=word_samples(words[i]);
+    std::array<ObservedSample,sample_sites> sample_scratch;
     result.workspace_bytes+=sizeof(pending)+cache.capacity()*sizeof(PreparedGeometry)+
         carrier.capacity()*sizeof(std::complex<L>)+sizeof(std::array<WordScore,coherent_quiet_words>)+
-        sizeof(std::array<std::array<WordScore,2>,coherent_quiet_words>);
+        sizeof(std::array<std::array<WordScore,2>,coherent_quiet_words>)+
+        sizeof(sample_plans)+sizeof(sample_scratch);
     bool present=false;
     const auto retain=[&](CoherentQuietCell cell) {
         if(!result.has_compatible_cell_hull) {
@@ -509,14 +565,10 @@ CoherentQuietEvidence family(CoherentQuietHistory input,
             if(cache.size()<geometry_cache_entries) {cache.emplace_back();prepared=cache.end()-1;}
             else {prepared=cache.begin()+next_cache;next_cache=(next_cache+1)%geometry_cache_entries;}
             prepared->cell=item.cell;++result.prepared_geometries;
-            for(std::size_t i=0;i<words.size();++i) {
-                if(!prepare_word(history,words[i],reference,item.cell,true,prepared->branches[1][i],result))
+            for(std::size_t i=0;i<words.size();++i)
+                if(!prepare_word(history,words[i],sample_plans[i],reference,item.cell,
+                        prepared->branches[1][i],prepared->branches[0][i],sample_scratch,result))
                     return fail("public timing samples could not be bounded");
-                if(identity_filter(words[i])) {
-                    prepared->branches[0][i]=prepared->branches[1][i];++result.identity_projection_reuses;
-                } else if(!prepare_word(history,words[i],reference,item.cell,false,prepared->branches[0][i],result))
-                    return fail("public timing samples could not be bounded");
-            }
         }
         prepare_carrier(carrier,item.cell);++result.carrier_tables;
         bool negative=true;
@@ -529,7 +581,7 @@ CoherentQuietEvidence family(CoherentQuietHistory input,
             double mean=0;
             for(std::size_t i=0;i<words.size();++i) {
                 const auto raw=word_score(words[i],prepared->branches[1][i],carrier,item.cell);
-                const auto filtered=identity_filter(words[i])?raw:word_score(words[i],prepared->branches[0][i],carrier,item.cell);
+                const auto filtered=sample_plans[i].identity?raw:word_score(words[i],prepared->branches[0][i],carrier,item.cell);
                 if(!raw||!filtered)return fail("component public point could not be measured");
                 component_scores[i]={*raw,*filtered};
                 const auto value=std::max(raw->sampled,filtered->sampled);
@@ -542,7 +594,7 @@ CoherentQuietEvidence family(CoherentQuietHistory input,
             const auto raw=component?std::optional(component_scores[i][0]):
                 word_score(word,prepared->branches[1][i],carrier,item.cell);
             const auto filtered=component?std::optional(component_scores[i][1]):
-                identity_filter(word)?raw:word_score(word,prepared->branches[0][i],carrier,item.cell);
+                sample_plans[i].identity?raw:word_score(word,prepared->branches[0][i],carrier,item.cell);
             if(!filtered||!raw)return fail("public timing cell could not be bounded");
             // Projection choice may differ between words. Physical timing,
             // clock and CFO remain the SAME cell for the complete unit.

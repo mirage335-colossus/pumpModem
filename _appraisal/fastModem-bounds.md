@@ -1,4 +1,11 @@
 
+Fast Modem is mostly intended to achieve a large fraction of or even outright close to the Shannon limit for bitrate, with the exception being some support for FSK constellations otherwise under mechanisms used for high bitrate.
+
+Servo lock is used.
+
+This is in contrast to slow low transmit power FSK modems which simply guarantee every symbol has an inherent probability of distinguishability from the noise floor, for which only if a cooperative CDMA layer was added and applied by multiple users would the Shannon limit possibly be approached.
+
+
 # New Rules
 
 Fast Modem needs some new rules.
@@ -39,7 +46,257 @@ Fast Modem needs some new rules.
 
 
 
+## New Rules for Encryption
+
+- Pure ciphertext and constellation symbols only (eg. no pilots for timing markers, no noise for preamble/terminator, etc - pure ciphertext cryptographically random valid constellation symbols only) if pure ciphertext keystream is not forced disabled (including AMATEUR zeros as key if used for encryption, AMATEUR authentication only keyfile, etc) . 
+
+- Because Fast Modem has no weak-signal purpose, the relatively few bits needed for an effective initialization vector may included at appropriate intervals in the preamble, etc.
+
+- For Fast Mode, due to the likelihood of transferring large files, watermarking and plaintext malleability must be prevented to the extent possible. Third-parties must not be able to insert non-randomized plaintext, as it is undesirable to have the Data Pump software unnecessarily processing third-party plaintext content (which may be malware, etc) even if authentication will prevent users from saving files, etc, doing more complex processing with other software, etc. This creates some possible concerns around CBC mode, but CBC may still be used if that is the most practical option.
+
+- Fast Mode may use a system clock derived AES-256 keystrem, synchronizable with the constellation decoder servo mechanism, for encryption of relied on for the outer non-data symbols (eg. preamble marker, terminator marker, frame marker, timing marker, error correcting code, etc). Bidirectional negotiation except by manually sent operator messages, requires processing that is not allowed for Data Pump. Simultaneous transmission of large files using the same key is avoided by operator discipline, and such key reuse consequentially affecting only the outer non-data symbols is inconsequential.
+
+- Fast Mode must use AES-256 + Serpent cascade, with the usual attempt to actually get 512bits of entropy, for encryption of the data symbols, and that confidentiality encryption should be in addition to the outer keystream encryption. This confidentiality encryption, for Fast Modem, should not use a system clock derived keystream, but should use block cipher modes appropriately with initialization vectors, etc.
+
+
+- Fast Modem must not allow copying large messages (eg. >128bytes) to clipboard, saving files, etc, unless non-AMATEUR encryption was used (eg. Robust Modem, Matrix Modem, etc), or unless at least non-AMATEUR cryptographic authentication was used (eg. Fast Modem with AMATEUR keyfile is permits, unencrypted does NOT). Malware is becoming vastly more aggressive, and no one should be opening publicly available files, etc, from anonymous or tamperable sources, least of all unauthenticated radio without the randomization of encryption.
+
+
+- Authentication of a message / file is all or nothing. The error correction code is expected to repair lost transmitted data due to interference, including encrypted bit flips, etc. Separate authentication of smaller blocks just unnecessarily adds more bits to transmit, which should be avoided.
+
+
+
 # Advice
+
+## Trailing Noise Terminator
+
+```Markdown
+For the trailing noise, might it be better to use the selected constellation, but intentionally transmit at an unusably high baud, time compressed, without amplitude modulation, etc (eg. transmitting temporary key cryptographically random noise BPSK125 in place of 4-FSK 31.25 Hz spacing 31.25 Hz rate or in place of 2-FSK 31.25 Hz spacing 31.25Hz rate, transmitting cryptographically random BPSK generally in place of QAM-4, etc, over the same bandwidth without the amplitude modulation)?
+
+The thinking here is to ensure that unless echoes are outright higher amplitude than the actual transmission (which seems impossible unless another transmitter is sending unauthenticated content which will be rejected anyway), then the trailing noise should scramble the constellation decoder lock.
+```
+
+```Markdown
+A fast, constant-envelope tail could be a good **recognizable end marker**. I wouldn’t rely on it to scramble the decoder’s lock. The receiver should be able to recognize the tail even while it can still see echoes of the last payload symbols.
+
+**A weaker echo can dominate the payload detector.** At 125 baud, four BPSK chips fit inside one 32 ms Fast FSK symbol. In a simplified on-frequency correlator, four independent sign chips leave one-quarter of the tail’s power in the slow tone decision *on average*. A steady echo at half the tail’s received amplitude produces that much power in the same decision, and some chip patterns cancel completely. The echo can be delayed energy from the legitimate transmission itself. Authentication cannot distinguish those paths. [ITU-R multipath model](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=7)
+
+**The faster waveform also needs its own channel margin.** Rectangular BPSK at 125 baud has first spectral nulls 250 Hz apart. Reusing the FSK tone frequencies with shorter dwell times also changes the spectrum and how much of each symbol an echo occupies. A 5 ms echo spans 16% of a payload symbol and 63% of an 8 ms tail chip. A receiver could correlate a *known* sequence across many chips and account for those delayed copies, provided the channel passes enough of the waveform. Cryptographic randomness alone gives the receiver no recognition rule. [BPSK spectral derivation](https://www.eecs.umich.edu/courses/eecs555/chap6.pdf#page=4)
+
+For Fast, I’d compare that design with a **reserved terminal sequence at the normal symbol rate**, using the existing tones and envelope. The decisive test for either is whether the receiver can recover the final payload and distinguish **terminal plus delayed data** from **valid continuing data** across the profile’s delay, Doppler, and SNR bounds. Fast’s acoustic terminal already tests for continuing data using signed observations at the payload frequencies alongside its broadband word. That is the property a replacement should preserve. [Fast acoustic terminal](docs/fast-mode.md:144)
+```
+
+```Markdown
+How effectively can line coding prevent content in a transmitted file from being recognized as the end marker?
+```
+
+```Markdown
+**A properly designed line code can make it impossible for any file sent through the normal encoder to contain the end marker in its transmitted tone sequence.** That holds for arbitrary file bytes, including a file deliberately crafted to resemble the marker. The rule has to cover the actual tones after FEC, interleaving, and whitening, including windows that cross block and pilot boundaries. [Finite-state codes for forbidden sequences](https://www-igm.univ-mlv.fr/~perrin/Recherche/HandbookCodes/Courant/01056597.pdf)
+
+It can also provide a **provable error margin**. Suppose a 16-tone end marker is accepted with up to two wrong tones. If every legal payload window differs from it in at least five positions, then up to two tone substitutions cannot make payload look like the marker. In an illustrative 4-FSK calculation, at least **99.1% of 256-tone blocks** survive that exclusion for windows entirely inside the block. That suggests the constraint can be cheap, though the calculation leaves block joins and pilot positions to the actual code design. [Error-tolerant synchronization codes](https://arxiv.org/abs/1208.5216)
+
+For Fast, the remaining question is whether **the received waveform** supports that distinction. Multipath and timing slips can affect several decisions at once. Fast’s research also describes a stronger option that reserves a different terminal tone at each scheduled 4-FSK position. That costs 25% of raw bitrate in the example, but gives the receiver a distinct tone to test at each correctly timed position. Either approach can rule out a file-content collision. Accepting the marker over the air still requires ruling out plausible continuing data under the profile’s channel bounds. [Fast terminal line-coding appraisal](_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md:3058)
+```
+
+```Markdown
+**A properly designed line code can make it impossible for any file sent through the normal encoder to contain the end marker in its transmitted tone sequence.** That holds for arbitrary file bytes, including a file deliberately crafted to resemble the marker. The rule has to cover the actual tones after FEC, interleaving, and whitening, including windows that cross block and pilot boundaries. [Finite-state codes for forbidden sequences](https://www-igm.univ-mlv.fr/~perrin/Recherche/HandbookCodes/Courant/01056597.pdf)
+
+It can also provide a **provable error margin**. Suppose a 16-tone end marker is accepted with up to two wrong tones. If every legal payload window differs from it in at least five positions, then up to two tone substitutions cannot make payload look like the marker. In an illustrative 4-FSK calculation, at least **99.1% of 256-tone blocks** survive that exclusion for windows entirely inside the block. That suggests the constraint can be cheap, though the calculation leaves block joins and pilot positions to the actual code design. [Error-tolerant synchronization codes](https://arxiv.org/abs/1208.5216)
+
+For Fast, the remaining question is whether **the received waveform** supports that distinction. Multipath and timing slips can affect several decisions at once. Fast’s research also describes a stronger option that reserves a different terminal tone at each scheduled 4-FSK position. That costs 25% of raw bitrate in the example, but gives the receiver a distinct tone to test at each correctly timed position. Either approach can rule out a file-content collision. Accepting the marker over the air still requires ruling out plausible continuing data under the profile’s channel bounds. [Fast terminal line-coding appraisal](_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md:3058)
+```
+
+```Markdown
+Maybe the preamble should also use such a marker.
+```
+
+```Markdown
+Yes. I’d make a **distinct start marker part of the preamble**, using the selected constellation at the normal symbol rate, with the same pulse shaping and, for FSK, the same constant envelope as the payload.
+
+The preamble can first send known transitions to let the receiver settle and estimate timing, frequency offset, and echoes. The start marker then fixes **exactly where payload begins**. Its pattern should distinguish the correct alignment from a shifted copy, a reversed tone order, or the end marker. The line code can reserve both markers so neither appears in ordinary payload.
+
+Fast’s acoustic FSK already uses a public opening word and practice groups made from legal tones. The principle is to use that same waveform through acquisition, payload, and completion, while giving the start and end markers distinct jobs. [Fast acoustic FSK startup](docs/fast-mode.md:67)
+```
+
+
+
+## Line Coding, Differential Encoding, Sync Words
+
+```Markdown
+So it seems line coding, differential encoding, and sync words, have serious efficiency tradeoffs, but are not necessarily prohibitive for the benefit of resolving timing ambiguities, using only symbols from the constellation chosen (eg. staying with the selected FSK tone set instead of using chirps) for its built in guarantees (eg. spread tolerance) possibly excepting the preamble and echo obscuring trailing noise, etc?
+```
+
+```Markdown
+Yes. For Fast FSK, **continuous transmission using the selected tones is a sound basis for both data and synchronization**. It preserves the symbol duration, tone spacing, and transmit envelope chosen for the channel. The sync sequence still needs enough margin to distinguish the correct alignment from delayed copies and Doppler-shifted alternatives. Sharing the tone set gives it the same physical starting point as the payload.
+
+- **Line coding** can bound how long the signal stays on one tone, giving the timing servo regular transitions to observe. The constraint should apply to the transmitted tone sequence. Regular transitions help the servo hold the symbol clock. A distinctive sequence can also tell it *which* symbol position it has found.
+- **Known tone words** can establish that position at acquisition or reacquisition, resolve tone-order ambiguity, and give the receiver observations for estimating the channel. These jobs can share one sequence. FT4 is a published example. It devotes 16 of its 105 transmitted symbols to sync patterns drawn from the same four-tone alphabet as its LDPC-coded data. That demonstrates the approach without setting Fast’s required cadence. [FT4 and FT8 protocol paper](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf#page=3)
+- **Differential encoding** addresses persistent label reversal. It does not guarantee timing transitions, since a run of “stay” bits can hold one tone indefinitely. If the preamble already resolves orientation, Fast can preserve the per-tone soft information for LDPC.
+
+I’d apply the same standard to the preamble and terminal. A required chirp or broadband marker must work across the profile’s full operating envelope, because losing either can lose the transfer even when every payload tone is recoverable. Trailing noise can give the receiver a distinct end signature. Earlier echoes still superpose on it, so the receiver needs to distinguish that signature in their presence.
+```
+
+
+## Line Codes
+
+```
+Does EFM , EFMPlus , etc , or other line coding beyond 8b/10b , improve constellation servo synchronization?
+```
+
+```Markdown
+**Yes. Constrained line coding can improve Fast’s timing servo** by ensuring the transmitted waveform contains transitions often enough to measure symbol timing. It can also reserve patterns for frame synchronization and end signaling.
+
+The constraint needs to apply to the **actual transmitted constellation symbols**. A guarantee about the serialized bits does not automatically become the same guarantee about FSK tones or QAM points.
+
+| Code | Input per channel bits | Original constraint | What it could provide |
+|---|---:|---|---|
+| **8b/10b** | 8 / 10 | At most five consecutive equal bits, with bounded running disparity | Frequent binary transitions and special control patterns |
+| **EFM** | 8 / 17, including merging bits | Run-length-limited transitions for optical recording | A bounded interval between transitions after the appropriate transition mapping |
+| **EFMPlus** | 8 / 16 | Similar run-length limits with a stateful encoder | The same general kind of transition control with less overhead than EFM |
+| **Custom constrained code** | Design-dependent | Can constrain the actual tones or constellation points | A way to specify the timing and marker properties Fast needs |
+
+At a fixed symbol rate, those ratios mean approximately **20%, 53%, and 50% fewer input bits** for 8b/10b, EFM, and EFMPlus respectively, before other overhead. EFM’s original transition spacing was chosen for an optical recording channel. EFMPlus uses a state machine to satisfy its run-length rules across codeword boundaries. [IBM 8b/10b paper](https://bitsavers.org/pdf/ibm/IBM_Journal_of_Research_and_Development/275/ibmrd2705D.pdf) · [Philips EFM description](https://electronicsandbooks.com/edt/manual/Magazine/P/Philips%20Technical%20Review%20NL/bw/Philips-Technical-Review-1982.pdf#page=166) · [EFMPlus encoding description](https://data.epo.org/publication-server/rest/v1.2/publication-dates/20040331/patents/EP0854482NWB1/document.pdf)
+
+For **2-FSK**, a binary run-length constraint can translate directly to a bound on consecutive uses of one tone, provided the mapping and any differential encoding are included in that calculation. For **4-FSK**, two channel bits select each tone. A bitstream can change on every bit while repeatedly producing the same two-bit label. For example, `01010101…` groups as `01 01 01 01…`. A 4-FSK timing guarantee therefore needs to constrain the **tone sequence after mapping**.
+
+A suitable Fast-specific code could jointly:
+
+- Limit consecutive uses of one tone or constellation point.
+- Ensure useful changes in tone or phase for the timing estimator.
+- Reserve distinct **frame sync**, **start**, and **end** sequences across codeword and pilot boundaries.
+- Preserve enough choices for payload and soft decoding.
+
+The benefit is strongest when timing information from payload transitions is important. Fast already sends known pilots, which give the servo identified symbols for timing and channel estimation. Transitions in unknown DATA can add timing information, but they do not by themselves identify the frame position or guarantee that both FSK tones remain observable through a frequency-selective fade.
+
+For Fast, I would treat **“constrained symbol coding”** as the general option and EFM, EFMPlus, and 8b/10b as candidate codes to compare. A code designed around the actual FSK or QAM mapping may obtain the needed timing and reserved-marker properties with less overhead. The improvement and FEC interaction still need measurement in the complete receiver. The current Fast appraisal discusses constraining the transmitted tone sequence for this purpose. [Fast appraisal](_appraisal/fastModem-bounds.md:103)
+```
+
+
+
+## Binary Constellation Differential Encoding
+
+```Markdown
+So it seems for binary constellations such as 2-FSK, or if ever implemented, BPSK, only the amount of change would be appropriate, whereas this would not be appropriate for larger constellations?
+
+Does that indeed make the 2-FSK constellation used by Fast Modem immune to persistent tone label swap? Would that be an improvement without serious disadvantage tradeoffs?
+```
+
+```Markdown
+**Differential 2-FSK would make the payload immune to a persistent tone-label swap. Fast’s current 2-FSK does not have that property.** If `0` means stay and `1` means switch, swapping high and low leaves every stay or switch unchanged. The same principle applies to BPSK under a persistent 180° phase reversal. Binary constellations retain one bit per symbol this way. Larger constellations can lose payload choices when only the unsigned change is kept. [Fast’s current mapper](src/fast/fsk_transmitter.cpp:97) · [JPL on differential encoding](https://descanso.jpl.nasa.gov/monograph/series3/chapter2.pdf#page=6)
+
+There is a real sensitivity trade-off. With straightforward differential decoding, one bad tone decision can corrupt both adjacent bits, since both comparisons use that tone. For independent tone errors of probability \(p\), the raw decoded bit error rate is \(2p(1-p)\), nearly twice \(p\) when errors are rare. That calculation describes the simple decoder before FEC. It does not predict Fast’s file recovery with a soft sequence decoder.
+
+For **Fast specifically**, I’d favor checking both tone orders against the existing preamble, then carrying the winning orientation through payload and completion. The current acoustic acquisition expects a particular tone order, so differential payload coding alone would still leave a mirrored signal liable to fail before decoding starts. Checking both orientations can address persistent reversal without changing the transmitted format, adding airtime, or making every payload bit depend on two tone decisions. [Fast acoustic acquisition](src/fast/fsk_active_acquisition.cpp:398)
+```
+
+```Markdown
+When errors are not rare, in such a case that a noisy constellation is used with LDPC, etc, to maximize throughput, is the sensitivity loss for the resulting system low (eg. 10%) or high (eg. 50%, 3dB)?
+```
+
+```Markdown
+For **2-FSK with a soft stay-or-switch decision fed to LDPC for each symbol**, the loss can be substantial. At a rate of **½ information bit per data symbol**, my idealized calculation gives **1.8 dB, or about 50% more received power** at the same baud rate. At ¼ bit per symbol, it rises to about 2.5 dB.
+
+| Target information per data symbol | Extra received power for differential decoding |
+|---|---:|
+| ¼ bit | +2.5 dB, about 78% more |
+| ½ bit | +1.8 dB, about 50% more |
+| ¾ bit | +1.25 dB, about 33% more |
+
+I calculated these by matching the soft information available per bit for ideal noncoherent orthogonal 2-FSK in white Gaussian noise. A stay-or-switch decision combines two tone observations, so if either is nearly a guess, the transition is nearly a guess too. That matters most at the noisier, lower-rate operating points. The table gives theoretical comparisons. Fast’s actual LDPC file-recovery thresholds remain unmeasured. [Noncoherent FSK signal model](https://en.lntwww.lnt.ei.tum.de/Digital_Signal_Transmission/Carrier_Frequency_Systems_with_Non-Coherent_Demodulation)
+
+**A persistent tone swap itself creates only one bit of ambiguity across the entire lock.** A joint decoder can use that shared structure and avoid the per-transition penalty in the table. For Fast, checking both tone orders against the existing preamble would address that same ambiguity while retaining the original per-tone soft information for LDPC. [Joint LDPC and finite-state decoding](https://arxiv.org/abs/1009.4352)
+```
+
+
+
+## Transmission Quiet Gaps
+
+`No-gap servo.`
+
+```Markdown
+If this can be implemented to not make reception worse, as a more generalized and less ambiguous solution, I would rather keep the implementation adding such noise instead of quiet. I do not trust the use of actual silence instead of noise transmission.
+
+As it is, each symbol must contend with echoes of the noise of previous symbols, so it should be approximately equally possible to contend with at least the transmission of valid symbols with the constellation staying locked in sync, if the data format can be made to use valid symbols along with the magic, etc, between intervals of data.
+
+If this cannot be made to work well, then I would appreciate a visualization of the working data format, illustrating the transmitted bits, including the actual message/file bits, interleaving, magic if any, etc, quiet areas, transmitted noise, etc, so I can contemplate for myself improvements.
+```
+
+```Markdown
+Please do not try to implement another narrow workaround which will only result in slightly better margins only to fail again in an acoustically different room.
+
+Please do not consider anything other than a general purpose highly unambiguous adequate margins by design solution not a failure regardless of whether some simulation or Live test suggests an implementation could work. Narrow implementations without logical proof of margins with absolute margins a multiple of the entire operation are design failures.
+
+Please ensure this current implementation work ends only with actually correcting the issue.
+```
+
+```Markdown
+I want the format improved to not use fragile mechanisms such as actually quiet intervals, etc.
+
+Please try other less fragile mechanisms.
+```
+
+```Markdown
+The preamble exists for useful reasons, including the initial timing sync. Gaps in the transmission throw away that established sync.
+
+Also, changing the preamble to use valid symbols may be justified.
+```
+
+```Markdown
+The transmission volume may still need to be increased on top of that for a realistic test.
+```
+
+```Markdown
+Live testing success does not excuse a fragile design, which must still be considered a failure.
+```
+
+```Markdown
+If a quiet missing symbol is used by the receiver for such purposes as equalization, then at least part of the preamble should include similar features, and it would be appropriate to include more non-data symbols after the quiet to absorb degradation of timing, etc, from the skipped symbol.
+
+However, it may be better and less fragile to simply rely on real-time servo mechanisms to minimize constellation inter-symbol-interference without quiet symbol gaps, and that solution should be implemented unless logically proven inferior.
+```
+
+```Markdown
+I would think the 4-FSK constellation would be very appropriate for multipath and is exactly the point of this work.
+```
+
+Regarding an FSK test...
+
+```Markdown
+`In a 22 dB test with 0.5 Hz of diffuse Doppler and just 1 ms of delay, the receiver lost pilot lock often enough to fail decoding.`
+
+Supporting such spread is exactly the purpose of FSK, more so than multipath.
+```
+
+```Markdown
+Agreed. A 0.5 Hz diffuse Doppler spread is exactly the kind of condition 31.25-baud 4-FSK should be designed to handle. The tones are 31.25 Hz apart, and each symbol lasts 32 ms. In the tested channel model, a path’s complex response remains about 99.9% correlated across one symbol, but only about 9% correlated across the 1.408 seconds between the receiver’s guard observations.
+
+The receiver is asking the channel to stay coherent for much longer than a symbol. That explains why the pilots and terminal can fail even when individual tones are easy to distinguish. Supporting this case requires shorter-window channel tracking for both DATA and physical completion. The GUI restriction reflects an implementation gap in an intended FSK use case.
+```
+
+
+
+## OFDM
+
+`OFDM with declared spread stays disabled`
+
+```Markdown
+Might that situation be exactly what OFDM is most useful for - keeping the rate of QAM carriers within the bounds of what can tolerate spread, but increasing throughput by using more than one carrier, etc?
+
+OFDM may be appropriate for QAM in the case of spread if this can improve bitrate without any serious theoretical weakness to spread, etc.
+```
+
+
+```Markdown
+Yes. **Delay spread is one of the main reasons to use OFDM.** It lets several QAM carriers run in parallel, each slowly enough to tolerate multipath, while their rates add. A cyclic prefix repeats part of the transmitted waveform to absorb delayed copies. It keeps transmitting energy through the guard interval. [Stojanovic, *Low Complexity OFDM Detector for Underwater Acoustic Channels*](https://stuff.mit.edu/people/millitsa/resources/pdfs/ofdm-oc06.pdf)
+
+For the **0.5 Hz Doppler / 1 ms delay** case, an illustrative design could use 125 Hz carrier spacing, an 8 ms useful symbol, and a 2 ms cyclic prefix. That gives 100 symbols/s per carrier. Sixteen carriers would carry 1,600 QAM symbols/s in aggregate before pilots and coding. That satisfies Fast’s per-carrier timing rules. The actual bitrate gain depends on pilot overhead and how much average transmit power the hardware can deliver without clipping OFDM’s peaks. [Fast Modem specification](_appraisal/fastModem-bounds.md:32)
+
+Doppler sets the other side of the design window. If the channel changes too much within an OFDM symbol, energy leaks between carriers. At the **30 Hz / 7 ms** setting, Fast’s rules would require at least 150 symbols/s and at most about 71 symbols/s per carrier. Adding carriers cannot resolve that conflict. [Li and Cimini, *Bounds on the Interchannel Interference of OFDM in Time-Varying Impairments*](https://ieeexplore.ieee.org/document/911445/)
+
+**“OFDM with declared spread stays disabled” describes the current receiver’s qualification.** The old receiver recovered all 400,000 bytes with stationary 1 ms multipath. With independent 0.5 Hz diffuse paths at 22 dB, it declared completion while DATA was still being sent. The mild-spread case is a good OFDM candidate. Auto should select it once it demonstrates reliable whole-file reception, independent evidence of physical completion, and higher delivered throughput than tracked single-carrier QAM at the same transmit-power and receiver limits. [Fast Modem validation](docs/validation.md:168)
+```
+
+
 
 ## Dropdowns for Spread Expectations and Spread Simulation
 
@@ -85,7 +342,7 @@ Getting a little more bitrate by a workaround to some particular less than diffu
 
 Intensive FFT should be avoided. This advice has been suggested in that context.
 
-```
+```Markdown
 Estimate symbol timing and carrier offset incrementally from the known preamble. Verify lock in a small, explicitly capped neighborhood. After lock, score the scheduled symbols and update the clock with local early–late feedback from known sync or reliable transitions. Hold the clock estimate when timing evidence is poor. On loss of lock, mark missed positions as erasures and reacquire only from incoming sync. Set limits on acquisition work, worst receiver-call stall, input backlog, and peak workspace, including when acquisition fails.
 ```
 

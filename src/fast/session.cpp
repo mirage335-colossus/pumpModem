@@ -114,6 +114,12 @@ Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry
 }
 std::string first_cycle_timing_diagnostic(const fsk::Receiver& receiver,const Settings& settings,bool native_audio) {
     const auto timing=receiver.quiet_progress();
+    if(receiver.active_training()) {
+        std::string message="Positive FSK pilots observed "+std::to_string(timing.sync_present)+" of "+
+            std::to_string(timing.groups)+".";
+        if(native_audio)message+=" Native input "+std::to_string(receiver.input_sample_rate())+" Hz.";
+        return message;
+    }
     const auto erased=timing.stale_timing+timing.history_lost_groups;
     if(!erased)return {};
     std::ostringstream message;
@@ -125,12 +131,6 @@ std::string first_cycle_timing_diagnostic(const fsk::Receiver& receiver,const Se
     message<<" with a "<<timing.timing_budget_seconds*1000.<<" ms budget";
     if(!timing.timing_reference_qualified)message<<" and an unqualified timing reference";
     message<<".";
-    if(settings.profile.channel==Channel::acoustic||settings.profile.channel==Channel::acoustic_short) {
-        message<<" Acoustic echo recovery attempts "<<timing.acoustic_echo_recovery_attempts;
-        if(timing.acoustic_echo_recovery_ms>0.)message<<", active "<<timing.acoustic_echo_recovery_ms<<" ms echo guard";
-        else message<<", no active echo guard";
-        message<<".";
-    }
     if(native_audio)message<<" Native input "<<receiver.input_sample_rate()<<" Hz.";
     if(const auto& declared=settings.receiver_assumptions;declared&&(declared->delay_ms>0.||declared->doppler_hz>0.)) {
         message<<std::defaultfloat<<" Declared delay support "<<declared->delay_ms<<" ms, Doppler width "
@@ -406,7 +406,7 @@ struct Session::Impl {
                   Telemetry& telemetry, const TransmitEstimate& estimate) {
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz);
         auto receiver=make_receiver(s,decoder,telemetry,stop);
-        const auto data_end=fsk::uses_terminal_noise(s.profile)?
+        const auto data_end=fsk::uses_active_training(s.profile)?
             std::optional(fsk::data_transmission_samples(s.profile,estimate.intervals)):std::nullopt;
         SimulationChannel channel(s.profile,*s.simulation,[&](std::span<std::complex<float>> output) {
             return stop.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
@@ -513,7 +513,7 @@ struct Session::Impl {
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             return !token.stop_requested() && encoder.next_interval(bits);
         });
-        const auto data_end=fsk::uses_terminal_noise(s.profile)?
+        const auto data_end=fsk::uses_active_training(s.profile)?
             std::optional(fsk::data_transmission_samples(s.profile,estimate.intervals)):std::nullopt;
         SimulationChannel channel(s.profile,effects,[&](std::span<std::complex<float>> output) {
             return token.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);

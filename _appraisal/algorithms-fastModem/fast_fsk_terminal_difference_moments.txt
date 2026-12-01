@@ -1,0 +1,8 @@
+B_hz=0.5 order=2 diffuse_rms=0.0021858142887 diffuse_rms_moment_upper=0.002188116003 white_rms=1.2247448714 linear_brownian_rms_per_sqrt_step=0.70710678119
+B_hz=0.5 order=4 diffuse_rms=1.0861201727e-05 diffuse_rms_moment_upper=1.090241779e-05 white_rms=1.3944333776 linear_brownian_rms_per_sqrt_step=0.7453559925
+B_hz=1 order=2 diffuse_rms=0.0087157247664 diffuse_rms_moment_upper=0.0087524640119 white_rms=1.2247448714 linear_brownian_rms_per_sqrt_step=0.70710678119
+B_hz=1 order=4 diffuse_rms=0.00017182053771 diffuse_rms_moment_upper=0.00017443868464 white_rms=1.3944333776 linear_brownian_rms_per_sqrt_step=0.7453559925
+B_hz=5 order=2 diffuse_rms=0.19750655465 diffuse_rms_moment_upper=0.2188116003 white_rms=1.2247448714 linear_brownian_rms_per_sqrt_step=0.70710678119
+B_hz=5 order=4 diffuse_rms=0.07629610318 diffuse_rms_moment_upper=0.1090241779 white_rms=1.3944333776 linear_brownian_rms_per_sqrt_step=0.7453559925
+B_hz=10 order=2 diffuse_rms=0.5996844546 diffuse_rms_moment_upper=0.87524640119 white_rms=1.2247448714 linear_brownian_rms_per_sqrt_step=0.70710678119
+B_hz=10 order=4 diffuse_rms=0.51853251279 diffuse_rms_moment_upper=1.7443868464 white_rms=1.3944333776 linear_brownian_rms_per_sqrt_step=0.7453559925

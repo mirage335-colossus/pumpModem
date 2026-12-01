@@ -901,3 +901,52 @@ it exited 1. The retained short trace is
 It supports the current failed-policy review; after that review, the distilled
 finding remains here while redundant compiled prototypes and run receipts can
 retire. This was functional negative evidence, not a CPU capacity measurement.
+
+## HF Common QPSK with a held multipath marker fit
+
+For uncorrelated diffuse paths with nonnegative power on delay support `[0,D]`,
+the frequency covariance normalized by total path power is a characteristic
+function. Rotating by the phase of the midpoint delay gives real part at
+least `cos(π Δf D)` when `Δf D ≤ 1/2`. Equal power at both endpoints attains
+the bound. With `Δf = R(1+0.10)` and `D = 2 ms`, this gives approximately
+0.649 at 125 symbols/s, 0.353 at 175, 0.271 at 187.5 and 0.187 at 200.
+This is a lower bound on normalized covariance, while a realized fade can
+still suppress the signal. Faster symbol rates also shorten the time over
+which each fixed pilot interpolation has to follow the channel.
+
+At 175 symbols/s, native seed 821591 had a received timing score of 0.881
+against the 0.65 threshold. A scalar gain fit passed only three of the
+twelve held marker pieces. Several rejected pieces had substantial gain.
+The revised verifier models matched-filter samples with the marker's
+preceding, current and following symbols. A fractional delay in a causal
+channel can affect neighboring samples after pulse shaping and matched
+filtering. Two symbol positions on each edge of a piece are excluded.
+The fit uses six even and then six odd observations, predicting the full
+opposite half each time. The fit consumes neither model path delays nor
+DATA symbols. Both halves must contribute to the held residual.
+
+Let `G_E` and `G_O` be the two design Gram matrices. Exact calculation over
+the 24 parity designs gives trace 18 and determinants from 72 to 192.
+The two largest eigenvalues have product at most 81, so every smallest
+eigenvalue is at least 8/9. Leading-principal-minor checks give
+`(35/4)G_E − G_O ≻ 0` and `(35/4)G_O − G_E ≻ 0` for all twelve pairs.
+Each held prediction map has operator norm below `sqrt(35/4) ≈ 2.958`.
+Orthogonality of each training residual to its own design gives combined
+held residual energy at least as large as the joint rank-three fit's
+residual energy. In particular, the held penalty on the difference of the
+two response estimates is `G_E + G_O`. The corresponding joint-fit weight
+is the parallel sum `(G_E⁻¹ + G_O⁻¹)⁻¹`, which is bounded above by
+`(G_E + G_O)/4`.
+
+With circular independent white complex noise in twelve receiver
+coordinates, the joint normalized projection energy has the `Beta(3,9)`
+distribution. Its probability above 0.55 is 0.014802565. Requiring six
+positives among twelve independent pieces has an upper bound of
+`9.0042e−9` for that fixed timing hypothesis under this noise idealization.
+The probability calculation applies to independent white coordinates and
+fixed timing. Colored matched-filter noise and searched timing require
+their own accounting. The native forged-marker controls retain all four
+timing pieces and use other legal symbols in the twelve verifiers. Both
+direct and diffuse controls failed verification, while the former missed
+marker authenticated at its first public ordinal. The later multi-minute
+cohort is recorded in [current SSB validation](../../docs/validation.md#faster-common-qpsk-at-20-db).

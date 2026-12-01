@@ -55,6 +55,22 @@ void require_identity_projection_reuse(const CoherentQuietEvidence& result) {
         "Identity projection repeated or omitted public-sample interpolation");
 }
 
+void overlapping_filter_observations_are_shared() {
+    Fixture f;
+    std::ranges::fill(f.ring,C(.5,.25));
+    for(auto& word:f.words) {
+        word.filter_taps=coherent_quiet_filter_taps;
+        word.weights.fill(1./coherent_quiet_filter_taps);
+    }
+    const auto result=f.score();
+    expect(result,Presence::present,"Overlapping filter taps hid an observed public word");
+    constexpr auto sites=2*(coherent_quiet_word_symbols-1)+coherent_quiet_filter_taps;
+    const auto words=result.prepared_geometries*coherent_quiet_words;
+    require(words>0&&result.interpolation_samples==words*sites&&
+        result.filter_macs==words*coherent_quiet_word_symbols*coherent_quiet_filter_taps,
+        "Shared cubic observations omitted filter terms or were recomputed");
+}
+
 void observed_zero_and_missing_history() {
     Fixture f;
     const auto zero = f.score();
@@ -80,6 +96,51 @@ void observed_zero_and_missing_history() {
 
     f.ring.clear();
     expect(f.score(), Presence::unscored, "An empty history became scored absence");
+}
+
+void observed_zero_curve_support() {
+    constexpr std::uint64_t reference = 1002;
+    constexpr std::uint64_t past_last = 1150;
+    constexpr double nominal = 4.;
+    std::array<C, 256> ring;
+    CoherentQuietWord word;
+    word.known.fill(1.);
+    word.filter_taps = 3;
+    word.weights = {.25, .5, .25};
+    const CoherentQuietCell cell{-4., 3., 3.996, 4.004, -.001, .001};
+
+    for (const bool raw : {true, false}) {
+        const auto support = CoherentQuietCurve::required_support(word, raw, reference, cell, nominal);
+        require(support.first < 1024 && support.past_last > 1024,
+            "Exact-zero curve fixture did not wrap the native ring");
+        const auto fill = [&] {
+            ring.fill({1., .5});
+            for (auto i = support.first; i < support.past_last; ++i)
+                ring[i % ring.size()] = {i % 2 ? -0. : 0., -0.};
+        };
+        fill();
+        const CoherentQuietCurve zero({ring, past_last}, word, raw, reference, cell, nominal);
+        require(zero.intervals().size() == 1 && zero.diagnostics().arithmetic_operations == 0 &&
+                zero.query(zero.low(), zero.high()) == 0.,
+            "Fully observed zero cubic support did not produce one exact bound");
+        require(zero.query(zero.low() - 1., zero.high()) == 1.,
+            "Exact-zero curve covered an undeclared timing point");
+
+        for (const auto tick : {support.first, support.past_last - 1}) {
+            fill();
+            ring[tick % ring.size()] = {std::numeric_limits<double>::denorm_min(), 0.};
+            const CoherentQuietCurve mixed({ring, past_last}, word, raw, reference, cell, nominal);
+            require(mixed.diagnostics().arithmetic_operations > 0,
+                "Subnormal signal inside a cubic halo was treated as exact zero");
+        }
+        fill();
+        bool pending = false, stale = false;
+        try {(void)CoherentQuietCurve({ring, support.past_last - 1}, word, raw, reference, cell, nominal);}
+        catch (const CoherentQuietCurveInputUnavailable&) {pending = true;}
+        try {(void)CoherentQuietCurve({ring, support.first + ring.size() + 1}, word, raw, reference, cell, nominal);}
+        catch (const CoherentQuietCurveInputUnavailable&) {stale = true;}
+        require(pending && stale, "Unavailable cubic support became an exact-zero curve");
+    }
 }
 
 void common_signal_and_fragment_vetoes() {
@@ -622,6 +683,8 @@ void complete_partition_required_for_timing_receipt() {
 int main() {
     try {
         observed_zero_and_missing_history();
+        overlapping_filter_observations_are_shared();
+        observed_zero_curve_support();
         common_signal_and_fragment_vetoes();
         shared_timing_avoids_independent_word_overfit();
         shared_clock_avoids_independent_word_overfit();

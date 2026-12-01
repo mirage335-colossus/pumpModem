@@ -24,7 +24,7 @@ struct LoopbackBudget {
     // Zero retains the session-relative budget for existing callers.
     std::chrono::steady_clock::time_point deadline{};
 };
-// Uses a local prepared-source estimate, including the waveform's quiet tail.
+// Uses a local prepared-source estimate, including the waveform's terminal audio.
 // The session independently recomputes this budget before transmitting.
 LoopbackBudget loopback_budget(const Profile&,const SimulationSettings&,const TransmitEstimate&);
 struct Settings {

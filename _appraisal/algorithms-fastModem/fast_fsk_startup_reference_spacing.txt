@@ -1,0 +1,8 @@
+frequency_offsets_in_31.25_Hz_steps= 0 8 112 120
+min_second_largest_power_over_ray_power=0 delay_ms=4 three_weak_lines= 8 112 120
+frequency_offsets_in_31.25_Hz_steps= 0 8 109 117
+min_second_largest_power_over_ray_power=0.000360472329115 delay_ms=19.9658119658 three_weak_lines= 0 109 117
+min_power_at_1_ms=0.709715322746 min_power_at_4_ms=0.617316567635
+same_channel_legal_tone_power= 1.37958037115 1.37958037115 0.0800205563412 1.93017133325
+ordinary_calendar_minimum_known_violations tones=2 violations=12
+ordinary_calendar_minimum_known_violations tones=4 violations=12

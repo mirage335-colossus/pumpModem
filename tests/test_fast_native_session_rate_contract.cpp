@@ -487,7 +487,7 @@ void session_rate(std::uint32_t rate) {
     check(intervals==estimate.intervals&&intervals==2,"Canonical Session XZ interval estimate changed");
     const auto data_wire=fast::fsk::data_transmission_samples(settings.profile,estimate.intervals);
     const auto waveform_wire=fast::transmission_samples(settings.profile,estimate.intervals);
-    check(fast::fsk::uses_terminal_noise(settings.profile)&&data_wire<waveform_wire,
+    check(fast::fsk::uses_active_training(settings.profile)&&data_wire<waveform_wire,
           "Native Session rate fixture lost its acoustic FSK terminal segment");
     fast::SimulationSettings effects;effects.seed=431;
     const auto canonical_budget=fast::loopback_budget(settings.profile,effects,estimate);

@@ -1,0 +1,13 @@
+ticks=576 rank=2 minimum_sine=0.6182883571,0.9526669907,0.9941204834 allowed_vs_reserved_and_rival_sine=0.2305928231,0.4845154903
+ticks=576 rank=4 minimum_sine=0.02047838435,0.16011019,0.4774964442 allowed_vs_reserved_and_rival_sine=0.000940395372,0.00245572814
+ticks=720 rank=2 minimum_sine=0.736616726,0.9976026803,0.9762570579 allowed_vs_reserved_and_rival_sine=0.3763270079,0.6886850976
+ticks=720 rank=4 minimum_sine=0.04034871323,0.2988519718,0.7391305509 allowed_vs_reserved_and_rival_sine=0.002764955674,0.007439873861
+ticks=891 rank=2 minimum_sine=0.8454803126,0.9911440865,0.9907500907 allowed_vs_reserved_and_rival_sine=0.5900611112,0.8430939458
+ticks=891 rank=4 minimum_sine=0.0757063714,0.5108679706,0.9268544239 allowed_vs_reserved_and_rival_sine=0.006803630402,0.02080449226
+ticks=934 rank=2 minimum_sine=0.8682802899,0.9861599244,0.9956156739 allowed_vs_reserved_and_rival_sine=0.6437256341,0.8603507113
+ticks=934 rank=4 minimum_sine=0.08711316242,0.563086874,0.9503456045 allowed_vs_reserved_and_rival_sine=0.008272476991,0.02623088477
+ticks=1377 rank=2 minimum_sine=0.9933591538,0.9940418725,0.9950338334 allowed_vs_reserved_and_rival_sine=0.985072896,0.9859982521
+ticks=1377 rank=4 minimum_sine=0.2666260412,0.9432114702,0.9569091631 allowed_vs_reserved_and_rival_sine=0.04525316919,0.1841396167
+Q4_pair_codewords=12 bits_per_symbol=1.79248125
+reserved_word=1123010323223100 cyclic_lag_conflicts=3,3,3,3,3,3,3,6,3,3,3,3,3,3,3
+reserved_word=3033030303300003 cyclic_lag_conflicts=6,8,8,6,8,8,8,8,8,8,8,6,8,8,6

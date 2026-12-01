@@ -236,21 +236,31 @@ struct CoherentQuietCurve::Impl {
         const auto retained=history.past_last_tick>history.ring.size()?history.past_last_tick-history.ring.size():0;
         if(required.past_last&&(required.first<retained||required.past_last>history.past_last_tick))
             throw CoherentQuietCurveInputUnavailable("Coherent quiet curve prepared support unavailable");
-        // All retained vectors receive their public geometric capacity before
-        // preparation. No append can grow beyond the admitted reservation.
-        knots.reserve(g.segment_capacity+1);segments.reserve(g.segment_capacity);
-        checks.reserve(std::min<std::size_t>(32,g.segment_capacity));
-        tree.reserve(2*std::bit_ceil(g.segment_capacity));
-        knots.push_back(low);
-        if(g.zero_filter) {
-            // Identically zero frozen analysis projection, as in word_score.
-            // The raw branch and whole-family observed-support check remain
-            // mandatory at the receiver owner.
-            segments.push_back({low,high,0,0,0,0});knots.push_back(high);leaves=1;tree.assign(2,0);
+        // The complete curve support contains every cubic input sample
+        // across timing, clock, and frozen-filter taps. A zero fragment
+        // can occur in a mixed rolling family while other words still
+        // require their full observed curves. Test actual binary64 zeros,
+        // including signed zeros, without treating subnormals as zero.
+        bool zero_support=true;
+        for(auto i=required.first;i<required.past_last;++i) {
+            if((i-required.first)%256==0)cancelled(stop);
+            const auto value=input(history,i);
+            const auto bits=std::bit_cast<std::uint64_t>(value.real())|std::bit_cast<std::uint64_t>(value.imag());
+            if(bits<<1) {zero_support=false;break;}
+        }
+        if(g.zero_filter||zero_support) {
+            diagnostics.nominal_period=p0;diagnostics.delta_period=delta_p;
+            segments.push_back({low,high,0,0,0,0});knots={low,high};leaves=1;tree.assign(2,0);
             finish_workspace(geometry_workspace);
             require(diagnostics.workspace_bytes<=workspace_limit,"Coherent quiet curve exceeded its workspace lease");
             return;
         }
+        // Nonzero curves reserve all retained vectors before preparation.
+        // No append can grow beyond the admitted reservation.
+        knots.reserve(g.segment_capacity+1);segments.reserve(g.segment_capacity);
+        checks.reserve(std::min<std::size_t>(32,g.segment_capacity));
+        tree.reserve(2*std::bit_ceil(g.segment_capacity));
+        knots.push_back(low);
         const auto first=coordinate(history,reference,g.input_low),last=coordinate(history,reference,g.input_high);
         for(auto i=first.integer;i<=last.integer;++i) {
             cancelled(stop);

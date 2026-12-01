@@ -532,6 +532,45 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
     }
 }
 
+void acoustic_fsk_receiver_admission() {
+    constexpr auto reason="no qualified receiver for independently moving diffuse paths";
+    for(const auto channel:{Channel::acoustic,Channel::acoustic_short})for(const auto& mode:fsk_modes()) {
+        auto profile=capacity_profile(channel);
+        apply_fsk_mode(profile,mode.id);
+        ChannelAssumptions stationary;
+        stationary.delay_ms=30.;
+        stationary.baseband_ppm=100.;
+        stationary.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+        validate_receiver_assumptions(profile,stationary);
+
+        auto moving=stationary;
+        moving.delay_ms=1.;
+        moving.doppler_hz=.5;
+        rejects_with([&]{validate_receiver_assumptions(profile,moving);},reason,
+            "The stationary acoustic FSK receiver admitted an unqualified moving diffuse path");
+        SimulationSettings injected;
+        injected.delay_ms=moving.delay_ms;
+        injected.doppler_hz=moving.doppler_hz;
+        rejects_with([&]{validate(profile,injected);},reason,
+            "Moving diffuse simulation bypassed the acoustic FSK preflight");
+
+        std::optional<SnrPreset> automatic;
+        try {automatic=resolve_snr_preset(channel,13.,moving);}
+        catch(const Error&) {}
+        require(!automatic||automatic->profile.modulation!=ModulationFamily::fsk,
+            "Auto advertised unqualified active acoustic FSK for a moving diffuse path");
+
+        auto excess_phase=stationary;
+        excess_phase.baseband_phase_rad_sqrt_s=100.;
+        rejects_with([&]{validate_receiver_assumptions(profile,excess_phase);},phase_rejection,
+            "The active acoustic FSK receiver admitted unqualified phase diffusion");
+        SimulationSettings phase_settings;
+        phase_settings.baseband_phase_rad_sqrt_s=excess_phase.baseband_phase_rad_sqrt_s;
+        rejects_with([&]{validate(profile,phase_settings);},phase_rejection,
+            "Excess acoustic FSK phase diffusion bypassed simulation preflight");
+    }
+}
+
 void run_admission_only() {
     clean_qam_and_menu_rows_remain_admitted();
     every_manual_qam_spread_is_rejected();
@@ -542,6 +581,7 @@ void run_admission_only() {
     public_entry_points_reject_before_io(phase_cases, {}, "phase");
     auto_spread_preset_uses_supported_waveforms();
     fsk_geometry_catalog_band_boundary_and_receipts();
+    acoustic_fsk_receiver_admission();
     known_fsk_noise_rejects_before_source();
 }
 } // namespace

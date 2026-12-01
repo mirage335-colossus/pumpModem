@@ -25,8 +25,9 @@ modeled ratio. Other effects include oscillator offset and phase, selected
 delay/Doppler spread, and optional selective AM. The Fast channel uses a
 [shared Gaussian fading primitive](../src/channel_random_process.hpp) and
 assembles its own waveform, channel effects and receiver. It preserves delayed and
-filter-decay tails and supplies a quiet interval for Fast completion. Simulation
-runs entirely in software.
+filter-decay tails. Receivers that score quiet receive the modeled post-transmit
+interval. Acoustic FSK receives its transmitted active terminal through the same
+propagation path. Simulation runs entirely in software.
 
 Fast channel labels use the compact `label #Hz #ms` format to preserve GUI
 space. Fast's independent Doppler/delay dropdown lists **HF typical 0.5Hz 1ms**,
@@ -60,10 +61,10 @@ finite-window calculation and native FSK detector implement configuration
 admission. The active catalog is `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`: both run at 31.25 symbols/s, with 31.25 Hz
 and 62.5 Hz tone spacing, respectively. The waveform holds constant analytic
-power through each active symbol and adjacent tone change; scheduled OFF
-symbols are quiet, with small amplitude ramps at ON/OFF edges. Thus the tone
-plots describe active tone centers and do not imply continuous transmission
-or average message power. Auto checks the physically qualified tracked SSB
+power through each active symbol and adjacent tone change. Radio and wire FSK
+still use scheduled OFF symbols with small amplitude ramps at ON/OFF edges.
+Acoustic FSK uses active training between DATA groups. The tone plots show the
+observed tone centers. Auto checks the physically qualified tracked SSB
 QPSK points first, then ordinary four-tone FSK and finally two-tone FSK. It
 can choose only a candidate passing spread, finite-window, bounded-work and
 known-signal checks; otherwise it rejects the configuration.
@@ -90,14 +91,15 @@ Gaussian simulation strata, not certification or a broad service claim.
 The paired preflight receipts admit four-tone under None/Typical/Common/Aurora-best and
 two-tone under Moderate/Worst/Aurora-best, with Aurora-worst rejected. The
 four-tone HF Common 29/29 holdout used the retired 125 Hz spacing and does not
-qualify the active 31.25 Hz geometry. The shared service preflight also
-requires timing reserve greater than `D/2 + converter support + 6 s × declared_relative_clock`;
+qualify the active 31.25 Hz geometry. The radio and wire OFF-aperture service
+preflight requires timing reserve greater than
+`D/2 + converter support + 6 s × declared_relative_clock`;
 at 100 ppm it rejects two-tone HF Worst even though its pure finite-Gram test
 passes. Full native 20 dB trials at that point ended with DATA erasures/RS
 failure and no scored quiet. Other receiver support limits and service
 outcomes remain under test.
 
-The current quiet scorer extends its provisional acquisition window earlier by
+The radio and wire FSK quiet scorer extends its provisional acquisition window earlier by
 `D`. It compares leading and trailing OFF references with different causal
 support treatment (the leading interval is trimmed by `D`), projects full-input
 tone hypotheses, and checks them against a budgeted Gaussian-white exact
@@ -117,20 +119,21 @@ coloration vetoes remain diagnostic. See the
 [Tracked QPSK and four-tone FSK validation](validation.md#fast-tracked-ssb-qpsk-and-radio-cable-admission--30-november-2026),
 [two-tone FSK validation](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 
-Fast uses one coherent path for single-carrier QAM reception, with bounded
-training-based synchronization and tracking. Narrow SSB QPSK tracks changing
-complex gain in short public pilot windows. The remaining spread-enabled
-routes use FSK. [Declared bounds](fast-snr-presets.md#current-diffuse-channel-rule).
+Fast uses bounded training-based synchronization and tracking for single-carrier
+QAM reception. The tracked acoustic and SSB presets estimate changing complex
+gain from short public pilot windows. Other qualified spread configurations
+can use FSK. [Declared bounds](fast-snr-presets.md#current-diffuse-channel-rule).
 
 Active public training lasts at
 least 3 seconds for Speakers / mic · short, 20 seconds for other clean profiles,
 and 40 seconds for FSK or a selected adverse spread/selective-AM condition.
-FSK spends its forty-second startup on its lowest catalog tone for front-end
-settling, followed by the bounded public synchronization word. This is
-transmitted energy for local settling and acquisition, not a capture-start
-assumption or a weak-signal search. Physical completion still requires six
-seconds of scored quiet; cancellation, EOF and receiver timeouts cannot supply
-that evidence. The current FSK calendar uses four OFF symbols, eight sync
+Acoustic FSK spends 24 seconds on settling, then verifies the bounded public
+opening, distinct sustained tones and practice groups before DATA starts at
+42.368 seconds. Its active terminal supplies six seconds of scored physical
+DATA absence. The radio and wire FSK calendar sends 40 seconds on its lowest
+tone before its local opening and scores six seconds of quiet at the end.
+Cancellation, EOF and receiver timeouts supply neither kind of evidence.
+The radio and wire calendar uses four OFF symbols, eight sync
 symbols and up to sixteen DATA symbols per group. Its fixed intervals contain
 1,792 symbols (57.344 s) for four tones and 3,584 symbols (114.688 s) for two
 tones. The 18-symbol public preamble follows the 40-second settling interval;

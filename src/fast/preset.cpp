@@ -3,6 +3,7 @@
 #include "datapump/fast/modem.hpp"
 #include "acoustic_ofdm.hpp"
 #include "fsk_compatibility.hpp"
+#include "fsk_schedule.hpp"
 #include "single_carrier_waveform.hpp"
 #include <algorithm>
 #include <array>
@@ -30,10 +31,12 @@ SnrReferenceBand expected_snr_reference_band(Channel channel) {
 }
 namespace {
 constexpr double tracked_qpsk_minimum_snr_db=20.,tracked_qam16_minimum_snr_db=26.;
+constexpr double nominal_acoustic_snr_db=13.;
+bool acoustic_channel(Channel c) {return c==Channel::acoustic||c==Channel::acoustic_short;}
 double maximum_expected_snr(Channel c) {
     switch(c) {
     case Channel::wire:return 65;
-    case Channel::acoustic:case Channel::acoustic_short:return 13;
+    case Channel::acoustic:case Channel::acoustic_short:return 30;
     case Channel::ssb:return 40;
     case Channel::fm:return 20;
     }
@@ -41,10 +44,19 @@ double maximum_expected_snr(Channel c) {
 }
 double minimum_expected_snr(Channel c) {
     // Extending the strong SSB declarations retains its existing lower guard.
+    if(acoustic_channel(c))return nominal_acoustic_snr_db-40.;
     return c==Channel::ssb?-20.:maximum_expected_snr(c)-40.;
 }
 double reference_bandwidth(Channel c) {
     return expected_snr_reference_band(c).bandwidth_hz();
+}
+double tracked_qam_minimum_cn0(unsigned constellation) {
+    return (constellation==16?tracked_qam16_minimum_snr_db:tracked_qpsk_minimum_snr_db)+
+        10.*std::log10(reference_bandwidth(Channel::ssb));
+}
+bool meets_tracked_qam_floor(unsigned constellation,double cn0) {
+    const auto minimum=tracked_qam_minimum_cn0(constellation);
+    return cn0>=minimum-16.*std::numeric_limits<double>::epsilon()*minimum;
 }
 double source_information_rate(const Profile& p) {
     const auto coding_cycle=cycle_intervals(p);
@@ -76,15 +88,13 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
         detail::validate_fsk_supported_cn0(cn0_db_hz);
         return;
     }
-    if(detail::uses_local_ssb_tracking(p)) {
+    if(detail::uses_local_qam_tracking(p)) {
         // Keep the tested signal-level margin for pilot interpolation across
         // changing diffuse fades, separately from the AWGN/marker floors.
-        const auto floor=(p.constellation==16?tracked_qam16_minimum_snr_db:tracked_qpsk_minimum_snr_db)+
-            10.*std::log10(reference_bandwidth(Channel::ssb));
-        if(cn0_db_hz<floor-16.*std::numeric_limits<double>::epsilon()*floor)
+        if(!meets_tracked_qam_floor(p.constellation,cn0_db_hz))
             throw Error(p.constellation==16?
-                "Fast tracked SSB 16-QAM is below its supported service C/N0 floor (26 dB in 2.4 kHz)":
-                "Fast tracked SSB QPSK is below its supported service C/N0 floor (20 dB in 2.4 kHz)");
+                "Fast tracked 16-QAM is below its supported service C/N0 floor (26 dB in 2.4 kHz)":
+                "Fast tracked QPSK is below its supported service C/N0 floor (20 dB in 2.4 kHz)");
     }
 
     const auto bandwidth=occupied_bandwidth_hz(p);
@@ -348,7 +358,8 @@ std::vector<double> expected_snr_options(Channel c,OfdmPolicy policy) {
 namespace {
 SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
                                  const ChannelAssumptions& assumptions) {
-    const auto nominal=c==Channel::ssb?default_expected_snr(c):maximum_expected_snr(c);
+    const auto nominal=acoustic_channel(c)?nominal_acoustic_snr_db:
+        c==Channel::ssb?default_expected_snr(c):maximum_expected_snr(c);
     const auto band=reference_bandwidth(c);
     const bool force_single_carrier=policy==OfdmPolicy::disabled;
     SnrPreset result{profile(c),expected,band,
@@ -356,7 +367,7 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         "Narrowing assumes unchanged total received signal power and flat noise density. "
         "All capacity presets transmit public training and recurring pilots."};
     if(c==Channel::acoustic_short) {
-        result.profile=short_acoustic_preset(expected,force_single_carrier);
+        result.profile=short_acoustic_preset(std::min(expected,nominal),force_single_carrier);
         validate_fast_expected_snr(result.profile,expected);
         return result;
     }
@@ -368,12 +379,13 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         return result;
     }
     // The nominal point uses each channel's standard waveform.
-    if((expected==nominal || (c==Channel::ssb && expected>nominal)) &&
+    if((expected==nominal || ((c==Channel::ssb||acoustic_channel(c)) && expected>nominal)) &&
        (!force_single_carrier || !result.profile.acoustic_ofdm)) {
         validate_fast_expected_snr(result.profile,expected);
         return result;
     }
     const auto default_profile=c==Channel::ssb?single_carrier_base(c):profile(c);
+    const auto sizing_snr=acoustic_channel(c)?std::min(expected,nominal):expected;
     const auto refresh_blocks=default_profile.acoustic_ofdm?
         total_interval_symbols(default_profile,cycle_intervals(default_profile))+1:0;
     const auto max_efficiency=std::log2(default_profile.constellation)*code_rate_value(default_profile.code_rate);
@@ -398,7 +410,7 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
             // the stronger SNR needed to acquire/retain physical framing.
             const auto marker_floor=ofdm?6.+marker_bin_quantization_margin_db:13.;
             const auto target=std::max(marker_floor,decoder_snr(order,rate,c)+3.);
-            const auto usable_band=band*std::min(1.,std::pow(10.,(expected-target)/10.));
+            const auto usable_band=band*std::min(1.,std::pow(10.,(sizing_snr-target)/10.));
             if(ofdm) {
                 if(usable_band<1000)continue;
                 p.ofdm_low_hz=500;p.ofdm_high_hz=canonical_frequency(500+usable_band);
@@ -437,13 +449,31 @@ SnrPreset resolve_snr_preset(Channel c,double expected) {
     return resolve_snr_preset(c,expected,ChannelAssumptions{},OfdmPolicy::automatic);
 }
 
-std::optional<Profile> spread_qpsk_profile(Channel c,const ChannelAssumptions& assumptions) {
+std::optional<Profile> spread_qam_profile(Channel c,const ChannelAssumptions& assumptions,unsigned constellation) {
     validate(assumptions);
-    if(c!=Channel::ssb||(assumptions.delay_ms==0.&&assumptions.doppler_hz==0.)||
+    if((constellation!=4&&constellation!=16)||
+       (c!=Channel::ssb&&!acoustic_channel(c))||(assumptions.delay_ms==0.&&assumptions.doppler_hz==0.)||
        assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)return {};
     auto candidate=profile(c);
     candidate.extended_training=true;
-    for(const auto rate:{250.,125.}) {
+    candidate.constellation=constellation;
+    if(acoustic_channel(c)) {
+        candidate.acoustic_ofdm=false;
+        candidate.ofdm_training_blocks=16;
+        candidate.code_rate=CodeRate::half;
+        candidate.ldpc_frame_bits=16200;
+        candidate.interleave_depth=1;
+        candidate.marker_spacing_intervals=1;
+        candidate.pilot_spacing_symbols=16;
+        candidate.symbol_rate=250.;
+        candidate.carrier_hz=4000.;
+        candidate.rolloff=.10;
+        candidate.amplitude=.30;
+        try {validate_receiver_assumptions(candidate,assumptions);}
+        catch(const Error&) {return {};}
+        return candidate;
+    }
+    for(const auto rate:{250.,175.,125.}) {
         candidate.symbol_rate=rate;
         try {
             validate_receiver_assumptions(candidate,assumptions);
@@ -451,6 +481,10 @@ std::optional<Profile> spread_qpsk_profile(Channel c,const ChannelAssumptions& a
         } catch(const Error&) {}
     }
     return {};
+}
+
+std::optional<Profile> spread_qpsk_profile(Channel c,const ChannelAssumptions& assumptions) {
+    return spread_qam_profile(c,assumptions,4);
 }
 
 SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions& assumptions,OfdmPolicy policy) {
@@ -461,14 +495,17 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
     if(reserve_for_fades) {
         if(assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)
             throw Error("Fast receiver declarations do not support selective amplitude modulation; apply it as a diagnostic simulation effect");
-        if(auto coherent=spread_qpsk_profile(c,assumptions)) {
-            if(expected>=tracked_qam16_minimum_snr_db)coherent->constellation=16;
+        const auto expected_cn0=expected+10.*std::log10(reference_bandwidth(c));
+        for(const auto order:{16U,4U}) {
+            if(!meets_tracked_qam_floor(order,expected_cn0))continue;
+            const auto coherent=spread_qam_profile(c,assumptions,order);
+            if(!coherent)continue;
             try {
                 validate_fast_expected_snr(*coherent,expected);
                 return {*coherent,expected,reference_bandwidth(c),
                     coherent->constellation==16?
-                        "Tracked single-carrier 16-QAM fits the declared SSB spread and known signal-level floor.":
-                        "Tracked single-carrier QPSK fits the declared SSB spread and known signal-level floor."};
+                        "Tracked single-carrier 16-QAM fits the declared spread and known signal-level floor.":
+                        "Tracked single-carrier QPSK fits the declared spread and known signal-level floor."};
             } catch(const Error&) {
                 // A slower FSK profile may be usable at this signal level.
             }
@@ -486,6 +523,7 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
             apply_fsk_mode(candidate,mode.id);
             try {
                 validate(candidate);
+                if(fsk::uses_active_training(candidate))validate_receiver_assumptions(candidate,assumptions);
             } catch(const Error& error) {physical_reason=error.what();continue;}
             try {
                 detail::validate_fsk_minimum_reference_work(candidate,assumptions);
@@ -592,6 +630,7 @@ Profile apply_symbol_rate_option(Profile p,std::string_view id) {
         return p;
     }
     if(id=="auto") {
+        if(acoustic_channel(p.channel)&&detail::uses_local_qam_tracking(p))return p;
         const auto base=compact_acoustic_framing(p)&&!p.acoustic_ofdm?resolve_snr_preset(p.channel,-6).profile:
             p.acoustic_ofdm?profile(p.channel):single_carrier_base(p.channel);
         if(p.acoustic_ofdm) {

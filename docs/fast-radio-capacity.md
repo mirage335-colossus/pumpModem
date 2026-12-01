@@ -16,7 +16,7 @@ high-rate HF/EME spread rows and sparse/two-path passes do not qualify the
 current receiver. Every nonzero expected or injected delay/Doppler spread
 is diffuse. The narrow [tracked SSB QAM profiles](fast-snr-presets.md#current-diffuse-channel-rule)
 use local pilots and fixed bounds. Their Auto choices are QPSK from 20 dB and
-16-QAM from 26 dB. Faster symbol rates require zero spread.
+16-QAM from 26 dB. The high-rate flat-channel options require zero spread.
 The [selective-AM diagnostics](channel-models.md) apply to explicit tests of
 the selected waveform. They provide no additional receiver qualification.
 
@@ -50,19 +50,20 @@ anchor and alarm values describe the prior rate and geometry, and do not
 qualify physical completion for the current modes. These are not diffuse HF or
 hardware qualification. The four-tone profile uses 31.25 Hz tone spacing;
 the two-tone profile uses 62.5 Hz. SSB now defaults to **HF common 1Hz 2ms**
-with selective AM set to **None**. Tracked SSB QPSK has scoped physical proof
-at 125 and 250 symbols/s under the 20 dB SSB reference setting. Auto may use
-these two qualified points ahead of FSK; this is not certification or a
-broad diffuse-channel claim. Two initial FSK simulations decoded all four
+with selective AM set to **None**. The 20 dB Auto QPSK choice uses 175
+symbols/s for Common and 250 symbols/s for Typical. The Common rate passed
+fresh native transfer and physical-completion trials with a held multipath
+marker verifier. [QPSK transfer evidence](validation.md#faster-common-qpsk-at-20-db).
+Two initial FSK simulations decoded all four
 intervals but ran out of admitted clock holdover before confirming quiet.
 A wider, independently admitted timing reserve repaired both replays.
-At 20 dB in the original 2.4 kHz band, the two-tone simulation holdouts
+At 20 dB in the original 2.4 kHz band, the current four-tone 31.25 Hz format
 recovered exact authenticated content and confirmed physical quiet in 29/29
-HF Typical and 29/29 HF Common trials. The four-tone HF Common 29/29 result
-used retired 125 Hz spacing; it does not qualify the active 31.25 Hz four-tone
-geometry. These are simulated conditions with their stated oscillator
-settings, not a service or certification claim. See the
-[validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026). The
+HF Common trials. The 62.5 Hz two-tone format passed 29/29 Aurora Best
+trials. Both strata use the modeled 7.074 MHz oscillator and the current
+radio OFF calendar. The earlier geometry and channel strata have separate
+validation records. [Current radio FSK validation](validation.md#fast-3125-hz-four-tone-fsk-and-receive-timing--30-november-2026).
+The
 shared service preflight also requires timing reserve greater than
 `D/2 + converter support + 6 s × declared_relative_clock`, because an earliest path may be
 unobservable. At 100 ppm this rejects two-tone HF Worst even though its pure

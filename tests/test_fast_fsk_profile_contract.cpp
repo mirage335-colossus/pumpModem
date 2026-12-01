@@ -93,6 +93,13 @@ void application_and_channel_geometry() {
         auto p=ssb;apply_fsk_mode(p,expected_ids[i]);
         validate(p);
     }
+    for(const auto channel:{Channel::acoustic,Channel::acoustic_short})for(const auto id:expected_ids) {
+        auto p=capacity_profile(channel);apply_fsk_mode(p,id);
+        validate(p);
+        check(fsk::uses_active_training(p),"Acoustic FSK did not select the active waveform");
+        p.carrier_hz+=100.;
+        rejected([&]{validate(p);},"A custom acoustic FSK carrier selected a retired waveform");
+    }
 }
 void identities() {
     auto qam=capacity_profile(Channel::wire);

@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <vector>
@@ -20,6 +21,8 @@ namespace fft = modem::detail::search_fft;
 using Complex = std::complex<double>;
 constexpr double minimum_fit = .18;
 constexpr double minimum_half_fit = .055;
+constexpr double signed_tone_center = 4000.;
+constexpr double signed_tone_half_bandwidth = 190.;
 
 std::uint32_t checked_rate(std::uint32_t rate) {
     if (rate < 44100 || rate > 192000)
@@ -80,10 +83,11 @@ struct TerminalNoiseMatcher::Impl {
     const std::uint32_t rate;
     const std::size_t word_samples, guard_half, data_half, maximum_span, transform_size;
     const fft::DoublePlan fft_plan;
-    std::vector<Complex> guard_filter, data_filter, transformed, correlation;
+    std::vector<Complex> guard_filter, data_filter, signed_filter, transformed, correlation;
     std::vector<Complex> reference, spectrum_conjugated;
     std::vector<double> bandpassed, energy_prefix, scores;
     Gram reference_gram;
+    long double signed_filter_l1{}, signed_filter_roundoff{};
 
     explicit Impl(std::uint32_t sample_rate)
         : rate(checked_rate(sample_rate)),
@@ -145,7 +149,47 @@ struct TerminalNoiseMatcher::Impl {
         fft::fft(transformed, true, fft_plan, stop);
     }
 
-    bool filter_fsk(std::span<const float> input, std::span<float> output, std::stop_token stop) {
+    void prepare_signed_filter(std::stop_token stop) {
+        if (!signed_filter.empty()) return;
+        std::vector<Complex> spectrum(transform_size);
+        long double center_gain = 0.L;
+        const auto half = static_cast<std::ptrdiff_t>(data_half);
+        for (auto n = -half; n <= half; ++n) {
+            const auto index = n < 0 ? transform_size - static_cast<std::size_t>(-n)
+                                     : static_cast<std::size_t>(n);
+            const auto rotation = std::cos(2. * std::numbers::pi * signed_tone_center * n / rate);
+            const auto tap = 2. * rotation * blackman(n, data_half) *
+                lowpass_impulse(signed_tone_half_bandwidth, rate, n);
+            spectrum[index] = tap;
+            center_gain += static_cast<long double>(tap) * rotation;
+        }
+        long double l1 = 0.L;
+        for (auto& bin : spectrum) {
+            bin = static_cast<double>(bin.real() / center_gain);
+            l1 += std::abs(static_cast<long double>(bin.real()));
+        }
+        const auto infinity = std::numeric_limits<long double>::infinity();
+        const auto sum_error = (2 * data_half + 1) * std::numeric_limits<long double>::epsilon();
+        l1 = std::nextafter(l1 / (1.L - sum_error), infinity);
+
+        // The shared radix-2 plan forms twiddles by unit complex recurrence.
+        // Recurrence length and butterfly error sum geometrically with stage
+        // size. Charge 256*N double eps for the two forwards, complex product
+        // and inverse combined, allowing each recurrence up to N/2. The
+        // inverse's pointwise error uses the block L2 bound sqrt(N)*peak.
+        const auto transform_error = 256.L * transform_size * std::numeric_limits<double>::epsilon();
+        const auto fft_error = transform_error / (1.L - transform_error) *
+            std::sqrt(static_cast<long double>(transform_size));
+        const auto float_error = std::numeric_limits<float>::epsilon();
+        const auto roundoff = std::nextafter(l1 * (fft_error + float_error * (1.L + fft_error)), infinity);
+        fft::fft(spectrum, false, fft_plan, stop);
+        signed_filter_l1 = l1;
+        signed_filter_roundoff = roundoff;
+        signed_filter = std::move(spectrum);
+    }
+
+    bool filter_centered(std::span<const float> input, std::span<float> output, bool signed_band,
+                         std::stop_token stop) {
         const auto padding = 2 * data_half;
         if (input.size() < padding || input.size() - padding != output.size() ||
             output.size() > (maximum_group_symbols + 1) * word_samples || stop.stop_requested())
@@ -154,11 +198,16 @@ struct TerminalNoiseMatcher::Impl {
         // copy outputs whose entire finite support is present in the block.
         const auto stride = transform_size - padding;
         try {
+            if (signed_band) prepare_signed_filter(stop);
+            const auto& kernel = signed_band ? signed_filter : data_filter;
             for (std::size_t first = 0; first < output.size(); first += stride) {
                 const auto count = std::min(stride, output.size() - first);
-                filter(input.subspan(first, count + padding), data_filter, stop);
-                for (std::size_t i = 0; i < count; ++i)
-                    output[first + i] = static_cast<float>(transformed[data_half + i].real());
+                filter(input.subspan(first, count + padding), kernel, stop);
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto sample = transformed[data_half + i].real();
+                    if (signed_band && !(std::abs(sample) <= std::numeric_limits<float>::max())) return false;
+                    output[first + i] = static_cast<float>(sample);
+                }
             }
         } catch (const Error&) {
             if (stop.stop_requested()) return false;
@@ -256,7 +305,7 @@ struct TerminalNoiseMatcher::Impl {
 
     std::size_t workspace_bytes() const noexcept {
         auto bytes = sizeof(*this) + fft_plan.working_bytes();
-        for (const auto* vector : {&guard_filter, &data_filter, &transformed, &correlation,
+        for (const auto* vector : {&guard_filter, &data_filter, &signed_filter, &transformed, &correlation,
                                    &reference, &spectrum_conjugated})
             bytes += vector->capacity() * sizeof(Complex);
         for (const auto* vector : {&bandpassed, &energy_prefix, &scores})
@@ -283,7 +332,25 @@ std::size_t TerminalNoiseMatcher::workspace_bytes() const noexcept { return size
 
 bool TerminalNoiseMatcher::filter_fsk(std::span<const float> input, std::span<float> output,
                                        std::stop_token stop) {
-    return impl_->filter_fsk(input, output, stop);
+    return impl_->filter_centered(input, output, false, stop);
+}
+
+bool TerminalNoiseMatcher::filter_signed_tones(std::span<const float> input, std::span<float> output,
+                                               std::stop_token stop) {
+    return impl_->filter_centered(input, output, true, stop);
+}
+
+long double TerminalNoiseMatcher::signed_tone_filter_l1_upper() {
+    impl_->prepare_signed_filter({});
+    return impl_->signed_filter_l1;
+}
+
+long double TerminalNoiseMatcher::signed_tone_filter_roundoff_upper(long double input_peak) {
+    if (!(input_peak >= 0.L) || !std::isfinite(input_peak))
+        throw Error("Invalid Fast FSK signed-tone filter input peak");
+    impl_->prepare_signed_filter({});
+    return std::nextafter(impl_->signed_filter_roundoff * input_peak + std::numeric_limits<float>::min(),
+        std::numeric_limits<long double>::infinity());
 }
 
 } // namespace datapump::fast::fsk

@@ -56,7 +56,7 @@ int main() {try {
     for(const auto channel:{Channel::wire,Channel::acoustic,Channel::ssb,Channel::fm}) {
         const auto options=expected_snr_options(channel);
         const auto nominal=channel==Channel::wire?65.:channel==Channel::acoustic?13.:20.;
-        const auto top=channel==Channel::ssb?40.:nominal;
+        const auto top=channel==Channel::ssb?40.:channel==Channel::acoustic?30.:nominal;
         const auto bottom=nominal-40.;
         require(default_expected_snr(channel)==(channel==Channel::wire?36.:channel==Channel::acoustic?3.:20.),
             "Default expected SNR changed");
@@ -188,7 +188,7 @@ int main() {try {
         channel_name(Channel::acoustic_short)=="acoustic-short", "short profile name is not canonical");
     require(default_expected_snr(Channel::acoustic_short)==-6,"short profile must default to -6 dB");
     const auto short_options=expected_snr_options(Channel::acoustic_short);
-    require(short_options.front()==13.&&
+    require(short_options.front()==30.&&
         std::find(short_options.begin(),short_options.end(),default_expected_snr(Channel::acoustic_short))!=short_options.end(),
         "short acoustic menu lost its supported top or default choice");
     for(const auto unsupported_snr:{-20.,-23.,-26.,-27.})
@@ -313,7 +313,7 @@ int main() {try {
     auto common=clean;
     common.delay_ms=2.;common.doppler_hz=1.;
     const auto tracked=spread_qpsk_profile(Channel::ssb,common);
-    require(tracked&&tracked->symbol_rate==125.&&tracked->constellation==4&&
+    require(tracked&&tracked->symbol_rate==175.&&tracked->constellation==4&&
         tracked->ldpc_frame_bits==16200&&minimum_preamble_seconds(*tracked)==40,
         "The HF Common declaration did not resolve to bounded SSB QPSK timing");
     validate_receiver_assumptions(*tracked,common);
@@ -324,9 +324,17 @@ int main() {try {
     const auto high_common=resolve_snr_preset(Channel::ssb,40.,common,OfdmPolicy::disabled);
     require(high_common.expected_snr_db==40.&&high_common.reference_bandwidth_hz==2400.&&
             !high_common.profile.acoustic_ofdm&&high_common.profile.modulation==ModulationFamily::qam&&
-            high_common.profile.constellation==16&&high_common.profile.symbol_rate==tracked->symbol_rate,
+            high_common.profile.constellation==16&&high_common.profile.symbol_rate==125.,
         "Strong SSB assumption lost tracked 16-QAM or its original reference band");
     validate_receiver_assumptions(high_common.profile,common);
+    auto wider=common;wider.delay_ms=2.01;
+    rejects([&]{validate_receiver_assumptions(*tracked,wider);});
+    auto unqualified_order=high_common.profile;unqualified_order.symbol_rate=tracked->symbol_rate;
+    rejects([&]{validate_receiver_assumptions(unqualified_order,common);});
+    auto prior=*tracked;prior.symbol_rate=125.;
+    require(estimate_transmission(*tracked,true,50000000).source_bps>
+            1.35*estimate_transmission(prior,true,50000000).source_bps,
+        "Revised Common QPSK missed its qualified payload-rate gain");
     rejects([&]{resolve_snr_preset(Channel::ssb,40.1,common);});
     rejects([&]{validate_fast_expected_snr(high_common.profile,25.);});
     require(profile_id(resolve_snr_preset(Channel::ssb,23.,common).profile)==profile_id(*tracked),
@@ -340,13 +348,52 @@ int main() {try {
     require(faster&&faster->symbol_rate==250.,"HF Typical did not retain the faster admitted timing");
     require(profile_id(resolve_snr_preset(Channel::ssb,20.,typical).profile)==profile_id(*faster),
         "Auto did not select the fastest qualified HF Typical QPSK timing");
+    for(const auto c:{Channel::acoustic,Channel::acoustic_short}) {
+        const auto acoustic_floor_adjustment=10.*std::log10(2400./17500.);
+        const auto qpsk_floor=20.+acoustic_floor_adjustment;
+        const auto qam16_floor=26.+acoustic_floor_adjustment;
+        const auto qpsk=resolve_snr_preset(c,qpsk_floor,typical);
+        const auto qam16=resolve_snr_preset(c,qam16_floor+.01,typical,OfdmPolicy::disabled);
+        require(qpsk.reference_bandwidth_hz==17500.&&qam16.reference_bandwidth_hz==17500.&&
+            qpsk.profile.constellation==4&&qam16.profile.constellation==16&&
+            qpsk.profile.symbol_rate==250.&&qam16.profile.symbol_rate==250.&&
+            qpsk.profile.carrier_hz==4000.&&qam16.profile.carrier_hz==4000.&&
+            !qpsk.profile.acoustic_ofdm&&!qam16.profile.acoustic_ofdm,
+            "Acoustic spread did not resolve to the reference-band-adjusted tracked QAM geometry");
+        for(const auto& p:{qpsk.profile,qam16.profile}) {
+            require(p.ldpc_frame_bits==16200&&p.pilot_spacing_symbols==16&&
+                minimum_preamble_seconds(p)==40&&profile_id(p)==profile_id(apply_symbol_rate_option(p,"auto")),
+                "Tracked acoustic QAM did not retain its public training and timing");
+            check_preamble_duration(p);
+            validate_receiver_assumptions(p,typical);
+            rejects([&]{validate_receiver_assumptions(p,common);});
+            auto fast=p;fast.symbol_rate=500.;
+            rejects([&]{validate_receiver_assumptions(fast,typical);});
+        }
+        require(interval_symbols(qam16.profile)==ssb_capacity_marker_symbols+1024&&
+            estimate_transmission(qam16.profile,false,50000000).source_bps>
+                1.7*estimate_transmission(qpsk.profile,false,50000000).source_bps,
+            "Tracked acoustic QAM lost its positive marker or throughput");
+        validate_fast_expected_snr(qam16.profile,qam16_floor+.01);
+        rejects([&]{validate_fast_expected_snr(qam16.profile,qam16_floor-.01);});
+        rejects([&]{validate_fast_expected_snr(qpsk.profile,qpsk_floor-.01);});
+        require(!spread_qpsk_profile(c,common),"Acoustic QAM exceeded its exercised diffuse support");
+        for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled}) {
+            const auto options=expected_snr_options(c,policy);
+            for(const double expected:{16.,20.,23.,26.,30.})
+                require(std::ranges::find(options,expected)!=options.end(),"Acoustic SNR menu omitted a strong-signal choice");
+            require(profile_id(resolve_snr_preset(c,30.,policy).profile)==
+                profile_id(resolve_snr_preset(c,13.,policy).profile),"Stronger declaration changed clean acoustic sizing");
+        }
+    }
     for(const auto& assumptions:{common,typical}) {
         const auto qpsk=resolve_snr_preset(Channel::ssb,20.,assumptions).profile;
         const auto qam=resolve_snr_preset(Channel::ssb,26.,assumptions).profile;
+        const bool common_geometry=assumptions.delay_ms==common.delay_ms;
         require(qam.constellation==16&&qam.ldpc_frame_bits==16200&&qam.code_rate==CodeRate::half&&
-                qam.symbol_rate==qpsk.symbol_rate&&minimum_preamble_seconds(qam)==40&&
+                qam.symbol_rate==(common_geometry?125.:qpsk.symbol_rate)&&minimum_preamble_seconds(qam)==40&&
                 estimate_transmission(qam,false,50000000).source_bps>
-                    1.7*estimate_transmission(qpsk,false,50000000).source_bps,
+                    (common_geometry?1.2:1.7)*estimate_transmission(qpsk,false,50000000).source_bps,
             "Tracked 16-QAM did not improve the exact coded SSB payload rate at its service floor");
         validate_receiver_assumptions(qam,assumptions);
     }

@@ -1,4 +1,5 @@
 #include "fast/receive_pcm_queue.hpp"
+#include "fast/fsk_schedule.hpp"
 #include <algorithm>
 #include <array>
 #include <iostream>
@@ -26,6 +27,16 @@ void check_profile_caps() {
     require(receive_pcm_capacity(dense)==8*dense.sample_rate,"SSB backlog reserve changed with sample rate");
     const auto ofdm=capacity_profile(Channel::acoustic);
     require(receive_pcm_capacity(ofdm)==4*ofdm.sample_rate,"OFDM capture queue changed its existing limit");
+    auto acoustic_fsk=capacity_profile(Channel::acoustic_short);
+    for(const auto& mode:fsk_modes()) {
+        apply_fsk_mode(acoustic_fsk,mode.id);
+        for(const auto rate:{44100U,48000U}) {
+            acoustic_fsk.sample_rate=rate;
+            const auto four_groups=(16ULL*fsk::active_group_symbols*rate+124)/125;
+            require(receive_pcm_capacity(acoustic_fsk)==rate+four_groups,
+                "Active acoustic FSK capture lost its paired terminal comparison reserve");
+        }
+    }
     auto wire=capacity_profile(Channel::wire);
     require(receive_pcm_capacity(wire)==3*wire.sample_rate,"Wire capture lost its four-frame burst reserve");
     wire.interleave_depth=16;

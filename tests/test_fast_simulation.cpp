@@ -184,9 +184,9 @@ void channel_tails() {
         "Fast selective-AM settings changed the declared Doppler/delay spread");
 }
 
-void fsk_terminal_data_endpoint() {
+void fsk_terminal_data_endpoint(const FskMode& mode) {
     auto p = profile(Channel::acoustic_short);
-    apply_fsk_mode(p, fsk_modes()[0].id);
+    apply_fsk_mode(p, mode.id);
     const std::size_t data_end = p.sample_rate / 8;
     const std::size_t waveform_end = data_end * 3;
     const auto source = [&](bool include_data) -> SimulationChannel::Source {
@@ -215,14 +215,23 @@ void fsk_terminal_data_endpoint() {
     require(pcm == collect(unmarked, 701), "Fast DATA endpoint observation changed the modeled PCM");
     const auto terminal = collect(without_data, 997);
     const auto& report = measured.report();
-    require(report.data_end_sample && report.quiet_start_sample && report.propagation_tail_samples > 0 &&
-            report.sample_clock_error_ppm != 0 && *report.data_end_sample < *report.quiet_start_sample &&
+    const auto quiet_samples = end_silence_samples(p);
+    require(report.source_samples == waveform_end && report.output_samples == pcm.size() &&
+            report.output_samples > quiet_samples && report.propagation_tail_samples > 0 &&
+            report.sample_clock_error_ppm != 0,
+            "Fast channel lost the modeled acoustic FSK source or its propagation tail");
+    const auto terminal_end = report.output_samples - quiet_samples;
+    require(quiet_samples == 0 && !report.quiet_start_sample,
+            "Fast active FSK channel appended a quiet interval after terminal audio");
+    require(report.data_end_sample && *report.data_end_sample < terminal_end &&
             simulation_completion_guard_sample(p, report) == report.data_end_sample,
             "Fast channel confused final DATA support with the end of terminal audio");
     const auto split = static_cast<std::ptrdiff_t>(*report.data_end_sample);
+    const auto past = static_cast<std::ptrdiff_t>(terminal_end);
     require(pcm.size() == terminal.size() &&
             !std::equal(pcm.begin(), pcm.begin() + split, terminal.begin()) &&
-            std::equal(pcm.begin() + split, pcm.end(), terminal.begin() + split),
+            std::equal(pcm.begin() + split, pcm.end(), terminal.begin() + split) &&
+            std::any_of(pcm.begin() + split, pcm.begin() + past, [](float sample) { return sample != 0; }),
             "Fast channel allowed DATA influence past its modeled endpoint");
 }
 
@@ -513,6 +522,78 @@ void encrypted_session(bool spread = false) {
     }
 }
 
+void ssb_common_first_marker() {
+    SimulationSettings effects;
+    effects.seed=821591;
+    effects.doppler_hz=1.;
+    effects.delay_ms=2.;
+    effects.baseband_ppm=100.;
+    effects.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+    effects.shift_hz=7.074e6;
+    effects.transmit_watts=1.;
+    effects.noise_dbm_hz=-173.8;
+    effects.path_loss_db=30.-*effects.noise_dbm_hz-20.-10.*std::log10(2400.);
+    const auto assumptions=channel_assumptions(effects);
+    const auto p=resolve_snr_preset(Channel::ssb,20.,assumptions).profile;
+    require(p.symbol_rate==175.&&p.constellation==4U,"HF Common marker fixture lost its tracked geometry");
+    const fast::detail::SingleCarrierSchedule schedule(p);
+    const auto training=preamble_symbols(p);
+    const auto radius=fast::detail::single_carrier_pulse_radius(p);
+    const double samples_per_symbol=p.sample_rate/p.symbol_rate;
+    const auto limit=static_cast<std::size_t>(std::ceil((training+schedule.marker_span+3.*radius)*samples_per_symbol));
+    const fast::detail::RrcPulseTable pulse(p.rolloff,radius);
+    std::array<std::complex<double>,ssb_capacity_marker_symbols> delta{};
+    for(std::size_t i=0;i<delta.size();++i) {
+        // Retain the four 16-symbol timing pieces and replace the independent
+        // 12 verification pieces with a different legal QPSK sequence.
+        if((i/capacity_pilot_symbols)%4==0)continue;
+        std::uint32_t random=static_cast<std::uint32_t>(i)^0x231821U;
+        random*=0x85ebca6bU;
+        random^=random>>16;
+        delta[i]=fast::detail::square_qam_point(4,(random>>19)&3)-schedule.position(0,i).known_value;
+    }
+    Bytes source(1270);
+    std::mt19937 source_rng(733521);
+    for(auto& byte:source)byte=static_cast<std::uint8_t>(source_rng());
+    const auto key=std::optional<Crypto>(fast_test::sequence_key());
+    for(const bool decoy:{false,true}) {
+        auto encoder=fast::testing::deterministic_encoder(p,key,byte_source(source),417,SourceEncoding::raw);
+        Transmitter tx(p,[&](auto bits){return encoder.next_interval(bits);});
+        std::size_t emitted=0;
+        SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> samples) {
+            const auto count=tx.read_analytic(samples);
+            if(decoy)for(std::size_t i=0;i<count;++i) {
+                const auto time=double(emitted+i)/samples_per_symbol-training-radius;
+                if(time< -radius||time>=delta.size()+radius)continue;
+                const auto first=static_cast<std::size_t>(std::max(0.,std::ceil(time-radius)));
+                const auto past=static_cast<std::size_t>(std::min(double(delta.size()),std::floor(time+radius)+1.));
+                std::complex<double> correction{};
+                for(std::size_t k=first;k<past;++k)correction+=delta[k]*pulse(time-k);
+                const auto phase=2.*std::numbers::pi*p.carrier_hz*(emitted+i)/p.sample_rate;
+                samples[i]+=static_cast<std::complex<float>>(correction*std::polar(p.amplitude,phase));
+            }
+            emitted+=count;
+            return count;
+        });
+        Receiver rx(p,ValidatedIntervalSink([](std::span<const float>,bool) {
+            return std::optional<ValidatedCapacityCycle>{};
+        }),{},{},{},assumptions);
+        std::array<float,4031> pcm{};
+        std::size_t consumed=0;
+        while(consumed<limit) {
+            const auto count=channel.read(std::span(pcm).first(std::min(pcm.size(),limit-consumed)));
+            require(count!=0,"HF Common fell short of its first-marker fixture");
+            rx.push(std::span(pcm).first(count));
+            consumed+=count;
+        }
+        require(rx.progress().acquired!=decoy,decoy?
+            "HF Common acquired a timing-only marker without its independent verification words":
+            "HF Common missed the first dispersed marker in the 821591 reference");
+        rx.finish();
+        require(!rx.progress().physical_complete,"HF Common marker capture declared a physical finish");
+    }
+}
+
 void cancel_simulation() {
     Settings settings;
     settings.profile = profile(Channel::ssb);
@@ -671,7 +752,11 @@ void compact_fading_rejection() {
 
 } // namespace
 
-int main() try {
+int main(int argc,char** argv) try {
+    if(argc==2&&std::string_view(argv[1])=="--ssb-first-marker") {
+        ssb_common_first_marker();
+        return 0;
+    }
     simulation_audio_bounds();
     analytic_parity(profile(Channel::ssb));
     auto low_rate = profile(Channel::ssb);
@@ -680,7 +765,7 @@ int main() try {
     analytic_parity(low_rate);
     analytic_parity(profile(Channel::acoustic_short));
     channel_tails();
-    fsk_terminal_data_endpoint();
+    for (const auto& mode : fsk_modes()) fsk_terminal_data_endpoint(mode);
     selective_am_effects();
     gaussian_spread_continuity();
     live_playback_excludes_synthetic_link_budget();
@@ -688,6 +773,7 @@ int main() try {
     measured_clock_and_shift();
     encrypted_session();
     encrypted_session(true);
+    ssb_common_first_marker();
     cancel_simulation();
     compact_fading_rejection();
     public_receiver_dispatch();

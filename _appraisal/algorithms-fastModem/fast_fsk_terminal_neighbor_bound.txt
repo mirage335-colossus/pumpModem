@@ -1,0 +1,5 @@
+spacing_hz=31.25 reference_abs_bins=8..36 maximum_delay_s=0.001
+cells=50000 sampled_minimum=998492.022895 sampled_minimum_cell=49999 derivative_allowance=1003.93862353 arithmetic_allowance=2.31568681019e-05
+continuous_variance_lower=997488.084248 published_variance_lower=997000
+neighbor_distance_hz=15.625 transfer_change_per_outer_rms_upper=0.0983223647507
+neighbor_distance_hz=46.875 transfer_change_per_outer_rms_upper=0.294967094252

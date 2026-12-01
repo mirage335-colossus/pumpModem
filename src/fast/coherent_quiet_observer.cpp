@@ -534,7 +534,7 @@ std::uint64_t coherent_quiet_tail_samples(const Profile& p) {
     const auto preparation=3*public_window*(2*clock/(1-clock*clock));
     // A transition unit may still contain the last present pilot. Reserve
     // one more quiet run in the wide wire family for interrupted scoring.
-    const auto quiet_budget=supports_wide_wire_tracking(p)||uses_local_ssb_tracking(p)?12.L:6.L;
+    const auto quiet_budget=supports_wide_wire_tracking(p)||uses_local_qam_tracking(p)?12.L:6.L;
     const auto evidence_window=public_window+quiet_budget+fragment_step;
     const auto observation=evidence_window+pulse+.024L+
         16.L/p.symbol_rate+clock*(quiet_budget+public_window)+preparation+4.L/p.sample_rate;

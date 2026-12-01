@@ -234,8 +234,16 @@ struct Controller::Impl {
                 {"256","256-QAM"},{"1024","1024-QAM"},{"4096","4096-QAM"},
                 {"16384","16384-QAM"},{"65536","65536-QAM"},{"262144","262144-QAM"},
                 {"1048576","1048576-QAM"},{"4194304","4194304-QAM"}};
-            if(qam.ldpc_frame_bits!=64800&&!qam.acoustic_ofdm)
+            if(qam.ldpc_frame_bits!=64800&&!qam.acoustic_ofdm) {
                 f(F::fast_constellation).options={{"4","4-QAM"}};
+                if(settings.receiver_assumptions) {
+                    const auto spread=fast::spread_qam_profile(qam.channel,*settings.receiver_assumptions,16);
+                    if(spread)try {
+                        if(settings.expected_snr_db)fast::validate_fast_expected_snr(*spread,*settings.expected_snr_db);
+                        f(F::fast_constellation).options.push_back({"16","16-QAM"});
+                    } catch(const Error&) {}
+                }
+            }
             f(F::fast_coding).options={{"half","LDPC 1/2 · fixed for FSK"}};
             f(F::fast_depth).options={{"1","1 LDPC block · fixed for FSK"}};
             f(F::fast_fec).options={{"sparse","RS · fixed FSK source-bootstrap"}};
@@ -263,7 +271,15 @@ struct Controller::Impl {
             auto label=tones+"-FSK";
             label+=snr_action;
             label+=" · "+spacing+" Hz spacing · "+number(mode.symbol_rate,2)+" symbols/s";
-            f(F::fast_constellation).options.push_back({std::string(mode.id),std::move(label)});
+            bool enabled=true;
+            const auto channel=settings.profile.channel;
+            if(settings.receiver_assumptions) {
+                auto candidate=fast::profile(channel);
+                fast::apply_fsk_mode(candidate,mode.id);
+                try {fast::validate_receiver_assumptions(candidate,*settings.receiver_assumptions);}
+                catch(const Error&) {enabled=false;label+=" · Unsupported channel settings";}
+            }
+            f(F::fast_constellation).options.push_back({std::string(mode.id),std::move(label),enabled});
         }
     }
     void sync_profile_fields() {
@@ -328,10 +344,8 @@ struct Controller::Impl {
         const auto order=settings.profile.constellation;
         if(settings.profile.modulation==fast::ModulationFamily::qam&&(order==4||order==16)&&
            settings.receiver_assumptions) {
-            if(auto spread=fast::spread_qpsk_profile(settings.profile.channel,*settings.receiver_assumptions)) {
-                spread->constellation=order;
+            if(const auto spread=fast::spread_qam_profile(settings.profile.channel,*settings.receiver_assumptions,order))
                 return *spread;
-            }
         }
         return fast::apply_symbol_rate_option(settings.profile,"auto");
     }
@@ -733,6 +747,7 @@ struct Controller::Impl {
             }
         }
         revalidate_channel_settings();
+        sync_coding_options();
         sync_snr_options();
         if(ownership_changed||receiver_ready())settings_changed();
         else estimate_key.clear();
@@ -1331,8 +1346,8 @@ void Controller::select(F field,std::string id) {
                 if(candidate.modulation==fast::ModulationFamily::fsk) {
                     candidate=p.base_qam_profile();
                     if((id=="4"||id=="16")&&p.settings.receiver_assumptions) {
-                        if(auto spread=fast::spread_qpsk_profile(candidate.channel,*p.settings.receiver_assumptions))
-                            candidate=std::move(*spread);
+                        if(auto spread=fast::spread_qam_profile(candidate.channel,*p.settings.receiver_assumptions,
+                            id=="4"?4U:16U))candidate=std::move(*spread);
                     }
                 }
                 candidate.modulation=fast::ModulationFamily::qam;
