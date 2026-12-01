@@ -21,9 +21,13 @@ The [selective-AM diagnostics](channel-models.md) apply to explicit tests of
 the selected waveform. They provide no additional receiver qualification.
 
 The supported FSK catalog contains `4-31.25spacing_31.25rate-FSK` and
-`2-62.5spacing_31.25rate-FSK`, both at 31.25 symbols/s. The narrower catalog
-reflects processing cost and coherent-SNR tradeoffs. The shared finite-window
-calculation and native FSK receive path are implemented. Historical four-OFF
+`2-62.5spacing_31.25rate-FSK`, both at 31.25 symbols/s. Current RF FSK uses
+continuous valid tones and local noncoherent timing and DATA projections.
+Its present admission allows up to 2 ms differential delay and 1 Hz diffuse
+Doppler, with additional oscillator and signal-level bounds.
+[Continuous-symbol validation](validation.md#fast-constellation-fsk-termination).
+
+Historical four-OFF
 schedule checks passed clean fixed-interval roundtrips for all seven former
 catalog modes, strict clean timing cases, source-codec controls and bounded
 seed-461 noise-change controls. Those checks do not qualify either current
@@ -33,18 +37,18 @@ true origin; the matched union-window repair now passes that same case at
 17 samples, while clean-zero and noisy 7679-sample-prefix controls also pass
 within 31 samples. Exact provenance and the original failure are in the
 [native compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
-The four-OFF schedule uses four OFF, eight sync and up to sixteen DATA symbols
+The former four-OFF schedule used four OFF, eight sync and up to sixteen DATA symbols
 per group. At 31.25 symbols/s, fixed intervals contain 1,792 symbols (57.344 s)
 for four tones and 3,584 symbols (114.688 s) for two tones. The 18-symbol
 preamble adds 0.576 s. These are calculated schedule durations, not measured
 airtime. Before the 18-symbol synchronization word (0.576 s), the transmitter
 sends 40 seconds of the lowest catalog tone for settling. Physical completion
-still requires six seconds of scored quiet. The current tail reserves one
+required six seconds of scored quiet. The historical tail reserved one
 quarantine group, two OFF-reference rebuild groups, four two-group units for
 the minimum quiet, and six additional two-group units for interrupted scoring.
 At 28 symbols per group this is `(3 + 2*(4+6))*28/31.25 = 20.608 s` before
 clock/support guards. Earlier 9.856 s (four-unit) and 13.44 s (intermediate
-six-unit) estimates predate the current ten-unit reserve. These are calculated
+six-unit) estimates predate the ten-unit reserve. These are calculated
 budgets, not measured completion times. Former 22.4 s quarantine, 24.96 s
 anchor and alarm values describe the prior rate and geometry, and do not
 qualify physical completion for the current modes. These are not diffuse HF or
@@ -57,12 +61,12 @@ marker verifier. [QPSK transfer evidence](validation.md#faster-common-qpsk-at-20
 Two initial FSK simulations decoded all four
 intervals but ran out of admitted clock holdover before confirming quiet.
 A wider, independently admitted timing reserve repaired both replays.
-At 20 dB in the original 2.4 kHz band, the current four-tone 31.25 Hz format
+At 20 dB in the original 2.4 kHz band, the former four-tone 31.25 Hz format
 recovered exact authenticated content and confirmed physical quiet in 29/29
 HF Common trials. The 62.5 Hz two-tone format passed 29/29 Aurora Best
-trials. Both strata use the modeled 7.074 MHz oscillator and the current
-radio OFF calendar. The earlier geometry and channel strata have separate
-validation records. [Current radio FSK validation](validation.md#fast-3125-hz-four-tone-fsk-and-receive-timing--30-november-2026).
+trials. Both strata used the modeled 7.074 MHz oscillator and the historical
+radio OFF calendar.
+[Earlier radio FSK validation](validation.md#fast-3125-hz-four-tone-fsk-and-receive-timing--30-november-2026).
 The
 shared service preflight also requires timing reserve greater than
 `D/2 + converter support + 6 s × declared_relative_clock`, because an earliest path may be
@@ -208,9 +212,9 @@ Raw outputs in ignored `local-evidence/fast-channel/` serve this unfinished
 qualification; retain only essential failure evidence until its diagnosis is
 resolved, then keep concise findings here and remove redundant captures.
 
-### Historical QAM SSB marker geometry (v6; diffuse-channel qualification pending)
+### Historical QAM SSB marker geometry
 
-The SSB capacity profile now uses the existing 2,048-symbol public preamble,
+The measured SSB capacity revision used the 2,048-symbol public preamble,
 sixteen fine pilots per sixteen payload symbols, and a fixed 256-symbol public
 marker on every physical interval. Marker spacing one is required. The v6
 profile identity binds the 256-symbol marker length. The original first 64
@@ -227,8 +231,10 @@ establish general fading reception, quiet safety or complete-receiver CPU
 capacity. The
 [component and continuation investigation](../_ref/algorithms-fastModem/fast-marker-null-screen.md)
 preserves its failure and current limits. The
-acoustic-short 192-symbol marker, sixteen pilots per 32 payload symbols and v5
-first-source profile are unchanged.
+acoustic-short comparison in that revision used a 192-symbol marker and
+sixteen pilots per 32 payload symbols. Current Fast defaults to the short
+64-symbol AES-derived marker and permits the 256-symbol unique QAM choice.
+[Fast mode](fast-mode.md).
 
 ### Initial receiver baseline
 

@@ -7,6 +7,13 @@
 
 namespace datapump::fast::detail {
 
+// A deterministic synchronization symbol derived from the fixed QPSK sync
+// word, projected onto an actual point in the configured square-QAM alphabet.
+// rotation selects the quarter-turn used by the long training sequence.
+std::complex<double> square_qam_sync_point(unsigned order,std::size_t index,bool rotation=false);
+std::complex<double> square_qam_pilot_point(unsigned order,std::size_t index);
+std::complex<double> square_qam_terminator_point(unsigned order,std::size_t index);
+
 inline bool uses_local_qam_tracking(const Profile& p) noexcept {
     const bool ssb_qam=(p.constellation==4&&p.symbol_rate>=125.&&p.symbol_rate<=250.)||
         (p.constellation==16&&p.marker_spacing_intervals==1&&(p.symbol_rate==125.||p.symbol_rate==250.));
@@ -37,6 +44,7 @@ public:
     explicit SingleCarrierSchedule(const Profile& validated_profile);
 
     const unsigned bits_per_symbol;
+    const unsigned constellation;
     const std::size_t data_symbols;
     const std::size_t pilot_stride;
     const std::size_t pilot_count; // Known symbols after each payload group.

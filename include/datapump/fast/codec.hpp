@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/crypto.hpp"
+#include "datapump/fast/amateur_key.hpp"
 #include "datapump/fast/profile.hpp"
 #include <cstdint>
 #include <filesystem>
@@ -30,20 +31,20 @@ SourceReader file_source(const std::filesystem::path&);
 // Owns the caller's local bytes (for text); each read stays within its span.
 SourceReader byte_source(Bytes);
 std::size_t cycle_intervals(const Profile&);
-// Inner-code geometry for one locally configured capacity coding cycle.
-// Compact convolutional cycles do not contain LDPC frames.
+// LDPC geometry for one locally configured capacity coding cycle.
 std::size_t capacity_information_bytes(const Profile&);
 std::size_t capacity_coded_bits(const Profile&);
 // One source flag is subtracted here; a final cycle additionally needs one
-// padding byte. LDPC cycles use interleave_depth frames; compact cycles use a
-// single terminated code across interleave_depth fixed information areas.
+// padding byte. Each cycle uses interleave_depth LDPC frames.
 std::size_t capacity_source_bytes_per_cycle(const Profile&,bool encrypted);
 // GF(65536) parity symbols (two bytes each), rounded up to even at >=0.3%.
 std::size_t capacity_parity_symbols(const Profile&);
 struct TransmitEstimate { std::uint64_t intervals=0,samples=0; double seconds=0,source_bps=0; };
-// Geometry of bytes supplied directly to StreamEncoder; production uses XZ
-// bytes here. Use estimate_xz_transmission for original text or file sources.
-TransmitEstimate estimate_transmission(const Profile&,bool encrypted,std::uint64_t encoded_bytes);
+// Geometry of bytes supplied directly to StreamEncoder. Includes the private
+// whole-source MAC or the AMATEUR signature when selected. Production passes
+// encoded XZ bytes here. Use estimate_xz_transmission for original sources.
+TransmitEstimate estimate_transmission(const Profile&,bool encrypted,std::uint64_t encoded_bytes,
+                                       bool amateur_signed=false);
 
 std::size_t ciphertext_bytes(const Profile&);
 // In capacity mode there is one group per coding cycle; the returned area
@@ -55,6 +56,8 @@ public:
     ~ReceivedFile();
     std::uint64_t size() const;
     bool is_attachment() const;
+    bool authenticated() const;
+    bool clipboard_allowed() const;
     const std::string& filename() const;
     // Exact content bytes; a completed attachment's leading envelope is omitted.
     std::span<const std::uint8_t> bytes() const;
@@ -73,6 +76,7 @@ struct DecodeSnapshot {
     // are still decoded. Fatal bootstrap, quota or internal failures stop work.
     bool decoding_stopped = false;
     bool encrypted = false, authenticated = false;
+    // Private groups move from checksum_groups only after the whole-source MAC passes.
     std::uint64_t intervals = 0, authenticated_groups = 0, source_bytes = 0;
     std::uint64_t checksum_groups = 0;
     std::uint64_t corrected_bytes = 0, erased_bytes = 0, spool_bytes = 0;
@@ -84,7 +88,7 @@ struct DecodeSnapshot {
     std::string status = "Waiting for fast stream";
 };
 
-enum class CapacityCycleValidation { authenticated, checksummed };
+enum class CapacityCycleValidation { bootstrap_credential_verified, checksummed };
 
 struct ValidatedCapacityCycle {
     // Zero carries the bootstrap (and the first source area in the revised
@@ -92,7 +96,7 @@ struct ValidatedCapacityCycle {
     // including rejected cycles and cycles that contain erased intervals.
     std::uint64_t wire_ordinal;
     CapacityCycleValidation validation;
-    // One whitened bit per byte, in wire order, before physical alignment fill.
+    // Complete line-coded physical cycle, including its fixed alignment fill.
     Bytes protected_bits;
 };
 
@@ -101,11 +105,12 @@ enum class SourceEncoding { raw, xz };
 class StreamEncoder {
 public:
     // Encryption is a matching local choice. There is no wire negotiation or
-    // fallback between keyed HMAC and unkeyed SHA-256 checksum operation.
+    // fallback between private, signed AMATEUR and public-zero operation.
     // SourceEncoding binds source interpretation into bootstrap integrity;
     // callers supply already encoded bytes (xz_source performs compression).
     StreamEncoder(Profile, const std::optional<Crypto>&, SourceReader,
-                  SourceEncoding = SourceEncoding::raw);
+                  SourceEncoding = SourceEncoding::raw,
+                  const std::optional<AmateurKey>& = {});
     ~StreamEncoder();
     StreamEncoder(StreamEncoder&&) noexcept;
     StreamEncoder& operator=(StreamEncoder&&) noexcept;
@@ -116,7 +121,7 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     StreamEncoder(Profile,const std::optional<Crypto>&,SourceReader,std::function<Bytes(std::size_t)>,
-                  SourceEncoding = SourceEncoding::raw);
+                  SourceEncoding,const std::optional<AmateurKey>& = {});
     friend StreamEncoder testing::deterministic_encoder(Profile,const Crypto&,SourceReader,std::uint64_t);
     friend StreamEncoder testing::deterministic_encoder(Profile,const std::optional<Crypto>&,SourceReader,std::uint64_t,SourceEncoding);
 };
@@ -126,7 +131,8 @@ public:
     // Raw source mode preserves low-level coding vectors and studies; production
     // Session/WAV APIs explicitly request XZ without an automatic raw fallback.
     StreamDecoder(Profile, const std::optional<Crypto>&, std::uint64_t memory_quota = 256ULL*1024*1024,
-                  SourceEncoding = SourceEncoding::raw);
+                  SourceEncoding = SourceEncoding::raw,
+                  const std::optional<AmateurKey>& = {});
     ~StreamDecoder();
     StreamDecoder(StreamDecoder&&) noexcept;
     StreamDecoder& operator=(StreamDecoder&&) noexcept;
@@ -150,18 +156,10 @@ private:
     friend std::optional<Bytes> testing::retained_source_area(const StreamDecoder&,std::uint64_t);
 };
 
-namespace coding {
-// K=7, generators 0171 then 0133, MSB-first bytes, six zero tail bits.
-// Puncture pairs: 1/2 [11], 3/4 [11,10,01], 7/8 [11,10,10,10,01,01,01].
-// Each cycle restarts at state/phase zero and pads with zero coded bits.
-Bytes encode(std::span<const std::uint8_t> bytes, CodeRate);
-struct Decoded { Bytes bytes, unreliable; };
-Decoded decode(std::span<const float> soft, std::size_t source_bytes, CodeRate);
-}
-
 namespace testing {
 // Deterministic wire-vector hooks; production always obtains salt/IV from RAND.
-Bytes capacity_whitening_mask(std::size_t bits,std::uint64_t cycle);
+Bytes capacity_whitening_mask(const Profile&,std::size_t bits,std::uint64_t cycle,
+    const std::optional<Crypto>& key={},std::span<const std::uint8_t> salt={});
 std::size_t capacity_interleave_rotation(const Profile&,std::size_t column);
 Bytes seal_group(const Profile&, const Crypto&, std::span<const std::uint8_t> salt,
     std::uint64_t ordinal, std::span<const std::uint8_t> iv,

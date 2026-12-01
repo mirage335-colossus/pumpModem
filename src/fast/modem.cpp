@@ -6,10 +6,12 @@
 #include "fsk_transmitter.hpp"
 #include "filter_history.hpp"
 #include "single_carrier_waveform.hpp"
+#include "sync_keystream.hpp"
 #include "ssb_inverse.hpp"
 #include "ssb_receiver.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <deque>
 #include <limits>
@@ -25,8 +27,14 @@ double radius(const Profile& p) { return detail::single_carrier_pulse_radius(p);
 std::size_t spacing(const Profile& p) { return p.pilot_spacing_symbols; }
 std::size_t pilot_length(const Profile&) { return capacity_pilot_symbols; }
 std::size_t marker_length(const Profile& p) {
-    return ssb_capacity_framing(p)||detail::uses_local_qam_tracking(p)?ssb_capacity_marker_symbols:
-        compact_acoustic_framing(p)?192:sync_symbols;
+    return p.frame_marker==FrameMarker::unique?ssb_capacity_marker_symbols:sync_symbols;
+}
+std::size_t detected_marker_index(const Profile& p,std::size_t position) {
+    // Acquisition and coherent refinement use the leading sync word. The
+    // sample ages below address that prefix even when the transmitted frame
+    // marker carries the longer unique word.
+    (void)p;
+    return position;
 }
 std::size_t marker_size(const Profile& p,std::size_t index) { return index%p.marker_spacing_intervals==0 ? marker_length(p) : 0; }
 constexpr std::size_t coherent_training_symbols=2048;
@@ -35,6 +43,7 @@ std::size_t emitted_training_symbols(const Profile& p) {
     return std::max(coherent_training_symbols, static_cast<std::size_t>(words)*sync_symbols);
 }
 constexpr unsigned table_resolution = 2048;
+constexpr std::size_t endpoint_symbols=64;
 unsigned label_bits(unsigned order) {
     for(unsigned bits=2;bits<=22;bits+=2)if(order==(1u<<bits))return bits;
     throw std::invalid_argument("fast constellation must be a power of four in 4..4194304");
@@ -89,15 +98,57 @@ struct HalfBandDecimator {
         return true;
     }
 };
-Complex pilot(std::size_t index) { return sync_symbol(11+13*index); }
+Complex pilot(const Profile& p,std::size_t index) {
+    return detail::square_qam_pilot_point(p.constellation,index);
+}
+double qam_reference_energy(unsigned order) {
+    return std::norm(detail::square_qam_sync_point(order,0));
+}
+template<std::size_t Count>
+std::array<unsigned,Count> make_sync_quadrants(std::size_t offset,bool repeated_pair) {
+    const auto& stream=detail::sync_keystream();
+    std::size_t cursor=offset;
+    const auto random_quadrant=[&] {
+        while(stream[cursor]>=252)++cursor;
+        return static_cast<unsigned>(stream[cursor++]%4);
+    };
+    const auto choose_different=[&](unsigned previous) {
+        auto quadrant=random_quadrant();
+        if(quadrant==previous) {
+            while(stream[cursor]>=255)++cursor;
+            quadrant=(previous+1+stream[cursor++]%3)%4;
+        }
+        return quadrant;
+    };
+    std::array<unsigned,Count> result{};
+    result[0]=random_quadrant();
+    for(std::size_t index=1;index<Count;++index)
+        result[index]=repeated_pair&&index==1?result[0]:choose_different(result[index-1]);
+    if(result.back()==result.front()) {
+        while(stream[cursor]>=255)++cursor;
+        const auto choice=static_cast<unsigned>(stream[cursor++]%3);
+        unsigned count=0;
+        for(unsigned candidate=0;candidate<4;++candidate)if(candidate!=result.front())
+            if(count++==choice)result.back()=candidate;
+    }
+    return result;
+}
 std::array<Complex,ssb_capacity_marker_symbols> sync_table() {
     std::array<Complex,ssb_capacity_marker_symbols> result{};
-    std::uint32_t state=0x65a39c17u;
+    const auto quadrants=make_sync_quadrants<ssb_capacity_marker_symbols>(0,false);
     constexpr double v=.7071067811865475244;
-    for(auto& point:result) {
-        state ^= state<<13; state ^= state>>17; state ^= state<<5;
-        point={ (state&1) ? v:-v, (state&2) ? v:-v };
-    }
+    const auto point=[&](unsigned quadrant) {
+        return Complex{(quadrant&1)?-v:v,(quadrant&2)?-v:v};
+    };
+    for(std::size_t index=0;index<result.size();++index)result[index]=point(quadrants[index]);
+    return result;
+}
+const std::array<unsigned,capacity_pilot_symbols>& timing_pilot_quadrants() {
+    static const auto result=make_sync_quadrants<capacity_pilot_symbols>(4096,true);
+    return result;
+}
+const std::array<unsigned,endpoint_symbols>& endpoint_quadrants() {
+    static const auto result=make_sync_quadrants<endpoint_symbols>(8192,false);
     return result;
 }
 const auto marker=sync_table();
@@ -119,8 +170,110 @@ double interpolation_weight(double coordinate) {
 }
 
 namespace detail {
+Complex square_qam_sync_point(unsigned order,std::size_t index,bool rotation) {
+    const auto bits=label_bits(order);
+    static const auto tables=[] {
+        std::array<std::array<Complex,ssb_capacity_marker_symbols>,11> result{};
+        for(unsigned slot=0;slot<result.size();++slot) {
+            const auto order=1u<<(2*(slot+1));
+            const auto axis_bits=label_bits(order)/2;
+            const auto side=1u<<axis_bits;
+            const auto scale=std::sqrt(2.*(order-1)/3.);
+            unsigned first=0,second=0;
+            double best_error=std::numeric_limits<double>::infinity();
+            double best_target_error=std::numeric_limits<double>::infinity();
+            for(unsigned a=0;a<side/2;++a)for(unsigned b=0;b<side/2;++b) {
+                const auto x=(2.*(side/2+a)+1-side)/scale;
+                const auto y=(2.*(side/2+b)+1-side)/scale;
+                const auto error=std::abs(x*x+y*y-1.);
+                const auto target_error=std::abs(x-.7071067811865475244)+std::abs(y-.7071067811865475244);
+                if(error<best_error-1e-12||(std::abs(error-best_error)<1e-12&&target_error<best_target_error)) {
+                    first=a;second=b;best_error=error;best_target_error=target_error;
+                }
+            }
+            for(std::size_t index=0;index<marker.size();++index) {
+                const auto source=marker[index];
+                const auto swap=bool(index&1);
+                const auto small=swap?second:first;
+                const auto large=swap?first:second;
+                const auto i_positive=side/2+small;
+                const auto q_positive=side/2+large;
+                const auto i_level=source.real()>0?i_positive:side-1-i_positive;
+                const auto q_level=source.imag()>0?q_positive:side-1-q_positive;
+                const auto i_gray=i_level^(i_level>>1),q_gray=q_level^(q_level>>1);
+                result[slot][index]=square_qam_point(order,(i_gray<<axis_bits)|q_gray);
+            }
+        }
+        return result;
+    }();
+    const auto slot=bits/2-1;
+    const auto value=tables[slot][index%marker.size()];
+    return rotation?Complex{-value.imag(),value.real()}:value;
+}
+Complex square_qam_pilot_point(unsigned order,std::size_t index) {
+    const auto bits=label_bits(order);
+    static const auto tables=[] {
+        std::array<std::array<Complex,capacity_pilot_symbols>,11> result{};
+        const auto& quadrants=timing_pilot_quadrants();
+        const auto quadrant=[](Complex point) {
+            return static_cast<unsigned>(point.real()<0.)|static_cast<unsigned>(point.imag()<0.)<<1;
+        };
+        std::size_t repeated_index=0;
+        for(std::size_t index=0;index<capacity_pilot_symbols;++index) {
+            if(index==1)continue;
+            const auto required_parity=index&1;
+            for(std::size_t candidate=0;candidate<marker.size();++candidate) {
+                if(quadrant(marker[candidate])==quadrants[index]&&candidate%2==required_parity) {
+                    repeated_index=index==0?candidate:repeated_index;
+                    break;
+                }
+            }
+        }
+        for(unsigned slot=0;slot<result.size();++slot) {
+            const auto order=1u<<(2*(slot+1));
+            for(std::size_t index=0;index<capacity_pilot_symbols;++index) {
+                std::size_t selected=repeated_index;
+                if(index>=2) {
+                    const auto required_parity=index&1;
+                    for(std::size_t candidate=0;candidate<marker.size();++candidate)
+                        if(quadrant(marker[candidate])==quadrants[index]&&candidate%2==required_parity) {
+                            selected=candidate;break;
+                        }
+                }
+                result[slot][index]=square_qam_sync_point(order,selected);
+            }
+        }
+        return result;
+    }();
+    return tables[bits/2-1][index%capacity_pilot_symbols];
+}
+Complex square_qam_terminator_point(unsigned order,std::size_t index) {
+    const auto bits=label_bits(order);
+    static const auto tables=[] {
+        std::array<std::array<Complex,endpoint_symbols>,11> result{};
+        const auto& quadrants=endpoint_quadrants();
+        const auto quadrant=[](Complex point) {
+            return static_cast<unsigned>(point.real()<0.)|static_cast<unsigned>(point.imag()<0.)<<1;
+        };
+        for(unsigned slot=0;slot<result.size();++slot) {
+            const auto order=1u<<(2*(slot+1));
+            for(std::size_t index=0;index<endpoint_symbols;++index) {
+                for(std::size_t candidate=0;candidate<marker.size();++candidate) {
+                    if(quadrant(marker[candidate])==quadrants[index]&&candidate%2==index%2) {
+                        result[slot][index]=square_qam_sync_point(order,candidate);
+                        break;
+                    }
+                }
+            }
+        }
+        return result;
+    }();
+    return tables[bits/2-1][index%endpoint_symbols];
+}
+
 SingleCarrierSchedule::SingleCarrierSchedule(const Profile& p):
     bits_per_symbol(label_bits(p.constellation)),
+    constellation(p.constellation),
     data_symbols((physical_interval_bits+bits_per_symbol-1)/bits_per_symbol),
     pilot_stride(spacing(p)),pilot_count(pilot_length(p)),
     marker_cadence(p.marker_spacing_intervals),
@@ -146,14 +299,13 @@ std::size_t SingleCarrierSchedule::total_interval_symbols(std::size_t count) con
 Complex SingleCarrierSchedule::training_symbol(std::size_t k) const {
     if(k>=training_count)throw std::out_of_range("single-carrier training position out of range");
     // Distinct from the alignment word, preserving the public preamble.
-    return marker[((k%sync_symbols)*17+9)%sync_symbols]*Complex(0,1);
+    return square_qam_sync_point(constellation,((k%sync_symbols)*17+9)%sync_symbols,true);
 }
 SingleCarrierSchedule::Position SingleCarrierSchedule::position(std::size_t ordinal,std::size_t k) const {
     if(k>=interval_symbols(ordinal))throw std::out_of_range("single-carrier interval position out of range");
     const auto marker_count=marker_symbols(ordinal);
-    // Extended SSB and compact acoustic markers use their full public table,
-    // not sync_symbol's deliberately wrapped 64-symbol primitive.
-    if(k<marker_count)return {Kind::marker,marker[k]};
+    // Extended SSB and compact acoustic markers use their full public table.
+    if(k<marker_count)return {Kind::marker,square_qam_sync_point(constellation,k)};
     const auto local=k-marker_count;
     const auto group=local/(pilot_stride+pilot_count);
     const auto within=local%(pilot_stride+pilot_count);
@@ -161,7 +313,7 @@ SingleCarrierSchedule::Position SingleCarrierSchedule::position(std::size_t ordi
     const auto available=std::min(pilot_stride,data_symbols-start);
     if(within>=available) {
         const auto index=within-available;
-        return {Kind::pilot,pilot(index)};
+        return {Kind::pilot,square_qam_pilot_point(constellation,index)};
     }
     const auto bit_offset=(start+within)*bits_per_symbol;
     return {Kind::data,{},bit_offset,static_cast<unsigned>(std::min<std::size_t>(bits_per_symbol,physical_interval_bits-bit_offset))};
@@ -260,7 +412,6 @@ double root_raised_cosine(double t,double alpha) {
         return alpha/std::sqrt(2.)*((1+2/pi)*std::sin(pi/(4*alpha))+(1-2/pi)*std::cos(pi/(4*alpha)));
     return (std::sin(pi*t*(1-alpha))+4*alpha*t*std::cos(pi*t*(1+alpha)))/(pi*t*(1-16*alpha*alpha*t*t));
 }
-Complex sync_symbol(std::size_t i) { return marker[i%sync_symbols]; }
 std::size_t interval_symbols(const Profile& p,std::size_t index) {
     validate(p);
     if(p.modulation==ModulationFamily::fsk)return fsk::interval_symbols(p,index);
@@ -270,7 +421,7 @@ std::size_t interval_symbols(const Profile& p,std::size_t index) {
 std::size_t total_interval_symbols(const Profile& p,std::size_t count) {
     validate(p);
     if(p.modulation==ModulationFamily::fsk)return fsk::Schedule(p).total_interval_symbols(count);
-    if(p.acoustic_ofdm)return count?acoustic_ofdm::transmission_samples(p,count)/(p.ofdm_fft_size+p.ofdm_prefix_samples)-acoustic_ofdm::preamble_symbols(p):0;
+    if(p.acoustic_ofdm)return count?acoustic_ofdm::transmission_samples(p,count)/(p.ofdm_fft_size+p.ofdm_prefix_samples)-acoustic_ofdm::preamble_symbols(p)-1:0;
     return detail::SingleCarrierSchedule(p).total_interval_symbols(count);
 }
 std::size_t pulse_tail_symbols(const Profile& p) {validate(p);if(p.modulation==ModulationFamily::fsk)return 0;return p.acoustic_ofdm?acoustic_ofdm::pulse_tail_symbols(p):static_cast<std::size_t>(2*radius(p));}
@@ -284,7 +435,10 @@ std::uint64_t transmission_samples(const Profile& p,std::size_t count) {
     if(p.modulation==ModulationFamily::fsk)return fsk::transmission_samples(p,count);
     if(p.acoustic_ofdm)return acoustic_ofdm::transmission_samples(p,count);
     const auto overhead=preamble_symbols(p)-1+pulse_tail_symbols(p);
-    const auto data=total_interval_symbols(p,count);
+    const auto scheduled=total_interval_symbols(p,count);
+    if(count&&scheduled>std::numeric_limits<std::size_t>::max()-endpoint_symbols)
+        throw std::overflow_error("Fast terminator symbol count overflow");
+    const auto data=scheduled+(count?endpoint_symbols:0);
     if(data>std::numeric_limits<std::size_t>::max()-overhead)
         throw std::overflow_error("Fast transmission symbol count overflow");
     const auto samples=std::floor(static_cast<double>(data+overhead)*p.sample_rate/p.symbol_rate)+1;
@@ -314,6 +468,7 @@ struct Transmitter::Impl {
     std::deque<std::pair<std::uint64_t,Complex>> history;
     std::uint64_t sample=0, symbol=0;
     std::size_t training=0, position=0, interval_index=0;
+    std::size_t terminal_position=0;
     const std::size_t emitted_training;
     double sps,omega;
     double pulse_radius;
@@ -321,7 +476,7 @@ struct Transmitter::Impl {
     std::int64_t grid_index=-1;
     std::array<Complex,4> grid_values{};
     Complex carrier=1,carrier_step=1;
-    bool ended=false,done=false,have_interval=false;
+    bool ended=false,done=false,have_interval=false,terminating=false;
     std::uint64_t last_symbol=0;
     Impl(Profile p,IntervalReader reader,SymbolObserver observe):config(p),schedule(p),source(std::move(reader)),observer(std::move(observe)),
         pulse(p.rolloff,radius(p)),emitted_training(emitted_training_symbols(p)),
@@ -339,10 +494,21 @@ struct Transmitter::Impl {
             ++training; return true;
         }
         if(!have_interval) {
-            if(!source(bits))return false;
-            if(std::any_of(bits.begin(),bits.end(),[](auto bit){return bit>1;}))
-                throw std::invalid_argument("fast interval source supplied a non-bit");
-            have_interval=true; position=0;
+            if(!terminating) {
+                if(!source(bits)) {
+                    if(interval_index==0)return false;
+                    terminating=true;
+                } else {
+                    if(std::any_of(bits.begin(),bits.end(),[](auto bit){return bit>1;}))
+                        throw std::invalid_argument("fast interval source supplied a non-bit");
+                    have_interval=true; position=0;
+                }
+            }
+            if(terminating) {
+                if(terminal_position>=endpoint_symbols)return false;
+                output=detail::square_qam_terminator_point(config.constellation,terminal_position++);
+                return true;
+            }
         }
         const auto slot=schedule.position(interval_index,position);
         if(slot.kind!=detail::SingleCarrierSchedule::Kind::data)output=slot.known_value;
@@ -519,6 +685,8 @@ struct Receiver::Impl {
     std::optional<std::uint64_t> completion_input_tick;
     Complex mixer=1,mixer_step=1;
     bool eof=false,locked=false,marker_good=false,marker_present=false;
+    bool terminal_candidate=false,terminal_boundary_checked=false;
+    double terminal_watch_until=0.;
     bool capacity_pilot_present=true,capacity_interval_present=false;
     double next_time=0,clock_period=0,phase=0,frequency=0,gain=1;
     double next_input_time=0;
@@ -602,7 +770,7 @@ struct Receiver::Impl {
         if(!public_quiet||!public_anchor_initialized)return;
         const auto first=public_source_symbol(0);
         for(std::size_t k=0;k<marker_length(config);++k)
-            public_quiet->public_symbol(first+k,marker[k],first+k,first+k+1,frozen);
+            public_quiet->public_symbol(first+k,detail::square_qam_sync_point(config.constellation,k),first+k,first+k+1,frozen);
         public_quiet->tracking_hint(first+marker_length(config)-1,next_time-clock_period,
             clock_period,frequency/clock_period);
     }
@@ -610,7 +778,7 @@ struct Receiver::Impl {
         if(!public_quiet||!public_anchor_initialized)return;
         const auto first=public_source_symbol(first_position),end=public_source_symbol(first_position+pilot_length(config));
         for(std::size_t k=0;k<pilot_length(config);++k)
-            public_quiet->public_symbol(first+k,pilot(k),first-available,end,public_pilot_filter);
+            public_quiet->public_symbol(first+k,pilot(config,k),first-available,end,public_pilot_filter);
         public_quiet->tracking_hint(first+pilot_length(config)-1,next_time,clock_period,frequency/clock_period);
     }
     Complex at(double time) const {
@@ -636,18 +804,47 @@ struct Receiver::Impl {
     Correlation correlation(double end,bool precise=true,double slope=0.) const {
         note_public_endpoint(end);
         Complex sum=0;double energy=0;
+        const auto reference_energy=qam_reference_energy(config.constellation);
         auto rotation=slope==0.?Complex{1.,0.}:std::polar(1.,slope*(sync_symbols-1)*.5);
         const auto step=slope==0.?Complex{1.,0.}:std::polar(1.,-slope);
         for(std::size_t k=0;k<sync_symbols;++k) {
             const auto time=end-static_cast<double>(marker_length(config)-1-k)*clock_period;
             const auto point=precise?at(time):at_cubic(time);
             if(slope!=0.) {
-                sum+=point*std::conj(marker[k])*rotation;
+            sum+=point*std::conj(detail::square_qam_sync_point(config.constellation,detected_marker_index(config,k)))*rotation;
                 rotation*=step;
-            } else sum+=point*std::conj(marker[k]);
+        } else sum+=point*std::conj(detail::square_qam_sync_point(config.constellation,detected_marker_index(config,k)));
             energy+=std::norm(point);
         }
-        return {std::norm(sum)/(sync_symbols*energy+1e-30),sum/static_cast<double>(sync_symbols),energy/sync_symbols};
+        return {std::norm(sum)/(sync_symbols*reference_energy*energy+1e-30),
+            sum/(sync_symbols*reference_energy),energy/sync_symbols};
+    }
+    bool terminator_matches(double first) const {
+        double best=0.;
+        const auto reference_energy=qam_reference_energy(config.constellation);
+        for(int timing=-2;timing<=2;++timing) {
+            const auto start=first+timing*.08*clock_period;
+            Complex early=0.,late=0.;double early_energy=0.,late_energy=0.;
+            for(std::size_t k=0;k<endpoint_symbols;++k) {
+                const auto value=at(start+k*clock_period);
+                const auto expected=detail::square_qam_terminator_point(config.constellation,k);
+                const auto corrected=value*std::conj(expected)*std::polar(1.,-frequency*static_cast<double>(k));
+                if(k<endpoint_symbols/2) {early+=corrected;early_energy+=std::norm(value);}
+                else {late+=corrected;late_energy+=std::norm(value);}
+            }
+            if(!(early_energy>1e-10&&late_energy>1e-10))continue;
+            const auto gain=early/(endpoint_symbols/2.*reference_energy);
+            const auto held_quality=std::norm(late)/(endpoint_symbols/2.*reference_energy*late_energy+1e-30);
+            double held_error=0.;
+            for(std::size_t k=endpoint_symbols/2;k<endpoint_symbols;++k) {
+                const auto value=at(start+k*clock_period);
+                const auto expected=gain*detail::square_qam_terminator_point(config.constellation,k)*
+                    std::polar(1.,frequency*static_cast<double>(k));
+                held_error+=std::norm(value-expected);
+            }
+            best=std::max(best,held_quality*(1.-held_error/(late_energy+1e-30)));
+        }
+        return best>.72;
     }
     double refine(double time,double radius,double slope=0.) const {
         // A fixed, bounded training timing fit; never a payload/crypto search.
@@ -676,7 +873,8 @@ struct Receiver::Impl {
         double energy=0;
         for(std::size_t j=0;j<count;++j) {
             const auto k=j+8;
-            const auto expected=k<training_count?marker[(k*17+9)%sync_symbols]*Complex(0,1):marker[k-training_count];
+            const auto expected=k<training_count?detail::square_qam_sync_point(config.constellation,(k*17+9)%sync_symbols,true):
+                detail::square_qam_sync_point(config.constellation,detected_marker_index(config,k-training_count));
             const auto age=static_cast<double>(training_count+marker_length(config)-1-k);
             const auto value=at(end-age*period);
             despread[j]=value*std::conj(expected);energy+=std::norm(value);
@@ -707,7 +905,8 @@ struct Receiver::Impl {
         sum=0;
         for(std::size_t j=0;j<count;++j)sum+=despread[j]*std::polar(1.,-slope*static_cast<double>(j));
         const auto last_marker_age=training_count+marker_length(config)-9;
-        return {std::norm(sum)/(count*energy+1e-30),std::arg(sum)+slope*last_marker_age,slope};
+        return {std::norm(sum)/(count*qam_reference_energy(config.constellation)*energy+1e-30),
+            std::arg(sum)+slope*last_marker_age,slope};
     }
     double fit_initial_capacity_clock(double end) {
         auto period=clock_period;
@@ -752,7 +951,8 @@ struct Receiver::Impl {
         const auto training=compact_acoustic_framing(config)&&initial?coherent_training_symbols:0;
         const auto fitting_count=training+sync_symbols;
         const auto expected=[&](std::size_t k) {return k<training?
-            marker[(k*17+9)%sync_symbols]*Complex(0,1):marker[k-training];};
+            detail::square_qam_sync_point(config.constellation,(k*17+9)%sync_symbols,true):
+            detail::square_qam_sync_point(config.constellation,detected_marker_index(config,k-training));};
         for(unsigned pass=0;pass<3;++pass) {
             std::array<std::array<Complex,n+1>,n> equations{};
             for(std::size_t k=guard;k<fitting_count-guard;++k) {
@@ -828,20 +1028,21 @@ struct Receiver::Impl {
         const auto threshold=(config.channel==Channel::acoustic||config.channel==Channel::acoustic_short)?.55:.72;
         unsigned present_parts=0;
         double coherent_energy=0,total_energy=0;
-        for(std::size_t begin=0;begin<sync_symbols;begin+=part_symbols) {
+        for(std::size_t begin=0;begin<sync_symbols;begin+=capacity_pilot_symbols) {
+            const auto count=std::min(part_symbols,sync_symbols-begin);
             Complex sum=0;double energy=0;
-            for(std::size_t k=begin;k<begin+part_symbols;++k) {
+            for(std::size_t k=begin;k<begin+count;++k) {
                 const auto value=at(end-static_cast<double>(marker_length(config)-1-k)*clock_period);
-                sum+=value*std::conj(marker[k]);energy+=std::norm(value);
+                sum+=value*std::conj(detail::square_qam_sync_point(config.constellation,detected_marker_index(config,k)));energy+=std::norm(value);
             }
             const auto coherent=std::norm(sum);
-            const auto quality=coherent/(part_symbols*energy+1e-30);
-            if(quality>threshold&&energy/part_symbols>std::max(1e-12,gain*gain*.06))++present_parts;
+            const auto quality=coherent/(count*qam_reference_energy(config.constellation)*energy+1e-30);
+            if(quality>threshold&&energy/count>std::max(1e-12,gain*gain*.06))++present_parts;
             coherent_energy+=coherent;total_energy+=energy;
         }
         // One phase discontinuity can spoil at most one quarter. Requiring
         // three independently coherent pieces also rejects isolated fragments.
-        return present_parts>=3&&coherent_energy/(part_symbols*total_energy+1e-30)>threshold;
+        return present_parts>=3&&coherent_energy/(part_symbols*qam_reference_energy(config.constellation)*total_energy+1e-30)>threshold;
     }
     void accept_compact_marker(double end,bool initial) {
         // This profile spends 64 known symbols fitting the channel and 128
@@ -876,16 +1077,18 @@ struct Receiver::Impl {
             }
             fit_capacity_equalizer(fitted,initial);
             unsigned errors=0;double residual=0;
-            for(std::size_t k=sync_symbols;k<marker_length(config);++k) {
+            const auto verify_begin=marker_length(config)>sync_symbols?sync_symbols:
+                sync_symbols-capacity_pilot_symbols;
+            for(std::size_t k=verify_begin;k<marker_length(config);++k) {
                 const auto age=static_cast<double>(marker_length(config)-1-k);
                 const auto time=fitted-age*clock_period;
                 Complex value=0;
                 for(std::size_t j=0;j<equalizer_size;++j)
                     value+=equalizer[j]*at(time+(static_cast<double>(j)-equalizer_size/2)*clock_period*.5)/gain;
                 value*=std::polar(1.,-phase+frequency*age);
-                errors+=(value.real()>0)!=(marker[k].real()>0);
-                errors+=(value.imag()>0)!=(marker[k].imag()>0);
-                residual+=std::norm(value-marker[k]);
+                errors+=(value.real()>0)!=(detail::square_qam_sync_point(config.constellation,k).real()>0);
+                errors+=(value.imag()>0)!=(detail::square_qam_sync_point(config.constellation,k).imag()>0);
+                residual+=std::norm(value-detail::square_qam_sync_point(config.constellation,k));
             }
             present=errors<=16&&residual<128;
         }
@@ -983,12 +1186,13 @@ struct Receiver::Impl {
             const auto input=wire_input(filter,end-age*period,period,angle-age*slope,slope,scale);
             const auto [observed,feedback]=filter.project(input);
             const auto value=observed+feedback;
-            result.prediction.add(observed,marker[k]-feedback);
-            result.phase_correlation+=value*std::conj(marker[k]);
-            result.error+=std::norm(value-marker[k]);
-            result.disagreements+=(value.real()>0)!=(marker[k].real()>0);
-            result.disagreements+=(value.imag()>0)!=(marker[k].imag()>0);
-            filter.observe(marker[k]);
+            const auto expected=detail::square_qam_sync_point(config.constellation,detected_marker_index(config,k));
+            result.prediction.add(observed,expected-feedback);
+            result.phase_correlation+=value*std::conj(expected);
+            result.error+=std::norm(value-expected);
+            result.disagreements+=(value.real()>0)!=(expected.real()>0);
+            result.disagreements+=(value.imag()>0)!=(expected.imag()>0);
+            filter.observe(expected);
         }
         result.error/=sync_symbols;
         return result;
@@ -1095,6 +1299,10 @@ struct Receiver::Impl {
         try {accept_marker_impl(end,initial);}
         catch(...) {capture_public_endpoints=false;throw;}
         capture_public_endpoints=false;
+        if(terminal_candidate&&marker_good&&!initial) {
+            terminal_candidate=false;
+            if(public_quiet)public_quiet->observe_public_presence(static_cast<double>(sample));
+        }
         if(public_quiet&&!public_anchor_initialized&&marker_good&&public_endpoint_range) {
             public_quiet->acquisition_anchor(public_source_symbol(marker_length(config)-1),
                 public_endpoint_range->first,public_endpoint_range->second,sample);
@@ -1128,8 +1336,8 @@ struct Receiver::Impl {
             const auto rotation=std::polar(1.,-std::arg(fit.gain));
             for(std::size_t k=0;k<sync_symbols;++k) {
                 const auto point=at(fitted-static_cast<double>(marker_length(config)-1-k)*clock_period)*rotation;
-                disagreements+=(point.real()>0)!=(marker[k].real()>0);
-                disagreements+=(point.imag()>0)!=(marker[k].imag()>0);
+                disagreements+=(point.real()>0)!=(detail::square_qam_sync_point(config.constellation,detected_marker_index(config,k)).real()>0);
+                disagreements+=(point.imag()>0)!=(detail::square_qam_sync_point(config.constellation,detected_marker_index(config,k)).imag()>0);
             }
             marker_good=disagreements==0;
         }
@@ -1153,14 +1361,15 @@ struct Receiver::Impl {
             // Fit phase slope from the two independent halves of training.
             Complex first=0,last=0;
             for(std::size_t k=0;k<sync_symbols;++k) {
-                const auto p=at(fitted-static_cast<double>(marker_length(config)-1-k)*clock_period)*std::conj(marker[k]);
+                const auto p=at(fitted-static_cast<double>(marker_length(config)-1-k)*clock_period)*
+                    std::conj(detail::square_qam_sync_point(config.constellation,detected_marker_index(config,k)));
                 (k<sync_symbols/2?first:last)+=p;
             }
             frequency=std::clamp(std::arg(last*std::conj(first))/(sync_symbols/2),-.06,.06);
             phase+=frequency*(sync_symbols-1)/2;
             // Correlation still observes the first 64 symbols. Project that
             // phase to the longer SSB marker's end before starting payload.
-            if(ssb_capacity_framing(config))phase+=frequency*(ssb_capacity_marker_symbols-sync_symbols);
+            if(marker_length(config)>sync_symbols)phase+=frequency*(marker_length(config)-sync_symbols);
             if(known_training) {
                 const auto trained=capacity_training_fit(fitted,clock_period);
                 phase=trained.phase;frequency=trained.frequency;
@@ -1169,7 +1378,7 @@ struct Receiver::Impl {
                 // only common phase from the recurring marker.
                 frequency=old_frequency;
                 phase=std::arg(fit.gain)+frequency*(sync_symbols-1)/2;
-                if(ssb_capacity_framing(config))phase+=frequency*(ssb_capacity_marker_symbols-sync_symbols);
+                if(marker_length(config)>sync_symbols)phase+=frequency*(marker_length(config)-sync_symbols);
             }
             next_time=fitted+clock_period;
             marker_end=fitted;
@@ -1185,7 +1394,8 @@ struct Receiver::Impl {
                         input[j]=at(time+(static_cast<double>(j)-10)*clock_period*.5)/gain;
                         actual+=equalizer[j]*input[j];power+=std::norm(input[j]);
                     }
-                    const auto target=marker[k]*std::polar(1.,phase-frequency*static_cast<double>(marker_length(config)-1-k));
+                    const auto target=detail::square_qam_sync_point(config.constellation,detected_marker_index(config,k))*
+                        std::polar(1.,phase-frequency*static_cast<double>(marker_length(config)-1-k));
                     for(std::size_t j=0;j<equalizer_size;++j)
                         equalizer[j]+=.35*(target-actual)*std::conj(input[j])/power;
                 }
@@ -1212,8 +1422,9 @@ struct Receiver::Impl {
             energy+=std::norm(z);
         }
         const auto n=static_cast<double>(count-4);
-        const auto gain=(fitted+checked)/n;
-        const auto fidelity=4.*std::real(fitted*std::conj(checked))/(n*energy+1e-30);
+        const auto reference_energy=qam_reference_energy(config.constellation);
+        const auto gain=(fitted+checked)/(n*reference_energy);
+        const auto fidelity=4.*std::real(fitted*std::conj(checked))/(n*reference_energy*energy+1e-30);
         return {gain,std::max(energy/n-std::norm(gain),1e-12),fidelity};
     }
     double marker_prediction_quality(double first,std::size_t word_start) const {
@@ -1228,7 +1439,7 @@ struct Receiver::Impl {
         for(std::size_t row=0;row<count;++row) {
             const auto symbol=row+2;
             const auto known=word_start+symbol;
-            basis[row]={marker[known-1],marker[known],marker[known+1]};
+            basis[row]={detail::square_qam_sync_point(config.constellation,known-1),detail::square_qam_sync_point(config.constellation,known),detail::square_qam_sync_point(config.constellation,known+1)};
             observed[row]=at(first+symbol*clock_period);
             energy+=std::norm(observed[row]);
         }
@@ -1262,14 +1473,14 @@ struct Receiver::Impl {
         double strongest=0.,next=0.;
         // Spread the fitting windows across the marker. A fade near its
         // beginning must not erase a later strong timing observation.
-        for(std::size_t start=0;start<marker_length(config);start+=sync_symbols) {
+        for(std::size_t start=0;start<marker_length(config);start+=capacity_pilot_symbols) {
             const auto first=end-(marker_length(config)-1-start)*clock_period;
-            const auto scored=local_channel(first,[&](auto k){return marker[start+k];},coarse);
+            const auto scored=local_channel(first,[&](auto k){return detail::square_qam_sync_point(config.constellation,start+k);},coarse);
             const auto quality=std::clamp(scored.quality,0.,1.);
             next=std::max(next,std::min(strongest,quality));
             strongest=std::max(strongest,quality);
         }
-        return .5*(strongest+next);
+        return marker_length(config)==sync_symbols?strongest:.5*(strongest+next);
     }
     void accept_local_marker(double end,bool initial) {
         double best=end,quality=local_marker_quality(end,false);
@@ -1285,10 +1496,9 @@ struct Receiver::Impl {
         constexpr auto count=capacity_pilot_symbols;
         // Verify only on the portion of the marker excluded from timing.
         // Separate short pieces keep a localized fade from cancelling it.
-        for(std::size_t start=count;start<marker_length(config);start+=count) {
-            if(start%sync_symbols==0)continue;
+        for(std::size_t start=count;start+count<=marker_length(config);start+=count) {
             const auto first=best-(marker_length(config)-1-start)*clock_period;
-            const auto scored=local_channel(first,[&](auto k){return marker[start+k];});
+            const auto scored=local_channel(first,[&](auto k){return detail::square_qam_sync_point(config.constellation,start+k);});
             if(scored.usable())++verified;
             edge=scored;
         }
@@ -1304,7 +1514,8 @@ struct Receiver::Impl {
             }
             verified=std::max(verified,predicted);
         }
-        const bool present=quality>.6 && verified>=6;
+        const auto required_verified=marker_length(config)==sync_symbols?2U:6U;
+        const bool present=quality>.6 && verified>=required_verified;
         if(!present&&initial)return;
         if(present) {
             if(!initial)clock_period=std::clamp(clock_period+.03*(best-end)/interval_symbols(config,interval_index),
@@ -1322,14 +1533,19 @@ struct Receiver::Impl {
     void complete_local_group(std::size_t start,std::size_t available) {
         const auto count=pilot_length(config);
         const auto first=next_time-(count-1)*clock_period;
-        auto current=local_channel(first,pilot);
+        const auto known_pilot=[&](std::size_t index) {return pilot(config,index);};
+        auto current=local_channel(first,known_pilot);
         double adjustment=0.,quality=current.quality;
         for(const auto step:{-.14,.14}) {
-            const auto q=local_channel(first+step*clock_period,pilot).quality;
+            const auto q=local_channel(first+step*clock_period,known_pilot).quality;
             if(q>quality) {quality=q;adjustment=step*clock_period;}
         }
         if(current.usable()) {
             observe_present_group(available+count);
+            if(terminal_candidate) {
+                terminal_candidate=false;
+                public_quiet->observe_public_presence(static_cast<double>(sample));
+            }
             if(previous_channel.usable()) {
                 public_quiet->observe_public_presence(next_time+.5*clock_period);
                 // Two adjacent, independently verified pilot words can
@@ -1419,7 +1635,8 @@ struct Receiver::Impl {
             const auto error=std::norm(value-detail::square_qam_point(config.constellation,closest));
             evm=std::sqrt(.99*evm*evm+.01*error);
         }
-        const auto pilot_residual=std::max(0.,pilot_energy+pilot_length(config)-2*std::abs(pilot_correlation))/pilot_length(config);
+        const auto expected_pilot_energy=pilot_length(config)*qam_reference_energy(config.constellation);
+        const auto pilot_residual=std::max(0.,pilot_energy+expected_pilot_energy-2*std::abs(pilot_correlation))/expected_pilot_energy;
         for(std::size_t k=0;k<pilot_length(config);++k)evm=std::sqrt(.99*evm*evm+.01*pilot_residual);
         state.evm=evm;
     }
@@ -1475,6 +1692,17 @@ struct Receiver::Impl {
         const auto available=std::min(stride,data_count-start);
         if(within<available) {
             capacity_group[within]=value;
+            if(terminal_candidate&&next_time>terminal_watch_until) {
+                Complex normalized=value;
+                if(local_tracking) {
+                    if(!previous_channel.usable())normalized=0.;
+                    else normalized/=previous_channel.gain;
+                }
+                if(std::norm(normalized)>std::max(.03,16.*noise_variance)) {
+                    terminal_candidate=false;
+                    if(public_quiet)public_quiet->observe_public_presence(static_cast<double>(sample));
+                }
+            }
             if(!local_tracking) {
                 std::array<double,22> metrics;
                 const auto closest=square_qam_soft_demodulate(config.constellation,value,std::span<double>(metrics).first(bps));
@@ -1494,7 +1722,7 @@ struct Receiver::Impl {
                 wire_pilot_prediction={};
                 if(public_quiet)public_pilot_filter=frozen_public_filter();
             }
-            const auto expected=pilot(index);
+            const auto expected=pilot(config,index);
             pilot_correlation+=value*std::conj(expected);pilot_energy+=std::norm(value);
             pilot_error+=std::norm(value-expected);
             pilot_disagreements+=(value.real()>0)!=(expected.real()>0);
@@ -1503,21 +1731,26 @@ struct Receiver::Impl {
             adapt(expected,true);
             if(index+1==pilot_length(config)) {
                 public_pilot(position-index,available);
-                const bool incoherent=std::norm(pilot_correlation)<.4*pilot_length(config)*pilot_energy ||
+                const auto expected_pilot_energy=pilot_length(config)*qam_reference_energy(config.constellation);
+                const bool incoherent=std::norm(pilot_correlation)<.4*expected_pilot_energy*pilot_energy ||
                     (wire_feedback && !wire_pilot_prediction.present(pilot_length(config)));
                 // Physical presence is independent of exact marker signs
                 // and demapping phase. Evaluate this complete known word,
                 // rather than latching a past bad pilot for every later
                 // data symbol. A mere energy or nearest-QAM test would
                 // let unrelated tones/noise manufacture presence.
-                const auto prediction_error=(pilot_energy+pilot_length(config)-2*std::abs(pilot_correlation))/pilot_length(config);
+                const auto prediction_error=(pilot_energy+expected_pilot_energy-2*std::abs(pilot_correlation))/expected_pilot_energy;
                 const bool capacity_group_present=!incoherent&&prediction_error<=(compact_acoustic_framing(config)?.8:.3)&&
                     (!compact_acoustic_framing(config)||pilot_disagreements<=2);
                 if(capacity_group_present) {
                     capacity_interval_present=true;
+                    if(terminal_candidate) {
+                        terminal_candidate=false;
+                        if(public_quiet)public_quiet->observe_public_presence(static_cast<double>(sample));
+                    }
                 }
                 capacity_pilot_present=capacity_group_present;
-                const auto demapped=pilot_error/pilot_length(config)<=(compact_acoustic_framing(config)?.8:.3)&&!incoherent;
+                const auto demapped=pilot_error/expected_pilot_energy<=(compact_acoustic_framing(config)?.8:.3)&&!incoherent;
                 if(!demapped) {
                     const auto begin=std::min(start*bps,soft.size()),end=std::min((start+available)*bps,soft.size());
                     // Coherent acoustic pilots can have substantial residual
@@ -1542,7 +1775,7 @@ struct Receiver::Impl {
                     frequency=std::clamp(frequency+(compact_acoustic_framing(config)?.03:.15)*correction/static_cast<double>(available+pilot_length(config)),-.06,.06);
                     group_phase_anchor=.2*correction;
                     if(wire_feedback)
-                        noise_variance=std::clamp(.8*noise_variance+.2*pilot_error/pilot_length(config),1e-9,.3);
+                        noise_variance=std::clamp(.8*noise_variance+.2*pilot_error/expected_pilot_energy,1e-9,.3);
                 }
             }
         }
@@ -1555,6 +1788,7 @@ struct Receiver::Impl {
             else ++pending_absent_intervals;
             capacity_interval_present=false;
             position=0;
+            terminal_boundary_checked=false;
             ++interval_index;
             soft.fill(0);
             // Leave the whole known word in the matched-filter ring, then make
@@ -1617,6 +1851,19 @@ struct Receiver::Impl {
             }
         }
         while(locked && !state.physical_complete && static_cast<double>(sample)>next_time+8*sps+18) {
+            if(position==0&&!terminal_boundary_checked) {
+                const auto first=next_time-(marker_size(config,interval_index)?
+                    static_cast<double>(marker_length(config)-1)*clock_period:0.);
+                const auto last=first+(endpoint_symbols-1)*clock_period;
+                if(static_cast<double>(sample)<=last+18)break;
+                terminal_boundary_checked=true;
+                if(!terminal_candidate&&terminator_matches(first)) {
+                    terminal_candidate=true;
+                    terminal_watch_until=first+(endpoint_symbols-1)*clock_period+
+                        detail::single_carrier_pulse_radius(config)*2*clock_period;
+                    if(public_quiet)public_quiet->observe_public_presence(static_cast<double>(sample));
+                }
+            }
             if(position==0 && marker_size(config,interval_index)) {
                 const auto end=next_time;
                 accept_marker(end,false);
@@ -1625,7 +1872,7 @@ struct Receiver::Impl {
         }
         if(public_quiet&&!coherent_stop.stop_requested()) {
             public_quiet->observe({filtered,sample},coherent_stop);
-            state.physical_complete=public_quiet->complete();
+            state.physical_complete=terminal_candidate&&public_quiet->complete();
         }
     }
     std::size_t consume(std::span<const float> samples) {

@@ -1,9 +1,8 @@
 #include "datapump/fast/profile.hpp"
 #include "acoustic_ofdm.hpp"
-#include "fsk_active_terminal_probe.hpp"
-#include "fsk_active_quaternary_transition.hpp"
 #include "fsk_active_word.hpp"
 #include "fsk_schedule.hpp"
+#include "line_code.hpp"
 #include "single_carrier_waveform.hpp"
 #include <algorithm>
 #include <bit>
@@ -17,6 +16,14 @@ constexpr std::array<FskMode,2> fsk_catalog{{
     {"4-31.25spacing_31.25rate-FSK",4,31.25,fsk::symbol_rate},
     {"2-62.5spacing_31.25rate-FSK",2,62.5,fsk::symbol_rate}
 }};
+
+void append_framing_identity(Bytes& out,const Profile& p) {
+    constexpr std::string_view domain="/constellation-framing/v1";
+    out.insert(out.end(),domain.begin(),domain.end());
+    out.push_back(static_cast<std::uint8_t>(detail::resolved_line_code(p)));
+    out.push_back(static_cast<std::uint8_t>(detail::use_differential_encoding(p)));
+    out.push_back(static_cast<std::uint8_t>(p.frame_marker));
+}
 }
 
 const std::array<FskMode,2>& fsk_modes() noexcept {return fsk_catalog;}
@@ -147,9 +154,24 @@ void validate(const Profile& p) {
     (void)channel_name(p.channel);(void)code_rate_value(p.code_rate);
     if(!p.capacity_mode||p.robust)throw Error("Fast requires the current capacity format");
     if(p.compact_convolutional)throw Error("Fast requires the current LDPC coding format");
+    switch(detail::resolved_line_code(p)) {
+    case LineCode::arbitrary:case LineCode::efm_plus:case LineCode::efm:case LineCode::eight_b_ten_b:break;
+    default:throw Error("Fast requires a supported line code");
+    }
+    if(p.differential_encoding!=DifferentialEncoding::automatic&&
+       p.differential_encoding!=DifferentialEncoding::enabled&&p.differential_encoding!=DifferentialEncoding::disabled)
+        throw Error("Invalid Fast differential encoding choice");
+    if(p.timing_marker!=TimingMarker::automatic&&p.timing_marker!=TimingMarker::sync_words)
+        throw Error("Fast timing requires constellation sync words");
+    if(p.frame_marker!=FrameMarker::unique&&p.frame_marker!=FrameMarker::short_word)
+        throw Error("Invalid Fast frame marker choice");
+    if(p.preamble_marker!=EndpointMarker::symbols||p.terminator_marker!=EndpointMarker::symbols)
+        throw Error("Fast preamble and terminator require constellation symbols");
     const bool fsk=p.modulation==ModulationFamily::fsk;
     if(p.modulation!=ModulationFamily::qam&&!fsk)throw Error("Unknown Fast modulation family");
     if(fsk) {
+        if(p.frame_marker!=FrameMarker::short_word)
+            throw Error("Fast FSK supports only its fixed short sync word");
         if(p.fsk_minimum_hardware_rate!=0&&
            (p.fsk_minimum_hardware_rate<64||p.fsk_minimum_hardware_rate>120000000))
             throw Error("Fast FSK local hardware-rate hint must be zero or 64..120000000 Hz");
@@ -238,9 +260,7 @@ void validate(const Profile& p) {
 Bytes profile_id(const Profile& p) {
     validate(p);
     if(p.modulation==ModulationFamily::fsk) {
-        Bytes out{'d','a','t','a','p','u','m','p','/','f','a','s','t','/','f','s','k','/','v','2'};
-        const auto active=fsk::uses_active_training(p);
-        if(active)out.back()='4';
+        Bytes out{'d','a','t','a','p','u','m','p','/','f','a','s','t','/','f','s','k','/','v','6'};
         const auto append=[&](std::uint64_t n) {for(int i=7;i>=0;--i)out.push_back(static_cast<std::uint8_t>(n>>(i*8)));};
         const auto append_text=[&](std::string_view text) {
             append(text.size());out.insert(out.end(),text.begin(),text.end());
@@ -259,48 +279,36 @@ Bytes profile_id(const Profile& p) {
         append(std::bit_cast<std::uint64_t>(p.carrier_hz));
         append(static_cast<unsigned>(p.code_rate));append(p.ldpc_frame_bits);append(p.interleave_depth);
         append(physical_interval_bits);
-        if(active) {
-            append(fsk::active_settling_symbols);append(fsk::active_training_groups);
-            if(p.fsk_tones==2) {
-                append(fsk::binary_opening_tones.size());
-                for(const auto tone:fsk::binary_opening_tones)append(tone);
-            } else {
-                append(fsk::active_opening_tones.size());
-                for(const auto tone:fsk::active_opening_tones)append(tone);
-                append_pattern(fsk::preamble_pattern);
-            }
-            append(fsk::active::public_word.size());
-            for(const auto tone:fsk::active::public_word)append(fsk::active::map_public_tone(tone,p.fsk_tones));
-            for(const auto tone:fsk::active_training_tones)append(tone);
-            append(fsk::active_startup_tone_first);
-            append(fsk::active_startup_tone_slots);
-            append(fsk::active_startup_tone_runs);
-            for(unsigned run=0;run<fsk::active_startup_tone_runs;++run)append(run%p.fsk_tones);
-            append(fsk::data_per_group);append(fsk::active_terminal_symbol_count);
-            append(std::bit_cast<std::uint64_t>(fsk::active::terminal_probe_broadband_gain));
-            append(std::bit_cast<std::uint64_t>(fsk::active::terminal_probe_gain(p.fsk_tones)));
-            append_text("DataPump/Fast/FSK/active-training-and-closing-word/v1");
-            append_text(p.fsk_tones==2?"DataPump/Fast/FSK/differential-two-tone-and-broadband-terminal/v2":
-                "DataPump/Fast/FSK/real-four-tone-and-broadband-terminal/v4");
-            if(p.fsk_tones==4) {
-                append(fsk::active::quaternary_terminal_transition_slot);
-                append(fsk::active_terminal_calibration_symbols(p.fsk_tones));
-                for(const auto tone:fsk::active::quaternary_closing_word)append(tone);
-            }
-        } else {
-            append(fsk::leading_off_symbols);append(fsk::preamble_on_symbols);
-            append(fsk::group_off_symbols);append(fsk::sync_on_symbols);append(fsk::data_per_group);
-        }
+        append(fsk::active_settling_symbols);append(fsk::active_training_groups);
+        const auto& opening=fsk::active_opening_word(p.fsk_tones);
+        std::array<std::uint8_t,fsk::active_opening_symbols> opening_bytes{};
+        std::ranges::copy(opening,opening_bytes.begin());
+        append_pattern(opening_bytes);
+        append(fsk::active::public_word.size());
+        for(const auto tone:fsk::active::public_word_for(p.fsk_tones))append(tone);
+        std::array<std::uint8_t,fsk::active_training_groups*fsk::data_per_group> practice{};
+        for(std::size_t group=0;group<fsk::active_training_groups;++group)
+            for(std::size_t slot=0;slot<fsk::data_per_group;++slot)
+                practice[group*fsk::data_per_group+slot]=static_cast<std::uint8_t>(
+                    fsk::active_practice_tone(group,slot,p.fsk_tones));
+        append_pattern(practice);
+        append(fsk::active_startup_tone_first);
+        append(fsk::active_startup_tone_slots);
+        append(fsk::active_startup_tone_runs);
+        for(unsigned run=0;run<fsk::active_startup_tone_runs;++run)
+            append(fsk::active_startup_tone(run,p.fsk_tones));
+        append(fsk::data_per_group);
+        append(fsk::active_terminal_tone_slots);append(fsk::active_terminal_tone_runs);
+        for(unsigned run=0;run<fsk::active_terminal_tone_runs;++run)
+            append(fsk::active_terminal_tone(run,p.fsk_tones));
+        append_text("DataPump/Fast/FSK/constellation-close-and-scored-quiet/v1");
+        append_text("DataPump/Fast/FSK/DPFSK-public-AES-references/v1");
         append(std::bit_cast<std::uint64_t>(fsk::ramp_seconds));
-        if(!active) {
-            append_pattern(fsk::preamble_pattern);append_pattern(fsk::sync_pattern);
-        }
         append_text("DataPump/Fast/FSK/continuous-phase/v1");
         append_text("DataPump/Fast/FSK/absolute-symbol-clock-4-over-125-seconds/v1");
         append_text("DataPump/Fast/FSK/tone-centers-symmetric-about-carrier/v1");
         append_text("DataPump/Fast/FSK/no-frequency-transition-ramp/v1");
-        append_text(active?"DataPump/Fast/FSK/active-leading-and-terminal-amplitude-ramp/v1":
-            "DataPump/Fast/FSK/raised-cosine-on-off-amplitude-ramp/v1");
+        append_text("DataPump/Fast/FSK/active-leading-and-terminal-amplitude-ramp/v1");
         append_text("DataPump/Fast/FSK/pattern-byte-tone-floor-M-over-256/v1");
         append_text("DataPump/Fast/FSK/MSB-first-reflected-gray-label/v1");
         // Bind the actual tone-to-label table, not just its family name.
@@ -310,11 +318,17 @@ Bytes profile_id(const Profile& p) {
         append_text("DataPump/fast/short-source/v1");
         append_text("DataPump/fast/short-source/v1/first-cycle-salt-prefix-and-group");
         append_text("DataPump/fast/short-source/v1/public/group");
-        append_text("DataPump/fast/short-source/v1/serpent-aes-v4/group");
-        append(1); // Fixed per-group source flag width.
-        append(32); // Fixed salt and digest/tag widths.
-        append(32);
-        append(16); // Fixed keyed IV width.
+        append_text("DataPump/fast/capacity/v3/private/cbc");
+        append_text("DataPump/fast/capacity/v3/private/bootstrap-credential");
+        append_text("DataPump/fast/capacity/v3/private/ciphertext-area-check");
+        append_text("DataPump/fast/capacity/v3/private/source-mac");
+        append(1); // Fixed per-area source flag width.
+        append(32); // Salt.
+        append(32); // Public check and private whole-source MAC.
+        append(16); // Private IV.
+        append(16); // Private area check.
+        append(16); // Private bootstrap credential.
+        append_framing_identity(out,p);
         return out;
     }
     Bytes out{'d','a','t','a','p','u','m','p','/','f','a','s','t','/','v','1'};
@@ -339,6 +353,7 @@ Bytes profile_id(const Profile& p) {
         append(p.sample_rate);append(p.ofdm_fft_size);append(p.ofdm_prefix_samples);append(p.ofdm_pilot_stride);
         append(std::bit_cast<std::uint64_t>(p.ofdm_low_hz));
         append(std::bit_cast<std::uint64_t>(p.ofdm_high_hz));
+        append_framing_identity(out,p);
         return out;
     }
     // Device sample rate and local output level are not peer wire geometry.
@@ -346,9 +361,10 @@ Bytes profile_id(const Profile& p) {
     append(std::bit_cast<std::uint64_t>(p.carrier_hz));
     append(std::bit_cast<std::uint64_t>(p.rolloff));
     append(p.marker_spacing_intervals);
-    if(ssb_capacity_framing(p)||detail::uses_local_qam_tracking(p))append(ssb_capacity_marker_symbols);
+    append(p.frame_marker==FrameMarker::unique?ssb_capacity_marker_symbols:64);
     append(p.pilot_spacing_symbols);
     append(capacity_pilot_symbols);
+    append_framing_identity(out,p);
     return out;
 }
 double gross_bitrate(const Profile& p) {validate(p);return p.acoustic_ofdm?acoustic_ofdm::gross_bitrate(p):p.symbol_rate*modulation_bits_per_symbol(p);}

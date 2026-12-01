@@ -83,7 +83,7 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
 } // namespace
 
 void validate_waveform_assumptions(const Profile& p,const ChannelAssumptions& a) {
-    if(fsk::uses_active_training(p)) (void)fsk::active::acoustic_receiver_bounds(p,a);
+    if(fsk::uses_active_training(p)) (void)fsk::active::active_receiver_bounds(p,a);
     else (void)checked_waveform_assumptions(p,a);
 }
 
@@ -95,7 +95,7 @@ std::optional<ChannelBounds> detail::coherent_receiver_bounds(const Profile& p,c
 
 ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const ChannelAssumptions& a) {
     if(fsk::uses_active_training(p)) {
-        const auto bounds=fsk::active::acoustic_receiver_bounds(p,a);
+        const auto bounds=fsk::active::active_receiver_bounds(p,a);
         return {bounds,bounds,false};
     }
     if(const auto receipt=checked_waveform_assumptions(p,a)) {

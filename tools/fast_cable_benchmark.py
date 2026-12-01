@@ -193,13 +193,24 @@ def stop_process(process):
         process.wait(timeout=5)
 
 
+def security_options(args):
+    if getattr(args, "amateur_keyfile", None):
+        return ["--amateur-keyfile", str(args.amateur_keyfile)]
+    if getattr(args, "keyfile", None):
+        options = ["--keyfile", str(args.keyfile)]
+        if args.key_name:
+            options.extend(("--key-name", args.key_name))
+        return options
+    return ["--amateur-zeros"]
+
+
 def run_trial(args, candidate, size, trial, info, source, source_hash):
     directory = args.output / f"{candidate.name}-bytes{size}-trial{trial:04d}"
     directory.mkdir()
     received = directory / "received.bin"
     estimate = airtime(info, size)
     deadline_seconds = args.startup_seconds + estimate["seconds"] * args.timeout_factor + args.timeout_margin
-    common = ["--profile", "wire", "--no-encryption", *candidate.options(),
+    common = ["--profile", "wire", *security_options(args), *candidate.options(),
               "--sample-rate", str(args.sample_rate), "--json", *routing_options(args)]
     rx_command = [str(args.pump), "fast-listen", *common, "--device", args.input_device,
                   "--save", str(received), "--seconds", str(math.ceil(deadline_seconds))]
@@ -284,6 +295,7 @@ def run_trial(args, candidate, size, trial, info, source, source_hash):
     record["received_sha256"] = hash_file(received) if received.exists() else None
     record["exact"] = (record["received_bytes"] == size and record["received_sha256"] == source_hash
                        and record["rx"].get("complete") is True and record["rx"].get("physical_complete") is True
+                       and record["rx"].get("authenticated") is True
                        and record["rx_returncode"] == 0 and record["tx_returncode"] == 0 and not record["timeout"]
                        and not record["premature_receive_completion"] and record["airtime_estimate_covers_cli"] is True)
     duration = record["receive_delivery_seconds"]
@@ -326,8 +338,8 @@ def write_summary(args, records, candidates):
         writer.writerows(summary)
 
 
-def query_info(pump, candidate, sample_rate, estimate_bytes=None, routing=()):
-    command = [str(pump), "fast-info", "--profile", "wire", "--no-encryption",
+def query_info(pump, candidate, sample_rate, estimate_bytes=None, routing=(), security=("--amateur-zeros",)):
+    command = [str(pump), "fast-info", "--profile", "wire", *security,
                *candidate.options(), "--sample-rate", str(sample_rate), *routing]
     if estimate_bytes is not None:
         command.extend(("--estimate-bytes", str(estimate_bytes)))
@@ -349,6 +361,10 @@ def main(argv=None):
     parser.add_argument("--sample-rate", type=bounded_integer(44100, 192000), default=48000)
     parser.add_argument("--input-device", default="default")
     parser.add_argument("--output-device", default="default")
+    security = parser.add_mutually_exclusive_group()
+    security.add_argument("--amateur-keyfile", type=Path, help="Fast AMATEUR signing keyfile used on both local peers")
+    security.add_argument("--keyfile", type=Path, help="private Fast keyfile used on both local peers")
+    parser.add_argument("--key-name", help="entry name in --keyfile")
     routing = parser.add_mutually_exclusive_group()
     routing.add_argument("--stereo", action="store_true", help="explicitly send both output channels; omission uses the executable's profile default")
     routing.add_argument("--mono", action="store_true", help="explicitly send the left output channel only; omission uses the executable's profile default")
@@ -364,14 +380,19 @@ def main(argv=None):
     args.sizes = list(dict.fromkeys(args.sizes))
     if args.live and args.output is None:
         parser.error("--live requires --output pointing to a new artifact directory")
+    if args.live and not (args.keyfile or args.amateur_keyfile):
+        parser.error("live Fast file tests require --amateur-keyfile or --keyfile")
+    if args.key_name and not args.keyfile:
+        parser.error("--key-name requires --keyfile")
+    credentials = security_options(args)
     information = {}
     plan = []
     for candidate in candidates:
-        info = query_info(args.pump, candidate, args.sample_rate, routing=routing_options(args))
+        info = query_info(args.pump, candidate, args.sample_rate, routing=routing_options(args), security=credentials)
         information[candidate.name] = info
         for size in args.sizes:
             estimate_info = query_info(args.pump, candidate, args.sample_rate,
-                                       encoded_attachment_bound(size), routing_options(args))
+                                       encoded_attachment_bound(size), routing_options(args), credentials)
             plan.append({"candidate": candidate.name, "source_bytes": size, "trials": args.trials,
                          "encoded_bytes_upper_bound": estimate_info["estimate_bytes_input"],
                          **airtime(estimate_info, size)})
@@ -400,7 +421,7 @@ def main(argv=None):
                 for candidate in order:
                     print(f"Live trial {trial}/{args.trials}: {candidate.name}, {size} bytes", file=sys.stderr, flush=True)
                     estimate_info = query_info(args.pump, candidate, args.sample_rate,
-                                               encoded_attachment_bound(size), routing_options(args))
+                                               encoded_attachment_bound(size), routing_options(args), credentials)
                     record = run_trial(args, candidate, size, trial, estimate_info, source, source_hash)
                     records.append(record)
                     with (args.output / "trials.jsonl").open("a") as handle:

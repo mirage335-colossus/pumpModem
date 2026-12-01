@@ -233,7 +233,7 @@ const std::vector<PageDefinition>& pages() {
         {Page::compression,"compression","Compression / raw bits",false,200,true},
         {Page::flow,"flow","Modem flow",true,114,true},
         {Page::transmission,"transmission","Transmission layout",true,204,true},
-        {Page::fast_modem,"fast-modem","Modem details",false,142,true},
+        {Page::fast_modem,"fast-modem","Modem details",false,142},
         {Page::fast_simulation,"fast-simulation","Sim / live",false,108,true}
     };
     return definitions;

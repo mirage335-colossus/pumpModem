@@ -109,6 +109,9 @@ struct Reader {
     }
 };
 void check_settings(const Settings& s) {
+    if(s.key&&s.amateur_key)throw Error("Fast confidentiality keys and AMATEUR authentication keys are separate modes");
+    if(s.key&&!s.key->has_private_confidentiality())
+        throw Error("Fast file confidentiality requires a private non-AMATEUR keyfile");
     if(s.expected_snr_db)validate_fast_expected_snr(s.profile,*s.expected_snr_db);
     if(s.simulation)(void)receiver_assumptions_for_effects(s.profile,*s.simulation,s.receiver_assumptions);
     else validate_receiver_assumptions(s.profile,s.receiver_assumptions.value_or(ChannelAssumptions{}));
@@ -121,10 +124,10 @@ Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std
        (s.simulation&&(detail::selective_am_active(*s.simulation)||
            requires_extended_training(channel_assumptions(*s.simulation)))))
         profile.extended_training=true;
-    const auto estimate=estimate_transmission(profile,s.key.has_value(),input.encoded.size());
+    const auto estimate=estimate_transmission(profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value());
     std::uint64_t generated=0;
     const auto source_bytes=input.source_bytes;
-    StreamEncoder codec(profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz);
+    StreamEncoder codec(profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
     Transmitter modem(profile,[&](auto bits){return codec.next_interval(bits);});
     Writer writer(wave,profile.sample_rate);std::array<float,4096> block{};Snapshot result;result.transmitting=true;result.encrypted=s.key.has_value();result.estimated_seconds=estimate.seconds;
     const auto start=std::chrono::steady_clock::now();
@@ -139,20 +142,26 @@ Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std
     block.fill(0);auto silence=silence_samples;
     while(silence){if(stop.stop_requested())throw Error("Fast WAV transmission cancelled");auto n=static_cast<std::size_t>(std::min<std::uint64_t>(silence,block.size()));writer.write(std::span(block).first(n));silence-=n;}
     writer.finish();result.transmit_fraction=1;result.transmitting=false;
-    result.status=silence_samples?"Fast waveform saved with observed-silence tail":
+    result.status=silence_samples?"Fast waveform saved with quiet tail for receiver scoring":
         "Fast waveform saved with active terminal";
     result.elapsed_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();return result;
 }
 }
 Snapshot transmit_wave(const Settings& s,const std::filesystem::path& source,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
     check_settings(s);
+    if(!s.key&&!s.amateur_key)throw Error("Fast file transfer requires encryption or an AMATEUR signing keyfile");
+    if(s.amateur_key&&!s.amateur_key->can_sign())throw Error("Fast file transmission requires the signing half of the selected AMATEUR keyfile");
     if(!std::filesystem::is_regular_file(source))throw Error("Fast source must be a readable regular file");
     if(std::filesystem::file_size(source)>s.quota_bytes)throw Error("Fast source exceeds local quota");
     return transmit_source_wave(s,prepare_xz_attachment(file_source(source),attachment::filename_from_path(source),s.quota_bytes,stop),wave,std::move(progress),stop);
 }
 Snapshot transmit_text_wave(const Settings& s,const std::string& text,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
     check_settings(s);
+    if(s.amateur_key&&!s.amateur_key->can_sign())throw Error("Fast transmission requires the signing half of the selected AMATEUR keyfile");
     if(text.size()>text_byte_limit||text.size()>s.quota_bytes)throw Error("Fast text exceeds the local 32768-byte limit");
+    if(!s.key&&!s.amateur_key&&
+       attachment::inspect({reinterpret_cast<const std::uint8_t*>(text.data()),text.size()}).prefix_bytes)
+        throw Error("Fast attachment text requires encryption or an AMATEUR signing keyfile");
     return transmit_source_wave(s,prepare_xz_source(byte_source(Bytes(text.begin(),text.end())),s.quota_bytes,stop),wave,std::move(progress),stop);
 }
 Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
@@ -168,7 +177,7 @@ Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave
     if(s.profile.modulation!=ModulationFamily::fsk)s.profile.sample_rate=input.rate;
     check_settings(s);
     if(s.simulation&&!s.receiver_assumptions)s.receiver_assumptions=channel_assumptions(*s.simulation);
-    StreamDecoder codec(s.profile,s.key,s.quota_bytes,SourceEncoding::xz);
+    StreamDecoder codec(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key);
     Receiver modem(s.profile,[&](std::span<const float> bits,bool feedback){
         return codec.push_interval(bits,feedback);},{},{},stop,s.receiver_assumptions);
     Snapshot result;result.listening=true;result.encrypted=s.key.has_value();std::array<float,4096> block{};std::uint64_t samples=0;

@@ -41,29 +41,17 @@ add_executable(test_fast_fsk_waveform_contract
 target_include_directories(test_fast_fsk_waveform_contract PRIVATE src)
 target_link_libraries(test_fast_fsk_waveform_contract PRIVATE datapump_fast datapump)
 add_test(NAME fast_fsk_waveform_contract COMMAND test_fast_fsk_waveform_contract)
-foreach(component active_waveform active_word active_data active_acquisition active_servo
-                   active_stream active_terminal_probe active_binary_transition active_quaternary_transition)
+foreach(component active_waveform active_word active_data active_acquisition active_servo active_stream)
   add_executable(test_fast_fsk_${component}_contract tests/test_fast_fsk_${component}_contract.cpp)
   target_include_directories(test_fast_fsk_${component}_contract PRIVATE src)
   target_link_libraries(test_fast_fsk_${component}_contract PRIVATE datapump_fast datapump)
   add_test(NAME fast_fsk_${component}_contract COMMAND test_fast_fsk_${component}_contract)
 endforeach()
-add_executable(test_fast_fsk_acquisition_prefix_contract
-  tests/test_fast_fsk_acquisition_prefix_contract.cpp)
-target_include_directories(test_fast_fsk_acquisition_prefix_contract PRIVATE src)
-target_link_libraries(test_fast_fsk_acquisition_prefix_contract PRIVATE datapump_fast datapump)
-add_test(NAME fast_fsk_acquisition_prefix_contract COMMAND test_fast_fsk_acquisition_prefix_contract)
-set_tests_properties(fast_fsk_acquisition_prefix_contract PROPERTIES TIMEOUT 120)
 add_executable(test_fast_fsk_timing_word_contract
   tests/test_fast_fsk_timing_word_contract.cpp)
 target_include_directories(test_fast_fsk_timing_word_contract PRIVATE src)
 target_link_libraries(test_fast_fsk_timing_word_contract PRIVATE datapump_fast datapump)
 add_test(NAME fast_fsk_timing_word_contract COMMAND test_fast_fsk_timing_word_contract)
-add_executable(test_fast_fsk_energy_prefix
-  tests/test_fast_fsk_energy_prefix.cpp)
-target_include_directories(test_fast_fsk_energy_prefix PRIVATE include src)
-target_link_libraries(test_fast_fsk_energy_prefix PRIVATE Threads::Threads)
-add_test(NAME fast_fsk_energy_prefix COMMAND test_fast_fsk_energy_prefix)
 add_executable(test_fast_resampler_halo
   tests/test_fast_resampler_halo.cpp)
 target_link_libraries(test_fast_resampler_halo PRIVATE datapump)
@@ -72,6 +60,11 @@ add_executable(test_fast_fsk_modem_contract
   tests/test_fast_fsk_modem_contract.cpp)
 target_include_directories(test_fast_fsk_modem_contract PRIVATE src)
 target_link_libraries(test_fast_fsk_modem_contract PRIVATE datapump_fast datapump)
+add_test(NAME fast_fsk_wired_constellation_4
+  COMMAND test_fast_fsk_modem_contract --wired-reference --case=0 --native-rate=48000 --clock-ppm=75 --snr-db=22)
+add_test(NAME fast_fsk_wired_constellation_2
+  COMMAND test_fast_fsk_modem_contract --wired-reference --case=1 --native-rate=44100 --clock-ppm=-75 --snr-db=22)
+set_tests_properties(fast_fsk_wired_constellation_4 fast_fsk_wired_constellation_2 PROPERTIES TIMEOUT 30)
 foreach(fsk_case RANGE 0 1)
   add_test(NAME fast_fsk_clean_${fsk_case}
     COMMAND test_fast_fsk_modem_contract --case=${fsk_case} --tail=zero)
@@ -122,8 +115,8 @@ add_test(NAME fast_fsk_acoustic_short_terminal_overlap_negative_clock_2
 add_test(NAME fast_fsk_acoustic_short_terminal_overlap_positive_clock_2
   COMMAND test_fast_fsk_modem_contract --case=1 --acoustic-path=short-terminal-overlap
     --native-rate=48000 --clock-ppm=360)
-add_test(NAME fast_fsk_acoustic_short_late_reflection_2
-  COMMAND test_fast_fsk_modem_contract --case=1 --acoustic-path=short-late-reflection
+add_test(NAME fast_fsk_acoustic_short_excessive_delay_withholding_2
+  COMMAND test_fast_fsk_modem_contract --case=1 --acoustic-path=short-excessive-delay-withholding
     --native-rate=48000 --clock-ppm=75 --snr-db=26)
 add_test(NAME fast_fsk_acoustic_short_late_reflection_4
   COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-late-reflection
@@ -216,7 +209,7 @@ set_tests_properties(fast_fsk_acoustic_weak_echo_4 fast_fsk_acoustic_weak_echo_2
   fast_fsk_acoustic_short_direct_reference fast_fsk_acoustic_short_direct_reference_2
   fast_fsk_acoustic_short_near_symbol_echo_2 fast_fsk_acoustic_short_near_symbol_echo_positive_clock_2
   fast_fsk_acoustic_short_terminal_overlap_negative_clock_2 fast_fsk_acoustic_short_terminal_overlap_positive_clock_2
-  fast_fsk_acoustic_short_late_reflection_2 fast_fsk_acoustic_short_late_reflection_4
+  fast_fsk_acoustic_short_excessive_delay_withholding_2 fast_fsk_acoustic_short_late_reflection_4
   fast_fsk_acoustic_short_late_reflection_holdout_4
   fast_fsk_acoustic_short_late_reflection_overlap_4
   fast_fsk_acoustic_short_interior_dropout_4
@@ -240,17 +233,18 @@ target_include_directories(test_fast_fsk_codec_contract PRIVATE src)
 target_link_libraries(test_fast_fsk_codec_contract PRIVATE datapump_fast datapump)
 add_test(NAME fast_fsk_codec_contract COMMAND test_fast_fsk_codec_contract)
 add_test(NAME fast_fsk_binary_codec_contract COMMAND test_fast_fsk_codec_contract --mode=1)
-set_tests_properties(fast_fsk_codec_contract fast_fsk_binary_codec_contract PROPERTIES TIMEOUT 190)
+add_test(NAME fast_fsk_radio_diffuse_4 COMMAND test_fast_fsk_codec_contract --channel=ssb --mode=0
+  --seed=122075 --delay-ms=1 --doppler-hz=.5 --snr-2500-db=21.8227123 --encrypted=keyed)
+add_test(NAME fast_fsk_radio_diffuse_2 COMMAND test_fast_fsk_codec_contract --channel=ssb --mode=1
+  --seed=382687 --delay-ms=1 --doppler-hz=.5 --snr-2500-db=21.8227123 --encrypted=keyed --omit-terminal-control)
+add_test(NAME fast_fsk_fm_diffuse_2 COMMAND test_fast_fsk_codec_contract --channel=fm --mode=1
+  --seed=382687 --delay-ms=2 --doppler-hz=1 --snr-2500-db=21.8227123 --encrypted=keyed)
+set_tests_properties(fast_fsk_codec_contract fast_fsk_binary_codec_contract
+  fast_fsk_radio_diffuse_4 fast_fsk_radio_diffuse_2 fast_fsk_fm_diffuse_2 PROPERTIES TIMEOUT 190)
 add_executable(test_fast_fsk_wave_format_contract
   tests/test_fast_fsk_wave_format_contract.cpp)
 target_link_libraries(test_fast_fsk_wave_format_contract PRIVATE datapump_fast datapump)
 add_test(NAME fast_fsk_wave_format_contract COMMAND test_fast_fsk_wave_format_contract)
-add_executable(test_fast_fsk_timing_contract
-  tests/test_fast_fsk_timing_contract.cpp)
-target_include_directories(test_fast_fsk_timing_contract PRIVATE src)
-target_link_libraries(test_fast_fsk_timing_contract PRIVATE datapump_fast datapump)
-add_test(NAME fast_fsk_timing_contract COMMAND test_fast_fsk_timing_contract)
-set_tests_properties(fast_fsk_timing_contract PROPERTIES TIMEOUT 60)
 add_executable(test_fast_coherent_quiet_contract
   tests/test_fast_coherent_quiet_contract.cpp)
 target_include_directories(test_fast_coherent_quiet_contract PRIVATE src)

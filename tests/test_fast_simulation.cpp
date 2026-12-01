@@ -221,8 +221,8 @@ void fsk_terminal_data_endpoint(const FskMode& mode) {
             report.sample_clock_error_ppm != 0,
             "Fast channel lost the modeled acoustic FSK source or its propagation tail");
     const auto terminal_end = report.output_samples - quiet_samples;
-    require(quiet_samples == 0 && !report.quiet_start_sample,
-            "Fast active FSK channel appended a quiet interval after terminal audio");
+    require(quiet_samples >= 6ULL * p.sample_rate && report.quiet_start_sample == terminal_end,
+            "Fast active FSK channel omitted scored quiet after terminal audio");
     require(report.data_end_sample && *report.data_end_sample < terminal_end &&
             simulation_completion_guard_sample(p, report) == report.data_end_sample,
             "Fast channel confused final DATA support with the end of terminal audio");
@@ -534,7 +534,10 @@ void ssb_common_first_marker() {
     effects.noise_dbm_hz=-173.8;
     effects.path_loss_db=30.-*effects.noise_dbm_hz-20.-10.*std::log10(2400.);
     const auto assumptions=channel_assumptions(effects);
-    const auto p=resolve_snr_preset(Channel::ssb,20.,assumptions).profile;
+    auto p=resolve_snr_preset(Channel::ssb,20.,assumptions).profile;
+    // This counterexample uses four timing pieces and twelve independent
+    // verification pieces in the supported extended marker.
+    p.frame_marker=FrameMarker::unique;
     require(p.symbol_rate==175.&&p.constellation==4U,"HF Common marker fixture lost its tracked geometry");
     const fast::detail::SingleCarrierSchedule schedule(p);
     const auto training=preamble_symbols(p);

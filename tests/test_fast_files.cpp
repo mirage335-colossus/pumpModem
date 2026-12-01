@@ -48,7 +48,8 @@ void test_files() {
     });
     if(!rx.complete)throw std::runtime_error("S16 WAV loopback incomplete: "+rx.status);
     check(rx.physical_complete && rx.file && Bytes(rx.file->bytes().begin(),rx.file->bytes().end())==content && rx_progress,"streamed S16 WAV exact roundtrip");
-    check(rx.file->is_attachment()&&rx.file->filename()=="source.bin"&&rx.source_bytes==content.size(),"File envelope metadata or original byte count changed");
+    check(rx.file->is_attachment()&&rx.file->authenticated()&&rx.file->filename()=="source.bin"&&
+          rx.source_bytes==content.size(),"Authenticated file envelope metadata or original byte count changed");
     rx.file->save(destination);check(std::filesystem::file_size(destination)==content.size(),"explicit save source size");
     rejects([&]{rx.file->save(destination);},"save must exclusively create destination");
     rejects([&]{transmit_wave(settings,source,wave);},"WAV generation must exclusively create destination");
@@ -100,9 +101,15 @@ void text_wave_roundtrips() {
         });
         check(rx.complete && rx.physical_complete && rx.file && Bytes(rx.file->bytes().begin(),rx.file->bytes().end())==expected,
               "text S16 WAV preserves UTF-8, newline and embedded zero bytes");
-        check(!rx.file->is_attachment()&&rx.file->filename().empty(),"Ordinary text acquired an attachment envelope");
+        check(!rx.file->is_attachment()&&rx.file->filename().empty()&&rx.file->authenticated()==encrypted,
+              "Text authentication or attachment envelope changed");
         check(rx.encrypted==encrypted && rx.authenticated==encrypted,
               "public text never claims authentication");
+        if(!encrypted) {
+            check(rx.file->clipboard_allowed(),"short public text should remain eligible for bounded clipboard use");
+            rejects([&]{rx.file->save(directory.path/(prefix+std::string("-public-save.txt")));},
+                    "public text must never be exported through file save");
+        }
         check(encrypted?(rx.authenticated_groups>0 && rx.checksum_groups==0):
                         (rx.authenticated_groups==0 && rx.checksum_groups>0),
               "public checksum counts remain distinct from authenticated groups");
@@ -113,12 +120,17 @@ void text_wave_roundtrips() {
               "opposite locally selected encryption mode must fail without fallback");
         const auto source=directory.path/(std::string(prefix)+"-source.bin");write(source,expected);
         const auto file_wave=directory.path/(std::string(prefix)+"-file.wav");
-        transmit_wave(settings,source,file_wave);
-        const auto file_rx=receive_wave(settings,file_wave);
-        check(file_rx.complete && file_rx.file && Bytes(file_rx.file->bytes().begin(),file_rx.file->bytes().end())==expected,
-              "file payload differs from equivalent text bytes");
-        check(file_rx.file->is_attachment()&&file_rx.file->filename()==std::string(prefix)+"-source.bin"&&file_rx.source_bytes==expected.size(),
-              "File transfer did not retain its exact filename metadata");
+        if(encrypted) {
+            transmit_wave(settings,source,file_wave);
+            const auto file_rx=receive_wave(settings,file_wave);
+            check(file_rx.complete && file_rx.file && Bytes(file_rx.file->bytes().begin(),file_rx.file->bytes().end())==expected,
+                  "file payload differs from equivalent text bytes");
+            check(file_rx.file->is_attachment()&&file_rx.file->filename()==std::string(prefix)+"-source.bin"&&file_rx.source_bytes==expected.size(),
+                  "File transfer did not retain its exact filename metadata");
+        } else {
+            rejects([&]{transmit_wave(settings,source,file_wave);},"public zero-key mode must reject file TX");
+            check(!std::filesystem::exists(file_wave),"public file TX rejected before creating waveform");
+        }
         const auto empty_wave=directory.path/(std::string(prefix)+"-empty.wav");
         transmit_text_wave(settings,"",empty_wave);
         const auto empty=receive_wave(settings,empty_wave);
@@ -127,11 +139,13 @@ void text_wave_roundtrips() {
         check(!empty.file->is_attachment(),"Empty text became an attachment");
         const auto empty_source=directory.path/(std::string(prefix)+"-empty.bin");write(empty_source,{});
         const auto empty_file_wave=directory.path/(std::string(prefix)+"-empty-file.wav");
-        transmit_wave(settings,empty_source,empty_file_wave);
-        const auto empty_file=receive_wave(settings,empty_file_wave);
-        check(empty_file.complete&&empty_file.file&&empty_file.file->is_attachment()&&empty_file.file->size()==0&&
-              empty_file.source_bytes==0&&empty_file.file->filename()==std::string(prefix)+"-empty.bin",
-              "Empty attachment lost type, name or exact empty content");
+        if(encrypted) {
+            transmit_wave(settings,empty_source,empty_file_wave);
+            const auto empty_file=receive_wave(settings,empty_file_wave);
+            check(empty_file.complete&&empty_file.file&&empty_file.file->is_attachment()&&empty_file.file->size()==0&&
+                  empty_file.source_bytes==0&&empty_file.file->filename()==std::string(prefix)+"-empty.bin",
+                  "Empty attachment lost type, name or exact empty content");
+        } else rejects([&]{transmit_wave(settings,empty_source,empty_file_wave);},"public zero-key mode must reject empty files");
         const auto oversize_wave=directory.path/(std::string(prefix)+"-oversize.wav");
         rejects([&]{transmit_text_wave(settings,std::string(text_byte_limit+1,'x'),oversize_wave);},
                 "text local size limit rejected");
@@ -165,11 +179,12 @@ void acoustic_wave_tail() {
     const auto source=directory.path/"acoustic-source.bin";write(source,content);
     for(const auto [fft,prefix]:{std::pair{16384U,4096U},std::pair{32768U,32768U}}) {
         Settings settings;settings.profile=capacity_profile(Channel::acoustic);
+        settings.key=fast_test::key(Bytes(32,4));
         settings.profile.ofdm_fft_size=fft;settings.profile.ofdm_prefix_samples=prefix;
         settings.profile.constellation=64;settings.profile.interleave_depth=1;
         const auto wave=directory.path/(std::to_string(fft)+".wav");
         const auto prepared=prepare_xz_attachment(byte_source(content),attachment::filename_from_path(source));
-        const auto estimate=estimate_transmission(settings.profile,false,prepared.encoded.size());
+        const auto estimate=estimate_transmission(settings.profile,true,prepared.encoded.size());
         transmit_wave(settings,source,wave);
         check(std::filesystem::file_size(wave)==44+2*estimate.samples,"OFDM WAV duration differs from exact estimate");
         const auto received=receive_wave(settings,wave);

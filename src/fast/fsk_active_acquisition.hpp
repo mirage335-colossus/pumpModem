@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fsk_active_geometry.hpp"
+
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -20,7 +22,7 @@ class FskAnalysisStream {
 public:
     using Observe=std::function<bool(std::uint64_t,std::complex<double>)>;
 
-    explicit FskAnalysisStream(unsigned sample_rate);
+    explicit FskAnalysisStream(unsigned sample_rate,double center_hz=acoustic_center_hz);
     std::size_t consume(std::span<const float>,const Observe&,std::stop_token={});
     std::uint64_t raw_samples_consumed() const noexcept {return raw_count_;}
     std::uint64_t baseband_count() const noexcept {return ticks_;}
@@ -28,6 +30,7 @@ public:
 private:
     std::uint64_t next_boundary() const;
     unsigned rate_;
+    double center_hz_;
     std::uint64_t raw_count_=0,ticks_=0,boundary_=0,previous_boundary_=0;
     std::complex<double> mixer_{1.},mixer_step_{},sum_{};
 };
@@ -41,6 +44,10 @@ struct AcquisitionConfig {
     // Additional known preamble slots after the first full public word.
     // The receiver still references the first word's emitted epoch.
     unsigned following_symbols=0;
+    double center_hz=acoustic_center_hz;
+    // Radio nomination can tolerate unclassified apertures from diffuse
+    // fades. Native startup confirmation still checks independent tones.
+    bool binary_settling_with_gaps=false;
 };
 
 // Positive lowest-tone settling observation before the opening word. This
@@ -127,6 +134,7 @@ struct PositivePilotConfig {
     // Absolute admission center expressed in the analysis grid's coordinates.
     double carrier_search_center_hz=0.;
     unsigned tone_count=4;
+    double center_hz=acoustic_center_hz;
 };
 
 struct PositivePilotProposal {

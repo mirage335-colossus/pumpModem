@@ -52,6 +52,7 @@ std::vector<float> startup_pcm(std::uint32_t rate,std::size_t additional=0,unsig
 bool sampled_public_word(const AcquisitionCandidate& candidate,unsigned tone_count=4) {
     constexpr auto length=3*slot/4;
     constexpr auto inset=(slot-length)/2;
+    const auto tones=public_word_for(tone_count);
     const auto expected=[&](std::uint64_t at,unsigned symbol,double frequency) {
         const auto index=at-candidate.first_support_tick+symbol*slot+inset;
         if(index>candidate.support.size()||candidate.support.size()-index<length)
@@ -67,8 +68,7 @@ bool sampled_public_word(const AcquisitionCandidate& candidate,unsigned tone_cou
         }
         auto raw=0.;
         for(auto sample:samples)raw+=std::norm(sample);
-        const auto expected_tone=tone_count==2?public_word[symbol]>>1:public_word[symbol];
-        return std::array{powers[expected_tone],*std::ranges::max_element(powers),raw};
+        return std::array{powers[tones[symbol]],*std::ranges::max_element(powers),raw};
     };
     constexpr unsigned held_out=3;
     double best=0.;
@@ -214,9 +214,9 @@ void reject_nonwords(unsigned tone_count=4) {
     }
 }
 
-void binary_opening_distance() {
+void opening_distance(std::size_t mode,unsigned required) {
     auto p=profile(Channel::acoustic_short);
-    apply_fsk_mode(p,"2-62.5spacing_31.25rate-FSK");
+    apply_fsk_mode(p,fsk_modes()[mode].id);
     const fsk::Schedule schedule(p);
     constexpr auto count=static_cast<int>(fsk::Schedule::preamble_symbols());
     const auto tone=[&](int symbol) {
@@ -231,7 +231,7 @@ void binary_opening_distance() {
         for(int i=0;i<count;++i)difference+=tone(i)!=tone(i+shift);
         minimum=std::min(minimum,difference);
     }
-    check(minimum>=8,"Binary opening has an ambiguous shifted overlap with the public startup");
+    check(minimum>=required,"FSK opening has an ambiguous shifted overlap with the public startup");
 }
 
 void binary_opening_with_echo(std::uint32_t capture_rate,double ppm,bool added_noise) {
@@ -291,7 +291,7 @@ void binary_opening_rejects_continuing_data() {
         std::ranges::fill(bits,0);
         // Put the last 16 opening tones immediately before a real public
         // word. The adjacent two pilot tones make this a 16/18 match.
-        std::ranges::copy(std::span(fsk::binary_opening_tones).last(fsk::data_per_group),
+        std::ranges::copy(std::span(fsk::active_opening_word(2)).last(fsk::data_per_group),
             bits.begin()+mimicking_group*fsk::data_per_group);
         return true;
     });
@@ -312,7 +312,7 @@ void ordinary_four_tone_data_does_not_acquire() {
     auto p=profile(Channel::acoustic_short);
     apply_fsk_mode(p,fsk_modes().front().id);
     const fsk::Schedule schedule(p);
-    constexpr std::array<unsigned,16> opening_lookalike{0,3,0,3,1,2,1,2,3,0,2,1,2,0,3,1};
+    const auto opening_lookalike=std::span(fsk::active_opening_word(4)).last(fsk::data_per_group);
     auto sent_intervals=0U;
     fsk::Transmitter source(p,[&](std::span<std::uint8_t> bits) {
         if(sent_intervals++)return false;
@@ -538,7 +538,8 @@ int main() try {
     recurring_positive(48000,48000,75.,84.);
     receive_start(48000,48000,.1621,19.271,-75.,.015,0.,0.,false,2);
     recurring_positive(44100,48000,75.,28.,2);
-    binary_opening_distance();
+    opening_distance(0,10);
+    opening_distance(1,8);
     binary_opening_with_echo(44100,-360.,true);
     binary_opening_with_echo(48000,360.,true);
     binary_opening_with_echo(44100,-360.,false);

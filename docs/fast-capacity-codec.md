@@ -1,36 +1,71 @@
 # Fast capacity codec and wire-profile revisions
 
+## Current source protection and marker rules
+
+The selected line code operates on FEC output after interleaving and AES
+masking. `Auto` selects `Arbitrary`, the native final-symbol constraint. Every
+complete DATA block starts with a label, its exact duplicate, and a reflected
+label. This bounds unchanged-symbol runs and reserves a repeat within the DATA
+calendar. The mapper uses blocks of at most 16 labels for ordinary QAM and OFDM,
+or at most 48 for FSK and the short bootstrap with frequent pilots. It resolves
+the constraint in the transmitted label alphabet. Differential encoding uses
+adjacent pairs with bounded state, adapting all label bits for FSK and only the
+two Gray sign bits for QAM. The receive metrics remain soft at this stage.
+
+The explicit modes add 8b/10b, EFM or EFMPlus before the same final-symbol
+constraint. The 8b/10b encoder starts each interval at negative disparity. EFM
+uses the ECMA-130 byte mapping and merging bits. EFMPlus uses the ECMA-267 main
+state table and a fixed lookahead word per interval. Fast applies neither the
+optical framing format nor the EFMPlus substitution table. Binary run bounds
+alone do not establish the corresponding tone-run bounds after FSK grouping.
+[Widmer and Franaszek, 8b/10b](https://research.ibm.com/publications/transmission-code-for-high-speed-fibre-optic-data-networks),
+[ECMA-130 EFM](https://ecma-international.org/publications-and-standards/standards/ecma-130/),
+[ECMA-267 EFMPlus](https://www.ecma-international.org/wp-content/uploads/ECMA-267_3rd_edition_april_2001.pdf).
+
+The public **AMATEUR zeros** stream is reversible randomization with public
+material. It adds no secrecy. AMATEUR authentication appends one 64-byte
+Ed25519 signature over a domain-separated digest of the complete original
+encoded source and its fixed local context. Private Fast appends a 32-byte
+complete-source HMAC-SHA256 within its encrypted stream. Verification occurs after scored
+physical completion and before decompression or attachment processing. A
+trusted receiver key is selected locally. Unauthenticated public text may be
+copied externally only when its original decoded content is at most 128 bytes;
+received files always require authentication before save. See the
+[security boundaries](security.md#cryptography-and-format-limits).
+
 The cable/acoustic-default capacity format replaces Fast v1's convolutional code, frequent
 integrity groups, and nine-bit source cells. It uses compact bytes, one protected
 source flag per fixed coding cycle, shortened GF(65536) Reed–Solomon, and standard
-64,800-bit DVB-S2/S2X LDPC frames. The classic Fast and Regular transport paths
-retain their existing wire formats. This document specifies coding geometry;
+64,800-bit DVB-S2/S2X LDPC frames. Classic Fast transport and codec
+implementations are retired. Existing captures remain historical evidence and
+require their matching historical revision for reproduction. This document specifies coding geometry;
 actual modem throughput and physical-link reliability require separate tests.
-The capacity cryptographic domains still contain `capacity/v2`; that domain
-name is distinct from the current local waveform contexts: v5 for the revised
-1,944-bit acoustic-short single carrier, v6 for SSB capacity, and v4 for other
-capacity single carriers. Acoustic OFDM retains its v2 context with the
-`/ofdm/v3` suffix; explicit classic Fast retains v1.
+Current public area checks use the `capacity/v2` domain. The private CBC,
+bootstrap credential, area check, and source MAC use separate `capacity/v3`
+domains. Each peer must use
+the same fixed profile and marker settings. Historical profile contexts are
+kept here to identify prior captures and do not provide compatibility
+fallbacks.
 
 Production text and file APIs place an [XZ stream](fast-xz.md) in these
 source slots and decode it only after physical completion. The current 1,944-bit
-short single-carrier family uses the first-source revision below. Other
-capacity families and the classic independent vectors retain their formats.
+short single-carrier family uses the first-source revision below. Historical
+vectors document their original source context only.
 
 All dimensions come from matching local settings. No transmitted length, source
 flag, checksum, or decoded content changes physical framing, allocation, or
 completion. The only completion event remains six seconds of scored physical
 absence. EOF and cancellation do not complete a file.
 
-SSB capacity uses profile context `datapump/fast/v6`, binding a fixed
-256-symbol public marker at every physical interval along with the existing
-sixteen-symbol fine pilot words. Its marker cadence is explicitly one;
+SSB capacity uses profile context `datapump/fast/v6`, binding its selected
+64- or 256-symbol marker at every physical interval and its sixteen-symbol
+fine pilot words. Its marker cadence is explicitly one;
 incompatible manual cadences are rejected. The acquisition fit retains its
 original independent first-64-symbol verification aperture, while the remaining
 public marker supports continuing channel refresh and separately held-out
-observations. This changes the SSB wire format and requires updating both peers;
-it adds no received header or format negotiation. Acoustic, FM and classic
-marker geometry is unchanged.
+observations. This changes the SSB wire format and requires matching peer
+settings. It adds no received header or format negotiation. Other profiles use
+their selected frame marker settings.
 
 ## 64,800-bit cycle geometry
 
@@ -66,17 +101,21 @@ For four LDPC frames:
 
 “Source slots” exclude the one-byte flag. A final cycle uses one additional
 source slot for its mandatory padding delimiter. The encoder emits one bootstrap
-cycle, then `floor(source_bytes / source_slots) + 1` source cycles. An empty file
+cycle, then `floor((source_bytes + authenticator_bytes) / source_slots) + 1`
+source cycles. An empty public stream
 therefore has two cycles, and an exact source-slot boundary has an additional
 empty final source cycle. This costs negligible overhead on a large file while
 making loss of the final cycle detectable.
 The first-source short family instead carries source in its first cycle and
-uses `floor(source_bytes / source_slots) + 1` total cycles.
+uses `floor((source_bytes + authenticator_bytes) / source_slots) + 1` total cycles.
+The authenticator occupies 0, 32 or 64 bytes for public zeros, private Fast,
+or AMATEUR authentication respectively.
 
-Four frames produce 259,200 coded bits. Fixed 2,048-bit modem intervals require
-127 intervals, adding 896 fixed padding bits per cycle. These padding bits are
-whitened along with the rest of the cycle. Physical markers and pilots are
-configured separately by the modem and are not included in these bit counts.
+Four frames produce 259,200 coded bits. The default cable 22-bit alphabet and
+line code admit 1,782 logical bits per 2,048-bit modem interval. They require
+146 intervals with 972 fixed logical padding bits per cycle. These padding
+bits pass through AES-CTR with the rest of the cycle. Physical markers and
+timing words have their own configured schedule.
 
 ## Source and integrity for separate-bootstrap families
 
@@ -84,21 +123,30 @@ The bootstrap RS data area contains a fresh 32-byte salt, a 32-byte SHA-256 or
 keyed bootstrap tag, and fixed zero fill. It uses the same local coding geometry
 as every other cycle. There is no received bootstrap length.
 
-Public source cycles contain one plaintext source area followed by a 32-byte
-SHA-256 digest. The digest binds the v2 domain, complete local wire profile,
-transfer salt, cycle ordinal, and every byte of the source area. A public digest
-checks corruption and continuity; it is not authentication against an attacker.
+Public source cycles contain zero-key-stream-encrypted source bytes followed
+by a 32-byte SHA-256 digest. The public deterministic AES stream is derived
+from the transfer salt and local context. Its bytes are public and reversible,
+so this randomizes the transmitted source but provides no confidentiality. The
+digest binds the v2 domain, complete local wire profile, transfer salt, cycle
+ordinal, and every byte of the source area. It checks channel corruption and
+continuity, not authenticity against an attacker.
 
-Keyed source cycles contain a random 16-byte outer IV, a fixed ciphertext
-area produced by Serpent-256-CBC followed by AES-256-CBC, and a 32-byte
-HMAC-SHA256. The plaintext width is the largest multiple of
-16 fitting after the IV and tag. Remaining RS data bytes are canonical zero
-alignment fill, which the receiver checks. The HMAC covers profile, salt,
-ordinal, IV, and ciphertext. Encrypted keys and tags use
-`DataPump/fast/capacity/v2/serpent-aes-v4/...` domains distinct from classic
-and older encrypted suites. Public checksum domains are unchanged. The Serpent IV is separately derived from the outer
-IV. Keyed and public modes remain matching local choices; encrypted peers must
-both support the cascade, and there is no wire negotiation or automatic fallback.
+Private source cycles contain a random 16-byte outer IV, fixed ciphertext
+produced by Serpent-256-CBC followed by AES-256-CBC, and a 16-byte truncated
+SHA-256 ciphertext check binding the profile, salt, ordinal, IV and ciphertext.
+The format reserves 16 further bytes. Unused bytes and alignment fill are
+canonical zero. The plaintext width is the largest multiple of 16 that fits
+after accounting for the IV, check and reserved bytes. The Serpent IV is
+derived separately from the outer IV. The whole-source MAC covers the original
+encoded source and is encrypted with it. Both peers must select the same
+local security mode and waveform.
+
+AMATEUR authentication appends one 64-byte Ed25519 signature to the complete
+source stream. The signed value is a domain-separated digest of the encoded
+source and binds the profile, transfer salt, source encoding and original byte
+count. The receiver verifies after physical completion and before XZ
+decompression or attachment inspection. A receiver trusts its locally selected
+verification key. The received stream cannot supply its own trust key.
 
 The first plaintext byte is a flag:
 
@@ -127,34 +175,27 @@ no old-format fallback or received format selector.
 Every fixed coding cycle reserves a 32-byte header. The first header is a fresh
 32-byte salt; later headers must be zero. The remaining fixed body contains a
 public source area and SHA-256, or a 16-byte random IV, fixed Serpent/AES CBC
-ciphertext, HMAC-SHA256 and canonical zero alignment fill. First and later
-source widths are identical. The first full group tag protects the salt and
-first source area together; there is no separate empty bootstrap cycle or
-second bootstrap tag. Key derivation retains the capacity cascade with the new
-profile context, separating its keys from the preceding short format.
+ciphertext, and a 16-byte ciphertext check. The first private cycle uses the
+16 reserved bytes for a separate truncated keyed credential check covering
+the salt, profile and encoding. Later cycles require canonical zero in those
+bytes. First and later source widths are identical.
 
-The tag domains are `DataPump/fast/short-source/v1/public/group` and
-`DataPump/fast/short-source/v1/serpent-aes-v4/group`. They append
+The public area check uses `DataPump/fast/short-source/v1/public/group` and appends
 `/source/raw/v1` or `/source/xz/v1`, the complete local profile, salt, an
-eight-byte big-endian source ordinal starting at zero, and the complete
-plaintext area or IV/ciphertext body. Source interpretation is therefore bound
-in every tag. Local source and physical-cycle ordinals both start at zero.
-The first authenticated/checksummed cycle can supply the ordinary validated
-cycle-zero receiver feedback; that receipt cannot complete reception.
+eight-byte big-endian source ordinal starting at zero, and the complete source
+area. Local source and physical-cycle ordinals both start at zero. The first
+checked cycle can supply ordinary cycle-zero receiver feedback. Source
+authentication waits for the complete source and observed quiet.
 
 At rate 2/3 and depth one, 162 information bytes leave 158 systematic bytes
 after outer RS parity. Reserving the header leaves a 126-byte body: keyed mode
 has 64 plaintext bytes, or 63 source positions after its flag; public mode has
 94 plaintext bytes, or 93 source positions. A final area consumes another
-position for its `0x80` delimiter, so a 60-byte encoded source fits the first
-cycle in both modes. This saves one physical interval while preserving the
-2,048-symbol startup, recurring pilots, LDPC code and scored physical absence.
-At the clean default −6 dB short preset, the 60-byte keyed estimate is
-10.4222 seconds including 6.25 seconds of supplied quiet. A native public/keyed
-`fox` fixture (56 encoded XZ bytes) has exercised that one-interval waveform;
-these observations do not qualify every source codeword or channel condition.
+position for its `0x80` delimiter. One cycle can carry up to 62 private bytes
+including the MAC or 92 public bytes including an optional signature. A 60-byte
+encoded source fits one public-zero cycle and requires two private cycles.
 
-This convenience costs bulk source capacity in the short family. The keyed
+This convenience costs bulk source capacity in the short family. The private-key
 rate-2/3 depth-one area decreases from 96 to 64 bytes; the rate-1/2 area decreases
 from 64 to 32 bytes. A larger short transfer can require more cycles. These are
 fixed format costs, not measured receiver sensitivity or throughput results.
@@ -209,18 +250,20 @@ within a single frame could not remove that inter-frame reliability imbalance.
 Earlier undeployed v2 captures require their matching old implementation; current
 captures use this balanced wire revision.
 
-After interval padding, the complete coded cycle is XORed with a deterministic
-public whitening mask. This prevents all-zero source, bootstrap fill, and final
-fill from producing biased dense-QAM points. Whitening provides no secrecy and
-adds no bits. The decoder reverses the corresponding LLR signs before decoding.
-
-The mask uses SplitMix64, with state initialized to
-`0x44504d2f76322f77 + cycle * 0xd1342543de82ef95` modulo 2^64. The bootstrap has
-local cycle number zero. Each word first adds `0x9e3779b97f4a7c15`, applies the
-standard two xor/shift/multiply steps with `0xbf58476d1ce4e5b9` and
-`0x94d049bb133111eb`, then xor-shifts by 31. Bits are consumed least-significant
-first. The cycle number is local bookkeeping, not a transmitted field. Frozen
-independent masks are tested for cycles zero and one.
+After FEC interleaving and fixed interval padding, the cycle passes through
+AES-256-CTR before line coding and differential encoding. Cycle zero uses a
+fixed public bootstrap domain. The protected bootstrap or short source-area
+tag binds the configured profile and security mode. This lets a same-geometry
+receiver reject a wrong key after ordinary FEC convergence. Later cycles derive
+a distinct AES key from the configured root, profile, mode and fresh bootstrap
+salt. The counter uses the physical cycle ordinal in its high 64 bits and the
+AES block index in its low 64 bits. The receiver reverses the line mapping and
+then applies the AES mask to the recovered soft bits before FEC. This layer
+adds no transmitted fields. Private mode protects source bytes with the
+AES/Serpent CBC cascade. The public modes randomize the source bytes and any
+signature with their separate, public salt-derived AES/Serpent stream. The
+historical SplitMix64 masks describe earlier captures.
+[NIST SP 800-38A, counter mode](https://csrc.nist.gov/pubs/sp/800/38/a/final).
 
 ## Recovery limits and resource bounds
 
@@ -235,7 +278,7 @@ LDPC frame.** It cleans up sparse residual errors; LDPC and interleaving must do
 the main recovery. The transport presently sends hard LDPC output to RS without
 claiming posterior-based erasure locations. Its standalone RS implementation is
 also tested for mixed known erasures and unknown errors. Every corrected cycle
-must pass its full digest or HMAC before its opaque source area is retained.
+must pass its area corruption check before its opaque source area is retained.
 
 Diagnostics count LDPC frames, nonconverged frames, total iterations, and changes
 to non-erased systematic hard decisions. These changes are not proof of correct
@@ -244,11 +287,10 @@ A single unrecoverable cycle prevents whole-file completion, but does not stop
 the decoder from verifying and retaining later cycles after a valid bootstrap.
 The failed cycle occupies an explicit invalid source-area slot; later good
 areas retain their original positions. Physical cycle numbering advances even
-when correction or integrity fails, so later whitening masks and digest/HMAC
+when correction or integrity fails, so later AES counter and area check
 ordinals remain correct. This requires the modem to preserve fixed timed
 positions; it does not recover an unknown cycle index or reacquire a lost
-bootstrap. The classic Fast decoder likewise continues and can retain other
-independently protected groups within a partly damaged coding cycle.
+bootstrap.
 
 This continuation behavior changes no transmitted bits. There is no selective
 retransmission protocol or parity spanning different coding cycles. Later good

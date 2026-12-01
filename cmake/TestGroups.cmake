@@ -83,11 +83,13 @@ foreach(_fsk_case RANGE 0 1)
   set(_prerequisites_fast_fsk_stationary_noise_${_fsk_case} test_fast_fsk_modem_contract)
 endforeach()
 set(_prerequisites_fast_fsk_ssb_band_4 test_fast_fsk_modem_contract)
+set(_prerequisites_fast_fsk_wired_constellation_2 test_fast_fsk_modem_contract)
+set(_prerequisites_fast_fsk_wired_constellation_4 test_fast_fsk_modem_contract)
 foreach(_fsk_acoustic_case weak_echo_4 weak_echo_2 weak_echo_10ms broadband_postamble room_4 late_echo_4
     direct_reference short_direct_reference short_direct_reference_2 short_near_symbol_echo_2
     short_near_symbol_echo_positive_clock_2
     short_terminal_overlap_negative_clock_2 short_terminal_overlap_positive_clock_2
-    short_late_reflection_2 short_late_reflection_4 short_late_reflection_holdout_4 short_late_reflection_overlap_4
+    short_excessive_delay_withholding_2 short_late_reflection_4 short_late_reflection_holdout_4 short_late_reflection_overlap_4
     short_interior_dropout_4
     short_live_16ms_echo_4 short_live_16ms_band_4
     short_live_16ms_terminal_fade_4 short_live_16ms_long_terminal_fade_4 short_live_16ms_common_gain_step_4
@@ -102,6 +104,9 @@ foreach(_fsk_acoustic_case weak_echo_4 weak_echo_2 weak_echo_10ms broadband_post
   set(_prerequisites_fast_fsk_acoustic_${_fsk_acoustic_case} test_fast_fsk_modem_contract)
 endforeach()
 set(_prerequisites_fast_fsk_binary_codec_contract test_fast_fsk_codec_contract)
+foreach(_fsk_radio_case radio_diffuse_4 radio_diffuse_2 fm_diffuse_2)
+  set(_prerequisites_fast_fsk_${_fsk_radio_case} test_fast_fsk_codec_contract)
+endforeach()
 foreach(_test IN LISTS _tests)
   get_property(_labels TEST ${_test} PROPERTY LABELS)
   if(_test MATCHES "^fast_" OR _test MATCHES "^gui_fast")

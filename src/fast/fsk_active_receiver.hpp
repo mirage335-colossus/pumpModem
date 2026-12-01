@@ -4,7 +4,7 @@
 
 namespace datapump::fast::fsk::active {
 
-ChannelBounds acoustic_receiver_bounds(const Profile&,const ChannelAssumptions&);
+ChannelBounds active_receiver_bounds(const Profile&,const ChannelAssumptions&);
 
 struct AcousticReceiveProgress {
     std::uint64_t input_ticks{},pilot_attempts{},positive_pilots{},erased_data_groups{};

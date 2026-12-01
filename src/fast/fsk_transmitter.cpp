@@ -1,8 +1,5 @@
 #include "fsk_transmitter.hpp"
 #include "fsk_active_word.hpp"
-#include "fsk_active_terminal_probe.hpp"
-#include "fsk_active_quaternary_transition.hpp"
-#include "fsk_noise_tail_wave.hpp"
 #include "fsk_schedule.hpp"
 #include <algorithm>
 #include <array>
@@ -24,38 +21,38 @@ struct Transmitter::Impl {
     SymbolObserver observer;
     std::array<std::uint8_t,physical_interval_bits> bits{};
     std::uint64_t symbol=0,samples=0,first_tick=0,past_tick=0;
-    std::uint64_t closing_past_symbol=0,terminal_first_symbol=0,terminal_past_symbol=0;
-    std::vector<std::complex<float>> terminal_word;
+    std::uint64_t terminal_first_symbol=0,terminal_past_symbol=0;
     std::size_t interval_ordinal=0,within_interval=0;
     bool have_interval=false,done=false,preamble=true,prepared=false;
-    Schedule::Position position{Schedule::Kind::off,0,0,false,false};
+    Schedule::Position position{Schedule::Kind::settling,0,0,false,false};
     double start_phase=0,omega=0;
+    const double center_phase_step;
+    double center_phase=0.;
     Complex rotation{1,0},step{1,0};
     enum class Output {unset,pcm,analytic};
     Output output=Output::unset;
 
     Impl(Profile p,IntervalReader reader,SymbolObserver callback):
-        profile(p),schedule(profile),source(std::move(reader)),observer(std::move(callback)) {
+        profile(p),schedule(profile),source(std::move(reader)),observer(std::move(callback)),
+        center_phase_step(tau*std::remainder(p.carrier_hz*symbol_period,1.)) {
         if(!source)throw Error("Missing Fast FSK source");
     }
 
     double nominal_boundary_phase() const noexcept {
-        return active::alternates_phase(schedule.tones())?static_cast<double>(symbol%2)*std::numbers::pi:0.;
+        const auto alternating=active::alternates_phase(schedule.tones())?static_cast<double>(symbol%2)*std::numbers::pi:0.;
+        return center_phase+alternating;
     }
 
     bool load_interval() {
         if(!source(bits)) {
-            if(!samples||!schedule.active_training()) {done=true;return false;}
+            if(!samples) {done=true;return false;}
             constexpr auto closing=active::public_word.size();
-            constexpr auto terminal=active_terminal_symbol_count;
-            const auto calibration=active_terminal_calibration_symbols(schedule.tones());
-            if(symbol>std::numeric_limits<std::uint64_t>::max()-closing-calibration-terminal)
+            constexpr auto terminal=active_terminal_tone_symbols;
+            if(symbol>std::numeric_limits<std::uint64_t>::max()-closing-terminal)
                 throw Error("Fast FSK terminal symbol count overflow");
-            closing_past_symbol=symbol+closing;
-            terminal_first_symbol=closing_past_symbol+calibration;
+            terminal_first_symbol=symbol+closing;
             const auto end_symbol=terminal_first_symbol+terminal;
             (void)symbol_tick(profile.sample_rate,end_symbol);
-            terminal_word=terminal_noise_template(profile.sample_rate);
             terminal_past_symbol=end_symbol;
             return true;
         }
@@ -71,17 +68,16 @@ struct Transmitter::Impl {
             throw Error("Fast FSK symbol ordinal overflow");
         first_tick=symbol_tick(profile.sample_rate,symbol);
         past_tick=symbol_tick(profile.sample_rate,symbol+1);
-        if(terminal_past_symbol&&symbol>=terminal_first_symbol) {prepared=true;return true;}
         if(terminal_past_symbol) {
-            if(symbol<closing_past_symbol) {
-                const auto index=static_cast<std::size_t>(symbol-(closing_past_symbol-active::public_word.size()));
+            if(symbol<terminal_first_symbol) {
+                const auto index=static_cast<std::size_t>(symbol-(terminal_first_symbol-active::public_word.size()));
                 position={Schedule::Kind::sync,index,
-                    active::map_public_tone(active::public_word[index],schedule.tones()),false,false};
+                    active::public_word_for(schedule.tones())[index],false,false};
             } else {
-                constexpr auto& word=active::quaternary_closing_word;
-                const auto index=static_cast<std::size_t>(symbol-closing_past_symbol);
-                const auto tone=index<word.size()?word[index]:active_training_tones[index-word.size()];
-                position={Schedule::Kind::sync,index,tone,false,false};
+                const auto index=static_cast<std::size_t>(symbol-terminal_first_symbol);
+                const auto run=static_cast<unsigned>(index/active_terminal_tone_slots);
+                position={Schedule::Kind::sync,index,active_terminal_tone(run,schedule.tones()),
+                    false,symbol+1==terminal_past_symbol};
             }
         } else if(preamble&&symbol<schedule.initial_settling_symbols())
             position=schedule.settling_position(static_cast<std::size_t>(symbol));
@@ -109,26 +105,22 @@ struct Transmitter::Impl {
                 observer({static_cast<float>(2.*tone/(schedule.tones()-1)-1.),0});
             } catch(...) {}
         }
-        const auto frequency=position.kind==Schedule::Kind::settling?
-            schedule.tone_frequency(0):position.kind==Schedule::Kind::off?
-            profile.carrier_hz:schedule.tone_frequency(tone);
+        const auto frequency=schedule.tone_frequency(tone);
         omega=tau*frequency/profile.sample_rate;
-        if(schedule.active_training()) {
-            // At ideal boundaries all tones share the same phase increment.
-            // The ADC sample ceiling charges a common time
-            // offset inside each new symbol, never a label-dependent phase.
-            start_phase=nominal_boundary_phase()+
-                omega*symbol_rounding_samples(profile.sample_rate,symbol);
-        }
+        // At ideal boundaries all tones share the same phase increment.
+        // The ADC sample ceiling charges a common time offset inside each
+        // new symbol, never a label-dependent phase.
+        start_phase=nominal_boundary_phase()+
+            omega*symbol_rounding_samples(profile.sample_rate,symbol);
         rotation=std::polar(1.,start_phase);
         step=std::polar(1.,omega);
         prepared=true;
         return true;
     }
     void advance_symbol() {
-        if(!schedule.active_training())
-            start_phase=std::remainder(start_phase+omega*static_cast<double>(past_tick-first_tick),tau);
+        center_phase=std::remainder(center_phase+center_phase_step,tau);
         ++symbol;
+        if(terminal_past_symbol&&symbol==terminal_past_symbol)done=true;
         if(!preamble&&!terminal_past_symbol) {
             if(++within_interval==schedule.interval_symbols()) {
                 within_interval=0;
@@ -142,27 +134,8 @@ struct Transmitter::Impl {
     }
     Complex next() {
         const auto offset=samples-first_tick;
-        if(terminal_past_symbol&&symbol>=terminal_first_symbol) {
-            const auto broadband=static_cast<Complex>(terminal_word[static_cast<std::size_t>(offset)]*
-                static_cast<float>(profile.amplitude));
-            auto value=active::terminal_probe_broadband_gain*broadband+profile.amplitude*
-                active::terminal_probe_sample(profile.sample_rate,symbol,symbol-terminal_first_symbol,offset,
-                    schedule.tones());
-            const auto fade=ramp_seconds*profile.sample_rate;
-            if(symbol==terminal_first_symbol&&offset<fade) {
-                const auto from_boundary=offset+symbol_rounding_samples(profile.sample_rate,symbol);
-                const auto mix=.5-.5*std::cos(std::numbers::pi*std::min(1.,from_boundary/fade));
-                const auto last_tone=std::polar(1.,nominal_boundary_phase()+omega*from_boundary);
-                value=(1.-mix)*profile.amplitude*last_tone+mix*value;
-            }
-            if(++samples==past_tick) {
-                done=++symbol==terminal_past_symbol;
-                prepared=false;
-            }
-            return value;
-        }
         // Reanchor on fixed symbol-local positions, independently of read()
-        // chunk boundaries. The oscillator also advances through OFF symbols.
+        // chunk boundaries.
         if((offset&255U)==0)rotation=std::polar(1.,start_phase+omega*static_cast<double>(offset));
         const auto envelope=amplitude_envelope(position,offset,past_tick-first_tick,profile.sample_rate);
         const auto value=rotation*(profile.amplitude*envelope);
@@ -200,7 +173,7 @@ std::size_t Transmitter::read_analytic(std::span<std::complex<float>> output) {
 bool Transmitter::finished() const {return impl_->done;}
 std::uint64_t Transmitter::samples_generated() const {return impl_->samples;}
 std::size_t Transmitter::workspace_bytes() const {
-    return sizeof(*this)+sizeof(Impl)+impl_->terminal_word.capacity()*sizeof(std::complex<float>);
+    return sizeof(*this)+sizeof(Impl);
 }
 
 } // namespace datapump::fast::fsk

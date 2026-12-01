@@ -115,6 +115,14 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
 
     const auto marker_floor=(p.acoustic_ofdm||compact_acoustic_framing(p))?6.:13.;
     const auto marker_esn0=marker_esn0_db(p,cn0_db_hz);
+    // Exact zero-spread square-QAM hard-decision result in AWGN with
+    // perfect timing, channel and carrier knowledge. A usable timing/ISI
+    // servo still needs margin above this project admission floor.
+    const auto esn0=std::pow(10.,marker_esn0/10.);
+    const auto axis_correct=1.-(1.-1./std::sqrt(p.constellation))*
+        std::erfc(std::sqrt(1.5*esn0/(p.constellation-1)));
+    if(axis_correct*axis_correct<=.5)
+        throw Error("Fast configured QAM order and baud put ideal coherent symbol decisions below 50% correct");
     const auto marker_margin=64.*std::numeric_limits<double>::epsilon()*
         std::max({1.,std::abs(marker_esn0),marker_floor});
     if(marker_esn0<=marker_floor+marker_margin)
@@ -255,9 +263,9 @@ std::optional<Profile> search_short_acoustic(double expected,double target_secon
                         ++candidate.ofdm_training_blocks;
                 }
                 if(estimate_transmission(candidate,true,0).seconds<10.)continue;
-                // Sixty encoded bytes fit a minimal XZ UTF-8 source in both
-                // public and keyed modes. Framing always comes from this local
-                // profile, never from a transmitted or decoded source length.
+                // Use a 60-byte encoded reference and the private MAC for the
+                // latency estimate. The selected geometry is still a fixed
+                // local profile shared by the security modes.
                 const auto minimum=estimate_transmission(candidate,true,60).seconds;
                 const auto throughput=estimate_transmission(candidate,false,50000000).source_bps;
                 const bool meets_target=minimum<=target_seconds;
@@ -303,13 +311,15 @@ Profile short_acoustic_preset(double expected,bool require_single_carrier) {
         }
     }
     if(!selected.acoustic_ofdm&&small_ldpc_frame(selected.ldpc_frame_bits)&&selected.constellation==4) {
-        // Retain stronger coding when it preserves the small-message allocation.
+        // Preserve the lower-rate clean QPSK option when it carries the default
+        // public text in the same airtime. A private MAC can add one interval,
+        // which is preferable to spending channel margin at this weak preset.
         constexpr auto resilient_rate=CodeRate::two_thirds;
         auto resilient=selected;
         resilient.code_rate=resilient_rate;
         if(code_rate_value(resilient_rate)<code_rate_value(selected.code_rate)&&valid(resilient)&&
-            estimate_transmission(resilient,true,60).intervals==
-            estimate_transmission(selected,true,60).intervals)selected=resilient;
+            estimate_transmission(resilient,false,60).intervals==
+            estimate_transmission(selected,false,60).intervals)selected=resilient;
     }
     return selected;
 }

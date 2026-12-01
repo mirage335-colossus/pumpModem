@@ -48,7 +48,7 @@ unsigned active_tone(const fsk::Schedule& schedule,
 }
 
 void check_waveform(const FskMode& mode,std::uint32_t sample_rate) {
-    auto profile=capacity_profile(Channel::wire);
+    auto profile=capacity_profile(Channel::ssb);
     profile.sample_rate=sample_rate;
     apply_fsk_mode(profile,mode.id);
     const fsk::Schedule schedule(profile);
@@ -57,19 +57,24 @@ void check_waveform(const FskMode& mode,std::uint32_t sample_rate) {
         source.bits[bit]=static_cast<std::uint8_t>((bit*7+bit/3+1)&1U);
     const auto expected_bits=source.bits;
 
-    // Cover all startup symbols and twenty body symbols, including the
-    // first OFF-to-sync and sync-to-data transitions.
-    const auto covered_symbols=fsk::settling_symbols+schedule.preamble_symbols()+20;
+    // Cover startup and two full body groups so the variable read sizes
+    // cross legal opening, training, recurring sync and DATA transitions.
+    const auto settling=schedule.initial_settling_symbols();
+    const auto opening=settling+schedule.preamble_symbols();
+    const auto startup=schedule.startup_symbols();
+    const auto covered_symbols=startup+2*schedule.group_symbols(0);
     const auto covered_samples=fsk::symbol_tick(sample_rate,covered_symbols);
     std::vector<fsk::Schedule::Position> positions;
     positions.reserve(covered_symbols);
     for(std::size_t symbol=0;symbol<covered_symbols;++symbol) {
-        if(symbol<fsk::settling_symbols)
+        if(symbol<settling)
             positions.push_back(schedule.settling_position(symbol));
-        else if(symbol<fsk::settling_symbols+schedule.preamble_symbols())
-            positions.push_back(schedule.preamble_position(symbol-fsk::settling_symbols));
+        else if(symbol<opening)
+            positions.push_back(schedule.preamble_position(symbol-settling));
+        else if(symbol<startup)
+            positions.push_back(schedule.training_position(symbol-opening));
         else
-            positions.push_back(schedule.position(0,symbol-fsk::settling_symbols-schedule.preamble_symbols()));
+            positions.push_back(schedule.position(0,symbol-startup));
     }
 
     fsk::Transmitter analytic(profile,source);
@@ -83,7 +88,7 @@ void check_waveform(const FskMode& mode,std::uint32_t sample_rate) {
     std::size_t chunk_index=0;
     std::complex<float> previous{};
     bool have_previous=false;
-    std::size_t checked_active=0,checked_tone_transitions=0,checked_off=0;
+    std::size_t checked_active=0,checked_tone_transitions=0;
     constexpr double tau=2*std::numbers::pi;
 
     while(sample<covered_samples) {
@@ -102,17 +107,15 @@ void check_waveform(const FskMode& mode,std::uint32_t sample_rate) {
             const auto magnitude=std::abs(value);
             const auto envelope=fsk::amplitude_envelope(position,offset,past-first,sample_rate);
             check(std::abs(magnitude-profile.amplitude*envelope)<2.e-6,
-                  "FSK analytic output disagrees with its bounded ON/OFF envelope");
+                  "FSK analytic output disagrees with its bounded envelope");
             check(pcm_chunk[index]==value.real(),
                   "Fast PCM output is not the real projection of the analytic FSK waveform");
 
-            if(position.kind==fsk::Schedule::Kind::off) {
-                ++checked_off;
-                check(magnitude==0,"FSK OFF symbol emitted nonzero energy");
-            } else if(!position.ramp_up&&!position.ramp_down) {
+            check(position.kind!=fsk::Schedule::Kind::off,"FSK schedule inserted an OFF aperture");
+            if(!position.ramp_up&&!position.ramp_down) {
                 ++checked_active;
                 check(std::abs(magnitude-profile.amplitude)<2.e-6,
-                      "Active FSK symbols do not maintain constant envelope amplitude");
+                      "FSK active symbols do not maintain constant envelope amplitude");
             }
 
             if(have_previous&&std::abs(previous)>0.25F*profile.amplitude&&
@@ -120,16 +123,16 @@ void check_waveform(const FskMode& mode,std::uint32_t sample_rate) {
                 const auto prior_symbol=sample==first?symbol-1:symbol;
                 const auto& prior=positions[prior_symbol];
                 const auto tone=active_tone(schedule,expected_bits,prior);
-                const auto frequency=prior.kind==fsk::Schedule::Kind::off?profile.carrier_hz:
-                    schedule.tone_frequency(tone);
+                auto frequency=schedule.tone_frequency(tone);
+                if(sample==first)
+                    frequency+=(schedule.tone_frequency(active_tone(schedule,expected_bits,position))-
+                        frequency)*fsk::symbol_rounding_samples(sample_rate,symbol);
                 const auto expected=tau*frequency/sample_rate;
                 auto measured=std::arg(value*std::conj(previous));
                 const auto error=std::remainder(measured-expected,tau);
                 check(std::abs(error)<2.e-5,
                       "FSK phase is discontinuous or has the wrong frequency across a symbol boundary");
-                if(sample==first&&prior.kind!=fsk::Schedule::Kind::off&&
-                   position.kind!=fsk::Schedule::Kind::off&&
-                   active_tone(schedule,expected_bits,prior)!=active_tone(schedule,expected_bits,position))
+                if(sample==first&&active_tone(schedule,expected_bits,prior)!=active_tone(schedule,expected_bits,position))
                     ++checked_tone_transitions;
             }
             previous=value;
@@ -138,8 +141,8 @@ void check_waveform(const FskMode& mode,std::uint32_t sample_rate) {
     }
     check(checked_active>static_cast<std::size_t>(sample_rate),
           "FSK waveform check did not cover a sustained active interval");
-    check(checked_off>0&&checked_tone_transitions>0,
-          "FSK waveform check missed OFF and active-tone transitions");
+    check(checked_tone_transitions>0,
+          "FSK waveform check missed transitions between legal tones");
 }
 }
 

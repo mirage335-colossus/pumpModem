@@ -484,8 +484,11 @@ void apply_receptions(Inbox& inbox, Signals& signals, live::Snapshot& snapshot) 
         // the current ASCII policy before any native text or clipboard sees it.
         if(stream!=inbox.items().end() && line.validated) {
             const auto& message=stream->message;
-            if(line.text_message)line.text.assign(message.data.begin(),message.data.begin()+
-                static_cast<std::ptrdiff_t>(std::min<std::size_t>(message.data.size(),4096)));
+            if(line.text_message) {
+                const auto preview_limit=stream->authenticated?4096:unauthenticated_export_limit;
+                line.text.assign(message.data.begin(),message.data.begin()+
+                    static_cast<std::ptrdiff_t>(std::min<std::size_t>(message.data.size(),preview_limit)));
+            }
             else line.text=received_text(message.filename)+" ("+std::to_string(message.data.size())+" bytes)";
         }
         signals.update(std::move(line));

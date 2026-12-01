@@ -5,9 +5,10 @@ coding blocks. In the CLI, use
 `--profile acoustic-short --expected-snr -6`. This is the initial GUI channel
 profile, with a default expected SNR of −6 dB. Its ordinary clean-channel
 single-carrier preset uses QPSK, rate-2/3 QC LDPC, interleave depth one and
-918.030 baud. The current first-source format puts salt and the first protected
-source area in the same coding cycle, so a 60-byte keyed fixture fits one
-physical interval. The first-source integrity accounting is recorded in the
+918.030 baud. The first-source format puts the salt and the first source area
+in the same coding cycle. A 60-byte encoded source fits in one public-zero
+interval and requires two intervals with the current 32-byte private MAC or
+64-byte AMATEUR signature. The first-source integrity accounting is recorded in the
 [source-integrity note](../_ref/algorithms-fastModem/fast-short-source-integrity.md).
 
 ## Current diffuse-channel rule and qualification status
@@ -37,8 +38,9 @@ modes use at least 40 seconds of startup.
 Acoustic 2-FSK and 4-FSK use uninterrupted active training and DATA. Known words
 on either side of each group let the receiver estimate the response of
 earlier symbols and retain delayed evidence. The last public word and a
-signed same-band terminal support physical completion while terminal
-audio is still arriving. [Current waveform](fast-mode.md#current-bounded-operating-policy).
+separate sequence of legal tone runs identify the endpoint. The receiver
+then observes six seconds of scored quiet.
+[Current waveform](fast-mode.md#current-bounded-operating-policy).
 The acoustic FSK options admit stationary delay spread shorter than
 one symbol within the exercised oscillator phase envelope. A declared
 nonzero diffuse Doppler width disables both until the receiver qualifies
@@ -73,11 +75,11 @@ zero-spread −10 dB white/None public-codec intervals pass for four-wide seed
 interval containment. These are additional clean/no-spread cases only.
 At 31.25 symbols/s, the 28 known tones and 16 DATA tones per group give
 2,816 symbols (90.112 s) per 4-FSK interval and 5,632 symbols (180.224 s)
-per 2-FSK interval. A one-interval transmission takes 149.888 or 238.592
-seconds respectively, including lead-in, closing word and 16 seconds of
-active terminal audio. The four-tone duration includes 44 known closing
-calibration symbols. Releasing verified data requires six seconds of
-observed terminal evidence and can finish before playback ends.
+per 2-FSK interval. A one-interval transmission takes 138.624 or 228.736
+seconds respectively, including lead-in, closing pilot and 6.144 seconds
+of terminal tone runs. Releasing verified data requires six consecutive
+seconds of scored physical quiet after the terminal and its support guard.
+WAV and simulation reserve seven seconds of post-waveform samples.
 
 Former throughput, quarantine, anchor and alarm figures below describe
 earlier rates and geometries. Current physical-completion evidence is scoped
@@ -98,7 +100,7 @@ loopback.
 At the clean −6 dB default, QPSK runs at 918.030 baud and an interval has
 1,024 DATA symbols. Even ignoring markers, pilots and filter support, three
 seconds of startup, those DATA symbols and six seconds of scored quiet take
-at least 10.115 seconds. At 48 kHz, a native seeded simulation decoded the
+at least 10.115 seconds. Under the preceding format, a 48 kHz native seeded simulation decoded the
 exact authenticated `fox` message (56 encoded XZ bytes) and recorded physical
 completion at input tick 534,955, or 11.145 seconds. Its transmitted budget
 was 12.037 seconds. The declared band was 17.5 kHz with no spread or oscillator
@@ -206,20 +208,17 @@ remain unresolved.
 
 The QC family uses IEEE 802.11 matrices at rates 1/2, 2/3 and 3/4, with
 fixed zero information coordinates where needed to carry a whole number of
-bytes. It does not implement an IEEE 802.11 PHY. The existing DVB-S2 short
-matrices and terminated K=7 convolutional paths remain supported. All retain
-outer Reed–Solomon correction, complete-cycle SHA-256 or HMAC integrity,
-bootstrap salt and XZ compression. See the [LDPC comparison and independent
+bytes. The DVB-S2 short matrices remain available. Both families use outer
+Reed–Solomon correction, a fixed bootstrap salt, per-area corruption checks,
+XZ compression, and a whole-source tag in authenticated modes. The archived
+comparison includes the retired terminated K=7 convolutional path. See the [LDPC comparison and independent
 fixtures](https://github.com/mirage335-colossus/pumpModem/blob/5b343de5ac5a3e33ac404b796c9ade0ba90d9409/docs/validation-data/fast/short-ldpc-20260922/README.md) for exact geometry,
 error-rate measurements, alternatives and rejected candidates.
 
-Acoustic capacity single carriers use 2,048 public startup symbols and
-sixteen-symbol pilot words. Small LDPC and compact convolutional single carrier retain their
-192-symbol marker: only the first 64 marker symbols fit tracking/equalization;
-the remaining 128 are held out for acquisition verification. Automatic short
-single carrier uses one marker per fixed interval and sixteen pilots per
-32 payload symbols. Earlier sampled tests rejected sparser marker choices;
-the current pilot cadence also supplies more frequent tracking evidence. OFDM
+The single-carrier default sends a legal 64-symbol frame marker every fixed
+interval and 16-symbol timing words every 32 DATA symbols. Its bounded
+startup and held-out marker observations support acquisition and tracking.
+OFDM
 retains independent training verification and tracking pilots. The short OFDM cyclic prefix is
 10.67 ms, compared with the existing acoustic profile's 85.33 ms.
 
@@ -247,8 +246,8 @@ is established at −16 dB.
 
 Received lengths never choose framing, allocation or completion. Release and
 attachment interpretation wait for physical completion. For acoustic FSK,
-verified continuing guards and the active terminal establish absence of DATA
-over at least six seconds. The coherent modes described here score complete
+the legal-tone terminal is checked against continuing group phases and
+followed by at least six scored seconds of quiet. The coherent modes described here score complete
 quiet units and their inverse-interval bounds. EOF and cancellation leave
 reception incomplete. Protected cycles can authenticate before physical
 completion, and missing data retain their positions. Both peers need matching

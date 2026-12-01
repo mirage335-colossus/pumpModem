@@ -392,11 +392,13 @@ void long_intervals() {
     const auto text = text_fixture(257);
     const std::array<std::uint8_t,12> marker_word{
         0xe8,0x1c,0xac,0x57,0x5d,0xff,0x31,0xfa,0xea,0xa0,0xf8,0x40};
+    constexpr std::array<std::uint8_t,64> serpent_root{0x67}, aes_root{0x82};
     for (const auto mode : {FecMode::off,FecMode::rs20,FecMode::rs60}) {
-        // Off uses public exact occupancy cells. RS20 and RS60 exercise both
-        // public compression and addressed keyed source areas respectively.
+        // Off uses public exact occupancy cells. RS20 and RS60 cover public
+        // compression and private authenticated source areas respectively.
+        const bool private_key = mode==FecMode::rs60;
         NativeMessageProfile profile{mode, mode!=FecMode::off, 4096,
-            mode==FecMode::rs60 ? std::optional{Crypto::amateur()} : std::nullopt};
+            private_key ? std::optional{Crypto::from_independent_roots(serpent_root,aes_root)} : std::nullopt};
         const auto draft = prepare_text_message(text, profile);
         check(draft.long_form() && draft.wire_bits()>=2*message_interval_bits &&
               draft.wire_bits()%message_interval_bits==0, "long source did not span fixed intervals");
@@ -424,7 +426,8 @@ void long_intervals() {
         const auto end = physical_end(receiver);
         check(end.state==MessageState::complete && end.decoded_content &&
               end.decoded_content->message.data==text &&
-              end.decoded_content->authenticated==profile.key.has_value(), "long content or authentication changed");
+              end.decoded_content->authenticated==private_key,
+              "long content or authentication changed");
         check(end.long_form && end.observed_bits==bits.size()-(mode==FecMode::off ? 0 : 2) &&
               end.missing_slots==(mode==FecMode::off ? 0 : 2) && end.bit_slots.empty(),
               "long timed observations were lost or retained as a full bit array");
@@ -474,12 +477,12 @@ void long_first_marker_recovery(FecMode mode) {
             const auto local_erasures = rearm_boundary ? std::vector<std::uint64_t>{} :
                 std::vector<std::uint64_t>{0};
             check(done.state == MessageState::complete && done.decoded_content &&
-                  done.decoded_content->authenticated && done.decoded_content->message.data == text &&
+                  !done.decoded_content->authenticated && done.decoded_content->message.data == text &&
                   done.missing_slots == 1 && done.observed_bits == bits.size()-1 &&
                   done.first_marker_erasure_public_slot == first && done.erasure_slot_indices == local_erasures &&
                   done.trailing_quiet_slots == std::vector<std::uint64_t>{first_trailing, first_trailing+1} &&
                   receiver.next_slot_index() == first+bits.size()+2,
-                  "first marker erasure lost authenticated content or changed physical chronology");
+                  "first marker erasure lost public-key content or changed physical chronology");
             check(authenticated_slots.size() == bits.size()/message_interval_bits,
                   "first marker recovery skipped a codeword address");
             for (std::size_t i=0; i<authenticated_slots.size(); ++i)

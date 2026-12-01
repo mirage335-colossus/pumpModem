@@ -6,6 +6,7 @@
 #include "fast/screen.hpp"
 #include "datapump/types.hpp"
 #include "datapump/fast/codec.hpp"
+#include "datapump/fast/amateur_key.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/tuning.hpp"
 #include "fixture_keyfile.hpp"
@@ -14,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -22,6 +24,18 @@ using namespace datapump;
 using namespace datapump::gui;
 namespace {
 void check(bool value,const char* message) {if(!value)throw Error(message);}
+void load_fast_amateur_signer(fast_ui::Controller& controller,const std::filesystem::path& path) {
+    auto signer=fast::AmateurKey::generate();signer.save_signing(path);
+    controller.select(ui::Field::fast_encryption,"amateur_auth");
+    controller.activate(ui::Command::fast_open_key);const auto requests=controller.take_services();
+    check(requests.size()==1,"Fast AMATEUR signer service unavailable");
+    controller.complete_service({requests.front().id,false,path.string(),{}});
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while(!controller.enabled(ui::Command::fast_transmit)&&std::chrono::steady_clock::now()<deadline) {
+        controller.poll();std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(controller.enabled(ui::Command::fast_transmit),"Fast AMATEUR signing key did not load");
+}
 std::size_t qam_catalog_count(const ui::FieldState& field) {
     return std::count_if(field.options.begin(),field.options.end(),[](const auto& option) {
         return !option.id.empty()&&std::all_of(option.id.begin(),option.id.end(),[](unsigned char c){return std::isdigit(c);});
@@ -294,9 +308,16 @@ void fast_simulation_controls() {
           "Cancelling a queued loopback test did not retain its outcome or allow monitoring");
     loopback.edit(F::fast_text,"Console text draft stays here");
     loopback.select(F::fast_source,"file");loopback.edit(F::fast_file,"unopened-source.bin");
+    check(!loopback.enabled(C::fast_transmit)&&
+          loopback.field(F::fast_detail).text.find("selected Console file")!=std::string::npos,
+          "AMATEUR zeros did not block the selected unauthenticated Console file");
+    const auto key_path=std::filesystem::temp_directory_path()/
+        ("datapump-fast-loopback-signer-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".key");
+    struct RemoveSigner {std::filesystem::path path;~RemoveSigner(){std::error_code error;std::filesystem::remove(path,error);}} remove_signer{key_path};
+    load_fast_amateur_signer(loopback,key_path);
     check(loopback.enabled(C::fast_transmit)&&
           loopback.field(F::fast_detail).text.find("selected Console file")!=std::string::npos,
-          "Selected Console file was not presented as the loopback source");
+          "Selected Console file was not presented as the authenticated loopback source");
     loopback.activate(C::fast_transmit);
     check(loopback.field(F::fast_text).text=="Console text draft stays here"&&
           loopback.field(F::fast_file).text=="unopened-source.bin"&&
@@ -421,6 +442,11 @@ void fast_fsk_catalog_ui() {
               fsk_detail.find("31.2500 symbols/s")!=std::string::npos&&
               fsk_detail.find("Public pre-data training: at least 40 s")!=std::string::npos,
             "The selected SSB FSK mode displayed the wrong tone spacing, symbol rate or training duration");
+        supported_snr.select(F::fast_timing_marker,"sync_words");
+        check(supported_snr.field(F::fast_timing_marker).selected=="sync_words"&&
+              supported_snr.field(F::fast_constellation).selected==id,
+            "Radio FSK did not accept explicit constellation sync words");
+        supported_snr.select(F::fast_timing_marker,"auto");
         supported_snr.select(F::fast_constellation,"4");
         const auto detail=supported_snr.field(F::fast_detail).text;
         const auto rate_marker=detail.find(" symbols/s");
@@ -558,6 +584,8 @@ void fast_fsk_loopback_preflight() {
     const auto path=std::filesystem::temp_directory_path()/
         ("datapump-fast-fsk-preflight-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
     struct RemoveFixture {std::filesystem::path path;~RemoveFixture(){std::error_code error;std::filesystem::remove(path,error);}} cleanup{path};
+    auto signer_path=path;signer_path += ".key";
+    struct RemoveSigner {std::filesystem::path path;~RemoveSigner(){std::error_code error;std::filesystem::remove(path,error);}} signer_cleanup{signer_path};
     {
         std::ofstream output(path,std::ios::binary);
         if(!output)throw Error("Could not create local FSK loopback preflight fixture");
@@ -575,6 +603,7 @@ void fast_fsk_loopback_preflight() {
     controller.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
     controller.select(F::fast_source,"file");
     controller.edit(F::fast_file,path.string());
+    load_fast_amateur_signer(controller,signer_path);
     controller.select(F::fast_simulation,"loopback");
     check(controller.enabled(C::fast_transmit),"FSK loopback fixture did not enable its local test action");
     controller.activate(C::fast_transmit);
@@ -610,6 +639,8 @@ void fast_fsk_loopback_preflight() {
     const auto cancel_path=std::filesystem::temp_directory_path()/
         ("datapump-fast-fsk-preflight-cancel-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
     struct RemoveCancelFixture {std::filesystem::path path;~RemoveCancelFixture(){std::error_code error;std::filesystem::remove(path,error);}} cancel_cleanup{cancel_path};
+    auto cancel_signer_path=cancel_path;cancel_signer_path += ".key";
+    struct RemoveCancelSigner {std::filesystem::path path;~RemoveCancelSigner(){std::error_code error;std::filesystem::remove(path,error);}} cancel_signer_cleanup{cancel_signer_path};
     {
         std::ofstream output(cancel_path,std::ios::binary);
         if(!output)throw Error("Could not create Fast FSK preflight cancellation fixture");
@@ -625,6 +656,7 @@ void fast_fsk_loopback_preflight() {
     cancelled.select(F::fast_profile,"wire");
     cancelled.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
     cancelled.select(F::fast_source,"file");cancelled.edit(F::fast_file,cancel_path.string());
+    load_fast_amateur_signer(cancelled,cancel_signer_path);
     cancelled.select(F::fast_simulation,"loopback");cancelled.activate(C::fast_transmit);
     cancelled.poll();
     check(cancelled_acquisitions==0&&cancelled.active()&&
@@ -757,6 +789,7 @@ void message_submit_shortcut() {
         app.field(F::fast_status).text=="Keep disabled draft","Ctrl+Enter bypassed missing-key protection");
     app.toggle(F::fast_encryption,false);app.select(F::fast_source,"file");
     app.edit(F::fast_file,"unopened-shortcut-fixture.bin");
+    check(!app.enabled(C::fast_transmit),"Fast allowed an unauthenticated file transfer");
     const auto hidden=app.field(F::fast_status).text;
     check(app.submit(editor,true,false)&&app.field(F::fast_status).text==hidden,
         "Hidden message editor submitted a file transfer");
@@ -1050,7 +1083,8 @@ void presentation_and_retention() {
         check(tab.visible==(tab.page==ui::Page::console||tab.page==ui::Page::fast_simulation||tab.page==ui::Page::fast_modem),"Fast tabs are not scoped to Console, Sim / live, and developer Modem details");
     app.toggle(F::developer_mode,false);
     for(const auto& tab:app.tab_layout(ui::default_width,ui::default_height))
-        check(tab.visible==(tab.page==ui::Page::console),"Normal Fast view must hide developer testing and modem details");
+        check(tab.visible==(tab.page==ui::Page::console||tab.page==ui::Page::fast_modem),
+            "Normal Fast view must keep operating modem controls while hiding developer testing");
     check(app.page()==ui::Page::console,"Hiding developer pages did not return Fast to Console");
     app.toggle(F::developer_mode,true);
     const auto acoustic=fast::resolve_snr_preset(fast::Channel::acoustic,3).profile;
@@ -1060,7 +1094,18 @@ void presentation_and_retention() {
           profiles[4].label=="Speakers / mic · short"&&
           qam_catalog_count(app.field(F::fast_constellation))==1&&fsk_catalog_count(app.field(F::fast_constellation))==2,
           "Fast channel/constellation selections are incomplete");
-    check(!app.field(F::fast_encryption).checked&&app.enabled(C::fast_listen)&&!app.enabled(C::fast_transmit),"Fast defaults must allow plain reception and require nonempty transmit text");
+    check(!app.field(F::fast_encryption).checked&&app.field(F::fast_encryption).selected=="amateur_zeros"&&
+        app.enabled(C::fast_listen)&&!app.enabled(C::fast_transmit),"Fast defaults must use AMATEUR zeros and require nonempty transmit text");
+    const auto option_enabled=[&](F field,std::string_view id) {
+        const auto& options=app.field(field).options;
+        const auto found=std::find_if(options.begin(),options.end(),[&](const auto& option){return option.id==id;});
+        return found!=options.end()&&found->enabled;
+    };
+    const auto tabs=app.tab_layout(1280,900);
+    const auto modem_tab=std::find_if(tabs.begin(),tabs.end(),[](const auto& tab){return tab.page==ui::Page::fast_modem;});
+    check(!option_enabled(F::fast_pure_ciphertext,"disabled")&&!option_enabled(F::fast_line_code,"none")&&
+        !option_enabled(F::fast_timing_marker,"sync_noise")&&!option_enabled(F::fast_terminator_marker,"noise")&&
+        modem_tab!=tabs.end()&&modem_tab->visible,"Fast exposed prohibited options or hid operating controls from standard users");
     check(!app.field(F::fast_key).enabled&&!app.enabled(C::fast_open_key)&&!app.enabled(C::fast_generate_key),"Plain mode retained active key controls");
     check(app.field(F::fast_source).selected=="text"&&control(F::fast_text).multiline&&control(F::fast_text).byte_limit==fast::text_byte_limit,
           "Fast text composer must be the default and bound UTF-8 input to 32768 bytes");
@@ -1108,6 +1153,7 @@ void presentation_and_retention() {
     check(std::any_of(app.field(F::fast_coding).options.begin(),app.field(F::fast_coding).options.end(),
         [](const auto& option){return option.id=="eight-ninths";}),
         "Short SSB hid standard-frame rates needed for manual normalization");
+    app.select(F::fast_expected_snr,"manual");
     app.select(F::fast_constellation,"4096");app.select(F::fast_coding,"eight-ninths");app.select(F::fast_depth,"8");
     check(app.field(F::fast_detail).text.find("LDPC frame: 64800 bits")!=std::string::npos&&
           app.field(F::fast_constellation).selected=="4096"&&app.field(F::fast_coding).selected=="eight-ninths"&&
@@ -1192,12 +1238,11 @@ void presentation_and_retention() {
     check(app.field(F::fast_constellation).selected==std::to_string(acoustic.constellation)&&app.field(F::fast_depth).selected==std::to_string(acoustic.interleave_depth)&&
         app.field(F::fast_coding).selected=="two-thirds"&&app.field(F::fast_fec).selected=="sparse",
         "Acoustic 3 dB preset defaults were not applied to GUI");
-    // 64-QAM is correctly rejected under the 3 dB numeric assumption. Raise
-    // the admitted expectation before checking independent manual modulation
-    // and stereo routing edits.
-    app.select(F::fast_expected_snr,"10");
-    check(app.field(F::fast_expected_snr).selected=="10",
-        "The acoustic 10 dB preset needed for manual 64-QAM was not admitted");
+    // Raise the declared SNR above the coherent 64-QAM floor before
+    // checking independent manual modulation and stereo routing edits.
+    app.select(F::fast_expected_snr,"16");
+    check(app.field(F::fast_expected_snr).selected=="16",
+        "The acoustic 16 dB preset needed for manual 64-QAM was not admitted");
     app.select(F::fast_constellation,"64");app.toggle(F::fast_mono,false);
     check(app.field(F::fast_constellation).selected=="64"&&!app.field(F::fast_mono).checked,
         "Admitted acoustic 64-QAM and both-speaker output were not independently selectable");
@@ -1218,6 +1263,7 @@ void presentation_and_retention() {
     check(app.field(F::fast_constellation).selected==std::to_string(wire.constellation)&&
         app.field(F::fast_depth).selected==std::to_string(wire.interleave_depth)&&
         app.field(F::fast_fec).selected=="sparse", "Cable 36 dB defaults differ from the resolved modem preset");
+    app.select(F::fast_expected_snr,"manual");
     app.select(F::fast_constellation,"16384");app.select(F::fast_coding,"nine-tenths");app.select(F::fast_depth,"8");
     check(app.field(F::fast_constellation).selected=="16384"&&app.field(F::fast_coding).selected=="nine-tenths"&&
         app.field(F::fast_depth).selected=="8","Capacity QAM/LDPC choices ignored");
@@ -1447,7 +1493,10 @@ void retained_key_and_result_presentation() {
     const auto key=controller.field(F::fast_key).selected,key_label=controller.field(F::fast_key).options.front().label;
     check(key_label=="GUI retained key - "+path.string(),"Fast key option must show its full keyfile path");
     controller.toggle(F::fast_encryption,false);
-    check(controller.enabled(C::fast_listen)&&!controller.field(F::fast_key).enabled&&!controller.enabled(C::fast_generate_key),"Plain mode did not disable retained key controls");
+    check(controller.enabled(C::fast_listen)&&!controller.field(F::fast_key).enabled&&!controller.enabled(C::fast_generate_key),"AMATEUR zeros did not disable the private key controls");
+    controller.select(F::fast_source,"file");
+    controller.edit(F::fast_file,"blocked-unsigned.bin");
+    check(!controller.enabled(C::fast_transmit),"A retained private key permitted a file in AMATEUR zeros mode");
     controller.toggle(F::fast_encryption,true);
     check(controller.enabled(C::fast_listen)&&controller.field(F::fast_key).selected==key&&controller.field(F::fast_key).options.front().label==key_label,"Encryption toggle discarded the loaded key");
     const auto profile=fast::profile(fast::Channel::wire);
@@ -1471,9 +1520,84 @@ void retained_key_and_result_presentation() {
     controller.toggle(F::fast_encryption,false); // Result rendering has no settings dependency.
     check(fast_ui::transfer_stage(snapshot)==stage&&fast_ui::integrity_label(snapshot)==integrity,"Settings relabeled an existing reception");
     snapshot.encrypted=true;snapshot.authenticated=true;snapshot.authenticated_groups=2;snapshot.checksum_groups=0;
-    check(fast_ui::transfer_stage(snapshot)=="RECEIVED · authenticated"&&fast_ui::integrity_label(snapshot).find("2 authenticated groups")!=std::string::npos,
+    check(fast_ui::transfer_stage(snapshot)=="RECEIVED · authenticated"&&fast_ui::integrity_label(snapshot).find("complete source authenticated")!=std::string::npos,
           "Encrypted completion lost its captured authentication result");
     controller.close();
+}
+void amateur_keyfile_gui_permissions() {
+    using F=ui::Field;using C=ui::Command;
+    const auto base=std::filesystem::temp_directory_path()/
+        ("datapump-fast-amateur-gui-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(base);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {std::error_code error;std::filesystem::remove_all(path,error);}
+    } cleanup{base};
+    const auto signing_path=base/"sender.key";
+    const auto verification_path=base/"sender.key.pub";
+    fast_ui::Controller controller([] {return false;});
+    controller.select(F::fast_encryption,"amateur_auth");
+    controller.edit(F::fast_text,"signed text");
+    check(!controller.enabled(C::fast_listen)&&!controller.enabled(C::fast_transmit)&&
+          controller.enabled(C::fast_generate_key),"AMATEUR authentication admitted an absent credential");
+
+    controller.activate(C::fast_generate_key);
+    auto requests=controller.take_services();
+    check(requests.size()==1,"AMATEUR signing-key save service unavailable");
+    controller.complete_service({requests.front().id,false,signing_path.string(),{}});
+    const auto wait_until=[&](auto predicate,const char* message) {
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        while(!predicate()&&std::chrono::steady_clock::now()<deadline) {
+            controller.poll();std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        check(predicate(),message);
+    };
+    wait_until([&]{return controller.enabled(C::fast_transmit);},
+        "Generated AMATEUR signing key did not enable authenticated text transmission");
+    check(std::filesystem::exists(signing_path)&&std::filesystem::exists(verification_path),
+        "AMATEUR key generation did not write both credentials");
+    const auto signing=fast::AmateurKey::load(signing_path);
+    const auto verification=fast::AmateurKey::load(verification_path);
+    check(signing.can_sign()&&!verification.can_sign(),
+        "Generated AMATEUR signing and verification files have the wrong permissions");
+
+    controller.select(F::fast_source,"file");
+    controller.edit(F::fast_file,"selected.bin");
+    check(controller.enabled(C::fast_transmit),"AMATEUR signing key did not permit authenticated file transmission");
+    controller.select(F::fast_encryption,"amateur_zeros");
+    controller.select(F::fast_source,"text");
+    controller.edit(F::fast_text,"public text");
+    check(controller.enabled(C::fast_transmit),"AMATEUR zeros did not permit public text transmission");
+    controller.select(F::fast_source,"file");
+    controller.edit(F::fast_file,"unsigned.bin");
+    check(!controller.enabled(C::fast_transmit),"AMATEUR zeros permitted unauthenticated file transmission");
+
+    controller.select(F::fast_encryption,"amateur_auth");
+    controller.activate(C::fast_open_key);
+    requests=controller.take_services();
+    check(requests.size()==1,"AMATEUR verification-key open service unavailable");
+    controller.complete_service({requests.front().id,false,verification_path.string(),{}});
+    wait_until([&]{return controller.enabled(C::fast_listen);},
+        "AMATEUR verification-only key did not enable receiving");
+    controller.select(F::fast_source,"text");
+    controller.edit(F::fast_text,"must not sign");
+    check(!controller.enabled(C::fast_transmit),
+        "AMATEUR verification-only key was allowed to transmit text");
+    controller.select(F::fast_source,"file");
+    controller.edit(F::fast_file,"must-not-send.bin");
+    check(controller.enabled(C::fast_listen)&&!controller.enabled(C::fast_transmit),
+        "AMATEUR verification-only key did not preserve receive-only operation");
+    controller.close();
+}
+void received_history_preview_boundary() {
+    const Bytes source(200,'x');
+    const auto public_preview=fast_ui::received_signal_preview(source,false,false);
+    const auto authenticated_preview=fast_ui::received_signal_preview(source,true,false);
+    const Bytes exact_boundary(128,'y');
+    check(public_preview==std::string(128,'x')+"…"&&
+          authenticated_preview==std::string(160,'x')+"…"&&
+          fast_ui::received_signal_preview(exact_boundary,false,false)==std::string(128,'y'),
+          "Fast Signals preview exposed more than 128 unauthenticated source bytes");
 }
 void robust_keyfile_menu_label() {
     using F=ui::Field;using C=ui::Command;
@@ -1728,6 +1852,6 @@ void robust_native_settings() {
 }
 }
 int main() {
-    try {audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
+    try {audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

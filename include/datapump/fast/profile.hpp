@@ -6,12 +6,18 @@
 
 namespace datapump::fast {
 inline constexpr std::size_t physical_interval_bits=2048;
+inline constexpr std::size_t text_byte_limit=32768;
 inline constexpr std::size_t capacity_pilot_symbols=16;
 inline constexpr std::size_t ssb_capacity_pilot_symbols=capacity_pilot_symbols;
 inline constexpr std::size_t ssb_capacity_marker_symbols=256;
 enum class Channel { wire, ssb, fm, acoustic, acoustic_short };
 enum class CodeRate { half, three_quarters, seven_eighths, seven_ninths, eight_ninths, nine_tenths, two_thirds };
 enum class ModulationFamily { qam, fsk };
+enum class LineCode { automatic, arbitrary, efm_plus, efm, eight_b_ten_b, none };
+enum class DifferentialEncoding { automatic, enabled, disabled };
+enum class TimingMarker { automatic, sync_words };
+enum class FrameMarker { unique, short_word };
+enum class EndpointMarker { symbols, noise };
 // Public lower bound for native-device FSK filtering. Local profile hints may
 // raise this requirement but can never relax the fixed operating minimum.
 inline constexpr std::uint32_t fsk_public_minimum_hardware_rate=44100;
@@ -53,6 +59,12 @@ struct Profile {
     // Extra settling before the bounded acquisition suffix. Receivers can
     // start partway through startup, so this does not change payload identity.
     bool extended_training=false;
+    LineCode line_code=LineCode::automatic;
+    DifferentialEncoding differential_encoding=DifferentialEncoding::automatic;
+    TimingMarker timing_marker=TimingMarker::automatic;
+    FrameMarker frame_marker=FrameMarker::short_word;
+    EndpointMarker terminator_marker=EndpointMarker::symbols;
+    EndpointMarker preamble_marker=EndpointMarker::symbols;
 };
 struct FskMode {
     std::string_view id;
@@ -68,7 +80,7 @@ Profile profile(Channel channel);
 unsigned minimum_preamble_seconds(const Profile&) noexcept;
 // Bulk-file capacity presets; acoustic uses its independently tested OFDM path,
 // and the IC-7100 profiles use a 300..2700 Hz single-carrier audio waveform.
-// SSB capacity sends its fixed 256-symbol public marker every interval.
+// SSB capacity sends the configured 64- or 256-symbol marker every interval.
 Profile capacity_profile(Channel channel=Channel::wire);
 inline bool ssb_capacity_framing(const Profile& p) {
     return p.modulation==ModulationFamily::qam&&p.channel==Channel::ssb&&p.capacity_mode;

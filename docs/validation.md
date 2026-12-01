@@ -744,7 +744,307 @@ The shorter matched moving case also failed source authentication.
 This leaves OFDM spread disabled pending independent presence evidence
 and a contemporaneous channel estimate.
 
+## Fast line coding and authenticated source
+
+The 64-symbol single-carrier QAM frame and terminal words contain no adjacent
+repeat. The DATA mapper and timing pilot reserve exact duplicate pairs. The
+symbol-calendar test enumerates all supported QAM label widths and integer
+pilot strides, including frame-free interval joins and short-bootstrap
+48-label blocks. Each frame-free 64-symbol window contains a whole duplicate
+pair. This result covers exact transmitted words. Receiver discrimination in
+noise or under a varying channel still requires independent evidence.
+
+The native line-code checks covered the common constraint with differential
+encoding enabled and disabled, ordinary QAM and both FSK alphabets, and
+zero-confidence input. The EFM check covers all 65,536 ordered byte pairs and
+the ECMA-130 merge rule. The EFMPlus table audit covered all 1,024 byte/state
+entries, with zero reverse-key collisions and zero run-limit adjacency
+violations. The official 3rd-edition PDF resolved contradictory web-extracted
+entries. The 8b/10b checks exercise both initial disparities and the run bound.
+[ECMA-130](https://ecma-international.org/publications-and-standards/standards/ecma-130/)
+and [ECMA-267](https://www.ecma-international.org/wp-content/uploads/ECMA-267_3rd_edition_april_2001.pdf).
+
+The local Release build passed the public-zero and Ed25519 keyfile checks,
+including a signed acoustic-short WAV attachment received using a separate
+verification-only keyfile. Tests cover absence withholding, wrong keys,
+signed/unsigned mode mismatch, attachment rejection and the 128/129-byte
+clipboard boundary. A clean same-geometry incorrect private key converges on
+the common bootstrap before rejecting its protected tag without LDPC recovery
+iterations. Whole-source verification precedes XZ and attachment inspection.
+
+Private source areas now pass error checks before retention and carry one
+complete-source MAC. The fixed bootstrap has an independent credential check.
+The native fixtures exercised payload and MAC corruption with recomputed area
+checks, truncation, wrong keys, and verification before XZ. A short private
+transfer can take one more physical interval due to its 32-byte trailer. The
+−6 dB short-QPSK Auto preset keeps its stronger rate-2/3 code at the same
+public transfer duration. The private airtime estimate includes the trailer.
+
+The loaded Ed25519 verifier is checked for canonical encoding and nonzero
+prime-subgroup membership locally. OpenSSL 3.5.9 imported and passed its
+public-key check for the identity point. The application's tests reject
+identity, order-two and mixed-order keys, and verify an RFC 8032 test vector.
+[RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html),
+[Chalkias et al., Taming the Many EdDSAs](https://eprint.iacr.org/2020/1244.pdf).
+
+In OFDM, the first AES reference-cache implementation reused prior cache bytes
+as CTR input. That caused order-dependent startup and terminal references.
+Initializing each cache replacement from zero restored the clock, muted-slot
+and terminal controls. A separate 64-QAM startup-gain fixture had 80,870 wrong
+physical decisions out of 897,024 when the receiver treated reference points
+as unit energy. Using the actual reference energy in gain and noise estimation
+restored exact coded-source reception under that fixture's gain ramp and
+stationary white noise. All eleven OFDM presence checks passed, including a
+missing marker, renewed signal after a marker and six scored quiet seconds.
+These are bounded software/waveform results. Physical devices, independently
+moving diffuse channels and multi-minute whole-file reliability require
+separate evidence.
+
+## Fast constellation FSK termination
+
+The current continuous-symbol FSK waveform sends four native 48-symbol
+tone plateaus after the 28-tone closing pilot. Exhaustive comparison of the
+44 possible ordinary group phases gives at least 14 incompatible known
+tones per plateau in 2-FSK and 20 in 4-FSK. This counting bound applies
+for arbitrary DATA and at integer symbol offsets. The native receiver
+separately checks the supported clock and causal delay family, two or more
+identified terminal tones, and six consecutive seconds of physical quiet.
+Observed legal activity resets quiet credit. The calibration assumes
+stationary paths and bounded common oscillator variation. A white-noise
+reference from startup is tried first. A second model requires Gaussian
+background with covariance operator bounded by twice the mean projected
+residual power per degree of freedom. Its samples come from a disjoint
+slice of the first terminal plateau. Neither model gives unconditional
+absence under changing narrowband interference or deep fades.
+
+Native waveform checks cover both alphabets at 44.1 and 48 kHz. They test
+the exact phase and fixed length of every marker, a two-symbol timing
+family, continuing DATA, omitted marker, a second legal carrier during
+the marker, and a quiet interval split by a single legal tone. The PCM
+WAV regression recovered exact public-zero text from the intact source and
+withheld codec-verified bytes when EOF cut the observed post-marker quiet
+to two seconds. Keyed stream tests recovered both intervals with a
+373-sample echo and completed after observed quiet. The initial
+single-symbol hypothesis cap withheld both clean streams. Carrying the
+unchanged full causal timing family resolved the bound error.
+The native Session mock-provider control passed at 44.1 kHz capture from
+a 48 kHz playback waveform. It observed completion at capture tick
+18,314,342, beyond the final-tone physical bound of 18,310,711 including
+six seconds of quiet. This tests transport, the converter and the
+completion boundary without claiming hardware qualification.
+
+Wired 9.3 kHz FSK uses the same continuous-symbol format through the
+configured carrier. Its phase and no-gap waveform passed for both
+alphabets. The intact 4-FSK WAV recovered exact public-zero text. Native
+no-spread checks at 22 dB with seed 122075 recovered exact keyed DATA
+without erasures at 48 kHz/+75 ppm for 4-FSK and 44.1 kHz/−75 ppm
+for 2-FSK. The respective terminal margins were 72.86× and 72.11×.
+The same wired-profile test at 1.5 kHz with 48 kHz capture, +75 ppm
+and 22 dB recovered exact 4-FSK DATA at 94.07×. This checks the carrier
+parameter separately from HF fading. The continuous-symbol search keeps its 4 Hz carrier bound, so
+the 9.3 kHz default reaches that bound before 1,000 ppm.
+
+The native 4-FSK 44.1 kHz, −360 ppm, 30 ms reflection fixture at 0 dB
+recovered the exact keyed source at a 5.02× terminal margin. The
+matched continuing DATA pulse overlay withheld completion with zero
+quiet credit. A 48 kHz, +450 ppm binary case at the same nominal delay
+and SNR passed at 8.70×. The maintained 48 kHz, +75 ppm, 26 dB 4-FSK
+case with a 123.4 ms weak reflection reached an 83.99× positive
+marker bound. The first implementation withheld because residual signal
+interrupted the beginning of the quiet tail. Restarting the quiet count
+after occupied apertures preserved the six-second requirement and allowed
+exact recovery. The paired recurring overlay still withheld with zero
+credit. A lower-level exploratory 0 dB case with the 123.4 ms path recovered
+its whole source but erased 32 DATA signs, so it did not meet the exact-sign
+criterion used at 26 dB. These point checks do not establish a reception
+probability, live audio performance or a certified path envelope wider than
+the configured 32 ms receiver support.
+
+The acoustic broadband-postamble fixture adds an independently generated
+band-limited noise step after DATA at the direct tone's nominal passband
+RMS. The fixed preamble reference initially withheld. Recalibrating from
+the separate 8,192-sample legal-tone slice restored exact keyed
+completion at a 5.60× positive marker margin. Direct marker controls
+include a noise step, marker overlap, missing marker and interrupted
+quiet. The conditional covariance limit matters if the noise narrows,
+changes again, or contains a stable conflicting carrier.
+
+The preceding SSB/FM receiver depended on observed OFF supports for timing
+and on separate OFF samples for noise. Substituting tones at those positions
+defeated both checks. The early all-tone receiver also assumed a stationary
+response across its full pilot. These failures led to shorter independent
+tone measurements within the current positive-marker calendar.
+
+An isolated native diagnostic used the same 1.5 kHz continuous-symbol
+4-FSK path in 1 ms with seed 122075 at 48 kHz and
+64.4304 dB-Hz C/N₀. The stationary case published 72 timing receipts
+and delivered authenticated text and scored quiet. Bypassing only the
+nonzero-diffuse admission guard for the matched 0.5 Hz condition
+produced two startup candidates, each rejected by the shared causal
+public-word fit. Allowing the independent positive plateaus to verify
+startup without that fit gave 50 timing receipts, zero complete DATA
+intervals and zero terminal credit.
+This result separates carrier portability from independently moving
+path support and identifies both opening/pilot verification and DATA
+support as migration prerequisites.
+
+In matched 1 ms / 0.5 Hz / 22 dB SSB simulations, an oracle-clock diagnostic
+recovered and authenticated data using independent 26, 16 and 8 ms tone
+windows. The raw errors over 2,048 bits were 1, 2 and 8 respectively. The
+matched stationary case had zero errors at each width. The implemented RF
+receiver uses 24 ms local tone projections and a bounded timing search across
+the recurrent positive pilot. The physical endpoint still uses the carried
+timing family, separate positive tone runs, and a subsequent noise-based quiet
+observation. A moving-channel startup or DATA fit alone cannot establish
+completion.
+
+At 22 dB over 2.4 kHz, native 48 kHz SSB cases with 1 ms differential
+delay and 0.5 Hz Gaussian diffuse width recovered exact private
+two-interval sources. The 4-FSK cases used seeds 122075 and 382687. The
+latter included −61.50 ppm actual relative clock. The earlier binary
+receiver rejected seed 382687 before checking the opening word because
+it required continuously classified lower-tone settling. Allowing a
+one-slot interruption still failed. A bounded full-group count of
+positive lower-tone observations and few upper-tone findings restored
+the binary acquisition in the paired test. The independent positive
+opening and four sustained tones still govern acceptance. Binary FM at
+2 ms / 1 Hz and 48 kHz also passed. Comparable 4-FSK and 2-FSK omissions
+and replacements by continuing legal DATA each withheld two checksummed
+intervals with zero quiet credit. A 44.1 kHz binary SSB case with 1 ms /
+0.5 Hz and +30.49 ppm actual clock also completed. These simulated
+points do not establish a population success rate or physical radio
+hardware performance.
+
+The relabeled 28-tone baseline retained the original Walsh design after separate
+AES-selected tone permutations in 2-FSK and 4-FSK. Its exact Gram and
+leverage checks passed. A trial with 32 directly AES-derived tones
+used DPOS ordinal 8, byte 3824 for 4-FSK and DPOS ordinal 7, byte 3248
+for 2-FSK. Each tone had a three-symbol run. For 4-FSK, worst squared
+leverage increased from 0.844 to 1.133 for three slots of memory and
+from 2.450 to 2.591 for four. Binary four-slot leverage improved from
+0.354 to 0.286. The three narrow RF controls recovered their exact
+private sources. The binary SSB test also withheld both checksummed
+intervals after removing the marker and supplying seven seconds of
+observed quiet. The 32-tone binary fixture needed a 460-second audio
+budget for two DATA intervals.
+
+In the matched 44.1 kHz, −360 ppm, 30 ms acoustic echo with gain 0.22,
+0 dB and seed 58391, the intact binary marker completed at 8.59×
+margin with 28 pilot tones and 6.79× with 32. Adding recurring upper-tone
+pulses kept the 28-tone result at zero quiet credit. The 32-tone detector
+accepted the contaminated marker at the same 6.79× margin and then
+completed after 265,456 measured quiet ticks in the actual quiet tail.
+Its 48-symbol total group coincided with the 48-symbol
+terminal run length. The insertion slots aligned with run boundaries,
+where the opposite-tone pulse lies in the causal delay exclusion and
+the other pulses match their legal plateau. The corresponding 4-FSK
+near-symbol echo recovered the exact source with 28 pilot tones and
+135 positive pilots at 4.98×. The 32-tone receiver recorded no positive
+pilots or DATA. These complete-receiver failures favor retaining the
+44-symbol group.
+
+A second 28-tone trial kept the 44-symbol group and selected both
+alphabets directly from AES. The search examined 1,041,408 byte
+windows, requiring a run of at least three repeated symbols of every tone and at least
+the existing 14/20 incompatible-position counts. The 2-FSK word was
+DPOS ordinal 91, byte 2304. The 4-FSK word was DPOT ordinal 72,
+byte 3055. The binary opening required DPFSKO byte 11778 to retain
+its minimum eight differences across overlapping shifts. The
+4-FSK opening retained byte 288 with eleven differences. Both
+matched acoustic discriminators passed with this pair. 4-FSK
+recovered both intervals with zero sign errors or erasures, 134
+positive pilots, a 5.02× marker margin and full quiet. Binary
+continuing upper pulses withheld both checksummed intervals and
+earned zero quiet credit. The 4-FSK fit's worst squared leverage
+increased by 76.3% at three-slot memory and 54.5% at four-slot
+memory relative to the relabeled pilot. Additional native controls
+passed on both wired rates, the 44.1 kHz acoustic terminal, rising
+postamble noise at 5.31×, −0.15 Hz carrier drift, the −900 ppm
+near-symbol echo and the matched +900 ppm last-slot overlap veto.
+At 48 kHz, +75 ppm and 26 dB, 4-FSK completed with the 123.4 ms
+reflection at 85.52×. Binary DATA reached 263 positive pilot receipts
+and decoded both exact intervals under that path. Both the relabeled
+and direct binary pilot copies withheld the terminal and recorded zero
+quiet credit. The 123.4 ms path exceeds the stationary receiver's
+declared one-symbol delay support. The maintained
+`fast_fsk_acoustic_short_excessive_delay_withholding_2` control uses
+the same physical input and requires both exact DATA intervals,
+both checksums, zero quiet credit and withheld source. The four-tone
+positive fixture retains its exact completion requirement.
+
+A single 6 ms / 10 Hz / 22 dB extension at 48 kHz with seed 122075 recovered
+two private intervals with oracle timing. The 26, 16 and 8 ms windows made
+69, 75 and 81 raw errors out of 4,096 for four tones and 9, 29 and 33 for two.
+The diagnostic supplied its own finalization, allowing the codec to verify
+the MAC. The paired native unknown-clock runs with expanded scratch guard
+and a 16 ms aperture produced no timing receipts, DATA or quiet credit. The
+operating RF guard therefore remains at 2 ms / 1 Hz. A wider route needs
+short-window acquisition and an independent moving-channel endpoint bound.
+
+A separate 2-FSK 3 ms / 10 Hz SSB point at 48 kHz and 22 dB used
+Aurora seed 303053, zero declared clock and oscillator error, and
+the relabeled 28-tone waveform. Raising only the receiver's scratch
+admission caps kept the 24 ms DATA aperture and native timing and
+terminal detectors intact. The receiver reported 264 timing receipts,
+two checksummed intervals without erasures or LDPC failures, and the
+exact MAC-verified source. It completed at sample 19,920,572 after the
+simulated tail began at 19,630,224, with 288,768 ticks of quiet credit.
+Transport EOF withheld the two decoded intervals. Removing the
+terminal also withheld them through 336,000 actual quiet samples.
+The older 29-trial Aurora cohort used the OFF waveform, longer sources,
+100 ppm nominal clock uncertainty, phase diffusion and a modeled
+7.074 MHz oscillator. A separate preflight with that IC-7100 model
+rejected before waveform generation. The declared 1 ppm relative RF
+offset plus 100 ppm at the audio center requires 7.224 Hz of common
+frequency search, beyond the current 4 Hz limit. The zero-offset
+point establishes narrow evidence of viable
+continuous-symbol 2-FSK under Aurora spread. The operating declaration
+limits remain unchanged pending representative oscillator and endpoint
+controls.
+
+Noncoherent FSK frequency-uncertainty work studies a non-fading channel with
+LDPC. Square-law MIMO-FSK work in fast fading derives a signal-dependent
+energy likelihood using partial channel information and a diversity array.
+Together these results support separately measuring local tone evidence and
+noise. Their channel models and receiver assumptions differ from Fast's
+single-channel, independently moving two-tap simulations.
+[Gómez-Vilardebó et al., 2024](https://doi.org/10.1109/JSAC.2024.3365881),
+[MIMO-MFSK energy detection in fast fading, 2022](https://doi.org/10.1186/s13638-022-02116-4).
+
+The theoretical [historical terminal comparison](../_appraisal/algorithms-fastModem/fast_fsk_local_terminal_bound.cpp)
+now includes only the original waveform arithmetic it needs. Its output
+matches a fresh build of source `5169bec4` byte for byte. The older
+retained receipt reports a signed-waveform held-noise gain of 83.81×
+versus 101.74× in both fresh builds. Both symmetric full-crest calculation
+rows and the conclusion against the separated signed waveform agree.
+The older receipt remains available with its original numbers and scope.
+
+### Current-format HF Typical transfer qualification
+
+Separate 2-FSK and 4-FSK cohorts used 48 kHz SSB, 1 ms maximum differential
+delay, 0.5 Hz diffuse Doppler width and 22 dB relative to the 2.4 kHz SSB
+band. The channel generated two independently moving Gaussian taps and added
+white noise. No oscillator impairment was injected. The native compiled
+receiver derived timing from the waveform. Each instance received two fixed
+private source intervals with a fresh transfer context and had to release the
+exact source after verifying its whole-source MAC and at least six seconds of
+observed quiet. Input lengths were about 236 seconds for four tones and 416
+seconds for two tones. EOF and marker-overlap negatives were separate checks.
+
+The predeclared rule was at most 29 fresh replicates per alphabet, with a stop
+at the first nonpass. Replicate `i` used the first eight bytes of SHA-256 as a
+big-endian seed. The input string was `Fast continuous RF contract 2026-12-01/typical M/I`,
+where `M` is `0` for four tones or `1` for two tones and `I` runs from `1`
+through `29` in decimal. Both alphabets passed **29 of 29**. Their separate
+one-sided 95% exact binomial lower bounds are 90.19% for this modeled channel,
+source and configuration. The test uses the raw AES 28-tone pilot in each
+alphabet. Real radio, added oscillator impairments and wider spread require
+separate evidence.
+[Native source and physical-completion fixture](../tests/test_fast_fsk_codec_contract.cpp).
+
 ## Active acoustic 4-FSK public waveform
+
+This section records the historical signed broadband waveform.
 
 The body and clock-servo results here use continuous DATA and the
 28-tone public pilot. Most terminal results in this section preceded

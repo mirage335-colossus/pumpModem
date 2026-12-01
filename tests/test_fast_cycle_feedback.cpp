@@ -48,18 +48,20 @@ void check_feedback(const Profile& profile,const std::optional<Crypto>& key) {
     for(std::size_t i=0;i<source.size();++i)source[i]=static_cast<std::uint8_t>(53*i);
     const auto wire=transmit(profile,key,source);
     const auto cycle_bits=cycle_intervals(profile)*physical_interval_bits;
-    const auto protected_bits=capacity_coded_bits(profile);
-    check(wire.size()==3*cycle_bits && protected_bits<cycle_bits,"Fixture must exercise alignment fill and two source cycles");
+    check(wire.size()==3*cycle_bits,"Fixture must exercise two source cycles and physical framing");
 
     StreamDecoder decoder(profile,key);
-    const auto validation=key?CapacityCycleValidation::authenticated:CapacityCycleValidation::checksummed;
     for(std::uint64_t ordinal=0;ordinal<3;++ordinal) {
         const auto cycle=std::span(wire).subspan(ordinal*cycle_bits,cycle_bits);
         const auto event=deliver_cycle(decoder,cycle,ordinal==1?Evidence::correctable:Evidence::exact);
+        const auto validation=key&&ordinal==0?CapacityCycleValidation::bootstrap_credential_verified:
+            CapacityCycleValidation::checksummed;
         check(event && event->wire_ordinal==ordinal && event->validation==validation,"Missing or mislabeled validated cycle");
-        check(std::ranges::equal(event->protected_bits,cycle.first(protected_bits)),"Tracking bits differ from protected TX prefix");
+        check(event->protected_bits.size()==cycle_bits&&std::ranges::equal(event->protected_bits,cycle),
+              "Tracking feedback differs from the fully framed physical cycle");
     }
-    check(!decoder.result()&&!decoder.snapshot().physical_end,"Tracking exposed a file before physical completion");
+    check(!decoder.result()&&!decoder.snapshot().physical_end&&!decoder.snapshot().authenticated_groups,
+          "Tracking exposed or authenticated source before physical completion");
     decoder.finish(true);
     check(decoder.result()&&std::ranges::equal(decoder.result()->bytes(),source),"Tracking changed complete source decoding");
     check(decoder.snapshot().authenticated==key.has_value(),"Tracking changed source authentication status");
@@ -71,7 +73,7 @@ void check_feedback(const Profile& profile,const std::optional<Crypto>& key) {
     const auto last=std::span(wire).last(cycle_bits);
     const auto after_gap=deliver_cycle(interrupted,last);
     check(after_gap && after_gap->wire_ordinal==2 &&
-          std::ranges::equal(after_gap->protected_bits,last.first(protected_bits)),
+          after_gap->protected_bits.size()==cycle_bits&&std::ranges::equal(after_gap->protected_bits,last),
           "Rejected source cycle changed later tracking ordinals");
     interrupted.finish(true);
     check(!interrupted.result()&&interrupted.snapshot().failed,"Later tracking evidence concealed a source hole");
@@ -92,7 +94,7 @@ int main() {
         profile.interleave_depth=1;
         check_feedback(profile,std::nullopt);
         check_feedback(profile,fast_test::sequence_key());
-        std::cout<<"Fast validated cycle feedback matches protected wire bits for public and encrypted streams\n";
+        std::cout<<"Fast validated cycle feedback matches complete framed wire cycles for public and encrypted streams\n";
         return 0;
     }catch(const std::exception& error) {
         std::cerr<<error.what()<<'\n';

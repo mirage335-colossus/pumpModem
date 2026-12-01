@@ -1570,6 +1570,42 @@ struct Controller::Impl {
             if(id_label(stream.message)==f(UiField::files).selected&&file_visible(inbox,stream.message,admission_policy()))return &stream;
         return nullptr;
     }
+    static bool external_content_allowed(const StreamContent& stream) {
+        return stream.authenticated ||
+            (stream.message.kind==MessageKind::text && stream.message.data.size()<=unauthenticated_export_limit);
+    }
+    const StreamContent* signal_content(std::size_t index) const {
+        if(index>=signals.lines().size())return nullptr;
+        const auto& reception_id=signals.lines()[index].reception_id;
+        if(reception_id.empty())return nullptr;
+        for(const auto& stream:inbox.items())
+            if(id_label(stream.message)==reception_id)return &stream;
+        return nullptr;
+    }
+    bool signal_external_content_allowed(std::size_t index) const {
+        if(index<signals.lines().size()&&signals.lines()[index].helper_carrier) {
+            const auto text=signals.copy_text(index,shellcode_mode);
+            return text&&text->size()<=unauthenticated_export_limit;
+        }
+        const auto* stream=signal_content(index);
+        if(stream&&stream->authenticated)return true;
+        if(stream&&!external_content_allowed(*stream))return false;
+        if(const auto bit_message=signals.copy_bits(index))return bit_message->size()<=unauthenticated_export_limit;
+        if(const auto bytes=signals.copy_bytes(index))return bytes->size()<=unauthenticated_export_limit;
+        if(stream)return true;
+        const auto bits=signals.copy_raw_bits(index);
+        return bits && bits->size()<=unauthenticated_export_limit;
+    }
+    bool raw_signal_external_content_allowed(std::size_t index) const {
+        const auto bits=signals.copy_raw_bits(index);
+        if(!bits)return false;
+        if(const auto* stream=signal_content(index)) {
+            return stream->authenticated ||
+                (stream->message.kind==MessageKind::text && stream->message.data.size()<=unauthenticated_export_limit &&
+                 bits->size()<=unauthenticated_export_limit);
+        }
+        return bits->size()<=unauthenticated_export_limit;
+    }
     std::optional<std::size_t> selected_signal() const {
         for(std::size_t i=0;i<signals.lines().size();++i)
             if(std::to_string(signals.lines()[i].id)==f(UiField::signals).selected&&
@@ -1615,9 +1651,9 @@ struct Controller::Impl {
         case Command::attach_file: return false;
         case Command::use_text: return attachment||file_loading;
         case Command::paste_previous: return previous_message.has_value()&&!attachment&&!file_loading;
-        case Command::save_file: return selected_file()!=nullptr;
-        case Command::copy_signal: { const auto index=selected_signal(); return index && (signals.copy_id(*index)||signals.copy_bits(*index)||signals.copy_text(*index)); }
-        case Command::copy_raw_signal: { const auto index=selected_signal();return index&&signals.copy_raw_bits(*index).has_value(); }
+        case Command::save_file: { const auto* file=selected_file(); return file&&file->authenticated; }
+        case Command::copy_signal: { const auto index=selected_signal(); return index && signal_external_content_allowed(*index) && (signals.copy_id(*index)||signals.copy_bits(*index)||signals.copy_text(*index)); }
+        case Command::copy_raw_signal: { const auto index=selected_signal();return index&&raw_signal_external_content_allowed(*index); }
         case Command::resume_recovery: case Command::cancel_recovery: {
             const auto index=selected_signal();if(!index)return false;
             const auto state=signals.lines()[*index].recovery_progress.state;
@@ -1627,12 +1663,13 @@ struct Controller::Impl {
         }
         case Command::paste_raw_signal: {
             const auto index=selected_signal();const auto bits=index?signals.copy_raw_bits(*index):std::nullopt;
-            return !attachment&&!file_loading&&bits&&bits->size()<=transfer::short_message_bits;
+            return !attachment&&!file_loading&&bits&&bits->size()<=transfer::short_message_bits&&
+                index&&raw_signal_external_content_allowed(*index);
         }
         case Command::paste_signal: {
             if(closing||attachment||file_loading)return false;
             const auto index=selected_signal();
-            if(!index)return false;
+            if(!index||!signal_external_content_allowed(*index))return false;
             if(signals.copy_bytes(*index))return true;
             const auto id=signals.copy_id(*index);
             return id && std::any_of(inbox.items().begin(),inbox.items().end(),[&](const auto& stream) {
@@ -2189,9 +2226,9 @@ struct Controller::Impl {
         case Command::show_key_folder: { const auto folder=std::filesystem::absolute(key_path).parent_path(); if(!std::filesystem::is_directory(folder)) throw Error("The keyfile folder is no longer available"); request(Purpose::folder,ui::ServiceKind::open_folder,"Show keyfile folder",folder_uri(folder)); break; }
         case Command::acknowledge_key_failure: key_failed=false;key_fields(f(UiField::key).selected);
             start_or_resume_session();notice("Resuming with the current key.");break;
-        case Command::save_file: { const auto* file=selected_file(); request(Purpose::save,ui::ServiceKind::save_file,"Save decoded source",file->message.filename.empty()?"received.bin":received_text(file->message.filename),std::make_shared<const Bytes>(file->message.data)); break; }
+        case Command::save_file: { const auto* file=selected_file(); if(!file||!file->authenticated)throw Error("This received file needs verified cryptographic protection before saving");request(Purpose::save,ui::ServiceKind::save_file,"Save decoded source",file->message.filename.empty()?"received.bin":received_text(file->message.filename),std::make_shared<const Bytes>(file->message.data)); break; }
         case Command::copy_signal: {
-            const auto index=*selected_signal(); if(const auto raw=signals.copy_bits(index)) request(Purpose::clipboard,ui::ServiceKind::clipboard,"Copy received binary bits",*raw);
+            const auto index=*selected_signal(); if(!signal_external_content_allowed(index))throw Error("This received message exceeds the unauthenticated copy limit");if(const auto raw=signals.copy_bits(index)) request(Purpose::clipboard,ui::ServiceKind::clipboard,"Copy received binary bits",*raw);
             else if(const auto text=signals.copy_text(index,shellcode_mode))request(Purpose::clipboard,ui::ServiceKind::clipboard,"Copy received text",*text);
             else if(const auto id=signals.copy_id(index)) {
                 const auto found=std::find_if(inbox.items().begin(),inbox.items().end(),[&](const auto& p) { return id_label(p.message)==*id; });
@@ -2203,6 +2240,7 @@ struct Controller::Impl {
             } break;
         }
         case Command::copy_raw_signal: {
+            if(!raw_signal_external_content_allowed(*selected_signal()))throw Error("This received message exceeds the unauthenticated copy limit");
             const auto bits=signals.copy_raw_bits(*selected_signal());
             request(Purpose::clipboard,ui::ServiceKind::clipboard,"Copy received raw payload bits",*bits);break;
         }

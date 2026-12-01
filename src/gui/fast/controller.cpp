@@ -9,6 +9,7 @@
 #include "datapump/audio_entropy.hpp"
 #include "plots.hpp"
 #include "datapump/fast/session.hpp"
+#include "datapump/fast/amateur_key.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/compression.hpp"
 #include "datapump/tuning.hpp"
@@ -29,6 +30,7 @@
 #include <sstream>
 #include <thread>
 #include <tuple>
+#include <utility>
 
 namespace datapump::gui::fast_ui {
 using F=ui::Field;using C=ui::Command;
@@ -129,17 +131,17 @@ struct Controller::Impl {
     // it. A later invalid editor draft must not replace them or strand capture.
     std::optional<fast::Settings> pending_monitor_settings;
     std::vector<KeyEntry> keys;
-    std::filesystem::path key_path;
+    std::string private_key_display,amateur_key_display;
     std::uint64_t revision=0,service_id=0,history_id=0;
     bool closing=false,key_loading=false;
     C pending_start=C::none;
     std::chrono::steady_clock::time_point acquire_deadline;
-    struct Loaded {std::vector<KeyEntry> keys;std::filesystem::path path;std::string error,warning;bool saved=false,generated=false,created=false;std::uint64_t completion_id=0;};
+    struct Loaded {std::vector<KeyEntry> keys;std::optional<fast::AmateurKey> amateur_key;std::filesystem::path path;std::string error,warning;bool saved=false,generated=false,created=false,amateur=false;std::uint64_t completion_id=0;};
     std::optional<Loaded> pending_generated;
     execution::Task worker;
     std::optional<Loaded> loaded;
     std::optional<std::string> key_progress;
-    struct Pending {C command;std::shared_ptr<const fast::ReceivedFile> file;};
+    struct Pending {C command;std::shared_ptr<const fast::ReceivedFile> file;std::string security_mode;};
     std::map<std::uint64_t,Pending> pending;
     std::vector<ui::ServiceRequest> services;
     std::vector<ui::ServiceCompletion> service_completions;
@@ -190,6 +192,25 @@ struct Controller::Impl {
         f(F::fast_fec).options={{"sparse","Interleaved Reed–Solomon"}};
         f(F::fast_ofdm).options={{"auto","Auto"},{"disabled","Force Disable"}};
         f(F::fast_ofdm).selected="auto";
+        f(F::fast_encryption).options={{"private","Private keyfile"},{"amateur_zeros","AMATEUR zeros"},{"amateur_auth","AMATEUR authentication keyfile"}};
+        f(F::fast_encryption).selected="amateur_zeros";
+        f(F::fast_pure_ciphertext).options={{"enabled","Pure Ciphertext Keystream"},{"disabled","Force Disabled",false}};
+        f(F::fast_pure_ciphertext).selected="enabled";
+        f(F::fast_line_code).options={{"auto","Auto"},{"arbitrary","Arbitrary"},{"efm_plus","EFMPlus"},{"efm","EFM"},{"8b10b","8b/10b"},{"none","None",false}};
+        f(F::fast_line_code).selected="auto";
+        f(F::fast_differential).options={{"auto","Auto"},{"enabled","Force Enabled"},{"disabled","Force Disabled"}};
+        f(F::fast_differential).selected="auto";
+        f(F::fast_timing_marker).options={{"auto","Auto (Default)"},{"sync_words","Sync Words"},
+            {"pilot_sync","Pilot and Sync Words (DISCOURAGED)",false},{"sync_discouraged","Sync Words (DISCOURAGED)",false},
+            {"noise","Noise (DISCOURAGED)",false},
+            {"silence","Silence (DISCOURAGED)",false}};
+        f(F::fast_timing_marker).selected="auto";
+        f(F::fast_frame_marker).options={{"unique","Unique"},{"short","Short"}};
+        f(F::fast_frame_marker).selected="short";
+        f(F::fast_terminator_marker).options={{"symbols","Symbols"},{"noise","Noise (DISCOURAGED)",false}};
+        f(F::fast_terminator_marker).selected="symbols";
+        f(F::fast_preamble_marker).options={{"symbols","Symbols"},{"noise","Noise (DISCOURAGED)",false}};
+        f(F::fast_preamble_marker).selected="symbols";
         f(F::fast_device).text="default";
         f(F::fast_device).selected="default";
         f(F::fast_device).options={{"default","Default audio device"}};
@@ -327,6 +348,18 @@ struct Controller::Impl {
             options.push_back({selected,selected+" dB SNR · unsupported by receiver declaration",false});
     }
     void commit_profile(fast::Profile candidate,std::optional<double> expected_snr,bool check_assumptions=true) {
+        const auto line=f(F::fast_line_code).selected;
+        candidate.line_code=line=="arbitrary"?fast::LineCode::arbitrary:line=="efm_plus"?fast::LineCode::efm_plus:
+            line=="efm"?fast::LineCode::efm:line=="8b10b"?fast::LineCode::eight_b_ten_b:
+            line=="none"?fast::LineCode::none:fast::LineCode::automatic;
+        const auto differential=f(F::fast_differential).selected;
+        candidate.differential_encoding=differential=="enabled"?fast::DifferentialEncoding::enabled:
+            differential=="disabled"?fast::DifferentialEncoding::disabled:fast::DifferentialEncoding::automatic;
+        candidate.timing_marker=f(F::fast_timing_marker).selected=="sync_words"?fast::TimingMarker::sync_words:fast::TimingMarker::automatic;
+        const bool fsk=candidate.modulation==fast::ModulationFamily::fsk;
+        candidate.frame_marker=!fsk&&f(F::fast_frame_marker).selected=="unique"?fast::FrameMarker::unique:fast::FrameMarker::short_word;
+        candidate.terminator_marker=f(F::fast_terminator_marker).selected=="noise"?fast::EndpointMarker::noise:fast::EndpointMarker::symbols;
+        candidate.preamble_marker=f(F::fast_preamble_marker).selected=="noise"?fast::EndpointMarker::noise:fast::EndpointMarker::symbols;
         candidate=fast::normalize_ssb_frame_size(std::move(candidate));
         candidate.extended_training=f(F::fast_sim_selective).selected!="off"||
             fast::requires_extended_training(settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
@@ -334,6 +367,7 @@ struct Controller::Impl {
         if(expected_snr)fast::validate_fast_expected_snr(candidate,*expected_snr);
         if(check_assumptions)
             fast::validate_receiver_assumptions(candidate,settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
+        if(fsk)f(F::fast_frame_marker).selected="short";
         settings.profile=std::move(candidate);
     }
     fast::Profile automatic_profile() {
@@ -415,7 +449,11 @@ struct Controller::Impl {
     }
     bool live_audio_mode() const {return f(F::fast_simulation).selected!="simulation";}
     bool receiver_ready() const {return declaration_error.empty()&&settings.receiver_assumptions.has_value();}
-    bool key_ready() const {return !f(F::fast_encryption).checked||settings.key.has_value();}
+    bool key_ready() const {
+        if(f(F::fast_encryption).selected=="private")return settings.key.has_value();
+        if(f(F::fast_encryption).selected=="amateur_auth")return settings.amateur_key.has_value();
+        return true;
+    }
     std::shared_ptr<const fast::ReceivedFile> selected_file() const {
         const auto id=!f(F::fast_files).selected.empty()?f(F::fast_files).selected:f(F::fast_history).selected;
         const auto found=std::find_if(history.begin(),history.end(),[&](const auto& entry){return entry.id==id;});
@@ -434,18 +472,21 @@ struct Controller::Impl {
             const auto current=session.poll();
             return pending_start==C::fast_transmit||(current.active&&current.transmitting&&!stopping_loopback);
         }
-        case C::fast_save:return bool(selected_file())&&!key_loading;
+        case C::fast_save:return bool(selected_file())&&selected_file()->authenticated()&&!key_loading;
         case C::fast_copy_signal:case C::fast_paste_signal: {
-            const auto file=selected_signal();return file&&!file->is_attachment()&&file->size()<=fast::text_byte_limit&&
+            const auto file=selected_signal();return file&&!file->is_attachment()&&file->clipboard_allowed()&&
                 (command!=C::fast_paste_signal||edit);
         }
         case C::fast_clear_received:case C::fast_toggle_qr_expanded:return true;
         case C::fast_use_text:case C::fast_choose_file:return edit;
         case C::fast_transmit:return edit&&key_ready()&&receiver_ready()&&simulation_validation_error.empty()&&
+            (f(F::fast_encryption).selected!="amateur_auth"||
+                (settings.amateur_key&&settings.amateur_key->can_sign()))&&
+            (f(F::fast_source).selected=="text"||f(F::fast_encryption).selected!="amateur_zeros")&&
             !f(f(F::fast_source).selected=="text"?F::fast_text:F::fast_file).text.empty();
         case C::fast_listen:return live_audio_mode()&&edit&&key_ready()&&receiver_ready()&&
             pending_start==C::none&&!session.active();
-        case C::fast_open_key:case C::fast_generate_key:return edit&&f(F::fast_encryption).checked;
+        case C::fast_open_key:case C::fast_generate_key:return edit&&f(F::fast_encryption).selected!="amateur_zeros";
         default:return false;
         }
     }
@@ -479,8 +520,7 @@ struct Controller::Impl {
                 if(!capture.file->is_attachment()&&bytes.size()<=fast::text_byte_limit) {
                     // Filter before any native text processing. Every source
                     // byte maps independently to one printable ASCII byte.
-                    auto preview=received_text(bytes.first(std::min<std::size_t>(bytes.size(),160)),shellcode_mode);
-                    if(bytes.size()>160)preview+="…";
+                    auto preview=received_signal_preview(bytes,capture.file->authenticated(),shellcode_mode);
                     label+=" · "+preview;
                 }
                 if(capture.file->is_attachment()) {
@@ -552,7 +592,8 @@ struct Controller::Impl {
         auto effective=settings;effective.device=f(F::fast_device).selected;
         effective.simulation=include_simulation?std::optional<fast::SimulationSettings>(simulation_settings):std::nullopt;
         if(effective.simulation&&!simulation_validation_error.empty())throw Error(simulation_validation_error);
-        if(!f(F::fast_encryption).checked)effective.key.reset();
+        if(f(F::fast_encryption).selected!="private")effective.key.reset();
+        if(f(F::fast_encryption).selected!="amateur_auth")effective.amateur_key.reset();
         return effective;
     }
     PendingLoopback loopback_request() const {
@@ -600,12 +641,13 @@ struct Controller::Impl {
         if(request.text_source) {
             estimate=fast::estimate_xz_transmission(request.settings.profile,request.settings.key.has_value(),
                 checked_source(fast::byte_source(Bytes(request.text.begin(),request.text.end()))),
-                request.settings.quota_bytes,stop);
+                request.settings.quota_bytes,stop,request.settings.amateur_key.has_value());
         } else {
             const auto filename=fast::attachment::filename_from_path(request.path);
             auto attachment_source=fast::attachment::source(fast::file_source(request.path),filename,request.settings.quota_bytes);
             estimate=fast::estimate_xz_transmission(request.settings.profile,request.settings.key.has_value(),
-                checked_source(std::move(attachment_source)),fast::attachment::source_limit(request.settings.quota_bytes),stop);
+                checked_source(std::move(attachment_source)),fast::attachment::source_limit(request.settings.quota_bytes),stop,
+                request.settings.amateur_key.has_value());
         }
         if(stop.stop_requested())throw Error("Fast loopback preflight cancelled");
         if(std::chrono::steady_clock::now()>=deadline)
@@ -839,7 +881,7 @@ struct Controller::Impl {
     }
     void refresh() {
         const bool edit=editable();
-        for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_ofdm,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_source,F::fast_text,F::fast_file})f(field).enabled=edit;
+        for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_ofdm,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,F::fast_frame_marker,F::fast_terminator_marker,F::fast_preamble_marker,F::fast_source,F::fast_text,F::fast_file})f(field).enabled=edit;
         f(F::fast_exclusive).enabled=edit&&audio::exclusive_supported();
         const auto mode=f(F::fast_simulation).selected;
         const bool simulated=mode=="simulation";
@@ -851,12 +893,13 @@ struct Controller::Impl {
         for(const auto field:declaration_choices)f(field).enabled=edit;
         for(const auto field:declaration_numbers)f(field).enabled=edit;
         refresh_status();
-        f(F::fast_key).enabled=edit&&f(F::fast_encryption).checked;
-        f(F::fast_key_path).enabled=f(F::fast_encryption).checked;
+        f(F::fast_key).enabled=edit&&f(F::fast_encryption).selected=="private";
+        f(F::fast_key_path).enabled=f(F::fast_encryption).selected=="private"||f(F::fast_encryption).selected=="amateur_auth";
         f(F::fast_text).visible=f(F::fast_source).selected=="text";
         f(F::fast_file).visible=!f(F::fast_text).visible;
         update_qr();
         const auto& p=settings.profile;
+        f(F::fast_frame_marker).options.front().enabled=p.modulation!=fast::ModulationFamily::fsk;
         const double gross=fast::gross_bitrate(p);
         const auto waveform=p.modulation==fast::ModulationFamily::fsk?
             std::to_string(p.fsk_tones)+"-FSK · "+number(p.fsk_spacing_hz,2)+" Hz tone spacing · "+
@@ -867,7 +910,8 @@ struct Controller::Impl {
             "Single carrier · "+number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<1000?2:0)+
                 " symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
         f(F::fast_detail).text="Next: "+std::string(fast::channel_name(p.channel))+" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "
-            +(f(F::fast_encryption).checked?"Serpent + AES-CBC + HMAC":"public checksum");
+            +(f(F::fast_encryption).selected=="private"?"Serpent + AES-CBC + HMAC":
+             f(F::fast_encryption).selected=="amateur_auth"?"AMATEUR zeros + Ed25519 authentication":"AMATEUR zeros");
         f(F::fast_detail).text+="\nPublic pre-data training: at least "+
             std::to_string(fast::minimum_preamble_seconds(p))+" s";
         if(!declaration_error.empty()&&mode!="loopback")f(F::fast_detail).text+="\nReceiver assumptions need correction before starting.";
@@ -883,7 +927,7 @@ struct Controller::Impl {
                 "source-derived audio and elapsed-time limits up to 1200 s, including preparation and receiver guards.";
         }
         f(F::fast_detail).text+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+" bits · Expected modem payload: "+
-            expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).checked));
+            expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).selected=="private"));
         const bool active_loopback=snapshot.active&&snapshot.loopback_test;
         const auto loopback_stage=stopping_loopback?"Stopping loopback test":
             snapshot.loopback_stage.empty()?"Loopback test":snapshot.loopback_stage;
@@ -901,11 +945,13 @@ struct Controller::Impl {
         if(estimate_key.empty()) {
             source_estimate.reset();estimate_key="cached";
             if(mode!="loopback"&&size&&*size<=settings.quota_bytes)try {
-                if(f(F::fast_text).visible)source_estimate=fast::estimate_xz_transmission(p,f(F::fast_encryption).checked,
-                    fast::byte_source(Bytes(f(F::fast_text).text.begin(),f(F::fast_text).text.end())),settings.quota_bytes);
+                if(f(F::fast_text).visible)source_estimate=fast::estimate_xz_transmission(p,f(F::fast_encryption).selected=="private",
+                    fast::byte_source(Bytes(f(F::fast_text).text.begin(),f(F::fast_text).text.end())),settings.quota_bytes,
+                    {},f(F::fast_encryption).selected=="amateur_auth");
                 else {
                     const auto prefix=fast::attachment::prefix(fast::attachment::filename_from_path(path_from_text(f(F::fast_file).text)));
-                    source_estimate=fast::estimate_transmission(p,f(F::fast_encryption).checked,fast::xz_size_bound(*size+prefix.size()));
+                    source_estimate=fast::estimate_transmission(p,f(F::fast_encryption).selected=="private",
+                        fast::xz_size_bound(*size+prefix.size()),f(F::fast_encryption).selected=="amateur_auth");
                     source_estimate->source_bps=8.*static_cast<double>(*size)/source_estimate->seconds;
                 }
             }catch(const Error&) {} // A draft estimate cannot interrupt reception.
@@ -923,7 +969,7 @@ struct Controller::Impl {
             f(F::fast_progress).text+=" · "+number(snapshot.transmit_fraction*100,1)+"% · "+number(snapshot.estimated_seconds)+" s estimated total";
         const auto bandwidth=fast::occupied_bandwidth_hz(p);
         f(F::fast_diagnostics).text="Expected "+
-            expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).checked))+" · Shannon–Hartley ";
+            expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).selected=="private"))+" · Shannon–Hartley ";
         if(f(F::fast_expected_snr).selected=="manual"&&!settings.expected_snr_db)f(F::fast_diagnostics).text+="—";
         else {
             const auto snr=f(F::fast_expected_snr).selected=="manual"?
@@ -1023,19 +1069,32 @@ struct Controller::Impl {
         observe_snapshot(session.poll());
     }
     void request(C command,ui::ServiceKind kind,std::string title,std::string value={}) {
-        const auto id=++service_id;pending.emplace(id,Pending{command,command==C::fast_save?selected_file():nullptr});
+        const auto id=++service_id;
+        pending.emplace(id,Pending{command,command==C::fast_save?selected_file():nullptr,f(F::fast_encryption).selected});
         services.push_back({id,kind,std::move(title),std::move(value)});
     }
     void show_key_path(const std::filesystem::path& path,const std::string& warning,const std::string& suffix={}) {
         f(F::fast_key_path).text=(warning.empty()?std::string():"WARNING: OS-only entropy — ")+path_text(path)+suffix;
     }
     void apply_loaded_key(Loaded result) {
-        keys=std::move(result.keys);key_path=std::move(result.path);
+        if(result.amateur) {
+            settings.amateur_key=result.amateur_key;
+            show_key_path(result.path,{},result.generated?" (signing credential with .pub verification file)":
+                result.amateur_key&&result.amateur_key->can_sign()?" (signing credential)":" (trusted verification credential)");
+            amateur_key_display=f(F::fast_key_path).text;
+            settings_changed();
+            status_message=result.amateur_key&&result.amateur_key->can_sign()?
+                "AMATEUR authentication key ready for signing and verification.":
+                "Trusted AMATEUR verification key ready for reception.";
+            return;
+        }
+        keys=std::move(result.keys);
         auto& key=f(F::fast_key);key.options.clear();key.selected.clear();
-        for(std::size_t i=0;i<keys.size();++i)key.options.push_back({std::to_string(i),keys[i].name+" - "+path_text(key_path)+(result.warning.empty()?"":" (WARNING: OS-only entropy)")});
+        for(std::size_t i=0;i<keys.size();++i)key.options.push_back({std::to_string(i),keys[i].name+" - "+path_text(result.path)+(result.warning.empty()?"":" (WARNING: OS-only entropy)")});
         settings.key.reset();
         if(!keys.empty()) {key.selected="0";settings.key=keys.front().key;}
-        settings_changed();show_key_path(key_path,result.warning);
+        settings_changed();show_key_path(result.path,result.warning);
+        private_key_display=f(F::fast_key_path).text;
         status_message=result.warning.empty()?"Fast key ready. Enter text or select a file.":"WARNING: "+result.warning;
     }
     void discard_pending_key() {
@@ -1045,29 +1104,45 @@ struct Controller::Impl {
     }
     void load(std::filesystem::path path,bool generate,std::uint64_t completion_id=0) {
         discard_pending_key();
-        key_loading=true;status_message=generate?"Collecting microphone input and generating fast keyfile…":"Loading fast keyfile…";
+        const bool amateur=f(F::fast_encryption).selected=="amateur_auth";
+        key_loading=true;status_message=generate?(amateur?"Generating AMATEUR signing and verification keyfiles…":
+            "Collecting microphone input and generating fast keyfile…"):"Loading fast keyfile…";
         const auto input_device=f(F::fast_device).selected.empty()?std::string("default"):f(F::fast_device).selected;
         const bool exclusive=f(F::fast_exclusive).checked;
-        worker=execution::Task([this,path=std::move(path),generate,completion_id,input_device,exclusive](std::stop_token stop) {
-            Loaded result;result.path=path;result.completion_id=completion_id;result.generated=generate;
+        worker=execution::Task([this,path=std::move(path),generate,completion_id,input_device,exclusive,amateur](std::stop_token stop) {
+            Loaded result;result.path=path;result.completion_id=completion_id;result.generated=generate;result.amateur=amateur;
             try {
                 if(stop.stop_requested())throw Error("Operation cancelled");
-                if(generate) {
-                    KeyfileGenerationOptions generation;
-                    generation.audio=audio::keyfile_audio_source(input_device,exclusive);
-                    generation.stop=stop;
-                    generation.allow_audio_fallback=true;
-                    generation.progress=[this](std::string_view stage) {
-                        std::lock_guard lock(mutex);key_progress=std::string(stage);
-                    };
-                    result.warning=create_keyring(path,{"Fast"},std::nullopt,generation).warning;
-                    result.created=true;
+                if(amateur) {
+                    if(generate) {
+                        auto key=fast::AmateurKey::generate();
+                        key.save_signing(path);
+                        result.created=true;
+                        auto verification_path=path;verification_path += ".pub";
+                        key.save_verification(verification_path);
+                        result.amateur_key=std::move(key);
+                    } else result.amateur_key=fast::AmateurKey::load(path);
+                } else {
+                    if(generate) {
+                        KeyfileGenerationOptions generation;
+                        generation.audio=audio::keyfile_audio_source(input_device,exclusive);
+                        generation.stop=stop;
+                        generation.allow_audio_fallback=true;
+                        generation.progress=[this](std::string_view stage) {
+                            std::lock_guard lock(mutex);key_progress=std::string(stage);
+                        };
+                        result.warning=create_keyring(path,{"Fast"},std::nullopt,generation).warning;
+                        result.created=true;
+                    }
+                    if(stop.stop_requested())throw Error("Operation cancelled");
+                    result.keys=load_keyring(path);
                 }
                 if(stop.stop_requested())throw Error("Operation cancelled");
-                result.keys=load_keyring(path);
             }
             catch(const std::exception& e) {
                 result.error=e.what();
+                if(amateur&&generate&&result.created&&!result.amateur_key)
+                    result.error+=". The signing keyfile was saved. Its .pub verification file could not be created.";
                 if(generate&&!result.created)result.error+=". If an incomplete output file exists, remove it or choose a new filename before retrying.";
             }
             std::lock_guard lock(mutex);loaded=std::move(result);
@@ -1283,6 +1358,27 @@ void Controller::select(F field,std::string id) {
             p.f(field).text=id;p.f(field).selected=std::move(id);
             p.settings_changed();++p.revision;p.refresh();return;
         }
+        if(field==F::fast_encryption) {
+            if(p.f(field).selected==id)return;
+            p.discard_pending_key();
+            p.f(field).selected=id;
+            const auto display=id=="private"?p.private_key_display:
+                id=="amateur_auth"?p.amateur_key_display:std::string{};
+            p.f(F::fast_key_path).text=display.empty()?"No fast key loaded":display;
+            p.settings_changed();++p.revision;p.refresh();return;
+        }
+        if(field==F::fast_pure_ciphertext) {
+            if(id=="disabled")return;
+            p.f(field).selected=std::move(id);p.settings_changed();++p.revision;p.refresh();return;
+        }
+        if(field==F::fast_line_code||field==F::fast_differential||field==F::fast_timing_marker||
+           field==F::fast_frame_marker||field==F::fast_terminator_marker||field==F::fast_preamble_marker) {
+            auto candidate=p.settings.profile;
+            auto previous=std::exchange(p.f(field).selected,std::move(id));
+            try {p.commit_profile(std::move(candidate),p.settings.expected_snr_db);}
+            catch(...) {p.f(field).selected=std::move(previous);throw;}
+            p.make_manual();p.sync_profile_fields();p.settings_changed();++p.revision;p.refresh();return;
+        }
         if(field==F::fast_profile) {
             if(id==p.f(field).selected)return;
             p.set_profile(fast::parse_channel(id));
@@ -1421,17 +1517,17 @@ void Controller::toggle(F field,bool value) {
         p.settings.exclusive=value;p.f(field).checked=value;
         p.settings_changed();++p.revision;p.refresh();return;
     }
-    if(field==F::fast_encryption&&p.f(field).enabled) {
-        if(p.f(field).checked!=value)p.discard_pending_key();
-        p.f(field).checked=value;p.settings_changed();++p.revision;p.refresh();
-    }
+    if(field==F::fast_encryption)select(field,value?"private":"amateur_zeros");
 }
 void Controller::activate(C command) {
     auto& p=*impl_;if(!p.enabled(command))return;
     try {
         switch(command) {
-        case C::fast_open_key:p.request(command,ui::ServiceKind::open_file,"Open fast encryption keyfile");break;
-        case C::fast_generate_key:p.request(command,ui::ServiceKind::save_file,"Generate fast encryption keyfile","fast.key");break;
+        case C::fast_open_key:p.request(command,ui::ServiceKind::open_file,
+            p.f(F::fast_encryption).selected=="amateur_auth"?"Open AMATEUR authentication keyfile":"Open private encryption keyfile");break;
+        case C::fast_generate_key:p.request(command,ui::ServiceKind::save_file,
+            p.f(F::fast_encryption).selected=="amateur_auth"?"Generate AMATEUR authentication keyfile":"Generate private encryption keyfile",
+            p.f(F::fast_encryption).selected=="amateur_auth"?"fast-amateur.key":"fast.key");break;
         case C::fast_choose_file:p.request(command,ui::ServiceKind::open_file,"Choose fast source file");break;
         case C::fast_use_text:p.f(F::fast_source).selected="text";p.estimate_key.clear();break;
         case C::fast_copy_signal: {
@@ -1509,7 +1605,11 @@ void Controller::complete_service(ui::ServiceResult result) {
     if(!result.error.empty()) {if(result.track_completion)p.service_completions.push_back({result.id,result.error});report_error(result.error);return;}
     try {
         switch(pending.command) {
-        case C::fast_open_key:case C::fast_generate_key:p.load(path_from_text(result.value),pending.command==C::fast_generate_key,result.track_completion?result.id:0);break;
+        case C::fast_open_key:case C::fast_generate_key:
+            if(pending.security_mode!=p.f(F::fast_encryption).selected||!p.enabled(pending.command))
+                throw Error("Fast security settings changed before the keyfile was selected");
+            p.load(path_from_text(result.value),pending.command==C::fast_generate_key,result.track_completion?result.id:0);
+            break;
         case C::fast_choose_file:
             p.f(F::fast_file).text=std::move(result.value);p.f(F::fast_source).selected="file";p.inspect_file();break;
         case C::fast_copy_signal:p.status_message="Received text copied to the clipboard.";break;

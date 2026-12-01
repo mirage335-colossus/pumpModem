@@ -1637,10 +1637,11 @@ void public_observation_input_bound_diagnostic() {
           "public input-bound rejection must preserve its error class and report requested/admitted geometry and memory context");
 }
 
-void long_addressed_episode_and_decode_reservation() {
+void long_addressed_episode_and_decode_reservation(bool private_key, bool grow_before_decode) {
     const auto p = profile();
     constexpr std::uint64_t first = 11;
-    const auto key = Crypto::amateur();
+    constexpr std::array<std::uint8_t,64> serpent_root{0x87}, aes_root{0x62};
+    const auto key = private_key ? Crypto::from_independent_roots(serpent_root,aes_root) : Crypto::amateur();
     const NativeMessageProfile message{FecMode::rs60, true, 512, key};
     const Bytes text(17, 'e');
     const auto draft = prepare_text_message(text, message);
@@ -1648,37 +1649,35 @@ void long_addressed_episode_and_decode_reservation() {
     auto generate = draft.bit_source(first, [&](std::uint64_t index) { return message_address(p, index); });
     Bytes bits(draft.wire_bits());
     for (std::size_t i=0; i<bits.size(); ++i) bits[i] = generate(i);
-    for (const auto grow_before_decode : {false,true}) {
-        auto o = options();
-        o.first_slot = first;
-        o.first_input_sample = p.slot(first).observation.first;
-        o.maximum_pending_messages = 1;
-        std::atomic<std::size_t> footprint = 8*1024*1024;
-        auto score = [&](const ReceiverConfig& c, const ReceiverSlotPlan& plan, const Crypto&,
-                        auto, auto, unsigned, std::size_t, std::stop_token) {
-            const auto relative = plan.index-first;
-            if (relative<bits.size()) return row(c, plan, SlotDecision::data, bits[relative]);
-            if (grow_before_decode && relative==bits.size()+1) footprint = *o.memory_limit_bytes;
-            return row(c, plan, SlotDecision::quiet);
-        };
-        auto stream = StreamReceiverFixture::make(p, receiver(p), key, o, workspace, score,
-            message_decoder(message.fec), message_receiver_options(message), [&] { return footprint.load(); });
-        const auto endpoint = p.slot(first+bits.size()+1).observation.stop;
-        check(endpoint-*o.first_input_sample<8'000'000, "long scheduler fixture exceeded sample budget");
-        feed(stream, endpoint);
-        const auto report = stream.resume(true);
-        const auto messages = stream.drain_messages();
-        if (grow_before_decode) {
-            check(report.state==StreamReceiverState::resource_limit && messages.empty(),
-                  "application growth spent the reserved native source decoder workspace");
-        } else {
-            check(messages.size()==1 && messages.front().first_public_slot==first &&
-                  messages.front().stop_public_slot==first+bits.size()+2 &&
-                  messages.front().message.decoded_content &&
-                  messages.front().message.decoded_content->authenticated &&
-                  messages.front().message.decoded_content->message.data==text,
-                  "native stream did not commit the addressed long content in slot order");
-        }
+    auto o = options();
+    o.first_slot = first;
+    o.first_input_sample = p.slot(first).observation.first;
+    o.maximum_pending_messages = 1;
+    std::atomic<std::size_t> footprint = 8*1024*1024;
+    auto score = [&](const ReceiverConfig& c, const ReceiverSlotPlan& plan, const Crypto&,
+                    auto, auto, unsigned, std::size_t, std::stop_token) {
+        const auto relative = plan.index-first;
+        if (relative<bits.size()) return row(c, plan, SlotDecision::data, bits[relative]);
+        if (grow_before_decode && relative==bits.size()+1) footprint = *o.memory_limit_bytes;
+        return row(c, plan, SlotDecision::quiet);
+    };
+    auto stream = StreamReceiverFixture::make(p, receiver(p), key, o, workspace, score,
+        message_decoder(message.fec), message_receiver_options(message), [&] { return footprint.load(); });
+    const auto endpoint = p.slot(first+bits.size()+1).observation.stop;
+    check(endpoint-*o.first_input_sample<8'000'000, "long scheduler fixture exceeded sample budget");
+    feed(stream, endpoint);
+    const auto report = stream.resume(true);
+    const auto messages = stream.drain_messages();
+    if (grow_before_decode) {
+        check(report.state==StreamReceiverState::resource_limit && messages.empty(),
+              "application growth spent the reserved native source decoder workspace");
+    } else {
+        check(messages.size()==1 && messages.front().first_public_slot==first &&
+              messages.front().stop_public_slot==first+bits.size()+2 &&
+              messages.front().message.decoded_content &&
+              messages.front().message.decoded_content->authenticated==private_key &&
+              messages.front().message.decoded_content->message.data==text,
+              "native stream did not commit the addressed long content in slot order");
     }
 }
 } // namespace
@@ -1712,7 +1711,9 @@ int main() {
         rejected_episode_requires_two_contiguous_quiet_slots();
         application_growth_keeps_live_dsp_reservations();
         eof_cancel_and_workspace();
-        long_addressed_episode_and_decode_reservation();
+        long_addressed_episode_and_decode_reservation(false, false);
+        long_addressed_episode_and_decode_reservation(false, true);
+        long_addressed_episode_and_decode_reservation(true, false);
         std::cout << "Native Robust stream scheduler checks passed\n";
         return 0;
     } catch (const std::exception& e) {

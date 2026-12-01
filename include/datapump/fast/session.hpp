@@ -3,6 +3,7 @@
 #include "datapump/fast/profile.hpp"
 #include "datapump/fast/simulation.hpp"
 #include "datapump/fast/telemetry.hpp"
+#include "datapump/fast/amateur_key.hpp"
 #include "datapump/crypto.hpp"
 #include <cstddef>
 #include <chrono>
@@ -15,7 +16,6 @@
 namespace datapump::fast {
 class ReceivedFile;
 struct TransmitEstimate;
-inline constexpr std::size_t text_byte_limit=32768;
 struct LoopbackBudget {
     std::uint64_t audio_limit_samples=0;
     double wall_limit_seconds=0;
@@ -29,9 +29,12 @@ struct LoopbackBudget {
 LoopbackBudget loopback_budget(const Profile&,const SimulationSettings&,const TransmitEstimate&);
 struct Settings {
     Profile profile;
-    // Local choice: no key means public, checksum-protected transmission.
-    // Peers must select the same mode; receivers never fall back from encryption.
+    // Local choice: no private key selects the public zero-key cipher. Peers
+    // must select the same mode. Receivers never fall back between modes.
     std::optional<Crypto> key;
+    // Optional independent Ed25519 credential for public zero-key operation.
+    // Transmitters need its private half and receivers need the trusted public half.
+    std::optional<AmateurKey> amateur_key;
     std::string device="default";
     // Output routing is a local device choice; mono defaults to the left.
     bool mono=true;

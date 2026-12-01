@@ -1,4 +1,5 @@
 #include "fast/fsk_active_word.hpp"
+#include "fast/sync_keystream.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6,6 +7,7 @@
 #include <numbers>
 #include <random>
 #include <stdexcept>
+#include <tuple>
 
 using namespace datapump::fast::fsk::active;
 
@@ -46,15 +48,14 @@ double difference(std::span<const Sample> a,std::span<const Sample> b) {
 
 void dense_fit(unsigned memory,unsigned tone_count) {
     constexpr std::array expected_leverage{
-        std::array{7123u,18890u},std::array{1793u,3216u},std::array{709u,840u},
-        std::array{116473913u,47531449u},
+        std::array{6063u,11210u},std::array{246087u,295171u},std::array{6521725u,4383474u},
+        std::array{12725079u,3360706u},
     };
     constexpr std::array binary_leverage{
-        std::array{10u,71u},std::array{68u,355u},std::array{86u,319u},std::array{443u,1252u},
+        std::array{10u,71u},std::array{68u,355u},std::array{27u,110u},std::array{13u,40u},
     };
     const auto& leverage=tone_count==2?binary_leverage:expected_leverage;
-    auto word=public_word;
-    if(tone_count==2)for(auto& tone:word)tone>>=1;
+    auto word=public_word_for(tone_count);
     check(word==public_word_for(tone_count),"Transmitted active FSK pilot map changed");
     const auto geometry=make_geometry(word,memory,word_holdouts,tone_count);
     check(geometry.amplification_numerator==leverage[memory-1][0]&&
@@ -127,9 +128,40 @@ void four_times_disturbance() {
           "Active FSK authorized an incompatible training observation");
 }
 
+void aes_word_reference() {
+    using datapump::fast::detail::sync_block;
+    const auto& four_bytes=sync_block(72,true);
+    std::array<unsigned,28> four{};
+    for(unsigned i=0;i<four.size();++i)four[i]=four_bytes[3055+i]>>6;
+    check(four==public_word,"Raw four-tone pilot no longer matches its DPOT AES window");
+    const auto& binary_bytes=sync_block(91,false);
+    std::array<unsigned,28> binary{};
+    for(unsigned i=0;i<binary.size();++i)binary[i]=binary_bytes[2304+i]>>7;
+    check(binary==public_word_for(2),"Raw binary pilot no longer matches its DPOS AES window");
+    for(const auto [tones,word,required]:{
+            std::tuple{4u,std::span<const unsigned>(four),20u},
+            std::tuple{2u,std::span<const unsigned>(binary),14u}}) {
+        constexpr unsigned data_per_group=16;
+        constexpr unsigned terminal_slots=48;
+        const auto width=word.size()+data_per_group;
+        unsigned minimum=static_cast<unsigned>(word.size());
+        for(unsigned phase=0;phase<width;++phase)
+            for(unsigned marker=0;marker<tones;++marker) {
+                unsigned disagreements=0;
+                for(unsigned slot=0;slot<terminal_slots;++slot) {
+                    const auto position=(phase+slot)%width;
+                    disagreements+=position<word.size()&&word[position]!=marker;
+                }
+                minimum=std::min(minimum,disagreements);
+            }
+        check(minimum>=required,"Raw AES-derived active FSK word falls below terminal-run contrast");
+    }
+}
+
 } // namespace
 
 int main() try {
+    aes_word_reference();
     for (const auto tone_count:{2u,4u})
         for (unsigned memory=1;memory<=maximum_word_memory;++memory) dense_fit(memory,tone_count);
     four_times_disturbance();

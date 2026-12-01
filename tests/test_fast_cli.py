@@ -22,6 +22,17 @@ def preamble_symbols(symbol_rate):
     return max(2048, math.ceil(20 * symbol_rate / 64) * 64)
 
 
+def expected_single_carrier_samples(info, intervals, rolloff, quiet_samples):
+    marker_symbols = 64  # Current locally configured short sync marker.
+    markers = (intervals + info["marker_spacing_intervals"] - 1) // info["marker_spacing_intervals"]
+    data_and_pilots = info["interval_symbols"] - marker_symbols
+    # The terminal sync word is carried before the RRC tail. Include its full
+    # 64 symbols in the estimate, then the profile's two-sided pulse support.
+    symbols = (preamble_symbols(info["symbol_rate"]) + intervals * data_and_pilots +
+               markers * marker_symbols + 64 + 2 * math.ceil(6.4 / rolloff) - 1)
+    return math.floor(symbols * info["sample_rate"] / info["symbol_rate"]) + 1 + quiet_samples
+
+
 class FastCLI(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -49,7 +60,7 @@ class FastCLI(unittest.TestCase):
             raise AssertionError(transmitted.stderr.decode(errors="replace"))
         cls.tx = json.loads(transmitted.stdout)
         plain = subprocess.run(
-            [PUMP, "fast-tx", "--input", str(cls.source), "--output", str(cls.plain_wave),
+            [PUMP, "fast-tx", "--text", "short public fixture", "--output", str(cls.plain_wave),
              *PROFILE, "--json"], capture_output=True, timeout=90)
         if plain.returncode:
             raise AssertionError(plain.stderr.decode(errors="replace"))
@@ -61,14 +72,14 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(info["constellation"], 4194304)
         self.assertEqual(info["code_rate"], "8/9")
         self.assertEqual(info["marker_spacing_intervals"], 16)
-        self.assertEqual(info["cycle_intervals"], 127)
+        self.assertEqual(info["cycle_intervals"], 146)
         self.assertAlmostEqual(info["occupied_bandwidth_hz"], 18000, delta=1)
         self.assertEqual(info["symbol_rate"], 18000 / 1.02)
         self.assertLess(info["rs_parity_data_ratio"], 0.0031)
-        intervals = 127 * (2 + 50_000_000 // 28_679)
-        # 94 data symbols and the full 16-symbol public pilot per interval.
-        symbols = preamble_symbols(info["symbol_rate"]) + intervals * 110 + ((intervals + 15) // 16) * 64 + 640 - 1
-        samples = int(symbols * (48_000 / (18_000 / 1.02))) + 1 + 300_000
+        intervals = 146 * (2 + 50_000_000 // 28_679)
+        # Use the compiled schedule's complete per-interval symbol count;
+        # count recurring short markers and the carried terminal independently.
+        samples = expected_single_carrier_samples(info, intervals, .02, 300_000)
         self.assertEqual(info["estimated_intervals"], intervals)
         self.assertEqual(info["estimated_samples"], samples)
         self.assertAlmostEqual(info["estimated_source_bps"], 8 * 50_000_000 * 48_000 / samples)
@@ -159,8 +170,8 @@ class FastCLI(unittest.TestCase):
                                         "--estimate-bytes", "60").stdout)
         self.assertEqual(keyed["source_bytes_per_group"], 64)
         self.assertEqual(keyed["source_bytes_per_cycle"], 63)
-        self.assertGreaterEqual(keyed["estimated_seconds"], 10)
-        self.assertLessEqual(keyed["estimated_seconds"], 12.1)
+        self.assertEqual(keyed["estimated_intervals"], 2)
+        self.assertGreater(keyed["estimated_seconds"], info["estimated_seconds"])
         stronger = json.loads(self.run_pump("fast-info", *args, "--code-rate", "1/2").stdout)
         self.assertEqual(stronger["code_rate"], "1/2")
         self.assertEqual(stronger["ldpc_frame_bits"], 1944)
@@ -225,22 +236,18 @@ class FastCLI(unittest.TestCase):
             if profile == "ssb":
                 self.assertEqual(info["ldpc_frame_bits"], 16200)
                 self.assertEqual(info["ldpc_blocks_per_cycle"], 1)
-                self.assertEqual(info["cycle_intervals"], 8)
+                self.assertEqual(info["cycle_intervals"], 10)
                 self.assertEqual(info["source_bytes_per_cycle"], 863)
-                intervals = 8 * (2 + source_bytes // 863)
-                # The 20-second emitted training is followed by data, markers and RRC tail.
-                last_symbol = preamble_symbols(info["symbol_rate"]) + intervals * (2048 + 256) + 128 - 1
+                intervals = 10 * (2 + source_bytes // 863)
                 # The 48 kHz waveform appends the exact profile-specific physical quiet tail.
-                quiet_samples = 310_641 if profile == "ssb" else 311_698
-                samples = 22 * last_symbol + 1 + quiet_samples
+                quiet_samples = 302_126
+                samples = expected_single_carrier_samples(info, intervals, .10, quiet_samples)
                 self.assertEqual(info["estimated_intervals"], intervals)
                 self.assertEqual(info["estimated_samples"], samples)
                 self.assertAlmostEqual(info["estimated_source_bps"], 8 * source_bytes * 48000 / samples)
             else:
-                intervals = 127 * (2 + source_bytes // 24_191)
-                # 342 data symbols and six full known pilot groups per interval.
-                last_symbol = preamble_symbols(info["symbol_rate"]) + intervals * 438 + ((intervals + 3) // 4) * 64 + 128 - 1
-                samples = 22 * last_symbol + 1 + 311_698
+                intervals = 146 * (2 + source_bytes // 24_191)
+                samples = expected_single_carrier_samples(info, intervals, .10, 311_698)
                 self.assertEqual(info["estimated_intervals"], intervals)
                 self.assertEqual(info["estimated_samples"], samples)
                 self.assertAlmostEqual(info["estimated_source_bps"], 8 * source_bytes * 48000 / samples)
@@ -317,10 +324,15 @@ class FastCLI(unittest.TestCase):
         for order, rate, keyed in ((4096, "7/9", False), (16384, "9/10", True)):
             options = ("--qam", str(order), "--code-rate", rate)
             keys = self.key_options if keyed else ()
+            wave = self.directory / f"capacity-{order}.wav"
+            if not keyed:
+                self.run_pump("fast-tx", *options, *keys, "--input", source, "--output", wave, ok=False)
+                self.assertFalse(wave.exists())
+                continue
             info = json.loads(self.run_pump("fast-info", *options, *keys,
                                           "--estimate-bytes", len(payload)).stdout)
             self.assertEqual(info["format"], "capacity")
-            self.assertEqual(info["cycle_intervals"], 127)
+            self.assertEqual(info["cycle_intervals"], 146)
             self.assertEqual(info["ldpc_blocks_per_cycle"], 4)
             self.assertLess(info["rs_parity_data_ratio"], .0031)
             self.assertGreaterEqual(info["rs_parity_data_ratio"], .003)
@@ -354,6 +366,13 @@ class FastCLI(unittest.TestCase):
                         options = ("--qam", order,
                                    "--code-rate", rate, "--sample-rate", sample_rate)
                         keys = self.key_options if keyed else ()
+                        if not keyed:
+                            wave = self.directory / f"dense-{order}-{sample_rate}-{keyed}.wav"
+                            self.run_pump("fast-tx", "--qam", order, "--code-rate", rate,
+                                          "--sample-rate", sample_rate, "--input", source,
+                                          "--output", wave, ok=False)
+                            self.assertFalse(wave.exists())
+                            continue
                         name = f"dense-{order}-{sample_rate}-{keyed}"
                         wave = self.directory / f"{name}.wav"
                         out = self.directory / f"{name}.bin"
@@ -399,12 +418,19 @@ class FastCLI(unittest.TestCase):
                 self.assertGreater(report["cycle_intervals"], 0)
                 self.assertGreater(report["ciphertext_bytes"], 0)
                 self.assertFalse(report["encrypted"])
+                self.assertFalse(report["confidential"])
+                self.assertTrue(report["ciphertext_randomized"])
+                self.assertEqual(report["security_mode"], "amateur-zeros")
                 self.assertNotIn("packet_bytes", report)
                 self.assertEqual(report["format"], "capacity")
         encrypted = json.loads(self.run_pump("fast-info", *self.key_options).stdout)
         self.assertTrue(encrypted["encrypted"])
-        public = json.loads(self.run_pump("fast-info", *self.key_options, "--no-encryption").stdout)
+        self.assertEqual(encrypted["security_mode"], "confidential")
+        public = json.loads(self.run_pump("fast-info", "--amateur-zeros").stdout)
         self.assertFalse(public["encrypted"])
+        self.assertEqual(public["security_mode"], "amateur-zeros")
+        alias = json.loads(self.run_pump("fast-info", "--no-encryption").stdout)
+        self.assertEqual(alias["security_mode"], "amateur-zeros")
 
     def test_help_and_invalid_local_options(self):
         help_text = self.run_pump("fast-tx", "--help").stdout
@@ -428,11 +454,11 @@ class FastCLI(unittest.TestCase):
         self.run_pump("fast-tx", "--input", self.source, "--output", self.directory / "no-key.wav", "--encrypt", ok=False)
         self.run_pump("fast-info", "--encrypt", ok=False)
         self.run_pump("fast-info", "--encrypt", "--no-encryption", *self.key_options, ok=False)
+        self.run_pump("fast-info", "--keyfile", self.key, "--no-encryption", ok=False)
         self.run_pump("fast-info", "--key-name", "Fast", ok=False)
         self.run_pump("fast-info", "--pad", self.directory / "orphan.pad", ok=False)
-        ignored = json.loads(self.run_pump("fast-info", "--no-encryption", "--key-name", "ignored",
-                                         "--pad", self.directory / "ignored.pad").stdout)
-        self.assertFalse(ignored["encrypted"])
+        self.run_pump("fast-info", "--no-encryption", "--key-name", "ignored",
+                      "--pad", self.directory / "ignored.pad", ok=False)
         self.run_pump("fast-tx", "--text", "one", "--input", self.source,
                       "--output", self.directory / "two-sources.wav", ok=False)
         self.run_pump("fast-tx", "--output", self.directory / "no-source.wav", ok=False)
@@ -468,40 +494,24 @@ class FastCLI(unittest.TestCase):
         self.assertNotIn("text_preview", result)
         self.assertGreater(result["intervals"], 0)
 
-    def test_plaintext_file_and_ignored_key_options(self):
+    def test_public_zero_mode_rejects_files_and_file_saves(self):
         self.assertFalse(self.plain_tx["encrypted"])
-        destination = self.directory / "received-plain.bin"
-        result = json.loads(self.run_pump("fast-rx", "--input", self.plain_wave,
-            "--save", destination, "--no-encryption", "--keyfile", self.directory / "does-not-exist.key",
-            "--key-name", "ignored", "--pad", self.directory / "does-not-exist.pad",
-            *PROFILE, "--json").stdout)
-        self.assertTrue(result["physical_complete"])
-        self.assertTrue(result["complete"])
-        self.assertFalse(result["encrypted"])
-        self.assertFalse(result["authenticated"])
-        self.assertEqual(result["authenticated_groups"], 0)
-        self.assertGreater(result["checksum_groups"], 0)
-        self.assertFalse(result["decoding_stopped"])
-        self.assertEqual(result["failed_cycles"], 0)
-        self.assertGreater(result["coding_cycles"], 1)
-        self.assertGreaterEqual(result["verified_bytes"], len(SOURCE_BYTES))
-        self.assertEqual(destination.read_bytes(), SOURCE_BYTES)
-        self.assertTrue(result["is_attachment"])
-        self.assertEqual(result["filename"], self.source.name)
-        human = self.run_pump("fast-rx", "--input", self.plain_wave, *PROFILE).stdout
-        human.decode("utf-8")  # Invalid source bytes must not corrupt console text.
-        self.assertNotIn(b"\x1b", human)
-        self.assertNotIn(b"\xff", human)
-        self.assertNotIn(b"\\x1b", human)
+        wave = self.directory / "unprotected-file.wav"
+        self.run_pump("fast-tx", "--input", self.source, "--output", wave, *PROFILE, ok=False)
+        self.assertFalse(wave.exists())
+        destination = self.directory / "public-text-save.txt"
+        self.run_pump("fast-rx", "--input", self.plain_wave, "--save", destination,
+                      *PROFILE, ok=False)
+        self.assertFalse(destination.exists())
 
     def test_received_attachment_name_uses_restricted_ascii(self):
         source = self.directory / "payload;(x)&caf\u00e9.bin"
         source.write_bytes(SOURCE_BYTES)
         wave = self.directory / "restricted-name.wav"
         destination = self.directory / "restricted-name-saved.bin"
-        self.run_pump("fast-tx", "--input", source, "--output", wave, *PROFILE)
+        self.run_pump("fast-tx", "--input", source, "--output", wave, *self.key_options, *PROFILE)
         result = json.loads(self.run_pump("fast-rx", "--input", wave, "--save", destination,
-                                        *PROFILE, "--json").stdout)
+                                        *self.key_options, *PROFILE, "--json").stdout)
         self.assertTrue(result["complete"])
         self.assertEqual(result["filename"], "payload__x__caf__.bin")
         self.assertEqual(destination.read_bytes(), SOURCE_BYTES)
@@ -518,19 +528,23 @@ class FastCLI(unittest.TestCase):
                     self.assertEqual(tx["source_bytes"], len(text.encode("utf-8")))
                     self.assertEqual(tx["encrypted"], encrypted)
                     result = json.loads(self.run_pump("fast-rx", "--input", wave,
-                        "--save", destination, *options, *PROFILE, "--json").stdout)
+                        *( ("--save", destination) if encrypted else () ),
+                        *options, *PROFILE, "--json").stdout)
                     self.assertTrue(result["complete"])
                     self.assertEqual(result["authenticated"], encrypted)
                     self.assertEqual(result["encrypted"], encrypted)
                     self.assertNotIn("text_preview", result)
-                    self.assertEqual(destination.read_bytes(), text.encode("utf-8"))
+                    if encrypted:
+                        self.assertEqual(destination.read_bytes(), text.encode("utf-8"))
+                    else:
+                        self.assertFalse(destination.exists())
                     self.assertFalse(result["is_attachment"])
                     self.assertEqual(result["filename"], "")
         plain_text = self.directory / "text-False-0.wav"
         human = self.run_pump("fast-rx", "--input", plain_text, *PROFILE).stdout.decode("utf-8")
         self.assertNotIn("Received text (escaped):", human)
         self.assertNotIn("Hello, pump!\\n", human)
-        self.assertIn("encryption off", human)
+        self.assertIn("confidentiality off", human)
         self.assertIn("checksum", human.lower())
         self.assertNotIn("; authenticated", human)
 
@@ -540,9 +554,10 @@ class FastCLI(unittest.TestCase):
                                      "#ATTACHMENT### ../bad #ATTACHMENT### payload")):
             wave = self.directory / f"attachment-marker-{index}.wav"
             destination = self.directory / f"attachment-marker-{index}.bin"
-            self.run_pump("fast-tx", "--text", text, "--output", wave, *PROFILE)
+            self.run_pump("fast-tx", "--text", text, "--output", wave,
+                          *self.key_options, *PROFILE)
             result = json.loads(self.run_pump("fast-rx", "--input", wave, "--save", destination,
-                                             *PROFILE, "--json").stdout)
+                                             *self.key_options, *PROFILE, "--json").stdout)
             self.assertEqual(result["is_attachment"], index == 0)
             self.assertEqual(result["filename"], "caf__.bin" if index == 0 else "")
             self.assertEqual(destination.read_bytes(), b"payload" if index == 0 else text.encode("utf-8"))
@@ -550,9 +565,9 @@ class FastCLI(unittest.TestCase):
         source.write_bytes(b"")
         wave = self.directory / "empty-attachment.wav"
         destination = self.directory / "empty-attachment-out.bin"
-        tx = json.loads(self.run_pump("fast-tx", "--input", source, "--output", wave, *PROFILE, "--json").stdout)
+        tx = json.loads(self.run_pump("fast-tx", "--input", source, "--output", wave, *self.key_options, *PROFILE, "--json").stdout)
         result = json.loads(self.run_pump("fast-rx", "--input", wave, "--save", destination,
-                                         *PROFILE, "--json").stdout)
+                                         *self.key_options, *PROFILE, "--json").stdout)
         self.assertEqual(tx["source_bytes"], 0)
         self.assertEqual(result["source_bytes"], 0)
         self.assertTrue(result["is_attachment"])
@@ -562,13 +577,20 @@ class FastCLI(unittest.TestCase):
     def test_explicit_plaintext_tx_without_preview(self):
         text = "x" * 4095 + "🙂 trailing text\n"
         wave = self.directory / "long-text.wav"
+        destination = self.directory / "long-public-text.txt"
         tx = json.loads(self.run_pump("fast-tx", "--text", text, "--output", wave,
-            "--no-encryption", "--keyfile", self.directory / "missing.key", *PROFILE, "--json").stdout)
+            "--amateur-zeros", *PROFILE, "--json").stdout)
         self.assertFalse(tx["encrypted"])
+        self.assertEqual(tx["source_bytes"], len(text.encode("utf-8")))
         result = json.loads(self.run_pump("fast-rx", "--input", wave, *PROFILE, "--json").stdout)
         self.assertTrue(result["complete"])
+        self.assertFalse(result["authenticated"])
+        self.assertEqual(result["source_bytes"], len(text.encode("utf-8")))
         self.assertNotIn("text_preview", result)
         self.assertNotIn("preview_truncated", result)
+        self.run_pump("fast-rx", "--input", wave, "--save", destination,
+                      *PROFILE, ok=False)
+        self.assertFalse(destination.exists())
 
     def test_encryption_mismatch_never_falls_back(self):
         for wave, options, name in (
@@ -638,7 +660,7 @@ class FastCLI(unittest.TestCase):
     def test_never_overwrite_outputs(self):
         destination = self.directory / "keep.bin"
         destination.write_bytes(b"keep existing file")
-        for wave, options in ((self.wave, self.key_options), (self.plain_wave, ())):
+        for wave, options in ((self.wave, self.key_options),):
             self.run_pump("fast-rx", "--input", wave, "--save", destination,
                 *options, *PROFILE, ok=False)
             self.assertEqual(destination.read_bytes(), b"keep existing file")

@@ -46,6 +46,9 @@ public:
     // Public zero roots for the explicitly selected Amateur key mode. This
     // retains normal waveform behavior but provides no confidentiality.
     static Crypto amateur();
+    // Both independent confidentiality roots must be private. Public zero
+    // material and the waveform-only constructor grant no export authority.
+    bool has_private_confidentiality() const noexcept;
     // Fresh independent operating-system CSPRNG roots for temporary use.
     static Crypto temporary();
 

@@ -31,6 +31,7 @@ enum class Slot {
     device, mono, live_duplex, volume, exclusive, bandwidth, carrier, rf_shift, doppler, snr, fec, dsp_workspace, diagnostics, status,
     fhss_list, fhss_apply, fhss_list_status,
     fast_profile, fast_expected_snr, fast_symbol_rate, fast_constellation, fast_coding, fast_fec, fast_depth, fast_device, fast_mono, fast_encryption,
+    fast_pure_ciphertext, fast_line_code, fast_differential, fast_timing_marker, fast_frame_marker, fast_terminator_marker, fast_preamble_marker,
     fast_key, fast_open_key, fast_generate_key, fast_text, fast_file, fast_choose_file,
     fast_transmit, fast_cancel, fast_save, fast_progress, fast_rate, fast_tracking,
     fast_correction, fast_auth, fast_detail, fast_ofdm, fast_history, fast_status, fast_volume, fast_exclusive,
@@ -106,10 +107,10 @@ struct DesktopLayout {
         out[Slot::fast_use_text]={margin+134,compact_source_y,106,action_height};
         out[Slot::fast_transmit]={margin+250,compact_source_y,144,action_height};
         out[Slot::fast_cancel]={margin+404,compact_source_y,144,action_height};
-        out[Slot::fast_encryption]={margin,compact_key_y,130,28};
-        out[Slot::fast_key]={margin+145,compact_key_y,fast_width-455,field_height};
-        out[Slot::fast_open_key]={width-margin-292,compact_key_y,140,action_height};
-        out[Slot::fast_generate_key]={width-margin-140,compact_key_y,140,action_height};
+        out[Slot::fast_encryption]={margin,compact_key_y,fast_width-300,field_height};
+        out[Slot::fast_key]={margin,compact_key_y+38,fast_width-320,field_height};
+        out[Slot::fast_open_key]={width-margin-292,compact_key_y+38,140,action_height};
+        out[Slot::fast_generate_key]={width-margin-140,compact_key_y+38,140,action_height};
         const int signals_width=(fast_width-fast_gap)*2/3;
         int fast_plot_y=height-400,fast_plot_height=195;
         if(compact_fast_console) {
@@ -149,7 +150,7 @@ struct DesktopLayout {
         out[Slot::fast_diagnostics]={margin+174,height-31,volume_x-audio_gap-margin-174,26};
         out[Slot::fast_volume]={volume_x,height-31,volume_width,field_height};
         out[Slot::fast_exclusive]={exclusive_x,height-31,exclusive_width,field_height};
-        // Developer modem page, with no console-only source or history widgets.
+        // Modem details page, with additional diagnostics in Developer mode.
         const bool compact_fast_page=height<804;
         out[Slot::fast_symbol_rate]={margin,118,fast_wide_column,field_height};
         out[Slot::fast_constellation]={margin+fast_wide_column+fast_gap,118,fast_wide_column,field_height};
@@ -157,12 +158,19 @@ struct DesktopLayout {
         out[Slot::fast_depth]={margin,172,fast_wide_column,field_height};
         out[Slot::fast_fec]={margin+fast_wide_column+fast_gap,172,fast_wide_column,field_height};
         out[Slot::fast_ofdm]={margin+2*(fast_wide_column+fast_gap),172,fast_width-2*(fast_wide_column+fast_gap),field_height};
-        out[Slot::fast_progress]={margin,218,fast_width,48};
-        out[Slot::fast_rate]={margin,compact_fast_page?268:280,fast_width,48};
-        out[Slot::fast_tracking]={margin,compact_fast_page?318:342,fast_width,48};
-        out[Slot::fast_correction]={margin,compact_fast_page?368:404,fast_width,48};
-        out[Slot::fast_auth]={margin,compact_fast_page?418:466,fast_width,48};
-        out[Slot::fast_detail]={margin,compact_fast_page?468:530,fast_width,compact_fast_page?std::min(170,std::max(120,height-580)):170};
+        out[Slot::fast_pure_ciphertext]={margin,218,fast_wide_column,field_height};
+        out[Slot::fast_line_code]={margin+fast_wide_column+fast_gap,218,fast_wide_column,field_height};
+        out[Slot::fast_differential]={margin+2*(fast_wide_column+fast_gap),218,fast_width-2*(fast_wide_column+fast_gap),field_height};
+        out[Slot::fast_timing_marker]={margin,262,fast_wide_column,field_height};
+        out[Slot::fast_frame_marker]={margin+fast_wide_column+fast_gap,262,fast_wide_column,field_height};
+        out[Slot::fast_terminator_marker]={margin+2*(fast_wide_column+fast_gap),262,fast_width-2*(fast_wide_column+fast_gap),field_height};
+        out[Slot::fast_preamble_marker]={margin,306,fast_wide_column,field_height};
+        out[Slot::fast_progress]={margin,350,fast_width,40};
+        out[Slot::fast_rate]={margin,compact_fast_page?392:398,fast_width,42};
+        out[Slot::fast_tracking]={margin,compact_fast_page?436:444,fast_width,42};
+        out[Slot::fast_correction]={margin,compact_fast_page?480:490,fast_width,42};
+        out[Slot::fast_auth]={margin,compact_fast_page?524:536,fast_width,42};
+        out[Slot::fast_detail]={margin,compact_fast_page?568:580,fast_width,compact_fast_page?std::min(130,std::max(90,height-690)):140};
         // Keep the waterfall beside the text terminal. Extra height is more
         // valuable for monitoring and transcript history than for the draft.
         out[Slot::legacy_profile]={margin,60,240,field_height};

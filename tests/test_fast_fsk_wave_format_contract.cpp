@@ -95,18 +95,17 @@ void clip_wave(const std::filesystem::path& path,std::uint32_t samples) {
     check(bool(wave),"Could not update the clipped WAV length fields");
 }
 
-void acoustic_active_roundtrip() {
+void continuous_symbol_roundtrip(fast::Channel channel) {
     using namespace fast;
     constexpr std::uint32_t wire_rate=48000;
     constexpr std::uint32_t samples_per_symbol=1536;
     constexpr std::uint32_t startup_symbols=1296,interval_symbols=2816;
     constexpr std::uint32_t closing_symbols=28;
-    constexpr std::uint32_t closing_calibration_symbols=44;
-    constexpr std::uint32_t terminal_symbols=16+11*(closing_symbols+16);
+    constexpr std::uint32_t terminal_symbols=192;
     TemporaryWave fixture;
     Settings settings;
     auto& profile=settings.profile;
-    profile=capacity_profile(Channel::acoustic_short);
+    profile=capacity_profile(channel);
     apply_fsk_mode(profile,"4-31.25spacing_31.25rate-FSK");
     profile.sample_rate=wire_rate;
     const auto peer_id=profile_id(profile);
@@ -122,20 +121,21 @@ void acoustic_active_roundtrip() {
 
     const std::string message="fox";
     const auto tx=transmit_text_wave(settings,message,fixture.path);
-    check(tx.intervals>0&&tx.status=="Fast waveform saved with active terminal"&&end_silence_samples(profile)==0,
-        "Acoustic FSK WAV did not report its active terminal or still appends quiet PCM");
+    check(tx.intervals>0&&end_silence_samples(profile)==7ULL*wire_rate,
+        "Acoustic FSK WAV did not reserve physical quiet after its legal tone marker");
     const auto data_end=(startup_symbols+interval_symbols*tx.intervals)*samples_per_symbol;
-    const auto terminal_start=data_end+(closing_symbols+closing_calibration_symbols)*samples_per_symbol;
+    const auto terminal_start=data_end+closing_symbols*samples_per_symbol;
     const auto past_end=terminal_start+terminal_symbols*samples_per_symbol;
+    const auto wave_end=past_end+end_silence_samples(profile);
     check(transmission_samples(profile,tx.intervals)==past_end&&
-          tx.estimated_seconds==static_cast<double>(past_end)/wire_rate&&
-          std::filesystem::file_size(fixture.path)==44+2*past_end,
-        "Acoustic FSK WAV/estimate did not cover the exact DATA, closing word and terminal waveform");
+          tx.estimated_seconds==static_cast<double>(wave_end)/wire_rate&&
+          std::filesystem::file_size(fixture.path)==44+2*wave_end,
+        "Acoustic FSK WAV/estimate did not cover DATA, the closing word, terminal and quiet tail");
 
     const auto received=receive_wave(settings,fixture.path);
-    // Keep the closing pilot's receive support and a prefix of the terminal
-    // signal. This valid RIFF file ends well before six seconds of evidence.
-    clip_wave(fixture.path,static_cast<std::uint32_t>(terminal_start+2ULL*wire_rate));
+    // Keep the complete marker and two physically observed seconds after it.
+    // This valid RIFF file ends well before the quiet decision can complete.
+    clip_wave(fixture.path,static_cast<std::uint32_t>(past_end+2ULL*wire_rate));
     const auto pending=receive_wave(settings,fixture.path);
     check(pending.intervals==tx.intervals&&pending.checksum_groups>0&&pending.verified_bytes>0,
         "Cutting the acoustic FSK terminal discarded already verified DATA");
@@ -143,9 +143,9 @@ void acoustic_active_roundtrip() {
         "Acoustic FSK WAV EOF after its closing word invented physical completion");
     if(!received.physical_complete||!received.physical_completion_input_tick)
         throw std::runtime_error("Intact acoustic FSK WAV did not establish physical completion. "+received.status);
-    check(*received.physical_completion_input_tick>=terminal_start+6ULL*wire_rate&&
-          *received.physical_completion_input_tick<past_end,
-        "Acoustic FSK WAV did not score six seconds and complete inside its transmitted terminal");
+    check(*received.physical_completion_input_tick>=past_end+6ULL*wire_rate&&
+          *received.physical_completion_input_tick<=wave_end,
+        "Acoustic FSK WAV did not score six seconds of quiet after its terminal marker");
     check(received.complete&&received.file&&std::ranges::equal(received.file->bytes(),message)&&
           received.checksum_groups==pending.checksum_groups,
         "Acoustic FSK WAV roundtrip did not release the exact source");
@@ -155,6 +155,7 @@ void acoustic_active_roundtrip() {
 int main() try {
     mismatched_nominal_rate_rejected(fast::Channel::ssb);
     mismatched_nominal_rate_rejected(fast::Channel::acoustic_short);
-    acoustic_active_roundtrip();
+    continuous_symbol_roundtrip(fast::Channel::acoustic_short);
+    continuous_symbol_roundtrip(fast::Channel::wire);
     std::cout<<"Fast FSK WAV nominal-rate and active terminal contracts passed\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

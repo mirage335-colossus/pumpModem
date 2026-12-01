@@ -4,9 +4,12 @@
 #include "datapump/fast/codec.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <complex>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -18,6 +21,54 @@ Profile config() {
     auto p=capacity_profile();p.channel=Channel::acoustic;p.acoustic_ofdm=true;
     p.constellation=16;p.code_rate=CodeRate::three_quarters;p.interleave_depth=1;p.amplitude=.2;
     return p;
+}
+void fft(std::vector<std::complex<double>>& values) {
+    const auto n=values.size();
+    for(std::size_t i=1,j=0;i<n;++i) {
+        auto bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;
+        if(i<j)std::swap(values[i],values[j]);
+    }
+    for(std::size_t length=2;length<=n;length*=2) {
+        const auto step=std::polar(1.,-2*std::numbers::pi/length);
+        for(std::size_t start=0;start<n;start+=length) {
+            auto rotation=std::complex<double>{1,0};
+            for(std::size_t j=0;j<length/2;++j) {
+                const auto even=values[start+j],odd=values[start+j+length/2]*rotation;
+                values[start+j]=even+odd;values[start+j+length/2]=even-odd;rotation*=step;
+            }
+        }
+    }
+}
+std::complex<double> qam(unsigned order,unsigned label) {
+    const auto axis=static_cast<unsigned>(std::countr_zero(order)/2);
+    const auto side=1u<<axis;
+    auto i=label>>axis,q=label&(side-1);
+    for(unsigned shift=1;shift<axis;shift<<=1){i^=i>>shift;q^=q>>shift;}
+    const auto scale=std::sqrt(2.*(order-1)/3.);
+    return {(2.*i+1-side)/scale,(2.*q+1-side)/scale};
+}
+void training_is_in_constellation(unsigned order) {
+    auto p=config();p.constellation=order;p.ofdm_fft_size=2048;p.ofdm_prefix_samples=256;
+    const auto n=p.ofdm_fft_size,length=n+p.ofdm_prefix_samples;
+    std::vector<float> block(length);
+    std::size_t intervals=0;
+    Transmitter tx(p,[&](std::span<std::uint8_t> bits) {
+        if(intervals++>=cycle_intervals(p))return false;
+        std::fill(bits.begin(),bits.end(),0);return true;
+    });
+    require(tx.read(block)==length,"OFDM training block was incomplete");
+    std::vector<std::complex<double>> spectrum(n);
+    for(std::size_t i=0;i<n;++i)spectrum[i]=block[p.ofdm_prefix_samples+i];
+    fft(spectrum);
+    const auto first=static_cast<std::size_t>(std::ceil(p.ofdm_low_hz*n/p.sample_rate));
+    const auto last=static_cast<std::size_t>(std::floor(p.ofdm_high_hz*n/p.sample_rate));
+    const auto scale=p.amplitude*n/(4.5*std::sqrt(2.*(last-first+1)));
+    for(auto bin=first;bin<=last;++bin) {
+        const auto observed=spectrum[bin]/scale;
+        double nearest=std::numeric_limits<double>::infinity();
+        for(unsigned label=0;label<order;++label)nearest=std::min(nearest,std::abs(observed-qam(order,label)));
+        require(nearest<1e-5,"OFDM training or marker bin is outside the configured DATA constellation");
+    }
 }
 std::vector<float> transmit(Profile p,const std::vector<Bytes>& bits) {
     std::size_t index=0,calls=0;Transmitter tx(p,[&](std::span<std::uint8_t> out){
@@ -113,7 +164,7 @@ void flat_gain_and_noisy_refresh() {
     StreamEncoder encoder(p,std::nullopt,byte_source(source));std::vector<Bytes> bits;
     for(;;) {Bytes interval(physical_interval_bits);if(!encoder.next_interval(interval))break;bits.push_back(std::move(interval));}
     auto signal=transmit(p,bits);const auto block=p.ofdm_fft_size+p.ofdm_prefix_samples;
-    const auto cycle=transmission_samples(p,cycle_intervals(p))/block-preamble_symbols(p);
+    const auto cycle=transmission_samples(p,cycle_intervals(p))/block-preamble_symbols(p)-1;
     const auto refresh_start=(preamble_symbols(p)+cycle)*block;
     std::vector<float> pcm(1371,0);pcm.insert(pcm.end(),signal.begin(),signal.end());
     pcm.resize(pcm.size()+48000*8);
@@ -224,10 +275,15 @@ void missing_block() {
     require(erased>2048&&!wrong,"OFDM missing block corrupted later fixed coordinates");
 }
 int main(){try{
+    training_is_in_constellation(4);training_is_in_constellation(16);training_is_in_constellation(256);
     reject_diffuse_echo(config(),1703);reject_diffuse_echo(config(),3360);
     raw_case();raw_case(.0001);raw_case(0,100);raw_case(0,-100);
     coded_and_absence();flat_gain_and_noisy_refresh();startup_gain_and_capture_offsets();
     noisy_startup_gain_without_spread();bad_training();missing_block();
+    auto short_marker=config();short_marker.channel=Channel::acoustic_short;short_marker.ofdm_fft_size=2048;
+    short_marker.ofdm_prefix_samples=256;short_marker.ofdm_training_blocks=6;short_marker.ldpc_frame_bits=16200;
+    short_marker.interleave_depth=1;short_marker.frame_marker=FrameMarker::unique;
+    raw_case(0,0,short_marker);
     auto sparse=config();sparse.ofdm_fft_size=16384;sparse.ofdm_pilot_stride=16;sparse.constellation=64;
     reject_diffuse_echo(sparse,3360);raw_case(.0001,100,sparse);
     std::cout<<"acoustic OFDM tests passed\n";return 0;

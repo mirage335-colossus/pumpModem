@@ -1,13 +1,15 @@
 // Theoretical observability probe using the production finite SSB pulse.
 // It examines a common nuisance space, not a receiver or a success trial.
 #include "datapump/fast/profile.hpp"
-#include "datapump/fast/modem.hpp"
 #include "../../src/fast/ssb_pulse.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <iostream>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <set>
 #include <sstream>
@@ -15,6 +17,33 @@
 #include <vector>
 
 using C=std::complex<double>;
+namespace {
+// Frozen SSB reference as used by the published theoretical calculation.
+// Current Fast marker and pilot choices do not change this model's inputs.
+constexpr std::size_t training_count=2048, marker_count=256, legacy_sync_count=64;
+constexpr unsigned pilot_stride=16, scheduled_pilot_count=16;
+constexpr std::size_t payload_symbols=2048;
+constexpr auto historical_word=[] {
+    std::array<C,marker_count> points{};
+    std::uint32_t state=0x65a39c17u;
+    constexpr double v=.7071067811865475244;
+    for(auto& point:points) {
+        state^=state<<13;state^=state>>17;state^=state<<5;
+        point={(state&1)?v:-v,(state&2)?v:-v};
+    }
+    return points;
+}();
+C historical_pilot(std::size_t index) {
+    return historical_word[(11+13*index)%legacy_sync_count];
+}
+std::optional<C> historical_positions(std::size_t position) {
+    const auto offset=position%(marker_count+payload_symbols);
+    if(offset<marker_count)return historical_word[offset];
+    const auto within=(offset-marker_count)%(pilot_stride+scheduled_pilot_count);
+    if(within<pilot_stride)return {};
+    return historical_pilot(within-pilot_stride);
+}
+}
 extern "C" void zgesvd_(const char*,const char*,const int*,const int*,C*,const int*,double*,C*,
     const int*,C*,const int*,C*,const int*,double*,int*);
 struct Svd {std::vector<double> values;std::vector<C> left,right;};
@@ -48,18 +77,15 @@ int main(int argc,char** argv) {
         if(tap_indices.size()!=taps)throw std::runtime_error("tap index count mismatch");
     }
     const auto p=capacity_profile(Channel::ssb);
-    const SingleCarrierSchedule schedule(p);
-    const unsigned pilot_count=argc>6?std::stoul(argv[6]):schedule.pilot_count;
-    const unsigned data_count=argc>7?std::stoul(argv[7]):schedule.pilot_stride;
-    // Mode1 retains the historical repeated64 proxy; mode2 uses the actual
-    // current schedule word, preserving the earlier theoretical calculation.
+    const unsigned pilot_count=argc>6?std::stoul(argv[6]):scheduled_pilot_count;
+    const unsigned data_count=argc>7?std::stoul(argv[7]):pilot_stride;
+    // Mode 1 uses the original repeated 64-symbol proxy. Mode 2 uses the
+    // extended 256-symbol word studied in the theoretical calculation.
     const unsigned marker_mode=argc>8?std::stoul(argv[8]):0U;
     const auto frontend=make_ssb_frontend_geometry(p.sample_rate,p.carrier_hz);
     SsbPulse pulse(p,frontend);const auto cache=pulse.make_cache(0.,0.);
-    const auto payload_symbols=schedule.data_symbols+
-        ((schedule.data_symbols+schedule.pilot_stride-1)/schedule.pilot_stride)*schedule.pilot_count;
-    const auto first=marker_mode?double(schedule.training_count+8*(pilot_count+payload_symbols)):
-        double(schedule.training_count+schedule.marker_symbols(0)+8*(data_count+pilot_count));
+    const auto first=marker_mode?double(training_count+8*(pilot_count+payload_symbols)):
+        double(training_count+marker_count+8*(data_count+pilot_count));
     const auto end=first+(marker_mode?pilot_count:groups*(data_count+pilot_count));
     const auto beta=p.symbol_rate/p.sample_rate;
     const auto step=frontend.decimation*beta;
@@ -69,32 +95,24 @@ int main(int argc,char** argv) {
     const auto k_last=long(std::floor(end+cache.support_symbols()-.5*minimum_tap));
     const auto known=[&](long symbol)->std::optional<C> {
         if(symbol<0)return {};
-        if(std::size_t(symbol)<schedule.training_count)return schedule.training_symbol(symbol);
+        const auto index=static_cast<std::size_t>(symbol);
+        if(index<training_count)return historical_word[((index%legacy_sync_count)*17+9)%legacy_sync_count]*C(0,1);
+        const auto position=index-training_count;
         if(marker_mode) {
-            if(marker_mode==2) {
-                auto position=std::size_t(symbol)-schedule.training_count;std::size_t ordinal=0;
-                while(position>=schedule.interval_symbols(ordinal))position-=schedule.interval_symbols(ordinal++);
-                const auto value=schedule.position(ordinal,position);
-                return value.kind==SingleCarrierSchedule::Kind::data?std::nullopt:std::optional(value.known_value);
-            }
-            const auto offset=(std::size_t(symbol)-schedule.training_count)%(pilot_count+payload_symbols);
-            if(offset<pilot_count)return sync_symbol(offset);
-            const auto within=(offset-pilot_count)%(schedule.pilot_stride+schedule.pilot_count);
-            if(within<schedule.pilot_stride)return {};
-            return sync_symbol(11+13*(within-schedule.pilot_stride));
+            if(marker_mode==2)return historical_positions(position);
+            const auto offset=position%(pilot_count+payload_symbols);
+            if(offset<pilot_count)return historical_word[offset%legacy_sync_count];
+            const auto within=(offset-pilot_count)%(pilot_stride+scheduled_pilot_count);
+            if(within<pilot_stride)return {};
+            return historical_pilot(within-pilot_stride);
         }
-        if(pilot_count!=schedule.pilot_count || data_count!=schedule.pilot_stride) {
-            if(std::size_t(symbol)<schedule.training_count+schedule.marker_span)return {};
-            const auto offset=(std::size_t(symbol)-schedule.training_count-schedule.marker_span)%
-                (data_count+pilot_count);
+        if(pilot_count!=scheduled_pilot_count || data_count!=pilot_stride) {
+            if(position<marker_count)return {};
+            const auto offset=(position-marker_count)%(data_count+pilot_count);
             if(offset<data_count)return {};
-            return sync_symbol(11+13*(offset-data_count));
+            return historical_pilot(offset-data_count);
         }
-        auto position=std::size_t(symbol)-schedule.training_count;std::size_t ordinal=0;
-        while(position>=schedule.interval_symbols(ordinal))position-=schedule.interval_symbols(ordinal++);
-        const auto result=schedule.position(ordinal,position);
-        if(result.kind==SingleCarrierSchedule::Kind::data)return {};
-        return result.known_value;
+        return historical_positions(position);
     };
     std::set<double> unknown;
     for(auto k=k_first;k<=k_last;++k)if(!known(k))for(unsigned a=0;a<taps;++a)unknown.insert(2*k+tap_indices[a]);

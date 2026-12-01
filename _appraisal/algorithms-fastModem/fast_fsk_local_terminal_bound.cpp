@@ -1,14 +1,12 @@
 // Theoretical same-aperture Fast FSK terminal comparison on the nominal 4 kHz analytic grid.
 // Assumes an exact affine time-varying five-tap model and a stated additive sample error.
 // The calculation does not use the public timing or receiver path.
-#include "fast/fsk_active_terminal_probe.hpp"
-#include "fast/fsk_noise_tail_wave.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <iomanip>
 #include <iostream>
 #include <numbers>
@@ -30,7 +28,64 @@ constexpr std::size_t delays=5; // 0:0.25:1ms, on this nominal-grid discriminato
 constexpr auto center=4000.L;
 constexpr auto tau=2.L*std::numbers::pi_v<long double>;
 constexpr auto first_tick=7*ticks_per_symbol+171;
-constexpr auto tones=datapump::fast::fsk::active::terminal_probe_nominal_hz;
+constexpr std::array<double,4> tones{3953.125,3984.375,4015.625,4046.875};
+constexpr double terminal_probe_broadband_gain=.25;
+
+// Preserve the historical emitted waveform in the theoretical calculation.
+// The operating modem no longer emits or receives this waveform.
+std::complex<double> historical_signed_tones(std::size_t symbol,std::size_t offset) {
+    constexpr std::array<std::complex<double>,4> weights{{{1.,0.},{-1.,0.},{-1.,0.},{1.,0.}}};
+    constexpr std::size_t first_flip=16+24,group=28+16;
+    auto polarity=1;
+    if((symbol>=2&&symbol<4)||(symbol>=first_flip&&(symbol-first_flip)/group%2==0))
+        polarity=-1;
+    const auto seconds=static_cast<double>(offset)/raw_rate;
+    const auto phase=(symbol%2)*std::numbers::pi;
+    std::complex<double> sum{};
+    for(unsigned tone=0;tone<tones.size();++tone)
+        sum+=std::polar(1.,2*std::numbers::pi*tones[tone]*seconds+phase)*weights[tone];
+    return sum*(polarity*.32);
+}
+
+std::vector<std::complex<float>> historical_broadband_word() {
+    using Complex=std::complex<double>;
+    constexpr auto radians=2.*std::numbers::pi;
+    constexpr auto duration=4./125;
+    constexpr double lower_hz=5000.,spacing_hz=1./duration,taper_seconds=.00125;
+    constexpr unsigned carrier_count=77,center=carrier_count/2,peak_grid_intervals=8192;
+    std::array<Complex,carrier_count> phases{};
+    std::uint64_t state=0xbb67ae8584caa73bULL;
+    for(auto& carrier:phases) {
+        auto value=(state+=0x9e3779b97f4a7c15ULL);
+        value=(value^(value>>30))*0xbf58476d1ce4e5b9ULL;
+        value=(value^(value>>27))*0x94d049bb133111ebULL;
+        value^=value>>31;
+        const auto uniform=static_cast<double>(value>>11)*0x1p-53;
+        carrier=std::polar(1.,radians*uniform);
+    }
+    const auto polynomial=[&](double seconds) {
+        const auto step=std::polar(1.,radians*spacing_hz*seconds);
+        auto value=phases.back();
+        for(auto i=phases.size()-1;i>0;--i)value=value*step+phases[i-1];
+        return value;
+    };
+    double peak=0.;
+    for(unsigned i=0;i<peak_grid_intervals;++i)
+        peak=std::max(peak,std::abs(polynomial(duration*i/peak_grid_intervals)));
+    const auto derivative=radians*spacing_hz*center*(center+1.);
+    const auto half_grid=duration/(2.*peak_grid_intervals);
+    const auto scale=1./((peak+derivative*half_grid)*1.0001);
+    std::vector<std::complex<float>> result(ticks_per_symbol);
+    for(std::size_t i=0;i<result.size();++i) {
+        const auto seconds=static_cast<double>(i)/raw_rate;
+        const auto edge=std::min(seconds,duration-seconds);
+        const auto envelope=edge<taper_seconds?
+            .5*(1.-std::cos(std::numbers::pi*edge/taper_seconds)):1.;
+        result[i]=static_cast<std::complex<float>>(polynomial(seconds)*std::polar(1.,radians*lower_hz*seconds)*
+            (envelope*scale));
+    }
+    return result;
+}
 
 C dot(const V& a,const V& b) {
     C acc{};
@@ -126,9 +181,8 @@ struct Wave {
     std::vector<C> symmetric;
     bool appended_tones;
     explicit Wave(unsigned mode):appended_tones(mode<2) {
-        using namespace datapump::fast::fsk;
         if(mode==0) {
-            broadband=terminal_noise_template(static_cast<std::uint32_t>(raw_rate));
+            broadband=historical_broadband_word();
             return;
         }
         std::mt19937_64 random(122075);
@@ -150,11 +204,9 @@ struct Wave {
         for(auto& y:symmetric) y/=scale;
     }
     C at(std::size_t raw_tick) const {
-        using namespace datapump::fast::fsk::active;
         const auto absolute_symbol=raw_tick/ticks_per_symbol;
         const auto offset=raw_tick%ticks_per_symbol;
-        auto probe=C(terminal_probe_sample(static_cast<std::uint32_t>(raw_rate),
-            absolute_symbol,absolute_symbol,offset));
+        auto probe=C(historical_signed_tones(absolute_symbol,offset));
         if(symmetric.empty())
             return probe+static_cast<long double>(terminal_probe_broadband_gain)*C(broadband[offset]);
         const long double peak=appended_tones?terminal_probe_broadband_gain:.98L;

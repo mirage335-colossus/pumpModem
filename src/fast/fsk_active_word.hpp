@@ -12,15 +12,23 @@ namespace datapump::fast::fsk::active {
 
 using Sample = std::complex<double>;
 
-// This order is part of the active acoustic wire format. The last three
-// observations check the prediction and never contribute to the fit.
+// Public zero-key AES-CTR pilot windows: DPOT ordinal 72, bytes 3055..3082
+// (top two bits) for 4-FSK; DPOS ordinal 91, bytes 2304..2331 (top bit) for
+// 2-FSK. They are synchronization references, not secret material.
 inline constexpr std::array<unsigned,28> public_word{
-    3,2,0,0,0,2,0,1,1,1,2,1,0,3,3,3,1,3,0,2,2,2,3,2,0,3,0,1,
+    0, 0, 0, 2, 2, 2, 0,
+    1, 2, 2, 1, 2, 3, 0,
+    0, 1, 1, 1, 2, 3, 3,
+    1, 3, 1, 2, 3, 3, 3,
+};
+inline constexpr std::array<unsigned,28> binary_public_word{
+    0, 0, 1, 1, 1, 0, 0,
+    1, 0, 1, 1, 0, 1, 1,
+    1, 0, 0, 0, 0, 0, 1,
+    0, 1, 1, 1, 1, 0, 0,
 };
 inline constexpr auto public_word_for(unsigned tone_count) {
-    auto tones=public_word;
-    for(auto& tone:tones)tone=map_public_tone(tone,tone_count);
-    return tones;
+    return tone_count==2?binary_public_word:public_word;
 }
 inline constexpr unsigned word_holdouts = 3;
 inline constexpr unsigned maximum_word_memory = 4;

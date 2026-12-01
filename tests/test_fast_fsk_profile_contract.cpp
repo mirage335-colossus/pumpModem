@@ -143,36 +143,34 @@ std::uint64_t read_u64(const Bytes& bytes,std::size_t offset) {
     return value;
 }
 void identity_binds_final_schedule() {
-    auto p=capacity_profile(Channel::wire);apply_fsk_mode(p,"4-31.25spacing_31.25rate-FSK");
+    auto p=capacity_profile(Channel::ssb);apply_fsk_mode(p,"4-31.25spacing_31.25rate-FSK");
     const auto identity=profile_id(p);
-    constexpr std::string_view domain="datapump/fast/fsk/v2";
+    constexpr std::string_view domain="datapump/fast/fsk/v6";
     check(identity.size()>=domain.size()&&std::equal(domain.begin(),domain.end(),identity.begin()),
           "FSK identity lost its independent version domain");
     check(fsk_public_minimum_hardware_rate==44100&&read_u64(identity,domain.size())==44100,
           "FSK identity omitted its fixed 44100 Hz public hardware requirement");
     check(read_u64(identity,domain.size()+8)==p.sample_rate,
           "FSK identity omitted its nominal logical sample rate");
-    // The v1 wire identity did not include the public audio requirement.
-    check(identity[domain.size()-1]=='2',"FSK peer identity did not advance past the unbounded v1 contract");
-    // Public floor and nominal sample rate, nine geometry integers, then
-    // leading OFF, preamble ON, and per-group OFF.
-    constexpr std::size_t group_off_identity_offset=domain.size()+16+11*8;
-    check(fsk::group_off_symbols==4&&read_u64(identity,group_off_identity_offset)==4,
-          "FSK identity does not bind the four-symbol group OFF calendar");
-    auto old_calendar=identity;old_calendar[group_off_identity_offset+7]=1;
-    check(old_calendar!=identity&&read_u64(old_calendar,group_off_identity_offset)==1,
-          "Old one-symbol OFF calendar aliases the current FSK identity");
-    check(contains(identity,fsk::preamble_pattern)&&contains(identity,fsk::sync_pattern),
-          "FSK preamble or recurring sync pattern is not integrity-bound");
+    constexpr auto settling_offset=domain.size()+16+9*8;
+    std::array<std::uint8_t,fsk::active_opening_symbols> opening{};
+    std::ranges::copy(fsk::active_opening_word(p.fsk_tones),opening.begin());
+    check(read_u64(identity,settling_offset)==fsk::active_settling_symbols&&
+          read_u64(identity,settling_offset+8)==fsk::active_training_groups&&contains(identity,opening),
+          "FSK identity omitted its opening calendar");
     constexpr std::array<std::uint8_t,4> gray{{0,1,3,2}};
     check(contains(identity,gray),"FSK Gray tone labeling table is not integrity-bound");
-    check(contains_text(identity,"DataPump/Fast/FSK/raised-cosine-on-off-amplitude-ramp/v1")&&
+    check(contains_text(identity,"DataPump/Fast/FSK/active-leading-and-terminal-amplitude-ramp/v1")&&
+          contains_text(identity,"DataPump/Fast/FSK/constellation-close-and-scored-quiet/v1")&&
           contains_text(identity,"DataPump/Fast/FSK/absolute-symbol-clock-4-over-125-seconds/v1")&&
           contains_text(identity,"DataPump/Fast/FSK/tone-centers-symmetric-about-carrier/v1")&&
           contains_text(identity,"DataPump/fast/short-source/v1")&&
           contains_text(identity,"DataPump/fast/short-source/v1/first-cycle-salt-prefix-and-group")&&
           contains_text(identity,"DataPump/fast/short-source/v1/public/group")&&
-          contains_text(identity,"DataPump/fast/short-source/v1/serpent-aes-v4/group"),
+          contains_text(identity,"DataPump/fast/capacity/v3/private/cbc")&&
+          contains_text(identity,"DataPump/fast/capacity/v3/private/bootstrap-credential")&&
+          contains_text(identity,"DataPump/fast/capacity/v3/private/ciphertext-area-check")&&
+          contains_text(identity,"DataPump/fast/capacity/v3/private/source-mac"),
           "FSK ramp or fixed source-bootstrap codec identity is not integrity-bound");
 }
 Bytes transmit(const Profile& p,const std::optional<Crypto>& key,std::span<const std::uint8_t> source) {
@@ -188,8 +186,9 @@ void codec_roundtrips() {
         auto p=capacity_profile(Channel::wire);apply_fsk_mode(p,id);validate(p);
         const std::optional<Crypto> key=encrypted?std::optional<Crypto>(fast_test::sequence_key()):std::nullopt;
         const auto wire=transmit(p,key,source);
-        check(wire.size()==cycle_intervals(p)*physical_interval_bits,
-              "FSK codec did not encode one source-bootstrap coding cycle");
+        const auto intervals=estimate_transmission(p,encrypted,source.size()).intervals;
+        check(wire.size()==intervals*physical_interval_bits,
+              "FSK codec used a different interval budget from the source estimator");
         StreamDecoder decoder(p,key);
         std::array<float,physical_interval_bits> soft{};
         for(std::size_t base=0;base<wire.size();base+=physical_interval_bits) {
@@ -245,6 +244,15 @@ void four_tone_ssb_hf_common_receipt() {
     a.baseband_ppm=100.;
     a.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
     a.delay_ms=2.;a.doppler_hz=1.;
+    validate_receiver_assumptions(p,a);
+    auto beyond_delay=a;
+    beyond_delay.delay_ms=2.01;
+    rejected([&]{validate_receiver_assumptions(p,beyond_delay);},
+             "Fast continuous radio FSK accepted differential delay beyond its local aperture");
+    auto beyond_doppler=a;
+    beyond_doppler.doppler_hz=1.01;
+    rejected([&]{validate_receiver_assumptions(p,beyond_doppler);},
+             "Fast continuous radio FSK accepted diffuse width beyond its tested aperture");
     const detail::FskReceiveGeometry geometry{48000,true};
     const auto receipt=detail::fsk_compatibility(p,a,geometry);
     check(receipt.admitted,receipt.reason.c_str());
@@ -277,8 +285,11 @@ void four_tone_ssb_hf_common_receipt() {
           "4-FSK common-spread receipt omitted its bounded acquisition-work charge");
     std::cout<<"4fsk_auto_timing_reserve_ms="<<receipt.timing_base_seconds*1000.
         <<" core_s="<<receipt.core_seconds<<'\n';
-    check(end_silence_samples(p)>=static_cast<std::uint64_t>(std::ceil(20.608*p.sample_rate)),
-          "FSK physical tail omitted its independently scored quiet reserve");
+    const auto source_end=fsk::data_transmission_samples(p,1);
+    const auto marker_end=transmission_samples(p,1);
+    const auto marker_samples=fsk::symbol_tick(p.sample_rate,28+4*48);
+    check(marker_end==source_end+marker_samples&&end_silence_samples(p)==7ULL*p.sample_rate,
+          "FSK must supply the complete legal-tone terminal followed by six seconds plus one second of quiet reserve");
     std::cout<<"ssb_hf_common_4fsk_receipt raw_Fs="<<receipt.sample_rate
         <<" timing_reserve_ms="<<receipt.timing_base_seconds*1000.
         <<" bucket_half_width="<<receipt.bucket_half_width

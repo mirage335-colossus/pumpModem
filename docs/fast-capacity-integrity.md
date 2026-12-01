@@ -6,6 +6,16 @@ probability model below applies to accidental acceptance of an incorrect byte
 alignment or corrupted source area. It is not a bound on the DSP's raw marker
 candidate event, and it is not an authentication claim for public mode.
 
+Current AMATEUR authentication and private Fast add a whole-source check after
+the DSP's scored physical-completion event. The receiver verifies a 64-byte
+Ed25519 signature or a 32-byte HMAC-SHA256 over the complete encoded source and
+local transfer context before decompression, attachment inspection, or file exposure. The
+source digest does not select DSP geometry or completion. Public zero-key
+randomization and per-cycle checksums provide neither confidentiality nor
+sender authentication. Saving files requires private authentication or a
+valid signature. Local unsigned text reception remains bounded to 32,768
+bytes, while clipboard export remains limited to 128 original decoded bytes.
+
 ## Three different decisions
 
 1. The selected DSP proposes waveform timing using locally fixed training.
@@ -31,18 +41,18 @@ candidate event, and it is not an authentication claim for public mode.
    These provisional locks select only already configured, fixed 2,048-bit
    interval coordinates. They do not expose decoded bytes or authorize source
    completion.
-   The current SSB capacity waveform has a 256-symbol public marker at every
-   interval, bound by its v6 local profile. Frozen-preamble acquisition still
-   verifies only its original first 64 symbols; the additional public symbols
-   do not enlarge that prediction gap or change the independent acquisition
-   gate. Continuing channel fits must preserve their own excluded marker
-   witnesses; the longer word alone is not proof of reliable absence scoring.
+   SSB capacity uses a marker at every interval. Its 64-symbol short default
+   and 256-symbol unique option are both included in the local profile
+   context. Continuing channel fits use excluded marker witnesses. The
+   terminator supplies separate positive evidence at an interval boundary,
+   followed by independently scored physical absence.
 2. Before the codec retains any source area, its first complete fixed coding
    cycle must decode and pass the bootstrap check. Most formats use a 32-byte salt, a full
-   32-byte SHA-256 or keyed tag binding the local profile and salt, and canonical
-   zero fill. Every later fixed cycle must pass its own full 32-byte digest or
-   HMAC binding the profile, transfer salt, local cycle ordinal and complete
-   protected area. After a valid bootstrap, an uncorrectable outer-code result,
+   32-byte SHA-256 or keyed credential binding the local profile and salt, and
+   canonical zero fill. Every later fixed cycle must pass a public corruption
+   check binding the profile, transfer salt, local cycle ordinal and complete
+   area. Public modes use a 32-byte digest. Private mode uses a 16-byte
+   truncated SHA-256 of the ciphertext and IV. After a valid bootstrap, an uncorrectable outer-code result,
    noncanonical protected alignment fill or failed cycle digest leaves a hole
    at that fixed source position. The decoder continues checking subsequent
    cycles, using their original physical whitening index and integrity ordinal.
@@ -51,9 +61,10 @@ candidate event, and it is not an authentication claim for public mode.
    attempt, scan through alternate byte offsets or alternate decoded source
    interpretation after a failure.
    The revised acoustic-short 1,944-bit single-carrier format instead carries
-   its first fixed source area beside the salt in that first cycle. One full
-   SHA-256 or HMAC-SHA256 binds the salt, profile-v5 context, source encoding,
-   ordinal zero and source body together. Its first source position is charged
+   its first fixed source area beside the salt in that first cycle. The public
+   digest covers the salt, profile, source encoding, ordinal zero and source
+   area. The private layout has a 16-byte bootstrap credential plus the
+   independent area corruption check. Its first source position is charged
    before FEC/integrity work; a failed first check is still fatal, and it cannot
    start another bootstrap. Later fixed headers are canonical zero and later
    source failures retain charged holes. See the [fixed layout](fast-capacity-codec.md#first-source-short-single-carrier).
@@ -89,14 +100,13 @@ bound physical false completion or establish complete-receiver CPU capacity.
 
 ## Modeled accidental acceptance bound
 
-Use the following explicit model: at an incorrect alignment, a proposed digest
-or tag is not deliberately constructed to match the different decoded protected
-area, and a full 256-bit verification acts as an ideal verification value. Each
-incorrect check then has conditional accidental acceptance probability at most
-`2^-256`. This is a random-corruption / random-hash model, not a mathematical
-proof about every possible binary file or every implementation of SHA-256.
+Under the random-corruption model, an incorrect alignment has conditional
+acceptance probability at most `2^-b` for an ideal `b`-bit check. The current
+public digest has 256 bits and the private area check has 128 bits. These are
+accidental-corruption bounds and assume the check values were not deliberately
+constructed to match the altered areas.
 
-For `Q` checks, the union bound is `Q * 2^-256`. Independence between whole
+For `Q` checks, the union bound is `Q * 2^-b`. Independence between whole
 trials is unnecessary if that per-check conditional bound holds; merely counting
 checks does not establish the bound when its input assumptions fail.
 
@@ -118,36 +128,32 @@ new search counter:
   area. The next cycle fails its quota check before FEC or source-integrity
   verification. Include the one bootstrap check, but no extra source check.
 
-There are therefore at most **67,379 integrity checks per 64,800-bit-family capacity decoder**,
-fewer than `2^17`. Under the stated model, accidental acceptance of any incorrect protected
-area is bounded by **less than `2^-239` per decoder**. Acceptance of a completed
-wrong file requires such an acceptance and also the final-format checks, so its
-bound is no larger. This is comfortably below the requested `2^-80` target for
-an **accepted binary alignment**, without claiming that provisional marker
-correlation alone meets that target.
+There are at most **67,379 checks per 64,800-bit-family capacity decoder**,
+fewer than `2^17`. Under the stated model, the accidental alignment bound is
+below `2^-239` with public digests and below `2^-111` with private area checks.
+Both satisfy the requested `2^-80` target for accepted binary alignment.
 
 That historical 64,800-bit calculation does not bound the smaller QC-LDPC
 families. Across all current capacity formats the smallest fixed source area
 is **16 bytes**, reached by a keyed 648-bit rate-1/2 depth-two profile or a
 keyed 1,296-bit rate-1/2 depth-one profile. The quota therefore permits at most
 `floor(2^28 / 16) = 2^24` charged source positions. Adding one separate bootstrap
-attempt gives at most `2^24 + 1 < 2^25` integrity checks and a conditional
-accidental-accept bound **below `2^-231` per capacity decoder** under the same
-256-bit verification model. This is a conservative bound over the current
-supported families, not a statistical characterization of decoder errors.
+attempt gives at most `2^24 + 1 < 2^25` checks for each decoder. The conditional
+accidental-accept bounds are below `2^-231` for public and `2^-103` for private
+mode. These conservative bounds cover all supported families.
 
 For the first-source acoustic-short family, the minimum area is 32 bytes
-(keyed rate 1/2, depth one). Its first bootstrap/source check is already one of
-the charged positions: there is no additional bootstrap check. Consequently
-it permits at most `2^23` checks and has a conditional bound at most `2^-233`.
-At the default rate-2/3 depth-one keyed width of 64 bytes, the corresponding
-counts are `2^22` and `2^-234`. The [calculation and assumptions](../_ref/algorithms-fastModem/fast-short-source-integrity.md)
-preserve the family distinction and reproduction recipe.
+(keyed rate 1/2, depth one), allowing at most `2^23` positions. The public
+digest bound is at most `2^-233`. With one additional private bootstrap
+credential check the private bound is below `2^-104`. At rate 2/3 and depth
+one the 64-byte minimum permits `2^22` positions, yielding at most `2^-234`
+public and below `2^-105` private. The historical calculation retains the
+original 256-bit area case and its assumptions.
+[Theoretical short-source integrity](../_ref/algorithms-fastModem/fast-short-source-integrity.md).
 
-For a separately bounded collection of at most `2^32` checks, the same model
-would give `2^-224`. The application does not impose that number as a lifetime
-limit across arbitrarily many newly created receivers; there is no claim of a
-constant probability bound over unlimited listening/restarts.
+For a separately bounded collection of at most `2^32` checks, the model gives
+`2^-224` with 256-bit checks and `2^-96` with 128-bit checks. Those limits are
+conditional on the number of checks across receiver restarts.
 
 The budget follows `StreamDecoder::Impl::cycle`, its per-position quota charge,
 the terminal `decoding_stopped` state, and `StreamDecoder::finish` in
@@ -161,7 +167,7 @@ The snapshot's `failed` flag means that a complete file can no longer be
 offered; it does not by itself stop later cycle checks. `decoding_stopped`
 identifies a fatal decoder stop. `spool_bytes` counts allocated fixed source
 positions including holes, while `verified_bytes` counts only source areas
-that passed their digest or HMAC, including their still-opaque flag and padding.
+that passed their corruption check, including their still-opaque flag and padding.
 Neither count is a received payload length or permission to interpret source
 before physical completion. `coding_cycles` includes the bootstrap and every
 complete cycle presented for decoding, including a final quota-rejected
@@ -208,24 +214,20 @@ pilots and adaptively selected windows satisfy those assumptions. In
 particular, training-only selection of strong tones avoids fitting the current
 verification block, but does not prove independent verification signs for
 every structured waveform or overlapping candidate. The accepted-byte claim
-therefore continues to use the explicit 256-bit integrity model above, not an
-unqualified raw OFDM false-lock claim. A finite counter or search budget by
-itself does not establish a probability model.
+therefore uses the explicit accidental-alignment model above. A finite counter
+or search budget by itself does not establish a waveform probability model.
 
-The maintenance change leaves the transmitted training and verification
-waveforms, bootstrap, cycle digests/HMACs and accepted-byte quota bound
-unchanged. The accompanying Auto interleave-depth changes must match between
-peers because depth is bound into the profile identity. See the
+The Auto interleave depth must match between peers because it is bound into
+the profile identity. See the
 [OFDM recovery diagnosis](fast-acoustic-ofdm-recovery.md) for the receiver and
 preset changes and their experimental limits.
 
-Public SHA-256 is **not authentication**. Someone who intentionally constructs
-a valid public bootstrap and recomputes the public cycle checksums can transmit
-an accepted public file. That is outside the accidental-corruption model. Keyed
-mode adds HMAC authentication, subject to its cryptographic assumptions; neither
-mode implements an anti-replay database, so replaying an intact valid transfer
-is not excluded by this analysis. A valid encoded transfer deliberately embedded
-in another waveform is likewise not an independent random candidate.
+Someone who constructs a valid public bootstrap and matching cycle checksums
+can transmit accepted AMATEUR zeros text. File acceptance requires whole-source
+authentication with a private key or locally trusted AMATEUR verifier. An intact
+previously authenticated transfer can be replayed. Replay and encoded transfers
+deliberately embedded in another waveform are outside the accidental-corruption
+model.
 
 The existing regression tests exercise corrupted digests, wrong keys, spliced
 or reordered cycles, malformed protected padding, missing final cycles, memory

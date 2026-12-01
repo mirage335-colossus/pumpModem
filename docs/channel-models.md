@@ -26,7 +26,7 @@ delay/Doppler spread, and optional selective AM. The Fast channel uses a
 [shared Gaussian fading primitive](../src/channel_random_process.hpp) and
 assembles its own waveform, channel effects and receiver. It preserves delayed and
 filter-decay tails. Receivers that score quiet receive the modeled post-transmit
-interval. Acoustic FSK receives its transmitted active terminal through the same
+interval. Continuous-symbol FSK receives its legal-tone terminal through the same
 propagation path. Simulation runs entirely in software.
 
 Fast channel labels use the compact `label #Hz #ms` format to preserve GUI
@@ -61,15 +61,15 @@ finite-window calculation and native FSK detector implement configuration
 admission. The active catalog is `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`: both run at 31.25 symbols/s, with 31.25 Hz
 and 62.5 Hz tone spacing, respectively. The waveform holds constant analytic
-power through each active symbol and adjacent tone change. Radio and wire FSK
-still use scheduled OFF symbols with small amplitude ramps at ON/OFF edges.
-Acoustic FSK uses active training between DATA groups. The tone plots show the
-observed tone centers. Auto checks the physically qualified tracked SSB
+power through active training, DATA and adjacent tone changes. All FSK profiles
+verify a legal-tone terminal followed by scored quiet. SSB/FM use per-symbol
+tone apertures for bounded RF motion. The tone plots show the observed tone
+centers. Auto checks the supported tracked SSB
 QPSK points first, then ordinary four-tone FSK and finally two-tone FSK. It
 can choose only a candidate passing spread, finite-window, bounded-work and
 known-signal checks; otherwise it rejects the configuration.
 
-The paired finite-window projection uses causal multipath leading trim and
+The previous OFF-aperture finite-window projection used causal multipath trim and
 symmetric clock, both converter supports, ramps and rounding. Its `R` is the
 lower bound on wanted-tone projected energy; `C` is the upper bound for the
 strongest individual competing tone. Competing-tone bounds are not summed.
@@ -88,27 +88,30 @@ unless measured. The named SSB QPSK physical proof is scoped to 125/250
 symbols/s under the 20 dB SSB reference condition; lower-level and broader
 diffuse transfers remain in progress. Existing FSK holdouts cover their named
 Gaussian simulation strata, not certification or a broad service claim.
-The paired preflight receipts admit four-tone under None/Typical/Common/Aurora-best and
-two-tone under Moderate/Worst/Aurora-best, with Aurora-worst rejected. The
+The paired historical calculations admitted four-tone under None, Typical,
+Common and Aurora Best. They admitted two-tone under Moderate, Worst and
+Aurora Best. The calculations rejected Aurora Worst. The
 four-tone HF Common 29/29 holdout used the retired 125 Hz spacing and does not
-qualify the active 31.25 Hz geometry. The radio and wire OFF-aperture service
-preflight requires timing reserve greater than
+qualify the active 31.25 Hz geometry. The earlier radio and wire OFF-aperture
+service preflight required timing reserve greater than
 `D/2 + converter support + 6 s × declared_relative_clock`;
 at 100 ppm it rejects two-tone HF Worst even though its pure finite-Gram test
 passes. Full native 20 dB trials at that point ended with DATA erasures/RS
 failure and no scored quiet. Other receiver support limits and service
 outcomes remain under test.
 
-The radio and wire FSK quiet scorer extends its provisional acquisition window earlier by
-`D`. It compares leading and trailing OFF references with different causal
+The former radio and wire FSK quiet scorer extended its acquisition window
+earlier by `D`. It compared leading and trailing OFF references with different causal
 support treatment (the leading interval is trimmed by `D`), projects full-input
 tone hypotheses, and checks them against a budgeted Gaussian-white exact
 `χ²₂` tail. It rejects color-looking projected references and retains the raw
 sample fallback. At an informative change point it uses the midpoint while
 freezing already usable quiet coordinates; narrowing the interval without
 moving the committed epoch preserves the quiet ledger. These bounded rules
-remain under matched support and false-quiet validation; they do not prove
-universal silence detection under arbitrary noise changes.
+identify limits on absence detection when noise changes. The current receiver
+uses independent tone-absence windows after positive termination. Measured
+RF scope includes 0.5 Hz and 1 ms cases at 22 dB over the 2.4 kHz reference band.
+[Current FSK validation](validation.md#fast-constellation-fsk-termination).
 Matched 300–2700 Hz bandpass-Gaussian versus white-noise controls at equal
 nominal in-band PSD recovered exact authenticated bytes and six-second quiet
 for four-tone at 13 and 20 dB and two-tone at 20 dB. They used exact clock and
@@ -127,13 +130,13 @@ can use FSK. [Declared bounds](fast-snr-presets.md#current-diffuse-channel-rule)
 Active public training lasts at
 least 3 seconds for Speakers / mic · short, 20 seconds for other clean profiles,
 and 40 seconds for FSK or a selected adverse spread/selective-AM condition.
-Acoustic FSK spends 24 seconds on settling, then verifies the bounded public
+Acoustic and wired FSK spend 24 seconds on settling, then verify the bounded public
 opening, distinct sustained tones and practice groups before DATA starts at
-42.368 seconds. Its active terminal supplies six seconds of scored physical
-DATA absence. The radio and wire FSK calendar sends 40 seconds on its lowest
+42.368 seconds. The receiver then verifies a legal-tone closing sequence and
+scores six seconds of physical quiet. The SSB and FM FSK calendar sends 40 seconds on its lowest
 tone before its local opening and scores six seconds of quiet at the end.
 Cancellation, EOF and receiver timeouts supply neither kind of evidence.
-The radio and wire calendar uses four OFF symbols, eight sync
+The radio calendar uses four OFF symbols, eight sync
 symbols and up to sixteen DATA symbols per group. Its fixed intervals contain
 1,792 symbols (57.344 s) for four tones and 3,584 symbols (114.688 s) for two
 tones. The 18-symbol public preamble follows the 40-second settling interval;

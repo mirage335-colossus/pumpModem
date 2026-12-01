@@ -19,14 +19,8 @@ namespace {
 using Complex=std::complex<double>;
 constexpr double tau=2.*std::numbers::pi;
 constexpr unsigned maximum_tones=4;
-constexpr double carrier=acoustic_center_hz;
 constexpr unsigned slot=data_samples_per_symbol;
 constexpr auto opening_symbols=Schedule::preamble_symbols();
-constexpr auto opening_word(unsigned tone_count) {
-    std::array<unsigned,opening_symbols> tones{};
-    for(std::size_t i=0;i<tones.size();++i)tones[i]=active_opening_tone(i,tone_count);
-    return tones;
-}
 static_assert(slot==symbol_samples_rounded(acquisition_analysis_rate));
 
 constexpr unsigned stride=slot/16;
@@ -43,7 +37,7 @@ constexpr unsigned settling_carrier_part_blocks=32;
 constexpr unsigned settling_carrier_long_blocks=settling_carrier_parts*settling_carrier_part_blocks;
 constexpr unsigned settling_carrier_history=settling_carrier_long_blocks+history_samples/settling_carrier_block+2;
 constexpr double maximum_clock_ppm=1000.;
-constexpr double maximum_carrier_offset_hz=carrier*maximum_clock_ppm*1.e-6;
+constexpr double maximum_carrier_offset_hz=4.;
 constexpr double frequency_step_hz=.5;
 constexpr double settling_phase_per_hz=tau*settling_carrier_block/acquisition_analysis_rate;
 constexpr double settling_minimum_coherence=.35;
@@ -75,6 +69,7 @@ struct ToneSnapshot {
     std::array<std::array<double,maximum_tones>,maximum_frequencies> tones{};
     double power{};
     unsigned binary_low_ticks{};
+    std::uint64_t binary_lower_count{},binary_upper_count{};
 };
 
 struct Peak {
@@ -131,20 +126,20 @@ FrequencyGrid frequency_grid(double half_span,std::optional<double> finer={}) {
 }
 
 std::optional<StartupCarrierEstimate> carrier_from_phase(double tone_delta,double coherence,
-        std::uint64_t first,std::uint64_t past,double half_span,unsigned tone_count) {
-    const auto settling_tone_hz=tone_frequency_hz(0,tone_count);
-    const auto suggested_offset=tone_delta*carrier/settling_tone_hz;
-    if(!std::isfinite(suggested_offset)||std::abs(suggested_offset)>half_span)return {};
+        std::uint64_t first,std::uint64_t past,const AcquisitionConfig& config) {
+    const auto settling_tone_hz=config.center_hz+tone_offset_hz(0,config.tone_count);
+    const auto suggested_offset=tone_delta*config.center_hz/settling_tone_hz;
+    if(!std::isfinite(suggested_offset)||std::abs(suggested_offset)>config.carrier_half_span_hz)return {};
     return StartupCarrierEstimate{suggested_offset,1+tone_delta/settling_tone_hz,coherence,first,past};
 }
 
 std::optional<StartupCarrierEstimate> estimate_settling_carrier(std::span<const Complex> earlier,
-        std::uint64_t first,double half_span,unsigned tone_count) {
-    if(earlier.size()!=settling_carrier_aperture||half_span==0.)return {};
+        std::uint64_t first,const AcquisitionConfig& config) {
+    if(earlier.size()!=settling_carrier_aperture||config.carrier_half_span_hz==0.)return {};
     // De-rotate the lowest catalog tone. The block separation gives an
     // unambiguous phase difference for the full configured carrier range.
     auto phase=Complex{1.};
-    const auto step=std::polar(1.,-tau*tone_offset_hz(0,tone_count)/acquisition_analysis_rate);
+    const auto step=std::polar(1.,-tau*tone_offset_hz(0,config.tone_count)/acquisition_analysis_rate);
     std::array<Complex,4> sums{};
     double coherence=1.;
     for(unsigned j=0;j<sums.size();++j) {
@@ -162,15 +157,30 @@ std::optional<StartupCarrierEstimate> estimate_settling_carrier(std::span<const 
     const auto second_increment=std::arg(sums[3]*std::conj(sums[2]));
     if(std::abs(first_increment-second_increment)>.3)return {};
     const auto tone_delta=(first_increment+second_increment)/(2*settling_phase_per_hz);
-    return carrier_from_phase(tone_delta,coherence,first,first+earlier.size(),half_span,tone_count);
+    return carrier_from_phase(tone_delta,coherence,first,first+earlier.size(),config);
 }
 
 bool valid_capture_rate(unsigned rate) {
     return rate>=fsk_public_minimum_hardware_rate&&rate<=192000;
 }
 
+bool valid_center(double center_hz,unsigned rate) {
+    return std::isfinite(center_hz)&&center_hz>=1000.&&center_hz<.45*rate;
+}
+
+long double fractional_carrier_cycles(std::uint64_t tick,double hertz,unsigned rate) {
+    auto advance=static_cast<long double>(hertz)/rate;
+    long double cycles=0.L;
+    for(;tick;tick>>=1) {
+        if(tick&1U)cycles=std::remainder(cycles+advance,1.L);
+        advance=std::remainder(2.L*advance,1.L);
+    }
+    return cycles;
+}
+
 void check_config(const AcquisitionConfig& config,bool verifier) {
-    if(!valid_capture_rate(config.sample_rate)||!supported_tone_count(config.tone_count)||
+    if(!valid_capture_rate(config.sample_rate)||!valid_center(config.center_hz,config.sample_rate)||
+       !supported_tone_count(config.tone_count)||
        !std::isfinite(config.delay_support_ms)||config.delay_support_ms<0.||
        config.delay_support_ms>1000.*symbol_period*(config.tone_count==2?1:maximum_data_memory)||
        !std::isfinite(config.carrier_half_span_hz)||config.carrier_half_span_hz<0.||
@@ -183,9 +193,11 @@ void check_config(const AcquisitionConfig& config,bool verifier) {
 
 }
 
-FskAnalysisStream::FskAnalysisStream(unsigned sample_rate): rate_(sample_rate) {
-    if(!valid_capture_rate(rate_))throw Error("Invalid active Fast FSK input sample rate");
-    mixer_step_=std::polar(1.,-tau*carrier/rate_);
+FskAnalysisStream::FskAnalysisStream(unsigned sample_rate,double center_hz):
+    rate_(sample_rate),center_hz_(center_hz) {
+    if(!valid_capture_rate(rate_)||!valid_center(center_hz_,rate_))
+        throw Error("Invalid active Fast FSK sample rate or carrier");
+    mixer_step_=std::polar(1.,-tau*center_hz_/rate_);
     boundary_=next_boundary();
 }
 
@@ -205,8 +217,11 @@ std::size_t FskAnalysisStream::consume(std::span<const float> pcm,const Observe&
     for(const auto sample:pcm) {
         if(stop.stop_requested())break;
         if(!std::isfinite(sample))throw Error("Nonfinite active Fast FSK input sample");
-        if(raw_count_%4096==0)
-            mixer_=std::polar(1.,-tau*carrier*double(raw_count_%rate_)/rate_);
+        if(raw_count_%4096==0) {
+            if(std::trunc(center_hz_)==center_hz_)
+                mixer_=std::polar(1.,-tau*center_hz_*double(raw_count_%rate_)/rate_);
+            else mixer_=std::polar(1.,-tau*static_cast<double>(fractional_carrier_cycles(raw_count_,center_hz_,rate_)));
+        }
         sum_+=mixer_*static_cast<double>(sample);
         mixer_*=mixer_step_;
         ++raw_count_;
@@ -241,6 +256,7 @@ struct PositiveFskAcquisition::Impl {
     Complex settling_phase{1.},settling_sum{};
     double settling_power{};
     unsigned binary_low_ticks{};
+    std::uint64_t binary_lower_count{},binary_upper_count{};
     std::vector<Complex> support;
     std::optional<Peak> proposal;
     std::vector<Peak> pending;
@@ -249,12 +265,12 @@ struct PositiveFskAcquisition::Impl {
     bool verified=false;
 
     Impl(AcquisitionConfig c,Verify v):
-        config(c),verify(std::move(v)),converter(config.sample_rate),
+        config(c),verify(std::move(v)),converter(config.sample_rate,config.center_hz),
         delay(static_cast<unsigned>(std::ceil(config.delay_support_ms*acquisition_analysis_rate/1000.))),
         drift(static_cast<unsigned>(clock_displacement((opening_symbols+public_word.size())*slot,config.clock_bound_ppm))),
         following_ticks(config.following_symbols*slot),
         following_drift(static_cast<unsigned>(clock_displacement(following_ticks,config.clock_bound_ppm))),
-        first_word(opening_word(config.tone_count)),
+        first_word(active_opening_word(config.tone_count)),
         history(history_samples+following_ticks+following_drift),
         settling(settling_carrier_history+(following_ticks+following_drift+settling_carrier_block-1)/settling_carrier_block),
         pending(maximum_pending+config.following_symbols+(following_drift+slot-1)/slot) {
@@ -342,7 +358,7 @@ struct PositiveFskAcquisition::Impl {
         std::ranges::sort(slopes);
         const auto delta=(slopes[(count-1)/2]+slopes[count/2])*.5;
         return carrier_from_phase(delta,coherence,first*settling_carrier_block,
-            past*settling_carrier_block,config.carrier_half_span_hz,config.tone_count);
+            past*settling_carrier_block,config);
     }
 
     void track_binary_lower(ToneSnapshot& window) {
@@ -351,10 +367,38 @@ struct PositiveFskAcquisition::Impl {
             lower=std::max(lower,window.tones[i][0]);
             upper=std::max(upper,window.tones[i][1]);
         }
-        if(lower>=settling_minimum_coherence*window.power&&lower>required_multiple*upper)
+        const auto has_lower=lower>=settling_minimum_coherence*window.power&&lower>required_multiple*upper;
+        if(has_lower)
             binary_low_ticks=binary_low_ticks?std::min(binary_settling_ticks,binary_low_ticks+stride):core;
         else binary_low_ticks=0;
         window.binary_low_ticks=binary_low_ticks;
+        if(config.binary_settling_with_gaps) {
+            const auto has_upper=upper>=settling_minimum_coherence*window.power&&upper>required_multiple*lower;
+            binary_lower_count+=has_lower;
+            binary_upper_count+=has_upper;
+            window.binary_lower_count=binary_lower_count;
+            window.binary_upper_count=binary_upper_count;
+        }
+    }
+
+    bool observed_binary_settling(std::uint64_t tick) const {
+        const auto end=before_opening(tick)/stride*stride;
+        if(end<core)return false;
+        const auto at=(end-core)/stride;
+        const auto& newest=snapshots[at%snapshot_history];
+        if(!config.binary_settling_with_gaps)
+            return end>=binary_settling_ticks&&newest.binary_low_ticks>=binary_settling_ticks;
+
+        // A complete recurring calendar covers known upper-tone runs.
+        // Retain positive lower evidence while allowing diffuse fades to
+        // leave some apertures unclassified. This prunes nominations only.
+        constexpr auto window=active_group_symbols*slot/stride;
+        constexpr auto maximum_upper=slot/(2*stride);
+        if(at<window||baseband_ticks-(at-window)*stride>=history_samples)return false;
+        const auto& oldest=snapshots[(at-window)%snapshot_history];
+        const auto lower=newest.binary_lower_count-oldest.binary_lower_count;
+        const auto upper=newest.binary_upper_count-oldest.binary_upper_count;
+        return 4*lower>=3*window&&upper<=maximum_upper;
     }
 
     std::uint64_t before_opening(std::uint64_t hint) const {
@@ -399,11 +443,7 @@ struct PositiveFskAcquisition::Impl {
         constexpr auto required=(opening_symbols-1)*slot+core_offset;
         if(current_window<required)return;
         const auto first=current_window-required;
-        if(config.tone_count==2) {
-            const auto end=before_opening(first)/stride*stride;
-            if(end<binary_settling_ticks||
-               snapshots[((end-core)/stride)%snapshot_history].binary_low_ticks<binary_settling_ticks)return;
-        }
+        if(config.tone_count==2&&!observed_binary_settling(first))return;
         Peak best;
         best.hint=first;
         for(unsigned f=0;f<frequencies;++f) {
@@ -468,7 +508,7 @@ struct PositiveFskAcquisition::Impl {
             auto clock=settling_carrier_before(before_preamble);
             if(!clock) {
                 const auto earlier=std::span(support).first(static_cast<std::size_t>(before_preamble-first));
-                clock=estimate_settling_carrier(earlier,first,config.carrier_half_span_hz,config.tone_count);
+                clock=estimate_settling_carrier(earlier,first,config);
             }
             ++tested;
             verified=verify({peak.hint,public_hint,first,public_hint-delay-radius,public_hint+radius,
@@ -569,6 +609,7 @@ std::optional<PositivePilotProposal> propose_positive_pilot(AnalysisSupport supp
     constexpr auto ticks=public_word.size()*slot;
     constexpr auto largest=std::numeric_limits<std::uint64_t>::max();
     if(stop.stop_requested()||possible.upper<possible.lower||!supported_tone_count(config.tone_count)||
+       !std::isfinite(config.center_hz)||config.center_hz<1000.||
        config.maximum_path_ticks>maximum_data_memory*slot||
        !std::isfinite(config.carrier_half_span_hz)||config.carrier_half_span_hz<0.||
        config.carrier_half_span_hz>maximum_carrier_offset_hz||!std::isfinite(config.suggested_carrier_hz)||
@@ -597,6 +638,7 @@ std::optional<PositivePilotProposal> propose_positive_pilot(AnalysisSupport supp
     auto first_witness=largest,last_witness=std::uint64_t{};
     std::uint64_t best_start=0;
     double best_metric=0.,best_strength=0.,best_contrast=0.,best_frequency=0.;
+    const auto known=public_word_for(config.tone_count);
     for(unsigned f=0;f<frequencies.count;++f) {
         if(stop.stop_requested())return {};
         const auto offset=frequencies.values[f]+config.carrier_search_center_hz;
@@ -609,7 +651,7 @@ std::optional<PositivePilotProposal> propose_positive_pilot(AnalysisSupport supp
                 // Spread unused test positions across the known word so
                 // a wide common aperture can clip either edge safely.
                 auto& score=symbol%4==3?check:training;
-                score.add(windows[at-first],map_public_tone(public_word[symbol],config.tone_count),config.tone_count);
+                score.add(windows[at-first],known[symbol],config.tone_count);
             }
             if(!training.matches(11)||!check.matches(3))continue;
             first_witness=std::min(first_witness,start);
@@ -638,7 +680,7 @@ std::optional<PositivePilotProposal> propose_positive_pilot(AnalysisSupport supp
     const auto lower=std::max(possible.lower,first_witness>earlier?first_witness-earlier:0);
     const auto upper=std::min(possible.upper,last_witness+aperture);
     if(lower>upper)return {};
-    return PositivePilotProposal{possible,{lower,upper},best_start,best_frequency,1+best_frequency/carrier,
+    return PositivePilotProposal{possible,{lower,upper},best_start,best_frequency,1+best_frequency/config.center_hz,
         best_strength,best_contrast,{first,common}};
 }
 

@@ -1,36 +1,7 @@
 #pragma once
 #include "datapump/fast/modem.hpp"
-#include <array>
 namespace datapump::fast::fsk {
 namespace active {class AcousticReceiver;}
-struct AcquisitionTimingSample {
-    std::int64_t origin=0;
-    double train_strength=0,check_strength=0,train_wanted=0,check_wanted=0,train_raw_energy=0,check_raw_energy=0;
-    bool train_available=false,train_present=false,check_available=false,check_present=false;
-};
-struct AcquisitionTimingProgress {
-    std::int64_t coarse_origin=0,first_origin=0,last_origin=0,selected_origin=0;
-    std::int64_t coarse_first_origin=0,coarse_last_origin=0,union_first_origin=0,union_last_origin=0;
-    double selected_frequency_hz=0;
-    std::size_t count=0,evaluated_pairs=0,evaluated_origins=0;
-    // Reporting only: LAST COMPLETED fine neighborhood, not all acquisition
-    // work (spectral proposals/earlier neighborhoods are excluded). Preparation
-    // includes full real Gram construction/inversion; scoring includes sample
-    // correlations and Gram quadratics. projection_sample_products counts
-    // logical direct-kernel-equivalent sinusoid sample-pair iterations, not
-    // actual prefix operations, real multiplies or FLOPs.
-    std::size_t coarse_candidates=0,coarse_origins=0,frequency_cells=0,frequency_hypotheses=0,plan_constructions=0,bank_constructions=0;
-    std::size_t pattern_calls=0,projected_windows=0;
-    std::uint64_t projected_tones=0,projection_sample_products=0,tone_bin_pair_evaluations=0;
-    std::uint64_t initial_reference_work_units=0;
-    std::size_t prefix_blocks=0,prefix_frequency_jobs=0,prefix_unique_queries=0,prefix_endpoint_max=0;
-    std::uint64_t prefix_sample_products=0,prefix_edge_products=0,prefix_raw_products=0;
-    std::size_t numerical_ambiguous_pairs=0;
-    double maximum_energy_error=0,winner_score_lower=0,winner_score_upper=0,competing_score_upper=0;
-    bool winner_numerically_separated=false;
-    double plan_preparation_wall_seconds=0,candidate_scoring_wall_seconds=0,post_selection_wall_seconds=0;
-    std::array<AcquisitionTimingSample,19> samples{};
-};
 struct QuietProgress {
     // off_departures counts quarantined group epochs; raw/color departures
     // count individual OFF cores that confirmed the corresponding alarm.
@@ -99,11 +70,9 @@ public:
     unsigned worker_budget() const noexcept;
     unsigned started_helpers() const;
     QuietProgress quiet_progress() const;
-    const AcquisitionTimingProgress& acquisition_timing_progress() const noexcept;
-    bool active_training() const noexcept {return acoustic_!=nullptr;}
+    bool active_training() const noexcept {return active_!=nullptr;}
 private:
-    struct Impl;std::unique_ptr<Impl> impl_;
-    std::unique_ptr<active::AcousticReceiver> acoustic_;
+    std::unique_ptr<active::AcousticReceiver> active_;
 };
 // Whole public units, six observed seconds, and the admitted clock/delay guard.
 std::uint64_t end_silence_samples(const Profile&);

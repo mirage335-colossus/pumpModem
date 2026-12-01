@@ -637,6 +637,12 @@ Crypto Crypto::amateur() {
     constexpr std::array<std::uint8_t,64> public_root{};
     return from_independent_roots(public_root,public_root);
 }
+bool Crypto::has_private_confidentiality() const noexcept {
+    constexpr std::array<std::uint8_t,64> zeros{};
+    return confidentiality_ &&
+        CRYPTO_memcmp(confidentiality_->serpent.data(),zeros.data(),zeros.size())!=0 &&
+        CRYPTO_memcmp(confidentiality_->aes.data(),zeros.data(),zeros.size())!=0;
+}
 Crypto Crypto::temporary() {
     Secret<64> serpent_root,aes_root;
     system_random_fill(serpent_root.bytes);

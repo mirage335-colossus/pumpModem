@@ -563,7 +563,7 @@ struct QuietSlotMessageReceiver::IntervalReceiver {
             throw Error("Robust interval source is below its text threshold");
         result.consumed_bytes = position/message_interval_bits*message_interval_bytes;
         result.corrected_bytes = corrected_bytes;
-        result.authenticated = profile.key.has_value();
+        result.authenticated = profile.key && profile.key->has_private_confidentiality();
         result.fec_stats = stats;
         result.pre_fec_accuracy = StreamBitAccuracy{stats.data.received_bits,
             stats.data.corrected_bits, stats.data.missing_bits};

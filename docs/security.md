@@ -31,12 +31,42 @@ wire format or cryptographic guarantees. See the
 
 ## Cryptography and format limits
 
-Fast has encrypted authenticated operation and a separate public checksum
-mode; checksums detect accidental changes but do not authenticate a sender.
-Authentication failures do not fall back to public mode. Legacy follows its
-own maintained format and security limits. See [Fast integrity and physical
-completion](fast-mode.md#integrity-physical-completion-and-bounded-storage),
-the [Legacy reference](legacy-modem.md), and [cryptographic constructions](crypto.md).
+Fast has three matching local security modes. Private keyfiles provide the
+Serpent-256/AES-256 confidentiality cascade and a complete-source HMAC-SHA256.
+**AMATEUR zeros** applies a public, deterministic zero-key stream to the
+complete source symbols, including FEC-protected bytes and the AMATEUR
+signature. This randomizes the transmitted source symbols while providing no
+secrecy or authenticity. **AMATEUR authentication** applies the same public
+zero-key stream and requires a complete-message Ed25519 signature. Public
+checksums detect channel errors but never establish trust. Mode mismatch or
+verification failure cannot downgrade to another mode.
+
+An AMATEUR signing keyfile is a small 41-byte `DPAMKEY1` file containing a
+versioned kind byte and one 32-byte Ed25519 seed or public key. Keep the seed
+private and distribute the separately saved public verification key through an
+already trusted channel. Imported public keys must canonically encode a nonzero
+point in the Ed25519 prime-order subgroup. The receiver accepts signatures
+against its locally selected verification key. Ed25519 signatures are 64 bytes
+and use the deterministic procedure in RFC 8032.
+[RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html)
+
+Fast authenticates a domain-separated digest over the complete original
+encoded source, transfer salt, profile, source encoding, and source byte count.
+The single private MAC or AMATEUR signature is checked after scored physical
+completion and before XZ decompression, attachment inspection, or file exposure.
+Private bootstrap credentials identify the configured lanes and transfer salt.
+Individual source areas carry error checks and confer no trust. AMATEUR
+attachments require a trusted signature to transmit, receive as usable
+content, or save.
+Unauthenticated Fast text may be copied to another application only when its
+original decoded content is at most 128 bytes. An authenticated Fast message
+may exceed that limit. Private-key authenticated Robust messages have the same
+clipboard and file-save policy. In public Robust mode the same 128-byte limit
+applies to exported ASCII raw bits, and saving requires private authentication.
+Legacy has no receive export interface in the current GUI.
+See [Fast integrity and physical completion](fast-mode.md#integrity-physical-completion-and-bounded-storage),
+the [GUI contract](gui-contract.md#received-content-and-drafts), the
+[Legacy reference](legacy-modem.md), and [cryptographic constructions](crypto.md).
 
 The native Robust waveform uses purpose-separated keyed streams, and its data
 confidentiality uses independent Serpent and AES lanes. Reusing the same key

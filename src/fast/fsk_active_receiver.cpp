@@ -2,7 +2,6 @@
 
 #include "fsk_schedule.hpp"
 #include "fsk_active_startup.hpp"
-#include "fsk_active_terminal_tracker.hpp"
 #include "phase_envelope.hpp"
 
 #include "datapump/audio.hpp"
@@ -11,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace datapump::fast::fsk::active {
 namespace {
@@ -18,6 +18,13 @@ namespace {
 constexpr auto analysis_rate=acquisition_analysis_rate;
 constexpr auto chips=data_samples_per_symbol;
 constexpr auto maximum_room_support=chips;
+constexpr double maximum_radio_delay_ms=2.;
+constexpr double maximum_radio_doppler_hz=1.;
+constexpr double radio_frontend_support_ms=2.;
+
+bool radio_fsk(const Profile& profile) noexcept {
+    return profile.channel==Channel::ssb||profile.channel==Channel::fm;
+}
 
 std::optional<TrackingRange> tracked_range(const detail::FskTimingInterval& interval) {
     constexpr auto maximum=std::numeric_limits<std::uint64_t>::max();
@@ -36,21 +43,25 @@ std::optional<CausalGrid> fit_grid(const detail::FskTimingInterval& interval,uns
 }
 
 StreamConfig receive_config(std::uint32_t rate,const Profile& profile,const ChannelAssumptions& assumptions) {
-    const auto declaration=acoustic_receiver_bounds(profile,assumptions);
+    const auto declaration=active_receiver_bounds(profile,assumptions);
     const auto clock=std::max(100.,declaration.clock_ppm);
     const auto carrier=std::max(profile.carrier_hz*clock/1.e6,declaration.frequency_hz);
-    return {{rate,1000.*maximum_room_support/analysis_rate,carrier,clock,profile.fsk_tones,
-             active_startup_confirmation_slots},
-        maximum_room_support,active_training_groups};
+    const auto radio=radio_fsk(profile);
+    const auto support=radio?static_cast<unsigned>(std::ceil(
+        (declaration.delay_ms+radio_frontend_support_ms)*analysis_rate/1000.)):
+        static_cast<unsigned>(maximum_room_support);
+    return {{rate,1000.*support/analysis_rate,carrier,clock,profile.fsk_tones,
+             active_startup_confirmation_slots,profile.carrier_hz,radio},
+        support,active_training_groups,radio};
 }
 
 }
 
-ChannelBounds acoustic_receiver_bounds(const Profile& profile,const ChannelAssumptions& assumptions) {
+ChannelBounds active_receiver_bounds(const Profile& profile,const ChannelAssumptions& assumptions) {
     validate(profile);
     validate(assumptions);
     if(!uses_active_training(profile))
-        throw Error("Fast active training requires a nominal acoustic FSK waveform");
+        throw Error("Fast continuous-symbol FSK requires a supported tone plan");
     if(assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)
         throw Error("Fast FSK selective amplitude modulation has no qualified temporal and frequency model");
     if(!detail::within_exercised_phase_envelope(assumptions))
@@ -64,28 +75,31 @@ ChannelBounds acoustic_receiver_bounds(const Profile& profile,const ChannelAssum
     const auto doppler=assumptions.doppler_hz*assumptions.margin/scale;
     if(!(delay<symbol_period*1000.)||!(doppler<profile.fsk_spacing_hz))
         throw Error("Fast FSK symbol duration must exceed differential delay, and tone spacing must exceed Doppler width");
-    if(clock>1000.||frequency>4.)
-        throw Error("Fast FSK acoustic oscillator declaration exceeds the bounded 1000 ppm / 4 Hz search");
-    // Both the active pilot fit and the terminal exclusion require local
-    // shared transfer. A nonzero diffuse width specifies a population,
-    // without a bound on an individual tap's change between observations.
-    if(doppler>0.)
-        throw Error("Fast FSK acoustic profiles have no qualified receiver for independently moving diffuse paths");
+    if(profile.carrier_hz<1000.||
+       clock>1000.||std::max(frequency,profile.carrier_hz*100.e-6)>4.)
+        throw Error("Fast continuous-symbol FSK requires at least a 1 kHz carrier and a bounded 1000 ppm / 4 Hz search");
+    if(radio_fsk(profile)) {
+        // The service limits are defined in the declared physical domain.
+        // The separately expanded capture support accounts for the ADC clock.
+        if(assumptions.delay_ms*assumptions.margin>maximum_radio_delay_ms||
+           assumptions.doppler_hz*assumptions.margin>maximum_radio_doppler_hz)
+            throw Error("Fast radio FSK requires at most 2 ms differential delay and 1 Hz diffuse Doppler width");
+    } else if(doppler>0.)
+        throw Error("Fast acoustic and wired FSK require stationary propagation paths");
     return {clock,frequency,delay};
 }
 
 struct AcousticReceiver::Impl {
     const StreamConfig config;
     const std::stop_token stop;
-    const double payload_amplitude;
     const long double sample_resolution;
     const StartupToneLimits startup_limits;
-    const std::size_t groups_per_interval;
     IntervalSink sink;
     SymbolObserver input_observer;
     PilotServo servo;
-    std::optional<SameBandTerminal> terminal;
+    std::optional<ConstellationTerminal> terminal;
     double startup_carrier_hz=0.,tracked_carrier_offset_hz=0.;
+    double startup_noise=0.;
     std::vector<Sample> startup_support,pilot_support;
     ModemProgress state;
     AcousticReceiveProgress observations;
@@ -94,7 +108,7 @@ struct AcousticReceiver::Impl {
 
     Impl(Profile profile,std::uint32_t rate,bool native_pcm,ChannelAssumptions assumptions,IntervalSink intervals,
         SymbolObserver symbols,SymbolObserver raw,std::stop_token token)
-        :config(receive_config(rate,profile,assumptions)),stop(token),payload_amplitude(profile.amplitude),
+        :config(receive_config(rate,profile,assumptions)),stop(token),
          sample_resolution(native_pcm?0x1p-15L:0x1p-23L),
          startup_limits{config.maximum_path_ticks,
              assumptions.margin*std::hypot(assumptions.baseband_phase_rad_sqrt_s,
@@ -103,10 +117,9 @@ struct AcousticReceiver::Impl {
              sample_resolution,static_cast<long double>(audio::native_roundtrip_filter_halo_samples(profile.sample_rate,
                  fsk_public_minimum_hardware_rate,fsk_public_minimum_hardware_rate))/profile.sample_rate+
                  audio::Resampler::source_support_seconds(profile.sample_rate,profile.sample_rate,true)+3.L/profile.sample_rate},
-         groups_per_interval(physical_interval_bits/(tone_bits(profile.fsk_tones)*data_per_group)),
          sink(std::move(intervals)),input_observer(std::move(raw)),servo(profile.fsk_tones),
          stream(config,hooks(std::move(symbols))) {
-        if(!sink)throw Error("Fast acoustic FSK requires an interval sink");
+        if(!sink)throw Error("Fast continuous-symbol FSK requires an interval sink");
     }
 
     StreamHooks hooks(SymbolObserver symbols) {
@@ -155,19 +168,22 @@ struct AcousticReceiver::Impl {
         if(!grid||token.stop_requested())return {};
         const auto frequency=candidate.startup_carrier?candidate.startup_carrier->carrier_hz:
             candidate.suggested_carrier_hz;
-        const auto corrected=rotate_window({candidate.first_support_tick,candidate.support},grid->first_tick,
-            public_slots*chips,frequency,startup_support);
-        if(!servo.observed_word(corrected,*grid)||!confirm_startup_tones(startup,config.acquisition,startup_limits,token))
-            return {};
+        const AnalysisSupport observed{candidate.first_support_tick,candidate.support};
+        if(config.independent_carrier) {
+            const auto possible=tracked_range(interval);
+            const auto& limits=config.acquisition;
+            if(!possible||!propose_positive_pilot(observed,*possible,{config.maximum_path_ticks,
+                limits.carrier_half_span_hz,frequency,limits.clock_bound_ppm,0.,limits.tone_count,
+                limits.center_hz},token))return {};
+        } else {
+            const auto corrected=rotate_window(observed,grid->first_tick,public_slots*chips,frequency,startup_support);
+            if(!servo.observed_word(corrected,*grid))return {};
+        }
+        const auto noise=confirm_startup_tones(startup,config.acquisition,startup_limits,token);
+        if(!noise)return {};
         startup_carrier_hz=frequency;
-        const auto rate=config.acquisition.sample_rate;
-        // The observed repeated terminal signs supply the ambient and
-        // probe model check. Charge sample representation separately from
-        // that observed mismatch. Live PCM can come from a 16-bit device.
-        terminal.emplace(SameBandTerminalConfig{rate,payload_amplitude,symbol_samples_ceil(rate),
-            config.acquisition.clock_bound_ppm,frequency,.05,sample_resolution,0.L,std::nullopt,
-            config.acquisition.tone_count,config.acquisition.tone_count==2,
-            static_cast<unsigned>(active_terminal_calibration_symbols(config.acquisition.tone_count))});
+        startup_noise=static_cast<double>(*noise);
+        terminal.emplace(config.acquisition,startup_limits,*noise);
         observed_timing(interval);
         return interval;
     }
@@ -187,9 +203,55 @@ struct AcousticReceiver::Impl {
                     tracked_carrier_offset_hz=*fresh;
             }
         }
-        if(terminal&&support.group>config.startup_training_groups&&
-           (support.group-config.startup_training_groups)%groups_per_interval==0)
-            terminal->set_carrier_center(startup_carrier_hz+tracked_carrier_offset_hz);
+    }
+
+    std::optional<DataDecision> score_radio_data(const StreamPilot& support,const PositivePilotProposal& pilot,
+        std::stop_token token) const {
+        constexpr auto core=3*chips/4;
+        constexpr auto inset=(chips-core)/2;
+        constexpr auto tau=2.*std::numbers::pi;
+        if(pilot.hint_tick<group_ticks||!support.preceding_positive||
+           support.preceding_positive->reference_tick+group_ticks!=support.predicted.reference_tick)
+            return {};
+        // The observed following pattern fixes the local sampling point.
+        // The entire timing family is retained for physical completion.
+        const auto first=pilot.hint_tick-group_ticks+public_slots*chips+inset;
+        constexpr auto extent=(maximum_data_symbols-1)*chips+core;
+        if(first<support.analysis.first_tick||first-support.analysis.first_tick>support.analysis.samples.size()||
+           extent>support.analysis.samples.size()-(first-support.analysis.first_tick))return {};
+        const auto count=config.acquisition.tone_count;
+        const auto width=tone_bits(count);
+        const auto offset=first-support.analysis.first_tick;
+        std::array<Sample,4> rotation{};
+        for(unsigned tone=0;tone<count;++tone)
+            rotation[tone]=std::polar(1.,-tau*(tone_offset_hz(tone,count)+pilot.suggested_carrier_hz)/analysis_rate);
+        // Use the independent startup PCM reference with the converter's
+        // averaging ratio to scale the reliability, then bound outliers.
+        const auto variance=std::max(1.e-30,4*startup_noise*startup_noise*analysis_rate/config.acquisition.sample_rate);
+        DataDecision result;
+        result.bit_count=maximum_data_symbols*width;
+        for(unsigned symbol=0;symbol<maximum_data_symbols;++symbol) {
+            if(token.stop_requested())return {};
+            const auto input=support.analysis.samples.subspan(offset+symbol*chips,core);
+            std::array<double,4> energy{};
+            for(unsigned tone=0;tone<count;++tone) {
+                Sample phase{1.},sum{};
+                for(const auto x:input) {
+                    sum+=phase*x;
+                    phase*=rotation[tone];
+                }
+                energy[tone]=std::norm(sum)/core;
+            }
+            for(unsigned bit=0;bit<width;++bit) {
+                std::array<double,2> best{};
+                for(unsigned tone=0;tone<count;++tone) {
+                    const auto value=(tone_to_label(tone)>>(width-1-bit))&1U;
+                    best[value]=std::max(best[value],energy[tone]);
+                }
+                result.soft[symbol*width+bit]=static_cast<float>(std::clamp((best[1]-best[0])/variance,-30.,30.));
+            }
+        }
+        return result;
     }
 
     PilotAssessment pilot(const StreamPilot& support,std::stop_token token) {
@@ -199,7 +261,8 @@ struct AcousticReceiver::Impl {
         if(!possible||token.stop_requested())return {};
         const auto proposed=propose_positive_pilot(support.analysis,*possible,
             {config.maximum_path_ticks,config.acquisition.carrier_half_span_hz,tracked_carrier_offset_hz,
-             config.acquisition.clock_bound_ppm,-startup_carrier_hz,config.acquisition.tone_count},token);
+             config.acquisition.clock_bound_ppm,-startup_carrier_hz,config.acquisition.tone_count,
+             config.acquisition.center_hz},token);
         const auto allowance=ServoAllowance{0.,0.,0.,DataEvidencePolicy::local_complex_gain,true};
         if(!proposed||token.stop_requested())return {};
         // Support includes the complete interval from early observable
@@ -210,6 +273,13 @@ struct AcousticReceiver::Impl {
             std::max(support.predicted.lo,static_cast<long double>(local.lower)),
             std::min(support.predicted.hi,static_cast<long double>(local.upper)),
             support.predicted.reference_tick};
+        if(config.independent_carrier) {
+            if(positive.lo>positive.hi)return {};
+            ++observations.positive_pilots;
+            observed_timing(positive);
+            tracked_carrier_offset_hz=proposed->suggested_carrier_hz;
+            return {positive,{},tracked_carrier_offset_hz,score_radio_data(support,*proposed,token)};
+        }
         const auto verifies=[&](const detail::FskTimingInterval& timing) {
             const auto grid=fit_grid(timing,config.maximum_path_ticks);
             if(!grid||token.stop_requested())return false;
@@ -223,7 +293,7 @@ struct AcousticReceiver::Impl {
             if(!verifies(timing))return {};
         }
         observe_pilot(support,timing,token);
-        return {timing,allowance,tracked_carrier_offset_hz};
+        return {timing,allowance,tracked_carrier_offset_hz,{}};
     }
 
     void publish(std::span<const float> weights) {
@@ -270,10 +340,10 @@ std::size_t AcousticReceiver::workspace_bytes() const noexcept {
         (impl_->startup_support.capacity()+impl_->pilot_support.capacity())*sizeof(Sample)+terminal;
 }
 unsigned AcousticReceiver::worker_budget() const noexcept {
-    return impl_->terminal?impl_->terminal->worker_budget():1;
+    return 1;
 }
 unsigned AcousticReceiver::started_helpers() const {
-    return impl_->terminal?impl_->terminal->started_helpers():0;
+    return 0;
 }
 
 } // namespace datapump::fast::fsk::active

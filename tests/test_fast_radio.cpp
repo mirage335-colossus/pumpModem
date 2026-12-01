@@ -31,7 +31,7 @@ void defaults_and_codec() {
             "radio must occupy its audio passband rather than the FM IF bandwidth");
         require(p.marker_spacing_intervals==(ssb?1U:4U)&&p.pilot_spacing_symbols==(ssb?16U:64U),"radio tracking cadence changed");
         const fast::detail::SingleCarrierSchedule schedule(p);
-        const auto marker=ssb?ssb_capacity_marker_symbols:sync_symbols;
+        const auto marker=sync_symbols;
         require(schedule.training_count==2048 && schedule.marker_symbols(0)==marker &&
                 schedule.marker_symbols(1)==(ssb?marker:0) && schedule.marker_symbols(4)==marker,
                 "radio preamble or marker geometry changed");
@@ -39,13 +39,15 @@ void defaults_and_codec() {
         for(std::size_t j=0;j<schedule.pilot_count;++j) {
             const auto pilot=schedule.position(0,marker+schedule.pilot_stride+j);
             require(pilot.kind==fast::detail::SingleCarrierSchedule::Kind::pilot &&
-                    pilot.known_value==sync_symbol(11+13*j),"radio pilot sequence differs from its wire definition");
+                    pilot.known_value==fast::detail::square_qam_pilot_point(p.constellation,j),
+                    "radio pilot sequence differs from its wire definition");
         }
         const auto id=profile_id(p);
         const std::string_view domain(reinterpret_cast<const char*>(id.data()),16);
-        require(domain==(ssb?"datapump/fast/v6":"datapump/fast/v4") &&
-                id.size()==(ssb?137U:104U) && id.back()==capacity_pilot_symbols,
-                "radio wire identity omitted its pilot revision");
+        auto unique=p;unique.frame_marker=FrameMarker::unique;
+        require(domain==(ssb?"datapump/fast/v6":"datapump/fast/v4") && profile_id(unique)!=id &&
+                fast::detail::SingleCarrierSchedule(unique).marker_symbols(0)==ssb_capacity_marker_symbols,
+                "radio wire identity omitted its selected marker geometry");
         const auto parity=2*capacity_parity_symbols(p);
         const auto data=capacity_information_bytes(p)-parity;
         require(double(parity)/data>=.003&&double(parity)/data<(ssb?.0045:.0033),
@@ -56,8 +58,12 @@ void defaults_and_codec() {
         for(const bool encrypted:{false,true}) {
             const auto next=estimate_transmission(p,encrypted,50000000);
             const auto lower_order=estimate_transmission(qpsk,encrypted,50000000);
-            if(ssb)require(next.source_bps>800 && next.source_bps<820,
-                           "Short dense-pilot SSB bulk estimate changed");
+            if(ssb) {
+                // The 16,200-bit short LDPC mode supplies 7,200 information
+                // bits. Allow for RS, integrity, IV, and the area flag.
+                const auto expected=8.*(encrypted?847:863)*p.symbol_rate/(10.*(1024+1024+64));
+                require(std::abs(next.source_bps-expected)<2.,"Short dense-pilot SSB bulk estimate changed");
+            }
             else require(next.source_bps>lower_order.source_bps*packing_ratio*.95,
                          "FM 64-QAM throughput fell below its marker/pilot-adjusted packing estimate");
             std::cout<<channel_name(channel)<<" encrypted="<<encrypted<<" qpsk_bps="<<lower_order.source_bps

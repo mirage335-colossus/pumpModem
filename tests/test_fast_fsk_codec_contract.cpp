@@ -47,11 +47,13 @@ std::size_t select_mode(std::string_view value) {
 
 struct Options {
     std::size_t mode=0; // Four-tone catalog mode.
+    Channel channel=Channel::acoustic_short;
     std::uint32_t sample_rate=48000;
     std::optional<double> noise_dbm_hz;
     std::optional<double> snr_2500_db;
     double delay_ms=0,doppler_hz=0,selective_slow=0,selective_fast=0;
     std::uint64_t seed=417;
+    bool omit_terminal_control=false;
     enum class Encryption { both,public_only,keyed_only } encryption=Encryption::both;
 };
 
@@ -61,6 +63,9 @@ Options options(int argc,char** argv) {
         const std::string_view arg(argv[i]);
         const auto value=[&](std::string_view prefix) { return arg.substr(prefix.size()); };
         if(arg.starts_with("--mode=")) out.mode=select_mode(value("--mode="));
+        else if(arg=="--channel=ssb")out.channel=Channel::ssb;
+        else if(arg=="--channel=fm")out.channel=Channel::fm;
+        else if(arg=="--omit-terminal-control")out.omit_terminal_control=true;
         else if(arg.starts_with("--sample-rate=")) {
             unsigned rate=0;const auto v=value("--sample-rate=");
             const auto parsed=std::from_chars(v.data(),v.data()+v.size(),rate);
@@ -85,7 +90,7 @@ Options options(int argc,char** argv) {
         else if(arg.starts_with("--seed=")) {
             const auto v=value("--seed=");const auto parsed=std::from_chars(v.data(),v.data()+v.size(),out.seed);
             if(parsed.ec!=std::errc{}||parsed.ptr!=v.data()+v.size()) throw Error("Invalid random seed");
-        } else throw Error("Options: --mode=ID|0..1 --sample-rate=Hz --noise-dbm-hz=dBm/Hz OR --snr-2500-db=dB --encrypted=public|keyed|both --delay-ms=ms --doppler-hz=Hz --selective-slow=fraction --selective-fast=fraction --seed=N (input model: unknown)");
+        } else throw Error("Options: --mode=ID|0..1 --channel=ssb|fm --sample-rate=Hz --noise-dbm-hz=dBm/Hz OR --snr-2500-db=dB --encrypted=public|keyed|both --delay-ms=ms --doppler-hz=Hz --selective-slow=fraction --selective-fast=fraction --seed=N --omit-terminal-control (input model: unknown)");
     }
     if(out.noise_dbm_hz&&out.snr_2500_db)
         throw Error("Use either --noise-dbm-hz or --snr-2500-db, not both");
@@ -93,7 +98,7 @@ Options options(int argc,char** argv) {
 }
 
 void run(const Options& option,bool encrypted) {
-    auto p=capacity_profile(Channel::acoustic_short);
+    auto p=capacity_profile(option.channel);
     apply_fsk_mode(p,fsk_modes()[option.mode].id);
     p.sample_rate=option.sample_rate;
     // Keep the bounded weak-SNR fixture below local audio headroom before
@@ -136,8 +141,8 @@ void run(const Options& option,bool encrypted) {
     constexpr auto input_model=ReceiverInputModel::unknown;
 
     const Bytes plaintext{'F','S','K'};
-    check(plaintext.size()<=capacity_source_bytes_per_cycle(p,encrypted),
-          "Tiny raw source does not fit the one-interval source bootstrap");
+    const auto intervals=estimate_transmission(p,encrypted,plaintext.size()).intervals;
+    check(intervals==(encrypted?2U:1U),"Tiny FSK source and selected authenticator changed their fixed geometry");
     auto key=encrypted?std::optional<Crypto>(fast_test::sequence_key()):std::nullopt;
     std::size_t source_position=0,source_reads=0;
     SourceReader source=[&](std::span<std::uint8_t> output) {
@@ -217,30 +222,40 @@ void run(const Options& option,bool encrypted) {
                 progress.timing_qualified_publications,progress.timing_unqualified_publications};
     };
     struct OriginSample {std::uint64_t observed;std::size_t completed_groups;std::int64_t origin;};
-    // The binary mode has 128 DATA groups in one public interval. Keep
-    // bounded diagnostic space for these and all subsequent quiet groups.
-    std::array<OriginSample,256> origin_samples{};std::size_t origin_sample_count=0;
-    const auto transmitted=transmission_samples(p,1);
-    const auto transmitted_data=fsk::data_transmission_samples(p,1);
+    // The binary mode has 128 DATA groups per interval. Keep bounded
+    // diagnostic space for both data intervals and subsequent quiet groups.
+    std::array<OriginSample,384> origin_samples{};std::size_t origin_sample_count=0;
+    const auto transmitted=transmission_samples(p,intervals);
+    const auto transmitted_data=fsk::data_transmission_samples(p,intervals);
     const auto closing_end=active?fsk::symbol_tick(p.sample_rate,
-        schedule.total_symbols(1)+fsk::active::public_word.size()+
-        fsk::active_terminal_calibration_symbols(p.fsk_tones)):transmitted_data;
+        schedule.total_symbols(intervals)+fsk::active::public_word.size()):transmitted_data;
     const auto quiet=end_silence_samples(p);
     const auto propagation_allowance=static_cast<std::uint64_t>(std::ceil(
         settings.delay_ms*.001*settings.margin*p.sample_rate));
-    // The longest single interval is 3,584 binary-mode symbols. This
-    // independent budget includes the public preamble and scored tail.
-    const auto sample_budget=std::uint64_t{360}*p.sample_rate;
+    // Active binary needs roughly 410 seconds of audio for two private DATA
+    // intervals, startup and scored quiet. Keep the other fixtures at 360.
+    const auto sample_budget=(active&&encrypted&&p.fsk_tones==2?std::uint64_t{425}:360)*p.sample_rate;
     check(transmitted+quiet<=sample_budget&&
           transmitted+quiet+propagation_allowance<=sample_budget,
-          "One-interval FSK fixture exceeds its declared 360-second audio budget");
+          "FSK fixture exceeds its declared audio sample budget");
     const auto eof_cutoff=closing_end+propagation_allowance+p.sample_rate;
+    const auto marker_cutoff=closing_end+propagation_allowance;
     std::optional<Receiver> eof_receiver;
+    std::optional<StreamDecoder> omitted_decoder;
+    std::optional<Receiver> omitted_receiver;
+    std::uint64_t omitted_quiet_samples=0;
     if(active) {
-        check(quiet==0&&closing_end>transmitted_data&&eof_cutoff<transmitted,
+        check(quiet>=6ULL*p.sample_rate&&closing_end>transmitted_data&&eof_cutoff<transmitted,
             "Active FSK fixture lacks a closing pilot followed by a physical terminal");
         eof_receiver.emplace(p,ValidatedIntervalSink([&](std::span<const float> soft,bool request) {
             return eof_decoder.push_interval(soft,request);
+        }),SymbolObserver{},SymbolObserver{},std::stop_token{},assumptions,std::nullopt,input_model);
+    }
+    if(option.omit_terminal_control) {
+        check(active&&marker_cutoff<transmitted,"FSK omitted-marker control needs a distinct legal terminal");
+        omitted_decoder.emplace(p,key,1U<<20,SourceEncoding::raw);
+        omitted_receiver.emplace(p,ValidatedIntervalSink([&](std::span<const float> soft,bool request) {
+            return omitted_decoder->push_interval(soft,request);
         }),SymbolObserver{},SymbolObserver{},std::stop_token{},assumptions,std::nullopt,input_model);
     }
 
@@ -250,11 +265,26 @@ void run(const Options& option,bool encrypted) {
     while(const auto count=channel.read(pcm)) {
         if(std::chrono::steady_clock::now()-started>std::chrono::seconds(180))
             throw Error("FSK codec fixture exceeded its 180-second wall budget");
-        check(count<=sample_budget-samples,"Simulation exceeded the declared 360-second audio budget");
+        check(count<=sample_budget-samples,"Simulation exceeded the declared audio sample budget");
         if(eof_receiver&&samples<eof_cutoff) {
             const auto prefix=std::span(pcm).first(std::min<std::uint64_t>(count,eof_cutoff-samples));
             check(eof_receiver->consume(prefix)==prefix.size()&&!eof_receiver->progress().physical_complete,
-                "Truncated active FSK receiver completed before observing six terminal seconds");
+                "Truncated active FSK receiver completed before observing six quiet seconds");
+        }
+        if(omitted_receiver) {
+            if(samples<marker_cutoff) {
+                const auto prefix=std::span(pcm).first(std::min<std::uint64_t>(count,marker_cutoff-samples));
+                check(omitted_receiver->consume(prefix)==prefix.size(),
+                    "FSK omitted-marker control ended during verified DATA");
+            }
+            const auto received_quiet=channel.report().quiet_start_sample;
+            if(received_quiet&&*received_quiet<samples+count) {
+                const auto offset=*received_quiet>samples?*received_quiet-samples:0;
+                const auto only_quiet=std::span(pcm).subspan(offset,count-offset);
+                check(omitted_receiver->consume(only_quiet)==only_quiet.size(),
+                    "FSK receiver treated ordinary quiet as a missing terminal marker");
+                omitted_quiet_samples+=only_quiet.size();
+            }
         }
         if(!receiver.progress().physical_complete) {
             const auto consumed=receiver.consume(std::span(pcm).first(count));
@@ -309,11 +339,11 @@ void run(const Options& option,bool encrypted) {
     // This fixture has no sample-clock conversion, so physical reference
     // bounds derive independently from the waveform and propagation length.
     const auto waveform_end=transmitted+stream_report.propagation_tail_samples;
-    const auto scored_tail_start=closing_end+stream_report.propagation_tail_samples;
+    const auto scored_tail_start=waveform_end;
     check(stream_report.sample_clock_error_ppm==0.&&stream_report.source_samples==transmitted&&
           samples==waveform_end+quiet,"FSK codec fixture lost its independent waveform extent");
-    check(active?!quiet_start:quiet_start&&*quiet_start==waveform_end,
-          "FSK codec fixture used inconsistent physical terminal and appended silence boundaries");
+    check(quiet_start&&*quiet_start==waveform_end,
+          "FSK codec fixture used inconsistent waveform and appended quiet boundaries");
     std::cout<<"fsk_trial_progress mode="<<fsk_modes()[option.mode].id
         <<" scenario_seed="<<option.seed<<" encrypted="<<encrypted
         <<" input_model=unknown model_assumed=0 model_scope=unknown"
@@ -389,8 +419,8 @@ void run(const Options& option,bool encrypted) {
         <<" first_observed_exclusion_unqualified_publications=none";
     std::cout<<'\n'<<std::setprecision(previous_precision);
     check(transmitter.finished()&&transmitter.samples_generated()==transmitted&&
-          encoder.intervals_emitted()==1&&encoder.source_bytes()==plaintext.size()&&source_position==plaintext.size(),
-          "FSK source encoder changed its fixed one-interval bootstrap");
+          encoder.intervals_emitted()==intervals&&encoder.source_bytes()==plaintext.size()&&source_position==plaintext.size(),
+          "FSK source encoder changed its estimated fixed coding intervals");
     if(!active&&zero_timing_effects&&maximum_absolute_origin_error>timing_limit)
         for(const auto& sample:std::span(origin_samples).first(origin_sample_count))
             std::cout<<"fsk_origin_trace observed="<<sample.observed<<" completed_groups="<<sample.completed_groups
@@ -405,17 +435,17 @@ void run(const Options& option,bool encrypted) {
               "FSK qualified timing interval widths were not finite and ordered");
     }
     if(active)check(timing_progress.timing_reference_nominal_tick==
-        std::round((schedule.total_symbols(1)-public_symbol)*samples_per_symbol),
+        std::round((schedule.total_symbols(intervals)-public_symbol)*samples_per_symbol),
         "Active codec did not retain its independently scheduled closing public word");
-    check(stream_snapshot.intervals==1&&stream_snapshot.ldpc_frames==1&&stream_snapshot.ldpc_failed_frames==0&&
-        (encrypted?stream_snapshot.authenticated_groups>0:stream_snapshot.checksum_groups>0),
-        "FSK receiver did not verify its fixed DATA cycle before terminal completion");
+    check(stream_snapshot.intervals==intervals&&stream_snapshot.ldpc_frames==intervals&&stream_snapshot.ldpc_failed_frames==0&&
+        stream_snapshot.checksum_groups==intervals&&!stream_snapshot.authenticated_groups,
+        "FSK receiver did not error-check its fixed DATA before whole-source verification");
     check(!decoder.result(),"Source became visible before physical completion authorization");
     if(eof_receiver) {
         const auto eof_snapshot=eof_decoder.snapshot();
-        check(eof_snapshot.intervals==1&&eof_snapshot.ldpc_failed_frames==0&&
-            (encrypted?eof_snapshot.authenticated_groups>0:eof_snapshot.checksum_groups>0)&&!eof_decoder.result(),
-            "Active FSK EOF control did not receive a verified complete DATA interval");
+        check(eof_snapshot.intervals==intervals&&eof_snapshot.ldpc_failed_frames==0&&
+            eof_snapshot.checksum_groups==intervals&&!eof_snapshot.authenticated_groups&&!eof_decoder.result(),
+            "Active FSK EOF control did not retain all checksummed intervals without authenticating any source");
         eof_receiver->finish();
         check(eof_receiver->progress().acquired&&!eof_receiver->progress().physical_complete&&
             !eof_receiver->physical_completion_input_tick()&&eof_decoder.snapshot().intervals==eof_snapshot.intervals,
@@ -427,14 +457,24 @@ void run(const Options& option,bool encrypted) {
     if(eof_receiver)
         std::cout<<"active_fsk_eof_control observed_samples="<<eof_cutoff
             <<" verified_intervals="<<eof_decoder.snapshot().intervals<<" physical_complete=0 source_visible=0\n";
+    if(omitted_receiver) {
+        const auto without_marker=omitted_decoder->snapshot();
+        omitted_receiver->finish();
+        omitted_decoder->finish(false);
+        check(omitted_quiet_samples>=6ULL*p.sample_rate&&omitted_receiver->progress().acquired&&
+              without_marker.intervals==intervals&&without_marker.checksum_groups==intervals&&
+              without_marker.ldpc_failed_frames==0&&!omitted_receiver->progress().physical_complete&&
+              !omitted_receiver->physical_completion_input_tick()&&!omitted_decoder->result(),
+              "Verified FSK DATA and sustained physical quiet completed without a positive terminal");
+        std::cout<<"active_fsk_omitted_marker_control verified_intervals="<<without_marker.intervals
+            <<" quiet_samples="<<omitted_quiet_samples<<" physical_complete=0 source_visible=0\n";
+    }
 
     check(receiver.progress().acquired&&receiver.progress().physical_complete,
-          active?"Native FSK detector did not complete inside the active terminal":
-                 "Native FSK detector did not complete after SimulationChannel quiet");
+          "Native FSK detector did not complete after SimulationChannel quiet");
     const auto minimum_quiet=std::uint64_t{6}*p.sample_rate;
     check(completion&&completion==receiver.physical_completion_input_tick()&&
           *completion>=scored_tail_start+minimum_quiet&&timing_progress.longest_ledger_ticks>=minimum_quiet&&
-          (!active||*completion<waveform_end)&&
           *completion<=receiver_observed&&receiver_observed<=samples,
           "FSK must score six seconds of observed post-DATA absence before finish");
     decoder.finish(receiver.progress().physical_complete);
@@ -445,8 +485,8 @@ void run(const Options& option,bool encrypted) {
     check(snapshot.encrypted==encrypted&&snapshot.authenticated==encrypted&&
           (encrypted?snapshot.authenticated_groups>0:snapshot.checksum_groups>0),
           "Native FSK source bootstrap did not verify its public checksum/keyed authentication");
-    check(snapshot.intervals==1&&snapshot.ldpc_frames==1&&snapshot.ldpc_failed_frames==0,
-          "FSK source bootstrap changed its fixed LDPC interval geometry");
+    check(snapshot.intervals==intervals&&snapshot.ldpc_frames==intervals&&snapshot.ldpc_failed_frames==0,
+          "FSK source and authenticator changed the fixed LDPC interval geometry");
 
     const auto& report=channel.report();
     std::cout<<"mode="<<fsk_modes()[option.mode].id<<" sample_rate="<<p.sample_rate

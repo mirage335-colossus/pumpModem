@@ -1,6 +1,7 @@
 #include "fsk_active_startup.hpp"
 
 #include "fsk_schedule.hpp"
+#include "ssb_quiet.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +19,7 @@ constexpr long double window_seconds=.032L,stride_seconds=.004L;
 constexpr unsigned max_tones=4;
 constexpr unsigned disjoint_grids=8;
 constexpr auto hour_ticks=std::uint64_t{3600}*acquisition_analysis_rate;
+constexpr unsigned calibration_samples=calibration_blocks*calibration_block;
 // Nomination uses the same received samples. Charge every selectable
 // integer analysis origin, rather than just the clusters it accepts.
 constexpr auto selectable_origins_per_hour=hour_ticks+4;
@@ -91,15 +93,11 @@ std::optional<std::span<const float>> slice(NativeSupport raw,Real first,unsigne
     return view;
 }
 
-std::optional<Real> calibrate(const StreamStartup& opening,const AcquisitionConfig& config,Real fraction,
-        Real sample_resolution,Real tail) {
-    const auto before=std::floor(Real(opening.candidate.public_first_min)*config.sample_rate/acquisition_analysis_rate-
-        fsk::Schedule::preamble_symbols()*fsk::symbol_period*config.sample_rate/(1.L-fraction)-
-        std::ceil(Real(config.sample_rate)/acquisition_analysis_rate)-2);
-    constexpr unsigned count=calibration_blocks*calibration_block;
-    const auto span=slice(opening.raw,before-count,count);
+std::optional<Real> calibrate_tone(NativeSupport raw,Real first,const AcquisitionConfig& config,
+        unsigned tone,Real sample_resolution,Real tail,Real maximum_relative_covariance=1.L) {
+    const auto span=slice(raw,first,calibration_samples);
     if(!span)return {};
-    auto rows=basis(tone_frequency_hz(0,config.tone_count),config.sample_rate,calibration_block);
+    auto rows=basis(config.center_hz+tone_offset_hz(tone,config.tone_count),config.sample_rate,calibration_block);
     if(!orthogonalize(rows))return {};
     Real error=0.L;
     for(unsigned i=0;i<calibration_blocks;++i) {
@@ -111,11 +109,13 @@ std::optional<Real> calibrate(const StreamStartup& opening,const AcquisitionConf
         error+=std::max(0.L,energy-observed_projection(rows,block));
     }
     constexpr auto rank=calibration_blocks*(calibration_block-4);
-    const auto confidence=rank-2.L*std::sqrt(rank*std::log(1/tail));
+    // Sum-of-squares lower tail with the declared covariance operator
+    // bound relative to mean noise power on the retained subspace.
+    const auto confidence=rank-2.L*std::sqrt(maximum_relative_covariance*rank*std::log(1/tail));
     if(!(confidence>0.L))return {};
     // Quantization can reduce the fitted residual norm. Bound its full
     // input operator before applying the white-noise lower-tail bound.
-    return (std::sqrt(error)+std::sqrt(Real(count))*sample_resolution)/std::sqrt(confidence);
+    return (std::sqrt(error)+std::sqrt(Real(calibration_samples))*sample_resolution)/std::sqrt(confidence);
 }
 
 struct ApertureGeometry {
@@ -155,14 +155,15 @@ std::optional<ApertureGeometry> prepare(const AcquisitionConfig& config,unsigned
         t4+=t*t*t*t;
     }
     for(unsigned tone=0;tone<config.tone_count;++tone) {
-        const auto frequency=tone_frequency_hz(tone,config.tone_count);
+        const auto tone_offset=tone_offset_hz(tone,config.tone_count);
+        const auto frequency=config.center_hz+tone_offset;
         auto rows=basis(frequency,config.sample_rate,size);
         const auto cc=dot(rows[0],rows[0]),ss=dot(rows[1],rows[1]),cs=dot(rows[0],rows[1]);
         const auto minimum=(cc+ss-std::hypot(cc-ss,2.L*cs))/2.L;
         // The admitted carrier bound also covers additive RF offset.
         // Fractional drift of each label from the carrier is extra.
         const auto offset=2*pi*(config.carrier_half_span_hz+
-            std::abs(frequency-acoustic_center_hz)*fraction);
+            std::abs(tone_offset)*fraction);
         maximum_offset[tone]=offset;
         result.minimum_overlap[tone]=std::sqrt(minimum)-offset*std::sqrt(t2)-phase*std::sqrt(Real(size));
         result.clock_residual[tone]=offset*offset*std::sqrt(t4)/2.L+phase*std::sqrt(Real(size));
@@ -246,35 +247,28 @@ std::vector<RivalRun> ordinary_runs(unsigned tones) {
     return result;
 }
 
-} // namespace
+struct RunTiming {
+    Real fractional_clock,ratio,path,slot,halo;
+    RunTiming(const AcquisitionConfig& config,const StartupToneLimits& limits)
+        :fractional_clock(std::nextafter(Real(config.clock_bound_ppm)*1e-6L,1.L)),
+         ratio(Real(config.sample_rate)/acquisition_analysis_rate),
+         path(limits.maximum_path_ticks*ratio/(1.L-fractional_clock)),
+         slot(fsk::symbol_period_numerator*Real(config.sample_rate)/fsk::symbol_period_denominator),
+         halo(std::ceil(ratio)+2.L+
+            std::ceil(limits.converter_half_support_seconds*config.sample_rate/(1.L-fractional_clock))) {}
+};
 
-bool confirm_startup_tones(const StreamStartup& frame,const AcquisitionConfig& config,
-                           StartupToneLimits limits,std::stop_token stop) {
-    if(stop.stop_requested()||frame.candidate.public_first_min>frame.candidate.public_first_max||
-       config.sample_rate<fsk_public_minimum_hardware_rate||config.sample_rate>192000||
-       !supported_tone_count(config.tone_count)||!(config.clock_bound_ppm>=0.&&config.clock_bound_ppm<=1000.)||
-       !(limits.common_phase_rad_sqrt_s>=0.&&std::isfinite(limits.common_phase_rad_sqrt_s))||
-       !(limits.sample_resolution>=0.&&std::isfinite(limits.sample_resolution))||
-       !(limits.converter_half_support_seconds>=0.&&std::isfinite(limits.converter_half_support_seconds)))return false;
-
-    const Real fraction=std::nextafter(Real(config.clock_bound_ppm)*1e-6L,1.L);
-    const Real ratio=Real(config.sample_rate)/acquisition_analysis_rate;
-    const Real path=limits.maximum_path_ticks*ratio/(1.L-fraction);
-    const Real slot=fsk::symbol_period_numerator*Real(config.sample_rate)/fsk::symbol_period_denominator;
-    const Real min_epoch=frame.candidate.public_first_min*ratio;
-    const Real max_epoch=frame.candidate.public_first_max*ratio;
-    const Real halo=std::ceil(ratio)+2.L+std::ceil(limits.converter_half_support_seconds*config.sample_rate/(1.L-fraction));
-    if(max_epoch>std::numeric_limits<std::int64_t>::max()/2)return false;
-    // Pay the pre-registered fit family under each fixed capture hour.
-    // The allocation telescopes over the receiver lifetime.
-    const Real hour=frame.candidate.public_first_min/hour_ticks;
+std::optional<Real> identify_tone_runs(NativeSupport raw,const AcquisitionConfig& config,
+        StartupToneLimits limits,const RunTiming& timing,Real min_epoch,Real max_epoch,Real sigma,
+        bool terminal,std::stop_token stop,std::optional<Real> calibration_first={}) {
+    const auto [fraction,ratio,path,slot,halo]=timing;
+    if(max_epoch>std::numeric_limits<std::int64_t>::max()/2||min_epoch>max_epoch)return {};
+    // Charge the entire local comparison family over each capture hour.
+    const Real hour=std::floor(min_epoch/(Real(config.sample_rate)*3600.L));
     const auto hour_weight=1.L/((hour+1.L)*(hour+2.L));
-    const auto calibration_tail=1.e-5L*hour_weight/selectable_origins_per_hour;
-    const auto window_budget=hour_weight/selectable_origins_per_hour/maximum_apertures_per_candidate;
+    const auto window_budget=hour_weight/selectable_origins_per_hour/maximum_apertures_per_candidate/(terminal?2:1);
     const auto projection_tail=5.e-5L*window_budget/(2*max_tones);
     const auto phase_tail=1.e-4L*window_budget;
-    const auto sigma=calibrate(frame,config,fraction,limits.sample_resolution,calibration_tail);
-    if(!sigma)return false;
 
     const auto size=static_cast<unsigned>(std::ceil(window_seconds*config.sample_rate));
     const auto increment=static_cast<unsigned>(std::ceil(stride_seconds*config.sample_rate));
@@ -283,8 +277,8 @@ bool confirm_startup_tones(const StreamStartup& frame,const AcquisitionConfig& c
     const auto phase=limits.common_phase_rad_sqrt_s*std::sqrt(
         (Real(size)-1)/config.sample_rate/(1.L-fraction)*std::log(8.L/phase_tail));
     const auto geometry=prepare(config,size,fraction,phase);
-    if(!geometry)return false;
-    const auto thermal=(*sigma)*std::sqrt(2.L*std::log(1/projection_tail));
+    if(!geometry)return {};
+    const auto thermal=sigma*std::sqrt(2.L*std::log(1/projection_tail));
     // Bounded sample representation and long-double projector arithmetic.
     const auto numeric=std::sqrt(Real(size))*limits.sample_resolution;
     const Real disturbance=thermal+numeric;
@@ -331,20 +325,34 @@ bool confirm_startup_tones(const StreamStartup& frame,const AcquisitionConfig& c
     for(unsigned ordinal=0;ordinal<active_startup_tone_runs;++ordinal) {
         std::array<std::array<JointEvidence,max_tones>,disjoint_grids> run_evidence{};
         std::array<Real,disjoint_grids> other_energy{};
-        const auto target=ordinal%config.tone_count;
-        const auto first=(active_startup_tone_first+ordinal*active_startup_tone_slots)*slot;
+        const auto target=terminal?active_terminal_tone(ordinal,config.tone_count):active_startup_tone(ordinal,config.tone_count);
+        const auto first=((terminal?0:active_startup_tone_first)+ordinal*active_startup_tone_slots)*slot;
         const auto past=first+active_startup_tone_slots*slot;
         const auto left=std::ceil(max_epoch+first/(1.L-fraction)+path+halo);
         const auto right=std::floor(min_epoch+past/(1.L+fraction)-halo);
         for(auto start=left;start+size<=right;start+=increment) {
-            if(stop.stop_requested())return false;
-            const auto observed=slice(frame.raw,start,size);
+            if(stop.stop_requested())return {};
+            if(calibration_first&&start+size>*calibration_first&&start<*calibration_first+calibration_samples)
+                continue;
+            const auto observed=slice(raw,start,size);
             if(!observed)continue;
             const auto wanted=std::span(geometry->tone_plane[target]).first<2>();
             const auto wanted_energy=observed_projection(wanted,*observed);
             const auto wanted_margin=std::sqrt(wanted_energy)/disturbance;
             const auto grid_index=static_cast<unsigned>((start-left)/increment)%disjoint_grids;
-            other_energy[grid_index]+=observed_projection(geometry->other_tones[target],*observed);
+            const auto other=observed_projection(geometry->other_tones[target],*observed);
+            other_energy[grid_index]+=other;
+            if(terminal) {
+                // A valid-looking word with a strong second legal carrier
+                // is ambiguous. Check the contained apertures individually
+                // as well as the positive run score, so a short competing
+                // burst cannot be averaged over an entire plateau.
+                const auto exponent=std::log(1/projection_tail);
+                const auto rival_noise=noise_radius(sigma,numeric,1,2*(config.tone_count-1),exponent);
+                const auto bound=rival_noise+geometry->other_clock_error[target]*
+                    (std::sqrt(wanted_energy)+disturbance);
+                if(std::sqrt(other)>bound)return {};
+            }
             for(unsigned rival=0;rival<config.tone_count;++rival) {
                 if(rival==target)continue;
                 const auto base=std::span(geometry->tone_plane[rival]).first<2>();
@@ -366,21 +374,21 @@ bool confirm_startup_tones(const StreamStartup& frame,const AcquisitionConfig& c
             const auto& grid=run_evidence[index];
             const auto& expected=grid[(target+1)%config.tone_count];
             if(expected.count<2)continue;
-            const auto fit_noise=noise_radius(*sigma,numeric,expected.count,2,identity_exponent);
-            const auto other_noise=noise_radius(*sigma,numeric,expected.count,2*(config.tone_count-1),identity_exponent);
+            const auto fit_noise=noise_radius(sigma,numeric,expected.count,2,identity_exponent);
+            const auto other_noise=noise_radius(sigma,numeric,expected.count,2*(config.tone_count-1),identity_exponent);
             const auto bound=other_noise+geometry->other_clock_error[target]*
                 (std::sqrt(expected.expected_energy)+fit_noise);
             if(std::sqrt(other_energy[index])>bound)continue;
             bool identified=true;
             for(unsigned rival=0;rival<config.tone_count;++rival) {
                 if(rival==target)continue;
-                identified&=joint_margin(grid[rival],*sigma,numeric,largest_relative_rival_error,
+                identified&=joint_margin(grid[rival],sigma,numeric,largest_relative_rival_error,
                     identity_exponent)>required_multiple;
             }
             if(identified) {observed_tones[target]=true;break;}
         }
     }
-    if(std::ranges::count(observed_tones,true)<2)return false;
+    if(std::ranges::count(observed_tones,true)<2)return {};
 
     // One grid contains disjoint apertures in every marker run. For a
     // given phase, forced pure runs cannot cover one aperture twice.
@@ -392,12 +400,189 @@ bool confirm_startup_tones(const StreamStartup& frame,const AcquisitionConfig& c
         JointEvidence total;
         for(std::size_t i=0;i<phase_count;++i) {
             total.add(grid[i],1);
-            const auto margin=joint_margin(total,*sigma,numeric,largest_relative_rival_error,exponent);
+            const auto margin=joint_margin(total,sigma,numeric,largest_relative_rival_error,exponent);
             if(margin>required_multiple)strongest[i]=std::max(strongest[i],margin);
         }
     }
 
-    return std::ranges::all_of(strongest,[](Real margin) {return margin>required_multiple;});
+    const auto margin=std::ranges::min(strongest);
+    return margin>required_multiple?std::optional(margin):std::nullopt;
+}
+
+bool valid_tone_model(const AcquisitionConfig& config,const StartupToneLimits& limits) {
+    return config.sample_rate>=fsk_public_minimum_hardware_rate&&config.sample_rate<=192000&&
+        std::isfinite(config.center_hz)&&config.center_hz>=1000.&&config.center_hz<.45*config.sample_rate&&
+        supported_tone_count(config.tone_count)&&config.clock_bound_ppm>=0.&&config.clock_bound_ppm<=1000.&&
+        limits.maximum_path_ticks<=maximum_word_memory*data_samples_per_symbol&&
+        limits.common_phase_rad_sqrt_s>=0.&&std::isfinite(limits.common_phase_rad_sqrt_s)&&
+        limits.sample_resolution>=0.&&std::isfinite(limits.sample_resolution)&&
+        limits.converter_half_support_seconds>=0.&&std::isfinite(limits.converter_half_support_seconds);
+}
+
+} // namespace
+
+std::optional<long double> confirm_startup_tones(const StreamStartup& frame,const AcquisitionConfig& config,
+        StartupToneLimits limits,std::stop_token stop) {
+    if(stop.stop_requested()||frame.candidate.public_first_min>frame.candidate.public_first_max||
+       !valid_tone_model(config,limits))return {};
+    const RunTiming timing(config,limits);
+    const auto min_epoch=frame.candidate.public_first_min*timing.ratio;
+    const auto max_epoch=frame.candidate.public_first_max*timing.ratio;
+    // A subsequent marker must use observations independent of this fit.
+    const auto hour=std::floor(Real(frame.candidate.public_first_min)/hour_ticks);
+    const auto calibration_tail=1.e-5L/((hour+1.L)*(hour+2.L)*selectable_origins_per_hour);
+    const auto before=std::floor(min_epoch-
+        fsk::Schedule::preamble_symbols()*timing.slot/(1.L-timing.fractional_clock)-
+        std::ceil(timing.ratio)-2);
+    const auto sigma=calibrate_tone(frame.raw,before-calibration_samples,config,0,
+        limits.sample_resolution,calibration_tail);
+    if(!sigma||!identify_tone_runs(frame.raw,config,limits,timing,min_epoch,max_epoch,*sigma,false,stop))return {};
+    return sigma;
+}
+
+struct ConstellationTerminal::Impl {
+    AcquisitionConfig config;
+    StartupToneLimits limits;
+    RunTiming timing;
+    const Real preamble_noise_sigma;
+    Real noise_sigma;
+    unsigned block_samples;
+    std::array<Affine,max_tones> tone_basis;
+    std::optional<std::uint64_t> group;
+    std::uint64_t next_quiet_tick{};
+    TerminalObservation result;
+    bool identified{};
+    Real previous_projection{};
+
+    Impl(AcquisitionConfig c,StartupToneLimits l,Real sigma)
+        :config(c),limits(l),timing(c,l),preamble_noise_sigma(sigma),noise_sigma(sigma),
+         block_samples(static_cast<unsigned>(std::ceil(window_seconds*c.sample_rate))) {
+        if(!valid_tone_model(c,l)||!(sigma>=0.L&&std::isfinite(sigma)))
+            throw Error("Invalid Fast FSK terminal observation bounds");
+        for(unsigned tone=0;tone<c.tone_count;++tone) {
+            tone_basis[tone]=basis(c.center_hz+tone_offset_hz(tone,c.tone_count),c.sample_rate,block_samples);
+            if(!orthogonalize(tone_basis[tone]))throw Error("Fast FSK terminal tone geometry is singular");
+        }
+    }
+
+    void interrupt() noexcept {
+        group.reset();
+        next_quiet_tick=0;
+        result={};
+        identified=false;
+        previous_projection=0.L;
+        noise_sigma=preamble_noise_sigma;
+    }
+
+    TerminalObservation observe(const StreamTerminal& frame,std::stop_token stop) {
+        if(group!=frame.close_group) {
+            interrupt();
+            group=frame.close_group;
+        }
+        if(stop.stop_requested()||result.outcome==TerminalOutcome::complete||
+           result.outcome==TerminalOutcome::missing_terminal)return result;
+        if(frame.raw.samples.size()>std::numeric_limits<std::uint64_t>::max()-frame.raw.first_tick)
+            return {};
+        const auto raw_end=frame.raw.first_tick+frame.raw.samples.size();
+        if(!identified) {
+            const auto first=frame.terminal_start_raw.first_start;
+            const auto last=frame.terminal_start_raw.last_start;
+            // The causal servo can carry a multi-symbol family. The marker
+            // uses only apertures common to the entire admitted family.
+            const auto maximum_span=maximum_word_memory*fsk::symbol_samples_ceil(config.sample_rate);
+            if(first<frame.raw.first_tick||last<first||last-first>maximum_span) {
+                result.outcome=TerminalOutcome::missing_terminal;
+                return result;
+            }
+            const auto marker_end=std::ceil(last+timing.slot*active_terminal_tone_symbols/
+                (1.L-timing.fractional_clock)+timing.path+timing.halo);
+            if(marker_end>raw_end)return result;
+            auto margin=identify_tone_runs(frame.raw,config,limits,timing,first,last,noise_sigma,true,stop);
+            if(!margin&&!stop.stop_requested()) {
+                // The first sustained legal tone provides a second reference
+                // if background rises after the DATA. Its native apertures do
+                // not also witness the word. Allow up to twice the mean
+                // residual variance in each tested in-band noise direction.
+                const auto calibration=std::ceil(last+timing.path+timing.halo);
+                const auto run_past=first+timing.slot*active_terminal_tone_slots/
+                    (1.L+timing.fractional_clock)-timing.halo;
+                if(calibration+calibration_samples<=run_past) {
+                    const auto hour=std::floor(Real(first)/(Real(config.sample_rate)*3600.L));
+                    const auto tail=1.e-5L/((hour+1.L)*(hour+2.L)*selectable_origins_per_hour);
+                    const auto candidate=calibrate_tone(frame.raw,calibration,config,
+                        active_terminal_tone(0,config.tone_count),limits.sample_resolution,tail,2.L);
+                    if(candidate&&*candidate*std::numbers::sqrt2_v<Real> > noise_sigma) {
+                        noise_sigma=*candidate*std::numbers::sqrt2_v<Real>;
+                        margin=identify_tone_runs(frame.raw,config,limits,timing,first,last,
+                            noise_sigma,true,stop,calibration);
+                    }
+                }
+            }
+            if(stop.stop_requested())return {};
+            if(!margin) {
+                result.outcome=TerminalOutcome::missing_terminal;
+                return result;
+            }
+            result.minimum_margin=*margin;
+            next_quiet_tick=static_cast<std::uint64_t>(marker_end);
+            identified=true;
+        }
+        // Score native samples only. The independent preamble noise bound is
+        // held fixed. A nearby carrier or any of the legal tone responses
+        // exceeding it interrupts the quiet run. The affine rows
+        // retain energy from small CFO and within-symbol frequency motion.
+        const auto required=std::uint64_t(config.sample_rate)*detail::physical_quiet_seconds;
+        const auto hour=std::floor(Real(next_quiet_tick)/(Real(config.sample_rate)*3600.L));
+        const auto comparisons=selectable_origins_per_hour*(required/block_samples+1)*max_tones*max_tones*2;
+        const auto exponent=std::log(1.e6L*(hour+1.L)*(hour+2.L)*comparisons);
+        const auto quantization=std::sqrt(Real(block_samples))*limits.sample_resolution;
+        const auto ceiling=noise_radius(noise_sigma,quantization,1,4,exponent);
+        const auto paired_ceiling=noise_radius(noise_sigma,quantization,2,4,exponent);
+        if(next_quiet_tick<frame.raw.first_tick) {
+            next_quiet_tick=frame.raw.first_tick;
+            result.credited_ticks=0;
+            previous_projection=0.L;
+        }
+        while(next_quiet_tick<=raw_end&&block_samples<=raw_end-next_quiet_tick&&!stop.stop_requested()) {
+            const auto input=slice(frame.raw,next_quiet_tick,block_samples);
+            next_quiet_tick+=block_samples;
+            Real strongest=0.L;
+            if(input)for(unsigned tone=0;tone<config.tone_count;++tone)
+                strongest=std::max(strongest,observed_projection(tone_basis[tone],*input));
+            // The two blocks use disjoint native samples. Test every
+            // tone pair through the two maxima, including an isolated
+            // symbol split across the observation boundary.
+            if(!input||strongest>ceiling*ceiling||
+               strongest+previous_projection>paired_ceiling*paired_ceiling) {
+                previous_projection=strongest;
+                result.credited_ticks=0;
+                result.outcome=TerminalOutcome::continuing_or_ambiguous;
+                continue;
+            }
+            previous_projection=strongest;
+            result.credited_ticks+=block_samples;
+            result.outcome=TerminalOutcome::scored_absent;
+            if(result.credited_ticks>=required) {
+                result.completion_tick=next_quiet_tick;
+                result.outcome=TerminalOutcome::complete;
+                return result;
+            }
+        }
+        return result;
+    }
+};
+
+ConstellationTerminal::ConstellationTerminal(AcquisitionConfig config,StartupToneLimits limits,long double noise_sigma)
+    :impl_(std::make_unique<Impl>(config,limits,noise_sigma)) {}
+ConstellationTerminal::~ConstellationTerminal()=default;
+TerminalObservation ConstellationTerminal::observe(const StreamTerminal& frame,std::stop_token stop) {
+    return impl_->observe(frame,stop);
+}
+void ConstellationTerminal::interrupt() noexcept { impl_->interrupt(); }
+std::size_t ConstellationTerminal::workspace_bytes() const noexcept {
+    auto bytes=sizeof(Impl);
+    for(const auto& rows:impl_->tone_basis)for(const auto& row:rows)bytes+=row.capacity()*sizeof(Real);
+    return bytes;
 }
 
 std::size_t startup_tone_workspace_bound(const AcquisitionConfig& config) noexcept {

@@ -15,16 +15,15 @@ claims.
 
 Native pre-data training lasts at least 3 seconds for Speakers / mic · short,
 20 seconds for other clean profiles, and 40 seconds for FSK or a selected
-adverse spread/selective-AM condition. Radio and wire FSK send the lowest
-catalog tone for 40 seconds before the public synchronization word. Acoustic
-FSK sends a 24-second settling tone followed by continuous public training.
+adverse spread/selective-AM condition. FSK sends a 24-second settling tone
+followed by the public opening and practice sequence. DATA starts after
+42.368 seconds.
 Single-carrier acquisition fits a bounded recent training suffix; OFDM uses
 bounded independent training blocks. Single-carrier QAM is limited to at least
 64 symbols/s so its 2,048-symbol coherent fit stays within 32 seconds. Loss of
 lock leaves missed positions as erasures until bounded public synchronization
 returns. Physical completion requires at least six seconds of observed absence
-of continuing DATA. Acoustic FSK scores the active terminal while it is still
-being transmitted. The other profiles score quiet.
+of continuing DATA. FSK verifies a legal-tone terminal and then scores quiet.
 
 No measurement, negotiation or setting change occurs during transmission.
 Configure both peers with matching resolved waveform settings and declarations.
@@ -118,11 +117,18 @@ For coherent QAM/OFDM candidates, the optimistic Gaussian capacity check uses
 the exact asymptotic source-information rate over complete coding cycles,
 including their fixed markers, pilots, training amortization, and OFDM guard
 time. A candidate whose rate reaches that capacity is rejected. A separate
+zero-spread square-QAM screen uses ideal coherent nearest-point decisions in
+AWGN. With constellation size `M` and linear `Es/N0` equal to `g`, the ideal
+correct-symbol probability is
+`[1 - (1 - 1/sqrt(M)) erfc(sqrt(3*g/(2*(M-1))))²`. Fast rejects settings
+at or below one-half under this model. The screen uses the occupied symbol
+rate or OFDM useful-bin rate to convert the declared `C/N0` to `Es/N0`.
+The existing separate
 public-marker screen requires more than 13 dB symbol Es/N0 for ordinary
 single-carrier profiles and more than 6 dB for short-acoustic/OFDM acquisition.
-These optimistic and conservative screens answer different admission
-questions; neither predicts finite-message decoding or whole-transfer
-reliability.
+Complete-transfer qualification still requires actual tracking, FEC and
+physical completion under the declared channel conditions.
+[Square QAM error probabilities](https://link.springer.com/article/10.1186/1687-1499-2012-303).
 
 ## Current diffuse-channel rule
 
@@ -137,7 +143,8 @@ offset. The 175-symbol/s admission is limited to the Common geometry after
 clock scaling. The other tracked SSB rates use the margin-adjusted limits
 2.01 ms, 1.01 Hz, `DR ≤ 0.26` and `B/R ≤ 0.0081`.
 In the 2.4 kHz reference band the SNR floors are 20 dB for QPSK and 26 dB
-for 16-QAM. For sustained public DATA, the expected payload rate moves from
+for 16-QAM. With the earlier 256-symbol-marker waveform, the expected sustained
+public payload rate moved from
 65.5 to 84.3 bit/s in HF Common and from 93.6 to 168.6 bit/s in HF Typical.
 The QPSK rate includes a 256-symbol marker and 1,024 pilot symbols alongside
 1,024 DATA symbols per interval, then LDPC and Reed–Solomon overhead.
@@ -158,13 +165,13 @@ Spread OFDM remains unavailable. Live selective AM remains unsupported.
 
 The current catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both run at 31.25 symbols/s. The four-tone
-mode uses 31.25 Hz spacing and two-tone uses 62.5 Hz. The radio and wire
-finite-window preflight includes causal multipath leading trim and symmetric clock, both
-converter supports, ramps and rounding. It compares the wanted-tone lower
+mode uses 31.25 Hz spacing and two-tone uses 62.5 Hz. The former radio and wire
+OFF-aperture projection included multipath trim, clock error, both converter
+supports, ramps and rounding. It compared the wanted-tone lower
 bound `R` with the strongest individual competing-tone upper bound `C`, never
-the sum of competing tones. Four-tone admission requires `R − C ≥ 0.375` and
-`R ≥ 0.75`; two-tone admission retains at least 3:1 against the strongest
-competitor and `R ≥ 0.75`. The bounded-work check can tighten these limits.
+the sum of competing tones. Four-tone admission required `R − C ≥ 0.375` and
+`R ≥ 0.75`. Two-tone admission required at least 3:1 against the strongest
+competitor and `R ≥ 0.75`. The earlier work check could tighten those limits.
 
 In ideal white noise, orthogonal noncoherent 2-FSK needs about 10.94 dB
 of energy per bit over noise density for a raw bit error rate of 0.001.
@@ -174,7 +181,7 @@ and also depends on the bit rate. The measured fading, acquisition and
 physical completion floors govern Fast's operating decisions.
 [Gallager, MIT OCW](https://ocw.mit.edu/courses/6-450-principles-of-digital-communications-i-fall-2006/f8ed1cb4abc0b50d10c0e5974c1875ce_book_9.pdf) · [Goldsmith, Stanford](https://web.stanford.edu/class/ee359/doc/WirelessComm_Chp1-6_Dec182019.pdf)
 
-The current 48 kHz SSB FSK modes each completed 29 of 29 modeled long transfers
+The former 48 kHz SSB FSK receiver completed 29 of 29 modeled long transfers per mode
 at 20 dB over the 2.4 kHz reference band, using the 7.074 MHz oscillator model.
 Four-tone FSK used 31.25 Hz spacing in HF Common. Two-tone FSK used 62.5 Hz
 spacing in Aurora Best. Each trial required exact authenticated content and
@@ -184,8 +191,8 @@ HF Typical and Common and four-tone HF Common at the retired 125 Hz spacing.
 Tracked SSB QPSK has separate scoped evidence at 125 and 250 symbols/s with a
 20 dB expected signal level. [Current radio FSK validation](validation.md#fast-3125-hz-four-tone-fsk-and-receive-timing--30-november-2026).
 
-The paired finite-Gram receipt admits two-tone HF Worst, but the
-shared service preflight requires timing reserve greater than
+The paired historical finite-Gram receipt admitted two-tone HF Worst. The
+earlier service preflight required timing reserve greater than
 `D/2 + converter support + 6 s × declared_relative_clock` because the earliest path may be
 unobservable. At 100 ppm it rejects that geometry; full native 20 dB trials
 also failed DATA/RS and scored no quiet. The GUI disables unsupported FSK
@@ -203,22 +210,24 @@ repair now passes that input at 17 samples. Clean zero-prefix and noisy
 7679-sample-prefix controls also pass within 31 samples. All results remain
 bounded; their exact provenance and earlier
 failures are retained in the [native compatibility record](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
-The current radio and wire calendar uses four OFF symbols, eight sync symbols
+The former SSB and FM calendar used four OFF symbols, eight sync symbols
 and up to sixteen DATA symbols per group. Its fixed intervals contain 1,792 symbols
 (57.344 s) for four tones and 3,584 symbols (114.688 s) for two tones. The
 18-symbol public synchronization word follows the 40-second lowest-tone
 settling interval, so these body counts are not full transmission airtime.
-Physical completion requires six seconds of scored quiet; the bounded current
-tail reserves one quarantine group, two OFF-reference rebuild groups, four
+Physical completion required six seconds of scored quiet. The final historical
+tail reserved one quarantine group, two OFF-reference rebuild groups, four
 two-group units for minimum quiet, and six more two-group units for interrupted
 scoring. With 28 symbols per group at 31.25 symbols/s, this is
 `(3 + 2*(4+6))*28/31.25 = 20.608 s` before clock/support guards. The former
 four-unit budget was 9.856 seconds; an intermediate six-unit estimate was
 13.44 seconds. Both predate the current ten-unit reserve. These are schedule
 calculations, not measured service or a throughput qualification.
-Broader clock/CFO timing, hardware and complete-receiver capacity remain
-unqualified. Acoustic FSK uses continuous valid pilot and DATA symbols with an
-active terminal. [Current acoustic FSK format](fast-acoustic-short.md).
+Current FSK uses the same continuous constellation tone calendar across
+profiles. Each group contains 28 known tones and 16 DATA tones. RF FSK uses
+short independent tone projections with delay, Doppler and oscillator limits.
+[Current FSK format](fast-mode.md),
+[current qualification](validation.md#fast-constellation-fsk-termination).
 The independent Doppler/delay dropdown orders **HF typical 0.5Hz 1ms**,
 **HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. HF common 1Hz 2ms is the
 SSB default. The published 10 Hz / 3 ms high-latitude-moderate comparison

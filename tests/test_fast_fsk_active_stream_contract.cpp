@@ -1,5 +1,5 @@
 #include "fast/fsk_active_stream.hpp"
-#include "fast/fsk_active_terminal_tracker.hpp"
+#include "fast/fsk_active_startup.hpp"
 #include "fast/fsk_schedule.hpp"
 #include "fast/fsk_transmitter.hpp"
 #include "fast_test_key.hpp"
@@ -34,8 +34,8 @@ std::optional<CausalGrid> word_grid(detail::FskTimingInterval interval) {
 
 struct Calibration {
     PilotServo servo;
-    SameBandTerminal ledger{{rate,.3L,allowance_ticks*rate/acquisition_analysis_rate,
-        100.L,0.,0.,2.e-5L,0.,1.05L}};
+    ConstellationTerminal ledger{{rate,8.,0.,100.},
+        {allowance_ticks,0.,0x1p-23L,0.},0x1p-23L};
     double minimum_terminal_margin=std::numeric_limits<double>::infinity();
 
     std::optional<detail::FskTimingInterval> acquire(const StreamStartup& startup,std::stop_token) {
@@ -111,7 +111,13 @@ void test() {
         receive(std::span(source).first(read));
         if(rx.progress().intervals)require(!codec.result(),"Codec exposed data before independent physical absence");
     }
-    require(rx.completion().has_value(),"No independent physical end while terminal waveform is still transmitted");
+    require(!rx.completion(),"Terminal tones alone granted physical completion");
+    const auto tx_end=position;
+    const auto quiet=fast::end_silence_samples(p);
+    for(std::size_t i=0;i<quiet&&!rx.completion();i+=chunk)
+        receive(std::span(zeros).first(std::min<std::uint64_t>(quiet-i,chunk)));
+    require(rx.completion().has_value()&&*rx.completion()>=tx_end+6ULL*rate,
+        "No independent physical end after sufficient observed quiet");
     const auto state=rx.progress();
     require(state.intervals==encoder.intervals_emitted()&&state.physical_complete&&calibrated.minimum_terminal_margin>4.,
         "Canonical stream did not retain fixed coding cadence and terminal margin");

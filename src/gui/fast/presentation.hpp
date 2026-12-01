@@ -2,14 +2,24 @@
 #include "datapump/fast/session.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/received_text.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numeric>
 #include <optional>
 #include <iomanip>
 #include <sstream>
+#include <span>
+#include <string>
 
 namespace datapump::gui::fast_ui {
+inline std::string received_signal_preview(std::span<const std::uint8_t> bytes,
+                                           bool authenticated,bool shellcode_mode) {
+    const std::size_t preview_limit=authenticated?160:unauthenticated_export_limit;
+    auto preview=received_text(bytes.first(std::min(bytes.size(),preview_limit)),shellcode_mode);
+    if(bytes.size()>preview_limit)preview+="…";
+    return preview;
+}
 // Steady modem payload rate: local fixed source geometry divided by physical
 // coding-cycle time. Includes FEC, integrity, recurring markers, pilots and OFDM
 // guards, but excludes source compression, startup and the final absence wait.
@@ -72,11 +82,13 @@ inline std::string integrity_label(const fast::Snapshot& snapshot) {
     if(!snapshot.revision&&!snapshot.active&&!snapshot.complete&&!snapshot.physical_complete)
         return "Receive integrity · no received stream yet";
     const auto protection=snapshot.encrypted?
-        "Encryption · "+std::to_string(snapshot.authenticated_groups)+" authenticated groups":
+        (snapshot.authenticated?"Private keyfile · complete source authenticated":
+            "Private keyfile · "+std::to_string(snapshot.checksum_groups)+" checksum-verified groups"):
+        snapshot.authenticated?"AMATEUR · Ed25519 verified complete source":
         "Public data · "+std::to_string(snapshot.checksum_groups)+" checksum-verified groups";
     const auto damage=snapshot.failed_cycles?
         " · "+std::to_string(snapshot.failed_cycles)+(snapshot.failed_cycles==1?" damaged cycle":" damaged cycles"):std::string{};
-    return (snapshot.loopback_test?"LOOPBACK TEST · ":"")+protection+damage+"\n"+(snapshot.encrypted?"":"Unauthenticated · ")+(snapshot.complete?
+    return (snapshot.loopback_test?"LOOPBACK TEST · ":"")+protection+damage+"\n"+(snapshot.encrypted||snapshot.authenticated?"":"Unauthenticated · ")+(snapshot.complete?
         (snapshot.loopback_test?"test validated":"received bytes available"):snapshot.physical_complete?
         "physical end; validation pending/failed":snapshot.decoding_stopped?"decoding stopped; awaiting physical end":
         snapshot.failed_cycles?"decoding continues; awaiting physical end":"awaiting physical end");

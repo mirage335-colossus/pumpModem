@@ -15,6 +15,13 @@ namespace {
 void require(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
 void check_preamble_duration(const Profile& p) {
     const auto required=minimum_preamble_seconds(p);
+    if(p.modulation==ModulationFamily::fsk) {
+        const bool active=p.channel==Channel::wire||p.channel==Channel::acoustic||p.channel==Channel::acoustic_short;
+        const auto expected=active?750U+18U+12U*(28U+16U):1250U+18U;
+        require(preamble_symbols(p)==expected&&expected/p.symbol_rate>=required,
+            "FSK acquisition changed settling, opening, or active practice duration");
+        return;
+    }
     double duration=0.,minimum_geometry=required,rounding_unit=1.;
     if(p.acoustic_ofdm) {
         const auto block=static_cast<std::uint64_t>(p.ofdm_fft_size)+p.ofdm_prefix_samples;
@@ -28,9 +35,8 @@ void check_preamble_duration(const Profile& p) {
         rounding_unit=static_cast<double>(block)/p.sample_rate;
     } else {
         duration=static_cast<double>(preamble_symbols(p))/p.symbol_rate;
-        if(p.modulation!=ModulationFamily::fsk)
-            minimum_geometry=std::max(minimum_geometry,2048./p.symbol_rate);
-        rounding_unit=p.modulation==ModulationFamily::fsk?1.:64./p.symbol_rate;
+        minimum_geometry=std::max(minimum_geometry,2048./p.symbol_rate);
+        rounding_unit=64./p.symbol_rate;
     }
     require(duration>=required&&duration<minimum_geometry+rounding_unit+1e-9,
         "acquisition preamble duration missed its minimum or rounding guard");
@@ -42,7 +48,7 @@ void check_single_carrier_training(const Profile& p) {
     const auto bits=std::countr_zero(p.constellation);
     const auto data=(physical_interval_bits+bits-1)/bits;
     const auto groups=(data+p.pilot_spacing_symbols-1)/p.pilot_spacing_symbols;
-    const auto marker=ssb_capacity_framing(p)?ssb_capacity_marker_symbols:compact_acoustic_framing(p)?192:sync_symbols;
+    const auto marker=p.frame_marker==FrameMarker::unique?ssb_capacity_marker_symbols:sync_symbols;
     require(preamble_symbols(p)>0 && interval_symbols(p)==marker+data+groups*capacity_pilot_symbols,
         "Capacity preset dropped common single-carrier training or tracking");
     check_preamble_duration(p);
@@ -160,11 +166,14 @@ int main() {try {
     rejects([&]{validate_fast_expected_snr(long_prefix,lock_boundary);});
     const auto short_ssb=capacity_profile(Channel::ssb);
     auto ssb=short_ssb;ssb.ldpc_frame_bits=64800;
-    require(profile_id(short_ssb)!=profile_id(ssb) && cycle_intervals(short_ssb)==8 &&
+    // Each sixteen-symbol QPSK group reserves two anchor labels, leaving
+    // 1792 logical FEC bits in each 2048-bit physical interval.
+    constexpr auto short_intervals=(16200+1792-1)/1792;
+    require(profile_id(short_ssb)!=profile_id(ssb) && cycle_intervals(short_ssb)==short_intervals &&
         capacity_coded_bits(short_ssb)==16200 && capacity_information_bytes(short_ssb)==900 &&
         preamble_symbols(short_ssb)==preamble_symbols(ssb) &&
-        total_interval_symbols(short_ssb,8)==total_interval_symbols(ssb,8),
-        "Standard short SSB LDPC must retain its waveform and bind its own eight-interval code geometry");
+        total_interval_symbols(short_ssb,short_intervals)==total_interval_symbols(ssb,short_intervals),
+        "Standard short SSB LDPC must retain its waveform and bind the line-coded interval count");
     auto local_short=short_ssb;local_short.sample_rate=44100;local_short.amplitude=.1;
     require(profile_id(normalize_ssb_frame_size(local_short))==profile_id(short_ssb),
         "Local PCM settings or matching manual geometry changed the short SSB wire identity");
@@ -237,25 +246,26 @@ int main() {try {
         weak_short.code_rate==CodeRate::two_thirds&&weak_short.interleave_depth==1&&
         cycle_intervals(weak_short)==1,
         "clean -6 dB short preset lost its fixed single-carrier source-bootstrap format");
-    const auto weak_estimate=estimate_transmission(weak_short,true,60);
+    const auto weak_estimate=estimate_transmission(weak_short,false,60);
+    const auto private_estimate=estimate_transmission(weak_short,true,60);
     check_preamble_duration(weak_short);
     require(weak_short.pilot_spacing_symbols==32&&
         weak_short.symbol_rate>=900.&&weak_estimate.intervals==1&&
-        weak_estimate.seconds>=estimate_transmission(weak_short,true,0).seconds&&
+        private_estimate.intervals==2&&private_estimate.seconds>weak_estimate.seconds&&
         end_silence_samples(weak_short)>=6ULL*weak_short.sample_rate,
-        "clean short preset lost its 10-second one-cycle transfer or scored quiet tail");
+        "clean short preset lost its source/tag airtime accounting or scored quiet tail");
     require(source_bytes_per_group(weak_short,false)==94&&capacity_source_bytes_per_cycle(weak_short,false)==93&&
             source_bytes_per_group(weak_short,true)==64&&capacity_source_bytes_per_cycle(weak_short,true)==63,
         "first short source cycle no longer carries the 32-byte salt/header beside its source area");
     auto weak_previous=weak_short;weak_previous.code_rate=CodeRate::three_quarters;
-    require(estimate_transmission(weak_short,true,60).samples==
-            estimate_transmission(weak_previous,true,60).samples&&
+    require(estimate_transmission(weak_short,false,60).samples==
+            estimate_transmission(weak_previous,false,60).samples&&
             profile_id(weak_short)!=profile_id(weak_previous),
         "stronger short coding lost minimum airtime or integrity binding");
     const auto lower=resolve_snr_preset(Channel::acoustic_short,-10).profile;
     require(!lower.acoustic_ofdm&&lower.constellation==4&&lower.code_rate==CodeRate::two_thirds&&
             lower.symbol_rate<weak_short.symbol_rate&&lower.symbol_rate>=350.&&
-            estimate_transmission(lower,true,0).seconds>=weak_estimate.seconds&&
+            estimate_transmission(lower,false,0).seconds>=weak_estimate.seconds&&
             profile_id(lower)!=profile_id(weak_short),
         "lower clean short preset failed to narrow its supported waveform while retaining the minimum");
     auto weak_altered=weak_short;weak_altered.ldpc_frame_bits=1296;
@@ -370,7 +380,7 @@ int main() {try {
             auto fast=p;fast.symbol_rate=500.;
             rejects([&]{validate_receiver_assumptions(fast,typical);});
         }
-        require(interval_symbols(qam16.profile)==ssb_capacity_marker_symbols+1024&&
+        require(interval_symbols(qam16.profile)==sync_symbols+1024&&
             estimate_transmission(qam16.profile,false,50000000).source_bps>
                 1.7*estimate_transmission(qpsk.profile,false,50000000).source_bps,
             "Tracked acoustic QAM lost its positive marker or throughput");
@@ -400,9 +410,13 @@ int main() {try {
     rejects([&]{validate_receiver_assumptions(*faster,common);});
     auto aurora=common;
     aurora.delay_ms=3.;aurora.doppler_hz=10.;
-    const auto wide=resolve_snr_preset(Channel::ssb,20.,aurora).profile;
-    require(wide.modulation==ModulationFamily::fsk&&wide.fsk_tones==2&&wide.fsk_spacing_hz==62.5,
-        "Auto did not fall back to wider two-tone FSK at the Aurora Best bound");
+    // The continuous-symbol RF receiver admits the matched Common point.
+    // Broader delayed and moving cases need their own positive timing and
+    // physical absence support before Auto can select FSK for them.
+    rejects([&]{validate_receiver_assumptions(fallback,wider);});
+    auto faster_fading=common;faster_fading.doppler_hz=1.01;
+    rejects([&]{validate_receiver_assumptions(fallback,faster_fading);});
+    rejects([&]{resolve_snr_preset(Channel::ssb,20.,aurora);});
     auto worst=common;worst.delay_ms=7.;worst.doppler_hz=30.;
     require(!spread_qpsk_profile(Channel::ssb,worst)&&!spread_qpsk_profile(Channel::fm,typical),
         "An unqualified channel selected tracked SSB QPSK");

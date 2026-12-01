@@ -3,6 +3,8 @@
 #include "../src/fast/cable_loopback.hpp"
 #include "../src/fast/session_state.hpp"
 #include "../src/fast/telemetry.hpp"
+#include "../src/fast/fsk_schedule.hpp"
+#include "../src/fast/ssb_quiet.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/compression.hpp"
 #include "datapump/fast/modem.hpp"
@@ -159,6 +161,7 @@ void fast_cancel() {
 void text_audio_roundtrip() {
     const auto text=std::string("Fast text: café\nline two")+std::string(1,'\0')+" tail";
     for(bool encrypted:{false,true})for(bool attachment:{false,true}) {
+        if(attachment&&!encrypted)continue;
         fast::Settings s;s.device="fixture";s.profile=fast::capacity_profile(fast::Channel::wire);
         // Keep the session roundtrip on a modest current capacity profile.
         // The fixture still streams the fixed 20-second training at audio pace;
@@ -462,6 +465,7 @@ void radio_cable_admission() {
         struct Remove {std::filesystem::path path;~Remove(){std::error_code error;std::filesystem::remove(path,error);}} cleanup{path};
 
         fast::Settings settings;settings.device="fixture";settings.profile=fast::capacity_profile(channel);
+        settings.key=fast_test::key(Bytes(32,0x73));
         fast::Session session;session.configure(settings);
         fixture::reset({},true);
         const auto opened_before=fixture::opened.load();
@@ -559,23 +563,12 @@ void cable_test() {
     struct Remove {std::filesystem::path path;~Remove(){std::error_code error;std::filesystem::remove(path,error);}} cleanup{path};
     const std::string file_contents("file\0bytes\xff",11);
     {std::ofstream file(path,std::ios::binary);file.write(file_contents.data(),file_contents.size());}
-    fixture::reset({},false,false,true);
+    fixture::reset();
     const auto before_file=fixture::opened.load();
-    session.test_loopback_file(channel,path);
-    await([&]{return fixture::opened>before_file;},"Fast cable file test did not open capture");
-    // This is after native source preparation and hashing. Comparing the
-    // result with a fresh read of the pathname would reject the transfer.
-    {std::ofstream file(path,std::ios::binary);file<<std::string(file_contents.size(),'z');}
-    await_cable([&]{return !session.active();},"Public Fast cable test did not finish");
-    const auto public_result=session.poll();
-    check(public_result.complete&&public_result.physical_complete&&public_result.loopback_test&&
-          !public_result.encrypted&&!public_result.authenticated&&public_result.file&&
-          public_result.file->is_attachment()&&public_result.file->filename()==path.filename().string()&&
-          public_result.file->size()==file_contents.size()&&
-          std::string(reinterpret_cast<const char*>(public_result.file->bytes().data()),public_result.file->bytes().size())==file_contents&&
-          public_result.source_bytes==file_contents.size()&&fixture::active==0&&
-          public_result.status.find("exact selected file received (11 bytes)")!=std::string::npos,
-          "Public cable file was not exposed after matching the bytes prepared before audio opened");
+    bool public_file_rejected=false;
+    try {session.test_loopback_file(channel,path);}catch(const Error&){public_file_rejected=true;}
+    check(public_file_rejected&&!session.active()&&fixture::opened==before_file,
+          "Public Fast cable file was not rejected before preparation or audio startup");
     settings.key=key;
     session.configure(settings);
 
@@ -634,9 +627,10 @@ void acoustic_fsk_active_tail_session() {
     effects.seed=7401;
     const std::string draft="fox";
     for(const bool cable:{false,true}) {
-        // Pace both device endpoints at the same accelerated rate. Keep the
-        // transmitted PCM and the native input sample count unmodified.
-        fixture::reset({},false,false,cable,false,false,20ms);
+        // Pace both mock endpoints equally. Three private intervals carry
+        // the compressed text and whole-source MAC, so use a 12 ms fixture
+        // period for each unchanged 50 ms PCM block.
+        fixture::reset({},false,false,cable,false,false,12ms);
         settings.simulation=cable?std::nullopt:std::optional(effects);
         fast::Session session;
         session.configure(settings);
@@ -658,19 +652,43 @@ void acoustic_fsk_active_tail_session() {
                      <<complete.capture_queue_capacity_samples<<" samples\n";
         }
         if(!complete.complete)throw Error(complete.status+" ("+complete.error+")");
-        check(complete.loopback_test==cable&&complete.simulated!=cable&&
+        const auto quiet_start=complete.simulation&&complete.simulation->quiet_start_sample?
+            *complete.simulation->quiet_start_sample:0;
+        const auto data_end=complete.simulation&&complete.simulation->data_end_sample?
+            *complete.simulation->data_end_sample:0;
+        const auto data_samples=fast::fsk::data_transmission_samples(settings.profile,complete.intervals);
+        const auto waveform_samples=fast::fsk::transmission_samples(settings.profile,complete.intervals);
+        const auto terminal_samples=waveform_samples-data_samples;
+        const auto clock_error=complete.simulation?complete.simulation->sample_clock_error_ppm:0.;
+        const auto terminal_capture_samples=static_cast<std::uint64_t>(
+            std::floor(terminal_samples/(1.+clock_error*1e-6)));
+        const auto completion_rate=complete.capture_sample_rate?complete.capture_sample_rate:settings.profile.sample_rate;
+        const bool completed_after_quiet=complete.loopback_test==cable&&complete.simulated!=cable&&
               complete.physical_complete&&complete.physical_completion_input_tick&&complete.authenticated&&
               complete.file&&complete.file->bytes().size()==draft.size()&&
               std::equal(draft.begin(),draft.end(),complete.file->bytes().begin())&&
               complete.simulation&&complete.simulation->data_end_sample&&
-              !complete.simulation->quiet_start_sample&&fixture::active==0,
-              "Acoustic FSK Session did not expose the exact source during active terminal noise");
+              complete.simulation->quiet_start_sample&&quiet_start>data_end&&
+              quiet_start-data_end+1>=terminal_capture_samples&&
+              *complete.physical_completion_input_tick>=quiet_start+
+                  std::uint64_t(fast::detail::physical_quiet_seconds)*completion_rate&&
+              fixture::active==0;
+        if(!completed_after_quiet) {
+            std::cerr<<"Acoustic FSK "<<(cable?"cable":"simulation")<<" completion "
+                     <<complete.physical_completion_input_tick.value_or(0)<<" at "<<completion_rate
+                     <<" Hz, DATA end "<<data_end<<", quiet start "<<quiet_start
+                     <<", terminal width "<<terminal_capture_samples<<", intervals "<<complete.intervals
+                     <<", authenticated "<<complete.authenticated
+                     <<", retained bytes "<<(complete.file?complete.file->size():0)
+                     <<", active providers "<<fixture::active<<'\n';
+            throw Error("Acoustic FSK Session did not observe the full legal-tone terminal and six seconds of physical quiet");
+        }
         if(cable)
             check(complete.peak_capture_backlog_samples>0&&
                   complete.peak_capture_backlog_samples<complete.capture_queue_capacity_samples,
                   "Acoustic FSK cable Session exhausted its finite capture reserve");
         std::cout<<"Acoustic FSK "<<(cable?"cable":"simulation")
-                 <<" completed during terminal noise at capture tick "<<*complete.physical_completion_input_tick<<'\n';
+                 <<" completed after physical quiet at capture tick "<<*complete.physical_completion_input_tick<<'\n';
     }
 }
 int main(int argc,char** argv) try {

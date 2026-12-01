@@ -1263,7 +1263,7 @@ void admission_browser_controller() {
     raw.binary=true;raw.complete=true;raw.received_bits=3;raw.robust_reception=true;raw.wrong_key_evidence=evidence;
     raw.simulation_input_result=live::SimulationInputResult::mismatch;
     signals.update(raw);
-    auto file=content(9,4);file.message.kind=MessageKind::file;file.message.filename="keep.bin";
+    auto file=content(9,4);file.message.kind=MessageKind::file;file.message.filename="keep.bin";file.authenticated=true;
     inbox.put(file,gui::Inbox::ReceptionIdentity{43,1,evidence,true});
     snapshot.bit_seconds=123;snapshot.slot_stride_seconds=125;snapshot.transmitting=true;
     live::PatternStep step;
@@ -1291,6 +1291,57 @@ void admission_browser_controller() {
     controller.select(F::signals,"42");
     check(controller.enabled(C::copy_signal)&&controller.enabled(C::copy_raw_signal)&&controller.enabled(C::save_file));
     check(signals.copy_bits(0)=="110"&&signals.copy_raw_bits(0)=="110"&&inbox.items()[0].message.data==file.message.data);
+    auto untrusted_file=content(250,129);untrusted_file.message.kind=MessageKind::file;
+    untrusted_file.message.filename="untrusted.bin";
+    inbox.put(untrusted_file);
+    controller.select(F::wrong_key_admission,"strict");
+    controller.select(F::wrong_key_admission,"current");
+    controller.select(F::files,gui::id_label(untrusted_file.message));
+    check(!controller.enabled(C::save_file));
+    controller.select(F::files,gui::id_label(file.message));
+    check(controller.enabled(C::save_file));
+    auto add_text_signal=[&](std::uint8_t id,std::size_t size,bool authenticated) {
+        auto received=content(id,size);received.authenticated=authenticated;
+        received.message.data.assign(size,'x');inbox.put(received);
+        gui::SignalLine line;line.id=1000+id;line.text.assign(size,'x');line.validated=true;
+        line.complete=true;line.reception_id=gui::id_label(received.message);signals.update(line);
+        controller.select(F::wrong_key_admission,"strict");
+        controller.select(F::wrong_key_admission,"current");
+        controller.select(F::signals,std::to_string(line.id));
+        return line.id;
+    };
+    add_text_signal(251,128,false);
+    check(controller.enabled(C::copy_signal)&&controller.enabled(C::paste_signal));
+    controller.select(F::files,gui::id_label(content(251,0).message));
+    check(!controller.enabled(C::save_file));
+    add_text_signal(253,129,false);
+    check(!controller.enabled(C::copy_signal)&&!controller.enabled(C::paste_signal));
+    add_text_signal(252,129,true);
+    check(controller.enabled(C::copy_signal)&&controller.enabled(C::paste_signal));
+    gui::SignalLine raw_boundary;raw_boundary.id=1300;raw_boundary.text="10";
+    raw_boundary.complete=true;raw_boundary.pattern_score=.5;
+    for(const auto size:{128u,129u}) {
+        raw_boundary.raw_bits.assign(size,'1');signals.update(raw_boundary);
+        controller.select(F::wrong_key_admission,"strict");
+        controller.select(F::wrong_key_admission,"current");
+        controller.select(F::signals,"1300");
+        check(controller.enabled(C::copy_raw_signal)==(size==128));
+    }
+    gui::SignalLine helper;helper.id=1301;helper.text="Short safe Helper status";helper.helper_carrier=true;
+    signals.update(helper);
+    controller.select(F::wrong_key_admission,"strict");
+    controller.select(F::wrong_key_admission,"current");
+    controller.select(F::signals,"1301");
+    check(controller.enabled(C::copy_signal));
+    // Keep the independent pagination fixture's exact retained counts.
+    for(const auto id:{251,252,253}) {
+        signals.erase(1000+id);
+        inbox.erase(gui::id_label(content(static_cast<std::uint8_t>(id),0).message));
+    }
+    signals.erase(1300);signals.erase(1301);
+    inbox.erase(gui::id_label(untrusted_file.message));
+    controller.select(F::wrong_key_admission,"current");
+    controller.select(F::signals,"42");
     check(controller.field(F::profile_reference).records.front().cells.front().text.find("DATA rejected")==std::string::npos);
     check(controller.snapshot().bit_seconds==123);
     for(std::uint64_t id=100;id<240;++id) {

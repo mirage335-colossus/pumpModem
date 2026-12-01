@@ -8,6 +8,8 @@
 
 namespace datapump {
 
+inline constexpr std::size_t unauthenticated_export_limit=128;
+
 // The only byte-to-text boundary for received content. Deliberately avoid
 // locale, Unicode decoding, escaping, and interpretation of source syntax.
 // Each rejected byte becomes one safe ASCII placeholder; output never grows.

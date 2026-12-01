@@ -3,6 +3,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/simulation.hpp"
 #include "../src/fast/filter_history.hpp"
+#include "../src/fast/single_carrier_waveform.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -319,11 +320,58 @@ void wire_impairments() {
              <<" workspace="<<reject.workspace_bytes()<<'\n';
 }
 }
+void terminal_marker_controls() {
+    const auto p=profile(Channel::ssb);
+    const auto input=data(1);
+    auto complete_wave=transmit(p,input,257);
+    Receiver complete(p,[](std::span<const float>){});
+    complete.push(complete_wave);
+    std::vector<float> quiet(end_silence_samples(p));
+    complete.push(quiet);
+    require(complete.progress().physical_complete,
+            "valid QAM terminator followed by scored physical absence did not complete");
+
+    const auto terminal_start=static_cast<std::size_t>(std::floor(
+        (preamble_symbols(p)+total_interval_symbols(p,1))*p.sample_rate/p.symbol_rate));
+    auto missing=complete_wave;
+    missing.resize(std::min(terminal_start,missing.size()));
+    missing.insert(missing.end(),quiet.begin(),quiet.end());
+    Receiver absent(p,[](std::span<const float>){});
+    absent.push(missing);
+    require(!absent.progress().physical_complete,
+            "trailing silence completed without a positively detected QAM terminator");
+
+    std::vector<float> continuing;
+    continuing.reserve(end_silence_samples(p));
+    for(std::size_t i=0;i<end_silence_samples(p);++i) {
+        const auto time=static_cast<double>(i)/p.sample_rate;
+        continuing.push_back(static_cast<float>(.2*std::cos(2*std::numbers::pi*p.carrier_hz*time)));
+    }
+    Receiver active(p,[](std::span<const float>){});
+    active.push(complete_wave);
+    active.push(continuing);
+    require(!active.progress().physical_complete,
+            "a detected terminator bypassed the required subsequent physical absence");
+
+    Receiver resumed(p,[](std::span<const float>){});
+    resumed.push(complete_wave);
+    const auto continuation=transmit(p,data(2),257);
+    resumed.push(continuation);
+    require(!resumed.progress().physical_complete,
+            "continuing QAM traffic after a terminal candidate was treated as final absence");
+}
+
 int main(int argc,char** argv) {try {
+    if(argc==2&&std::string_view(argv[1])=="--terminal") {
+        terminal_marker_controls();
+        std::cout<<"fast QAM terminal controls passed\n";
+        return 0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--wire-impairments") {
         wire_impairments();
         return 0;
     }
+    terminal_marker_controls();
     // Independent numerical filter and wire mapping vectors, not a shared
     // encoder/decoder round-trip assertion.
     require(std::abs(root_raised_cosine(0,.2)-1.0546479089470325)<1e-12,"RRC origin vector");
@@ -331,7 +379,6 @@ int main(int argc,char** argv) {try {
     const auto qpsk=square_qam_constellation(4);
     require(std::abs(qpsk[0]-std::complex<double>(-.7071067811865476,-.7071067811865476))<1e-12,"QPSK label zero vector");
     require(std::abs(qpsk[2]-std::complex<double>(.7071067811865476,-.7071067811865476))<1e-12,"QPSK Gray label vector");
-    require(sync_symbol(0)==std::complex<double>(.7071067811865475244,.7071067811865475244),"fixed marker vector");
     for (const auto rate : {44100u, 48000u}) {
         auto wire = profile(Channel::wire);
         wire.sample_rate = rate;

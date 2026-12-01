@@ -1,20 +1,25 @@
 # Fast acoustic OFDM
 
-The acoustic capacity waveform is implemented separately in
-`src/fast/acoustic_ofdm.cpp`. The existing single-carrier cable, classic Fast,
-and ordinary transport waveforms are unchanged. The acoustic profile uses the
-capacity source/LDPC/outer-RS codec with fixed local coding-cycle geometry. Its
+The acoustic capacity waveform uses the native OFDM backend in
+`src/fast/acoustic_ofdm.cpp` and shares the Fast source, line coding, LDPC and
+outer-RS codec. Each coding cycle has fixed local geometry. Its
 profile identity has an additional `/ofdm/v3` domain and binds the constellation,
 code rate, interleave depth, 48,000 Hz processing rate, FFT size, cyclic-prefix
 length, pilot stride, and lower/upper occupied-band parameters. Both peers must match these
 settings. Single-carrier symbol rate, carrier, RRC rolloff, pilot spacing, and
-marker spacing do not control this waveform.
+marker spacing do not control this waveform. Training, tracking and
+verification use legal points from the selected DATA constellation, with
+quadrants drawn from a fixed public AES reference. The short marker uses 128
+held-out verification bins. The unique marker uses the configured full
+verification bank after acquisition. The final refresh position carries a
+distinct legal-symbol terminator, followed by scored physical absence.
 
 The default acoustic preset is 16-QAM, LDPC 3/4, depth eight, N32768/P4096,
 pilot stride sixteen, 500–18,000 Hz, amplitude 0.40, and right-channel-only
 output (the existing **Mono** option). Its 11,947 active tones contain 747
-pilots and 11,200 data tones; twelve data blocks and one refresh per steady
-cycle yield 38.80 kbit/s of public source capacity. The previous 64-QAM preset
+pilots and 11,200 data tones. The prior wire format measured 38.80 kbit/s of
+public source capacity with twelve data blocks and a refresh per steady cycle.
+The present line coding changes cycle airtime. The previous 64-QAM preset
 completed a 5 MB transfer, but later stationary-device tests reproduced an
 interval-decoding failure. The [routing diagnosis](fast-acoustic-routing-diagnosis.md)
 records that evidence and the more conservative default. Explicit 64-QAM and

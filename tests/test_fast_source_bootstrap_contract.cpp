@@ -2,6 +2,7 @@
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/ldpc.hpp"
 #include "datapump/fast/outer_rs.hpp"
+#include "../src/fast/line_code.hpp"
 #include <openssl/evp.h>
 #include <algorithm>
 #include <array>
@@ -35,13 +36,22 @@ void feed(StreamDecoder& decoder,std::span<const std::uint8_t> wire) {
         decoder.push_interval(soft);
     }
 }
-Bytes systematic(const Profile& p,std::span<const std::uint8_t> wire,std::uint64_t ordinal) {
-    const auto mask=fast::testing::capacity_whitening_mask(wire.size(),ordinal);
+Bytes systematic(const Profile& p,std::span<const std::uint8_t> wire,std::uint64_t ordinal,
+                 const std::optional<Crypto>& key={},std::span<const std::uint8_t> salt={}) {
+    const auto width=detail::line_input_bits(p);
+    std::vector<float> logical(cycle_intervals(p)*width);
+    for(std::size_t interval=0;interval<cycle_intervals(p);++interval) {
+        std::array<float,physical_interval_bits> physical{};
+        for(std::size_t bit=0;bit<physical.size();++bit)
+            physical[bit]=wire[interval*physical.size()+bit]?12.F:-12.F;
+        detail::decode_line_interval(p,physical,std::span(logical).subspan(interval*width,width));
+    }
+    const auto mask=fast::testing::capacity_whitening_mask(p,logical.size(),ordinal,key,salt);
     Bytes result;std::vector<float> soft(p.ldpc_frame_bits);
     for(unsigned block=0;block<p.interleave_depth;++block) {
         for(std::size_t column=0;column<soft.size();++column) {
             const auto i=column*p.interleave_depth+(block+fast::testing::capacity_interleave_rotation(p,column))%p.interleave_depth;
-            soft[column]=(wire[i]^mask[i])?12.F:-12.F;
+            soft[column]=mask[i]?-logical[i]:logical[i];
         }
         const auto decoded=ldpc::decode(ldpc::deinterleave(soft,p.ldpc_frame_bits),p.code_rate,ldpc::default_iterations,p.ldpc_frame_bits);
         check(decoded.converged,"fixture LDPC decode");
@@ -50,18 +60,24 @@ Bytes systematic(const Profile& p,std::span<const std::uint8_t> wire,std::uint64
     result.resize((result.size()&~std::size_t{1})-2*capacity_parity_symbols(p));
     return result;
 }
-Bytes code_systematic(const Profile& p,const Bytes& source,std::uint64_t ordinal) {
+Bytes code_systematic(const Profile& p,const Bytes& source,std::uint64_t ordinal,
+                      const std::optional<Crypto>& key={},std::span<const std::uint8_t> salt={}) {
     auto rs=outer_rs::encode(source,capacity_parity_symbols(p));
     const auto k=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;
     rs.resize(k*p.interleave_depth);
-    Bytes result(cycle_intervals(p)*physical_interval_bits);
+    const auto width=detail::line_input_bits(p);
+    Bytes logical(cycle_intervals(p)*width);
     for(unsigned block=0;block<p.interleave_depth;++block) {
         const auto bits=ldpc::interleave(ldpc::encode(std::span(rs).subspan(block*k,k),p.code_rate,p.ldpc_frame_bits),p.ldpc_frame_bits);
         for(std::size_t column=0;column<bits.size();++column)
-            result[column*p.interleave_depth+(block+fast::testing::capacity_interleave_rotation(p,column))%p.interleave_depth]=bits[column];
+            logical[column*p.interleave_depth+(block+fast::testing::capacity_interleave_rotation(p,column))%p.interleave_depth]=bits[column];
     }
-    const auto mask=fast::testing::capacity_whitening_mask(result.size(),ordinal);
-    for(std::size_t i=0;i<result.size();++i)result[i]^=mask[i];
+    const auto mask=fast::testing::capacity_whitening_mask(p,logical.size(),ordinal,key,salt);
+    for(std::size_t i=0;i<logical.size();++i)logical[i]^=mask[i];
+    Bytes result(cycle_intervals(p)*physical_interval_bits);
+    for(std::size_t interval=0;interval<cycle_intervals(p);++interval)
+        detail::encode_line_interval(p,std::span(logical).subspan(interval*width,width),
+            std::span(result).subspan(interval*physical_interval_bits,physical_interval_bits));
     return result;
 }
 void roundtrips() {
@@ -74,7 +90,7 @@ void roundtrips() {
             Bytes source(size);for(std::size_t i=0;i<size;++i)source[i]=static_cast<std::uint8_t>(i*71+3);
             if(size)source.back()=0;
             const auto wire=transmit(p,key,source);
-            const auto cycles=1+size/capacity;
+            const auto cycles=1+(size+(encrypted?32:0))/capacity;
             check(wire.size()==cycles*cycle_intervals(p)*physical_interval_bits,"first source cycle or final boundary count");
             check(estimate_transmission(p,encrypted,size).intervals==wire.size()/physical_interval_bits,"revised estimate differs from encoder");
             StreamDecoder decoder(p,key);feed(decoder,wire);decoder.finish(false);
@@ -90,20 +106,30 @@ void roundtrips() {
 void independent_first_layout() {
     const auto p=short_profile();Bytes source(60);std::iota(source.begin(),source.end(),0);
     const auto wire=transmit(p,std::nullopt,source);
-    check(wire.size()==physical_interval_bits,"60-byte source must fit first public cycle");
+    check(wire.size()==cycle_intervals(p)*physical_interval_bits,"60-byte source must fit first public cycle");
     StreamDecoder feedback(p,std::nullopt);
     std::array<float,physical_interval_bits> llrs{};
-    for(std::size_t i=0;i<llrs.size();++i)llrs[i]=wire[i]?12.F:-12.F;
-    const auto receipt=feedback.push_interval_with_feedback(llrs);
+    std::optional<ValidatedCapacityCycle> receipt;
+    for(std::size_t begin=0;begin<wire.size();begin+=llrs.size()) {
+        for(std::size_t i=0;i<llrs.size();++i)llrs[i]=wire[begin+i]?12.F:-12.F;
+        receipt=feedback.push_interval_with_feedback(llrs);
+        if(begin+llrs.size()<wire.size())check(!receipt,"partial first cycle may not expose tracking feedback");
+    }
     check(receipt&&receipt->wire_ordinal==0&&receipt->validation==CapacityCycleValidation::checksummed&&
-          receipt->protected_bits.size()==capacity_coded_bits(p),"first source feedback lost physical cycle zero");
+          receipt->protected_bits.size()==cycle_intervals(p)*physical_interval_bits,
+          "first source feedback lost complete physical cycle zero");
     feedback.finish(false);
     check(!feedback.result()&&!feedback.snapshot().source_bytes,"first source feedback manufactured physical completion");
     const auto decoded=systematic(p,wire,0);
     const auto width=source_bytes_per_group(p,false);
+    constexpr std::string_view source_domain="DataPump/fast/amateur-zero-stream/v1";
+    Bytes context(source_domain.begin(),source_domain.end());
+    context.insert(context.end(),decoded.begin(),decoded.begin()+32);
+    const auto public_mask=Crypto::amateur().confidentiality_child(context).confidentiality_stream(0,0,source.size());
     Bytes area(width);area[0]=1;
-    std::copy(source.begin(),source.end(),area.begin()+1);area[61]=0x80;
-    check(std::ranges::equal(std::span(decoded).subspan(32,width),area),"independent first-cycle flag, source and delimiter layout");
+    for(std::size_t i=0;i<source.size();++i)area[1+i]=source[i]^public_mask[i];
+    area[1+source.size()]=0x80;
+    check(std::ranges::equal(std::span(decoded).subspan(32,width),area),"independent first-cycle flag, zero-key ciphertext and delimiter layout");
     const std::string prefix="DataPump/fast/short-source/v1/public/group/source/raw/v1";
     Bytes canonical(prefix.begin(),prefix.end());
     const auto profile=profile_id(p);
@@ -121,43 +147,45 @@ void failures_and_quotas() {
     const auto width=source_bytes_per_group(p,true);
     const auto wire=transmit(p,key,Bytes(3*capacity_source_bytes_per_cycle(p,true)+7,0x5a));
     const auto cycle=cycle_intervals(p)*physical_interval_bits;
+    const auto bootstrap=systematic(p,std::span(wire).first(cycle),0,key);
+    const auto salt=std::span(bootstrap).first(32);
     StreamDecoder quota(p,key,width-1);feed(quota,std::span(wire).first(cycle));
     check(quota.snapshot().decoding_stopped&&!quota.snapshot().ldpc_frames&&!quota.snapshot().spool_bytes,
           "first fixed source quota must reject before FEC");
     StreamDecoder encoding(p,key,1U<<20,SourceEncoding::xz);feed(encoding,std::span(wire).first(cycle));
-    check(encoding.snapshot().decoding_stopped&&encoding.snapshot().failed_cycles==1,"source interpretation is not bound to first HMAC");
+    check(encoding.snapshot().decoding_stopped&&encoding.snapshot().failed_cycles==1,"first bootstrap credential did not bind source interpretation");
     StreamDecoder wrong_key(p,fast_test::sequence_key(1));feed(wrong_key,std::span(wire).first(cycle));
     check(wrong_key.snapshot().decoding_stopped,"wrong first-source key accepted");
     auto wrong_profile=p;wrong_profile.marker_spacing_intervals=2;
     StreamDecoder mismatch(wrong_profile,key);feed(mismatch,std::span(wire).first(cycle));
-    check(mismatch.snapshot().decoding_stopped,"first source HMAC did not bind local profile");
-    auto first=systematic(p,std::span(wire).first(cycle),0);first[0]^=1;
-    StreamDecoder damaged(p,key);feed(damaged,code_systematic(p,first,0));
+    check(mismatch.snapshot().decoding_stopped,"first bootstrap credential did not bind local profile");
+    auto first=systematic(p,std::span(wire).first(cycle),0,key);first[0]^=1;
+    StreamDecoder damaged(p,key);feed(damaged,code_systematic(p,first,0,key));
     check(damaged.snapshot().decoding_stopped&&damaged.snapshot().spool_bytes==width&&!damaged.snapshot().verified_bytes,
           "corrupt first salt did not leave a charged fatal first attempt");
     feed(damaged,wire);
     check(damaged.snapshot().coding_cycles==1,"failed first source restarted bootstrap");
     for(const auto index:{std::size_t{0},std::size_t{60}}) {
-        auto later=systematic(p,std::span(wire).subspan(cycle,cycle),1);later[index]^=1;
-        auto corrupt=wire;const auto coded=code_systematic(p,later,1);
+        auto later=systematic(p,std::span(wire).subspan(cycle,cycle),1,key,salt);later[index]^=1;
+        auto corrupt=wire;const auto coded=code_systematic(p,later,1,key,salt);
         std::copy(coded.begin(),coded.end(),corrupt.begin()+static_cast<std::ptrdiff_t>(cycle));
         StreamDecoder holes(p,key);feed(holes,corrupt);holes.finish(true);
         check(!holes.result()&&!holes.snapshot().decoding_stopped&&holes.snapshot().failed_cycles==1,
-              "later header or HMAC corruption did not preserve a recoverable fixed hole");
-        check(holes.snapshot().spool_bytes==4*width&&!fast::testing::retained_source_area(holes,1)&&fast::testing::retained_source_area(holes,2),
+              "later header or ciphertext checksum corruption did not preserve a recoverable fixed hole");
+        check(holes.snapshot().spool_bytes==wire.size()/cycle*width&&!fast::testing::retained_source_area(holes,1)&&fast::testing::retained_source_area(holes,2),
               "later verified source ordinal moved across a corrupt cycle");
     }
     auto reordered=wire;
     // Keep FEC and physical whitening valid at each destination. Only the
     // integrity-bound source ordinals are wrong after these two moves.
-    const auto from_one=systematic(p,std::span(wire).subspan(cycle,cycle),1);
-    const auto from_two=systematic(p,std::span(wire).subspan(2*cycle,cycle),2);
-    const auto to_one=code_systematic(p,from_two,1),to_two=code_systematic(p,from_one,2);
+    const auto from_one=systematic(p,std::span(wire).subspan(cycle,cycle),1,key,salt);
+    const auto from_two=systematic(p,std::span(wire).subspan(2*cycle,cycle),2,key,salt);
+    const auto to_one=code_systematic(p,from_two,1,key,salt),to_two=code_systematic(p,from_one,2,key,salt);
     std::copy(to_one.begin(),to_one.end(),reordered.begin()+static_cast<std::ptrdiff_t>(cycle));
     std::copy(to_two.begin(),to_two.end(),reordered.begin()+static_cast<std::ptrdiff_t>(2*cycle));
     StreamDecoder ordinal(p,key);feed(ordinal,reordered);ordinal.finish(true);
     check(!ordinal.result()&&ordinal.snapshot().failed_cycles==2&&fast::testing::retained_source_area(ordinal,3),
-          "source HMAC ordinal or continued physical cycle numbering changed");
+          "source-area checksum ordinal or continued physical cycle numbering changed");
 }
 }
 int main() try {

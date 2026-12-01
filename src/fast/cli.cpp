@@ -54,8 +54,10 @@ Matching local settings (no negotiation or received lengths):
                                     Band 500..18000 Hz; 48000 Hz audio required
   --estimate-bytes N                fast-info: estimate airtime for a local source size
   --keyfile KEY                     Enable encryption using this keyfile
+  --amateur-zeros                  Use the public zero encryption key
+  --amateur-keyfile KEY             Sign transmissions or verify against this trusted key
   --encrypt                        Require encryption and --keyfile
-  --no-encryption                  Explicit plaintext; ignore keyfile options
+  --no-encryption                  Alias for --amateur-zeros
   --key-name NAME [--pad PATH]       Existing named symmetric keyfile
   --quota-mb N                      Local storage quota, default 256 MiB
   --stereo                          Same waveform on both outputs
@@ -64,7 +66,7 @@ Matching local settings (no negotiation or received lengths):
   --json                            Machine-readable result
 
 Every physical interval has 2048 inner-coded bits plus fixed sync/pilots.
-Encryption is off without --keyfile. Plaintext checksums do not authenticate.
+Public zero-key operation is the default. Files require encryption or a signing key.
 Text is at most 32768 UTF-8 bytes and uses the same wire format as file bytes.
 WAV output includes the profile's physical completion waveform. Acoustic FSK
 uses an active terminal. Profiles with scored quiet include the required silence.
@@ -75,8 +77,8 @@ Output routing is local; peers need not use the same --mono/--right-mono/--stere
 struct Args {
     std::map<std::string,std::string> values;
     Args(int argc,char** argv) {
-        const std::set<std::string> flags{"help","json","stereo","mono","right-mono","encrypt","no-encryption"};
-        const std::set<std::string> options{"input","text","output","save","keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","ofdm-fft","ofdm-prefix","ofdm-low","ofdm-high","ofdm-pilots","expected-snr"};
+        const std::set<std::string> flags{"help","json","stereo","mono","right-mono","encrypt","no-encryption","amateur-zeros"};
+        const std::set<std::string> options{"input","text","output","save","keyfile","amateur-keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","ofdm-fft","ofdm-prefix","ofdm-low","ofdm-high","ofdm-pilots","expected-snr"};
         for(int i=2;i<argc;++i) {
             std::string name=argv[i];if(!name.starts_with("--"))throw Error("Expected a fast --option");name.erase(0,2);
             if(values.contains(name))throw Error("Duplicate fast option: "+name);
@@ -108,13 +110,16 @@ struct Args {
     }
 };
 bool encryption_enabled(const Args& a) {
-    if(a.has("encrypt")&&a.has("no-encryption"))throw Error("--encrypt and --no-encryption conflict");
+    if(a.has("encrypt")&&(a.has("no-encryption")||a.has("amateur-zeros")||a.has("amateur-keyfile")))throw Error("--encrypt conflicts with AMATEUR mode");
+    if(a.has("no-encryption")&&a.has("amateur-keyfile"))throw Error("--no-encryption conflicts with --amateur-keyfile");
+    if(a.has("amateur-zeros")&&a.has("amateur-keyfile"))throw Error("--amateur-zeros conflicts with --amateur-keyfile");
+    if(a.has("keyfile")&&(a.has("amateur-zeros")||a.has("amateur-keyfile")||a.has("no-encryption")))throw Error("--keyfile conflicts with AMATEUR mode");
     if(a.has("encrypt")&&!a.has("keyfile"))throw Error("--encrypt requires --keyfile");
-    if(!a.has("keyfile")&&!a.has("no-encryption")&&(a.has("key-name")||a.has("pad")))
-        throw Error("--key-name and --pad require --keyfile, or explicit --no-encryption");
+    if(!a.has("keyfile")&&(a.has("key-name")||a.has("pad")))
+        throw Error("--key-name and --pad require --keyfile");
     return !a.has("no-encryption") && a.has("keyfile");
 }
-Settings settings(const Args& a,bool load_key) {
+Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     Settings s;const auto channel=parse_channel(a.get("profile","wire"));
     if(a.has("fsk-mode")&&a.has("qam"))throw Error("--fsk-mode conflicts with --qam");
     if(a.has("expected-snr"))s.expected_snr_db=a.real("expected-snr",default_expected_snr(channel));
@@ -164,12 +169,17 @@ Settings settings(const Args& a,bool load_key) {
             s.key=it->key;
         } else s.key=ring.front().key;
     }
+    if(a.has("amateur-keyfile")&&load_key) {
+        s.amateur_key=AmateurKey::load(a.get("amateur-keyfile"));
+        if(transmitting&&!s.amateur_key->can_sign())
+            throw Error("Fast transmission requires the signing half of the selected AMATEUR keyfile");
+    }
     return s;
 }
 void report(const Snapshot& s,bool json) {
     if(json)std::cout<<"{\"complete\":"<<(s.complete?"true":"false")<<",\"physical_complete\":"<<(s.physical_complete?"true":"false")
         <<",\"cancelled\":"<<(s.cancelled?"true":"false")<<",\"source_bytes\":"<<s.source_bytes<<",\"intervals\":"<<s.intervals
-        <<",\"encrypted\":"<<(s.encrypted?"true":"false")<<",\"authenticated\":"<<(s.authenticated?"true":"false")
+        <<",\"encrypted\":"<<(s.encrypted?"true":"false")<<",\"confidential\":"<<(s.encrypted?"true":"false")<<",\"authenticated\":"<<(s.authenticated?"true":"false")
         <<",\"authenticated_groups\":"<<s.authenticated_groups<<",\"checksum_groups\":"<<s.checksum_groups<<",\"corrected_bytes\":"<<s.corrected_bytes<<",\"erased_bytes\":"<<s.erased_bytes
         <<",\"ldpc_frames\":"<<s.ldpc_frames<<",\"ldpc_failed_frames\":"<<s.ldpc_failed_frames
         <<",\"ldpc_iterations\":"<<s.ldpc_iterations<<",\"ldpc_changed_bits\":"<<s.ldpc_changed_bits
@@ -181,7 +191,7 @@ void report(const Snapshot& s,bool json) {
         <<",\"filename\":\""<<json_escape(received_text(s.complete&&s.file?s.file->filename():std::string{}))<<"\""
         <<",\"status\":\""<<json_escape(s.status)<<"\",\"error\":\""<<json_escape(s.error)<<"\"}\n";
     else {
-        std::cout<<s.status<<"; "<<s.source_bytes<<" source bytes, "<<s.intervals<<" fixed intervals; encryption "<<(s.encrypted?"on":"off")
+        std::cout<<s.status<<"; "<<s.source_bytes<<" source bytes, "<<s.intervals<<" fixed intervals; confidentiality "<<(s.encrypted?"on":"off")
             <<(s.complete?(s.authenticated?"; authenticated":"; checksum checked"):"")
             <<(s.failed_cycles?"; "+std::to_string(s.failed_cycles)+" damaged coding cycles":"")
             <<(s.error.empty()?"":"; "+s.error)<<'\n';
@@ -198,7 +208,7 @@ int cli_main(int argc,char** argv) {
         if(a.has("input")==a.has("text")||a.has("output")==a.has("device")||a.has("save"))
             throw Error("fast-tx requires exactly one of --text/--input and exactly one of --output/--device");
     } else if(a.has("text"))throw Error("--text is only available for fast-tx");
-    auto s=settings(a,command!="fast-info");
+    auto s=settings(a,command!="fast-info",command=="fast-tx");
     if(command=="fast-info") {
         const auto& p=s.profile;
         // Fractional baud is part of the authenticated local profile. Preserve
@@ -226,7 +236,9 @@ int cli_main(int argc,char** argv) {
             <<",\"shannon_capacity_at_60db_bps\":"<<occupied_bandwidth_hz(p)*std::log2(1000001.)
             <<",\"gross_bitrate\":"<<gross_bitrate(p)<<",\"physical_interval_bits\":2048,\"interval_symbols\":"<<interval_symbols(p)
             <<",\"cycle_intervals\":"<<cycle_intervals(p)<<",\"ciphertext_bytes\":"<<ciphertext_bytes(p)
-            <<",\"encrypted\":"<<(encrypted?"true":"false")<<",\"source_bytes_per_group\":"<<source_bytes_per_group(p,encrypted);
+            <<",\"encrypted\":"<<(encrypted?"true":"false")<<",\"confidential\":"<<(encrypted?"true":"false")
+            <<",\"ciphertext_randomized\":true,\"security_mode\":\""<<(encrypted?"confidential":a.has("amateur-keyfile")?"amateur-authenticated":"amateur-zeros")
+            <<"\",\"source_bytes_per_group\":"<<source_bytes_per_group(p,encrypted);
         {
             const auto parity=capacity_parity_symbols(p)*2;
             const auto info=capacity_information_bytes(p);
@@ -255,7 +267,8 @@ int cli_main(int argc,char** argv) {
         if(p.channel==Channel::ssb)
             std::cout<<",\"ldpc_frame_bits\":"<<p.ldpc_frame_bits;
         if(a.has("estimate-bytes")) {
-            const auto estimate=estimate_transmission(p,encrypted,a.integer("estimate-bytes",0));
+            const auto signed_mode=a.has("amateur-keyfile");
+            const auto estimate=estimate_transmission(p,encrypted,a.integer("estimate-bytes",0),signed_mode);
             std::cout<<",\"estimated_seconds\":"<<estimate.seconds<<",\"estimated_source_bps\":"<<estimate.source_bps
                 <<",\"estimated_intervals\":"<<estimate.intervals<<",\"estimated_samples\":"<<estimate.samples;
         }

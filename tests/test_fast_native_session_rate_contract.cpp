@@ -536,9 +536,9 @@ void session_rate(std::uint32_t rate) {
     const auto waveform_input=preroll+fast::detail::cable_rescale_samples_floor(waveform_wire,48000,rate);
     const auto playback_support=static_cast<std::uint64_t>(std::ceil(
         audio::Resampler::source_support_seconds(48000,rate,false)*rate));
-    // The symmetric playback FIR can overlap terminal noise before its
-    // nominal onset. Its support is the only early allowance in this oracle.
-    const auto earliest_quiet=data_input>playback_support?data_input-playback_support:0;
+    // The symmetric playback FIR can move the final tone's boundary by
+    // its support. Only observations after that boundary count as quiet.
+    const auto earliest_quiet=waveform_input>playback_support?waveform_input-playback_support:0;
     const auto minimum_completion=earliest_quiet+6ULL*rate;
     std::cout<<"quiet_bound wire_data_end="<<data_wire<<" wire_waveform_end="<<waveform_wire
              <<" mapped_capture_data_end="<<data_input<<" mapped_capture_waveform_end="<<waveform_input
@@ -546,7 +546,7 @@ void session_rate(std::uint32_t rate) {
              <<" playback_support_allowance="<<playback_support<<" minimum_completion_tick="<<minimum_completion
              <<" actual_completion_tick="<<*result.physical_completion_input_tick<<std::endl;
     check(*result.physical_completion_input_tick>=minimum_completion&&*result.physical_completion_input_tick<=result.captured_samples,
-          "Physical completion lacks six actual seconds of observed post-DATA absence");
+          "Physical completion lacks six actual seconds of observed post-terminal absence");
     check(result.capture_sample_rate==rate&&provider::state.requested_wire_rate==48000&&
           fast::profile_id(settings.profile)==wire_id,"Native capture changed wire profile or sample units");
     check(result.captured_samples==provider::state.delivered&&

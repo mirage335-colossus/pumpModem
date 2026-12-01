@@ -6,14 +6,14 @@
 #include "datapump/fast/ldpc.hpp"
 #include "datapump/fast/outer_rs.hpp"
 #include "datapump/stream_codec.hpp"
+#include "datapump/received_text.hpp"
+#include "line_code.hpp"
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
-#include <openssl/hmac.h>
 #include <openssl/rand.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <exception>
@@ -30,6 +30,9 @@ namespace {
 // Only corrupted received data may leave a recoverable hole. Allocation,
 // cryptographic-library and geometry errors remain fatal to this decoder.
 struct CorruptCycle : Error { using Error::Error; };
+constexpr std::size_t private_source_mac_bytes=32;
+constexpr std::size_t private_area_check_bytes=16;
+constexpr std::size_t short_credential_bytes=16;
 struct SecretBytes {
     Bytes bytes;
     explicit SecretBytes(Bytes value):bytes(std::move(value)) {}
@@ -51,20 +54,48 @@ Bytes label(const char* text) {
 void ordinal_bytes(Bytes& bytes,std::uint64_t ordinal) {
     for(unsigned i=0;i<8;++i)bytes.push_back(static_cast<std::uint8_t>(ordinal>>(56-8*i)));
 }
-Bytes hmac(std::span<const std::uint8_t> key,std::span<const std::uint8_t> input) {
-    Bytes output(32);unsigned count=0;
-    if(!HMAC(EVP_sha256(),key.data(),static_cast<int>(key.size()),input.data(),input.size(),output.data(),&count) || count!=32)
-        throw Error("Fast HMAC failed");
-    return output;
-}
 Bytes checksum(std::span<const std::uint8_t> input) {
     Bytes output(32);unsigned count=0;
     if(EVP_Digest(input.data(),input.size(),output.data(),&count,EVP_sha256(),nullptr)!=1 || count!=32)
         throw Error("Fast SHA-256 checksum failed");
     return output;
 }
+using DigestContext = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
+DigestContext new_source_digest() {
+    DigestContext context(EVP_MD_CTX_new(),EVP_MD_CTX_free);
+    if(!context || EVP_DigestInit_ex(context.get(),EVP_sha512(),nullptr)!=1)
+        throw Error("Fast source digest initialization failed");
+    return context;
+}
+Bytes finish_source_digest(EVP_MD_CTX* context) {
+    Bytes digest(64);unsigned count=0;
+    if(EVP_DigestFinal_ex(context,digest.data(),&count)!=1 || count!=digest.size())
+        throw Error("Fast source digest finalization failed");
+    return digest;
+}
+Bytes source_authentication_input(const char* authentication_domain,const Profile& p,
+    std::span<const std::uint8_t> salt,SourceEncoding encoding,std::uint64_t source_bytes,
+    std::span<const std::uint8_t> digest) {
+    Bytes input=label(authentication_domain);
+    append(input,profile_id(p));append(input,salt);
+    append(input,label(encoding==SourceEncoding::xz?"/xz":"/raw"));
+    ordinal_bytes(input,source_bytes);append(input,digest);return input;
+}
+constexpr const char* amateur_source_domain="DataPump/fast/amateur-ed25519/v1/source";
+constexpr const char* private_source_domain="DataPump/fast/capacity/v3/private/source-mac";
 bool same(std::span<const std::uint8_t> a,std::span<const std::uint8_t> b) {
     return a.size()==b.size() && CRYPTO_memcmp(a.data(),b.data(),a.size())==0;
+}
+bool has_confidential_key(const std::optional<Crypto>& crypto) {
+    return crypto && crypto->has_private_confidentiality();
+}
+Crypto amateur_stream_key(std::span<const std::uint8_t> salt) {
+    Bytes context=label("DataPump/fast/amateur-zero-stream/v1");append(context,salt);
+    return Crypto::amateur().confidentiality_child(context);
+}
+void xor_public_cipher(const Crypto& crypto,std::uint64_t offset,std::span<std::uint8_t> bytes) {
+    const auto mask=crypto.confidentiality_stream(0,offset,bytes.size());
+    for(std::size_t i=0;i<bytes.size();++i)bytes[i]^=mask[i];
 }
 Bytes random_bytes(std::size_t size) {
     Bytes value(size);
@@ -76,23 +107,6 @@ void validate_codec_profile(const Profile& p) {
     if(!p.capacity_mode)throw Error("Classic Fast stream format is no longer supported");
     if(p.interleave_depth<1 || p.interleave_depth>16)throw Error("Capacity interleave depth must be 1 through 16 LDPC frames");
     (void)ldpc::data_bits(p.code_rate,p.ldpc_frame_bits);
-}
-std::span<const std::uint8_t> puncture(CodeRate rate) {
-    static constexpr std::array<std::uint8_t,2> half{1,1};
-    static constexpr std::array<std::uint8_t,6> three{1,1,1,0,0,1};
-    static constexpr std::array<std::uint8_t,14> seven{1,1,1,0,1,0,1,0,0,1,0,1,0,1};
-    switch(rate) {
-    case CodeRate::half:return half;
-    case CodeRate::three_quarters:return three;
-    case CodeRate::seven_eighths:return seven;
-    default: break;
-    }
-    throw Error("Unknown fast code rate");
-}
-std::size_t inner_size(std::size_t source_bytes,CodeRate rate) {
-    const auto mask=puncture(rate);const auto raw=(source_bytes*8+6)*2;
-    const auto whole=raw/mask.size()*static_cast<std::size_t>(std::count(mask.begin(),mask.end(),1));
-    return whole+static_cast<std::size_t>(std::count(mask.begin(),mask.begin()+static_cast<std::ptrdiff_t>(raw%mask.size()),1));
 }
 std::size_t capacity_info_bytes(const Profile& p) {
     return p.interleave_depth*(ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8);
@@ -134,90 +148,126 @@ std::size_t protected_area_bytes(const Profile& p) {
     return systematic_bytes(p)-(source_bootstrap_framing(p)?32:0);
 }
 const char* domain(const Profile&,const char* capacity) {return capacity;}
-struct Keys {
-    Bytes authentication;
-    std::unique_ptr<ConfidentialityCbc> encryption;
-    Keys(const Profile& p,const Crypto& crypto,std::span<const std::uint8_t> salt) {
-        if(salt.size()!=32)throw Error("Invalid fixed fast salt width");
-        SecretBytes base(crypto.confidentiality_mac(label(domain(p,"DataPump/fast/capacity/v2/serpent-aes-v4/root"))));
-        SecretBytes prk(hmac(salt,base.bytes));
-        const auto profile=profile_id(p);
-        auto context=label(domain(p,"DataPump/fast/capacity/v2/serpent-aes-v4/cbc"));
-        append(context,profile);
-        encryption=crypto.prepare_confidentiality_cbc(context,salt);
-        auto info=label(domain(p,"DataPump/fast/capacity/v2/HMAC-SHA256"));append(info,profile);info.push_back(1);
-        authentication=hmac(prk.bytes,info);
-    }
-    ~Keys() {OPENSSL_cleanse(authentication.data(),authentication.size());}
-};
-Bytes tag_input(const Profile& p,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-                std::span<const std::uint8_t> body,SourceEncoding encoding=SourceEncoding::raw) {
-    auto canonical=label(source_bootstrap_framing(p)?"DataPump/fast/short-source/v1/serpent-aes-v4/group":
-        domain(p,"DataPump/fast/capacity/v2/serpent-aes-v4/group"));
-    if(source_bootstrap_framing(p))append(canonical,label(encoding==SourceEncoding::xz?"/source/xz/v1":"/source/raw/v1"));
-    append(canonical,profile_id(p));append(canonical,salt);
-    ordinal_bytes(canonical,ordinal);append(canonical,body);return canonical;
+std::unique_ptr<ConfidentialityCbc> private_cipher(const Profile& p,const Crypto& crypto,std::span<const std::uint8_t> salt) {
+    if(salt.size()!=32)throw Error("Invalid fixed Fast salt width");
+    auto context=label("DataPump/fast/capacity/v3/private/cbc");
+    append(context,profile_id(p));
+    return crypto.prepare_confidentiality_cbc(context,salt);
 }
-Bytes seal(const Profile& p,const Keys& keys,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-           std::span<const std::uint8_t> iv,std::span<const std::uint8_t> plain,SourceEncoding encoding=SourceEncoding::raw) {
+Bytes private_area_check(const Profile& p,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
+                         std::span<const std::uint8_t> body) {
+    auto canonical=label("DataPump/fast/capacity/v3/private/ciphertext-area-check");
+    append(canonical,profile_id(p));append(canonical,salt);
+    ordinal_bytes(canonical,ordinal);append(canonical,body);
+    auto digest=checksum(canonical);
+    digest.resize(private_area_check_bytes);
+    return digest;
+}
+Bytes seal(const Profile& p,ConfidentialityCbc& cipher,std::span<const std::uint8_t> salt,
+           std::uint64_t ordinal,std::span<const std::uint8_t> iv,std::span<const std::uint8_t> plain,
+           std::span<const std::uint8_t> credential={}) {
     if(plain.size()!=ciphertext_bytes(p))throw Error("Invalid fixed fast plaintext width");
-    Bytes systematic(iv.begin(),iv.end());append(systematic,keys.encryption->encrypt(plain,iv));
-    append(systematic,hmac(keys.authentication,tag_input(p,salt,ordinal,systematic,encoding)));
+    Bytes systematic(iv.begin(),iv.end());append(systematic,cipher.encrypt(plain,iv));
+    append(systematic,private_area_check(p,salt,ordinal,systematic));
+    append(systematic,credential);
     systematic.resize(protected_area_bytes(p));
     return systematic;
 }
-Bytes open(const Profile& p,const Keys& keys,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-           std::span<const std::uint8_t> systematic,SourceEncoding encoding=SourceEncoding::raw) {
+Bytes open(const Profile& p,ConfidentialityCbc& cipher,std::span<const std::uint8_t> salt,
+           std::uint64_t ordinal,std::span<const std::uint8_t> systematic,std::span<const std::uint8_t> credential={}) {
     if(systematic.size()!=protected_area_bytes(p))throw Error("Invalid fixed fast systematic width");
     const auto body_size=16+ciphertext_bytes(p);
-    if(std::any_of(systematic.begin()+static_cast<std::ptrdiff_t>(body_size+32),systematic.end(),[](auto b){return b!=0;}))
-        throw CorruptCycle("Noncanonical capacity cipher alignment fill");
-    auto body=systematic.first(body_size);
-    if(!same(systematic.subspan(body_size,32),hmac(keys.authentication,tag_input(p,salt,ordinal,body,encoding))))
-        throw CorruptCycle("Fast stream integrity failed");
-    return keys.encryption->decrypt(body.subspan(16),body.first(16));
+    const auto body=systematic.first(body_size);
+    const auto remainder=systematic.subspan(body_size+private_area_check_bytes);
+    if(!credential.empty()&&!same(remainder.first(credential.size()),credential))
+        throw CorruptCycle("Fast bootstrap credential verification failed");
+    if(!same(systematic.subspan(body_size,private_area_check_bytes),private_area_check(p,salt,ordinal,body)) ||
+       std::ranges::any_of(remainder.subspan(credential.size()),[](auto b){return b!=0;}))
+        throw CorruptCycle("Fast private ciphertext area check failed");
+    return cipher.decrypt(body.subspan(16),body.first(16));
 }
 Bytes public_tag(const Profile& p,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-                 std::span<const std::uint8_t> plain,SourceEncoding encoding=SourceEncoding::raw) {
+                 std::span<const std::uint8_t> plain,SourceEncoding encoding=SourceEncoding::raw,
+                 bool signed_mode=false) {
     auto canonical=label(source_bootstrap_framing(p)?"DataPump/fast/short-source/v1/public/group":
         domain(p,"DataPump/fast/capacity/v2/public/group"));
+    if(signed_mode)append(canonical,label("/amateur-signed/v1"));
     if(source_bootstrap_framing(p))append(canonical,label(encoding==SourceEncoding::xz?"/source/xz/v1":"/source/raw/v1"));
     append(canonical,profile_id(p));append(canonical,salt);
     ordinal_bytes(canonical,ordinal);append(canonical,plain);return checksum(canonical);
 }
 Bytes public_seal(const Profile& p,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-                  std::span<const std::uint8_t> plain,SourceEncoding encoding=SourceEncoding::raw) {
+                  std::span<const std::uint8_t> plain,SourceEncoding encoding=SourceEncoding::raw,
+                  bool signed_mode=false) {
     if(plain.size()!=source_bytes_per_group(p,false))throw Error("Invalid fixed fast public source width");
-    Bytes systematic(plain.begin(),plain.end());append(systematic,public_tag(p,salt,ordinal,plain,encoding));return systematic;
+    Bytes systematic(plain.begin(),plain.end());append(systematic,public_tag(p,salt,ordinal,plain,encoding,signed_mode));return systematic;
 }
 Bytes public_open(const Profile& p,std::span<const std::uint8_t> salt,std::uint64_t ordinal,
-                  std::span<const std::uint8_t> systematic,SourceEncoding encoding=SourceEncoding::raw) {
+                  std::span<const std::uint8_t> systematic,SourceEncoding encoding=SourceEncoding::raw,
+                  bool signed_mode=false) {
     if(systematic.size()!=protected_area_bytes(p))throw Error("Invalid fixed fast public systematic width");
     const auto plain=systematic.first(systematic.size()-32);
-    if(!same(systematic.last(32),public_tag(p,salt,ordinal,plain,encoding)))throw CorruptCycle("Fast public stream checksum failed");
+    if(!same(systematic.last(32),public_tag(p,salt,ordinal,plain,encoding,signed_mode)))throw CorruptCycle("Fast public stream checksum failed");
     return Bytes(plain.begin(),plain.end());
 }
 Bytes bootstrap_tag(const Profile& p,const std::optional<Crypto>& crypto,std::span<const std::uint8_t> salt,
-                    SourceEncoding encoding=SourceEncoding::raw) {
-    auto canonical=label(crypto?domain(p,"DataPump/fast/capacity/v2/serpent-aes-v4/bootstrap"):domain(p,"DataPump/fast/capacity/v2/public/bootstrap"));
+                    SourceEncoding encoding=SourceEncoding::raw,bool signed_mode=false) {
+    const auto confidential=has_confidential_key(crypto);
+    auto canonical=label(confidential?"DataPump/fast/capacity/v3/private/bootstrap-credential":
+        domain(p,"DataPump/fast/capacity/v2/public/bootstrap"));
+    if(signed_mode)append(canonical,label("/amateur-signed/v1"));
     append(canonical,profile_id(p));
     if(encoding==SourceEncoding::xz)append(canonical,label("/source/xz/v1"));
     append(canonical,salt);
-    return crypto?crypto->confidentiality_mac(canonical):checksum(canonical);
+    return confidential?crypto->confidentiality_mac(canonical):checksum(canonical);
 }
-template<class Visitor>void whitening_bits(std::size_t count,std::uint64_t cycle,Visitor&& visit) {
-    // Public, frozen spectral whitening; this supplies no secrecy. SplitMix64
-    // words are consumed LSB first, with a different local seed for each cycle.
-    std::uint64_t state=0x44504d2f76322f77ULL+cycle*0xd1342543de82ef95ULL;
-    std::uint64_t word=0;
-    for(std::size_t i=0;i<count;++i) {
-        if(i%64==0) {
-            auto z=(state+=0x9e3779b97f4a7c15ULL);
-            z=(z^(z>>30))*0xbf58476d1ce4e5b9ULL;
-            z=(z^(z>>27))*0x94d049bb133111ebULL;word=z^(z>>31);
+Bytes short_bootstrap_credential(const Profile& p,const std::optional<Crypto>& crypto,
+                                 std::span<const std::uint8_t> salt,SourceEncoding encoding) {
+    auto credential=bootstrap_tag(p,crypto,salt,encoding);
+    credential.resize(short_credential_bytes);
+    return credential;
+}
+class OuterCipher {
+    std::array<std::uint8_t,32> key_;
+public:
+    OuterCipher(const Profile& p,const std::optional<Crypto>& key,bool signed_mode,
+                std::span<const std::uint8_t> salt={}) {
+        auto context=label(salt.empty()?"DataPump/fast/outer-ctr/v1/bootstrap":"DataPump/fast/outer-ctr/v1/transfer");
+        if(!salt.empty()) {
+            append(context,profile_id(p));
+            context.push_back(signed_mode?1:0);
+            append(context,salt);
         }
-        visit(i,(word>>(i%64))&1U);
+        static const auto zero_roots=Crypto::amateur();
+        // A mismatched receiver can still decode the fixed public bootstrap
+        // and reject its protected tag without spending a full LDPC search.
+        // Any source bytes in the short bootstrap have their own inner cipher.
+        const SecretBytes seed((key&&!salt.empty()?*key:zero_roots).mac(context));
+        std::copy_n(seed.bytes.begin(),key_.size(),key_.begin());
     }
+    OuterCipher(const OuterCipher&)=delete;
+    OuterCipher& operator=(const OuterCipher&)=delete;
+    ~OuterCipher() {OPENSSL_cleanse(key_.data(),key_.size());}
+
+    Bytes mask(std::size_t count,std::uint64_t cycle) const {
+        std::array<std::uint8_t,16> counter{};
+        // The cycle ordinal selects the high half of the counter. The
+        // bounded coding extent cannot advance into the next ordinal.
+        for(unsigned i=0;i<8;++i)counter[i]=static_cast<std::uint8_t>(cycle>>(56-8*i));
+        Bytes result(count);
+        const std::unique_ptr<EVP_CIPHER_CTX,decltype(&EVP_CIPHER_CTX_free)>
+            context(EVP_CIPHER_CTX_new(),EVP_CIPHER_CTX_free);
+        int written=0;
+        if(!context||EVP_EncryptInit_ex(context.get(),EVP_aes_256_ctr(),nullptr,key_.data(),counter.data())!=1||
+           EVP_EncryptUpdate(context.get(),result.data(),&written,result.data(),static_cast<int>(count))!=1||
+           written!=static_cast<int>(count))throw Error("Fast outer AES-CTR failed");
+        return result;
+    }
+};
+template<class Visitor>void whitening_bits(const OuterCipher& key,std::size_t count,std::uint64_t cycle,Visitor&& visit) {
+    if(!count)return;
+    const auto mask=key.mask((count+7)/8,cycle);
+    for(std::size_t i=0;i<count;++i)visit(i,(mask[i/8]>>(7-i%8))&1U);
 }
 const Bytes& capacity_rotations(const Profile& p) {
     validate(p);
@@ -240,7 +290,7 @@ const Bytes& capacity_rotations(const Profile& p) {
                 unsigned cost=0;
                 for(unsigned frame=0;frame<depth;++frame) {
                     const auto position=column*depth+(frame+candidate)%depth;
-                    const auto plane=(position%physical_interval_bits)%bps;
+                    const auto plane=position%bps;
                     cost+=counts[frame][plane];
                 }
                 if(cost<best){best=cost;rotation=candidate;}
@@ -248,7 +298,7 @@ const Bytes& capacity_rotations(const Profile& p) {
             entry.rotations[column]=static_cast<std::uint8_t>(rotation);
             for(unsigned frame=0;frame<depth;++frame) {
                 const auto position=column*depth+(frame+rotation)%depth;
-                ++counts[frame][(position%physical_interval_bits)%bps];
+                ++counts[frame][position%bps];
             }
         }
     });
@@ -269,10 +319,15 @@ Bytes capacity_encode(const Profile& p,std::span<const std::uint8_t> systematic)
     return wire;
 }
 Bytes encode_capacity_wire(const Profile& p,std::span<const std::uint8_t> systematic,
-                           std::uint64_t wire_ordinal,bool physical_fill) {
-    auto wire=capacity_encode(p,systematic);
-    if(physical_fill)wire.resize(cycle_intervals(p)*physical_interval_bits);
-    whitening_bits(wire.size(),wire_ordinal,[&](std::size_t i,unsigned bit){wire[i]^=static_cast<std::uint8_t>(bit);});
+                           std::uint64_t wire_ordinal,const OuterCipher& mask_key) {
+    auto logical=capacity_encode(p,systematic);
+    const auto intervals=cycle_intervals(p),width=detail::line_input_bits(p);
+    logical.resize(intervals*width);
+    whitening_bits(mask_key,logical.size(),wire_ordinal,[&](std::size_t i,unsigned bit){logical[i]^=static_cast<std::uint8_t>(bit);});
+    Bytes wire(intervals*physical_interval_bits);
+    for(std::size_t i=0;i<intervals;++i)
+        detail::encode_line_interval(p,std::span(logical).subspan(i*width,width),
+                                     std::span(wire).subspan(i*physical_interval_bits,physical_interval_bits));
     return wire;
 }
 Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapshot& stats) {
@@ -367,7 +422,9 @@ std::size_t capacity_parity_symbols(const Profile& p) {
     const auto symbols=capacity_info_bytes(p)/2;
     return 2*((3*symbols+2005)/2006);
 }
-std::size_t ciphertext_bytes(const Profile& p) { return ((protected_area_bytes(p)-48)/16)*16; }
+std::size_t ciphertext_bytes(const Profile& p) {
+    return ((protected_area_bytes(p)-16-private_area_check_bytes-short_credential_bytes)/16)*16;
+}
 std::size_t source_bytes_per_group(const Profile& p,bool encrypted) {return encrypted?ciphertext_bytes(p):protected_area_bytes(p)-32;}
 std::size_t capacity_source_bytes_per_cycle(const Profile& p,bool encrypted) {
     return source_bytes_per_group(p,encrypted)-1;
@@ -382,7 +439,8 @@ std::size_t capacity_coded_bits(const Profile& p) {
 }
 std::size_t cycle_intervals(const Profile& p) {
     validate_codec_profile(p);
-    return (capacity_coded_bits(p)+physical_interval_bits-1)/physical_interval_bits;
+    const auto logical_width=detail::line_input_bits(p);
+    return (capacity_coded_bits(p)+logical_width-1)/logical_width;
 }
 SourceReader file_source(const std::filesystem::path& path) {
     auto input=std::make_shared<std::ifstream>(path,std::ios::binary);
@@ -401,84 +459,20 @@ SourceReader byte_source(Bytes bytes) {
     };
 }
 
-namespace coding {
-Bytes encode(std::span<const std::uint8_t> bytes,CodeRate rate) {
-    if(bytes.size()>64*256)throw Error("Invalid bounded fast trellis geometry");
-    auto mask=puncture(rate);Bytes output;output.reserve(inner_size(bytes.size(),rate));
-    unsigned state=0;std::size_t phase=0;
-    for(std::size_t bit=0;bit<bytes.size()*8+6;++bit) {
-        const auto value=bit<bytes.size()*8?((bytes[bit/8]>>(7-bit%8))&1U):0U;
-        const auto reg=(state<<1)|value;
-        for(auto generator:{0171U,0133U}) {
-            if(mask[phase])output.push_back(static_cast<std::uint8_t>(std::popcount(reg&generator)&1));
-            phase=(phase+1)%mask.size();
-        }
-        state=reg&63;
-    }
-    return output;
-}
-Decoded decode(std::span<const float> soft,std::size_t source_bytes,CodeRate rate) {
-    if(source_bytes>64*256 || soft.size()!=inner_size(source_bytes,rate))throw Error("Invalid bounded fast trellis geometry");
-    const auto steps=source_bytes*8+6;auto mask=puncture(rate);
-    constexpr float impossible=-1e30F;
-    std::array<float,64> metric{},next{};metric.fill(impossible);metric[0]=0;
-    static const auto outputs=[] {
-        std::array<std::array<unsigned,2>,64> table{};
-        for(unsigned previous=0;previous<64;++previous)for(unsigned bit=0;bit<2;++bit) {
-            const auto reg=(previous<<1)|bit;
-            table[previous][bit]=static_cast<unsigned>(((std::popcount(reg&0171U)&1)<<1)|(std::popcount(reg&0133U)&1));
-        }
-        return table;
-    }();
-    std::vector<std::uint64_t> decisions(steps);std::vector<std::uint8_t> uncertain(steps,0);
-    std::size_t cursor=0,phase=0;
-    for(std::size_t step=0;step<steps;++step) {
-        std::array<float,2> evidence{};
-        for(unsigned j=0;j<2;++j) {
-            if(mask[phase]) {
-                const auto value=soft[cursor++];
-                if(!std::isfinite(value))throw Error("Non-finite fast soft evidence");
-                evidence[j]=std::clamp(value,-32.0F,32.0F);
-                if(value==0)uncertain[step]=1;
-            }
-            phase=(phase+1)%mask.size();
-        }
-        const std::array<float,4> branch{-evidence[0]-evidence[1],-evidence[0]+evidence[1],
-                                         evidence[0]-evidence[1], evidence[0]+evidence[1]};
-        std::uint64_t decision=0;float maximum=impossible;
-        for(unsigned state=0;state<64;++state) {
-            const unsigned a=state>>1,b=a|32U,bit=state&1U;
-            const auto ma=metric[a]+branch[outputs[a][bit]],mb=metric[b]+branch[outputs[b][bit]];
-            if(mb>ma) {next[state]=mb;decision|=std::uint64_t{1}<<state;} else next[state]=ma;
-            maximum=std::max(maximum,next[state]);
-        }
-        for(unsigned s=0;s<64;++s)metric[s]=next[s]-maximum;
-        decisions[step]=decision;
-    }
-    Decoded output{Bytes(source_bytes),Bytes(source_bytes)};unsigned state=0;
-    for(std::size_t step=steps;step-->0;) {
-        const auto bit=state&1U;
-        if(step<source_bytes*8)output.bytes[step/8]|=static_cast<std::uint8_t>(bit<<(7-step%8));
-        state=(state>>1)|(((decisions[step]>>state)&1U)?32U:0U);
-    }
-    // Neutral evidence contaminates a bounded K*6 window on both sides of
-    // the trellis position before byte interleaving is reversed.
-    for(std::size_t step=0;step<steps;++step)if(uncertain[step]) {
-        const auto begin=step>42?step-42:0,end=std::min(source_bytes*8,step+43);
-        if(begin<end)for(auto b=begin/8;b<=(end-1)/8;++b)output.unreliable[b]=1;
-    }
-    return output;
-}
-}
-
-struct ReceivedFile::Impl { Bytes data;std::string filename;std::size_t prefix_bytes=0; };
+struct ReceivedFile::Impl { Bytes data;std::string filename;std::size_t prefix_bytes=0;bool authenticated=false; };
 ReceivedFile::ReceivedFile(std::shared_ptr<Impl> impl):impl_(std::move(impl)){}
 ReceivedFile::~ReceivedFile()=default;
 std::uint64_t ReceivedFile::size()const{return impl_->data.size()-impl_->prefix_bytes;}
 bool ReceivedFile::is_attachment()const{return impl_->prefix_bytes!=0;}
+bool ReceivedFile::authenticated()const{return impl_->authenticated;}
+bool ReceivedFile::clipboard_allowed()const{
+    return !is_attachment()&&size()<=(impl_->authenticated?text_byte_limit:unauthenticated_export_limit);
+}
 const std::string& ReceivedFile::filename()const{return impl_->filename;}
 std::span<const std::uint8_t> ReceivedFile::bytes()const{return std::span<const std::uint8_t>(impl_->data).subspan(impl_->prefix_bytes);}
 void ReceivedFile::save(const std::filesystem::path& path)const {
+    if(!impl_->authenticated)
+        throw Error("Fast refuses to save unauthenticated received content");
 #ifdef _WIN32
     auto* raw=_wfopen(path.c_str(),L"wbx");
 #else
@@ -496,54 +490,98 @@ void ReceivedFile::save(const std::filesystem::path& path)const {
     }
 }
 
-TransmitEstimate estimate_transmission(const Profile& p,bool encrypted,std::uint64_t bytes) {
+TransmitEstimate estimate_transmission(const Profile& p,bool encrypted,std::uint64_t bytes,bool amateur_signed) {
     validate(p);
-    if(bytes>xz_size_bound(attachment::source_limit(256ULL*1024*1024)))throw Error("Fast encoded source exceeds local memory budget");
+    if(encrypted&&amateur_signed)throw Error("Fast supports one security mode at a time");
+    const auto payload_bytes=bytes;
+    if(payload_bytes>xz_size_bound(attachment::source_limit(256ULL*1024*1024)))throw Error("Fast encoded source exceeds local memory budget");
+    bytes+=encrypted?private_source_mac_bytes:amateur_signed?AmateurKey::signature_bytes:0;
     const auto cycles=(source_bootstrap_framing(p)?1:2)+bytes/capacity_source_bytes_per_cycle(p,encrypted);
     TransmitEstimate out;out.intervals=cycles*cycle_intervals(p);
     out.samples=transmission_samples(p,out.intervals)+end_silence_samples(p);
     out.seconds=static_cast<double>(out.samples)/p.sample_rate;
-    out.source_bps=8.0*static_cast<double>(bytes)/out.seconds;
+    out.source_bps=8.0*static_cast<double>(payload_bytes)/out.seconds;
     return out;
 }
 
 struct StreamEncoder::Impl {
-    Profile profile;std::optional<Crypto> crypto;SourceReader reader;std::function<Bytes(std::size_t)> random;Bytes salt;std::unique_ptr<Keys> keys;Bytes wire;
+    Profile profile;std::optional<Crypto> crypto;std::optional<AmateurKey> amateur_key;std::optional<Crypto> public_stream_key;SourceReader reader;std::function<Bytes(std::size_t)> random;Bytes salt;std::unique_ptr<ConfidentialityCbc> cipher;Bytes wire;
+    OuterCipher bootstrap_cipher,transfer_cipher;
     std::size_t offset=0;std::uint64_t source_count=0,intervals=0,ordinal=0;
     bool bootstrap=true,source_end=false,final_cycle=false;SourceEncoding source_encoding;
+    DigestContext source_digest{nullptr,EVP_MD_CTX_free};Bytes authentication;std::size_t authentication_offset=0;
     std::array<std::uint8_t,16384> input{};std::size_t input_pos=0,input_size=0;
-    Impl(Profile p,const std::optional<Crypto>& c,SourceReader r,std::function<Bytes(std::size_t)> entropy,SourceEncoding encoding):
-        profile(p),crypto(c),reader(std::move(r)),random(std::move(entropy)),salt(random(32)),source_encoding(encoding) {
+    std::uint64_t public_stream_offset=0;
+    Impl(Profile p,const std::optional<Crypto>& c,SourceReader r,std::function<Bytes(std::size_t)> entropy,
+         SourceEncoding encoding,const std::optional<AmateurKey>& signer):
+        profile(p),crypto(c),amateur_key(signer),reader(std::move(r)),random(std::move(entropy)),salt(random(32)),
+        bootstrap_cipher(p,c,signer.has_value()),transfer_cipher(p,c,signer.has_value(),salt),
+        source_encoding(encoding) {
         validate_codec_profile(p);if(!reader)throw Error("Missing fast source reader");
+        if(crypto&&!has_confidential_key(crypto))
+            throw Error("Fast accepts only its public-zero mode or a non-AMATEUR keyfile");
+        if(crypto)cipher=private_cipher(p,*crypto,salt);
+        else public_stream_key=amateur_stream_key(salt);
+        if(amateur_key) {
+            if(crypto)throw Error("Fast AMATEUR authentication cannot be combined with non-AMATEUR encryption");
+            if(!amateur_key->can_sign())throw Error("Fast AMATEUR transmission requires a signing keyfile");
+        }
+        if(crypto||amateur_key)source_digest=new_source_digest();
         (void)capacity_rotations(p);
-        if(crypto)keys=std::make_unique<Keys>(p,*crypto,salt);
     }
     bool next_source_byte(std::uint8_t& byte) {
         if(input_pos==input_size && !source_end) {
             input_size=reader(input);input_pos=0;
             if(input_size>input.size())throw Error("Fast source reader exceeded its buffer");
-            if(!input_size)source_end=true;
+            if(!input_size) {
+                source_end=true;
+                if(source_digest) {
+                    const auto digest=finish_source_digest(source_digest.get());
+                    const auto transcript=source_authentication_input(crypto?private_source_domain:amateur_source_domain,
+                        profile,salt,source_encoding,source_count,digest);
+                    authentication=crypto?crypto->confidentiality_mac(transcript):amateur_key->sign(transcript);
+                    if(authentication.size()!=(crypto?private_source_mac_bytes:AmateurKey::signature_bytes))
+                        throw Error("Fast source authenticator has invalid width");
+                }
+            } else if(source_digest && EVP_DigestUpdate(source_digest.get(),input.data(),input_size)!=1)
+                throw Error("Fast source digest update failed");
+            if(input_size && public_stream_key) {
+                if(input_size>std::numeric_limits<std::uint64_t>::max()-public_stream_offset)
+                    throw Error("Fast AMATEUR cipher stream offset exhausted");
+                xor_public_cipher(*public_stream_key,public_stream_offset,std::span(input).first(input_size));
+                public_stream_offset+=input_size;
+            }
+            if(source_end && amateur_key) {
+                if(authentication.size()>std::numeric_limits<std::uint64_t>::max()-public_stream_offset)
+                    throw Error("Fast AMATEUR cipher stream offset exhausted");
+                xor_public_cipher(*public_stream_key,public_stream_offset,authentication);
+            }
         }
-        if(source_end)return false;
+        if(source_end) {
+            if(authentication_offset==authentication.size())return false;
+            byte=authentication[authentication_offset++];return true;
+        }
         if(source_count==std::numeric_limits<std::uint64_t>::max())throw Error("Fast source counter exhausted");
         byte=input[input_pos++];++source_count;return true;
     }
     void next_capacity_cycle() {
         Bytes systematic;std::uint64_t wire_ordinal=0;
         if(bootstrap&&!source_bootstrap_framing(profile)) {
-            systematic=salt;append(systematic,bootstrap_tag(profile,crypto,salt,source_encoding));
+            systematic=salt;append(systematic,bootstrap_tag(profile,crypto,salt,source_encoding,amateur_key.has_value()));
             systematic.resize(capacity_data_bytes(profile));bootstrap=false;
         } else {
             if(ordinal==std::numeric_limits<std::uint64_t>::max())throw Error("Fast cycle counter exhausted");
             wire_ordinal=ordinal+(source_bootstrap_framing(profile)?0:1);
-            Bytes area(source_bytes_per_group(profile,crypto.has_value()));
+            Bytes area(source_bytes_per_group(profile,has_confidential_key(crypto)));
             for(std::size_t position=1;position<area.size();++position) {
                 if(!next_source_byte(area[position])) {
                     area[0]=1;area[position]=0x80;final_cycle=true;break;
                 }
             }
-            auto protected_area=keys?seal(profile,*keys,salt,ordinal,random(16),area,source_encoding):
-                public_seal(profile,salt,ordinal,area,source_encoding);
+            const auto credential=cipher&&bootstrap&&source_bootstrap_framing(profile)?
+                short_bootstrap_credential(profile,crypto,salt,source_encoding):Bytes{};
+            auto protected_area=cipher?seal(profile,*cipher,salt,ordinal,random(16),area,credential):
+                public_seal(profile,salt,ordinal,area,source_encoding,amateur_key.has_value());
             if(source_bootstrap_framing(profile)) {
                 systematic=bootstrap?salt:Bytes(32);
                 append(systematic,protected_area);
@@ -551,16 +589,19 @@ struct StreamEncoder::Impl {
             } else systematic=std::move(protected_area);
             ++ordinal;OPENSSL_cleanse(area.data(),area.size());
         }
-        wire=encode_capacity_wire(profile,systematic,wire_ordinal,true);
+        wire=encode_capacity_wire(profile,systematic,wire_ordinal,wire_ordinal?transfer_cipher:bootstrap_cipher);
         offset=0;
     }
     void next_cycle() {
         next_capacity_cycle();
     }
 };
-StreamEncoder::StreamEncoder(Profile p,const std::optional<Crypto>& c,SourceReader r,SourceEncoding encoding):StreamEncoder(p,c,std::move(r),random_bytes,encoding){}
-StreamEncoder::StreamEncoder(Profile p,const std::optional<Crypto>& c,SourceReader r,std::function<Bytes(std::size_t)> random,SourceEncoding encoding):
-    impl_(std::make_unique<Impl>(p,c,std::move(r),std::move(random),encoding)){}
+StreamEncoder::StreamEncoder(Profile p,const std::optional<Crypto>& c,SourceReader r,SourceEncoding encoding,
+                             const std::optional<AmateurKey>& signer):
+    impl_(std::make_unique<Impl>(p,c,std::move(r),random_bytes,encoding,signer)){}
+StreamEncoder::StreamEncoder(Profile p,const std::optional<Crypto>& c,SourceReader r,std::function<Bytes(std::size_t)> random,
+                             SourceEncoding encoding,const std::optional<AmateurKey>& signer):
+    impl_(std::make_unique<Impl>(p,c,std::move(r),std::move(random),encoding,signer)){}
 StreamEncoder::~StreamEncoder()=default;
 StreamEncoder::StreamEncoder(StreamEncoder&&) noexcept=default;
 StreamEncoder& StreamEncoder::operator=(StreamEncoder&&) noexcept=default;
@@ -577,23 +618,41 @@ std::uint64_t StreamEncoder::source_bytes()const{return impl_->source_count;}
 std::uint64_t StreamEncoder::intervals_emitted()const{return impl_->intervals;}
 
 struct StreamDecoder::Impl {
-    Profile profile;std::optional<Crypto> crypto;std::uint64_t quota;DecodeSnapshot stats;Bytes plain,valid_areas;
-    std::vector<float> soft;Bytes salt;std::unique_ptr<Keys> keys;std::uint64_t ordinal=0,cycles=0;
+    Profile profile;std::optional<Crypto> crypto;std::optional<AmateurKey> amateur_key;std::optional<Crypto> public_stream_key;std::uint64_t quota;DecodeSnapshot stats;Bytes plain,valid_areas;
+    std::vector<float> soft;Bytes salt;std::unique_ptr<ConfidentialityCbc> cipher;std::uint64_t ordinal=0,cycles=0;
+    OuterCipher bootstrap_cipher;
+    std::optional<OuterCipher> transfer_cipher;
+    const std::size_t logical_width,logical_cycle;
     bool bootstrap_received=false;SourceEncoding source_encoding;
     std::shared_ptr<const ReceivedFile> received;
-    Impl(Profile p,const std::optional<Crypto>& c,std::uint64_t q,SourceEncoding encoding):profile(p),crypto(c),quota(std::min<std::uint64_t>(q,256ULL*1024*1024)),source_encoding(encoding) {
+    Impl(Profile p,const std::optional<Crypto>& c,std::uint64_t q,SourceEncoding encoding,
+         const std::optional<AmateurKey>& verifier):profile(p),crypto(c),amateur_key(verifier),quota(std::min<std::uint64_t>(q,256ULL*1024*1024)),
+        bootstrap_cipher(p,c,verifier.has_value()),logical_width(detail::line_input_bits(p)),
+        logical_cycle(cycle_intervals(p)*logical_width),source_encoding(encoding) {
         validate_codec_profile(p);
+        if(crypto&&!has_confidential_key(crypto))
+            throw Error("Fast accepts only its public-zero mode or a non-AMATEUR keyfile");
         (void)capacity_rotations(p);
-        soft.reserve(cycle_intervals(p)*physical_interval_bits);
-        stats.encrypted=crypto.has_value();
+        if(crypto&&amateur_key)throw Error("Fast AMATEUR authentication cannot be combined with non-AMATEUR encryption");
+        if(!crypto&&!amateur_key&&encoding==SourceEncoding::xz) {
+            const auto width=source_bytes_per_group(p,false);
+            const auto areas=1+xz_size_bound(text_byte_limit)/(width-1);
+            quota=std::min<std::uint64_t>(quota,areas*width);
+        }
+        soft.reserve(logical_cycle);
+        stats.encrypted=has_confidential_key(crypto);
     }
     void fail(const std::string& why) {stats.failed=true;stats.decoding_stopped=true;stats.status=why;}
     std::optional<ValidatedCapacityCycle> cycle(bool want_feedback) {
         if(stats.coding_cycles==std::numeric_limits<std::uint64_t>::max())throw Error("Fast cycle counter exhausted");
         const auto physical_cycle=stats.coding_cycles++;
+        if(physical_cycle&&!transfer_cipher)throw Error("Fast outer cipher bootstrap is missing");
+        const auto& mask_key=physical_cycle?*transfer_cipher:bootstrap_cipher;
         const bool bootstrap=!bootstrap_received;
+        const auto receiving=crypto?"Receiving private Fast areas; whole-source authentication pending":amateur_key?
+            "Receiving Fast areas; whole-source signature pending":"Receiving Fast AMATEUR zeros areas";
         constexpr unsigned groups=1;
-        const auto width=source_bytes_per_group(profile,crypto.has_value());
+        const auto width=source_bytes_per_group(profile,has_confidential_key(crypto));
         const auto first_ordinal=ordinal;
         if(!bootstrap||source_bootstrap_framing(profile)) {
             if(groups>std::numeric_limits<std::uint64_t>::max()-ordinal)throw Error("Fast group counter exhausted");
@@ -618,34 +677,31 @@ struct StreamDecoder::Impl {
         };
         Bytes systematic;
         try {
-            whitening_bits(soft.size(),physical_cycle,[&](std::size_t i,unsigned bit){if(bit)soft[i]=-soft[i];});
+            whitening_bits(mask_key,soft.size(),physical_cycle,[&](std::size_t i,unsigned bit){if(bit)soft[i]=-soft[i];});
             systematic=capacity_decode(profile,soft,stats);
-            // The inner decoders validate their own evidence in frame order;
-            // validate the remaining physical alignment fill as well.
-            if(std::any_of(soft.begin(),soft.end(),[](float x){return !std::isfinite(x);}))
-                throw Error("Non-finite fast soft evidence");
         }catch(const CorruptCycle& error) {
-            if(std::any_of(soft.begin(),soft.end(),[](float x){return !std::isfinite(x);}))
-                throw Error("Non-finite fast soft evidence");
             reject(error.what());
             if(bootstrap)fail(error.what());
             soft.clear();return std::nullopt;
         }
         if(bootstrap&&!source_bootstrap_framing(profile)) {
             salt.assign(systematic.begin(),systematic.begin()+32);
-            if(!same(std::span(systematic).subspan(32,32),bootstrap_tag(profile,crypto,salt,source_encoding)) ||
+            if(!same(std::span(systematic).subspan(32,32),bootstrap_tag(profile,crypto,salt,source_encoding,amateur_key.has_value())) ||
                std::any_of(systematic.begin()+64,systematic.end(),[](auto b){return b!=0;})) {
-                const auto why=crypto?"Fast bootstrap integrity failed":"Fast public bootstrap checksum failed";
+                const auto why=crypto?"Fast bootstrap credential verification failed":"Fast public bootstrap checksum failed";
                 reject(why);fail(why);soft.clear();return std::nullopt;
             }
-            if(crypto)keys=std::make_unique<Keys>(profile,*crypto,salt);
+            if(crypto)cipher=private_cipher(profile,*crypto,salt);
+            else public_stream_key=amateur_stream_key(salt);
             bootstrap_received=true;
-            stats.status=crypto?"Receiving authenticated fast areas":"Receiving checksummed fast areas (not authenticated)";
+            stats.status=receiving;
         }else {
             if(bootstrap) {
                 salt.assign(systematic.begin(),systematic.begin()+32);
-                if(crypto)keys=std::make_unique<Keys>(profile,*crypto,salt);
+                if(crypto)cipher=private_cipher(profile,*crypto,salt);
+                else public_stream_key=amateur_stream_key(salt);
             }
+            const auto credential=cipher&&bootstrap?short_bootstrap_credential(profile,crypto,salt,source_encoding):Bytes{};
             for(unsigned group=0;group<groups;++group) {
                 const auto k=systematic_bytes(profile);
                 auto body=std::span(systematic).subspan(group*k,k);
@@ -656,17 +712,17 @@ struct StreamDecoder::Impl {
                             throw CorruptCycle("Noncanonical Fast source header fill");
                         body=body.subspan(32);
                     }
-                    auto area=keys?open(profile,*keys,salt,area_ordinal,body,source_encoding):
-                        public_open(profile,salt,area_ordinal,body,source_encoding);
+                    auto area=cipher?open(profile,*cipher,salt,area_ordinal,body,credential):
+                        public_open(profile,salt,area_ordinal,body,source_encoding,amateur_key.has_value());
                     if(area.size()!=width)throw Error("Invalid fixed fast source width");
                     std::copy(area.begin(),area.end(),plain.begin()+static_cast<std::ptrdiff_t>(area_ordinal*width));
                     valid_areas[static_cast<std::size_t>(area_ordinal)]=1;
                     stats.verified_bytes+=area.size();
-                    if(crypto)++stats.authenticated_groups;else ++stats.checksum_groups;
+                    ++stats.checksum_groups;
                     OPENSSL_cleanse(area.data(),area.size());
                     if(bootstrap) {
                         bootstrap_received=true;
-                        stats.status=crypto?"Receiving authenticated fast areas":"Receiving checksummed fast areas (not authenticated)";
+                        stats.status=receiving;
                     }
                 }catch(const CorruptCycle& error) {
                     reject(error.what());
@@ -675,11 +731,13 @@ struct StreamDecoder::Impl {
             }
         }
         soft.clear();
+        if(bootstrap_received&&!transfer_cipher)
+            transfer_cipher.emplace(profile,crypto,amateur_key.has_value(),salt);
         if(!want_feedback || rejected)return std::nullopt;
         try {
             return ValidatedCapacityCycle{physical_cycle,
-                crypto?CapacityCycleValidation::authenticated:CapacityCycleValidation::checksummed,
-                encode_capacity_wire(profile,systematic,physical_cycle,false)};
+                crypto&&bootstrap?CapacityCycleValidation::bootstrap_credential_verified:CapacityCycleValidation::checksummed,
+                encode_capacity_wire(profile,systematic,physical_cycle,mask_key)};
         }catch(const std::bad_alloc&) {
             // Decoding and integrity checks have already succeeded. Optional
             // channel evidence can be dropped if its allocation fails.
@@ -687,7 +745,7 @@ struct StreamDecoder::Impl {
         }
     }
     std::shared_ptr<ReceivedFile::Impl> interpret_capacity() {
-        const auto width=source_bytes_per_group(profile,crypto.has_value());
+        const auto width=source_bytes_per_group(profile,has_confidential_key(crypto));
         if(plain.size()!=cycles*width)throw Error("Invalid capacity source geometry");
         std::size_t final_end=plain.size();
         for(std::size_t cycle=0;cycle<cycles;++cycle) {
@@ -709,14 +767,22 @@ struct StreamDecoder::Impl {
             for(std::size_t read=begin+1;read<end;++read)plain[used++]=plain[read];
         }
         plain.resize(used);output->data=std::move(plain);
-        stats.source_bytes=used;return output;
+        if(public_stream_key) {
+            constexpr std::size_t chunk=16384;
+            for(std::size_t offset=0;offset<used;offset+=chunk) {
+                xor_public_cipher(*public_stream_key,offset,std::span(output->data).subspan(offset,std::min(chunk,used-offset)));
+                execution::checkpoint();
+            }
+        }
+        return output;
     }
     std::shared_ptr<ReceivedFile::Impl> interpret() {
         if(!bootstrap_received || !cycles || !soft.empty())throw Error("Fast stream ended within fixed coding geometry");
         return interpret_capacity();
     }
 };
-StreamDecoder::StreamDecoder(Profile p,const std::optional<Crypto>& c,std::uint64_t quota,SourceEncoding encoding):impl_(std::make_unique<Impl>(p,c,quota,encoding)){}
+StreamDecoder::StreamDecoder(Profile p,const std::optional<Crypto>& c,std::uint64_t quota,SourceEncoding encoding,
+                             const std::optional<AmateurKey>& verifier):impl_(std::make_unique<Impl>(p,c,quota,encoding,verifier)){}
 StreamDecoder::~StreamDecoder()=default;
 StreamDecoder::StreamDecoder(StreamDecoder&&) noexcept=default;
 StreamDecoder& StreamDecoder::operator=(StreamDecoder&&) noexcept=default;
@@ -738,8 +804,12 @@ std::optional<ValidatedCapacityCycle> StreamDecoder::ingest_interval(std::span<c
     }
     ++impl_->stats.intervals;if(impl_->stats.decoding_stopped)return std::nullopt;
     try {
-        impl_->soft.insert(impl_->soft.end(),soft_bits.begin(),soft_bits.end());
-        if(impl_->soft.size()==cycle_intervals(impl_->profile)*physical_interval_bits)
+        if(std::any_of(soft_bits.begin(),soft_bits.end(),[](float x){return !std::isfinite(x);}))
+            throw Error("Non-finite fast soft evidence");
+        const auto offset=impl_->soft.size();
+        impl_->soft.resize(offset+impl_->logical_width);
+        detail::decode_line_interval(impl_->profile,soft_bits,std::span(impl_->soft).subspan(offset));
+        if(impl_->soft.size()==impl_->logical_cycle)
             return impl_->cycle(want_feedback);
     }catch(const std::exception& error) {impl_->soft.clear();impl_->fail(error.what());}
     return std::nullopt;
@@ -752,21 +822,56 @@ void StreamDecoder::finish(bool physical_end) {
     }
     impl_->stats.physical_end=true;
     if(impl_->stats.failed)return;
+    bool private_source_verified=false;
     try {
         auto output=impl_->interpret();
+        if(impl_->crypto||impl_->amateur_key) {
+            const auto trailer_size=impl_->crypto?private_source_mac_bytes:AmateurKey::signature_bytes;
+            if(output->data.size()<trailer_size)throw Error("Fast source authenticator is truncated");
+            const auto source_size=output->data.size()-trailer_size;
+            auto digest=new_source_digest();
+            const auto source=std::span<const std::uint8_t>(output->data).first(source_size);
+            constexpr std::size_t chunk=256*1024;
+            for(std::size_t offset=0;offset<source_size;offset+=chunk) {
+                const auto part=source.subspan(offset,std::min(chunk,source_size-offset));
+                if(EVP_DigestUpdate(digest.get(),part.data(),part.size())!=1)
+                    throw Error("Fast source digest update failed");
+                execution::checkpoint();
+            }
+            const auto source_hash=finish_source_digest(digest.get());
+            const auto transcript=source_authentication_input(impl_->crypto?private_source_domain:amateur_source_domain,
+                impl_->profile,impl_->salt,impl_->source_encoding,source_size,source_hash);
+            const auto authentication=std::span<const std::uint8_t>(output->data).last(trailer_size);
+            if(impl_->crypto) {
+                if(!same(authentication,impl_->crypto->confidentiality_mac(transcript)))
+                    throw Error("Fast private source authentication failed");
+                private_source_verified=true;
+                impl_->stats.authenticated_groups=impl_->stats.checksum_groups;
+                impl_->stats.checksum_groups=0;
+            } else if(!impl_->amateur_key->verify(transcript,authentication))
+                throw Error("Fast AMATEUR signature verification failed");
+            output->data.resize(source_size);output->authenticated=true;
+        }
         if(impl_->source_encoding==SourceEncoding::xz) {
-            impl_->stats.source_bytes=0;
-            output->data=decode_xz(output->data,attachment::source_limit(impl_->quota));
+            const auto decode_limit=output->authenticated?attachment::source_limit(impl_->quota):std::min<std::uint64_t>(impl_->quota,text_byte_limit);
+            output->data=decode_xz(output->data,decode_limit);
             auto description=attachment::inspect(output->data);
+            if(!output->authenticated&&description.prefix_bytes)
+                throw Error("Fast refuses unauthenticated file transfers");
             const auto content_bytes=output->data.size()-description.prefix_bytes;
             if(content_bytes>impl_->quota)throw Error("Fast decoded content exceeds local source quota");
             output->filename=std::move(description.filename);output->prefix_bytes=description.prefix_bytes;
-            impl_->stats.source_bytes=content_bytes;
         }
+        if(!output->authenticated && output->data.size()>text_byte_limit)
+            throw Error("Fast unauthenticated text exceeds the local presentation limit");
         impl_->received=std::shared_ptr<const ReceivedFile>(new ReceivedFile(std::move(output)));
-        impl_->stats.complete=true;impl_->stats.authenticated=impl_->crypto.has_value();
-        impl_->stats.status=impl_->crypto?"Verified and physically complete":"Checksum-verified and physically complete (not authenticated)";
-    }catch(const std::exception& error) {impl_->fail(error.what());}
+        impl_->stats.source_bytes=impl_->received->size();
+        impl_->stats.complete=true;impl_->stats.authenticated=impl_->received->authenticated();
+        impl_->stats.status=impl_->received->authenticated()?"Verified and physically complete":
+            "AMATEUR zeros received and physically complete (no sender authentication)";
+    }catch(const std::exception& error) {
+        impl_->fail(impl_->crypto&&!private_source_verified?"Fast private source verification failed":error.what());
+    }
 }
 DecodeSnapshot StreamDecoder::snapshot()const{return impl_->stats;}
 std::shared_ptr<const ReceivedFile> StreamDecoder::result()const{return impl_->received;}
@@ -776,7 +881,7 @@ std::optional<Bytes> retained_source_area(const StreamDecoder& decoder,std::uint
     const auto& impl=*decoder.impl_;
     if(!impl.stats.physical_end || impl.stats.complete || ordinal>=impl.valid_areas.size() ||
        !impl.valid_areas[static_cast<std::size_t>(ordinal)])return std::nullopt;
-    const auto width=source_bytes_per_group(impl.profile,impl.crypto.has_value());
+    const auto width=source_bytes_per_group(impl.profile,has_confidential_key(impl.crypto));
     const auto begin=static_cast<std::size_t>(ordinal)*width;
     if(begin>impl.plain.size() || width>impl.plain.size()-begin)return std::nullopt;
     return Bytes(impl.plain.begin()+static_cast<std::ptrdiff_t>(begin),
@@ -786,9 +891,13 @@ std::size_t capacity_interleave_rotation(const Profile& p,std::size_t column) {
     if(column>=p.ldpc_frame_bits)throw Error("Capacity interleave column outside fixed frame");
     return capacity_rotations(p)[column];
 }
-Bytes capacity_whitening_mask(std::size_t bits,std::uint64_t cycle) {
+Bytes capacity_whitening_mask(const Profile& p,std::size_t bits,std::uint64_t cycle,
+                              const std::optional<Crypto>& key,std::span<const std::uint8_t> salt) {
     if(bits>16*ldpc::coded_bits+physical_interval_bits)throw Error("Invalid bounded capacity whitening geometry");
-    Bytes mask(bits);whitening_bits(bits,cycle,[&](std::size_t i,unsigned bit){mask[i]=static_cast<std::uint8_t>(bit);});return mask;
+    Bytes mask(bits);
+    const OuterCipher cipher(p,key,false,cycle?salt:std::span<const std::uint8_t>{});
+    whitening_bits(cipher,bits,cycle,[&](std::size_t i,unsigned bit){mask[i]=static_cast<std::uint8_t>(bit);});
+    return mask;
 }
 StreamEncoder deterministic_encoder(Profile p,const Crypto& crypto,SourceReader source,std::uint64_t seed) {
     return deterministic_encoder(p,std::optional<Crypto>{crypto},std::move(source),seed,SourceEncoding::raw);
@@ -812,11 +921,19 @@ StreamEncoder deterministic_encoder(Profile p,const std::optional<Crypto>& crypt
 }
 Bytes seal_group(const Profile& p,const Crypto& crypto,std::span<const std::uint8_t> salt,
     std::uint64_t ordinal,std::span<const std::uint8_t> iv,std::span<const std::uint8_t> plaintext) {
-    validate_codec_profile(p);return seal(p,Keys(p,crypto,salt),salt,ordinal,iv,plaintext);
+    validate_codec_profile(p);
+    auto cipher=private_cipher(p,crypto,salt);
+    const auto credential=source_bootstrap_framing(p)&&ordinal==0?
+        short_bootstrap_credential(p,crypto,salt,SourceEncoding::raw):Bytes{};
+    return seal(p,*cipher,salt,ordinal,iv,plaintext,credential);
 }
 Bytes open_group(const Profile& p,const Crypto& crypto,std::span<const std::uint8_t> salt,
     std::uint64_t ordinal,std::span<const std::uint8_t> systematic) {
-    validate_codec_profile(p);return open(p,Keys(p,crypto,salt),salt,ordinal,systematic);
+    validate_codec_profile(p);
+    auto cipher=private_cipher(p,crypto,salt);
+    const auto credential=source_bootstrap_framing(p)&&ordinal==0?
+        short_bootstrap_credential(p,crypto,salt,SourceEncoding::raw):Bytes{};
+    return open(p,*cipher,salt,ordinal,systematic,credential);
 }
 }
 }

@@ -356,6 +356,44 @@ void preamble_duration_contract() {
         }
     }
 }
+void terminal_completion_contract() {
+    auto p=fixture_profile(0);
+    std::vector<datapump::Bytes> bits(2*cycle_intervals(p),datapump::Bytes(physical_interval_bits));
+    std::mt19937 random(71331);
+    for(auto& interval:bits)for(auto& bit:interval)bit=static_cast<std::uint8_t>(random()&1);
+    std::vector<float> pcm;
+    std::size_t next_interval=0;
+    Transmitter tx(p,[&](std::span<std::uint8_t> out) {
+        if(next_interval==bits.size())return false;
+        std::copy(bits[next_interval].begin(),bits[next_interval].end(),out.begin());
+        ++next_interval;return true;
+    });
+    std::array<float,4096> chunk{};
+    while(const auto count=tx.read(chunk))pcm.insert(pcm.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(count));
+    const auto length=p.ofdm_fft_size+p.ofdm_prefix_samples;
+    const auto terminal_start=pcm.size()-length;
+    std::vector<float> received(pcm.size()+static_cast<std::size_t>(p.sample_rate)*8);
+    std::copy(pcm.begin(),pcm.end(),received.begin());
+    Receiver continuing(p,[](std::span<const float>){});
+    for(std::size_t at=0;at<pcm.size();at+=chunk.size()) {
+        const auto count=std::min(chunk.size(),pcm.size()-at);
+        continuing.push(std::span<const float>(pcm).subspan(at,count));
+        require(!continuing.progress().physical_complete,"ordinary OFDM refresh or active data completed the transfer");
+    }
+    continuing.push(std::span<const float>(received).subspan(pcm.size()));
+    require(continuing.progress().physical_complete,"terminal marker followed by quiet did not complete the transfer");
+    auto resumed=pcm;
+    resumed.insert(resumed.end(),pcm.end()-static_cast<std::ptrdiff_t>(length),pcm.end());
+    resumed.resize(resumed.size()+static_cast<std::size_t>(p.sample_rate)*8,0);
+    Receiver signal_after_marker(p,[](std::span<const float>){});
+    signal_after_marker.push(resumed);
+    require(!signal_after_marker.progress().physical_complete,"active signal after the terminal marker was counted as quiet");
+    std::fill(pcm.begin()+static_cast<std::ptrdiff_t>(terminal_start),pcm.end(),0);
+    pcm.resize(pcm.size()+static_cast<std::size_t>(p.sample_rate)*8,0);
+    Receiver missing(p,[](std::span<const float>){});
+    missing.push(pcm);
+    require(!missing.progress().physical_complete,"physical quiet without the terminal marker completed the transfer");
+}
 }
 
 int main(int argc,char** argv) {try {
@@ -374,6 +412,7 @@ int main(int argc,char** argv) {try {
     run("corrupted_acquisition",[]{const Fixture three(3);rejected_acquisition(three);});
     run("noise_only",[]{const Fixture zero(0);noise_only(zero);});
     run("preamble_duration_contract",preamble_duration_contract);
+    run("terminal_completion_contract",terminal_completion_contract);
     run("current_auto3_keyed_file_no_spread",[]{current_preset_keyed_file_no_spread(3,2);});
     run("current_auto0_keyed_file_no_spread",[]{current_preset_keyed_file_no_spread(0,1);});
     require(executed>0,"unknown OFDM presence test case");

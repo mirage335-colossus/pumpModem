@@ -7,61 +7,76 @@
 #include <numbers>
 #include <random>
 #include <stdexcept>
+#include <string_view>
 
 using namespace datapump::fast;
 namespace {
 void check(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
 std::array<std::complex<double>,256> public_word() {
+    // Fixed AES-CTR reference quadrants, independently generated from the
+    // public counter with OpenSSL and the adjacent-quadrant restriction.
+    constexpr std::string_view quadrants=
+        "2302031032320131321202302302101202013023230232102323121313231230"
+        "1201230323031321310132012313120323010230203032131310213020130231"
+        "0103231321021021320301313023131032131302313120203013202101313130"
+        "1301010312123212130212132323131020310210232121323212032313230120";
+    static_assert(quadrants.size()==256);
     std::array<std::complex<double>,256> result{};
-    std::uint32_t state=0x65a39c17;
-    constexpr double a=.7071067811865475244;
-    for(auto& point:result) {
-        state^=state<<13;state^=state>>17;state^=state<<5;
-        point={(state&1)?a:-a,(state&2)?a:-a};
+    const double a=1./std::sqrt(2.);
+    for(std::size_t i=0;i<result.size();++i) {
+        const auto quadrant=quadrants[i]-'0';
+        result[i]={(quadrant&1)?-a:a,(quadrant&2)?-a:a};
     }
     return result;
 }
 void geometry_and_identity() {
-    const auto p=capacity_profile(Channel::ssb);
-    const detail::SingleCarrierSchedule schedule(p);
+    auto p=capacity_profile(Channel::ssb);
+    check(p.frame_marker==FrameMarker::short_word,"SSB capacity preset lost the short marker default");
+    const auto short_identity=profile_id(p);
     const auto word=public_word();
-    check(schedule.marker_span==256&&schedule.marker_cadence==1&&schedule.training_count==2048,
-          "SSB public marker or preamble geometry changed");
-    for(std::size_t ordinal:{0U,1U,3U,17U}) {
-        check(schedule.marker_symbols(ordinal)==256,"SSB interval omitted its fixed public marker");
-        for(std::size_t k=0;k<word.size();++k) {
-            const auto slot=schedule.position(ordinal,k);
-            check(slot.kind==detail::SingleCarrierSchedule::Kind::marker&&slot.known_value==word[k],
-                  "SSB public marker is missing or repeats a shorter word");
+    for(const auto marker:{FrameMarker::short_word,FrameMarker::unique}) {
+        p.frame_marker=marker;
+        const std::size_t count=marker==FrameMarker::short_word?64:256;
+        const detail::SingleCarrierSchedule schedule(p);
+        check(schedule.marker_span==count&&schedule.marker_cadence==1&&schedule.training_count==2048,
+              "SSB public marker or preamble geometry changed");
+        for(std::size_t ordinal:{0U,1U,3U,17U}) {
+            check(schedule.marker_symbols(ordinal)==count,"SSB interval omitted its selected public marker");
+            for(std::size_t k=0;k<count;++k) {
+                const auto slot=schedule.position(ordinal,k);
+                check(slot.kind==detail::SingleCarrierSchedule::Kind::marker&&slot.known_value==word[k],
+                      "SSB public marker differs from its fixed AES reference");
+            }
+            const auto data=schedule.position(ordinal,count);
+            const auto pilot=schedule.position(ordinal,count+schedule.pilot_stride);
+            check(data.kind==detail::SingleCarrierSchedule::Kind::data&&data.bit_offset==0&&
+                  pilot.kind==detail::SingleCarrierSchedule::Kind::pilot&&schedule.pilot_count==16,
+                  "SSB marker changed the first payload or fine pilot coordinates");
         }
-        const auto data=schedule.position(ordinal,256);
-        const auto pilot=schedule.position(ordinal,256+schedule.pilot_stride);
-        check(data.kind==detail::SingleCarrierSchedule::Kind::data&&data.bit_offset==0&&
-              pilot.kind==detail::SingleCarrierSchedule::Kind::pilot&&schedule.pilot_count==16,
-              "SSB marker changed the first payload or fine pilot coordinates");
+        check(schedule.total_interval_symbols(5)==5*schedule.interval_symbols(0),
+              "SSB marker cadence and sample-count geometry disagree");
     }
-    check(schedule.total_interval_symbols(5)==5*schedule.interval_symbols(0),
-          "SSB marker cadence and sample-count geometry disagree");
     auto invalid=p;invalid.marker_spacing_intervals=4;
     bool rejected=false;
     try {validate(invalid);}catch(const std::exception&) {rejected=true;}
     check(rejected,"Manual SSB marker cadence silently bypassed the fixed public geometry");
     const auto id=profile_id(p);
-    check(std::string(id.begin(),id.begin()+16)=="datapump/fast/v6","SSB marker wire revision is not integrity-bound");
+    check(std::string(id.begin(),id.begin()+16)=="datapump/fast/v6"&&id!=short_identity,
+          "SSB marker wire revision or selected length is not integrity-bound");
 
     auto acoustic=capacity_profile(Channel::acoustic_short);
     acoustic.acoustic_ofdm=false;acoustic.ofdm_training_blocks=16;acoustic.ldpc_frame_bits=1944;
     acoustic.constellation=4;acoustic.carrier_hz=1800.;acoustic.symbol_rate=1000.;
     const detail::SingleCarrierSchedule compact(acoustic);
-    check(compact.marker_span==192,"SSB change altered compact acoustic marker length");
-    for(std::size_t k=0;k<192;++k)check(compact.position(0,k).known_value==word[k],
-          "SSB public-word extension changed existing acoustic marker bytes");
+    check(compact.marker_span==64,"Compact acoustic preset lost the short marker default");
+    for(std::size_t k=0;k<compact.marker_span;++k)check(compact.position(0,k).known_value==word[k],
+          "Compact acoustic short word differs from the fixed AES reference");
     const detail::SingleCarrierSchedule fm(capacity_profile(Channel::fm));
     check(fm.marker_span==64&&fm.marker_cadence==4&&fm.marker_symbols(1)==0,
           "SSB marker revision changed FM geometry");
 }
 void transmitted_public_support() {
-    const auto p=capacity_profile(Channel::ssb);
+    auto p=capacity_profile(Channel::ssb);p.frame_marker=FrameMarker::unique;
     const detail::SingleCarrierSchedule schedule(p);
     std::size_t sent=0;
     Transmitter tx(p,[&](std::span<std::uint8_t> bits) {
@@ -93,7 +108,7 @@ void transmitted_public_support() {
     }
 }
 void coherent_marker_end_phase() {
-    auto p=capacity_profile(Channel::ssb);p.sample_rate=44100;p.ldpc_frame_bits=64800;
+    auto p=capacity_profile(Channel::ssb);p.sample_rate=44100;p.ldpc_frame_bits=64800;p.frame_marker=FrameMarker::unique;
     using Bits=std::array<std::uint8_t,physical_interval_bits>;
     std::array<Bits,3> expected{};
     std::mt19937 random(0x2671);

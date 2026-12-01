@@ -81,6 +81,9 @@ std::uint32_t fsk_audio_rate_floor(const Profile& profile) {
     return floor;
 }
 void check_settings(const Settings& s) {
+    if(s.key&&s.amateur_key)throw Error("Fast confidentiality keys and AMATEUR authentication keys are separate modes");
+    if(s.key&&!s.key->has_private_confidentiality())
+        throw Error("Fast file confidentiality requires a private non-AMATEUR keyfile");
     if(s.expected_snr_db)validate_fast_expected_snr(s.profile,*s.expected_snr_db);
     if(s.profile.modulation==ModulationFamily::fsk)(void)fsk_audio_rate_floor(s.profile);
     if(s.simulation)(void)receiver_assumptions_for_effects(s.profile,*s.simulation,s.receiver_assumptions);
@@ -279,7 +282,7 @@ struct Session::Impl {
         });
     }
     void receive(std::stop_token stop,const Settings& s,std::uint64_t stream_id) {
-        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz);
+        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key);
         std::unique_ptr<Telemetry> telemetry;
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
         std::unique_ptr<Receiver> receiver;
@@ -404,7 +407,7 @@ struct Session::Impl {
     }
     void simulate(std::stop_token stop, const Settings& s, Transmitter& transmitter,
                   Telemetry& telemetry, const TransmitEstimate& estimate) {
-        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz);
+        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key);
         auto receiver=make_receiver(s,decoder,telemetry,stop);
         const auto data_end=fsk::uses_active_training(s.profile)?
             std::optional(fsk::data_transmission_samples(s.profile,estimate.intervals)):std::nullopt;
@@ -487,7 +490,7 @@ struct Session::Impl {
         }
         if(!input.source_bytes)throw Error("Choose nonempty Fast cable test text or file content");
         const auto source_bytes=input.source_bytes;
-        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size());
+        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value());
         auto budget=loopback_budget(s.profile,effects,estimate);
         if(requested_budget) {
             if(budget.audio_limit_samples>requested_budget->audio_limit_samples)
@@ -509,7 +512,7 @@ struct Session::Impl {
         if(Clock::now()>=deadline)
             throw Error("Fast loopback time limit reached during source preparation");
         preparation_guard=start_preparation_guard(deadline);
-        StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz);
+        StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             return !token.stop_requested() && encoder.next_interval(bits);
         });
@@ -518,7 +521,7 @@ struct Session::Impl {
         SimulationChannel channel(s.profile,effects,[&](std::span<std::complex<float>> output) {
             return token.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
         },ChannelPurpose::live_playback,data_end);
-        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz);
+        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key);
         std::unique_ptr<Telemetry> telemetry;
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
         std::atomic<detail::CaptureTelemetry*> capture_display_ptr=nullptr;
@@ -621,7 +624,7 @@ struct Session::Impl {
         const auto decoded=decoder.snapshot();
         const auto file=decoder.result();
         bool passed=false;
-        if(end && decoded.complete && (!s.key || decoded.authenticated) && file) {
+        if(end && decoded.complete && ((!s.key&&!s.amateur_key) || decoded.authenticated) && file) {
             if(text)passed=received_text_matches(*file,*text);
             else if(file->is_attachment() && file->filename()==filename && file->size()==source_bytes) {
                 SourceDigest digest;
@@ -673,12 +676,12 @@ struct Session::Impl {
         });
     }
     void send(std::stop_token stop,const Settings& s,PreparedXzSource input,bool text,std::uint64_t stream_id) {
-        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size());
+        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value());
         const auto source_bytes=input.source_bytes;
         std::uint64_t generated=0;
         update([&](auto& out){out.estimated_seconds=estimate.seconds;});
         Telemetry telemetry(s.profile,!s.simulation,stream_id);
-        StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz);
+        StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             if(stop.stop_requested())return false;
             return encoder.next_interval(bits);
@@ -710,7 +713,7 @@ struct Session::Impl {
                 if(diagnostics)out.diagnostics=diagnostics;
                 out.transmit_fraction=std::min(.999,static_cast<double>(generated)/static_cast<double>(estimate.samples));
                 out.source_bytes=source_bytes;out.intervals=encoder.intervals_emitted();
-                out.status=std::string("Transmitting fast ")+(s.key?"encrypted ":"unencrypted ")+(text?"text":"file");
+                out.status=std::string("Transmitting fast ")+(s.key?"confidential ":s.amateur_key?"authenticated ":"public-zero ")+(text?"text":"file");
             });
             return count;
         },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),std::move(audio_options));
@@ -749,6 +752,13 @@ struct Session::Impl {
             if(!tx&&settings.simulation)throw Error("Fast simulation starts from a local transmission");
             if(text&&(text->size()>text_byte_limit||text->size()>settings.quota_bytes))
                 throw Error("Fast text exceeds the local 32768-byte limit");
+            if(text&&!settings.key&&!settings.amateur_key&&
+               attachment::inspect({reinterpret_cast<const std::uint8_t*>(text->data()),text->size()}).prefix_bytes)
+                throw Error("Fast attachment text requires encryption or an AMATEUR signing keyfile");
+            if(tx&&settings.amateur_key&&!settings.amateur_key->can_sign())
+                throw Error("Fast transmission requires the signing half of the selected AMATEUR keyfile");
+            if(tx&&!text&&!settings.key&&!settings.amateur_key)
+                throw Error("Fast file transfer requires encryption or an AMATEUR signing keyfile");
             s=settings;
             if((applied_effects&&requires_extended_training(*applied_effects))||
                (cable&&detail::selective_am_active(*cable)))s.profile.extended_training=true;

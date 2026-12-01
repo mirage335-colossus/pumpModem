@@ -19,7 +19,10 @@ constexpr auto infinity=std::numeric_limits<long double>::infinity();
 constexpr auto word_ticks=public_slots*data_samples_per_symbol;
 constexpr auto analysis_history=2*(group_ticks+word_ticks)+maximum_data_memory*data_samples_per_symbol;
 constexpr std::size_t raw_chunk=4096;
-constexpr auto retained_symbols=active_terminal_symbol_count+2*(public_slots+maximum_data_symbols)+public_slots;
+constexpr auto quiet_symbols=(detail::physical_quiet_seconds*symbol_period_denominator+
+    symbol_period_numerator-1)/symbol_period_numerator;
+constexpr auto retained_symbols=active_terminal_tone_symbols+quiet_symbols+
+    2*(public_slots+maximum_data_symbols)+public_slots;
 static_assert(physical_interval_bits%(2*maximum_data_symbols)==0);
 
 constexpr std::size_t servo_workspace(unsigned tones) {
@@ -194,7 +197,7 @@ struct ActiveFskStream::Impl {
         carrier_hz=candidate.startup_carrier?candidate.startup_carrier->carrier_hz:
             candidate.suggested_carrier_hz;
         state.carrier_error_hz=carrier_hz;
-        if(candidate.startup_carrier)
+        if(candidate.startup_carrier&&!config.independent_carrier)
             state.clock_error_ppm=(candidate.startup_carrier->sample_ratio-1.)*1.e6;
         last_positive=*verified;
         return true;
@@ -365,7 +368,8 @@ struct ActiveFskStream::Impl {
             }
             const auto source_groups=group-config.startup_training_groups;
             ServoDecision result;
-            if(grid&&assessment.bracket_allowance) {
+            if(assessment.local_data)result={true,true,*assessment.local_data};
+            else if(grid&&assessment.bracket_allowance) {
                 const auto scored=rotate_window(analysis,grid->first_tick,group_ticks+word_ticks,
                     assessment.carrier_offset_hz,score_samples);
                 result=pilot.score(scored,*grid,*assessment.bracket_allowance,stop);

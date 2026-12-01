@@ -22,6 +22,7 @@ struct StreamConfig {
     // not already accounted for separately in the disturbance envelope.
     unsigned maximum_path_ticks=48;
     unsigned startup_training_groups{};
+    bool independent_carrier=false;
 };
 
 // Intervals in analysis support are absolute capture-local 2 kHz ticks. PCM
@@ -64,6 +65,8 @@ struct PilotAssessment {
     std::optional<ServoAllowance> bracket_allowance;
     // Residual relative to the startup-derotated capture grid.
     double carrier_offset_hz{};
+    // Independent local per-tone observations across the preceding DATA.
+    std::optional<DataDecision> local_data;
 };
 
 struct StreamTerminal {
