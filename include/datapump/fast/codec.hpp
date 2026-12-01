@@ -57,12 +57,13 @@ public:
     std::uint64_t size() const;
     bool is_attachment() const;
     bool authenticated() const;
-    bool clipboard_allowed() const;
+    bool clipboard_allowed(bool shellcode_mode=false) const;
+    bool save_allowed(bool shellcode_mode=false) const;
     const std::string& filename() const;
     // Exact content bytes; a completed attachment's leading envelope is omitted.
     std::span<const std::uint8_t> bytes() const;
     // Exclusive creation: an existing destination is never overwritten.
-    void save(const std::filesystem::path&) const;
+    void save(const std::filesystem::path&,bool shellcode_mode=false) const;
 private:
     struct Impl;
     std::shared_ptr<Impl> impl_;
@@ -132,7 +133,7 @@ public:
     // Session/WAV APIs explicitly request XZ without an automatic raw fallback.
     StreamDecoder(Profile, const std::optional<Crypto>&, std::uint64_t memory_quota = 256ULL*1024*1024,
                   SourceEncoding = SourceEncoding::raw,
-                  const std::optional<AmateurKey>& = {});
+                  const std::optional<AmateurKey>& = {}, bool shellcode_mode=false);
     ~StreamDecoder();
     StreamDecoder(StreamDecoder&&) noexcept;
     StreamDecoder& operator=(StreamDecoder&&) noexcept;

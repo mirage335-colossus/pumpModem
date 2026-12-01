@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 
 using namespace datapump;
@@ -97,6 +98,58 @@ void output_policy() {
         }
     } catch(...) {std::error_code ignored;std::filesystem::remove(path,ignored);throw;}
 }
+void shellcode_audio_exception() {
+    constexpr std::uint64_t quota=256ULL*1024*1024;
+    const Bytes text(129,'x');
+    Bytes source(40*1024);
+    std::mt19937 random(714);
+    for(auto& byte:source)byte=static_cast<std::uint8_t>(random());
+    const auto attachment=prepare_xz_attachment(byte_source(source),"public.bin");
+    check(attachment.encoded.size()>text_byte_limit,"Fixture must exercise the public text spool bound");
+    const auto signer=AmateurKey::generate();
+    const auto wrong_signer=AmateurKey::generate();
+    for(const auto [channel,eligible]:std::array{
+        std::pair{Channel::wire,true},std::pair{Channel::acoustic,true},
+        std::pair{Channel::acoustic_short,false},std::pair{Channel::ssb,false},std::pair{Channel::fm,false}}) {
+        auto profile=capacity_profile(channel);
+        profile.interleave_depth=1;
+        StreamDecoder text_receiver(profile,std::nullopt);
+        receive(text_receiver,encode(profile,text));text_receiver.finish(true);
+        check(text_receiver.result()&&!text_receiver.result()->clipboard_allowed()&&
+            text_receiver.result()->clipboard_allowed(true)==eligible,
+            "Clipboard exemption must use the captured channel and current Shellcode state");
+
+        const auto wire=encode(profile,attachment.encoded,{},SourceEncoding::xz);
+        StreamDecoder allowed(profile,std::nullopt,quota,SourceEncoding::xz,{},true);
+        receive(allowed,wire);allowed.finish(false);
+        check(!allowed.result(),"Shellcode mode cannot publish bytes before scored physical completion");
+        allowed.finish(true);
+        check(bool(allowed.result())==eligible,"A radio or short-acoustic profile admitted a public attachment");
+        if(!eligible)continue;
+        const auto file=allowed.result();
+        check(file->is_attachment()&&!file->authenticated()&&file->filename()=="public.bin"&&
+              std::ranges::equal(file->bytes(),source)&&!file->clipboard_allowed(true),
+            "Local public attachment provenance or decoded file bytes changed");
+        const auto path=temporary_path(".bin");
+        struct Cleanup {std::filesystem::path path;~Cleanup(){std::error_code ignored;std::filesystem::remove(path,ignored);}} cleanup{path};
+        try {file->save(path);throw std::runtime_error("Revoked Shellcode mode unexpectedly allowed saving");}
+        catch(const Error&) {}
+        check(!std::filesystem::exists(path),"Revoked Shellcode save created a destination");
+        file->save(path,true);
+        std::ifstream saved(path,std::ios::binary);
+        check(Bytes(std::istreambuf_iterator<char>(saved),{})==source,"Explicit local public save changed bytes");
+        StreamDecoder default_policy(profile,std::nullopt,quota,SourceEncoding::xz);
+        receive(default_policy,wire);default_policy.finish(true);
+        check(!default_policy.result(),"Audio profile alone enabled a public attachment");
+        StreamDecoder require_signed(profile,std::nullopt,quota,SourceEncoding::xz,signer,true);
+        receive(require_signed,wire);require_signed.finish(true);
+        check(!require_signed.result(),"Shellcode mode bypassed a configured verifier for a public attachment");
+        StreamDecoder require_trusted(profile,std::nullopt,quota,SourceEncoding::xz,signer,true);
+        receive(require_trusted,encode(profile,attachment.encoded,wrong_signer,SourceEncoding::xz));
+        require_trusted.finish(true);
+        check(!require_trusted.result(),"Shellcode mode bypassed a mismatched attachment signature");
+    }
+}
 void amateur_zero_ciphertext() {
     const auto profile=small_profile();const Bytes source{'p','u','b','l','i','c'};
     StreamEncoder encoder(profile,std::nullopt,byte_source(source));Bytes wire;
@@ -166,6 +219,7 @@ int main() {
         authentication_gate();
         invalid_authentication();
         output_policy();
+        shellcode_audio_exception();
         amateur_zero_ciphertext();
         signed_attachment();
         signed_wave();

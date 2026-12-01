@@ -571,8 +571,13 @@ void fast_fsk_catalog_ui() {
         });
     };
     constexpr std::string_view four="4-31.25spacing_31.25rate-FSK",two="2-62.5spacing_31.25rate-FSK";
-    short_manual.select(F::fast_sim_spread,"hf-midlatitude-moderate");
-    check(!short_tone_available(four)&&!short_tone_available(two)&&!short_manual.enabled(ui::Command::fast_transmit),
+    for(const auto* spread:{"hf-midlatitude-moderate","ft8-disturbed"}) {
+        short_manual.select(F::fast_sim_spread,spread);
+        check(short_tone_available(four)&&short_tone_available(two)&&short_manual.enabled(ui::Command::fast_listen),
+            "Acoustic FSK did not stay selectable under bounded moving spread");
+    }
+    short_manual.select(F::fast_sim_spread,"hf-moderate");
+    check(!short_tone_available(four)&&!short_tone_available(two)&&!short_manual.enabled(ui::Command::fast_listen),
         "Acoustic FSK remained selectable under an unsupported moving diffuse declaration");
     short_manual.select(F::fast_sim_spread,"none");
     check(short_tone_available(four)&&short_tone_available(two),
@@ -884,6 +889,11 @@ void snr_and_symbol_rate_controls() {
         controller.field(F::fast_symbol_rate).selected=="auto"&&
         controller.field(F::fast_constellation).selected==std::to_string(default_acoustic.constellation)&&!controller.field(F::fast_mono).checked,
         "Changing channel did not reset the SNR/profile preset while preserving output routing");
+    controller.select(F::fast_expected_snr,"26");
+    check(controller.field(F::fast_expected_snr).selected=="26"&&
+          controller.field(F::fast_constellation).selected=="16"&&
+          controller.field(F::fast_coding).selected=="eight-ninths",
+        "The GUI did not apply the strong-signal acoustic Auto preset");
     controller.select(F::fast_expected_snr,"13");
     controller.select(F::fast_fec,"sparse");
     check(controller.field(F::fast_expected_snr).selected=="13",
@@ -931,10 +941,15 @@ void snr_and_symbol_rate_controls() {
     const auto narrowed_snr=std::stod(controller.field(F::fast_expected_snr).selected);
     const auto narrow=fast::resolve_snr_preset(fast::Channel::acoustic,narrowed_snr).profile;
     controller.select(F::fast_expected_snr,"manual");
+    const auto bandwidth=fast::occupied_bandwidth_hz(narrow);
+    const auto example_snr=fast::default_expected_snr(narrow.channel);
+    const auto reference=fast::expected_snr_reference_band(narrow.channel).bandwidth_hz();
+    const auto in_band_snr=std::pow(10.,example_snr/10.)*reference/bandwidth;
+    const auto example=fast_ui::expected_modem_rate_label(bandwidth*std::log2(1+in_band_snr));
     check(controller.field(F::fast_symbol_rate).selected==fast::symbol_rate_option_id(narrow)&&
           controller.field(F::fast_detail).text.find("no expected-SNR target")!=std::string::npos&&
-          controller.field(F::fast_diagnostics).text.find("Shannon–Hartley —")!=std::string::npos,
-        "Changing narrowed waveform to Manual discarded its actual timing");
+          controller.field(F::fast_diagnostics).text.find("Shannon–Hartley "+example+" · 3 dB profile example")!=std::string::npos,
+        "Manual narrow waveform lost its operating timing or the stated occupied-band capacity example");
     controller.select(F::fast_symbol_rate,"auto");
     const auto narrow_auto=fast::apply_symbol_rate_option(narrow,"auto");
     check(std::any_of(controller.field(F::fast_symbol_rate).options.begin(),controller.field(F::fast_symbol_rate).options.end(),
@@ -1081,11 +1096,25 @@ void presentation_and_retention() {
     }
     for(const auto& tab:app.tab_layout(ui::default_width,ui::default_height))
         check(tab.visible==(tab.page==ui::Page::console||tab.page==ui::Page::fast_simulation||tab.page==ui::Page::fast_modem),"Fast tabs are not scoped to Console, Sim / live, and developer Modem details");
+    app.select_page(ui::Page::fast_modem);
     app.toggle(F::developer_mode,false);
     for(const auto& tab:app.tab_layout(ui::default_width,ui::default_height))
-        check(tab.visible==(tab.page==ui::Page::console||tab.page==ui::Page::fast_modem),
-            "Normal Fast view must keep operating modem controls while hiding developer testing");
+        check(tab.visible==(tab.page==ui::Page::console),
+            "Normal Fast view must hide both Developer pages");
     check(app.page()==ui::Page::console,"Hiding developer pages did not return Fast to Console");
+    app.select_page(ui::Page::fast_modem);
+    check(app.page()==ui::Page::console&&
+          !app.control(control(F::fast_pure_ciphertext)).visible&&!app.control(control(F::fast_line_code)).visible,
+        "Fast Modem details remained reachable with Developer mode off");
+    for(const auto* security:{"private","amateur_auth"}) {
+        app.select(control(F::fast_encryption),security);
+        check(app.field(F::fast_encryption).selected==security&&app.control(control(F::fast_encryption)).visible&&
+              app.control(control(F::fast_key)).visible&&
+              app.control(action(C::fast_open_key)).visible&&app.control(action(C::fast_open_key)).enabled&&
+              app.control(action(C::fast_generate_key)).visible&&app.control(action(C::fast_generate_key)).enabled,
+            "Fast key setup must stay accessible from the ordinary Console");
+    }
+    app.select(control(F::fast_encryption),"amateur_zeros");
     app.toggle(F::developer_mode,true);
     const auto acoustic=fast::resolve_snr_preset(fast::Channel::acoustic,3).profile;
     const auto& profiles=app.field(F::fast_profile).options;
@@ -1094,6 +1123,9 @@ void presentation_and_retention() {
           profiles[4].label=="Speakers / mic · short"&&
           qam_catalog_count(app.field(F::fast_constellation))==1&&fsk_catalog_count(app.field(F::fast_constellation))==2,
           "Fast channel/constellation selections are incomplete");
+    check(app.field(F::fast_constellation).options.front().id=="4"&&
+          app.field(F::fast_constellation).options.front().label=="4-QAM",
+        "Fast must label its four-point QAM choice consistently");
     check(!app.field(F::fast_encryption).checked&&app.field(F::fast_encryption).selected=="amateur_zeros"&&
         app.enabled(C::fast_listen)&&!app.enabled(C::fast_transmit),"Fast defaults must use AMATEUR zeros and require nonempty transmit text");
     const auto option_enabled=[&](F field,std::string_view id) {
@@ -1105,7 +1137,7 @@ void presentation_and_retention() {
     const auto modem_tab=std::find_if(tabs.begin(),tabs.end(),[](const auto& tab){return tab.page==ui::Page::fast_modem;});
     check(!option_enabled(F::fast_pure_ciphertext,"disabled")&&!option_enabled(F::fast_line_code,"none")&&
         !option_enabled(F::fast_timing_marker,"sync_noise")&&!option_enabled(F::fast_terminator_marker,"noise")&&
-        modem_tab!=tabs.end()&&modem_tab->visible,"Fast exposed prohibited options or hid operating controls from standard users");
+        modem_tab!=tabs.end()&&modem_tab->visible,"Fast exposed prohibited options or hid Developer controls");
     check(!app.field(F::fast_key).enabled&&!app.enabled(C::fast_open_key)&&!app.enabled(C::fast_generate_key),"Plain mode retained active key controls");
     check(app.field(F::fast_source).selected=="text"&&control(F::fast_text).multiline&&control(F::fast_text).byte_limit==fast::text_byte_limit,
           "Fast text composer must be the default and bound UTF-8 input to 32768 bytes");
@@ -1226,7 +1258,7 @@ void presentation_and_retention() {
     app.select(mode,"fast");check(app.field(F::fast_constellation).selected=="256"&&app.field(F::fast_text).text==fast_text&&app.field(F::fast_source).selected=="text",
         "Fast settings or source draft were discarded on mode switch");
     check(app.field(F::fast_airtime).text.find("Transmit")!=std::string::npos,"Fast draft has no airtime estimate");
-    check(app.field(F::fast_detail).text.find("Shannon-Hartley")!=std::string::npos,"Fast capacity explanation missing");
+    check(app.field(F::fast_detail).text.find("Shannon–Hartley")!=std::string::npos,"Fast capacity explanation missing");
     app.select(F::fast_profile,"acoustic");
     check(app.field(F::fast_mono).checked,"Acoustic profile must default to left mono");
     check(app.field(F::fast_detail).text.starts_with("Next: acoustic"),"Acoustic GUI selection silently used cable identity");

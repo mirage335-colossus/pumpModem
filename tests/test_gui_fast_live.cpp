@@ -863,6 +863,33 @@ void application_loopback() {
           app.field(F::fast_history).records[1].cells.front().text.find("LOOPBACK TEST")!=std::string::npos,
           "Repeated Application loopback duplicated or lost result provenance");
 
+    // Lose the active capture after two verified results. The diagnostic
+    // must survive the return to ordinary monitoring as its own Signals row.
+    app.edit(F::fast_text,"failed source fixture");
+    std::size_t failure_sent=0;
+    {std::lock_guard lock(fixture::mutex);failure_sent=fixture::transmitted.size();}
+    app.activate(C::fast_transmit);
+    wait([&]{std::lock_guard lock(fixture::mutex);return fixture::transmitted.size()>failure_sent;},
+         "Loopback failure fixture never began playing samples",10s);
+    {
+        std::lock_guard lock(fixture::mutex);
+        fixture::capture_error="Fixture microphone disconnected during loopback";
+    }
+    wait([&]{return app.field(F::fast_sim_status).text.find("Fixture microphone disconnected")!=std::string::npos&&
+                    !app.enabled(C::fast_cancel)&&fixture::capture_active==1&&
+                    app.bitmap(waterfall).title=="Live RX waterfall";},
+         "Failed loopback did not report the capture error and resume monitoring",20s);
+    const auto& failed_rows=app.field(F::fast_history).records;
+    check(failed_rows.size()==3&&!failed_rows.back().activatable&&
+          failed_rows.back().cells.front().text.find("LOOPBACK TEST · INCOMPLETE")!=std::string::npos&&
+          failed_rows.back().cells.front().text.find("Fixture microphone disconnected")!=std::string::npos&&
+          failed_rows.back().cells.front().text.find("failed source fixture")==std::string::npos&&
+          app.field(F::fast_files).records.empty(),
+          "Failed loopback lost its diagnostic or published unverified source");
+    app.select(F::fast_history,failed_rows.back().id);
+    check(!app.enabled(C::fast_copy_signal)&&!app.enabled(C::fast_paste_signal)&&!app.enabled(C::fast_save),
+          "Failed loopback diagnostic enabled payload actions");
+
     // Cancellation is explicitly incomplete and must never add a successful
     // Signals row, even though the ordinary listener resumes afterward.
     app.edit(F::fast_text,"cancel this loopback");
@@ -891,8 +918,8 @@ void application_loopback() {
     wait([&]{return fixture::capture_active==1&&app.bitmap(waterfall).title=="Live RX waterfall";},
          "Application did not return to its live monitor after cancellation",20s);
 
-    // Verify a completed attachment follows the shared Files and explicit
-    // Save workflow, with original bytes preserved until the chosen path.
+    // Exercise the explicit local audio exception. The short profile used
+    // above must refuse the same public attachment even in Shellcode mode.
     const auto source=std::filesystem::temp_directory_path()/
         ("datapump-fast-loopback-source-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
     const std::string payload="small loopback file\n";
@@ -903,16 +930,32 @@ void application_loopback() {
     check(choose.size()==1,"Application did not request a selected file source");
     app.complete_service({choose.front().id,false,path_text(source),{}});
     check(app.field(F::fast_source).selected=="file","Application did not select the requested file source");
+    app.toggle(F::shellcode_mode,true);
+    check(!app.enabled(C::fast_transmit),"Short acoustic enabled a public attachment in Shellcode mode");
+    app.select(F::fast_profile,"acoustic");
+    check(app.enabled(C::fast_transmit),"Full acoustic Shellcode session did not admit a public attachment");
     app.select_page(ui::Page::fast_simulation);app.select(F::fast_simulation,"loopback");app.select_page(ui::Page::console);
     app.activate(C::fast_transmit);
     wait([&]{return app.field(F::fast_files).records.size()==1&&
                     app.field(F::fast_sim_status).text.find("Cable test passed")!=std::string::npos;},
-         "Application did not publish the verified loopback attachment");
+         "Application did not publish the completed public audio loopback attachment");
     check(app.enabled(C::fast_save)&&!app.enabled(C::fast_copy_signal),
           "Application attachment did not use the Files/Save actions");
     const auto destination=std::filesystem::temp_directory_path()/
         ("datapump-fast-loopback-saved-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
     struct RemoveSaved {std::filesystem::path path;~RemoveSaved(){std::error_code ec;std::filesystem::remove(path,ec);}} remove_saved{destination};
+    app.activate(C::fast_save);
+    const auto revoked=app.take_services();
+    check(revoked.size()==1&&revoked.front().kind==ui::ServiceKind::save_file,
+          "Application did not offer the explicit local file save");
+    app.toggle(F::shellcode_mode,false);
+    check(!app.enabled(C::fast_save),"Disabling Shellcode mode left the public Save action enabled");
+    app.toggle(F::shellcode_mode,true);
+    app.complete_service({revoked.front().id,false,path_text(destination),{},true});
+    const auto revocation=app.take_service_completions();
+    check(revocation.size()==1&&revocation.front().id==revoked.front().id&&
+          !revocation.front().error.empty()&&!std::filesystem::exists(destination),
+          "A deferred public save survived revoking Shellcode mode");
     app.activate(C::fast_save);
     const auto save=app.take_services();
     check(save.size()==1&&save.front().kind==ui::ServiceKind::save_file&&
@@ -927,7 +970,7 @@ void application_loopback() {
     check(saved_completion->error.empty(),"Application explicit loopback attachment save failed");
     std::ifstream saved(destination,std::ios::binary);
     const std::string received((std::istreambuf_iterator<char>(saved)),std::istreambuf_iterator<char>());
-    check(received==payload,"Application Save changed verified loopback attachment bytes");
+    check(received==payload,"Application Save changed complete public audio attachment bytes");
     check(!fixture::capture_overlap,"Application opened simultaneous capture owners during loopback handoffs");
     app.close();
     wait([&]{return app.finished();},"Application did not release its live loopback monitor on close",10s);

@@ -42,7 +42,12 @@ std::vector<float> transmit(Profile p,const std::vector<Bits>& input,std::size_t
     }
     return result;
 }
-struct Reception {std::vector<Bits> output;ModemProgress progress;std::size_t erasures=0;};
+struct Reception {
+    std::vector<Bits> output;
+    ModemProgress progress;
+    std::size_t erasures=0;
+    std::optional<std::uint64_t> completion_tick;
+};
 Reception receive(Profile p,std::span<const float> pcm,std::size_t chunk,bool silence) {
     static std::size_t next_call=0;
     const auto call=++next_call;
@@ -77,7 +82,7 @@ Reception receive(Profile p,std::span<const float> pcm,std::size_t chunk,bool si
     rx.finish();
     require(workspace>0&&workspace>=initial_workspace&&workspace<std::numeric_limits<std::size_t>::max()&&
         rx.workspace_bytes()==workspace,"RX workspace accounting or EOF retention changed");
-    result.progress=rx.progress();return result;
+    result.progress=rx.progress();result.completion_tick=rx.physical_completion_input_tick();return result;
     } catch(const std::exception&) {
         std::cerr<<"receive call="<<call<<" channel="<<static_cast<unsigned>(p.channel)
             <<" constellation="<<p.constellation<<" sample_rate="<<p.sample_rate
@@ -361,9 +366,61 @@ void terminal_marker_controls() {
             "continuing QAM traffic after a terminal candidate was treated as final absence");
 }
 
+void acoustic_terminal_with_echo() {
+    const auto p=resolve_snr_preset(Channel::acoustic_short,-6).profile;
+    const auto input=data(1);
+    const auto wave=transmit(p,input,257);
+    constexpr std::size_t lead=173,echo_delay=145;
+    const auto echo=[&](std::span<const float> signal) {
+        std::vector<float> pcm(lead+signal.size()+echo_delay);
+        for(std::size_t i=0;i<signal.size();++i) {
+            pcm[lead+i]+=signal[i];
+            pcm[lead+i+echo_delay]+=.5F*signal[i];
+        }
+        return pcm;
+    };
+    const auto active=echo(wave);
+    const auto received=receive(p,active,1200,true);
+    require(received.output==input,"Short acoustic echo changed decoded DATA");
+    require(received.completion_tick&&*received.completion_tick>=active.size()+6ULL*p.sample_rate,
+            "Equalized terminal did not wait for six seconds of physical quiet");
+
+    const auto terminal_start=static_cast<std::size_t>(std::floor(
+        (preamble_symbols(p)+total_interval_symbols(p,1))*p.sample_rate/p.symbol_rate));
+    const std::vector<float> quiet(end_silence_samples(p));
+    Receiver absent(p,[](std::span<const float>){});
+    absent.push(echo(std::span(wave).first(terminal_start)));
+    absent.push(quiet);
+    require(absent.progress().acquired&&!absent.progress().physical_complete,
+            "Short acoustic echo and silence completed without a terminal");
+
+    // At the same boundary, send the ordinary frame marker followed by a
+    // dropout. There is no trailing DATA or marker to certify completion.
+    const auto resumed_wave=transmit(p,data(2),257);
+    const auto frame_symbols=detail::SingleCarrierSchedule(p).marker_symbols(1);
+    const auto frame_end=terminal_start+static_cast<std::size_t>(std::ceil(
+        (frame_symbols+pulse_tail_symbols(p))*p.sample_rate/p.symbol_rate));
+    const auto continuation=echo(std::span(resumed_wave).first(frame_end));
+    Receiver resumed(p,[](std::span<const float>){});
+    resumed.push(continuation);
+    resumed.push(quiet);
+    require(resumed.progress().acquired&&!resumed.progress().physical_complete,
+            "The ordinary acoustic frame marker was accepted as a terminal");
+
+    auto carrier=quiet;
+    for(std::size_t i=0;i<carrier.size();++i)
+        carrier[i]=static_cast<float>(.08*std::cos(2*std::numbers::pi*p.carrier_hz*i/p.sample_rate));
+    Receiver continuing(p,[](std::span<const float>){});
+    continuing.push(active);
+    continuing.push(carrier);
+    require(continuing.progress().acquired&&!continuing.progress().physical_complete,
+            "An equalized terminal bypassed the subsequent quiet requirement");
+}
+
 int main(int argc,char** argv) {try {
     if(argc==2&&std::string_view(argv[1])=="--terminal") {
         terminal_marker_controls();
+        acoustic_terminal_with_echo();
         std::cout<<"fast QAM terminal controls passed\n";
         return 0;
     }
@@ -372,6 +429,7 @@ int main(int argc,char** argv) {try {
         return 0;
     }
     terminal_marker_controls();
+    acoustic_terminal_with_echo();
     // Independent numerical filter and wire mapping vectors, not a shared
     // encoder/decoder round-trip assertion.
     require(std::abs(root_raised_cosine(0,.2)-1.0546479089470325)<1e-12,"RRC origin vector");

@@ -459,20 +459,29 @@ SourceReader byte_source(Bytes bytes) {
     };
 }
 
-struct ReceivedFile::Impl { Bytes data;std::string filename;std::size_t prefix_bytes=0;bool authenticated=false; };
+struct ReceivedFile::Impl {
+    Bytes data;
+    std::string filename;
+    std::size_t prefix_bytes=0;
+    bool authenticated=false;
+    bool public_audio_profile=false;
+};
 ReceivedFile::ReceivedFile(std::shared_ptr<Impl> impl):impl_(std::move(impl)){}
 ReceivedFile::~ReceivedFile()=default;
 std::uint64_t ReceivedFile::size()const{return impl_->data.size()-impl_->prefix_bytes;}
 bool ReceivedFile::is_attachment()const{return impl_->prefix_bytes!=0;}
 bool ReceivedFile::authenticated()const{return impl_->authenticated;}
-bool ReceivedFile::clipboard_allowed()const{
-    return !is_attachment()&&size()<=(impl_->authenticated?text_byte_limit:unauthenticated_export_limit);
+bool ReceivedFile::clipboard_allowed(bool shellcode_mode)const{
+    return !is_attachment()&&size()<=(save_allowed(shellcode_mode)?text_byte_limit:unauthenticated_export_limit);
+}
+bool ReceivedFile::save_allowed(bool shellcode_mode)const {
+    return impl_->authenticated||(shellcode_mode&&impl_->public_audio_profile);
 }
 const std::string& ReceivedFile::filename()const{return impl_->filename;}
 std::span<const std::uint8_t> ReceivedFile::bytes()const{return std::span<const std::uint8_t>(impl_->data).subspan(impl_->prefix_bytes);}
-void ReceivedFile::save(const std::filesystem::path& path)const {
-    if(!impl_->authenticated)
-        throw Error("Fast refuses to save unauthenticated received content");
+void ReceivedFile::save(const std::filesystem::path& path,bool shellcode_mode)const {
+    if(!save_allowed(shellcode_mode))
+        throw Error("Saving unauthenticated Fast content requires Shellcode mode and a received Audio cable or Speakers / microphone profile");
 #ifdef _WIN32
     auto* raw=_wfopen(path.c_str(),L"wbx");
 #else
@@ -623,18 +632,20 @@ struct StreamDecoder::Impl {
     OuterCipher bootstrap_cipher;
     std::optional<OuterCipher> transfer_cipher;
     const std::size_t logical_width,logical_cycle;
+    const bool public_attachments;
     bool bootstrap_received=false;SourceEncoding source_encoding;
     std::shared_ptr<const ReceivedFile> received;
     Impl(Profile p,const std::optional<Crypto>& c,std::uint64_t q,SourceEncoding encoding,
-         const std::optional<AmateurKey>& verifier):profile(p),crypto(c),amateur_key(verifier),quota(std::min<std::uint64_t>(q,256ULL*1024*1024)),
+         const std::optional<AmateurKey>& verifier,bool shellcode_mode):profile(p),crypto(c),amateur_key(verifier),quota(std::min<std::uint64_t>(q,256ULL*1024*1024)),
         bootstrap_cipher(p,c,verifier.has_value()),logical_width(detail::line_input_bits(p)),
-        logical_cycle(cycle_intervals(p)*logical_width),source_encoding(encoding) {
+        logical_cycle(cycle_intervals(p)*logical_width),
+        public_attachments(shellcode_mode&&public_audio_transfer_profile(p.channel)),source_encoding(encoding) {
         validate_codec_profile(p);
         if(crypto&&!has_confidential_key(crypto))
             throw Error("Fast accepts only its public-zero mode or a non-AMATEUR keyfile");
         (void)capacity_rotations(p);
         if(crypto&&amateur_key)throw Error("Fast AMATEUR authentication cannot be combined with non-AMATEUR encryption");
-        if(!crypto&&!amateur_key&&encoding==SourceEncoding::xz) {
+        if(!crypto&&!amateur_key&&!public_attachments&&encoding==SourceEncoding::xz) {
             const auto width=source_bytes_per_group(p,false);
             const auto areas=1+xz_size_bound(text_byte_limit)/(width-1);
             quota=std::min<std::uint64_t>(quota,areas*width);
@@ -782,7 +793,8 @@ struct StreamDecoder::Impl {
     }
 };
 StreamDecoder::StreamDecoder(Profile p,const std::optional<Crypto>& c,std::uint64_t quota,SourceEncoding encoding,
-                             const std::optional<AmateurKey>& verifier):impl_(std::make_unique<Impl>(p,c,quota,encoding,verifier)){}
+                             const std::optional<AmateurKey>& verifier,bool shellcode_mode)
+    :impl_(std::make_unique<Impl>(p,c,quota,encoding,verifier,shellcode_mode)){}
 StreamDecoder::~StreamDecoder()=default;
 StreamDecoder::StreamDecoder(StreamDecoder&&) noexcept=default;
 StreamDecoder& StreamDecoder::operator=(StreamDecoder&&) noexcept=default;
@@ -852,17 +864,19 @@ void StreamDecoder::finish(bool physical_end) {
                 throw Error("Fast AMATEUR signature verification failed");
             output->data.resize(source_size);output->authenticated=true;
         }
+        output->public_audio_profile=public_audio_transfer_profile(impl_->profile.channel);
         if(impl_->source_encoding==SourceEncoding::xz) {
-            const auto decode_limit=output->authenticated?attachment::source_limit(impl_->quota):std::min<std::uint64_t>(impl_->quota,text_byte_limit);
+            const bool attachments_allowed=output->authenticated||impl_->public_attachments;
+            const auto decode_limit=attachments_allowed?attachment::source_limit(impl_->quota):std::min<std::uint64_t>(impl_->quota,text_byte_limit);
             output->data=decode_xz(output->data,decode_limit);
             auto description=attachment::inspect(output->data);
-            if(!output->authenticated&&description.prefix_bytes)
+            if(!attachments_allowed&&description.prefix_bytes)
                 throw Error("Fast refuses unauthenticated file transfers");
             const auto content_bytes=output->data.size()-description.prefix_bytes;
             if(content_bytes>impl_->quota)throw Error("Fast decoded content exceeds local source quota");
             output->filename=std::move(description.filename);output->prefix_bytes=description.prefix_bytes;
         }
-        if(!output->authenticated && output->data.size()>text_byte_limit)
+        if(!output->authenticated && !output->prefix_bytes && output->data.size()>text_byte_limit)
             throw Error("Fast unauthenticated text exceeds the local presentation limit");
         impl_->received=std::shared_ptr<const ReceivedFile>(new ReceivedFile(std::move(output)));
         impl_->stats.source_bytes=impl_->received->size();

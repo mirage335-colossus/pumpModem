@@ -55,12 +55,15 @@ encoded source, transfer salt, profile, source encoding, and source byte count.
 The single private MAC or AMATEUR signature is checked after scored physical
 completion and before XZ decompression, attachment inspection, or file exposure.
 Private bootstrap credentials identify the configured lanes and transfer salt.
-Individual source areas carry error checks and confer no trust. AMATEUR
-attachments require a trusted signature to transmit, receive as usable
-content, or save.
-Unauthenticated Fast text may be copied to another application only when its
-original decoded content is at most 128 bytes. An authenticated Fast message
-may exceed that limit. Private-key authenticated Robust messages have the same
+Individual source areas carry error checks and confer no trust. By default Fast
+requires authentication for files and limits unauthenticated clipboard output to
+128 original decoded bytes. With Shellcode mode enabled, Audio cable and the
+full Speakers / microphone profile allow public attachments and longer text
+copying. The receiving profile is fixed when the receiver starts. Public
+attachments also require Shellcode mode at reception, and explicit save and
+clipboard actions check the current mode. Saving always uses a locally chosen
+path and preserves the source quota and scored quiet requirement.
+Private-key authenticated Robust messages have the same default
 clipboard and file-save policy. In public Robust mode the same 128-byte limit
 applies to exported ASCII raw bits, and saving requires private authentication.
 Legacy has no receive export interface in the current GUI.

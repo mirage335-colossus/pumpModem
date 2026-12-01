@@ -44,6 +44,8 @@ std::size_t emitted_training_symbols(const Profile& p) {
 }
 constexpr unsigned table_resolution = 2048;
 constexpr std::size_t endpoint_symbols=64;
+constexpr double endpoint_timing_step=.08;
+constexpr int endpoint_timing_steps=2;
 unsigned label_bits(unsigned order) {
     for(unsigned bits=2;bits<=22;bits+=2)if(order==(1u<<bits))return bits;
     throw std::invalid_argument("fast constellation must be a power of four in 4..4194304");
@@ -819,30 +821,59 @@ struct Receiver::Impl {
         return {std::norm(sum)/(sync_symbols*reference_energy*energy+1e-30),
             sum/(sync_symbols*reference_energy),energy/sync_symbols};
     }
+    bool equalize_acoustic_terminator() const {
+        return !local_tracking&&(config.channel==Channel::acoustic||config.channel==Channel::acoustic_short);
+    }
     bool terminator_matches(double first) const {
         double best=0.;
         const auto reference_energy=qam_reference_energy(config.constellation);
-        for(int timing=-2;timing<=2;++timing) {
-            const auto start=first+timing*.08*clock_period;
+        // The room response is already tracked by DATA. Freeze its
+        // feedforward filter before observing any terminal symbols.
+        const auto filter=equalize_acoustic_terminator()?std::optional(frozen_public_filter()):std::nullopt;
+        const auto observe=[&](double time) {
+            if(!filter)return at(time);
+            Complex value=0.;
+            for(std::size_t j=0;j<filter->filter_taps;++j) {
+                const auto offset=(static_cast<double>(j)-filter->filter_taps/2)*clock_period*.5;
+                value+=filter->weights[j]*at(time+offset);
+            }
+            return value;
+        };
+        for(int timing=-endpoint_timing_steps;timing<=endpoint_timing_steps;++timing) {
+            const auto start=first+timing*endpoint_timing_step*clock_period;
+            std::array<Complex,endpoint_symbols/2> held{};
             Complex early=0.,late=0.;double early_energy=0.,late_energy=0.;
             for(std::size_t k=0;k<endpoint_symbols;++k) {
-                const auto value=at(start+k*clock_period);
+                const auto value=observe(start+k*clock_period);
                 const auto expected=detail::square_qam_terminator_point(config.constellation,k);
                 const auto corrected=value*std::conj(expected)*std::polar(1.,-frequency*static_cast<double>(k));
                 if(k<endpoint_symbols/2) {early+=corrected;early_energy+=std::norm(value);}
-                else {late+=corrected;late_energy+=std::norm(value);}
+                else {
+                    held[k-endpoint_symbols/2]=value;
+                    late+=corrected;late_energy+=std::norm(value);
+                }
             }
             if(!(early_energy>1e-10&&late_energy>1e-10))continue;
-            const auto gain=early/(endpoint_symbols/2.*reference_energy);
-            const auto held_quality=std::norm(late)/(endpoint_symbols/2.*reference_energy*late_energy+1e-30);
+            const auto half_energy=endpoint_symbols/2.*reference_energy;
+            const auto gain=early/half_energy;
             double held_error=0.;
             for(std::size_t k=endpoint_symbols/2;k<endpoint_symbols;++k) {
-                const auto value=at(start+k*clock_period);
+                const auto value=held[k-endpoint_symbols/2];
                 const auto expected=gain*detail::square_qam_terminator_point(config.constellation,k)*
                     std::polar(1.,frequency*static_cast<double>(k));
                 held_error+=std::norm(value-expected);
             }
-            best=std::max(best,held_quality*(1.-held_error/(late_energy+1e-30)));
+            const auto held_agreement=1.-held_error/(late_energy+1e-30);
+            if(filter&&compact_acoustic_framing(config)&&config.marker_spacing_intervals==1) {
+                // Explained power already includes the late correlation and
+                // penalizes disagreement with the independently fitted gain.
+                // Check the early coherence separately.
+                const auto early_quality=std::norm(early)/(half_energy*early_energy+1e-30);
+                best=std::max(best,std::min(early_quality,held_agreement));
+            } else {
+                const auto held_quality=std::norm(late)/(half_energy*late_energy+1e-30);
+                best=std::max(best,held_quality*held_agreement);
+            }
         }
         return best>.72;
     }
@@ -1855,7 +1886,9 @@ struct Receiver::Impl {
                 const auto first=next_time-(marker_size(config,interval_index)?
                     static_cast<double>(marker_length(config)-1)*clock_period:0.);
                 const auto last=first+(endpoint_symbols-1)*clock_period;
-                if(static_cast<double>(sample)<=last+18)break;
+                const auto filter_lookahead=equalize_acoustic_terminator()?equalizer_size/2*.5:0.;
+                const auto lookahead=(filter_lookahead+endpoint_timing_steps*endpoint_timing_step)*clock_period;
+                if(static_cast<double>(sample)<=last+lookahead+18)break;
                 terminal_boundary_checked=true;
                 if(!terminal_candidate&&terminator_matches(first)) {
                     terminal_candidate=true;

@@ -46,6 +46,10 @@ struct Settings {
     std::optional<ChannelAssumptions> receiver_assumptions;
     // SNR in the original profile reference band. Empty means unknown.
     std::optional<double> expected_snr_db;
+    bool shellcode_mode=false;
+    bool permits_public_attachments() const noexcept {
+        return shellcode_mode && public_audio_transfer_profile(profile.channel);
+    }
 };
 struct Snapshot {
     bool active=false,transmitting=false,listening=false;

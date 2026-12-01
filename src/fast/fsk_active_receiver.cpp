@@ -18,12 +18,13 @@ namespace {
 constexpr auto analysis_rate=acquisition_analysis_rate;
 constexpr auto chips=data_samples_per_symbol;
 constexpr auto maximum_room_support=chips;
-constexpr double maximum_radio_delay_ms=2.;
-constexpr double maximum_radio_doppler_hz=1.;
-constexpr double radio_frontend_support_ms=2.;
+constexpr double maximum_local_tone_delay_ms=2.;
+constexpr double maximum_local_tone_doppler_hz=1.;
+constexpr double local_tone_frontend_support_ms=2.;
 
-bool radio_fsk(const Profile& profile) noexcept {
-    return profile.channel==Channel::ssb||profile.channel==Channel::fm;
+bool uses_local_tone_apertures(Channel channel,const ChannelAssumptions& assumptions) noexcept {
+    return channel==Channel::ssb||channel==Channel::fm||
+        ((channel==Channel::acoustic||channel==Channel::acoustic_short)&&assumptions.doppler_hz>0.);
 }
 
 std::optional<TrackingRange> tracked_range(const detail::FskTimingInterval& interval) {
@@ -46,13 +47,13 @@ StreamConfig receive_config(std::uint32_t rate,const Profile& profile,const Chan
     const auto declaration=active_receiver_bounds(profile,assumptions);
     const auto clock=std::max(100.,declaration.clock_ppm);
     const auto carrier=std::max(profile.carrier_hz*clock/1.e6,declaration.frequency_hz);
-    const auto radio=radio_fsk(profile);
-    const auto support=radio?static_cast<unsigned>(std::ceil(
-        (declaration.delay_ms+radio_frontend_support_ms)*analysis_rate/1000.)):
+    const auto local_tones=uses_local_tone_apertures(profile.channel,assumptions);
+    const auto support=local_tones?static_cast<unsigned>(std::ceil(
+        (declaration.delay_ms+local_tone_frontend_support_ms)*analysis_rate/1000.)):
         static_cast<unsigned>(maximum_room_support);
     return {{rate,1000.*support/analysis_rate,carrier,clock,profile.fsk_tones,
-             active_startup_confirmation_slots,profile.carrier_hz,radio},
-        support,active_training_groups,radio};
+             active_startup_confirmation_slots,profile.carrier_hz,local_tones},
+        support,active_training_groups,local_tones};
 }
 
 }
@@ -78,14 +79,14 @@ ChannelBounds active_receiver_bounds(const Profile& profile,const ChannelAssumpt
     if(profile.carrier_hz<1000.||
        clock>1000.||std::max(frequency,profile.carrier_hz*100.e-6)>4.)
         throw Error("Fast continuous-symbol FSK requires at least a 1 kHz carrier and a bounded 1000 ppm / 4 Hz search");
-    if(radio_fsk(profile)) {
+    if(uses_local_tone_apertures(profile.channel,assumptions)) {
         // The service limits are defined in the declared physical domain.
         // The separately expanded capture support accounts for the ADC clock.
-        if(assumptions.delay_ms*assumptions.margin>maximum_radio_delay_ms||
-           assumptions.doppler_hz*assumptions.margin>maximum_radio_doppler_hz)
-            throw Error("Fast radio FSK requires at most 2 ms differential delay and 1 Hz diffuse Doppler width");
+        if(assumptions.delay_ms*assumptions.margin>maximum_local_tone_delay_ms||
+           assumptions.doppler_hz*assumptions.margin>maximum_local_tone_doppler_hz)
+            throw Error("Fast FSK on moving paths requires at most 2 ms differential delay and 1 Hz diffuse Doppler width after margin");
     } else if(doppler>0.)
-        throw Error("Fast acoustic and wired FSK require stationary propagation paths");
+        throw Error("Fast wired FSK requires stationary propagation paths");
     return {clock,frequency,delay};
 }
 
@@ -205,7 +206,7 @@ struct AcousticReceiver::Impl {
         }
     }
 
-    std::optional<DataDecision> score_radio_data(const StreamPilot& support,const PositivePilotProposal& pilot,
+    std::optional<DataDecision> score_local_tone_data(const StreamPilot& support,const PositivePilotProposal& pilot,
         std::stop_token token) const {
         constexpr auto core=3*chips/4;
         constexpr auto inset=(chips-core)/2;
@@ -278,7 +279,7 @@ struct AcousticReceiver::Impl {
             ++observations.positive_pilots;
             observed_timing(positive);
             tracked_carrier_offset_hz=proposed->suggested_carrier_hz;
-            return {positive,{},tracked_carrier_offset_hz,score_radio_data(support,*proposed,token)};
+            return {positive,{},tracked_carrier_offset_hz,score_local_tone_data(support,*proposed,token)};
         }
         const auto verifies=[&](const detail::FskTimingInterval& timing) {
             const auto grid=fit_grid(timing,config.maximum_path_ticks);

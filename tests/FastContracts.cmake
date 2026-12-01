@@ -239,8 +239,15 @@ add_test(NAME fast_fsk_radio_diffuse_2 COMMAND test_fast_fsk_codec_contract --ch
   --seed=382687 --delay-ms=1 --doppler-hz=.5 --snr-2500-db=21.8227123 --encrypted=keyed --omit-terminal-control)
 add_test(NAME fast_fsk_fm_diffuse_2 COMMAND test_fast_fsk_codec_contract --channel=fm --mode=1
   --seed=382687 --delay-ms=2 --doppler-hz=1 --snr-2500-db=21.8227123 --encrypted=keyed)
+add_test(NAME fast_fsk_acoustic_short_diffuse_4 COMMAND test_fast_fsk_codec_contract --mode=0
+  --sample-rate=44100 --seed=20261201 --delay-ms=2 --doppler-hz=1 --clock-ppm=450 --phase-deg=.5
+  --snr-2500-db=30.4509804 --encrypted=keyed --omit-terminal-control)
+add_test(NAME fast_fsk_acoustic_diffuse_2 COMMAND test_fast_fsk_codec_contract --channel=acoustic --mode=1
+  --sample-rate=48000 --seed=20261202 --delay-ms=2 --doppler-hz=1 --clock-ppm=450 --phase-deg=.5
+  --snr-2500-db=30.4509804 --encrypted=keyed)
 set_tests_properties(fast_fsk_codec_contract fast_fsk_binary_codec_contract
-  fast_fsk_radio_diffuse_4 fast_fsk_radio_diffuse_2 fast_fsk_fm_diffuse_2 PROPERTIES TIMEOUT 190)
+  fast_fsk_radio_diffuse_4 fast_fsk_radio_diffuse_2 fast_fsk_fm_diffuse_2
+  fast_fsk_acoustic_short_diffuse_4 fast_fsk_acoustic_diffuse_2 PROPERTIES TIMEOUT 190)
 add_executable(test_fast_fsk_wave_format_contract
   tests/test_fast_fsk_wave_format_contract.cpp)
 target_link_libraries(test_fast_fsk_wave_format_contract PRIVATE datapump_fast datapump)

@@ -74,7 +74,7 @@ inline std::string transfer_stage(const fast::Snapshot& snapshot) {
         return operation+" / PENDING";
     }
     if(snapshot.cancelled)return snapshot.loopback_test?"LOOPBACK TEST · CANCELLED · no completion implied":"CANCELLED · no completion implied";
-    if(snapshot.loopback_test&&(snapshot.failed_cycles||snapshot.decoding_stopped||!snapshot.error.empty()))return "LOOPBACK TEST · INCOMPLETE";
+    if(snapshot.loopback_test)return "LOOPBACK TEST · INCOMPLETE";
     if(snapshot.failed_cycles||snapshot.decoding_stopped||!snapshot.error.empty())return "INCOMPLETE";
     return snapshot.source_bytes?"TRANSMISSION FINISHED":"READY";
 }

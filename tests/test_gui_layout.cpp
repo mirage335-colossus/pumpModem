@@ -112,28 +112,36 @@ void fast_responsive_geometry() {
     check(actual.y==110&&fallback.y==283,
         "Fast row controls must use the actual page viewport while legacy callers retain regular geometry");
     for(const int width:{min_width,default_width})
-    for(const int height:{fast_min_height,760,fast_default_height,878,879,919,920}) {
+    for(const int height:{fast_min_height,760,fast_default_height,839,840,878,879,919,920,default_height}) {
         const DesktopLayout layout(width,height);
         const auto history=layout[Slot::fast_history];
         const auto plot=layout[Slot::fast_waveform];
         check(history.y+history.h<=plot.y&&plot.y+plot.h<=layout[Slot::fast_snr].y&&
               layout[Slot::fast_status].y+layout[Slot::fast_status].h<=height-104,
             "Compact Fast Console lists, plots, and status must fit without crossing adjacent sections");
+        const auto security=layout[Slot::fast_encryption],key=layout[Slot::fast_key];
+        const auto open=layout[Slot::fast_open_key],generate=layout[Slot::fast_generate_key];
+        const Control list{Kind::list,Field::fast_history,Command::none,Bitmap::none,Page::console,0,"Signals"};
+        const auto history_label=control_content_layout(list,{},history).label;
+        check(security.x==margin&&security.w>=270&&key.w>=500&&open.w>=140&&generate.w>=140&&
+              security.y==key.y&&key.y==open.y&&open.y==generate.y&&
+              security.x+security.w+12==key.x&&key.x+key.w+12==open.x&&
+              open.x+open.w+12==generate.x&&generate.x+generate.w==width-margin&&
+              layout[Slot::fast_qr].y+layout[Slot::fast_qr].h+7<=generate.y&&
+              generate.y+generate.h+3<=history_label.y,
+            "Fast security and key actions must fit above Signals and Files without clipping");
         if(height<920) {
             const auto text=layout[Slot::fast_text],choose=layout[Slot::fast_choose_file];
-            const auto key=layout[Slot::fast_key],list=layout[Slot::fast_history];
             const auto copy=layout[Slot::fast_copy_signal],plot_label=plot.label_above();
-            const auto qr=layout[Slot::fast_qr],generate=layout[Slot::fast_generate_key];
             check(text.h>=64&&choose.y>=text.y+text.h+8&&
-                  choose.y+choose.h+5<=key.y-label_height&&
-                  qr.y+qr.h+7<=generate.y&&layout[Slot::fast_open_key].y==key.y&&
-                  generate.y==key.y&&list.y+list.h+4<=copy.y&&copy.y+copy.h+6<=plot_label.y,
+                  choose.y+choose.h+5<=security.y-label_height&&
+                  history.y+history.h+4<=copy.y&&copy.y+copy.h+6<=plot_label.y,
                 "Compact Fast Console composer, QR, source/key actions, list actions, or plot labels overlap");
         }
         const auto viewport=fast_page_rect(width,height);
         const auto page_bottom=viewport.y+viewport.h;
         const auto detail=layout[Slot::fast_detail];
-        check(detail.y+detail.h<=page_bottom&&
+        check(detail.h>=160&&detail.y+detail.h<=page_bottom&&
               layout[Slot::fast_auth].y+layout[Slot::fast_auth].h<=detail.y,
             "Fast developer details must remain inside the actual page viewport at compact heights");
         check(layout[Slot::fast_waterfall].h>=100&&layout[Slot::fast_constellation_plot].h>=100,
@@ -158,7 +166,7 @@ void fast_responsive_geometry() {
         check(page_bottom+4==device.y-label_height,
             "Fast page clipping must leave a clear gap above persistent audio labels");
     }
-    check(DesktopLayout(default_width,default_height)[Slot::fast_detail]==Rect{16,530,1212,170},
+    check(DesktopLayout(default_width,default_height)[Slot::fast_detail]==Rect{16,580,1212,160},
         "Fast developer geometry at the established regular height changed");
 }
 void document_widths() {

@@ -2,6 +2,7 @@
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/simulation.hpp"
+#include "datapump/resampler.hpp"
 #include "fast/fsk_active_word.hpp"
 #include "fast/fsk_compatibility.hpp"
 #include "fast/fsk_receiver.hpp"
@@ -17,6 +18,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -52,6 +54,7 @@ struct Options {
     std::optional<double> noise_dbm_hz;
     std::optional<double> snr_2500_db;
     double delay_ms=0,doppler_hz=0,selective_slow=0,selective_fast=0;
+    double clock_ppm=0,phase_degrees=0;
     std::uint64_t seed=417;
     bool omit_terminal_control=false;
     enum class Encryption { both,public_only,keyed_only } encryption=Encryption::both;
@@ -65,6 +68,9 @@ Options options(int argc,char** argv) {
         if(arg.starts_with("--mode=")) out.mode=select_mode(value("--mode="));
         else if(arg=="--channel=ssb")out.channel=Channel::ssb;
         else if(arg=="--channel=fm")out.channel=Channel::fm;
+        else if(arg=="--channel=acoustic")out.channel=Channel::acoustic;
+        else if(arg.starts_with("--clock-ppm="))out.clock_ppm=number(value("--clock-ppm="),"clock bound");
+        else if(arg.starts_with("--phase-deg="))out.phase_degrees=number(value("--phase-deg="),"phase diffusion");
         else if(arg=="--omit-terminal-control")out.omit_terminal_control=true;
         else if(arg.starts_with("--sample-rate=")) {
             unsigned rate=0;const auto v=value("--sample-rate=");
@@ -90,7 +96,10 @@ Options options(int argc,char** argv) {
         else if(arg.starts_with("--seed=")) {
             const auto v=value("--seed=");const auto parsed=std::from_chars(v.data(),v.data()+v.size(),out.seed);
             if(parsed.ec!=std::errc{}||parsed.ptr!=v.data()+v.size()) throw Error("Invalid random seed");
-        } else throw Error("Options: --mode=ID|0..1 --channel=ssb|fm --sample-rate=Hz --noise-dbm-hz=dBm/Hz OR --snr-2500-db=dB --encrypted=public|keyed|both --delay-ms=ms --doppler-hz=Hz --selective-slow=fraction --selective-fast=fraction --seed=N --omit-terminal-control (input model: unknown)");
+        } else throw Error("Options: --mode=ID|0..1 --channel=acoustic|ssb|fm --sample-rate=Hz "
+            "--noise-dbm-hz=dBm/Hz OR --snr-2500-db=dB --encrypted=public|keyed|both "
+            "--delay-ms=ms --doppler-hz=Hz --clock-ppm=ppm --phase-deg=degrees/sqrt(s) "
+            "--selective-slow=fraction --selective-fast=fraction --seed=N --omit-terminal-control (input model: unknown)");
     }
     if(out.noise_dbm_hz&&out.snr_2500_db)
         throw Error("Use either --noise-dbm-hz or --snr-2500-db, not both");
@@ -120,6 +129,8 @@ void run(const Options& option,bool encrypted) {
     }
     settings.delay_ms=option.delay_ms;
     settings.doppler_hz=option.doppler_hz;
+    settings.baseband_ppm=option.clock_ppm;
+    settings.baseband_phase_rad_sqrt_s=option.phase_degrees*std::numbers::pi/180.;
     settings.selective_slow_depth=option.selective_slow;
     settings.selective_fast_depth=option.selective_fast;
     if(settings.delay_ms>0||settings.doppler_hz>0) settings.spread_evolution=SpreadEvolution::gaussian;
@@ -230,29 +241,36 @@ void run(const Options& option,bool encrypted) {
     const auto closing_end=active?fsk::symbol_tick(p.sample_rate,
         schedule.total_symbols(intervals)+fsk::active::public_word.size()):transmitted_data;
     const auto quiet=end_silence_samples(p);
-    const auto propagation_allowance=static_cast<std::uint64_t>(std::ceil(
-        settings.delay_ms*.001*settings.margin*p.sample_rate));
+    // Derive the expected extent from the transmitted calendar and the
+    // simulated clock ratio, converter flush and channel support.
+    const auto clock_scale=1.L+channel.report().sample_clock_error_ppm*1.e-6L;
+    const auto converter_padding=clock_scale==1.L?0:static_cast<std::uint64_t>(std::ceil(
+        audio::Resampler(p.sample_rate,p.sample_rate,true).source_lookahead_seconds()*p.sample_rate));
+    const auto observed_end=[&](std::uint64_t input_count) {
+        return static_cast<std::uint64_t>(std::ceil((input_count+converter_padding)/clock_scale))+
+            channel.report().propagation_tail_samples;
+    };
+    const auto waveform_end=observed_end(transmitted);
     // Active binary needs roughly 410 seconds of audio for two private DATA
     // intervals, startup and scored quiet. Keep the other fixtures at 360.
     const auto sample_budget=(active&&encrypted&&p.fsk_tones==2?std::uint64_t{425}:360)*p.sample_rate;
-    check(transmitted+quiet<=sample_budget&&
-          transmitted+quiet+propagation_allowance<=sample_budget,
+    check(waveform_end+quiet<=sample_budget,
           "FSK fixture exceeds its declared audio sample budget");
-    const auto eof_cutoff=closing_end+propagation_allowance+p.sample_rate;
-    const auto marker_cutoff=closing_end+propagation_allowance;
+    const auto marker_cutoff=observed_end(closing_end);
+    const auto eof_cutoff=marker_cutoff+p.sample_rate;
     std::optional<Receiver> eof_receiver;
     std::optional<StreamDecoder> omitted_decoder;
     std::optional<Receiver> omitted_receiver;
     std::uint64_t omitted_quiet_samples=0;
     if(active) {
-        check(quiet>=6ULL*p.sample_rate&&closing_end>transmitted_data&&eof_cutoff<transmitted,
+        check(quiet>=6ULL*p.sample_rate&&closing_end>transmitted_data&&eof_cutoff<waveform_end,
             "Active FSK fixture lacks a closing pilot followed by a physical terminal");
         eof_receiver.emplace(p,ValidatedIntervalSink([&](std::span<const float> soft,bool request) {
             return eof_decoder.push_interval(soft,request);
         }),SymbolObserver{},SymbolObserver{},std::stop_token{},assumptions,std::nullopt,input_model);
     }
     if(option.omit_terminal_control) {
-        check(active&&marker_cutoff<transmitted,"FSK omitted-marker control needs a distinct legal terminal");
+        check(active&&marker_cutoff<waveform_end,"FSK omitted-marker control needs a distinct legal terminal");
         omitted_decoder.emplace(p,key,1U<<20,SourceEncoding::raw);
         omitted_receiver.emplace(p,ValidatedIntervalSink([&](std::span<const float> soft,bool request) {
             return omitted_decoder->push_interval(soft,request);
@@ -336,11 +354,8 @@ void run(const Options& option,bool encrypted) {
     const auto stream_snapshot=decoder.snapshot();
     const auto& stream_report=channel.report();
     const auto quiet_start=stream_report.quiet_start_sample;
-    // This fixture has no sample-clock conversion, so physical reference
-    // bounds derive independently from the waveform and propagation length.
-    const auto waveform_end=transmitted+stream_report.propagation_tail_samples;
     const auto scored_tail_start=waveform_end;
-    check(stream_report.sample_clock_error_ppm==0.&&stream_report.source_samples==transmitted&&
+    check(stream_report.source_samples==transmitted&&
           samples==waveform_end+quiet,"FSK codec fixture lost its independent waveform extent");
     check(quiet_start&&*quiet_start==waveform_end,
           "FSK codec fixture used inconsistent waveform and appended quiet boundaries");
@@ -497,7 +512,8 @@ void run(const Options& option,bool encrypted) {
         <<" physical_complete="<<receiver.progress().physical_complete
         <<" quiet_samples="<<*completion-scored_tail_start
         <<" appended_quiet_samples="<<(quiet_start?samples-*quiet_start:0)<<" total_samples="<<samples
-        <<" delay_ms="<<settings.delay_ms<<" doppler_hz="<<settings.doppler_hz;
+        <<" delay_ms="<<settings.delay_ms<<" doppler_hz="<<settings.doppler_hz
+        <<" actual_clock_ppm="<<report.sample_clock_error_ppm;
     if(settings.noise_dbm_hz&&report.cn0_db_hz) {
         const auto esn0=*report.cn0_db_hz-10*std::log10(p.symbol_rate);
         std::cout<<" noise_reference_dbm_hz="<<*settings.noise_dbm_hz

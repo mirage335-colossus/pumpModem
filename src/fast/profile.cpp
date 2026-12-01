@@ -228,7 +228,7 @@ void validate(const Profile& p) {
         throw Error("Fast capacity LDPC rate must be 1/2, 2/3, 3/4, 7/9, 8/9 or 9/10");
     if(!p.interleave_depth||p.interleave_depth>16)throw Error("Fast LDPC interleave depth must be 1..16");
     if(small_ldpc_frame(p.ldpc_frame_bits)) {
-        if(!p.acoustic_ofdm&&!fsk&&p.constellation!=4)throw Error("Small LDPC single carrier requires QPSK");
+        if(!p.acoustic_ofdm&&!fsk&&p.constellation!=4)throw Error("Small LDPC single carrier requires 4-QAM");
         const auto k=p.code_rate==CodeRate::half?p.ldpc_frame_bits/2:
             p.code_rate==CodeRate::two_thirds?p.ldpc_frame_bits*2/3:p.ldpc_frame_bits*3/4;
         if((k/8)*p.interleave_depth<80)throw Error("Small LDPC cycle cannot hold the fixed bootstrap and source protection");

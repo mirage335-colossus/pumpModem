@@ -27,10 +27,9 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
     case Slot::fast_symbol_rate:case Slot::fast_constellation:case Slot::fast_coding:
     case Slot::fast_depth:case Slot::fast_fec:case Slot::fast_progress:case Slot::fast_rate:
     case Slot::fast_tracking:case Slot::fast_correction:case Slot::fast_auth:case Slot::fast_detail:case Slot::fast_ofdm:
-        c.page=Page::fast_modem;c.developer_only=true;break;
     case Slot::fast_pure_ciphertext:case Slot::fast_line_code:case Slot::fast_differential:
     case Slot::fast_timing_marker:case Slot::fast_frame_marker:case Slot::fast_terminator_marker:case Slot::fast_preamble_marker:
-        c.page=Page::fast_modem;break;
+        c.page=Page::fast_modem;c.developer_only=true;break;
     case Slot::clear:case Slot::fast_airtime:case Slot::fast_device:case Slot::fast_profile:
     case Slot::fast_expected_snr:case Slot::fast_mono:case Slot::fast_volume:case Slot::fast_exclusive:case Slot::fast_diagnostics:
         c.persistent=true;break;
@@ -66,7 +65,7 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::fast_mono,Command::none,"",Slot::fast_mono,"Choose Left mono (default), Right mono, or Stereo. Mono devices use their sole channel."),
         placed(Kind::choice,Field::fast_volume,Command::none,"TX volume",Slot::fast_volume,transmit_volume_help),
         placed(Kind::toggle,Field::fast_exclusive,Command::none,"Exclusive",Slot::fast_exclusive,exclusive_audio_help),
-        placed(Kind::choice,Field::fast_encryption,Command::none,"Security",Slot::fast_encryption,"Private keyfile encrypts and authenticates. AMATEUR zeros sends randomized data without authentication, so files are blocked and only short text can be copied. AMATEUR authentication uses an Ed25519 keyfile without confidentiality."),
+        placed(Kind::choice,Field::fast_encryption,Command::none,"Security",Slot::fast_encryption,"Private keyfile encrypts and authenticates. AMATEUR zeros randomizes public data. Audio cable and Speakers / microphone allow public files and longer clipboard text with Shellcode mode enabled. AMATEUR authentication uses an Ed25519 keyfile."),
         placed(Kind::choice,Field::fast_key,Command::none,"Encryption key entry",Slot::fast_key),
         placed(Kind::action,Field::count,Command::fast_open_key,"Open keyfile…",Slot::fast_open_key),
         placed(Kind::action,Field::count,Command::fast_generate_key,"Generate keyfile…",Slot::fast_generate_key),

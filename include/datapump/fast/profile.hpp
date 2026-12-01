@@ -11,6 +11,9 @@ inline constexpr std::size_t capacity_pilot_symbols=16;
 inline constexpr std::size_t ssb_capacity_pilot_symbols=capacity_pilot_symbols;
 inline constexpr std::size_t ssb_capacity_marker_symbols=256;
 enum class Channel { wire, ssb, fm, acoustic, acoustic_short };
+constexpr bool public_audio_transfer_profile(Channel channel) noexcept {
+    return channel==Channel::wire || channel==Channel::acoustic;
+}
 enum class CodeRate { half, three_quarters, seven_eighths, seven_ninths, eight_ninths, nine_tenths, two_thirds };
 enum class ModulationFamily { qam, fsk };
 enum class LineCode { automatic, arbitrary, efm_plus, efm, eight_b_ten_b, none };

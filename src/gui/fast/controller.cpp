@@ -141,7 +141,12 @@ struct Controller::Impl {
     execution::Task worker;
     std::optional<Loaded> loaded;
     std::optional<std::string> key_progress;
-    struct Pending {C command;std::shared_ptr<const fast::ReceivedFile> file;std::string security_mode;};
+    struct Pending {
+        C command;
+        std::shared_ptr<const fast::ReceivedFile> file;
+        std::string security_mode;
+        bool revoked=false;
+    };
     std::map<std::uint64_t,Pending> pending;
     std::vector<ui::ServiceRequest> services;
     std::vector<ui::ServiceCompletion> service_completions;
@@ -186,7 +191,7 @@ struct Controller::Impl {
         }
         f(F::fast_profile).options={{"wire","Audio cable · QAM / LDPC"},{"ssb","IC-7100 SSB · 2.4 kHz"},{"fm","IC-7100 FM · voice band"},{"acoustic","Speakers / microphone"},{"acoustic-short","Speakers / mic · short"}};
         f(F::fast_profile).selected="acoustic-short";
-        f(F::fast_constellation).options={{"4","QPSK (4 points)"},{"16","16-QAM"},{"64","64-QAM"},{"256","256-QAM"}};
+        f(F::fast_constellation).options={{"4","4-QAM"},{"16","16-QAM"},{"64","64-QAM"},{"256","256-QAM"}};
         f(F::fast_coding).options={{"half","LDPC 1/2"},{"two-thirds","LDPC 2/3"},{"three-quarters","LDPC 3/4"}};
         f(F::fast_depth).options={{"1","1 LDPC block"},{"2","2 LDPC blocks"},{"4","4 LDPC blocks"},{"8","8 LDPC blocks"},{"16","16 LDPC blocks"}};
         f(F::fast_fec).options={{"sparse","Interleaved Reed–Solomon"}};
@@ -274,7 +279,7 @@ struct Controller::Impl {
             if(settings.profile.ldpc_frame_bits!=64800&&settings.profile.channel!=fast::Channel::ssb)
                 f(F::fast_coding).options.resize(3);
             if(fast::small_ldpc_frame(settings.profile.ldpc_frame_bits)&&!settings.profile.acoustic_ofdm)
-                f(F::fast_constellation).options={{"4","QPSK (4 points)"}};
+                f(F::fast_constellation).options={{"4","4-QAM"}};
             f(F::fast_depth).options={{"1","1 LDPC block"},{"2","2 LDPC blocks"},{"4","4 LDPC blocks"},{"8","8 LDPC blocks"},{"16","16 LDPC blocks"}};
             if(settings.profile.channel==fast::Channel::acoustic_short) {
                 f(F::fast_depth).options.clear();
@@ -472,9 +477,11 @@ struct Controller::Impl {
             const auto current=session.poll();
             return pending_start==C::fast_transmit||(current.active&&current.transmitting&&!stopping_loopback);
         }
-        case C::fast_save:return bool(selected_file())&&selected_file()->authenticated()&&!key_loading;
+        case C::fast_save: {
+            const auto file=selected_file();return file&&file->save_allowed(shellcode_mode)&&!key_loading;
+        }
         case C::fast_copy_signal:case C::fast_paste_signal: {
-            const auto file=selected_signal();return file&&!file->is_attachment()&&file->clipboard_allowed()&&
+            const auto file=selected_signal();return file&&file->clipboard_allowed(command==C::fast_copy_signal&&shellcode_mode)&&
                 (command!=C::fast_paste_signal||edit);
         }
         case C::fast_clear_received:case C::fast_toggle_qr_expanded:return true;
@@ -482,7 +489,8 @@ struct Controller::Impl {
         case C::fast_transmit:return edit&&key_ready()&&receiver_ready()&&simulation_validation_error.empty()&&
             (f(F::fast_encryption).selected!="amateur_auth"||
                 (settings.amateur_key&&settings.amateur_key->can_sign()))&&
-            (f(F::fast_source).selected=="text"||f(F::fast_encryption).selected!="amateur_zeros")&&
+            (f(F::fast_source).selected=="text"||f(F::fast_encryption).selected!="amateur_zeros"||
+                (shellcode_mode&&fast::public_audio_transfer_profile(settings.profile.channel)))&&
             !f(f(F::fast_source).selected=="text"?F::fast_text:F::fast_file).text.empty();
         case C::fast_listen:return live_audio_mode()&&edit&&key_ready()&&receiver_ready()&&
             pending_start==C::none&&!session.active();
@@ -506,7 +514,9 @@ struct Controller::Impl {
         for(const auto& entry:history) {
             const auto& capture=entry.snapshot;
             auto label=(capture.simulated?std::string("SIMULATED · "):std::string())+
-                transfer_stage(capture)+" · "+std::to_string(capture.source_bytes)+" bytes";
+                transfer_stage(capture);
+            if(!capture.loopback_test||capture.complete)
+                label+=" · "+std::to_string(capture.source_bytes)+" bytes";
             if(capture.active&&!capture.transmitting)label+=" · "+std::to_string(capture.intervals)+" intervals";
             if(!capture.active&&!capture.complete&&!capture.cancelled&&!capture.error.empty()) {
                 // Automatic relistening replaces the status field. Keep the
@@ -535,16 +545,18 @@ struct Controller::Impl {
     }
     void record_snapshot() {
         if(snapshot.loopback_test) {
-            // Session exposes the decoded file only after exact-source
-            // comparison. A failed or still-running test has no received row.
-            if(snapshot.active||!snapshot.physical_complete||!snapshot.complete||!snapshot.file)return;
+            // Only terminal outcomes get a row. Incomplete tests may have no
+            // acquisition at all, but still explain why no source is available.
+            if(snapshot.active||snapshot.cancelled)return;
+            if(snapshot.complete&&(!snapshot.physical_complete||!snapshot.file))return;
         } else {
             // Session clears its active TX flag on teardown; keep local
             // direction through that terminal update.
             if((current_transmitting||snapshot.transmitting||(snapshot.diagnostics&&snapshot.diagnostics->transmitting))&&
                !snapshot.simulated)return;
         }
-        const bool observed=snapshot.intervals||(snapshot.diagnostics&&snapshot.diagnostics->acquired);
+        const bool observed=snapshot.loopback_test||snapshot.intervals||
+            (snapshot.diagnostics&&snapshot.diagnostics->acquired);
         if(current_history.empty()&&!observed&&!snapshot.file)return;
         if(current_history.empty()) {
             current_history=std::to_string(++history_id);history.push_back({current_history,{}});
@@ -553,7 +565,11 @@ struct Controller::Impl {
         const auto found=std::find_if(history.begin(),history.end(),[&](const auto& entry){return entry.id==current_history;});
         if(found==history.end())return;
         found->snapshot=snapshot;
-        if(snapshot.file) {
+        if(snapshot.loopback_test&&!snapshot.complete) {
+            found->snapshot.file.reset();
+            f(F::fast_files).selected.clear();
+        }
+        if(found->snapshot.file) {
             if(snapshot.file->is_attachment())f(F::fast_files).selected=current_history;
             f(F::fast_history).selected=current_history;
         }
@@ -589,7 +605,7 @@ struct Controller::Impl {
             fast::validate_fast_expected_snr(settings.profile,*settings.expected_snr_db);
         fast::validate_receiver_assumptions(settings.profile,
             settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
-        auto effective=settings;effective.device=f(F::fast_device).selected;
+        auto effective=settings;effective.device=f(F::fast_device).selected;effective.shellcode_mode=shellcode_mode;
         effective.simulation=include_simulation?std::optional<fast::SimulationSettings>(simulation_settings):std::nullopt;
         if(effective.simulation&&!simulation_validation_error.empty())throw Error(simulation_validation_error);
         if(f(F::fast_encryption).selected!="private")effective.key.reset();
@@ -926,8 +942,10 @@ struct Controller::Impl {
                 "preflights the XZ source and tail with source-derived audio and elapsed-time limits up to 1200 s.":
                 "source-derived audio and elapsed-time limits up to 1200 s, including preparation and receiver guards.";
         }
-        f(F::fast_detail).text+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+" bits · Expected modem payload: "+
-            expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).selected=="private"));
+        const auto expected_payload=expected_modem_rate_label(
+            expected_modem_bitrate(p,f(F::fast_encryption).selected=="private"));
+        f(F::fast_detail).text+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+
+            " bits · Expected modem payload: "+expected_payload;
         const bool active_loopback=snapshot.active&&snapshot.loopback_test;
         const auto loopback_stage=stopping_loopback?"Stopping loopback test":
             snapshot.loopback_stage.empty()?"Loopback test":snapshot.loopback_stage;
@@ -968,18 +986,16 @@ struct Controller::Impl {
         if(snapshot.estimated_seconds>0&&!snapshot.loopback_test)
             f(F::fast_progress).text+=" · "+number(snapshot.transmit_fraction*100,1)+"% · "+number(snapshot.estimated_seconds)+" s estimated total";
         const auto bandwidth=fast::occupied_bandwidth_hz(p);
-        f(F::fast_diagnostics).text="Expected "+
-            expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).selected=="private"))+" · Shannon–Hartley ";
-        if(f(F::fast_expected_snr).selected=="manual"&&!settings.expected_snr_db)f(F::fast_diagnostics).text+="—";
-        else {
-            const auto snr=f(F::fast_expected_snr).selected=="manual"?
-                *settings.expected_snr_db:std::stod(f(F::fast_expected_snr).selected);
-            const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
-            const auto limit=reference*std::log2(1+std::pow(10.,snr/10.));
-            f(F::fast_diagnostics).text+=number(limit/1000,2)+" kbit/s"+
-                (f(F::fast_expected_snr).selected=="manual"?" · retained "+number(snr,0)+" dB SNR":"");
-        }
-        f(F::fast_diagnostics).text+=" · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · BW "+number(bandwidth,0)+" Hz";
+        const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
+        const auto reference_snr=settings.expected_snr_db.value_or(fast::default_expected_snr(p.channel));
+        const auto capacity=expected_modem_rate_label(fast::shannon_capacity_bps(p,reference_snr));
+        const bool manual_snr=f(F::fast_expected_snr).selected=="manual";
+        f(F::fast_diagnostics).text="Expected "+expected_payload+" · Shannon–Hartley "+capacity;
+        if(!settings.expected_snr_db)
+            f(F::fast_diagnostics).text+=" · "+number(reference_snr,0)+" dB profile example";
+        else if(manual_snr)
+            f(F::fast_diagnostics).text+=" · retained "+number(reference_snr,0)+" dB SNR";
+        f(F::fast_diagnostics).text+=" · BW "+number(bandwidth,0)+" Hz";
         const auto now=fast::Telemetry::Clock::now();
         const auto& input=snapshot.diagnostics;
         if(const auto measured=loopback_signal_snr(snapshot,now)) {
@@ -990,29 +1006,24 @@ struct Controller::Impl {
             f(F::fast_snr).text="Input RMS "+number(20*std::log10(std::max(1e-6,static_cast<double>(input->waveform_rms))))+" dBFS";
             if(!input->acquired)f(F::fast_snr).text+=" · No Fast signal acquired";
         } else f(F::fast_snr).text="Receive level —";
-        if(f(F::fast_expected_snr).selected=="manual") {
+        f(F::fast_detail).text+="\nShannon–Hartley ideal · "+capacity+" over "+number(bandwidth,1)+" Hz occupied · "+
+            number(reference_snr,0)+" dB over the "+number(reference,0)+" Hz reference band"+
+            (settings.expected_snr_db?" (expected SNR).":" (profile example).");
+        f(F::fast_detail).text+="\nAssumes flat noise and equal received signal power.";
+        if(manual_snr) {
             if(settings.expected_snr_db) {
-                const auto snr=*settings.expected_snr_db;
-                const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
-                f(F::fast_detail).text+="\nManual waveform · retained "+number(snr,0)+
+                f(F::fast_detail).text+="\nManual waveform · retained "+number(reference_snr,0)+
                     " dB expected SNR over "+number(reference,0)+" Hz reference bandwidth for admission.";
                 f(F::fast_detail).text+="\nThe retained SNR is an assumption, not a measurement; it no longer selects the waveform.";
-                f(F::fast_detail).text+="\nShannon-Hartley ideal in reference band: "+
-                    number(reference*std::log2(1+std::pow(10.,snr/10.))/1000,3)+" kbit/s.";
             } else {
-                f(F::fast_detail).text+="\nManual settings · occupied bandwidth "+number(bandwidth,1)+" Hz · no expected-SNR target.";
-                f(F::fast_detail).text+="\nShannon-Hartley: C = B log2(1 + S/N). Manual settings have no measured or guaranteed SNR margin.";
+                f(F::fast_detail).text+="\nManual settings · no expected-SNR target.";
             }
             f(F::fast_detail).text+="\nBoth peers must match profile, modulation, symbol rate, coding and encryption.";
         } else {
-            const auto snr=std::stod(f(F::fast_expected_snr).selected);
-            const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
             f(F::fast_detail).text+="\nAuto preset · "+
-                number(snr,0)+" dB SNR (assumed) over "+number(reference,0)+
+                number(reference_snr,0)+" dB SNR (assumed) over "+number(reference,0)+
                 " Hz reference bandwidth · occupied "+number(bandwidth,1)+" Hz";
             f(F::fast_detail).text+="\nAuto uses the entered SNR. Match waveform settings at both ends.";
-            const auto capacity=reference*std::log2(1+std::pow(10.,snr/10.));
-            f(F::fast_detail).text+="\nShannon-Hartley ideal in reference band: "+number(capacity/1000,3)+" kbit/s.";
             f(F::fast_detail).text+="\nEstimated rate is not measured throughput or receiver qualification. Actual reliability requires link testing.";
         }
         f(F::fast_tracking).text=snapshot.intervals&&(!snapshot.transmitting||snapshot.simulated||snapshot.loopback_test)?
@@ -1052,6 +1063,7 @@ struct Controller::Impl {
             monitor=std::move(pending_monitor_settings);pending_monitor_settings.reset();
             if(!monitor)throw Error("Fast receive start has no validated settings");
         }
+        if(loopback&&!shellcode_mode)loopback->settings.shellcode_mode=false;
         const auto* captured=loopback?&loopback->settings:monitor?&*monitor:nullptr;
         configure_session(captured);plots.reset();current_history.clear();current_transmitting=command==C::fast_transmit;
         stopping_loopback=false;
@@ -1070,7 +1082,8 @@ struct Controller::Impl {
     }
     void request(C command,ui::ServiceKind kind,std::string title,std::string value={}) {
         const auto id=++service_id;
-        pending.emplace(id,Pending{command,command==C::fast_save?selected_file():nullptr,f(F::fast_encryption).selected});
+        auto file=command==C::fast_save?selected_file():command==C::fast_copy_signal?selected_signal():nullptr;
+        pending.emplace(id,Pending{command,std::move(file),f(F::fast_encryption).selected});
         services.push_back({id,kind,std::move(title),std::move(value)});
     }
     void show_key_path(const std::filesystem::path& path,const std::string& warning,const std::string& suffix={}) {
@@ -1275,14 +1288,26 @@ void Controller::set_shellcode_mode(bool enabled) {
     auto& p=*impl_;if(p.shellcode_mode==enabled)return;
     p.shellcode_mode=enabled;
     if(!enabled) {
+        for(auto& [id,request]:p.pending)
+            if(request.command==C::fast_save&&request.file&&!request.file->save_allowed())
+                request.revoked=true;
         if(p.received_draft) {
             ++p.f(F::fast_text).text_history_revision;
             p.f(F::fast_text).text=received_text(p.f(F::fast_text).text);
             ++p.f(F::fast_text).text_cursor_end_revision;p.estimate_key.clear();
         }
+        std::erase_if(p.services,[&](const auto& request) {
+            if(request.kind!=ui::ServiceKind::clipboard)return false;
+            const auto pending=p.pending.find(request.id);
+            if(pending==p.pending.end()||!pending->second.file||pending->second.file->clipboard_allowed())return false;
+            p.pending.erase(pending);
+            return true;
+        });
         for(auto& request:p.services)if(request.kind==ui::ServiceKind::clipboard)
             request.value=received_text(request.value);
     }
+    if(fast::public_audio_transfer_profile(p.settings.profile.channel)||
+        (!enabled&&fast::public_audio_transfer_profile(p.receiving_profile.channel)))p.settings_changed();
     p.refresh_history();++p.revision;p.refresh();
 }
 void Controller::close() {auto& p=*impl_;if(p.closing)return;p.closing=true;p.discard_pending_start();p.worker.request_stop();p.loopback_worker.request_stop();p.session.close();p.pending_generated.reset();p.pending.clear();p.services.clear();p.refresh();}
@@ -1614,10 +1639,13 @@ void Controller::complete_service(ui::ServiceResult result) {
             p.f(F::fast_file).text=std::move(result.value);p.f(F::fast_source).selected="file";p.inspect_file();break;
         case C::fast_copy_signal:p.status_message="Received text copied to the clipboard.";break;
         case C::fast_save:if(pending.file) {
+            if(pending.revoked||p.key_loading||!pending.file->save_allowed(p.shellcode_mode))
+                throw Error("Fast received file is unavailable for saving under the current settings");
             p.key_loading=true;p.status_message="Saving complete received bytes…";
-            p.worker=execution::Task([&p,file=pending.file,path=path_from_text(result.value),completion_id=result.track_completion?result.id:0] {
+            p.worker=execution::Task([&p,file=pending.file,path=path_from_text(result.value),
+                shellcode_mode=p.shellcode_mode,completion_id=result.track_completion?result.id:0] {
                 Impl::Loaded saved;saved.saved=true;saved.completion_id=completion_id;
-                try {file->save(path);}catch(const std::exception& e) {saved.error=e.what();}
+                try {file->save(path,shellcode_mode);}catch(const std::exception& e) {saved.error=e.what();}
                 std::lock_guard lock(p.mutex);p.loaded=std::move(saved);
             });
         }break;

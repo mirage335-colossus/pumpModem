@@ -90,8 +90,10 @@ explicit anchor and numeric noise density.
 See [current architecture](robust-current.md) and
 [current validation](validation.md#native-gui-integration).
 
-Fast Modem opens to **Console**. The **Sim / live** page remains developer-only.
-**Modem details** is available in ordinary use. Sim / live offers
+Fast Modem opens to **Console**. **Sim / live** and **Modem details** are
+available in Developer mode. Turning Developer mode off returns an active
+Developer page to Console. Security and keyfile controls stay on Console.
+Sim / live offers
 **Live audio** (the default), **Simulation**, and **Live loopback test**.
 The **OFDM** choice in Modem details offers **Auto** and **Force Disable**.
 The details show which waveform Auto resolved. Force Disable excludes OFDM
@@ -102,10 +104,14 @@ profiles.
 Fast security offers private keyfile encryption, **AMATEUR zeros**, and
 **AMATEUR authentication**. AMATEUR authentication loads a locally trusted
 verification keyfile or a signing keyfile for transmission. The generated
-signing seed and public verification key are separate files. Fast file sends
-require either private-key encryption or a signing key. Received files can be
-saved only after private authentication or a valid AMATEUR signature.
-Unauthenticated text can be copied externally only up to 128 original bytes.
+signing seed and public verification key are separate files. By default, Fast
+file transfer and saving require authentication, and unauthenticated clipboard
+exports are limited to 128 original bytes. **Shellcode mode** allows public
+attachments and copying larger received text when the transfer used **Audio
+cable** or **Speakers / microphone**. Enable it before receiving an attachment.
+The profile is recorded with the result, and disabling Shellcode revokes pending
+public saves and clipboard requests. **Speakers / mic · short** uses the
+default export limits.
 Public Robust raw-bit copying applies the same limit to the emitted ASCII
 bit string.
 
@@ -211,8 +217,9 @@ remain incomplete. A verified result is added once to the ordinary Signals or
 Files list with **LOOPBACK TEST** provenance. It uses the shared restricted text
 view and copy/paste behavior; completed attachments remain available only by an
 explicit Save action. Public mode checks integrity but does not authenticate a
-sender. Encrypted mode requires successful authentication. Failed, cancelled or
-mismatched tests do not publish a completed result.
+sender. Encrypted mode requires successful authentication. A launched incomplete
+test adds a Signals diagnostic row even if acquisition fails. The row shows the
+failure reason and exposes no source actions. Cancellation uses the status field.
 
 When Fast is selected, **Live loopback test** also runs the normal receive-only
 session while idle. The bounded duplex test takes over only after that session

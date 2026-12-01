@@ -62,10 +62,11 @@ admission. The active catalog is `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`: both run at 31.25 symbols/s, with 31.25 Hz
 and 62.5 Hz tone spacing, respectively. The waveform holds constant analytic
 power through active training, DATA and adjacent tone changes. All FSK profiles
-verify a legal-tone terminal followed by scored quiet. SSB/FM use per-symbol
-tone apertures for bounded RF motion. The tone plots show the observed tone
-centers. Auto checks the supported tracked SSB
-QPSK points first, then ordinary four-tone FSK and finally two-tone FSK. It
+verify a legal-tone terminal followed by scored quiet. SSB, FM and either
+speaker/microphone profile with nonzero Doppler use per-symbol tone apertures
+within 2 ms differential delay and 1 Hz diffuse Doppler after margin. The tone
+plots show the observed tone centers. Auto checks the supported tracked QAM
+points first, then ordinary four-tone FSK and finally two-tone FSK. It
 can choose only a candidate passing spread, finite-window, bounded-work and
 known-signal checks; otherwise it rejects the configuration.
 

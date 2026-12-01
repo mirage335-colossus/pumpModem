@@ -258,7 +258,8 @@ void public_entry_points_reject_before_io(std::span<const RejectionCase> qam_eff
             session.configure(clean);
             for (const auto& effect : effects) {
                 ChannelAssumptions declaration;
-                SimulationSettings injected;
+                const SimulationSettings no_noise{.noise_dbm_hz=std::nullopt};
+                auto injected=no_noise;
                 effect.declare(declaration);
                 effect.inject(injected);
                 for (unsigned variant = 0; variant < 4; ++variant) {
@@ -269,7 +270,7 @@ void public_entry_points_reject_before_io(std::span<const RejectionCase> qam_eff
                         break;
                     case 1: // A clean simulator must not hide an invalid declaration.
                         settings.receiver_assumptions = declaration;
-                        settings.simulation = SimulationSettings{};
+                        settings.simulation = no_noise;
                         break;
                     case 2: // Invalid injection without a receiver declaration.
                         settings.simulation = injected;
@@ -533,7 +534,7 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
 }
 
 void acoustic_fsk_receiver_admission() {
-    constexpr auto reason="no qualified receiver for independently moving diffuse paths";
+    constexpr auto reason="2 ms differential delay and 1 Hz diffuse Doppler width after margin";
     for(const auto channel:{Channel::acoustic,Channel::acoustic_short})for(const auto& mode:fsk_modes()) {
         auto profile=capacity_profile(channel);
         apply_fsk_mode(profile,mode.id);
@@ -546,19 +547,28 @@ void acoustic_fsk_receiver_admission() {
         auto moving=stationary;
         moving.delay_ms=1.;
         moving.doppler_hz=.5;
-        rejects_with([&]{validate_receiver_assumptions(profile,moving);},reason,
-            "The stationary acoustic FSK receiver admitted an unqualified moving diffuse path");
-        SimulationSettings injected;
-        injected.delay_ms=moving.delay_ms;
-        injected.doppler_hz=moving.doppler_hz;
-        rejects_with([&]{validate(profile,injected);},reason,
-            "Moving diffuse simulation bypassed the acoustic FSK preflight");
+        validate_receiver_assumptions(profile,moving);
+        validate(profile,SimulationSettings{.delay_ms=2.,.doppler_hz=1.});
 
-        std::optional<SnrPreset> automatic;
-        try {automatic=resolve_snr_preset(channel,13.,moving);}
-        catch(const Error&) {}
-        require(!automatic||automatic->profile.modulation!=ModulationFamily::fsk,
-            "Auto advertised unqualified active acoustic FSK for a moving diffuse path");
+        auto corner=moving;
+        corner.delay_ms=2.;
+        corner.doppler_hz=1.;
+        validate_receiver_assumptions(profile,corner);
+        const auto automatic=resolve_snr_preset(channel,22.,corner);
+        require(automatic.profile.modulation==ModulationFamily::fsk,
+            "Auto did not select a supported FSK waveform beyond the moving-acoustic QAM envelope");
+
+        auto with_margin=moving;
+        with_margin.baseband_phase_rad_sqrt_s=.2*std::numbers::pi/180.;
+        with_margin.margin=2.;
+        validate_receiver_assumptions(profile,with_margin);
+        with_margin.margin=2.01;
+        rejects_with([&]{validate_receiver_assumptions(profile,with_margin);},reason,
+            "Moving acoustic FSK ignored the selected search margin");
+        for(const auto& settings:{SimulationSettings{.delay_ms=2.01,.doppler_hz=1.},
+                                  SimulationSettings{.delay_ms=2.,.doppler_hz=1.01}})
+            rejects_with([&]{validate(profile,settings);},reason,
+                "Moving diffuse simulation bypassed an individual acoustic FSK spread limit");
 
         auto excess_phase=stationary;
         excess_phase.baseband_phase_rad_sqrt_s=100.;

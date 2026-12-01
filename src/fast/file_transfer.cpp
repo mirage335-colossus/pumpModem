@@ -149,7 +149,8 @@ Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std
 }
 Snapshot transmit_wave(const Settings& s,const std::filesystem::path& source,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
     check_settings(s);
-    if(!s.key&&!s.amateur_key)throw Error("Fast file transfer requires encryption or an AMATEUR signing keyfile");
+    if(!s.key&&!s.amateur_key&&!s.permits_public_attachments())
+        throw Error("Fast file transfer requires authentication or Shellcode mode on a local audio profile");
     if(s.amateur_key&&!s.amateur_key->can_sign())throw Error("Fast file transmission requires the signing half of the selected AMATEUR keyfile");
     if(!std::filesystem::is_regular_file(source))throw Error("Fast source must be a readable regular file");
     if(std::filesystem::file_size(source)>s.quota_bytes)throw Error("Fast source exceeds local quota");
@@ -159,9 +160,9 @@ Snapshot transmit_text_wave(const Settings& s,const std::string& text,const std:
     check_settings(s);
     if(s.amateur_key&&!s.amateur_key->can_sign())throw Error("Fast transmission requires the signing half of the selected AMATEUR keyfile");
     if(text.size()>text_byte_limit||text.size()>s.quota_bytes)throw Error("Fast text exceeds the local 32768-byte limit");
-    if(!s.key&&!s.amateur_key&&
+    if(!s.key&&!s.amateur_key&&!s.permits_public_attachments()&&
        attachment::inspect({reinterpret_cast<const std::uint8_t*>(text.data()),text.size()}).prefix_bytes)
-        throw Error("Fast attachment text requires encryption or an AMATEUR signing keyfile");
+        throw Error("Fast attachment text requires authentication or Shellcode mode on a local audio profile");
     return transmit_source_wave(s,prepare_xz_source(byte_source(Bytes(text.begin(),text.end())),s.quota_bytes,stop),wave,std::move(progress),stop);
 }
 Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
@@ -177,7 +178,7 @@ Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave
     if(s.profile.modulation!=ModulationFamily::fsk)s.profile.sample_rate=input.rate;
     check_settings(s);
     if(s.simulation&&!s.receiver_assumptions)s.receiver_assumptions=channel_assumptions(*s.simulation);
-    StreamDecoder codec(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key);
+    StreamDecoder codec(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
     Receiver modem(s.profile,[&](std::span<const float> bits,bool feedback){
         return codec.push_interval(bits,feedback);},{},{},stop,s.receiver_assumptions);
     Snapshot result;result.listening=true;result.encrypted=s.key.has_value();std::array<float,4096> block{};std::uint64_t samples=0;

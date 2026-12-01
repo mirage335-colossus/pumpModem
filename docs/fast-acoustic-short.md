@@ -21,8 +21,8 @@ equivalent to 11.37 and 17.37 dB in 17.5 kHz. The Expected SNR choices
 extend to +30 dB. The ordinary clean-channel presets retain their
 existing modem geometry. [Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 
-Stationary delay spread outside the tracked QAM envelope can use
-31.25-baud FSK subject to its own delay and oscillator bounds. Current
+Spread outside the tracked QAM envelope can use 31.25-baud FSK subject
+to its own delay, Doppler and oscillator bounds. Current
 OFDM requires zero spread. Injected effects pass the same preflight
 constraints as receiver declarations.
 
@@ -42,9 +42,10 @@ separate sequence of legal tone runs identify the endpoint. The receiver
 then observes six seconds of scored quiet.
 [Current waveform](fast-mode.md#current-bounded-operating-policy).
 The acoustic FSK options admit stationary delay spread shorter than
-one symbol within the exercised oscillator phase envelope. A declared
-nonzero diffuse Doppler width disables both until the receiver qualifies
-independently moving paths.
+one symbol within the exercised oscillator phase envelope. For nonzero
+diffuse Doppler, short independent tone measurements support up to 2 ms
+differential delay and 1 Hz diffuse Doppler width after margin.
+[Moving-acoustic FSK validation](validation.md#fast-fsk-with-bounded-acoustic-path-motion).
 The catalog reflects processing cost and coherent-SNR
 tradeoffs of the other geometries. The shared finite-window calculation and
 native FSK receiver are implemented. Historical tests passed clean
@@ -218,6 +219,12 @@ error-rate measurements, alternatives and rejected candidates.
 The single-carrier default sends a legal 64-symbol frame marker every fixed
 interval and 16-symbol timing words every 32 DATA symbols. Its bounded
 startup and held-out marker observations support acquisition and tracking.
+The single-carrier transmitter uses one shaped symbol clock for startup,
+markers, pilots, DATA and the terminal. Ordinary acoustic reception freezes
+the DATA feedforward filter before testing the terminal so a static room
+response is corrected there as well. The held-out half of the terminal still
+verifies the fit independently of the following physical quiet.
+[Physical and replay checks](validation.md#fast-short-acoustic-physical-loopback).
 OFDM
 retains independent training verification and tracking pilots. The short OFDM cyclic prefix is
 10.67 ms, compared with the existing acoustic profile's 85.33 ms.

@@ -11,7 +11,6 @@
 #include "fast/receive_pcm_queue.hpp"
 #include "fast/ssb_receiver.hpp"
 #include "fast/fsk_receiver.hpp"
-#include "fast/fsk_compatibility.hpp"
 #include "fast/fsk_schedule.hpp"
 
 #include <algorithm>
@@ -546,7 +545,7 @@ struct Probe {
             auto event=decoder.push_interval(soft,feedback||check_bootstrap);
             if(feedback && event)last_validated_feedback=event->wire_ordinal;
             if(check_bootstrap) {
-                const auto validation=options.encryption?CapacityCycleValidation::authenticated:CapacityCycleValidation::checksummed;
+                const auto validation=options.encryption?CapacityCycleValidation::bootstrap_credential_verified:CapacityCycleValidation::checksummed;
                 bootstrap_checked=true;
                 bootstrap_validated=event && event->wire_ordinal==0 && event->validation==validation;
                 if(!bootstrap_passed() || options.bootstrap_only)receiver_stop.request_stop();
@@ -632,54 +631,18 @@ void write_fsk_acquisition_json(const Receiver& receiver) {
     std::cout<<",\"fsk_acquisition\":";
     const auto* native=datapump::fast::detail::ReceiverDiagnostics::fsk(receiver);
     if(!native){std::cout<<"null";return;}
-    const auto& a=native->acquisition_timing_progress();
-    std::cout<<"{\"coarse_candidates\":"<<a.coarse_candidates<<",\"coarse_origins\":"<<a.coarse_origins
-        <<",\"frequency_cells\":"<<a.frequency_cells<<",\"frequency_hypotheses\":"<<a.frequency_hypotheses
-        <<",\"tone_bin_pair_evaluations\":"<<a.tone_bin_pair_evaluations
-        <<",\"initial_reference_work_units\":"<<a.initial_reference_work_units
-        <<",\"initial_reference_work_limit\":"<<datapump::fast::detail::fsk_initial_work_limit
-        <<",\"work_reference_sample_rate\":"<<datapump::fast::detail::fsk_initial_work_reference_rate
-        <<",\"plan_constructions\":"<<a.plan_constructions<<",\"bank_constructions\":"<<a.bank_constructions
-        <<",\"evaluated_pairs\":"<<a.evaluated_pairs
-        <<",\"origins_at_selected_frequency\":"<<a.evaluated_origins
-        <<",\"union_first_origin\":"<<a.union_first_origin<<",\"union_last_origin\":"<<a.union_last_origin
-        <<",\"selected_origin\":"<<a.selected_origin<<",\"selected_frequency_hz\":"<<a.selected_frequency_hz
-        <<",\"pattern_calls\":"<<a.pattern_calls<<",\"projected_windows\":"<<a.projected_windows
-        <<",\"projected_tones\":"<<a.projected_tones<<",\"projection_sample_products\":"<<a.projection_sample_products
-        <<",\"prefix_blocks\":"<<a.prefix_blocks<<",\"prefix_frequency_jobs\":"<<a.prefix_frequency_jobs
-        <<",\"prefix_unique_queries\":"<<a.prefix_unique_queries<<",\"prefix_endpoint_max\":"<<a.prefix_endpoint_max
-        <<",\"prefix_sample_products\":"<<a.prefix_sample_products<<",\"prefix_edge_products\":"<<a.prefix_edge_products
-        <<",\"prefix_raw_products\":"<<a.prefix_raw_products
-        <<",\"central_positive_but_numerically_unqualified_pairs\":"<<a.numerical_ambiguous_pairs
-        <<",\"maximum_energy_error\":"<<a.maximum_energy_error
-        <<",\"winner_score_lower\":"<<a.winner_score_lower<<",\"winner_score_upper\":"<<a.winner_score_upper
-        <<",\"competing_score_upper\":"<<a.competing_score_upper
-        <<",\"winner_numerically_separated\":"<<a.winner_numerically_separated
-        <<",\"winner_interval_scope\":\"qualified_pairs_only\""
-        <<",\"plan_preparation_wall_seconds\":"<<a.plan_preparation_wall_seconds
-        <<",\"candidate_scoring_wall_seconds\":"<<a.candidate_scoring_wall_seconds
-        <<",\"post_selection_wall_seconds\":"<<a.post_selection_wall_seconds
-        <<",\"work_scope\":\"last_completed_fine_neighborhood_excludes_spectral_and_earlier_neighborhoods\""
-        <<",\"projection_sample_unit\":\"logical_direct_equivalent_sinusoid_sample_pair_iterations_not_FLOPs\""
-        <<",\"numeric_policy\":\"same_central_gates_outward_positive_qualification_central_order_no_rescan_or_bitwise_argmax_claim\""
-        <<",\"timing_scope\":\"preparation_includes_Gram_factorization_scoring_includes_correlations_and_Gram_quadratics\""
+    const auto q=native->quiet_progress();
+    std::cout<<"{\"timing_publications\":"<<q.timing_qualified_publications
+        <<",\"pilot_attempts\":"<<q.groups<<",\"positive_pilots\":"<<q.sync_present
+        <<",\"erased_data_groups\":"<<q.erased_data_groups
+        <<",\"timing_width_max_input_samples\":"<<q.timing_width_max
+        <<",\"timing_origin_input_tick\":"<<native->timing_origin_input_tick()
         <<",\"worker_budget\":"<<native->worker_budget()<<",\"started_helpers\":"<<native->started_helpers()
         <<",\"receiver_peak_workspace_bytes\":"<<receiver.workspace_bytes()<<'}';
-    const auto q=native->quiet_progress();
     std::cout<<",\"fsk_quiet\":{\"received_tick\":"<<q.received_tick
-        <<",\"next_required_tick\":"<<q.next_required_tick
-        <<",\"last_verified_sync_tick\":"<<q.last_verified_sync_tick
-        <<",\"quiet_eligible_tick\":"<<q.quiet_eligible_tick
         <<",\"longest_ledger_ticks\":"<<q.longest_ledger_ticks
         <<",\"ledger_ticks\":"<<q.ledger_ticks
-        <<",\"timing_qualified\":"<<q.timing_reference_qualified
-        <<",\"timing_conflicts\":"<<q.timing_conflicts
-        <<",\"stale_timing_groups\":"<<q.stale_timing
-        <<",\"off_departures\":"<<q.off_departures
-        <<",\"body_vetoes\":"<<q.body_vetoes
-        <<",\"ratio_vetoes\":"<<q.ratio_vetoes
-        <<",\"raw_vetoes\":"<<q.raw_vetoes
-        <<",\"accepted_episodes\":"<<q.accepted_episodes<<'}';
+        <<",\"active_terminal_margin\":"<<q.active_terminal_margin<<'}';
 }
 
 struct RetainedCapture {

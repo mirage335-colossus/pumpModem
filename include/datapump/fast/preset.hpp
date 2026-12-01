@@ -23,6 +23,9 @@ enum class OfdmPolicy { automatic, disabled };
 
 SnrReferenceBand expected_snr_reference_band(Channel channel);
 double default_expected_snr(Channel channel);
+// Ideal white-noise capacity over the occupied bandwidth, assuming the same
+// received signal power and flat noise density as in the reference band.
+double shannon_capacity_bps(const Profile&, double reference_snr_db);
 std::vector<double> expected_snr_options(Channel channel,OfdmPolicy policy=OfdmPolicy::automatic);
 // Expected SNR is signal power divided by noise power in the channel's fixed
 // reference bandwidth. These checks cover optimistic AWGN information rate

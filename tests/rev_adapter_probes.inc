@@ -9,9 +9,9 @@
             return *found;
         };
         auto* selector=by_field(ui::Field::fast_mode).choice;
-        auto* encryption=by_field(ui::Field::fast_encryption).toggle;
+        auto* security=by_field(ui::Field::fast_encryption).choice;
 
-        require(selector&&encryption&&by_field(ui::Field::fast_text).editor,"Rev Fast native controls missing");
+        require(selector&&security&&by_field(ui::Field::fast_text).editor,"Rev Fast native controls missing");
         require(selector->params.options.size()==3&&selector->params.options[0].name=="Fast Modem"&&
             selector->params.options[0].value=="fast"&&selector->params.options[1].name=="Robust Modem"&&
             selector->params.options[1].value=="robust"&&selector->params.value=="robust"&&
@@ -139,9 +139,9 @@
                 if(fast)verify_audio(ui::Field::fast_volume,ui::Field::fast_exclusive,ui::Field::fast_device);
                 else verify_audio(ui::Field::volume,ui::Field::exclusive);
                 if(fast) {
-                    require(!encryption->value&&application.enabled(ui::Command::fast_listen)&&application.field(ui::Field::fast_source).selected=="text"&&
+                    require(security->params.value=="amateur_zeros"&&application.enabled(ui::Command::fast_listen)&&application.field(ui::Field::fast_source).selected=="text"&&
                         !by_field(ui::Field::fast_text).element->resolved.hidden&&by_field(ui::Field::fast_file).element->resolved.hidden,
-                        "Rev Fast did not default to plain text and keyless receive");
+                        "Rev Fast did not default to AMATEUR zeros text and keyless receive");
                     require(!tabs.at(ui::Page::console)->resolved.hidden&&tabs.at(ui::Page::fast_simulation)->resolved.hidden&&
                         tabs.at(ui::Page::fast_modem)->resolved.hidden,"Rev Fast default tabs are incorrect");
                     auto& modulation_binding=by_field(ui::Field::fast_constellation);
@@ -240,10 +240,10 @@
                     }
                     require(plot_count==3,"Rev Fast did not materialize all three native signal plots");
                     application.edit(ui::Field::fast_text,"Rev fast café\nSecond line");settle();
-                    encryption->checkbox->click(click);settle();
+                    security->params.value="private";security->onChange(click);settle();
                     require(!application.enabled(ui::Command::fast_listen)&&!application.enabled(ui::Command::fast_transmit),
                         "Rev encrypted actions accepted a missing key");
-                    encryption->checkbox->click(click);settle();
+                    security->params.value="amateur_zeros";security->onChange(click);settle();
                     application.select(ui::Field::fast_source,"file");settle();
                     require(by_field(ui::Field::fast_text).element->resolved.hidden&&!by_field(ui::Field::fast_file).element->resolved.hidden&&
                         application.command_label(ui::Command::fast_transmit)=="Transmit file","Rev file choice did not replace text controls");

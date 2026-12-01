@@ -386,9 +386,10 @@ std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
     return result;
 }
 bool Application::page_visible(ui::Page page) const {
-    if(impl_->fast_selected())return page==ui::Page::console||page==ui::Page::fast_modem||
-        (page==ui::Page::fast_simulation&&impl_->developer_mode.checked);
-    if(!impl_->regular_selected()||page==ui::Page::fast_modem||page==ui::Page::fast_simulation)return false;
+    const bool fast_page=page==ui::Page::fast_modem||page==ui::Page::fast_simulation;
+    if(impl_->fast_selected()) {
+        if(page!=ui::Page::console&&!fast_page)return false;
+    } else if(!impl_->regular_selected()||fast_page)return false;
     const auto& definitions=ui::pages();
     const auto found=std::find_if(definitions.begin(),definitions.end(),[&](const auto& item){return item.id==page;});
     return found!=definitions.end()&&(!found->developer_only||impl_->developer_mode.checked);

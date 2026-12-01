@@ -744,6 +744,69 @@ The shorter matched moving case also failed source authentication.
 This leaves OFDM spread disabled pending independent presence evidence
 and a contemporaneous channel estimate.
 
+## Fast short-acoustic physical loopback
+
+The 48 kHz local speaker and microphone path used one ALC257 device through
+the PulseAudio interface. The playback mixer was 95% and the capture mixer
+30%. The live short-acoustic 4-FSK check used a 4 kHz carrier, 31.25 baud and
+0.15 playback gain with no injected spread. It recovered the exact three
+bytes across two intervals in 235.2 seconds of input. The quiet observer
+scored 288,768 samples, and all LDPC blocks decoded. This was one stationary
+hardware route. A second live run applied the Gaussian two-ray model before
+playback, with 1 ms delay and 0.5 Hz Doppler, seed 417, and a receiver margin
+of two. It recovered the same three bytes in 235.2 seconds with zero erased
+DATA groups and 288,768 scored quiet samples. The speaker and microphone
+were stationary during both runs.
+
+Short-acoustic 4-QAM at 918.03 baud and a 1.8 kHz carrier initially acquired
+and decoded its full block at both 0.15 and 0.30 playback gain. The raw
+terminal scores of 0.655 and 0.688 failed the 0.72 gate despite sufficient
+scored quiet. Using the frozen DATA feedforward filter raised their scores
+to 0.843 and 0.865 on the same captures. The early half still fits a scalar
+gain and the late half still verifies it. The terminal and quiet gates stay
+independent. Replacing the terminal with later room PCM and adding a
+continuing 1.8 kHz tone behind an intact terminal each withheld source. A
+fresh live run at 0.15 recovered the exact 19 bytes at 11.40 seconds of
+input with one decoded LDPC block and no clipped samples. An FLTK check on
+the same physical route at 30% TX volume completed consecutive public text,
+private authenticated text, and a private authenticated binary attachment.
+Each run added one Signals row and resumed monitoring. Clipboard text and
+the explicitly saved attachment matched their sources. The GUI estimated
+20.6–22.3 dB SNR in the 17.5 kHz reference band across both test series.
+
+The deterministic test injects a positive half-amplitude echo 145 samples
+behind the direct path at 48 kHz. Both versions decoded the same DATA.
+Only the equalized terminal completed after observed quiet. Consumer-device
+acoustic experiments have separately demonstrated adaptive equalization for
+room multipath at 18–20 kHz, with different waveform and device settings.
+The measurements here cover the tested route, gains and echo.
+[Tabak, Lin and Singer, EUSIPCO (2021)](https://arxiv.org/abs/2103.11261).
+
+The preceding receiver also withheld the seeded −6 dB flat-noise text after
+decoding both intervals and scoring quiet. Its terminal score was 0.676
+against a 0.72 threshold. When every short-acoustic interval has a frame
+marker, the same threshold now applies separately to the first half's
+normalized correlation and the second half's power explained by the
+first-half gain. The latter equals the second half's own correlation
+minus the normalized mismatch between the two gains. Multiplying both late
+statistics had counted the same noise twice. The five timing hypotheses,
+continuing-signal checks and independent six-second quiet rule remain in use.
+Ideal native-symbol comparisons across all 64 cyclic shifts scored at most
+0.049 for the frame and training words and 0.030 for repeated pilots. The
+true terminal scored 1. A quarter-turn on just its second half scored −1.
+The ideal projection analysis assumes white Gaussian noise. It supplies no
+false-acceptance probability for a filtered room recording.
+[Scharf and Friedlander, matched subspace detectors (1994)](https://doi.org/10.1109/78.301849).
+
+At the existing baud rates, the seeded flat-noise text and the authenticated
+2.5 KiB attachment completed at −10, −6 and −3 dB in 17.5 kHz with 100 ppm
+offset. At −6 dB, narrowing the waveform to provision 10 dB in-band also
+completed both, but increased airtime from 13.43 to 22.47 seconds for text
+and from 84.89 to 201.55 seconds for the attachment. Held-out verification
+at the original rate passed the two physical replays and withheld source
+in the replay controls with the terminal removed or with post-terminal
+carrier energy. This preserves the original baud and peer format.
+
 ## Fast line coding and authenticated source
 
 The 64-symbol single-carrier QAM frame and terminal words contain no adjacent
@@ -1146,7 +1209,7 @@ compared with 17.47× and 18.72× in matched zero-phase controls. The
 shared phase preflight enforces the exercised oscillator envelope.
 These two trials do not measure a probability of success under Wiener phase.
 
-Independent path motion remains a separate limitation. In the
+Independent path motion exposed a limitation of the stationary fit. In the
 canonical 22 dB, 48 kHz case with 1 ms differential delay, two stationary
 Gaussian taps passed at 15.86×. Two time-varying Gaussian rays with
 0.5 Hz Doppler width yielded 47 of 76 positive pilots, 1,248 DATA
@@ -1154,9 +1217,8 @@ erasures, two wrong non-erased signs and an uncorrectable source
 cycle. The receiver withheld the file. Both simulator cases use seed
 122075 and identical source and nominal noise parameters. An adaptive
 pilot fit with a slot-local gain authenticated the original moving case
-but failed both fresh path holdouts. The shared preflight and GUI now
-reject a declared nonzero diffuse Doppler width for acoustic 4-FSK.
-Stationary delay remains selectable. [Moving-path analysis](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#common-carrier-renewal-and-independently-moving-paths).
+but failed both fresh path holdouts. That version restricted acoustic 4-FSK
+to stationary delay. [Moving-path analysis](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#common-carrier-renewal-and-independently-moving-paths).
 
 A subsequent staged receiver used slot-local gain and slope fits with
 variance calibrated from the actual transmitted preamble. At the same
@@ -1165,8 +1227,8 @@ authenticated both 90.112-second coding cycles with zero wrong retained
 signs. Only four verified physical completion. Carrying positive
 broadband timing observations between adjacent terminal groups left the
 same four failures. Early EOF and an active terminal overlaid with
-continuing DATA withheld the file in both versions. These falsification
-results keep the declared moving-path setting disabled.
+continuing DATA withheld the file in both versions. These failures left the
+moving-path setting disabled for that receiver design.
 [Full geometry and trace provenance](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#fresh-native-moving-acoustic-falsification).
 
 The final speaker/microphone capture and its compact receipt remain
@@ -1175,6 +1237,71 @@ in ignored `local-evidence/fast-general-live/` and
 for the terminal separation work. The format proof, credited native
 measurements, and scope are recorded
 [in the active acoustic research](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#longer-pure-terminal-observations-and-the-28-tone-public-word).
+
+## Fast FSK with bounded acoustic path motion
+
+Both speaker/microphone profiles use the existing short-aperture receiver
+for declared nonzero Doppler. The 24 ms DATA projection measures tone energy
+and uses positive adjacent pilots for bounded timing and frequency. The
+startup and terminal retain their independent legal-tone evidence. The
+admitted limit is 2 ms differential delay and 1 Hz diffuse Doppler after the
+selected search margin, with the existing clock, carrier and phase bounds.
+Stationary acoustic paths permit delay support shorter than one symbol.
+
+For a Gaussian tap with Doppler width `B = 2σ`, normalized tap correlation
+is `exp(-2π²σ²t²)`. At 1 Hz it is about 0.997 over a 24 ms measurement and
+0.000057 over a 44-symbol group. The short aperture avoids a common complex
+fit across nearly decorrelated paths. A hydroacoustic towing-tank study
+compared tracking methods under different propagation geometry and also
+found an accuracy advantage for known reference pilots.
+[Czapiewska et al., IEEE Access (2024)](https://doi.org/10.1109/ACCESS.2024.3385441).
+
+The native Gaussian two-ray simulations use exact keyed plaintext in two
+fixed intervals and a receiver whose input distribution starts unknown.
+At 2 ms / 1 Hz with a 450 ppm declaration, 0.5°/√s phase diffusion and
+22 dB SNR in 17.5 kHz, short acoustic 4-FSK passed at 44.1 kHz (seed
+20261201, −123.023 ppm realized) and 2-FSK at 48 kHz (seed 20261202,
+−353.762 ppm). Each recovered both fixed intervals with zero erased bytes
+and verified six seconds of quiet. Truncated input and a missing terminal
+followed by quiet withheld verified source in both. Separate short-acoustic
+low-level controls at 0 dB in 17.5 kHz passed at 48 kHz for 4-FSK (seed
+82349010) and 44.1 kHz for 2-FSK (seed 82349011), with blocked EOF in both.
+
+At the 22 dB combined corner a separate cohort passed 29/29 per alphabet,
+4-FSK at 48 kHz and 2-FSK at 44.1 kHz, using the short acoustic profile.
+The predeclared sample budget was 29 independent draws per arm, with no new
+batch after a failure. Seeds were the first eight SHA-256 bytes interpreted as
+an unsigned big-endian integer for `2026-12-01-fast-acoustic-corner-v1:A:I`,
+with `A` equal to 0 for 4-FSK and 1 for 2-FSK, and `I` from 1 through 29.
+All 58 acquired, recovered both authenticated intervals without erasures, and
+completed on observed quiet. The cut-off control withheld verified source
+in every trial. Realized relative clocks ranged from −261.706 to +259.274 ppm
+in 4-FSK and −406.355 to +340.328 ppm in 2-FSK. The one-sided exact 95%
+lower bound is 0.902 per arm under independent draws from this simulator
+stratum. An additional 48 kHz test of the longer acoustic profile selected
+realized clocks beyond ±420 ppm. All four passed, with 4-FSK at −425.005 and
++420.961 ppm (seeds 55100355 and 55100456) and 2-FSK at −445.245 and
++423.168 ppm (seeds 55100428 and 55100842). They were selected by clock
+and excluded from the statistical result. They also withheld source at EOF.
+An independent 48 kHz short-acoustic 4-FSK check at a 990 ppm declaration
+(seed 20900994, +982.821 ppm realized) recovered both intervals and gated
+release on an observed valid terminal and 6.062 seconds of physical quiet.
+All 136 checked timing ranges contained the simulated epoch after clock
+conversion. Auto still applies its separate finite-window signal screen. At
+the combined corner and +22 dB, Auto selected 4-FSK with a 100 ppm declaration
+and 2-FSK with 450 ppm for both profiles. The corresponding conservative Auto
+floors were +7.726 and +8.489 dB in 17.5 kHz. The 0 dB point controls used
+explicit FSK profiles.
+Four selected 48 kHz controls used 2 ms delay, 0.01 or 0.1 Hz Doppler,
+13 dB SNR in 17.5 kHz and 0.5°/√s phase diffusion. Short-acoustic 4-FSK
+used seed 20261201 with a 100 ppm declaration (−27.338 ppm realized).
+Full-acoustic 2-FSK used seed 20261202 with a 450 ppm declaration
+(−353.762 ppm realized). Each recovered both authenticated intervals,
+scored at least 6.045 seconds of physical quiet and withheld source at EOF.
+The model, tested source, finite airtime and clock distribution scope the
+confidence calculation. Diffuse rooms with broader support and the admission
+floor's packet success rate require separate checks.
+[Physical speaker/microphone checks](#fast-short-acoustic-physical-loopback).
 
 ## Active four-tone terminal DATA coverage
 

@@ -60,6 +60,11 @@ physical SNR value.
 Menus include admitted endpoints and values at 0, 3 and 6 dB offsets within
 each decade. The clean acoustic menu reaches 30 dB. It omits lower candidates
 when their waveform fails the acquisition or signal-level screen.
+Ordinary Speakers/microphone Auto selects the standard 16-QAM OFDM geometry
+with rate-8/9 LDPC at 26 dB and above if the margin-adjusted audio oscillator
+declaration is at most 100 ppm and 0.5°/√s with no separate RF contribution or
+declared spread. Speakers/microphone · short retains its latency-oriented
+selection. [Matched acoustic results](fast-acoustic-ofdm.md#strong-signal-auto).
 Above the default 20 dB assumption, SSB offers 23, 26, 30, 33, 36 and 40 dB.
 The configured oscillator and spread still participate in admission and rate
 selection at these levels. Icom's HF preamp-on specification quotes a typical
@@ -129,6 +134,13 @@ single-carrier profiles and more than 6 dB for short-acoustic/OFDM acquisition.
 Complete-transfer qualification still requires actual tracking, FEC and
 physical completion under the declared channel conditions.
 [Square QAM error probabilities](https://link.springer.com/article/10.1186/1687-1499-2012-303).
+
+The Fast GUI reports the theoretical Shannon–Hartley capacity over the chosen
+waveform's occupied bandwidth. Expected SNR remains referenced to the
+original channel band. The calculation carries the same received signal power
+and flat noise density into the selected band. When Manual clears the SNR,
+the displayed example uses the channel's default reference SNR and leaves
+admission in Manual. [Shannon's AWGN capacity result](https://doi.org/10.1002/j.1538-7305.1948.tb01338.x).
 
 ## Current diffuse-channel rule
 

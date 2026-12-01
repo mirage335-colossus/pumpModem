@@ -320,6 +320,25 @@ int main() {try {
     shifted_phase.shift_phase_rad_sqrt_s=.01*std::numbers::pi/180.;
     require(profile_id(resolve_snr_preset(Channel::ssb,40.,shifted_phase).profile)==profile_id(standard_ssb),
         "Differential RF phase selected an unqualified strong SSB waveform");
+    const auto standard_acoustic=profile(Channel::acoustic);
+    const auto strong_acoustic=resolve_snr_preset(Channel::acoustic,26.,clean).profile;
+    require(profile_id(resolve_snr_preset(Channel::acoustic,25.999,clean).profile)==profile_id(standard_acoustic),
+        "Acoustic Auto selected rate 8/9 without the SNR reserve");
+    require(strong_acoustic.code_rate==CodeRate::eight_ninths&&
+            estimate_transmission(strong_acoustic,true,525000).source_bps>
+                1.07*estimate_transmission(standard_acoustic,true,525000).source_bps,
+        "Strong acoustic Auto lost its measured payload-rate improvement");
+    auto standard_rate=strong_acoustic;
+    standard_rate.code_rate=standard_acoustic.code_rate;
+    require(profile_id(standard_rate)==profile_id(standard_acoustic),
+        "Strong acoustic Auto changed OFDM timing, constellation or framing");
+    validate_receiver_assumptions(strong_acoustic,clean);
+    auto wider_phase=clean;
+    wider_phase.baseband_phase_rad_sqrt_s=.501*std::numbers::pi/180.;
+    require(profile_id(resolve_snr_preset(Channel::acoustic,30.,wider_phase).profile)==profile_id(standard_acoustic)&&
+            profile_id(resolve_snr_preset(Channel::acoustic,30.,wider_clock).profile)==profile_id(standard_acoustic)&&
+            profile_id(resolve_snr_preset(Channel::acoustic,30.,shifted_phase).profile)==profile_id(standard_acoustic),
+        "Acoustic Auto selected rate 8/9 outside the exercised oscillator envelope");
     auto common=clean;
     common.delay_ms=2.;common.doppler_hz=1.;
     const auto tracked=spread_qpsk_profile(Channel::ssb,common);
@@ -392,8 +411,10 @@ int main() {try {
             const auto options=expected_snr_options(c,policy);
             for(const double expected:{16.,20.,23.,26.,30.})
                 require(std::ranges::find(options,expected)!=options.end(),"Acoustic SNR menu omitted a strong-signal choice");
-            require(profile_id(resolve_snr_preset(c,30.,policy).profile)==
-                profile_id(resolve_snr_preset(c,13.,policy).profile),"Stronger declaration changed clean acoustic sizing");
+            const auto upper=resolve_snr_preset(c,30.,policy).profile;
+            const auto expected_upper=c==Channel::acoustic&&policy==OfdmPolicy::automatic?
+                strong_acoustic:resolve_snr_preset(c,13.,policy).profile;
+            require(profile_id(upper)==profile_id(expected_upper),"Acoustic Auto selected the wrong upper waveform");
         }
     }
     for(const auto& assumptions:{common,typical}) {

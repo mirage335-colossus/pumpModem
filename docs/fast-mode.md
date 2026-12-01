@@ -38,11 +38,13 @@ if no candidate passes geometry, compatibility, work and signal-level checks.
 The current FSK catalog has `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`, with 31.25 and 62.5 Hz tone spacing,
 respectively. FSK requires `R ≤ 31.25`, symbol duration greater than `D`,
-and tone spacing greater than `B`, after margin. RF FSK currently admits
-up to 2 ms differential delay and 1 Hz diffuse Doppler under the additional
-oscillator and receiver bounds. Its short noncoherent tone measurement avoids
-assuming that the tap response stays constant through an entire 28-symbol
-pilot. Wired and acoustic FSK use the stationary causal-response fit.
+and tone spacing greater than `B`, after margin. SSB, FM and either
+speaker/microphone profile with nonzero Doppler use short noncoherent tone
+measurements within 2 ms differential delay and 1 Hz diffuse Doppler,
+including the configured margin. Wired and stationary acoustic FSK use the
+stationary causal-response fit. Both need to satisfy their bounded oscillator
+and receiver checks.
+[Moving-acoustic FSK validation](validation.md#fast-fsk-with-bounded-acoustic-path-motion).
 
 The preceding OFF-aperture receiver’s paired finite-Gram analysis required
 wanted energy `R ≥ 0.75` with `R − C ≥ 0.375` for four tones or `R/C ≥ 3`
@@ -60,7 +62,10 @@ uses its configured carrier, normally 9.3 kHz. SSB and FM use 1.5 kHz by
 default. All profiles keep analytic amplitude constant through active training,
 pilots and DATA.
 Both FSK modes keep the 31.25-baud clock. Four-tone spacing is 31.25 Hz,
-and binary spacing is 62.5 Hz.
+and binary spacing is 62.5 Hz. Settling, the opening and closing words,
+practice, pilots, DATA and the terminal all share the same symbol clock.
+Consecutive identical symbols in the startup and terminal sound like a
+sustained tone.
 After 24 seconds of settling and the public opening word, the transmitter
 sends the first 44-symbol practice group. Four known 1.536-second runs of
 legal tones then identify startup within the existing practice time.
@@ -92,10 +97,10 @@ terminal samples supply their respective clock and completion evidence.
 
 The continuous-symbol terminator uses constellation tones and requires actual
 scored physical quiet. Four sustained tone runs follow the closing pilot
-and distinguish termination from every continuing group phase. SSB and FM
-use the same closing word and scored quiet. RF timing and DATA evidence use
-individual positive tone apertures so the pilot need not maintain a constant
-phase across the full group.
+and distinguish termination from every continuing group phase. The closing
+word and scored quiet are shared across channels. The moving-path receiver
+uses individual positive tone apertures for timing and DATA, where the
+physical paths can change phase across the group.
 
 Recurring public pilots track common carrier drift and renew the phase
 reference for pilot fitting and DATA. The receiver carries a bounded interval
@@ -104,9 +109,9 @@ The local fit supports stationary delay spread shorter than a symbol and
 limits phase diffusion to the exercised crystal and radio oscillator envelope.
 Continuous-symbol FSK admits up to 1,000 ppm and 4 Hz of configured carrier
 uncertainty together. The 9.3 kHz default reaches the 4 Hz limit first.
-Wired and acoustic declarations with nonzero diffuse Doppler remain outside
-this stationary channel fit. The RF measurement branch uses short independent
-tone apertures within the same physical calendar.
+Wired FSK requires zero diffuse Doppler. Acoustic FSK uses the short
+independent tone apertures for bounded motion within the same physical
+calendar.
 [Measured limits](validation.md#fast-constellation-fsk-termination).
 
 Every transmission uses active public training before data. It lasts at least
@@ -254,7 +259,8 @@ results in [validation](validation.md).
 Desktop launches select it with Speakers / mic · short and listen continuously.
 The modem dropdown lists Fast Modem, Robust Modem and Legacy Modem. Explicit Robust simulation or
 settings launches retain their workflow. Console opens first. Developer mode
-reveals **Sim / live**; **Modem details** is available in ordinary use.
+reveals **Sim / live** and **Modem details**. Turning it off from either tab
+returns to Console.
 The **OFDM** control in Modem details offers **Auto** and **Force Disable**.
 Auto permits the qualified acoustic OFDM presets. Force Disable resolves
 an OFDM preset to an admitted single-carrier choice. Modem details shows
@@ -275,12 +281,13 @@ separate control. Fast offers private keyfile encryption, AMATEUR zeros, and
 AMATEUR authentication. Private encryption and signatures require matching
 locally selected credentials at both peers. AMATEUR zeros is the default and
 uses public zero-valued material to randomize transmitted source symbols. It
-provides no confidentiality or authentication. Files can be sent only with
-private encryption or an AMATEUR signing key. An attachment is not exposed as
-usable received content unless its complete signature verifies or private
-authentication succeeds. Saving a received file always requires authentication.
-Unauthenticated text is copyable to other applications only through 128 original
-decoded bytes. Existing destinations are never overwritten.
+provides no confidentiality or authentication. The default policy requires
+authentication for file transfer and saving and limits public clipboard text to
+128 original decoded bytes. Shellcode mode permits public attachments and
+longer clipboard text on Audio cable and the full Speakers / microphone profile.
+Enable it at both ends before a public file transfer. Save uses the profile
+recorded at reception and checks that Shellcode is still on when the operator
+chooses the destination. Existing destinations are never overwritten.
 
 Text is limited to 32,768 source bytes, including UTF-8 bytes. The GUI accepts
 valid UTF-8 without NUL; files preserve arbitrary binary data. Text and files use
@@ -1146,9 +1153,9 @@ salt, profile, source encoding and source byte count. The receiver verifies
 with its locally trusted AMATEUR verification key after scored physical
 completion and before XZ decompression or attachment inspection. A transmitter
 cannot establish trust by including its own public key in received data.
-AMATEUR-authenticated files may be transferred and saved. Unsigned text may
-be copied to another application only through 128 original decoded bytes.
-Saving any received file and using an attachment requires authentication.
+AMATEUR-authenticated files may be transferred and saved. The local audio
+Shellcode exception applies after scored physical completion and within the
+ordinary source quotas. [Export policy](security.md#cryptography-and-format-limits).
 
 For public distribution of signed programs, carry the original signed artifact
 and verify its publisher signature separately after saving it. Fast's public

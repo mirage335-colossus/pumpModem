@@ -32,6 +32,7 @@ SnrReferenceBand expected_snr_reference_band(Channel channel) {
 namespace {
 constexpr double tracked_qpsk_minimum_snr_db=20.,tracked_qam16_minimum_snr_db=26.;
 constexpr double nominal_acoustic_snr_db=13.;
+constexpr double strong_acoustic_snr_db=26.;
 bool acoustic_channel(Channel c) {return c==Channel::acoustic||c==Channel::acoustic_short;}
 double maximum_expected_snr(Channel c) {
     switch(c) {
@@ -49,6 +50,9 @@ double minimum_expected_snr(Channel c) {
 }
 double reference_bandwidth(Channel c) {
     return expected_snr_reference_band(c).bandwidth_hz();
+}
+double gaussian_capacity(double bandwidth_hz,double cn0_db_hz) {
+    return bandwidth_hz*std::log1p(std::pow(10.,cn0_db_hz/10.)/bandwidth_hz)/std::numbers::ln2;
 }
 double tracked_qam_minimum_cn0(unsigned constellation) {
     return (constellation==16?tracked_qam16_minimum_snr_db:tracked_qpsk_minimum_snr_db)+
@@ -94,7 +98,7 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
         if(!meets_tracked_qam_floor(p.constellation,cn0_db_hz))
             throw Error(p.constellation==16?
                 "Fast tracked 16-QAM is below its supported service C/N0 floor (26 dB in 2.4 kHz)":
-                "Fast tracked QPSK is below its supported service C/N0 floor (20 dB in 2.4 kHz)");
+                "Fast tracked 4-QAM is below its supported service C/N0 floor (20 dB in 2.4 kHz)");
     }
 
     const auto bandwidth=occupied_bandwidth_hz(p);
@@ -107,8 +111,7 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
     // Gaussian bound. The coding-cycle duration includes markers, pilots,
     // public training amortized across repeated cycles, and OFDM guard time.
     // Equality leaves no margin for finite blocks or channel mismatch.
-    const auto cn0=std::pow(10.,cn0_db_hz/10.);
-    const auto capacity=bandwidth*std::log2(1.+cn0/bandwidth);
+    const auto capacity=gaussian_capacity(bandwidth,cn0_db_hz);
     const auto numeric_margin=64.*std::numeric_limits<double>::epsilon();
     if(std::isfinite(capacity)&&information_rate>=capacity*(1.-numeric_margin))
         throw Error("Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound");
@@ -183,16 +186,19 @@ Profile single_carrier_base(Channel c) {
     }
     return p;
 }
-std::optional<Profile> strong_clean_ssb_profile(double expected,const ChannelAssumptions& assumptions) {
-    // The narrow, decimated 64-QAM path was exercised with the nominal
-    // crystal envelope and no differential RF oscillator contribution.
+bool within_nominal_crystal_envelope(const ChannelAssumptions& assumptions) {
     constexpr auto crystal_phase=.5*std::numbers::pi/180.;
     const auto nominal_clock=assumptions.baseband_ppm*assumptions.margin;
     const auto nominal_phase=assumptions.baseband_phase_rad_sqrt_s*assumptions.margin;
     const auto rf_ppm=assumptions.shared_reference?assumptions.baseband_ppm:assumptions.shift_ppm;
     const bool differential_rf=assumptions.shift_hz>0.&&
         (rf_ppm>0.||(!assumptions.shared_reference&&assumptions.shift_phase_rad_sqrt_s>0.));
-    if(expected<30.||nominal_clock>100.||nominal_phase>crystal_phase||differential_rf)return {};
+    return nominal_clock<=100.&&nominal_phase<=crystal_phase&&!differential_rf;
+}
+std::optional<Profile> strong_clean_ssb_profile(double expected,const ChannelAssumptions& assumptions) {
+    // The narrow, decimated 64-QAM path was exercised with the nominal
+    // crystal envelope and no differential RF oscillator contribution.
+    if(expected<30.||!within_nominal_crystal_envelope(assumptions))return {};
     auto p=single_carrier_base(Channel::ssb);
     p.constellation=64;
     p.code_rate=CodeRate::three_quarters;
@@ -334,6 +340,10 @@ double default_expected_snr(Channel c) {
     }
     throw Error("Unknown Fast SNR channel");
 }
+double shannon_capacity_bps(const Profile& p,double reference_snr_db) {
+    if(!std::isfinite(reference_snr_db))throw Error("Fast reference SNR must be finite");
+    return gaussian_capacity(occupied_bandwidth_hz(p),reference_snr_db+10.*std::log10(reference_bandwidth(p.channel)));
+}
 void validate_fast_expected_snr(const Profile& p,double expected_snr_db) {
     validate(p);
     if(!std::isfinite(expected_snr_db))
@@ -378,6 +388,15 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         "All capacity presets transmit public training and recurring pilots."};
     if(c==Channel::acoustic_short) {
         result.profile=short_acoustic_preset(std::min(expected,nominal),force_single_carrier);
+        validate_fast_expected_snr(result.profile,expected);
+        return result;
+    }
+    if(c==Channel::acoustic&&!force_single_carrier&&expected>=strong_acoustic_snr_db&&
+       within_nominal_crystal_envelope(assumptions)) {
+        // Matched full-source reception at 20 dB leaves 6 dB of headroom.
+        // Retain the constellation, pilots, prefix and interleave depth.
+        result.profile.code_rate=CodeRate::eight_ninths;
+        result.note+=" Strong-signal acoustic Auto uses 16-QAM with rate-8/9 LDPC.";
         validate_fast_expected_snr(result.profile,expected);
         return result;
     }
@@ -515,7 +534,7 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                 return {*coherent,expected,reference_bandwidth(c),
                     coherent->constellation==16?
                         "Tracked single-carrier 16-QAM fits the declared spread and known signal-level floor.":
-                        "Tracked single-carrier QPSK fits the declared spread and known signal-level floor."};
+                        "Tracked single-carrier 4-QAM fits the declared spread and known signal-level floor."};
             } catch(const Error&) {
                 // A slower FSK profile may be usable at this signal level.
             }

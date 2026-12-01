@@ -28,9 +28,9 @@ Ed25519 signature over a domain-separated digest of the complete original
 encoded source and its fixed local context. Private Fast appends a 32-byte
 complete-source HMAC-SHA256 within its encrypted stream. Verification occurs after scored
 physical completion and before decompression or attachment processing. A
-trusted receiver key is selected locally. Unauthenticated public text may be
-copied externally only when its original decoded content is at most 128 bytes;
-received files always require authentication before save. See the
+trusted receiver key is selected locally. The default policy limits public
+clipboard output to 128 original bytes and requires authentication for saving.
+The native audio Shellcode exception is defined in the
 [security boundaries](security.md#cryptography-and-format-limits).
 
 The cable/acoustic-default capacity format replaces Fast v1's convolutional code, frequent

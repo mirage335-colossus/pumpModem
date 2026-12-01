@@ -401,10 +401,12 @@ void editors_and_records() {
     Fl::e_keysym=key;Fl::e_x=x;Fl::e_y=y;
     window.hide();
 }
-Fl_Widget* find_label(Fl_Group& parent,const std::string& text) {
+Fl_Widget* find_label(Fl_Group& parent,const std::string& text,bool visible_only=false) {
     for(int i=0;i<parent.children();++i) {
-        auto* child=parent.child(i);if(child->label()&&text==child->label())return child;
-        if(auto* group=dynamic_cast<Fl_Group*>(child))if(auto* found=find_label(*group,text))return found;
+        auto* child=parent.child(i);
+        if(visible_only&&!child->visible_r())continue;
+        if(child->label()&&text==child->label())return child;
+        if(auto* group=dynamic_cast<Fl_Group*>(child))if(auto* found=find_label(*group,text,visible_only))return found;
     }
     return nullptr;
 }
@@ -482,12 +484,11 @@ void fast_mode_visibility() {
     };
     require(!(Fl_Preferences::file_access()&Fl_Preferences::ALL_WRITE_OK),"File chooser preferences may write implicitly");
     auto* selector=mode_choice(*window);
-    auto* encryption=dynamic_cast<NativeCheckbox*>(find_button(*window,"Encryption"));
     auto* choose=find_button(*window,"Attach file");auto* transmit=find_button(*window,"Transmit text");
     auto* regular=find_button(*window,"Transmit");
     require(!find_button(*window,"Listen")&&!find_button(*window,"Pause listening"),"Fast retained listening controls");
-    const auto field_widget=[&]<class Widget>(const char* label) -> Widget* {
-        auto* heading=find_label(*window,label);if(!heading)return nullptr;
+    const auto field_widget=[&]<class Widget>(const char* label,bool visible_only=false) -> Widget* {
+        auto* heading=find_label(*window,label,visible_only);if(!heading)return nullptr;
         for(int i=0;i<heading->parent()->children();++i)if(auto* widget=dynamic_cast<Widget*>(heading->parent()->child(i)))return widget;
         return nullptr;
     };
@@ -504,6 +505,7 @@ void fast_mode_visibility() {
     auto* expected_snr=field_widget.template operator()<NativeChoice>("Expected SNR");
     auto* profile=field_widget.template operator()<NativeChoice>("Channel profile");
     auto* symbol_rate=field_widget.template operator()<NativeChoice>("Symbol rate");
+    auto* security=field_widget.template operator()<NativeChoice>("Security");
     auto* text=field_widget.template operator()<NativeEditor>("Message");
     NativeChoice* brightness=nullptr;
     const std::function<void(Fl_Group&)> find_fast_editor=[&](Fl_Group& group) {
@@ -518,7 +520,7 @@ void fast_mode_visibility() {
     };
     find_fast_editor(*window);
     auto* file=field_widget.template operator()<NativeInput>("Source file");
-    require(selector&&encryption&&expected_snr&&profile&&symbol_rate&&text&&file&&choose&&transmit&&brightness&&regular,"Fast fixture lacks native controls");
+    require(selector&&security&&expected_snr&&profile&&symbol_rate&&text&&file&&choose&&transmit&&brightness&&regular,"Fast fixture lacks native controls");
     require(selector->value()==1&&app.application.field(ui::Field::fast_mode).selected=="robust"&&!find_button(*window,"Fast"),
         "Modem selector did not default to Robust Modem or retained the obsolete Fast toggle");
     app.application.toggle(ui::Field::fast_mode,true);
@@ -528,6 +530,13 @@ void fast_mode_visibility() {
         const auto until=Clock::now()+std::chrono::milliseconds(130);
         while(Clock::now()<until)Fl::wait(.005);
         Fl::flush();
+    };
+    const auto select_security=[&](std::string_view id) {
+        const auto& options=app.application.field(ui::Field::fast_encryption).options;
+        const auto option=std::ranges::find(options,id,&ui::Option::id);
+        require(option!=options.end()&&security->visible_r()&&security->active_r(),
+            "Fast native Console omitted a security choice");
+        security->picked(security->menu()+std::distance(options.begin(),option));refresh();
     };
     const auto verify_audio=[&](ui::Field volume_field,ui::Field exclusive_field,ui::Field device_field=ui::Field::count) {
         const auto native_field=[&]<class Widget>(ui::Field field) -> Widget* {
@@ -596,8 +605,9 @@ void fast_mode_visibility() {
         verify_audio(ui::Field::volume,ui::Field::exclusive);
         selector->picked(selector->menu());refresh();
         require(app.application.field(ui::Field::fast_mode).selected=="fast"&&selector->visible_r()&&selector->active_r()&&choose->visible_r()&&text->visible_r()&&
-            transmit->visible_r()&&brightness->visible_r()&&brightness->active_r()&&!encryption->value()&&!regular->visible_r(),
-            "Fast Modem selection did not show the default plain-text interface");
+            transmit->visible_r()&&brightness->visible_r()&&brightness->active_r()&&security->visible_r()&&
+            app.application.field(ui::Field::fast_encryption).selected=="amateur_zeros"&&!regular->visible_r(),
+            "Fast Modem selection did not show the default AMATEUR zeros interface");
         int minimum_width=0,minimum_height=0;
         window->get_size_range(&minimum_width,&minimum_height);
         require(minimum_width==ui::min_width&&minimum_height==ui::fast_min_height,
@@ -650,10 +660,25 @@ void fast_mode_visibility() {
         };
         verify_fast_page(ui::Page::console);
         capture_fast_layout(*window,"console-qr-off");
-        app.application.select(ui::Field::fast_source,"file");app.application.toggle(ui::Field::fast_encryption,true);
+        fl_font(security->textfont(),security->textsize());
+        for(const auto& option:app.application.field(ui::Field::fast_encryption).options) {
+            int width=0,height=0;fl_measure(option.label.c_str(),width,height,0);
+            require(width<=security->w()-28&&height<=security->h(),
+                "Fast native security choice clips at the minimum window size");
+        }
+        app.application.select(ui::Field::fast_source,"file");select_security("private");
+        auto* open_key=find_button(*window,"Open keyfile…");
+        auto* generate_key=find_button(*window,"Generate keyfile…");
+        const auto* signals=find_label(*window,"Signals",true);
+        const auto* key_choice=field_widget.template operator()<NativeChoice>("Encryption key entry",true);
+        require(open_key&&open_key->visible_r()&&open_key->active_r()&&
+                generate_key&&generate_key->visible_r()&&generate_key->active_r()&&signals&&
+                key_choice&&key_choice->visible_r()&&key_choice->y()+key_choice->h()<signals->y()&&
+                open_key->y()+open_key->h()<signals->y()&&generate_key->y()+generate_key->h()<signals->y(),
+            "Fast native key controls must stay above the signal browser on the ordinary Console");
         app.application.select(ui::Field::fast_qr_brightness,"off");refresh();verify_fast_page(ui::Page::console);
         capture_fast_layout(*window,"console-file-encrypted");
-        app.application.select(ui::Field::fast_source,"text");app.application.toggle(ui::Field::fast_encryption,false);
+        app.application.select(ui::Field::fast_source,"text");select_security("amateur_zeros");
         app.application.select(ui::Field::fast_qr_brightness,"normal");refresh();verify_fast_page(ui::Page::console);
         capture_fast_layout(*window,"console-text");
         app.application.toggle(ui::Field::developer_mode,true);refresh();
@@ -718,6 +743,14 @@ void fast_mode_visibility() {
             const auto low=app.application.field(ui::Field::fast_expected_snr).options.back().id;
             for(const auto& target:{nominal,low,std::string(channel==std::string_view("acoustic-short")?"-6":"manual"),std::string("manual")}) {
                 app.application.select(ui::Field::fast_expected_snr,target);refresh();verify_ofdm();
+                const auto& diagnostics=app.application.field(ui::Field::fast_diagnostics).text;
+                auto* diagnostic_label=find_label(*window,diagnostics,true);
+                require(diagnostic_label,"Fast modem rate and Shannon limit have no native label");
+                fl_font(diagnostic_label->labelfont(),diagnostic_label->labelsize());
+                int diagnostic_width=0,diagnostic_height=0;
+                fl_measure(diagnostics.c_str(),diagnostic_width,diagnostic_height,0);
+                require(diagnostic_width<=diagnostic_label->w()&&diagnostic_height<=diagnostic_label->h(),
+                    "Fast modem rate or Shannon limit clips at the native minimum window size");
                 for(const auto& [mode,source]:{std::pair{"live","text"},std::pair{"loopback","text"},std::pair{"loopback","file"}}) {
                     app.application.select(ui::Field::fast_simulation,mode);
                     app.application.select(ui::Field::fast_source,source);refresh();
@@ -770,9 +803,9 @@ void fast_mode_visibility() {
         require(plots.size()==3,"Fast interface did not materialize all three native signal plots");
         text->changed("Native fast café\nSecond line");refresh();
         require(transmit->active_r()&&buffer_text(*text->buffer())=="Native fast café\nSecond line","Fast native text composer did not preserve UTF-8/newline input");
-        encryption->value(1);encryption->do_callback();refresh();
+        select_security("private");
         require(!app.application.enabled(ui::Command::fast_listen)&&!transmit->active_r(),"Fast encrypted native actions accepted a missing key");
-        encryption->value(0);encryption->do_callback();refresh();
+        select_security("amateur_zeros");
         app.application.select(ui::Field::fast_source,"file");refresh();
         require(!text->visible_r()&&choose->visible_r()&&file->visible_r()&&std::string(transmit->label())=="Transmit file",
             "Fast native source choice did not replace the text composer");
@@ -2045,8 +2078,8 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         scenario=="acoustic-short-minus10"?"-10":
         scenario=="acoustic-short-minus13"?"-13":"-6";
     const std::string_view expected_baseband=wire_scenario&&!shifted_scenario?"off":"crystal";
-    const std::string_view expected_shift_oscillator=wire_scenario&&!shifted_scenario?"off":"ic-7100";
-    const std::string_view expected_shift_hz=wire_scenario&&!shifted_scenario?"0":"30000000";
+    const std::string_view expected_shift_oscillator=shifted_scenario?"ic-7100":"off";
+    const std::string_view expected_shift_hz=shifted_scenario?"30000000":"0";
     const std::string_view expected_spread=wire_scenario?
         (scenario=="wire-clean"?"none":"hf-best"):"none";
     const std::string_view expected_selective="off";
@@ -2073,13 +2106,12 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
             application.edit(F::fast_sim_shift_hz,"30000000");
         }
     } else {
-        // Preserve the acoustic profile and oscillator bounds while keeping
-        // successful transmission on the explicitly clean channel baseline.
+        // Retain the acoustic crystal clock without a separate RF shift.
         application.select(F::fast_profile,"acoustic-short");
         application.select(F::fast_expected_snr,std::string(expected_snr));
         application.select(F::fast_sim_baseband_oscillator,"crystal");
-        application.select(F::fast_sim_shift_oscillator,"ic-7100");
-        application.edit(F::fast_sim_shift_hz,"30000000");
+        application.select(F::fast_sim_shift_oscillator,"off");
+        application.edit(F::fast_sim_shift_hz,"0");
         application.select(F::fast_sim_spread,"none");
         application.select(F::fast_sim_selective,"off");
     }

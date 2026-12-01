@@ -12,9 +12,11 @@ Ed25519 signature or a 32-byte HMAC-SHA256 over the complete encoded source and
 local transfer context before decompression, attachment inspection, or file exposure. The
 source digest does not select DSP geometry or completion. Public zero-key
 randomization and per-cycle checksums provide neither confidentiality nor
-sender authentication. Saving files requires private authentication or a
-valid signature. Local unsigned text reception remains bounded to 32,768
-bytes, while clipboard export remains limited to 128 original decoded bytes.
+sender authentication. The default policy requires private authentication or a
+valid signature to save files. Local unsigned text reception remains bounded to
+32,768 bytes, with 128 original bytes allowed on the clipboard by default.
+The audio Shellcode exception retains source quotas and actual scored quiet.
+[Export policy](security.md#cryptography-and-format-limits).
 
 ## Three different decisions
 

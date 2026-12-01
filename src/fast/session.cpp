@@ -282,7 +282,7 @@ struct Session::Impl {
         });
     }
     void receive(std::stop_token stop,const Settings& s,std::uint64_t stream_id) {
-        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key);
+        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
         std::unique_ptr<Telemetry> telemetry;
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
         std::unique_ptr<Receiver> receiver;
@@ -407,7 +407,7 @@ struct Session::Impl {
     }
     void simulate(std::stop_token stop, const Settings& s, Transmitter& transmitter,
                   Telemetry& telemetry, const TransmitEstimate& estimate) {
-        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key);
+        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
         auto receiver=make_receiver(s,decoder,telemetry,stop);
         const auto data_end=fsk::uses_active_training(s.profile)?
             std::optional(fsk::data_transmission_samples(s.profile,estimate.intervals)):std::nullopt;
@@ -521,7 +521,7 @@ struct Session::Impl {
         SimulationChannel channel(s.profile,effects,[&](std::span<std::complex<float>> output) {
             return token.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
         },ChannelPurpose::live_playback,data_end);
-        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key);
+        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
         std::unique_ptr<Telemetry> telemetry;
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
         std::atomic<detail::CaptureTelemetry*> capture_display_ptr=nullptr;
@@ -752,13 +752,13 @@ struct Session::Impl {
             if(!tx&&settings.simulation)throw Error("Fast simulation starts from a local transmission");
             if(text&&(text->size()>text_byte_limit||text->size()>settings.quota_bytes))
                 throw Error("Fast text exceeds the local 32768-byte limit");
-            if(text&&!settings.key&&!settings.amateur_key&&
+            if(text&&!settings.key&&!settings.amateur_key&&!settings.permits_public_attachments()&&
                attachment::inspect({reinterpret_cast<const std::uint8_t*>(text->data()),text->size()}).prefix_bytes)
-                throw Error("Fast attachment text requires encryption or an AMATEUR signing keyfile");
+                throw Error("Fast attachment text requires authentication or Shellcode mode on a local audio profile");
             if(tx&&settings.amateur_key&&!settings.amateur_key->can_sign())
                 throw Error("Fast transmission requires the signing half of the selected AMATEUR keyfile");
-            if(tx&&!text&&!settings.key&&!settings.amateur_key)
-                throw Error("Fast file transfer requires encryption or an AMATEUR signing keyfile");
+            if(tx&&!text&&!settings.key&&!settings.amateur_key&&!settings.permits_public_attachments())
+                throw Error("Fast file transfer requires authentication or Shellcode mode on a local audio profile");
             s=settings;
             if((applied_effects&&requires_extended_training(*applied_effects))||
                (cable&&detail::selective_am_active(*cable)))s.profile.extended_training=true;
@@ -838,8 +838,15 @@ void Session::test_loopback_file(const SimulationSettings& channel,const std::fi
 void Session::cancel(){impl_->worker.request_stop();}
 Snapshot Session::poll() const {std::lock_guard lock(impl_->mutex);return impl_->current;}
 void Session::save(const std::filesystem::path& destination) const {
-    auto result=poll();if(!result.complete||!result.file)throw Error("No complete fast file is available");
-    result.file->save(destination);
+    std::shared_ptr<const ReceivedFile> file;
+    bool shellcode_mode;
+    {
+        std::lock_guard lock(impl_->mutex);
+        if(!impl_->current.complete||!impl_->current.file)throw Error("No complete fast file is available");
+        file=impl_->current.file;
+        shellcode_mode=impl_->settings.shellcode_mode;
+    }
+    file->save(destination,shellcode_mode);
 }
 void Session::clear_received(){std::lock_guard lock(impl_->mutex);impl_->current.file.reset();}
 bool Session::active() const {std::lock_guard lock(impl_->mutex);return impl_->current.active;}
