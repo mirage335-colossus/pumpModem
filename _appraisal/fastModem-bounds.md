@@ -68,6 +68,12 @@ Fast Modem needs some new rules.
 
 # Advice
 
+## Acoustic
+
+The Audio Cable, IC-7100 SSB, and IC-7100 FM, Channel profiles, are directly connected by audio cable, etc, and not through acoustic speakers / microphone. These are not relevant to test with Speakers / microphone , as the severe acoustic echo, frequency response, ambient nonuniform noise floor, mechanical transmitter distortion, etc, do not apply.
+
+
+
 ## Trailing Noise Terminator
 
 ```Markdown

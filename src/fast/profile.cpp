@@ -191,8 +191,9 @@ void validate(const Profile& p) {
     if(ssb_capacity_framing(p)&&p.marker_spacing_intervals!=1)
         throw Error("SSB capacity requires its fixed 256-symbol public marker every interval");
     if(p.acoustic_ofdm) {
-        if(!p.capacity_mode||(p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short))
-            throw Error("Acoustic OFDM requires the acoustic capacity profile");
+        if(!p.capacity_mode||(p.channel!=Channel::wire&&p.channel!=Channel::fm&&
+           p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short))
+            throw Error("OFDM requires a cable, FM or acoustic capacity profile");
         if(p.sample_rate!=48000)
             throw Error("Acoustic OFDM currently requires 48000 Hz processing audio");
         if(!std::has_single_bit(p.ofdm_fft_size)||p.ofdm_fft_size<2048||p.ofdm_fft_size>32768||

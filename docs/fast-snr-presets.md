@@ -2,14 +2,16 @@
 
 The **Expected SNR** dropdown is a local signal assumption used to select and
 admit a waveform; it is not a measurement or a promise of reception. Fast has
-one capacity format and one coherent single-carrier QAM receive path. Classic
+capacity formats with coherent single-carrier QAM and OFDM receive paths. Classic
 APSK/convolutional operation is retired. Fast bounds every nonzero declared or
 injected spread before waveform generation or source access. Tracked SSB and
 acoustic QAM and the FSK receivers have separate geometry screens. The FSK
 catalog has two 31.25-symbol/s modes. With a spread declaration, Auto considers
 eligible tracked 16-QAM or QPSK before four-tone and then two-tone FSK. Clean
 QAM candidates also face the exact asymptotic source-rate and public-marker
-screens below. These screens
+screens below. Auto does not add the former Gaussian-tail SNR surcharge to
+the declared SNR. FSK still checks its fixed timing floor, channel geometry,
+and receiver work budget. These screens
 are engineering admission rules, not sensitivity or success-probability
 claims.
 
@@ -57,14 +59,109 @@ physical SNR value.
 | IC-7100 SSB | 20 dB | 40 to −20 dB | 2,400 Hz |
 | IC-7100 FM | 20 dB | 20 to −20 dB | 2,400 Hz |
 
+Across its admitted 25–65 dB SNR range, clean Audio cable Auto selects 64-QAM OFDM,
+rate-8/9 LDPC and eight 64,800-bit frames per coding cycle. The geometry uses
+32,768 useful samples and a 4,096-sample prefix. It has a cable-specific
+profile identity, so both peers must use the same cable preset. Selection is
+limited to zero declared delay, Doppler, selective fading and RF shift, with
+at most 100 ppm clock error and 0.5°/√s phase diffusion after the declared
+margin. **Force Disable** retains eligible single-carrier choices; at 36 dB
+the tested rate-7/9 single-carrier choice did not complete the bounded quiet
+search, and the rate-9/10 choice failed all four DATA frames. Both are excluded
+from Auto. Manual SNR still permits a manual single-carrier
+waveform. No additional SNR allowance is added to the declared
+assumption for this route.
+
+The OFDM geometry estimates 59.41 kbit/s steady encoded payload, below the
+former single-carrier 36 dB preset's 125.9 kbit/s estimate. The latter decoded
+DATA in a modeled test but did not complete within the bounded quiet-search
+run. A modeled cable-identity 64-QAM trial delivered 1,000,000 authenticated
+bytes over 172.89 seconds of input, with 152/152 LDPC frames, 5.02 seconds of
+synchronous receiver service and 0.91 seconds peak replay-modeled backlog. It
+used 25 dB, the 100 ppm / 0.5°/√s crystal declaration and no spread. Another
+60 kB trial passed at 36 dB. A matched 1 MB omitted-terminal trial decoded
+all frames but withheld the source through a noisy tail. Earlier cable-like
+and cable-identity 16-QAM trials also passed at several SNRs; those tested
+the lower-rate 39.66 kbit/s geometry. See [wire completion
+checks](validation.md#fast-wire-and-fm-completion-checks-at-declared-snr).
+Continuing DATA and omitted-terminal controls withheld completion. An abrupt
+increase from noiseless training to noise only in the quiet tail withheld
+completion after 16 seconds; this is a changing-noise availability limitation.
+These modeled checks are not a physical-cable or general reliability claim.
+
+Clean IC-7100 FM Auto uses fixed OFDM geometries with the same oscillator and
+zero-spread / zero-RF-shift admission envelope. At 3 dB it uses 4-QAM, half
+rate and 300–1,300 Hz; at 6 dB, the upper edge becomes 1,800 Hz; at 10, 13
+and 16 dB it uses 300–2,700 Hz. At 20 dB, it uses the full 300–2,700 Hz
+band, 16-QAM and rate-8/9 LDPC. Each uses a 32,768-sample transform,
+4,096-sample prefix and one 64,800-bit LDPC frame per cycle. The estimated
+steady encoded payloads are 369, 731, 1,437 and 4,958 bit/s respectively.
+These selections use the declared SNR without an additional SNR allowance.
+Force Disable and the lower single-carrier choices retain their own decoder,
+marker and capacity admission rules. The FM 10 dB
+single-carrier Auto choice is disabled because the tested waveform failed all
+four DATA frames; Manual SNR still permits manual single-carrier settings.
+
+Native flat-noise tests at the declared SNR recovered authenticated sources
+and completed after physical quiet at 3, 6, 10 and 20 dB with the crystal
+clock/phase declaration. A 10 dB 24 kB source occupied 205 seconds of sampled
+input and used 1.82 seconds of synchronous receiver service. At 3 dB, two
+independently seeded transfers completed; the second used 200.53 seconds of
+sampled input. Matched missing-terminal noisy-tail controls at 3, 10 and 20 dB
+withheld the source after DATA acquisition, as did continuing-DATA controls
+at 10 and 20 dB. These bounded simulations are not physical-radio or general
+reliability qualification; FM below 3 dB remains single-carrier.
+The clean FM 0 dB Auto point is unavailable: a tested single-carrier
+candidate decoded its data but did not complete after modeled quiet, and
+the tested OFDM candidate failed admission. This does not establish a
+universal 0 dB limit. Manual SNR remains available for research; declared
+spread is resolved independently against its own receiver bounds.
+
 Menus include admitted endpoints and values at 0, 3 and 6 dB offsets within
 each decade. The clean acoustic menu reaches 30 dB. It omits lower candidates
 when their waveform fails the acquisition or signal-level screen.
 Ordinary Speakers/microphone Auto selects the standard 16-QAM OFDM geometry
-with rate-8/9 LDPC at 26 dB and above if the margin-adjusted audio oscillator
+with rate-8/9 LDPC at 20 dB and above if the margin-adjusted audio oscillator
 declaration is at most 100 ppm and 0.5°/√s with no separate RF contribution or
 declared spread. Speakers/microphone · short retains its latency-oriented
 selection. [Matched acoustic results](fast-acoustic-ofdm.md#strong-signal-auto).
+
+At 3 dB, full-acoustic Auto uses 4-QAM OFDM, rate 3/4 and one 64,800-bit
+frame per fixed coding cycle. Its 60-byte private estimate is 40.71 seconds
+and its large-transfer estimate is 7.81 kbit/s. The earlier 4-QAM rate-2/3,
+depth-two geometry took 51.46 seconds and estimated 7.43 kbit/s. Full acoustic
+still retains its 20-second training and scored quiet. Two seeded native
+flat-noise checks each recovered both public text and a private 1 KiB file at
+0, 3 and 6 dB with the declared crystal oscillator. The same two seeds failed
+to acquire the initially proposed 16-QAM half-rate waveform at 0, 3, and 6 dB.
+In a separate 48 kHz speaker/microphone run the 3 dB preset delivered 18
+public text bytes exactly and completed after physical quiet in 39.63 seconds.
+This measured one audio route with no injected channel noise and does not
+establish room-wide reliability.
+
+At 3 dB the short-acoustic Auto preset uses 4-QAM, half-rate OFDM with
+4096 useful samples and a 512-sample prefix. A predeclared flat-AWGN cohort
+recovered all 29 private 60,000-byte files, each spanning 292.779 seconds
+and 2,110 LDPC frames, with physical completion and no failed frames. Seeds
+were the first eight SHA-256 bytes of `2026-12-01-fast-short-snr3-no-extra-v1:I`
+as a big-endian integer for `I` from 1 to 29. The modeled oscillator and
+spread were off. Its one-sided exact 95% lower
+success bound is 0.902 for this modeled stratum. A separate physical audio
+run recovered 19 public text bytes in 10.825 seconds, with no injected noise.
+Two more 60,000-byte private transfers passed at the same modeled SNR with
+100 ppm clock and 0.5°/√s phase declarations. Seeds 82759 and 82760 realized
+−2.315 and +93.017 ppm, respectively, with 2,110 decoded LDPC frames each.
+The tested 16-QAM candidate failed acquisition at 0 and 3 dB, and a 4-QAM
+rate-3/4 candidate failed LDPC frames on one of two selected seeds at 3 dB.
+The selected half-rate waveform passed public and private controls on both
+seeds. Broader device and channel reliability remains unmeasured.
+
+At 10 dB on the same local audio route, the 4-QAM short-frame preset failed
+one of 11 LDPC frames at 15% playback gain and withheld the source. At 30%
+gain it recovered the exact text with 22 decoded frames. Capture peaks were
+0.044 and 0.063, respectively, with no clipping. An earlier 16-QAM rate-2/3
+candidate at 15% acquired but did not finish. These are separate physical
+runs and do not quantify their true received SNR or failure probabilities.
 Above the default 20 dB assumption, SSB offers 23, 26, 30, 33, 36 and 40 dB.
 The configured oscillator and spread still participate in admission and rate
 selection at these levels. Icom's HF preamp-on specification quotes a typical
@@ -378,6 +475,31 @@ in every v5 short coding cycle makes the first source immediately available to
 the code, at the cost of smaller later source areas and more cycles for larger
 files.
 
+The short selector uses its decoder and public-marker screens without adding
+an SNR allowance. At 3, 6 and 10 dB, it selects four-point OFDM with
+rate-1/2 LDPC. At 0 dB it selects a four-point single-carrier waveform.
+Seeds 82759 and 82760 recovered public text and private attachments exactly
+at each of those points in flat Gaussian noise with oscillator effects off.
+The 3 dB crystal-clock controls are described above. A separate 3 dB private 60,000-byte trial recovered all 2,110
+LDPC frames over 292.779 seconds. Proposed 16-QAM OFDM waveforms failed
+acquisition at 0, 3 and 6 dB. A proposed 16-QAM rate-3/4 waveform failed
+all four 10 dB decoding trials. At 3 dB the proposed four-point rate-3/4
+waveform failed both public LDPC frames and one of two private frames at
+seed 82759, while seed 82760 passed. The earlier four-point rate-3/4
+6 dB preset failed all four holdouts, while its 16-QAM rate-2/3 10 dB
+preset passed four. The current selection is based on these bounded
+observations.
+
+In a local speaker/microphone check at the 10 dB preset, the selected
+648-bit half-rate geometry failed one of 11 LDPC frames at 15% playback gain
+and withheld the text. A repeat at 30% recovered the exact text with no
+failed LDPC frames. A separate 15% trial of the earlier 16-QAM rate-2/3
+geometry acquired but did not finish. A 4-QAM half-rate alternative using a
+16,200-bit frame and depth one passed ten seeded 16,384-byte private
+transfers at the modeled 10 dB point, but failed to acquire in a 15% physical
+room trial. These checks used one physical route and do not establish a
+reliable gain threshold or a general room success rate.
+
 Earlier short-profile studies used a 231.130-baud fade cap, different source
 framing and two-cycle bootstrap. Their 32.67-second −6 dB `fox` estimate and
 roughly 40-second −10 dB half-keyed estimate are retained as historical results,
@@ -417,11 +539,13 @@ not be substituted for the current estimate.
 Low-order decoder thresholds use the archived
 [LDPC/QAM margin analysis](fast-acoustic-margin-targets.md); higher-order
 thresholds use Gaussian capacity plus a 2.5 dB implementation/shaping allowance.
-The sampled radio 64-QAM 3/4 result requires a larger allowance. A further
-3 dB engineering allowance is used when selecting reduced-SNR modes. These
-are modeled settings, not statistical error-rate or whole-file guarantees.
-The nominal FM selection was based on sampled 18/20 dB results; those earlier
-four-pilot-word results do not qualify its revised sixteen-pilot waveform.
+The sampled radio 64-QAM 3/4 result requires a larger allowance. All
+single-carrier searches use these decoder and marker screens directly, without
+the former additional 3 dB wire/FM selection allowance. The resulting changed
+single-carrier choices have not been qualified as complete whole-message
+receivers. These are modeled settings, not statistical error-rate or
+whole-file guarantees. Earlier sampled FM results with four pilot words do not
+qualify its revised sixteen-pilot waveform.
 SSB uses the scoped manual channel qualification described above.
 
 A production-decoder check caught a failure that the capacity approximation
@@ -429,9 +553,10 @@ missed: 1,048,576-QAM with LDPC 1/2 failed all four screened frames at 36 dB,
 even though its calculated bit information exceeded the code rate. Auto
 therefore restricts rate 1/2 to QPSK and 16-QAM; denser half-rate combinations
 remain available manually. This is one reason an information bound alone is
-insufficient to select a practical mode. The replacement at 36 dB is
-4096-QAM/LDPC 7/9, passing four frames with about 3.46% lower estimated
-throughput. All corrected cable menu settings passed four production-code
+insufficient to select a practical mode. The previous single-carrier 36 dB
+replacement was 4096-QAM/LDPC 7/9, passing four frames with about 3.46% lower
+estimated throughput. The current clean-cable Auto selection uses OFDM as
+described above. The then-corrected cable menu settings passed four production-code
 AWGN frames each. The [104-frame screen and exact sources](https://github.com/mirage335-colossus/pumpModem/blob/5b343de5ac5a3e33ac404b796c9ade0ba90d9409/docs/validation-data/fast/wire-snr-screen-20260921/README.md)
 include deliberate failed candidates and additional nearby points; these
 decoder tests do not constitute full acoustic or cable waveform trials.

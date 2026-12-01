@@ -626,7 +626,8 @@ not establish physical cable behavior.
 
 For clean declarations, Auto resolves a deterministic local waveform from
 Expected SNR. With diffuse declarations, Auto selects from modes admitted by
-the shared compatibility calculation and conservative noise screen. Manual
+their applicable receiver bounds. Moving acoustic FSK uses the active tone
+receiver's own bounds. Manual
 settings and saved drafts use the same preflight before transmission or
 simulation; both peers need matching waveform settings. This configuration
 decision does not establish successful reception.
@@ -934,7 +935,7 @@ for the evidence and its limits.
 
 **Expected SNR** uses the original channel reference bandwidth. Numeric choices
 are screened against the optimistic AWGN information bound and the applicable
-conservative synchronization or FSK screen before preset selection. A passing
+sync or FSK service floor before preset selection. A passing
 screen is not a throughput or reception guarantee. The menu neither measures
 nor negotiates SNR. Both ends need matching settings. Every supported profile
 retains public training and recurring pilots. Presets do not adapt a

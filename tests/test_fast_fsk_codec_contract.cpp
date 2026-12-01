@@ -57,6 +57,7 @@ struct Options {
     double clock_ppm=0,phase_degrees=0;
     std::uint64_t seed=417;
     bool omit_terminal_control=false;
+    bool expect_no_acquisition=false;
     enum class Encryption { both,public_only,keyed_only } encryption=Encryption::both;
 };
 
@@ -72,6 +73,7 @@ Options options(int argc,char** argv) {
         else if(arg.starts_with("--clock-ppm="))out.clock_ppm=number(value("--clock-ppm="),"clock bound");
         else if(arg.starts_with("--phase-deg="))out.phase_degrees=number(value("--phase-deg="),"phase diffusion");
         else if(arg=="--omit-terminal-control")out.omit_terminal_control=true;
+        else if(arg=="--expect-no-acquisition")out.expect_no_acquisition=true;
         else if(arg.starts_with("--sample-rate=")) {
             unsigned rate=0;const auto v=value("--sample-rate=");
             const auto parsed=std::from_chars(v.data(),v.data()+v.size(),rate);
@@ -436,6 +438,15 @@ void run(const Options& option,bool encrypted) {
     check(transmitter.finished()&&transmitter.samples_generated()==transmitted&&
           encoder.intervals_emitted()==intervals&&encoder.source_bytes()==plaintext.size()&&source_position==plaintext.size(),
           "FSK source encoder changed its estimated fixed coding intervals");
+    if(option.expect_no_acquisition) {
+        decoder.finish(false);
+        check(!receiver.progress().acquired&&!receiver.progress().physical_complete&&
+              !completion&&!timing_progress.longest_ledger_ticks&&!decoder.result()&&
+              !stream_snapshot.intervals,
+              "Unacquired FSK unexpectedly exposed source or physical completion");
+        std::cout<<"Active FSK acquisition failure withheld source and physical completion\n";
+        return;
+    }
     if(!active&&zero_timing_effects&&maximum_absolute_origin_error>timing_limit)
         for(const auto& sample:std::span(origin_samples).first(origin_sample_count))
             std::cout<<"fsk_origin_trace observed="<<sample.observed<<" completed_groups="<<sample.completed_groups

@@ -26,6 +26,7 @@ Profile fixture_profile(double reference_snr) {
     // Preserve the original depth-eight public geometry for the retained
     // no-spread timing and physical-completion tests.
     p.interleave_depth=8;
+    p.code_rate=CodeRate::two_thirds;
     require(p.acoustic_ofdm&&p.constellation==4&&p.code_rate==CodeRate::two_thirds&&
         p.ofdm_fft_size==32768&&p.ofdm_prefix_samples==4096,
         "OFDM presence regression no longer exercises its fixed public profile");
@@ -253,7 +254,7 @@ void rejected_acquisition(const Fixture& f) {
 
 void current_preset_keyed_file_no_spread(double reference_snr,unsigned expected_depth) {
     const auto p=resolve_snr_preset(Channel::acoustic,reference_snr).profile;
-    require(p.acoustic_ofdm&&p.constellation==4&&p.code_rate==CodeRate::two_thirds&&
+    require(p.acoustic_ofdm&&p.constellation==4&&p.code_rate==CodeRate::three_quarters&&
         p.interleave_depth==expected_depth,
         "coded OFDM regression no longer exercises the current Auto 0/3 dB preset");
     datapump::Bytes original(20000);
@@ -356,8 +357,7 @@ void preamble_duration_contract() {
         }
     }
 }
-void terminal_completion_contract() {
-    auto p=fixture_profile(0);
+void terminal_completion_contract(const Profile& p,double quiet_sigma=0) {
     std::vector<datapump::Bytes> bits(2*cycle_intervals(p),datapump::Bytes(physical_interval_bits));
     std::mt19937 random(71331);
     for(auto& interval:bits)for(auto& bit:interval)bit=static_cast<std::uint8_t>(random()&1);
@@ -372,27 +372,65 @@ void terminal_completion_contract() {
     while(const auto count=tx.read(chunk))pcm.insert(pcm.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(count));
     const auto length=p.ofdm_fft_size+p.ofdm_prefix_samples;
     const auto terminal_start=pcm.size()-length;
-    std::vector<float> received(pcm.size()+static_cast<std::size_t>(p.sample_rate)*8);
+    std::mt19937 quiet_random(183741);
+    std::normal_distribution<float> quiet_noise(0,static_cast<float>(quiet_sigma>0?quiet_sigma:1));
+    const auto quiet_sample=[&]{return quiet_sigma>0?quiet_noise(quiet_random):0.f;};
+    // Calibrate acquisition and trailing absence against the same continuous
+    // noise density; the receiver estimates that density during training.
+    if(quiet_sigma>0)for(auto& sample:pcm)sample+=quiet_sample();
+    const auto append_quiet=[&](std::vector<float>& samples,std::size_t count) {
+        while(count--)samples.push_back(quiet_sample());
+    };
+    constexpr unsigned tail_seconds=8;
+    std::vector<float> received(pcm.size()+static_cast<std::size_t>(p.sample_rate)*tail_seconds);
     std::copy(pcm.begin(),pcm.end(),received.begin());
-    Receiver continuing(p,[](std::span<const float>){});
+    std::generate(received.begin()+static_cast<std::ptrdiff_t>(pcm.size()),received.end(),
+        quiet_sample);
+    std::size_t continuing_intervals=0;
+    Receiver continuing(p,[&](std::span<const float>){++continuing_intervals;});
     for(std::size_t at=0;at<pcm.size();at+=chunk.size()) {
         const auto count=std::min(chunk.size(),pcm.size()-at);
         continuing.push(std::span<const float>(pcm).subspan(at,count));
         require(!continuing.progress().physical_complete,"ordinary OFDM refresh or active data completed the transfer");
     }
+    require(continuing.progress().acquired&&continuing_intervals>0,
+        "OFDM terminal control did not acquire DATA");
     continuing.push(std::span<const float>(received).subspan(pcm.size()));
     require(continuing.progress().physical_complete,"terminal marker followed by quiet did not complete the transfer");
     auto resumed=pcm;
-    resumed.insert(resumed.end(),pcm.end()-static_cast<std::ptrdiff_t>(length),pcm.end());
-    resumed.resize(resumed.size()+static_cast<std::size_t>(p.sample_rate)*8,0);
-    Receiver signal_after_marker(p,[](std::span<const float>){});
+    append_quiet(resumed,static_cast<std::size_t>(p.sample_rate)*3);
+    const auto data_start=(preamble_symbols(p)+1)*length;
+    require(data_start+length<=terminal_start,"OFDM interrupted-quiet fixture has no DATA block");
+    resumed.insert(resumed.end(),pcm.begin()+static_cast<std::ptrdiff_t>(data_start),
+        pcm.begin()+static_cast<std::ptrdiff_t>(data_start+length));
+    append_quiet(resumed,static_cast<std::size_t>(p.sample_rate)*tail_seconds);
+    std::size_t resumed_intervals=0;
+    Receiver signal_after_marker(p,[&](std::span<const float>){++resumed_intervals;});
     signal_after_marker.push(resumed);
-    require(!signal_after_marker.progress().physical_complete,"active signal after the terminal marker was counted as quiet");
-    std::fill(pcm.begin()+static_cast<std::ptrdiff_t>(terminal_start),pcm.end(),0);
-    pcm.resize(pcm.size()+static_cast<std::size_t>(p.sample_rate)*8,0);
-    Receiver missing(p,[](std::span<const float>){});
+    require(signal_after_marker.progress().acquired&&resumed_intervals>0,
+        "OFDM interrupted-quiet control did not acquire DATA");
+    require(!signal_after_marker.progress().physical_complete,"active DATA interrupting OFDM quiet was counted as completion");
+    std::generate(pcm.begin()+static_cast<std::ptrdiff_t>(terminal_start),pcm.end(),
+        quiet_sample);
+    append_quiet(pcm,static_cast<std::size_t>(p.sample_rate)*tail_seconds);
+    std::size_t missing_intervals=0;
+    Receiver missing(p,[&](std::span<const float>){++missing_intervals;});
     missing.push(pcm);
+    require(missing.progress().acquired&&missing_intervals>0,
+        "OFDM omitted-terminal control did not acquire DATA");
     require(!missing.progress().physical_complete,"physical quiet without the terminal marker completed the transfer");
+}
+
+void preset_terminal_contract(Channel channel,double expected_snr) {
+    const auto p=resolve_snr_preset(channel,expected_snr).profile;
+    require(p.channel==channel&&p.acoustic_ofdm,
+        "terminal regression did not use the selected channel's OFDM profile");
+    // The transmitter has fixed nominal RMS amplitude/4.5, and the SNR is
+    // specified in the original channel bandwidth, not the occupied band.
+    // Use this same real-PCM noise density for training, DATA and quiet.
+    const auto sigma=std::sqrt(std::pow(p.amplitude/4.5,2)*p.sample_rate/
+        (2*expected_snr_reference_band(channel).bandwidth_hz()*std::pow(10.,expected_snr/10)));
+    terminal_completion_contract(p,sigma);
 }
 }
 
@@ -412,8 +450,11 @@ int main(int argc,char** argv) {try {
     run("corrupted_acquisition",[]{const Fixture three(3);rejected_acquisition(three);});
     run("noise_only",[]{const Fixture zero(0);noise_only(zero);});
     run("preamble_duration_contract",preamble_duration_contract);
-    run("terminal_completion_contract",terminal_completion_contract);
-    run("current_auto3_keyed_file_no_spread",[]{current_preset_keyed_file_no_spread(3,2);});
+    run("terminal_completion_contract",[]{terminal_completion_contract(fixture_profile(0));});
+    run("wire_terminal_completion_contract",[]{preset_terminal_contract(Channel::wire,36);});
+    run("fm3_terminal_completion_contract",[]{preset_terminal_contract(Channel::fm,3);});
+    run("fm20_terminal_completion_contract",[]{preset_terminal_contract(Channel::fm,20);});
+    run("current_auto3_keyed_file_no_spread",[]{current_preset_keyed_file_no_spread(3,1);});
     run("current_auto0_keyed_file_no_spread",[]{current_preset_keyed_file_no_spread(0,1);});
     require(executed>0,"unknown OFDM presence test case");
     if(failed){std::cerr<<failed<<" of "<<executed<<" OFDM presence cases failed\n";return 1;}

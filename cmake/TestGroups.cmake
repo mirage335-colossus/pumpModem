@@ -104,7 +104,7 @@ foreach(_fsk_acoustic_case weak_echo_4 weak_echo_2 weak_echo_10ms broadband_post
   set(_prerequisites_fast_fsk_acoustic_${_fsk_acoustic_case} test_fast_fsk_modem_contract)
 endforeach()
 set(_prerequisites_fast_fsk_binary_codec_contract test_fast_fsk_codec_contract)
-foreach(_fsk_diffuse_case radio_diffuse_4 radio_diffuse_2 fm_diffuse_2 acoustic_short_diffuse_4 acoustic_diffuse_2)
+foreach(_fsk_diffuse_case radio_diffuse_4 radio_diffuse_2 fm_diffuse_2 acoustic_short_diffuse_4 acoustic_diffuse_2 acoustic_short_diffuse_zero_db_4 acoustic_short_diffuse_zero_db_2 acoustic_short_diffuse_faded_binary_withholds)
   set(_prerequisites_fast_fsk_${_fsk_diffuse_case} test_fast_fsk_codec_contract)
 endforeach()
 foreach(_test IN LISTS _tests)

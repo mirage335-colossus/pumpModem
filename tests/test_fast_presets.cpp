@@ -72,7 +72,8 @@ int main() {try {
             "SNR menu includes an unsupported lower operating margin or omits its supported upper bound");
         require(std::is_sorted(options.begin(),options.end(),std::greater<>()),"SNR menu is not descending");
         require(std::adjacent_find(options.begin(),options.end())==options.end(),"duplicate SNR options");
-        require(profile_id(resolve_snr_preset(channel,nominal).profile)==profile_id(profile(channel)),"nominal profile changed");
+        if(channel!=Channel::wire&&channel!=Channel::fm)
+            require(profile_id(resolve_snr_preset(channel,nominal).profile)==profile_id(profile(channel)),"nominal profile changed");
         if(channel==Channel::ssb)for(double snr:{23.,26.,30.,33.,36.,40.})
             require(std::find(options.begin(),options.end(),snr)!=options.end(),"Strong SSB Expected SNR missing");
         auto previous=std::numeric_limits<double>::infinity();
@@ -97,7 +98,8 @@ int main() {try {
             // The resilient SSB standard and modeled long-frame settings
             // have distinct overhead. Verify monotonicity within the family.
             require(actual<=previous+1e-7,"lower SNR increased bulk throughput within the preset family");
-            previous=channel==Channel::ssb&&snr==nominal?std::numeric_limits<double>::infinity():actual;
+            previous=(channel==Channel::ssb&&snr==nominal)||(channel==Channel::fm&&snr==3.)?
+                std::numeric_limits<double>::infinity():actual;
             const auto shannon=preset.reference_bandwidth_hz*std::log2(1+std::pow(10.,snr/10.));
             require(actual<shannon,"preset exceeds reference-band Gaussian capacity");
             const auto selected=snr+10*std::log10(preset.reference_bandwidth_hz/bandwidth);
@@ -284,6 +286,14 @@ int main() {try {
     require(weak_restored.symbol_rate==weak_short.symbol_rate&&weak_restored.ldpc_frame_bits==1944&&
         weak_restored.code_rate==CodeRate::two_thirds,"compact Auto timing discarded manual coding");
     const auto short_default=resolve_snr_preset(Channel::acoustic_short,3).profile;
+    require(short_default.acoustic_ofdm&&short_default.constellation==4&&
+            short_default.code_rate==CodeRate::half,
+        "Short acoustic 3 dB Auto lost its qualified four-point half-rate OFDM geometry");
+    for(const double snr:{6.,10.}) {
+        const auto selected=resolve_snr_preset(Channel::acoustic_short,snr).profile;
+        require(selected.acoustic_ofdm&&selected.constellation==4&&selected.code_rate==CodeRate::half,
+            "Short acoustic Auto lost its tested 6/10 dB four-point half-rate OFDM geometry");
+    }
     ChannelAssumptions clean;
     clean.baseband_ppm=100.;
     const auto clear_short=resolve_snr_preset(Channel::acoustic_short,-6,clean).profile;
@@ -297,6 +307,82 @@ int main() {try {
             profile_id(resolve_snr_preset(Channel::ssb,20,clean).profile)==profile_id(capacity_profile(Channel::ssb)),
         "Clean oscillator declarations changed acoustic or nominal SSB geometry");
     clean.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+    const auto clean_wire=resolve_snr_preset(Channel::wire,36.,clean).profile;
+    auto matching_acoustic=resolve_snr_preset(Channel::acoustic,30.,clean).profile;
+    require(clean_wire.channel==Channel::wire&&clean_wire.acoustic_ofdm&&
+            clean_wire.constellation==64&&clean_wire.code_rate==CodeRate::eight_ninths&&
+            clean_wire.interleave_depth==8&&clean_wire.ofdm_fft_size==32768&&
+            clean_wire.ofdm_prefix_samples==4096,
+        "Clean cable 36 dB Auto lost its tested OFDM geometry");
+    require(profile_id(clean_wire)!=profile_id(matching_acoustic),
+        "Cable OFDM did not bind its channel identity");
+    matching_acoustic.channel=Channel::wire;matching_acoustic.constellation=64;
+    require(profile_id(clean_wire)==profile_id(matching_acoustic),
+        "Cable OFDM geometry differs from the measured acoustic waveform");
+    validate_receiver_assumptions(clean_wire,clean);
+    rejects([&]{resolve_snr_preset(Channel::wire,36.,clean,OfdmPolicy::disabled);});
+    const auto wire_single_options=expected_snr_options(Channel::wire,OfdmPolicy::disabled);
+    require(std::ranges::find(wire_single_options,36.)==wire_single_options.end(),
+        "Unqualified cable single-carrier 36 dB remains an Auto option");
+    for(const auto snr:expected_snr_options(Channel::wire)) {
+        require(profile_id(resolve_snr_preset(Channel::wire,snr,clean).profile)==profile_id(clean_wire),
+            "Clean cable SNR choice lost its fixed OFDM geometry");
+    }
+    for(const auto snr:expected_snr_options(Channel::wire,OfdmPolicy::disabled)) {
+        require(!resolve_snr_preset(Channel::wire,snr,clean,OfdmPolicy::disabled).profile.acoustic_ofdm,
+            "Cable Force Disable selected OFDM");
+    }
+    auto wire_wider_clock=clean;wire_wider_clock.baseband_ppm=101.;
+    rejects([&]{resolve_snr_preset(Channel::wire,36.,wire_wider_clock);});
+    auto wire_rf=clean;wire_rf.shift_hz=1.;
+    rejects([&]{resolve_snr_preset(Channel::wire,36.,wire_rf);});
+    auto wire_fade=clean;wire_fade.delay_ms=.5;
+    bool diffuse_selected_ofdm=false;
+    try {
+        diffuse_selected_ofdm=resolve_snr_preset(Channel::wire,36.,wire_fade).profile.acoustic_ofdm;
+    } catch(const Error&) {
+        // The independent FSK admission may decline this declaration.
+    }
+    require(!diffuse_selected_ofdm,"Diffuse cable declaration selected OFDM");
+    const auto clean_fm=resolve_snr_preset(Channel::fm,10.,clean).profile;
+    rejects([&]{resolve_snr_preset(Channel::fm,0.,clean,OfdmPolicy::automatic);});
+    rejects([&]{resolve_snr_preset(Channel::fm,0.,clean,OfdmPolicy::disabled);});
+    require(clean_fm.channel==Channel::fm&&clean_fm.acoustic_ofdm&&
+            clean_fm.constellation==4&&clean_fm.code_rate==CodeRate::half&&
+            clean_fm.interleave_depth==1&&clean_fm.ofdm_fft_size==32768&&
+            clean_fm.ofdm_prefix_samples==4096&&clean_fm.ofdm_low_hz==300.&&clean_fm.ofdm_high_hz==2700.,
+        "Clean FM Auto lost its tested OFDM geometry");
+    validate_receiver_assumptions(clean_fm,clean);
+    rejects([&]{resolve_snr_preset(Channel::fm,10.,clean,OfdmPolicy::disabled);});
+    const auto fm_single_options=expected_snr_options(Channel::fm,OfdmPolicy::disabled);
+    require(std::ranges::find(fm_single_options,10.)==fm_single_options.end(),
+        "Failed FM single-carrier 10 dB remains an Auto option");
+    require(profile_id(clean_fm)!=profile_id(clean_wire),"FM OFDM omitted its channel identity");
+    for(const auto snr:{10.,13.,16.}) {
+        require(profile_id(resolve_snr_preset(Channel::fm,snr,clean).profile)==profile_id(clean_fm),
+            "Clean FM SNR choice lost its fixed OFDM geometry");
+    }
+    const auto narrow_fm=resolve_snr_preset(Channel::fm,3.,clean).profile;
+    const auto middle_fm=resolve_snr_preset(Channel::fm,6.,clean).profile;
+    const auto strong_fm=resolve_snr_preset(Channel::fm,20.,clean).profile;
+    require(narrow_fm.acoustic_ofdm&&narrow_fm.ofdm_low_hz==300.&&narrow_fm.ofdm_high_hz==1300.&&
+            narrow_fm.constellation==4&&narrow_fm.code_rate==CodeRate::half&&
+            middle_fm.acoustic_ofdm&&middle_fm.ofdm_low_hz==300.&&middle_fm.ofdm_high_hz==1800.&&
+            middle_fm.constellation==4&&middle_fm.code_rate==CodeRate::half&&
+            strong_fm.acoustic_ofdm&&strong_fm.ofdm_low_hz==300.&&strong_fm.ofdm_high_hz==2700.&&
+            strong_fm.constellation==16&&strong_fm.code_rate==CodeRate::eight_ninths,
+        "FM SNR presets lost their matched fixed OFDM geometries");
+    for(const auto snr:expected_snr_options(Channel::fm,OfdmPolicy::disabled))
+        require(!resolve_snr_preset(Channel::fm,snr,clean,OfdmPolicy::disabled).profile.acoustic_ofdm,
+            "FM Force Disable selected OFDM");
+    require(!resolve_snr_preset(Channel::fm,20.,wire_wider_clock).profile.acoustic_ofdm,
+        "Unqualified FM clock selected OFDM");
+    require(!resolve_snr_preset(Channel::fm,20.,wire_rf).profile.acoustic_ofdm,
+        "FM RF-offset declaration selected OFDM");
+    bool fm_diffuse_ofdm=false;
+    try {fm_diffuse_ofdm=resolve_snr_preset(Channel::fm,20.,wire_fade).profile.acoustic_ofdm;}
+    catch(const Error&) {}
+    require(!fm_diffuse_ofdm,"Diffuse FM declaration selected OFDM");
     const auto standard_ssb=profile(Channel::ssb);
     const auto strong_ssb=resolve_snr_preset(Channel::ssb,30.,clean).profile;
     require(profile_id(resolve_snr_preset(Channel::ssb,29.999,clean).profile)==profile_id(standard_ssb),
@@ -321,9 +407,9 @@ int main() {try {
     require(profile_id(resolve_snr_preset(Channel::ssb,40.,shifted_phase).profile)==profile_id(standard_ssb),
         "Differential RF phase selected an unqualified strong SSB waveform");
     const auto standard_acoustic=profile(Channel::acoustic);
-    const auto strong_acoustic=resolve_snr_preset(Channel::acoustic,26.,clean).profile;
-    require(profile_id(resolve_snr_preset(Channel::acoustic,25.999,clean).profile)==profile_id(standard_acoustic),
-        "Acoustic Auto selected rate 8/9 without the SNR reserve");
+    const auto strong_acoustic=resolve_snr_preset(Channel::acoustic,20.,clean).profile;
+    require(profile_id(resolve_snr_preset(Channel::acoustic,19.999,clean).profile)==profile_id(standard_acoustic),
+        "Acoustic Auto selected rate 8/9 below its tested SNR");
     require(strong_acoustic.code_rate==CodeRate::eight_ninths&&
             estimate_transmission(strong_acoustic,true,525000).source_bps>
                 1.07*estimate_transmission(standard_acoustic,true,525000).source_bps,
@@ -373,6 +459,28 @@ int main() {try {
             fallback.fsk_spacing_hz==31.25,
         "Auto did not select normal four-tone FSK below qualified QPSK support");
     auto typical=common;typical.delay_ms=1.;typical.doppler_hz=.5;
+    for(const auto channel:{Channel::acoustic,Channel::acoustic_short}) {
+        auto corner=common;
+        corner.baseband_ppm=450.;
+        const auto selected=resolve_snr_preset(channel,0.,corner).profile;
+        require(selected.modulation==ModulationFamily::fsk&&selected.fsk_tones==4&&
+                selected.fsk_spacing_hz==31.25&&
+                profile_id(selected)==profile_id(resolve_snr_preset(channel,0.,corner,OfdmPolicy::disabled).profile),
+            "The supported 0 dB diffuse acoustic point did not resolve to four-tone FSK");
+        validate_receiver_assumptions(selected,corner);
+        validate_fast_expected_snr(selected,0.);
+        rejects([&]{resolve_snr_preset(channel,-3.,corner);});
+        auto excessive_delay=corner;excessive_delay.delay_ms=2.01;
+        rejects([&]{resolve_snr_preset(channel,0.,excessive_delay);});
+        auto excessive_doppler=corner;excessive_doppler.doppler_hz=1.01;
+        rejects([&]{resolve_snr_preset(channel,0.,excessive_doppler);});
+        auto excessive_frequency=corner;
+        excessive_frequency.shift_ppm=1.;excessive_frequency.shift_hz=3e6;
+        rejects([&]{resolve_snr_preset(channel,0.,excessive_frequency);});
+        auto excessive_phase=corner;
+        excessive_phase.baseband_phase_rad_sqrt_s=1.*std::numbers::pi/180.;
+        rejects([&]{resolve_snr_preset(channel,0.,excessive_phase);});
+    }
     const auto faster=spread_qpsk_profile(Channel::ssb,typical);
     require(faster&&faster->symbol_rate==250.,"HF Typical did not retain the faster admitted timing");
     require(profile_id(resolve_snr_preset(Channel::ssb,20.,typical).profile)==profile_id(*faster),
@@ -541,9 +649,9 @@ int main() {try {
             require(p.interleave_depth==1||total_interval_symbols(p,cycle_intervals(p))+1<=nominal_refresh,
                 "narrow OFDM interleave depth leaves excessively stale channel estimation");
     }
-    require(resolve_snr_preset(Channel::acoustic,3).profile.interleave_depth==2&&
+    require(resolve_snr_preset(Channel::acoustic,3).profile.interleave_depth==1&&
         resolve_snr_preset(Channel::acoustic,0).profile.interleave_depth==1,
-        "reported 3/0 dB presets lost their tested channel-refresh depths");
+        "3/0 dB acoustic presets lost their fixed short-cycle geometry");
     auto wire=profile(Channel::wire);
     for(const auto bad:{"", "sc:nan", "sc:0", "sc:-10", "sc:1000000", "sc:12x", "ofdm:32768"})
         rejects([&]{apply_symbol_rate_option(wire,bad);});

@@ -695,6 +695,174 @@ passed all 125 tests, including the paced Session, active acoustic FSK
 Session, native GUI Live and GUI loopback. The CLI, GUI and standalone
 Fast probe all rebuilt from the same source.
 
+## Fast wire and FM completion checks at declared SNR
+
+At 36 dB in 18 kHz, a seeded audio-cable 4096-QAM rate-7/9 trial decoded
+all eight LDPC frames but did not reach physical completion. The rate-9/10
+alternative failed all four frames. Both withheld the source. A separate
+30 dB cable comparison decoded eight rate-7/9 frames while withholding the
+source, and failed four rate-8/9 frames. The original 30 dB Auto selection
+was rejected before transmission. At 10 dB in 2.4 kHz, FM 16-QAM candidates
+at rates 3/4 and 9/10 each failed four frames. A 4-QAM rate-1/2 candidate
+decoded two frames but did not complete. These are seeded modeled checks,
+not success-probability estimates.
+
+An instrumented wire-30 rate-7/9 run detected the true terminal with a
+0.998 score and retained it. Its first fully observed post-terminal quiet
+family exhausted the 1,024-cell work bound and supplied no absence credit.
+Its requested input was fully retained. More than 19 seconds after modeled
+quiet started, the receiver still had not completed by the 240-second wall
+limit. A wire-36 extension likewise did not complete after more than 17
+seconds of modeled quiet and reached its 270-second wall limit. In the FM-10
+extension, the terminal was detected and the wall limit arrived after about
+eight seconds of quiet. These loaded runs do not measure an isolated CPU
+ceiling. They preserve the continuing-signal and scored-quiet requirements.
+
+On the same captured wire-30 family, a scratch replay exhausted 1,024,
+4,096 and 16,384 cells for the first fully observed post-terminal unit. It
+supplied no absence certificate at any of those limits. Their observed times
+were 72, 292 and 1,178 ms, respectively. A separately replayed positive DATA
+unit exhausted 1,024 cells but completed its family at 3,859 cells in 275 ms.
+These two loaded single-unit timings do not establish complete-receiver
+capacity. At 4,096 cells the positive unit completed with the same timing,
+period and frequency hull retained by the 1,024-cell run. The post-terminal
+unit retained the same hull across all three limits and still exhausted at
+16,384. These checks leave family scoring and bounded service unresolved.
+
+A separate current-codec ideal-symbol screen checked whether decoder thresholds
+alone explain the failed whole-waveform candidates. Noiseless exact roundtrips
+passed for 16-, 1,024- and 4,096-QAM, including partial-label padding. Two
+independently seeded 1,000-byte sources per point then passed at 36.086 dB
+Es/N0 for 4,096-QAM rates 7/9, 8/9 and 9/10; at 30.086 dB for 1,024-QAM
+at the same rates; and at 13.414 dB for 16-QAM rates 1/2, 3/4 and 9/10.
+The native encoder, line coding, differential signs, whitening, soft mapper and
+decoder were exercised with independent complex Gaussian noise and a trusted
+codec-test completion oracle. These are small screening samples, not physical
+completion or sensitivity qualification. The 4,096-QAM rate-9/10 and 16-QAM
+rates 3/4 and 9/10 passed this screen despite failing the corresponding native
+waveform checks above. Replacing the wire/FM selection allowance with these
+ideal decoder points alone would therefore leave a waveform-level gap.
+A new 36 dB cable 4,096-QAM rate-9/10 waveform trial acquired but failed
+all four frames in its first cycle. Replaying its captured native pre-codec
+soft values through independent decoders at scales 0.25, 0.5, 1, 2 and 4
+failed all four frames at every scale. This single diagnostic argues against
+a simple global confidence-scale repair for that sample; it does not isolate
+symbol errors, erasures or nonuniform confidence. Its codec completion oracle
+does not constitute a physical-completion test.
+
+For the cable 36 dB rate-7/9 waveform, a scratch pilot-16, marker-1
+configuration recovered an authenticated 1,200,000-byte source and completed
+after scored quiet: 196/196 LDPC frames passed with a 100 ppm clock declaration
+and 0.5 degrees/sqrt(s) phase diffusion. Its 192.768 seconds of sampled input
+used 190.355 seconds of synchronous receiver service. That average obscures a
+55.743-second peak replay-modeled backlog: the final 2.731 seconds of input
+used 38.121 seconds of service. The unpaced run shared a loaded host and does
+not qualify live capacity. A separate 60 kB clock/phase seed decoded 16/16
+frames but exceeded its 240-second wall limit before sufficient quiet was
+processed; a retry was interrupted after a receiver segment stalled for over
+200 seconds. It is inconclusive for completion. A matched omitted-terminal
+control acquired and decoded all 16 frames but withheld the source through a
+noisy tail. The denser pilot option is not promoted on this limited evidence.
+An FM 10 dB 4-QAM rate-1/2 trial with the same pilot and marker spacing
+decoded 2/2 LDPC frames but had processed only 0.468 seconds of its modeled
+quiet tail at the 450-second wall limit. It released no source. The loaded
+offline run consumed 163.584 seconds of modeled input and does not establish
+physical completion or live receiver capacity.
+
+As a separate possible cable alternative, the existing full-acoustic OFDM
+waveform was tested over a flat cable-like model at 36 dB, with the 100 ppm
+crystal declaration and 0.5 degrees/sqrt(s) phase diffusion. Two independent
+60 kB private transfers each recovered the exact authenticated source, passed
+24/24 LDPC frames and completed after physical quiet. They consumed about
+61.6 seconds of modeled input and 1.72/1.85 seconds of synchronous receiver
+service, with peak replay-modeled backlogs below 0.77 seconds on the loaded
+host. The estimated bulk encoded rate was 39.66 kbit/s. In a matching
+continuing-DATA control stopped at 45 seconds, the receiver acquired and
+decoded 16/16 frames but did not complete or release the source. This uses
+an acoustic-channel profile over a cable-like simulation: it does not qualify
+the wire profile, a physical cable, moving OFDM, or an omitted-terminal tail.
+
+The subsequent wire-identity OFDM profile was exercised at the same nominal
+36 dB, flat channel and crystal declaration. One 700,000-byte authenticated
+transfer recovered exactly, passed 112/112 LDPC frames and completed after
+physical quiet. Its 188.331 seconds of modeled input used 3.844 seconds of
+synchronous receiver service, with 0.793 seconds peak replay-modeled backlog
+and 15.3 MB reported DSP workspace. This loaded-host offline result does not
+qualify physical cable hardware. A matched 60 kB test with the last OFDM
+terminal block removed acquired and decoded 24/24 frames, but withheld source
+through the noisy tail. The wire terminal fixture also checks valid terminal
+and quiet, continuing DATA, missing terminal, and quiet interrupted by DATA
+with consistent noise. An abrupt increase from noiseless training to noisy
+quiet was withheld even after 16 seconds; that changing-noise availability
+case is not qualified by the matched-noise result.
+
+The same wire-identity OFDM geometry completed authenticated 60 kB transfers
+at each of 25, 30 and 65 dB with a flat channel and the 100 ppm crystal
+declaration. Each decoded 24/24 frames and completed physically. A second
+25 dB crystal seed also completed; its matched omitted-terminal test acquired
+and decoded 24/24 frames but withheld the source through the noisy tail.
+These sparse samples do not establish a success probability or physical
+hardware qualification across the range.
+
+A 64-QAM rate-8/9 cable OFDM variant with the same FFT, prefix and depth
+completed 60 kB authenticated transfers at 25 and 36 dB, with 24/24 frames
+at each point. At 25 dB a second crystal seed completed a 1,000,000-byte
+transfer, passing 152/152 frames after approximately 145 seconds of DATA
+and refresh symbols. Its 172.885 seconds of modeled input used 5.022 seconds
+of synchronous receiver service, with 0.908 seconds peak replay-modeled
+backlog and 15.31 MB reported DSP workspace. The matching omitted-terminal
+trial acquired and decoded all 152 frames but withheld delivery through its
+noisy tail. Its estimated steady encoded rate was 59.408 kbit/s. This is a
+bounded modeled check, not a physical-cable or broad reliability claim.
+
+An FM-identity OFDM experiment used 48 kHz samples, FFT 32768, cyclic prefix
+4096 and one 64,800-bit LDPC frame per cycle. In flat simulated noise with a
+100 ppm crystal declaration, a 10 dB 4-QAM half-rate transfer over 300–2700 Hz
+recovered an authenticated 24 kB source and completed after 205.14 seconds of
+input; all eight frames passed and the modeled peak backlog was 0.118 seconds.
+At 3 dB, 4-QAM half-rate over 300–1300 Hz passed two independent short-source
+trials, each with approximately 174 seconds of DATA and refresh symbols. A
+matched omitted-terminal control acquired and decoded both frames but withheld
+delivery through 7.69 seconds of noisy tail. A 6 dB 300–1800 Hz trial and a
+20 dB 300–2700 Hz 16-QAM rate-8/9 trial also completed. The 20 dB continuing
+DATA and omitted-terminal controls withheld completion. A 0 dB 300–1300 Hz
+candidate was rejected by marker SNR admission before reception; it was not a
+receiver trial. These tests used a scratch FM-profile allowlist and are not
+physical FM hardware qualification.
+
+A resolver comparison removed the remaining single-carrier wire/FM 3 dB
+selection allowance in a scratch build. The clean wire Auto choices and the
+new FM OFDM choices from 3 through 20 dB were unchanged. At FM 0 dB Auto,
+the selected single-carrier code changed from 16-QAM rate-3/4 to rate-9/10.
+With OFDM forced off, the change altered six FM and eleven cable menu choices;
+some previously admitted choices became rejected and some previously rejected
+choices became admitted. Earlier complete-waveform checks failed every DATA
+frame in sampled FM 16-QAM rate-9/10 and cable 4,096-QAM rate-9/10 candidates.
+The scratch resolver comparison is not a whole-waveform qualification. The
+explicit 3 dB addend was subsequently removed. Automatic single-carrier
+selection at the two tested failing combinations, cable 36 dB and FM 10 dB,
+is withheld; manual configurations remain available for investigation. Other
+changed single-carrier choices are not qualified by this comparison.
+At FM 0 dB, a separate production-admitted 4-QAM half-rate single-carrier
+candidate used 109 baud, one frame of interleaving, and pilot-16/marker-1.
+It acquired under flat simulated noise and processed 558.677 seconds of input
+at the 120-second wall limit, before completing an LDPC frame. The estimated
+full transmission was 1,467.34 seconds. The run released no source and did
+not reach the terminal or quiet period; it is inconclusive for delivery and
+completion. It used 116.27 seconds of synchronous receiver service and had
+0.619 seconds of peak replay-modeled backlog on the loaded host.
+An extended replay reached 1,399.723 seconds of input at its 450-second
+wall limit, acquired and decoded its first frame, and again stopped before
+terminal and quiet. It used 440.707 seconds of synchronous receiver service
+and reached 1.210 seconds of peak replay-modeled backlog. The two-cycle
+minimum includes a separate source bootstrap; it is not a test-harness choice.
+With a 650-second wall limit, the same sample reached simulated EOF at
+1,467.341 seconds and decoded both LDPC frames, but did not confirm physical
+completion or release the source after 11.20 seconds of modeled quiet.
+Receiver service took 491.71 seconds and peak replay-modeled backlog rose
+to 16.015 seconds near the end. This is a sampled completion failure for
+that candidate, rather than an EOF-based completion or a decoding failure.
+
 ## Fast tracked acoustic QAM with mild spread
 
 The acoustic profiles share the native local pilot tracker at 4 kHz and
@@ -1247,6 +1415,13 @@ startup and terminal retain their independent legal-tone evidence. The
 admitted limit is 2 ms differential delay and 1 Hz diffuse Doppler after the
 selected search margin, with the existing clock, carrier and phase bounds.
 Stationary acoustic paths permit delay support shorter than one symbol.
+The 32 ms symbol duration and 31.25 Hz four-tone spacing are necessary
+geometric constraints, but the centered 24 ms DATA observation has only a
+4 ms inset. The present 2 ms path allowance and 2 ms frontend allowance
+use that inset before timing uncertainty. Wider channel declarations need
+additional receiver and terminal qualification. Schmidt et al. discuss
+orthogonal MFSK spacing and delay guards for a different underwater waveform.
+[Schmidt et al. (2024)](https://www.journals.pan.pl/Content/133211/PDF/11-4763-J.Schmidt-sk-new.pdf?handler=pdf).
 
 For a Gaussian tap with Doppler width `B = 2σ`, normalized tap correlation
 is `exp(-2π²σ²t²)`. At 1 Hz it is about 0.997 over a 24 ms measurement and
@@ -1287,17 +1462,46 @@ An independent 48 kHz short-acoustic 4-FSK check at a 990 ppm declaration
 (seed 20900994, +982.821 ppm realized) recovered both intervals and gated
 release on an observed valid terminal and 6.062 seconds of physical quiet.
 All 136 checked timing ranges contained the simulated epoch after clock
-conversion. Auto still applies its separate finite-window signal screen. At
-the combined corner and +22 dB, Auto selected 4-FSK with a 100 ppm declaration
-and 2-FSK with 450 ppm for both profiles. The corresponding conservative Auto
-floors were +7.726 and +8.489 dB in 17.5 kHz. The 0 dB point controls used
-explicit FSK profiles.
+conversion. The earlier separate finite-window signal screen selected 4-FSK
+with a 100 ppm declaration and 2-FSK with 450 ppm at the combined corner and
+22 dB. Its conservative Auto floors were +7.726 and +8.489 dB in 17.5 kHz.
+The 0 dB point controls used explicit FSK profiles. Later Auto selection drops
+that extra screen while retaining the 40.5 dB-Hz timing floor, compatible
+geometry and bounded work requirements.
 Four selected 48 kHz controls used 2 ms delay, 0.01 or 0.1 Hz Doppler,
 13 dB SNR in 17.5 kHz and 0.5°/√s phase diffusion. Short-acoustic 4-FSK
 used seed 20261201 with a 100 ppm declaration (−27.338 ppm realized).
 Full-acoustic 2-FSK used seed 20261202 with a 450 ppm declaration
 (−353.762 ppm realized). Each recovered both authenticated intervals,
 scored at least 6.045 seconds of physical quiet and withheld source at EOF.
+Another eight selected native controls used 0 and 3 dB SNR in 17.5 kHz,
+2 ms delay, 1 Hz Doppler, a 450 ppm clock declaration and 0.5°/√s phase
+diffusion. Both 4-FSK and 2-FSK passed at each SNR for seeds 20261201 and
+20261202 at 48 kHz. Each recovered two authenticated intervals, scored at
+least six seconds of quiet, and withheld source both at EOF and when the
+terminal was omitted. These selected points do not estimate a success
+probability at the declared signal level.
+For a predeclared 0 dB, 48 kHz common-spread cohort, independent seeds used
+the first eight SHA-256 bytes of `2026-12-01-fast-acoustic-zero-v1:A:I`
+as an unsigned big-endian integer, with mode `A=0` for four-tone and `A=1`
+for binary, and index `I` from 1 to 29. Each simulated 2 ms delay, 1 Hz
+Doppler, a 450 ppm clock bound, 0.5°/√s phase diffusion and two fixed
+authenticated intervals. Four-tone passed 29/29 with genuine physical quiet
+and EOF withholding, giving a one-sided exact 95% lower success bound of
+0.902 for this specified simulator stratum. Binary stopped at its first
+failure after 19 passes.
+Seed 5889667201797297500 did not acquire at either 0 or 3 dB, then passed at
+6 dB. Four-tone passed that same seed at 0 dB. This failure withheld source
+and earned no quiet credit. At the 450 ppm declaration Auto's finite-window
+geometry certificate excludes four-tone because its delay and timing guards
+leave no observation core, while the binary certificate admits an 11.21 ms
+core. That certificate describes the retired OFF-aperture path. Auto now
+uses the active receiver's own admitted bounds for moving-acoustic modes,
+which selects the four-tone geometry at this corner. The active acquisition
+has bounded storage and frequency hypotheses. Its worst-case continuous
+processing rate under adversarial input is not yet qualified. These selected
+model conditions and two-interval source do not establish complete-receiver
+reliability for other channel or signal distributions.
 The model, tested source, finite airtime and clock distribution scope the
 confidence calculation. Diffuse rooms with broader support and the admission
 floor's packet success rate require separate checks.

@@ -32,7 +32,7 @@ SnrReferenceBand expected_snr_reference_band(Channel channel) {
 namespace {
 constexpr double tracked_qpsk_minimum_snr_db=20.,tracked_qam16_minimum_snr_db=26.;
 constexpr double nominal_acoustic_snr_db=13.;
-constexpr double strong_acoustic_snr_db=26.;
+constexpr double strong_acoustic_snr_db=20.;
 bool acoustic_channel(Channel c) {return c==Channel::acoustic||c==Channel::acoustic_short;}
 double maximum_expected_snr(Channel c) {
     switch(c) {
@@ -235,8 +235,11 @@ std::optional<Profile> search_short_acoustic(double expected,double target_secon
         // Small LDPC blocks share compact QPSK tracking. Larger and higher-
         // order acoustic choices keep OFDM frequency-selective channel fitting.
         if(!ofdm&&(!small||order!=4))continue;
+        // Low-SNR short OFDM acquisition and decoding were qualified for
+        // the four-point, half-rate waveform at the declared SNR.
+        if(ofdm&&expected<=10.&&(order==16||rate!=CodeRate::half))continue;
         const auto selected_snr=std::max(6.+marker_bin_quantization_margin_db,
-            decoder_snr(order,rate,Channel::acoustic_short)+(small?3.:2.));
+            decoder_snr(order,rate,Channel::acoustic_short));
         // The small QPSK 3/4 LDPC code passed the ideal sweep at 5 dB Es/N0.
         // Retain the sampled link's stronger marker-lock target.
         const auto target_snr=small&&order==4?6.+marker_bin_quantization_margin_db:selected_snr;
@@ -386,6 +389,39 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         "Assumed SNR in the original channel bandwidth; local settings must match at both ends. "
         "Narrowing assumes unchanged total received signal power and flat noise density. "
         "All capacity presets transmit public training and recurring pilots."};
+    if(c==Channel::fm&&expected==0.)
+        throw Error("No qualified complete-receiver Auto preset exists for FM at 0 dB; choose another SNR or Manual");
+    if((force_single_carrier||assumptions.shift_hz!=0.||!within_nominal_crystal_envelope(assumptions))&&
+       ((c==Channel::wire&&expected==36.)||(c==Channel::fm&&expected==10.)))
+        throw Error("This single-carrier Auto preset is unsupported by complete-receiver tests; choose OFDM Auto or Manual SNR");
+    if(c==Channel::wire&&!force_single_carrier&&
+       assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
+        // The existing OFDM waveform completed matched cable-like trials
+        // where the coherent receiver exhausted its quiet-search budget.
+        // Its selected cable identity remains part of the integrity context.
+        result.profile=profile(Channel::acoustic);
+        result.profile.channel=Channel::wire;
+        result.profile.constellation=64;
+        result.profile.code_rate=CodeRate::eight_ninths;
+        result.note+=" The clean cable Auto profile uses 64-QAM OFDM and rate-8/9 LDPC.";
+        validate_fast_expected_snr(result.profile,expected);
+        return result;
+    }
+    if(c==Channel::fm&&expected>=3.&&!force_single_carrier&&
+       assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
+        // Fixed public geometries retain a low-SNR marker floor while
+        // using matched native waveform checks at the declared SNR.
+        result.profile=profile(Channel::acoustic);
+        result.profile.channel=Channel::fm;
+        result.profile.constellation=expected>=20.?16:4;
+        result.profile.code_rate=expected>=20.?CodeRate::eight_ninths:CodeRate::half;
+        result.profile.interleave_depth=1;
+        result.profile.ofdm_low_hz=300.;
+        result.profile.ofdm_high_hz=expected<6.?1300.:expected<10.?1800.:2700.;
+        result.note+=" The clean FM Auto profile uses a fixed OFDM geometry.";
+        validate_fast_expected_snr(result.profile,expected);
+        return result;
+    }
     if(c==Channel::acoustic_short) {
         result.profile=short_acoustic_preset(std::min(expected,nominal),force_single_carrier);
         validate_fast_expected_snr(result.profile,expected);
@@ -393,7 +429,7 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     }
     if(c==Channel::acoustic&&!force_single_carrier&&expected>=strong_acoustic_snr_db&&
        within_nominal_crystal_envelope(assumptions)) {
-        // Matched full-source reception at 20 dB leaves 6 dB of headroom.
+        // Matched full-source reception passed at the selected 20 dB SNR.
         // Retain the constellation, pilots, prefix and interleave depth.
         result.profile.code_rate=CodeRate::eight_ninths;
         result.note+=" Strong-signal acoustic Auto uses 16-QAM with rate-8/9 LDPC.";
@@ -424,6 +460,10 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     for(const bool ofdm:{true,false}) {
         if(ofdm&&(force_single_carrier||c!=Channel::acoustic))continue;
         for(unsigned order=4;order<=default_profile.constellation;order*=4)for(auto rate:rates) {
+            // Low-SNR acoustic training using 16-QAM failed acquisition in
+            // matched native trials. Keep the measured four-point family.
+            if(c==Channel::acoustic&&expected<nominal&&order>4)continue;
+            if(c==Channel::acoustic&&expected<nominal&&code_rate_value(rate)>.75)continue;
             // Gaussian/GMI estimates overstate this finite decoder's ability
             // to recover the many weak bit positions of very dense rate-1/2
             // QAM. The selected 1M-QAM/1/2 candidate failed all four production
@@ -438,7 +478,7 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
             // Do not advertise low-SNR LDPC operating points while ignoring
             // the stronger SNR needed to acquire/retain physical framing.
             const auto marker_floor=ofdm?6.+marker_bin_quantization_margin_db:13.;
-            const auto target=std::max(marker_floor,decoder_snr(order,rate,c)+3.);
+            const auto target=std::max(marker_floor,decoder_snr(order,rate,c));
             const auto usable_band=band*std::min(1.,std::pow(10.,(sizing_snr-target)/10.));
             if(ofdm) {
                 if(usable_band<1000)continue;
@@ -449,6 +489,10 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
                 if(p.symbol_rate<100)p.interleave_depth=1;
             }
             if(!valid(p))continue;
+            if(c==Channel::acoustic) {
+                try {validate_fast_expected_snr(p,expected);}
+                catch(const Error&) {continue;}
+            }
             if(ofdm) {
                 // Narrowing reduces data tones, so retaining eight LDPC frames
                 // made channel refreshes drift from about 10 to 37/74 seconds
@@ -457,6 +501,9 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
                 while(p.interleave_depth>1&&
                     total_interval_symbols(p,cycle_intervals(p))+1>refresh_blocks)
                     p.interleave_depth/=2;
+                // A single fixed frame reduces bootstrap and source fill time
+                // while retaining the full cyclic prefix and pilot geometry.
+                if(c==Channel::acoustic&&expected<=3.)p.interleave_depth=1;
             }
             // Count actual fixed-cycle, marker, pilot and padding overhead,
             // rather than selecting solely by constellation bits per symbol.
@@ -541,10 +588,9 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
         }
         detail::validate_fsk_supported_expected_snr(expected,reference_bandwidth(c));
         SnrPreset result{profile(c),expected,reference_bandwidth(c),
-            "Diffuse declarations select noncoherent FSK using the actual finite-window compatibility bound. "
-            "Expected SNR uses a conservative Gaussian-noise screen at the configured wire sample rate; it is not a coded fading-success guarantee. "
+            "Diffuse declarations select noncoherent FSK using the applicable receiver bounds. "
+            "Expected SNR uses the supported FSK signal floor and is not a coded fading-success guarantee. "
             "Both ends must use the same waveform settings; the local input format is certified separately."};
-        double lowest_noise_snr=std::numeric_limits<double>::infinity();
         std::string physical_reason;
         // The catalog lists normal four-tone FSK before the wider fallback.
         for(const auto& mode:fsk_modes()) {
@@ -555,6 +601,14 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                 if(fsk::uses_active_training(candidate))validate_receiver_assumptions(candidate,assumptions);
             } catch(const Error& error) {physical_reason=error.what();continue;}
             try {
+                // The moving acoustic receiver uses local tone apertures and
+                // its own bounded acquisition, timing, and input admission.
+                // The older OFF-aperture certificate does not describe it.
+                if(acoustic_channel(c)&&assumptions.doppler_hz>0.&&fsk::uses_active_training(candidate)) {
+                    result.profile=candidate;
+                    validate_fast_expected_snr(result.profile,expected);
+                    return result;
+                }
                 detail::validate_fsk_minimum_reference_work(candidate,assumptions);
                 // Both peers use the same configured reference, never the
                 // receiver-only device rate or converter choice. Actual input
@@ -563,34 +617,11 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                 if(!bound.admitted) {physical_reason=bound.reason;continue;}
                 const auto work=detail::fsk_operational_work(candidate,bound);
                 if(!work.admitted) {physical_reason=work.reason;continue;}
-                // Sufficient reference screens, not necessary physical SNR
-                // limits: a noise-bucket union bound and a Gaussian-channel
-                // lower-tail screen. Deterministic filtering preserves the
-                // Gaussian reference; charge phase and rounding by Markov,
-                // rather than calling the phase-mixed signal Gaussian.
-                // This is not a joint decision-error or LDPC success bound.
-                constexpr double alpha=1e-3,signal_tail=.1,perturbation_tail=.025;
-                const double rank=bound.projection_rank;
-                const auto x=std::log(mode.tones/alpha);
-                const auto noise_bound=rank+2.*std::sqrt(rank*x)+2.*x;
-                const auto core_fraction=bound.core_seconds*candidate.symbol_rate;
-                const auto signal_fraction=detail::fsk_reference_signal_fraction(bound,signal_tail);
-                if(!(signal_fraction>0.)||bound.total_perturbation_energy_upper>perturbation_tail*signal_fraction) {
-                    physical_reason="The phase and rounding uncertainty is outside the conservative Auto signal-energy screen";
-                    continue;
-                }
-                const auto required_snr=10.*std::log10(noise_bound*candidate.symbol_rate/
-                    (2.*signal_fraction*core_fraction*result.reference_bandwidth_hz));
-                lowest_noise_snr=std::min(lowest_noise_snr,required_snr);
-                if(expected<required_snr)continue;
                 result.profile=candidate;
                 validate_fast_expected_snr(result.profile,expected);
                 return result;
             } catch(const Error& error) {physical_reason=error.what();}
         }
-        if(std::isfinite(lowest_noise_snr))
-            throw Error("No Fast FSK waveform is covered by the conservative Auto noise screen for this diffuse channel and Expected SNR; it requires at least "+
-                number(lowest_noise_snr,4)+" dB in the original channel bandwidth");
         throw Error("No Fast FSK waveform is supported for this configuration: "+physical_reason);
     }
     const bool shifted_rf=assumptions.shift_hz>0.&&
@@ -661,7 +692,8 @@ Profile apply_symbol_rate_option(Profile p,std::string_view id) {
     if(id=="auto") {
         if(acoustic_channel(p.channel)&&detail::uses_local_qam_tracking(p))return p;
         const auto base=compact_acoustic_framing(p)&&!p.acoustic_ofdm?resolve_snr_preset(p.channel,-6).profile:
-            p.acoustic_ofdm?profile(p.channel):single_carrier_base(p.channel);
+            p.acoustic_ofdm?profile(p.channel==Channel::wire||p.channel==Channel::fm?
+                Channel::acoustic:p.channel):single_carrier_base(p.channel);
         if(p.acoustic_ofdm) {
             p.ofdm_fft_size=base.ofdm_fft_size;p.ofdm_prefix_samples=base.ofdm_prefix_samples;
             if(p.channel==Channel::acoustic_short)

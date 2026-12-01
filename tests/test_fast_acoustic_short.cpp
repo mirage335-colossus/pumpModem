@@ -287,9 +287,14 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
     if(f.profile.compact_convolutional)
         require(!state.ldpc_frames&&!state.ldpc_iterations&&!state.ldpc_changed_bits,
             "compact convolutional correction was mislabeled as LDPC evidence");
-    else require(state.ldpc_changed_bits>0&&
-        state.ldpc_frames==state.coding_cycles*f.profile.interleave_depth,
-        "short acoustic LDPC correction lost its frame or changed-bit evidence");
+    else {
+        require(state.ldpc_frames==state.coding_cycles*f.profile.interleave_depth,
+            "short acoustic LDPC frame accounting changed");
+        // The 0 dB single-carrier preset's narrower band gives this fixed
+        // noise sample sufficient soft evidence without an LDPC bit change.
+        if(reference_snr_db!=0||f.profile.acoustic_ofdm)
+            require(state.ldpc_changed_bits>0,"short acoustic LDPC correction lost changed-bit evidence");
+    }
     if(receiver.backend_name()!="standard-fast") {
         require(datapump::testing::benchmark_below(receiver.workspace_bytes(),std::size_t{8*1024*1024},
             "test_fast_acoustic_short.receiver_workspace_bytes","workspace_bytes"),

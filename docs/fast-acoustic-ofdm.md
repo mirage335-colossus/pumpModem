@@ -28,7 +28,7 @@ The waveform's startup and final silence remain significant for small files.
 
 ## Strong-signal Auto
 
-Ordinary **Speakers/microphone** Auto uses rate-8/9 LDPC at a declared 26 dB
+Ordinary **Speakers/microphone** Auto uses rate-8/9 LDPC at a declared 20 dB
 or higher in the 17.5 kHz reference band within the nominal crystal envelope.
 It keeps the 16-QAM constellation, FFT, prefix, pilots and interleave depth.
 The margin-adjusted envelope is 100 ppm relative audio clock and 0.5°/√s
@@ -47,8 +47,8 @@ zeros with Ed25519 authentication.
 Airtime fell from 166.664 to 155.144 seconds, increasing delivered goodput from
 25.17 to 27.03 kbit/s (+7.4%) on that attachment. At 17 dB the late-echo
 case completed physically with eight uncorrectable LDPC frames at rate 8/9
-and withheld the attachment. Rate 3/4 recovered it. Auto reserves 6 dB above
-the exercised noisy cases. These are seeded synthetic channels and room
+and withheld the attachment. Rate 3/4 recovered it. Auto selects the higher
+rate beginning at the measured 20 dB setting. These are seeded synthetic channels and room
 motion, hardware clipping, and loss probabilities remain unqualified.
 
 The current per-block tracking fits common gain, phase and timing. A moving
