@@ -110,8 +110,9 @@ void simulation_audio_bounds() {
 
 void analytic_parity(Profile p) {
     const auto count = p.acoustic_ofdm ? cycle_intervals(p) : std::size_t{1};
-    Transmitter pcm(p, intervals(count));
-    Transmitter analytic(p, intervals(count));
+    const WaveformSettings waveform{std::nullopt,702,{},fast::detail::WireNonce{0x70,0x02}};
+    Transmitter pcm(p, intervals(count),{},waveform);
+    Transmitter analytic(p, intervals(count),{},waveform);
     std::array<float, 509> a{};
     std::array<std::complex<float>, 509> b{};
     std::uint64_t samples = 0;
@@ -471,6 +472,19 @@ void measured_clock_and_shift() {
             "Fast clock/shift error was not realized at the predicted audio frequency");
 }
 
+SimulationSettings typical_ssb_effects() {
+    SimulationSettings channel;
+    channel.seed = 417;
+    channel.delay_ms = 1.;
+    channel.doppler_hz = .5;
+    channel.baseband_ppm = 100.;
+    channel.baseband_phase_rad_sqrt_s = .5 * std::numbers::pi / 180.;
+    channel.transmit_watts = 1.;
+    channel.path_loss_db = 149.99788758288;
+    channel.noise_dbm_hz = -173.8;
+    return channel;
+}
+
 void encrypted_session(bool spread = false) {
     Settings settings;
     settings.profile = profile(Channel::ssb);
@@ -479,17 +493,9 @@ void encrypted_session(bool spread = false) {
     settings.simulation.emplace();
     settings.simulation->seed = 702;
     if (spread) {
-        auto& channel = *settings.simulation;
-        channel.seed = 417;
-        channel.delay_ms = 1.;
-        channel.doppler_hz = .5;
-        channel.baseband_ppm = 100.;
-        channel.baseband_phase_rad_sqrt_s = .5 * std::numbers::pi / 180.;
-        channel.transmit_watts = 1.;
-        channel.path_loss_db = 149.99788758288;
-        channel.noise_dbm_hz = -173.8;
+        settings.simulation = typical_ssb_effects();
         settings.expected_snr_db = 20.;
-        const auto selected = spread_qpsk_profile(Channel::ssb, channel_assumptions(channel));
+        const auto selected = spread_qpsk_profile(Channel::ssb, channel_assumptions(*settings.simulation));
         require(selected && selected->symbol_rate == 250., "Fast simulation could not select tracked SSB QPSK");
         settings.profile = *selected;
         // Verify Session config adds actual training for injected spread.
@@ -499,13 +505,16 @@ void encrypted_session(bool spread = false) {
     session.configure(settings);
     const std::string message = "Encrypted Fast simulation\nExact bytes";
     session.transmit_text(message);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    // The complete protected waveforms share the receiver budget with other
+    // Fast CTest jobs. This deadline bounds the functional fixture.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     Snapshot result;
     do {
         result = session.poll();
         if (result.active) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     } while (result.active && std::chrono::steady_clock::now() < deadline);
-    if (!result.complete) std::cerr << result.status << '\n';
+    if (!result.complete) std::cerr << result.status << ", spread=" << spread
+        << ", intervals=" << result.intervals << ", active=" << result.active << '\n';
     require(!result.active && result.simulated && result.complete && result.physical_complete &&
             result.encrypted && result.authenticated && result.file,
             "Fast simulated receive did not complete and authenticate the protected source");
@@ -519,6 +528,55 @@ void encrypted_session(bool spread = false) {
         effective.extended_training = true;
         require(result.simulation->source_samples >= transmission_samples(effective, 2*cycle_intervals(effective)),
             "Fast simulation omitted extended training for injected spread");
+    }
+}
+
+void ssb_diffuse_terminal() {
+    const auto effects=typical_ssb_effects();
+    const auto assumptions=channel_assumptions(effects);
+    const auto selected=spread_qpsk_profile(Channel::ssb,assumptions);
+    require(selected&&selected->symbol_rate==250.,"Diffuse terminal fixture lost its tracked profile");
+    auto p=*selected;
+    p.extended_training=true;
+    const WaveformSettings waveform{fast_test::sequence_key(),effects.seed,{},fast::detail::WireNonce{0x6c,0x74}};
+    const auto terminal_tick=static_cast<std::uint64_t>(
+        (preamble_symbols(p)+total_interval_symbols(p,1))*p.sample_rate/p.symbol_rate);
+    for(const bool omit:{false,true}) {
+        bool have_source=true;
+        Transmitter tx(p,[&](std::span<std::uint8_t> bits) {
+            if(!have_source)return false;
+            have_source=false;
+            for(std::size_t i=0;i<bits.size();++i)bits[i]=(i^(i>>7))&1;
+            return true;
+        },{},waveform);
+        std::uint64_t emitted=0;
+        SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> output) {
+            const auto n=tx.read_analytic(output);
+            if(omit)for(std::size_t i=0;i<n;++i)
+                if(emitted+i>=terminal_tick)output[i]={};
+            emitted+=n;
+            return n;
+        });
+        std::size_t received=0;
+        Receiver rx(p,ValidatedIntervalSink([&](std::span<const float>,bool) {
+            ++received;
+            return std::optional<ValidatedCapacityCycle>{};
+        }),{},{},{},assumptions,{},ReceiverInputModel::unknown,waveform);
+        std::array<float,16381> block{};
+        while(const auto n=channel.read(block)) {
+            rx.push(std::span(block).first(n));
+            if(rx.progress().physical_complete)break;
+        }
+        rx.finish();
+        require(rx.progress().acquired&&received==1,"Diffuse terminal fixture lost its original DATA interval");
+        require(rx.progress().physical_complete==!omit,
+            omit?"Diffuse SSB completed without an addressed terminal":"Diffuse SSB withheld a valid terminal");
+        if(!omit) {
+            const auto quiet=channel.report().quiet_start_sample;
+            const auto end=rx.physical_completion_input_tick();
+            require(quiet&&end&&*end>=*quiet+6ULL*p.sample_rate,
+                "Diffuse SSB terminal credited less than six seconds of physical quiet");
+        }
     }
 }
 
@@ -545,6 +603,10 @@ void ssb_common_first_marker() {
     const double samples_per_symbol=p.sample_rate/p.symbol_rate;
     const auto limit=static_cast<std::size_t>(std::ceil((training+schedule.marker_span+3.*radius)*samples_per_symbol));
     const fast::detail::RrcPulseTable pulse(p.rolloff,radius);
+    const auto key=std::optional<Crypto>(fast_test::sequence_key());
+    const fast::detail::WireNonce nonce{0x82,0x15,0x91};
+    const WaveformSettings waveform{key,821591,{},nonce};
+    const auto data_context=fast::detail::WaveformContext(p,waveform,*waveform.epoch).with_nonce(nonce);
     std::array<std::complex<double>,ssb_capacity_marker_symbols> delta{};
     for(std::size_t i=0;i<delta.size();++i) {
         // Retain the four 16-symbol timing pieces and replace the independent
@@ -553,15 +615,14 @@ void ssb_common_first_marker() {
         std::uint32_t random=static_cast<std::uint32_t>(i)^0x231821U;
         random*=0x85ebca6bU;
         random^=random>>16;
-        delta[i]=fast::detail::square_qam_point(4,(random>>19)&3)-schedule.position(0,i).known_value;
+        delta[i]=fast::detail::square_qam_point(4,(random>>19)&3)-schedule.position(0,i,&data_context).known_value;
     }
     Bytes source(1270);
     std::mt19937 source_rng(733521);
     for(auto& byte:source)byte=static_cast<std::uint8_t>(source_rng());
-    const auto key=std::optional<Crypto>(fast_test::sequence_key());
     for(const bool decoy:{false,true}) {
         auto encoder=fast::testing::deterministic_encoder(p,key,byte_source(source),417,SourceEncoding::raw);
-        Transmitter tx(p,[&](auto bits){return encoder.next_interval(bits);});
+        Transmitter tx(p,[&](auto bits){return encoder.next_interval(bits);},{},waveform);
         std::size_t emitted=0;
         SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> samples) {
             const auto count=tx.read_analytic(samples);
@@ -580,7 +641,7 @@ void ssb_common_first_marker() {
         });
         Receiver rx(p,ValidatedIntervalSink([](std::span<const float>,bool) {
             return std::optional<ValidatedCapacityCycle>{};
-        }),{},{},{},assumptions);
+        }),{},{},{},assumptions,{},ReceiverInputModel::unknown,waveform);
         std::array<float,4031> pcm{};
         std::size_t consumed=0;
         while(consumed<limit) {
@@ -758,6 +819,10 @@ void compact_fading_rejection() {
 int main(int argc,char** argv) try {
     if(argc==2&&std::string_view(argv[1])=="--ssb-first-marker") {
         ssb_common_first_marker();
+        return 0;
+    }
+    if(argc==2&&std::string_view(argv[1])=="--ssb-diffuse-terminal") {
+        ssb_diffuse_terminal();
         return 0;
     }
     simulation_audio_bounds();

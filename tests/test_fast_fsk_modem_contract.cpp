@@ -141,7 +141,7 @@ void quiet_diagnostics(std::string_view label,const Receiver& receiver) {
 
 void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int clock_ppm,bool add_noise,
                          std::optional<double> expected_snr,bool long_payload,bool broadband_tail,
-                         bool common_gain_step,double carrier_drift_hz,bool wired=false) {
+                         bool common_gain_step,double carrier_drift_hz,bool wired=false,bool busy_tail=false) {
     const bool suppress_terminal=path==AcousticPath::short_clock_holdover;
     const bool clock_holdover=suppress_terminal||path==AcousticPath::short_clock_holdover_terminal;
     const bool last_slot_overlap=path==AcousticPath::short_terminal_last_slot_overlap;
@@ -202,7 +202,7 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
     const fsk::Schedule schedule(profile);
     const auto group_data_start=[&](std::size_t group) {
         return fsk::symbol_tick(profile.sample_rate,schedule.startup_symbols()+schedule.group_start(group)+
-            fsk::active::public_word.size());
+            fsk::active::pilot_word_size);
     };
     // Suppress three groups in the propagation path. The transmitter and
     // receiver input calendars both keep running, with noise at the input.
@@ -223,7 +223,7 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
     const auto estimate=estimate_transmission(profile,true,source.size());
     const auto data_samples=fsk::data_transmission_samples(profile,estimate.intervals);
     const auto terminal_start=fsk::symbol_tick(profile.sample_rate,
-        schedule.total_symbols(estimate.intervals)+fsk::active::public_word.size());
+        schedule.total_symbols(estimate.intervals)+fsk::active::pilot_word_size);
     constexpr auto terminal_symbols=fsk::active_terminal_tone_symbols;
     constexpr auto group_period=fsk::active_group_symbols*fsk::symbol_period;
     const auto overlap_offset=terminal_overlap?std::copysign(.5/group_period,-clock_ppm):0.;
@@ -240,11 +240,13 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
     auto encoder=fast::testing::deterministic_encoder(profile,key,byte_source(source),41,SourceEncoding::raw);
     std::vector<Bits> expected;
     expected.reserve(estimate.intervals);
+    WaveformSettings waveform{key,4148201};
+    waveform.nonce=std::array<std::uint8_t,16>{77,18,49,65,12};
     Transmitter transmitter(profile,[&](std::span<std::uint8_t> bits) {
         if(!encoder.next_interval(bits))return false;
         std::ranges::copy(bits,expected.emplace_back().begin());
         return true;
-    });
+    },{},waveform);
     std::array<float,4093> block{};
     std::vector<float> pcm;
     pcm.reserve(transmission_samples(profile,estimate.intervals));
@@ -289,7 +291,8 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
         }
         ++received_intervals;
         return decoder.push_interval(evidence,feedback);
-    }),{},{},{},declared,NativeReceiverInput{{audio::CaptureTransportKind::fixed_nominal_audio,rate,rate}});
+    }),{},{},{},declared,NativeReceiverInput{{audio::CaptureTransportKind::fixed_nominal_audio,rate,rate}},
+        ReceiverInputModel::unknown,waveform);
     const auto* native=detail::ReceiverDiagnostics::fsk(receiver);
     check(native!=nullptr,"Acoustic FSK fixture did not select the native receiver");
     check(native->active_training(),"Acoustic FSK did not select the active receive schedule");
@@ -329,7 +332,7 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
         static_cast<double>(terminal_symbols)*fsk::symbol_period*profile.sample_rate:0.;
     const auto started=std::chrono::steady_clock::now();
     const auto deadline=started+std::chrono::seconds(90);
-    std::uint64_t supplied=0,overlapped_samples=0,peak_quiet_credit=0;
+    std::uint64_t supplied=0,overlapped_samples=0,peak_quiet_credit=0,busy_tail_samples=0;
     while(supplied<total&&!receiver.progress().physical_complete) {
         check(std::chrono::steady_clock::now()<deadline,"Acoustic FSK fixture exceeded its local wall budget");
         const auto count=std::min<std::uint64_t>(total-supplied,block.size());
@@ -382,6 +385,19 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
             }
             if(postamble&&supplied+i>=postamble_start)
                 block[i]+=postamble->push(postamble_noise(postamble_random));
+            if(busy_tail&&supplied+i>=waveform_end+rate/2) {
+                // Keep the verified marker intact. Independent bursts break
+                // the first quiet run and each subsequent one. Their level is
+                // about 40.7 dB-Hz in the 17.5 kHz acoustic reference band.
+                const auto local=(supplied+i-waveform_end-rate/2)%rate;
+                if(local<fsk::symbol_samples_ceil(rate)) {
+                    const auto elapsed=static_cast<double>(local)/rate;
+                    const auto tone=schedule.tone_frequency(schedule.tones()-1);
+                    block[i]+=static_cast<float>(.82*gain*profile.amplitude*
+                        std::cos(2.*std::numbers::pi*tone*elapsed));
+                    ++busy_tail_samples;
+                }
+            }
             if(common_gain_step&&tick>=static_cast<double>(data_samples)-terminal_overlay_length&&
                tick<static_cast<double>(data_samples))
                 block[i]*=.001F;
@@ -389,7 +405,7 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
         const auto count_consumed=receiver.consume(std::span(block).first(count));
         check(count_consumed==count||receiver.progress().physical_complete,"Acoustic FSK capture stopped before physical completion");
         supplied+=count_consumed;
-        if(terminal_overlap||excessive_delay)
+        if(terminal_overlap||excessive_delay||busy_tail)
             peak_quiet_credit=std::max(peak_quiet_credit,native->quiet_progress().ledger_ticks);
     }
     const auto progress=native->quiet_progress();
@@ -412,11 +428,12 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
         <<" carrier_drift_hz="<<carrier_drift_hz<<" carrier_error_hz="<<receiver.progress().carrier_error_hz
         <<" common_gain_step="<<common_gain_step
         <<" broadband_tail="<<broadband_tail
+        <<" busy_tail_samples="<<busy_tail_samples
         <<" active_training="<<native->active_training()<<" terminal_suppressed="<<suppress_terminal
         <<" excessive_delay_control="<<excessive_delay
         <<" terminal_overlap_samples="<<overlapped_samples<<" terminal_overlap_offset_hz="<<overlap_offset
         <<" terminal_overlap_slot="<<overlap_slot
-        <<" terminal_overlap_peak_credit="<<peak_quiet_credit
+        <<" peak_quiet_ticks="<<peak_quiet_credit
         <<" positive_pilots="<<progress.sync_present<<" ledger_ticks="<<progress.ledger_ticks
         <<" terminal_margin="<<progress.active_terminal_margin
         <<" worker_budget="<<native->worker_budget()<<" started_helpers="<<native->started_helpers()
@@ -432,6 +449,18 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
     if(clock_holdover||strict_echo||carrier_drift_hz!=0.)
         check(payload_erasures==0&&payload_sign_errors==0,
             "Active FSK lost DATA evidence in the clock and delay fixture");
+    if(busy_tail) {
+        check(supplied==total&&busy_tail_samples>2*fsk::symbol_samples_ceil(rate)&&
+              progress.active_terminal_margin>0.&&peak_quiet_credit>0&&
+              peak_quiet_credit<std::uint64_t{6}*rate,
+            "Recurring legal tones after the terminal did not interrupt scored quiet");
+        check(received_intervals==expected.size()&&before_finish.checksum_groups==expected.size()&&
+              payload_erasures==0&&payload_sign_errors==0&&before_finish.failed_cycles==0,
+            "The quiet interruption control lost verified DATA");
+        check(!completed&&!result.physical_end&&!result.complete&&!file,
+            "The quiet interruption control released its source");
+        return;
+    }
     if(suppress_terminal||terminal_overlap||excessive_delay) {
         check(received_intervals==expected.size()&&before_finish.checksum_groups==expected.size()&&
               !before_finish.authenticated_groups&&before_finish.failed_cycles==0,
@@ -482,7 +511,7 @@ void run(std::size_t index,Tail tail,double snr_db) {
     const fsk::Schedule schedule(p);
     const auto active_training=schedule.active_training();
     const auto closing_end=active_training?fsk::symbol_tick(p.sample_rate,
-        schedule.total_symbols(intervals)+fsk::active::public_word.size()):emitted;
+        schedule.total_symbols(intervals)+fsk::active::pilot_word_size):emitted;
     const auto minimum_absence=std::uint64_t{6}*p.sample_rate;
     check(emitted>=closing_end&&quiet>=minimum_absence,
         "FSK fixed framing omitted the required physical completion audio");
@@ -494,8 +523,10 @@ void run(std::size_t index,Tail tail,double snr_db) {
     if(!matched_ssb)expected.push_back(payload(index));
     std::optional<StreamEncoder> encoder;
     std::optional<StreamDecoder> decoder;
+    WaveformSettings waveform{matched_ssb?std::optional<Crypto>(fast_test::sequence_key()):std::nullopt,4148202};
+    waveform.nonce=std::array<std::uint8_t,16>{11,5,87,2,46};
     if(matched_ssb) {
-        const auto key=std::optional<Crypto>(fast_test::sequence_key());
+        const auto& key=waveform.key;
         encoder.emplace(fast::testing::deterministic_encoder(p,key,byte_source(source),41,SourceEncoding::raw));
         decoder.emplace(p,key,1U<<20,SourceEncoding::raw);
     }
@@ -510,7 +541,7 @@ void run(std::size_t index,Tail tail,double snr_db) {
         }
         if(call)return false;
         std::ranges::copy(expected.front(),output.begin());return true;
-    });
+    },{},waveform);
     check(source_calls==0,"FSK transmitter pulled source during construction");
     std::vector<Captured> plain_result,typed_result;
     plain_result.reserve(intervals);typed_result.reserve(intervals);
@@ -521,12 +552,12 @@ void run(std::size_t index,Tail tail,double snr_db) {
     };
     // Synthetic input and recordings use the same synchronous receiver.
     constexpr auto reference_model=ReceiverInputModel::unknown;
-    Receiver plain(p,IntervalSink([&](std::span<const float> soft){capture(plain_result,soft);}),{},{},{},reference_model);
+    Receiver plain(p,IntervalSink([&](std::span<const float> soft){capture(plain_result,soft);}),{},{},{},reference_model,waveform);
     Receiver typed(p,ValidatedIntervalSink([&](std::span<const float> soft,bool) -> std::optional<ValidatedCapacityCycle> {
         capture(typed_result,soft);
         if(decoder)decoder->push_interval(soft);
         return {};
-    }),{},{},{},clean,{},reference_model);
+    }),{},{},{},clean,{},reference_model,waveform);
     check(plain.backend_name()=="noncoherent-fsk"&&typed.backend_name()==plain.backend_name(),
         "Canonical Fast receiver APIs selected different FSK operating paths");
     // An independent acquired prefix checks that transport EOF cannot
@@ -534,7 +565,7 @@ void run(std::size_t index,Tail tail,double snr_db) {
     // includes one public group without generating a complete source interval.
     auto eof=std::make_unique<Receiver>(p,IntervalSink([](std::span<const float>) {
         throw std::runtime_error("FSK prefix unexpectedly delivered a complete physical interval");
-    }),SymbolObserver{},SymbolObserver{},std::optional<NativeReceiverInput>{},reference_model);
+    }),SymbolObserver{},SymbolObserver{},std::optional<NativeReceiverInput>{},reference_model,waveform);
     const auto eof_limit=fsk::symbol_tick(p.sample_rate,schedule.startup_symbols()+schedule.group_symbols(0)+2);
     std::uint64_t eof_samples=0;
     bool eof_checked=false;
@@ -636,7 +667,7 @@ void run(std::size_t index,Tail tail,double snr_db) {
         const auto* native=detail::ReceiverDiagnostics::fsk(plain);
         check(native!=nullptr,"Missing native SSB receiver diagnostics");
         const auto receipt=native->quiet_progress();
-        const auto true_epoch=leading.size()+fsk::symbol_tick(p.sample_rate,fsk::settling_symbols);
+        const auto true_epoch=leading.size()+fsk::symbol_tick(p.sample_rate,fsk::active_settling_symbols+fsk::active_opening_symbols);
         check(!decoder->result(),"Matched SSB source became available before the physical quiet gate");
         decoder->finish(typed.progress().physical_complete);
         const auto decode=decoder->snapshot();
@@ -703,6 +734,7 @@ int main(int argc,char** argv) try {
     bool add_noise=true;
     bool long_acoustic_payload=false;
     bool broadband_tail=false;
+    bool busy_tail=false;
     bool common_gain_step=false;
     bool wired_reference=false;
     double carrier_drift_hz=0.;
@@ -750,6 +782,7 @@ int main(int argc,char** argv) try {
         else if(argument=="--no-added-noise")add_noise=false;
         else if(argument=="--long-acoustic-payload")long_acoustic_payload=true;
         else if(argument=="--broadband-postamble")broadband_tail=true;
+        else if(argument=="--busy-broadband-postamble")broadband_tail=busy_tail=true;
         else if(argument=="--common-gain-step")common_gain_step=true;
         else if(argument=="--native-rate=44100")native_rate=44100;
         else if(argument=="--native-rate=48000")native_rate=48000;
@@ -784,7 +817,8 @@ int main(int argc,char** argv) try {
             "short-late-reflection-holdout|short-late-reflection-overlap|short-interior-dropout|"
             "short-terminal-overlap|short-terminal-last-slot-overlap|short-excessive-delay-withholding, "
             "--native-rate=44100|48000, --clock-ppm=-900|-360|-75|75|360|450|900, --no-added-noise, --long-acoustic-payload, "
-            "--broadband-postamble, --common-gain-step, --carrier-drift-hz=HZ, --wired-reference, or --list");
+            "--broadband-postamble, --busy-broadband-postamble, --common-gain-step, --carrier-drift-hz=HZ, "
+            "--wired-reference, or --list");
     }
     if((long_acoustic_payload||broadband_tail||carrier_drift_hz!=0.)&&!acoustic)
         throw Error("Acoustic payload, phase and postamble controls require an acoustic path");
@@ -793,7 +827,7 @@ int main(int argc,char** argv) try {
     if(wired_reference)run_acoustic_capture(selected,AcousticPath::short_reference,native_rate,clock_ppm,add_noise,snr_db,
         false,false,false,0.,true);
     else if(acoustic)run_acoustic_capture(selected,*acoustic,native_rate,clock_ppm,add_noise,snr_db,long_acoustic_payload,
-        broadband_tail,common_gain_step,carrier_drift_hz);
+        broadband_tail,common_gain_step,carrier_drift_hz,false,busy_tail);
     else run(selected,tail,snr_db.value_or(20.));
     if(acoustic==AcousticPath::short_excessive_delay_withholding)
         std::cout<<"Fast binary FSK excessive-delay withholding control passed\n";

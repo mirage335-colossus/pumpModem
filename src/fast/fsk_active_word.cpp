@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <numeric>
 #include <stdexcept>
 
 namespace datapump::fast::fsk::active {
@@ -16,133 +15,6 @@ constexpr auto max_samples = fsk::symbol_samples_ceil(192000);
 using Row = std::array<int,max_rank>;
 using Precise = std::complex<long double>;
 constexpr auto eps = std::numeric_limits<double>::epsilon();
-
-// Exact symmetric inverse of the design Gram matrix, stored as lower
-// triangle integer numerators over one denominator. Construct the design
-// with `design` below, excluding the preceding-DATA washout and holdouts.
-// The integer identity in check_inverse verifies every entry in the build.
-constexpr std::array inverse_1{
-    25091, -1607, 26459, -2657, 8129,
-    32819, 5677, -889, 581, 26579,
-    -3168, -5724, -3144, -3636, 25464,
-    -1546, -5978, -2978, 3958, 5208,
-    25556, 4350, -930, -15810, -6090,
-    -1080, -2820, 32820
-};
-
-constexpr std::array inverse_2{
-    483763, 1910, 520976, -14932, 178812,
-    608628, 125928, 2252, 35556, 535444,
-    -36325, -79360, -50282, -92282, 506331,
-    -36351, -71616, -60134, 73354, 133425,
-    604819, 81035, 22648, -264218, -102266,
-    439, 16821, 619347, -47966, -108774,
-    -56466, 93658, -114948, -15180, -66816,
-    505660, 9398, 61730, 64478, 116786,
-    -124676, -54428, 27368, 84800, 492276,
-    68024, -52826, 27870, 1698, -16846,
-    -268954, -128674, -1800, -57788, 588784
-};
-
-constexpr std::array inverse_3{
-    4516659, 734736, 4767360, 361584, 1723008,
-    5015968, 1863864, 345108, 721196, 5447560,
-    -137412, -289938, -59830, -822518, 4140136,
-    109776, -429474, -109790, 1137002, 1094240,
-    4865320, 692838, -72966, -1886626, -241466,
-    -157484, 355748, 4952428, -121656, -454602,
-    -257514, 796242, -740514, -117750, -575694,
-    3957168, 213666, 815070, 873630, 960402,
-    -644922, -370206, 223950, 1009236, 4856292,
-    381900, -449022, 457722, -99402, 133734,
-    -1889550, -906846, 44136, 68628, 4795776,
-    -542397, -1459212, -633544, 941416, -1134272,
-    104816, 1069150, -447108, -318606, -228252,
-    4904431, -187659, -1100220, 472112, 785656,
-    133648, 933944, 861562, -610788, -482538,
-    607260, 1648705, 4814623, 1280997, 811176,
-    -115692, 1189500, -416028, 253500, -72858,
-    -87348, -1642266, -1267668, -419487, -988473,
-    5143887
-};
-
-constexpr std::array inverse_4{
-    15202392, 644364, 12755259, -5061240, 7099509,
-    21196235, 6991620, -692643, -2560445, 14688587,
-    1887390, -161823, -1620905, -1108453, 11550263,
-    3087810, -1351755, -3558397, 3942103, 3791647,
-    13037927, 8946426, -4041675, -16743485, 4361999,
-    1148531, 5287483, 28183679, 807942, -449493,
-    -801291, 2049633, -670659, 434985, -1253595,
-    9865731, 1742142, 2071347, 1053117, 2563473,
-    -1054539, 126177, 2015829, 2879991, 12134859,
-    871614, -1803273, -161535, -62571, -585447,
-    -4165947, 172617, -468465, 291747, 12106155,
-    1377486, -5036376, -6320528, 4145564, -1747138,
-    1625578, 8737862, -1226628, -884688, 68436,
-    14411300, -402126, -2096544, 838480, 1156772,
-    815366, 2504458, 3256742, -1585956, -1429488,
-    1797588, 4892576, 13766972, 2352378, 3813192,
-    2660352, 1304244, -456378, 655266, -3557946,
-    669276, -2955624, -3527748, -3042960, -2230980,
-    14393964, -1673166, -3081867, -3012657, 240735,
-    -3884709, -694461, 5845239, -2723637, -676293,
-    3613071, 2044416, 1279416, -3217536, 13579491,
-    -701214, 696045, 1691247, -1022217, -2074713,
-    418671, -832485, 314487, 2400039, 1378203,
-    -3321444, -2364780, 2814756, 2465151, 12037083,
-    7806942, -5386239, -13372869, 6980691, 1821387,
-    3502419, 15308535, 97707, 444435, 681327,
-    6593160, -2304504, -5611848, 2228547, -4496817,
-    23261091
-};
-
-constexpr std::array binary_inverse_1{
-    143, 12, 144, -1, -12,
-    143
-};
-constexpr std::array binary_inverse_2{
-    756, 96, 756, 30, -30,
-    745, -30, 30, -35, 745
-};
-constexpr std::array binary_inverse_3{
-    143, 11, 143, 11, -11,
-    143, 0, 0, 0, 140,
-    -11, 11, 11, 0, 143
-};
-constexpr std::array binary_inverse_4{
-    592, 20, 625, 24, -20,
-    592, 24, -20, -24, 592,
-    -24, 20, 24, 24, 592,
-    -20, 145, 20, 20, -20,
-    625
-};
-
-struct InverseGram {
-    std::span<const int> numerators;
-    std::int64_t denominator;
-
-    constexpr std::int64_t numerator(std::size_t i, std::size_t j) const {
-        if (i<j) std::swap(i,j);
-        return numerators[i*(i+1)/2+j];
-    }
-};
-constexpr std::array<InverseGram,maximum_word_memory> inverses{{
-    {inverse_1,538080},
-    {inverse_2,9445472},
-    {inverse_3,70135584},
-    {inverse_4,161313888},
-}};
-constexpr std::array<InverseGram,maximum_word_memory> binary_inverses{{
-    {binary_inverse_1,3408},
-    {binary_inverse_2,17040},
-    {binary_inverse_3,3080},
-    {binary_inverse_4,12320},
-}};
-
-constexpr InverseGram inverse_for(unsigned memory,unsigned tone_count) {
-    return (tone_count==2?binary_inverses:inverses)[memory-1];
-}
 
 constexpr unsigned rank_for(unsigned memory,unsigned tone_count) {
     return 1+(tone_count-1)*(memory+1);
@@ -164,42 +36,17 @@ constexpr Row design(unsigned context,unsigned memory,unsigned tone_count) {
     return row;
 }
 
-constexpr auto contexts(unsigned memory,unsigned tone_count) {
-    std::array<unsigned,public_word.size()> result{};
+auto contexts(std::span<const unsigned> word,unsigned memory,unsigned tone_count) {
+    std::vector<unsigned> result(word.size());
     const auto bits=tone_bits(tone_count);
     const auto mask=(1u<<(bits*(memory+1)))-1;
-    const auto word=public_word_for(tone_count);
     unsigned previous=0;
-    for (std::size_t slot=0; slot<public_word.size(); ++slot) {
+    for (std::size_t slot=0; slot<word.size(); ++slot) {
         previous=((previous<<bits)|word[slot])&mask;
         result[slot]=previous;
     }
     return result;
 }
-
-consteval bool check_inverse(unsigned memory,unsigned tone_count) {
-    const auto rank=rank_for(memory,tone_count);
-    const auto inverse=inverse_for(memory,tone_count);
-    const auto history=contexts(memory,tone_count);
-    if (inverse.numerators.size()!=rank*(rank+1)/2) return false;
-    std::array<std::array<int,max_rank>,max_rank> gram{};
-    for (std::size_t slot=memory; slot<public_word.size()-word_holdouts; ++slot) {
-        const auto row=design(history[slot],memory,tone_count);
-        for (std::size_t i=0; i<rank; ++i)
-            for (std::size_t j=0; j<rank; ++j) gram[i][j]+=row[i]*row[j];
-    }
-    for (std::size_t i=0; i<rank; ++i)
-        for (std::size_t j=0; j<rank; ++j) {
-            std::int64_t product=0;
-            for (std::size_t k=0; k<rank; ++k) product+=gram[i][k]*inverse.numerator(k,j);
-            if (product!=(i==j?inverse.denominator:0)) return false;
-        }
-    return true;
-}
-static_assert(check_inverse(1,2)&&check_inverse(1,4));
-static_assert(check_inverse(2,2)&&check_inverse(2,4));
-static_assert(check_inverse(3,2)&&check_inverse(3,4));
-static_assert(check_inverse(4,2)&&check_inverse(4,4));
 
 bool finite(Sample sample) {
     return std::isfinite(sample.real())&&std::isfinite(sample.imag());
@@ -237,10 +84,12 @@ Distance distance_bounds(std::span<const Sample> a, std::span<const Sample> b) {
 bool valid_shape(const WordGeometry& g) {
     return supported_tone_count(g.tone_count)&&g.memory>=1&&g.memory<=maximum_word_memory&&
         g.rank==rank_for(g.memory,g.tone_count)&&
-        g.holdout_slots==word_holdouts&&g.training_slots==public_word.size()-g.memory-word_holdouts&&
+        g.holdout_slots==word_holdouts&&g.tones.size()>=pilot_word_size&&g.tones.size()<=maximum_fitted_word_size&&
+        g.training_slots==g.tones.size()-g.memory-word_holdouts&&
         g.branch_count==(1u<<(tone_bits(g.tone_count)*(g.memory+1)))&&g.amplification.size()==g.branch_count&&
-        g.weights.size()==g.rank*g.training_slots&&g.tones==public_word_for(g.tone_count)&&
-        g.context==contexts(g.memory,g.tone_count);
+        g.weights.size()==g.rank*g.training_slots&&
+        std::ranges::all_of(g.tones,[&](auto tone){return tone<g.tone_count;})&&
+        g.context==contexts(g.tones,g.memory,g.tone_count);
 }
 
 } // namespace
@@ -248,50 +97,86 @@ bool valid_shape(const WordGeometry& g) {
 WordGeometry make_geometry(std::span<const unsigned> tones,unsigned memory,unsigned holdout_slots,unsigned tone_count) {
     if (!supported_tone_count(tone_count)||memory<1||memory>maximum_word_memory||holdout_slots!=word_holdouts)
         throw std::invalid_argument("unsupported active FSK pilot geometry");
-    const auto word=public_word_for(tone_count);
-    if (!std::ranges::equal(tones,word))
-        throw std::invalid_argument("unsupported active FSK pilot geometry");
+    if(tones.size()<pilot_word_size||tones.size()>maximum_fitted_word_size||
+       std::ranges::any_of(tones,[&](auto tone){return tone>=tone_count;}))
+        throw std::invalid_argument("unsupported active FSK pilot labels");
     WordGeometry g;
     g.memory=memory;
     g.tone_count=tone_count;
     g.rank=rank_for(memory,tone_count);
-    g.training_slots=public_word.size()-memory-holdout_slots;
+    g.training_slots=tones.size()-memory-holdout_slots;
     g.holdout_slots=holdout_slots;
     g.branch_count=1u<<(tone_bits(tone_count)*(memory+1));
-    g.tones=word;
-    g.context=contexts(memory,tone_count);
-    const auto inverse=inverse_for(memory,tone_count);
-    g.weights.reserve(g.rank*g.training_slots);
-    for (std::size_t i=0; i<g.rank; ++i)
-        for (std::size_t t=0; t<g.training_slots; ++t) {
-            const auto row=design(g.context[memory+t],memory,tone_count);
-            std::int64_t numerator=0;
-            for (std::size_t k=0; k<g.rank; ++k) numerator+=inverse.numerator(i,k)*row[k];
-            const auto weight=static_cast<long double>(numerator)/inverse.denominator;
-            g.weights.push_back(weight);
-            g.weight_l1_upper+=std::abs(weight);
+    g.tones.assign(tones.begin(),tones.end());
+    g.context=contexts(tones,memory,tone_count);
+
+    // The 16-column maximum keeps a fresh conditioned solve bounded. An
+    // unusually singular addressed word cannot supply a channel prediction.
+    std::array<Row,maximum_fitted_word_size> rows{};
+    std::array<std::array<long double,max_rank>,max_rank> lower{};
+    for(std::size_t t=0;t<g.training_slots;++t)
+        rows[t]=design(g.context[memory+t],memory,tone_count);
+    for(std::size_t i=0;i<g.rank;++i)for(std::size_t j=0;j<=i;++j) {
+        long double value=0.L;
+        for(std::size_t t=0;t<g.training_slots;++t)value+=rows[t][i]*rows[t][j];
+        for(std::size_t k=0;k<j;++k)value-=lower[i][k]*lower[j][k];
+        if(i==j) {
+            if(!(value>1.e-6L))throw std::invalid_argument("rank-deficient active FSK pilot");
+            lower[i][i]=std::sqrt(value);
+        } else lower[i][j]=value/lower[j][j];
+    }
+    g.weights.resize(g.rank*g.training_slots);
+    for(std::size_t t=0;t<g.training_slots;++t) {
+        std::array<long double,max_rank> column{};
+        for(std::size_t i=0;i<g.rank;++i) {
+            auto value=static_cast<long double>(rows[t][i]);
+            for(std::size_t j=0;j<i;++j)value-=lower[i][j]*column[j];
+            column[i]=value/lower[i][i];
         }
+        for(auto i=g.rank;i-->0;) {
+            auto value=column[i];
+            for(auto j=i+1;j<g.rank;++j)value-=lower[j][i]*column[j];
+            column[i]=value/lower[i][i];
+            g.weights[i*g.training_slots+t]=column[i];
+            g.weight_l1_upper+=std::abs(column[i]);
+        }
+    }
     g.weight_l1_upper*=1+8*eps*(g.weights.size()+1);
 
-    std::int64_t worst=0;
-    g.amplification.reserve(g.branch_count);
-    for (unsigned b=0; b<g.branch_count; ++b) {
-        const auto row=design(b,memory,tone_count);
-        std::int64_t numerator=0;
-        for (std::size_t i=0; i<g.rank; ++i)
-            for (std::size_t j=0; j<g.rank; ++j) numerator+=row[i]*inverse.numerator(i,j)*row[j];
-        worst=std::max(worst,numerator);
-        const auto squared=static_cast<long double>(numerator)/inverse.denominator;
-        g.amplification.push_back(upper(std::sqrt(squared)*(1+16*eps)));
+    // If W D = I + E, (I + E)^-1 W is a left inverse. Bound the
+    // correction by the Neumann series, including the dot-product error,
+    // independently of the algorithm used to compute the weights.
+    long double residual=0.L;
+    for(std::size_t i=0;i<g.rank;++i) {
+        long double row_residual=0.L;
+        for(std::size_t j=0;j<g.rank;++j) {
+            long double value=i==j?-1.L:0.L;
+            for(std::size_t t=0;t<g.training_slots;++t)
+                value+=g.weights[i*g.training_slots+t]*rows[t][j];
+            row_residual+=std::abs(value);
+        }
+        residual=std::max(residual,row_residual);
     }
-    const auto common=std::gcd(worst,inverse.denominator);
-    g.amplification_numerator=static_cast<unsigned>(worst/common);
-    g.amplification_denominator=static_cast<unsigned>(inverse.denominator/common);
+    residual+=8*eps*g.rank*(g.training_slots+1)*(g.weight_l1_upper+1.L);
+    if(!(residual<1.e-3L))throw std::invalid_argument("ill-conditioned active FSK pilot");
+    g.weight_correction_bound=residual/(1.L-residual)*g.rank*g.weight_l1_upper;
+
+    g.amplification.reserve(g.branch_count);
+    for(unsigned b=0;b<g.branch_count;++b) {
+        const auto row=design(b,memory,tone_count);
+        long double square=0.L;
+        for(std::size_t t=0;t<g.training_slots;++t) {
+            long double value=0.L;
+            for(std::size_t i=0;i<g.rank;++i)value+=row[i]*g.weights[i*g.training_slots+t];
+            square+=value*value;
+        }
+        g.amplification.push_back(upper(std::sqrt(square)*(1+32*eps)+g.weight_correction_bound));
+    }
     return g;
 }
 
 FittedWord fit_word(const WordGeometry& g, std::span<const Sample> captured, std::size_t samples) {
-    if (!valid_shape(g)||!samples||samples>max_samples||captured.size()!=public_word.size()*samples)
+    if (!valid_shape(g)||!samples||samples>max_samples||captured.size()!=g.tones.size()*samples)
         throw std::invalid_argument("invalid active FSK pilot observation shape");
     FittedWord result;
     result.samples_per_symbol=samples;
@@ -318,17 +203,18 @@ FittedWord fit_word(const WordGeometry& g, std::span<const Sample> captured, std
             if (!finite(output)) throw std::domain_error("active FSK template arithmetic exceeds finite bounds");
         }
     }
-    // Exact rational weights were divided once. Charge their roundings,
-    // train products and dot sums, signed context sums, and output conversion.
+    // Charge train products, signed context sums, output conversion and the
+    // difference from the bounded exact left-inverse prediction.
     const auto operations=2*g.training_slots+g.rank+8;
     result.roundoff_l2=upper(std::sqrt(2.L*samples)*operations*
-        (2*eps*g.weight_l1_upper*sample_max+std::numeric_limits<double>::min()));
+        (2*eps*g.weight_l1_upper*sample_max+std::numeric_limits<double>::min())+
+        std::sqrt(2.L*samples)*g.weight_correction_bound*sample_max);
     long double train_energy=0.L;
     result.holdout_residual_l2.reserve(g.holdout_slots);
-    for (std::size_t q=g.memory; q<public_word.size(); ++q) {
+    for (std::size_t q=g.memory; q<g.tones.size(); ++q) {
         const auto observed=captured.subspan(q*samples,samples);
         const auto residual=distance_bounds(observed,branch(result,g.context[q])).upper;
-        if (q<public_word.size()-g.holdout_slots) train_energy+=static_cast<long double>(residual)*residual;
+        if (q<g.tones.size()-g.holdout_slots) train_energy+=static_cast<long double>(residual)*residual;
         else result.holdout_residual_l2.push_back(residual);
     }
     result.train_residual_l2=upper(std::sqrt(train_energy)*(1+8*eps*g.training_slots));
@@ -358,7 +244,7 @@ PredictionCertificate certify_word(const WordGeometry& g, const FittedWord& word
         std::sqrt(static_cast<long double>(g.training_slots))*word.roundoff_l2)*(1+16*eps));
     result.holdouts_consistent=true;
     for (std::size_t h=0; h<g.holdout_slots; ++h) {
-        const auto q=public_word.size()-g.holdout_slots+h;
+        const auto q=g.tones.size()-g.holdout_slots+h;
         result.holdouts_consistent&=word.holdout_residual_l2[h]<=upper(
             (static_cast<long double>(result.radius_l2[g.context[q]])+holdout_noise_l2)*(1+16*eps));
     }

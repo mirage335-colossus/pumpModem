@@ -3,8 +3,8 @@
 Select **Speakers / mic · short** for short messages over speakers and a
 microphone. The initial GUI uses 22 dB Expected SNR, stereo output and 50%
 TX volume. Its OFDM preset uses 4-QAM, half-rate 1,944-bit LDPC at depth two,
-FFT 4096, an 85.33 ms cyclic prefix, and a 500–14,000 Hz band. Its estimated
-airtime for a 63-byte example with 116 encoded bytes is 11.27 seconds with
+FFT 4096, an 85.33 ms receive equalizer span, and a 500–14,000 Hz band. Its
+estimated airtime for a 63-byte example with 116 encoded bytes is 10.42 seconds with
 either a private MAC or an AMATEUR signature. The same preset can be selected
 with `--profile acoustic-short --expected-snr 22`.
 
@@ -25,8 +25,9 @@ equivalent to 11.37 and 17.37 dB in 17.5 kHz. The Expected SNR choices
 extend to +30 dB. [Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 
 Spread outside the tracked QAM envelope can use 31.25-baud FSK subject
-to its own delay, Doppler and oscillator bounds. Short OFDM uses the cyclic
-prefix to handle room echoes and requires a zero spread declaration. Injected effects pass the same preflight
+to its own delay, Doppler and oscillator bounds. Short OFDM uses receive
+overlap equalization for room echoes and requires a zero spread declaration.
+Injected effects pass the same preflight
 constraints as receiver declarations.
 
 The catalog contains `4-31.25spacing_31.25rate-FSK` and
@@ -38,11 +39,11 @@ setting allows either FSK mode. At −6 dB, choosing a mode marked
 **Switch to Manual SNR** clears the numeric assumption. Known simulated
 and API levels still pass the engineering floor before source access. Both
 modes use at least 40 seconds of startup.
-Acoustic 2-FSK and 4-FSK use uninterrupted active training and DATA. Known words
-on either side of each group let the receiver estimate the response of
-earlier symbols and retain delayed evidence. The last public word and a
-separate sequence of legal tone runs identify the endpoint. The receiver
-then observes six seconds of scored quiet.
+Acoustic 2-FSK and 4-FSK use uninterrupted active training and DATA.
+Addressed timing words on either side of each group let the receiver estimate
+the response of earlier symbols and retain delayed evidence. A final timing
+word and an independently addressed sequence of legal tones identify the
+endpoint. The receiver then observes six seconds of scored quiet.
 [Current waveform](fast-mode.md#current-bounded-operating-policy).
 The acoustic FSK options admit stationary delay spread shorter than
 one symbol within the exercised oscillator phase envelope. For nonzero
@@ -79,9 +80,9 @@ zero-spread −10 dB white/None public-codec intervals pass for four-wide seed
 interval containment. These are additional clean/no-spread cases only.
 At 31.25 symbols/s, the 28 known tones and 16 DATA tones per group give
 2,816 symbols (90.112 s) per 4-FSK interval and 5,632 symbols (180.224 s)
-per 2-FSK interval. A one-interval transmission takes 138.624 or 228.736
-seconds respectively, including lead-in, closing pilot and 6.144 seconds
-of terminal tone runs. Releasing verified data requires six consecutive
+per 2-FSK interval. A one-interval waveform takes 160.704 or 271.936
+seconds respectively, including training, coded nonce, closing timing word
+and 6.144 seconds of terminal tones. Releasing verified data requires six consecutive
 seconds of scored physical quiet after the terminal and its support guard.
 WAV and simulation reserve seven seconds of post-waveform samples.
 
@@ -112,8 +113,8 @@ impairment. Device and CPU service can add elapsed time. See the
 [validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 
 The −6 dB preset is a clean channel declaration: Doppler/delay spread and
-selective AM are None. This leaves the modem's clock assumptions, public
-training, pilots and acoustic equalization in place. Auto tries the bounded
+selective AM are None. This leaves the modem's clock assumptions, addressed
+training, timing references and acoustic equalization in place. Auto tries the bounded
 coherent spread mode before acoustic FSK and rejects conditions without
 an admitted waveform. The estimate uses the selected profile and actual
 compressed source size. Use the GUI estimate or
@@ -154,7 +155,7 @@ effect is injected. Simulation and explicitly started loopback may inject
 effects, but omission of the declaration cannot bypass the diffuse rule.
 Ordinary Live PCM and idle loopback remain free of synthetic propagation.
 
-Estimates include public training, source framing, complete coding cycles,
+Estimates include training, the nonce, source framing, complete coding cycles,
 tracking, pulse tails and the profile's physical completion waveform.
 Playback can continue after the receiver confirms physical completion.
 Additional source cycles increase total duration. Expected bitrate counts FEC, integrity and
@@ -228,9 +229,9 @@ the DATA feedforward filter before testing the terminal so a static room
 response is corrected there as well. The held-out half of the terminal still
 verifies the fit independently of the following physical quiet.
 [Physical and replay checks](validation.md#fast-short-acoustic-physical-loopback).
-OFDM
-retains independent training verification and tracking pilots. The short OFDM cyclic prefix is
-10.67 ms, compared with the existing acoustic profile's 85.33 ms.
+OFDM retains independent training verification and tracking pilots. Its
+local overlap equalizer uses the configured receive memory while the active
+transmit tile has no copied guard.
 
 For eligible narrow profiles, the receiver considers delay/Doppler and coherent
 startup fits of this same waveform. The compact coherent path still needs its

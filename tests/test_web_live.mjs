@@ -61,19 +61,29 @@ const nativeLauncher=String.raw`
 import os, subprocess, sys, tempfile
 binary,node,script,rate,temp_root,idle_seconds=sys.argv[1:]
 with tempfile.TemporaryDirectory(prefix='datapump-web-live-',dir=temp_root or None) as workspace:
-    ir,iw=os.pipe();orr,ow=os.pipe();er,ew=os.pipe()
-    environment=dict(os.environ,TMPDIR=workspace)
-    app=subprocess.Popen([binary],stdin=ir,stdout=ow,stderr=ew,env=environment)
-    os.close(ir);os.close(ow);os.close(ew)
+    def start_worker(name):
+        directory=os.path.join(workspace,name);os.mkdir(directory)
+        ir,iw=os.pipe();orr,ow=os.pipe();er,ew=os.pipe()
+        app=subprocess.Popen([binary],stdin=ir,stdout=ow,stderr=ew,env=dict(os.environ,TMPDIR=directory))
+        os.close(ir);os.close(ow);os.close(ew)
+        return app,(iw,orr,er)
+    app,fds=start_worker("listener")
+    sender,sender_fds=start_worker("sender")
     fixture=None
     try:
-        fixture=subprocess.Popen([node,script,'--native-fds',str(iw),str(orr),str(er),'--rate',rate,'--idle-seconds',idle_seconds],pass_fds=(iw,orr,er),env=environment)
-        os.close(iw);os.close(orr);os.close(er)
+        # Four anonymous-pipe readers can occupy Node's default FS pool.
+        # Keep listener/sender writes runnable without changing either worker.
+        fixture_environment=dict(os.environ,TMPDIR=workspace,UV_THREADPOOL_SIZE="8")
+        fixture=subprocess.Popen([node,script,'--native-fds',*map(str,fds),'--native-sender-fds',
+            *map(str,sender_fds),'--rate',rate,'--idle-seconds',idle_seconds],
+            pass_fds=fds+sender_fds,env=fixture_environment)
+        for fd in fds+sender_fds: os.close(fd)
         result=fixture.wait()
     finally:
         if fixture is not None and fixture.poll() is None: fixture.kill();fixture.wait()
-        try: app.wait(timeout=5)
-        except subprocess.TimeoutExpired: app.kill();app.wait()
+        for worker in (app,sender):
+            try: worker.wait(timeout=5)
+            except subprocess.TimeoutExpired: worker.kill();worker.wait()
     sys.exit(result)
 `;
 
@@ -151,14 +161,62 @@ function wasmTransport(factoryPath,wasmPath,onBytes,onFailure,metrics,clockResol
     };
 }
 
-function physicalAudio(rate,metrics,fail) {
-    const replayPathGain=.65,acousticReferenceHz=17500;
-    const contexts=[],recorded=[];let Processor,noise=0x51b4ca97,replay=null,noiseGain=.002;
+// A second device sends the waveform while the primary stays in its original
+// capture stream. A fixed path delay covers timer order and allows noise
+// calibration before the first signal sample reaches that capture.
+function physicalLink(rate,expectedSnrDb,metrics) {
+    const gain=.65,referenceHz=17500,delay=Math.ceil(rate/4),calibrationFrames=Math.ceil(rate/8);
+    const samples=new Float32Array(4*rate);
+    let origin=null,count=0,lastSignal=-1,energy=0,finished=false,noisePeak=null;
+    return {
+        write(frame,output) {
+            if(origin===null)origin=frame;
+            assert(!finished&&frame===origin+count,'sender audio timeline is not contiguous');
+            for(const sample of output) {
+                const incoming=gain*sample;
+                samples[count%samples.length]=incoming;
+                energy+=incoming**2;
+                if(Math.abs(sample)>=1e-6)lastSignal=count;
+                if(++count===calibrationFrames) {
+                    // White uniform noise has variance peak^2/3, of which
+                    // only the reference band contributes to Expected SNR.
+                    const bandNoise=energy/count/10**(expectedSnrDb/10);
+                    noisePeak=Math.sqrt(3*bandNoise*(rate/2)/referenceHz);
+                    assert(Number.isFinite(noisePeak)&&noisePeak>0,'invalid live link noise calibration');
+                }
+            }
+        },
+        finish() {
+            assert(noisePeak>0&&lastSignal>=0&&count-lastSignal>=6*rate,'sender lacks a scored-absence tail');
+            const power=energy/(lastSignal+1),noisePower=noisePeak**2/3*referenceHz/(rate/2);
+            metrics.incomingSnrDb=10*Math.log10(power/noisePower);
+            metrics.incomingSignalRms=Math.sqrt(power);
+            metrics.incomingNoisePeak=noisePeak;
+            assert(Math.abs(metrics.incomingSnrDb-expectedSnrDb)<=.75,'live link fell outside its calibrated SNR');
+            metrics.incomingFrames=count;finished=true;
+        },
+        sample(frame) {
+            if(origin===null)return 0;
+            const index=frame-origin-delay;
+            if(index<0)return 0;
+            assert(noisePeak>0,'signal reached capture before calibration');
+            if(index>=count){assert(finished,'sender fell behind the live audio link');return 0;}
+            assert(index>=count-samples.length,'receiver fell behind the bounded live audio link');
+            return samples[index%samples.length];
+        },
+        noisePeak:()=>noisePeak,
+        startAt:receiverOrigin=>origin===null?Infinity:origin+delay-receiverOrigin,
+        absenceEndAt:receiverOrigin=>lastSignal<0?Infinity:origin+delay+lastSignal+6*rate-receiverOrigin
+    };
+}
+
+function physicalAudio(rate,metrics,fail,{linkIn,linkOut}={}) {
+    const contexts=[];let Processor,noise=0x51b4ca97,noiseGain=.002;
     const realm=vm.createContext({AudioWorkletProcessor:class {constructor(){this.port={postMessage:()=>{}};}},
         registerProcessor:(_,value)=>{Processor=value;},Float32Array,Math,Number,String,BigInt,currentFrame:0,sampleRate:rate});
     vm.runInContext(readAsset('audio_worklet.js'),realm,{filename:'web/audio_worklet.js'});
     class Context {
-        constructor(){this.sampleRate=rate;this.state='running';this.currentTime=0;this.baseLatency=this.outputLatency=0;this.start=performance.now();this.frame=0;this.destination={};this.nodes=[];contexts.push(this);this.audioWorklet={addModule:async()=>{}};this.timer=setInterval(()=>this.advance(),1);}
+        constructor(){this.sampleRate=rate;this.state='running';this.currentTime=0;this.baseLatency=this.outputLatency=0;this.start=performance.now();this.origin=Math.round(this.start*rate/1000);this.frame=0;this.destination={};this.nodes=[];contexts.push(this);this.audioWorklet={addModule:async()=>{}};this.timer=setInterval(()=>this.advance(),1);}
         resume(){return Promise.resolve();}
         createMediaStreamSource(){return {connect(){},disconnect(){}};}
         getOutputTimestamp(){return {contextTime:this.currentTime,performanceTime:this.start+this.currentTime*1000};}
@@ -170,11 +228,11 @@ function physicalAudio(rate,metrics,fail) {
                 while(this.frame+128<=end){
                     realm.currentFrame=this.frame;
                     const input=new Float32Array(128);
+                    const peak=linkIn?.noisePeak()??noiseGain;
                     for(let i=0;i<input.length;i++){
                         noise^=noise<<13;noise^=noise>>>17;noise^=noise<<5;
-                        const position=replay?this.frame+i-replay.start:-1;
-                        const signal=position>=0?replayPathGain*(replay.samples[position]||0):0;
-                        input[i]=signal+noiseGain*(noise/2147483648);
+                        const signal=linkIn?.sample(this.origin+this.frame+i)??0;
+                        input[i]=signal+peak*(noise/2147483648);
                     }
                     for(const node of this.nodes)if(node.connected){
                         const left=new Float32Array(128),right=new Float32Array(128);
@@ -220,7 +278,8 @@ function physicalAudio(rate,metrics,fail) {
                 // AudioWorklet continues sampling. Retain bounded 1.3s
                 // bursts during training and absence, then deliver every original
                 // packet in order; neither PCM nor sample time changes.
-                if(copy.kind==='capture'&&replay&&this.burstsFinished<2&&copy.position>=replay.start+rate*(.5+4*this.burstsFinished)){
+                const arrival=linkIn?.startAt(this.context.origin)??Infinity;
+                if(copy.kind==='capture'&&this.burstsFinished<2&&copy.position>=arrival+rate*(.5+4*this.burstsFinished)){
                     if(this.burstStart===null)this.burstStart=copy.position;
                     this.burst.push(copy);assert(this.burst.length<=132,'capture burst exceeded its fixture bound');
                     if(copy.position-this.burstStart<rate*1.3)return;
@@ -243,51 +302,41 @@ function physicalAudio(rate,metrics,fail) {
                     assert(block&&position>=block.position,`physical playback lacks sample ${position}`);
                     expected=Math.fround(Math.max(-1,Math.min(1,block.samples[position-block.position]*e.gain)));
                     metrics.playedFrames++;if(Math.abs(expected)>1e-6)metrics.nonzeroFrames++;
-                    played.push(e.channels===1?right[i]:left[i]);
+                    if(linkOut)played.push(e.channels===1?right[i]:left[i]);
                 }
                 assert.equal(left[i],e&&e.channels!==1?expected:0,'left output differs from emitted PCM/routing');
                 assert.equal(right[i],e&&e.channels!==0?expected:0,'right output differs from emitted PCM/routing');
             }
-            if(played.length)recorded.push(Float32Array.from(played));
+            if(played.length)linkOut.write(this.context.origin+Math.max(frame,e.start),played);
+            if(linkOut&&e&&e.start!==null&&e.end!==null&&frame+128>=e.start+e.end&&!e.linkFinished) {
+                linkOut.finish();e.linkFinished=true;
+            }
         }
     }
     const track={stop(){},addEventListener(){},getSettings:()=>({sampleRate:rate})};
     const stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
     return {environment:{AudioContext:Context,AudioWorkletNode:AudioNode,performance,setTimeout,clearTimeout,
         navigator:{mediaDevices:{getUserMedia:async()=>stream}},URL:{createObjectURL:()=> 'blob:preloaded-worklet',revokeObjectURL(){}},Blob:class{}},
-        replay(expectedSnrDb){
-            assert(!replay,'only one incoming recording is expected');
-            const samples=new Float32Array(metrics.playedFrames);let at=0;
-            for(const block of recorded){samples.set(block,at);at+=block.length;}
-            assert.equal(at,samples.length);assert(samples.length>6*rate,'recorded transmission lacks physical absence tail');
-            let lastSignal=samples.length-1;while(lastSignal>=0&&Math.abs(samples[lastSignal])<1e-6)--lastSignal;
-            assert(lastSignal>=0,'recorded transmission has no active signal');
-            let energy=0;
-            for(let i=0;i<=lastSignal;i++)energy+=(replayPathGain*samples[i])**2;
-            const signalPower=energy/(lastSignal+1);
-            // Uniform PCM noise has variance peak^2/3. Only the fraction in
-            // the original 17.5 kHz reference band contributes to Expected SNR.
-            const referenceNoisePower=signalPower/10**(expectedSnrDb/10);
-            noiseGain=Math.sqrt(3*referenceNoisePower*(rate/2)/acousticReferenceHz);
-            assert(Number.isFinite(noiseGain)&&noiseGain>0,'invalid replay noise calibration');
-            metrics.replayExpectedSnrDb=expectedSnrDb;
-            metrics.replaySignalRms=Math.sqrt(signalPower);
-            metrics.replayNoisePeak=noiseGain;
-            // Establish the same noise floor before training, during data and
-            // throughout the physical absence observation.
-            const context=contexts.at(-1);replay={samples,start:context.frame+Math.ceil(rate/2)};
-            return {start:replay.start,end:replay.start+samples.length,absenceEnd:replay.start+lastSignal+6*rate};
-        },
         noiseLevel(gain){noiseGain=gain;},
         frame:()=>contexts.at(-1)?.frame||0,
+        origin:()=>contexts.at(-1)?.origin??0,
         close:()=>Promise.all(contexts.map(context=>context.close()))};
 }
 
+function deviceMetrics() {
+    return {quanta:0,capturePackets:0,captureFrames:0,playedFrames:0,nonzeroFrames:0,progressMessages:0,
+        endpoints:0,drains:0,captureStarts:0,captureStops:0,pcmFrames:0,maxFeedMs:0,maxExportMs:0,
+        maxEditMs:0,maxInputLevelMs:0,tickCount:0,tickMilliseconds:0,receivedBytes:0,snapshotCount:0};
+}
+
 async function scenario(options,rate) {
-    const metrics={rate,idleSeconds:options.idleSeconds,clockResolutionMs:options.clockResolutionMs,quanta:0,capturePackets:0,captureFrames:0,playedFrames:0,nonzeroFrames:0,progressMessages:0,endpoints:0,drains:0,captureStarts:0,captureStops:0,pcmFrames:0,maxFeedMs:0,maxExportMs:0,maxEditMs:0,maxInputLevelMs:0,tickCount:0,tickMilliseconds:0,receivedBytes:0,snapshotCount:0};
-    let failure=null,snapshot=null,sequence=0n,audio,transport,closing=false,incoming=null;
+    const metrics={rate,idleSeconds:options.idleSeconds,clockResolutionMs:options.clockResolutionMs,...deviceMetrics()};
+    const senderMetrics=deviceMetrics();
+    let failure=null,snapshot=null,sequence=0n,audio,transport,senderAudio,senderTransport,senderPhysical,
+        senderSnapshot=null,senderSequence=0n,peerReady=false,closing=false,incoming=false;
     const histories=[];const fail=error=>{if(!closing&&!failure)failure=error instanceof Error?error:new Error(String(error));};
-    const physical=physicalAudio(rate,metrics,fail);
+    const expectedRoomSnr=22,link=physicalLink(rate,expectedRoomSnr,metrics);
+    const physical=physicalAudio(rate,metrics,fail,{linkIn:link});
     const decoder=new FrameDecoder(message=>{
         if(message.type==='snapshot'){
             snapshot=message.snapshot;sequence=sequence>BigInt(snapshot.ack)?sequence:BigInt(snapshot.ack);metrics.snapshotCount++;
@@ -302,7 +351,8 @@ async function scenario(options,rate) {
             assert(audio,'audio event before configuration');const e=message.event;
             if(e.kind===0){
                 metrics.captureStarts++;
-                if(incoming)assert(physical.frame()>=incoming.absenceEnd,'receiver restarted before incoming physical absence');
+                if(incoming)assert(physical.frame()>=link.absenceEndAt(physical.origin()),
+                    'receiver restarted before incoming physical absence');
             }
             if(e.kind===1)metrics.captureStops++;
             if(e.kind===3){metrics.pcmFrames+=e.samples.length;assert(metrics.pcmFrames<=rate*120,'unbounded fixture transmission');}
@@ -328,13 +378,43 @@ async function scenario(options,rate) {
             }
             if(failure)throw failure;
         };
+        const senderControl=label=>senderSnapshot?.controls.find(c=>c.label===label);
+        const connectSender=()=>{
+            senderPhysical=physicalAudio(rate,senderMetrics,fail,{linkOut:link});
+            const senderDecoder=new FrameDecoder(message=>{
+                if(message.type==='snapshot'){
+                    senderSnapshot=message.snapshot;senderMetrics.snapshotCount++;
+                    if(BigInt(senderSnapshot.ack)>senderSequence)senderSequence=BigInt(senderSnapshot.ack);
+                }else if(message.type==='audio'){
+                    if(message.event.kind===3){
+                        senderMetrics.pcmFrames+=message.event.samples.length;
+                        assert(senderMetrics.pcmFrames<=rate*120,'unbounded sender transmission');
+                    }
+                    senderAudio.accept(message.event);
+                }else if(message.type==='clock')senderAudio.clock(message);
+                else if(message.type==='error')fail(new Error(`Sender host error: ${message.error}`));
+                else if(message.type==='closed'&&!closing)fail(new Error(`Sender application closed (${message.result})`));
+            });
+            const senderBytes=data=>{senderMetrics.receivedBytes+=data.length;senderDecoder.push(data);};
+            senderTransport=options.fds?nativeTransport(options.senderFds,senderBytes,fail,senderMetrics):
+                wasmTransport(options.factory,options.wasm,senderBytes,fail,senderMetrics,options.clockResolutionMs);
+            senderAudio=new BrowserAudio(event=>{
+                if(event.kind==='playback_progress'&&event.drained)senderMetrics.drains++;
+                return senderTransport.send(encodeAudio(event));
+            },{environment:senderPhysical.environment,status:value=>{
+                if(value.state==='interrupted'||value.state==='playback-failed')fail(new Error(`Sender BrowserAudio: ${value.reason}`));
+            }});
+            senderTransport.ready.then(()=>{peerReady=true;},fail);
+        };
+        // Drain the native peer pipe as soon as its launcher starts it.
+        if(options.fds)connectSender();
         let ready=false;transport.ready.then(()=>{ready=true;},fail);
         await wait(()=>ready,'runtime initialization',30000);await wait(()=>snapshot!==null,'initial presentation',30000);
         const control=label=>snapshot.controls.find(c=>c.label===label);
         const modem=snapshot.controls.find(c=>c.options?.some(o=>o.label==='Fast Modem'));
         assert(modem&&modem.options.find(o=>o.id===modem.selected)?.label==='Fast Modem','fixture must start in default Fast live mode');
         const expectedSnr=control('Expected SNR')?.selected;
-        assert.equal(expectedSnr,'22','fixture must use the default short acoustic room preset');
+        assert.equal(Number(expectedSnr),expectedRoomSnr,'fixture must use the default short acoustic room preset');
         assert(!snapshot.controls.some(c=>c.label==='Simulation'&&c.options?.find(o=>o.id===c.selected)?.label==='Yes'),'simulation must remain disabled');
         await audio.enable(readAsset('audio_worklet.js'),{microphone:true});
         await wait(()=>metrics.captureStarts===1&&metrics.captureFrames>=rate/5&&audio.clockOffset!==null,'live microphone subscription and clock');
@@ -400,16 +480,27 @@ async function scenario(options,rate) {
         assert.equal(metrics.captureStarts,streams,'sustained idle receiver restarted');
         await edit('listening');await levelStep();
         assert.equal(metrics.captureStarts,streams,'receiver restarted during the late input/UI checks');
-        // Replay the actual physical output into the microphone. A tone-only
-        // capture probe misses acquisition, FEC and physical-end processing.
-        // Use this same capture stream: a new local TX would cancel RX and
-        // discard accumulated backlog, concealing sustained throughput failure.
-        const replay=incoming=physical.replay(Number(expectedSnr));let pendingId=null,received=null;
-        // Longer presets need their actual waveform and quiet tail before
-        // the receiver can finish. Preserve a bounded allowance for processing
-        // and presentation after the final required device frame.
-        const replayEnd=Math.max(replay.end,replay.absenceEnd);
-        const replayTimeoutMs=Math.ceil((replayEnd-physical.frame())*1000/rate)+20000;
+        // Start a separate real sender after the idle test. Sending from this
+        // listener would stop its capture and erase any accumulated backlog.
+        // An earlier recording would use a stale waveform epoch.
+        if(!options.fds)connectSender();
+        await wait(()=>peerReady&&senderSnapshot!==null,'sender runtime initialization',30000);
+        assert.equal(senderControl('Expected SNR')?.selected,expectedSnr,'sender must use the same acoustic preset');
+        await senderAudio.enable(readAsset('audio_worklet.js'),{microphone:true});
+        await wait(()=>senderAudio.clockOffset!==null&&senderControl('Message')?.enabled,'sender audio ready');
+        const senderEvent=(target,kind,value)=>senderTransport.send(encodeEvent({version:1,
+            generation:senderSnapshot.generation,sequence:String(++senderSequence),target,kind,value}));
+        await senderEvent(senderControl('Message').id,1,'hi');
+        await wait(()=>senderControl('Transmit text')?.enabled&&senderControl('Message')?.text==='hi','sender text admitted');
+        assert.equal(metrics.captureStarts,streams,'listener restarted during sender setup');
+        incoming=true;
+        await senderEvent(senderControl('Transmit text').id,4);
+        await wait(()=>Number.isFinite(link.startAt(physical.origin())),'sender physical output begins');
+        // The first transmission used the same short preset and text. Budget
+        // the peer's actual audio cadence plus the existing processing allowance.
+        const incomingEnd=link.startAt(physical.origin())+metrics.playedFrames;
+        const incomingTimeoutMs=Math.ceil((incomingEnd-physical.frame())*1000/rate)+20000;
+        let pendingId=null,received=null,receivedAt=0;
         await wait(()=>{
             const rows=control('Signals')?.records||[];
             for(const row of rows){
@@ -418,20 +509,30 @@ async function scenario(options,rate) {
                     if(pendingId===null)pendingId=row.id;
                     assert.equal(row.id,pendingId,'reception row identity changed while pending');
                 }
-                if(text.startsWith('RECEIVED')&&text.endsWith(' · 2 bytes · hi'))received=row;
+                if(text.startsWith('RECEIVED')&&text.endsWith(' · 2 bytes · hi')){
+                    received=row;receivedAt=physical.frame();
+                }
             }
             return received;
-        },'complete incoming live message after physical absence',replayTimeoutMs);
+        },'complete incoming live message after physical absence',incomingTimeoutMs);
         assert(pendingId!==null,'incoming message was never exposed as pending');
         assert.equal(received.id,pendingId,'completed reception replaced the pending row');
-        assert(physical.frame()>=replay.absenceEnd,'received content escaped the six-second physical absence boundary');
+        await wait(()=>senderMetrics.drains===1&&metrics.incomingFrames>0,'sender physical drain',60000);
+        assert.equal(senderMetrics.endpoints,1,'expected exactly one sender playback endpoint');
+        assert.equal(senderMetrics.playbackGain,.50,'sender lost its configured playback gain');
+        assert.equal(senderMetrics.playbackChannels,2,'sender lost its both-speaker output');
+        assert.equal(metrics.incomingFrames,senderMetrics.pcmFrames,'device did not consume every sender sample');
+        assert(receivedAt>=link.absenceEndAt(physical.origin()),'received content escaped the six-second physical absence boundary');
         assert(metrics.captureStarts<=streams+1,'receiver restarted more than once while completing incoming reception');
         assert(metrics.captureBursts===2&&metrics.captureBurstPackets>=260,'incoming reception did not exercise repeated delayed capture delivery');
-        metrics.receivedMessages=1;metrics.replayedFrames=replay.end-replay.start;
+        metrics.receivedMessages=1;
         metrics.elapsedMs=performance.now()-started;
         console.log(JSON.stringify({passed:true,mode:options.fds?'native':'wasm',...metrics}));
-    }catch(error){throw new Error(`${error.message}\nLive metrics: ${JSON.stringify(metrics)}\nRecent status: ${histories.join('\n')}\n${transport?.diagnostic()||''}`,{cause:error});}
-    finally {closing=true;await audio?.stop().catch(()=>{});await physical.close();await transport?.close();}
+    }catch(error){throw new Error(`${error.message}\nLive metrics: ${JSON.stringify(metrics)}\nSender metrics: ${JSON.stringify(senderMetrics)}\nRecent status: ${histories.join('\n')}\n${transport?.diagnostic()||''}\n${senderTransport?.diagnostic()||''}`,{cause:error});}
+    finally {
+        closing=true;await senderAudio?.stop().catch(()=>{});await senderPhysical?.close();await senderTransport?.close();
+        await audio?.stop().catch(()=>{});await physical.close();await transport?.close();
+    }
 }
 
 async function main() {
@@ -440,6 +541,7 @@ async function main() {
         if(args[i]==='--native')options.native=path.resolve(args[++i]);
         else if(args[i]==='--wasm'){options.factory=path.resolve(args[++i]);options.wasm=path.resolve(args[++i]);}
         else if(args[i]==='--native-fds')options.fds=[Number(args[++i]),Number(args[++i]),Number(args[++i])];
+        else if(args[i]==='--native-sender-fds')options.senderFds=[Number(args[++i]),Number(args[++i]),Number(args[++i])];
         else if(args[i]==='--rate'){const rate=Number(args[++i]);assert([48000,44100].includes(rate));rates=[rate];}
         else if(args[i]==='--temp-root')options.tempRoot=path.resolve(args[++i]);
         else if(args[i]==='--idle-seconds'){options.idleSeconds=Number(args[++i]);assert(Number.isInteger(options.idleSeconds)&&options.idleSeconds>=5&&options.idleSeconds<=300);}
@@ -449,6 +551,7 @@ async function main() {
     assert.equal(Number(Boolean(options.native))+Number(Boolean(options.factory))+Number(Boolean(options.fds)),1,
         'usage: node tests/test_web_live.mjs --native WORKER | --wasm FACTORY WASM [--rate 48000|44100] [--temp-root DIR] [--idle-seconds 5..300] [--clock-resolution-ms 0|1|2]');
     assert(options.factory||options.clockResolutionMs===0,'clock coarsening requires Wasm');
+    assert(Boolean(options.fds)===Boolean(options.senderFds),'inherited listener and sender pipes must be supplied together');
     for(const rate of rates){
         if(options.native){
             const child=spawn(process.env.PYTHON||'python3',['-B','-c',nativeLauncher,options.native,process.execPath,fileURLToPath(import.meta.url),String(rate),options.tempRoot||process.env.TMPDIR||'',String(options.idleSeconds)],{stdio:'inherit'});

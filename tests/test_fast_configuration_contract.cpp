@@ -117,7 +117,7 @@ void clean_qam_and_menu_rows_remain_admitted() {
               << " all accepted\n";
 }
 
-void every_manual_qam_spread_is_rejected() {
+void untracked_manual_qam_spread_is_rejected() {
     const auto profiles = qam_profiles();
     for (const auto& profile : profiles) {
         for (const auto& effect : diffuse_cases) {
@@ -424,42 +424,56 @@ void qam_phase_engineering_boundary() {
 }
 
 void auto_spread_preset_uses_supported_waveforms() {
-    const auto channels = {Channel::wire, Channel::ssb, Channel::fm,
-        Channel::acoustic, Channel::acoustic_short};
-    struct Declaration { const char* name; void (*declare)(ChannelAssumptions&); };
-    const std::array diffuse_declarations{
-        Declaration{"Doppler", [](ChannelAssumptions& a) { a.doppler_hz = .1; }},
-        Declaration{"delay", [](ChannelAssumptions& a) { a.delay_ms = .1; }},
+    enum class Waveform { rejected, fsk, tracked_qpsk, tracked_qam16, room_ofdm };
+    struct ChannelCase { Channel channel; Waveform stationary, moving; };
+    constexpr std::array cases{
+        ChannelCase{Channel::wire, Waveform::fsk, Waveform::rejected},
+        ChannelCase{Channel::ssb, Waveform::tracked_qpsk, Waveform::tracked_qpsk},
+        ChannelCase{Channel::fm, Waveform::fsk, Waveform::fsk},
+        ChannelCase{Channel::acoustic, Waveform::room_ofdm, Waveform::tracked_qam16},
+        ChannelCase{Channel::acoustic_short, Waveform::tracked_qam16, Waveform::tracked_qam16},
     };
-    for (const auto channel : channels) {
-        for (const auto& effect : diffuse_declarations) {
-            auto assumptions = ChannelAssumptions{};
-            effect.declare(assumptions);
-            if(channel==Channel::ssb) {
-                const auto selected=resolve_snr_preset(channel,default_expected_snr(channel),assumptions);
-                require(selected.profile.modulation==ModulationFamily::qam&&
-                    selected.profile.constellation==4&&selected.profile.symbol_rate==250.,
-                    "Auto did not prefer the highest qualified tracked SSB QPSK rate");
-                validate_waveform_assumptions(selected.profile,assumptions);
+    for (const auto& item : cases) {
+        const auto expected_snr=default_expected_snr(item.channel);
+        for (const bool moving : {false, true}) {
+            ChannelAssumptions assumptions;
+            if (moving) assumptions.doppler_hz=.1;
+            else assumptions.delay_ms=.1;
+            const auto expected=moving ? item.moving : item.stationary;
+            if (expected==Waveform::rejected) {
+                rejects_with([&] {resolve_snr_preset(item.channel,expected_snr,assumptions);},
+                    "requires stationary propagation paths","Wired Auto admitted moving propagation");
                 continue;
             }
-            std::optional<SnrPreset> selected;
-            try {
-                selected=resolve_snr_preset(channel,default_expected_snr(channel),assumptions);
-            } catch (const Error& error) {
-                const std::string_view message(error.what());
-                require(message.find("FSK") != std::string_view::npos ||
-                    message.find("diffuse") != std::string_view::npos,
-                    "Auto rejected diffuse declaration without an actionable FSK/diffuse reason");
-                std::cout << "auto_spread channel=" << channel_name(channel)
-                          << " effect=" << effect.name << " rejected=" << error.what() << '\n';
-            }
-            if(selected) {
-                require(selected->profile.modulation==ModulationFamily::fsk,
-                    "Auto selected an unqualified diffuse QAM/OFDM waveform");
-                const auto receipt=detail::fsk_compatibility(selected->profile,assumptions);
+            const auto selected=resolve_snr_preset(item.channel,expected_snr,assumptions).profile;
+            validate_waveform_assumptions(selected,assumptions);
+            validate_receiver_assumptions(selected,assumptions);
+            if (expected==Waveform::fsk) {
+                require(selected.modulation==ModulationFamily::fsk&&
+                    selected.symbol_rate==31.25&&selected.fsk_tones==4,
+                    "Auto did not select the supported four-tone FSK profile");
+                const auto receipt=detail::fsk_compatibility(selected,assumptions);
                 require(receipt.admitted,"Auto FSK did not have an admitted finite-window receipt");
+            } else if (expected==Waveform::room_ofdm) {
+                require(selected.modulation==ModulationFamily::qam&&selected.acoustic_ofdm&&
+                    selected.constellation==4&&selected.extended_training,
+                    "Auto did not select the stationary room OFDM profile");
+                ChannelAssumptions room;
+                room.delay_ms=20.;
+                room.margin=2.;
+                const auto bounds=receiver_assumption_bounds(selected,room);
+                require(bounds.admitted.delay_ms==40.,"Room OFDM lost its stationary delay bound");
+                room.delay_ms=20.01;
+                rejects_with([&] { validate_receiver_assumptions(selected,room); }, "diffuse channel",
+                    "Room OFDM admitted delay beyond its supported bound");
+            } else {
+                require(selected.modulation==ModulationFamily::qam&&!selected.acoustic_ofdm&&
+                    selected.constellation==(expected==Waveform::tracked_qpsk?4U:16U)&&
+                    selected.symbol_rate==250.&&selected.extended_training,
+                    "Auto did not select the supported tracked QAM profile");
             }
+            std::cout<<"auto_spread channel="<<channel_name(item.channel)
+                     <<" effect="<<(moving?"Doppler":"delay")<<" admitted=1\n";
         }
     }
 }
@@ -583,7 +597,7 @@ void acoustic_fsk_receiver_admission() {
 
 void run_admission_only() {
     clean_qam_and_menu_rows_remain_admitted();
-    every_manual_qam_spread_is_rejected();
+    untracked_manual_qam_spread_is_rejected();
     injected_effects_reject_before_simulation_source_pull(injected_diffuse_cases);
     public_entry_points_reject_before_io(injected_diffuse_cases, invalid_fsk_effects, "diffuse");
     qam_phase_engineering_boundary();

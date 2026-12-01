@@ -102,45 +102,47 @@ void source_domain_isolation() {
     }
 }
 void physical_completion() {
-    const Bytes source(65536,'x');
-    const auto compressed=collect(xz_source(byte_source(source)));
-    check(compressed.size()<1024,"Repeated source did not benefit from XZ");
-    for(bool encrypted:{false,true})for(unsigned corruption=0;corruption<3;++corruption) {
+    for(bool encrypted:{false,true}) {
+        const Bytes source(encrypted?2*text_byte_limit:text_byte_limit,'x');
+        const auto compressed=collect(xz_source(byte_source(source)));
+        check(compressed.size()<1024,"Repeated source did not benefit from XZ");
         auto profile=capacity_profile(Channel::wire);
         profile.interleave_depth=1;
         const auto key=encrypted?std::optional<Crypto>(fast_test::key(Bytes(32,41))):std::nullopt;
-        auto content=compressed;
-        if(corruption==1)content.pop_back();
-        if(corruption==2)content.push_back(0);
-        StreamEncoder encoder(profile,key,byte_source(content),SourceEncoding::xz);
-        StreamDecoder decoder(profile,key,1024*1024,SourceEncoding::xz);
-        StreamDecoder quota(profile,key,32768,SourceEncoding::xz);
-        std::array<std::uint8_t,physical_interval_bits> bits{};
-        std::array<float,physical_interval_bits> soft{};
-        while(encoder.next_interval(bits)) {
-            for(std::size_t i=0;i<bits.size();++i)soft[i]=bits[i]?12.f:-12.f;
-            decoder.push_interval(soft);quota.push_interval(soft);
-            check(!decoder.result()&&!decoder.snapshot().source_bytes&&!decoder.snapshot().complete,
-                "XZ content escaped before physical completion");
-        }
-        decoder.finish(false);quota.finish(false);
-        check(!decoder.snapshot().failed&&!quota.snapshot().failed&&!decoder.result()&&!quota.result(),
-            "XZ syntax or expansion was inspected before physical absence");
-        decoder.finish(true);quota.finish(true);
-        check(quota.snapshot().failed&&!quota.result()&&!quota.snapshot().source_bytes,
-            "XZ decoded output escaped bounded source quota");
-        if(corruption)check(decoder.snapshot().failed&&!decoder.result()&&!decoder.snapshot().source_bytes,
-            "Invalid integrity-protected XZ source became complete");
-        else {
-            check(decoder.snapshot().complete&&decoder.result()&&decoder.result()->size()==source.size()&&
-                Bytes(decoder.result()->bytes().begin(),decoder.result()->bytes().end())==source,
-                "Physically completed XZ file is not exact");
-            const auto exact=estimate_xz_transmission(profile,encrypted,byte_source(source));
-            check(exact.intervals==encoder.intervals_emitted(),"XZ airtime estimate ignored compressed source");
-            check(exact.source_bps==8.*source.size()/exact.seconds,
-                "XZ goodput counted encoded bytes instead of original source");
-            check(exact.intervals<estimate_transmission(profile,encrypted,source.size()).intervals,
-                "XZ airtime did not benefit from source compression");
+        for(unsigned corruption=0;corruption<3;++corruption) {
+            auto content=compressed;
+            if(corruption==1)content.pop_back();
+            if(corruption==2)content.push_back(0);
+            StreamEncoder encoder(profile,key,byte_source(content),SourceEncoding::xz);
+            StreamDecoder decoder(profile,key,1024*1024,SourceEncoding::xz);
+            StreamDecoder quota(profile,key,source.size()/2,SourceEncoding::xz);
+            std::array<std::uint8_t,physical_interval_bits> bits{};
+            std::array<float,physical_interval_bits> soft{};
+            while(encoder.next_interval(bits)) {
+                for(std::size_t i=0;i<bits.size();++i)soft[i]=bits[i]?12.f:-12.f;
+                decoder.push_interval(soft);quota.push_interval(soft);
+                check(!decoder.result()&&!decoder.snapshot().source_bytes&&!decoder.snapshot().complete,
+                    "XZ content escaped before physical completion");
+            }
+            decoder.finish(false);quota.finish(false);
+            check(!decoder.snapshot().failed&&!quota.snapshot().failed&&!decoder.result()&&!quota.result(),
+                "XZ syntax or expansion was inspected before physical absence");
+            decoder.finish(true);quota.finish(true);
+            check(quota.snapshot().failed&&!quota.result()&&!quota.snapshot().source_bytes,
+                "XZ decoded output escaped bounded source quota");
+            if(corruption)check(decoder.snapshot().failed&&!decoder.result()&&!decoder.snapshot().source_bytes,
+                "Invalid integrity-protected XZ source became complete");
+            else {
+                check(decoder.snapshot().complete&&decoder.result()&&decoder.result()->size()==source.size()&&
+                    std::ranges::equal(decoder.result()->bytes(),source),"Physically completed XZ source is not exact");
+                check(decoder.snapshot().authenticated==encrypted,"XZ source gained or lost authentication");
+                const auto exact=estimate_xz_transmission(profile,encrypted,byte_source(source));
+                check(exact.intervals==encoder.intervals_emitted(),"XZ airtime estimate ignored compressed source");
+                check(exact.source_bps==8.*source.size()/exact.seconds,
+                    "XZ goodput counted encoded bytes instead of original source");
+                check(exact.intervals<estimate_transmission(profile,encrypted,source.size()).intervals,
+                    "XZ airtime did not benefit from source compression");
+            }
         }
     }
 }

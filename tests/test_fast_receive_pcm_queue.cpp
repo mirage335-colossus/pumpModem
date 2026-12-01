@@ -1,7 +1,9 @@
 #include "fast/receive_pcm_queue.hpp"
 #include "fast/fsk_schedule.hpp"
+#include "fast/session_state.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -55,16 +57,58 @@ void check_profile_caps() {
     require(receive_pcm_capacity(fm)==fm.sample_rate,"Unsupported single-carrier geometry inherited a modeled capture budget");
 }
 
+void check_capture_clock_reanchors() {
+    constexpr auto rate=48000U;
+    constexpr auto quarter_samples=rate/4;
+    constexpr auto quarters=8*60*60*4;
+    constexpr auto delayed_start=32*181*4-12;
+    constexpr auto delayed_end=delayed_start+12*4;
+    constexpr auto wall_step=(7*60*60+13)*4;
+    constexpr double steady_start=48900.;
+    constexpr double utc_start=1796161000.;
+    for(const double ppm:{100.,-990.}) {
+        CaptureClockAnchor anchor;
+        const auto elapsed=[&](unsigned quarter) {
+            return .25*quarter/(1.+ppm*1e-6);
+        };
+        double previous_origin=0.;
+        for(unsigned quarter=1;quarter<=quarters;++quarter) {
+            const auto capture_time=elapsed(quarter);
+            const auto stamp_adjustment=quarter>=wall_step?5400.:0.;
+            // For twelve seconds, hold ordered ingress and then deliver that
+            // entire burst across a sample-clock window boundary.
+            const bool delayed=quarter>delayed_start&&quarter<=delayed_end;
+            const auto ingress_time=delayed?elapsed(delayed_end)+.002*(quarter-delayed_start):
+                capture_time+.002*(quarter%5);
+            const auto origin=anchor.observe(quarter_samples,rate,utc_start+ingress_time+stamp_adjustment,
+                steady_start+ingress_time);
+            const auto inferred=origin+.25*quarter;
+            const auto captured=utc_start+capture_time+stamp_adjustment;
+            require(std::abs(inferred-captured)<.1,"Fast capture clock drifted away from audio ingress time");
+            if(quarter==wall_step)
+                require(std::abs(origin-previous_origin-5400.)<.02,
+                    "Fast capture clock retained a stale UTC offset after a wall-clock step");
+            previous_origin=origin;
+        }
+    }
+}
+
 void check_wire_coding_burst() {
     const auto wire=capacity_profile(Channel::wire);
     const auto rate=static_cast<std::size_t>(wire.sample_rate);
     ReceivePcmQueue queue(receive_pcm_capacity(wire));
+    CaptureClockAnchor anchor;
+    constexpr double utc_start=1796161000.;
+    constexpr double steady_start=48900.;
+    double capture_origin=0.;
     std::array<float,1200> block{};
     std::size_t written=0,read=0;
     const auto capture=[&](std::size_t count) {
         while(count) {
             auto input=std::span(block).first(std::min(count,block.size()));
             for(auto& sample:input)sample=static_cast<float>(written++);
+            const auto capture_end=static_cast<double>(written)/rate;
+            capture_origin=anchor.observe(input.size(),wire.sample_rate,utc_start+capture_end,steady_start+capture_end);
             require(queue.push(input),"Wire coding burst dropped capture samples");
             count-=input.size();
         }
@@ -75,6 +119,9 @@ void check_wire_coding_burst() {
             require(queue.pop(output)==output.size(),"Wire coding burst lost a PCM block");
             for(auto sample:output)
                 require(sample==static_cast<float>(read++),"Wire coding burst changed capture time or order");
+            require(std::abs(capture_origin+static_cast<double>(read)/rate-
+                (utc_start+static_cast<double>(written-queue.status().queued_samples)/rate))<1e-5,
+                "Wire coding burst dated queued PCM from the newest capture instead of its sample position");
             count-=output.size();
         }
     };
@@ -143,6 +190,7 @@ void check_faults_and_stop() {
 int main() {
     try {
         check_profile_caps();
+        check_capture_clock_reanchors();
         check_wire_coding_burst();
         check_wrap_and_close();
         check_faults_and_stop();

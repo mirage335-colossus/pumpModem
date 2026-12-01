@@ -3,10 +3,12 @@
 #include "datapump/fast/ldpc.hpp"
 #include "datapump/fast/modem.hpp"
 #include "fast/single_carrier_waveform.hpp"
+#include "fast/sync_keystream.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <numbers>
 #include <random>
 #include <stdexcept>
 
@@ -31,21 +33,24 @@ void defaults_and_codec() {
             "radio must occupy its audio passband rather than the FM IF bandwidth");
         require(p.marker_spacing_intervals==(ssb?1U:4U)&&p.pilot_spacing_symbols==(ssb?16U:64U),"radio tracking cadence changed");
         const fast::detail::SingleCarrierSchedule schedule(p);
+        const fast::detail::WaveformContext context(p,{},7100);
         const auto marker=sync_symbols;
         require(schedule.training_count==2048 && schedule.marker_symbols(0)==marker &&
                 schedule.marker_symbols(1)==(ssb?marker:0) && schedule.marker_symbols(4)==marker,
                 "radio preamble or marker geometry changed");
         require(schedule.pilot_count==capacity_pilot_symbols,"radio profile lost its common capacity pilot word");
         for(std::size_t j=0;j<schedule.pilot_count;++j) {
-            const auto pilot=schedule.position(0,marker+schedule.pilot_stride+j);
+            const auto position=marker+schedule.pilot_stride+j;
+            const auto pilot=schedule.position(0,position,&context);
+            const auto label=context.label(fast::detail::WaveformDomain::timing,0,position,schedule.bits_per_symbol);
             require(pilot.kind==fast::detail::SingleCarrierSchedule::Kind::pilot &&
-                    pilot.known_value==fast::detail::square_qam_pilot_point(p.constellation,j),
+                    pilot.known_value==fast::detail::square_qam_point(p.constellation,label),
                     "radio pilot sequence differs from its wire definition");
         }
         const auto id=profile_id(p);
         const std::string_view domain(reinterpret_cast<const char*>(id.data()),16);
         auto unique=p;unique.frame_marker=FrameMarker::unique;
-        require(domain==(ssb?"datapump/fast/v6":"datapump/fast/v4") && profile_id(unique)!=id &&
+        require(domain==(ssb?"datapump/fast/v7":"datapump/fast/v8") && profile_id(unique)!=id &&
                 fast::detail::SingleCarrierSchedule(unique).marker_symbols(0)==ssb_capacity_marker_symbols,
                 "radio wire identity omitted its selected marker geometry");
         const auto parity=2*capacity_parity_symbols(p);
@@ -105,12 +110,20 @@ void sampled_radio(Channel channel,double snr_db,double common_offset_hz=0) {
     p.interleave_depth=1;
     const auto source=source_bytes();const auto crypto=fast_test::key(Bytes(32,0x36));
     auto encoder=fast::testing::deterministic_encoder(p,crypto,byte_source(source),7100);
-    auto transmit_profile=p;
-    transmit_profile.carrier_hz+=common_offset_hz;
-    Transmitter tx(transmit_profile,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);});
-    std::vector<float> pcm;std::array<float,1024> block{};
-    while(!tx.finished()) {
-        const auto count=tx.read(block);pcm.insert(pcm.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
+    WaveformSettings waveform{crypto,7100};
+    // Reproduce the on-air constellation independently of the channel noise.
+    std::mt19937 nonce_random(0);
+    std::array<std::uint8_t,16> nonce{};
+    for(auto& byte:nonce)byte=static_cast<std::uint8_t>(nonce_random());
+    waveform.nonce=nonce;
+    Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);},{},waveform);
+    std::vector<float> pcm;
+    std::array<float,1024> block{};
+    std::array<std::complex<float>,1024> analytic{};
+    const auto shift=2*std::numbers::pi*common_offset_hz/p.sample_rate;
+    while(const auto count=tx.read_analytic(analytic))for(std::size_t k=0;k<count;++k) {
+        const auto received=std::complex<double>(analytic[k])*std::polar(1.,shift*pcm.size());
+        pcm.push_back(static_cast<float>(received.real()));
     }
     require(tx.samples_generated()==transmission_samples(p,encoder.intervals_emitted()),"radio sample estimate differs from waveform");
     double power=0;for(const auto sample:pcm) {require(std::abs(sample)<1,"radio PCM clipped");power+=sample*sample;}
@@ -122,7 +135,8 @@ void sampled_radio(Channel channel,double snr_db,double common_offset_hz=0) {
     std::mt19937 rng(710097);std::normal_distribution<float> noise(0,static_cast<float>(sigma));
     for(auto& sample:pcm)sample+=noise(rng);
     pcm.insert(pcm.begin(),137,0);
-    StreamDecoder decoder(p,crypto);Receiver rx(p,[&](std::span<const float> soft){decoder.push_interval(soft);});
+    StreamDecoder decoder(p,crypto);Receiver rx(p,[&](std::span<const float> soft){decoder.push_interval(soft);},
+        {},{},{},ReceiverInputModel::unknown,waveform);
     for(std::size_t at=0;at<pcm.size();at+=block.size())
         rx.push(std::span<const float>(pcm).subspan(at,std::min(block.size(),pcm.size()-at)));
     require(!rx.progress().physical_complete&&!decoder.result(),"radio EOF manufactured completion");
@@ -135,7 +149,7 @@ void sampled_radio(Channel channel,double snr_db,double common_offset_hz=0) {
     std::cout<<channel_name(channel)<<" input_snr_db="<<snr_db<<" common_offset_hz="<<common_offset_hz<<" complete="<<state.complete
         <<" intervals="<<state.intervals<<" ldpc_failed="<<state.ldpc_failed_frames
         <<" evm="<<rx.progress().evm<<" status="<<state.status<<'\n';
-    require(state.complete&&decoder.result(),"radio capacity waveform failed with in-band AWGN");
+    require(state.complete&&state.authenticated&&decoder.result(),"radio capacity waveform failed with in-band AWGN");
     require(std::equal(source.begin(),source.end(),decoder.result()->bytes().begin(),decoder.result()->bytes().end()),
         "radio sampled source differs from transmitted bytes");
 }

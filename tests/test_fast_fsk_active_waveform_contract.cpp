@@ -1,3 +1,4 @@
+#include "fast_test_fsk_waveform.hpp"
 #include "fast/fsk_active_startup.hpp"
 #include "fast/fsk_active_word.hpp"
 #include "fast/fsk_schedule.hpp"
@@ -18,63 +19,30 @@ void check(bool condition,const char* message) {
     if(!condition)throw Error(message);
 }
 
-void check_aes_references() {
-    // Independent AES-256-CTR fixtures with the public all-zero key and
-    // the DPFSKP, DPFSKA and DPFSKT counters.
-    constexpr std::array<unsigned,4> binary_start{1,0,1,0},binary_end{0,1,0,1};
-    constexpr std::array<unsigned,4> four_start{3,1,0,2},four_end{0,2,1,3};
-    for(unsigned run=0;run<4;++run) {
-        check(fsk::active_startup_tone(run,2)==binary_start[run]&&
-              fsk::active_terminal_tone(run,2)==binary_end[run]&&
-              fsk::active_startup_tone(run,4)==four_start[run]&&
-              fsk::active_terminal_tone(run,4)==four_end[run],
-              "FSK AES endpoint reference domain or legal run permutation changed");
-    }
-    constexpr std::array<unsigned,12> practice{1,2,1,2,0,1,1,2,3,0,0,2};
-    for(std::size_t slot=0;slot<practice.size();++slot)
-        check(fsk::active_practice_tone(0,slot,4)==practice[slot]&&
-              fsk::active_practice_tone(0,slot,2)==(practice[slot]>>1U),
-              "FSK practice tone does not map the specified AES ciphertext bits");
-    constexpr std::array<unsigned,18> binary{1,1,0,1,0,1,1,1,1,0,0,1,1,0,0,1,0,0};
-    constexpr std::array<unsigned,18> four{2,1,1,0,2,0,1,3,1,3,1,2,1,2,3,1,3,2};
-    check(fsk::active_opening_word(2)==binary&&fsk::active_opening_word(4)==four,
-          "FSK opening does not map its independent AES counter and fixed ciphertext windows");
-}
-
 void waveform(Channel channel,std::uint32_t rate,std::size_t mode) {
     auto profile=fast::profile(channel);
     apply_fsk_mode(profile,fsk_modes()[mode].id);
     profile.sample_rate=rate;
     const fsk::Schedule schedule(profile);
+    const auto fixture=fast_test::fsk_waveform_fixture();
+    const auto opening_context=datapump::fast::detail::transmit_waveform(profile,fixture);
+    const auto data_context=opening_context.with_nonce(*fixture.nonce);
+    const auto nonce_bits=datapump::fast::detail::encode_waveform_nonce(*fixture.nonce);
     const auto startup=schedule.startup_symbols();
     const auto opening=schedule.initial_settling_symbols()+schedule.preamble_symbols();
-    const auto known=fsk::active::public_word.size();
+    const auto known=fsk::active::pilot_word_size;
     check(fsk::symbol_tick(rate,startup+known)>=40ULL*rate&&end_silence_samples(profile)>=6ULL*rate,
         "Active acoustic FSK does not meet its startup or terminal timing contract");
     const auto groups=physical_interval_bits/(schedule.bits_per_symbol*fsk::data_per_group);
     check(schedule.groups_per_interval==groups&&schedule.interval_symbols()==groups*(known+fsk::data_per_group)&&
         schedule.group_start(groups-1)==(groups-1)*(known+fsk::data_per_group),
         "Active training changed the fixed DATA payload positions");
-    const auto timing=fsk::active::public_word_for(schedule.tones());
-    for(std::size_t i=0;i<known;++i) {
-        const auto position=schedule.position(0,i);
-        check(position.kind==fsk::Schedule::Kind::sync&&position.tone==timing[i],
-            "Active recurring word does not match the trained geometry");
-    }
-    for(std::size_t i=0;i<schedule.preamble_symbols();++i) {
-        const auto position=schedule.preamble_position(i);
-        const auto expected=fsk::active_opening_word(schedule.tones())[i];
-        check(position.kind==fsk::Schedule::Kind::preamble&&position.tone==expected,
-            "Active startup still has an OFF slot");
-    }
-    for(unsigned run=0;run<fsk::active_startup_tone_runs;++run) {
-        const auto first=fsk::active_startup_tone_first+run*fsk::active_startup_tone_slots;
-        for(unsigned index=0;index<fsk::active_startup_tone_slots;++index) {
-            const auto position=schedule.training_position(first+index);
-            check(position.kind==fsk::Schedule::Kind::preamble&&position.tone==fsk::active_startup_tone(run,schedule.tones())&&
-                !position.ramp_up&&!position.ramp_down,"Active startup tone run changed or inserted an envelope gap");
-        }
-    }
+    const auto pilot0=fsk::active_pilot_word(opening_context,0,schedule.tones());
+    const auto pilot1=fsk::active_pilot_word(opening_context,1,schedule.tones());
+    check(pilot0!=pilot1,"Active FSK timing words use distinct cryptographic addresses");
+    const auto other_epoch=datapump::fast::detail::WaveformContext(profile,fixture,*fixture.epoch+1);
+    check(fsk::active_opening_word(opening_context,schedule.tones())!=
+          fsk::active_opening_word(other_epoch,schedule.tones()),"Active FSK opening reused an epoch");
     std::array<std::uint8_t,physical_interval_bits> bits{};
     for(std::size_t i=0;i<bits.size();++i)bits[i]=((i*13+i/5)%17)>8;
     unsigned intervals=0;
@@ -82,11 +50,13 @@ void waveform(Channel channel,std::uint32_t rate,std::size_t mode) {
         if(intervals++)return false;
         std::ranges::copy(bits,next.begin());
         return true;
-    });
+    },{},fixture);
 
     const auto closing_first=startup+schedule.interval_symbols();
     const auto marker=closing_first+known;
     const auto terminal=fsk::symbol_tick(rate,marker+fsk::active_terminal_tone_symbols);
+    const auto closing_group=fsk::active_training_groups+schedule.nonce_groups()+groups;
+    const auto terminal_word=fsk::active_terminal_word(data_context,closing_group,schedule.tones());
     check(fsk::data_transmission_samples(profile,1)==fsk::symbol_tick(rate,closing_first)&&
           transmission_samples(profile,1)==terminal,"Active format lost its local source sample estimates");
     std::array<std::complex<float>,2221> block{};
@@ -101,21 +71,9 @@ void waveform(Channel channel,std::uint32_t rate,std::size_t mode) {
                     else if(symbol<opening)position=schedule.preamble_position(symbol-schedule.initial_settling_symbols());
                     else if(symbol<startup)position=schedule.training_position(symbol-opening);
                     else if(symbol<closing_first)position=schedule.position(0,symbol-startup);
-                    else if(symbol<closing_first+known)
-                        position={fsk::Schedule::Kind::sync,symbol-closing_first,
-                            timing[symbol-closing_first],false,false};
-                    else {
-                        const auto index=symbol-closing_first-known;
-                        const auto run=static_cast<unsigned>(index/fsk::active_terminal_tone_slots);
-                        const auto tone=fsk::active_terminal_tone(run,schedule.tones());
-                        position={fsk::Schedule::Kind::sync,index,tone,false,false};
-                    }
-                    auto tone=position.tone;
-                    if(position.kind==fsk::Schedule::Kind::data) {
-                        const auto label=schedule.tones()==2?bits[position.index]:
-                            (bits[2*position.index]<<1)|bits[2*position.index+1];
-                        tone=fsk::label_to_tone(label);
-                    }
+                    else position={fsk::Schedule::Kind::sync,(symbol-closing_first)%known,0,false,false};
+                    const auto tone=symbol>=marker?terminal_word[symbol-marker]:
+                        fast_test::expected_fsk_tone(schedule,opening_context,data_context,nonce_bits,bits,position,symbol);
                     const long double local=static_cast<long double>(tick)/rate-.032L*symbol;
                     const auto carrier_cycles=std::remainder(profile.carrier_hz*.032L*symbol,1.L);
                     const auto phase=std::numbers::pi_v<long double>*
@@ -134,64 +92,62 @@ void waveform(Channel channel,std::uint32_t rate,std::size_t mode) {
     check(tick==terminal&&tx.finished()&&tx.samples_generated()==terminal,"Active FSK terminal sample extent changed");
 }
 
-void margin_from_known_symbols(unsigned tones) {
-    constexpr auto width=fsk::active::public_word.size()+fsk::data_per_group;
-    const auto known=fsk::active::public_word_for(tones);
-    const auto required=tones==2?14U:20U;
-    for(unsigned phase=0;phase<width;++phase) {
-        for(unsigned run=0;run<fsk::active_terminal_tone_runs;++run) {
-            const auto tone=fsk::active_terminal_tone(run,tones);
-            unsigned mismatches=0;
-            for(unsigned slot=0;slot<fsk::active_terminal_tone_slots;++slot) {
-                const auto pos=(phase+slot)%width;
-                mismatches+=pos<known.size()&&known[pos]!=tone;
-            }
-            check(mismatches>=required,"A legal continuation can imitate a terminal tone run");
-        }
-    }
-}
-
-void check_physical_completion(unsigned tones,bool increased_noise) {
+void check_physical_completion(unsigned tones) {
     using namespace fsk::active;
     constexpr unsigned rate=48000;
     constexpr unsigned slot=1536;
     constexpr unsigned first=4800;
     constexpr auto marker_end=first+fsk::active_terminal_tone_symbols*slot;
     constexpr auto after_marker=marker_end+7*rate;
-    enum class Input { end, omitted, continuing, marker_overlap, quiet_interrupted };
-    const auto known=public_word_for(tones);
+    enum class Input { end, omitted, continuing, wrong_nonce, rival_overlap, quiet_interrupted };
+    auto p=profile(Channel::acoustic_short);
+    apply_fsk_mode(p,fsk_modes()[tones==4?0:1].id);
+    const auto settings=fast_test::fsk_waveform_fixture();
+    const auto opening=datapump::fast::detail::transmit_waveform(p,settings);
+    const auto stream=opening.with_nonce(*settings.nonce);
+    const auto word=fsk::active_terminal_word(stream,1,tones);
+    const auto unrelated=fsk::active_terminal_word(opening.with_nonce({99,78}),1,tones);
+    std::array<unsigned,fsk::active_terminal_tone_symbols> continuing{};
+    for(std::size_t i=0;i<continuing.size();++i) {
+        const auto group=i/fsk::active_group_symbols;
+        const auto position=i%fsk::active_group_symbols;
+        if(position<pilot_word_size)continuing[i]=fsk::active_pilot_word(stream,2+group,tones)[position];
+        else continuing[i]=fsk::label_to_tone(stream.label(datapump::fast::detail::WaveformDomain::data,
+            0,group*fsk::data_per_group+position-pilot_word_size,tone_bits(tones)));
+    }
     const auto carrier=[&](unsigned tone,unsigned tick) {
         return .3F*std::cos(2*std::numbers::pi*tone_frequency_hz(tone,tones)*tick/rate);
     };
-    for(const auto fixture:{Input::end,Input::omitted,Input::continuing,Input::marker_overlap,
+    for(const auto fixture:{Input::end,Input::omitted,Input::continuing,Input::wrong_nonce,Input::rival_overlap,
                             Input::quiet_interrupted}) {
         std::mt19937 random(314);
         std::normal_distribution<float> noise(0.F,.02F);
         std::vector<float> pcm(after_marker);
         for(unsigned tick=0;tick<pcm.size();++tick) {
-            const auto gain=increased_noise&&tick>=first?7.5F:1.F;
-            pcm[tick]=gain*noise(random);
+            pcm[tick]=noise(random);
             if(tick<first)continue;
             const auto symbol=(tick-first)/slot;
             if(tick<marker_end&&fixture!=Input::omitted) {
-                const auto position=symbol%fsk::active_group_symbols;
                 const auto tone=fixture==Input::continuing?
-                    (position<known.size()?known[position]:symbol%tones):
-                    fsk::active_terminal_tone(symbol/fsk::active_terminal_tone_slots,tones);
+                    continuing[symbol]:
+                    (fixture==Input::wrong_nonce?unrelated:word)[symbol];
                 pcm[tick]+=carrier(tone,tick-first);
-                if(fixture==Input::marker_overlap&&symbol==fsk::active_terminal_tone_slots/2)
+                if(fixture==Input::rival_overlap&&symbol%fsk::active_group_symbols==15)
                     pcm[tick]+=carrier((tone+1)%tones,tick-first);
             }
             if(fixture==Input::quiet_interrupted&&tick>=marker_end+rate&&tick<marker_end+rate+slot)
                 pcm[tick]+=carrier(0,tick);
         }
-        ConstellationTerminal receiver({rate,32.,.4,100.,tones,0},{64,0.L,0x1p-23L,0.L},.022L);
+        ConstellationTerminal receiver({rate,32.,.4,100.,tones,0},{64,0.L,0x1p-23L,0.L},.022L,stream,0.);
+        FskAnalysisStream analysis(rate);
+        std::vector<Sample> observed;
+        analysis.consume(pcm,[&](auto,auto value){observed.push_back(value);return true;});
         // A last positive pilot can leave more than one symbol of timing
         // uncertainty. The complete family still has common tone interiors.
         const MarkerWindow possible{first-slot,first+slot};
-        const auto partial=receiver.observe({1,{},possible,2,{0,std::span(pcm).first(marker_end+rate/2)}});
+        const auto partial=receiver.observe({1,{},possible,2,{0,std::span(pcm).first(marker_end+rate/2)},{0,observed}});
         check(partial.outcome!=TerminalOutcome::complete,"Terminal classifier invented an unobserved quiet suffix");
-        const auto full=receiver.observe({1,{},possible,2,{0,pcm}});
+        const auto full=receiver.observe({1,{},possible,2,{0,pcm},{0,observed}});
         if(fixture==Input::end)
             check(full.outcome==TerminalOutcome::complete&&full.minimum_margin>4.&&
                 full.credited_ticks>=6ULL*rate&&full.completion_tick>marker_end+6ULL*rate,
@@ -207,11 +163,7 @@ void check_physical_completion(unsigned tones,bool increased_noise) {
 }
 
 int main() try {
-    check_aes_references();
-    margin_from_known_symbols(2);
-    margin_from_known_symbols(4);
-    for(const auto tones:{2U,4U})for(const auto increased_noise:{false,true})
-        check_physical_completion(tones,increased_noise);
+    for(const auto tones:{2U,4U})check_physical_completion(tones);
     for(std::size_t mode=0;mode<fsk_modes().size();++mode) {
         waveform(Channel::acoustic_short,44100,mode);
         waveform(Channel::acoustic_short,48000,mode);

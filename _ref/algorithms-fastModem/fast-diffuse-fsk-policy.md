@@ -774,3 +774,74 @@ from preflight admission or those bounded results. The model and detector
 limitations documented above remain live design constraints: theoretical
 outage, timing, false-quiet, conversion, and computational-ceiling failures
 must continue to be treated as real potential counterexamples.
+
+## Parallel copies of the Fast tone alphabets
+
+The current 2-FSK and 4-FSK alphabets both use 32 ms symbols. Over an aligned
+32 ms interval on an ideal stationary channel, sinusoids separated by an
+integer multiple of 31.25 Hz are orthogonal. A bank can translate complete
+copies of either alphabet onto disjoint groups on that grid. A simple 4-FSK
+packing assigns adjacent groups bins `{0,1,2,3}` and `{4,5,6,7}` with
+125 Hz center separation. A contiguous 2-FSK packing assigns `{0,2}` and
+`{3,5}` with 93.75 Hz center separation. Both examples leave 31.25 Hz
+between the nearest tones in adjoining groups. Additional unused bins can
+increase separation between groups while preserving the tone spacing inside
+each alphabet. Spacing the 2-FSK group centers 125 Hz apart with bins `{0,2}`
+and `{4,6}` keeps at least 62.5 Hz between tones across group boundaries too.
+
+Four 4-FSK groups carry 250 raw bit positions/s. Keeping the current 16 DATA
+symbols per 44-symbol group gives about 90.9 bit positions/s before line coding,
+FEC and source framing. At fixed total average transmit power with equal power
+per group, four groups give each tone 6.02 dB less power than a single active
+group. Their summed waveform also has a variable envelope and needs output
+headroom. The current 40.5 dB-Hz single-group engineering floor would require
+at least 46.52 dB-Hz in total for four equal-power groups, before headroom and
+interference. These are theoretical rates and power divisions.
+
+The orthogonality calculation assumes one aligned symbol, a stable common
+clock, and no echo from adjacent symbols. Doppler and residual frequency or
+clock error leak across bins. Delay spread can mix adjoining symbols even on
+an otherwise stationary channel. The existing noncoherent receiver also
+uses 24 ms tone apertures. Over an ideal rectangular aperture of that length,
+a 31.25 Hz neighboring tone contributes about −10.45 dB of projection power.
+That motivates shared equalization, joint tone estimation, or extra frequency
+separation before reusing this detector across a bank. Admission needs both a minimum
+spacing above the margin-adjusted Doppler and a separate receive equalizer
+support and timing check. A prefix-free implementation would track common
+timing and offset across the groups and validate channel estimates on fresh
+addressed legal tones. Independent keystream addresses must include the group
+coordinate. Completion needs a verified terminal and scored absence across
+the whole occupied bank. Neither single-group qualification nor a packing
+calculation establishes that all groups can be serviced in real time.
+
+A bounded native probe summed two current 4-FSK transmitters after a
+frequency translation and used independently addressed epochs and nonces.
+Both sent one 2,048-bit interval on their original 31.25-baud grids at
+48 kHz, using bit generator seeds 5331 and 5332. The first group was
+centered at 4 kHz. Each group was translated back to the nominal center
+before its existing receiver. At
+matched summed transmit RMS of 0.212 of full scale, the observed peak rose
+from 0.300 for one group to 0.424 for two. With only receive frequency
+translation, both receivers decoded the bits but withheld physical
+completion at 125 and 250 Hz center separation. An added fourth-order
+85 Hz Butterworth low-pass after translation to each group center let both
+250 Hz-separated receivers decode exact intervals and score 288,768 quiet
+samples at 48 kHz. Both passed with the same 6 ms stationary echo at 30%
+of direct amplitude. The 125 Hz pair still withheld with the filter, and
+one group made five hard bit errors in the echo case. The probe used no
+added noise or Doppler. It measured individual physical intervals and
+endpoints, with aggregate source authentication and common scheduling
+outside its scope.
+
+Cai et al. describe independent tone selection per group in a zero-padded
+OFDM-MFSK waveform. Schmidt et al. tested four parallel 4-FSK subbands in a
+shallow lake. Their
+single-stream comparator had better reception quality at equal SNR. Their
+waveform used timed gaps for multipath, and the basin and transducer geometry
+differ from Fast's channels. Wang et al. measured interference between tones
+that the nominal orthogonal grid missed and improved the result with a finer
+interference model. Their preamble used a swept signal. Fast's acquisition
+would need to learn the same kinds of channel effects from addressed tones.
+[Cai et al.](https://doi.org/10.1016/j.phycom.2015.12.001),
+[Schmidt et al. (2024)](https://ijet.pl/index.php/ijet/article/view/10.24425-ijet.2024.152071),
+[Wang et al. (2026)](https://doi.org/10.1121/10.0046651).

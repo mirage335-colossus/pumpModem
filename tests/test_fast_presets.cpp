@@ -15,31 +15,31 @@ namespace {
 void require(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
 void check_preamble_duration(const Profile& p) {
     const auto required=minimum_preamble_seconds(p);
+    constexpr unsigned physical_nonce_bits=480;
     if(p.modulation==ModulationFamily::fsk) {
-        const bool active=p.channel==Channel::wire||p.channel==Channel::acoustic||p.channel==Channel::acoustic_short;
-        const auto expected=active?750U+18U+12U*(28U+16U):1250U+18U;
+        const auto nonce_groups=physical_nonce_bits/(modulation_bits_per_symbol(p)*16U);
+        const auto expected=750U+48U+(12U+nonce_groups)*(28U+16U);
         require(preamble_symbols(p)==expected&&expected/p.symbol_rate>=required,
-            "FSK acquisition changed settling, opening, or active practice duration");
+            "FSK acquisition changed settling, opening, training or nonce duration");
         return;
     }
-    double duration=0.,minimum_geometry=required,rounding_unit=1.;
     if(p.acoustic_ofdm) {
-        const auto block=static_cast<std::uint64_t>(p.ofdm_fft_size)+p.ofdm_prefix_samples;
+        const auto block=static_cast<std::uint64_t>(p.ofdm_fft_size);
+        const auto minimum_samples=static_cast<std::uint64_t>(required)*p.sample_rate;
+        const auto training=std::max<std::uint64_t>(p.ofdm_training_blocks,(minimum_samples+block-1)/block);
         const auto symbols=preamble_symbols(p);
-        require(symbols<=std::numeric_limits<std::uint64_t>::max()/block,
-            "OFDM acquisition preamble sample count overflowed");
-        const auto samples=static_cast<std::uint64_t>(symbols)*block;
-        duration=static_cast<double>(samples)/p.sample_rate;
-        minimum_geometry=std::max(minimum_geometry,
-            static_cast<double>(p.ofdm_training_blocks)*block/p.sample_rate);
-        rounding_unit=static_cast<double>(block)/p.sample_rate;
-    } else {
-        duration=static_cast<double>(preamble_symbols(p))/p.symbol_rate;
-        minimum_geometry=std::max(minimum_geometry,2048./p.symbol_rate);
-        rounding_unit=64./p.symbol_rate;
+        require(symbols==training+1,"OFDM preamble differs from fixed training plus one nonce block");
+        return;
     }
-    require(duration>=required&&duration<minimum_geometry+rounding_unit+1e-9,
-        "acquisition preamble duration missed its minimum or rounding guard");
+    const auto bps=modulation_bits_per_symbol(p);
+    const auto nonce_labels=(physical_nonce_bits+bps-1)/bps;
+    const auto nonce_pilots=((nonce_labels+p.pilot_spacing_symbols-1)/p.pilot_spacing_symbols)*
+        capacity_pilot_symbols;
+    const auto marker=p.frame_marker==FrameMarker::unique?ssb_capacity_marker_symbols:sync_symbols;
+    const auto training=std::max<std::size_t>(2048,static_cast<std::size_t>(
+        std::ceil(required*p.symbol_rate/sync_symbols))*sync_symbols);
+    require(preamble_symbols(p)==training+marker+nonce_labels+nonce_pilots,
+        "single-carrier preamble differs from fixed training, opening marker and nonce schedule");
 }
 void check_single_carrier_training(const Profile& p) {
     if(p.acoustic_ofdm)return;
@@ -105,7 +105,7 @@ int main() {try {
             const auto shannon=preset.reference_bandwidth_hz*std::log2(1+std::pow(10.,snr/10.));
             require(actual<shannon,"preset exceeds reference-band Gaussian capacity");
             const auto selected=snr+10*std::log10(preset.reference_bandwidth_hz/bandwidth);
-            if(snr<nominal&&!p.acoustic_ofdm)require(selected>=12.99,"weak SC preset ignores exact-marker SNR requirement");
+            if(snr<nominal&&!p.acoustic_ofdm)require(selected>=12.99,"weak SC preset ignores marker SNR requirement");
             if(snr<0)require(bandwidth<preset.reference_bandwidth_hz,"negative reference SNR needs narrower waveform");
             const auto rates=symbol_rate_options(p);
             require(rates.front().id=="auto","Auto rate missing");
@@ -166,8 +166,13 @@ int main() {try {
         10.*std::log10(active_bins/useful_seconds);
     rejects([&]{validate_fast_expected_snr(ofdm_lock,lock_boundary);});
     validate_fast_expected_snr(ofdm_lock,lock_boundary+.1);
-    auto long_prefix=ofdm_lock;long_prefix.ofdm_prefix_samples=long_prefix.ofdm_fft_size;
-    rejects([&]{validate_fast_expected_snr(long_prefix,lock_boundary);});
+    auto long_memory=ofdm_lock;long_memory.ofdm_receiver_memory_samples=long_memory.ofdm_fft_size;
+    rejects([&]{validate_fast_expected_snr(long_memory,lock_boundary);});
+    validate_fast_expected_snr(long_memory,lock_boundary+.1);
+    require(profile_id(ofdm_lock)==profile_id(long_memory)&&
+        transmission_samples(ofdm_lock,cycle_intervals(ofdm_lock))==
+            transmission_samples(long_memory,cycle_intervals(long_memory)),
+        "OFDM receiver equalizer memory changed the peer identity or emitted samples");
     const auto short_ssb=capacity_profile(Channel::ssb);
     auto ssb=short_ssb;ssb.ldpc_frame_bits=64800;
     // Each sixteen-symbol QPSK group reserves two anchor labels, leaving
@@ -204,8 +209,8 @@ int main() {try {
     const auto short_room=resolve_snr_preset(Channel::acoustic_short,short_room_snr).profile;
     require(short_room.acoustic_ofdm&&short_room.constellation==4&&short_room.code_rate==CodeRate::half&&
         short_room.ldpc_frame_bits==1944&&short_room.interleave_depth==2&&short_room.ofdm_fft_size==4096&&
-        short_room.ofdm_prefix_samples==4096&&short_room.ofdm_high_hz==14000.,
-        "short profile did not select the live-tested room geometry");
+        short_room.ofdm_receiver_memory_samples==4096&&short_room.ofdm_high_hz==14000.,
+        "short profile did not retain the room geometry");
     require(estimate_transmission(short_room,true,116).seconds<13.&&
         estimate_transmission(short_room,false,116,true).seconds<13.,
         "short room profile exceeds its authenticated airtime target");
@@ -249,7 +254,7 @@ int main() {try {
         if(compact_acoustic_framing(p)&&!p.acoustic_ofdm)require(p.symbol_rate<=1000,
             "short acoustic single carrier exceeds its qualified echo span");
         std::cout<<"acoustic-short "<<snr<<"dB "<<p.constellation<<"QAM "
-            <<(p.acoustic_ofdm?double(p.sample_rate)/(p.ofdm_fft_size+p.ofdm_prefix_samples):p.symbol_rate)
+            <<(p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate)
             <<"baud reference="<<selection.reference_bandwidth_hz<<"Hz occupied="
             <<occupied_bandwidth_hz(p)<<"Hz predicted_inband="<<in_band_snr<<"dB\n";
     }
@@ -323,7 +328,7 @@ int main() {try {
     require(clean_wire.channel==Channel::wire&&clean_wire.acoustic_ofdm&&
             clean_wire.constellation==64&&clean_wire.code_rate==CodeRate::eight_ninths&&
             clean_wire.interleave_depth==8&&clean_wire.ofdm_fft_size==32768&&
-            clean_wire.ofdm_prefix_samples==4096,
+            clean_wire.ofdm_receiver_memory_samples==4096,
         "Clean cable 36 dB Auto lost its tested OFDM geometry");
     require(profile_id(clean_wire)!=profile_id(matching_acoustic),
         "Cable OFDM did not bind its channel identity");
@@ -361,7 +366,7 @@ int main() {try {
     require(clean_fm.channel==Channel::fm&&clean_fm.acoustic_ofdm&&
             clean_fm.constellation==4&&clean_fm.code_rate==CodeRate::half&&
             clean_fm.interleave_depth==1&&clean_fm.ofdm_fft_size==32768&&
-            clean_fm.ofdm_prefix_samples==4096&&clean_fm.ofdm_low_hz==300.&&clean_fm.ofdm_high_hz==2700.,
+            clean_fm.ofdm_receiver_memory_samples==4096&&clean_fm.ofdm_low_hz==300.&&clean_fm.ofdm_high_hz==2700.,
         "Clean FM Auto lost its tested OFDM geometry");
     validate_receiver_assumptions(clean_fm,clean);
     rejects([&]{resolve_snr_preset(Channel::fm,10.,clean,OfdmPolicy::disabled);});
@@ -586,11 +591,13 @@ int main() {try {
     ChannelAssumptions room_echo;
     room_echo.delay_ms=20.;room_echo.margin=2.;room_echo.baseband_ppm=50.;
     const auto room_bulk=resolve_snr_preset(Channel::acoustic,25.,room_echo).profile;
-    require(room_bulk.acoustic_ofdm&&room_bulk.constellation==4&&room_bulk.ofdm_prefix_samples==4096&&
+    require(room_bulk.acoustic_ofdm&&room_bulk.constellation==4&&room_bulk.ofdm_receiver_memory_samples==4096&&
         room_bulk.ofdm_fft_size==32768&&room_bulk.interleave_depth==4&&minimum_preamble_seconds(room_bulk)==40,
         "stationary room echo did not select the qualified bulk OFDM geometry and training");
     require(receiver_assumption_bounds(room_bulk,room_echo).admitted.delay_ms==40.,
         "stationary room echo admission omitted its effective delay bound");
+    require(profile_id(room_bulk)!=profile_id(resolve_snr_preset(Channel::acoustic,25.).profile),
+        "Different addressed preamble durations share the same OFDM waveform identity");
     room_echo.delay_ms=20.01;
     rejects([&]{validate_receiver_assumptions(room_bulk,room_echo);});
     room_echo.delay_ms=20.;room_echo.doppler_hz=.1;

@@ -5,6 +5,7 @@
 #include "datapump/audio.hpp"
 #include "../src/fast/telemetry.hpp"
 #include "../src/fast/single_carrier_waveform.hpp"
+#include "../src/fast/sync_keystream.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <random>
 #include <stdexcept>
@@ -259,6 +261,9 @@ void acoustic_batches() {
     require(telemetry.workspace_bytes()==memory,"OFDM batch sampling grew diagnostic storage");
 }
 using Interval=std::array<std::uint8_t,physical_interval_bits>;
+const WaveformSettings observer_waveform{{},0x54454c454d455452ULL,{},
+    std::array<std::uint8_t,16>{0x52,0x58}};
+
 std::vector<Interval> input() {
     std::vector<Interval> result(3);
     for(std::size_t row=0;row<result.size();++row)for(std::size_t i=0;i<result[row].size();++i)
@@ -270,7 +275,7 @@ std::vector<float> transmit(const Profile& p,const std::vector<Interval>& data,S
     Transmitter transmitter(p,[&](std::span<std::uint8_t> output) {
         if(index==data.size())return false;
         std::copy(data[index].begin(),data[index].end(),output.begin());++index;return true;
-    },std::move(observer));
+    },std::move(observer),observer_waveform);
     std::vector<float> output;std::array<float,311> block{};
     while(!transmitter.finished()) {
         const auto count=transmitter.read(block);output.insert(output.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
@@ -280,7 +285,8 @@ std::vector<float> transmit(const Profile& p,const std::vector<Interval>& data,S
 struct Reception {std::vector<float> soft;ModemProgress progress;};
 Reception receive(const Profile& p,std::span<const float> pcm,SymbolObserver observer={},SymbolObserver input_observer={}) {
     Reception result;
-    Receiver receiver(p,[&](std::span<const float> interval){result.soft.insert(result.soft.end(),interval.begin(),interval.end());},std::move(observer),std::move(input_observer));
+    Receiver receiver(p,[&](std::span<const float> interval){result.soft.insert(result.soft.end(),interval.begin(),interval.end());},
+        std::move(observer),std::move(input_observer),{},ReceiverInputModel::unknown,observer_waveform);
     for(std::size_t i=0;i<pcm.size();i+=197)receiver.push(pcm.subspan(i,std::min(std::size_t{197},pcm.size()-i)));
     std::array<float,2048> silence{};
     for(std::size_t left=p.sample_rate*7;left;) {
@@ -301,12 +307,20 @@ void input_observations() {
         for(std::size_t i=0;i<pcm.size();++i)pcm[i]=static_cast<float>(amplitude*std::cos(omega*static_cast<double>(i)+phase));
         const auto observe=[&](std::size_t chunk) {
             std::vector<std::complex<float>> values;std::size_t payload=0;
-            Receiver receiver(p,[&](auto){++payload;},[&](auto){++payload;},[&](auto value){values.push_back(value);});
-            const auto memory=receiver.workspace_bytes();
-            for(std::size_t at=0;at<pcm.size();at+=chunk)receiver.push(std::span<const float>(pcm).subspan(at,std::min(chunk,pcm.size()-at)));
+            const auto clock=std::make_shared<const std::atomic<double>>(1796110000.25);
+            const WaveformSettings live_clock{{},{},clock};
+            Receiver control(p,[&](auto){++payload;},{},{},{},ReceiverInputModel::unknown,live_clock);
+            Receiver receiver(p,[&](auto){++payload;},[&](auto){++payload;},[&](auto value){values.push_back(value);},
+                {},ReceiverInputModel::unknown,live_clock);
+            for(std::size_t at=0;at<pcm.size();at+=chunk) {
+                const auto block=std::span<const float>(pcm).subspan(at,std::min(chunk,pcm.size()-at));
+                receiver.push(block);control.push(block);
+                // The first search materializes its bounded clock candidates
+                // in either receiver. The display tap adds no DSP workspace.
+                require(receiver.workspace_bytes()==control.workspace_bytes(),"input tap grows receiver workspace");
+            }
             require(!receiver.progress().acquired && !receiver.progress().physical_complete && !payload,
                     "input observations admitted tone payload or manufactured physical completion");
-            require(receiver.workspace_bytes()==memory,"input tap grows receiver workspace");
             return values;
         };
         const auto values=observe(1);
@@ -350,9 +364,11 @@ void observers() {
     require(plain==tapped && plain==throwing,"display observer changed transmitted PCM");
     require(mapped.size()==bits.size()*physical_interval_bits/4 && throwing_tx==mapped.size(),"TX diagnostic tap included training or pilots");
     const auto points=square_qam_constellation(16);
+    const auto waveform=detail::transmit_waveform(p,observer_waveform).with_nonce(*observer_waveform.nonce);
     std::size_t at=0;
-    for(const auto& interval:bits)for(std::size_t bit=0;bit<interval.size();bit+=4) {
-        unsigned label=0;for(unsigned b=0;b<4;++b)label=(label<<1)|interval[bit+b];
+    for(std::size_t ordinal=0;ordinal<bits.size();++ordinal)for(std::size_t bit=0;bit<bits[ordinal].size();bit+=4) {
+        unsigned label=0;for(unsigned b=0;b<4;++b)label=(label<<1)|bits[ordinal][bit+b];
+        label^=waveform.label(detail::WaveformDomain::data,ordinal,bit/4,4);
         require(mapped[at++]==static_cast<std::complex<float>>(points[label]),"TX plot did not observe actual mapper symbols");
     }
     auto noisy=plain;std::mt19937 rng(473);std::normal_distribution<float> noise(0,.003f);
@@ -365,7 +381,7 @@ void observers() {
         require(!feedback,"Plain receiver unexpectedly requested a validated cycle receipt");
         typed_soft.insert(typed_soft.end(),interval.begin(),interval.end());
         return {};
-    },{},{},stop.get_token());
+    },{},{},stop.get_token(),{},{},ReceiverInputModel::unknown,observer_waveform);
     require(typed.consume(noisy)==noisy.size() && !typed_soft.empty() && typed_soft.size()<=baseline.soft.size() &&
             std::ranges::equal(typed_soft,std::span(baseline.soft).first(typed_soft.size())),
             "Typed receiver sink changed current source evidence");

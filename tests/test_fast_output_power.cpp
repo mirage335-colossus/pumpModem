@@ -30,10 +30,10 @@ Power settled_power(const Profile& profile) {
             bit=static_cast<std::uint8_t>(random&1);
         }
         return true;
-    });
+    },{},WaveformSettings{std::nullopt,1745780001,{},std::array<std::uint8_t,16>{0x31,0x81,0x3e}});
     std::uint64_t skip=0,count=0;
     if(profile.acoustic_ofdm) {
-        const auto block=std::uint64_t(profile.ofdm_fft_size)+profile.ofdm_prefix_samples;
+        const auto block=std::uint64_t(profile.ofdm_fft_size);
         skip=preamble_symbols(profile)*block;
         count=4*block;
     } else {

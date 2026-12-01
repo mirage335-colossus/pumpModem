@@ -323,11 +323,13 @@ Bytes encode_capacity_wire(const Profile& p,std::span<const std::uint8_t> system
     auto logical=capacity_encode(p,systematic);
     const auto intervals=cycle_intervals(p),width=detail::line_input_bits(p);
     logical.resize(intervals*width);
-    whitening_bits(mask_key,logical.size(),wire_ordinal,[&](std::size_t i,unsigned bit){logical[i]^=static_cast<std::uint8_t>(bit);});
     Bytes wire(intervals*physical_interval_bits);
     for(std::size_t i=0;i<intervals;++i)
         detail::encode_line_interval(p,std::span(logical).subspan(i*width,width),
                                      std::span(wire).subspan(i*physical_interval_bits,physical_interval_bits));
+    // The independently salted capacity stream covers the line-code labels
+    // themselves. The PHY then applies its time/address-dependent outer mask.
+    whitening_bits(mask_key,wire.size(),wire_ordinal,[&](std::size_t i,unsigned bit){wire[i]^=static_cast<std::uint8_t>(bit);});
     return wire;
 }
 Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapshot& stats) {
@@ -628,7 +630,7 @@ std::uint64_t StreamEncoder::intervals_emitted()const{return impl_->intervals;}
 
 struct StreamDecoder::Impl {
     Profile profile;std::optional<Crypto> crypto;std::optional<AmateurKey> amateur_key;std::optional<Crypto> public_stream_key;std::uint64_t quota;DecodeSnapshot stats;Bytes plain,valid_areas;
-    std::vector<float> soft;Bytes salt;std::unique_ptr<ConfidentialityCbc> cipher;std::uint64_t ordinal=0,cycles=0;
+    std::vector<float> soft;Bytes salt,cycle_mask;std::unique_ptr<ConfidentialityCbc> cipher;std::uint64_t ordinal=0,cycles=0;
     OuterCipher bootstrap_cipher;
     std::optional<OuterCipher> transfer_cipher;
     const std::size_t logical_width,logical_cycle;
@@ -688,7 +690,6 @@ struct StreamDecoder::Impl {
         };
         Bytes systematic;
         try {
-            whitening_bits(mask_key,soft.size(),physical_cycle,[&](std::size_t i,unsigned bit){if(bit)soft[i]=-soft[i];});
             systematic=capacity_decode(profile,soft,stats);
         }catch(const CorruptCycle& error) {
             reject(error.what());
@@ -819,8 +820,20 @@ std::optional<ValidatedCapacityCycle> StreamDecoder::ingest_interval(std::span<c
         if(std::any_of(soft_bits.begin(),soft_bits.end(),[](float x){return !std::isfinite(x);}))
             throw Error("Non-finite fast soft evidence");
         const auto offset=impl_->soft.size();
+        if(!offset) {
+            const auto cycle=impl_->stats.coding_cycles;
+            if(cycle&&!impl_->transfer_cipher)throw Error("Fast outer cipher bootstrap is missing");
+            const auto& key=cycle?*impl_->transfer_cipher:impl_->bootstrap_cipher;
+            impl_->cycle_mask=key.mask((impl_->logical_cycle/impl_->logical_width)*physical_interval_bits/8,cycle);
+        }
+        const auto start=(offset/impl_->logical_width)*physical_interval_bits/8;
+        std::array<float,physical_interval_bits> unmasked;
+        for(std::size_t i=0;i<unmasked.size();++i) {
+            const auto bit=(impl_->cycle_mask[start+i/8]>>(7-i%8))&1U;
+            unmasked[i]=bit?-soft_bits[i]:soft_bits[i];
+        }
         impl_->soft.resize(offset+impl_->logical_width);
-        detail::decode_line_interval(impl_->profile,soft_bits,std::span(impl_->soft).subspan(offset));
+        detail::decode_line_interval(impl_->profile,unmasked,std::span(impl_->soft).subspan(offset));
         if(impl_->soft.size()==impl_->logical_cycle)
             return impl_->cycle(want_feedback);
     }catch(const std::exception& error) {impl_->soft.clear();impl_->fail(error.what());}
@@ -907,7 +920,7 @@ std::size_t capacity_interleave_rotation(const Profile& p,std::size_t column) {
 }
 Bytes capacity_whitening_mask(const Profile& p,std::size_t bits,std::uint64_t cycle,
                               const std::optional<Crypto>& key,std::span<const std::uint8_t> salt) {
-    if(bits>16*ldpc::coded_bits+physical_interval_bits)throw Error("Invalid bounded capacity whitening geometry");
+    if(bits>cycle_intervals(p)*physical_interval_bits)throw Error("Invalid bounded capacity whitening geometry");
     Bytes mask(bits);
     const OuterCipher cipher(p,key,false,cycle?salt:std::span<const std::uint8_t>{});
     whitening_bits(cipher,bits,cycle,[&](std::size_t i,unsigned bit){mask[i]=static_cast<std::uint8_t>(bit);});

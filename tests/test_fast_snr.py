@@ -9,8 +9,9 @@ import sys
 
 def run(tool, *arguments):
     completed = subprocess.run(
-        [tool, *arguments], check=True, capture_output=True, text=True, timeout=120
+        [tool, *arguments], capture_output=True, text=True, timeout=120
     )
+    assert completed.returncode == 0, (arguments, completed.returncode, completed.stdout, completed.stderr)
     return list(csv.DictReader(io.StringIO(completed.stdout)))
 
 

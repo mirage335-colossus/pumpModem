@@ -17,6 +17,9 @@ namespace {
 constexpr auto largest=std::numeric_limits<std::uint64_t>::max();
 constexpr auto infinity=std::numeric_limits<long double>::infinity();
 constexpr auto word_ticks=public_slots*data_samples_per_symbol;
+constexpr auto terminal_prefix_symbols=76U;
+constexpr auto terminal_ticks=active_terminal_tone_symbols*data_samples_per_symbol;
+static_assert(terminal_prefix_symbols<active_terminal_tone_symbols);
 constexpr auto analysis_history=2*(group_ticks+word_ticks)+maximum_data_memory*data_samples_per_symbol;
 constexpr std::size_t raw_chunk=4096;
 constexpr auto quiet_symbols=(detail::physical_quiet_seconds*symbol_period_denominator+
@@ -125,6 +128,7 @@ struct Closing {
     std::uint64_t group;
     detail::FskTimingInterval pilot;
     MarkerWindow terminal_start;
+    std::optional<bool> positive_prefix;
 };
 
 }
@@ -154,13 +158,16 @@ struct ActiveFskStream::Impl {
     StreamHooks hooks;
     const double clock;
     const unsigned bits_per_symbol;
-    const std::size_t bits_per_group,groups_per_interval;
+    const std::size_t bits_per_group,groups_per_interval,first_data_group;
     History<float> raw;
     History<Sample> iq;
     std::vector<Sample> score_samples;
     TimingServo timing;
     PilotServo pilot;
     PositiveFskAcquisition acquisition;
+    std::optional<detail::WaveformContext> waveform;
+    std::optional<detail::WaveformContext> data_waveform;
+    std::array<float,detail::waveform_nonce_bits> nonce_soft{};
     ModemProgress state;
     std::array<float,physical_interval_bits> soft{};
     std::optional<detail::FskTimingInterval> last_positive;
@@ -176,11 +183,12 @@ struct ActiveFskStream::Impl {
         clock(relative_clock(config.acquisition.clock_bound_ppm)),
         bits_per_symbol(tone_bits(config.acquisition.tone_count)),
         bits_per_group(bits_per_symbol*maximum_data_symbols),groups_per_interval(physical_interval_bits/bits_per_group),
+        first_data_group(config.startup_training_groups+detail::waveform_nonce_bits/bits_per_group),
         raw(static_cast<std::size_t>(symbol_tick(config.acquisition.sample_rate,retained_symbols))+raw_chunk),
         iq(analysis_history+config.acquisition.following_symbols*data_samples_per_symbol),
         timing(clock),pilot(config.acquisition.tone_count),acquisition(config.acquisition,[this](const AcquisitionCandidate& candidate) {
             return accept_startup(candidate);
-        }) {}
+        },hooks.openings) {}
 
     // The underlying proposal API predates stop-aware verification. Borrow
     // the current synchronous consume token only during that call.
@@ -189,17 +197,17 @@ struct ActiveFskStream::Impl {
         const auto past=acquisition.raw_samples_consumed();
         const NativeSupport observed{raw.first(),raw.samples().first(static_cast<std::size_t>(past-raw.first()))};
         const auto verified=hooks.acquire({candidate,observed},input_stop);
-        if(!verified||input_stop.stop_requested()||
+        if(!verified||!candidate.waveform||input_stop.stop_requested()||
            !interval_within(*verified,0,candidate.first_support_tick,
                            candidate.first_support_tick+candidate.support.size())||
            verified->lo<candidate.public_first_min||verified->hi>candidate.public_first_max||
            !timing.observe(*verified))return false;
-        carrier_hz=candidate.startup_carrier?candidate.startup_carrier->carrier_hz:
-            candidate.suggested_carrier_hz;
+        carrier_hz=candidate.suggested_carrier_hz;
         state.carrier_error_hz=carrier_hz;
-        if(candidate.startup_carrier&&!config.independent_carrier)
-            state.clock_error_ppm=(candidate.startup_carrier->sample_ratio-1.)*1.e6;
+        if(!config.independent_carrier)
+            state.clock_error_ppm=carrier_hz/config.acquisition.center_hz*1.e6;
         last_positive=*verified;
+        waveform=candidate.waveform;
         return true;
     }
 
@@ -308,7 +316,10 @@ struct ActiveFskStream::Impl {
                 state.symbols+=skip*maximum_data_symbols;
             } else {
                 for(std::size_t i=0;i<bits_per_group;++i) {
-                    const auto weight=data->soft[i]!=0.F?data->soft[i]:static_cast<float>(data->bits[i]);
+                    auto weight=data->soft[i]!=0.F?data->soft[i]:static_cast<float>(data->bits[i]);
+                    const auto mask=data_waveform->label(detail::WaveformDomain::data,
+                        committed_groups/groups_per_interval,at*maximum_data_symbols+i/bits_per_symbol,bits_per_symbol);
+                    if((mask>>(bits_per_symbol-1-i%bits_per_symbol))&1U)weight=-weight;
                     soft[at*bits_per_group+i]=weight;
                     interval_present|=weight!=0.F;
                 }
@@ -323,6 +334,28 @@ struct ActiveFskStream::Impl {
                 interval_present=false;
             }
         }
+    }
+
+    const detail::WaveformContext& references(std::uint64_t group) const {
+        return group<=first_data_group?*waveform:*data_waveform;
+    }
+
+    void observe_nonce(std::uint64_t following_group,const DataDecision* data) {
+        if(data) {
+            const auto offset=(following_group-config.startup_training_groups-1)*bits_per_group;
+            for(std::size_t i=0;i<bits_per_group;++i) {
+                auto value=data->soft[i]!=0.F?data->soft[i]:static_cast<float>(data->bits[i]);
+                const auto mask=waveform->label(detail::WaveformDomain::nonce,0,(offset+i)/bits_per_symbol,
+                    bits_per_symbol);
+                if((mask>>(bits_per_symbol-1-i%bits_per_symbol))&1U)value=-value;
+                nonce_soft[offset+i]=value;
+            }
+        }
+        if(following_group!=first_data_group)return;
+        const auto nonce=detail::decode_waveform_nonce(nonce_soft);
+        if(!nonce) {interrupt();return;}
+        data_waveform=waveform->with_nonce(*nonce);
+        if(hooks.establish_nonce)hooks.establish_nonce(*data_waveform);
     }
 
     void display(const DataDecision& data) const {
@@ -341,42 +374,88 @@ struct ActiveFskStream::Impl {
         }
     }
 
+    std::optional<bool> terminal_prefix(std::stop_token stop) {
+        if(closing->positive_prefix)return closing->positive_prefix;
+        constexpr auto prefix_ticks=terminal_prefix_symbols*data_samples_per_symbol;
+        const auto reference=closing->pilot.reference_tick+word_ticks;
+        if(reference>largest-prefix_ticks)return false;
+        const auto start=timing.predict(reference);
+        const auto end=timing.predict(reference+prefix_ticks);
+        if(!start||!end||start->lo<0.L||end->hi>=largest-config.maximum_path_ticks)return false;
+        if(iq.past()<std::ceil(end->hi+config.maximum_path_ticks))return {};
+        const auto word=active_terminal_word(*data_waveform,closing->group,config.acquisition.tone_count);
+        const auto prefix=propose_positive_pilot({iq.first(),iq.samples()},
+            {static_cast<std::uint64_t>(std::floor(start->lo)),static_cast<std::uint64_t>(std::ceil(start->hi))},
+            {config.maximum_path_ticks,config.acquisition.carrier_half_span_hz,0.,
+             config.acquisition.clock_bound_ppm,-carrier_hz,config.acquisition.tone_count,config.acquisition.center_hz},
+            stop,std::span(word).first(terminal_prefix_symbols));
+        if(stop.stop_requested())return {};
+        // An apparent short ordinary word can occur inside an addressed
+        // terminal. The stronger prefix reserves only its overlapping
+        // pilot apertures. It cannot establish physical completion.
+        closing->positive_prefix=prefix&&prefix->tone_strength>=.70&&prefix->tone_contrast>=.90;
+        return closing->positive_prefix;
+    }
+
     void advance_pilots(std::stop_token stop) {
         while(!stop.stop_requested()&&!interrupted) {
             if(!next_pilot)next_pilot=target();
             if(!next_pilot) {interrupt();return;}
             if(iq.past()<next_pilot->observed_past)return;
             const auto predicted=next_pilot->predicted;
+            if(closing&&predicted.reference_tick-closing->pilot.reference_tick<word_ticks+terminal_ticks) {
+                const auto prefix=terminal_prefix(stop);
+                if(!prefix)return;
+                if(*prefix) {
+                    ++next_group;
+                    next_pilot.reset();
+                    continue;
+                }
+            }
             next_pilot.reset();
             const auto group=next_group++;
-            if(predicted.hi<iq.first())continue;
+            if(group>first_data_group&&!data_waveform) {interrupt();return;}
+            if(predicted.hi<iq.first()) {
+                if(group==first_data_group)observe_nonce(group,nullptr);
+                continue;
+            }
             const auto grid=block_grid(predicted);
             const auto analysis=AnalysisSupport{iq.first(),iq.samples()};
             auto assessment=hooks.assess_pilot({group,predicted,last_positive,grid,analysis,
-                                                {raw.first(),raw.samples()}},stop);
+                                                {raw.first(),raw.samples()},&references(group)},stop);
             if(stop.stop_requested())return;
             if(!assessment.positive_timing||
                !interval_within(*assessment.positive_timing,predicted.reference_tick,iq.first(),iq.past())||
-               !timing.observe(*assessment.positive_timing))
+               !timing.observe(*assessment.positive_timing)) {
+                if(group==first_data_group)observe_nonce(group,nullptr);
                 continue;
+            }
             const auto verified=timing.predict(predicted.reference_tick);
             if(!verified) {interrupt();return;}
-            reset_terminal();
             if(group<=config.startup_training_groups) {
                 last_positive=*verified;
                 continue;
             }
-            const auto source_groups=group-config.startup_training_groups;
             ServoDecision result;
-            if(assessment.local_data)result={true,true,*assessment.local_data};
-            else if(grid&&assessment.bracket_allowance) {
+            if(grid&&assessment.bracket_allowance&&!(assessment.prefer_local_data&&assessment.local_data)) {
                 const auto scored=rotate_window(analysis,grid->first_tick,group_ticks+word_ticks,
                     assessment.carrier_offset_hz,score_samples);
-                result=pilot.score(scored,*grid,*assessment.bracket_allowance,stop);
+                const auto earlier=active_pilot_word(references(group-1),group-1,config.acquisition.tone_count);
+                const auto later=active_pilot_word(references(group),group,config.acquisition.tone_count);
+                result=pilot.score(scored,*grid,*assessment.bracket_allowance,stop,earlier,later);
             }
+            if(!(result.leading_word_consistent&&result.following_word_consistent&&
+                 result.data.bit_count==bits_per_group)&&assessment.local_data)
+                result={true,true,*assessment.local_data};
             if(stop.stop_requested())return;
             const auto* data=result.leading_word_consistent&&result.following_word_consistent&&
                 result.data.bit_count==bits_per_group?&result.data:nullptr;
+            if(group<=first_data_group) {
+                last_positive=*verified;
+                observe_nonce(group,data);
+                continue;
+            }
+            const auto source_groups=group-first_data_group;
             if(data)display(*data);
             if(data&&(std::ranges::any_of(data->bits,[](auto value){return value!=0;})||
                       std::ranges::any_of(data->soft,[](auto value){return value!=0.F;}))) {
@@ -392,7 +471,10 @@ struct ActiveFskStream::Impl {
             if(hooks.terminal&&source_groups%groups_per_interval==0) {
                 const auto after=timing.predict(verified->reference_tick+word_ticks);
                 const auto start=after?native_bounds(*after,config.acquisition.sample_rate):std::nullopt;
-                if(start)closing=Closing{group,*verified,*start};
+                if(start) {
+                    reset_terminal();
+                    closing=Closing{group,*verified,*start,{}};
+                }
             }
         }
     }
@@ -401,7 +483,7 @@ struct ActiveFskStream::Impl {
         if(!closing||stop.stop_requested()||interrupted||
            raw.past()<=closing->terminal_start.last_start)return;
         const auto receipt=hooks.terminal({closing->group,closing->pilot,closing->terminal_start,next_group,
-                                            {raw.first(),raw.samples()}},stop);
+                                            {raw.first(),raw.samples()},{iq.first(),iq.samples()}},stop);
         if(stop.stop_requested()||receipt.outcome!=TerminalOutcome::complete||!receipt.completion_tick||
            receipt.credited_ticks<std::uint64_t(detail::physical_quiet_seconds)*config.acquisition.sample_rate||
            !(receipt.minimum_margin>required_multiple)||

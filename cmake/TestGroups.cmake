@@ -39,6 +39,7 @@ set(_aliases
   "fast_quiet_continuation_wide_declaration=test_fast_quiet_continuation_contract"
   "fast_configuration_admission=test_fast_configuration_contract"
   "fast_ssb_common_first_marker_contract=test_fast_simulation"
+  "fast_ssb_diffuse_terminal_contract=test_fast_simulation"
   "fast_native_session_transport_contract=test_fast_native_session_rate_contract"
   "fast_session_acoustic_fsk_active_tail=test_fast_session"
   "gui_self_check=datapump-gui" "gui_workflow=datapump-gui"
@@ -85,7 +86,7 @@ endforeach()
 set(_prerequisites_fast_fsk_ssb_band_4 test_fast_fsk_modem_contract)
 set(_prerequisites_fast_fsk_wired_constellation_2 test_fast_fsk_modem_contract)
 set(_prerequisites_fast_fsk_wired_constellation_4 test_fast_fsk_modem_contract)
-foreach(_fsk_acoustic_case weak_echo_4 weak_echo_2 weak_echo_10ms broadband_postamble room_4 late_echo_4
+foreach(_fsk_acoustic_case weak_echo_4 weak_echo_2 weak_echo_10ms broadband_postamble broadband_postamble_busy room_4 late_echo_4
     direct_reference short_direct_reference short_direct_reference_2 short_near_symbol_echo_2
     short_near_symbol_echo_positive_clock_2
     short_terminal_overlap_negative_clock_2 short_terminal_overlap_positive_clock_2
@@ -104,7 +105,7 @@ foreach(_fsk_acoustic_case weak_echo_4 weak_echo_2 weak_echo_10ms broadband_post
   set(_prerequisites_fast_fsk_acoustic_${_fsk_acoustic_case} test_fast_fsk_modem_contract)
 endforeach()
 set(_prerequisites_fast_fsk_binary_codec_contract test_fast_fsk_codec_contract)
-foreach(_fsk_diffuse_case radio_diffuse_4 radio_diffuse_2 fm_diffuse_2 acoustic_short_diffuse_4 acoustic_diffuse_2 acoustic_short_diffuse_zero_db_4 acoustic_short_diffuse_zero_db_2 acoustic_short_diffuse_faded_binary_withholds)
+foreach(_fsk_diffuse_case radio_diffuse_4 radio_diffuse_2 fm_diffuse_2 acoustic_short_diffuse_4 acoustic_diffuse_2 acoustic_short_diffuse_zero_db_4 acoustic_short_diffuse_zero_db_2 acoustic_short_diffuse_faded_binary)
   set(_prerequisites_fast_fsk_${_fsk_diffuse_case} test_fast_fsk_codec_contract)
 endforeach()
 foreach(_test IN LISTS _tests)

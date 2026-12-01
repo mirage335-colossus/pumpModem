@@ -217,7 +217,7 @@ void fast_simulation_controls() {
     app.select(F::fast_sim_selective,"slow-5");
     check(app.field(F::fast_simulation).selected=="live"&&
           std::string_view(control(F::fast_sim_selective).help).find("Select None for Live audio")!=std::string_view::npos&&
-          app.field(F::fast_detail).text.find("Public pre-data training: at least 40 s")!=std::string::npos&&
+          app.field(F::fast_detail).text.find("Pre-data training: at least 40 s")!=std::string::npos&&
           app.field(F::fast_status).text.find("selective amplitude modulation")!=std::string::npos&&
           !app.enabled(C::fast_transmit),
           "Live selective-AM declaration omitted the training minimum or bypassed service admission");
@@ -313,11 +313,11 @@ void fast_simulation_controls() {
         controller.select(F::fast_sim_selective,effect);
         check(controller.enabled(C::fast_transmit)&&controller.field(F::fast_sim_spread).selected=="none"&&
               controller.field(F::fast_constellation).selected==waveform&&acquisitions==0&&
-              controller.field(F::fast_detail).text.find("Public pre-data training: at least 40 s")!=std::string::npos,
+              controller.field(F::fast_detail).text.find("Pre-data training: at least 40 s")!=std::string::npos,
               "A diagnostic selective-AM choice changed spread or waveform, triggered hardware, or missed the 40-second training minimum");
     }
     controller.select(F::fast_sim_selective,"off");
-    check(controller.field(F::fast_detail).text.find("Public pre-data training: at least 3 s")!=std::string::npos,
+    check(controller.field(F::fast_detail).text.find("Pre-data training: at least 3 s")!=std::string::npos,
           "Turning off selective-AM did not restore the short-acoustic training minimum");
     controller.edit(F::fast_text,"Repair an invalid simulation draft");
     controller.edit(F::fast_sim_noise,"invalid");
@@ -497,7 +497,7 @@ void fast_fsk_catalog_ui() {
         const auto& fsk_detail=supported_snr.field(F::fast_detail).text;
         check(fsk_detail.find(std::string(spacing)+" tone spacing")!=std::string::npos&&
               fsk_detail.find("31.2500 symbols/s")!=std::string::npos&&
-              fsk_detail.find("Public pre-data training: at least 40 s")!=std::string::npos,
+              fsk_detail.find("Pre-data training: at least 40 s")!=std::string::npos,
             "The selected SSB FSK mode displayed the wrong tone spacing, symbol rate or training duration");
         supported_snr.select(F::fast_timing_marker,"sync_words");
         check(supported_snr.field(F::fast_timing_marker).selected=="sync_words"&&
@@ -516,7 +516,7 @@ void fast_fsk_catalog_ui() {
         check(supported_snr.field(F::fast_constellation).selected=="4"&&
               supported_snr.field(F::fast_expected_snr).selected=="manual"&&
               detail.find("retained 20 dB expected SNR")!=std::string::npos&&
-              detail.find("Public pre-data training: at least 40 s")!=std::string::npos&&
+              detail.find("Pre-data training: at least 40 s")!=std::string::npos&&
               std::abs(detail_rate-175.)<0.01&&
               automatic!=supported_snr.field(F::fast_symbol_rate).options.end()&&
               std::abs(detail_rate-auto_rate)<0.01,
@@ -524,7 +524,7 @@ void fast_fsk_catalog_ui() {
         supported_snr.select(F::fast_symbol_rate,"auto");
         check(supported_snr.field(F::fast_constellation).selected=="4"&&
               supported_snr.field(F::fast_symbol_rate).selected=="auto"&&
-              supported_snr.field(F::fast_detail).text.find("Public pre-data training: at least 40 s")!=std::string::npos,
+              supported_snr.field(F::fast_detail).text.find("Pre-data training: at least 40 s")!=std::string::npos,
             "Manual Auto timing did not keep the admitted spread-QPSK waveform");
     }
     for(const auto* spread:{"hf-worst","none","ft8-disturbed"}) {
@@ -994,7 +994,7 @@ void snr_and_symbol_rate_controls() {
     controller.select(F::fast_expected_snr,"26");
     check(controller.field(F::fast_expected_snr).selected=="26"&&
           controller.field(F::fast_constellation).selected=="4"&&
-          controller.field(F::fast_coding).selected=="three-quarters",
+          controller.field(F::fast_coding).selected=="two-thirds",
         "A small SNR increase dropped the room preset's echo-resilient coding");
     controller.select(F::fast_expected_snr,"13");
     controller.select(F::fast_fec,"sparse");
@@ -1280,7 +1280,7 @@ void presentation_and_retention() {
           "SSB's new highest Expected SNR choice did not apply through the shared GUI");
     app.select(F::fast_expected_snr,"10");
     check(app.field(F::fast_detail).text.find("Auto preset · 10 dB SNR (assumed)")!=std::string::npos&&
-          app.field(F::fast_detail).text.find("Public pre-data training")!=std::string::npos&&
+          app.field(F::fast_detail).text.find("Pre-data training")!=std::string::npos&&
           app.field(F::fast_detail).text.find("not measured throughput or receiver qualification")!=std::string::npos,
           "SSB expected SNR did not distinguish its preset from estimated rate and receiver qualification");
     app.select(F::fast_expected_snr,"20");
@@ -1297,7 +1297,7 @@ void presentation_and_retention() {
           "Manual SSB high-rate choices did not normalize transactionally to the standard frame");
     app.select(F::fast_profile,"wire");
     check(app.field(F::fast_detail).text.find("Auto preset")!=std::string::npos&&
-          app.field(F::fast_detail).text.find("Public pre-data training")!=std::string::npos&&
+          app.field(F::fast_detail).text.find("Pre-data training")!=std::string::npos&&
           app.field(F::fast_detail).text.find("not measured throughput or receiver qualification")!=std::string::npos,
           "Non-SSB SNR details omitted modulation-specific training or confused estimates with receiver qualification");
     app.select(F::fast_profile,"ssb");
@@ -1367,12 +1367,12 @@ void presentation_and_retention() {
     check(!app.field(F::fast_mono).checked,"Acoustic profile must default to both-speaker output");
     check(app.field(F::fast_detail).text.starts_with("Next: acoustic"),"Acoustic GUI selection silently used cable identity");
     if(acoustic.acoustic_ofdm)check(app.field(F::fast_detail).text.find("OFDM")!=std::string::npos&&
-        app.field(F::fast_detail).text.find("ms echo guard")!=std::string::npos&&
+        app.field(F::fast_detail).text.find("ms equalizer memory")!=std::string::npos&&
         app.field(F::fast_detail).text.find("ms blocks")!=std::string::npos&&
         app.field(F::fast_detail).text.find("symbols/s")==std::string::npos,
         "OFDM detail used inactive single-carrier symbol-rate fields");
     check(app.field(F::fast_constellation).selected==std::to_string(acoustic.constellation)&&app.field(F::fast_depth).selected==std::to_string(acoustic.interleave_depth)&&
-        app.field(F::fast_coding).selected=="three-quarters"&&app.field(F::fast_fec).selected=="sparse",
+        app.field(F::fast_coding).selected=="two-thirds"&&app.field(F::fast_fec).selected=="sparse",
         "Acoustic room preset defaults were not applied to GUI");
     // Keep the admitted 16 dB scenario for checking independent manual
     // modulation and stereo routing edits.

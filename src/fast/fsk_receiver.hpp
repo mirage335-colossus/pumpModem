@@ -55,7 +55,8 @@ std::uint32_t validate_input_format(const Profile&,const ChannelAssumptions&,
 class Receiver {
 public:
     Receiver(Profile,IntervalSink,ChannelAssumptions={},SymbolObserver={},SymbolObserver={},std::stop_token={},
-             std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown);
+             std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown,
+             WaveformSettings waveform={});
     ~Receiver();
     Receiver(Receiver&&) noexcept;
     Receiver& operator=(Receiver&&) noexcept;

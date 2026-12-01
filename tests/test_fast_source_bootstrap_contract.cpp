@@ -40,18 +40,21 @@ Bytes systematic(const Profile& p,std::span<const std::uint8_t> wire,std::uint64
                  const std::optional<Crypto>& key={},std::span<const std::uint8_t> salt={}) {
     const auto width=detail::line_input_bits(p);
     std::vector<float> logical(cycle_intervals(p)*width);
+    check(wire.size()==cycle_intervals(p)*physical_interval_bits,"fixture coded cycle shape");
+    const auto mask=fast::testing::capacity_whitening_mask(p,wire.size(),ordinal,key,salt);
     for(std::size_t interval=0;interval<cycle_intervals(p);++interval) {
         std::array<float,physical_interval_bits> physical{};
-        for(std::size_t bit=0;bit<physical.size();++bit)
-            physical[bit]=wire[interval*physical.size()+bit]?12.F:-12.F;
+        for(std::size_t bit=0;bit<physical.size();++bit) {
+            const auto i=interval*physical.size()+bit;
+            physical[bit]=(wire[i]^mask[i])?12.F:-12.F;
+        }
         detail::decode_line_interval(p,physical,std::span(logical).subspan(interval*width,width));
     }
-    const auto mask=fast::testing::capacity_whitening_mask(p,logical.size(),ordinal,key,salt);
     Bytes result;std::vector<float> soft(p.ldpc_frame_bits);
     for(unsigned block=0;block<p.interleave_depth;++block) {
         for(std::size_t column=0;column<soft.size();++column) {
             const auto i=column*p.interleave_depth+(block+fast::testing::capacity_interleave_rotation(p,column))%p.interleave_depth;
-            soft[column]=mask[i]?-logical[i]:logical[i];
+            soft[column]=logical[i];
         }
         const auto decoded=ldpc::decode(ldpc::deinterleave(soft,p.ldpc_frame_bits),p.code_rate,ldpc::default_iterations,p.ldpc_frame_bits);
         check(decoded.converged,"fixture LDPC decode");
@@ -72,12 +75,12 @@ Bytes code_systematic(const Profile& p,const Bytes& source,std::uint64_t ordinal
         for(std::size_t column=0;column<bits.size();++column)
             logical[column*p.interleave_depth+(block+fast::testing::capacity_interleave_rotation(p,column))%p.interleave_depth]=bits[column];
     }
-    const auto mask=fast::testing::capacity_whitening_mask(p,logical.size(),ordinal,key,salt);
-    for(std::size_t i=0;i<logical.size();++i)logical[i]^=mask[i];
     Bytes result(cycle_intervals(p)*physical_interval_bits);
     for(std::size_t interval=0;interval<cycle_intervals(p);++interval)
         detail::encode_line_interval(p,std::span(logical).subspan(interval*width,width),
             std::span(result).subspan(interval*physical_interval_bits,physical_interval_bits));
+    const auto mask=fast::testing::capacity_whitening_mask(p,result.size(),ordinal,key,salt);
+    for(std::size_t i=0;i<result.size();++i)result[i]^=mask[i];
     return result;
 }
 void roundtrips() {
@@ -116,8 +119,7 @@ void independent_first_layout() {
         if(begin+llrs.size()<wire.size())check(!receipt,"partial first cycle may not expose tracking feedback");
     }
     check(receipt&&receipt->wire_ordinal==0&&receipt->validation==CapacityCycleValidation::checksummed&&
-          receipt->protected_bits.size()==cycle_intervals(p)*physical_interval_bits,
-          "first source feedback lost complete physical cycle zero");
+          receipt->protected_bits==wire,"first source feedback did not regenerate the exact physical cycle zero");
     feedback.finish(false);
     check(!feedback.result()&&!feedback.snapshot().source_bytes,"first source feedback manufactured physical completion");
     const auto decoded=systematic(p,wire,0);
@@ -133,7 +135,7 @@ void independent_first_layout() {
     const std::string prefix="DataPump/fast/short-source/v1/public/group/source/raw/v1";
     Bytes canonical(prefix.begin(),prefix.end());
     const auto profile=profile_id(p);
-    check(std::string(profile.begin(),profile.begin()+16)=="datapump/fast/v5","short profile version");
+    check(std::string(profile.begin(),profile.begin()+16)=="datapump/fast/v8","short single-carrier profile version");
     canonical.insert(canonical.end(),profile.begin(),profile.end());
     canonical.insert(canonical.end(),decoded.begin(),decoded.begin()+32);
     canonical.resize(canonical.size()+8,0); // Locally counted first source ordinal.

@@ -912,7 +912,208 @@ The shorter matched moving case also failed source authentication.
 This leaves OFDM spread disabled pending independent presence evidence
 and a contemporaneous channel estimate.
 
+## Fast ciphertext waveform and interruption recovery
+
+Fast moved the codec mask after line and differential coding and added a
+separate physical mask. The preamble uses a bounded set of live clock
+candidates and verifies the opening on independent observations. A 480-bit
+Reed–Solomon protected field introduces a fresh 128-bit physical nonce.
+DATA, fill and subsequent references use addresses under the nonce-derived
+context. The complete receiver no longer needs copied waveform samples or
+known echo guards. Active symbols retain the configured constellation and
+symbol clock. This supersedes the wire format used in the room baseline below.
+
+The native waveform contract checks the actual OFDM bins for every burst
+phase, including fill, both sides of the nonce transition and two separate
+epochs. It compares mapped single-carrier and FSK DATA with the line-coded
+input plus its physical mask. The matched OFDM receiver checks exact
+pre-codec intervals and requires physical quiet. A wrong epoch, missing
+nonce or missing terminal cannot complete the transfer.
+
+At nominal 25 dB in 17.5 kHz, a native 32 KiB private 4-QAM rate-3/4 bulk
+fixture used a stationary 8.75 ms echo with continuous noise. At a fixed interruption
+in the first source cycle, both the native 38-symbol payload RS setting and
+a scratch 122-symbol alternative delivered exact authenticated results at
+all seven compared durations through 1.366 seconds. The eighth and longest
+2.049-second gap caused four failed LDPC frames in either setting, with the
+next coding cycle and physical endpoint independently recognized. A truth
+comparison at 1.520 seconds found 6,774 wrong 16-bit symbols before RS.
+The modest parity increase did not span this LDPC failure, so the payload
+parity setting remains at its established level.
+
+At the declared 40 ms stationary corner with +73 ppm clock offset, the same
+model decoded the no-gap case. A 1.366-second gap left 3,872 wrong pre-RS
+symbols in one coding cycle. With seven seconds missing, the receiver
+recognized resumed DATA, scored quiet after the real terminal, and withheld
+the incomplete source. The separately expected following cycle had zero
+pre-RS errors in both cases. These modeled observations exercise forward
+tracking and fixed erasures. They do not guarantee recovery from an
+arbitrary room interruption.
+
+A distinct matched 16 and 32 KiB comparison kept the 64,800-bit frame,
+depth four, 4-QAM and physical schedule. With a 1.520-second gap and mildly
+moving 8.75 ms reflection at +35 ppm, rate 3/4 failed its interrupted
+cycle. Rates 2/3 and 1/2 delivered the exact authenticated sources. Rate
+2/3 used the same two or three complete coding cycles as 3/4 in these
+fixtures. Rate 1/2 added 10.24 seconds. The selected 2/3 geometry estimates
+16.77 kbit/s of steady payload. It also delivered an authenticated 16 KiB
+source through the normal declared **Room echo** receiver at 39.995 ms
+delay, +73 ppm and 25 dB with the unchanged physical endpoint rule.
+
+An ALC257 speaker/microphone test used ordinary independent Live transmit
+and receive with no epoch or nonce hint. Private 63-byte short text arrived
+in Signals in 10.47 seconds at measured before/after SNR of 24.67/24.43 dB.
+The current receiver also published fresh 63-byte signed AMATEUR text and
+copied it exactly in 10.40 seconds. That run measured 24.19/24.37 dB and
+verified acquisition about 3.30 seconds after acoustic onset.
+The stock rate-3/4 bulk probe failed in a loud room at 15.9/4.8 dB. A later
+quiet-start attempt at 25.70/21.96 dB also failed an uncorrectable source
+cycle. The rate-2/3 room preset delivered 16 KiB in 48.14 seconds, all
+290 intervals, 8/8 LDPC frames, scored quiet, and exact authenticated file
+save. This is 2.72 kbit/s including startup and quiet. It was one physical
+route with 95% speaker and 20% microphone mixer values. Bulk and short
+application stereo output used 70% and 50%, respectively.
+
+One live signed short run reached all six intervals and then encountered
+room bursts up to about −38 dBFS from seconds 6–14. The original terminal
+state failed to finish despite later quiet. Replaying the same microphone
+PCM with the verified-terminal retention change completed physically at
+19.68 seconds. Both versions decoded four LDPC frames, with no erasures.
+A deliberately unrelated verifier withheld the source, so the replay
+qualifies physical completion only. A separate native seven-second
+interference control also passed after a full new quiet interval. Verified
+continued DATA in another matched control revoked the terminal hypothesis.
+
+For single-carrier reception, fixed short power windows now interrupt quiet
+scoring after a verified terminal. The broadband limit uses a held-out
+residual on that terminal and stays fixed through the quiet run, bounded
+between 12% and 40% of terminal power. The rolling 64-symbol broadband average
+kept the supplied −6 dB short-acoustic case from resetting on isolated noise
+peaks, while retaining a 16-symbol decision cadence. A lag-one coherence
+check on symbol-spaced samples rejects a persistent soft carrier below the
+power gate. The wideband interference control withholds through seven loud
+seconds and then requires a fresh quiet interval. A verified continuation at
+the existing DATA ordinal withdraws the early terminal. The paired FM splice
+with no later terminal confirms that resumed DATA cannot reuse the earlier
+completion evidence. Actual continuing QAM under an unrelated epoch and
+nonce, at 55% of nominal signal amplitude, also blocks completion until
+a full new quiet interval.
+
+The receiver searches the inferred preamble second and its two immediate
+neighbors. The capture clock regression covers eight modeled hours at
++100 and −990 ppm, an ordered 12-second delivery burst, a 90-minute UTC
+correction, and samples waiting in the native queue. A fixed first-callback
+estimate failed the drift check. A latest-only estimate failed the delivery
+burst check. Native pipe and Wasm browser-audio fixtures then delivered exact
+short messages at 48 and 44.1 kHz with delayed packets. Both Wasm runs used
+180 seconds of added idle and a clock with 2 ms granularity.
+
+In a matched single-carrier continuation test, moving the supplied
+UTC clock forward one hour during a 3.5-second interruption left two fixed
+erasures and yielded all five later expected coding cycles at their original
+ordinals. The receiver did not reopen the clock search or release the source
+at EOF. The FSK verifier shortened its independent confirmation from 220 to
+76 symbols after the 48-symbol opening. Both alphabets locked in 3.98–4.00
+seconds from the first opening tone, including 44.1 kHz input, +95 ppm
+clock error and a stronger 17 ms echo. The separate 24-second initial settling
+segment and the subsequent coded nonce still contribute to startup airtime.
+
+On the same physical ALC257 route, independent ordinary Live 4-FSK
+delivered private two-byte text through Signals and Clipboard in 348.03
+seconds. The opening was acquired 28.23 seconds after transmit request,
+including the 24-second settling segment. The three intervals all decoded
+without erasures or changed LDPC bits. Content stayed pending through the
+last interval and was released after the verified endpoint and scored
+quiet. Peak native receiver backlog was 2,400 samples at 48 kHz. This was
+one room transfer at the 31.25-baud stress-test geometry, with no explicit
+epoch or nonce hint. Narrow occupied-band SNR is separate from the 17.5 kHz
+Expected SNR reference used for acoustic profile selection.
+
+For changing FSK paths, the terminal verifier now fits a local complex
+linear envelope to each expected tone. It projects candidate interfering
+tones off that model before scoring them. The earlier stationary residual
+fit rejected clean terminals even at 12 dB above the test condition. At
+0 dB in 17.5 kHz with 2 ms delay and 1 Hz diffuse spread, selected 4-FSK
+and two 2-FSK cases at 48 kHz each delivered two exact authenticated cycles
+after six scored quiet seconds. The omitted-terminal controls withheld.
+Four competing-tone pulses in the matched 4-FSK terminal also withheld,
+with zero quiet credit after two exact DATA cycles. These are controlled
+fixtures, with physical room results above recorded separately.
+
+A 30 ms stationary echo and +900 ppm clock offset exposed a separate
+completion failure. Three of four interfering pulses coincided with the
+expected terminal tone and could be absorbed into the fitted slot gain.
+Comparing those slot powers with neighboring occurrences of the same tone
+now withholds all quiet credit on that case. The matched echo and clock
+control with no pulses still delivered exact authenticated DATA. An
+independent addressed prefix also prevents ordinary FSK tracking from
+publishing a false timing update while the full terminal is arriving.
+Its prefix alone provides no quiet credit.
+
+The terminal now independently estimates the local noise floor from four
+flanking frequency bands and holds it fixed while scoring quiet. It delivered
+both exact FSK cycles in 13 dB filtered SSB noise and after an acoustic
+broadband noise increase at the terminal. In the matched broadband control,
+seven 32 ms legal-tone pulses after the verified terminal interrupted scoring,
+so no source was released. The pulses used 82% of nominal amplitude, about
+40.64 dB-Hz within 0.14 dB of the FSK engineering admission floor after
+accounting for the fixture filter. A separate sustained SSB tone at half the
+nominal amplitude also prevented completion at about 40.78 dB-Hz. At
+one-tenth amplitude, about 26.8 dB-Hz, the tone was below the admission floor
+and the exercised detector completed.
+
+Short OFDM verified the designated opening in 0.66 seconds in two modeled
+room trials. A separate clean native capture-time probe first reported
+setup symbols 0.157 seconds after the designated 5,000-baud cable opening
+and 1.161 seconds after the 175-baud SSB opening. Their nonce-bound
+acquisition followed those setup observations. On the fixed HF Common
+175-baud, 1 Hz and 2 ms model at 20 dB, local pilot-based resampling of
+the nonce and a held-out adjacent-symbol check on the first DATA marker
+recognized the original and five additional addressed opening sequences.
+The paired decoy retained too few independent marker witnesses to acquire.
+These share one propagation realization. Ordinary physical bulk
+verified acquisition about 21.30
+seconds after acoustic onset, including the required 20-second training,
+the one-tile nonce and receiver lookahead. A bounded native fit comparison
+used six or sixteen final opening tiles, with two seeds each at 8.75 ms
+mild motion and 39.995 ms stationary echo. Six tiles verified timing in
+about 4.24 seconds from the designated opening. Sixteen took about 11.07.
+Both delivered the exact 16 KiB source and completed at the same transmit
+position because the minimum training duration sets the total. The narrower
+fit was tested with a scratch admission change and remains a research result.
+
+At 44.1 kHz with ±100 ppm sample-clock error, dense single-carrier
+1,048,576- and 4,194,304-QAM fixtures recovered all 32 intervals per run
+after the independent marker verifier began projecting phase to each
+held-out symbol. One failing marker had near-unity prefix coherence but
+about 0.93 Hz of residual carrier rotation. Coarse acquisition followed by
+fine phase and frequency tracking also addresses this distinction in a
+2026 simulated 256/1,024-QAM study at 25 MBaud. Its AWGN model and symbol
+rates do not establish Fast's audio latency or sensitivity.
+[Joint timing and carrier synchronization study](https://doi.org/10.3390/photonics13060544).
+
+For the manual single-carrier 64-QAM FM fixture at 20 dB in 2.4 kHz,
+independent marker sign checks failed four of six fixed nonce streams and
+erased complete four-interval groups. The same held-out points passed a
+fixed complex gain and phase prediction on all six streams. Each then
+delivered 74 physical intervals with zero erasures and exact authenticated
+bytes. A scratch control inverted only the held-out points, leaving the
+fitted prefix intact, and withheld the source. The Auto FM profile and
+physical radio hardware were outside this comparison.
+
+The broad native Fast run passed 132 of 137 cases before the final
+single-carrier completion and Live fixture corrections. The five failing
+cases were modem, Session, simulation, −6 dB short flat text and GUI Live.
+After the corrections, a fresh native build and focused rerun passed all
+11 selected checks, including all five, the idle capture-clock check, and
+the new tracked SSB terminal and omitted-terminal pair. The ingress-clock
+frontend builds passed all three native pipe checks and both Wasm checks.
+
 ## Fast acoustic room presets
+
+The results in this section used the preceding waveform with an OFDM cyclic
+prefix. They describe acoustic measurements and a performance baseline.
+Current physical checks are recorded in the preceding section.
 
 The 48 kHz local route used the ALC257 analog output and microphone through
 PipeWire's PulseAudio interface, speaker mixer 95% and capture mixer 30%.

@@ -1,5 +1,6 @@
 #pragma once
 #include "datapump/fast/modem.hpp"
+#include "sync_keystream.hpp"
 
 namespace datapump::fast::acoustic_ofdm {
 bool enabled(const Profile&);
@@ -22,7 +23,7 @@ using DiagnosticObserver=std::function<void(const Observation&)>;
 
 class Transmitter {
 public:
-    Transmitter(Profile,IntervalReader,SymbolObserver={});
+    Transmitter(Profile,IntervalReader,SymbolObserver,detail::WaveformContext);
     ~Transmitter();
     std::size_t read(std::span<float>);
     std::size_t read_analytic(std::span<std::complex<float>>);
@@ -34,8 +35,7 @@ private:
 };
 class Receiver {
 public:
-    Receiver(Profile,IntervalSink,SymbolObserver={},SymbolObserver={},DiagnosticObserver={},
-        bool center_room_echo_window=false);
+    Receiver(Profile,IntervalSink,SymbolObserver,SymbolObserver,DiagnosticObserver,WaveformSettings);
     ~Receiver();
     void push(std::span<const float>);
     void finish();

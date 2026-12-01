@@ -69,6 +69,7 @@ struct Options {
     std::filesystem::path replay_capture;
     std::string text;
     std::uint64_t seed = 417;
+    std::optional<std::uint64_t> waveform_epoch;
     unsigned source_bytes = 384;
     double max_audio_seconds = 75, max_wall_seconds = 90, tx_gain = 1;
     bool encryption = true, live = false, profile_override = false, tx_gain_specified = false;
@@ -97,6 +98,17 @@ std::uint64_t splitmix(std::uint64_t x) {
     x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
     x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
     return x ^ (x >> 31);
+}
+
+WaveformSettings diagnostic_waveform(const Options& options,const std::optional<Crypto>& key) {
+    WaveformSettings waveform{key,options.waveform_epoch};
+    if(!options.live&&options.replay_capture.empty()) {
+        std::array<std::uint8_t,16> nonce{};
+        for(std::size_t i=0;i<nonce.size();++i)
+            nonce[i]=static_cast<std::uint8_t>(splitmix((options.seed^0x73821df9bdc5942eULL)+i)>>56);
+        waveform.nonce=nonce;
+    }
+    return waveform;
 }
 
 Bytes payload(unsigned count, std::uint64_t seed) {
@@ -224,6 +236,7 @@ void usage() {
         "  [--live (--device NAME | --capture-device NAME --playback-device NAME) [--tx-gain G]\n"
         "     [--retain-capture NEW_F32LE_PATH]]\n"
         "  --replay-capture F32LE_PATH          Replay retained mono PCM through the canonical receiver\n"
+        "    --waveform-epoch N                Use the original receipt's epoch for replay\n"
         "    [--replay-paced]                  Deliver replay blocks on the original sample clock\n";
 }
 
@@ -303,6 +316,7 @@ Options parse(int argc, char** argv) {
             if (noise == "off") o.channel.noise_dbm_hz.reset();
             else o.channel.noise_dbm_hz = number(noise, "noise density");
         } else if (option == "--seed") o.seed = integer<std::uint64_t>(value(), "seed");
+        else if (option == "--waveform-epoch") o.waveform_epoch = integer<std::uint64_t>(value(),"waveform epoch");
         else if (option == "--source-bytes") {
             o.source_bytes = integer<unsigned>(value(), "source byte count");
             o.source_bytes_specified = true;
@@ -406,6 +420,10 @@ Options parse(int argc, char** argv) {
     if(!o.replay_capture.empty() && (o.live || !o.capture_device.empty() || !o.playback_device.empty() ||
        o.tx_gain_specified || !o.retain_capture.empty() || o.bootstrap_gate || o.bootstrap_only))
         throw Error("capture replay cannot open audio, apply a TX gain, retain another capture or use bootstrap gating");
+    if(!o.replay_capture.empty()&&!o.waveform_epoch)
+        throw Error("capture replay requires its original waveform epoch");
+    if(o.live&&o.waveform_epoch)throw Error("explicit waveform epochs are for offline probes");
+    if(!o.live&&!o.waveform_epoch)o.waveform_epoch=splitmix(o.seed^0x3b9a30edfa43cd96ULL);
     if(o.assumptions)validate_receiver_assumptions(o.profile,*o.assumptions);
     if (o.base_oscillator != "off") {
         const auto base = tuning::parse_oscillator_preset(o.base_oscillator);
@@ -459,6 +477,7 @@ struct Probe {
     const std::size_t encoded_bytes;
     const std::string encoded_hash;
     const TransmitEstimate estimate;
+    const WaveformSettings waveform;
     StreamEncoder encoder;
     Transmitter tx;
     SimulationChannel channel;
@@ -488,6 +507,7 @@ struct Probe {
           std::stop_source& stop)
         : options(o), source(input), encoded_bytes(xz.encoded.size()), encoded_hash(digest(xz.encoded)),
           estimate(estimate_transmission(o.profile, o.encryption, encoded_bytes)),
+          waveform(diagnostic_waveform(o,key)),
           encoder(datapump::fast::testing::deterministic_encoder(o.profile, key, byte_source(std::move(xz.encoded)),
               o.seed ^ 0x4267e23dba723f99ULL, SourceEncoding::xz)),
           tx(o.profile, [&](std::span<std::uint8_t> bits) {
@@ -495,7 +515,7 @@ struct Probe {
               if (!options.live && prefix_sent<transmitted_prefix.size())
                   std::ranges::copy(bits,transmitted_prefix[prefix_sent++].begin());
               return true;
-          }),
+          },{},waveform),
           channel(o.profile, o.channel, [&](std::span<std::complex<float>> out) { return tx.read_analytic(out); },
               (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation,
               fsk::uses_active_training(o.profile)&&o.replay_capture.empty()?
@@ -556,7 +576,7 @@ struct Probe {
             receiver_stage="receiver_dsp";
             return feedback?std::move(event):std::nullopt;
         };
-        return Receiver(o.profile,submit,{},{},stop,o.assumptions);
+        return Receiver(o.profile,submit,{},{},stop,o.assumptions,{},ReceiverInputModel::unknown,waveform);
     }
 
     const ModemProgress& progress() const {
@@ -1144,14 +1164,17 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     }
     std::cout << "]}";
     write_fsk_acquisition_json(probe.receiver);
-    std::cout << ",\"profile\":{\"channel\":" << json_string(channel_name(p.channel))
+    std::cout << ",\"waveform_epoch\":" << probe.tx.waveform_epoch()
+        << ",\"profile\":{\"channel\":" << json_string(channel_name(p.channel))
         << ",\"identity_sha256\":" << json_string(digest(profile_id(p)))
         << ",\"overridden\":" << o.profile_override << ",\"capacity_mode\":" << p.capacity_mode
         << ",\"ofdm\":" << p.acoustic_ofdm << ",\"ofdm_fft_size\":" << p.ofdm_fft_size
-        << ",\"ofdm_prefix_samples\":" << p.ofdm_prefix_samples << ",\"ofdm_pilot_stride\":" << p.ofdm_pilot_stride
+        << ",\"ofdm_receiver_memory_samples\":" << p.ofdm_receiver_memory_samples
+        << ",\"ofdm_pilot_stride\":" << p.ofdm_pilot_stride
         << ",\"ofdm_training_blocks\":" << p.ofdm_training_blocks << ",\"ldpc_frame_bits\":" << p.ldpc_frame_bits
         << ",\"compact_convolutional\":" << p.compact_convolutional << ",\"amplitude\":" << p.amplitude
-        << ",\"sample_rate\":" << p.sample_rate << ",\"symbol_rate\":" << p.symbol_rate
+        << ",\"sample_rate\":" << p.sample_rate << ",\"symbol_rate\":"
+        << (p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate)
         << ",\"carrier_hz\":" << p.carrier_hz << ",\"occupied_lower_hz\":" << occupied_lower_hz(p)
         << ",\"occupied_upper_hz\":" << occupied_upper_hz(p) << ",\"rolloff\":" << p.rolloff
         << ",\"gross_bitrate\":" << gross_bitrate(p) << ",\"constellation\":" << p.constellation

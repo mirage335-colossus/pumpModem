@@ -34,7 +34,7 @@ std::condition_variable_any input_ready;
 std::vector<float> input;
 std::vector<float> output;
 std::size_t offset=0,capture_limit=0;
-bool hold=false,record=false,loopback=false,pace_playback=false;
+bool hold=false,record=false,loopback=false,pace_playback=false,capture_may_block=false;
 bool playback_active=false;
 std::chrono::milliseconds block_period=50ms;
 std::atomic<bool> fail_playback=false;
@@ -42,8 +42,16 @@ void reset(std::vector<float> samples={},bool pause=false,bool record_output=fal
            std::chrono::milliseconds period=50ms) {
     std::lock_guard lock(mutex);
     input=std::move(samples);offset=0;capture_limit=0;hold=pause;record=record_output;
-    loopback=loop;pace_playback=paced;playback_active=false;block_period=period;fail_playback=fail;output.clear();
+    loopback=loop;pace_playback=paced;playback_active=false;capture_may_block=false;
+    block_period=period;fail_playback=fail;output.clear();
     input_ready.notify_all();
+}
+void link_live_pcm() {
+    reset({},true,false,true);
+    // This controlled PCM provider can wait for the bounded Session FIFO,
+    // as supported by the host capture transport. Cable tests keep the
+    // default nonblocking provider.
+    capture_may_block=true;
 }
 }
 // Device fixture replaces hardware symbols only in this executable. It never
@@ -55,6 +63,7 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
     if(format) {
         StreamFormat stream{rate,rate,rate*.49,4096};
         stream.capture_transport={CaptureTransportKind::fixed_nominal_audio,rate,rate};
+        stream.capture_callback_may_block=fixture::capture_may_block;
         format(stream);
     }
     std::size_t delivered=0;
@@ -165,37 +174,45 @@ void text_audio_roundtrip() {
         fast::Settings s;s.device="fixture";s.profile=fast::capacity_profile(fast::Channel::wire);
         // Keep the session roundtrip on a modest current capacity profile.
         // The fixture still streams the fixed 20-second training at audio pace;
-        // 4M-QAM would make decoding needlessly expensive.
+        // use the same short pulse as the general CLI audio roundtrips.
         s.profile.constellation=4;s.profile.code_rate=fast::CodeRate::three_quarters;
         s.profile.interleave_depth=1;s.profile.symbol_rate=12000;s.profile.carrier_hz=10000;
+        s.profile.rolloff=.20;
         s.channel_mode=encrypted?audio::ChannelMode::right_mono:audio::ChannelMode::stereo;
         s.mono=encrypted; // Explicit local routing overrides stay usable.
         s.transmit_gain=encrypted?1.75:.1;s.exclusive=encrypted&&audio::exclusive_supported();
         if(encrypted)s.key=fast_test::key(Bytes(32,37));
-        fixture::reset({},true,true);
+        // Pass fresh PCM between two ordinary live Session endpoints. A
+        // recording played later has no matching live acquisition epoch.
+        fixture::link_live_pcm();
         const auto path=std::filesystem::temp_directory_path()/("datapump-fast-session-file-"+
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
         struct Cleanup {std::filesystem::path path;~Cleanup(){std::error_code error;std::filesystem::remove(path,error);}} cleanup{path};
         fast::Session tx;tx.configure(s);
+        fast::Session rx;rx.configure(s);
+        const auto opened=fixture::opened.load(),played=fixture::played.load();
+        const auto receive_started=std::chrono::steady_clock::now();
+        rx.listen();
+        await([&]{return fixture::opened>opened;},"Live text capture did not open");
         if(attachment) {
             std::ofstream file(path,std::ios::binary);file.write(text.data(),static_cast<std::streamsize>(text.size()));file.close();
             tx.transmit(path);
         } else tx.transmit_text(text);
-        await([&]{return !tx.active();},"text audio TX did not finish");
+        try {await_cable([&]{return !tx.active();},"text audio TX did not finish");}
+        catch(const Error& error) {
+            const auto pending=tx.poll();
+            throw Error(std::string(error.what())+" (fraction "+std::to_string(pending.transmit_fraction)+
+                ", expected seconds "+std::to_string(pending.estimated_seconds)+")");
+        }
         const auto sent=tx.poll();
         check(fixture::last_channels.load()==audio::output_channels(s.mono,s.channel_mode),"Session ignored explicit local output routing");
         check(fixture::last_gain==s.transmit_gain&&fixture::last_exclusive==s.exclusive,"Fast playback lost selected gain or exclusive access");
-        check(sent.error.empty()&&sent.source_bytes==text.size()&&sent.encrypted==encrypted,
+        if(!sent.error.empty())throw Error("Live text playback failed. "+sent.error);
+        check(sent.source_bytes==text.size()&&sent.encrypted==encrypted,
               "text audio source or encryption selection changed");
         check(sent.estimated_seconds>6.25&&sent.transmit_fraction==1,"TX estimate and terminal progress missing");
         check(!sent.authenticated&&!sent.complete,"text TX claimed remote authentication or completion");
-        std::vector<float> recorded;
-        {std::lock_guard lock(fixture::mutex);recorded=std::move(fixture::output);}
-        check(!recorded.empty(),"text transmission did not produce audio");
-        fixture::reset(std::move(recorded),true);
-        fast::Session rx;rx.configure(s);
-        const auto receive_started=std::chrono::steady_clock::now();
-        rx.listen();
+        check(fixture::played>played,"text transmission did not produce audio");
         await_cable([&]{return !rx.active();},"text audio RX did not finish");
         const auto received=rx.poll();
         if(!received.complete || !received.physical_complete || !received.file || !received.error.empty()) {
@@ -214,6 +231,9 @@ void text_audio_roundtrip() {
         }
         check(received.complete&&received.physical_complete&&received.file&&received.error.empty(),
               "text audio reception did not observe a valid physical end");
+        check(received.capture_queue_capacity_samples>0&&
+              received.peak_capture_backlog_samples<=received.capture_queue_capacity_samples,
+              "Bounded ordinary capture exceeded its PCM FIFO reserve");
         check(Bytes(received.file->bytes().begin(),received.file->bytes().end())==Bytes(text.begin(),text.end()),"text audio changed UTF-8, newline or zero bytes");
         check(received.file->is_attachment()==attachment&&
             received.file->filename()==(attachment?path.filename().string():std::string{}),
@@ -244,6 +264,7 @@ void damaged_cycle_continues() {
     fast::Settings s;s.device="fixture";s.profile=fast::capacity_profile(fast::Channel::wire);
     s.profile.constellation=4;s.profile.code_rate=fast::CodeRate::three_quarters;
     s.profile.interleave_depth=1;s.profile.symbol_rate=12000;s.profile.carrier_hz=10000;
+    s.profile.rolloff=.20;
     const auto cycle=fast::cycle_intervals(s.profile);
     // The previous Classic fixture's 440 bytes spanned three short source
     // groups. Current capacity cycles are much larger, so size the random
@@ -260,14 +281,21 @@ void damaged_cycle_continues() {
         if(intervals/cycle==2)std::fill(bits.begin(),bits.end(),0);
         ++intervals;return true;
     });
-    std::vector<float> wave;std::array<float,4096> block{};
-    while(auto n=transmitter.read(block))wave.insert(wave.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));
-    check(intervals==4*cycle,"Damaged session fixture must contain bootstrap and three source cycles");
+    fixture::link_live_pcm();
+    const auto opened=fixture::opened.load();
+    fast::Session rx;rx.configure(s);rx.listen();
+    await([&]{return fixture::opened>opened;},"Damaged cycle capture did not open");
     // Supply enough real tail samples to finish scoring the last interval,
     // but nowhere near the six seconds required for physical completion.
-    wave.resize(wave.size()+s.profile.sample_rate/10,0);
-    fixture::reset(std::move(wave),true);
-    fast::Session rx;rx.configure(s);rx.listen();
+    std::size_t tail=s.profile.sample_rate/10;
+    audio::playback(s.profile.sample_rate,s.device,[&](std::span<float> output) {
+        if(const auto emitted=transmitter.read(output))return emitted;
+        const auto quiet=std::min(tail,output.size());
+        std::fill_n(output.begin(),quiet,0.f);
+        tail-=quiet;
+        return quiet;
+    },{},{},audio::ChannelMode::left_mono);
+    check(intervals==4*cycle,"Damaged session fixture must contain bootstrap and three source cycles");
     await_cable([&]{const auto r=rx.poll();return r.coding_cycles==4||!r.active;},"Later sampled cycle was not decoded after damage");
     const auto pending=rx.poll();
     check(pending.active&&!pending.decoding_stopped&&pending.failed_cycles==1&&pending.checksum_groups==2,
@@ -494,6 +522,7 @@ void cable_test() {
     settings.profile=fast::capacity_profile(fast::Channel::wire);
     settings.profile.constellation=4;settings.profile.code_rate=fast::CodeRate::three_quarters;
     settings.profile.interleave_depth=1;settings.profile.symbol_rate=12000;settings.profile.carrier_hz=10000;
+    settings.profile.rolloff=.20;
     settings.key=fast_test::key(Bytes(32,0x73));
     settings.transmit_gain=.27;
     fast::SimulationSettings channel;
@@ -526,22 +555,24 @@ void cable_test() {
           !complete.simulation->link_budget_applied&&!complete.simulation->cn0_db_hz&&
           complete.simulation->noise_variance==0,
           "Live cable test applied modeled link budget/noise or lost the selected TX gain");
+    check(fast::detail::received_text_matches(*complete.file,draft)&&
+          !fast::detail::received_text_matches(*complete.file,"owl"),
+          "Exact-source comparison accepted different authenticated text of the same size");
 
     std::vector<float> other_source(settings.profile.sample_rate/4,0.f);
     {
         std::lock_guard lock(fixture::mutex);
         other_source.insert(other_source.end(),fixture::output.begin(),fixture::output.end());
     }
-    // Replay the saved receive fixture at audio pace. The transport appends
-    // quiet after source EOF; accelerated playback previously outran the mock
-    // capture/decoder and made this exact-source mismatch control flaky.
+    // Replay the previous authenticated transmission at audio pace. The new
+    // loopback fixes a different local epoch before it opens capture.
     fixture::reset(std::move(other_source),false,false,false,false,true);
     session.test_loopback_text(channel,"owl");
-    await_cable([&]{return !session.active();},"Fast cable source-mismatch control did not stop");
-    const auto mismatch=session.poll();
-    check(mismatch.physical_complete&&!mismatch.complete&&!mismatch.authenticated&&!mismatch.file&&!mismatch.source_bytes&&
-          mismatch.error.find("received source differed")!=std::string::npos&&fixture::active==0,
-          "Fast cable test accepted a different authenticated source of the same size");
+    await_cable([&]{return !session.active();},"Fast cable prior-epoch replay did not stop");
+    const auto replay=session.poll();
+    check(!replay.physical_complete&&!replay.complete&&!replay.authenticated&&!replay.file&&!replay.source_bytes&&
+          replay.intervals==0&&replay.error.find("no Fast training acquired")!=std::string::npos&&fixture::active==0,
+          "Fast cable test admitted a previously authenticated waveform under a different local epoch");
 
     fixture::reset({},false,false,true);
     {
@@ -693,7 +724,11 @@ void acoustic_fsk_active_tail_session() {
 }
 int main(int argc,char** argv) try {
     if(argc==1) {
-        fast_cancel();text_audio_roundtrip();damaged_cycle_continues();
+        fast_cancel();
+        // A cancelled transmitter consumed its whole-second live epoch.
+        const auto now=std::chrono::system_clock::now();
+        std::this_thread::sleep_for(std::chrono::floor<std::chrono::seconds>(now)+1s-now);
+        text_audio_roundtrip();damaged_cycle_continues();
         cable_test();
     } else if(argc==2&&std::string_view(argv[1])=="--cable")cable_test();
     else if(argc==2&&std::string_view(argv[1])=="--radio-cable-admission")radio_cable_admission();

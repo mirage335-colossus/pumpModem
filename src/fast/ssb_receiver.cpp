@@ -33,7 +33,7 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
     if(p.modulation==ModulationFamily::qam) {
         const auto delay=a.delay_ms*.001*a.margin*(1.+a.baseband_ppm*.5e-6);
         const auto doppler=a.doppler_hz*a.margin/(1.-a.baseband_ppm*.5e-6);
-        const auto baud=p.acoustic_ofdm?double(p.sample_rate)/(p.ofdm_fft_size+p.ofdm_prefix_samples):p.symbol_rate;
+        const auto baud=p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate;
         if(2.*delay*baud>1.||baud<5.*doppler||
            (p.acoustic_ofdm&&double(p.sample_rate)/p.ofdm_fft_size<=doppler))
             throw Error("Fast QAM symbol duration, Doppler or OFDM spacing is outside the diffuse channel spread limits; choose a compatible FSK waveform");
@@ -126,11 +126,11 @@ ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const Chann
         // Convert the tested nominal relative clocks to the same two-end
         // ratio convention used for requests.
         constexpr double clock_limit=100./(1.-100.*.5e-6);
-        const auto prefix_ms=requested.delay_ms>0.?acoustic_ofdm::stationary_room_delay_limit_ms(p):
-            1000.*p.ofdm_prefix_samples/p.sample_rate;
+        const auto equalizer_span_ms=requested.delay_ms>0.?acoustic_ofdm::stationary_room_delay_limit_ms(p):
+            1000.*p.ofdm_receiver_memory_samples/p.sample_rate;
         if(clock_ppm>clock_limit||rf_offset>0.)
             reject("the acoustic OFDM receiver","Choose a waveform with supported oscillator coverage.");
-        return {requested,{clock_limit,center*clock_limit*1e-6,prefix_ms},false};
+        return {requested,{clock_limit,center*clock_limit*1e-6,equalizer_span_ms},false};
     }
     const auto coherent=coherent_admitted_bounds(p,geometry);
     if(!coherent)reject("the coherent receiver","Choose a waveform with supported oscillator coverage.");

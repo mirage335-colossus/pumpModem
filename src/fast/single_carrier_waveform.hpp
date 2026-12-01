@@ -1,18 +1,13 @@
 #pragma once
 
 #include "datapump/fast/profile.hpp"
+#include "sync_keystream.hpp"
 #include <complex>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 namespace datapump::fast::detail {
-
-// A deterministic synchronization symbol derived from the fixed QPSK sync
-// word, projected onto an actual point in the configured square-QAM alphabet.
-// rotation selects the quarter-turn used by the long training sequence.
-std::complex<double> square_qam_sync_point(unsigned order,std::size_t index,bool rotation=false);
-std::complex<double> square_qam_pilot_point(unsigned order,std::size_t index);
-std::complex<double> square_qam_terminator_point(unsigned order,std::size_t index);
 
 inline bool uses_local_qam_tracking(const Profile& p) noexcept {
     const bool ssb_qam=(p.constellation==4&&p.symbol_rate>=125.&&p.symbol_rate<=250.)||
@@ -36,12 +31,13 @@ public:
         Kind kind;
         std::complex<double> known_value{};
         std::size_t bit_offset=0;
-        // Valid MSB-first bits in the fixed physical interval. The remaining
-        // low bits of a bits_per_symbol-wide label are always zero.
+        // Valid MSB-first bits in the fixed physical interval. The mapper
+        // masks the entire label, including the low pad bits.
         unsigned bit_count=0;
     };
 
-    explicit SingleCarrierSchedule(const Profile& validated_profile);
+    explicit SingleCarrierSchedule(const Profile& validated_profile,
+                                   std::optional<WaveformContext> waveform=std::nullopt);
 
     const unsigned bits_per_symbol;
     const unsigned constellation;
@@ -53,10 +49,18 @@ public:
     const std::size_t training_count;
 
     std::size_t marker_symbols(std::size_t interval_ordinal) const;
-    std::size_t interval_symbols(std::size_t interval_ordinal) const;
+    std::size_t interval_symbols(std::size_t interval_ordinal,
+                                 std::size_t bits=physical_interval_bits) const;
     std::size_t total_interval_symbols(std::size_t interval_count) const;
     std::complex<double> training_symbol(std::size_t position) const;
-    Position position(std::size_t interval_ordinal,std::size_t position) const;
+    std::complex<double> training_symbol(std::size_t position,const WaveformContext&) const;
+    // Geometry-only schedules leave known_value zero unless a waveform is supplied.
+    Position position(std::size_t interval_ordinal,std::size_t position,
+                      const WaveformContext* waveform=nullptr,
+                      std::size_t bits=physical_interval_bits) const;
+
+private:
+    std::optional<WaveformContext> waveform_;
 };
 
 // Canonical Gray QAM mapper without allocating a full constellation table.

@@ -1,3 +1,4 @@
+#include "fast_test_fsk_waveform.hpp"
 #include "fast/fsk_active_stream.hpp"
 #include "fast/fsk_active_startup.hpp"
 #include "fast/fsk_schedule.hpp"
@@ -34,8 +35,9 @@ std::optional<CausalGrid> word_grid(detail::FskTimingInterval interval) {
 
 struct Calibration {
     PilotServo servo;
-    ConstellationTerminal ledger{{rate,8.,0.,100.},
-        {allowance_ticks,0.,0x1p-23L,0.},0x1p-23L};
+    ConstellationTerminal ledger;
+    explicit Calibration(const detail::WaveformContext& context)
+        :ledger({rate,8.,0.,100.},{allowance_ticks,0.,0x1p-23L,0.},0x1p-23L,context,0.) {}
     double minimum_terminal_margin=std::numeric_limits<double>::infinity();
 
     std::optional<detail::FskTimingInterval> acquire(const StreamStartup& startup,std::stop_token) {
@@ -43,13 +45,17 @@ struct Calibration {
         const detail::FskTimingInterval time{static_cast<long double>(c.public_first_min),
             static_cast<long double>(c.public_first_max),0};
         const auto grid=word_grid(time);
-        const auto matched=grid&&servo.positive_word({c.first_support_tick,c.support},*grid,noise.pilot_slot_l2);
+        if(!grid||!c.waveform)return {};
+        const auto word=fsk::active_pilot_word(*c.waveform,0,4);
+        const auto matched=servo.positive_word({c.first_support_tick,c.support},*grid,noise.pilot_slot_l2,word);
         return matched?std::optional(time):std::nullopt;
     }
 
     PilotAssessment pilot(const StreamPilot& pilot,std::stop_token) {
         const auto grid=word_grid(pilot.predicted);
-        if(!grid||!servo.positive_word(pilot.analysis,*grid,noise.pilot_slot_l2))return {};
+        if(!grid||!pilot.waveform)return {};
+        const auto word=fsk::active_pilot_word(*pilot.waveform,pilot.group,4);
+        if(!servo.positive_word(pilot.analysis,*grid,noise.pilot_slot_l2,word))return {};
         return {pilot.predicted,noise};
     }
 
@@ -75,10 +81,14 @@ void test() {
     auto prepared=prepare_xz_source(byte_source(message));
     auto encoder=fast::testing::deterministic_encoder(p,crypto,byte_source(std::move(prepared.encoded)),
         720813,SourceEncoding::xz);
-    fsk::Transmitter tx(p,[&](std::span<std::uint8_t> output){return encoder.next_interval(output);});
+    auto waveform=fast_test::fsk_waveform_fixture();
+    waveform.key=crypto;
+    const auto context=detail::transmit_waveform(p,waveform);
+    fsk::Transmitter tx(p,[&](std::span<std::uint8_t> output){return encoder.next_interval(output);},{},context);
     StreamDecoder codec(p,crypto,1ULL<<20,SourceEncoding::xz);
-    Calibration calibrated;
+    Calibration calibrated(context.with_nonce(*waveform.nonce));
     StreamHooks hooks;
+    hooks.openings=[&]{return std::vector{context};};
     hooks.acquire=[&](const auto& c,std::stop_token s){return calibrated.acquire(c,s);};
     hooks.assess_pilot=[&](const auto& c,std::stop_token s){return calibrated.pilot(c,s);};
     hooks.interval=[&](auto soft){codec.push_interval(soft);};

@@ -910,7 +910,9 @@ struct SsbLocalFir::Impl {
 
     Impl(const Profile& p, const SsbFrontendGeometry& frontend, const SsbAcquisitionLock& lock,
         std::pair<double, std::size_t> support, std::stop_token stop)
-        : profile(p), schedule(p),
+        // This isolated appraisal receiver uses its explicit deterministic
+        // waveform. Ordinary Fast receivers acquire their live epoch.
+        : profile(p), schedule(p,WaveformContext(p,{},0)),
           geometry{lock.reference_input_tick, frontend.decimation, frontend.radius(), p.symbol_rate / p.sample_rate,
               single_carrier_pulse_radius(p), lock.epoch_from_reference_ticks},
           pulse(p, frontend),marker_noise_lags(ssb_frontend_noise_covariance(frontend,0.)),

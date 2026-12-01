@@ -57,7 +57,8 @@ For Fast configuration, use D for maximum differential-delay support and
 B = 2σ for diffuse Doppler width; these values alone do not specify an
 arbitrary power-delay profile or Doppler spectrum. The bulk acoustic
 **Room echo 0Hz 20ms** choice declares time-invariant delay support and uses
-the supported OFDM room geometry. Nonzero Doppler retains diffuse semantics.
+the OFDM room geometry with receiver overlap equalization. The current
+transmitter emits one FFT interval per block. Nonzero Doppler retains diffuse semantics.
 A sparse or two-path simulation pass cannot grant admission. The shared
 finite-window calculation and native FSK detector implement configuration
 admission. The active catalog is `4-31.25spacing_31.25rate-FSK` and
@@ -127,32 +128,31 @@ coloration vetoes remain diagnostic. See the
 
 Fast uses bounded training-based synchronization and tracking for single-carrier
 QAM reception. The tracked acoustic and SSB presets estimate changing complex
-gain from short public pilot windows. Other qualified spread configurations
+gain from short addressed timing windows. Other qualified spread configurations
 can use FSK. [Declared bounds](fast-snr-presets.md#current-diffuse-channel-rule).
 
-Active public training lasts at
-least 3 seconds for Speakers / mic · short, 20 seconds for other clean profiles,
-and 40 seconds for FSK or a selected adverse spread/selective-AM condition.
-Acoustic and wired FSK spend 24 seconds on settling, then verify the bounded public
-opening, distinct sustained tones and practice groups before DATA starts at
-42.368 seconds. The receiver then verifies a legal-tone closing sequence and
-scores six seconds of physical quiet. The SSB and FM FSK calendar sends 40 seconds on its lowest
-tone before its local opening and scores six seconds of quiet at the end.
+Acquisition training lasts at least 3 seconds for Speakers / mic · short,
+20 seconds for other clean profiles, and 40 seconds for FSK or a selected
+adverse spread condition. The current FSK schedule sends 750 addressed
+settling symbols, a 48-symbol opening, twelve training groups, then 15
+nonce groups for 4-FSK or 30 for 2-FSK. Every group has 28 timing symbols
+and 16 source or training positions. The first source symbol follows its
+group's timing word at 64.448 or 85.568 seconds, respectively. The receiver
+verifies a legal-tone terminal before scoring six seconds of physical quiet.
 Cancellation, EOF and receiver timeouts supply neither kind of evidence.
-The radio calendar uses four OFF symbols, eight sync
-symbols and up to sixteen DATA symbols per group. Its fixed intervals contain
-1,792 symbols (57.344 s) for four tones and 3,584 symbols (114.688 s) for two
-tones. The 18-symbol public preamble follows the 40-second settling interval;
-these are calculated schedule values, not measured airtime or service.
-The six-second scored-quiet completion guard is protected by a longer
-transmitter tail: one quarantine group, two OFF-reference rebuild groups, four
+
+The earlier radio calendar used four OFF symbols, eight sync symbols and up
+to sixteen DATA symbols per group. Its fixed intervals contained 1,792
+symbols (57.344 s) for four tones and 3,584 symbols (114.688 s) for two tones.
+An 18-symbol public preamble followed the 40-second settling interval on the
+lowest tone. The old scored-quiet completion guard used a longer transmitter
+tail with one quarantine group, two OFF-reference rebuild groups, four
 two-group units for minimum quiet, and six additional two-group units for
 interrupted scoring. At 28 symbols per group and 31.25 symbols/s, that is
 `(3 + 2*(4+6))*28/31.25 = 20.608 s` before clock and support guards. Earlier
-four-unit and intermediate six-unit estimates were 9.856 and 13.44 seconds;
-both predate the current ten-unit reserve.
+four-unit and intermediate six-unit estimates were 9.856 and 13.44 seconds.
 
-The 0.5 Hz / 1 ms and 1 Hz / 2 ms simulated holdouts used 48 kHz SSB audio,
+Prior-format 0.5 Hz / 1 ms and 1 Hz / 2 ms simulated holdouts used 48 kHz SSB audio,
 two-tone FSK, 20 dB Expected SNR in the 2.4 kHz reference band, 100 ppm nominal
 crystal error and zero RF shift. Each recovered exact authenticated content
 and scored physical quiet in 29 of 29 trials. The separate one-sided 95%

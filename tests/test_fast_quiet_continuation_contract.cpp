@@ -7,9 +7,11 @@
 #include "fast/single_carrier_waveform.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <numbers>
 #include <random>
 #include <stdexcept>
@@ -75,10 +77,12 @@ int main(int argc,char** argv) try {
     check(estimate.intervals>=10,"Source does not support post-interruption data");
     auto encoder=datapump::fast::testing::deterministic_encoder(p,std::nullopt,byte_source(source),0x52a11,SourceEncoding::raw);
     std::vector<Bytes> bits;
+    constexpr std::uint64_t epoch=0x52a11;
+    const WaveformSettings waveform_settings{std::nullopt,epoch,{},std::array<std::uint8_t,16>{0x11,0x52}};
     Transmitter tx(p,[&](std::span<std::uint8_t> interval) {
         if(!encoder.next_interval(interval))return false;
         bits.emplace_back(interval.begin(),interval.end());return true;
-    });
+    },{},waveform_settings);
     std::vector<float> waveform;std::array<float,4096> block{};
     while(const auto n=tx.read(block))waveform.insert(waveform.end(),block.begin(),block.begin()+n);
     check(bits.size()==estimate.intervals&&waveform.size()==transmission_samples(p,bits.size()),
@@ -123,6 +127,8 @@ int main(int argc,char** argv) try {
     StreamDecoder decoder(p,std::nullopt,1024*1024,SourceEncoding::raw);
     std::uint64_t received=0,resumed_nonzero_intervals=0,resumed_exact_cycles=0,validated_cycles=0;
     std::uint64_t hard_errors=0,unknown_bits=0;
+    const auto capture_clock=std::make_shared<std::atomic<double>>(epoch);
+    const WaveformSettings receive_waveform{std::nullopt,std::nullopt,capture_clock};
     Receiver receiver(p,[&](std::span<const float> soft,bool requested) -> std::optional<ValidatedCapacityCycle> {
         check(received<bits.size(),"Receiver manufactured an interval after the fixed source");
         const auto ordinal=received++;
@@ -143,11 +149,16 @@ int main(int argc,char** argv) try {
             if(cycle_first>=resume_ordinal)++resumed_exact_cycles;
         }
         return requested?std::move(receipt):std::nullopt;
-    },{},{},{},declaration);
+    },{},{},{},declaration,{},ReceiverInputModel::unknown,receive_waveform);
     std::size_t at=0,peak_workspace=receiver.workspace_bytes();
     const auto feed_to=[&](std::size_t end,std::string_view phase) {
         while(at<end) {
             const auto n=std::min<std::size_t>(1201,end-at);
+            // Step the UTC source at the interruption. The receiver must
+            // resume the retained transfer calendar without epoch discovery.
+            const auto clock_step=at>=interruption_first?3600.:0.;
+            capture_clock->store(epoch+static_cast<double>(at+n)/p.sample_rate+clock_step,
+                std::memory_order_relaxed);
             receiver.push(std::span<const float>(pcm).subspan(at,n));at+=n;
             peak_workspace=std::max(peak_workspace,receiver.workspace_bytes());
             check(!receiver.progress().physical_complete,
@@ -184,8 +195,12 @@ int main(int argc,char** argv) try {
         "Brief physical interruption produced no scored erasures");
     check(resumed_nonzero_intervals>0&&resumed_exact_cycles>0,
         "Strong resumed data did not return at its original source positions");
-    check(received+1==bits.size()&&receiver.progress().intervals+1==bits.size(),
+    check(received==receiver.progress().intervals&&received<=bits.size()&&bits.size()-received<=1,
         "Brief interruption changed the fixed source ordinal calendar or left more than the final interval pending");
+    const auto cycle=cycle_intervals(p);
+    const auto first_resumed_cycle=(resume_ordinal+cycle-1)/cycle;
+    check(resumed_exact_cycles==received/cycle-first_resumed_cycle,
+        "A fully observed resumed cycle failed its original protected-bit check");
     std::cout<<"continuation_before_terminal_quiet=1 erased_intervals="<<receiver.progress().erased_intervals
         <<" resumed_nonzero_intervals="<<resumed_nonzero_intervals<<" resumed_exact_cycles="<<resumed_exact_cycles
         <<" hard_errors="<<hard_errors<<" unknown_bits="<<unknown_bits<<std::endl;

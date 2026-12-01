@@ -11,6 +11,7 @@
 using namespace datapump::fast;
 namespace {
 void require(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
+const WaveformSettings waveform{std::nullopt,61802,{},std::array<std::uint8_t,16>{0x61,0x80,0x02}};
 
 // Stream one fixed interval and physical quiet using irregular PCM chunks.
 void sampled(Profile p) {
@@ -23,7 +24,7 @@ void sampled(Profile p) {
         if(source_at==sent.size())return false;
         std::copy_n(sent.begin()+static_cast<std::ptrdiff_t>(source_at),out.size(),out.begin());
         source_at+=out.size();return true;
-    });
+    },{},waveform);
     std::size_t intervals=0,errors=0,erasures=0,observations=0;
     bool finite_observations=true;
     std::vector<float> received;
@@ -37,7 +38,7 @@ void sampled(Profile p) {
     },{},[&](std::complex<float> value) {
         finite_observations&=std::isfinite(value.real())&&std::isfinite(value.imag());
         ++observations;
-    });
+    },{},ReceiverInputModel::unknown,waveform);
     const auto tx_workspace=tx.workspace_bytes(),rx_workspace=rx.workspace_bytes();
     require(rx_workspace<9*1024*1024,"low-rate RX allocated device-rate long filters");
     std::array<float,4093> block{};
@@ -85,7 +86,7 @@ void minimum_baud_bounds() {
     p.ldpc_frame_bits=64800;
     p.symbol_rate=64;p.sample_rate=192000;p.rolloff=.02;p.constellation=4;
     p.pilot_spacing_symbols=1024;validate(p);
-    Transmitter tx(p,[](std::span<std::uint8_t>){return false;});
+    Transmitter tx(p,[](std::span<std::uint8_t>){return false;},{},waveform);
     Receiver rx(p,[](std::span<const float>){throw std::runtime_error("quiet input emitted an interval");});
     // At the maximum pilot spacing the receiver retains an eight-word
     // physical-quiet aperture in addition to the decimated FIR state.

@@ -1,0 +1,354 @@
+#include "datapump/fast/modem.hpp"
+#include "datapump/fast/preset.hpp"
+#include "datapump/stream_codec.hpp"
+#include "fast_test_key.hpp"
+#include "../src/fast/fsk_schedule.hpp"
+#include "../src/fast/line_code.hpp"
+#include "../src/fast/single_carrier_waveform.hpp"
+#include "../src/fast/sync_keystream.hpp"
+#include "../src/search_fft.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <iostream>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
+
+namespace {
+using namespace datapump::fast;
+using detail::WaveformContext;
+using detail::WaveformDomain;
+using detail::WireNonce;
+using Scalar = std::complex<double>;
+namespace fft = datapump::modem::detail::search_fft;
+
+constexpr std::uint64_t first_epoch=0xd015581fea36b2c4ULL;
+constexpr std::uint64_t next_epoch=0xdd53b48f415ddae3ULL;
+constexpr WireNonce first_nonce{0x66,0x72,0x11,0x9f,0x72,0x80,0x7d,0x27,
+    0x4f,0x3a,0x42,0xdb,0x18,0x3a,0x39,0xe4};
+constexpr WireNonce next_nonce{0x9e,0xf8,0xd4,0x43,0xf2,0x62,0xb2,0x84,
+    0x0b,0xdf,0x22,0x92,0x31,0x10,0xab,0xff};
+using Interval=std::array<std::uint8_t,physical_interval_bits>;
+
+void require(bool value,const char* message) {
+    if(!value)throw std::runtime_error(message);
+}
+
+auto labels(const WaveformContext& context,WaveformDomain domain,std::uint64_t ordinal,
+            std::uint64_t first) {
+    std::array<unsigned,32> result{};
+    for(std::size_t i=0;i<result.size();++i)result[i]=context.label(domain,ordinal,first+i,22);
+    return result;
+}
+
+void address_separation() {
+    const auto profile=resolve_snr_preset(Channel::acoustic_short,22.).profile;
+    const WaveformSettings settings{fast_test::sequence_key(),first_epoch};
+    const auto tx=detail::transmit_waveform(profile,settings);
+    const auto rx=detail::receive_waveforms(profile,settings,35.);
+    require(rx.size()==1&&tx.epoch()==first_epoch&&rx.front().epoch()==tx.epoch(),
+        "An explicit epoch changed with acquisition position");
+    const auto capture=std::make_shared<std::atomic<double>>(1700000010.25);
+    const WaveformSettings live{settings.key,{},capture};
+    const auto slot=detail::receive_waveforms(profile,live,10.);
+    require(slot.size()==3&&slot[0].epoch()==1700000000&&slot[1].epoch()==1699999999&&slot[2].epoch()==1700000001,
+        "Live acquisition did not search only the centered two-second span");
+    const auto reference=labels(tx,WaveformDomain::data,15,504);
+    require(reference==labels(rx.front(),WaveformDomain::data,15,504),
+        "Separate TX/RX contexts disagree across the AES page boundary");
+    const std::array alternatives{
+        WaveformDomain::opening,WaveformDomain::timing,WaveformDomain::frame,
+        WaveformDomain::terminal,WaveformDomain::data,WaveformDomain::fill,WaveformDomain::nonce};
+    std::array<decltype(labels(tx,WaveformDomain::data,15,504)),alternatives.size()> domains{};
+    for(std::size_t role=0;role<alternatives.size();++role) {
+        domains[role]=labels(tx,alternatives[role],15,504);
+        for(std::size_t other=0;other<role;++other)
+            require(domains[role]!=domains[other],"Two physical symbol roles share one AES stream");
+    }
+    require(reference!=labels(tx,WaveformDomain::data,16,504),"Two physical ordinals share a stream");
+    require(reference!=labels(tx,WaveformDomain::data,15,505),"Adjacent labels share a stream");
+    require(reference!=labels(tx,WaveformDomain::data,15,1016),"Adjacent AES pages repeat");
+    const auto other_epoch=WaveformContext(profile,settings,next_epoch);
+    const auto other_key=WaveformContext(profile,{fast_test::sequence_key(4),first_epoch},first_epoch);
+    const auto public_context=WaveformContext(profile,{},first_epoch);
+    const auto other_profile=WaveformContext(resolve_snr_preset(Channel::acoustic,25.).profile,settings,first_epoch);
+    for(const auto* context:{&other_epoch,&other_key,&public_context,&other_profile})
+        require(reference!=labels(*context,WaveformDomain::data,15,504),
+            "The physical mask ignored its epoch, key, or profile domain");
+    const auto post_start=labels(tx.with_nonce(first_nonce),WaveformDomain::data,15,504);
+    require(post_start!=reference&&post_start!=labels(tx.with_nonce(next_nonce),WaveformDomain::data,15,504)&&
+        post_start==labels(rx.front().with_nonce(first_nonce),WaveformDomain::data,15,504),
+        "The post-acquisition mask ignored the fresh nonce or disagrees between peers");
+    // Nonsequential replay also exercises cache replacement by other contexts.
+    for(std::size_t i=reference.size();i>0;--i) {
+        const auto address=503+i;
+        require(tx.label(WaveformDomain::data,15,address,22)==reference[i-1],
+            "The already-addressed AES output changed with access order");
+        require(tx.label(WaveformDomain::data,15,address,2)==(reference[i-1]&3U),
+            "A two-bit label is not bounded to its four constellation points");
+    }
+}
+
+void nonce_word() {
+    const auto coded=detail::encode_waveform_nonce(first_nonce);
+    std::array<float,detail::waveform_nonce_bits> soft{};
+    std::ranges::transform(coded,soft.begin(),[](auto bit) {return bit?4.F:-4.F;});
+    for(std::size_t i=0;i<20;++i)soft[i*8]=-soft[i*8];
+    require(detail::decode_waveform_nonce(soft)==first_nonce,"Fixed nonce code lost correctable unknown errors");
+    std::ranges::transform(coded,soft.begin(),[](auto bit) {return bit?4.F:-4.F;});
+    std::fill_n(soft.begin(),40*8,0.F);
+    require(detail::decode_waveform_nonce(soft)==first_nonce,"Fixed nonce code lost correctable erasures");
+    // A valid RS word with the wrong checksum must not select a context.
+    const auto bad=datapump::fec::rs_encode(datapump::Bytes(20),40);
+    for(std::size_t i=0;i<soft.size();++i)soft[i]=(bad[i/8]>>(7-i%8))&1U?4.F:-4.F;
+    require(!detail::decode_waveform_nonce(soft),"Invalid nonce credential survived its checksum");
+    require(!detail::decode_waveform_nonce(std::span(soft).first(soft.size()-1)),
+        "Truncated nonce was treated as complete");
+}
+
+Interval coded_interval(const Profile& p) {
+    // Pass deliberately redundant, actual line-coded symbols into the PHY.
+    std::vector<std::uint8_t> data(detail::line_input_bits(p));
+    for(std::size_t i=0;i<data.size();++i)data[i]=static_cast<std::uint8_t>((i/5+i/17)%2);
+    Interval bits{};
+    detail::encode_line_interval(p,data,bits);
+    const auto width=modulation_bits_per_symbol(p);
+    require(std::equal(bits.begin(),bits.begin()+width,bits.begin()+width),
+        "Fixture bypassed the line code's repeated-label rule");
+    return bits;
+}
+
+unsigned data_label(const Interval& bits,std::size_t offset,unsigned width) {
+    unsigned label=0;
+    for(unsigned i=0;i<width;++i)label=(label<<1)|(offset+i<bits.size()?bits[offset+i]:0U);
+    return label;
+}
+
+void check_single_carrier_mapping(Profile profile,const Interval& bits,const WaveformSettings& settings,
+                                  std::vector<unsigned>& transmitted) {
+    const auto context=detail::transmit_waveform(profile,settings).with_nonce(*settings.nonce);
+    const auto width=modulation_bits_per_symbol(profile);
+    const bool fsk_mode=profile.modulation==ModulationFamily::fsk;
+    // A pair of equal intervals ensures the ordinal matters even when DATA is identical.
+    constexpr std::size_t intervals=2;
+    std::size_t supplied=0;
+    std::vector<std::complex<float>> points;
+    Transmitter tx(profile,[&](std::span<std::uint8_t> out) {
+        if(supplied==intervals)return false;
+        ++supplied;
+        std::ranges::copy(bits,out.begin());
+        return true;
+    },[&](auto point) {points.push_back(point);},settings);
+    std::array<float,4096> chunk{};
+    while(tx.read(chunk)) {}
+    require(tx.samples_generated()==transmission_samples(profile,intervals),
+        "Single-carrier length changed its fixed symbol schedule");
+    const auto per_interval=(physical_interval_bits+width-1)/width;
+    require(points.size()==intervals*per_interval,"DATA observer changed its fixed interval geometry");
+    for(std::size_t index=0;index<points.size();++index) {
+        const auto label_index=index%per_interval;
+        const auto masking=context.label(WaveformDomain::data,index/per_interval,label_index,width);
+        const auto expected=data_label(bits,label_index*width,width)^masking;
+        Scalar point;
+        if(fsk_mode)point={2.*fsk::label_to_tone(expected)/(profile.fsk_tones-1)-1.,0.};
+        else point=detail::square_qam_point(profile.constellation,expected);
+        require(std::abs(static_cast<Scalar>(points[index])-point)<1e-6,
+            "Emitted DATA is not the post-line-coding ciphertext constellation point");
+        transmitted.push_back(expected);
+    }
+    require(!std::equal(transmitted.begin(),transmitted.begin()+per_interval,transmitted.begin()+per_interval),
+        "Identical pre-mask intervals repeat their on-air DATA");
+}
+
+void single_carrier_mapping() {
+    auto qam=profile(Channel::wire);
+    // Six bits exercises the partial final label of each 2048-bit interval.
+    qam.constellation=64;
+    qam.line_code=LineCode::arbitrary;
+    auto fsk4=profile(Channel::acoustic_short);
+    apply_fsk_mode(fsk4,fsk_modes().front().id);
+    for(auto p:{qam,fsk4}) {
+        p.line_code=LineCode::arbitrary;
+        const auto bits=coded_interval(p);
+        const auto key=fast_test::sequence_key();
+        std::vector<unsigned> one,two;
+        check_single_carrier_mapping(p,bits,{key,first_epoch,{},first_nonce},one);
+        check_single_carrier_mapping(p,bits,{key,next_epoch,{},next_nonce},two);
+        require(one!=two,"Equal single-carrier sources emitted the same DATA in different epochs");
+    }
+}
+
+std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const WaveformSettings& settings,
+                              std::size_t intervals) {
+    std::size_t supplied=0;
+    const auto opening_context=detail::transmit_waveform(p,settings);
+    const auto context=opening_context.with_nonce(*settings.nonce);
+    const auto nonce_bits=detail::encode_waveform_nonce(*settings.nonce);
+    Transmitter tx(p,[&](std::span<std::uint8_t> out) {
+        if(supplied==intervals)return false;
+        ++supplied;
+        std::ranges::copy(bits,out.begin());
+        return true;
+    },{},settings);
+    const std::size_t n=p.ofdm_fft_size;
+    const auto count=cycle_intervals(p);
+    const auto cycle_bits=count*physical_interval_bits;
+    const auto preamble=preamble_symbols(p);
+    const auto width=modulation_bits_per_symbol(p);
+    const auto first=static_cast<std::size_t>(std::ceil(p.ofdm_low_hz*n/p.sample_rate));
+    const auto last=static_cast<std::size_t>(std::floor(p.ofdm_high_hz*n/p.sample_rate));
+    const auto active=last-first+1;
+    // The addressed pilot grid keeps room for 128 held-out and 128 fitting
+    // tones. Smaller OFDM profiles consequently use denser spacing.
+    const auto stride=std::max<std::size_t>(2,std::min<std::size_t>(p.ofdm_pilot_stride,active/258));
+    std::vector<std::size_t> data_bins;
+    for(auto bin=first;bin<=last;++bin)if((bin-first)%stride)data_bins.push_back(bin);
+    const auto bits_per_block=data_bins.size()*width;
+    const auto nonce_labels=(nonce_bits.size()+width-1)/width;
+    std::vector<std::optional<std::size_t>> nonce_positions(n);
+    for(std::size_t label=0;label<nonce_labels;++label)
+        nonce_positions[data_bins[label*data_bins.size()/nonce_labels]]=label*width;
+    const auto blocks_per_cycle=(cycle_bits+bits_per_block-1)/bits_per_block;
+    const auto cycles=intervals/count;
+    const auto tiles=preamble+cycles*(blocks_per_cycle+1);
+    const auto scale=p.amplitude*n/(4.5*std::sqrt(2.*active));
+    std::vector<float> wave;
+    std::vector<float> block(n);
+    std::vector<Scalar> spectrum(n);
+    fft::DoublePlan plan(n);
+    for(std::size_t ordinal=0;ordinal<tiles;++ordinal) {
+        require(tx.read(block)==n,"Prefix-free OFDM tile has missing samples");
+        wave.insert(wave.end(),block.begin(),block.end());
+        std::copy(block.begin(),block.end(),spectrum.begin());
+        fft::fft(spectrum,false,plan);
+        const auto cycle_position=ordinal<preamble?0:(ordinal-preamble)%(blocks_per_cycle+1);
+        auto offset=cycle_position*bits_per_block;
+        for(std::size_t bin=0;bin<=n/2;++bin) {
+            if(bin<first||bin>last) {
+                require(std::abs(spectrum[bin]/scale)<1e-6,"Inactive OFDM bin carried a waveform");
+                continue;
+            }
+            WaveformDomain role=WaveformDomain::opening;
+            unsigned logical=0;
+            if(ordinal+1==tiles)role=WaveformDomain::terminal;
+            else if(ordinal+1==preamble) {
+                if((bin-first)%stride==0)role=WaveformDomain::timing;
+                else if(const auto at=nonce_positions[bin]) {
+                    role=WaveformDomain::nonce;
+                    for(unsigned bit=0;bit<width;++bit)
+                        logical=(logical<<1)|(*at+bit<nonce_bits.size()?nonce_bits[*at+bit]:0U);
+                } else role=WaveformDomain::fill;
+            }
+            else if(ordinal>=preamble) {
+                if(cycle_position==blocks_per_cycle)role=WaveformDomain::frame;
+                else if((bin-first)%stride==0)role=WaveformDomain::timing;
+                else if(offset>=cycle_bits)role=WaveformDomain::fill;
+                else {
+                    role=WaveformDomain::data;
+                    for(unsigned bit=0;bit<width;++bit,++offset)
+                        logical=(logical<<1)|(offset<cycle_bits?bits[offset%bits.size()]:0U);
+                }
+            }
+            const auto& selected=ordinal<preamble?opening_context:context;
+            const auto expected=logical^selected.label(role,ordinal,bin,width);
+            require(std::abs(spectrum[bin]/scale-detail::square_qam_point(p.constellation,expected))<1e-6,
+                "OFDM transmitted a copied sample or a wrong physical-role ciphertext label");
+        }
+    }
+    require(tx.read(block)==0&&tx.finished()&&wave.size()==transmission_samples(p,intervals),
+        "Prefix-free OFDM emitted samples outside its fixed physical geometry");
+    require(!std::equal(wave.begin(),wave.begin()+n,wave.begin()+n),
+        "Adjacent OFDM opening tiles repeat");
+    return wave;
+}
+
+void check_ofdm_receive(const Profile& p,const Interval& expected,std::span<const float> pcm,
+                        const WaveformSettings& settings,std::size_t intervals) {
+    const auto feed=[](Receiver& rx,std::span<const float> samples) {
+        for(std::size_t start=0;start<samples.size();start+=727)
+            rx.push(samples.subspan(start,std::min<std::size_t>(727,samples.size()-start)));
+    };
+    std::size_t decoded=0,errors=0,erasures=0;
+    std::optional<std::size_t> first_error;
+    Receiver rx(p,[&](std::span<const float> soft) {
+        for(std::size_t i=0;i<expected.size();++i) {
+            if(expected[i]?soft[i]>0:soft[i]<0)continue;
+            if(!first_error)first_error=decoded*expected.size()+i;
+            if(soft[i]==0)++erasures;
+            else ++errors;
+        }
+        ++decoded;
+    },{},{},{},ReceiverInputModel::unknown,{settings.key,settings.epoch});
+    feed(rx,pcm);
+    require(!rx.progress().physical_complete,"A terminal without observed quiet completed");
+    const std::vector<float> silence(end_silence_samples(p));
+    feed(rx,silence);
+    rx.finish();
+    if(!rx.progress().acquired||!rx.progress().physical_complete||decoded!=intervals||errors||erasures) {
+        std::cerr<<"Acquired "<<rx.progress().acquired<<", quiet completed "<<rx.progress().physical_complete
+                 <<", received intervals "<<decoded<<" of "<<intervals<<", bit errors "<<errors
+                 <<", erasures "<<erasures;
+        if(first_error)std::cerr<<", first affected bit "<<*first_error;
+        std::cerr<<'\n';
+        throw std::runtime_error("Matched OFDM did not recover the original pre-mask wire intervals");
+    }
+
+    const auto must_reject=[&](std::span<const float> input,const WaveformSettings& context) {
+        Receiver reject(p,[](std::span<const float>) {},{},{},{},ReceiverInputModel::unknown,context);
+        feed(reject,input);
+        feed(reject,silence);
+        reject.finish();
+        require(!reject.progress().physical_complete,"Receiver completed with a missing terminal or wrong epoch");
+        return reject.progress().acquired;
+    };
+    const auto wrong_epoch=settings.epoch==first_epoch?next_epoch:first_epoch;
+    require(!must_reject(pcm,{settings.key,wrong_epoch}),"Receiver acquired the wrong waveform epoch");
+    require(must_reject(pcm.first(pcm.size()-p.ofdm_fft_size),{settings.key,settings.epoch}),
+        "Missing-terminal control did not exercise an acquired receiver");
+    auto no_nonce=std::vector<float>(pcm.begin(),pcm.end());
+    const auto at=(preamble_symbols(p)-1)*p.ofdm_fft_size;
+    std::fill_n(no_nonce.begin()+static_cast<std::ptrdiff_t>(at),p.ofdm_fft_size,0.F);
+    require(!must_reject(no_nonce,{settings.key,settings.epoch}),"Receiver acquired without a valid transmitted nonce");
+}
+
+void ofdm_mapping(bool receive) {
+    const auto p=resolve_snr_preset(Channel::acoustic_short,22.).profile;
+    require(p.acoustic_ofdm&&p.constellation==4,"Fixture must exercise the short room OFDM profile");
+    const auto bits=coded_interval(p);
+    const WaveformSettings first{{},first_epoch,{},first_nonce},second{{},next_epoch,{},next_nonce};
+    const auto intervals=2*cycle_intervals(p);
+    const auto one=verify_ofdm(p,bits,first,intervals);
+    const auto two=verify_ofdm(p,bits,second,intervals);
+    const auto split=preamble_symbols(p)*p.ofdm_fft_size;
+    require(!std::equal(one.begin(),one.begin()+split,two.begin())&&
+        !std::equal(one.begin()+split,one.end(),two.begin()+split),
+        "Equal OFDM sources repeated their opening or payload at another epoch");
+    if(receive) {
+        check_ofdm_receive(p,bits,one,first,intervals);
+        check_ofdm_receive(p,bits,two,second,intervals);
+    }
+}
+} // namespace
+
+int main(int argc,char** argv) {
+    try {
+        const std::string_view mode=argc==2?argv[1]:"all";
+        require(argc<=2&&(mode=="all"||mode=="contexts"||mode=="mapping"),"Unknown waveform check mode");
+        address_separation();
+        nonce_word();
+        if(mode!="contexts") {
+            single_carrier_mapping();
+            ofdm_mapping(mode=="all");
+        }
+    } catch(const std::exception& error) {
+        std::cerr<<error.what()<<'\n';
+        return 1;
+    }
+    return 0;
+}

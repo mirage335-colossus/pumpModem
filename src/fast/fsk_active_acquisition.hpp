@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fsk_active_geometry.hpp"
+#include "sync_keystream.hpp"
 
 #include <complex>
 #include <cstddef>
@@ -45,22 +46,6 @@ struct AcquisitionConfig {
     // The receiver still references the first word's emitted epoch.
     unsigned following_symbols=0;
     double center_hz=acoustic_center_hz;
-    // Radio nomination can tolerate unclassified apertures from diffuse
-    // fades. Native startup confirmation still checks independent tones.
-    bool binary_settling_with_gaps=false;
-};
-
-// Positive lowest-tone settling observation before the opening word. This
-// is a frequency nomination, independent of later pilots and DATA. The
-// sample ratio assumes frequency and clock move together in acoustic PCM.
-// The time coordinates identify the earlier positive aperture, which can
-// precede the short sample span supplied with the acquisition candidate.
-struct StartupCarrierEstimate {
-    double carrier_hz;
-    double sample_ratio;
-    double positive_coherence;
-    std::uint64_t first_tick;
-    std::uint64_t past_tick;
 };
 
 // Observed samples on the 2 kHz analysis grid. Coordinates are local
@@ -81,7 +66,7 @@ struct AcquisitionCandidate {
     double carrier_half_span_hz;
     double coarse_strength;
     double coarse_contrast;
-    std::optional<StartupCarrierEstimate> startup_carrier;
+    std::optional<detail::WaveformContext> waveform;
 };
 
 struct AnalysisSupport {
@@ -95,8 +80,9 @@ struct AnalysisSupport {
 class PositiveFskAcquisition {
 public:
     using Verify=std::function<bool(const AcquisitionCandidate&)>;
+    using OpeningContexts=std::function<std::vector<detail::WaveformContext>()>;
 
-    PositiveFskAcquisition(AcquisitionConfig,Verify);
+    PositiveFskAcquisition(AcquisitionConfig,Verify,OpeningContexts);
     ~PositiveFskAcquisition();
     PositiveFskAcquisition(PositiveFskAcquisition&&) noexcept;
     PositiveFskAcquisition& operator=(PositiveFskAcquisition&&) noexcept;
@@ -147,6 +133,8 @@ struct PositivePilotProposal {
     double suggested_sample_ratio;
     double tone_strength;
     double tone_contrast;
+    double wanted_energy;
+    unsigned positive_slots;
     // Actually observed, common positive-word aperture scored for every
     // timing/causal hypothesis. Borrowed from the input samples.
     AnalysisSupport observed;
@@ -158,21 +146,12 @@ struct PositivePilotProposal {
 // arrival contributes to local_starts. Neither this hull nor the carrier
 // estimate authorizes independent timing exclusion or physical absence.
 std::optional<PositivePilotProposal> propose_positive_pilot(AnalysisSupport observed,
-    TrackingRange possible_starts,const PositivePilotConfig& = {},std::stop_token={});
+    TrackingRange possible_starts,const PositivePilotConfig&,std::stop_token,
+    std::span<const unsigned> word);
 
-// Nominate the local residual of already startup-derotated IQ from two
-// adjacent, positively verified public words. Common steady multipath
-// cancels at the repeated-word lag. Retain earlier frequency aliases and
-// timing bounds independently; this point estimate is never a proof of
-// absence. Prior-relative motion must stay within one quarter cycle per lag.
-std::optional<double> recurring_carrier_hz(AnalysisSupport,TrackingRange previous,
-    TrackingRange current,double clock_ppm,double previous_offset_hz,std::stop_token={});
-
-// Predict a new bounded center family from the last independently verified
-// range. Allowance grows with the actual elapsed nominal samples and the
-// given possible path displacement. A positive nomination alone cannot
-// narrow the last verified range.
-std::optional<TrackingRange> positive_tracking_range(std::uint64_t lock_lower,std::uint64_t lock_upper,
-    std::uint64_t elapsed_analysis_ticks,double declared_clock_ppm,std::uint64_t path_displacement_ticks);
+// Refine CFO from same-tone phase across the measured cores of an addressed
+// word. Reusing the observation of a legal tone does not transmit a copy.
+double refine_word_carrier(AnalysisSupport,std::uint64_t apparent_first,
+    std::span<const unsigned> word,unsigned tones,double coarse,double center,double half_span) noexcept;
 
 }

@@ -75,9 +75,8 @@ double source_information_rate(const Profile& p) {
 }
 double marker_esn0_db(const Profile& p,double cn0_db_hz) {
     if(p.acoustic_ofdm) {
-        // Include every active marker, tracking and data bin. The receiver's
-        // FFT observes only the useful transform interval. Repeated cyclic
-        // prefix samples do not add independent marker energy.
+        // Include every active marker, tracking and data bin. The physical
+        // symbol duration is the full transform interval.
         const auto first=std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate);
         const auto last=std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate);
         const auto active_bins=last-first+1.;
@@ -110,8 +109,8 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
         throw Error("Fast SNR admission requires positive finite waveform bandwidth and information rate");
 
     // Compare exact asymptotic source bytes per complete coding cycle with the
-    // Gaussian bound. The coding-cycle duration includes markers, pilots,
-    // public training amortized across repeated cycles, and OFDM guard time.
+    // Gaussian bound. The coding-cycle duration includes recurring markers,
+    // pilots and codeword padding.
     // Equality leaves no margin for finite blocks or channel mismatch.
     const auto capacity=gaussian_capacity(bandwidth,cn0_db_hz);
     const auto numeric_margin=64.*std::numeric_limits<double>::epsilon();
@@ -191,6 +190,7 @@ Profile single_carrier_base(Channel c) {
 Profile bulk_room_profile() {
     auto p=profile(Channel::acoustic);
     p.constellation=4;
+    p.code_rate=CodeRate::two_thirds;
     p.interleave_depth=4;
     return p;
 }
@@ -261,7 +261,7 @@ std::optional<Profile> search_short_acoustic(double expected,double target_secon
             base.ofdm_low_hz=500;base.ofdm_high_hz=canonical_frequency(500+band);
         } else {
             // Keep a 5 ms acoustic echo inside the compact equalizer's span.
-            // Faster choices use OFDM's cyclic prefix and channel fitting.
+            // Faster choices use OFDM's receive-side echo equalizer.
             base.pilot_spacing_symbols=32;
             base.symbol_rate=canonical_frequency(std::min({1000.,maximum_baud(base),band/(1+base.rolloff)}));
         }
@@ -272,8 +272,7 @@ std::optional<Profile> search_short_acoustic(double expected,double target_secon
                 if(ofdm)candidate.ofdm_fft_size=fft;
                 if(!valid(candidate))continue;
                 // Small clipboard transfers have a ten-second base duration.
-                // Extra OFDM time is public training, fixed by this profile;
-                // it never depends on a received length or a final flag.
+                // Extra OFDM training follows the fixed local profile.
                 if(ofdm) {
                     while(candidate.ofdm_training_blocks<16&&
                           estimate_transmission(candidate,true,0).seconds<10.)
@@ -396,7 +395,7 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     SnrPreset result{profile(c),expected,band,
         "Assumed SNR in the original channel bandwidth; local settings must match at both ends. "
         "Narrowing assumes unchanged total received signal power and flat noise density. "
-        "All capacity presets transmit public training and recurring pilots."};
+        "All capacity presets use keystream-derived training and sync words."};
     if(c==Channel::fm&&expected==0.)
         throw Error("No qualified complete-receiver Auto preset exists for FM at 0 dB; choose another SNR or Manual");
     if((force_single_carrier||assumptions.shift_hz!=0.||!within_nominal_crystal_envelope(assumptions))&&
@@ -433,16 +432,16 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     if(c==Channel::acoustic_short) {
         if(!force_single_carrier&&expected>=short_room_snr_db&&
            assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
-            // A long cyclic prefix covers the room response while the small
-            // combined-bootstrap frames bound short authenticated airtime.
+            // Receiver memory covers the room response. Small coding frames
+            // keep authenticated short messages within the airtime target.
             result.profile.constellation=4;
             result.profile.code_rate=CodeRate::half;
             result.profile.interleave_depth=2;
             result.profile.ldpc_frame_bits=1944;
             result.profile.ofdm_fft_size=4096;
-            result.profile.ofdm_prefix_samples=4096;
+            result.profile.ofdm_receiver_memory_samples=4096;
             result.profile.ofdm_high_hz=14000.;
-            result.note+=" The room preset uses 4-QAM OFDM with an 85 ms cyclic prefix.";
+            result.note+=" The room preset uses 4-QAM OFDM with receive-side echo equalization.";
         } else {
             result.profile=short_acoustic_preset(std::min(expected,nominal),force_single_carrier);
         }
@@ -452,14 +451,14 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     if(c==Channel::acoustic&&expected>=bulk_room_snr_db&&!force_single_carrier&&
        assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
         result.profile=bulk_room_profile();
-        result.note+=" The room preset uses 4-QAM OFDM with an 85 ms cyclic prefix.";
+        result.note+=" The room preset uses 4-QAM OFDM with receive-side echo equalization.";
         validate_fast_expected_snr(result.profile,expected);
         return result;
     }
     if(c==Channel::acoustic&&!force_single_carrier&&expected>=strong_acoustic_snr_db&&
        within_nominal_crystal_envelope(assumptions)) {
         // Matched full-source reception passed at the selected 20 dB SNR.
-        // Retain the constellation, pilots, prefix and interleave depth.
+        // Retain the constellation, pilot placement and interleave depth.
         result.profile.code_rate=CodeRate::eight_ninths;
         result.note+=" Strong-signal acoustic Auto uses 16-QAM with rate-8/9 LDPC.";
         validate_fast_expected_snr(result.profile,expected);
@@ -531,7 +530,7 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
                     total_interval_symbols(p,cycle_intervals(p))+1>refresh_blocks)
                     p.interleave_depth/=2;
                 // A single fixed frame reduces bootstrap and source fill time
-                // while retaining the full cyclic prefix and pilot geometry.
+                // while retaining the receiver memory and pilot geometry.
                 if(c==Channel::acoustic&&expected<=3.)p.interleave_depth=1;
             }
             // Count actual fixed-cycle, marker, pilot and padding overhead,
@@ -608,7 +607,7 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                 validate_receiver_assumptions(room,assumptions);
                 validate_fast_expected_snr(room,expected);
                 return {room,expected,reference_bandwidth(c),
-                    "Acoustic OFDM uses a centered cyclic-prefix window for declared stationary room echoes."};
+                    "Acoustic OFDM equalizes declared stationary room echoes at reception."};
             } catch(const Error&) {
                 // Check the other supported receivers outside the room envelope.
             }
@@ -691,7 +690,7 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
         const auto label=number(p.symbol_rate)+" symbols/s";
         return {{"auto","Auto · "+label},{symbol_rate_option_id(p),label}};
     }
-    const auto current_baud=p.acoustic_ofdm?double(p.sample_rate)/(p.ofdm_fft_size+p.ofdm_prefix_samples):p.symbol_rate;
+    const auto current_baud=p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate;
     const auto auto_label="Auto · "+number(current_baud,5)+(p.acoustic_ofdm?
         " /s/tone · "+number(1000./current_baud,5)+" ms":" symbols/s");
     std::vector<SymbolRateOption> out{{"auto",auto_label}};
@@ -705,7 +704,7 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
     if(p.acoustic_ofdm) {
         for(unsigned size=2048;size<=32768;size*=2) {
             auto q=p;q.ofdm_fft_size=size;
-            if(size>=q.ofdm_prefix_samples)add(q);
+            if(size>=q.ofdm_receiver_memory_samples)add(q);
         }
         std::sort(choices.begin(),choices.end(),[](const auto& a,const auto& b){return a.ofdm_fft_size<b.ofdm_fft_size;});
     } else {
@@ -718,7 +717,7 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
         std::sort(choices.begin(),choices.end(),[](const auto& a,const auto& b){return a.symbol_rate>b.symbol_rate;});
     }
     for(const auto& q:choices) {
-        const auto baud=q.acoustic_ofdm?double(q.sample_rate)/(q.ofdm_fft_size+q.ofdm_prefix_samples):q.symbol_rate;
+        const auto baud=q.acoustic_ofdm?double(q.sample_rate)/q.ofdm_fft_size:q.symbol_rate;
         out.push_back({symbol_rate_option_id(q),number(baud)+
             (q.acoustic_ofdm?" /s/tone · "+number(1000./baud)+" ms":" symbols/s")});
     }
@@ -737,7 +736,7 @@ Profile apply_symbol_rate_option(Profile p,std::string_view id) {
             p.acoustic_ofdm?profile(p.channel==Channel::wire||p.channel==Channel::fm?
                 Channel::acoustic:p.channel):single_carrier_base(p.channel);
         if(p.acoustic_ofdm) {
-            p.ofdm_fft_size=base.ofdm_fft_size;p.ofdm_prefix_samples=base.ofdm_prefix_samples;
+            p.ofdm_fft_size=base.ofdm_fft_size;
             if(p.channel==Channel::acoustic_short)
                 while(p.ofdm_fft_size<32768&&!valid(p))p.ofdm_fft_size*=2;
         }

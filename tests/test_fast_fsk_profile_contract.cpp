@@ -145,7 +145,7 @@ std::uint64_t read_u64(const Bytes& bytes,std::size_t offset) {
 void identity_binds_final_schedule() {
     auto p=capacity_profile(Channel::ssb);apply_fsk_mode(p,"4-31.25spacing_31.25rate-FSK");
     const auto identity=profile_id(p);
-    constexpr std::string_view domain="datapump/fast/fsk/v6";
+    constexpr std::string_view domain="datapump/fast/fsk/v7";
     check(identity.size()>=domain.size()&&std::equal(domain.begin(),domain.end(),identity.begin()),
           "FSK identity lost its independent version domain");
     check(fsk_public_minimum_hardware_rate==44100&&read_u64(identity,domain.size())==44100,
@@ -153,15 +153,14 @@ void identity_binds_final_schedule() {
     check(read_u64(identity,domain.size()+8)==p.sample_rate,
           "FSK identity omitted its nominal logical sample rate");
     constexpr auto settling_offset=domain.size()+16+9*8;
-    std::array<std::uint8_t,fsk::active_opening_symbols> opening{};
-    std::ranges::copy(fsk::active_opening_word(p.fsk_tones),opening.begin());
     check(read_u64(identity,settling_offset)==fsk::active_settling_symbols&&
-          read_u64(identity,settling_offset+8)==fsk::active_training_groups&&contains(identity,opening),
-          "FSK identity omitted its opening calendar");
+          read_u64(identity,settling_offset+8)==fsk::active_training_groups&&
+          read_u64(identity,settling_offset+16)==fsk::active_opening_symbols&&
+          contains_text(identity,"DataPump/Fast/FSK/addressed-constellation-labels/v1"),
+          "FSK identity omitted its addressed opening calendar");
     constexpr std::array<std::uint8_t,4> gray{{0,1,3,2}};
     check(contains(identity,gray),"FSK Gray tone labeling table is not integrity-bound");
     check(contains_text(identity,"DataPump/Fast/FSK/active-leading-and-terminal-amplitude-ramp/v1")&&
-          contains_text(identity,"DataPump/Fast/FSK/constellation-close-and-scored-quiet/v1")&&
           contains_text(identity,"DataPump/Fast/FSK/absolute-symbol-clock-4-over-125-seconds/v1")&&
           contains_text(identity,"DataPump/Fast/FSK/tone-centers-symmetric-about-carrier/v1")&&
           contains_text(identity,"DataPump/fast/short-source/v1")&&

@@ -1,6 +1,7 @@
 #include "resource_test_margin.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/ldpc.hpp"
+#include "../src/fast/sync_keystream.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,6 +15,10 @@ using namespace datapump::fast;
 using Bits=std::array<std::uint8_t,physical_interval_bits>;
 static void require(bool v,const char* m){if(!v)throw std::runtime_error(m);}
 namespace {
+constexpr std::uint64_t epoch=0x713218;
+constexpr detail::WireNonce nonce{0x6a,0x21,0x03};
+const WaveformSettings waveform{std::nullopt,epoch,{},nonce};
+
 void independent_metrics() {
     const auto q=square_qam_constellation(16);
     require(std::abs(q[0]-std::complex<double>(-3,-3)/std::sqrt(10.))<1e-14,"16QAM independent zero vector");
@@ -25,6 +30,7 @@ void independent_metrics() {
         double energy=0;for(auto v:points)energy+=std::norm(v);
         require(std::abs(energy/order-1)<1e-11,"QAM unit energy");
         auto p=capacity_profile();p.constellation=order;p.rolloff=.2;p.symbol_rate=15000;p.amplitude=.35;
+        const auto context=detail::WaveformContext(p,waveform,epoch).with_nonce(nonce);
         Bits payload{};for(auto& bit:payload)bit=rng()&1;
         bool sent=false,mapper_ok=true;std::size_t symbols=0;
         Transmitter tx(p,[&](std::span<std::uint8_t> output) {
@@ -35,9 +41,10 @@ void independent_metrics() {
                 const auto offset=symbols*bits+bit;
                 label=(label<<1)|(offset<payload.size()?payload[offset]:0);
             }
+            label^=context.label(detail::WaveformDomain::data,0,symbols,bits);
             mapper_ok&=std::abs(std::complex<double>(actual)-points[label])<1e-6;++symbols;
-        });
-        Receiver rx(p,[](std::span<const float>){});
+        },waveform);
+        Receiver rx(p,[](std::span<const float>){},{},{},{},ReceiverInputModel::unknown,waveform);
         require(datapump::testing::benchmark_below(tx.workspace_bytes(),std::size_t{2*1024*1024},"test_fast_qam.tx_workspace_bytes","workspace_bytes") && datapump::testing::benchmark_below(rx.workspace_bytes(),std::size_t{1024*1024},"test_fast_qam.rx_workspace_bytes","workspace_bytes"),
             "analytic QAM modem allocated an order-sized constellation");
         std::array<float,512> pcm{};while(!tx.finished())tx.read(pcm);
@@ -125,17 +132,28 @@ void sampled(unsigned order,unsigned sample_rate,double rolloff=.2,double ppm=0,
     // legacy APSK's minimum-amplitude admission threshold.
     const auto bits=static_cast<unsigned>(std::log2(order));
     const auto center=(1u<<(bits/2-1)),gray=center^(center>>1),center_label=(gray<<(bits/2))|gray;
-    for(std::size_t offset=0;!coded&&offset+bits<=input[0].size();offset+=bits)
-        for(unsigned bit=0;bit<bits;++bit)input[0][offset+bit]=(center_label>>(bits-1-bit))&1;
+    const auto context=detail::WaveformContext(p,waveform,epoch).with_nonce(nonce);
+    for(std::size_t offset=0;!coded&&offset+bits<=input[0].size();offset+=bits) {
+        const auto label=center_label^context.label(detail::WaveformDomain::data,0,offset/bits,bits);
+        for(unsigned bit=0;bit<bits;++bit)input[0][offset+bit]=(label>>(bits-1-bit))&1;
+    }
     std::size_t sent=0;
-    auto transmit_profile=p;transmit_profile.carrier_hz+=carrier_offset;
-    Transmitter tx(transmit_profile,[&](std::span<std::uint8_t>b){if(sent==input.size())return false;std::copy(input[sent].begin(),input[sent].end(),b.begin());++sent;return true;});
+    Transmitter tx(p,[&](std::span<std::uint8_t>b){if(sent==input.size())return false;std::copy(input[sent].begin(),input[sent].end(),b.begin());++sent;return true;},{},waveform);
     const auto tx_workspace=tx.workspace_bytes();
     std::vector<float> nominal(137,0),block(173);
-    while(!tx.finished()){auto n=tx.read(block);nominal.insert(nominal.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));}
+    if(carrier_offset) {
+        // Model propagation without changing the profile that both peers key.
+        std::array<std::complex<float>,173> analytic{};
+        const auto step=2*std::numbers::pi*carrier_offset/p.sample_rate;
+        std::uint64_t tick=0;
+        while(const auto n=tx.read_analytic(analytic))for(std::size_t k=0;k<n;++k,++tick) {
+            const auto shifted=std::complex<double>(analytic[k])*std::polar(1.,step*tick);
+            nominal.push_back(static_cast<float>(shifted.real()));
+        }
+    } else while(const auto n=tx.read(block))nominal.insert(nominal.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));
     require(tx.workspace_bytes()==tx_workspace,"QAM transmitter workspace grew");
     const auto expected_samples=static_cast<std::uint64_t>(std::floor(
-        (preamble_symbols(p)+total_interval_symbols(p,input.size())+pulse_tail_symbols(p)-1)*
+        (preamble_symbols(p)+total_interval_symbols(p,input.size())+sync_symbols+pulse_tail_symbols(p)-1)*
         p.sample_rate/p.symbol_rate))+1;
     require(tx.samples_generated()==expected_samples,"QAM preamble/tail sample geometry differs from helpers");
     auto pcm=nominal;
@@ -158,7 +176,8 @@ void sampled(unsigned order,unsigned sample_rate,double rolloff=.2,double ppm=0,
     std::normal_distribution<float> gaussian(0,static_cast<float>(noise));
     if(noise)for(std::size_t i=pcm.size()-1;i>0;--i)pcm[i]+=gaussian(rng);
     std::size_t erasures=0;
-    Receiver rx(p,[&](std::span<const float>b){Bits got{};for(std::size_t i=0;i<b.size();++i){got[i]=b[i]>0;erasures+=b[i]==0;}output.push_back(got);if(coded)received_soft.insert(received_soft.end(),b.begin(),b.end());});
+    Receiver rx(p,[&](std::span<const float>b){Bits got{};for(std::size_t i=0;i<b.size();++i){got[i]=b[i]>0;erasures+=b[i]==0;}output.push_back(got);if(coded)received_soft.insert(received_soft.end(),b.begin(),b.end());},
+        {},{},{},ReceiverInputModel::unknown,waveform);
     const auto rx_workspace=rx.workspace_bytes();
     for(std::size_t i=0;i<pcm.size();i+=191)rx.push(std::span<const float>(pcm).subspan(i,std::min<std::size_t>(191,pcm.size()-i)));
     require(!rx.progress().physical_complete,"EOF must not complete capacity RX");

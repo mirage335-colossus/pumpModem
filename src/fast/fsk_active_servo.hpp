@@ -41,7 +41,7 @@ private:
     std::optional<detail::FskTimingInterval> epoch_;
 };
 
-inline constexpr auto public_slots=public_word.size();
+inline constexpr auto public_slots=pilot_word_size;
 inline constexpr auto group_ticks=(public_slots+maximum_data_symbols)*data_samples_per_symbol;
 
 // Complete conditional envelopes in the 2 kHz observation norm. Each pilot
@@ -82,16 +82,18 @@ public:
 
     // A positive pilot has to fit the transmitted word and exclude an
     // unchanging slot behind the same oscillator/clock disturbance bound.
-    bool positive_word(AnalysisSupport, CausalGrid, double pilot_slot_l2) const;
-    bool observed_word(AnalysisSupport, CausalGrid) const;
+    bool positive_word(AnalysisSupport, CausalGrid, double pilot_slot_l2,std::span<const unsigned> word={}) const;
+    bool observed_word(AnalysisSupport, CausalGrid,std::span<const unsigned> word={}) const;
 
     // Two entire positive pilot words bracket one DATA block. The initial
     // delayed observations of the trailing word also score DATA and are
     // excluded from its fit.
-    ServoDecision score(AnalysisSupport, CausalGrid, ServoAllowance, std::stop_token={}) const;
+    ServoDecision score(AnalysisSupport, CausalGrid, ServoAllowance, std::stop_token={},
+        std::span<const unsigned> first_word={},std::span<const unsigned> following_word={}) const;
 
 private:
-    std::array<WordGeometry,maximum_data_memory> banks_;
+    unsigned tone_count_;
+    std::optional<WordGeometry> geometry(std::span<const unsigned>,unsigned memory) const;
 };
 
 }

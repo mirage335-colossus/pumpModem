@@ -1,86 +1,217 @@
 #include "sync_keystream.hpp"
+#include "datapump/stream_codec.hpp"
 #include "datapump/types.hpp"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <span>
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
+#include <openssl/rand.h>
 
 namespace datapump::fast::detail {
 namespace {
-void generate(std::array<std::uint8_t,16> counter,std::span<std::uint8_t> result) {
-    constexpr std::array<std::uint8_t,32> public_key{};
-    std::ranges::fill(result,std::uint8_t{});
-    const std::unique_ptr<EVP_CIPHER_CTX,decltype(&EVP_CIPHER_CTX_free)>
-        context(EVP_CIPHER_CTX_new(),EVP_CIPHER_CTX_free);
-    int written=0;
-    if(!context||EVP_EncryptInit_ex(context.get(),EVP_aes_256_ctr(),nullptr,public_key.data(),counter.data())!=1||
-       EVP_EncryptUpdate(context.get(),result.data(),&written,result.data(),static_cast<int>(result.size()))!=1||
-       written!=static_cast<int>(result.size()))throw Error("Fast public sync keystream failed");
+void put_be(std::span<std::uint8_t> output,std::uint64_t value) {
+    for(auto i=output.rbegin();i!=output.rend();++i) {
+        *i=static_cast<std::uint8_t>(value);
+        value>>=8;
+    }
+}
+
+std::uint64_t clock_epoch(double when) {
+    if(!std::isfinite(when)||when<1.||when>=0x1p63)
+        throw Error("Fast waveform time is outside the supported clock range");
+    return static_cast<std::uint64_t>(when);
+}
+
+std::uint64_t next_live_epoch() {
+    static std::atomic<std::uint64_t> last{};
+    const auto now=clock_epoch(waveform_clock_seconds());
+    auto previous=last.load(std::memory_order_relaxed);
+    do {
+        if(now<=previous)throw Error("Fast waveform clock has not advanced to a fresh transmit epoch");
+    } while(!last.compare_exchange_weak(previous,now,std::memory_order_relaxed));
+    return now;
+}
+
+}
+
+struct WaveformContext::Key {
+    std::array<std::uint8_t,32> bytes{};
+    ~Key() {OPENSSL_cleanse(bytes.data(),bytes.size());}
+};
+
+WaveformContext::WaveformContext(const Profile& profile,const WaveformSettings& settings,std::uint64_t epoch)
+    :epoch_(epoch),nonce_fixture_(settings.nonce) {
+    static const auto public_roots=Crypto::amateur();
+    constexpr std::string_view domain="DataPump/Fast/physical-label-AES/v1";
+    const auto identity=profile_id(profile);
+    Bytes input(domain.begin(),domain.end());
+    input.insert(input.end(),identity.begin(),identity.end());
+    input.resize(input.size()+8);
+    put_be(std::span(input).last(8),epoch);
+    auto seed=(settings.key?*settings.key:public_roots).mac(input);
+    auto key=std::make_shared<Key>();
+    std::ranges::copy(seed,key->bytes.begin());
+    OPENSSL_cleanse(seed.data(),seed.size());
+    key_=std::move(key);
+}
+
+WireNonce new_waveform_nonce() {
+    WireNonce nonce{};
+    if(RAND_bytes(nonce.data(),static_cast<int>(nonce.size()))!=1)
+        throw Error("Fast waveform nonce generation failed");
+    return nonce;
+}
+
+WireNonce WaveformContext::transmit_nonce() const {
+    return nonce_fixture_?*nonce_fixture_:new_waveform_nonce();
+}
+
+WaveformContext WaveformContext::with_nonce(const WireNonce& nonce) const {
+    constexpr std::string_view domain="DataPump/Fast/stream-nonce/v1";
+    Bytes input(domain.begin(),domain.end());
+    input.insert(input.end(),nonce.begin(),nonce.end());
+    auto seed=Crypto(key_->bytes).mac(input);
+    auto key=std::make_shared<Key>();
+    std::ranges::copy(seed,key->bytes.begin());
+    OPENSSL_cleanse(seed.data(),seed.size());
+    auto result=*this;
+    result.key_=std::move(key);
+    result.nonce_fixture_.reset();
+    return result;
+}
+
+namespace {
+constexpr auto nonce_credential_bytes=4U;
+constexpr auto nonce_body_bytes=WireNonce{}.size()+nonce_credential_bytes;
+constexpr auto nonce_wire_bytes=waveform_nonce_bits/8;
+constexpr auto nonce_parity=nonce_wire_bytes-nonce_body_bytes;
+
+std::array<std::uint8_t,nonce_credential_bytes> nonce_credential(const WireNonce& nonce) {
+    std::array<std::uint8_t,32> digest{};
+    unsigned written=0;
+    if(EVP_Digest(nonce.data(),nonce.size(),digest.data(),&written,EVP_sha256(),nullptr)!=1||written!=digest.size())
+        throw Error("Fast waveform nonce checksum failed");
+    std::array<std::uint8_t,nonce_credential_bytes> result{};
+    std::copy_n(digest.begin(),result.size(),result.begin());
+    return result;
 }
 }
 
-const std::array<std::uint8_t,16384>& sync_keystream() {
-    static const auto stream=[] {
-        std::array<std::uint8_t,16384> result{};
-        generate({'D','P','F','A','S','T','S','Y','N','C',0,0,0,0,0,1},result);
-        return result;
-    }();
-    return stream;
+std::array<std::uint8_t,waveform_nonce_bits> encode_waveform_nonce(const WireNonce& nonce) {
+    const auto credential=nonce_credential(nonce);
+    Bytes body(nonce.begin(),nonce.end());
+    body.insert(body.end(),credential.begin(),credential.end());
+    const auto codeword=fec::rs_encode(body,nonce_parity);
+    std::array<std::uint8_t,waveform_nonce_bits> result{};
+    for(std::size_t i=0;i<result.size();++i)result[i]=(codeword[i/8]>>(7-i%8))&1U;
+    return result;
 }
 
-const std::array<std::uint8_t,4096>& sync_block(std::uint64_t ordinal,bool terminal) {
-    struct CachedWord {
-        std::array<std::uint8_t,4096> bytes{};
-        std::uint64_t ordinal=0;
-        bool terminal=false,ready=false;
+std::optional<WireNonce> decode_waveform_nonce(std::span<const float> evidence) {
+    if(evidence.size()!=waveform_nonce_bits)return {};
+    Bytes received(nonce_wire_bytes);
+    std::array<float,nonce_wire_bytes> confidence;
+    confidence.fill(std::numeric_limits<float>::infinity());
+    for(std::size_t i=0;i<evidence.size();++i) {
+        if(!std::isfinite(evidence[i]))return {};
+        confidence[i/8]=std::min(confidence[i/8],std::abs(evidence[i]));
+        if(evidence[i]>0.F)received[i/8]|=static_cast<std::uint8_t>(1U<<(7-i%8));
+    }
+    std::array<std::size_t,nonce_wire_bytes> least_confident{};
+    for(std::size_t i=0;i<least_confident.size();++i)least_confident[i]=i;
+    std::ranges::stable_sort(least_confident,[&](auto a,auto b){return confidence[a]<confidence[b];});
+    const auto erasures=static_cast<std::size_t>(std::ranges::count(confidence,0.F));
+    if(erasures>nonce_parity)return {};
+    // Bounded generalized-minimum-distance trials on the fixed 60-byte
+    // word. Each candidate must pass its independent nonce checksum.
+    for(std::size_t extra=0;extra<=24&&erasures+extra<=nonce_parity;extra+=8) {
+        auto candidate=received;
+        try {(void)fec::rs_correct(candidate,nonce_parity,std::span(least_confident).first(erasures+extra));}
+        catch(const Error&) {continue;}
+        WireNonce nonce{};
+        std::copy_n(candidate.begin(),nonce.size(),nonce.begin());
+        const auto credential=nonce_credential(nonce);
+        if(std::equal(credential.begin(),credential.end(),candidate.begin()+nonce.size()))return nonce;
+    }
+    return {};
+}
+
+unsigned WaveformContext::label(WaveformDomain domain,std::uint64_t ordinal,std::uint64_t index,unsigned width) const {
+    constexpr std::size_t page_labels=512;
+    constexpr auto maximum_ordinal=(std::uint64_t{1}<<56)-1;
+    if(!width||width>22||ordinal>maximum_ordinal||index>std::numeric_limits<std::uint64_t>::max()/4)
+        throw Error("Fast physical label address exceeds its fixed AES partition");
+    const auto partition=static_cast<std::uint8_t>(domain);
+    const auto page_index=index/page_labels;
+    // This cache owns no keys. Each page occupies distinct CTR blocks within
+    // its purpose/ordinal high half and can be regenerated by the receiver.
+    struct Page {
+        std::weak_ptr<const Key> owner;
+        std::uint64_t ordinal=0,index=0;
+        std::uint8_t domain=0;
+        std::array<std::uint8_t,4*page_labels> bytes{};
+        ~Page(){OPENSSL_cleanse(bytes.data(),bytes.size());}
     };
-    thread_local std::array<CachedWord,32> words;
-    auto& word=words[ordinal%words.size()];
-    if(!word.ready||word.ordinal!=ordinal||word.terminal!=terminal) {
-        std::array<std::uint8_t,16> counter{'D','P','O',static_cast<std::uint8_t>(terminal?'T':'S')};
-        for(unsigned i=0;i<8;++i)counter[4+i]=static_cast<std::uint8_t>(ordinal>>(56-8*i));
-        // Four low counter bytes address the AES blocks within this word.
-        word.ready=false;
-        generate(counter,word.bytes);
-        word.ordinal=ordinal;word.terminal=terminal;word.ready=true;
+    thread_local std::array<Page,16> pages;
+    const auto slot=(std::hash<const Key*>{}(key_.get())/16+7*partition+3*ordinal+page_index)%pages.size();
+    auto& page=pages[slot];
+    if(page.owner.lock()!=key_||page.domain!=partition||page.ordinal!=ordinal||page.index!=page_index) {
+        std::array<std::uint8_t,16> counter{};
+        counter[0]=partition;
+        put_be(std::span(counter).subspan(1,7),ordinal);
+        put_be(std::span(counter).last(8),page_index*(page.bytes.size()/16));
+        std::ranges::fill(page.bytes,0);
+        const std::unique_ptr<EVP_CIPHER_CTX,decltype(&EVP_CIPHER_CTX_free)>
+            aes(EVP_CIPHER_CTX_new(),EVP_CIPHER_CTX_free);
+        int written=0;
+        if(!aes||EVP_EncryptInit_ex(aes.get(),EVP_aes_256_ctr(),nullptr,key_->bytes.data(),counter.data())!=1||
+           EVP_EncryptUpdate(aes.get(),page.bytes.data(),&written,page.bytes.data(),static_cast<int>(page.bytes.size()))!=1||
+           written!=static_cast<int>(page.bytes.size()))throw Error("Fast physical label AES failed");
+        page.owner=key_;page.domain=partition;page.ordinal=ordinal;page.index=page_index;
     }
-    return word.bytes;
+    const auto base=static_cast<std::size_t>(index%page_labels)*4;
+    unsigned word=0;
+    for(unsigned i=0;i<4;++i)word=(word<<8U)|page.bytes[base+i];
+    return word&((1U<<width)-1U);
 }
 
-const std::array<std::uint8_t,512>& fsk_reference(FskReference domain) {
-    const auto word=[](std::uint8_t marker,std::uint8_t tones=0,std::uint16_t first_block=0) {
-        std::array<std::uint8_t,16> counter{'D','P','F','S','K',marker,tones};
-        counter[14]=static_cast<std::uint8_t>(first_block>>8);
-        counter[15]=static_cast<std::uint8_t>(first_block);
-        std::array<std::uint8_t,512> result{};
-        generate(counter,result);
-        return result;
-    };
-    switch(domain) {
-    case FskReference::practice: {
-        static const auto result=word('P');
-        return result;
+std::uint64_t random_waveform_epoch() {
+    std::array<std::uint8_t,8> random{};
+    if(RAND_bytes(random.data(),static_cast<int>(random.size()))!=1)
+        throw Error("Fast waveform epoch generation failed");
+    std::uint64_t result=0;
+    for(auto byte:random)result=(result<<8U)|byte;
+    return result|(std::uint64_t{1}<<63);
+}
+
+double waveform_clock_seconds() {
+    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+WaveformContext transmit_waveform(const Profile& profile,const WaveformSettings& settings) {
+    if(settings.nonce&&!settings.epoch)throw Error("A fixed Fast waveform nonce requires an explicit local epoch");
+    return {profile,settings,settings.epoch?*settings.epoch:next_live_epoch()};
+}
+
+std::vector<WaveformContext> receive_waveforms(const Profile& profile,const WaveformSettings& settings,
+                                              double seconds_since_candidate_start) {
+    if(settings.epoch)return {WaveformContext(profile,settings,*settings.epoch)};
+    constexpr std::uint64_t radius=1;
+    const auto captured=settings.capture_clock?settings.capture_clock->load(std::memory_order_relaxed):0.;
+    const auto now=clock_epoch((captured>0.?captured:waveform_clock_seconds())-seconds_since_candidate_start);
+    std::vector<WaveformContext> result;
+    result.reserve(1+2*radius);
+    result.emplace_back(profile,settings,now);
+    for(std::uint64_t d=1;d<=radius;++d) {
+        if(now>=d)result.emplace_back(profile,settings,now-d);
+        result.emplace_back(profile,settings,now+d);
     }
-    case FskReference::startup: {
-        static const auto result=word('A');
-        return result;
-    }
-    case FskReference::terminal: {
-        static const auto result=word('T');
-        return result;
-    }
-    case FskReference::opening_binary: {
-        // Seek to the AES block containing byte 11778 of DPFSKO with
-        // the binary alphabet. The opening begins two bytes into it.
-        static const auto result=word('O',2,736);
-        return result;
-    }
-    case FskReference::opening_four: {
-        static const auto result=word('O',4);
-        return result;
-    }
-    }
-    throw Error("Unknown Fast FSK reference domain");
+    return result;
 }
 
 }

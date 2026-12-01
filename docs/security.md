@@ -41,6 +41,17 @@ zero-key stream and requires a complete-message Ed25519 signature. Public
 checksums detect channel errors but never establish trust. Mode mismatch or
 verification failure cannot downgrade to another mode.
 
+Fast applies an additional addressed AES mask at the physical constellation
+mapper. The receiver checks the inferred UTC start second first, then the
+immediately adjacent seconds. Live capture ties this window to incoming sample
+time. A separate 128-bit random nonce is recovered from a fixed Reed–Solomon
+field in the preamble before any source labels are sent. This nonce derives
+the context for later timing, framing, fill and DATA. A same-key clock-slot
+collision can reproduce initial acquisition references. Live starts rely on
+separate same-key slots and the opening does not provide replay protection.
+Randomized DATA contexts and whole-source verification have separate roles.
+AMATEUR roots remain public. [Fast physical waveform](fast-mode.md#nonrepeating-waveform-and-outer-encryption).
+
 An AMATEUR signing keyfile is a small 41-byte `DPAMKEY1` file containing a
 versioned kind byte and one 32-byte Ed25519 seed or public key. Keep the seed
 private and distribute the separately saved public verification key through an

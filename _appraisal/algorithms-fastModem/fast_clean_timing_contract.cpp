@@ -95,7 +95,7 @@ struct Fixture {
             if(sent==interval_count)return false;
             for(auto& bit:bits)bit=static_cast<std::uint8_t>(payload()&1);
             ++sent;return true;
-        });
+        },{},WaveformSettings{std::nullopt,0});
         std::vector<float> source(startup_samples);
         std::array<float,4093> block{};
         while(const auto count=tx.read(block))source.insert(source.end(),block.begin(),block.begin()+count);

@@ -13,6 +13,7 @@
 using namespace datapump;
 using namespace datapump::fast;
 namespace {
+constexpr std::uint64_t fixture_epoch=0x7472616e73666572ULL;
 void require(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
 Crypto key(unsigned offset=0) {return fast_test::sequence_key(offset);}
 Bytes fixture(std::size_t count) {
@@ -27,7 +28,7 @@ std::vector<float> waveform(const Profile& p,const Bytes& source,std::size_t chu
         const auto count=std::min({out.size(),source.size()-offset,std::size_t{37}});
         std::copy_n(source.begin()+static_cast<std::ptrdiff_t>(offset),count,out.begin());offset+=count;return count;
     },5731);
-    Transmitter tx(p,[&](std::span<std::uint8_t> out){return encoder.next_interval(out);});
+    Transmitter tx(p,[&](std::span<std::uint8_t> out){return encoder.next_interval(out);},{},{key(),fixture_epoch});
     std::vector<float> output,block(chunk);
     while(!tx.finished()) {
         const auto count=tx.read(block);output.insert(output.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
@@ -48,7 +49,8 @@ std::vector<float> convert(std::span<const float> pcm,unsigned from,unsigned to)
 struct Result {DecodeSnapshot codec;ModemProgress modem;Bytes bytes;};
 Result receive(Profile p,std::span<const float> pcm,double tail=7,unsigned key_offset=0) {
     StreamDecoder decoder(p,key(key_offset),16*1024*1024);
-    Receiver rx(p,[&](std::span<const float> soft){decoder.push_interval(soft);});
+    Receiver rx(p,[&](std::span<const float> soft){decoder.push_interval(soft);},{},{},{},
+        ReceiverInputModel::unknown,{key(key_offset),fixture_epoch});
     std::array<float,197> leading{};rx.push(std::span<const float>(leading).first(73));
     for(std::size_t at=0;at<pcm.size();at+=197)rx.push(pcm.subspan(at,std::min(std::size_t{197},pcm.size()-at)));
     require(!decoder.snapshot().complete && !decoder.result(),"authenticated groups exposed file before physical end");
@@ -73,7 +75,7 @@ int main() {try {
     require(!pending.modem.physical_complete&&!pending.codec.complete&&pending.bytes.empty(),
         "transport EOF completed a capacity transfer");
     const auto wrong_key=receive(profile,pcm,7,1);
-    require(wrong_key.modem.physical_complete&&wrong_key.codec.failed&&wrong_key.bytes.empty(),
+    require(!wrong_key.modem.acquired&&!wrong_key.modem.physical_complete&&!wrong_key.codec.complete&&wrong_key.bytes.empty(),
         "wrong key exposed capacity source bytes");
     std::cout<<"Fast sampled capacity-file regression passed\n";return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}}

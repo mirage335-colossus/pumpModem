@@ -4,6 +4,7 @@
 #include "datapump/fast/channel_assumptions.hpp"
 #include "datapump/fast/profile.hpp"
 #include "datapump/capture_transport.hpp"
+#include <atomic>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,18 @@ namespace datapump::fast {
 namespace acoustic_ofdm { class Transmitter; class Receiver; }
 namespace fsk { class Transmitter; class Receiver; }
 namespace detail { struct ReceiverDiagnostics; }
+
+// An explicitly supplied epoch is a local acquisition hint for paired
+// simulations and waveform files. Live audio uses a bounded wall-clock search.
+struct WaveformSettings {
+    std::optional<Crypto> key;
+    std::optional<std::uint64_t> epoch;
+    // UTC of the newest sample in the current capture batch, supplied by
+    // the receiver owner so queued processing does not move the search.
+    std::shared_ptr<const std::atomic<double>> capture_clock{};
+    // Deterministic paired fixtures can supply the normally random field.
+    std::optional<std::array<std::uint8_t,16>> nonce{};
+};
 
 inline constexpr std::size_t sync_symbols = 64;
 
@@ -86,7 +99,7 @@ std::uint64_t end_silence_samples(const Profile& profile);
 
 class Transmitter {
 public:
-    Transmitter(Profile profile, IntervalReader source, SymbolObserver observer={});
+    Transmitter(Profile profile, IntervalReader source, SymbolObserver observer={},WaveformSettings waveform={});
     ~Transmitter();
     Transmitter(Transmitter&&) noexcept;
     Transmitter& operator=(Transmitter&&) noexcept;
@@ -100,14 +113,19 @@ public:
     std::size_t read_analytic(std::span<std::complex<float>> output);
     bool finished() const;
     std::uint64_t samples_generated() const;
+    std::uint64_t waveform_epoch() const noexcept {return epoch_;}
     std::size_t workspace_bytes() const;
 private:
+    struct Pending;
     struct Impl;
+    void initialize();
+    std::unique_ptr<Pending> pending_;
     std::unique_ptr<Impl> impl_;
     std::unique_ptr<acoustic_ofdm::Transmitter> acoustic_;
     std::unique_ptr<fsk::Transmitter> fsk_;
     enum class Output { unset, pcm, analytic };
     Output output_ = Output::unset;
+    std::uint64_t epoch_ = 0;
 };
 
 class Receiver {
@@ -124,12 +142,14 @@ public:
     // Both callbacks use the same receiver dispatch and resilience. A plain
     // interval sink cannot provide the optional validated coding-cycle receipt.
     Receiver(Profile profile, IntervalSink sink, SymbolObserver observer={},SymbolObserver input_observer={},
-             std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown);
+             std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown,
+             WaveformSettings waveform={});
     // Supplies validated coding-cycle feedback to the same receiver when the
     // local profile supports it.
     Receiver(Profile profile, ValidatedIntervalSink sink, SymbolObserver observer,SymbolObserver input_observer,
              std::stop_token stop,std::optional<ChannelAssumptions> assumptions={},
-             std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown);
+             std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown,
+             WaveformSettings waveform={});
     ~Receiver();
     Receiver(Receiver&&) noexcept;
     Receiver& operator=(Receiver&&) noexcept;
@@ -149,7 +169,7 @@ public:
 private:
     friend struct detail::ReceiverDiagnostics;
     struct Impl;
-    void initialize_standard(Profile,IntervalSink,SymbolObserver,SymbolObserver,const ReceiverAssumptionBounds&);
+    void initialize_standard(Profile,IntervalSink,SymbolObserver,SymbolObserver,const ReceiverAssumptionBounds&,WaveformSettings);
     std::unique_ptr<Impl> impl_;
     std::unique_ptr<acoustic_ofdm::Receiver> acoustic_;
     std::unique_ptr<fsk::Receiver> fsk_;

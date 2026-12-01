@@ -963,14 +963,14 @@ struct Controller::Impl {
             std::to_string(p.fsk_tones)+"-FSK · "+number(p.fsk_spacing_hz,2)+" Hz tone spacing · "+
                 number(p.symbol_rate,4)+" symbols/s":p.acoustic_ofdm?
             "OFDM · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · "+
-                number(1000.*p.ofdm_prefix_samples/p.sample_rate)+" ms echo guard · "+
-                number(1000.*(p.ofdm_fft_size+p.ofdm_prefix_samples)/p.sample_rate)+" ms blocks":
+                number(1000.*p.ofdm_receiver_memory_samples/p.sample_rate)+" ms equalizer memory · "+
+                number(1000.*p.ofdm_fft_size/p.sample_rate)+" ms blocks":
             "Single carrier · "+number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<1000?2:0)+
                 " symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
         f(F::fast_detail).text="Next: "+std::string(fast::channel_name(p.channel))+" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "
             +(f(F::fast_encryption).selected=="private"?"Serpent + AES-CBC + HMAC":
              f(F::fast_encryption).selected=="amateur_auth"?"AMATEUR zeros + Ed25519 authentication":"AMATEUR zeros");
-        f(F::fast_detail).text+="\nPublic pre-data training: at least "+
+        f(F::fast_detail).text+="\nPre-data training: at least "+
             std::to_string(fast::minimum_preamble_seconds(p))+" s";
         if(!declaration_error.empty()&&mode!="loopback")f(F::fast_detail).text+="\nReceiver assumptions need correction before starting.";
         else if(mode=="live")f(F::fast_detail).text+="\nLive audio · Uses declared receiver bounds with captured audio.";

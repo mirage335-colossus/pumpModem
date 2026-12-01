@@ -1,9 +1,9 @@
 #include "datapump/fast/profile.hpp"
 #include "acoustic_ofdm.hpp"
-#include "fsk_active_word.hpp"
 #include "fsk_schedule.hpp"
 #include "line_code.hpp"
 #include "single_carrier_waveform.hpp"
+#include "sync_keystream.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -18,11 +18,14 @@ constexpr std::array<FskMode,2> fsk_catalog{{
 }};
 
 void append_framing_identity(Bytes& out,const Profile& p) {
-    constexpr std::string_view domain="/constellation-framing/v1";
+    constexpr std::string_view domain="/constellation-framing/v2";
     out.insert(out.end(),domain.begin(),domain.end());
     out.push_back(static_cast<std::uint8_t>(detail::resolved_line_code(p)));
     out.push_back(static_cast<std::uint8_t>(detail::use_differential_encoding(p)));
     out.push_back(static_cast<std::uint8_t>(p.frame_marker));
+    static_assert(detail::waveform_nonce_bits<=65535);
+    out.push_back(static_cast<std::uint8_t>(detail::waveform_nonce_bits>>8));
+    out.push_back(static_cast<std::uint8_t>(detail::waveform_nonce_bits));
 }
 }
 
@@ -93,12 +96,12 @@ Profile capacity_profile(Channel channel) {
     case Channel::acoustic_short:
         p.acoustic_ofdm=true;
         p.constellation=16;p.code_rate=CodeRate::three_quarters;p.interleave_depth=8;
-        p.ofdm_fft_size=32768;p.ofdm_prefix_samples=4096;p.ofdm_pilot_stride=16;
+        p.ofdm_fft_size=32768;p.ofdm_receiver_memory_samples=4096;p.ofdm_pilot_stride=16;
         p.symbol_rate=2000;p.carrier_hz=4000;p.rolloff=.20;p.amplitude=.40;
         p.marker_spacing_intervals=1;p.pilot_spacing_symbols=32;
         if(channel==Channel::acoustic_short) {
             p.ldpc_frame_bits=16200;p.ofdm_training_blocks=6;p.interleave_depth=1;
-            p.ofdm_fft_size=8192;p.ofdm_prefix_samples=512;
+            p.ofdm_fft_size=8192;p.ofdm_receiver_memory_samples=512;
         }
         break;
     default: throw Error("Unknown fast channel profile");
@@ -189,7 +192,7 @@ void validate(const Profile& p) {
             throw Error("Fast FSK requires its fixed 1944-bit half-rate LDPC source-bootstrap format");
     }
     if(ssb_capacity_framing(p)&&p.marker_spacing_intervals!=1)
-        throw Error("SSB capacity requires its fixed 256-symbol public marker every interval");
+        throw Error("SSB capacity requires its configured marker every interval");
     if(p.acoustic_ofdm) {
         if(!p.capacity_mode||(p.channel!=Channel::wire&&p.channel!=Channel::fm&&
            p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short))
@@ -197,8 +200,8 @@ void validate(const Profile& p) {
         if(p.sample_rate!=48000)
             throw Error("Acoustic OFDM currently requires 48000 Hz processing audio");
         if(!std::has_single_bit(p.ofdm_fft_size)||p.ofdm_fft_size<2048||p.ofdm_fft_size>32768||
-           p.ofdm_prefix_samples<256||p.ofdm_prefix_samples>p.ofdm_fft_size)
-            throw Error("Invalid acoustic OFDM FFT or cyclic prefix");
+           p.ofdm_receiver_memory_samples<256||p.ofdm_receiver_memory_samples>p.ofdm_fft_size)
+            throw Error("Invalid acoustic OFDM FFT or receiver equalizer memory");
         if(p.ofdm_pilot_stride<2||p.ofdm_pilot_stride>32)
             throw Error("Acoustic OFDM pilot stride must be 2..32");
         if(!std::isfinite(p.ofdm_low_hz)||!std::isfinite(p.ofdm_high_hz)||p.ofdm_low_hz<100||
@@ -261,13 +264,10 @@ void validate(const Profile& p) {
 Bytes profile_id(const Profile& p) {
     validate(p);
     if(p.modulation==ModulationFamily::fsk) {
-        Bytes out{'d','a','t','a','p','u','m','p','/','f','a','s','t','/','f','s','k','/','v','6'};
+        Bytes out{'d','a','t','a','p','u','m','p','/','f','a','s','t','/','f','s','k','/','v','7'};
         const auto append=[&](std::uint64_t n) {for(int i=7;i>=0;--i)out.push_back(static_cast<std::uint8_t>(n>>(i*8)));};
         const auto append_text=[&](std::string_view text) {
             append(text.size());out.insert(out.end(),text.begin(),text.end());
-        };
-        const auto append_pattern=[&](std::span<const std::uint8_t> pattern) {
-            append(pattern.size());out.insert(out.end(),pattern.begin(),pattern.end());
         };
         // Bind the public native-audio floor and nominal logical processing
         // rate. Peers must agree on the latter; hardware converter rates and
@@ -281,36 +281,17 @@ Bytes profile_id(const Profile& p) {
         append(static_cast<unsigned>(p.code_rate));append(p.ldpc_frame_bits);append(p.interleave_depth);
         append(physical_interval_bits);
         append(fsk::active_settling_symbols);append(fsk::active_training_groups);
-        const auto& opening=fsk::active_opening_word(p.fsk_tones);
-        std::array<std::uint8_t,fsk::active_opening_symbols> opening_bytes{};
-        std::ranges::copy(opening,opening_bytes.begin());
-        append_pattern(opening_bytes);
-        append(fsk::active::public_word.size());
-        for(const auto tone:fsk::active::public_word_for(p.fsk_tones))append(tone);
-        std::array<std::uint8_t,fsk::active_training_groups*fsk::data_per_group> practice{};
-        for(std::size_t group=0;group<fsk::active_training_groups;++group)
-            for(std::size_t slot=0;slot<fsk::data_per_group;++slot)
-                practice[group*fsk::data_per_group+slot]=static_cast<std::uint8_t>(
-                    fsk::active_practice_tone(group,slot,p.fsk_tones));
-        append_pattern(practice);
-        append(fsk::active_startup_tone_first);
-        append(fsk::active_startup_tone_slots);
-        append(fsk::active_startup_tone_runs);
-        for(unsigned run=0;run<fsk::active_startup_tone_runs;++run)
-            append(fsk::active_startup_tone(run,p.fsk_tones));
+        append(fsk::active_opening_symbols);
+        append(fsk::active_group_symbols-fsk::data_per_group);
         append(fsk::data_per_group);
-        append(fsk::active_terminal_tone_slots);append(fsk::active_terminal_tone_runs);
-        for(unsigned run=0;run<fsk::active_terminal_tone_runs;++run)
-            append(fsk::active_terminal_tone(run,p.fsk_tones));
-        append_text("DataPump/Fast/FSK/constellation-close-and-scored-quiet/v1");
-        append_text("DataPump/Fast/FSK/DPFSK-public-AES-references/v1");
+        append(fsk::active_terminal_tone_symbols);
+        append_text("DataPump/Fast/FSK/addressed-constellation-labels/v1");
         append(std::bit_cast<std::uint64_t>(fsk::ramp_seconds));
         append_text("DataPump/Fast/FSK/continuous-phase/v1");
         append_text("DataPump/Fast/FSK/absolute-symbol-clock-4-over-125-seconds/v1");
         append_text("DataPump/Fast/FSK/tone-centers-symmetric-about-carrier/v1");
         append_text("DataPump/Fast/FSK/no-frequency-transition-ramp/v1");
         append_text("DataPump/Fast/FSK/active-leading-and-terminal-amplitude-ramp/v1");
-        append_text("DataPump/Fast/FSK/pattern-byte-tone-floor-M-over-256/v1");
         append_text("DataPump/Fast/FSK/MSB-first-reflected-gray-label/v1");
         // Bind the actual tone-to-label table, not just its family name.
         for(unsigned tone=0;tone<p.fsk_tones;++tone)
@@ -334,24 +315,23 @@ Bytes profile_id(const Profile& p) {
     }
     Bytes out{'d','a','t','a','p','u','m','p','/','f','a','s','t','/','v','1'};
     out.reserve(192); // The complete fixed local context is smaller than this.
-    out.back()=p.acoustic_ofdm?'2':ssb_capacity_framing(p)?'6':'4';
+    out.back()=p.acoustic_ofdm?'9':ssb_capacity_framing(p)?'7':'8';
     if(source_bootstrap_framing(p)) {
-        out.back()='5';
         constexpr std::string_view context="/source-bootstrap/v1";
         out.insert(out.end(),context.begin(),context.end());
     }
     const auto append=[&](std::uint64_t n) {for(int i=7;i>=0;--i)out.push_back(static_cast<std::uint8_t>(n>>(i*8)));};
     append(static_cast<unsigned>(p.channel));append(p.constellation);
     append(static_cast<unsigned>(p.code_rate));append(0);append(p.interleave_depth);
+    append(minimum_preamble_seconds(p));
     if(p.ldpc_frame_bits!=64800||p.ofdm_training_blocks!=16) {
         out.insert(out.end(),{'/','s','h','o','r','t','/','v','1'});
         append(p.ldpc_frame_bits);append(p.ofdm_training_blocks);
     }
     if(p.acoustic_ofdm) {
-        // Bind every active OFDM wire parameter, with a separate domain.
-        // Cable capacity identification keeps its own unchanged domain.
-        out.insert(out.end(),{'/','o','f','d','m','/','v','3'});
-        append(p.sample_rate);append(p.ofdm_fft_size);append(p.ofdm_prefix_samples);append(p.ofdm_pilot_stride);
+        // Receiver memory is local. It does not change the emitted blocks.
+        out.insert(out.end(),{'/','o','f','d','m','/','v','4'});
+        append(p.sample_rate);append(p.ofdm_fft_size);append(p.ofdm_pilot_stride);
         append(std::bit_cast<std::uint64_t>(p.ofdm_low_hz));
         append(std::bit_cast<std::uint64_t>(p.ofdm_high_hz));
         append_framing_identity(out,p);

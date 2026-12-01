@@ -9,16 +9,18 @@ struct StartupToneLimits {
     long double common_phase_rad_sqrt_s;
     long double sample_resolution;
     long double converter_half_support_seconds;
+    bool moving_path{};
 };
 
-// Return the independently calibrated white-noise amplitude only after the
-// received startup tones exclude every possible ordinary group phase.
+// Return the independently calibrated noise amplitude after a separate
+// addressed synchronization word verifies the opening proposal.
 std::optional<long double> confirm_startup_tones(const StreamStartup&,const AcquisitionConfig&,
     StartupToneLimits,std::stop_token={});
 
 class ConstellationTerminal {
 public:
-    ConstellationTerminal(AcquisitionConfig,StartupToneLimits,long double noise_sigma);
+    ConstellationTerminal(AcquisitionConfig,StartupToneLimits,long double noise_sigma,
+                          detail::WaveformContext,double startup_carrier_hz);
     ~ConstellationTerminal();
     TerminalObservation observe(const StreamTerminal&,std::stop_token={});
     void interrupt() noexcept;

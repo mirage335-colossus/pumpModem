@@ -1,3 +1,4 @@
+#include "fast_test_fsk_waveform.hpp"
 #include "fast/fsk_schedule.hpp"
 #include "fast/fsk_transmitter.hpp"
 #include "datapump/fast/modem.hpp"
@@ -29,29 +30,15 @@ struct Source {
     }
 };
 
-unsigned data_tone(const fsk::Schedule& schedule,
-                   const std::array<std::uint8_t,physical_interval_bits>& bits,
-                   const fsk::Schedule::Position& position) {
-    const auto offset=position.index*schedule.bits_per_symbol;
-    unsigned label=0;
-    for(unsigned bit=0;bit<schedule.bits_per_symbol;++bit) {
-        const auto index=offset+bit;
-        label=(label<<1)|(index<bits.size()?bits[index]:0U);
-    }
-    return fsk::label_to_tone(label);
-}
-
-unsigned active_tone(const fsk::Schedule& schedule,
-                     const std::array<std::uint8_t,physical_interval_bits>& bits,
-                     const fsk::Schedule::Position& position) {
-    return position.kind==fsk::Schedule::Kind::data?data_tone(schedule,bits,position):position.tone;
-}
-
 void check_waveform(const FskMode& mode,std::uint32_t sample_rate) {
     auto profile=capacity_profile(Channel::ssb);
     profile.sample_rate=sample_rate;
     apply_fsk_mode(profile,mode.id);
     const fsk::Schedule schedule(profile);
+    const auto fixture=fast_test::fsk_waveform_fixture();
+    const auto opening_context=detail::transmit_waveform(profile,fixture);
+    const auto data_context=opening_context.with_nonce(*fixture.nonce);
+    const auto nonce_bits=detail::encode_waveform_nonce(*fixture.nonce);
     Source source;
     for(std::size_t bit=0;bit<source.bits.size();++bit)
         source.bits[bit]=static_cast<std::uint8_t>((bit*7+bit/3+1)&1U);
@@ -77,8 +64,8 @@ void check_waveform(const FskMode& mode,std::uint32_t sample_rate) {
             positions.push_back(schedule.position(0,symbol-startup));
     }
 
-    fsk::Transmitter analytic(profile,source);
-    Transmitter projected(profile,source);
+    fsk::Transmitter analytic(profile,source,{},opening_context);
+    Transmitter projected(profile,source,{},fixture);
     constexpr std::array<std::size_t,7> chunk_sizes{1,7,251,23,503,2,317};
     constexpr auto capacity=*std::max_element(chunk_sizes.begin(),chunk_sizes.end());
     std::array<std::complex<float>,capacity> complex_chunk{};
@@ -122,17 +109,17 @@ void check_waveform(const FskMode& mode,std::uint32_t sample_rate) {
                magnitude>0.25*profile.amplitude) {
                 const auto prior_symbol=sample==first?symbol-1:symbol;
                 const auto& prior=positions[prior_symbol];
-                const auto tone=active_tone(schedule,expected_bits,prior);
+                const auto tone=fast_test::expected_fsk_tone(schedule,opening_context,data_context,nonce_bits,expected_bits,prior,prior_symbol);
                 auto frequency=schedule.tone_frequency(tone);
                 if(sample==first)
-                    frequency+=(schedule.tone_frequency(active_tone(schedule,expected_bits,position))-
+                    frequency+=(schedule.tone_frequency(fast_test::expected_fsk_tone(schedule,opening_context,data_context,nonce_bits,expected_bits,position,symbol))-
                         frequency)*fsk::symbol_rounding_samples(sample_rate,symbol);
                 const auto expected=tau*frequency/sample_rate;
                 auto measured=std::arg(value*std::conj(previous));
                 const auto error=std::remainder(measured-expected,tau);
                 check(std::abs(error)<2.e-5,
                       "FSK phase is discontinuous or has the wrong frequency across a symbol boundary");
-                if(sample==first&&active_tone(schedule,expected_bits,prior)!=active_tone(schedule,expected_bits,position))
+                if(sample==first&&fast_test::expected_fsk_tone(schedule,opening_context,data_context,nonce_bits,expected_bits,prior,prior_symbol)!=fast_test::expected_fsk_tone(schedule,opening_context,data_context,nonce_bits,expected_bits,position,symbol))
                     ++checked_tone_transitions;
             }
             previous=value;

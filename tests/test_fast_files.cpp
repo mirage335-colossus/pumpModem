@@ -14,6 +14,8 @@
 using namespace datapump;
 using namespace datapump::fast;
 namespace {
+constexpr std::uint32_t fast_wave_header_bytes=60;
+constexpr std::uint32_t fast_wave_data_size_offset=56;
 void check(bool ok,const char* why) {if(!ok)throw std::runtime_error(why);}
 template<class F>void rejects(F action,const char* why) {
     try{action();}catch(const Error&){return;}
@@ -32,6 +34,12 @@ void write(const std::filesystem::path& path,const Bytes& content) {
 void put32(std::fstream& file,std::streamoff offset,std::uint32_t value) {
     std::array<char,4> bytes{};for(unsigned i=0;i<4;++i)bytes[i]=static_cast<char>(value>>(i*8));
     file.seekp(offset);file.write(bytes.data(),bytes.size());
+}
+void retain_pcm_bytes(const std::filesystem::path& wave,std::uint32_t bytes) {
+    std::filesystem::resize_file(wave,fast_wave_header_bytes+bytes);
+    std::fstream file(wave,std::ios::in|std::ios::out|std::ios::binary);
+    put32(file,4,fast_wave_header_bytes-8+bytes);
+    put32(file,fast_wave_data_size_offset,bytes);
 }
 void test_files() {
     Directory directory;Settings settings;settings.profile=capacity_profile(Channel::wire);settings.profile.constellation=4;
@@ -61,16 +69,40 @@ void test_files() {
     const auto no_tail=directory.path/"without-tail.wav";std::filesystem::copy_file(wave,no_tail);
     const auto old_size=std::filesystem::file_size(no_tail);
     const auto removed=end_silence_samples(settings.profile)*2;
-    check(old_size>removed+44,"tail fixture size");const auto new_size=old_size-removed;
-    std::filesystem::resize_file(no_tail,new_size);
-    {std::fstream file(no_tail,std::ios::in|std::ios::out|std::ios::binary);put32(file,4,static_cast<std::uint32_t>(new_size-8));put32(file,40,static_cast<std::uint32_t>(new_size-44));}
+    check(old_size>removed+fast_wave_header_bytes,"tail fixture size");
+    retain_pcm_bytes(no_tail,static_cast<std::uint32_t>(old_size-removed-fast_wave_header_bytes));
     const auto pending=receive_wave(settings,no_tail);check(!pending.physical_complete && !pending.complete && !pending.file,"EOF without six-second absence cannot release file");
 
     const auto malformed=directory.path/"malformed.wav";write(malformed,Bytes{1,2,3});
     rejects([&]{receive_wave(settings,malformed);},"short local WAV rejected");
     std::filesystem::copy_file(wave,malformed,std::filesystem::copy_options::overwrite_existing);
-    {std::fstream file(malformed,std::ios::in|std::ios::out|std::ios::binary);put32(file,40,0xfffffff0U);}
+    {std::fstream file(malformed,std::ios::in|std::ios::out|std::ios::binary);put32(file,fast_wave_data_size_offset,0xfffffff0U);}
     rejects([&]{receive_wave(settings,malformed);},"oversized local WAV chunk rejected before allocation");
+    std::filesystem::copy_file(wave,malformed,std::filesystem::copy_options::overwrite_existing);
+    {std::fstream file(malformed,std::ios::in|std::ios::out|std::ios::binary);put32(file,40,9);}
+    rejects([&]{receive_wave(settings,malformed);},"WAV epoch chunk must contain exactly eight bytes");
+
+    const auto duplicate_epoch=directory.path/"duplicate-epoch.wav";
+    std::filesystem::copy_file(wave,duplicate_epoch);
+    {
+        constexpr std::array<char,16> epoch_chunk{'d','p','f','e',8};
+        std::fstream file(duplicate_epoch,std::ios::in|std::ios::out|std::ios::binary);
+        file.seekp(0,std::ios::end);file.write(epoch_chunk.data(),epoch_chunk.size());
+        put32(file,4,static_cast<std::uint32_t>(old_size+epoch_chunk.size()-8));
+    }
+    rejects([&]{receive_wave(settings,duplicate_epoch);},"duplicate WAV epoch after PCM must be rejected");
+
+    const auto wrong_epoch=directory.path/"wrong-epoch.wav";
+    std::filesystem::copy_file(wave,wrong_epoch);
+    {
+        std::fstream file(wrong_epoch,std::ios::in|std::ios::out|std::ios::binary);
+        file.seekg(44);
+        const auto changed=static_cast<char>(file.get()^1);
+        file.seekp(44);file.put(changed);
+    }
+    const auto wrong_epoch_rx=receive_wave(settings,wrong_epoch);
+    check(!wrong_epoch_rx.physical_complete&&!wrong_epoch_rx.complete&&!wrong_epoch_rx.file,
+          "a different epoch hint cannot make the captured waveform complete");
 
     const auto large=directory.path/"large.bin",quota_wave=directory.path/"quota.wav";write(large,Bytes(65537,9));
     auto limited=settings;limited.quota_bytes=65536;
@@ -165,7 +197,7 @@ void dense_s16_file() {
     transmit_wave(settings,source,wave);
     const auto received=receive_wave(settings,wave);
     check(received.complete&&received.physical_complete&&received.file,
-          "256-APSK must survive the production 16-bit PCM path");
+          "256-QAM must survive the production 16-bit PCM path");
     const auto destination=directory.path/"dense-received.bin";
     received.file->save(destination);
     std::ifstream input(destination,std::ios::binary);
@@ -177,27 +209,26 @@ void acoustic_wave_tail() {
     Directory directory;
     const Bytes content{0,255,0x80,42,0,0};
     const auto source=directory.path/"acoustic-source.bin";write(source,content);
-    for(const auto [fft,prefix]:{std::pair{16384U,4096U},std::pair{32768U,32768U}}) {
+    for(const auto [fft,memory]:{std::pair{16384U,4096U},std::pair{32768U,32768U}}) {
         Settings settings;settings.profile=capacity_profile(Channel::acoustic);
         settings.key=fast_test::key(Bytes(32,4));
-        settings.profile.ofdm_fft_size=fft;settings.profile.ofdm_prefix_samples=prefix;
+        settings.profile.ofdm_fft_size=fft;settings.profile.ofdm_receiver_memory_samples=memory;
         settings.profile.constellation=64;settings.profile.interleave_depth=1;
         const auto wave=directory.path/(std::to_string(fft)+".wav");
         const auto prepared=prepare_xz_attachment(byte_source(content),attachment::filename_from_path(source));
         const auto estimate=estimate_transmission(settings.profile,true,prepared.encoded.size());
         transmit_wave(settings,source,wave);
-        check(std::filesystem::file_size(wave)==44+2*estimate.samples,"OFDM WAV duration differs from exact estimate");
+        check(std::filesystem::file_size(wave)==fast_wave_header_bytes+2*estimate.samples,"OFDM WAV duration differs from exact estimate");
         const auto received=receive_wave(settings,wave);
         check(received.complete&&received.physical_complete&&received.file&&
             Bytes(received.file->bytes().begin(),received.file->bytes().end())==content,
             "OFDM WAV tail does not cover complete physical absence blocks");
         if(fft==16384) {
-            const auto shortened=directory.path/"old-fixed-tail.wav";
+            const auto shortened=directory.path/"five-second-tail.wav";
             std::filesystem::copy_file(wave,shortened);
-            const auto old_tail=static_cast<std::uint64_t>(settings.profile.sample_rate)*25/4;
-            const auto size=std::filesystem::file_size(shortened)-2*(end_silence_samples(settings.profile)-old_tail);
-            std::filesystem::resize_file(shortened,size);
-            {std::fstream file(shortened,std::ios::in|std::ios::out|std::ios::binary);put32(file,4,static_cast<std::uint32_t>(size-8));put32(file,40,static_cast<std::uint32_t>(size-44));}
+            const auto short_tail=static_cast<std::uint64_t>(settings.profile.sample_rate)*5;
+            const auto bytes=2*(estimate.samples-end_silence_samples(settings.profile)+short_tail);
+            retain_pcm_bytes(shortened,static_cast<std::uint32_t>(bytes));
             const auto pending=receive_wave(settings,shortened);
             check(!pending.physical_complete&&!pending.complete&&!pending.file,
                 "OFDM EOF or fractional absent block fabricated physical completion");
@@ -210,11 +241,7 @@ void short_ssb_wave_eof() {
     const auto wave=directory.path/"short-ssb.wav";
     transmit_text_wave(settings,"WAV prefix",wave);
     constexpr std::uint32_t pcm_bytes=2048;
-    std::filesystem::resize_file(wave,44+pcm_bytes);
-    {
-        std::fstream file(wave,std::ios::in|std::ios::out|std::ios::binary);
-        put32(file,4,36+pcm_bytes);put32(file,40,pcm_bytes);
-    }
+    retain_pcm_bytes(wave,pcm_bytes);
     const auto pending=receive_wave(settings,wave);
     check(pending.receiver_backend=="standard-ssb" && !pending.physical_complete &&
           !pending.physical_completion_input_tick && !pending.complete && !pending.file,

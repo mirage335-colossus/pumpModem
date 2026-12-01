@@ -75,6 +75,7 @@ public:
     bool observe(SsbAcquisitionView,SsbCenterRange,SsbPublicPresence,
                  std::optional<double> calibrated_power_ceiling={});
     void interrupt() noexcept { if(!completion_)reset(); }
+    void restart() noexcept { completion_.reset();reset(); }
     std::optional<SsbCenterRange> observed_run() const noexcept;
     std::uint64_t elapsed_input_ticks() const noexcept;
     std::optional<std::uint64_t> completion_tick() const noexcept { return completion_; }

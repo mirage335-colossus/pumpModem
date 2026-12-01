@@ -16,7 +16,12 @@
 #include <vector>
 using namespace datapump;
 using namespace datapump::fast;
+constexpr std::uint64_t fixture_epoch=0x5a551e05U;
+constexpr std::array<std::uint8_t,16> fixture_nonce{19,27};
 void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
+Receiver fixture_receiver(Profile profile,IntervalSink sink,SymbolObserver input={},const std::optional<Crypto>& key={}) {
+    return Receiver(profile,std::move(sink),{},std::move(input),{},ReceiverInputModel::unknown,{key,fixture_epoch});
+}
 Profile config() {
     auto p=capacity_profile();p.channel=Channel::acoustic;p.acoustic_ofdm=true;
     p.constellation=16;p.code_rate=CodeRate::three_quarters;p.interleave_depth=1;p.amplitude=.2;
@@ -48,17 +53,17 @@ std::complex<double> qam(unsigned order,unsigned label) {
     return {(2.*i+1-side)/scale,(2.*q+1-side)/scale};
 }
 void training_is_in_constellation(unsigned order) {
-    auto p=config();p.constellation=order;p.ofdm_fft_size=2048;p.ofdm_prefix_samples=256;
-    const auto n=p.ofdm_fft_size,length=n+p.ofdm_prefix_samples;
-    std::vector<float> block(length);
+    auto p=config();p.constellation=order;p.ofdm_fft_size=2048;p.ofdm_receiver_memory_samples=256;
+    const auto n=p.ofdm_fft_size;
+    std::vector<float> block(n);
     std::size_t intervals=0;
     Transmitter tx(p,[&](std::span<std::uint8_t> bits) {
         if(intervals++>=cycle_intervals(p))return false;
         std::fill(bits.begin(),bits.end(),0);return true;
-    });
-    require(tx.read(block)==length,"OFDM training block was incomplete");
+    },{},{std::nullopt,fixture_epoch,{},fixture_nonce});
+    require(tx.read(block)==n,"OFDM training block was incomplete");
     std::vector<std::complex<double>> spectrum(n);
-    for(std::size_t i=0;i<n;++i)spectrum[i]=block[p.ofdm_prefix_samples+i];
+    for(std::size_t i=0;i<n;++i)spectrum[i]=block[i];
     fft(spectrum);
     const auto first=static_cast<std::size_t>(std::ceil(p.ofdm_low_hz*n/p.sample_rate));
     const auto last=static_cast<std::size_t>(std::floor(p.ofdm_high_hz*n/p.sample_rate));
@@ -70,14 +75,15 @@ void training_is_in_constellation(unsigned order) {
         require(nearest<1e-5,"OFDM training or marker bin is outside the configured DATA constellation");
     }
 }
-std::vector<float> transmit(Profile p,const std::vector<Bytes>& bits) {
+std::vector<float> transmit(Profile p,const std::vector<Bytes>& bits,const std::optional<Crypto>& key={}) {
     std::size_t index=0,calls=0;Transmitter tx(p,[&](std::span<std::uint8_t> out){
         ++calls;
         if(index==bits.size())return false;std::copy(bits[index].begin(),bits[index].end(),out.begin());++index;return true;
-    });
+    },{},{key,fixture_epoch,{},fixture_nonce});
     std::vector<float> pcm;std::array<float,977> chunk{};
     for(;;){auto n=tx.read(chunk);if(!n)break;pcm.insert(pcm.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(n));}
     const auto calls_at_end=calls;
+    require(calls_at_end==bits.size()+1,"OFDM polled its source again after transmitting the terminal");
     require(tx.finished()&&!tx.read(chunk)&&!tx.read(chunk)&&calls==calls_at_end,"OFDM source revived after transmitter completion");
     require(pcm.size()==transmission_samples(p,bits.size()),"OFDM exact sample estimate");return pcm;
 }
@@ -122,7 +128,7 @@ void raw_case(double noise=0,double ppm=0,Profile p=config()) {
     std::normal_distribution<float> gaussian(0,static_cast<float>(noise));
     for(auto& sample:pcm)sample+=gaussian(rng);
     pcm=resample(pcm,ppm);
-    std::vector<Bytes> received;Receiver rx(p,[&](std::span<const float> llr){Bytes out;for(auto v:llr)out.push_back(v>0);received.push_back(std::move(out));});
+    std::vector<Bytes> received;auto rx=fixture_receiver(p,[&](std::span<const float> llr){Bytes out;for(auto v:llr)out.push_back(v>0);received.push_back(std::move(out));});
     for(std::size_t i=0;i<pcm.size();i+=1201)rx.push(std::span(pcm).subspan(i,std::min<std::size_t>(1201,pcm.size()-i)));
     std::size_t errors=0;for(std::size_t i=0;i<std::min(input.size(),received.size());++i)for(std::size_t j=0;j<physical_interval_bits;++j)errors+=input[i][j]!=received[i][j];
     std::cout<<"OFDM raw spread=none noise="<<noise<<" ppm="<<ppm<<" acquired="<<rx.progress().acquired<<" intervals="<<received.size()<<" errors="<<errors<<" clock="<<rx.progress().clock_error_ppm<<" EVM="<<rx.progress().evm<<'\n';
@@ -137,10 +143,11 @@ void coded_and_absence() {
     auto pcm=transmit(p,bits);
     const auto peak=std::abs(*std::max_element(pcm.begin(),pcm.end(),[](auto a,auto b){return std::abs(a)<std::abs(b);}));
     require(peak<.35,"OFDM cycle padding causes coherent clipping peak");
-    StreamDecoder decoder(p,std::nullopt);Receiver rx(p,[&](std::span<const float> v){decoder.push_interval(v);});
+    StreamDecoder decoder(p,std::nullopt);auto rx=fixture_receiver(p,[&](std::span<const float> v){decoder.push_interval(v);});
     rx.push(pcm);rx.push(std::vector<float>(48000*5));
     require(!rx.progress().physical_complete,"OFDM completed before six seconds of whole absent blocks");
-    rx.push(std::vector<float>(48000*2));require(rx.progress().physical_complete,"OFDM missing physical completion");
+    rx.push(std::vector<float>(end_silence_samples(p)-48000*5));
+    require(rx.progress().physical_complete,"OFDM missing physical completion");
     decoder.finish(rx.progress().physical_complete);
     require(decoder.snapshot().complete,"OFDM full coded recovery");
     require(std::equal(source.begin(),source.end(),decoder.result()->bytes().begin(),decoder.result()->bytes().end()),"OFDM source mismatch");
@@ -153,7 +160,7 @@ void coded_and_absence() {
     bool invalid_rejected=false;
     try{const std::array<float,1> invalid{std::numeric_limits<float>::quiet_NaN()};rx.push(invalid);}catch(const std::exception&){invalid_rejected=true;}
     require(invalid_rejected,"OFDM post-completion input bypassed finiteness validation");
-    Receiver truncated(p,[](std::span<const float>){});truncated.push(pcm);truncated.finish();
+    auto truncated=fixture_receiver(p,[](std::span<const float>){});truncated.push(pcm);truncated.finish();
     require(!truncated.progress().physical_complete,"OFDM EOF fabricated absence");
     std::cout<<"OFDM codec64QAM peak="<<peak<<" exact bytes="<<source.size()<<'\n';
 }
@@ -163,7 +170,7 @@ void flat_gain_and_noisy_refresh() {
     for(auto& byte:source)byte=static_cast<std::uint8_t>(rng());
     StreamEncoder encoder(p,std::nullopt,byte_source(source));std::vector<Bytes> bits;
     for(;;) {Bytes interval(physical_interval_bits);if(!encoder.next_interval(interval))break;bits.push_back(std::move(interval));}
-    auto signal=transmit(p,bits);const auto block=p.ofdm_fft_size+p.ofdm_prefix_samples;
+    auto signal=transmit(p,bits);const auto block=p.ofdm_fft_size;
     const auto cycle=transmission_samples(p,cycle_intervals(p))/block-preamble_symbols(p)-1;
     const auto refresh_start=(preamble_symbols(p)+cycle)*block;
     std::vector<float> pcm(1371,0);pcm.insert(pcm.end(),signal.begin(),signal.end());
@@ -175,7 +182,7 @@ void flat_gain_and_noisy_refresh() {
         pcm[i]=static_cast<float>(pcm[i]*(1+.08*std::sin(double(i)/48000*.7)));
         if(i>=1371+refresh_start&&i<1371+refresh_start+block)pcm[i]+=noise(rng);
     }
-    StreamDecoder decoder(p,std::nullopt);Receiver receiver(p,[&](std::span<const float> soft){decoder.push_interval(soft);});
+    StreamDecoder decoder(p,std::nullopt);auto receiver=fixture_receiver(p,[&](std::span<const float> soft){decoder.push_interval(soft);});
     for(std::size_t i=0;i<pcm.size();i+=1201)receiver.push(std::span(pcm).subspan(i,std::min<std::size_t>(1201,pcm.size()-i)));
     decoder.finish(receiver.progress().physical_complete);
     require(decoder.snapshot().complete&&decoder.result()&&
@@ -187,8 +194,8 @@ void startup_gain_and_capture_offsets() {
     std::vector<Bytes> bits(cycle_intervals(p),Bytes(physical_interval_bits));
     for(auto& interval:bits)for(auto& bit:interval)bit=static_cast<std::uint8_t>(rng()&1);
     const auto original=transmit(p,bits);
-    const auto block=p.ofdm_fft_size+p.ofdm_prefix_samples;
-    for(const auto [gain,cut]:std::array<std::pair<double,std::size_t>,3>{{{3.,0},{.25,0},{1.,p.ofdm_prefix_samples}}}) {
+    const auto block=p.ofdm_fft_size;
+    for(const auto [gain,cut]:std::array<std::pair<double,std::size_t>,3>{{{3.,0},{.25,0},{1.,p.ofdm_receiver_memory_samples}}}) {
         auto pcm=original;
         // An input AGC settling during training must not invalidate the final
         // independent marker. Every transmitted sample remains unclipped.
@@ -200,7 +207,7 @@ void startup_gain_and_capture_offsets() {
         if(!cut)pcm.insert(pcm.begin(),1371,0);
         pcm.resize(pcm.size()+48000*8);
         std::size_t delivered=0,wrong=0;
-        Receiver receiver(p,[&](std::span<const float> soft) {
+        auto receiver=fixture_receiver(p,[&](std::span<const float> soft) {
             require(delivered<bits.size(),"OFDM startup produced spurious intervals");
             for(std::size_t i=0;i<soft.size();++i)wrong+=(soft[i]>0)!=bool(bits[delivered][i]);
             ++delivered;
@@ -208,7 +215,7 @@ void startup_gain_and_capture_offsets() {
         for(std::size_t i=0;i<pcm.size();i+=1201)
             receiver.push(std::span(pcm).subspan(i,std::min<std::size_t>(1201,pcm.size()-i)));
         require(receiver.progress().acquired&&receiver.progress().physical_complete&&
-            delivered==bits.size()&&!wrong,"OFDM startup gain/capture-prefix recovery");
+            delivered==bits.size()&&!wrong,"OFDM startup gain/late capture recovery");
     }
 }
 void noisy_startup_gain_without_spread() {
@@ -223,7 +230,7 @@ void noisy_startup_gain_without_spread() {
         if(!encoder.next_interval(interval))break;
         bits.push_back(std::move(interval));
     }
-    auto signal=transmit(p,bits);const auto block=p.ofdm_fft_size+p.ofdm_prefix_samples;
+    auto signal=transmit(p,bits,crypto);const auto block=p.ofdm_fft_size;
     for(std::size_t i=0;i<signal.size();++i) {
         const auto fraction=std::clamp((double(i)/block-2.)/12.,0.,1.);
         signal[i]*=static_cast<float>(.2+.8*fraction);
@@ -235,7 +242,7 @@ void noisy_startup_gain_without_spread() {
     // normalized channel estimates than the later settled blocks.
     for(auto& sample:pcm)sample+=gaussian(noise_rng);
     StreamDecoder decoder(p,crypto);
-    Receiver receiver(p,[&](std::span<const float> soft){decoder.push_interval(soft);});
+    auto receiver=fixture_receiver(p,[&](std::span<const float> soft){decoder.push_interval(soft);},{},crypto);
     for(std::size_t i=0;i<pcm.size();i+=1201)
         receiver.push(std::span(pcm).subspan(i,std::min<std::size_t>(1201,pcm.size()-i)));
     decoder.finish(receiver.progress().physical_complete);
@@ -246,8 +253,9 @@ void noisy_startup_gain_without_spread() {
 }
 void bad_training() {
     auto p=config();std::vector<Bytes> bits(cycle_intervals(p),Bytes(physical_interval_bits,1));auto pcm=transmit(p,bits);
-    pcm.resize(2*(p.ofdm_fft_size+p.ofdm_prefix_samples));pcm.insert(pcm.begin(),1371,0);pcm.resize(pcm.size()+48000*8,0);
-    std::size_t delivered=0,input_points=0;Receiver rx(p,[&](std::span<const float>){++delivered;},{},[&](std::complex<float>){++input_points;});rx.push(pcm);
+    pcm.resize(2*p.ofdm_fft_size);pcm.insert(pcm.begin(),1371,0);pcm.resize(pcm.size()+48000*8,0);
+    std::size_t delivered=0,input_points=0;
+    auto rx=fixture_receiver(p,[&](std::span<const float>){++delivered;},[&](std::complex<float>){++input_points;});rx.push(pcm);
     require(!rx.progress().acquired&&!delivered,"OFDM rejected held-out marker admitted a stream");
     require(datapump::testing::benchmark_below(rx.workspace_bytes(),std::size_t{8*1024*1024},"test_fast_acoustic.rx_workspace_bytes","workspace_bytes"),"OFDM failed acquisition retained unbounded PCM");
     std::vector<float> noise(48000*12);std::mt19937 rng(378);std::normal_distribution<float> normal(0,.1F);
@@ -260,12 +268,12 @@ void missing_block() {
     auto p=config();std::mt19937 rng(3882);
     std::vector<Bytes> bits(cycle_intervals(p),Bytes(physical_interval_bits));
     for(auto& interval:bits)for(auto& bit:interval)bit=static_cast<std::uint8_t>(rng()&1);
-    auto pcm=transmit(p,bits);const auto length=p.ofdm_fft_size+p.ofdm_prefix_samples;
+    auto pcm=transmit(p,bits);const auto length=p.ofdm_fft_size;
     const auto missing=preamble_symbols(p)+2;
     std::fill(pcm.begin()+static_cast<std::ptrdiff_t>(missing*length),pcm.begin()+static_cast<std::ptrdiff_t>((missing+1)*length),0);
     pcm.resize(pcm.size()+48000*8,0);
     std::size_t intervals=0,erased=0,wrong=0;
-    Receiver rx(p,[&](std::span<const float> soft){
+    auto rx=fixture_receiver(p,[&](std::span<const float> soft){
         require(intervals<bits.size(),"OFDM missing block created phantom intervals");
         for(std::size_t i=0;i<soft.size();++i){erased+=soft[i]==0;if(soft[i]!=0)wrong+=(soft[i]>0)!=bool(bits[intervals][i]);}
         ++intervals;
@@ -281,7 +289,7 @@ int main(){try{
     coded_and_absence();flat_gain_and_noisy_refresh();startup_gain_and_capture_offsets();
     noisy_startup_gain_without_spread();bad_training();missing_block();
     auto short_marker=config();short_marker.channel=Channel::acoustic_short;short_marker.ofdm_fft_size=2048;
-    short_marker.ofdm_prefix_samples=256;short_marker.ofdm_training_blocks=6;short_marker.ldpc_frame_bits=16200;
+    short_marker.ofdm_receiver_memory_samples=256;short_marker.ofdm_training_blocks=6;short_marker.ldpc_frame_bits=16200;
     short_marker.interleave_depth=1;short_marker.frame_marker=FrameMarker::unique;
     raw_case(0,0,short_marker);
     auto sparse=config();sparse.ofdm_fft_size=16384;sparse.ofdm_pilot_stride=16;sparse.constellation=64;

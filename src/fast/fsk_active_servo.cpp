@@ -171,55 +171,62 @@ std::optional<CausalGrid> causal_grid(const detail::FskTimingInterval& start,
     return CausalGrid{static_cast<std::uint64_t>(early),memory};
 }
 
-PilotServo::PilotServo(unsigned tone_count) {
+PilotServo::PilotServo(unsigned tone_count):tone_count_(tone_count) {
     static_assert(maximum_word_memory==maximum_data_memory);
     if(!supported_tone_count(tone_count))throw std::invalid_argument("unsupported active FSK servo tone count");
-    const auto word=public_word_for(tone_count);
-    for(unsigned i=0;i<banks_.size();++i)banks_[i]=make_geometry(word,i+1,word_holdouts,tone_count);
 }
 
-bool PilotServo::positive_word(AnalysisSupport observed,CausalGrid grid,double pilot_slot_l2) const {
-    if(grid.memory<1||grid.memory>banks_.size()||grid.first_tick<observed.first_tick||
-       !(pilot_slot_l2>=0.)||!std::isfinite(pilot_slot_l2))return false;
-    const auto offset=grid.first_tick-observed.first_tick;
-    if(offset>observed.samples.size()||word_ticks>observed.samples.size()-offset)return false;
-    return checked_word(banks_[grid.memory-1],observed.samples.subspan(offset,word_ticks),pilot_slot_l2).consistent;
+std::optional<WordGeometry> PilotServo::geometry(std::span<const unsigned> word,unsigned memory) const {
+    if(memory<1||memory>maximum_data_memory)return {};
+    try {
+        return make_geometry(word,memory,word_holdouts,tone_count_);
+    } catch(const std::invalid_argument&) {
+        return {};
+    }
 }
 
-bool PilotServo::observed_word(AnalysisSupport observed,CausalGrid grid) const {
-    if(grid.memory<1||grid.memory>banks_.size()||grid.first_tick<observed.first_tick)return false;
+bool PilotServo::positive_word(AnalysisSupport observed,CausalGrid grid,double pilot_slot_l2,
+        std::span<const unsigned> word) const {
+    if(grid.first_tick<observed.first_tick||!(pilot_slot_l2>=0.)||!std::isfinite(pilot_slot_l2))return false;
     const auto offset=grid.first_tick-observed.first_tick;
     if(offset>observed.samples.size()||word_ticks>observed.samples.size()-offset)return false;
-    const auto& geometry=banks_[grid.memory-1];
-    const auto word=observed.samples.subspan(offset,word_ticks);
-    if(geometry.tone_count==2)return measured_binary_word(geometry,word);
-    return checked_word(geometry,word,std::nullopt).consistent;
+    const auto fitted=geometry(word,grid.memory);
+    return fitted&&checked_word(*fitted,observed.samples.subspan(offset,word_ticks),pilot_slot_l2).consistent;
+}
+
+bool PilotServo::observed_word(AnalysisSupport observed,CausalGrid grid,std::span<const unsigned> word) const {
+    if(grid.first_tick<observed.first_tick)return false;
+    const auto offset=grid.first_tick-observed.first_tick;
+    if(offset>observed.samples.size()||word_ticks>observed.samples.size()-offset)return false;
+    const auto fitted=geometry(word,grid.memory);
+    return fitted&&checked_word(*fitted,observed.samples.subspan(offset,word_ticks),{}).consistent;
 }
 
 ServoDecision PilotServo::score(AnalysisSupport observed,CausalGrid grid,ServoAllowance allowance,
-    std::stop_token stop) const {
-    if(stop.stop_requested()||grid.memory<1||grid.memory>banks_.size()||!valid(allowance)||
-       grid.first_tick<observed.first_tick)return {};
+        std::stop_token stop,std::span<const unsigned> first_word,std::span<const unsigned> following_word) const {
+    if(stop.stop_requested()||!valid(allowance)||grid.first_tick<observed.first_tick)return {};
     const auto offset=grid.first_tick-observed.first_tick;
     if(offset>observed.samples.size()||required_ticks>observed.samples.size()-offset)return {};
     const auto pulse=observed.samples.subspan(offset,required_ticks);
-    const auto& geometry=banks_[grid.memory-1];
+    const auto leading=geometry(first_word,grid.memory);
+    const auto following_geometry=geometry(following_word,grid.memory);
+    if(!leading||!following_geometry)return {};
     std::optional<double> declared;
     if(!allowance.measured_soft_weights)declared.emplace(allowance.pilot_slot_l2);
-    const auto first=checked_word(geometry,pulse.first(word_ticks),declared);
+    const auto first=checked_word(*leading,pulse.first(word_ticks),declared);
     if(stop.stop_requested())return {};
-    const auto second=checked_word(geometry,pulse.last(word_ticks),declared);
+    const auto second=checked_word(*following_geometry,pulse.last(word_ticks),declared);
     ServoDecision result{first.consistent,second.consistent,{}};
     if(!first.consistent||!second.consistent||stop.stop_requested())return result;
 
     std::array<std::uint8_t,maximum_data_memory> preceding{},following{};
     std::array<double,maximum_data_symbols+maximum_data_memory> fractions{},error{},soft_scales{};
-    const auto pilot_center=(geometry.memory+public_slots-word_holdouts)*.5;
+    const auto pilot_center=(grid.memory+public_slots-word_holdouts)*.5;
     const auto count=maximum_data_symbols+grid.memory;
     double relative_error=0.;
     for(unsigned i=0;i<grid.memory;++i) {
-        preceding[i]=static_cast<std::uint8_t>(geometry.tones[public_slots-grid.memory+i]);
-        following[i]=static_cast<std::uint8_t>(geometry.tones[i]);
+        preceding[i]=static_cast<std::uint8_t>(leading->tones[public_slots-grid.memory+i]);
+        following[i]=static_cast<std::uint8_t>(following_geometry->tones[i]);
     }
     for(std::size_t i=0;i<count;++i) {
         const auto fraction=fractions[i]=(public_slots+i+.5-pilot_center)/(public_slots+maximum_data_symbols);
@@ -243,7 +250,7 @@ ServoDecision PilotServo::score(AnalysisSupport observed,CausalGrid grid,ServoAl
         std::span(preceding).first(grid.memory),grid.memory,0.,std::span(error).first(count),
         std::span(following).first(grid.memory),second.fit.templates,std::span(fractions).first(count),relative_error,
         allowance.measured_soft_weights?std::span(soft_scales).first(count):std::span<const double>{},
-        geometry.tone_count};
+        tone_count_};
     result.data=decode_data(std::span(&model,1),required_multiple,stop,allowance.evidence);
     if(allowance.measured_soft_weights) {
         result.data.bits.fill(0);

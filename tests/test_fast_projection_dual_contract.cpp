@@ -24,7 +24,7 @@ void paired(std::size_t taps,double ridge,bool duplicate) {
     std::vector<C> samples(10000);
     const SsbAcquisitionView view{frontend.radius(),frontend.decimation,samples};
     constexpr std::size_t first=1024,last=1040;
-    const SingleCarrierSchedule schedule(profile);
+    const SingleCarrierSchedule schedule(profile,WaveformContext(profile,{},0));
     const auto basis=make_basis(geometry,grid,view,geometry.range(grid,first,last),{});
     require(bool(basis),"Native pulse basis was unavailable");
     const auto labels=make_labels(*basis,[&](std::size_t k)->std::optional<C> {

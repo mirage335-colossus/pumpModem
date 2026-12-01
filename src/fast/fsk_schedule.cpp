@@ -5,8 +5,6 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
-#include <tuple>
-#include <type_traits>
 
 namespace datapump::fast::fsk {
 namespace {
@@ -22,77 +20,42 @@ std::size_t checked_product(std::size_t a,std::size_t b) {
     return a*b;
 }
 
-using RunOrder=std::array<unsigned,4>;
-RunOrder reference_order(unsigned tones,detail::FskReference domain,const RunOrder* excluded=nullptr) {
-    const auto& bytes=detail::fsk_reference(domain);
-    std::size_t at=0;
-    do {
-        RunOrder order{0,1,2,3};
-        for(auto remaining=tones;remaining>1;--remaining) {
-            // Reject the final incomplete residue class for exact uniformity
-            // over the finite legal alphabet.
-            const auto limit=256U-256U%remaining;
-            unsigned choice;
-            do {
-                if(at==bytes.size())throw Error("Fast FSK reference exhausted its public AES budget");
-                choice=bytes[at++];
-            } while(choice>=limit);
-            std::swap(order[remaining-1],order[choice%remaining]);
-        }
-        if(!excluded||order!=*excluded)return order;
-    } while(at<bytes.size());
-    throw Error("Fast FSK cannot distinguish its opening and terminal reference");
 }
 
-struct ToneRunReferences {
-    RunOrder startup,terminal;
-    explicit ToneRunReferences(unsigned tones)
-        :startup(reference_order(tones,detail::FskReference::startup)),
-         terminal(reference_order(tones,detail::FskReference::terminal,&startup)) {}
-};
-
-const ToneRunReferences& tone_runs(unsigned tones) {
-    if(tones==2) {
-        static const ToneRunReferences binary{2};
-        return binary;
-    }
-    if(tones==4) {
-        static const ToneRunReferences quaternary{4};
-        return quaternary;
-    }
-    throw Error("Fast FSK reference requires a supported tone plan");
-}
+std::array<unsigned,active_opening_symbols> active_opening_word(const detail::WaveformContext& waveform,
+        unsigned tones) {
+    std::array<unsigned,active_opening_symbols> word{};
+    for(std::size_t i=0;i<word.size();++i)
+        word[i]=label_to_tone(waveform.label(detail::WaveformDomain::opening,0,active_settling_symbols+i,
+            active::tone_bits(tones)));
+    return word;
 }
 
-unsigned active_startup_tone(unsigned run,unsigned tones) {return tone_runs(tones).startup[run%tones];}
-unsigned active_terminal_tone(unsigned run,unsigned tones) {return tone_runs(tones).terminal[run%tones];}
-
-const std::array<unsigned,active_opening_symbols>& active_opening_word(unsigned tones) {
-    const auto opening=[](detail::FskReference domain,std::size_t offset,unsigned shift) {
-        const auto& bytes=detail::fsk_reference(domain);
-        std::array<unsigned,active_opening_symbols> word{};
-        for(std::size_t i=0;i<word.size();++i)word[i]=bytes[offset+i]>>shift;
-        return word;
-    };
-    // Both words meet the shifted-distance contract next to the actual
-    // AES-selected recurring pilot without changing the acquisition length.
-    if(tones==2) {
-        static const auto word=opening(detail::FskReference::opening_binary,2,7);
-        return word;
-    }
-    if(tones==4) {
-        static const auto word=opening(detail::FskReference::opening_four,288,6);
-        return word;
-    }
-    throw Error("Fast FSK opening requires a supported tone plan");
+std::array<unsigned,active::pilot_word_size> active_pilot_word(const detail::WaveformContext& waveform,
+        std::uint64_t group,unsigned tones) {
+    std::array<unsigned,active::pilot_word_size> word{};
+    for(std::size_t i=0;i<word.size();++i)
+        word[i]=label_to_tone(waveform.label(detail::WaveformDomain::timing,group,i,active::tone_bits(tones)));
+    return word;
 }
 
-unsigned active_practice_tone(std::size_t group,std::size_t slot,unsigned tones) {
-    const auto& bytes=detail::fsk_reference(detail::FskReference::practice);
-    static_assert(active_training_groups*data_per_group<=std::tuple_size_v<std::remove_cvref_t<decltype(bytes)>>);
-    if(group>=active_training_groups||slot>=data_per_group||!active::supported_tone_count(tones))
-        throw Error("Fast FSK practice tone is outside the public schedule");
-    return active::map_public_tone(bytes[group*data_per_group+slot]>>6,tones);
+std::array<unsigned,active_terminal_tone_symbols> active_terminal_word(const detail::WaveformContext& waveform,
+        std::uint64_t closing_group,unsigned tones) {
+    std::array<unsigned,active_terminal_tone_symbols> word{};
+    for(std::size_t i=0;i<word.size();++i)
+        word[i]=label_to_tone(waveform.label(detail::WaveformDomain::terminal,closing_group,i,
+            active::tone_bits(tones)));
+    return word;
+}
+
+unsigned active_training_tone(const detail::WaveformContext& waveform,std::uint64_t slot,unsigned tones) {
+    const auto within=slot%active_group_symbols;
+    const auto group=slot/active_group_symbols;
+    const auto width=active::tone_bits(tones);
+    if(within<active::pilot_word_size)
+        return label_to_tone(waveform.label(detail::WaveformDomain::timing,group,within,width));
+    return label_to_tone(waveform.label(detail::WaveformDomain::opening,0,
+        active_settling_symbols+active_opening_symbols+slot,width));
 }
 
 std::uint64_t symbol_tick(std::uint32_t sample_rate,std::uint64_t symbol) {
@@ -126,7 +89,7 @@ Schedule::Schedule(const Profile& p):
     tones_(p.fsk_tones),carrier_hz_(p.carrier_hz),spacing_hz_(p.fsk_spacing_hz) {}
 
 std::size_t Schedule::interval_symbols() const noexcept {
-    return data_symbols+groups_per_interval*active::public_word.size();
+    return data_symbols+groups_per_interval*active::pilot_word_size;
 }
 std::size_t Schedule::total_interval_symbols(std::size_t count) const {
     return checked_product(count,interval_symbols());
@@ -143,7 +106,11 @@ std::size_t Schedule::initial_settling_symbols() const noexcept {
     return active_settling_symbols;
 }
 std::size_t Schedule::startup_symbols() const noexcept {
-    return initial_settling_symbols()+preamble_symbols()+active_training_groups*active_group_symbols;
+    return initial_settling_symbols()+preamble_symbols()+(active_training_groups+nonce_groups())*active_group_symbols;
+}
+std::size_t Schedule::nonce_groups() const noexcept {
+    static_assert(detail::waveform_nonce_bits%(2*data_per_group)==0);
+    return detail::waveform_nonce_bits/(bits_per_symbol*data_per_group);
 }
 std::size_t Schedule::group_start(std::size_t group) const {
     if(group>=groups_per_interval)throw Error("Fast FSK group index is out of range");
@@ -151,43 +118,39 @@ std::size_t Schedule::group_start(std::size_t group) const {
 }
 std::size_t Schedule::group_symbols(std::size_t group) const {
     (void)group_start(group);
-    return active::public_word.size()+std::min(data_per_group,data_symbols-group*data_per_group);
+    return active::pilot_word_size+std::min(data_per_group,data_symbols-group*data_per_group);
 }
 Schedule::Position Schedule::position(std::size_t interval_ordinal,std::size_t symbol_within) const {
     // Ordinals select codec state, not a different public physical schedule.
     (void)interval_ordinal;
     if(symbol_within>=interval_symbols())throw Error("Fast FSK interval symbol is out of range");
-    const auto known=active::public_word.size();
+    const auto known=active::pilot_word_size;
     const auto group=symbol_within/active_group_symbols;
     const auto within=symbol_within%active_group_symbols;
     if(within<known)
-        return {Kind::sync,within,active::public_word_for(tones_)[within],false,false};
+        return {Kind::sync,within,0,false,false};
     const auto data_index=group*data_per_group+within-known;
     return {Kind::data,data_index,0,false,false};
 }
 Schedule::Position Schedule::preamble_position(std::size_t symbol_within) const {
     if(symbol_within>=preamble_symbols())throw Error("Fast FSK preamble symbol is out of range");
-    return {Kind::preamble,symbol_within,active_opening_word(tones_)[symbol_within],false,false};
+    return {Kind::preamble,symbol_within,0,false,false};
 }
 Schedule::Position Schedule::settling_position(std::size_t symbol_within) const {
     if(symbol_within>=initial_settling_symbols())throw Error("Fast FSK settling symbol is out of range");
     return {Kind::settling,symbol_within,0,symbol_within==0,false};
 }
 Schedule::Position Schedule::training_position(std::size_t symbol_within) const {
-    constexpr auto known=active::public_word.size();
+    constexpr auto known=active::pilot_word_size;
     constexpr auto group_size=known+data_per_group;
-    if(symbol_within>=active_training_groups*group_size)
+    if(symbol_within>=(active_training_groups+nonce_groups())*group_size)
         throw Error("Fast active FSK training symbol is out of range");
-    if(symbol_within>=active_startup_tone_first&&symbol_within<active_startup_tone_past) {
-        const auto run=static_cast<unsigned>((symbol_within-active_startup_tone_first)/active_startup_tone_slots);
-        const auto tone=active_startup_tone(run,tones_);
-        return {Kind::preamble,symbol_within,tone,false,false};
-    }
     const auto slot=symbol_within%group_size;
-    if(slot<known)return {Kind::sync,slot,active::public_word_for(tones_)[slot],false,false};
-    // Source-independent legal tones occupy the practice DATA positions.
+    if(slot<known)return {Kind::sync,slot,0,false,false};
     const auto group=symbol_within/group_size;
-    return {Kind::preamble,slot-known,active_practice_tone(group,slot-known,tones_),false,false};
+    if(group>=active_training_groups)
+        return {Kind::nonce,(group-active_training_groups)*data_per_group+slot-known,0,false,false};
+    return {Kind::preamble,slot-known,0,false,false};
 }
 double Schedule::tone_frequency(unsigned tone) const {
     if(tone>=tones_)throw Error("Fast FSK tone is out of range");
@@ -220,7 +183,7 @@ std::uint64_t transmission_samples(const Profile& p,std::size_t intervals) {
     const Schedule schedule(p);
     const auto symbols=static_cast<std::uint64_t>(schedule.total_symbols(intervals));
     if(!symbols)return 0;
-    const auto terminal=active_terminal_tone_symbols+active::public_word.size();
+    const auto terminal=active_terminal_tone_symbols+active::pilot_word_size;
     if(symbols>std::numeric_limits<std::uint64_t>::max()-terminal)
         throw Error("Fast FSK terminal symbol count overflow");
     return symbol_tick(p.sample_rate,symbols+terminal);

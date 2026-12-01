@@ -47,6 +47,7 @@ struct StreamPilot {
     std::optional<CausalGrid> bracket_grid;
     AnalysisSupport analysis;
     NativeSupport raw;
+    const detail::WaveformContext* waveform{};
 };
 
 // Select a complete observed window of at most two pilots and their DATA.
@@ -67,6 +68,7 @@ struct PilotAssessment {
     double carrier_offset_hz{};
     // Independent local per-tone observations across the preceding DATA.
     std::optional<DataDecision> local_data;
+    bool prefer_local_data{};
 };
 
 struct StreamTerminal {
@@ -77,9 +79,12 @@ struct StreamTerminal {
     MarkerWindow terminal_start_raw;
     std::uint64_t next_pilot_group;
     NativeSupport raw;
+    AnalysisSupport analysis;
 };
 
 struct StreamHooks {
+    PositiveFskAcquisition::OpeningContexts openings;
+    std::function<void(const detail::WaveformContext&)> establish_nonce;
     // Positive acquisition at nominal 2 kHz reference tick zero.
     std::function<std::optional<detail::FskTimingInterval>(const StreamStartup&,std::stop_token)> acquire;
     std::function<PilotAssessment(const StreamPilot&,std::stop_token)> assess_pilot;

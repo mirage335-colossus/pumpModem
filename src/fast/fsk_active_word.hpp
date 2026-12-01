@@ -12,24 +12,8 @@ namespace datapump::fast::fsk::active {
 
 using Sample = std::complex<double>;
 
-// Public zero-key AES-CTR pilot windows: DPOT ordinal 72, bytes 3055..3082
-// (top two bits) for 4-FSK; DPOS ordinal 91, bytes 2304..2331 (top bit) for
-// 2-FSK. They are synchronization references, not secret material.
-inline constexpr std::array<unsigned,28> public_word{
-    0, 0, 0, 2, 2, 2, 0,
-    1, 2, 2, 1, 2, 3, 0,
-    0, 1, 1, 1, 2, 3, 3,
-    1, 3, 1, 2, 3, 3, 3,
-};
-inline constexpr std::array<unsigned,28> binary_public_word{
-    0, 0, 1, 1, 1, 0, 0,
-    1, 0, 1, 1, 0, 1, 1,
-    1, 0, 0, 0, 0, 0, 1,
-    0, 1, 1, 1, 1, 0, 0,
-};
-inline constexpr auto public_word_for(unsigned tone_count) {
-    return tone_count==2?binary_public_word:public_word;
-}
+inline constexpr std::size_t pilot_word_size=28;
+inline constexpr std::size_t maximum_fitted_word_size=48;
 inline constexpr unsigned word_holdouts = 3;
 inline constexpr unsigned maximum_word_memory = 4;
 inline constexpr double required_multiple = 4.;
@@ -37,13 +21,12 @@ inline constexpr double required_multiple = 4.;
 struct WordGeometry {
     unsigned memory{}, tone_count{};
     std::size_t rank{}, training_slots{}, holdout_slots{}, branch_count{};
-    std::array<unsigned,public_word.size()> tones{}, context{};
-    // Exact, reduced worst squared prediction factor.
-    unsigned amplification_numerator{}, amplification_denominator{};
+    std::vector<unsigned> tones,context;
     std::vector<double> amplification;
-    // Parameter-major pseudoinverse of the integer pilot design.
+    // Parameter-major left inverse of the integer pilot design, with an
+    // independently evaluated outward bound on its inverse residual.
     std::vector<long double> weights;
-    long double weight_l1_upper{};
+    long double weight_l1_upper{},weight_correction_bound{};
 };
 
 struct FittedWord {

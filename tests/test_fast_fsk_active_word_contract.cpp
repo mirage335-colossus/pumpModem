@@ -1,5 +1,4 @@
 #include "fast/fsk_active_word.hpp"
-#include "fast/sync_keystream.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +12,21 @@ using namespace datapump::fast::fsk::active;
 
 namespace {
 
+inline constexpr std::array<unsigned,28> fixture_word{
+    0, 0, 0, 2, 2, 2, 0,
+    1, 2, 2, 1, 2, 3, 0,
+    0, 1, 1, 1, 2, 3, 3,
+    1, 3, 1, 2, 3, 3, 3,
+};
+inline constexpr std::array<unsigned,28> binary_fixture_word{
+    0, 0, 1, 1, 1, 0, 0,
+    1, 0, 1, 1, 0, 1, 1,
+    1, 0, 0, 0, 0, 0, 1,
+    0, 1, 1, 1, 1, 0, 0,
+};
+inline constexpr auto fixture_word_for(unsigned tone_count) {
+    return tone_count==2?binary_fixture_word:fixture_word;
+}
 constexpr std::size_t samples=64;
 constexpr std::array<double,4> baseband{-46.875,-15.625,15.625,46.875};
 constexpr std::array<double,2> binary_baseband{-31.25,31.25};
@@ -55,12 +69,12 @@ void dense_fit(unsigned memory,unsigned tone_count) {
         std::array{10u,71u},std::array{68u,355u},std::array{27u,110u},std::array{13u,40u},
     };
     const auto& leverage=tone_count==2?binary_leverage:expected_leverage;
-    auto word=public_word_for(tone_count);
-    check(word==public_word_for(tone_count),"Transmitted active FSK pilot map changed");
+    auto word=fixture_word_for(tone_count);
     const auto geometry=make_geometry(word,memory,word_holdouts,tone_count);
-    check(geometry.amplification_numerator==leverage[memory-1][0]&&
-          geometry.amplification_denominator==leverage[memory-1][1],
-          "Active FSK exact worst-case coefficient leverage changed");
+    const auto exact=std::sqrt(static_cast<double>(leverage[memory-1][0])/leverage[memory-1][1]);
+    const auto bound=*std::ranges::max_element(geometry.amplification);
+    check(bound>=exact&&bound<exact*1.000001,
+          "Active FSK fresh-word numerical amplification did not cover the exact fixture");
 
     std::mt19937_64 rng(325075);
     std::uniform_real_distribution<> noise(-1.,1.);
@@ -109,9 +123,9 @@ void dense_fit(unsigned memory,unsigned tone_count) {
 }
 
 void four_times_disturbance() {
-    const auto geometry=make_geometry(public_word,1);
+    const auto geometry=make_geometry(fixture_word,1);
     const std::array taps{Sample(1.)};
-    const auto captured=observe(public_word,taps);
+    const auto captured=observe(fixture_word,taps);
     const auto fit=fit_word(geometry,captured,samples);
     // Independent ideal one-tone pair distance = .4*sqrt(2*64) > 4*1.1,
     // and less than 4*1.15. Both controls have the same clean training word.
@@ -128,40 +142,18 @@ void four_times_disturbance() {
           "Active FSK authorized an incompatible training observation");
 }
 
-void aes_word_reference() {
-    using datapump::fast::detail::sync_block;
-    const auto& four_bytes=sync_block(72,true);
-    std::array<unsigned,28> four{};
-    for(unsigned i=0;i<four.size();++i)four[i]=four_bytes[3055+i]>>6;
-    check(four==public_word,"Raw four-tone pilot no longer matches its DPOT AES window");
-    const auto& binary_bytes=sync_block(91,false);
-    std::array<unsigned,28> binary{};
-    for(unsigned i=0;i<binary.size();++i)binary[i]=binary_bytes[2304+i]>>7;
-    check(binary==public_word_for(2),"Raw binary pilot no longer matches its DPOS AES window");
-    for(const auto [tones,word,required]:{
-            std::tuple{4u,std::span<const unsigned>(four),20u},
-            std::tuple{2u,std::span<const unsigned>(binary),14u}}) {
-        constexpr unsigned data_per_group=16;
-        constexpr unsigned terminal_slots=48;
-        const auto width=word.size()+data_per_group;
-        unsigned minimum=static_cast<unsigned>(word.size());
-        for(unsigned phase=0;phase<width;++phase)
-            for(unsigned marker=0;marker<tones;++marker) {
-                unsigned disagreements=0;
-                for(unsigned slot=0;slot<terminal_slots;++slot) {
-                    const auto position=(phase+slot)%width;
-                    disagreements+=position<word.size()&&word[position]!=marker;
-                }
-                minimum=std::min(minimum,disagreements);
-            }
-        check(minimum>=required,"Raw AES-derived active FSK word falls below terminal-run contrast");
-    }
+void rank_deficient_word_rejected() {
+    const std::array<unsigned,pilot_word_size> constant{};
+    bool rejected=false;
+    try {(void)make_geometry(constant,1);}
+    catch(const std::invalid_argument&) {rejected=true;}
+    check(rejected,"Undifferentiated pilot supplied a causal channel estimate");
 }
 
 } // namespace
 
 int main() try {
-    aes_word_reference();
+    rank_deficient_word_rejected();
     for (const auto tone_count:{2u,4u})
         for (unsigned memory=1;memory<=maximum_word_memory;++memory) dense_fit(memory,tone_count);
     four_times_disturbance();

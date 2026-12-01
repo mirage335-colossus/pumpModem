@@ -34,15 +34,6 @@ std::optional<TrackingRange> tracked_range(const detail::FskTimingInterval& inte
         static_cast<std::uint64_t>(std::ceil(interval.hi))};
 }
 
-std::optional<CausalGrid> fit_grid(const detail::FskTimingInterval& interval,unsigned path) {
-    const auto aperture=tracked_range(interval);
-    if(!aperture)return {};
-    const auto extent=aperture->upper-aperture->lower+path;
-    const auto memory=std::max<std::uint64_t>(1,(extent+chips-1)/chips);
-    if(memory>maximum_data_memory)return {};
-    return CausalGrid{aperture->lower,static_cast<unsigned>(memory)};
-}
-
 StreamConfig receive_config(std::uint32_t rate,const Profile& profile,const ChannelAssumptions& assumptions) {
     const auto declaration=active_receiver_bounds(profile,assumptions);
     const auto clock=std::max(100.,declaration.clock_ppm);
@@ -52,7 +43,7 @@ StreamConfig receive_config(std::uint32_t rate,const Profile& profile,const Chan
         (declaration.delay_ms+local_tone_frontend_support_ms)*analysis_rate/1000.)):
         static_cast<unsigned>(maximum_room_support);
     return {{rate,1000.*support/analysis_rate,carrier,clock,profile.fsk_tones,
-             active_startup_confirmation_slots,profile.carrier_hz,local_tones},
+             active_startup_confirmation_slots,profile.carrier_hz},
         support,active_training_groups,local_tones};
 }
 
@@ -91,25 +82,25 @@ ChannelBounds active_receiver_bounds(const Profile& profile,const ChannelAssumpt
 }
 
 struct AcousticReceiver::Impl {
+    const Profile profile;
+    const WaveformSettings waveform_settings;
     const StreamConfig config;
     const std::stop_token stop;
     const long double sample_resolution;
     const StartupToneLimits startup_limits;
     IntervalSink sink;
     SymbolObserver input_observer;
-    PilotServo servo;
     std::optional<ConstellationTerminal> terminal;
     double startup_carrier_hz=0.,tracked_carrier_offset_hz=0.;
     double startup_noise=0.;
-    std::vector<Sample> startup_support,pilot_support;
     ModemProgress state;
     AcousticReceiveProgress observations;
     std::uint64_t next_raw_observation{};
     ActiveFskStream stream;
 
-    Impl(Profile profile,std::uint32_t rate,bool native_pcm,ChannelAssumptions assumptions,IntervalSink intervals,
-        SymbolObserver symbols,SymbolObserver raw,std::stop_token token)
-        :config(receive_config(rate,profile,assumptions)),stop(token),
+    Impl(Profile wire,std::uint32_t rate,bool native_pcm,ChannelAssumptions assumptions,IntervalSink intervals,
+        SymbolObserver symbols,SymbolObserver raw,std::stop_token token,WaveformSettings settings)
+        :profile(wire),waveform_settings(std::move(settings)),config(receive_config(rate,wire,assumptions)),stop(token),
          sample_resolution(native_pcm?0x1p-15L:0x1p-23L),
          startup_limits{config.maximum_path_ticks,
              assumptions.margin*std::hypot(assumptions.baseband_phase_rad_sqrt_s,
@@ -117,14 +108,22 @@ struct AcousticReceiver::Impl {
                  std::sqrt(1.L-assumptions.baseband_ppm*.5e-6L),
              sample_resolution,static_cast<long double>(audio::native_roundtrip_filter_halo_samples(profile.sample_rate,
                  fsk_public_minimum_hardware_rate,fsk_public_minimum_hardware_rate))/profile.sample_rate+
-                 audio::Resampler::source_support_seconds(profile.sample_rate,profile.sample_rate,true)+3.L/profile.sample_rate},
-         sink(std::move(intervals)),input_observer(std::move(raw)),servo(profile.fsk_tones),
+                 audio::Resampler::source_support_seconds(profile.sample_rate,profile.sample_rate,true)+3.L/profile.sample_rate,
+                 assumptions.doppler_hz>0.},
+         sink(std::move(intervals)),input_observer(std::move(raw)),
          stream(config,hooks(std::move(symbols))) {
         if(!sink)throw Error("Fast continuous-symbol FSK requires an interval sink");
     }
 
     StreamHooks hooks(SymbolObserver symbols) {
         StreamHooks result;
+        result.openings=[this] {
+            return detail::receive_waveforms(profile,waveform_settings,
+                symbol_period*(active_settling_symbols+active_opening_symbols));
+        };
+        result.establish_nonce=[this](const auto& waveform) {
+            terminal.emplace(config.acquisition,startup_limits,startup_noise,waveform,startup_carrier_hz);
+        };
         result.acquire=[this](const auto& support,std::stop_token token) {return acquire(support,token);};
         result.assess_pilot=[this](const auto& support,std::stop_token token) {return pilot(support,token);};
         result.interval=[this](auto weights) {publish(weights);};
@@ -165,45 +164,14 @@ struct AcousticReceiver::Impl {
         const auto& candidate=startup.candidate;
         const detail::FskTimingInterval interval{static_cast<long double>(candidate.public_first_min),
             static_cast<long double>(candidate.public_first_max),0};
-        const auto grid=fit_grid(interval,config.maximum_path_ticks);
-        if(!grid||token.stop_requested())return {};
-        const auto frequency=candidate.startup_carrier?candidate.startup_carrier->carrier_hz:
-            candidate.suggested_carrier_hz;
-        const AnalysisSupport observed{candidate.first_support_tick,candidate.support};
-        if(config.independent_carrier) {
-            const auto possible=tracked_range(interval);
-            const auto& limits=config.acquisition;
-            if(!possible||!propose_positive_pilot(observed,*possible,{config.maximum_path_ticks,
-                limits.carrier_half_span_hz,frequency,limits.clock_bound_ppm,0.,limits.tone_count,
-                limits.center_hz},token))return {};
-        } else {
-            const auto corrected=rotate_window(observed,grid->first_tick,public_slots*chips,frequency,startup_support);
-            if(!servo.observed_word(corrected,*grid))return {};
-        }
+        if(!candidate.waveform||token.stop_requested())return {};
+        const auto frequency=candidate.suggested_carrier_hz;
         const auto noise=confirm_startup_tones(startup,config.acquisition,startup_limits,token);
         if(!noise)return {};
         startup_carrier_hz=frequency;
         startup_noise=static_cast<double>(*noise);
-        terminal.emplace(config.acquisition,startup_limits,*noise);
         observed_timing(interval);
         return interval;
-    }
-
-    void observe_pilot(const StreamPilot& support,const detail::FskTimingInterval& timing,
-        std::stop_token token) {
-        ++observations.positive_pilots;
-        observed_timing(timing);
-        const auto& previous=support.preceding_positive;
-        if(previous&&timing.reference_tick>=group_ticks&&
-           previous->reference_tick==timing.reference_tick-group_ticks) {
-            const auto earlier=tracked_range(*previous),current=tracked_range(timing);
-            if(earlier&&current) {
-                const auto fresh=recurring_carrier_hz(support.analysis,*earlier,*current,
-                    config.acquisition.clock_bound_ppm,tracked_carrier_offset_hz,token);
-                if(fresh&&std::abs(startup_carrier_hz+*fresh)<=config.acquisition.carrier_half_span_hz)
-                    tracked_carrier_offset_hz=*fresh;
-            }
-        }
     }
 
     std::optional<DataDecision> score_local_tone_data(const StreamPilot& support,const PositivePilotProposal& pilot,
@@ -256,14 +224,15 @@ struct AcousticReceiver::Impl {
     }
 
     PilotAssessment pilot(const StreamPilot& support,std::stop_token token) {
-        if(support.group<=active_startup_last_overlapped_group)return {};
+        if(!support.waveform)return {};
         ++observations.pilot_attempts;
         const auto possible=tracked_range(support.predicted);
         if(!possible||token.stop_requested())return {};
+        const auto word=active_pilot_word(*support.waveform,support.group,config.acquisition.tone_count);
         const auto proposed=propose_positive_pilot(support.analysis,*possible,
             {config.maximum_path_ticks,config.acquisition.carrier_half_span_hz,tracked_carrier_offset_hz,
              config.acquisition.clock_bound_ppm,-startup_carrier_hz,config.acquisition.tone_count,
-             config.acquisition.center_hz},token);
+             config.acquisition.center_hz},token,word);
         const auto allowance=ServoAllowance{0.,0.,0.,DataEvidencePolicy::local_complex_gain,true};
         if(!proposed||token.stop_requested())return {};
         // Support includes the complete interval from early observable
@@ -281,20 +250,19 @@ struct AcousticReceiver::Impl {
             tracked_carrier_offset_hz=proposed->suggested_carrier_hz;
             return {positive,{},tracked_carrier_offset_hz,score_local_tone_data(support,*proposed,token)};
         }
-        const auto verifies=[&](const detail::FskTimingInterval& timing) {
-            const auto grid=fit_grid(timing,config.maximum_path_ticks);
-            if(!grid||token.stop_requested())return false;
-            const auto corrected=rotate_window(support.analysis,grid->first_tick,
-                public_word.size()*chips,tracked_carrier_offset_hz,pilot_support);
-            return servo.observed_word(corrected,*grid);
-        };
-        auto timing=positive;
-        if(!verifies(timing)) {
-            timing=support.predicted;
-            if(!verifies(timing))return {};
-        }
-        observe_pilot(support,timing,token);
-        return {timing,allowance,tracked_carrier_offset_hz,{}};
+        if(positive.lo>positive.hi)return {};
+        ++observations.positive_pilots;
+        observed_timing(positive);
+        tracked_carrier_offset_hz=refine_word_carrier(support.analysis,proposed->hint_tick,word,
+            config.acquisition.tone_count,proposed->suggested_carrier_hz,-startup_carrier_hz,
+            config.acquisition.carrier_half_span_hz);
+        // When the expected core tones already explain most of the pilot
+        // energy, fitting extra causal degrees of freedom hurts DATA through
+        // weak, unmodeled echoes and broadband noise. Keep that fit for a
+        // genuinely mixed response.
+        const bool locally_separated=proposed->tone_strength>=.80&&proposed->tone_contrast>=.94;
+        return {positive,allowance,tracked_carrier_offset_hz,score_local_tone_data(support,*proposed,token),
+            locally_separated};
     }
 
     void publish(std::span<const float> weights) {
@@ -323,8 +291,9 @@ struct AcousticReceiver::Impl {
 };
 
 AcousticReceiver::AcousticReceiver(Profile profile,std::uint32_t rate,bool native_pcm,ChannelAssumptions assumptions,
-    IntervalSink sink,SymbolObserver symbols,SymbolObserver input,std::stop_token stop)
-    :impl_(std::make_unique<Impl>(profile,rate,native_pcm,assumptions,std::move(sink),std::move(symbols),std::move(input),stop)) {}
+    IntervalSink sink,SymbolObserver symbols,SymbolObserver input,std::stop_token stop,WaveformSettings waveform)
+    :impl_(std::make_unique<Impl>(profile,rate,native_pcm,assumptions,std::move(sink),std::move(symbols),std::move(input),stop,
+        std::move(waveform))) {}
 AcousticReceiver::~AcousticReceiver()=default;
 AcousticReceiver::AcousticReceiver(AcousticReceiver&&) noexcept=default;
 AcousticReceiver& AcousticReceiver::operator=(AcousticReceiver&&) noexcept=default;
@@ -337,8 +306,7 @@ std::optional<std::uint64_t> AcousticReceiver::completion() const noexcept {retu
 std::size_t AcousticReceiver::workspace_bytes() const noexcept {
     const auto terminal=impl_->terminal?impl_->terminal->workspace_bytes():0;
     return sizeof(*this)+sizeof(Impl)+impl_->stream.workspace_bytes()+
-        startup_tone_workspace_bound(impl_->config.acquisition)+
-        (impl_->startup_support.capacity()+impl_->pilot_support.capacity())*sizeof(Sample)+terminal;
+        startup_tone_workspace_bound(impl_->config.acquisition)+terminal;
 }
 unsigned AcousticReceiver::worker_budget() const noexcept {
     return 1;

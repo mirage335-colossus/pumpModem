@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -14,11 +15,23 @@
 using namespace datapump;
 using namespace datapump::fast;
 using C=std::complex<double>;
-std::uint64_t mix(std::uint64_t x){x+=0x9e3779b97f4a7c15ULL;x=(x^(x>>30))*0xbf58476d1ce4e5b9ULL;x=(x^(x>>27))*0x94d049bb133111ebULL;return x^(x>>31);}
 C point(unsigned order,unsigned label) {
     unsigned axis=std::countr_zero(order)/2,side=1u<<axis,i=label>>axis,q=label&(side-1);
     for(unsigned shift=1;shift<axis;shift*=2){i^=i>>shift;q^=q>>shift;}
     const auto scale=std::sqrt(2.*(order-1)/3.);return {(2.*i+1-side)/scale,(2.*q+1-side)/scale};
+}
+fast::detail::WireNonce parse_nonce(std::string_view hex) {
+    fast::detail::WireNonce nonce{};
+    if(hex.size()!=2*nonce.size())throw std::runtime_error("waveform nonce must contain 32 hex digits");
+    for(std::size_t i=0;i<nonce.size();++i) {
+        const auto begin=hex.data()+2*i;
+        unsigned byte{};
+        const auto parsed=std::from_chars(begin,begin+2,byte,16);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=begin+2)
+            throw std::runtime_error("invalid waveform nonce");
+        nonce[i]=static_cast<std::uint8_t>(byte);
+    }
+    return nonce;
 }
 struct Stats {
     std::size_t symbols=0,admitted=0,bits=0,errors=0;
@@ -69,10 +82,14 @@ void save(const std::string& path,const std::map<std::size_t,Stats>& rows) {
       <<','<<std::abs(s.correlation)/s.signal<<','<<(s.bits-s.loss/std::log(2.))/s.symbols<<','<<s.clock<<','<<s.timing<<'\n';
 }
 int main(int argc,char** argv){try{
-    if(argc<4||argc>9)throw std::runtime_error("usage: acoustic_known_symbols capture.f32 tx.bits output-prefix [qam=64] [depth=4] [fft=8192] [cp=4096] [pilot-stride=8]");
-    auto p=capacity_profile();p.channel=Channel::acoustic;p.acoustic_ofdm=true;p.code_rate=CodeRate::three_quarters;p.constellation=argc>4?std::stoul(argv[4]):64;
-    p.interleave_depth=argc>5?std::stoul(argv[5]):4;p.ofdm_fft_size=argc>6?std::stoul(argv[6]):8192;p.ofdm_prefix_samples=argc>7?std::stoul(argv[7]):4096;
-    p.ofdm_pilot_stride=argc>8?std::stoul(argv[8]):8;
+    if(argc<6||argc>11)throw std::runtime_error("usage: acoustic_known_symbols capture.f32 tx.bits output-prefix waveform-epoch waveform-nonce-hex [qam=64] [depth=4] [fft=8192] [receiver-memory=4096] [pilot-stride=8]");
+    auto p=capacity_profile();p.channel=Channel::acoustic;p.acoustic_ofdm=true;p.code_rate=CodeRate::three_quarters;p.constellation=argc>6?std::stoul(argv[6]):64;
+    p.interleave_depth=argc>7?std::stoul(argv[7]):4;p.ofdm_fft_size=argc>8?std::stoul(argv[8]):8192;
+    p.ofdm_receiver_memory_samples=argc>9?std::stoul(argv[9]):4096;
+    p.ofdm_pilot_stride=argc>10?std::stoul(argv[10]):8;
+    const auto epoch=std::stoull(argv[4]);
+    const WaveformSettings waveform{std::nullopt,epoch};
+    const auto context=fast::detail::WaveformContext(p,waveform,epoch).with_nonce(parse_nonce(argv[5]));
     std::ifstream input(argv[2],std::ios::binary);if(!input)throw std::runtime_error("cannot open source bits");
     Bytes bits((std::istreambuf_iterator<char>(input)),{});
     const auto bps=std::countr_zero(p.constellation);
@@ -86,13 +103,14 @@ int main(int argc,char** argv){try{
         if(v.bit_offset>=bits.size())return;
         const auto available=std::min<std::size_t>(bps,std::min<std::uint64_t>(cycle_bits-v.bit_offset%cycle_bits,bits.size()-v.bit_offset));
         auto source=std::span(bits).subspan(v.bit_offset,available);unsigned label=0;
-        const auto fill=mix(v.bin^mix(v.block+0x66696c6cULL));
-        for(unsigned j=0;j<bps;++j)label=(label<<1)|(j<available?source[j]:((fill>>j)&1));
-        const auto expected=point(p.constellation,label);std::array<double,22> metrics{};
+        const auto mask=context.label(detail::WaveformDomain::data,v.block,v.bin,bps);
+        for(unsigned j=0;j<bps;++j)label=(label<<1)|(j<available?source[j]:0);
+        const auto expected=point(p.constellation,label^mask);std::array<double,22> metrics{};
         square_qam_soft_demodulate(p.constellation,v.value,std::span(metrics).first(bps));
         std::size_t errors=0;double loss=0;
         for(std::size_t j=0;j<available;++j) {
-            const auto llr=v.admitted?std::clamp(metrics[j]/std::max(v.variance,1e-8),-24.,24.):0.;
+            const auto sign=((mask>>(bps-1-j))&1U)?-1.:1.;
+            const auto llr=v.admitted?std::clamp(sign*metrics[j]/std::max(v.variance,1e-8),-24.,24.):0.;
             errors+=(llr>0)!=bool(source[j]);const auto x=source[j]?-llr:llr;loss+=std::max(0.,x)+std::log1p(std::exp(-std::abs(x)));
             const auto position=(v.bit_offset+j)%cycle_bits;
             // Fixed-cycle alignment bits are not LDPC coordinates. Do not let
@@ -106,7 +124,7 @@ int main(int argc,char** argv){try{
             }
         }
         for(auto* s:{&bins[v.bin],&blocks[v.block]}){s->add(v,expected,source);s->errors+=errors;s->loss+=loss;}
-    });
+    },waveform);
     std::ifstream pcm(argv[1],std::ios::binary);if(!pcm)throw std::runtime_error("cannot open capture");
     std::array<float,2400> chunk{};
     while(pcm.read(reinterpret_cast<char*>(chunk.data()),sizeof(chunk))||pcm.gcount()) {

@@ -3,6 +3,7 @@
 #include "datapump/audio.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
+#include "../src/fast/sync_keystream.hpp"
 #include <openssl/evp.h>
 #include <algorithm>
 #include <array>
@@ -55,6 +56,7 @@ struct Options {
     Profile p=capacity_profile(Channel::wire);
     std::string mode="raw",device="default",capture_save,replay,tx_bits_save,rx_symbols_save;
     std::uint64_t intervals=100,bytes=4096,seed=417;
+    std::optional<std::uint64_t> waveform_epoch;
     double pre=1,tail=8,training_gain_start=1;
     bool offline=false,stereo=false,quiet=false,require_success=false,abort_on_failure=false;
 };
@@ -119,6 +121,19 @@ int run(const Options& o) {
     }
     const auto estimated_intervals=encoder?estimate_transmission(p,false,o.bytes).intervals:o.intervals;
     const double estimated_signal=double(transmission_samples(p,estimated_intervals))/p.sample_rate;
+    WaveformSettings waveform{std::nullopt,o.waveform_epoch};
+    std::string waveform_nonce;
+    if(o.replay.empty()) {
+        auto nonce=fast::detail::WireNonce{};
+        if(o.offline)for(std::size_t i=0;i<nonce.size();++i)
+            nonce[i]=fixture(i,o.seed^0xf20d0ac97de6aac7ULL);
+        else nonce=fast::detail::new_waveform_nonce();
+        waveform.nonce=nonce;
+        for(auto byte:nonce) {
+            waveform_nonce+="0123456789abcdef"[byte>>4];
+            waveform_nonce+="0123456789abcdef"[byte&15];
+        }
+    }
     std::uint64_t tx_intervals=0,rx_intervals=0,wrong=0,erasures=0,compared=0,exact_intervals=0;
     std::uint64_t aligned_wrong=0,aligned_erased=0,aligned_compared=0,unalignable=0;
     std::map<long long,std::uint64_t> alignment_offsets;
@@ -141,7 +156,7 @@ int run(const Options& o) {
             if(saved_bits.is_open()){saved_bits.write(reinterpret_cast<const char*>(bits.data()),static_cast<std::streamsize>(bits.size()));if(!saved_bits)throw Error("Cannot save TX bit fixture");}
         }
         return next;
-    });
+    },{},waveform);
     std::ofstream saved_symbols;
     if(!o.rx_symbols_save.empty()) {
         if(std::filesystem::exists(o.rx_symbols_save))throw Error("RX symbol destination already exists");
@@ -188,7 +203,7 @@ int run(const Options& o) {
             const std::array<float,2> iq{point.real(),point.imag()};
             saved_symbols.write(reinterpret_cast<const char*>(iq.data()),sizeof(iq));
         }
-    });
+    },{},{},ReceiverInputModel::unknown,waveform);
     Level total,before,signal,tail,tx_level;
     std::uint64_t processed=0,signal_samples=0;
     std::atomic<std::uint64_t> captured{0},playback_start{0};
@@ -244,7 +259,7 @@ int run(const Options& o) {
         if(!tx.finished()&&!(o.abort_on_failure&&decode_failed.load())) {
             const auto n=tx.read(pcm);
             if(o.training_gain_start!=1) {
-                const auto training=double(preamble_symbols(p))*(p.ofdm_fft_size+p.ofdm_prefix_samples);
+                const auto training=double(preamble_symbols(p))*p.ofdm_fft_size;
                 for(std::size_t i=0;i<n;++i) {
                     const auto fraction=std::min(1.,double(signal_samples+i)/training);
                     pcm[i]*=static_cast<float>(o.training_gain_start+(1-o.training_gain_start)*fraction);
@@ -320,12 +335,14 @@ int run(const Options& o) {
     const auto missing=rx_intervals<tx_intervals?tx_intervals-rx_intervals:0;
     const double air=double(signal_samples)/p.sample_rate;
     std::cout<<std::setprecision(10)<<"{\"mode\":"<<quoted(o.mode)<<",\"offline\":"<<o.offline
+        <<",\"waveform_epoch\":"<<tx.waveform_epoch()
+        <<",\"waveform_nonce\":"<<(waveform_nonce.empty()?"null": ::quoted(waveform_nonce))
         <<",\"profile\":"<<quoted(std::string(channel_name(p.channel)))
         <<",\"device\":"<<quoted(o.device)<<",\"stereo\":"<<o.stereo
         <<",\"qam_order\":"<<p.constellation<<",\"code_rate\":"<<code_rate_value(p.code_rate)
         <<",\"format\":\"capacity\""
         <<",\"waveform\":"<<quoted(p.acoustic_ofdm?"ofdm":"single-carrier")
-        <<",\"ofdm_fft_size\":"<<p.ofdm_fft_size<<",\"ofdm_prefix_samples\":"<<p.ofdm_prefix_samples
+        <<",\"ofdm_fft_size\":"<<p.ofdm_fft_size<<",\"ofdm_receiver_memory_samples\":"<<p.ofdm_receiver_memory_samples
         <<",\"ofdm_pilot_stride\":"<<p.ofdm_pilot_stride
         <<",\"ofdm_low_hz\":"<<p.ofdm_low_hz<<",\"ofdm_high_hz\":"<<p.ofdm_high_hz
         <<",\"preamble_symbols\":"<<preamble_symbols(p)
@@ -394,11 +411,12 @@ int main(int argc,char** argv) {try {
                 <<"  [--amplitude 0..0.8] [--symbol-rate Hz] [--carrier Hz] [--rolloff 0.02..0.5] [--sample-rate Hz]\n"
                 <<"  [--seed N] [--device default] [--stereo] [--pre seconds] [--tail seconds>=6.5] [--quiet] [--require-success]\n"
                 <<"  [--abort-on-failure] [--capture-save PCM.f32] [--tx-bits-save BITS.u8]\n"
+                <<"  [--ofdm-fft N] [--ofdm-equalizer-memory SAMPLES] [--waveform-epoch N for replay or simulation]\n"
                 <<"  [--training-gain-start 0.05..1] Diagnostic OFDM startup gain ramp, reaching unity after training.\n"
                 <<"Uses the current capacity format. Without --offline/--replay, uses real capture/playback simultaneously.\n"
                 <<"Diagnostic routing defaults to right-only; --stereo matches the cable application's both-channel default. JSON stdout, progress stderr.\n"
                 <<"Capture/replay files are headerless native float32 mono at --sample-rate, from the production S16 hardware path. TX bits are literal uint8 values 0 or 1.\n"
-                <<"Replay requires the exact original profile/source fixture and wire revision. Level ratio is fullband and uncalibrated, not demodulator SNR.\n"
+                <<"Replay requires the original profile, source fixture, wire revision and reported waveform epoch. Level ratio is fullband and uncalibrated.\n"
                 <<"--abort-on-failure stops new TX data but sends the real silence tail; cancellation never fabricates physical end.\n"
                 <<"Build: cmake --build build --target fast_cable_probe -j 4\n";
             return 0;
@@ -421,13 +439,14 @@ int main(int argc,char** argv) {try {
         else if(option=="--intervals")o.intervals=std::stoull(value);
         else if(option=="--bytes")o.bytes=std::stoull(value);
         else if(option=="--seed")o.seed=std::stoull(value);
+        else if(option=="--waveform-epoch")o.waveform_epoch=std::stoull(value);
         else if(option=="--qam")o.p.constellation=std::stoul(value);
         else if(option=="--marker-spacing")o.p.marker_spacing_intervals=std::stoul(value);
         else if(option=="--pilot-spacing")o.p.pilot_spacing_symbols=std::stoul(value);
         else if(option=="--depth")o.p.interleave_depth=std::stoul(value);
         else if(option=="--sample-rate")o.p.sample_rate=std::stoul(value);
         else if(option=="--ofdm-fft")o.p.ofdm_fft_size=std::stoul(value);
-        else if(option=="--ofdm-prefix")o.p.ofdm_prefix_samples=std::stoul(value);
+        else if(option=="--ofdm-equalizer-memory")o.p.ofdm_receiver_memory_samples=std::stoul(value);
         else if(option=="--ofdm-pilots")o.p.ofdm_pilot_stride=std::stoul(value);
         else if(option=="--ofdm-low")o.p.ofdm_low_hz=std::stod(value);
         else if(option=="--ofdm-high")o.p.ofdm_high_hz=std::stod(value);
@@ -446,6 +465,9 @@ int main(int argc,char** argv) {try {
     if(!std::isfinite(o.training_gain_start)||o.training_gain_start<.05||o.training_gain_start>1||
        (o.training_gain_start!=1&&!o.p.acoustic_ofdm))throw Error("Training gain ramp requires OFDM and a starting gain in 0.05..1");
     if(o.mode!="raw"&&o.mode!="codec")throw Error("Mode must be raw or codec");
+    if(o.waveform_epoch&&!o.offline)throw Error("Explicit epochs are for offline simulations and capture replay");
+    if(!o.replay.empty()&&!o.waveform_epoch)throw Error("Capture replay requires its original waveform epoch");
+    if(o.offline&&!o.waveform_epoch)o.waveform_epoch=o.seed^0x6b1f793c8e24a510ULL;
     if(!o.intervals||o.intervals>100000||o.bytes>64ULL*1024*1024)throw Error("Fixture size exceeds diagnostic limit (100,000 intervals or 64 MiB)");
     if(!std::isfinite(o.pre)||o.pre<.5||o.pre>10||!std::isfinite(o.tail)||o.tail<6.5||o.tail>30)throw Error("Invalid pre/tail duration");
     return run(o);

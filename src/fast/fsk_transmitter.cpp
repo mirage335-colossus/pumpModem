@@ -17,6 +17,10 @@ constexpr double tau=2*std::numbers::pi;
 struct Transmitter::Impl {
     Profile profile;
     Schedule schedule;
+    detail::WaveformContext waveform;
+    const detail::WireNonce nonce;
+    const detail::WaveformContext data_waveform;
+    const std::array<std::uint8_t,detail::waveform_nonce_bits> nonce_bits;
     IntervalReader source;
     SymbolObserver observer;
     std::array<std::uint8_t,physical_interval_bits> bits{};
@@ -32,8 +36,11 @@ struct Transmitter::Impl {
     enum class Output {unset,pcm,analytic};
     Output output=Output::unset;
 
-    Impl(Profile p,IntervalReader reader,SymbolObserver callback):
-        profile(p),schedule(profile),source(std::move(reader)),observer(std::move(callback)),
+    Impl(Profile p,IntervalReader reader,SymbolObserver callback,std::optional<detail::WaveformContext> context):
+        profile(p),schedule(profile),waveform(context?std::move(*context):detail::transmit_waveform(p,{})),
+        nonce(waveform.transmit_nonce()),data_waveform(waveform.with_nonce(nonce)),
+        nonce_bits(detail::encode_waveform_nonce(nonce)),
+        source(std::move(reader)),observer(std::move(callback)),
         center_phase_step(tau*std::remainder(p.carrier_hz*symbol_period,1.)) {
         if(!source)throw Error("Missing Fast FSK source");
     }
@@ -46,7 +53,7 @@ struct Transmitter::Impl {
     bool load_interval() {
         if(!source(bits)) {
             if(!samples) {done=true;return false;}
-            constexpr auto closing=active::public_word.size();
+            constexpr auto closing=active::pilot_word_size;
             constexpr auto terminal=active_terminal_tone_symbols;
             if(symbol>std::numeric_limits<std::uint64_t>::max()-closing-terminal)
                 throw Error("Fast FSK terminal symbol count overflow");
@@ -70,14 +77,11 @@ struct Transmitter::Impl {
         past_tick=symbol_tick(profile.sample_rate,symbol+1);
         if(terminal_past_symbol) {
             if(symbol<terminal_first_symbol) {
-                const auto index=static_cast<std::size_t>(symbol-(terminal_first_symbol-active::public_word.size()));
-                position={Schedule::Kind::sync,index,
-                    active::public_word_for(schedule.tones())[index],false,false};
+                const auto index=static_cast<std::size_t>(symbol-(terminal_first_symbol-active::pilot_word_size));
+                position={Schedule::Kind::sync,index,0,false,false};
             } else {
                 const auto index=static_cast<std::size_t>(symbol-terminal_first_symbol);
-                const auto run=static_cast<unsigned>(index/active_terminal_tone_slots);
-                position={Schedule::Kind::sync,index,active_terminal_tone(run,schedule.tones()),
-                    false,symbol+1==terminal_past_symbol};
+                position={Schedule::Kind::sync,index,0,false,symbol+1==terminal_past_symbol};
             }
         } else if(preamble&&symbol<schedule.initial_settling_symbols())
             position=schedule.settling_position(static_cast<std::size_t>(symbol));
@@ -90,20 +94,37 @@ struct Transmitter::Impl {
             preamble=false;
             position=schedule.position(interval_ordinal,within_interval);
         }
-        unsigned tone=position.tone;
+        constexpr auto practice_first=active_settling_symbols+active_opening_symbols;
+        const auto width=schedule.bits_per_symbol;
+        unsigned tone;
         if(position.kind==Schedule::Kind::data) {
-            const auto offset=position.index*schedule.bits_per_symbol;
+            const auto offset=position.index*width;
             unsigned label=0;
-            for(unsigned bit=0;bit<schedule.bits_per_symbol;++bit) {
+            for(unsigned bit=0;bit<width;++bit) {
                 const auto index=offset+bit;
                 label=(label<<1)|(index<bits.size()?bits[index]:0U);
             }
-            tone=label_to_tone(label);
+            tone=label_to_tone(label^data_waveform.label(detail::WaveformDomain::data,interval_ordinal,position.index,width));
             if(observer)try {
                 // Display-only normalized frequency coordinate; received
                 // phase is not a payload observable for noncoherent FSK.
                 observer({static_cast<float>(2.*tone/(schedule.tones()-1)-1.),0});
             } catch(...) {}
+        } else if(position.kind==Schedule::Kind::nonce) {
+            unsigned value=0;
+            for(unsigned bit=0;bit<width;++bit)value=(value<<1)|nonce_bits[position.index*width+bit];
+            tone=label_to_tone(value^waveform.label(detail::WaveformDomain::nonce,0,position.index,width));
+        } else if(terminal_past_symbol&&symbol>=terminal_first_symbol) {
+            const auto group=(terminal_first_symbol-active::pilot_word_size-practice_first)/active_group_symbols;
+            tone=label_to_tone(data_waveform.label(detail::WaveformDomain::terminal,group,position.index,width));
+        } else if(symbol<practice_first) {
+            tone=label_to_tone(waveform.label(detail::WaveformDomain::opening,0,symbol,width));
+        } else if(preamble&&!terminal_past_symbol) {
+            tone=active_training_tone(waveform,symbol-practice_first,schedule.tones());
+        } else {
+            const auto group=(symbol-practice_first)/active_group_symbols;
+            const auto& context=group==active_training_groups+schedule.nonce_groups()?waveform:data_waveform;
+            tone=label_to_tone(context.label(detail::WaveformDomain::timing,group,position.index,width));
         }
         const auto frequency=schedule.tone_frequency(tone);
         omega=tau*frequency/profile.sample_rate;
@@ -161,8 +182,9 @@ struct Transmitter::Impl {
     }
 };
 
-Transmitter::Transmitter(Profile p,IntervalReader source,SymbolObserver observer):
-    impl_(std::make_unique<Impl>(p,std::move(source),std::move(observer))) {}
+Transmitter::Transmitter(Profile p,IntervalReader source,SymbolObserver observer,
+        std::optional<detail::WaveformContext> context):
+    impl_(std::make_unique<Impl>(p,std::move(source),std::move(observer),std::move(context))) {}
 Transmitter::~Transmitter()=default;
 Transmitter::Transmitter(Transmitter&&) noexcept=default;
 Transmitter& Transmitter::operator=(Transmitter&&) noexcept=default;

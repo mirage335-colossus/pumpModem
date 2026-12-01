@@ -3,6 +3,8 @@
 #include "bitmap.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/audio_entropy.hpp"
+#include "datapump/fast/preset.hpp"
+#include "datapump/fast/session.hpp"
 #include "datapump/resampler.hpp"
 #include "fixture_keyfile.hpp"
 #include "datapump/types.hpp"
@@ -13,6 +15,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <iostream>
 #include <fstream>
 #include <filesystem>
@@ -74,9 +77,8 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
                 fixture::input.push_back(static_cast<float>(std::clamp(block[i]*options.transmit_gain,-1.,1.)));
         }
         if(loopback)fixture::input_ready.notify_one();
-        // The opt-in end-to-end fixture preserves audio time and feeds the
-        // actual captured stream at the same rate as the receiver. Existing
-        // plot/codec fixtures keep their faster historical playback pacing.
+        // Linked endpoints preserve audio time and feed the captured stream
+        // at the receiver's sample rate. Playback-only plots can run faster.
         std::this_thread::sleep_for(loopback?50ms:6ms);
     }
 }
@@ -165,6 +167,31 @@ const std::string console_message="Continuous Fast console: café and exact byte
 const std::string restricted_message="Continuous Fast console_ caf__ and exact bytes._____\n";
 const std::string shellcode_message="Continuous Fast console: caf__ and exact bytes.;()\\&\n";
 void check(bool condition,const char* why) {if(!condition)throw Error(why);}
+struct LiveAudioLink {
+    LiveAudioLink() {
+        std::lock_guard lock(fixture::mutex);
+        fixture::input.clear();fixture::position=0;
+        fixture::loopback_audio=true;
+    }
+    LiveAudioLink(const LiveAudioLink&)=delete;
+    LiveAudioLink& operator=(const LiveAudioLink&)=delete;
+    ~LiveAudioLink() {disconnect();}
+    void disconnect() {
+        fixture::loopback_audio=false;
+        fixture::input_ready.notify_all();
+    }
+};
+
+void configure_live_peer(fast::Session& peer,fast::Channel channel,
+        const std::optional<fast::AmateurKey>& signing_key={}) {
+    fast::Settings settings;
+    const auto expected=fast::default_expected_snr(channel);
+    settings.profile=fast::resolve_snr_preset(channel,expected).profile;
+    settings.expected_snr_db=expected;
+    settings.device="fixture";
+    settings.amateur_key=signing_key;
+    peer.configure(settings);
+}
 void audio_reconfiguration() {
     using F=ui::Field;
     fast_ui::Controller controller([] {return true;});
@@ -252,7 +279,9 @@ constexpr std::array ids{ui::Bitmap::fast_waveform,ui::Bitmap::fast_waterfall,ui
 void unsynchronized_audio(fast_ui::Controller& controller) {
     // An independently generated, quiet tone cannot contain Fast training or
     // payload symbols. It must still help an operator see microphone input.
-    constexpr std::size_t samples=48000*2;
+    // The largest current OFDM profile needs just over two seconds for
+    // three 32,768-sample opening observations and their alignment halo.
+    constexpr std::size_t samples=48000*3;
     {
         std::lock_guard lock(fixture::mutex);
         fixture::input.resize(samples);fixture::position=0;
@@ -262,7 +291,7 @@ void unsynchronized_audio(fast_ui::Controller& controller) {
     controller.set_selected(true);controller.activate(ui::Command::fast_listen);
     check(controller.active(),"GUI did not start unsynchronized microphone capture");
     const auto empty=render(controller.bitmap(ui::Bitmap::fast_constellation));
-    const auto deadline=std::chrono::steady_clock::now()+5s;
+    const auto deadline=std::chrono::steady_clock::now()+7s;
     bool displayed=false;
     while(!displayed) {
         controller.poll();
@@ -276,7 +305,13 @@ void unsynchronized_audio(fast_ui::Controller& controller) {
             render(controller.bitmap(ui::Bitmap::fast_constellation))!=empty;
         check(controller.active(),"Unacquired audio manufactured physical completion");
         check(!controller.enabled(ui::Command::fast_save),"Unacquired tone exposed a received file");
-        if(std::chrono::steady_clock::now()>deadline)throw Error("Unacquired microphone audio never produced useful input I/Q diagnostics");
+        if(std::chrono::steady_clock::now()>deadline) {
+            throw Error("Unacquired microphone audio never produced useful input I/Q diagnostics: "+
+                controller.field(ui::Field::fast_profile).selected+" · "+controller.bitmap_title(ui::Bitmap::fast_constellation)+
+                " · "+controller.bitmap_caption(ui::Bitmap::fast_constellation)+" · "+controller.bitmap_caption(ui::Bitmap::fast_waveform)+
+                " · "+controller.field(ui::Field::fast_status).text+" · changed="+std::to_string(render(controller.bitmap(ui::Bitmap::fast_constellation))!=empty)+
+                " · consumed="+std::to_string(consumed));
+        }
         std::this_thread::sleep_for(5ms);
     }
     const auto progress=controller.field(ui::Field::fast_progress).text;
@@ -314,12 +349,13 @@ void unsynchronized_audio(fast_ui::Controller& controller) {
     check(render(controller.bitmap(ui::Bitmap::fast_constellation))!=empty,
           "Cancelling capture discarded the observed input I/Q");
 }
-void run_transfer(fast_ui::Controller& controller,bool receive) {
+void run_transfer(fast_ui::Controller& controller,bool receive,const std::function<void()>& after_launch={}) {
     std::array<Bytes,3> empty;
     std::array<bool,3> changed{};
     controller.activate(receive?ui::Command::fast_listen:ui::Command::fast_transmit);
     check(controller.active(),"GUI did not start Fast audio");
     for(std::size_t i=0;i<ids.size();++i)empty[i]=render(controller.bitmap(ids[i]));
+    if(after_launch)after_launch();
     const auto deadline=std::chrono::steady_clock::now()+60s;
     std::array<std::uint64_t,3> revisions{};
     std::array<BitmapSource,3> retained;
@@ -453,10 +489,10 @@ void continuous_console() {
     check(controller.field(F::fast_history).records.empty()&&controller.field(F::fast_files).records.empty(),
         "Continuous relistening added its own transmission to received content");
     const auto opens_before_rx=fixture::capture_opens.load();
-    {
-        std::lock_guard lock(fixture::mutex);
-        fixture::input=fixture::transmitted;fixture::position=0;
-    }
+    LiveAudioLink link;
+    fast::Session peer;
+    configure_live_peer(peer,fast::Channel::acoustic_short);
+    peer.transmit_text(message);
     std::string pending_id;
     wait([&] {
         const auto& records=controller.field(F::fast_history).records;
@@ -471,6 +507,7 @@ void continuous_console() {
         "Physical completion replaced the pending signal identity or populated Files with text");
     wait([&] {return controller.active()&&fixture::capture_active==1&&fixture::capture_opens>opens_before_rx;},
         "Completed reception did not restart continuous listening");
+    check(peer.poll().error.empty(),"Independent Fast console peer could not send its live message");
     controller.select(F::fast_history,pending_id);
     check(controller.enabled(C::fast_copy_signal)&&controller.enabled(C::fast_paste_signal)&&!controller.enabled(C::fast_save),
         "Automatic relistening lost access to completed received content");
@@ -532,9 +569,11 @@ void incomplete_history_reason() {
         std::lock_guard lock(fixture::mutex);
         fixture::transmitted.clear();fixture::input.clear();fixture::position=0;fixture::capture_error.clear();
     }
+    LiveAudioLink link;
+    fast::Session peer;
+    configure_live_peer(peer,fast::Channel::acoustic_short);
     fast_ui::Controller controller([] {return true;});
     controller.select(F::fast_profile,"acoustic-short");controller.edit(F::fast_device,"fixture");
-    controller.edit(F::fast_text,"hi");controller.activate(C::fast_transmit);
     const auto wait=[&](auto predicate,const char* message) {
         const auto deadline=std::chrono::steady_clock::now()+30s;
         do {
@@ -542,13 +581,9 @@ void incomplete_history_reason() {
             check(std::chrono::steady_clock::now()<deadline,message);std::this_thread::sleep_for(5ms);
         }while(true);
     };
-    wait([&] {return !controller.active();},"Incomplete-history fixture transmission did not finish");
-    {
-        std::lock_guard lock(fixture::mutex);
-        check(!fixture::transmitted.empty(),"Incomplete-history fixture produced no PCM");
-        fixture::input=fixture::transmitted;fixture::position=0;
-    }
     controller.set_selected(true);
+    wait([&] {return fixture::capture_active==1;},"Incomplete-history listener did not open");
+    peer.transmit_text("hi");
     wait([&] {return !controller.field(F::fast_history).records.empty();},
         "Incomplete-history fixture never acquired actual PCM");
     const auto pending=controller.field(F::fast_history).records.front();
@@ -556,6 +591,7 @@ void incomplete_history_reason() {
         "Incomplete-history fixture did not fail during pending reception");
     const std::string reason="Capture frame position discontinuity before physical absence";
     const auto opens=fixture::capture_opens.load();
+    peer.cancel();
     {
         std::lock_guard lock(fixture::mutex);
         // Fail the real capture worker, then leave the next continuous listener
@@ -827,8 +863,13 @@ void application_loopback() {
     const auto waveform_plot=app.bitmap(waterfall).revision;
     app.toggle(F::developer_mode,true);
     app.select_page(ui::Page::fast_modem);
-    app.select(F::fast_symbol_rate,"sc:125");
-    check_monitor(app.field(F::fast_symbol_rate).selected=="sc:125"&&
+    const std::string manual_rate="ofdm:8192";
+    const auto& rate_options=app.field(F::fast_symbol_rate).options;
+    check(std::ranges::any_of(rate_options,[&](const auto& option) {
+        return option.id==manual_rate&&option.enabled;
+    }),"Short acoustic OFDM did not offer its alternate manual timing");
+    app.select(F::fast_symbol_rate,manual_rate);
+    check_monitor(app.field(F::fast_symbol_rate).selected==manual_rate&&
           app.field(F::fast_expected_snr).selected=="manual"&&
           app.field(F::fast_detail).text.find("retained "+valid_snr+" dB expected SNR")!=std::string::npos&&
           app.enabled(C::fast_transmit),
@@ -979,17 +1020,17 @@ void application_loopback() {
 
 void completion_between_polls() {
     using F=ui::Field;using C=ui::Command;
-    // Reuse the independent complete waveform produced and received by the
-    // continuous-console fixture. Deliberately stop UI polls before RX ends.
-    {
-        std::lock_guard lock(fixture::mutex);
-        fixture::input=fixture::transmitted;fixture::position=0;
-    }
+    // The independent peer generates a fresh Live opening for each reception.
+    // Deliberately stop UI polls before the receiving worker completes.
+    LiveAudioLink link;
+    fast::Session peer;
+    configure_live_peer(peer,fast::Channel::acoustic_short);
     fast_ui::Controller controller([] {return true;});
     controller.select(F::fast_profile,"acoustic-short");
     controller.edit(F::fast_device,"fixture");controller.edit(F::fast_text,"Next transmission");
     controller.activate(C::fast_listen);
     auto deadline=std::chrono::steady_clock::now()+45s;
+    peer.transmit_text(console_message);
     while(controller.field(F::fast_history).records.empty()) {
         controller.poll();check(std::chrono::steady_clock::now()<deadline,"Delayed-poll fixture never acquired a pending reception");
         std::this_thread::sleep_for(5ms);
@@ -1003,6 +1044,7 @@ void completion_between_polls() {
         std::this_thread::sleep_for(5ms);
     }
     check(!controller.field(F::fast_history).records.front().activatable,"Fixture accidentally polled the terminal receive snapshot");
+    link.disconnect();
     controller.activate(C::fast_transmit);
     check(controller.active()&&controller.field(F::fast_history).records.size()==1&&
         controller.field(F::fast_history).records.front().id==pending_id&&controller.field(F::fast_files).records.empty(),
@@ -1023,11 +1065,10 @@ void completion_between_polls() {
     controller.poll();
     check(controller.field(F::fast_history).records.size()==1&&controller.field(F::fast_history).records.front().id==pending_id,
         "A terminal transmission appeared in received Signals after its active flag cleared");
-    {
-        std::lock_guard lock(fixture::mutex);fixture::position=0;
-    }
+    LiveAudioLink second_link;
     deadline=std::chrono::steady_clock::now()+45s;
     controller.activate(C::fast_listen);
+    peer.transmit_text(console_message);
     while(controller.field(F::fast_history).records.size()==1) {
         controller.poll();check(std::chrono::steady_clock::now()<deadline,"Second delayed-poll reception never appeared");
         std::this_thread::sleep_for(5ms);
@@ -1055,6 +1096,14 @@ int main(int argc,char** argv) {
         // Exercise the ordinary controller/session path for cable and both
         // separate acoustic profiles, including their startup, coding cycle
         // and physical-end geometry.
+        const auto signer=fast::AmateurKey::generate();
+        const auto signer_path=std::filesystem::temp_directory_path()/
+            ("datapump-fast-live-signer-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".key");
+        struct RemoveSigner {
+            std::filesystem::path path;
+            ~RemoveSigner(){std::error_code error;std::filesystem::remove(path,error);}
+        } remove_signer{signer_path};
+        signer.save_signing(signer_path);
         for(const auto profile:{"wire","acoustic","acoustic-short"}) {
             {
                 std::lock_guard lock(fixture::mutex);
@@ -1076,14 +1125,30 @@ int main(int argc,char** argv) {
             controller.activate(ui::Command::fast_choose_file);const auto attachment_request=controller.take_services();
             check(attachment_request.size()==1,"Attachment fixture did not request a file");
             controller.complete_service({attachment_request.front().id,false,path_text(input_path),{}});
+            controller.select(ui::Field::fast_encryption,"amateur_auth");
+            controller.activate(ui::Command::fast_open_key);const auto key_request=controller.take_services();
+            check(key_request.size()==1,"Live attachment fixture did not request a signing key");
+            controller.complete_service({key_request.front().id,false,path_text(signer_path),{}});
+            const auto key_deadline=std::chrono::steady_clock::now()+5s;
+            while(!controller.enabled(ui::Command::fast_transmit)) {
+                controller.poll();
+                check(std::chrono::steady_clock::now()<key_deadline,"Live attachment signing key did not load");
+                std::this_thread::sleep_for(5ms);
+            }
             unsynchronized_audio(controller);
             run_transfer(controller,false);
-            {std::lock_guard lock(fixture::mutex);
-                check(fixture::last_channels==audio::ChannelMode::left_mono,
-                      "GUI session did not pass the selected default output routing to playback");
-                fixture::input=std::move(fixture::transmitted);fixture::position=0;}
-            check(!fixture::input.empty(),"Live Fast TX produced no PCM");
-            run_transfer(controller,true);
+            const auto channel=fast::parse_channel(profile);
+            {
+                std::lock_guard lock(fixture::mutex);
+                const auto routing=channel==fast::Channel::wire?audio::ChannelMode::left_mono:audio::ChannelMode::stereo;
+                check(fixture::last_channels==routing,"GUI session did not pass the selected default output routing to playback");
+                check(!fixture::transmitted.empty(),"Live Fast TX produced no PCM");
+            }
+            LiveAudioLink link;
+            fast::Session peer;
+            configure_live_peer(peer,channel,signer);
+            run_transfer(controller,true,[&] {peer.transmit(input_path);});
+            check(peer.poll().error.empty(),"Independent Live attachment peer failed to transmit");
             if(!controller.enabled(ui::Command::fast_save))
                 throw Error(std::string("Fast GUI ")+profile+" did not complete reception: "+
                     controller.field(ui::Field::fast_status).text);

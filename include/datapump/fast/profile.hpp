@@ -30,7 +30,8 @@ struct Profile {
     bool capacity_mode=true;
     bool acoustic_ofdm=false;
     unsigned ofdm_fft_size=8192;
-    unsigned ofdm_prefix_samples=4096;
+    // Local receiver filter support. Every emitted OFDM block is one FFT long.
+    unsigned ofdm_receiver_memory_samples=4096;
     unsigned ofdm_pilot_stride=8;
     unsigned ofdm_training_blocks=16;
     unsigned ldpc_frame_bits=64800;
@@ -51,16 +52,14 @@ struct Profile {
     double rolloff=0.02;
     // Headroom for the long, sharply band-limited cable waveform.
     double amplitude=0.30;
-    // Appended so existing aggregate initializers and default QAM identities
-    // retain their historical meaning.
+    // FSK uses the same source codec with a separate physical schedule.
     ModulationFamily modulation=ModulationFamily::qam;
     unsigned fsk_tones=4;
     double fsk_spacing_hz=31.25;
     // Local minimum host audio rate for FSK discovery; zero uses automatic minimum.
     // It is not peer waveform geometry and never enters profile_id().
     std::uint32_t fsk_minimum_hardware_rate=0;
-    // Extra settling before the bounded acquisition suffix. Receivers can
-    // start partway through startup, so this does not change payload identity.
+    // Extra settling is part of the peer's addressed acquisition schedule.
     bool extended_training=false;
     LineCode line_code=LineCode::automatic;
     DifferentialEncoding differential_encoding=DifferentialEncoding::automatic;

@@ -49,8 +49,9 @@ Matching local settings (no negotiation or received lengths):
   --symbol-rate HZ --carrier HZ --rolloff N --amplitude N
   --marker-spacing 1..16            Single-carrier capacity intervals per full marker (16)
   --pilot-spacing 16..1024           Single-carrier capacity data symbols per pilot group (256)
-  --ofdm-fft 2048..32768 --ofdm-prefix SAMPLES --ofdm-pilots 2..32
-  --ofdm-low HZ --ofdm-high HZ      Acoustic OFDM defaults: FFT 32768, prefix 4096, pilots 16
+  --ofdm-fft 2048..32768 --ofdm-pilots 2..32
+  --ofdm-equalizer-memory SAMPLES   OFDM receiver-only delay support
+  --ofdm-low HZ --ofdm-high HZ      Acoustic OFDM defaults: FFT 32768, equalizer memory 4096, pilots 16
                                     Band 500..18000 Hz; 48000 Hz audio required
   --estimate-bytes N                fast-info: estimate airtime for a local source size
   --keyfile KEY                     Enable encryption using this keyfile
@@ -70,6 +71,7 @@ Public zero-key operation is the default. Files require encryption or a signing 
 Text is at most 32768 UTF-8 bytes and uses the same wire format as file bytes.
 WAV output includes the profile's physical completion waveform. Acoustic FSK
 uses an active terminal. Profiles with scored quiet include the required silence.
+WAV output carries a local acquisition epoch for offline replay.
 EOF/cancellation is not physical end.
 SNR simulation is available only in the fast_regression test executable.
 Output routing is local; peers need not use the same --mono/--right-mono/--stereo setting.
@@ -78,7 +80,7 @@ struct Args {
     std::map<std::string,std::string> values;
     Args(int argc,char** argv) {
         const std::set<std::string> flags{"help","json","stereo","mono","right-mono","encrypt","no-encryption","amateur-zeros"};
-        const std::set<std::string> options{"input","text","output","save","keyfile","amateur-keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","ofdm-fft","ofdm-prefix","ofdm-low","ofdm-high","ofdm-pilots","expected-snr"};
+        const std::set<std::string> options{"input","text","output","save","keyfile","amateur-keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","ofdm-fft","ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots","expected-snr"};
         for(int i=2;i<argc;++i) {
             std::string name=argv[i];if(!name.starts_with("--"))throw Error("Expected a fast --option");name.erase(0,2);
             if(values.contains(name))throw Error("Duplicate fast option: "+name);
@@ -141,14 +143,16 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     if(s.profile.acoustic_ofdm) {
         for(const auto* option:{"symbol-rate","carrier","rolloff","marker-spacing","pilot-spacing"})
             if(a.has(option))throw Error(std::string("--")+option+" is only applicable to single-carrier waveforms");
-        const auto fft=a.integer("ofdm-fft",s.profile.ofdm_fft_size),prefix=a.integer("ofdm-prefix",s.profile.ofdm_prefix_samples);
-        if(fft>32768||prefix>32768)throw Error("OFDM geometry exceeds its local bound");
-        s.profile.ofdm_fft_size=static_cast<unsigned>(fft);s.profile.ofdm_prefix_samples=static_cast<unsigned>(prefix);
+        const auto fft=a.integer("ofdm-fft",s.profile.ofdm_fft_size);
+        const auto memory=a.integer("ofdm-equalizer-memory",s.profile.ofdm_receiver_memory_samples);
+        if(fft>32768||memory>32768)throw Error("OFDM geometry exceeds its local bound");
+        s.profile.ofdm_fft_size=static_cast<unsigned>(fft);
+        s.profile.ofdm_receiver_memory_samples=static_cast<unsigned>(memory);
         const auto pilot_stride=a.integer("ofdm-pilots",s.profile.ofdm_pilot_stride);
         if(pilot_stride>32)throw Error("OFDM pilot stride exceeds its local bound");
         s.profile.ofdm_pilot_stride=static_cast<unsigned>(pilot_stride);
         s.profile.ofdm_low_hz=a.real("ofdm-low",s.profile.ofdm_low_hz);s.profile.ofdm_high_hz=a.real("ofdm-high",s.profile.ofdm_high_hz);
-    } else for(const auto* option:{"ofdm-fft","ofdm-prefix","ofdm-low","ofdm-high","ofdm-pilots"})
+    } else for(const auto* option:{"ofdm-fft","ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots"})
         if(a.has(option))throw Error("OFDM options require an acoustic capacity profile");
     if(unsigned(a.has("mono"))+unsigned(a.has("right-mono"))+unsigned(a.has("stereo"))>1)
         throw Error("--mono, --right-mono and --stereo conflict");
@@ -223,7 +227,7 @@ int cli_main(int argc,char** argv) {
                 std::to_string(p.fsk_tones)+",\"fsk_spacing_hz\":"+std::to_string(p.fsk_spacing_hz);
         } else modulation_configuration=",\"constellation\":"+std::to_string(p.constellation);
         std::cout<<std::setprecision(std::numeric_limits<double>::max_digits10);
-        std::cout<<"{\"profile\":\""<<channel_name(p.channel)<<"\",\"sample_rate\":"<<p.sample_rate<<",\"symbol_rate\":"<<(p.acoustic_ofdm?double(p.sample_rate)/(p.ofdm_fft_size+p.ofdm_prefix_samples):p.symbol_rate)
+        std::cout<<"{\"profile\":\""<<channel_name(p.channel)<<"\",\"sample_rate\":"<<p.sample_rate<<",\"symbol_rate\":"<<(p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate)
             <<",\"format\":\"capacity\",\"code_rate\":\""<<code_rate_name(p.code_rate)<<"\""
             <<",\"carrier_hz\":"<<(p.acoustic_ofdm?(occupied_lower_hz(p)+occupied_upper_hz(p))*.5:p.carrier_hz)<<",\"occupied_bandwidth_hz\":"<<occupied_bandwidth_hz(p)
             <<",\"modulation\":\""<<(p.modulation==ModulationFamily::fsk?"fsk":"qam")<<"\""
@@ -259,7 +263,7 @@ int cli_main(int argc,char** argv) {
                 <<",\"snr_preset_unmodified\":"<<(preset&&profile_id(p)==profile_id(preset->profile)?"true":"false")
                 <<",\"reference_band_shannon_capacity_bps\":"<<reference*std::log2(1+std::pow(10.,expected/10.));
         }
-        if(p.acoustic_ofdm)std::cout<<",\"ofdm_fft_size\":"<<p.ofdm_fft_size<<",\"ofdm_prefix_samples\":"<<p.ofdm_prefix_samples<<",\"ofdm_pilot_stride\":"<<p.ofdm_pilot_stride
+        if(p.acoustic_ofdm)std::cout<<",\"ofdm_fft_size\":"<<p.ofdm_fft_size<<",\"ofdm_receiver_memory_samples\":"<<p.ofdm_receiver_memory_samples<<",\"ofdm_pilot_stride\":"<<p.ofdm_pilot_stride
             <<",\"ofdm_low_hz\":"<<p.ofdm_low_hz<<",\"ofdm_high_hz\":"<<p.ofdm_high_hz
             <<",\"occupied_lower_hz\":"<<occupied_lower_hz(p)<<",\"occupied_upper_hz\":"<<occupied_upper_hz(p);
         if(p.channel==Channel::acoustic_short)

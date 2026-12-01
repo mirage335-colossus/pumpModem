@@ -1,7 +1,7 @@
 #include "fast/coherent_quiet_observer.hpp"
 #include "fast/coherent_quiet_curve.hpp"
 #include "fast/coherent_quiet_schedule.hpp"
-#include "fast/single_carrier_waveform.hpp"
+#include "historical_v6_references.hpp"
 #include "fast_coherent_clock_threshold.hpp"
 #include "fast_coherent_clock_generalized.hpp"
 #include "datapump/fast/profile.hpp"
@@ -93,7 +93,7 @@ std::vector<Event> public_calendar(const SingleCarrierSchedule& schedule,
             const auto source = interval_first + position;
             const auto time = source_time(source);
             if (time > last_event_time) return events;
-            const auto actual = schedule.position(ordinal, position);
+            const auto actual = fast_historical::position(schedule,ordinal,position);
             if (actual.kind == SingleCarrierSchedule::Kind::data) continue;
             Event event{source, source, source + 1, actual.known_value, time, events.size(),
                 time + peak_radius <= live_end};

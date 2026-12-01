@@ -3,6 +3,7 @@
 // The analytic remainder concerns the ideal finite cached linear builder.
 // Native FFT/factor rounding is measured here, not certified by this probe.
 #include "../../src/fast/ssb_local_fir.cpp"
+#include "historical_v6_references.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/channel_assumptions.hpp"
 #include <openssl/evp.h>
@@ -97,7 +98,7 @@ struct Fixture {
     }
     std::optional<C> word(std::size_t symbol) const {
         if(symbol<first||symbol>=end)return {};
-        return schedule.position(1,symbol-first).known_value;
+        return fast_historical::position(schedule,1,symbol-first).known_value;
     }
     Matrix matrix(double frequency) const {
         ++work.native_matrices;
@@ -952,13 +953,13 @@ std::vector<GeometryPublicWord> geometry_dictionary(const Fixture& f) {
     for(std::size_t offset=0;offset<marker;offset+=16)out.push_back({offset,{}});
     out.push_back({marker+f.schedule.pilot_stride,{}});
     for(auto& word:out)for(std::size_t k=0;k<word.values.size();++k) {
-        const auto value=f.schedule.position(1,word.offset+k);
-        const auto future=f.schedule.position(2,word.offset+k);
+        const auto value=fast_historical::position(f.schedule,1,word.offset+k);
+        const auto future=fast_historical::position(f.schedule,2,word.offset+k);
         require(value.kind!=SingleCarrierSchedule::Kind::data&&future.kind==value.kind&&
             value.known_value==future.known_value,"Translated public marker/pilot dictionary changed");
         word.values[k]=value.known_value;
         if(word.offset==out.back().offset) {
-            const auto next=f.schedule.position(1,word.offset+f.schedule.pilot_stride+f.schedule.pilot_count+k);
+            const auto next=fast_historical::position(f.schedule,1,word.offset+f.schedule.pilot_stride+f.schedule.pilot_count+k);
             require(next.kind==SingleCarrierSchedule::Kind::pilot&&next.known_value==value.known_value,
                 "Body pilot values are not the same fixed sixteen-symbol word");
         }

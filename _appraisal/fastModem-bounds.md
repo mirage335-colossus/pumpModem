@@ -396,6 +396,8 @@ Tricks to get past non-diffuse spread should not be implemented for Fast Modem.
 
 If a combination of SNR, diffuse spread, oscillator drift, shift frequency, baud rate, and bit rate, is not reliably usable with the simple Inter-Symbol-Interference minimization servo loop lock - if this does not lock within the preamble and does not stay locked enough to reliably receive at least several minutes of transmitted data with a better than 90% successful whole message/file receive probability - that configuration should be regarded as unsupported, removed from automatic testing, disabled in the GUI, etc.
 
+Speakers / microphone may accept somewhat lower reliability, due to the much greater possibility of interruptions, noise, reverberation changes, etc, and lower margins between signal and noise, etc.
+
 
 Just because the model used for doppler/delay spread simulation, frequency selective amplitude modulation, etc, can be overcome does not mean such tricks realistically will actually work.
 

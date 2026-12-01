@@ -6,6 +6,8 @@ target_include_directories(test_fast_configuration_contract PRIVATE src)
 add_test(NAME fast_configuration_admission COMMAND test_fast_configuration_contract --admission-only)
 add_test(NAME fast_ssb_common_first_marker_contract COMMAND test_fast_simulation --ssb-first-marker)
 set_tests_properties(fast_ssb_common_first_marker_contract PROPERTIES TIMEOUT 60)
+add_test(NAME fast_ssb_diffuse_terminal_contract COMMAND test_fast_simulation --ssb-diffuse-terminal)
+set_tests_properties(fast_ssb_diffuse_terminal_contract PROPERTIES TIMEOUT 90)
 add_executable(test_fast_fsk_profile_contract
   tests/test_fast_fsk_profile_contract.cpp)
 target_link_libraries(test_fast_fsk_profile_contract PRIVATE datapump_fast datapump)
@@ -88,6 +90,9 @@ add_test(NAME fast_fsk_acoustic_weak_echo_10ms
 add_test(NAME fast_fsk_acoustic_broadband_postamble
   COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=weak-echo-10ms
     --native-rate=44100 --clock-ppm=-75 --broadband-postamble)
+add_test(NAME fast_fsk_acoustic_broadband_postamble_busy
+  COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=weak-echo-10ms
+    --native-rate=44100 --clock-ppm=-75 --busy-broadband-postamble)
 add_test(NAME fast_fsk_acoustic_room_4
   COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=room
     --native-rate=44100 --clock-ppm=75 --snr-db=18)
@@ -204,7 +209,7 @@ add_test(NAME fast_fsk_acoustic_short_carrier_drift_across_wrap_4
   COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-clock-holdover-terminal
     --snr-db=18 --native-rate=48000 --clock-ppm=-75 --carrier-drift-hz=0.8)
 set_tests_properties(fast_fsk_acoustic_weak_echo_4 fast_fsk_acoustic_weak_echo_2 fast_fsk_acoustic_room_4
-  fast_fsk_acoustic_broadband_postamble
+  fast_fsk_acoustic_broadband_postamble fast_fsk_acoustic_broadband_postamble_busy
   fast_fsk_acoustic_weak_echo_10ms fast_fsk_acoustic_late_echo_4 fast_fsk_acoustic_direct_reference
   fast_fsk_acoustic_short_direct_reference fast_fsk_acoustic_short_direct_reference_2
   fast_fsk_acoustic_short_near_symbol_echo_2 fast_fsk_acoustic_short_near_symbol_echo_positive_clock_2
@@ -247,18 +252,18 @@ add_test(NAME fast_fsk_acoustic_diffuse_2 COMMAND test_fast_fsk_codec_contract -
   --snr-2500-db=30.4509804 --encrypted=keyed)
 add_test(NAME fast_fsk_acoustic_short_diffuse_zero_db_4 COMMAND test_fast_fsk_codec_contract --mode=0
   --sample-rate=48000 --seed=20261201 --delay-ms=2 --doppler-hz=1 --clock-ppm=450 --phase-deg=.5
-  --snr-2500-db=8.4509804 --encrypted=keyed --omit-terminal-control)
+  --snr-2500-db=8.4509804 --encrypted=keyed --omit-terminal-control --overlap-terminal-control)
 add_test(NAME fast_fsk_acoustic_short_diffuse_zero_db_2 COMMAND test_fast_fsk_codec_contract --mode=1
   --sample-rate=48000 --seed=20261202 --delay-ms=2 --doppler-hz=1 --clock-ppm=450 --phase-deg=.5
   --snr-2500-db=8.4509804 --encrypted=keyed --omit-terminal-control)
-add_test(NAME fast_fsk_acoustic_short_diffuse_faded_binary_withholds COMMAND test_fast_fsk_codec_contract --mode=1
+add_test(NAME fast_fsk_acoustic_short_diffuse_faded_binary COMMAND test_fast_fsk_codec_contract --mode=1
   --sample-rate=48000 --seed=5889667201797297500 --delay-ms=2 --doppler-hz=1 --clock-ppm=450 --phase-deg=.5
-  --snr-2500-db=8.4509804 --encrypted=keyed --expect-no-acquisition)
+  --snr-2500-db=8.4509804 --encrypted=keyed --omit-terminal-control)
 set_tests_properties(fast_fsk_codec_contract fast_fsk_binary_codec_contract
   fast_fsk_radio_diffuse_4 fast_fsk_radio_diffuse_2 fast_fsk_fm_diffuse_2
   fast_fsk_acoustic_short_diffuse_4 fast_fsk_acoustic_diffuse_2
   fast_fsk_acoustic_short_diffuse_zero_db_4 fast_fsk_acoustic_short_diffuse_zero_db_2
-  fast_fsk_acoustic_short_diffuse_faded_binary_withholds PROPERTIES TIMEOUT 190)
+  fast_fsk_acoustic_short_diffuse_faded_binary PROPERTIES TIMEOUT 190)
 add_executable(test_fast_fsk_wave_format_contract
   tests/test_fast_fsk_wave_format_contract.cpp)
 target_link_libraries(test_fast_fsk_wave_format_contract PRIVATE datapump_fast datapump)

@@ -2,7 +2,6 @@
 #include "datapump/fast/profile.hpp"
 #include "datapump/fast/preset.hpp"
 #include "../src/fast/line_code.hpp"
-#include "../src/fast/sync_keystream.hpp"
 #include <algorithm>
 #include <array>
 #include <iostream>
@@ -64,10 +63,6 @@ void source_roundtrip(LineCode mode) {
 
 int main() {
     try {
-        const auto first_sync=detail::sync_block(0,false);
-        check(detail::sync_block(32,false)!=first_sync,"OFDM reference must vary across block ordinals");
-        check(detail::sync_block(0,true)!=first_sync,"OFDM terminal requires its own AES domain");
-        check(detail::sync_block(0,false)==first_sync,"OFDM sync word changed after cache replacement");
         for(auto order:{4U,16U,64U,256U,1024U,4096U,16384U,65536U,262144U,1048576U,4194304U}) {
             auto p=profile(Channel::wire);p.constellation=order;
             test(p,true);test(p,false);

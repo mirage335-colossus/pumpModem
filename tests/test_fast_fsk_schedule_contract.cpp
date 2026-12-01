@@ -19,8 +19,8 @@ void rejects(auto&& call,const char* message) {
 }
 void count_schedule(const Profile& p,std::size_t expected_data,std::size_t expected_interval) {
     const fsk::Schedule schedule(p);
-    constexpr auto startup=750+18+12*44;
-    check(schedule.preamble_symbols()==18,"FSK bounded acquisition word changed");
+    const auto startup=750+48+(12+(p.fsk_tones==4?15:30))*44;
+    check(schedule.preamble_symbols()==48,"FSK bounded acquisition word changed");
     check(schedule.data_symbols==expected_data&&schedule.interval_symbols()==expected_interval,
         "FSK fixed interval geometry changed");
     check(schedule.total_symbols(0)==0&&
@@ -32,18 +32,16 @@ void count_schedule(const Profile& p,std::size_t expected_data,std::size_t expec
           fsk::symbol_tick(p.sample_rate,750)==24ULL*p.sample_rate,
           "FSK active settling or startup duration changed");
     std::size_t data=0,sync=0;
-    const auto timing=fsk::active::public_word_for(p.fsk_tones);
     for(std::size_t k=0;k<schedule.interval_symbols();++k) {
         const auto current=schedule.position(0,k),later=schedule.position(19,k);
-        check(current.kind==later.kind&&current.index==later.index&&current.tone==later.tone,
+        check(current.kind==later.kind&&current.index==later.index,
             "FSK ordinal unexpectedly changed physical geometry");
         check(!current.ramp_up&&!current.ramp_down,"FSK inserted an internal envelope gap");
         if(current.kind==fsk::Schedule::Kind::data) {
             check(current.index==data,"FSK data schedule skipped or duplicated a label");
             ++data;
         } else if(current.kind==fsk::Schedule::Kind::sync) {
-            check(current.tone==timing[current.index],
-                "FSK sync tone map changed");
+            check(current.index<28,"FSK timing position index moved");
             ++sync;
         } else throw std::runtime_error("FSK preamble appeared inside a body interval");
     }
@@ -61,15 +59,14 @@ void count_schedule(const Profile& p,std::size_t expected_data,std::size_t expec
     const auto last_settling=schedule.settling_position(schedule.initial_settling_symbols()-1);
     check(first_settling.kind==fsk::Schedule::Kind::settling&&first_settling.ramp_up&&
           first_settling.index==0&&last_settling.kind==fsk::Schedule::Kind::settling&&
-          !last_settling.ramp_down&&last_settling.index==schedule.initial_settling_symbols()-1&&
-          first_settling.tone==0&&last_settling.tone==0,
-          "FSK settling waveform lost its first catalog tone or bounded start/end ramps");
+          !last_settling.ramp_down&&last_settling.index==schedule.initial_settling_symbols()-1,
+          "FSK settling waveform lost its bounded start/end ramps");
     rejects([&]{(void)schedule.settling_position(schedule.initial_settling_symbols());},
         "FSK out-of-range settling symbol accepted");
     for(std::size_t k=0;k<schedule.preamble_symbols();++k) {
         const auto pos=schedule.preamble_position(k);
         check(pos.kind==fsk::Schedule::Kind::preamble&&
-              pos.tone==fsk::active_opening_word(p.fsk_tones)[k]&&!pos.ramp_up&&!pos.ramp_down,
+              pos.index==k&&!pos.ramp_up&&!pos.ramp_down,
               "FSK preamble changed or acquired an amplitude gap");
     }
     check(schedule.tone_frequency(0)==p.carrier_hz-(p.fsk_tones-1)*p.fsk_spacing_hz/2&&

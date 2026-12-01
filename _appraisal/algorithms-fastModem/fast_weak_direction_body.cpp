@@ -2,7 +2,7 @@
 // Matrix/window algebra only: no TX, PCM, channel trial, receiver invocation,
 // or operating-configuration qualification. See fast-weak-direction-body.md.
 #include "datapump/fast/profile.hpp"
-#include "fast/single_carrier_waveform.hpp"
+#include "historical_v6_references.hpp"
 #include "fast/ssb_pulse.hpp"
 #include <algorithm>
 #include <cmath>
@@ -85,10 +85,10 @@ Matrices historical_matrices(const Profile& profile,const SingleCarrierSchedule&
     require(last_symbol>first_symbol,"Empty historical theoretical source window");
     const auto sources=last_symbol-first_symbol,lattice=2*(sources-1)+result.taps;
     const auto known=[&](std::size_t symbol)->std::optional<Complex> {
-        if(symbol<schedule.training_count)return schedule.training_symbol(symbol);
+        if(symbol<schedule.training_count)return fast_historical::training(schedule.constellation,symbol);
         auto offset=symbol-schedule.training_count;std::size_t ordinal=0;
         while(offset>=schedule.interval_symbols(ordinal))offset-=schedule.interval_symbols(ordinal++);
-        const auto position=schedule.position(ordinal,offset);
+        const auto position=fast_historical::position(schedule,ordinal,offset);
         return position.kind==SingleCarrierSchedule::Kind::data?std::nullopt:std::optional(position.known_value);
     };
     std::vector<std::optional<Complex>> labels(sources);

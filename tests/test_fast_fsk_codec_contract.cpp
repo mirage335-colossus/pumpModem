@@ -20,6 +20,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <random>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -57,6 +58,7 @@ struct Options {
     double clock_ppm=0,phase_degrees=0;
     std::uint64_t seed=417;
     bool omit_terminal_control=false;
+    bool overlap_terminal_control=false;
     bool expect_no_acquisition=false;
     enum class Encryption { both,public_only,keyed_only } encryption=Encryption::both;
 };
@@ -73,6 +75,7 @@ Options options(int argc,char** argv) {
         else if(arg.starts_with("--clock-ppm="))out.clock_ppm=number(value("--clock-ppm="),"clock bound");
         else if(arg.starts_with("--phase-deg="))out.phase_degrees=number(value("--phase-deg="),"phase diffusion");
         else if(arg=="--omit-terminal-control")out.omit_terminal_control=true;
+        else if(arg=="--overlap-terminal-control")out.overlap_terminal_control=true;
         else if(arg=="--expect-no-acquisition")out.expect_no_acquisition=true;
         else if(arg.starts_with("--sample-rate=")) {
             unsigned rate=0;const auto v=value("--sample-rate=");
@@ -101,14 +104,15 @@ Options options(int argc,char** argv) {
         } else throw Error("Options: --mode=ID|0..1 --channel=acoustic|ssb|fm --sample-rate=Hz "
             "--noise-dbm-hz=dBm/Hz OR --snr-2500-db=dB --encrypted=public|keyed|both "
             "--delay-ms=ms --doppler-hz=Hz --clock-ppm=ppm --phase-deg=degrees/sqrt(s) "
-            "--selective-slow=fraction --selective-fast=fraction --seed=N --omit-terminal-control (input model: unknown)");
+            "--selective-slow=fraction --selective-fast=fraction --seed=N --omit-terminal-control "
+            "--overlap-terminal-control (input model: unknown)");
     }
     if(out.noise_dbm_hz&&out.snr_2500_db)
         throw Error("Use either --noise-dbm-hz or --snr-2500-db, not both");
     return out;
 }
 
-void run(const Options& option,bool encrypted) {
+void run(const Options& option,bool encrypted,bool overlap_terminal=false) {
     auto p=capacity_profile(option.channel);
     apply_fsk_mode(p,fsk_modes()[option.mode].id);
     p.sample_rate=option.sample_rate;
@@ -167,21 +171,43 @@ void run(const Options& option,bool encrypted) {
     };
     auto encoder=fast::testing::deterministic_encoder(p,key,std::move(source),option.seed,SourceEncoding::raw);
     check(source_reads==0,"StreamEncoder read the source before waveform/channel setup");
+    WaveformSettings waveform{key,4148214};
+    waveform.nonce.emplace();
+    std::mt19937_64 nonce_random(option.seed^0x46534b4e4f4e4345ULL);
+    for(auto& byte:*waveform.nonce)byte=static_cast<std::uint8_t>(nonce_random());
     StreamDecoder decoder(p,key,1U<<20,SourceEncoding::raw);
     StreamDecoder eof_decoder(p,key,1U<<20,SourceEncoding::raw);
     Transmitter transmitter(p,[&](std::span<std::uint8_t> bits) {
         if(bits.size()!=physical_interval_bits) throw Error("FSK requested variable interval geometry");
         return encoder.next_interval(bits);
-    });
+    },{},waveform);
+    constexpr std::array<std::uint64_t,4> pulse_slots{44,88,132,176};
+    const auto marker_symbol=schedule.total_symbols(intervals)+fsk::active::pilot_word_size;
+    const auto marker_tick=fsk::symbol_tick(p.sample_rate,marker_symbol);
+    const auto pulse_ramp=p.sample_rate*fsk::ramp_seconds;
+    const auto pulse_omega=2.*std::numbers::pi*schedule.tone_frequency(schedule.tones()-1)/p.sample_rate;
+    std::uint64_t emitted=0,pulse_samples=0;
     SimulationChannel channel(p,settings,[&](std::span<std::complex<float>> output) {
-        return transmitter.read_analytic(output);
+        const auto count=transmitter.read_analytic(output);
+        if(overlap_terminal)for(auto slot:pulse_slots) {
+            const auto first=fsk::symbol_tick(p.sample_rate,marker_symbol+slot);
+            const auto past=fsk::symbol_tick(p.sample_rate,marker_symbol+slot+1);
+            for(auto tick=std::max(first,emitted);tick<std::min(past,emitted+count);++tick) {
+                const auto ramp=std::min({1.,(tick-first)/pulse_ramp,(past-tick)/pulse_ramp});
+                const auto pulse=std::polar(p.amplitude*ramp,pulse_omega*(tick-marker_tick));
+                output[tick-emitted]+=static_cast<std::complex<float>>(pulse);
+                ++pulse_samples;
+            }
+        }
+        emitted+=count;
+        return count;
     },ChannelPurpose::receiver_simulation);
     check(source_reads==0,"Source was read during transmitter/channel setup before PCM streaming");
 
     Receiver receiver(p,ValidatedIntervalSink([&](std::span<const float> soft,bool request) {
         if(!active)eof_decoder.push_interval(soft);
         return decoder.push_interval(soft,request);
-    }),{},{},{},assumptions,{},input_model);
+    }),{},{},{},assumptions,{},input_model,waveform);
     const auto* native=detail::ReceiverDiagnostics::fsk(receiver);
     check(native&&native->active_training()==active,"FSK codec timing diagnostic selected another receiver backend");
     check(receiver.input_model()==input_model&&native->quiet_progress().input_model==input_model&&
@@ -241,7 +267,7 @@ void run(const Options& option,bool encrypted) {
     const auto transmitted=transmission_samples(p,intervals);
     const auto transmitted_data=fsk::data_transmission_samples(p,intervals);
     const auto closing_end=active?fsk::symbol_tick(p.sample_rate,
-        schedule.total_symbols(intervals)+fsk::active::public_word.size()):transmitted_data;
+        schedule.total_symbols(intervals)+fsk::active::pilot_word_size):transmitted_data;
     const auto quiet=end_silence_samples(p);
     // Derive the expected extent from the transmitted calendar and the
     // simulated clock ratio, converter flush and channel support.
@@ -253,9 +279,9 @@ void run(const Options& option,bool encrypted) {
             channel.report().propagation_tail_samples;
     };
     const auto waveform_end=observed_end(transmitted);
-    // Active binary needs roughly 410 seconds of audio for two private DATA
+    // Active binary needs roughly 460 seconds of audio for two private DATA
     // intervals, startup and scored quiet. Keep the other fixtures at 360.
-    const auto sample_budget=(active&&encrypted&&p.fsk_tones==2?std::uint64_t{425}:360)*p.sample_rate;
+    const auto sample_budget=(active&&encrypted&&p.fsk_tones==2?std::uint64_t{470}:360)*p.sample_rate;
     check(waveform_end+quiet<=sample_budget,
           "FSK fixture exceeds its declared audio sample budget");
     const auto marker_cutoff=observed_end(closing_end);
@@ -269,14 +295,14 @@ void run(const Options& option,bool encrypted) {
             "Active FSK fixture lacks a closing pilot followed by a physical terminal");
         eof_receiver.emplace(p,ValidatedIntervalSink([&](std::span<const float> soft,bool request) {
             return eof_decoder.push_interval(soft,request);
-        }),SymbolObserver{},SymbolObserver{},std::stop_token{},assumptions,std::nullopt,input_model);
+        }),SymbolObserver{},SymbolObserver{},std::stop_token{},assumptions,std::nullopt,input_model,waveform);
     }
     if(option.omit_terminal_control) {
         check(active&&marker_cutoff<waveform_end,"FSK omitted-marker control needs a distinct legal terminal");
         omitted_decoder.emplace(p,key,1U<<20,SourceEncoding::raw);
         omitted_receiver.emplace(p,ValidatedIntervalSink([&](std::span<const float> soft,bool request) {
             return omitted_decoder->push_interval(soft,request);
-        }),SymbolObserver{},SymbolObserver{},std::stop_token{},assumptions,std::nullopt,input_model);
+        }),SymbolObserver{},SymbolObserver{},std::stop_token{},assumptions,std::nullopt,input_model,waveform);
     }
 
     std::array<float,2048> pcm{};
@@ -496,6 +522,16 @@ void run(const Options& option,bool encrypted) {
             <<" quiet_samples="<<omitted_quiet_samples<<" physical_complete=0 source_visible=0\n";
     }
 
+    if(overlap_terminal) {
+        check(pulse_samples>p.sample_rate/10&&receiver.progress().acquired&&
+              !receiver.progress().physical_complete&&timing_progress.longest_ledger_ticks==0&&
+              !receiver.physical_completion_input_tick()&&!decoder.result(),
+              "Competing legal tones during the moving FSK terminal gained physical completion");
+        std::cout<<"active_fsk_overlap_marker_control verified_intervals="<<stream_snapshot.intervals
+            <<" pulse_samples="<<pulse_samples<<" physical_complete=0 source_visible=0\n";
+        return;
+    }
+
     check(receiver.progress().acquired&&receiver.progress().physical_complete,
           "Native FSK detector did not complete after SimulationChannel quiet");
     const auto minimum_quiet=std::uint64_t{6}*p.sample_rate;
@@ -541,6 +577,7 @@ int main(int argc,char** argv) try {
     const auto selected=options(argc,argv);
     if(selected.encryption!=Options::Encryption::keyed_only)run(selected,false);
     if(selected.encryption!=Options::Encryption::public_only)run(selected,true);
+    if(selected.overlap_terminal_control)run(selected,true,true);
     std::cout<<"Fast FSK source-codec physical roundtrip passed\n";
     return 0;
 } catch(const std::exception& error) {

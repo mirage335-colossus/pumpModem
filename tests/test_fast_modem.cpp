@@ -21,18 +21,25 @@ using namespace datapump::fast;
 namespace {
 void require(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
 using Bits=std::array<std::uint8_t,physical_interval_bits>;
+const WaveformSettings waveform{std::nullopt,0x7100,{},std::array<std::uint8_t,16>{0x71,0x00}};
+Receiver fixture_receiver(Profile profile,IntervalSink sink,
+                          SymbolObserver observed={},SymbolObserver raw={}) {
+    return Receiver(profile,std::move(sink),std::move(observed),std::move(raw),
+                    {},ReceiverInputModel::unknown,waveform);
+}
 std::vector<Bits> data(std::size_t count) {
     std::mt19937 generator(5719);std::vector<Bits> values(count);
     for(auto& span:values)for(auto& bit:span)bit=static_cast<std::uint8_t>(generator()&1);
     return values;
 }
-std::vector<float> transmit(Profile p,const std::vector<Bits>& input,std::size_t chunk) {
+std::vector<float> transmit(Profile p,const std::vector<Bits>& input,std::size_t chunk,
+                            const WaveformSettings& settings=waveform) {
     std::size_t index=0;
     Transmitter tx(p,[&](std::span<std::uint8_t> out) {
         require(out.size()==physical_interval_bits,"TX asked for variable interval size");
         if(index==input.size())return false;
         std::copy(input[index].begin(),input[index].end(),out.begin());++index;return true;
-    });
+    },{},settings);
     const auto workspace=tx.workspace_bytes();
     std::vector<float> result,block(chunk);
     while(!tx.finished()) {
@@ -53,7 +60,7 @@ Reception receive(Profile p,std::span<const float> pcm,std::size_t chunk,bool si
     const auto call=++next_call;
     try {
     Reception result;
-    Receiver rx(p,[&](std::span<const float> soft) {
+    auto rx=fixture_receiver(p,[&](std::span<const float> soft) {
         require(soft.size()==physical_interval_bits,"RX delivered a variable interval");
         Bits bits{};
         for(std::size_t i=0;i<bits.size();++i) {bits[i]=soft[i]>0;result.erasures+=soft[i]==0;}
@@ -167,12 +174,18 @@ void matched_filter_reference(Profile p) {
     for(const bool irregular:{false,true}) {
         std::vector<std::complex<float>> observed;observed.reserve(expected.size());
         std::size_t intervals=0;
-        Receiver rx(p,[&](auto){++intervals;},{},[&](auto value){observed.push_back(value);});
-        const auto workspace=rx.workspace_bytes();
+        auto rx=fixture_receiver(p,[&](auto){++intervals;},{},[&](auto value){observed.push_back(value);});
+        std::optional<std::size_t> workspace;
         const std::array<std::size_t,6> chunks{1,127,480,count-1,count+1,17};
         for(std::size_t at=0,part=0;at<pcm.size();++part) {
             const auto size=std::min(irregular?chunks[part%chunks.size()]:1,pcm.size()-at);
             rx.push(std::span<const float>(pcm).subspan(at,size));at+=size;
+            // The fixed opening context can be allocated on demand. Once the
+            // matched-filter history and candidate are warm, neither grows.
+            if(at>=2*count) {
+                if(workspace)require(rx.workspace_bytes()==*workspace,"FIR history grows with stream");
+                else workspace=rx.workspace_bytes();
+            }
         }
         // Observer exceptions are intentionally swallowed by Receiver, so
         // compare outside the callback to make every mismatch test-fatal.
@@ -183,7 +196,7 @@ void matched_filter_reference(Profile p) {
         }
         rx.finish();
         require(!rx.progress().acquired&&!rx.progress().physical_complete&&!intervals,"FIR noise fixture acquired or completed a message");
-        require(rx.workspace_bytes()==workspace,"FIR history grows with stream");
+        require(workspace&&rx.workspace_bytes()==*workspace,"FIR history grows with stream");
     }
 }
 
@@ -201,7 +214,7 @@ WireFixture wire_fixture(const Profile& profile,const SimulationSettings& settin
         encoder.emplace(testing::deterministic_encoder(profile,std::nullopt,
             byte_source(std::move(xz.encoded)),123,SourceEncoding::xz));
     }
-    Transmitter tx(profile,[&](auto bits){return encoder&&encoder->next_interval(bits);});
+    Transmitter tx(profile,[&](auto bits){return encoder&&encoder->next_interval(bits);},{},waveform);
     SimulationChannel channel(profile,settings,[&](auto out){return tx.read_analytic(out);},ChannelPurpose::live_playback);
     constexpr std::size_t lead=173;
     WireFixture fixture;
@@ -227,7 +240,8 @@ void receive_wire_fixture(const Profile& profile,const WireFixture& fixture,std:
     const auto call=++next_call;
     try {
     StreamDecoder decoder(profile,std::nullopt,1U<<20,SourceEncoding::xz);
-    Receiver receiver(profile,[&](auto bits,bool request){return decoder.push_interval(bits,request);},{},{},{});
+    Receiver receiver(profile,[&](auto bits,bool request){return decoder.push_interval(bits,request);},
+        {},{},{},{},{},ReceiverInputModel::unknown,waveform);
     const auto initial_workspace=receiver.workspace_bytes();
     std::optional<std::size_t> terminal_workspace;
     const auto began=std::chrono::steady_clock::now();
@@ -277,8 +291,40 @@ void receive_wire_fixture(const Profile& profile,const WireFixture& fixture,std:
         throw;
     }
 }
+void wire_feedback_nonrepeating_opening() {
+    auto p=capacity_profile(Channel::wire);
+    p.constellation=64;
+    p.symbol_rate=5000.;
+    p.carrier_hz=6500.;
+    p.rolloff=.10;
+    p.marker_spacing_intervals=1;
+    p.pilot_spacing_symbols=32;
+    const auto input=data(2);
+    const auto clean=transmit(p,input,4093);
+    constexpr std::size_t delay=48;
+    std::vector<float> echoed(clean.size()+delay);
+    for(std::size_t k=0;k<clean.size();++k) {
+        echoed[k]+=clean[k];
+        echoed[k+delay]+=.75F*clean[k];
+    }
+    std::vector<Bits> received;
+    auto receiver=fixture_receiver(p,[&](std::span<const float> llr) {
+        Bits word{};
+        std::ranges::transform(llr,word.begin(),[](float evidence){return evidence>0;});
+        received.push_back(word);
+    });
+    constexpr std::size_t chunk=1024;
+    for(std::size_t first=0;first<echoed.size();first+=chunk)
+        receiver.push(std::span(echoed).subspan(first,std::min(chunk,echoed.size()-first)));
+    require(receiver.backend_name()=="wire-decision-feedback"&&receiver.progress().acquired&&received==input,
+        "Independent opening did not train or preserve the decision-feedback DATA path through a static cable echo");
+    require(!receiver.progress().physical_complete,"Feedback DATA completed before scored quiet");
+}
 void wire_impairments() {
-    const auto profile=resolve_snr_preset(Channel::wire,25.).profile;
+    auto profile=capacity_profile(Channel::wire);
+    profile.constellation=64;
+    profile.code_rate=CodeRate::three_quarters;
+    require(!profile.acoustic_ofdm,"Wire impairment fixture must exercise single-carrier QAM");
     SimulationSettings settings;
     settings.seed=419;
     settings.baseband_ppm=100.;
@@ -310,10 +356,10 @@ void wire_impairments() {
               clean.pcm.begin()+static_cast<std::ptrdiff_t>(tick(21)),0);
     receive_wire_fixture(profile,clean,503,false,true);
 
-    // Repeated public training and no marker must remain a cheap rejection.
+    // Training without a nonce-bound DATA frame cannot establish a receive lock.
     const auto training=wire_fixture(profile,settings,false);
     std::size_t intervals=0;
-    Receiver reject(profile,[&](auto){++intervals;});
+    auto reject=fixture_receiver(profile,[&](auto){++intervals;});
     const auto began=std::chrono::steady_clock::now();
     for(unsigned repeat=0;repeat<2;++repeat)
         reject.push(std::span(training.pcm).first(training.quiet_start));
@@ -323,13 +369,14 @@ void wire_impairments() {
     std::cout<<"wire rejected_training_seconds="<<2.*training.quiet_start/profile.sample_rate
              <<" receive_seconds="<<std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count()
              <<" workspace="<<reject.workspace_bytes()<<'\n';
+    wire_feedback_nonrepeating_opening();
 }
 }
 void terminal_marker_controls() {
     const auto p=profile(Channel::ssb);
     const auto input=data(1);
     auto complete_wave=transmit(p,input,257);
-    Receiver complete(p,[](std::span<const float>){});
+    auto complete=fixture_receiver(p,[](std::span<const float>){});
     complete.push(complete_wave);
     std::vector<float> quiet(end_silence_samples(p));
     complete.push(quiet);
@@ -341,7 +388,7 @@ void terminal_marker_controls() {
     auto missing=complete_wave;
     missing.resize(std::min(terminal_start,missing.size()));
     missing.insert(missing.end(),quiet.begin(),quiet.end());
-    Receiver absent(p,[](std::span<const float>){});
+    auto absent=fixture_receiver(p,[](std::span<const float>){});
     absent.push(missing);
     require(!absent.progress().physical_complete,
             "trailing silence completed without a positively detected QAM terminator");
@@ -352,18 +399,37 @@ void terminal_marker_controls() {
         const auto time=static_cast<double>(i)/p.sample_rate;
         continuing.push_back(static_cast<float>(.2*std::cos(2*std::numbers::pi*p.carrier_hz*time)));
     }
-    Receiver active(p,[](std::span<const float>){});
+    auto active=fixture_receiver(p,[](std::span<const float>){});
     active.push(complete_wave);
     active.push(continuing);
     require(!active.progress().physical_complete,
             "a detected terminator bypassed the required subsequent physical absence");
 
-    Receiver resumed(p,[](std::span<const float>){});
+    auto resumed=fixture_receiver(p,[](std::span<const float>){});
     resumed.push(complete_wave);
     const auto continuation=transmit(p,data(2),257);
     resumed.push(continuation);
     require(!resumed.progress().physical_complete,
             "continuing QAM traffic after a terminal candidate was treated as final absence");
+
+    const WaveformSettings unrelated{std::nullopt,0x7126,{},
+        std::array<std::uint8_t,16>{0xca,0xdd,0x31,0x8f}};
+    const auto other=transmit(p,data(10),257,unrelated);
+    const auto other_data=static_cast<std::size_t>(std::ceil(
+        preamble_symbols(p)*p.sample_rate/p.symbol_rate));
+    require(other_data+quiet.size()<other.size(),"Unrelated waveform did not cover the quiet test");
+    std::vector<float> interfering(quiet.size());
+    const auto other_samples=std::span(other).subspan(other_data,quiet.size());
+    std::ranges::transform(other_samples,interfering.begin(),[](float value){return .55F*value;});
+    auto occupied=fixture_receiver(p,[](std::span<const float>){});
+    occupied.push(complete_wave);
+    occupied.push(interfering);
+    require(occupied.progress().acquired&&!occupied.progress().physical_complete,
+            "An unrelated QAM stream was counted as observed physical absence");
+    occupied.push(quiet);
+    require(occupied.physical_completion_input_tick()&&
+            *occupied.physical_completion_input_tick()>=complete_wave.size()+quiet.size()+6ULL*p.sample_rate,
+            "QAM interruption allowed completion before a new full quiet interval");
 }
 
 void acoustic_terminal_with_echo() {
@@ -388,7 +454,7 @@ void acoustic_terminal_with_echo() {
     const auto terminal_start=static_cast<std::size_t>(std::floor(
         (preamble_symbols(p)+total_interval_symbols(p,1))*p.sample_rate/p.symbol_rate));
     const std::vector<float> quiet(end_silence_samples(p));
-    Receiver absent(p,[](std::span<const float>){});
+    auto absent=fixture_receiver(p,[](std::span<const float>){});
     absent.push(echo(std::span(wave).first(terminal_start)));
     absent.push(quiet);
     require(absent.progress().acquired&&!absent.progress().physical_complete,
@@ -401,7 +467,7 @@ void acoustic_terminal_with_echo() {
     const auto frame_end=terminal_start+static_cast<std::size_t>(std::ceil(
         (frame_symbols+pulse_tail_symbols(p))*p.sample_rate/p.symbol_rate));
     const auto continuation=echo(std::span(resumed_wave).first(frame_end));
-    Receiver resumed(p,[](std::span<const float>){});
+    auto resumed=fixture_receiver(p,[](std::span<const float>){});
     resumed.push(continuation);
     resumed.push(quiet);
     require(resumed.progress().acquired&&!resumed.progress().physical_complete,
@@ -410,7 +476,7 @@ void acoustic_terminal_with_echo() {
     auto carrier=quiet;
     for(std::size_t i=0;i<carrier.size();++i)
         carrier[i]=static_cast<float>(.08*std::cos(2*std::numbers::pi*p.carrier_hz*i/p.sample_rate));
-    Receiver continuing(p,[](std::span<const float>){});
+    auto continuing=fixture_receiver(p,[](std::span<const float>){});
     continuing.push(active);
     continuing.push(carrier);
     require(continuing.progress().acquired&&!continuing.progress().physical_complete,
@@ -573,7 +639,7 @@ int main(int argc,char** argv) {try {
         std::cout<<'\n';
     };
     std::size_t interval_count=0;
-    Receiver presence(p,[&](std::span<const float>){++interval_count;});
+    auto presence=fixture_receiver(p,[&](std::span<const float>){++interval_count;});
     auto presence_consumed=presence.consume(transmit(p,input,503));
     presence_consumed+=presence.consume(unrelated);
     require(interval_count==input.size(),"trailing interference became phantom received intervals");

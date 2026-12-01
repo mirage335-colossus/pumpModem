@@ -16,9 +16,9 @@ configured margin before rate checks. QAM requires symbol duration
 `T ≥ 2D` and rate `R ≥ 5B`. OFDM also requires carrier spacing greater than
 `B`. If those QAM conditions cannot both hold, the profile must use FSK or be
 rejected. IC-7100 SSB can use tracked single-carrier QAM for narrow diffuse
-declarations, with half-rate 16,200-bit LDPC and dense public pilots. At
-20–25 dB in the 2.4 kHz reference band, Auto selects 250-symbol/s QPSK for
-HF Typical and 175-symbol/s QPSK for HF Common. From 26 dB, Auto selects
+declarations, with half-rate 16,200-bit LDPC and dense timing references. At
+20–25 dB in the 2.4 kHz reference band, Auto selects 250-symbol/s 4-QAM for
+HF Typical and 175-symbol/s 4-QAM for HF Common. From 26 dB, Auto selects
 16-QAM at 250 symbols/s for Typical and 125 symbols/s for Common. Common
 QPSK verifies its first marker with held predictions of adjacent-symbol
 interference when a scalar-gain fit is insufficient. Both constellations
@@ -30,8 +30,8 @@ as for tracked SSB, equivalent to about 11.37 dB for QPSK and 17.37 dB
 for 16-QAM in 17.5 kHz. The acoustic Expected SNR menus extend to +30 dB.
 [Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 The receiver also checks normalized delay and Doppler, the fixed carrier and
-the pulse, the relative clock and the RF offset. OFDM continues to require zero
-spread. Auto checks the supported tracked QAM points first,
+the pulse, the relative clock and the RF offset. OFDM admits a specified
+stationary room envelope on the full acoustic profile. Auto checks the supported tracked QAM points first,
 then ordinary four-tone FSK and finally two-tone FSK. It rejects the request
 if no candidate passes geometry, compatibility, work and signal-level checks.
 
@@ -64,146 +64,77 @@ pilots and DATA.
 Both FSK modes keep the 31.25-baud clock. Four-tone spacing is 31.25 Hz,
 and binary spacing is 62.5 Hz. Settling, the opening and closing words,
 practice, pilots, DATA and the terminal all share the same symbol clock.
-Consecutive identical symbols in the startup and terminal sound like a
-sustained tone.
-After 24 seconds of settling and the public opening word, the transmitter
-sends the first 44-symbol practice group. Four known 1.536-second runs of
-legal tones then identify startup within the existing practice time.
-Public AES counters `DPFSKA` and `DPFSKT` pick distinct startup and
-closing run orders with equal coverage of every supported tone. The
-`DPFSKP` counter supplies the practice DATA tones. The 18 preamble tones
-come from separate `DPFSKO` counters for each alphabet. Their integer
-shift distances through settling and the next timing word are at least
-8 in 2-FSK and 10 in 4-FSK. The constant lowest-tone settling interval
-supplies the initial carrier measurements. The
-receiver checks those runs against every possible ordinary group phase,
-with the clock and causal delay bounds included. An unusually similar
-sequence of DATA and pilot tones can nominate an arrival. Acceptance also
-requires the observations to exclude ordinary continuation. The remaining
-practice groups exercise the same tone transitions as DATA. The first
-source symbol starts at 42.368 seconds. Each regular group contains 28
-known tones and 16 DATA tones. A final copy of the public word brackets
-the last DATA group.
+The settling sequence, opening, and training use fresh addressed tones,
+including across the transition into ordinary timing and DATA. The opening
+uses 48 legal tones. Training uses twelve 44-symbol groups. Each group
+contains 28 timing tones and 16 subsequent tones. After training, fixed
+groups transmit the physical nonce before any source label. The first
+source starts at 64.448 seconds in 4-FSK and 85.568 seconds in 2-FSK. All
+timing, nonce, and ordinary DATA symbols use the same 32 ms dwell.
 
-The receiver updates the clock from observed public tones and fits the
-received response across the full causal history of each supported timing
-range. The pilots on both sides of a DATA group support interpolation
-and account for the delayed part of that group. Each soft bit uses a
-window long enough to observe the causal effect of its symbol. The decoder
-uses graded evidence from locked observations and erases positions whose
-possible interpretations disagree. Positive public observations and
-terminal samples supply their respective clock and completion evidence.
+Ordinary FSK groups use successive independently addressed 28-symbol
+pilots and sixteen DATA symbols. The receiver fits the causal response on
+stationary channels and tracks short independent tone apertures with
+changing paths. The 192-symbol terminal has independent addressed tones.
+Both its verification and six seconds of scored physical absence are
+required. Old sustained tone runs were part of the preceding format.
 [Acoustic FSK recovery research](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#positive-servo-with-whole-symbol-causal-data-evidence).
 
-The continuous-symbol terminator uses constellation tones and requires actual
-scored physical quiet. Four sustained tone runs follow the closing pilot
-and distinguish termination from every continuing group phase. The closing
-word and scored quiet are shared across channels. The moving-path receiver
-uses individual positive tone apertures for timing and DATA, where the
-physical paths can change phase across the group.
+The active training minimum is three seconds for the short Speakers/mic
+profile, twenty for other clean profiles, and forty for a profile with
+declared adverse conditions or FSK. The nominal opening phase is followed by
+the fixed nonce field. No received length chooses timing, allocation or
+completion. Missed fixed positions remain erasures. An independently verified
+terminal and a consecutive scored quiet interval are required for delivery.
 
-Recurring public pilots track common carrier drift and renew the phase
-reference for pilot fitting and DATA. The receiver carries a bounded interval
-of possible physical epochs into the terminal comparison.
-The local fit supports stationary delay spread shorter than a symbol and
-limits phase diffusion to the exercised crystal and radio oscillator envelope.
-Continuous-symbol FSK admits up to 1,000 ppm and 4 Hz of configured carrier
-uncertainty together. The 9.3 kHz default reaches the 4 Hz limit first.
-Wired FSK requires zero diffuse Doppler. Acoustic FSK uses the short
-independent tone apertures for bounded motion within the same physical
-calendar.
-[Measured limits](validation.md#fast-constellation-fsk-termination).
+### Nonrepeating waveform and outer encryption
 
-Every transmission uses active public training before data. It lasts at least
-3 seconds for the short Speakers / mic profile, at least 20 seconds for other
-clean profiles, and at least 40 seconds for FSK or a profile with a selected
-adverse spread or selective-amplitude diagnostic. Training uses the selected
-waveform and provides incoming energy for synchronization and channel settling.
-The receiver must keep acquisition work and its retained fitting window
-bounded, then verify the public alignment word before delivering data. A
-duration increase alone does not qualify synchronization. If lock is lost,
-missed positions remain erasures while the receiver seeks a new bounded public
-sync; transport EOF and decoder status do not establish physical completion.
-Completion uses a consecutive interval in which the receiver scores the
-absence of supported modem activity from actual input samples.
+Every active waveform coordinate uses the configured DATA alphabet at its
+configured symbol rate. OFDM uses legal QAM points on the active grid and
+continuous adjacent transform blocks. Its echo filter uses receiver overlap.
+There is no copied prefix and no dedicated transmitted echo guard. Naturally
+equal ciphertext labels may occur by chance.
 
-QAM synchronization references are mapped to legal points in the selected
-constellation. Acoustic OFDM retains its independently held verification tones.
-The 64-symbol short frame marker is the default, and the longer unique marker
-remains configurable. Neither marker length alone establishes a false-alarm or
-channel reliability bound. FT4 demonstrates sync words from the same four-tone
-alphabet as its data, while its weak-signal design and cadence do not qualify
-Fast's different receiver and channel.
+A local profile/key and coarse UTC slot identify the acquisition references.
+The receiver starts at the inferred UTC second and checks one second on either
+side during the opening. The live receiver ties candidate time to ingress
+sample positions so queued processing does not move the window. The capture
+anchor tracks the earliest callback arrivals in adjacent 32-second sample
+windows to keep an idle receiver aligned despite device-clock drift. Independent
+opening references verify the selected timing. After acquisition, the servo
+uses current scheduled timing and framing markers. An interruption retains
+the current nonce and ordinal, with missed positions charged as erasures.
+The opening relies on disciplined
+nonoverlapping same-key live starts. Separate samplers or restarts in the same
+UTC second can reproduce this non-DATA reference, so it is not replay
+protection. Local simulations pass a matched epoch. Fast WAV files may carry a
+fixed-width acquisition hint explicitly supplied by the transmit file writer.
+The hint never chooses waveform geometry or credits quiet.
 
-Line coding and differential encoding operate on the final DATA label sequence.
-In single-carrier QAM, the default code and timing pilot each reserve an
-adjacent duplicate. Enumeration of every admitted label width and pilot stride
-finds a complete duplicate inside every frame-free 64-symbol window, including
-windows crossing interval boundaries. The 64-symbol frame and terminal words
-contain no adjacent repeat. This gives exact exclusion on the transmit
-calendar, while noisy receiver discrimination still depends on held-out
-marker evidence and channel conditions. OFDM instead uses a separate
-verification bin bank. Binary run-length limits alone cannot establish
-the corresponding tone-run bounds after multi-bit FSK mapping. Differential
-pairs can spread a symbol error to a neighboring decision. The appraisal
-gives an idealized 1.8 dB penalty for a half-bit/symbol differential 2-FSK
-example. Fast's soft-decoder penalty under diffuse spread remains unmeasured.
+The transmitter generates a new 128-bit physical nonce before the first DATA
+symbol. The fixed nonce field uses a 60-byte Reed–Solomon word with 40 parity
+bytes. It is masked and mapped at the same
+rate and constellation. The receiver checks its fixed error-detection field
+and uses the recovered nonce to derive new AES key material. In FSK the closing
+timing word used to decode the nonce still uses the opening context and precedes
+the first source label. Later timing, frame, terminal, fill and all DATA
+positions use domain-separated addresses under the new context. The per-transfer nonce also protects source-bearing bootstrap
+labels in compact profiles. The inner capacity mask binds its own transfer salt
+independently. Private source confidentiality and complete-source authentication
+remain separate. AMATEUR modes use publicly reversible material at both layers.
+[NIST CTR review](https://doi.org/10.6028/NIST.IR.8459).
+
+FEC, interleaving, line coding and differential encoding precede the final
+physical mask. At reception, signed label evidence is unmasked before line
+decoding. Zero evidence remains zero. Regenerated coding-cycle feedback needs
+the same physical mapping before use as a waveform prediction. Since on-air
+DATA can contain any label, the former exact marker exclusion based on visible
+line anchors is replaced by address-matched verification on the acquired
+schedule and independent physical quiet. No finite marker alone establishes
+unconditional false-lock or reception probability.
 [IBM 8b/10b paper](https://research.ibm.com/publications/transmission-code-for-high-speed-fibre-optic-data-networks),
 [ECMA-267 EFMPlus specification](https://www.ecma-international.org/wp-content/uploads/ECMA-267_3rd_edition_april_2001.pdf),
 [Fast design bounds](../_appraisal/fastModem-bounds.md#binary-constellation-differential-encoding).
-
-### Nonrepeating waveform feasibility
-
-The stricter [transmitter appraisal](../_appraisal/fastModem-bounds.md#transmitter-compliance-and-equalization)
-requires a matched physical-format change. The operating format still uses
-repeated training and pilots on some paths, deliberate line-code anchors,
-and an acoustic OFDM cyclic prefix. The tested room presets use that format.
-
-A matched DATA mapper would apply the outer AES mask to every physical
-label bit after FEC, differential coding and line coding. The demapper would
-reverse it by flipping the corresponding LLR signs before decoding the line
-code. Zero evidence remains zero. The validated-cycle feedback path would
-regenerate the identical masked labels, and the profile identity would bind
-the new order. Source encryption, the transfer salt, whole-source
-authentication and export policy have their existing responsibilities.
-An ideal-soft native check recovered all 384 test intervals with current
-4-QAM line codes, both differential choices and public and private masks.
-All erased intervals remained erased. Before masking, all 24,576 sampled
-anchors repeated a label. After masking, 6,096 repeated by chance, close to
-the one-quarter coincidence rate for independent four-point labels. The
-existing on-air exact exclusion of the short marker therefore no longer
-follows from the line code in this candidate.
-
-Acquisition, tracking, frame and terminal evidence need independent fresh
-reference positions at the same physical rate and in the same constellation
-as DATA. The receiver must have a bounded way to obtain the opening reference
-context before decoding the transfer salt. In a clock-assisted candidate,
-search only a configured current time window and fit the channel on one
-reference subset while verifying the alignment on a disjoint subset. A
-shared clock supplies a bounded search coordinate. The key and counter
-allocation must also ensure uniqueness across senders and restarts. A
-prearranged reference epoch isolates equalization in feasibility tests but
-does not exercise ordinary acquisition. If known reference pilots are also
-excluded, investigate non-data-aided acquisition and then decision-directed
-tracking. Keep the physical reference context available after a failed source
-bootstrap so any completion claim still uses a verified terminal and
-consecutive scored quiet. Test continuing and faded-resuming DATA, missing
-terminal, idle-noise changes and late capture while keeping fit and
-verification evidence disjoint. [NIST CTR review](https://doi.org/10.6028/NIST.IR.8459).
-
-For continuous single-carrier QAM, a channel fit on a known nonrepeating
-opening can initialize a bounded sparse decision-feedback equalizer. The
-current cable filter's short support and repetition-based acquisition are
-separate from the fit and feedback machinery. Under the existing declared
-spread rule, 40 ms permits at most 12.5 baud in single-carrier QAM, so this
-path would only target high rates when that declaration does not apply.
-For multicarrier transmission, estimate the linear convolution and then
-test overlap equalization or subtract a fresh known boundary tile before
-folding the captured echo tail. Both approaches require tracking sample
-clock and channel change within their chosen observation periods. The
-single-carrier and known-padding literature establishes candidate methods
-with its own channel and waveform assumptions. [Overlapping single-carrier equalization](https://phil-schniter.web.app/pdf/ciss07_single.pdf),
-[Known boundary words and overlap-add](https://doi.org/10.1186/s13638-016-0591-7).
 
 The former OFF-aperture FSK receiver used observation-driven interval
 contraction, a common OFF core and separate delay/clock allowances for DATA
@@ -212,44 +143,18 @@ needed as clock or interference uncertainty rises.
 [OFF-aperture echo replay](validation.md#fast-acoustic-fsk-echo-recovery),
 [wider-clock validation](validation.md#separate-fsk-apertures-for-larger-clock-error).
 
-The continuous-symbol FSK transmitter sends the usual 28-tone closing pilot,
-then four runs of 48 symbols each at the normal rate. The terminal reverses
-the preamble plateau order. Each terminal run disagrees with at least 14
-known tone positions in 2-FSK and 20 in 4-FSK for every phase of unrestricted
-continuing DATA. The receiver fits received marker observations over the
-whole carried timing family. It excludes continuing phases with a fourfold
-margin under the declared stationary model and vetoes resolved competing
-carriers during the marker.
-
-Completion requires six contiguous seconds of independent native quiet
-observations after the marker and causal guard. An occupied aperture
-restarts the quiet count. A positive ordinary pilot cancels the terminal
-hypothesis. Projections test each legal tone and consecutive block pairs
-against an independently measured noise bound. If the preamble reference
-is insufficient, a disjoint slice of the first terminal plateau can
-recalibrate broader noise. Its conditional covariance ceiling is twice
-the mean fitted residual power per degree of freedom. Narrow interference
-and fast independently moving paths can prevent qualification. Finite
-coherence and uncertain background
-power limit signal-absence decisions even when the modulation is known.
+The old FSK sustained terminal and independent-quiet experiments provide
+comparison evidence for the current complete receiver. Their model limits and
+old group geometry do not transfer to the distinct current terminal.
 [Native terminal checks](validation.md#fast-constellation-fsk-termination),
+[historical signed terminal research](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#longer-pure-terminal-observations-and-the-28-tone-public-word),
 [detection under noise uncertainty](https://people.eecs.berkeley.edu/~sahai/Papers/tandra_sahai_revised_submission.jstsp.final.pdf).
 
-One 2,048-bit physical interval takes 138.624 seconds in 4-FSK and
-228.736 seconds in 2-FSK, including startup, the closing pilot and the
-terminal tones. WAV and simulated input reserve a further seven seconds
-for observation. The receiver uses actual captured samples on live
-input. [Historical signed terminal research](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#longer-pure-terminal-observations-and-the-28-tone-public-word).
-
-Single-carrier QAM sends repeated in-band training.
-Tracked SSB fits timing from short windows distributed over the marker and
-verifies against other windows. It interpolates complex gain between adjacent
-public pilot words. Two verified local pilots can restore data tracking at
-the scheduled ordinal. Verified pilots can veto physical quiet while the
-independent public search still has to score absence.
-OFDM sends independent known blocks while keeping its acquisition fit bounded.
-These are local waveform choices, not a receiver assumption that the signal
-began at capture time zero.
+Single-carrier QAM starts with distinct in-band opening symbols, then uses
+fresh position-addressed timing and framing references. Its equalizer uses
+the measured response rather than a periodic waveform segment. Acoustic OFDM
+uses its dense overlapping receiver filter and a continuous stream.
+[Fast acoustic OFDM](fast-acoustic-ofdm.md).
 
 Expected SNR is stated over the original channel reference bandwidth, before
 any waveform narrowing. The current FSK numeric engineering floor is 40.5
@@ -358,8 +263,8 @@ completed text message; Paste as message restores it to the composer. Files in
 memory lists completed attachments with their filenames, excluding text messages.
 Pending rows remain unavailable for copy/save. QR brightness offers Normal, Dim,
 Dark and Off. The CLI reports counts and integrity.
-Switching Text/File retains both drafts. Loading a key does not enable
-Fast security modes keep private cipher material and AMATEUR credentials
+Switching Text/File retains both drafts. Fast security modes keep private
+cipher material and AMATEUR credentials
 separate. A selected security mode must be used at both ends.
 
 Fast settings, key selection, text/file drafts and history remain independent
@@ -381,15 +286,13 @@ delay; a blocked transmission can be retried when regular work is idle.
 Fast offers private-key confidentiality and separate AMATEUR authentication.
 AMATEUR zeros uses public zero-valued material. AMATEUR authentication signs
 the complete source with Ed25519 using a separately trusted keyfile. Text and
-files use [streaming XZ source compression](fast-xz.md). Fast uses a
-domain-separated, locally reproducible AES reference for QAM and OFDM sync
-symbols. Those known words, occupied spectrum and transmission durations
-remain public. FSK uses public AES references for its opening, practice
-symbols, recurring pilot and endpoint runs. Each alphabet has its own 28-tone
-pilot. The pilot selection preserves three held-out observations, the required
-tone run support, and phase separation from the terminal. The group stays at
-44 symbols, which staggers its cadence against the 48-symbol terminal runs.
-[FSK qualification](validation.md#fast-constellation-fsk-termination).
+files use [streaming XZ source compression](fast-xz.md). QAM, OFDM and FSK
+use the same addressed keystream scheme for acquisition, tracking and
+completion. AMATEUR peers can reproduce these references using public
+material. Private peers derive the references from their shared key and
+the acquired clock slot and nonce. The occupied spectrum and transmission
+duration remain observable.
+[Fast waveform and encryption](#nonrepeating-waveform-and-outer-encryption).
 
 ## Fast simulation
 
@@ -445,7 +348,7 @@ search, timing uncertainty, delay guard and channel passband must be included.
 A sparse or two-path simulation success cannot grant admission. The supported
 FSK catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both use 31.25 symbols/s, so each symbol lasts
-32 ms. FSK uses the 42.368-second settling and practice sequence described
+32 ms. FSK uses the settling, opening, training and protected nonce described
 above. Transmitted tones have constant analytic power and continuous phase
 across adjacent tones. The 0.4 ms ramp applies to the signal edges. Admission
 checks diffuse delay, Doppler and oscillator conditions against the receiver.
@@ -891,10 +794,10 @@ measured trials, failures and limits.
 | `fm` | Capacity | 2,181.8182 | 1,500 Hz | 300–2,700 Hz | 64-QAM | 13.09 kbit/s |
 | `acoustic` | Capacity OFDM | 1.302 blocks/s | Multicarrier | 501–18,000 Hz | 16-QAM | 52.10 kbit/s coded |
 
-The acoustic raw API/CLI reference uses a 32,768-point FFT, an 85.33 ms cyclic prefix,
+The acoustic raw API/CLI reference uses a 32,768-point FFT, receiver equalizer memory,
 pilot stride 16, LDPC 3/4, depth 8, nominal waveform amplitude 0.40, and
 single-channel output (the historical measurement used the right channel). Its steady source rate is 38.80 kbit/s; the table's OFDM coded
-rate already includes the guard, pilots, refresh blocks, and mapper rounding.
+rate refers to the historical prefix-bearing geometry. Use `fast-info` for the current rate.
 A real 5,000,000-byte transfer with the earlier 64-QAM/stereo preset completed
 exactly in 746.47 seconds, but later tests reproduced 64-QAM decoding failures
 on a stationary path. See the [routing diagnosis](fast-acoustic-routing-diagnosis.md)
@@ -905,7 +808,7 @@ The GUI channel selector offers **Audio cable · QAM / LDPC**, **IC-7100 SSB ·
 2.4 kHz**, **IC-7100 FM · voice band**, **Speakers / microphone**, and
 **Speakers / mic · short**. The separate [short acoustic profile](fast-acoustic-short.md)
 uses smaller fixed coding blocks. Its single-carrier and OFDM profiles transmit
-at least three seconds of active public training before data. Total airtime also
+at least three seconds of active keystream training before data. Total airtime also
 includes coding, source cycles and scored quiet. Use the actual-source airtime
 estimate because profile geometry and source cycles affect duration. Earlier
 fade-capped,
@@ -991,7 +894,7 @@ are screened against the optimistic AWGN information bound and the applicable
 sync or FSK service floor before preset selection. A passing
 screen is not a throughput or reception guarantee. The menu neither measures
 nor negotiates SNR. Both ends need matching settings. Every supported profile
-retains public training and recurring pilots. Presets do not adapt a
+retains addressed training and recurring timing references. Presets do not adapt a
 transmission to receiver feedback.
 See [SNR presets](fast-snr-presets.md) for the noise model,
 synchronization limits and qualification status.
@@ -1097,8 +1000,8 @@ ratios and overhead, and the [live capacity study](fast-capacity-live-study.md)
 separates measured results from projections.
 
 Speaker/microphone capacity mode uses a separate
-[OFDM waveform](fast-acoustic-ofdm.md) with a cyclic prefix, frequency-specific
-equalization and noise estimates, independent training, and channel refreshes.
+[OFDM waveform](fast-acoustic-ofdm.md) with receiver-only overlap, frequency-specific
+noise estimates, fresh training, and bounded channel tracking.
 The [acoustic study](fast-acoustic-live-study.md) records real speaker/microphone
 measurements, failed and successful candidates, and the gap between conditional
 channel capacity and delivered file throughput. Cable settings do not describe
@@ -1113,12 +1016,11 @@ filenames belong to the post-completion source interpretation, never modem
 framing. Source completion flags never choose a modem boundary.
 
 Single-carrier profiles transmit at least three, twenty or forty seconds of
-active public training as selected by the operating bounds, then use a fixed
-recent training suffix for bounded fitting. They use **sixteen-symbol known
-QPSK pilot words**. The cable reference's
-full 64-symbol public QPSK marker precedes interval zero and every 16th interval
+active fresh training as selected by the operating bounds, then use a fixed
+recent training suffix for bounded fitting. They use **sixteen-symbol addressed timing words**. The cable reference's
+full 64-symbol frame marker precedes interval zero and every 16th interval
 thereafter by default. Its length is preserved; the frequency of insertion is
-reduced. Sixteen known QPSK pilots follow every group of up to 256 data symbols.
+reduced. Sixteen addressed pilot symbols follow every group of up to 256 data symbols.
 At the default 22-bit QAM order, each interval has 94 data symbols and one
 sixteen-symbol pilot group; the last mapper symbol has 20 fixed fill bits outside
 the 2,048-bit codec span. An interval therefore uses 110 symbols without a
@@ -1166,10 +1068,11 @@ and padding are interpreted only after physical completion.
 The LDPC code-bit permutation and balanced rotation between frames distribute
 both bursts and unequal QAM bit reliability. Every depth-sized column contains
 one bit from each frame, and all frames receive nearly equal exposure to every
-QAM bit plane. AES-CTR covers the entire coded cycle, including FEC and
-interval fill, before line coding and differential encoding. The fixed public
-bootstrap lets matching-geometry receivers cheaply check their credentials.
-Four coded frames require 146 physical intervals at the default cable geometry.
+QAM bit plane. The capacity keystream covers the entire cycle after line
+coding and differential encoding. The PHY separately masks emitted labels
+under its own nonce and addresses. Bootstrap credentials remain attached to
+the local codec geometry. Use the current airtime estimator for the number of
+physical intervals.
 
 LDPC decoding has a bounded iteration limit, followed by RS correction and
 mandatory integrity verification. Diagnostics report frame count, nonconverged
@@ -1190,9 +1093,10 @@ profiles or supported CLI options.
 The capacity format uses fresh 32-byte transfer salts and a fixed bootstrap cycle,
 protected by the selected FEC. A bootstrap has no length or profile fields.
 AMATEUR zeros applies a public AES/Serpent stream derived from the zero-valued
-roots and fresh transfer salt to the complete source. A separate outer
-AES-256-CTR stream masks the FEC output before line coding. Public whitening
-provides no confidentiality.
+roots and fresh transfer salt to the complete source. A separate capacity
+AES-256-CTR stream masks the line-coded and differentially encoded bits.
+The physical mapper applies the addressed mask to entire constellation labels.
+The public material gives reproducible whitening.
 Public SHA-256 checks detect accidental corruption. Private mode encrypts fixed
 source areas with Serpent-256-CBC followed by AES-256-CBC. Each area has a fresh
 16-byte outer IV, a separately derived inner IV, and a truncated SHA-256 check
@@ -1217,15 +1121,12 @@ checksum is not a publisher signature. Received attachments remain inert data;
 the application does not execute them.
 
 Private capacity separates its CBC, bootstrap credential, ciphertext check and
-source MAC under `DataPump/fast/capacity/v3/private/...`. Current SSB capacity binds the `datapump/fast/v6` profile context,
-including the selected marker length and every-interval cadence. Other
-capacity single-carrier formats bind `datapump/fast/v4`, including the explicit
-sixteen-symbol pilot count; the acoustic-short first-source profile remains v5.
-The prior SSB v3 context bound the 16,200-bit frame geometry and fine pilots.
-OFDM retains `datapump/fast/v2` with its
-`/ofdm/v3` subdomain and separate training geometry. These profile contexts do
-not rename the capacity cipher domains. All current contexts append the
-constellation-framing identity. Both peers need the same effective line code,
+source MAC under `DataPump/fast/capacity/v3/private/...`. Current SSB binds
+profile context `datapump/fast/v7`. Other single-carrier QAM binds
+`datapump/fast/v8`, including the short source-bootstrap geometry. OFDM binds
+`datapump/fast/v9` with the `/ofdm/v4` subdomain. FSK binds
+`datapump/fast/fsk/v7`. All append the current constellation-framing identity.
+Both peers need the same effective line code,
 differential encoding and marker geometry. Public checksum domains remain
 separate. The cipher layers derive their keys from
 separate Serpent and AES roots. The bootstrap credential and complete-source
@@ -1248,6 +1149,16 @@ the WAV, followed by the quiet observation reserve.
 Only then can flags/padding be interpreted and an explicit Save handle appear.
 Incomplete cycles, missing finals, invalid fill, integrity failure and exhausted
 storage leave no completed source.
+
+For single-carrier QAM, the receiver fixes a broadband limit from a held-out
+terminal residual, bounded between 12% and 40% of measured terminal power.
+It checks power across rolling 64-symbol windows, with a separate 16-symbol
+coherence check for narrow tones. FSK estimates nearby noise in separate bands
+before scoring the quiet interval. These observations have finite sensitivity.
+A deep fade or a transmitter far below the admissible receive level can make
+continued activity indistinguishable from background. Independent terminal
+evidence and complete-source authentication constrain what can be released.
+[Completion validation](validation.md#fast-ciphertext-waveform-and-interruption-recovery).
 
 An uncorrectable source cycle leaves a hole at its fixed position; the decoder
 continues FEC and integrity checks on later cycles. Locally counted cycle and

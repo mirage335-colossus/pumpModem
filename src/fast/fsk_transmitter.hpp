@@ -1,12 +1,13 @@
 #pragma once
 
 #include "datapump/fast/modem.hpp"
+#include "sync_keystream.hpp"
 
 namespace datapump::fast::fsk {
 
 class Transmitter {
 public:
-    Transmitter(Profile,IntervalReader,SymbolObserver={});
+    Transmitter(Profile,IntervalReader,SymbolObserver={},std::optional<detail::WaveformContext> context={});
     ~Transmitter();
     Transmitter(Transmitter&&) noexcept;
     Transmitter& operator=(Transmitter&&) noexcept;

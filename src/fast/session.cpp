@@ -9,6 +9,7 @@
 #include "simulation_details.hpp"
 #include "ssb_quiet.hpp"
 #include "ssb_receiver.hpp"
+#include "sync_keystream.hpp"
 #include "telemetry.hpp"
 #include "../audio_rates.hpp"
 #include "datapump/fast/codec.hpp"
@@ -65,16 +66,6 @@ SourceReader checked_file_source(const std::filesystem::path& path,std::uint64_t
     if(size>quota)throw Error("Fast source exceeds local storage quota");
     return file_source(path);
 }
-bool received_text_matches(const ReceivedFile& file,std::string_view text) {
-    // The native decoder interprets an attachment prefix in raw source bytes,
-    // even when those bytes came from the Console. Compare that prefix too.
-    if(file.is_attachment()) {
-        const auto prefix=attachment::prefix(file.filename());
-        if(!text.starts_with(prefix))return false;
-        text.remove_prefix(prefix.size());
-    }
-    return std::ranges::equal(std::as_bytes(file.bytes()),std::as_bytes(std::span(text)));
-}
 std::uint32_t fsk_audio_rate_floor(const Profile& profile) {
     const auto floor=std::max(fsk_public_minimum_hardware_rate,profile.fsk_minimum_hardware_rate);
     if(floor>192000)throw Error("Fast FSK native capture rate hint exceeds the supported 192000 Hz maximum");
@@ -108,12 +99,13 @@ void check_format(const Settings& s,const audio::StreamFormat& f,bool native_cap
     }
 }
 Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry& telemetry,std::stop_token stop,
-                       std::optional<NativeReceiverInput> native_input={}) {
+                       std::optional<NativeReceiverInput> native_input={},std::optional<std::uint64_t> epoch={},
+                       std::shared_ptr<const std::atomic<double>> capture_clock={}) {
     return Receiver(settings.profile,[&decoder](std::span<const float> interval,bool feedback) {
             return decoder.push_interval(interval,feedback);
         },[&telemetry](std::complex<float> symbol) noexcept {telemetry.record_symbol(symbol);},
         [&telemetry](std::complex<float> input) noexcept {telemetry.record_input(input);},stop,settings.receiver_assumptions,
-        std::move(native_input));
+        std::move(native_input),ReceiverInputModel::unknown,{settings.key,epoch,std::move(capture_clock)});
 }
 std::string first_cycle_timing_diagnostic(const fsk::Receiver& receiver,const Settings& settings,bool native_audio) {
     const auto timing=receiver.quiet_progress();
@@ -153,6 +145,16 @@ std::string_view cable_failure(detail::CableEnd end) noexcept {
     default:return "the receiver did not establish completion";
     }
 }
+}
+bool detail::received_text_matches(const ReceivedFile& file,std::string_view text) {
+    // The native decoder interprets an attachment prefix in raw source bytes,
+    // even when those bytes came from the Console. Compare that prefix too.
+    if(file.is_attachment()) {
+        const auto prefix=attachment::prefix(file.filename());
+        if(!text.starts_with(prefix))return false;
+        text.remove_prefix(prefix.size());
+    }
+    return std::ranges::equal(std::as_bytes(file.bytes()),std::as_bytes(std::span(text)));
 }
 LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effects,const TransmitEstimate& estimate) {
     auto effective_profile=p;
@@ -287,6 +289,10 @@ struct Session::Impl {
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
         std::unique_ptr<Receiver> receiver;
         std::shared_ptr<detail::ReceivePcmQueue> queue;
+        const auto capture_clock=std::make_shared<std::atomic<double>>(0.);
+        std::atomic<double> capture_origin{};
+        detail::CaptureClockAnchor capture_anchor;
+        std::uint32_t capture_rate=0;
         std::atomic<bool> capture_callback_may_block=false;
         execution::Mutex setup_mutex;
         execution::StopCondition setup_ready;
@@ -311,6 +317,11 @@ struct Session::Impl {
                 audio::capture(s.profile.sample_rate,s.device,[&](std::span<const float> samples) {
                     if(capture_stop.stop_requested() || stop.stop_requested())return false;
                     if(!queue)return false;
+                    if(!samples.empty()) {
+                        const auto steady_seconds=std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+                        capture_origin.store(capture_anchor.observe(samples.size(),capture_rate,
+                            detail::waveform_clock_seconds(),steady_seconds),std::memory_order_release);
+                    }
                     capture_display->record_pcm(samples);
                     return capture_callback_may_block.load(std::memory_order_acquire)?
                         queue->push_wait(samples,capture_stop):queue->push(samples);
@@ -332,7 +343,7 @@ struct Session::Impl {
                         std::optional<NativeReceiverInput> native_input;
                         if(native)native_input=NativeReceiverInput{format.capture_transport};
                         auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,stop,
-                            std::move(native_input)));
+                            std::move(native_input),{},capture_clock));
                         auto prepared_queue=std::make_shared<detail::ReceivePcmQueue>(detail::receive_pcm_capacity(input_profile));
                         capture_callback_may_block.store(format.capture_callback_may_block,std::memory_order_release);
                         {
@@ -340,6 +351,7 @@ struct Session::Impl {
                             telemetry=std::move(prepared_telemetry);
                             capture_display=std::move(prepared_display);
                             receiver=std::move(prepared_receiver);
+                            capture_rate=format.logical_rate;
                             queue=std::move(prepared_queue);
                         }
                         update([&](auto& out) {
@@ -385,11 +397,15 @@ struct Session::Impl {
             }
         });
         std::array<float,4096> block{};
+        std::uint64_t received_samples=0;
         while(!stop.stop_requested()) {
             execution::checkpoint();
             const auto count=queue->pop(block,stop);
             if(!count)break;
             const auto samples=std::span<const float>(block).first(count);
+            received_samples+=count;
+            capture_clock->store(capture_origin.load(std::memory_order_acquire)+
+                static_cast<double>(received_samples)/capture_rate,std::memory_order_relaxed);
             const auto consumed=receiver->consume(samples);
             observe_receive(s,samples.first(consumed),*receiver,decoder,*telemetry,nullptr,0,capture_display.get());
             if(receiver->progress().physical_complete)break;
@@ -408,7 +424,7 @@ struct Session::Impl {
     void simulate(std::stop_token stop, const Settings& s, Transmitter& transmitter,
                   Telemetry& telemetry, const TransmitEstimate& estimate) {
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
-        auto receiver=make_receiver(s,decoder,telemetry,stop);
+        auto receiver=make_receiver(s,decoder,telemetry,stop,{},transmitter.waveform_epoch());
         const auto data_end=fsk::uses_active_training(s.profile)?
             std::optional(fsk::data_transmission_samples(s.profile,estimate.intervals)):std::nullopt;
         SimulationChannel channel(s.profile,*s.simulation,[&](std::span<std::complex<float>> output) {
@@ -513,9 +529,10 @@ struct Session::Impl {
             throw Error("Fast loopback time limit reached during source preparation");
         preparation_guard=start_preparation_guard(deadline);
         StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
+        const auto epoch=detail::random_waveform_epoch();
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             return !token.stop_requested() && encoder.next_interval(bits);
-        });
+        },{},{s.key,epoch});
         const auto data_end=fsk::uses_active_training(s.profile)?
             std::optional(fsk::data_transmission_samples(s.profile,estimate.intervals)):std::nullopt;
         SimulationChannel channel(s.profile,effects,[&](std::span<std::complex<float>> output) {
@@ -565,7 +582,7 @@ struct Session::Impl {
             std::optional<NativeReceiverInput> native_input;
             if(fsk)native_input=NativeReceiverInput{format.capture_transport};
             auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,token,
-                std::move(native_input)));
+                std::move(native_input),epoch));
             telemetry=std::move(prepared_telemetry);
             capture_display=std::move(prepared_display);
             receiver=std::move(prepared_receiver);
@@ -625,7 +642,7 @@ struct Session::Impl {
         const auto file=decoder.result();
         bool passed=false;
         if(end && decoded.complete && ((!s.key&&!s.amateur_key) || decoded.authenticated) && file) {
-            if(text)passed=received_text_matches(*file,*text);
+            if(text)passed=detail::received_text_matches(*file,*text);
             else if(file->is_attachment() && file->filename()==filename && file->size()==source_bytes) {
                 SourceDigest digest;
                 digest.append(file->bytes());
@@ -682,10 +699,12 @@ struct Session::Impl {
         update([&](auto& out){out.estimated_seconds=estimate.seconds;});
         Telemetry telemetry(s.profile,!s.simulation,stream_id);
         StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
+        WaveformSettings waveform{s.key,{}};
+        if(s.simulation)waveform.epoch=detail::random_waveform_epoch();
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             if(stop.stop_requested())return false;
             return encoder.next_interval(bits);
-        },[&](std::complex<float> symbol) noexcept {if(!s.simulation)telemetry.record_symbol(symbol);});
+        },[&](std::complex<float> symbol) noexcept {if(!s.simulation)telemetry.record_symbol(symbol);},std::move(waveform));
         if(s.simulation) {
             simulate(stop,s,transmitter,telemetry,estimate);
             return;

@@ -494,10 +494,10 @@ void CoherentQuietObserver::tracking_hint(std::uint64_t source,double time,doubl
     const auto reference=static_cast<std::uint64_t>(std::floor(time));
     p.hint=Impl::Hint{source,reference,time-double(reference),period,frequency};
 }
-void CoherentQuietObserver::observe_public_presence(double past_last) {
+void CoherentQuietObserver::restart_quiet(double past_last) {
     auto& p=*impl_;
     if(!p.anchor)return;
-    p.interrupt();
+    p.quiet.restart();
     p.retain_signal(tick(past_last));
 }
 void CoherentQuietObserver::public_symbol(std::uint64_t source,std::complex<double> known,

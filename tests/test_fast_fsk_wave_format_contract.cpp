@@ -80,8 +80,9 @@ void mismatched_nominal_rate_rejected(fast::Channel channel) {
 }
 
 void clip_wave(const std::filesystem::path& path,std::uint32_t samples) {
+    constexpr std::uint32_t wave_header_bytes=60,data_length_offset=56;
     const auto bytes=2*samples;
-    std::filesystem::resize_file(path,44+bytes);
+    std::filesystem::resize_file(path,wave_header_bytes+bytes);
     std::fstream wave(path,std::ios::in|std::ios::out|std::ios::binary);
     const auto put32=[&](std::size_t offset,std::uint32_t value) {
         std::array<std::uint8_t,4> encoded{};
@@ -89,8 +90,8 @@ void clip_wave(const std::filesystem::path& path,std::uint32_t samples) {
         wave.seekp(static_cast<std::streamoff>(offset));
         wave.write(reinterpret_cast<const char*>(encoded.data()),static_cast<std::streamsize>(encoded.size()));
     };
-    put32(4,36+bytes);
-    put32(40,bytes);
+    put32(4,wave_header_bytes-8+bytes);
+    put32(data_length_offset,bytes);
     wave.close();
     check(bool(wave),"Could not update the clipped WAV length fields");
 }
@@ -99,7 +100,7 @@ void continuous_symbol_roundtrip(fast::Channel channel) {
     using namespace fast;
     constexpr std::uint32_t wire_rate=48000;
     constexpr std::uint32_t samples_per_symbol=1536;
-    constexpr std::uint32_t startup_symbols=1296,interval_symbols=2816;
+    constexpr std::uint32_t startup_symbols=1986,interval_symbols=2816;
     constexpr std::uint32_t closing_symbols=28;
     constexpr std::uint32_t terminal_symbols=192;
     TemporaryWave fixture;
@@ -129,7 +130,7 @@ void continuous_symbol_roundtrip(fast::Channel channel) {
     const auto wave_end=past_end+end_silence_samples(profile);
     check(transmission_samples(profile,tx.intervals)==past_end&&
           tx.estimated_seconds==static_cast<double>(wave_end)/wire_rate&&
-          std::filesystem::file_size(fixture.path)==44+2*wave_end,
+          std::filesystem::file_size(fixture.path)==60+2*wave_end,
         "Acoustic FSK WAV/estimate did not cover DATA, the closing word, terminal and quiet tail");
 
     const auto received=receive_wave(settings,fixture.path);

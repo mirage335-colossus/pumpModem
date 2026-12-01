@@ -70,6 +70,9 @@ bool run(const Profile& p,std::uint64_t bytes,std::uint64_t seed,double snr) {
     aes_root.fill(0x71);
     for(std::size_t i=0;i<serpent_root.size();++i) serpent_root[i]=static_cast<std::uint8_t>(0x80U+i);
     const Crypto crypto=Crypto::from_independent_roots(serpent_root,aes_root);
+    std::array<std::uint8_t,16> nonce{};
+    for(std::size_t i=0;i<nonce.size();++i)nonce[i]=fixture_byte(i,seed^0x422601fae15cb0d7ULL);
+    const WaveformSettings waveform{crypto,seed^0x19d8c3c723f9a79bULL,{},nonce};
     const auto source=[=]() -> SourceReader {
         return [=,offset=std::uint64_t{0}](std::span<std::uint8_t> output) mutable {
             const auto count=static_cast<std::size_t>(std::min<std::uint64_t>(bytes-offset,output.size()));
@@ -77,13 +80,12 @@ bool run(const Profile& p,std::uint64_t bytes,std::uint64_t seed,double snr) {
             offset+=count;return count;
         };
     };
-    // Measure this exact deterministic encrypted waveform in a streaming first
-    // pass. The bootstrap's canonical zero fill changes average constellation
-    // energy for short files, so nominal unit-symbol power is not sufficient.
+    // Replay the exact encrypted waveform in both passes. Offline time and
+    // random nonces would otherwise decouple the measured PCM from playback.
     double measured_energy=0;std::uint64_t measured_samples=0;
     {
         auto power_encoder=fast::testing::deterministic_encoder(p,crypto,source(),seed);
-        Transmitter power_tx(p,[&](std::span<std::uint8_t> bits){return power_encoder.next_interval(bits);});
+        Transmitter power_tx(p,[&](std::span<std::uint8_t> bits){return power_encoder.next_interval(bits);},{},waveform);
         std::array<float,4096> buffer{};
         while(!power_tx.finished()) {
             const auto count=power_tx.read(buffer);measured_samples+=count;
@@ -92,8 +94,9 @@ bool run(const Profile& p,std::uint64_t bytes,std::uint64_t seed,double snr) {
     }
     auto encoder=fast::testing::deterministic_encoder(p,crypto,source(),seed);
     StreamDecoder decoder(p,crypto,std::max<std::uint64_t>(1<<20,bytes*4+(1<<20)));
-    Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);});
-    Receiver rx(p,[&](std::span<const float> soft){decoder.push_interval(soft);});
+    Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);},{},waveform);
+    Receiver rx(p,[&](std::span<const float> soft){decoder.push_interval(soft);},
+        {},{},{},ReceiverInputModel::unknown,waveform);
     const auto measured_power=measured_energy/static_cast<double>(measured_samples);
     const auto noise_variance=measured_power*std::pow(10.,-snr/10)*p.sample_rate/(2*bandwidth);
     std::mt19937_64 rng(seed);std::normal_distribution<double> noise(0,std::sqrt(noise_variance));
@@ -114,6 +117,8 @@ bool run(const Profile& p,std::uint64_t bytes,std::uint64_t seed,double snr) {
         for(std::size_t i=0;i<count;++i)energy+=static_cast<double>(pcm[i])*pcm[i];
         signal_samples+=count;channel(std::span<float>(pcm).first(count));
     }
+    if(signal_samples!=measured_samples||energy!=measured_energy)
+        throw Error("Fast regression playback differed from its signal-power calibration");
     const auto prematurely_complete=decoder.snapshot().complete;
     const auto tail_samples=end_silence_samples(p);
     auto tail_remaining=tail_samples;
@@ -153,7 +158,7 @@ int main(int argc,char** argv) {try {
         if(option=="--help") {
             std::cout<<"fast_regression [--snr 20..120] [--profile wire|ssb|fm|acoustic] [--qam 4..4194304] [--bytes 0..67108864] [--seed N] [--code-rate 1/2|2/3|3/4] [--depth 1..16] [--amplitude (0,0.8]] [--require-success]\n"
                 <<"Runs the current capacity format against reproducible in-band Gaussian noise.\n"
-                <<"Default source is 100,000 bytes. Without --snr, runs admitted levels from 20 to 120 dB inclusive in 5 dB steps. Source, test-only IV/salt and AWGN seeds are reproducible.\n";return 0;
+                <<"Default source is 100,000 bytes. Without --snr, runs admitted levels from 20 to 120 dB inclusive in 5 dB steps. Source, test-only cryptographic inputs and AWGN are reproducible.\n";return 0;
         }
         if(i+1==argc)throw Error("Missing regression option value");
         const std::string value(argv[++i]);

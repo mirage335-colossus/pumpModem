@@ -8,22 +8,30 @@ injected spread before waveform generation or source access. Tracked SSB and
 acoustic QAM and the FSK receivers have separate geometry screens. The FSK
 catalog has two 31.25-symbol/s modes. With a spread declaration, Auto considers
 eligible tracked 16-QAM or QPSK before four-tone and then two-tone FSK. Clean
-QAM candidates also face the exact asymptotic source-rate and public-marker
+QAM candidates also face the exact asymptotic source-rate and marker
 screens below. Auto does not add the former Gaussian-tail SNR surcharge to
 the declared SNR. FSK still checks its fixed timing floor, channel geometry,
 and receiver work budget. These screens
 are engineering admission rules, not sensitivity or success-probability
 claims.
 
+The current waveform uses addressed ciphertext labels and a fixed nonce area
+before DATA. Old physical and modeled results in this guide document the
+earlier format. Their rates and success counts do not qualify the new
+acquisition and equalization paths.
+
 Native pre-data training lasts at least 3 seconds for Speakers / mic · short,
 20 seconds for other clean profiles, and 40 seconds for FSK or a selected
-adverse spread/selective-AM condition. FSK sends a 24-second settling tone
-followed by the public opening and practice sequence. DATA starts after
-42.368 seconds.
-Single-carrier acquisition fits a bounded recent training suffix; OFDM uses
-bounded independent training blocks. Single-carrier QAM is limited to at least
-64 symbols/s so its 2,048-symbol coherent fit stays within 32 seconds. Loss of
-lock leaves missed positions as erasures until bounded public synchronization
+adverse spread/selective-AM condition. FSK sends 24 seconds of addressed
+settling tones, followed by the opening, training groups and fixed nonce
+groups. The full pre-DATA schedule excludes the first DATA group's timing
+word and lasts 63.552 seconds for 4-FSK or 84.672 seconds for 2-FSK.
+With that timing word included, the first source symbol starts at 64.448 or
+85.568 seconds, respectively.
+Single-carrier acquisition fits a bounded recent training suffix. OFDM uses
+independent training blocks and one nonce block. Single-carrier QAM is limited
+to at least 64 symbols/s so its 2,048-symbol coherent fit stays within 32 seconds. Loss of
+lock leaves missed positions as erasures until bounded synchronization
 returns. Physical completion requires at least six seconds of observed absence
 of continuing DATA. FSK verifies a legal-tone terminal and then scores quiet.
 
@@ -60,23 +68,23 @@ physical SNR value.
 | IC-7100 FM | 20 dB | 20 to −20 dB | 2,400 Hz |
 
 At the measured acoustic room settings, Auto uses 4-QAM OFDM and small
-half-rate LDPC blocks for short messages. It uses 4-QAM OFDM, rate 3/4 and
-depth four for bulk. Both room waveforms have 85.33 ms cyclic prefixes. The
-optional bulk **Room echo 0Hz 20ms** declaration keeps OFDM and centers the
-FFT window within the prefix. The declaration admits up to 40 ms after
-margin if clock and phase assumptions also fit. It retains the 40-second
-preamble required for a declared adverse channel. The short default handles
-natural room reflections with its prefix and retains its three-second
-minimum preamble. A nonzero Doppler declaration takes the separately
-qualified tracked-QAM or FSK paths.
+half-rate LDPC blocks for short messages. It uses 4-QAM OFDM, rate 2/3 and
+depth four for bulk. Every active block occupies one FFT interval. The
+4,096-sample equalizer memory is a local receiver setting. The optional
+bulk **Room echo 0Hz 20ms** declaration selects up to 40 ms of stationary
+delay after margin when the clock and phase assumptions fit. It retains the
+40-second acquisition floor and then sends the nonce block. The short default
+retains its three-second acquisition floor plus the nonce block. Nonzero
+Doppler can select the supported tracked-QAM or FSK configurations.
 For the CLI, request these Auto geometries with `--profile acoustic
 --expected-snr 25` or `--profile acoustic-short --expected-snr 22`. A bare
 profile option selects the CLI's manual reference geometry.
 
 Across its admitted 25–65 dB SNR range, clean Audio cable Auto selects 64-QAM OFDM,
 rate-8/9 LDPC and eight 64,800-bit frames per coding cycle. The geometry uses
-32,768 useful samples and a 4,096-sample prefix. It has a cable-specific
-profile identity, so both peers must use the same cable preset. Selection is
+32,768 samples per block and 4,096 samples of receiver equalizer memory.
+It has a cable-specific profile identity, so both peers must use the same
+cable preset. Selection is
 limited to zero declared delay, Doppler, selective fading and RF shift, with
 at most 100 ppm clock error and 0.5°/√s phase diffusion after the declared
 margin. **Force Disable** retains eligible single-carrier choices; at 36 dB
@@ -86,8 +94,8 @@ from Auto. Manual SNR still permits a manual single-carrier
 waveform. No additional SNR allowance is added to the declared
 assumption for this route.
 
-The OFDM geometry estimates 59.41 kbit/s steady encoded payload, below the
-former single-carrier 36 dB preset's 125.9 kbit/s estimate. The latter decoded
+The earlier cyclic-prefix OFDM geometry estimated 59.41 kbit/s steady encoded
+payload. The former single-carrier 36 dB preset estimated 125.9 kbit/s and decoded
 DATA in a modeled test but did not complete within the bounded quiet-search
 run. A modeled cable-identity 64-QAM trial delivered 1,000,000 authenticated
 bytes over 172.89 seconds of input, with 152/152 LDPC frames, 5.02 seconds of
@@ -107,16 +115,17 @@ Clean IC-7100 FM Auto uses fixed OFDM geometries with the same oscillator and
 zero-spread / zero-RF-shift admission envelope. At 3 dB it uses 4-QAM, half
 rate and 300–1,300 Hz; at 6 dB, the upper edge becomes 1,800 Hz; at 10, 13
 and 16 dB it uses 300–2,700 Hz. At 20 dB, it uses the full 300–2,700 Hz
-band, 16-QAM and rate-8/9 LDPC. Each uses a 32,768-sample transform,
-4,096-sample prefix and one 64,800-bit LDPC frame per cycle. The estimated
-steady encoded payloads are 369, 731, 1,437 and 4,958 bit/s respectively.
+band, 16-QAM and rate-8/9 LDPC. Each uses a 32,768-sample block,
+4,096 samples of receiver equalizer memory and one 64,800-bit LDPC frame
+per cycle. The earlier cyclic-prefix geometry estimated steady payloads
+of 369, 731, 1,437 and 4,958 bit/s, respectively.
 These selections use the declared SNR without an additional SNR allowance.
 Force Disable and the lower single-carrier choices retain their own decoder,
 marker and capacity admission rules. The FM 10 dB
 single-carrier Auto choice is disabled because the tested waveform failed all
 four DATA frames; Manual SNR still permits manual single-carrier settings.
 
-Native flat-noise tests at the declared SNR recovered authenticated sources
+Previous-format native flat-noise tests at the declared SNR recovered authenticated sources
 and completed after physical quiet at 3, 6, 10 and 20 dB with the crystal
 clock/phase declaration. A 10 dB 24 kB source occupied 205 seconds of sampled
 input and used 1.82 seconds of synchronous receiver service. At 3 dB, two
@@ -230,8 +239,8 @@ a measurement from the retained assumption.
 
 For coherent QAM/OFDM candidates, the optimistic Gaussian capacity check uses
 the exact asymptotic source-information rate over complete coding cycles,
-including their fixed markers, pilots, training amortization, and OFDM guard
-time. A candidate whose rate reaches that capacity is rejected. A separate
+including recurring markers, pilots and codeword padding. A candidate whose
+rate reaches that capacity is rejected. A separate
 zero-spread square-QAM screen uses ideal coherent nearest-point decisions in
 AWGN. With constellation size `M` and linear `Es/N0` equal to `g`, the ideal
 correct-symbol probability is
@@ -239,7 +248,7 @@ correct-symbol probability is
 at or below one-half under this model. The screen uses the occupied symbol
 rate or OFDM useful-bin rate to convert the declared `C/N0` to `Es/N0`.
 The existing separate
-public-marker screen requires more than 13 dB symbol Es/N0 for ordinary
+marker screen requires more than 13 dB symbol Es/N0 for ordinary
 single-carrier profiles and more than 6 dB for short-acoustic/OFDM acquisition.
 Complete-transfer qualification still requires actual tracking, FEC and
 physical completion under the declared channel conditions.
@@ -283,7 +292,7 @@ completed 29 of 29 multi-minute transfers. With this spread declaration,
 **Auto** and **Force Disable** select the same single-carrier geometry.
 [Native acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 
-Spread OFDM remains unavailable. Live selective AM remains unsupported.
+Nonzero Doppler declarations have no OFDM choice. Live selective AM remains unsupported.
 
 The current catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both run at 31.25 symbols/s. The four-tone
@@ -370,8 +379,8 @@ contribution. The resulting occupied bandwidth is 1,125 Hz. Its modeled
 steady keyed payload is about 1.18 kbit/s. Receiver tests covered several
 minutes at the entry SNR. [Clean SSB validation](validation.md#flat-ssb-64-qam).
 
-Acoustic capacity single-carrier presets transmit public training and recurring
-pilot words; these remain receiver protections for clean acoustic operation.
+Acoustic capacity single-carrier presets transmit addressed training and
+timing words for clean acoustic operation.
 Speakers/microphone and Speakers/mic · short default to **None 0Hz 0ms** for
 Doppler/delay and **None** for selective AM. IC-7100 SSB defaults to
 **HF common 1Hz 2ms** with selective AM set to **None**. The separate
@@ -488,7 +497,7 @@ in every v5 short coding cycle makes the first source immediately available to
 the code, at the cost of smaller later source areas and more cycles for larger
 files.
 
-The short selector uses its decoder and public-marker screens without adding
+The short selector uses its decoder and marker screens without adding
 an SNR allowance. At 3, 6 and 10 dB, it selects four-point OFDM with
 rate-1/2 LDPC. At 0 dB it selects a four-point single-carrier waveform.
 Seeds 82759 and 82760 recovered public text and private attachments exactly
@@ -574,21 +583,18 @@ AWGN frames each. The [104-frame screen and exact sources](https://github.com/mi
 include deliberate failed candidates and additional nearby points; these
 decoder tests do not constitute full acoustic or cable waveform trials.
 
-Current automatic admission applies a public-marker screen of more than 13 dB
+Current automatic admission applies a marker screen of more than 13 dB
 symbol Es/N0 for ordinary single-carrier profiles and more than 6 dB for
 short-acoustic and OFDM profiles. These are conservative configuration screens,
 not practical sensitivity floors or measured receiver limits. A prior
 fade-capped short preset added margin to its 6 dB baseline: about 12 dB
 selected-band SNR at −6 dB reference and 8 dB at −10 dB; those values do not
 describe the current clean default. Independent acquisition evidence remains
-required even when LDPC payload symbols could decode at lower SNR. OFDM
-acquisition has 256
-independently checked marker signs with at most 16 disagreements; its current
-marker screen is the **6 dB** symbol Es/N0 check above. After
-acquisition, maintenance at the established block ordinal permits at most
-32 disagreements with the same residual-energy guard. Tracking fits still
-exclude the current verification tones, and maintenance does not search a new
-boundary. The conditional independent-fair-sign probabilities are approximately
+required even when LDPC payload symbols could decode at lower SNR. The
+earlier cyclic-prefix OFDM analysis used 256 independently checked marker
+signs with at most 16 disagreements for acquisition and 32 for maintenance.
+Tracking fits excluded the verification tones. The conditional
+independent-fair-sign probabilities for those tests are approximately
 `2^-172.84` per acquisition check and `2^-120.36` per maintenance check, not
 receiver-wide guarantees. The [integrity analysis](fast-capacity-integrity.md)
 distinguishes these from the unchanged accepted-byte integrity bound.
@@ -601,10 +607,11 @@ average PCM power. Radio keeps its 1.5 kHz carrier. These restrictions cause a s
 throughput drop at the OFDM-to-single-carrier transition. Acquisition and marker
 geometry constrain this transition in addition to payload error correction.
 
-Each OFDM candidate now halves its interleave depth until its known-channel
-refresh interval fits the nominal 13-block, 9.984-second interval, or depth
-one is reached. This happens before candidates are compared for throughput.
-The 13 dB reference geometry remained unchanged in this experiment. Compared
+The earlier selector halved each OFDM candidate's interleave depth until its
+refresh fit the nominal 13-block, 9.984-second cyclic-prefix interval, or
+depth one was reached. The current check uses the nominal cycle's block count
+and the emitted block duration. The 13 dB reference geometry remained
+unchanged in the earlier experiment. Compared
 with the previous depth-eight settings, the affected menu points are:
 
 | Expected SNR | New depth | Refresh interval | Estimated public 50 MB throughput loss |
@@ -640,8 +647,8 @@ the nominal 2.4 kHz waveform can prevent acquisition at one or two baud.
 
 Single-carrier choices report symbols/s, including exact fractional nominal
 rates; coherent QAM rates below 64 symbols/s are rejected. OFDM choices report
-symbols/s **per tone**, plus block duration; they select FFT size while
-preserving the current cyclic prefix and passband. Invalid combinations are
+symbols/s **per tone**, plus block duration. They select FFT size while
+preserving receiver equalizer memory and passband. Invalid combinations are
 omitted. Changing symbol rate retains QAM, coding rate and depth. An SSB
 change outside the fixed short-frame geometry selects the 64,800-bit frame.
 Matching explicit settings preserve the short frame, and the Fast details
@@ -664,17 +671,16 @@ APSK/convolutional format has no current CLI selection. The JSON report gives `e
 `snr_reference_bandwidth_hz`, `selected_band_snr_db_assumed`,
 `reference_band_shannon_capacity_bps` and `snr_preset_unmodified`.
 
-Other capacity single carriers use the v4 profile context, including the
-sixteen-symbol pilot-word revision and selected LDPC rate. SSB capacity uses
-v6 to bind its marker geometry and cadence; the acoustic-short first-source
-format remains v5. Update both peers to matching profile contexts and settings.
-Retired Classic identities do not describe a current operating format.
+Matching peers use the current wire identities. Single-carrier SSB uses v7,
+the other single-carrier QAM channels use v8, OFDM uses v9 with its v4 OFDM
+domain, and FSK uses its v7 domain. The identities bind the addressed framing
+and fixed nonce extent. The OFDM receiver equalizer memory is a local setting.
 
 ## Verification
 
 Preset regressions cover the entire menu span, valid bandwidths, modeled
 throughput below the reference Shannon limit, the SSB short-to-long frame
-boundary, public training/pilot geometry, exact nominal settings and rate IDs,
+boundary, training and nonce geometry, exact nominal settings and rate IDs,
 overrides, and invalid inputs. Shared
 GUI tests cover channel retention, active-transfer controls, mode isolation
 and layout. Sampled radio tests and their limitations are recorded in the

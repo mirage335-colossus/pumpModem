@@ -51,35 +51,41 @@ void feed(StreamDecoder& rx,std::span<const std::uint8_t> wire) {
         rx.push_interval(soft);
     }
 }
-std::vector<float> unframe_cycle(const Profile& p,std::span<const std::uint8_t> cycle) {
+std::vector<float> unframe_cycle(const Profile& p,std::span<const std::uint8_t> cycle,std::uint64_t ordinal,
+                                const std::optional<Crypto>& crypto,std::span<const std::uint8_t> salt) {
     const auto interval_width=detail::line_input_bits(p);
     check(cycle.size()==cycle_intervals(p)*physical_interval_bits,"fixture cycle has fixed physical framing");
+    const auto mask=fast::testing::capacity_whitening_mask(p,cycle.size(),ordinal,crypto,salt);
     std::vector<float> logical(cycle_intervals(p)*interval_width);
     for(std::size_t interval=0;interval<cycle_intervals(p);++interval) {
         std::array<float,physical_interval_bits> physical{};
-        for(std::size_t bit=0;bit<physical.size();++bit)
-            physical[bit]=cycle[interval*physical.size()+bit]?12.F:-12.F;
+        for(std::size_t bit=0;bit<physical.size();++bit) {
+            const auto position=interval*physical.size()+bit;
+            physical[bit]=(cycle[position]^mask[position])?12.F:-12.F;
+        }
         detail::decode_line_interval(p,physical,std::span(logical).subspan(interval*interval_width,interval_width));
     }
     return logical;
 }
-void frame_cycle(const Profile& p,std::span<const std::uint8_t> logical,std::span<std::uint8_t> wire) {
+void frame_cycle(const Profile& p,std::span<const std::uint8_t> logical,std::span<std::uint8_t> wire,
+                 std::uint64_t ordinal,const std::optional<Crypto>& crypto,std::span<const std::uint8_t> salt) {
     const auto interval_width=detail::line_input_bits(p);
     check(logical.size()==cycle_intervals(p)*interval_width&&wire.size()==cycle_intervals(p)*physical_interval_bits,
           "fixture coding and framing cycle widths match");
     for(std::size_t interval=0;interval<cycle_intervals(p);++interval)
         detail::encode_line_interval(p,logical.subspan(interval*interval_width,interval_width),
             wire.subspan(interval*physical_interval_bits,physical_interval_bits));
+    const auto mask=fast::testing::capacity_whitening_mask(p,wire.size(),ordinal,crypto,salt);
+    for(std::size_t i=0;i<wire.size();++i)wire[i]^=mask[i];
 }
 Bytes systematic(const Profile& p,std::span<const std::uint8_t> cycle,std::uint64_t cycle_ordinal=0,
                  const std::optional<Crypto>& crypto={},std::span<const std::uint8_t> salt={}) {
-    const auto logical=unframe_cycle(p,cycle);
+    const auto logical=unframe_cycle(p,cycle,cycle_ordinal,crypto,salt);
     Bytes out;std::vector<float> soft(p.ldpc_frame_bits);
-    const auto mask=fast::testing::capacity_whitening_mask(p,logical.size(),cycle_ordinal,crypto,salt);
     for(std::size_t block=0;block<p.interleave_depth;++block) {
         for(std::size_t col=0;col<soft.size();++col) {
             const auto at=col*p.interleave_depth+(block+fast::testing::capacity_interleave_rotation(p,col))%p.interleave_depth;
-            soft[col]=mask[at]?-logical[at]:logical[at];
+            soft[col]=logical[at];
         }
         auto decoded=ldpc::decode(ldpc::deinterleave(soft,p.ldpc_frame_bits),p.code_rate,ldpc::default_iterations,p.ldpc_frame_bits);
         check(decoded.converged,"fixture capacity codeword converges");out.insert(out.end(),decoded.bytes.begin(),decoded.bytes.end());
@@ -99,10 +105,8 @@ Bytes code_systematic(const Profile& p,std::span<const std::uint8_t> systematic,
         for(std::size_t col=0;col<bits.size();++col)
             logical[col*p.interleave_depth+(block+fast::testing::capacity_interleave_rotation(p,col))%p.interleave_depth]=bits[col];
     }
-    const auto mask=fast::testing::capacity_whitening_mask(p,logical.size(),cycle_ordinal,crypto,salt);
-    for(std::size_t i=0;i<logical.size();++i)logical[i]^=mask[i];
     Bytes wire(cycle_intervals(p)*physical_interval_bits);
-    frame_cycle(p,logical,wire);
+    frame_cycle(p,logical,wire,cycle_ordinal,crypto,salt);
     return wire;
 }
 std::size_t physical_bit_for_logical(const Profile& p,std::size_t logical_bit,std::size_t physical_cycle) {
@@ -615,7 +619,7 @@ void capacity_acoustic_contracts() {
 }
 void capacity_ofdm_context() {
     auto cable=capacity_profile(),unused=cable;
-    unused.ofdm_fft_size=4096;unused.ofdm_prefix_samples=2048;
+    unused.ofdm_fft_size=4096;unused.ofdm_receiver_memory_samples=2048;
     unused.ofdm_pilot_stride=16;
     unused.ofdm_low_hz=1000;unused.ofdm_high_hz=12000;
     check(profile_id(cable)==profile_id(unused),"unused OFDM settings cannot alter cable wire identity");
@@ -630,9 +634,14 @@ void capacity_ofdm_context() {
         good.finish(true);
         check(good.snapshot().complete && Bytes(good.result()->bytes().begin(),good.result()->bytes().end())==source,
             "OFDM profile retains source and physical-end contract");
+        auto local_memory=p;
+        local_memory.ofdm_receiver_memory_samples=p.ofdm_receiver_memory_samples/2;
+        check(profile_id(local_memory)==profile_id(p),"OFDM receiver memory changed the sender identity");
+        StreamDecoder local(local_memory,crypto);feed(local,wire);local.finish(true);
+        check(local.result()&&local.snapshot().complete,"local equalizer memory changed OFDM source verification");
         std::array<Profile,6> mismatch{p,p,p,p,p,p};
         mismatch[0].acoustic_ofdm=false;
-        mismatch[1].ofdm_prefix_samples=p.ofdm_prefix_samples==256?512:p.ofdm_prefix_samples/2;
+        mismatch[1].extended_training=true;
         mismatch[2].ofdm_fft_size=p.ofdm_fft_size==32768?16384:2*p.ofdm_fft_size;
         mismatch[3].ofdm_low_hz+=125;
         mismatch[4].ofdm_high_hz-=125;
@@ -655,16 +664,18 @@ void capacity_parallel_decode() {
             throw Error("Non-finite fast soft evidence");
         const auto interval_width=detail::line_input_bits(p);
         std::vector<float> logical(cycle_intervals(p)*interval_width);
+        const auto mask=fast::testing::capacity_whitening_mask(p,wire.size(),ordinal,crypto,salt);
+        std::vector<float> physical(wire.begin(),wire.end());
+        for(std::size_t i=0;i<wire.size();++i)if(mask[i])physical[i]=-physical[i];
         for(std::size_t interval=0;interval<cycle_intervals(p);++interval)
-            detail::decode_line_interval(p,wire.subspan(interval*physical_interval_bits,physical_interval_bits),
+            detail::decode_line_interval(p,std::span(physical).subspan(interval*physical_interval_bits,physical_interval_bits),
                 std::span(logical).subspan(interval*interval_width,interval_width));
-        const auto mask=fast::testing::capacity_whitening_mask(p,logical.size(),ordinal,crypto,salt);
         Bytes decoded;std::vector<float> soft(ldpc::coded_bits);
         for(unsigned frame=0;frame<p.interleave_depth;++frame) {
             for(std::size_t column=0;column<soft.size();++column) {
                 const auto position=column*p.interleave_depth+
                     (frame+rotations[column])%p.interleave_depth;
-                soft[column]=mask[position]?-logical[position]:logical[position];
+                soft[column]=logical[position];
             }
             const auto input=ldpc::deinterleave(soft);
             const auto result=ldpc::decode(input,p.code_rate);
@@ -806,7 +817,9 @@ void capacity_alignment_fill_recovery() {
     const auto canonical=transmit(p,std::nullopt,source);
     const auto width=cycle_intervals(p)*physical_interval_bits;
     auto wire=canonical;
-    const auto evidence_middle=unframe_cycle(p,std::span(canonical).subspan(width,width));
+    const auto first_codeword=systematic(p,std::span(canonical).first(width));
+    const auto middle_salt=std::span(first_codeword).first(32);
+    const auto evidence_middle=unframe_cycle(p,std::span(canonical).subspan(width,width),1,{},middle_salt);
     Bytes logical_middle(evidence_middle.size());
     std::ranges::transform(evidence_middle,logical_middle.begin(),[](float llr){return llr>0?1:0;});
     const auto frame_bytes=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;
@@ -821,7 +834,7 @@ void capacity_alignment_fill_recovery() {
         if(!first_fill_position)first_fill_position=at;
         logical_middle[logical]^=1U;
     }
-    frame_cycle(p,logical_middle,std::span(wire).subspan(width,width));
+    frame_cycle(p,logical_middle,std::span(wire).subspan(width,width),1,{},middle_salt);
 
     StreamDecoder rx(p,std::nullopt);feed(rx,wire);
     check(rx.snapshot().coding_cycles==wire.size()/width && !rx.snapshot().failed_cycles,

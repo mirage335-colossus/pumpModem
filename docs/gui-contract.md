@@ -119,8 +119,8 @@ Modem details contains selectors for Pure Ciphertext Keystream, Line Coding,
 Differential Encoding, Timing Marker, Frame Marker, Terminator Marker, and
 Preamble Marker. Pure Ciphertext Keystream is the default. The menu greys out
 Force Disabled, Line Coding None and the discouraged timing and noise endpoint
-choices. Its help describes the current DATA mask order and repeated waveform
-positions. Auto and Sync Words are available for timing. The selected line code,
+choices. Its help describes the final DATA mask and fresh synchronization
+references. Auto and Sync Words are available for timing. The selected line code,
 differential setting, and marker choices form part of the peer configuration
 and must match at both ends. Unsupported combinations are rejected by the
 Fast encoder before transmission.

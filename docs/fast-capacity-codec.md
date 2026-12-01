@@ -57,12 +57,12 @@ flag, checksum, or decoded content changes physical framing, allocation, or
 completion. The only completion event remains six seconds of scored physical
 absence. EOF and cancellation do not complete a file.
 
-SSB capacity uses profile context `datapump/fast/v6`, binding its selected
+SSB capacity uses profile context `datapump/fast/v7`, binding its selected
 64- or 256-symbol marker at every physical interval and its sixteen-symbol
 fine pilot words. Its marker cadence is explicitly one;
 incompatible manual cadences are rejected. The acquisition fit retains its
-original independent first-64-symbol verification aperture, while the remaining
-public marker supports continuing channel refresh and separately held-out
+independent first-64-symbol verification aperture, while the remaining
+addressed marker supports continuing channel refresh and separately held-out
 observations. This changes the SSB wire format and requires matching peer
 settings. It adds no received header or format negotiation. Other profiles use
 their selected frame marker settings.
@@ -251,14 +251,14 @@ Earlier undeployed v2 captures require their matching old implementation; curren
 captures use this balanced wire revision.
 
 After FEC interleaving and fixed interval padding, the cycle passes through
-AES-256-CTR before line coding and differential encoding. Cycle zero uses a
-fixed public bootstrap domain. The protected bootstrap or short source-area
-tag binds the configured profile and security mode. This lets a same-geometry
-receiver reject a wrong key after ordinary FEC convergence. Later cycles derive
+line coding and differential encoding, then AES-256-CTR. Cycle zero uses an
+internal public bootstrap domain. Its on-air constellation labels also carry
+the PHY's independent nonce-derived mask. The bootstrap or short source-area
+tag binds the configured profile and security mode. Later codec cycles derive
 a distinct AES key from the configured root, profile, mode and fresh bootstrap
 salt. The counter uses the physical cycle ordinal in its high 64 bits and the
-AES block index in its low 64 bits. The receiver reverses the line mapping and
-then applies the AES mask to the recovered soft bits before FEC. This layer
+AES block index in its low 64 bits. The receiver reverses the codec mask on
+the physical soft positions before line decoding and FEC. This layer
 adds no transmitted fields. Private mode protects source bytes with the
 AES/Serpent CBC cascade. The public modes randomize the source bytes and any
 signature with their separate, public salt-derived AES/Serpent stream. The
@@ -382,9 +382,9 @@ integrity modes: independent continuation/final byte layout, mandatory final
 cycles, deferred padding interpretation, incomplete-file integrity failure, and
 rejection under an otherwise identical cable channel identity. These tests
 exercise the codec without sound devices or a modulation receiver.
-Additional OFDM context tests bind waveform selection, FFT size, cyclic prefix
-and occupied-band settings into bootstrap integrity, while dormant OFDM fields
-leave cable identity unchanged.
+Additional OFDM context tests bind waveform selection, FFT size, occupied band
+and acquisition geometry into bootstrap integrity. Receive equalizer memory
+is a local setting. Dormant OFDM fields leave single-carrier identity unchanged.
 
 Independent vectors cover GF(65536) parity, source flag/byte/padding layout, and
 whitening. Three complete rotation schedules have independent Python SHA-256

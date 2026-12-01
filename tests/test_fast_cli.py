@@ -12,25 +12,32 @@ import unittest
 
 PUMP = str(pathlib.Path(sys.argv.pop(1)).resolve())
 SOURCE_BYTES = b"\x00\x00fast fixed intervals\xff\x80" + bytes(range(32)) + b"\x00\x00"
+FAST_WAV_HEADER_SIZE = 60
+FAST_WAV_DATA_SIZE_OFFSET = FAST_WAV_HEADER_SIZE - 4
+WAVEFORM_NONCE_CODE_BITS = 60 * 8  # Fixed RS(60, 20) bootstrap word.
 # General CLI round trips exercise the same framing with a short RRC. The
 # dedicated bulk and dense-QAM cases below retain the standard cable geometry.
 PROFILE = ("--profile", "wire", "--qam", "4", "--interleave", "1",
            "--symbol-rate", "12000", "--rolloff", "0.2")
 
 
-def preamble_symbols(symbol_rate):
-    return max(2048, math.ceil(20 * symbol_rate / 64) * 64)
-
-
-def expected_single_carrier_samples(info, intervals, rolloff, quiet_samples):
+def expected_single_carrier_samples(info, intervals, rolloff, quiet_samples, minimum_training_seconds=20):
     marker_symbols = 64  # Current locally configured short sync marker.
+    pilot_symbols = 16
+    baud = info["symbol_rate"]
+    training = max(2048, math.ceil(minimum_training_seconds * baud / marker_symbols) * marker_symbols)
+    bits_per_label = info["constellation"].bit_length() - 1
+    nonce_labels = (WAVEFORM_NONCE_CODE_BITS + bits_per_label - 1) // bits_per_label
+    pilot_stride = info["pilot_spacing_symbols"]
+    nonce_groups = (nonce_labels + pilot_stride - 1) // pilot_stride
+    nonce_symbols = marker_symbols + nonce_labels + nonce_groups * pilot_symbols
     markers = (intervals + info["marker_spacing_intervals"] - 1) // info["marker_spacing_intervals"]
     data_and_pilots = info["interval_symbols"] - marker_symbols
     # The terminal sync word is carried before the RRC tail. Include its full
     # 64 symbols in the estimate, then the profile's two-sided pulse support.
-    symbols = (preamble_symbols(info["symbol_rate"]) + intervals * data_and_pilots +
+    symbols = (training + nonce_symbols + intervals * data_and_pilots +
                markers * marker_symbols + 64 + 2 * math.ceil(6.4 / rolloff) - 1)
-    return math.floor(symbols * info["sample_rate"] / info["symbol_rate"]) + 1 + quiet_samples
+    return math.floor(symbols * info["sample_rate"] / baud) + 1 + quiet_samples
 
 
 class FastCLI(unittest.TestCase):
@@ -166,10 +173,14 @@ class FastCLI(unittest.TestCase):
         self.assertAlmostEqual(info["symbol_rate"], 918.030, places=3)
         self.assertAlmostEqual(info["selected_band_snr_db_assumed"], 6.01, places=2)
         # The first fixed source cycle carries its 32-byte salt/header and
-        # protected source area. Active training and physical-end silence keep
-        # this tiny transfer above ten seconds despite fitting one interval.
+        # protected source area. The separate waveform nonce, three seconds of
+        # acquisition training and the profile's quiet tail also consume time.
+        quiet_samples = 323_418
+        samples = expected_single_carrier_samples(info, 1, .20, quiet_samples, minimum_training_seconds=3)
+        self.assertEqual(info["estimated_samples"], samples)
+        self.assertAlmostEqual(info["estimated_seconds"], samples / 48_000)
         self.assertGreaterEqual(info["estimated_seconds"], 10)
-        self.assertLessEqual(info["estimated_seconds"], 12.1)
+        self.assertLess(info["estimated_seconds"], 13)
         self.assertNotIn("inner_code", info)
         self.assertTrue(info["snr_preset_unmodified"])
         keyed = json.loads(self.run_pump("fast-info", *args, *self.key_options,
@@ -177,6 +188,8 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(keyed["source_bytes_per_group"], 64)
         self.assertEqual(keyed["source_bytes_per_cycle"], 63)
         self.assertEqual(keyed["estimated_intervals"], 2)
+        self.assertEqual(keyed["estimated_samples"],
+                         expected_single_carrier_samples(keyed, 2, .20, quiet_samples, minimum_training_seconds=3))
         self.assertGreater(keyed["estimated_seconds"], info["estimated_seconds"])
         stronger = json.loads(self.run_pump("fast-info", *args, "--code-rate", "1/2").stdout)
         self.assertEqual(stronger["code_rate"], "1/2")
@@ -194,10 +207,10 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(info["constellation"], 16)
         self.assertEqual(info["code_rate"], "3/4")
         self.assertEqual(info["ldpc_blocks_per_cycle"], 8)
-        self.assertEqual(info["symbol_rate"], 48000 / (32768 + 4096))
+        self.assertEqual(info["symbol_rate"], 48000 / 32768)
         self.assertEqual(info["waveform"], "ofdm")
         self.assertEqual(info["ofdm_fft_size"], 32768)
-        self.assertEqual(info["ofdm_prefix_samples"], 4096)
+        self.assertEqual(info["ofdm_receiver_memory_samples"], 4096)
         self.assertGreater(info["occupied_bandwidth_hz"], 17480)
         self.assertLessEqual(info["occupied_bandwidth_hz"], 17500)
         self.assertEqual(info["amplitude"], .40)
@@ -311,8 +324,8 @@ class FastCLI(unittest.TestCase):
 
     def test_acoustic_ofdm_geometry_validation(self):
         acoustic = ("--profile", "acoustic")
-        for name, value in (("ofdm-fft", "3000"), ("ofdm-prefix", "0"),
-                            ("ofdm-prefix", "65536"), ("ofdm-low", "19000"),
+        for name, value in (("ofdm-fft", "3000"), ("ofdm-equalizer-memory", "0"),
+                            ("ofdm-equalizer-memory", "65536"), ("ofdm-low", "19000"),
                             ("ofdm-high", "24000"), ("ofdm-pilots", "1"),
                             ("ofdm-pilots", "33"), ("sample-rate", "44100"),
                             ("symbol-rate", "2000"), ("marker-spacing", "4")):
@@ -320,8 +333,10 @@ class FastCLI(unittest.TestCase):
                 self.run_pump("fast-info", *acoustic, "--" + name, value, ok=False)
         self.run_pump("fast-info", "--profile", "wire", "--ofdm-fft", "8192", ok=False)
         info = json.loads(self.run_pump("fast-info", *acoustic, "--ofdm-fft", "16384",
-                                       "--ofdm-prefix", "2048", "--estimate-bytes", "100000").stdout)
+                                       "--ofdm-equalizer-memory", "2048", "--estimate-bytes", "100000").stdout)
         self.assertEqual(info["ofdm_fft_size"], 16384)
+        self.assertEqual(info["ofdm_receiver_memory_samples"], 2048)
+        self.assertEqual(info["symbol_rate"], 48000 / 16384)
         self.assertGreater(info["estimated_seconds"], 6.25)
 
     def test_capacity_source_and_geometry(self):
@@ -352,7 +367,7 @@ class FastCLI(unittest.TestCase):
             wave = self.directory / f"capacity-{order}.wav"
             out = self.directory / f"capacity-{order}.bin"
             self.run_pump("fast-tx", *options, *keys, "--input", source, "--output", wave)
-            self.assertEqual((wave.stat().st_size - 44) // 2, info["estimated_samples"])
+            self.assertEqual((wave.stat().st_size - FAST_WAV_HEADER_SIZE) // 2, info["estimated_samples"])
             received = json.loads(self.run_pump("fast-rx", *options, *keys,
                                               "--input", wave, "--save", out, "--json").stdout)
             self.assertTrue(received["complete"] and received["physical_complete"])
@@ -394,10 +409,12 @@ class FastCLI(unittest.TestCase):
                         self.run_pump("fast-tx", *options, *keys,
                                       "--input", source, "--output", wave)
                         with wave.open("rb") as stream:
-                            header = stream.read(44)
+                            header = stream.read(FAST_WAV_HEADER_SIZE)
                         self.assertEqual(struct.unpack_from("<HHIIHH", header, 20),
                                          (1, 1, sample_rate, sample_rate * 2, 2, 16))
-                        self.assertEqual((wave.stat().st_size - 44) // 2, info["estimated_samples"])
+                        self.assertEqual(struct.unpack_from("<4sI", header, 36), (b"dpfe", 8))
+                        self.assertEqual(struct.unpack_from("<4s", header, FAST_WAV_DATA_SIZE_OFFSET - 4), (b"data",))
+                        self.assertEqual((wave.stat().st_size - FAST_WAV_HEADER_SIZE) // 2, info["estimated_samples"])
                         received = json.loads(self.run_pump("fast-rx", *options, *keys,
                                                           "--input", wave, "--save", out, "--json").stdout)
                         self.assertTrue(received["complete"] and received["physical_complete"])
@@ -626,9 +643,9 @@ class FastCLI(unittest.TestCase):
             *PROFILE, "--json", ok=False).stdout)
         self.assertFalse(result["complete"])
         self.assertFalse(result["authenticated"])
-        self.assertTrue(result["decoding_stopped"])
-        self.assertEqual(result["failed_cycles"], 1)
-        self.assertEqual(result["coding_cycles"], 1)
+        self.assertFalse(result["physical_complete"])
+        self.assertEqual(result["intervals"], 0)
+        self.assertEqual(result["coding_cycles"], 0)
         self.assertEqual(result["verified_bytes"], 0)
         self.assertEqual(result["source_bytes"], 0)
         self.assertFalse(destination.exists())
@@ -638,11 +655,11 @@ class FastCLI(unittest.TestCase):
             path = self.directory / f"no-absence-{encrypted}.wav"
             shutil.copyfile(self.wave if encrypted else self.plain_wave, path)
             with path.open("r+b") as file:
-                header = file.read(44)
+                header = file.read(FAST_WAV_HEADER_SIZE)
                 self.assertEqual(header[:4], b"RIFF")
-                self.assertEqual(header[36:40], b"data")
+                self.assertEqual(struct.unpack_from("<4s", header, FAST_WAV_DATA_SIZE_OFFSET - 4), (b"data",))
                 rate = struct.unpack_from("<I", header, 24)[0]
-                source_size = struct.unpack_from("<I", header, 40)[0]
+                source_size = struct.unpack_from("<I", header, FAST_WAV_DATA_SIZE_OFFSET)[0]
                 # Keep the emitted signal and five seconds of trailing samples.
                 # EOF arrives before the required six seconds of scored quiet.
                 pcm = file.read(source_size)
@@ -655,10 +672,10 @@ class FastCLI(unittest.TestCase):
                 retained = signal_end + 2 * rate * 5
                 self.assertGreater(retained, 0)
                 self.assertLess(retained, source_size)
-                file.truncate(44 + retained)
+                file.truncate(FAST_WAV_HEADER_SIZE + retained)
                 file.seek(4)
-                file.write(struct.pack("<I", 36 + retained))
-                file.seek(40)
+                file.write(struct.pack("<I", FAST_WAV_HEADER_SIZE - 8 + retained))
+                file.seek(FAST_WAV_DATA_SIZE_OFFSET)
                 file.write(struct.pack("<I", retained))
             destination = self.directory / f"incomplete-{encrypted}.bin"
             options = self.key_options if encrypted else ()
