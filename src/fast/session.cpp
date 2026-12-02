@@ -6,6 +6,7 @@
 #include "fsk_compatibility.hpp"
 #include "fsk_receiver.hpp"
 #include "fsk_schedule.hpp"
+#include "fsk_parallel.hpp"
 #include "simulation_details.hpp"
 #include "ssb_quiet.hpp"
 #include "ssb_receiver.hpp"
@@ -67,6 +68,7 @@ SourceReader checked_file_source(const std::filesystem::path& path,std::uint64_t
     return file_source(path);
 }
 std::uint32_t fsk_audio_rate_floor(const Profile& profile) {
+    if(fsk::parallel::matches(profile))return fsk::parallel::audio_rate;
     const auto floor=std::max(fsk_public_minimum_hardware_rate,profile.fsk_minimum_hardware_rate);
     if(floor>192000)throw Error("Fast FSK native capture rate hint exceeds the supported 192000 Hz maximum");
     return floor;
@@ -92,6 +94,8 @@ void check_settings(const Settings& s) {
 void check_format(const Settings& s,const audio::StreamFormat& f,bool native_capture=false) {
     const auto high=occupied_upper_hz(s.profile);
     if(high>f.usable_passband_hz)throw Error("Fast waveform exceeds this audio device's usable passband");
+    if(native_capture&&fsk::parallel::matches(s.profile)&&f.hardware_rate!=fsk::parallel::audio_rate)
+        throw Error("Fast parallel FSK requires native 48 kHz capture");
     if(s.profile.modulation==ModulationFamily::fsk) {
         const auto floor=fsk_audio_rate_floor(s.profile);
         const auto rates=audio::detail::rate_candidates(s.profile.sample_rate,floor);
@@ -264,7 +268,8 @@ struct Session::Impl {
     void finish_receive(std::stop_token stop, Receiver& receiver, StreamDecoder& decoder,
                         std::string_view simulation_completion_error = {}) {
         receiver.finish();
-        const bool end=!stop.stop_requested()&&receiver.progress().physical_complete&&simulation_completion_error.empty();
+        const auto failure=simulation_completion_error.empty()?receiver.progress().failure:simulation_completion_error;
+        const bool end=!stop.stop_requested()&&receiver.progress().physical_complete&&failure.empty();
         decoder.finish(end);
         const auto result=decoder.snapshot();
         update([&](auto& out) {
@@ -278,12 +283,12 @@ struct Session::Impl {
             out.file=decoder.result();out.status=result.status;
             if(result.decoding_stopped&&!out.timing_diagnostic.empty())
                 out.status+=". "+out.timing_diagnostic;
+            if(!failure.empty()&&!stop.stop_requested())out.status=failure;
             if(out.simulated) {
-                if(!simulation_completion_error.empty())out.status=simulation_completion_error;
                 out.status="Simulation · "+out.status;
                 if(!stop.stop_requested())out.transmit_fraction=1;
             }
-            if((end||out.simulated)&&!result.complete&&!stop.stop_requested())out.error=out.status;
+            if((end||out.simulated||!failure.empty())&&!result.complete&&!stop.stop_requested())out.error=out.status;
         });
     }
     void receive(std::stop_token stop,const Settings& s,std::uint64_t stream_id) {
@@ -309,7 +314,7 @@ struct Session::Impl {
                 const bool native=s.profile.modulation==ModulationFamily::fsk;
                 if(native) {
                     options.minimum_hardware_rate=fsk_audio_rate_floor(s.profile);
-                    options.maximum_hardware_rate=192000;
+                    options.maximum_hardware_rate=fsk::parallel::matches(s.profile)?fsk::parallel::audio_rate:192000;
                     options.capture_rate_mode=audio::CaptureRateMode::native;
                 }
                 options.capture_discontinuity=[&queue] {
@@ -411,7 +416,7 @@ struct Session::Impl {
                 static_cast<double>(received_samples)/capture_rate,std::memory_order_relaxed);
             const auto consumed=receiver->consume(samples);
             observe_receive(s,samples.first(consumed),*receiver,decoder,*telemetry,nullptr,0,capture_display.get());
-            if(receiver->progress().physical_complete)break;
+            if(receiver->progress().physical_complete||!receiver->progress().failure.empty())break;
         }
         capture.request_stop();capture.join();
         display.request_stop();display.join();
@@ -443,6 +448,7 @@ struct Session::Impl {
             const auto samples=std::span<const float>(block).first(count);
             const auto consumed=receiver.consume(samples);
             observe_receive(s,samples.first(consumed),receiver,decoder,telemetry,&channel.report(),estimate.samples);
+            if(!receiver.progress().failure.empty())break;
             if(receiver.progress().physical_complete) {
                 // Source/channel state can invalidate a simulation result, but
                 // only the receiver's scored absence can complete it.
@@ -622,7 +628,7 @@ struct Session::Impl {
             const auto ended=receiver->progress().physical_complete;
             acquired=acquired||receiver->progress().acquired;
             early_completion=ended&&!source_boundary_posted;
-            return detail::CableConsumed{consumed,ended};
+            return detail::CableConsumed{consumed,ended,receiver->progress().failure};
         };
         preparation_guard.request_stop();preparation_guard.join();
         if(Clock::now()>=deadline)

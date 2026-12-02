@@ -4,6 +4,7 @@
 #include "sync_keystream.hpp"
 
 namespace datapump::fast::fsk {
+namespace parallel {class Transmitter;}
 
 class Transmitter {
 public:
@@ -22,6 +23,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    std::unique_ptr<parallel::Transmitter> parallel_;
 };
 
 } // namespace datapump::fast::fsk

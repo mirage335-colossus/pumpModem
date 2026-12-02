@@ -678,10 +678,31 @@ int main() {try {
     require(bulk_moving.acoustic_ofdm&&bulk_moving.ofdm_fft_size==768&&bulk_moving.constellation==4,
         "Bulk Auto did not select the prefix-free 4-QAM geometry for larger spread");
     for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
+        const auto expected=default_expected_snr(channel);
+        auto aurora=wider_ssb;
+        aurora.doppler_hz=10.;
+        const auto best=resolve_snr_preset(channel,expected,aurora).profile;
+        require(best.acoustic_ofdm&&best.constellation==4&&
+            static_cast<double>(best.sample_rate)/best.ofdm_fft_size==62.5,
+            "Aurora Best Auto did not prefer the admitted 62.5 Hz OFDM geometry");
+        const auto disabled=resolve_snr_preset(channel,expected,aurora,OfdmPolicy::disabled).profile;
+        require(!disabled.acoustic_ofdm&&disabled.modulation==ModulationFamily::fsk&&disabled.fsk_tones==2,
+            "Force Disable did not select the admitted Aurora Best non-OFDM fallback");
+        aurora.delay_ms=11.;aurora.doppler_hz=55.;
+        rejects([&]{validate_receiver_assumptions(best,aurora);});
+        const auto worst=resolve_snr_preset(channel,expected,aurora);
+        require(worst.profile.modulation==ModulationFamily::fsk&&worst.profile.symbol_rate==15.625&&
+            worst.profile.fsk_spacing_hz==125.&&worst.note.find("at least 275")!=std::string::npos&&
+            worst.note.find("at most 45.45")!=std::string::npos,
+            "Aurora Worst Auto did not choose the parallel bank or explain the QAM timing conflict");
+        if(channel==Channel::acoustic_short) {
+            const auto forced=resolve_snr_preset(channel,expected,aurora,OfdmPolicy::disabled).profile;
+            require(forced.modulation==ModulationFamily::fsk&&forced.symbol_rate==31.25,
+                "Force Disable used a parallel Aurora Worst waveform");
+        }
         auto moderate=wider_ssb;
         moderate.delay_ms=6.;moderate.doppler_hz=10.;moderate.margin=1.2;
         moderate.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
-        const auto expected=default_expected_snr(channel);
         const auto preset=resolve_snr_preset(channel,expected,moderate);
         require(preset.profile.acoustic_ofdm&&preset.profile.ofdm_fft_size==768&&
             preset.profile.ofdm_receiver_memory_samples==360&&preset.expected_snr_db==expected,
@@ -738,6 +759,40 @@ int main() {try {
                     "FSK timing helper changed the selected family, constellation or identity");
         }
         rejects([&]{apply_symbol_rate_option(fsk,"sc:6.25");});
+    }
+    for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
+        constexpr double minimum_snr=22.;
+        const auto modes=fsk_modes(channel);
+        require(modes.size()==3&&modes.back().groups==32,
+            "An acoustic catalog lost the 32-group FSK bank");
+        const auto& bank_mode=modes.back();
+        auto bank=capacity_profile(channel);
+        apply_fsk_mode(bank,bank_mode.id);
+        validate(bank);
+        require(bank.symbol_rate==15.625&&bank.fsk_spacing_hz==125.&&bank.carrier_hz==7250.&&
+            bank.ldpc_frame_bits==1944&&bank.code_rate==CodeRate::half&&bank.interleave_depth==1&&
+            modulation_bits_per_symbol(bank)==1&&gross_bitrate(bank)==500.&&
+            occupied_lower_hz(bank)==1875.&&occupied_upper_hz(bank)==12656.25&&
+            symbol_rate_option_id(bank)=="fsk:15.625",
+            "The parallel bank lost its fixed timing, codec geometry, or occupied span");
+        const auto bank_identity=profile_id(bank);
+        apply_fsk_mode(bank,fsk_modes().back().id);
+        require(bank.carrier_hz==4000.&&profile_id(bank)!=bank_identity,
+            "Switching back to single-group FSK retained parallel geometry or identity");
+        apply_fsk_mode(bank,bank_mode.id);
+        validate_fast_expected_snr(bank,minimum_snr);
+        rejects([&]{validate_fast_expected_snr(bank,minimum_snr-.01);});
+        const auto bank_cn0=minimum_snr+10.*std::log10(17500.);
+        validate_fast_cn0(bank,std::nextafter(bank_cn0,0.));
+        rejects([&]{validate_fast_cn0(bank,bank_cn0-.01);});
+        bank.sample_rate=44100;
+        rejects([&]{validate(bank);});
+    }
+    for(const auto channel:{Channel::wire,Channel::ssb,Channel::fm}) {
+        require(fsk_modes(channel).size()==fsk_modes().size(),"A non-acoustic catalog offered the parallel bank");
+        auto bank=capacity_profile(channel);
+        const auto bank_id=fsk_modes(Channel::acoustic_short).back().id;
+        rejects([&]{apply_fsk_mode(bank,bank_id);});
     }
 
     const auto long_default=resolve_snr_preset(Channel::acoustic,3).profile;

@@ -63,7 +63,7 @@ fast::Profile wire_profile() {
 }
 
 namespace provider {
-enum class Mode { duplex, prefix_eof, prefix_hold, units, no_format_eof, no_format_wait, repeat_format, hold };
+enum class Mode { duplex, nonce_erasure, prefix_eof, prefix_hold, units, no_format_eof, no_format_wait, repeat_format, hold };
 struct State {
     std::mutex mutex;
     std::condition_variable_any ready;
@@ -224,15 +224,28 @@ void playback(std::uint32_t wire_rate,const std::string&,const PlaybackCallback&
     if(format)format(actual);
     ++s.playback_starts;
     struct End {~End(){auto& state=provider::state;{std::lock_guard lock(state.mutex);state.playback_ended=true;}state.ready.notify_all();}} ended;
-    if(s.mode!=provider::Mode::duplex&&s.mode!=provider::Mode::prefix_eof&&s.mode!=provider::Mode::prefix_hold) {
+    if(s.mode!=provider::Mode::duplex&&s.mode!=provider::Mode::nonce_erasure&&
+       s.mode!=provider::Mode::prefix_eof&&s.mode!=provider::Mode::prefix_hold) {
         std::unique_lock lock(s.mutex);s.ready.wait(lock,stop,[]{return false;});return;
     }
     std::array<float,4096> input{},output{};
     std::size_t offset=0,count=0;bool end=false;
+    const fast::fsk::Schedule schedule(wire_profile());
+    const auto training_first=schedule.initial_settling_symbols()+schedule.preamble_symbols();
+    const auto symbol_samples=fast::fsk::symbol_samples_rounded(wire_rate);
     while(!stop.stop_requested()) {
         if(offset==count&&!end) {
-            count=source(input);offset=0;end=count==0;s.playback_wire_frames.fetch_add(count);
+            count=source(input);offset=0;end=count==0;
+            const auto first=s.playback_wire_frames.fetch_add(count);
             if(count>input.size())throw Error("Playback source exceeded its span");
+            // Erase only the nonce symbols. Preserve all timing words and
+            // every input sample position through the failure.
+            if(s.mode==provider::Mode::nonce_erasure)for(std::size_t i=0;i<count;++i) {
+                const auto symbol=(first+i)/symbol_samples;
+                if(symbol>=training_first&&symbol<schedule.startup_symbols()&&
+                   schedule.training_position(symbol-training_first).kind==fast::fsk::Schedule::Kind::nonce)
+                    input[i]=0.f;
+            }
         }
         const auto converted=converter.process(std::span<const float>(input).subspan(offset,count-offset),output,end);
         offset+=converted.consumed;s.converted_frames.fetch_add(converted.produced);
@@ -272,8 +285,11 @@ void partial_callback_terminal_order() {
         std::shared_ptr<std::atomic<bool>> observed;
         ~CaptureExited(){if(observed)observed->store(true,std::memory_order_release);}
     };
-    struct Case {bool cancel,terminal;};
-    for(const auto test:std::array<Case,3>{{{false,true},{true,false},{true,true}}}) {
+    constexpr std::string_view rejected="receiver rejected the observed prefix";
+    struct Case {bool cancel,terminal,failure;};
+    constexpr std::array cases{Case{false,true,false},Case{true,false,false},Case{true,true,false},
+        Case{false,false,true},Case{true,false,true}};
+    for(const auto test:cases) {
         constexpr std::uint64_t supplied=1024,prefix=317;
         provider::state.reset(48000,provider::Mode::units,supplied);
         auto capture_exited=std::make_shared<std::atomic<bool>>(false);
@@ -290,11 +306,13 @@ void partial_callback_terminal_order() {
             await([&]{return capture_exited->load(std::memory_order_acquire);},Clock::now()+2s,
                   "Capture task did not close while the partial consumer was held");
             if(test.cancel)stop.request_stop();
-            return CableConsumed{prefix,test.terminal};
+            return CableConsumed{prefix,test.terminal,test.failure?rejected:std::string_view{}};
         };
         const auto result=run_cable_loopback(cable_options(),callbacks,stop);
-        check(result.end==(test.cancel?CableEnd::cancelled:CableEnd::receiver)&&result.error.empty(),
-              "Pending capture EOF or a short-read gap overrode cancellation/receiver terminal");
+        const auto expected=test.cancel?CableEnd::cancelled:test.failure?CableEnd::receiver_failure:CableEnd::receiver;
+        const auto error=test.failure&&!test.cancel?rejected:std::string_view{};
+        check(result.end==expected&&result.error==error,
+              "Pending capture EOF or unexplained short read overrode the explicit outcome");
         check(calls==1&&result.consumed_samples==prefix&&result.captured_samples==supplied&&
               provider::state.delivered==supplied&&result.pending_samples==0,
               "Partial callback terminal changed exact consumed/captured sample counts");
@@ -302,6 +320,27 @@ void partial_callback_terminal_order() {
               capture_exited->load(std::memory_order_acquire),
               "Partial callback terminal leaked capture or opened playback before preroll");
     }
+}
+void session_nonce_failure() {
+    fast::Settings settings;
+    settings.device="native-rate-fixture";
+    settings.profile=wire_profile();
+    settings.receiver_assumptions=fast::ChannelAssumptions{.delay_ms=11.,.doppler_hz=55.};
+    provider::state.reset(settings.profile.sample_rate,provider::Mode::nonce_erasure);
+    fast::Session session;
+    session.configure(settings);
+    session.test_loopback_text({},"FSK");
+    await([&]{return !session.active();},Clock::now()+20s,"Nonce rejection did not stop duplex audio");
+    const auto result=session.poll();
+    std::cout<<"nonce_failure captured="<<result.captured_samples<<" status="<<std::quoted(result.status)
+             <<" error="<<std::quoted(result.error)<<'\n';
+    check(result.status.find("could not verify the protected start nonce")!=std::string::npos&&
+          result.status==result.error&&!result.complete&&!result.physical_complete&&
+          !result.physical_completion_input_tick&&!result.file&&!result.intervals,
+          "Native loopback misclassified the protected nonce failure or published incomplete content");
+    check(result.captured_samples>60ULL*settings.profile.sample_rate&&
+          result.captured_samples==provider::state.delivered&&provider::state.identity_samples&&provider::state.active==0,
+          "Nonce rejection lost the native input counter or leaked an audio worker");
 }
 void controls() {
     using namespace fast::detail;
@@ -429,6 +468,7 @@ void controls() {
               "Blocked preparation leaked PCM or waited for the wall watchdog");
     }
     partial_callback_terminal_order();
+    session_nonce_failure();
     std::cout<<"controls assertions="<<assertions<<" scope=transport_only\n";
 }
 

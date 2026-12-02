@@ -2,6 +2,7 @@
 #include "datapump/fast/modem.hpp"
 namespace datapump::fast::fsk {
 namespace active {class AcousticReceiver;}
+namespace parallel {class Receiver;}
 struct QuietProgress {
     // off_departures counts quarantined group epochs; raw/color departures
     // count individual OFF cores that confirmed the corresponding alarm.
@@ -65,6 +66,7 @@ public:
     const ModemProgress& progress() const noexcept;
     std::size_t workspace_bytes() const noexcept;
     std::uint32_t input_sample_rate() const noexcept;
+    std::string_view backend_name() const noexcept;
     std::optional<std::uint64_t> physical_completion_input_tick() const noexcept;
     // Internal read-only acquisition evidence for timing qualification.
     std::int64_t timing_origin_input_tick() const noexcept;
@@ -74,6 +76,7 @@ public:
     bool active_training() const noexcept {return active_!=nullptr;}
 private:
     std::unique_ptr<active::AcousticReceiver> active_;
+    std::unique_ptr<parallel::Receiver> parallel_;
 };
 // Whole public units, six observed seconds, and the admitted clock/delay guard.
 std::uint64_t end_silence_samples(const Profile&);

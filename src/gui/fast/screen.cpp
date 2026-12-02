@@ -60,7 +60,7 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::fast_depth,Command::none,"Interleave depth",Slot::fast_depth,"More blocks spread brief disturbances; fewer blocks reduce short-message latency. Both peers must match."),
         placed(Kind::choice,Field::fast_fec,Command::none,"Interleaved Reed–Solomon",Slot::fast_fec),
         placed(Kind::choice,Field::fast_ofdm,Command::none,"OFDM",Slot::fast_ofdm,
-            "Auto allows a supported Expected SNR preset to select OFDM. Force Disable selects a supported alternate waveform when the current waveform uses OFDM. Match the waveform at both ends."),
+            "Auto permits a supported multicarrier QAM or parallel FSK waveform. Force Disable selects a supported single-carrier waveform. Match the waveform at both ends."),
         placed(Kind::choice,Field::fast_device,Command::none,"Audio device",Slot::fast_device),
         placed(Kind::choice,Field::fast_mono,Command::none,"",Slot::fast_mono,"Choose Left mono, Right mono, or Stereo. Fast profiles start in Left mono. Mono devices use their sole channel."),
         placed(Kind::choice,Field::fast_volume,Command::none,"TX volume",Slot::fast_volume,transmit_volume_help),

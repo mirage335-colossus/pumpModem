@@ -63,6 +63,9 @@ struct ModemProgress {
     // Display-only support of the last present payload, in input PCM samples.
     // Filter lookahead and the callback's delivery time are outside this range.
     std::optional<ReceivedSignalRange> last_present_signal;
+    // Static diagnostic for a receiver that cannot consume more of the burst.
+    // End of input, cancellation and physical completion leave this empty.
+    std::string_view failure;
 };
 
 // Local input provenance, never part of the wire profile or codec identity.

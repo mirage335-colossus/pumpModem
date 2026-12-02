@@ -1239,8 +1239,9 @@ Early EOF, an omitted terminal, competing-tone activity during the terminal,
 and a 250 ms interruption in quiet all withheld delivery. The waveform's
 62.5 Hz spacing leaves 7.5 Hz over its nominal diffuse width, and the admitted
 receiver envelope ends at 55 Hz. An exploratory Bulk case decoded both DATA
-intervals but falsely rejected its terminal. Aurora Worst remains available
-on Short only. A separate Short test declared the same Aurora envelope
+intervals but falsely rejected its terminal. This single-group geometry
+is available on Short. [The newer parallel mode](#fast-aurora-live-loopback-and-parallel-fsk)
+supports both acoustic profiles. A separate Short test declared the same Aurora envelope
 while the actual model had no delay or Doppler. It recovered the exact
 three bytes and completed after 6.058 seconds of raw quiet. In a higher-SNR
 Short holdout at the full spread, the payload and actual quiet verified, but
@@ -1324,6 +1325,218 @@ neighboring symbols enter the aperture. [ITU-R F.1487](https://www.itu.int/rec/R
 [Noncoherent FSK under time-selective Rayleigh fading](https://iris.unimore.it/handle/11380/460452) ·
 [Delay sparsity and Doppler mismatch in prefix-free multicarrier reception](https://phil-schniter.web.app/pdf/jsac08_uw.pdf) ·
 [Joint ICI and ISI estimation for prefix-free multicarrier reception](https://doi.org/10.1109/TWC.2026.3653808).
+
+## Fast Aurora live loopback and parallel FSK
+
+At 22 dB Expected SNR in 17.5 kHz, the 100% Left mono Short loopback with
+Aurora Best applied recovered no opening through 51.13 seconds of captured
+PCM. The maximum requested playback sample was 0.695 of full scale, with
+zero counted clipped capture samples and 1,200 samples of peak backlog at
+48 kHz. The same declared waveform also missed acquisition with simulated
+impairments disabled. That replay reached three opening banks and fitted
+the stationary room model for each. The best independent marker still
+had 30 errors in 128 labels against the limit of 16.
+In the replay with synthetic spread, the strongest fitted path's
+normalized score was 0.0225 against the 0.035 search floor. Lowering that
+floor left at least 78 errors in a 128-label independent marker. A room
+inverse fitted on different training samples improved the channel model.
+A longer supported fitting aperture and a check over all 217 held labels
+verified at most one marker in any bank. No tested candidate verified the
+required two or reached nonce verification. The native matched Aurora Best
+control recovered exact `fox` and reached the physical quiet end.
+With synthetic effects disabled, a longer valid training aperture and
+the 217-label check verified two opening markers in one bank on a second
+capture. That receiver still missed the nonce. Ranking 128 tones solely
+from the earlier room-fit residual produced 14, 18 and 20 errors in the
+same bank against the existing limit of 16. Neither variant reached DATA.
+A further 100% Left mono room-only run verified two held markers on
+each of two timing candidates. Its fixed opening word contained 45
+and 48 erroneous bytes out of 80. Across all confidence-ranked
+erasure prefixes, the best values of twice the remaining errors
+plus erasures were 65 and 64 against 60 parity bytes. Erasing only
+bytes known to be wrong from the transmitter receipt would have cost
+45 and 48. The receiver could not access that receipt. A trial of
+byte confidence aggregated across all eight bit likelihoods failed
+at the earlier marker gate on a fresh capture. In its best timing
+candidate the held marker errors were 56, 66 and 69 out of 217,
+against a limit of 57 and two required passes. Room equalization
+and byte confidence remain unresolved before DATA.
+On the same room and device, a manual parallel FSK run with
+modeled Aurora Best reached the protected opening and physical
+quiet at 100% Left mono. Its first native LDPC frame failed and
+no payload was released. The signal before the playback clamp
+peaked at 1.220 of full scale, with no clipped microphone samples.
+A 75% diagnostic control limited the requested playback peak to
+0.918 and missed acquisition. A separate canonical room-only QAM trial
+used 95% system speaker and 20% system microphone levels, matching
+the earlier successful HF Moderate setup. With 100% Left mono app
+gain, that Aurora Best trial still missed acquisition in 51.124
+seconds, with zero counted capture clipping and no audio transport
+error. The system mixer was restored after the trial.
+
+A retained 100% Left mono parallel FSK capture with Gaussian Aurora
+Best verified its first timing fit with 10 errors in 224, its
+independent opening check with 14 errors in 192, and its late fit with
+9 errors in 224. The original receiver failed the start nonce. An
+expanded native Reed–Solomon erasure search on the same samples
+verified the nonce with 26 erased bytes using minimum bit confidence
+and 18 using all bit likelihoods. The remaining five missing DATA timing
+cadences prevented source delivery. For comparison, the unmodified
+receiver recovered both intervals in a separate fresh room-only
+capture. In that recording, tone bias contributed 136 of 181 hard
+errors in lanes 16–23, spanning roughly 7.4–9.9 kHz. Lane calibration
+reduced total hard errors from 181 to 88, with 13 additional erasures,
+and the source still completed.
+
+The parallel receiver now learns tone bias and confidence from disjoint
+addressed training cells near the nonce and within DATA cadences. It passes
+the original Reed–Solomon nonce decoder, and uses a separate timing fallback
+with independent nominations and held labels when its normal DATA cadence
+check fails. That fallback admits up to 29 errors in each 256-label fold.
+For independent wrong binary labels, the joint probability is below
+`2^-257` before the bounded phase trials. Terminal verification and raw
+quiet checks use their original gates. The combined receiver recovered
+all native intervals and exact `fox` after actual quiet on the retained
+Gaussian Aurora Best capture. Its wrong-epoch replay exposed no source.
+The same receiver recovered exact `fox` with both LDPC intervals and
+physical quiet on a fresh 100% Left mono trial through the room with
+Gaussian Aurora Best applied. It used a new waveform nonce and processed
+72.975 seconds of sampled input. The modeled playback peaked at 1.366
+before the clamp and had 84 out-of-range generated samples, with zero
+clipped microphone samples and at most 1,200 queued capture samples.
+The native regression biases one tone on seven lanes during DATA and
+its cadence timing. It lost addressed timing with the original receiver
+and verifies both intervals and physical quiet with calibration. A
+separate continuation control adds the tone bias during the first
+cadence after an otherwise valid provisional terminal. The receiver
+recognized that cadence and verified all three native intervals. It
+withheld the source through the captured prefix, which ended before
+the genuine terminal. Raw timing alone missed that first cadence.
+QAM remains preferred by Auto where the spread geometry and modeled
+receiver checks admit it.
+
+The original 100% Aurora Worst loopback reproduced the apparent PCM gap.
+A continuous-audio native control reproduced that message by erasing only
+the protected start nonce. The FSK receiver had stopped with a partial
+read, which the transport had described as a gap. The transport now
+reports a receiver-originated failure separately, with the captured and
+consumed counts and the unsuccessful completion status. The native
+control verifies protected-nonce rejection and withholds payload, while
+the matching positive native control still completes after scored quiet.
+The instrumented 100% physical trial acquired the opening and verified
+41 positive pilots, then reported failure to verify the protected
+start nonce at 85.95 seconds, before DATA. Its simulated signal reached
+1.291 of PCM full scale before playback clipping. The probe counted
+1,413 out-of-range generated samples at unity gain, and no clipped
+samples at the microphone. A 70% headroom control kept the requested
+playback peak at 0.872, verified 42 pilots and reached the same protected
+nonce failure at 85.95 seconds. Both trials showed normal audio transport.
+
+### Parallel binary FSK appraisal
+
+A conditional parallel candidate uses 64 ms binary cells, 125 Hz
+separation within each pair, and 343.75 Hz between group centers. The nearest
+tones in adjacent groups are 218.75 Hz apart. A 32 ms centered observation
+leaves 16 ms at each edge. At 1.20× nominal Aurora Worst the 13.2 ms maximum
+path delay leaves 2.8 ms for alignment, converter support and other timing
+allowances. The 66 Hz Gaussian Doppler width corresponds to a 33 Hz
+standard deviation. For a single Gaussian spectral component, the
+adjacent-group midpoint is 3.31 standard deviations from its tone, with
+about 0.046% of its power beyond the midpoint. Inside a binary pair
+the midpoint is 1.89 standard deviations away, giving about 2.9% for
+the same Gaussian spectrum. These are spectral tail fractions before
+the observation window, rather than decision-error probabilities.
+A zero-mean Doppler spectrum specified by its RMS width alone gives
+one-sided Cantelli bounds of 8.3% and 21.8% respectively. The Gaussian
+tests therefore qualify the modeled fading profiles and their declared
+reserve. A different delay-power profile, spectral shape or observation
+offset can change the outcome.
+
+Thirty-two groups carry 500 uncoded bits/s and fit into four groups of
+sixteen 32-bit DATA cells per fixed 2,048-bit interval. Keeping the current
+28 timing cells per group would give about 36.2 bit/s of steady encoded
+source, sixteen times the current single-group 2.26 bit/s. This is a
+schedule estimate excluding startup and quiet. A different shared
+schedule could carry more DATA with a separately qualified timing servo.
+At 22 dB over 17.5 kHz with fixed total signal power, splitting power
+across 32 groups and observing 32 ms gives about 34.4 dB of nominal
+observation energy per noise density. The test's deterministic peak
+scaling cost up to 5.22 dB. That estimate models flat noise.
+
+On Ryzen 5 PRO 5650U with GCC 14.2, the single-thread native two-ray
+experiment took 0.152–0.159 seconds across 23.488 seconds of selected
+waveform slots. The receiver used supplied timing and a Hann-windowed
+FFT on a 16 kHz complex baseband grid. Peak estimates used 48 kHz real
+PCM. At 11 ms and 55 Hz (seed 417),
+it recovered the protected nonce and both native LDPC intervals exactly.
+At 13.1875 ms and 66 Hz (seed 1781), it corrected one of 480 nonce decisions
+and decoded both intervals with two of 4,096 raw DATA decisions wrong.
+The native decoder recovered the authenticated three bytes in both
+cases using a fixture-only end signal. Input EOF withheld output.
+
+A separate buffered start-up experiment hid the fractional arrival
+inside a 0–0.5 second interval and applied +91 and −113 ppm sample
+clock errors. Addressed observations near the start and at 39.936 s
+fitted a common timing line. Both seeds passed all 192 held marker
+decisions and recovered the exact protected nonce. Both rejected
+the wrong epoch. The smallest observed separation from the tested
+safe observation boundary was 8.96 ms. These checks cover the
+detector, buffered opening and native codec under their respective
+models. Production use requires streaming acquisition and timing,
+verified full-bank termination and raw-input quiet, and physical-audio
+qualification.
+[Parallel FSK appraisal and primary literature](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md#parallel-copies-of-the-fast-tone-alphabets).
+
+The native 48 kHz bank now uses one shared transform and a streaming
+timing fit, fixed 2,048-bit intervals and bounded PCM retention. The
+canonical 22 dB fixture recovered exact authenticated `fox` at 13.2 ms
+and 66 Hz with +64.90 ppm measured clock error. It also recovered the
+same text at nominal Aurora Worst with −31.80 ppm. Completion followed
+the independently measured signal tail by 6.025 and 6.028 seconds,
+respectively. Omitted terminal, early EOF and a 256 ms transmission
+on one lane inside quiet each decoded both native LDPC intervals and
+withheld delivery. A separate decoy terminal with subsequently resumed
+addressed DATA verified all three native intervals and was still pending
+10.26 seconds after the decoy tail, before the actual end of the waveform.
+
+An initial physical room-only run at 100% Left mono missed the opening
+fit with five errors in the retained 224 labels and a limit of four.
+The receiver uses a calculated one-sixteenth error allowance per
+opening or primary cadence fold. Under independent wrong binary labels,
+14 errors in 224 and 16 in 256 bound the per-observation false match
+probability below `2^-151` and `2^-172`, respectively, before the
+bounded timing trials and separate marker and nonce verification.
+Replay recovered the nonce, both native intervals, and the terminal.
+Occupied-band activity interrupted the quiet ledger at 3.776 seconds
+or less.
+
+Two fresh 100% Left mono Short captures then recovered exact `fox`
+in AMATEUR zeros from native playback and confirmed physical completion.
+The ordinary room test and the test applying Aurora Worst before playback each
+processed 72.975 seconds of capture. Both verified both LDPC intervals
+with zero frame failures and had at most 1,200 backlogged samples.
+The requested playback peak was 0.730 with the room alone. The modeled
+signal in the second run reached 1.409 before clipping, with 27
+out-of-range generated samples and zero clipped microphone samples.
+The receiver still completed in that run. These are two representative
+physical trials on the same room and device. After adding lane
+calibration, another fresh 100% Left mono Short loopback with nominal
+Gaussian Aurora Worst completed exact `fox` and physical quiet in
+73.00 seconds of sampled input. Both LDPC intervals verified, with
+72 out-of-range generated samples before the playback clamp and no
+clipped microphone samples. A separate Short model
+at HF Worst with Gaussian fading and 22 dB Expected SNR also recovered
+exact `fox`, with both LDPC intervals and scored physical quiet after
+72.53 seconds of sampled input.
+
+Bulk Auto at the common 22 dB floor recovered an exact encrypted
+1,152-byte attachment in the 1.20× Aurora Worst model. Actual delay
+and Gaussian Doppler width were 13.2 ms and 66 Hz. All 42 native
+LDPC intervals verified and the receiver observed the required quiet
+after 523.09 seconds of sampled input. Delivered throughput for this
+attachment was 17.62 bit/s including all startup and completion.
+The sustained encrypted schedule estimates 22.02 bit/s. Native
+receiver work took 0.455 seconds in the rerun with lane calibration.
 
 ## Fast transmitted preamble and spectrum
 

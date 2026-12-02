@@ -9,13 +9,14 @@
 
 namespace datapump::fast::acoustic_ofdm {
 
-class ShortTileTransform {
+template<std::size_t RadixTwoSize>
+class ThreePlaneTileTransform {
 public:
-    static constexpr std::size_t radix_two_size = 256;
+    static constexpr std::size_t radix_two_size = RadixTwoSize;
     static constexpr std::size_t size = 3 * radix_two_size;
     using Complex = std::complex<double>;
 
-    ShortTileTransform() {
+    ThreePlaneTileTransform() {
         for (std::size_t bin = 0; bin < size; ++bin) {
             const auto angle = -2. * std::numbers::pi * bin / size;
             weights_[bin] = std::polar(1., angle);
@@ -47,5 +48,7 @@ private:
     modem::detail::search_fft::DoublePlan plan_{radix_two_size};
     std::array<Complex, size> weights_{};
 };
+
+using ShortTileTransform=ThreePlaneTileTransform<256>;
 
 }

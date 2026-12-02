@@ -167,8 +167,15 @@ waveform and profile declarations are validated by the same profile-specific
 bounds.
 
 The shared Modulation / QAM selector includes the currently admitted 2-FSK and
-4-FSK modes. The room defaults use 22 dB for short and 25 dB for bulk, with
-Left mono output and per-profile TX volume. The −6 dB short-acoustic choice is
+4-FSK modes. Both acoustic profiles offer the 32-group parallel FSK waveform with 125 Hz
+spacing within each pair and 15.625 symbols/s per group. It requires native
+48 kHz capture, a compatible declaration and at least 22 dB for Short
+or 25 dB for bulk when Expected SNR is set. **Force Disable** excludes both
+multicarrier waveforms.
+The room defaults use 22 dB for short and 25 dB for bulk. Each
+Fast profile starts with Left mono output and 100% TX volume and remembers
+subsequent selections for that profile. The transmit-side sound card mixer
+sets hardware headroom separately. The −6 dB short-acoustic choice is
 below the Fast FSK supported-service floor. Selecting FSK directly from that
 choice switches Expected SNR to Manual and reports the cleared assumption.
 To keep a numeric assumption, select an offered SNR at or above the FSK
@@ -236,8 +243,10 @@ See [Fast mode](fast-mode.md#fast-simulation) for operation and qualification li
 Fast Live and loopback waveform/waterfall snapshots follow captured PCM on a
 bounded display path independent of receiver acquisition and decoding. Loopback
 never substitutes generated playback samples for received plots. Input I/Q and
-equalized constellation points come from receiver progress and may lag capture;
-old constellation points are identified by their receiver-sample age. During or
+equalized QAM points come from receiver progress and may lag capture. The FSK
+plot shows acquisition status until tone decisions arrive, then plots their
+normalized tone indices. Retained decisions and constellation points are
+identified by their receiver-sample age. During or
 after an eligible loopback test, **Last loopback signal SNR** compares a payload
 signal estimate near decoded receiver progress with microphone noise captured during the 250 ms
 before playback. The baseline uses detrended 2,048-sample Hann windows and is

@@ -6,8 +6,10 @@ capacity formats with coherent single-carrier QAM and OFDM receive paths. Classi
 APSK/convolutional operation is retired. Fast bounds every nonzero declared or
 injected spread before waveform generation or source access. Tracked SSB and
 acoustic QAM and the FSK receivers have separate geometry screens. The FSK
-catalog has two 31.25-symbol/s modes. With a spread declaration, Auto considers
-eligible coherent OFDM and tracked QAM before four-tone and then two-tone FSK. Clean
+catalog has two single-group 31.25-symbol/s modes and a parallel binary mode
+for acoustic profiles. With a spread declaration, Auto considers eligible
+coherent OFDM and tracked QAM before parallel FSK and the single-group
+alternatives. Clean
 QAM candidates also face the exact asymptotic source-rate and marker
 screens below. Auto does not add the former Gaussian-tail SNR surcharge to
 the declared SNR. FSK still checks its fixed timing floor, channel geometry,
@@ -79,14 +81,33 @@ delay after margin when the clock and phase assumptions fit. It retains the
 retains its three-second acquisition floor plus the nonce block. Nonzero
 Doppler selects progressively wider OFDM tone spacing as needed. HF Moderate
 uses 62.5 Hz spacing with separately verified joint equalization of adjacent
-blocks. HF Worst uses the fixed binary fallback on both acoustic profiles.
-At Aurora Worst that fallback is available on acoustic Short with a guarded
-diffuse-channel receiver. The default Expected SNR stays at 22 dB for Short
-and 25 dB for Bulk in the 17.5 kHz reference band.
+blocks. HF Worst and Aurora Worst use 32-group parallel FSK on both
+acoustic profiles at their default Expected SNR of 22 dB for Short and
+25 dB for Bulk. The identical bank geometry on both profiles uses a
+common floor of 22 dB in the 17.5 kHz reference band. The sustained
+capacity is about 36.2 source bits/s in AMATEUR zeros and 22.0 bits/s
+with encryption, with 125 Hz spacing within each pair and 15.625
+symbols/s per group. It requires native 48 kHz capture.
+**Force Disable** excludes the bank and uses an admitted
+single-group waveform where available.
 [Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
 For the CLI, request these Auto geometries with `--profile acoustic
 --expected-snr 25` or `--profile acoustic-short --expected-snr 22`. A bare
 profile option selects the CLI's manual reference geometry.
+
+For QAM under a diffuse declaration, the per-carrier symbol rate must be
+at least `5B` and at most `1/(2D)`, where `B` is Doppler width in hertz
+and `D` is differential delay in seconds after margin. Nominal Aurora Best
+allows 50–166.7 symbols/s per carrier. At the acoustic Expected SNR
+defaults, Auto selects 4-QAM OFDM with 62.5 Hz spacing for both profiles.
+The current room's Aurora Best QAM live tests failed. The selectable
+32-group FSK constellation in Developer mode completed the Short live
+trial at 22 dB with the selected fading model applied before playback.
+Nominal Aurora Worst requires at least 275 symbols/s for Doppler and at
+most 45.45 symbols/s for delay. The same bounds apply to each carrier in
+QAM OFDM. Increasing Expected SNR leaves the timing interval empty.
+Modem details displays this conflict when Auto selects the FSK fallback.
+[Aurora live checks and parallel FSK appraisal](validation.md#fast-aurora-live-loopback-and-parallel-fsk).
 
 Across its admitted 25–65 dB SNR range, clean Audio cable Auto selects 64-QAM OFDM,
 rate-8/9 LDPC and eight 64,800-bit frames per coding cycle. The geometry uses

@@ -1,5 +1,6 @@
 #include "datapump/fast/modem.hpp"
 #include "acoustic_ofdm.hpp"
+#include "fsk_parallel.hpp"
 #include "coherent_quiet_observer.hpp"
 #include "fsk_receiver.hpp"
 #include "fsk_schedule.hpp"
@@ -275,6 +276,11 @@ std::size_t interval_symbols(const Profile& p,std::size_t index) {
 }
 std::size_t total_interval_symbols(const Profile& p,std::size_t count) {
     validate(p);
+    if(fsk::parallel::matches(p)) {
+        if(count>std::numeric_limits<std::size_t>::max()/fsk::parallel::interval_cells)
+            throw Error("Fast parallel FSK interval count overflow");
+        return count*fsk::parallel::interval_cells;
+    }
     if(p.modulation==ModulationFamily::fsk)return fsk::Schedule(p).total_interval_symbols(count);
     if(p.acoustic_ofdm)return count?acoustic_ofdm::transmission_samples(p,count)/p.ofdm_fft_size-acoustic_ofdm::preamble_symbols(p)-1:0;
     return detail::SingleCarrierSchedule(p).total_interval_symbols(count);
@@ -2159,7 +2165,7 @@ std::size_t Receiver::workspace_bytes() const {
     return direct;
 }
 std::string_view Receiver::backend_name() const noexcept {
-    if(fsk_)return "noncoherent-fsk";
+    if(fsk_)return fsk_->backend_name();
     if(acoustic_)return "acoustic-ofdm";
     if(impl_&&impl_->wire_feedback)return "wire-decision-feedback";
     return standard_ssb_?"standard-ssb":"standard-fast";

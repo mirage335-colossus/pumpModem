@@ -1,0 +1,92 @@
+#pragma once
+
+#include "datapump/fast/modem.hpp"
+#include "sync_keystream.hpp"
+
+#include <array>
+#include <complex>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <stop_token>
+
+namespace datapump::fast::fsk::parallel {
+
+inline constexpr std::string_view mode_id="2-125spacing_15.625rate-32bank-FSK";
+inline constexpr std::uint32_t audio_rate=48000;
+inline constexpr unsigned group_count=32;
+inline constexpr auto observation_samples=1536U;
+inline constexpr auto cell_samples=2*observation_samples;
+inline constexpr auto leading_samples=audio_rate/4;
+inline constexpr double edge_ramp_seconds=.0004;
+inline constexpr double bin_hz=31.25;
+inline constexpr double rate=15.625;
+inline constexpr double tone_spacing_hz=125.;
+inline constexpr int carrier_bin=232;
+inline constexpr double carrier_hz=carrier_bin*bin_hz;
+inline constexpr int center_bin_step=11;
+inline constexpr auto training_cells=640U;
+inline constexpr auto nonce_cells=detail::waveform_nonce_bits/group_count;
+inline constexpr auto first_data_cell=training_cells+nonce_cells;
+inline constexpr auto late_timing_cell=624U;
+inline constexpr std::array<unsigned,8> fit_cells{2,3,5,7,8,9,11,13};
+inline constexpr std::array<unsigned,6> held_cells{160,161,320,321,480,481};
+inline constexpr auto timing_cells=28U;
+inline constexpr auto data_cells=16U;
+inline constexpr auto cadence_cells=timing_cells+data_cells;
+inline constexpr auto cadences_per_interval=4U;
+inline constexpr auto interval_cells=cadences_per_interval*cadence_cells;
+inline constexpr auto terminal_cells=timing_cells;
+inline constexpr double max_delay_ms=13.2;
+inline constexpr double max_doppler_hz=66.;
+inline constexpr double max_clock_ppm=120.;
+inline constexpr double minimum_snr_db=22.;
+static_assert(nonce_cells*group_count==detail::waveform_nonce_bits);
+static_assert(cadences_per_interval*data_cells*group_count==physical_interval_bits);
+
+constexpr bool supports_channel(Channel channel) noexcept {
+    return channel==Channel::acoustic_short||channel==Channel::acoustic;
+}
+
+inline bool matches(const Profile& profile) noexcept {
+    return profile.modulation==ModulationFamily::fsk&&profile.fsk_tones==2&&
+        profile.fsk_spacing_hz==tone_spacing_hz&&profile.symbol_rate==rate;
+}
+constexpr int center_bin(unsigned group) noexcept {
+    return carrier_bin+static_cast<int>(group)*center_bin_step-
+        static_cast<int>((group_count-1)*center_bin_step/2);
+}
+constexpr int tone_bin(unsigned group,unsigned label) noexcept {
+    return center_bin(group)+(label?2:-2);
+}
+
+class Transmitter {
+public:
+    Transmitter(Profile,IntervalReader,SymbolObserver,detail::WaveformContext);
+    ~Transmitter();
+    std::size_t read(std::span<float>);
+    std::size_t read_analytic(std::span<std::complex<float>>);
+    bool finished() const noexcept;
+    std::uint64_t samples_generated() const noexcept;
+    std::size_t workspace_bytes() const noexcept;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+class Receiver {
+public:
+    Receiver(Profile,IntervalSink,SymbolObserver,ChannelAssumptions,WaveformSettings,std::stop_token);
+    ~Receiver();
+    std::size_t consume(std::span<const float>);
+    void finish() noexcept;
+    const ModemProgress& progress() const noexcept;
+    std::size_t workspace_bytes() const noexcept;
+    std::optional<std::uint64_t> physical_completion_input_tick() const noexcept;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace datapump::fast::fsk::parallel

@@ -22,6 +22,8 @@ constexpr auto terminal_ticks=active_terminal_tone_symbols*data_samples_per_symb
 static_assert(terminal_prefix_symbols<active_terminal_tone_symbols);
 constexpr auto analysis_history=2*(group_ticks+word_ticks)+maximum_data_memory*data_samples_per_symbol;
 constexpr std::size_t raw_chunk=4096;
+constexpr std::string_view nonce_rejected="Fast FSK could not verify the protected start nonce";
+constexpr std::string_view timing_exhausted="Fast FSK could not continue within its symbol timing bounds";
 constexpr auto quiet_symbols=(detail::physical_quiet_seconds*symbol_period_denominator+
     symbol_period_numerator-1)/symbol_period_numerator;
 constexpr auto retained_symbols=active_terminal_tone_symbols+quiet_symbols+
@@ -217,9 +219,10 @@ struct ActiveFskStream::Impl {
         hooks.interrupt_terminal();
     }
 
-    void interrupt() {
+    void interrupt(std::string_view failure={}) {
         if(interrupted||completed)return;
         interrupted=true;
+        state.failure=failure;
         reset_terminal();
         soft.fill(0.F);
         interval_present=false;
@@ -353,7 +356,7 @@ struct ActiveFskStream::Impl {
         }
         if(following_group!=first_data_group)return;
         const auto nonce=detail::decode_waveform_nonce(nonce_soft);
-        if(!nonce) {interrupt();return;}
+        if(!nonce) {interrupt(nonce_rejected);return;}
         data_waveform=waveform->with_nonce(*nonce);
         if(hooks.establish_nonce)hooks.establish_nonce(*data_waveform);
     }
@@ -400,7 +403,7 @@ struct ActiveFskStream::Impl {
     void advance_pilots(std::stop_token stop) {
         while(!stop.stop_requested()&&!interrupted) {
             if(!next_pilot)next_pilot=target();
-            if(!next_pilot) {interrupt();return;}
+            if(!next_pilot) {interrupt(timing_exhausted);return;}
             if(iq.past()<next_pilot->observed_past)return;
             const auto predicted=next_pilot->predicted;
             if(closing&&predicted.reference_tick-closing->pilot.reference_tick<word_ticks+terminal_ticks) {
@@ -414,7 +417,7 @@ struct ActiveFskStream::Impl {
             }
             next_pilot.reset();
             const auto group=next_group++;
-            if(group>first_data_group&&!data_waveform) {interrupt();return;}
+            if(group>first_data_group&&!data_waveform) {interrupt(nonce_rejected);return;}
             if(predicted.hi<iq.first()) {
                 if(group==first_data_group)observe_nonce(group,nullptr);
                 continue;
@@ -431,7 +434,7 @@ struct ActiveFskStream::Impl {
                 continue;
             }
             const auto verified=timing.predict(predicted.reference_tick);
-            if(!verified) {interrupt();return;}
+            if(!verified) {interrupt(timing_exhausted);return;}
             if(group<=config.startup_training_groups) {
                 last_positive=*verified;
                 continue;

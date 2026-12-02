@@ -1,5 +1,6 @@
 #include "fsk_transmitter.hpp"
 #include "fsk_active_word.hpp"
+#include "fsk_parallel.hpp"
 #include "fsk_schedule.hpp"
 #include <algorithm>
 #include <array>
@@ -183,19 +184,25 @@ struct Transmitter::Impl {
 };
 
 Transmitter::Transmitter(Profile p,IntervalReader source,SymbolObserver observer,
-        std::optional<detail::WaveformContext> context):
-    impl_(std::make_unique<Impl>(p,std::move(source),std::move(observer),std::move(context))) {}
+        std::optional<detail::WaveformContext> context) {
+    if(parallel::matches(p))
+        parallel_=std::make_unique<parallel::Transmitter>(p,std::move(source),std::move(observer),
+            context?std::move(*context):detail::transmit_waveform(p,{}));
+    else impl_=std::make_unique<Impl>(p,std::move(source),std::move(observer),std::move(context));
+}
 Transmitter::~Transmitter()=default;
 Transmitter::Transmitter(Transmitter&&) noexcept=default;
 Transmitter& Transmitter::operator=(Transmitter&&) noexcept=default;
-std::size_t Transmitter::read(std::span<float> output) {return impl_->read(output,Impl::Output::pcm);}
-std::size_t Transmitter::read_analytic(std::span<std::complex<float>> output) {
-    return impl_->read(output,Impl::Output::analytic);
+std::size_t Transmitter::read(std::span<float> output) {
+    return parallel_?parallel_->read(output):impl_->read(output,Impl::Output::pcm);
 }
-bool Transmitter::finished() const {return impl_->done;}
-std::uint64_t Transmitter::samples_generated() const {return impl_->samples;}
+std::size_t Transmitter::read_analytic(std::span<std::complex<float>> output) {
+    return parallel_?parallel_->read_analytic(output):impl_->read(output,Impl::Output::analytic);
+}
+bool Transmitter::finished() const {return parallel_?parallel_->finished():impl_->done;}
+std::uint64_t Transmitter::samples_generated() const {return parallel_?parallel_->samples_generated():impl_->samples;}
 std::size_t Transmitter::workspace_bytes() const {
-    return sizeof(*this)+sizeof(Impl);
+    return sizeof(*this)+(parallel_?parallel_->workspace_bytes():sizeof(Impl));
 }
 
 } // namespace datapump::fast::fsk

@@ -43,7 +43,7 @@ coding schedule, verifies held terminal symbols, and scores physical quiet.
 Fast preserves the 40-second pre-DATA transmission at this spread.
 [Acoustic HF Moderate validation](validation.md#fast-hf-moderate-on-speakers-and-microphone).
 
-The current FSK catalog has `4-31.25spacing_31.25rate-FSK` and
+The single-group FSK catalog has `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`, with 31.25 and 62.5 Hz tone spacing,
 respectively. FSK requires `R ≤ 31.25`, symbol duration greater than `D`,
 and tone spacing greater than `B`, after margin. SSB, FM and either
@@ -58,6 +58,14 @@ acoustic FSK use the stationary causal-response fit. All geometries must
 pass their oscillator and receiver checks.
 [Moving-acoustic FSK validation](validation.md#fast-fsk-with-bounded-acoustic-path-motion) ·
 [Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
+
+The acoustic parallel mode, `2-125spacing_15.625rate-32bank-FSK`, uses
+32 independent tone choices per 64 ms cell and one receiver clock for
+the full bank. Its protected nonce and DATA use the same fixed native
+interval codec. Separate addressed timing and terminal folds are scored
+before a six-second observed quiet run across the occupied bank can
+expose the source. A verified continuing cadence supersedes provisional
+termination. [Parallel bank validation](validation.md#fast-aurora-live-loopback-and-parallel-fsk).
 
 The preceding OFF-aperture receiver’s paired finite-Gram analysis required
 wanted energy `R ≥ 0.75` with `R − C ≥ 0.375` for four tones or `R/C ≥ 3`

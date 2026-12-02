@@ -32,6 +32,8 @@ struct CableProduced {
 struct CableConsumed {
     std::size_t samples;
     bool stop;
+    // Static diagnostic for an unsuccessful receiver stop.
+    std::string_view receiver_failure{};
 };
 enum class CablePhase { opening_capture, opening_playback, sending, waiting_completion, closing };
 struct CableProgress {
@@ -53,7 +55,7 @@ struct CableCallbacks {
     // Receivers and sample-rate-dependent state must be ready before returning.
     std::function<void(const audio::StreamFormat&)> capture_ready;
 };
-enum class CableEnd { receiver, capture_eof, capture_timeout, playback_eof, no_completion, audio_limit, wall_limit, cancelled, audio_error };
+enum class CableEnd { receiver, receiver_failure, capture_eof, capture_timeout, playback_eof, no_completion, audio_limit, wall_limit, cancelled, audio_error };
 struct CableResult {
     CableEnd end=CableEnd::cancelled;
     std::size_t capacity_samples=0,peak_samples=0,pending_samples=0,workspace_bytes=0;

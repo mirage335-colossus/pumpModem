@@ -1,4 +1,5 @@
 #include "fsk_schedule.hpp"
+#include "fsk_parallel.hpp"
 #include "fsk_active_word.hpp"
 #include "sync_keystream.hpp"
 #include <algorithm>
@@ -169,17 +170,35 @@ double amplitude_envelope(const Schedule::Position& position,std::uint64_t offse
         envelope*=.5-.5*std::cos(std::numbers::pi*static_cast<double>(remaining)/ramp);
     return envelope;
 }
-std::size_t interval_symbols(const Profile& p,std::size_t) {return Schedule(p).interval_symbols();}
+std::size_t interval_symbols(const Profile& p,std::size_t) {
+    return parallel::matches(p)?parallel::interval_cells:Schedule(p).interval_symbols();
+}
 std::size_t preamble_symbols(const Profile& p) {
-    return Schedule(p).startup_symbols();
+    return parallel::matches(p)?parallel::first_data_cell:Schedule(p).startup_symbols();
 }
 bool uses_active_training(const Profile& p) noexcept {
     return p.modulation==ModulationFamily::fsk&&active::supported_tone_count(p.fsk_tones);
 }
 std::uint64_t data_transmission_samples(const Profile& p,std::size_t intervals) {
+    if(parallel::matches(p)) {
+        if(!intervals)return 0;
+        constexpr auto overhead=parallel::leading_samples+parallel::first_data_cell*parallel::cell_samples;
+        constexpr auto interval_samples=parallel::interval_cells*parallel::cell_samples;
+        if(intervals>(std::numeric_limits<std::uint64_t>::max()-overhead)/interval_samples)
+            throw Error("Fast parallel FSK transmission sample count overflow");
+        return overhead+static_cast<std::uint64_t>(intervals)*interval_samples;
+    }
     return symbol_tick(p.sample_rate,Schedule(p).total_symbols(intervals));
 }
 std::uint64_t transmission_samples(const Profile& p,std::size_t intervals) {
+    if(parallel::matches(p)) {
+        const auto data_samples=data_transmission_samples(p,intervals);
+        if(!data_samples)return 0;
+        constexpr auto terminal=parallel::terminal_cells*parallel::cell_samples;
+        if(data_samples>std::numeric_limits<std::uint64_t>::max()-terminal)
+            throw Error("Fast parallel FSK transmission sample count overflow");
+        return data_samples+terminal;
+    }
     const Schedule schedule(p);
     const auto symbols=static_cast<std::uint64_t>(schedule.total_symbols(intervals));
     if(!symbols)return 0;

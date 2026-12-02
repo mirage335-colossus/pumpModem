@@ -2,9 +2,11 @@
 #include "acoustic_ofdm.hpp"
 #include "fsk_active_receiver.hpp"
 #include "fsk_compatibility.hpp"
+#include "fsk_parallel.hpp"
 #include "fsk_schedule.hpp"
 #include "moving_ofdm_schedule.hpp"
 #include "phase_envelope.hpp"
+#include "qam_spread_bounds.hpp"
 #include "single_carrier_waveform.hpp"
 #include <algorithm>
 #include <cmath>
@@ -72,15 +74,14 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
     const bool selective=a.selective_slow_depth>0.||a.selective_fast_depth>0.;
     const bool spread=a.delay_ms>0.||a.doppler_hz>0.;
     if(p.modulation==ModulationFamily::qam) {
-        const auto delay=a.delay_ms*.001*a.margin*(1.+a.baseband_ppm*.5e-6);
-        const auto doppler=a.doppler_hz*a.margin/(1.-a.baseband_ppm*.5e-6);
+        const auto geometry=detail::qam_spread_bounds(a);
         const auto baud=p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate;
-        if(2.*delay*baud>1.||baud<5.*doppler||
-           (p.acoustic_ofdm&&double(p.sample_rate)/p.ofdm_fft_size<=doppler))
+        if(baud>geometry.maximum_symbol_rate()||baud<geometry.minimum_symbol_rate()||
+           (p.acoustic_ofdm&&baud<=geometry.doppler_hz))
             throw Error("Fast QAM symbol duration, Doppler or OFDM spacing is outside the diffuse channel spread limits; choose a compatible FSK waveform");
         const auto ofdm_delay_limit=ofdm_spread_delay_limit_ms(p,a.doppler_hz*a.margin);
         const bool supported_ofdm=ofdm_delay_limit>0.&&a.delay_ms*a.margin<=ofdm_delay_limit;
-        if(selective||(spread&&!supported_ofdm&&!bounded_diffuse_qam(p,delay,doppler)))
+        if(selective||(spread&&!supported_ofdm&&!bounded_diffuse_qam(p,geometry.delay_seconds,geometry.doppler_hz)))
             throw Error("Fast QAM and OFDM are not qualified for a diffuse channel with delay, Doppler or selective amplitude modulation; choose a compatible FSK waveform");
         const auto phase_supported=MovingOfdm::matches(p)?
             detail::declared_phase_variance(a)<=moving_phase_variance:detail::within_exercised_phase_envelope(a);
@@ -112,6 +113,23 @@ RequestedReceiverGeometry requested_receiver_geometry(const Profile& p,const Cha
     return {center,clock_ppm,rf_offset,
         {clock_ppm,rf_offset+center*clock_ppm*1e-6,a.delay_ms*a.margin}};
 }
+ReceiverAssumptionBounds parallel_receiver_assumptions(const Profile& p,const ChannelAssumptions& a) {
+    namespace band=fsk::parallel;
+    validate(p);
+    validate(a);
+    const auto geometry=requested_receiver_geometry(p,a);
+    constexpr auto clock_limit=band::max_clock_ppm/(1.-band::max_clock_ppm*.5e-6);
+    constexpr double phase_limit=.6*std::numbers::pi/180.;
+    constexpr long double phase_variance=static_cast<long double>(phase_limit)*phase_limit/
+        (1.L-band::max_clock_ppm*.5e-6L);
+    if(a.shift_hz!=0.||a.selective_slow_depth>0.||a.selective_fast_depth>0.)
+        throw Error("Fast parallel FSK requires unshifted acoustic audio without declared selective amplitude modulation");
+    if(geometry.requested.delay_ms>band::max_delay_ms||a.doppler_hz*a.margin>band::max_doppler_hz)
+        throw Error("Fast parallel FSK supports up to 13.2 ms differential delay and 66 Hz Doppler width after margin");
+    if(geometry.clock_ppm>clock_limit||detail::declared_phase_variance(a)>phase_variance)
+        throw Error("Fast parallel FSK supports up to 120 ppm relative clock and 0.6 degrees per root second phase diffusion after margin");
+    return {geometry.requested,{clock_limit,geometry.center*clock_limit*1.e-6,band::max_delay_ms},false};
+}
 std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const RequestedReceiverGeometry& geometry) {
     constexpr double clock_limit=300./(1.-300.*.5e-6);
     const bool tracked_wire=detail::supports_wide_wire_tracking(p);
@@ -129,7 +147,8 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
 } // namespace
 
 void validate_waveform_assumptions(const Profile& p,const ChannelAssumptions& a) {
-    if(fsk::uses_active_training(p)) (void)fsk::active::active_receiver_bounds(p,a);
+    if(fsk::parallel::matches(p)) (void)parallel_receiver_assumptions(p,a);
+    else if(fsk::uses_active_training(p)) (void)fsk::active::active_receiver_bounds(p,a);
     else (void)checked_waveform_assumptions(p,a);
 }
 
@@ -140,6 +159,7 @@ std::optional<ChannelBounds> detail::coherent_receiver_bounds(const Profile& p,c
 }
 
 ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const ChannelAssumptions& a) {
+    if(fsk::parallel::matches(p))return parallel_receiver_assumptions(p,a);
     if(fsk::uses_active_training(p)) {
         const auto bounds=fsk::active::active_receiver_bounds(p,a);
         return {bounds,bounds,false};

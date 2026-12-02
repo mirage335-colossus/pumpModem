@@ -15,7 +15,7 @@ std::string number(double value,int precision=1) {
     std::ostringstream out;out<<std::fixed<<std::setprecision(precision)<<value;return out.str();
 }
 double finite_sample(float value) {return std::isfinite(value)?std::clamp(static_cast<double>(value),-1.,1.):0.;}
-bool input_view(const fast::Diagnostics& d) {return !d.transmitting&&!d.constellation_count;}
+bool input_view(const fast::Diagnostics& d) {return !d.transmitting&&!d.fsk&&!d.constellation_count;}
 bool older_points(const fast::Diagnostics& d) {
     const bool input=input_view(d);
     if(!(input?d.input_count:d.constellation_count))return false;
@@ -121,13 +121,18 @@ std::string FastPlots::caption(B id,unsigned width) const {
     }
     if(id==B::fast_constellation) {
         if(input_view(*d)&&d->input_count)return std::string(d->acoustic_ofdm?"Unsynchronized · sampled · auto ±":"Unsynchronized · auto ±")+input_scale(frame_->extent);
+        if(d->fsk) {
+            if(!d->constellation_count) {
+                if(d->transmitting)return "Waiting for mapped FSK tone symbols";
+                return d->acquired?"Waiting for FSK DATA tone decisions":"Awaiting FSK synchronization";
+            }
+            return std::to_string(std::min(d->constellation_count,d->constellation_points.size()))+
+                (d->transmitting?" mapped tone symbols · normalized tone index":" tone decisions · normalized tone index")+
+                (!d->transmitting&&!d->acquired?" · reacquiring":"");
+        }
         if(!d->constellation_count)return d->transmitting?
-            (d->fsk?"Waiting for mapped FSK tone symbols":"Waiting for mapped payload symbols"):
-            d->fsk?"Awaiting FSK synchronization":d->acoustic_ofdm?"Awaiting OFDM synchronization":"Awaiting APSK synchronization";
-        if(d->fsk)return std::to_string(std::min(d->constellation_count,d->constellation_points.size()))+
-            (d->transmitting?" mapped tone symbols · tone-index glyph (not amplitude or power)":
-                " tone decisions · tone-index glyph (not amplitude or power)")+
-            (!d->transmitting&&!d->acquired?" · reacquiring":"");
+            "Waiting for mapped payload symbols":
+            d->acoustic_ofdm?"Awaiting OFDM synchronization":"Awaiting APSK synchronization";
         return std::to_string(std::min(d->constellation_count,d->constellation_points.size()))+
             (d->acoustic_ofdm?" sampled points · I/Q ±":" points · I/Q ±")+number(frame_->extent)+
             (!d->transmitting&&!d->acquired?" · reacquiring":"");

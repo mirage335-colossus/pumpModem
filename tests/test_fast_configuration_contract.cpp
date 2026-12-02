@@ -609,22 +609,26 @@ void acoustic_fsk_receiver_admission() {
             worst.doppler_hz=30.;
             const auto worst_selected=resolve_snr_preset(channel,expected,worst);
             require(worst_selected.profile.modulation==ModulationFamily::fsk&&worst_selected.profile.fsk_tones==2&&
-                worst_selected.profile.symbol_rate==31.25&&worst_selected.profile.fsk_spacing_hz==62.5&&
+                worst_selected.profile.symbol_rate==15.625&&worst_selected.profile.fsk_spacing_hz==125.&&
                 worst_selected.expected_snr_db==expected,
-                "Acoustic HF Worst Auto did not select the fixed binary FSK geometry");
-            rejects_with([&]{resolve_snr_preset(channel,expected-1.,worst);},"dB Expected SNR in 17.5 kHz",
+                "Acoustic HF Worst Auto did not select its admitted binary FSK geometry");
+            require(resolve_snr_preset(channel,22.,worst).profile.fsk_spacing_hz==125.,
+                "Acoustic HF Worst lost the common parallel bank SNR floor");
+            rejects_with([&]{resolve_snr_preset(channel,21.,worst);},"dB Expected SNR in 17.5 kHz",
                 "Acoustic HF Worst accepted an Expected SNR below its exercised floor");
             auto aurora=worst;
             aurora.delay_ms=11.;
             aurora.doppler_hz=55.;
+            const auto aurora_selected=resolve_snr_preset(channel,expected,aurora);
+            require(aurora_selected.profile.modulation==ModulationFamily::fsk&&
+                aurora_selected.profile.fsk_tones==2&&aurora_selected.profile.symbol_rate==15.625&&
+                aurora_selected.profile.fsk_spacing_hz==125.&&aurora_selected.expected_snr_db==expected,
+                "Acoustic Aurora Worst Auto did not select parallel binary FSK");
+            require(resolve_snr_preset(channel,22.,aurora).profile.fsk_spacing_hz==125.,
+                "Acoustic Aurora Worst lost the common parallel bank SNR floor");
+            rejects_with([&]{resolve_snr_preset(channel,21.,aurora);},"",
+                "Acoustic Aurora Worst accepted an Expected SNR below its exercised floor");
             if(diffuse) {
-                const auto aurora_selected=resolve_snr_preset(channel,expected,aurora);
-                require(aurora_selected.profile.modulation==ModulationFamily::fsk&&
-                    aurora_selected.profile.fsk_tones==2&&aurora_selected.profile.symbol_rate==31.25&&
-                    aurora_selected.profile.fsk_spacing_hz==62.5&&aurora_selected.expected_snr_db==expected,
-                    "Acoustic Short Aurora Worst Auto did not select the fixed binary FSK geometry");
-                rejects_with([&]{resolve_snr_preset(channel,expected-1.,aurora);},"dB Expected SNR in 17.5 kHz",
-                    "Acoustic Short Aurora Worst accepted an Expected SNR below its exercised floor");
                 auto excessive_delay=worst;
                 excessive_delay.delay_ms+=.01;
                 rejects_with([&]{validate_receiver_assumptions(profile,excessive_delay);},"7 ms differential delay",
@@ -633,7 +637,12 @@ void acoustic_fsk_receiver_admission() {
                 rejects_with([&]{validate_receiver_assumptions(profile,aurora);},"Doppler width after margin",
                     "Acoustic Bulk accepted the unqualified Aurora Worst mode");
             }
-            rejects_with([&]{resolve_snr_preset(channel,expected-1.,moderate);},"dB Expected SNR in 17.5 kHz",
+            if(channel==Channel::acoustic) {
+                const auto fallback=resolve_snr_preset(channel,expected-1.,moderate);
+                require(fallback.profile.fsk_spacing_hz==125.,
+                    "Acoustic HF Moderate did not use the bank below the Bulk QAM floor");
+            }
+            rejects_with([&]{resolve_snr_preset(channel,21.,moderate);},"dB Expected SNR in 17.5 kHz",
                 "Acoustic HF Moderate accepted an Expected SNR below its exercised floor");
             moderate.baseband_ppm=100.01;
             rejects_with([&]{validate_receiver_assumptions(selected.profile,moderate);},"100 ppm",

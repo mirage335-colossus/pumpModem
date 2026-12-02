@@ -2,6 +2,7 @@
 #include "datapump/types.hpp"
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace datapump::fast {
@@ -73,8 +74,11 @@ struct FskMode {
     unsigned tones;
     double spacing_hz;
     double symbol_rate;
+    unsigned groups=1;
 };
+// The original shared single-group catalog and the channel-specific choices.
 const std::array<FskMode,2>& fsk_modes() noexcept;
+std::span<const FskMode> fsk_modes(Channel channel) noexcept;
 FskMode parse_fsk_mode(std::string_view id);
 void apply_fsk_mode(Profile& profile, std::string_view id);
 unsigned modulation_bits_per_symbol(const Profile& profile);

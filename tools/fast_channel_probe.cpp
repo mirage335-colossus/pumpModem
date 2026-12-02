@@ -720,16 +720,21 @@ struct Run {
 };
 
 bool receive_block(Probe& probe,std::span<const float> pcm,Run& run) {
-    try {probe.consume(pcm);return true;}
-    catch(const std::exception& error) {
-        probe.record_memory("receiver_failure");
-        run.failed_input_first_sample=probe.samples;
-        run.failed_input_samples=pcm.size();
-        run.failed_receiver_stage=probe.receiver_stage;
-        run.end_reason="receiver_error";
+    const auto first=probe.samples;
+    try {
+        probe.consume(pcm);
+        const auto failure=probe.progress().failure;
+        if(failure.empty())return true;
+        run.error=failure;
+    } catch(const std::exception& error) {
         run.error=error.what();
-        return false;
     }
+    probe.record_memory("receiver_failure");
+    run.failed_input_first_sample=first;
+    run.failed_input_samples=pcm.size();
+    run.failed_receiver_stage=probe.receiver_stage;
+    run.end_reason="receiver_error";
+    return false;
 }
 
 Run offline(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
@@ -900,7 +905,9 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
                 run.end_reason=probe.bootstrap_pending()?"bootstrap_missing":
                     tail_before_input?"physical_completion":"early_physical_completion";
         }
-        return native::CableConsumed{static_cast<std::size_t>(probe.samples-previous),!run.end_reason.empty()};
+        const auto failure=probe.progress().failure;
+        return native::CableConsumed{static_cast<std::size_t>(probe.samples-previous),
+            !run.end_reason.empty()&&failure.empty(),failure};
     };
     callbacks.input_limit=[&]{return probe.input_limit(limit);};
     if(run.retained_capture)callbacks.capture_observer=[&](std::span<const float> pcm) {
@@ -920,7 +927,7 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
     run.fifo_bytes=transport.workspace_bytes;
     run.capture_format=transport.capture_format;
     run.playback_format=transport.playback_format;
-    run.audio_error=transport.error;
+    if(transport.end!=native::CableEnd::receiver_failure)run.audio_error=transport.error;
     if(run.error.empty()) {
         if(!run.audio_error.empty()) {
             run.error=run.audio_error;

@@ -1,6 +1,7 @@
 #include "fsk_receiver.hpp"
 
 #include "fsk_active_receiver.hpp"
+#include "fsk_parallel.hpp"
 #include "ssb_quiet.hpp"
 
 #include <cmath>
@@ -28,7 +29,7 @@ std::uint32_t validate_input_format(const Profile& wire,const ChannelAssumptions
         if(rate<wire.fsk_minimum_hardware_rate)
             throw Error("Fast FSK native input is below the selected hardware rate floor");
     }
-    (void)active::active_receiver_bounds(wire,assumptions);
+    validate_receiver_assumptions(wire,assumptions);
     return rate;
 }
 
@@ -36,28 +37,35 @@ Receiver::Receiver(Profile p,IntervalSink sink,ChannelAssumptions a,SymbolObserv
                    std::stop_token stop,std::optional<NativeReceiverInput> native,ReceiverInputModel model,
                    WaveformSettings waveform) {
     const auto rate=validate_input_format(p,a,native,stop,model);
-    active_=std::make_unique<active::AcousticReceiver>(p,rate,native.has_value(),a,std::move(sink),
-        std::move(observer),std::move(raw),stop,std::move(waveform));
+    if(parallel::matches(p))
+        parallel_=std::make_unique<parallel::Receiver>(p,std::move(sink),std::move(observer),a,std::move(waveform),stop);
+    else active_=std::make_unique<active::AcousticReceiver>(p,rate,native.has_value(),a,std::move(sink),
+            std::move(observer),std::move(raw),stop,std::move(waveform));
 }
 Receiver::~Receiver()=default;
 Receiver::Receiver(Receiver&&) noexcept=default;
 Receiver& Receiver::operator=(Receiver&&) noexcept=default;
-std::size_t Receiver::consume(std::span<const float> input){return active_->consume(input);}
-void Receiver::finish() noexcept {active_->finish();}
-const ModemProgress& Receiver::progress() const noexcept{return active_->progress();}
-std::size_t Receiver::workspace_bytes() const noexcept{return active_->workspace_bytes();}
-std::uint32_t Receiver::input_sample_rate() const noexcept{return active_->input_sample_rate();}
-std::optional<std::uint64_t> Receiver::physical_completion_input_tick() const noexcept{return active_->completion();}
+std::size_t Receiver::consume(std::span<const float> input){return parallel_?parallel_->consume(input):active_->consume(input);}
+void Receiver::finish() noexcept {if(parallel_)parallel_->finish();else active_->finish();}
+const ModemProgress& Receiver::progress() const noexcept{return parallel_?parallel_->progress():active_->progress();}
+std::size_t Receiver::workspace_bytes() const noexcept{return parallel_?parallel_->workspace_bytes():active_->workspace_bytes();}
+std::uint32_t Receiver::input_sample_rate() const noexcept{return parallel_?parallel::audio_rate:active_->input_sample_rate();}
+std::string_view Receiver::backend_name() const noexcept{return parallel_?"parallel-fsk":"noncoherent-fsk";}
+std::optional<std::uint64_t> Receiver::physical_completion_input_tick() const noexcept {
+    return parallel_?parallel_->physical_completion_input_tick():active_->completion();
+}
 std::int64_t Receiver::timing_origin_input_tick() const noexcept {
+    if(parallel_)return 0;
     const auto& first=active_->observations().first_public_timing;
     if(!first)return 0;
     const auto coordinate=(first->lo+first->hi)*active_->input_sample_rate()/(2.L*active::acquisition_analysis_rate);
     return coordinate<std::numeric_limits<std::int64_t>::max()?static_cast<std::int64_t>(std::round(coordinate)):0;
 }
-unsigned Receiver::worker_budget() const noexcept{return active_->worker_budget();}
-unsigned Receiver::started_helpers() const{return active_->started_helpers();}
+unsigned Receiver::worker_budget() const noexcept{return parallel_?1:active_->worker_budget();}
+unsigned Receiver::started_helpers() const{return parallel_?0:active_->started_helpers();}
 
 QuietProgress Receiver::quiet_progress() const {
+    if(parallel_)return {};
     const auto& active=active_->observations();
     QuietProgress result;
     result.received_tick=active.input_ticks;

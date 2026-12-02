@@ -144,19 +144,30 @@ void acoustic_hf_moderate() {
               controller.field(F::fast_diagnostics).text!=clean_rate,
             "HF Moderate displayed the previous OFDM airtime or rate");
 
+        const bool short_profile=std::string_view(item.profile)=="acoustic-short";
+        constexpr auto binary="2-62.5spacing_31.25rate-FSK";
+        const auto parallel=fast::fsk_modes(fast::Channel::acoustic_short).back().id;
         controller.select(F::fast_sim_spread,"hf-worst");
         check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
               controller.field(F::fast_expected_snr).selected==item.snr&&
-              controller.field(F::fast_constellation).selected=="2-62.5spacing_31.25rate-FSK",
-            "Acoustic HF Worst did not select the fixed two-tone fallback");
+              controller.field(F::fast_constellation).selected==parallel,
+            "Acoustic HF Worst did not select its admitted FSK fallback");
         controller.select(F::fast_sim_spread,"aurora-worst");
-        if(std::string_view(item.profile)=="acoustic-short") {
-            check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
-                  controller.field(F::fast_expected_snr).selected==item.snr&&
-                  controller.field(F::fast_constellation).selected=="2-62.5spacing_31.25rate-FSK",
-                "Acoustic Short Aurora Worst did not select the diffuse binary fallback");
-            controller.edit(F::fast_sim_margin,"1.1");
+        check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
+              controller.field(F::fast_expected_snr).selected==item.snr&&
+              controller.field(F::fast_constellation).selected==parallel,
+            "Acoustic Aurora Worst did not prefer parallel FSK");
+        if(short_profile) {
+            controller.select(F::fast_ofdm,"disabled");
+            check(controller.field(F::fast_constellation).selected==binary&&
+                  controller.field(F::fast_expected_snr).selected==item.snr,
+                "Force Disable did not select the admitted single-group Aurora fallback");
+            controller.select(F::fast_ofdm,"auto");
         }
+        controller.edit(F::fast_sim_margin,"1.2");
+        check(controller.enabled(C::fast_transmit)&&controller.field(F::fast_constellation).selected==parallel,
+            "Acoustic Aurora Worst lost its supported 1.20x margin");
+        controller.edit(F::fast_sim_margin,"1.21");
         check(!controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen)&&
               controller.field(F::fast_expected_snr).enabled&&controller.field(F::fast_expected_snr).selected==item.snr&&
               !controller.field(F::fast_airtime).text.starts_with("Transmit ≈ ")&&
@@ -170,6 +181,13 @@ void acoustic_hf_moderate() {
               controller.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos&&
               controller.field(F::fast_airtime).text==clean_airtime&&controller.field(F::fast_diagnostics).text==clean_rate,
             "Clearing a rejected acoustic declaration did not restore the original OFDM metrics");
+        controller.select(F::fast_sim_spread,"aurora-best");
+        check(controller.enabled(C::fast_transmit)&&controller.field(F::fast_constellation).selected=="4",
+            "Acoustic Aurora Best did not prefer its admitted 4-QAM geometry");
+        controller.select(F::fast_constellation,std::string(parallel));
+        check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
+              controller.field(F::fast_constellation).selected==parallel,
+            "Acoustic Aurora Best could not choose the parallel FSK fallback");
         controller.close();
     }
 }
@@ -935,7 +953,7 @@ void audio_settings() {
     check(controller.field(F::fast_device).selected=="custom-interface","Fast dropdown accepted an unknown device");
     const std::vector<std::string> volumes={"0.01","0.1","0.5","1","2","3","4","5","10","20","30","40","50","60","70","75","80","85","90","95","100","105","110","115","125","150","175"};
     const auto& volume=controller.field(F::fast_volume);
-    check(volume.selected=="50"&&volume.options.size()==volumes.size(),"Short acoustic playback gain or volume choices changed");
+    check(volume.selected=="100"&&volume.options.size()==volumes.size(),"Short acoustic playback gain or volume choices changed");
     for(std::size_t i=0;i<volumes.size();++i) {
         check(volume.options[i].id==volumes[i]&&volume.options[i].label==volumes[i]+"%","Fast volume choices differ from requested percentages");
         controller.select(F::fast_volume,volumes[i]);
@@ -991,7 +1009,7 @@ void snr_and_symbol_rate_controls() {
     fast_ui::Controller controller([&] {++acquisitions;return false;});
     check(controller.field(F::fast_profile).selected=="acoustic-short"&&controller.field(F::fast_expected_snr).selected=="22"&&
         controller.field(F::fast_symbol_rate).selected=="auto"&&controller.field(F::fast_mono).selected=="left"&&
-        controller.field(F::fast_volume).selected=="50",
+        controller.field(F::fast_volume).selected=="100",
         "Fast GUI did not load the short acoustic room preset and playback settings");
     for(const auto field:{F::fast_expected_snr,F::fast_symbol_rate}) {
         const auto& c=control(field);
@@ -1001,8 +1019,8 @@ void snr_and_symbol_rate_controls() {
     controller.select(F::fast_profile,"acoustic");
     check(controller.field(F::fast_expected_snr).selected=="25"&&
         controller.field(F::fast_symbol_rate).selected=="auto"&&controller.field(F::fast_mono).selected=="left"&&
-        controller.field(F::fast_volume).selected=="70",
-        "Acoustic profile did not load its independent default SNR and Left mono output");
+        controller.field(F::fast_volume).selected=="100",
+        "Acoustic profile did not load its independent default SNR and playback settings");
     controller.select(F::fast_sim_spread,"room-echo");
     const auto& room_detail=controller.field(F::fast_detail).text;
     check(controller.field(F::fast_sim_spread).selected=="room-echo"&&
@@ -1160,7 +1178,7 @@ void snr_and_symbol_rate_controls() {
         controller.field(F::fast_symbol_rate).selected=="auto"&&
         controller.field(F::fast_constellation).selected==std::to_string(short_acoustic.constellation)&&
         controller.field(F::fast_depth).selected==std::to_string(short_acoustic.interleave_depth)&&
-        controller.field(F::fast_mono).selected=="left"&&controller.field(F::fast_volume).selected=="50"&&
+        controller.field(F::fast_mono).selected=="left"&&controller.field(F::fast_volume).selected=="100"&&
         controller.field(F::fast_detail).text.find("acoustic-short")!=std::string::npos,
         "Short acoustic profile did not select its independent room preset");
     check(controller.field(F::fast_coding).options.size()==3U&&
@@ -1172,12 +1190,16 @@ void snr_and_symbol_rate_controls() {
     check(controller.field(F::fast_coding).selected==short_coding,
         "Unsupported normal-frame LDPC rate was accepted for short-transfer acoustic");
     controller.select(F::fast_expected_snr,"-6");
+    const auto short_fsk_modes=fast::fsk_modes(fast::Channel::acoustic_short);
+    const auto& weak_modes=controller.field(F::fast_constellation);
     check(controller.field(F::fast_coding).selected=="two-thirds"&&
         controller.field(F::fast_coding).options.size()==3&&
         controller.field(F::fast_coding).options[0].label=="LDPC 1/2"&&
         controller.field(F::fast_depth).options.size()==16&&
-        qam_catalog_count(controller.field(F::fast_constellation))==1&&
-        fsk_catalog_count(controller.field(F::fast_constellation))==2,
+        qam_catalog_count(weak_modes)==1&&fsk_catalog_count(weak_modes)==short_fsk_modes.size()&&
+        std::ranges::any_of(weak_modes.options,[&](const auto& option) {
+            return option.id==short_fsk_modes.back().id&&!option.enabled;
+        }),
         "Weak short profile did not expose its small LDPC coding geometry");
     controller.select(F::fast_coding,"half");
     check(controller.field(F::fast_coding).selected=="half"&&
@@ -1253,7 +1275,7 @@ void presentation_and_retention() {
     app.select(mode,"fast");
     check(app.field(F::fast_mode).selected=="fast","Fast Modem choice was not accepted");
     check(app.field(F::fast_profile).selected=="acoustic-short"&&app.field(F::fast_expected_snr).selected=="22"&&
-        app.field(F::fast_mono).selected=="left"&&app.field(F::fast_volume).selected=="50",
+        app.field(F::fast_mono).selected=="left"&&app.field(F::fast_volume).selected=="100",
         "Fast must load the short acoustic room waveform and playback settings");
     app.select_page(ui::Page::fast_modem);
     check(app.field(F::fast_ofdm).selected=="auto"&&app.control(control(F::fast_ofdm)).enabled&&!control(F::fast_ofdm).read_only&&
@@ -1320,7 +1342,8 @@ void presentation_and_retention() {
     check(profiles.size()==5&&profiles[0].id=="wire"&&profiles[1].id=="ssb"&&
         profiles[2].id=="fm"&&profiles[3].id=="acoustic"&&profiles[4].id=="acoustic-short"&&
           profiles[4].label=="Speakers / mic · short"&&
-          qam_catalog_count(app.field(F::fast_constellation))==11&&fsk_catalog_count(app.field(F::fast_constellation))==2,
+          qam_catalog_count(app.field(F::fast_constellation))==11&&
+          fsk_catalog_count(app.field(F::fast_constellation))==fast::fsk_modes(fast::Channel::acoustic_short).size(),
           "Fast channel/constellation selections are incomplete");
     check(app.field(F::fast_constellation).options.front().id=="4"&&
           app.field(F::fast_constellation).options.front().label=="4-QAM",
@@ -1559,32 +1582,40 @@ void live_plot_presentation() {
         "RX plot mislabeled actual equalized observations");
     check(plots.caption(B::fast_waveform).find("21.3 ms")!=std::string::npos&&plots.caption(B::fast_waterfall,310).find("120")!=std::string::npos,
         "Fast plot scale metadata did not use the captured sample rate and fixed dBFS scale");
+    const auto paint=[](const BitmapSource& source,BitmapRequest request,bool preference=true) {
+        BitmapImage image(request.width,request.height);source.paint(request,[&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);},preference);return image;
+    };
     P fsk_plots;
     auto fsk_data=std::make_shared<fast::Diagnostics>(*data);++fsk_data->revision;fsk_data->fsk=true;
     fsk_plots.update(fsk_data,true,start);
     check(fsk_plots.title(B::fast_constellation)=="Live RX FSK tone decisions"&&
-          fsk_plots.caption(B::fast_constellation).find("3 tone decisions · tone-index glyph (not amplitude or power)")!=std::string::npos&&
+          fsk_plots.caption(B::fast_constellation)=="3 tone decisions · normalized tone index"&&
           fsk_plots.caption(B::fast_waveform).find("RMS")!=std::string::npos,
           "FSK display confused tone-index decisions with measured amplitude or changed waveform amplitude reporting");
     fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
     fsk_data->constellation_count=0;fsk_data->input_count=0;
     fsk_plots.update(fsk_data,true,start);
+    check(fsk_plots.caption(B::fast_constellation)=="Waiting for FSK DATA tone decisions",
+          "Acquired FSK training was presented as DATA tone decisions");
+    fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;fsk_data->acquired=false;
+    fsk_plots.update(fsk_data,true,start);
     check(fsk_plots.caption(B::fast_constellation)=="Awaiting FSK synchronization",
           "Empty FSK plot was mislabeled as awaiting APSK acquisition");
+    const auto fsk_request=full_bitmap_request(65,65);
+    const auto empty_fsk=paint(fsk_plots.source(B::fast_constellation),fsk_request);
     fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
-    fsk_data->input_count=1;
+    fsk_data->input_count=1;fsk_data->input_points[0]={.7F,0.F};
     fsk_plots.update(fsk_data,true,start);
-    check(fsk_plots.title(B::fast_constellation)=="Live RX input I/Q",
-          "Unsynchronized FSK matched-filter observations were mislabeled as tone decisions");
+    check(fsk_plots.title(B::fast_constellation)=="Live RX FSK tone decisions"&&
+          fsk_plots.caption(B::fast_constellation)=="Awaiting FSK synchronization"&&
+          paint(fsk_plots.source(B::fast_constellation),fsk_request).pixels()==empty_fsk.pixels(),
+          "Unsynchronized FSK PCM appeared in the tone decision plot");
     fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
     fsk_data->input_count=0;fsk_data->constellation_count=1;fsk_data->transmitting=true;
     fsk_plots.update(fsk_data,true,start);
     check(fsk_plots.title(B::fast_constellation)=="Live TX FSK tone symbols"&&
-          fsk_plots.caption(B::fast_constellation).find("tone-index glyph (not amplitude or power)")!=std::string::npos,
+          fsk_plots.caption(B::fast_constellation)=="1 mapped tone symbols · normalized tone index",
           "Transmitted FSK symbols were presented as measured I/Q amplitude or power");
-    const auto paint=[](const BitmapSource& source,BitmapRequest request,bool preference=true) {
-        BitmapImage image(request.width,request.height);source.paint(request,[&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);},preference);return image;
-    };
     for(const auto id:{B::fast_waveform,B::fast_waterfall,B::fast_constellation}) {
         const auto source=plots.source(id);
         for(const auto format:{PixelFormat::gray8,PixelFormat::rgb24,PixelFormat::mono1}) {

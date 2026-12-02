@@ -91,15 +91,16 @@ at the same GUI settings. [Acoustic spread checks](validation.md#fast-acoustic-s
 
 The shared
 finite-window calculation and native FSK detector implement configuration
-admission. The active catalog is `4-31.25spacing_31.25rate-FSK` and
+admission. The single-group catalog is `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`: both run at 31.25 symbols/s, with 31.25 Hz
 and 62.5 Hz tone spacing, respectively. The waveform holds constant analytic
 power through active training, DATA and adjacent tone changes. All FSK profiles
 verify a legal-tone terminal followed by scored quiet. Four-tone FSK for radio
 and moving speaker/microphone links uses up to 2 ms differential delay and
 1 Hz diffuse Doppler after margin. Binary FSK uses a quadratic terminal fit
-through 6 ms and 10 Hz on SSB, FM and moving acoustic profiles. Acoustic HF Worst
-uses a 20 ms quartic terminal fit through 7 ms and 30 Hz. The wider acoustic
+through 6 ms and 10 Hz on SSB, FM and moving acoustic profiles. The
+single-group acoustic fallback uses a 20 ms quartic fit through 7 ms
+and 30 Hz. The wider acoustic
 binary mode limits the relative audio clock to 100 ppm after margin.
 Acoustic Short uses a Gaussian covariance detector above 30 Hz, through
 11 ms and 55 Hz. At Aurora Worst, the fixed binary spacing leaves 7.5 Hz
@@ -110,10 +111,14 @@ The wider binary fallback uses 20 dB in 2.4 kHz for radio, and 22 dB for
 acoustic Short or 25 dB for acoustic Bulk in 17.5 kHz.
 [Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
 
-The tone plots show the observed tone centers. Acoustic Auto checks supported OFDM,
-then tracked QAM, ordinary four-tone FSK and two-tone FSK. It
-can choose only a candidate passing spread, finite-window, bounded-work and
-known-signal checks; otherwise it rejects the configuration.
+Acoustic Auto checks supported QAM OFDM, then tracked QAM, then parallel
+binary FSK before the single-group options. The parallel detector uses
+32 pairs on a 343.75 Hz group grid and scans a shared 32 ms observation
+inside each 64 ms symbol. Adjacent groups leave 218.75 Hz between their
+closest tones. It supports up to 13.2 ms differential delay and 66 Hz
+Doppler width after margin, with native 48 kHz input, at least 22 dB
+Expected SNR in 17.5 kHz on either acoustic profile, and the specified
+clock and phase bounds. [Aurora live and native checks](validation.md#fast-aurora-live-loopback-and-parallel-fsk).
 
 The previous OFF-aperture finite-window projection used causal multipath trim and
 symmetric clock, both converter supports, ramps and rounding. Its `R` is the

@@ -349,3 +349,8 @@ add_executable(test_fast_work_pool_contract
 target_link_libraries(test_fast_work_pool_contract PRIVATE datapump)
 target_include_directories(test_fast_work_pool_contract PRIVATE src)
 add_test(NAME fast_work_pool_contract COMMAND test_fast_work_pool_contract)
+add_executable(test_fast_parallel_fsk tests/test_fast_parallel_fsk.cpp)
+target_include_directories(test_fast_parallel_fsk PRIVATE src)
+target_link_libraries(test_fast_parallel_fsk PRIVATE datapump_fast datapump)
+add_test(NAME fast_parallel_fsk COMMAND test_fast_parallel_fsk)
+set_tests_properties(fast_parallel_fsk PROPERTIES TIMEOUT 90)

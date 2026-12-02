@@ -6,6 +6,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/runtime.hpp"
 #include "datapump/received_text.hpp"
+#include "fsk_parallel.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -41,10 +42,12 @@ Matching local settings (no negotiation or received lengths):
                                     With nonzero spread, Auto uses the profile's default Expected SNR when omitted.
   --qam 4|16|64|256|1024|4096|16384|65536|262144|1048576|4194304
                                     Cable default 4194304-QAM, LDPC 8/9
-  --fsk-mode ID                     Select a supported 31.25-symbol/s waveform:
-                                    4-31.25spacing_31.25rate-FSK or
+  --fsk-mode ID                     Select a fixed FSK waveform:
+                                    4-31.25spacing_31.25rate-FSK
                                     2-62.5spacing_31.25rate-FSK
-                                    Acoustic FSK uses a fixed nominal 4000 Hz carrier
+                                    2-125spacing_15.625rate-32bank-FSK (acoustic profiles, 48 kHz)
+                                    Single-group acoustic FSK uses a 4000 Hz nominal carrier
+                                    Parallel mode uses 7250 Hz and requires 22 dB Expected SNR in 17.5 kHz
                                     Conflicts with --qam; Expected SNR, if supplied, must support it
   --code-rate 1/2|2/3|3/4|7/9|8/9|9/10   LDPC rates; short acoustic permits a subset
   --interleave 1..16                 Defaults: cable/radio 4, acoustic 8, acoustic-short 1
@@ -139,7 +142,11 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     if(a.has("expected-snr")||(extended_training&&!a.has("fsk-mode")))
         s.expected_snr_db=a.real("expected-snr",default_expected_snr(channel));
     s.profile=capacity_profile(channel);
-    if(a.has("fsk-mode"))apply_fsk_mode(s.profile,a.get("fsk-mode"));
+    if(a.has("fsk-mode")) {
+        const auto mode=parse_fsk_mode(a.get("fsk-mode"));
+        apply_fsk_mode(s.profile,mode.id);
+        if(mode.groups>1&&!s.expected_snr_db)s.expected_snr_db=fsk::parallel::minimum_snr_db;
+    }
     else if(s.expected_snr_db)s.profile=resolve_snr_preset(channel,*s.expected_snr_db,declaration).profile;
     if(a.has("qam")&&s.profile.modulation==ModulationFamily::fsk)
         throw Error("--qam conflicts with the FSK profile selected for declared spread");
@@ -235,13 +242,18 @@ int cli_main(int argc,char** argv) {
         // Fractional baud is part of the authenticated local profile. Preserve
         // enough decimal digits for a JSON reader to reconstruct that value.
         std::string modulation_configuration;
+        bool parallel_fsk=false;
         if(p.modulation==ModulationFamily::fsk) {
-            const auto mode=std::find_if(fsk_modes().begin(),fsk_modes().end(),[&](const auto& item) {
-                return item.tones==p.fsk_tones&&item.spacing_hz==p.fsk_spacing_hz;
+            const auto catalog=fsk_modes(p.channel);
+            const auto mode=std::find_if(catalog.begin(),catalog.end(),[&](const auto& item) {
+                return item.tones==p.fsk_tones&&item.spacing_hz==p.fsk_spacing_hz&&item.symbol_rate==p.symbol_rate;
             });
-            if(mode==fsk_modes().end())throw Error("Validated Fast FSK profile is absent from its catalog");
+            if(mode==catalog.end())throw Error("Validated Fast FSK profile is absent from its catalog");
             modulation_configuration=",\"fsk_mode\":\""+std::string(mode->id)+"\",\"fsk_tones\":"+
                 std::to_string(p.fsk_tones)+",\"fsk_spacing_hz\":"+std::to_string(p.fsk_spacing_hz);
+            parallel_fsk=mode->groups>1;
+            if(parallel_fsk)modulation_configuration+=",\"fsk_groups\":"+std::to_string(mode->groups)+
+                ",\"fsk_group_spacing_hz\":"+std::to_string(fsk::parallel::center_bin_step*fsk::parallel::bin_hz);
         } else modulation_configuration=",\"constellation\":"+std::to_string(p.constellation);
         std::cout<<std::setprecision(std::numeric_limits<double>::max_digits10);
         std::cout<<"{\"profile\":\""<<channel_name(p.channel)<<"\",\"sample_rate\":"<<p.sample_rate<<",\"symbol_rate\":"<<(p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate)
@@ -268,7 +280,8 @@ int cli_main(int argc,char** argv) {
             std::cout<<",\"rs_parity_bytes\":"<<parity<<",\"rs_parity_data_ratio\":"<<static_cast<double>(parity)/((info&~std::size_t{1})-parity);
             if(!p.acoustic_ofdm)std::cout<<",\"marker_spacing_intervals\":"<<p.marker_spacing_intervals<<",\"pilot_spacing_symbols\":"<<p.pilot_spacing_symbols;
         }
-        std::cout<<",\"waveform\":\""<<(p.modulation==ModulationFamily::fsk?"fsk":p.acoustic_ofdm?"ofdm":"single-carrier")<<"\"";
+        std::cout<<",\"waveform\":\""<<(parallel_fsk?"parallel-fsk":p.modulation==ModulationFamily::fsk?"fsk":
+            p.acoustic_ofdm?"ofdm":"single-carrier")<<"\"";
         if(const auto& declaration=s.receiver_assumptions) {
             std::cout<<",\"receiver_assumptions\":{\"delay_ms\":"<<declaration->delay_ms
                 <<",\"doppler_hz\":"<<declaration->doppler_hz<<",\"margin\":"<<declaration->margin<<'}';

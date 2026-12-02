@@ -1,5 +1,6 @@
 #include "cable_loopback.hpp"
 #include "datapump/resampler.hpp"
+#include "fsk_parallel.hpp"
 #include "receive_pcm_queue.hpp"
 #include "ssb_quiet.hpp"
 #include "../audio_rates.hpp"
@@ -28,6 +29,7 @@ double cable_upper_hz(const Profile& profile,const SimulationReport& channel) {
 std::string_view cable_end_name(CableEnd end) noexcept {
     switch(end) {
     case CableEnd::receiver:return "receiver_stopped";
+    case CableEnd::receiver_failure:return "receiver_error";
     case CableEnd::capture_eof:return "capture_eof";
     case CableEnd::capture_timeout:return "capture_timeout";
     case CableEnd::playback_eof:return "playback_eof";
@@ -119,13 +121,16 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
         return result;
     }
     std::stop_callback cancel_audio(stop,[&]{audio_stop.request_stop();});
-    const auto fsk_rate_floor=options.profile.modulation==ModulationFamily::fsk?
+    const bool parallel=fsk::parallel::matches(options.profile);
+    const auto fsk_rate_floor=parallel?fsk::parallel::audio_rate:options.profile.modulation==ModulationFamily::fsk?
         std::max(fsk_public_minimum_hardware_rate,options.profile.fsk_minimum_hardware_rate):0U;
     if(fsk_rate_floor>192000)throw Error("Fast FSK native capture rate hint exceeds the supported 192000 Hz maximum");
     const auto rates=audio::detail::rate_candidates(rate,fsk_rate_floor);
     const auto check_format=[&](const audio::StreamFormat& format,bool capture) {
         if(options.required_upper_hz>format.usable_passband_hz)
             throw Error("modeled Fast waveform exceeds the selected audio endpoint's passband");
+        if(parallel&&capture&&format.hardware_rate!=fsk::parallel::audio_rate)
+            throw Error("Fast parallel FSK requires native 48 kHz capture");
         if(options.profile.modulation==ModulationFamily::fsk) {
             const bool rate_allowed=std::ranges::find(rates,format.hardware_rate)!=rates.end()&&
                 (!capture||format.hardware_rate<=192000);
@@ -163,7 +168,7 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
             audio_options.minimum_hardware_rate=fsk_rate_floor;
             if(options.profile.modulation==ModulationFamily::fsk) {
                 audio_options.capture_rate_mode=audio::CaptureRateMode::native;
-                audio_options.maximum_hardware_rate=192000;
+                audio_options.maximum_hardware_rate=parallel?fsk::parallel::audio_rate:192000;
             }
             audio_options.capture_discontinuity=[&] {
                 constexpr auto reason="audio input discontinuity; received sample time was lost";
@@ -310,6 +315,7 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
         });
     };
     std::array<float,4096> pcm{};
+    std::string receiver_error;
     const auto input_limit=[&] {
         const auto capture_cap=cable_rescale_samples_floor(options.audio_limit_samples,rate,capture_rate.load());
         return callbacks.input_limit?std::min(capture_cap,callbacks.input_limit()):capture_cap;
@@ -330,19 +336,21 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
         std::size_t receiver_consumed=0;
         if(count) {
             const auto read=callbacks.consume(std::span(pcm).first(count),quiet);
-            if(read.samples>count)throw Error("Fast cable test receiver exceeded its PCM block");
+            if(read.samples>count)throw Error("Fast loopback receiver exceeded its PCM block");
             result.consumed_samples+=read.samples;
             consumed_samples.store(result.consumed_samples);
             receiver_finished=read.stop;
             receiver_consumed=read.samples;
+            if(!read.receiver_failure.empty())receiver_error=read.receiver_failure;
         }
         // Cancellation can close capture while a previously popped block is
         // still being consumed. Preserve its exact count, then honor explicit
         // stop before classifying receiver completion or transport EOF.
         if(stop.stop_requested()) {result.end=CableEnd::cancelled;break;}
+        if(!receiver_error.empty()) {result.end=CableEnd::receiver_failure;break;}
         if(receiver_finished) {result.end=CableEnd::receiver;break;}
         if(count&&receiver_consumed<count)
-            throw Error("Fast cable test receiver left a gap in observed PCM");
+            throw Error("Fast loopback receiver left a gap in observed PCM");
         const auto captured=receive_queue->status();
         if(captured.overflow || !captured.error.empty()) {result.end=CableEnd::audio_error;break;}
         if(captured.closed && !captured.queued_samples) {result.end=CableEnd::capture_eof;break;}
@@ -370,6 +378,7 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
     if(!result.error.empty())result.end=CableEnd::audio_error;
     else if(timed_out.load())result.end=CableEnd::wall_limit;
     else if(unexpected_playback_end.load())result.end=CableEnd::playback_eof;
+    else if(result.end==CableEnd::receiver_failure)result.error=std::move(receiver_error);
     // The transport watchdog has joined. Cancel pending receiver work on
     // unsuccessful transport ends before the caller closes its DSP stream.
     if(result.end!=CableEnd::receiver)receiver_stop.request_stop();

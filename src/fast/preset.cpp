@@ -4,8 +4,10 @@
 #include "acoustic_ofdm.hpp"
 #include "fsk_active_receiver.hpp"
 #include "fsk_compatibility.hpp"
+#include "fsk_parallel.hpp"
 #include "fsk_schedule.hpp"
 #include "moving_ofdm_schedule.hpp"
+#include "qam_spread_bounds.hpp"
 #include "single_carrier_waveform.hpp"
 #include <algorithm>
 #include <array>
@@ -18,6 +20,7 @@
 #include <numeric>
 #include <optional>
 #include <sstream>
+#include <utility>
 
 namespace datapump::fast {
 // The smallest valid OFDM map has 512 active bins. A 0.01 dB margin exceeds
@@ -92,6 +95,17 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
     if(!std::isfinite(cn0_db_hz))
         throw Error("Fast SNR admission requires a finite C/N0");
     if(p.modulation==ModulationFamily::fsk) {
+        if(fsk::parallel::matches(p)) {
+            const auto minimum_snr=fsk::parallel::minimum_snr_db;
+            const auto minimum=minimum_snr+10.*std::log10(reference_bandwidth(p.channel));
+            // The link budget can recover C/N0 by subtracting two power
+            // levels, while the preset reaches it by adding bandwidth.
+            const auto roundoff=16.*std::numeric_limits<double>::epsilon()*minimum;
+            if(cn0_db_hz<minimum-roundoff)
+                throw Error("Parallel Fast FSK requires at least "+std::to_string(static_cast<int>(minimum_snr))+
+                    " dB Expected SNR in 17.5 kHz");
+            return;
+        }
         detail::validate_fsk_supported_cn0(cn0_db_hz);
         return;
     }
@@ -424,7 +438,7 @@ void validate_fast_expected_snr(const Profile& p,double expected_snr_db,const Ch
     validate(p);
     if(!std::isfinite(expected_snr_db))
         throw Error("Fast Expected SNR must be finite");
-    if(fsk::active::uses_extended_binary_envelope(p,assumptions)) {
+    if(!fsk::parallel::matches(p)&&fsk::active::uses_extended_binary_envelope(p,assumptions)) {
         const auto minimum=p.channel==Channel::acoustic_short?22:p.channel==Channel::acoustic?25:20;
         if(expected_snr_db<minimum) {
             const auto band=acoustic_channel(p.channel)?"17.5 kHz":"2.4 kHz";
@@ -701,10 +715,31 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
             }
         }
         detail::validate_fsk_supported_expected_snr(expected,reference_bandwidth(c));
-        SnrPreset result{profile(c),expected,reference_bandwidth(c),
-            "Diffuse declarations select noncoherent FSK using the applicable receiver bounds. "
-            "Expected SNR uses the supported FSK signal floor and is not a coded fading-success guarantee. "
-            "Both ends must use the same waveform settings; the local input format is certified separately."};
+        const auto geometry=detail::qam_spread_bounds(assumptions);
+        std::string fallback_reason;
+        if(geometry.minimum_symbol_rate()>geometry.maximum_symbol_rate())
+            fallback_reason="QAM needs at least "+number(geometry.minimum_symbol_rate(),4)+
+                " symbols/s per carrier for Doppler and at most "+number(geometry.maximum_symbol_rate(),4)+
+                " for delay. Auto uses the admitted FSK waveform.";
+        else if(policy==OfdmPolicy::disabled)
+            fallback_reason="OFDM is disabled. FSK fits the selected spread and Expected SNR.";
+        else
+            fallback_reason="FSK fits the selected spread and Expected SNR. Available QAM waveforms exceed their qualified bounds.";
+        SnrPreset result{profile(c),expected,reference_bandwidth(c),std::move(fallback_reason)};
+        if(fsk::parallel::supports_channel(c)&&policy==OfdmPolicy::automatic&&
+           expected>=fsk::parallel::minimum_snr_db) {
+            auto candidate=profile(c);
+            apply_fsk_mode(candidate,fsk::parallel::mode_id);
+            try {
+                validate_receiver_assumptions(candidate,assumptions);
+                validate_fast_expected_snr(candidate,expected,assumptions);
+                result.profile=candidate;
+                result.note+=" The 32-group FSK waveform uses 125 Hz tone separation within each pair.";
+                return result;
+            } catch(const Error&) {
+                // A single-group FSK profile may still fit the declaration.
+            }
+        }
         std::string physical_reason;
         // The catalog lists normal four-tone FSK before the wider fallback.
         for(const auto& mode:fsk_modes()) {
