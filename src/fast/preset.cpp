@@ -290,14 +290,17 @@ bool within_nominal_crystal_envelope(const ChannelAssumptions& assumptions) {
     return nominal_clock<=100.&&nominal_phase<=crystal_phase&&!differential_rf;
 }
 
-std::optional<Profile> narrow_acoustic_spread_qam(Channel channel,const ChannelAssumptions& assumptions) {
+std::optional<Profile> narrow_acoustic_spread_qam(Channel channel,const ChannelAssumptions& assumptions,
+                                                bool prefer_short_room=false) {
     if(channel!=Channel::acoustic_short||assumptions.doppler_hz==0.)return {};
-    // Near the ordinary Short OFDM envelope, require 20% additional delay
-    // and Doppler coverage. The wider OFDM candidates missed physical room
-    // acquisition there. The 125-baud lower-band tracker qualified at the
-    // nominal point and at the expanded spread in the native model.
+    // In the Short room, broadband OFDM missed acquisition at 1 ms and
+    // 0.5 Hz. The lower-band tracker completed there and through HF Common.
+    // Apply that preference to Auto at the measured room SNR. Other callers
+    // can use the original receiver envelope when selecting manual timing.
     const auto margin=assumptions.margin*acoustic_spread_reserve;
-    if(assumptions.delay_ms*margin<=2.&&assumptions.doppler_hz*margin<=1.)return {};
+    const auto delay_limit=prefer_short_room?1.:2.;
+    const auto doppler_limit=prefer_short_room?.5:1.;
+    if(assumptions.delay_ms*margin<=delay_limit&&assumptions.doppler_hz*margin<=doppler_limit)return {};
     auto p=profile(channel);
     p.extended_training=true;
     p.acoustic_ofdm=false;
@@ -332,8 +335,7 @@ std::optional<Profile> parallel_acoustic_spread_fsk(Channel channel,double expec
 
 bool short_moving_ofdm_lacks_room_reserve(const Profile& p,const ChannelAssumptions& assumptions) {
     if(p.channel!=Channel::acoustic_short||!acoustic_ofdm::MovingOfdmSchedule::matches(p)||
-       assumptions.doppler_hz*assumptions.margin<6./acoustic_spread_reserve||
-       !fsk::parallel::supports_mild_spread_recovery(assumptions))return false;
+       assumptions.doppler_hz*assumptions.margin<6./acoustic_spread_reserve)return false;
     // The 20 ms broadband room energy window is a receiver-design
     // reference. Compare it to fitted delay support in this moving
     // equalizer. It is not a bound on QAM or on the narrow-band path.
@@ -762,10 +764,10 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
         if(assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)
             throw Error("Fast receiver declarations do not support selective amplitude modulation; apply it as a diagnostic simulation effect");
         if(expected>=short_room_snr_db) {
-            if(const auto narrow=narrow_acoustic_spread_qam(c,assumptions)) {
+            if(const auto narrow=narrow_acoustic_spread_qam(c,assumptions,true)) {
                 validate_fast_expected_snr(*narrow,expected);
                 return {*narrow,expected,reference_bandwidth(c),
-                    "Tracked 4-QAM uses the lower acoustic band where Short OFDM lacks its 20% spread reserve."};
+                    "Tracked 4-QAM uses the lower acoustic band based on Short room acquisition tests."};
             }
         }
         if(policy==OfdmPolicy::automatic) {

@@ -24,6 +24,10 @@ function(register_fast_appraisals)
 
   add_fast_appraisal(test_fast_coherent_clock_interval fast_coherent_clock_interval)
   add_fast_appraisal(test_fast_resampler_certificate fast_resampler_certificate datapump)
+  add_fast_appraisal(fast_split_likelihood_confidence fast_split_likelihood_confidence datapump_fast datapump)
+  add_fast_appraisal(fast_bank_likelihood_observations fast_bank_likelihood_observations)
+  add_test(NAME fast_split_likelihood_confidence COMMAND fast_split_likelihood_confidence)
+  set_tests_properties(fast_split_likelihood_confidence PROPERTIES LABELS fast_appraisal TIMEOUT 30)
 
   foreach(probe
       clean_timing_contract coherent_clock_generalized coherent_quiet_contract

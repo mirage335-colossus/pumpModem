@@ -34,6 +34,7 @@ constexpr auto clock_fit_radius = audio_rate * 32 / 1000;
 constexpr auto cadence_fit_radius = audio_rate * 18 / 1000;
 constexpr auto quiet_stride = observation_samples / 2;
 constexpr auto minimum_quiet = 6 * audio_rate;
+constexpr unsigned bank_tone_activity_windows = 1 + cell_samples / observation_samples;
 constexpr auto tail_guard = observation_samples;
 constexpr auto pcm_limit = 4 * audio_rate;
 constexpr auto single_pcm_limit = (single_marker_cells+single_data_cells+3)*cell_samples;
@@ -82,6 +83,19 @@ static_assert((first_data_cell-nonce_phase_first+1)*cell_samples+2*wide_late_loo
 constexpr double window_energy = (3. / 8.) * observation_samples;
 
 enum class Aperture { narrow, wide };
+
+double bank_tone_contrast(const NoiseBins& bins) {
+    double tone=0., guard=0.;
+    for(unsigned lane=0;lane<group_count;++lane) {
+        const auto middle=bins_per_side+lane*center_bin_step;
+        guard+=bins[middle];
+        // Each legal tone is two bins from the center. A Hann aperture
+        // places its main lobe at that bin and the two adjacent bins.
+        for(unsigned distance=1;distance<=bins_per_side;++distance)
+            (distance<=3?tone:guard)+=bins[middle-distance]+bins[middle+distance];
+    }
+    return tone/std::max(guard,1.e-16*window_energy);
+}
 
 struct ReferenceNoise {
     std::array<NoiseBins, reference_windows> measurements{};
@@ -261,7 +275,7 @@ struct Receiver::Impl {
     const Schedule schedule;
     const bool mild_spread;
     IntervalSink sink;
-    SymbolObserver symbols;
+    SymbolObserver symbols, preamble_observer;
     WaveformSettings settings;
     std::stop_token stop;
     Transform transform;
@@ -276,7 +290,11 @@ struct Receiver::Impl {
 
     std::uint64_t opening_first = 0, opening_last = 0;
     double opening_tick = 0.;
-    unsigned next_held = 0, held_errors = 0, good_held_cells = 0;
+    unsigned next_held = 0, held_errors = 0;
+    static constexpr std::array bank_held_clock_ppm{
+        -max_clock_ppm, -.5*max_clock_ppm, 0., .5*max_clock_ppm, max_clock_ppm};
+    struct BankHeldScore {unsigned errors=0, good_cells=0;};
+    std::array<BankHeldScore,bank_held_clock_ppm.size()> bank_held_scores{};
     unsigned single_nonce_next=0;
     std::array<float,detail::waveform_nonce_bits> single_nonce_weights{};
     std::optional<double> single_pending_timing;
@@ -288,13 +306,16 @@ struct Receiver::Impl {
     unsigned interval_missing = 0;
     std::uint64_t quiet_window = 0, quiet_coverage = 0, quiet_first = 0;
     std::uint64_t continuation_group = 0;
+    double bank_tone_limit = 0.;
+    unsigned bank_tone_windows = 0;
     detail::HeldLockConfidence single_continuation_confidence;
 
-    Impl(Profile p, IntervalSink intervals, SymbolObserver observer, ChannelAssumptions assumptions,
+    Impl(Profile p, IntervalSink intervals, SymbolObserver observer, SymbolObserver preamble,
+         ChannelAssumptions assumptions,
          WaveformSettings waveform, std::stop_token token)
         :profile(std::move(p)), schedule(profile),
          mild_spread(!schedule.single&&supports_mild_spread_recovery(assumptions)),
-         sink(std::move(intervals)), symbols(std::move(observer)),
+         sink(std::move(intervals)), symbols(std::move(observer)), preamble_observer(std::move(preamble)),
          settings(std::move(waveform)), stop(token) {
         if(!sink || !uses_bank(profile) || profile.sample_rate != audio_rate)
             throw Error("Fast 125 Hz FSK requires fixed 48 kHz audio and an interval sink");
@@ -323,6 +344,9 @@ struct Receiver::Impl {
     }
     bool ready(double clock_tick) const noexcept {
         return available(window_at(clock_tick), observation_samples);
+    }
+    double bank_held_tick(unsigned ordinal,double ppm) const noexcept {
+        return opening_tick+ordinal*cell_samples*(1.+ppm*1.e-6);
     }
     bool ready(double clock_tick, Aperture aperture) const noexcept {
         if(aperture == Aperture::narrow)return ready(clock_tick);
@@ -371,6 +395,13 @@ struct Receiver::Impl {
             scores[lane] = static_cast<float>(std::clamp(4. * std::log((high + floor) / (low + floor)), -30., 30.));
         }
         return scores;
+    }
+
+    void publish_preamble(const Scores& scores) const {
+        if(!preamble_observer)return;
+        for(unsigned lane=0;lane<schedule.groups();++lane) {
+            try {preamble_observer({scores[lane]/30.F,0.F});} catch(...) {}
+        }
     }
 
     template<std::size_t Count>
@@ -530,9 +561,12 @@ struct Receiver::Impl {
             if(mild_spread)tighten_quiet_reference(*found);
             if(stop.stop_requested())return false;
             opening_tick = found->midpoint();
-            next_held = held_errors = good_held_cells = 0;
+            if(preamble_observer)publish_preamble(observe(opening_tick,true));
+            next_held = held_errors = 0;
+            bank_held_scores.fill({});
             phase = State::held;
-            discard(window_at(opening_tick+(schedule.single?single_held_start:held_cells.front())*cell_samples));
+            discard(window_at(schedule.single?opening_tick+single_held_start*cell_samples:
+                bank_held_tick(held_cells.front(),bank_held_clock_ppm.front())));
         }
         return true;
     }
@@ -545,7 +579,9 @@ struct Receiver::Impl {
                 discard(window_at(at));
                 return false;
             }
-            const auto value=observe(at,false).front();
+            const auto scores=observe(at,false);
+            publish_preamble(scores);
+            const auto value=scores.front();
             held_errors+=value==0.F||unsigned(value>0.F)!=opening->label(Domain::opening,slot,0,1);
             if(held_errors>24)retry();
             else if(slot+1==single_held_end) {
@@ -558,20 +594,28 @@ struct Receiver::Impl {
             return true;
         }
         const auto ordinal = held_cells[next_held];
-        const auto at = opening_tick + ordinal*cell_samples;
-        if(!ready(at)) {
-            discard(window_at(at));
+        if(!ready(bank_held_tick(ordinal,bank_held_clock_ppm.back()))) {
+            discard(window_at(bank_held_tick(ordinal,bank_held_clock_ppm.front())));
             return false;
         }
-        const auto bad = errors(observe(at, false), expected(*opening, Domain::opening, ordinal));
-        held_errors += bad;
-        good_held_cells += bad <= 4;
-        // The mild-spread gate permits the largest aggregate count whose
-        // independent binary wrong-word probability stays below 2^-100.
+        const auto labels=expected(*opening,Domain::opening,ordinal);
+        for(std::size_t i=0;i<bank_held_scores.size();++i) {
+            const auto scores=observe(bank_held_tick(ordinal,bank_held_clock_ppm[i]),false);
+            if(bank_held_clock_ppm[i]==0.)publish_preamble(scores);
+            const auto bad=errors(scores,labels);
+            auto& score=bank_held_scores[i];
+            score.errors+=bad;
+            score.good_cells+=bad<=4;
+        }
+        // A single clock hypothesis must account for all six held cells.
+        // Even at the mild-spread 20/192 limit the five-branch union bound
+        // stays below 2^-100 for independent uniformly wrong binary labels.
         const unsigned allowed_errors = mild_spread ? 20 : 16;
         if(++next_held != held_cells.size()) {
-            discard(window_at(opening_tick + held_cells[next_held]*cell_samples));
-        } else if(held_errors > allowed_errors || good_held_cells < 5) {
+            discard(window_at(bank_held_tick(held_cells[next_held],bank_held_clock_ppm.front())));
+        } else if(std::ranges::none_of(bank_held_scores,[&](const auto& score) {
+            return score.errors<=allowed_errors&&score.good_cells>=5;
+        })) {
             retry();
         } else {
             phase = State::late;
@@ -899,7 +943,8 @@ struct Receiver::Impl {
         auto terminal=pending?std::optional<double>{}:verify_cadence(slot,Domain::terminal,cadence_fit_radius);
         if(!timing && !terminal && !stop.stop_requested())
             timing=verify_adaptive_marker(slot,Domain::timing,cadence_fit_radius);
-        if(mild_spread && interval_boundary && !timing && !terminal && !stop.stop_requested())
+        // The adaptive terminal uses the same narrow aperture as adaptive timing.
+        if(!schedule.single && interval_boundary && !timing && !terminal && !stop.stop_requested())
             terminal=verify_adaptive_marker(slot,Domain::terminal,cadence_fit_radius);
         if(stop.stop_requested())return false;
         const auto period = clock.period*cell_samples;
@@ -913,6 +958,14 @@ struct Receiver::Impl {
             if(stop.stop_requested())return false;
             quiet_first=quiet_window=ticks(*terminal+schedule.marker_size()*cell_samples*clock.period)+tail_guard;
             quiet_coverage = 0;
+            // Six tone bins and five guard bins per lane have a white-noise
+            // power ratio of 6/5. Allow 6 dB above this or the measured
+            // startup maximum before nominating unknown-tone activity.
+            bank_tone_limit=6./5.;
+            for(unsigned i=0;i<noise.populated;++i)
+                bank_tone_limit=std::max(bank_tone_limit,bank_tone_contrast(noise.measurements[i]));
+            bank_tone_limit*=4.;
+            bank_tone_windows=0;
             continuation_group = group + 1;
             phase = State::quiet;
             discard(quiet_window);
@@ -1051,9 +1104,18 @@ struct Receiver::Impl {
         const auto bins = powers(quiet_window);
         bool active = false;
         for(unsigned bin = 0; bin < bins.size(); ++bin)active |= bins[bin] > noise.upper[bin];
-        if(active)quiet_coverage = 0;
+        // A foreign nonce can miss every addressed marker. Look for pooled
+        // energy in legal tone bands across more than one symbol of disjoint
+        // PCM apertures, even when no individual bin exceeds its raw veto.
+        const bool tone_rich=bank_tone_contrast(bins)>bank_tone_limit;
+        if((quiet_window-quiet_first)%observation_samples==0) {
+            if(tone_rich)
+                bank_tone_windows=std::min(bank_tone_windows+1,bank_tone_activity_windows);
+            else bank_tone_windows=0;
+        }
+        if(active||(tone_rich&&bank_tone_windows>=bank_tone_activity_windows))quiet_coverage = 0;
         else quiet_coverage = quiet_coverage ? quiet_coverage + quiet_stride : observation_samples;
-        if(quiet_coverage >= minimum_quiet) {
+        if(quiet_coverage >= minimum_quiet && !tone_rich && !bank_tone_windows) {
             completion = quiet_window + observation_samples;
             phase = State::stopped;
             state.physical_complete = true;
@@ -1105,9 +1167,11 @@ struct Receiver::Impl {
     }
 };
 
-Receiver::Receiver(Profile p, IntervalSink sink, SymbolObserver symbols, ChannelAssumptions assumptions,
+Receiver::Receiver(Profile p, IntervalSink sink, SymbolObserver symbols, SymbolObserver preamble,
+                   ChannelAssumptions assumptions,
                    WaveformSettings settings, std::stop_token stop)
-    :impl_(std::make_unique<Impl>(std::move(p),std::move(sink),std::move(symbols),assumptions,std::move(settings),stop)) {}
+    :impl_(std::make_unique<Impl>(std::move(p),std::move(sink),std::move(symbols),std::move(preamble),
+        assumptions,std::move(settings),stop)) {}
 Receiver::~Receiver() = default;
 std::size_t Receiver::consume(std::span<const float> samples) { return impl_->consume(samples); }
 void Receiver::finish() noexcept { impl_->phase = Impl::State::stopped; }

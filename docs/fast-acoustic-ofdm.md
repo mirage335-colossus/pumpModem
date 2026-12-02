@@ -114,6 +114,14 @@ Dense fits use earlier training tiles to give clock calibration a longer
 baseline across the same transmitted preamble.
 [HF Moderate validation](validation.md#fast-hf-moderate-on-speakers-and-microphone).
 
+The table lists supported OFDM geometries. At the Short room SNR, Auto uses
+lower-band tracked 4-QAM for HF Typical and HF Common. At EME Focused,
+HF Moderate and Aurora Best it uses parallel FSK because the 768-sample
+receiver fits up to 7.5 ms of path spread and the reported room energy spans
+20 ms. The 768-sample choice is available explicitly and is used by Bulk
+Auto for these declarations at its higher SNR floor.
+[Room and model outcomes](validation.md#fast-short-acoustic-hf-typical-and-hf-moderate-retest).
+
 Auto considers the earlier geometries from 20 dB Expected SNR for Short and
 25 dB for Bulk in the original 17.5 kHz acoustic reference band. The
 768-sample geometry starts at 22 dB for Short and 25 dB for Bulk. A declared spread

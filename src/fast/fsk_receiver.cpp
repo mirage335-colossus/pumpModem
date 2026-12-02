@@ -38,7 +38,8 @@ Receiver::Receiver(Profile p,IntervalSink sink,ChannelAssumptions a,SymbolObserv
                    WaveformSettings waveform) {
     const auto rate=validate_input_format(p,a,native,stop,model);
     if(parallel::uses_bank(p))
-        parallel_=std::make_unique<parallel::Receiver>(p,std::move(sink),std::move(observer),a,std::move(waveform),stop);
+        parallel_=std::make_unique<parallel::Receiver>(p,std::move(sink),std::move(observer),std::move(raw),
+            a,std::move(waveform),stop);
     else active_=std::make_unique<active::AcousticReceiver>(p,rate,native.has_value(),a,std::move(sink),
             std::move(observer),std::move(raw),stop,std::move(waveform));
 }

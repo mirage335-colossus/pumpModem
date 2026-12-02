@@ -15,7 +15,12 @@ std::string number(double value,int precision=1) {
     std::ostringstream out;out<<std::fixed<<std::setprecision(precision)<<value;return out.str();
 }
 double finite_sample(float value) {return std::isfinite(value)?std::clamp(static_cast<double>(value),-1.,1.):0.;}
-bool input_view(const fast::Diagnostics& d) {return !d.transmitting&&!d.fsk&&!d.constellation_count;}
+bool preamble_tones(const fast::Diagnostics& d) {
+    return d.fsk_preamble_scores&&!d.acquired&&!d.constellation_count&&d.input_count;
+}
+bool input_view(const fast::Diagnostics& d) {
+    return (!d.transmitting&&!d.fsk&&!d.constellation_count)||preamble_tones(d);
+}
 bool older_points(const fast::Diagnostics& d) {
     const bool input=input_view(d);
     if(!(input?d.input_count:d.constellation_count))return false;
@@ -82,7 +87,7 @@ bool FastPlots::update(std::shared_ptr<const fast::Diagnostics> diagnostics,bool
             if(next->history.size()==history_capacity)next->history.erase(next->history.begin());
             next->history.push_back(next->diagnostics->spectrum_db);
         }
-        const bool input=input_view(*next->diagnostics);
+        const bool input=input_view(*next->diagnostics)&&!next->diagnostics->fsk;
         next->extent=input?1e-6:1.5;
         for(const auto point:display_points(*next->diagnostics)) {
             const auto maximum=std::max(std::abs(static_cast<double>(point.real())),std::abs(static_cast<double>(point.imag())));
@@ -101,7 +106,9 @@ std::string FastPlots::title(B id,bool loopback_test) const {
     if(id==B::fast_waveform)return test+prefix+direction+"waveform";
     if(id==B::fast_waterfall)return test+prefix+direction+"waterfall";
     if(id==B::fast_constellation)return test+prefix+direction+
-        (d&&input_view(*d)?"input I/Q":d&&d->fsk?(d->transmitting?"FSK tone symbols":"FSK tone decisions"):
+        (d&&preamble_tones(*d)?"FSK preamble tone evidence":d&&input_view(*d)?"input I/Q":
+         d&&d->fsk?(d->transmitting?"FSK tone symbols":"FSK tone decisions"):
+         d&&d->acoustic_ofdm&&!d->transmitting&&!d->acquired&&d->constellation_count?"preamble candidate constellation":
          d&&!d->transmitting?"equalized constellation":"constellation");
     return {};
 }
@@ -120,6 +127,12 @@ std::string FastPlots::caption(B id,unsigned width) const {
         return "0–"+number(d->sample_rate/2000.,0)+(width<340?"kHz · −120…0dBFS · ↑new":" kHz · −120…0 dBFS · newest at top");
     }
     if(id==B::fast_constellation) {
+        if(preamble_tones(*d))
+            return std::to_string(std::min(d->input_count,d->input_points.size()))+
+                " tone scores · normalized contrast · no lock yet";
+        if(d->acoustic_ofdm&&!d->transmitting&&!d->acquired&&d->constellation_count)
+            return std::to_string(std::min(d->constellation_count,d->constellation_points.size()))+
+                " preamble candidate points · I/Q ±"+number(frame_->extent)+" · no lock yet";
         if(input_view(*d)&&d->input_count)return std::string(d->acoustic_ofdm?"Unsynchronized · sampled · auto ±":"Unsynchronized · auto ±")+input_scale(frame_->extent);
         if(d->fsk) {
             if(!d->constellation_count) {

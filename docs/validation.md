@@ -1762,6 +1762,82 @@ attachment was 17.62 bit/s including all startup and completion.
 The sustained encrypted schedule estimates 22.02 bit/s. Native
 receiver work took 0.455 seconds in the rerun with lane calibration.
 
+## Fast Short acoustic HF Typical and HF Moderate retest
+
+On December 2, 2026, the native loopback used 48 kHz input, Left mono
+output, 100% app gain and the room's 22 dB Short Expected SNR. A crystal
+baseband and IC-7100 shift oscillator were declared, with zero shift and
+no selective amplitude modulation. The listed Gaussian delay and Doppler
+were injected before speaker playback in loopback. The trials used the
+room's microphone noise and reflections and did not add modeled AWGN.
+Modeled trials used separately specified AWGN in the 17.5 kHz reference band.
+
+| Short declaration | Auto waveform | Estimated steady AMATEUR source rate | Exact physical `fox` completion |
+| --- | --- | ---: | ---: |
+| HF Typical, 0.5 Hz / 1 ms | 125-baud tracked 4-QAM, 1.5 kHz center | 24.1 bit/s | 87.85 s |
+| HF Common, 1 Hz / 2 ms | 125-baud tracked 4-QAM, 1.5 kHz center | 24.1 bit/s | [87.83 s, earlier matched loopback](#fast-eme-focused-and-hf-common-acoustic-loopback) |
+| EME Focused, 6 Hz / 0.5 ms | 32-group parallel binary FSK | 36.2 bit/s | [73 s, earlier matched loopback](#fast-eme-focused-and-hf-common-acoustic-loopback) |
+| HF Moderate, 10 Hz / 6 ms | 32-group parallel binary FSK | 36.2 bit/s | 73.03 s explicit, 72.95 s Auto |
+
+The estimates describe sustained encoded-source capacity. The three-byte
+messages include startup, fixed frame costs and observed physical completion.
+The earlier Short OFDM estimates of 3.84 and 3.10 kbit/s for HF Typical
+and HF Moderate respectively came from the schedule. Both configurations
+missed acquisition in the physical retest. The HF Moderate OFDM control
+also missed lock after temporarily raising the speaker/microphone mixers
+from 90%/20% to 95%/30%. The capture RMS increased by 12.6 dB, with no
+clipped capture samples. The mixer then returned to 90%/20%.
+
+On the failed HF Moderate room capture, correct-epoch OFDM replay produced
+384 measured preamble constellation points before rejecting the candidates.
+The three independent banks had 93, 86 and 86 errors of 128. The existing
+gate requires at least two banks with at most 16 errors each. Denser path
+fits and a bounded closer-in-time pilot refit on that recording still
+failed the held tests. At HF Common a diagnostic 175-baud narrow 4-QAM
+variant missed nominal model acquisition and failed an LDPC block in the
+expanded trial. These results support the lower-band 125-baud Short Auto
+choice for HF Typical and HF Common and leave the 768-sample moving 4-QAM
+option available for explicit tests. Bulk still uses its own OFDM selection.
+
+The parallel bank already nominally separated the two tones within each
+lane by 125 Hz and adjacent lanes by a minimum of 218.75 Hz. Its 32 ms
+detector window lies inside a 64 ms cell. On the retained first HF Moderate
+bank capture, a zero-slope held timing fit gave 17 label errors and only
+four eligible cells. Testing five fixed affine clock offsets within the
+existing ±120 ppm receiver limit gave 15 errors and five eligible cells on
+the winning hypothesis. Five equally spaced offsets leave at most 0.92 ms
+of slope mismatch after 480 cells from the opening reference. Each trial
+contributes a complete six-cell decision to the same held checks. The late
+clock estimate and nonce remain independently verified. A repeat live run
+then decoded both LDPC frames but missed the terminal. Allowing the existing
+adaptive narrow marker verification at bank interval boundaries recovered
+terminal detection while keeping both held folds and the subsequent observed
+physical gate. Regression controls cover an interfering tone, continuation
+after a provisional terminal, a missing terminal and early EOF.
+
+With both receiver changes, replay of the original bank capture completed
+in 73.05 seconds. The two fresh room trials used independent waveforms and
+channel draws, verified two LDPC frames each and had no captured clipping
+or audio gaps. The simulated signal before the playback clamp exceeded
+unity in 47 and 52 samples respectively. A third live draw with the earlier,
+more sensitive version of the tone-contrast veto completed in 72.98 seconds.
+The final guard replayed the same recorded audio to exact delivery in
+72.96 seconds. A separate live test with the selected 6 dB threshold
+delivered exactly in 72.98 seconds, with 89 samples above unity before
+the playback clamp and zero clipped capture samples. An independent Gaussian model
+at 1.20× spread, 7.2 ms and 12 Hz, delivered exact `fox` with physical
+completion at 22 dB in 72.53 seconds. The wider spread value and the room
+energy contour govern selection without padding the declared SNR. These
+measurements give point coverage in one room and one model family. They
+do not establish a success probability across acoustic or radio rooms.
+
+The original failed OFDM PCM and its matching epoch are temporarily retained
+in `local-evidence/fast-hf-moderate-current/` to reproduce the independent
+preamble rejection and qualify any replacement Short acoustic equalizer.
+The original bank PCM is retained to reproduce the held-clock correction
+and to replay a real room tail against future confidence tests. Remove each
+capture when its remaining validation purpose is resolved and recorded.
+
 ## Fast held-out lock confidence
 
 The [statistical termination requirement](../_appraisal/fastModem-bounds.md#statistical-end-of-transmission-evidence)
@@ -1815,6 +1891,134 @@ with a complete timing search. This calculation is a possible shared
 decision boundary and has no operating qualification here.
 [Juditsky and Nemirovski, hypothesis testing with affine detectors](https://arxiv.org/abs/1604.02576) ·
 [Tandra and Sahai, noise calibration and delay coherence](https://people.eecs.berkeley.edu/~sahai/Papers/DelayCoherenceDySpAN08.pdf).
+
+A native split-likelihood experiment used 375 independent complex 4-QAM
+projections, representing six seconds at 62.5 baud. A disjoint 256-symbol
+prefix fitted a proper background density `g`. The denominator `B` bounded
+every continued-signal density in one fixed timing alignment and 32
+gain/phase hypotheses. It maximized over all legal labels at each held
+symbol, so a covered continuation could use any nonce or key. For any covered
+conditional density `p`, the expectation of `g/B` is at most one because
+`B ≥ p`. Rejecting the covered signal family at one predeclared look when
+`log(g/B) ≥ log(20)` gives a false-exclusion bound of 5% under the model.
+[Wasserman et al., Universal inference](https://doi.org/10.1073/pnas.1922664117) ·
+[Native split-likelihood experiment](../_appraisal/algorithms-fastModem/fast_split_likelihood_confidence.cpp).
+
+Maximizing over weak, arbitrary labels explained enough of the simulated
+Gaussian background to leave the observation pending with `log(g/B) = −49.70`.
+With the same samples and only the 16 hypotheses having gain at least twice
+the RMS complex innovation, the statistic rose to `324.42`. The covered
+constant-label signal stayed pending at `−1507.69`. This narrower result
+excludes only the high-gain family. Extending the bound to physical lock
+requires coverage of lower gains, timing uncertainty, intersymbol
+interference and changing or correlated innovations at the receiver.
+The component returned pending for missing held support, zero gain and an
+uncovered channel family. [Native split-likelihood experiment](../_appraisal/algorithms-fastModem/fast_split_likelihood_confidence.cpp).
+
+Using the moving OFDM verifier's actual rule gives a second idealized
+reference. With perfectly known timing and gain and independent circular
+Gaussian residuals, a 4-QAM symbol has error probability
+`1 − (1 − Q(A/σ))²`. Passing at least two of three banks of 128 symbols
+with up to 16 errors reaches 90% near `A/σ = 1.60322`. Including that gain
+in the finite likelihood family cleared the fixed ambient draw at
+`log(g/B) = 21.47` and retained a legal-label draw at `−1038`. This connects
+the reference to one native marker stage. The carrier search, channel fit,
+nonce recovery, unknown ISI and repeated looks need separate coverage.
+Recent mixture results show that the split-likelihood method can match the
+classical asymptotic detection rate under specific assumptions. Other work
+extends it to relative fit under misspecification. Neither supplies a
+native Fast lockability calibration. [Shi and Drton](https://arxiv.org/abs/2407.19361) ·
+[Park, Balakrishnan and Wasserman](https://arxiv.org/abs/2307.04034).
+The earlier [native SSB weak-direction analysis](../_ref/algorithms-fastModem/fast-weak-direction-body.md)
+shows why bounds fitted to the strongest path or an isolated marker can miss
+another plausible channel. Its fixed SSB geometry does not calibrate these
+acoustic receivers.
+
+In a native parallel FSK test, a second transmitter used another key and
+nonce. It acquired independently at one-quarter amplitude in the flat
+control and recovered both authenticated LDPC frames. The identical
+seven-second DATA excerpt, including the same noise samples, was then
+played in the first transfer's trailing window. The old per-bin activity
+veto allowed the first transfer to finish 1.218 seconds before that excerpt
+ended. The permanent test runs the isolated first and second signals and
+the mixed observation through the native receiver.
+
+The bank now also pools FFT energy in the central tone bins of each lane
+and compares it to the nearby guard bins. Its reference is the greater of
+the startup maximum and the white-noise ratio of six tone bins to five
+guard bins. Sustained contrast over four times that reference, about 6 dB,
+across three disjoint 32 ms apertures can interrupt physical completion.
+The longer span covers more than one 64 ms cell, and a partly observed
+activity run leaves completion pending. Addressed continuation and the
+individual-bin activity veto also remain in use. A 3 dB trial preserved
+the simulated separation but extended two captured room tails past the
+previous completion ticks. The 6 dB control separated the observed room
+and foreign signal cases without extending those prefixes.
+The first eligible six-second completion can occur on an overlapping
+aperture. A controlled foreign DATA onset contributed 19 ms to this aperture
+and only 3 ms at the preceding Hann taper. The pooled contrast rose from
+1.04 to 8.32 against a 5.81 threshold, below the independent per-bin veto
+throughout. The receiver held the source pending. Removing only the current
+aperture check caused release at the usual six-second tick.
+
+The final guard withheld the first transfer for all five model cases in
+which the second waveform independently locked and decoded. These cover
+full, half and quarter amplitude in the flat model and full and half
+amplitude at HF Moderate. At HF Moderate quarter amplitude the second
+receiver did not acquire, so that draw does not establish the minimum
+detectable lock. The original HF Moderate capture and both fresh room
+prefixes still replayed to exact delivery at their previously observed
+completion ticks. The ratio is a positive activity veto. Its sensitivity
+depends on offset, diffuse Doppler, interference and the startup spectrum.
+It has no mode-independent 95% false-completion bound.
+
+The same split-likelihood rule was then applied to native parallel-bank
+FFT observations. The front end supplied complex samples from both tone
+centers of predeclared lane 15. Eight disjoint startup observations fitted
+the full two-tone complex covariance. The first 187 disjoint held FFTs
+covered 5.984 seconds. For each supported covariance scale, 0.5, 1 or 2,
+the denominator maximizes each observation over either active tone,
+arbitrary phase and a lower gain bound. The lower bound is an idealized
+projection reference at `Es/N0 = 4.1641`, where independent noncoherent
+binary decisions with perfectly known timing pass the actual held gate
+with probability 90%. This calculation uses at most 16 errors in 192
+decisions, with at most four errors in at least five of six cells. The
+90% is a design reference for that marker stage alone.
+[Native observation appraisal](../_appraisal/algorithms-fastModem/fast_bank_likelihood_observations.cpp).
+
+| Native observation | `log(g/B)` across covariance scales | Fixed fitted covariance |
+| --- | ---: | ---: |
+| HF Moderate acoustic tail, exact delivery | −4882.05 | −4875.39 |
+| Flat model with only the first transmitter | −312.23 | −29.01 |
+| Flat model with independently decodable quarter-gain foreign DATA | −5674.38 | −5572.34 |
+
+All three stayed pending against `log(20) = 2.996`. The two-tone background
+Mahalanobis mean was 1.80 for the modeled clean tail and 30.89 for the
+room tail, versus two for the fitted Gaussian model. Restricting the
+denominator to the fitted covariance still left even the modeled clean
+input pending. The independently rendered foreign signal had stronger-tone
+center energy of 24.79–31.82 times the startup noise variance over 180 full
+active held apertures. That confirms an observable signal in this exact
+counterexample. The modeled likelihood family leaves out temporal noise
+changes, leakage between tones, and lock on the rest of the bank during
+a fade on the selected lane. Failed exclusion on the clean control and
+these coverage gaps keep this statistic outside the release path.
+
+An idealized calculation isolates the cost of letting gain and phase vary
+independently in every aperture. For two independent unit complex Gaussian
+tone observations let `R` be the larger observed magnitude. The fixed-noise
+interference-free log ratio with amplitude floor `a` is
+`a² − 2aR − max(0, R − a)²`. Integrating the Rayleigh maximum at the ideal
+held-marker reference gives a mean log ratio of `−0.515` per aperture on
+background. In that model, adding independent windows leaves the log ratio
+with negative drift. The next useful likelihood family would need to
+retain the measured constancy or dynamics across apertures instead of
+maximizing an unrelated phase and gain on each one.
+
+The compact lane-15 projection tables are retained alongside the two raw
+captures under `local-evidence/fast-hf-moderate-current/` for the next
+confidence comparison. Remove them once the alternative is evaluated and
+the result recorded.
 
 A controlled native QAM family test used 64 disjoint held apertures and
 equal input power at every sample. The upper endpoint was 0.206 for an

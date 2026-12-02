@@ -607,9 +607,18 @@ void acoustic_fsk_receiver_admission() {
                 selected.profile.symbol_rate==31.25&&selected.profile.fsk_spacing_hz==62.5&&
                 selected.expected_snr_db==expected,"Acoustic HF Moderate lost its binary fallback with OFDM disabled");
             const auto preferred=resolve_snr_preset(channel,expected,moderate);
-            require(preferred.profile.acoustic_ofdm&&preferred.profile.constellation==4&&
-                preferred.profile.ofdm_fft_size==768&&preferred.expected_snr_db==expected,
-                "Acoustic HF Moderate Auto did not prefer the supported 62.5-symbol/s 4-QAM geometry");
+            const auto moving_qam=spread_acoustic_ofdm_profile(channel,expected,moderate);
+            require(moving_qam&&moving_qam->acoustic_ofdm&&moving_qam->constellation==4&&
+                moving_qam->ofdm_fft_size==768&&preferred.expected_snr_db==expected,
+                "Acoustic HF Moderate lost the explicit 62.5-symbol/s 4-QAM geometry");
+            if(channel==Channel::acoustic_short) {
+                require(preferred.profile.modulation==ModulationFamily::fsk&&
+                    preferred.profile.symbol_rate==15.625&&preferred.profile.fsk_spacing_hz==125.,
+                    "Acoustic Short HF Moderate Auto did not select the room-qualified bank");
+            } else {
+                require(profile_id(preferred.profile)==profile_id(*moving_qam),
+                    "Acoustic Bulk HF Moderate Auto lost its moving QAM geometry");
+            }
             auto worst=moderate;
             worst.delay_ms=7.;
             worst.doppler_hz=30.;

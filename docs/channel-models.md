@@ -105,16 +105,17 @@ binary mode limits the relative audio clock to 100 ppm after margin.
 Acoustic Short uses a Gaussian covariance detector above 30 Hz, through
 11 ms and 55 Hz. At Aurora Worst, the fixed binary spacing leaves 7.5 Hz
 between the diffuse width and the next tone. Its guarded receive interval
-accounts for the spectral broadening within a symbol. Acoustic Auto prefers
-the 768-sample 4-QAM geometry when the earlier coherent geometries do not fit.
+accounts for the spectral broadening within a symbol. Bulk acoustic Auto
+considers the 768-sample 4-QAM geometry when the earlier coherent geometries
+do not fit.
 The wider binary fallback uses 20 dB in 2.4 kHz for radio, and 22 dB for
 acoustic Short or 25 dB for acoustic Bulk in 17.5 kHz.
 [Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
 
-Acoustic Auto prefers supported QAM. Short HF Common uses a narrower
-tracked QAM waveform, and Short EME Focused selects the parallel bank
-when the moving OFDM waveform lacks the measured room delay reserve.
-[Acoustic selection and measurements](validation.md#fast-eme-focused-and-hf-common-acoustic-loopback).
+Acoustic Auto prefers supported QAM. Short HF Typical and HF Common use a
+lower-band tracked QAM waveform. Short EME Focused, HF Moderate and Aurora
+Best select the parallel bank when moving OFDM lacks the room delay reserve.
+[Acoustic selection and measurements](validation.md#fast-short-acoustic-hf-typical-and-hf-moderate-retest).
 The parallel detector uses
 32 pairs on a 343.75 Hz group grid and scans a shared 32 ms observation
 inside each 64 ms symbol. Adjacent groups leave 218.75 Hz between their

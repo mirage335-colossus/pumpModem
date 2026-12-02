@@ -285,14 +285,16 @@ void acoustic_hf_moderate() {
         const auto choice=std::ranges::find(snr.options,std::string_view(item.snr),[](const auto& option) {
             return std::string_view(option.id);
         });
-        const auto diagnostic=std::string(item.profile)+" HF Moderate did not admit 4-QAM OFDM with its original Expected SNR: "+
+        const bool short_profile=std::string_view(item.profile)=="acoustic-short";
+        constexpr auto binary="2-62.5spacing_31.25rate-FSK";
+        constexpr auto parallel=wide_binary_fsk;
+        const auto diagnostic=std::string(item.profile)+" HF Moderate did not select the qualified waveform at its Expected SNR: "+
             controller.field(F::fast_status).text;
         check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
               snr.selected==item.snr&&choice!=snr.options.end()&&choice->enabled&&
               choice->label.find("unsupported")==std::string::npos&&
-              controller.field(F::fast_constellation).selected=="4"&&
-              controller.field(F::fast_detail).text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&
-              controller.field(F::fast_detail).text.find("16.0 ms blocks")!=std::string::npos,
+              controller.field(F::fast_constellation).selected==(short_profile?parallel:"4")&&
+              controller.field(F::fast_detail).text.find(short_profile?"32 parallel groups":"16.0 ms blocks")!=std::string::npos,
             diagnostic.c_str());
         check(controller.field(F::fast_airtime).text.starts_with("Transmit ≈ ")&&
               controller.field(F::fast_airtime).text!=clean_airtime&&
@@ -300,9 +302,6 @@ void acoustic_hf_moderate() {
               controller.field(F::fast_diagnostics).text!=clean_rate,
             "HF Moderate displayed the previous OFDM airtime or rate");
 
-        const bool short_profile=std::string_view(item.profile)=="acoustic-short";
-        constexpr auto binary="2-62.5spacing_31.25rate-FSK";
-        constexpr auto parallel=wide_binary_fsk;
         controller.select(F::fast_sim_spread,"hf-worst");
         check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
               controller.field(F::fast_expected_snr).selected==item.snr&&
@@ -338,14 +337,19 @@ void acoustic_hf_moderate() {
               controller.field(F::fast_airtime).text==clean_airtime&&controller.field(F::fast_diagnostics).text==clean_rate,
             "Clearing a rejected acoustic declaration did not restore the original OFDM metrics");
         controller.select(F::fast_sim_spread,"aurora-best");
-        check(controller.enabled(C::fast_transmit)&&controller.field(F::fast_constellation).selected=="4",
-            "Acoustic Aurora Best did not prefer its admitted 4-QAM geometry");
+        check(controller.enabled(C::fast_transmit)&&
+              controller.field(F::fast_constellation).selected==(short_profile?parallel:"4"),
+            "Acoustic Aurora Best did not apply the Short acoustic room qualification");
         controller.select(F::fast_constellation,std::string(parallel));
         check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
               controller.field(F::fast_constellation).selected==parallel,
             "Acoustic Aurora Best could not choose the parallel FSK fallback");
         if(short_profile) {
             controller.select(F::fast_expected_snr,item.snr);
+            controller.select(F::fast_sim_spread,"hf-midlatitude-moderate");
+            check(controller.enabled(C::fast_transmit)&&controller.field(F::fast_constellation).selected=="4"&&
+                  controller.field(F::fast_detail).text.find("125.00 symbols/s · 1500 Hz carrier")!=std::string::npos,
+                "Short HF Typical did not select the room-tested lower-band 4-QAM waveform");
             controller.select(F::fast_sim_spread,"ft8-disturbed");
             const auto& hf_detail=controller.field(F::fast_detail).text;
             check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
@@ -1785,6 +1789,13 @@ void live_plot_presentation() {
           paint(fsk_plots.source(B::fast_constellation),fsk_request).pixels()==empty_fsk.pixels(),
           "Unsynchronized FSK PCM appeared in the tone decision plot");
     fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
+    fsk_data->fsk_preamble_scores=true;
+    fsk_plots.update(fsk_data,true,start);
+    check(fsk_plots.title(B::fast_constellation)=="Live RX FSK preamble tone evidence"&&
+          fsk_plots.caption(B::fast_constellation)=="1 tone scores · normalized contrast · no lock yet"&&
+          paint(fsk_plots.source(B::fast_constellation),fsk_request).pixels()!=empty_fsk.pixels(),
+          "Parallel FSK preamble evidence was hidden or presented as locked DATA");
+    fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
     fsk_data->input_count=0;fsk_data->constellation_count=1;fsk_data->transmitting=true;
     fsk_plots.update(fsk_data,true,start);
     check(fsk_plots.title(B::fast_constellation)=="Live TX FSK tone symbols"&&
@@ -1932,6 +1943,13 @@ void unsynchronized_plot_presentation() {
     check(plots.caption(B::fast_waveform,310).find("CLIPPING")!=std::string::npos,"Full-scale audio has no clipping indication");
     next=std::make_shared<fast::Diagnostics>(*next);++next->revision;next->acquired=true;
     next->constellation_count=1;next->constellation_points[0]={.7F,.7F};next->input_points[0]={100,100};
+    auto candidate=std::make_shared<fast::Diagnostics>(*next);candidate->acoustic_ofdm=true;candidate->acquired=false;
+    plots.update(candidate,true);
+    check(plots.title(B::fast_constellation)=="Live RX preamble candidate constellation"&&
+          plots.caption(B::fast_constellation).find("1 preamble candidate points · I/Q")!=std::string::npos&&
+          plots.caption(B::fast_constellation).find("no lock yet")!=std::string::npos,
+          "Acoustic OFDM preamble observations were hidden or mislabeled as an acquired constellation");
+    ++next->revision;
     plots.update(next,true);
     check(plots.title(B::fast_constellation)=="Live RX equalized constellation"&&
           plots.caption(B::fast_constellation).find("1 points · I/Q ±1.5")!=std::string::npos,

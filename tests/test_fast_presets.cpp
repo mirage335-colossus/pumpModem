@@ -692,6 +692,13 @@ int main() {try {
         "Auto failed to use denser pilots and deeper interleaving on the wider Short acoustic path");
     require(resolve_snr_preset(Channel::acoustic_short,22.,wider_ssb).profile.acoustic_ofdm,
         "Auto chose FSK where wider Short acoustic OFDM was qualified");
+    auto short_typical_assumptions=wider_ssb;
+    short_typical_assumptions.delay_ms=1.;short_typical_assumptions.doppler_hz=.5;
+    const auto typical_short=resolve_snr_preset(Channel::acoustic_short,22.,short_typical_assumptions);
+    require(!typical_short.profile.acoustic_ofdm&&typical_short.profile.constellation==4&&
+        typical_short.profile.symbol_rate==125.&&typical_short.profile.carrier_hz==1500.&&
+        typical_short.expected_snr_db==22.&&typical_short.note.find("Short room acquisition")!=std::string::npos,
+        "Short HF Typical Auto did not select the demonstrated lower-band 4-QAM waveform at 22 dB");
     const auto bulk_moving=resolve_snr_preset(Channel::acoustic,25.,wider_ssb).profile;
     require(bulk_moving.acoustic_ofdm&&bulk_moving.ofdm_fft_size==768&&bulk_moving.constellation==4,
         "Bulk Auto did not select the prefix-free 4-QAM geometry for larger spread");
@@ -716,14 +723,18 @@ int main() {try {
         auto aurora=wider_ssb;
         aurora.doppler_hz=10.;
         const auto best=resolve_snr_preset(channel,expected,aurora).profile;
-        require(best.acoustic_ofdm&&best.constellation==4&&
-            static_cast<double>(best.sample_rate)/best.ofdm_fft_size==62.5,
-            "Aurora Best Auto did not prefer the admitted 62.5 Hz OFDM geometry");
+        const bool short_room=channel==Channel::acoustic_short;
+        const auto best_qam=spread_acoustic_ofdm_profile(channel,expected,aurora);
+        require(best_qam&&best_qam->acoustic_ofdm&&best_qam->constellation==4&&
+            static_cast<double>(best_qam->sample_rate)/best_qam->ofdm_fft_size==62.5,
+            "Aurora Best lost the explicit 62.5 Hz 4-QAM geometry");
+        require(profile_id(best)==profile_id(short_room?eme_short.profile:*best_qam),
+            "Aurora Best Auto did not apply the Short acoustic room qualification");
         const auto disabled=resolve_snr_preset(channel,expected,aurora,OfdmPolicy::disabled).profile;
         require(!disabled.acoustic_ofdm&&disabled.modulation==ModulationFamily::fsk&&disabled.fsk_tones==2,
             "Force Disable did not select the admitted Aurora Best non-OFDM fallback");
         aurora.delay_ms=11.;aurora.doppler_hz=55.;
-        rejects([&]{validate_receiver_assumptions(best,aurora);});
+        rejects([&]{validate_receiver_assumptions(*best_qam,aurora);});
         const auto worst=resolve_snr_preset(channel,expected,aurora);
         require(worst.profile.modulation==ModulationFamily::fsk&&worst.profile.symbol_rate==15.625&&
             worst.profile.fsk_spacing_hz==125.&&worst.note.find("at least 275")!=std::string::npos&&
@@ -738,11 +749,14 @@ int main() {try {
         moderate.delay_ms=6.;moderate.doppler_hz=10.;moderate.margin=1.2;
         moderate.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
         const auto preset=resolve_snr_preset(channel,expected,moderate);
-        require(preset.profile.acoustic_ofdm&&preset.profile.ofdm_fft_size==768&&
-            preset.profile.ofdm_receiver_memory_samples==360&&preset.expected_snr_db==expected,
-            "Acoustic HF Moderate did not keep the crystal and SNR at 1.20x spread margin");
+        const auto moderate_qam=spread_acoustic_ofdm_profile(channel,expected,moderate);
+        require(moderate_qam&&moderate_qam->ofdm_fft_size==768&&moderate_qam->ofdm_receiver_memory_samples==360,
+            "Acoustic HF Moderate lost the explicit OFDM receiver support at 1.20x spread margin");
+        require(preset.expected_snr_db==expected&&
+            profile_id(preset.profile)==profile_id(short_room?eme_short.profile:*moderate_qam),
+            "Acoustic HF Moderate Auto did not apply the Short room delay reserve at the declared SNR");
         moderate.margin=1.21;
-        rejects([&]{validate_receiver_assumptions(preset.profile,moderate);});
+        rejects([&]{validate_receiver_assumptions(*moderate_qam,moderate);});
     }
     auto excessive_echo=wider_ssb;excessive_echo.delay_ms=3.01;
     rejects([&]{validate_receiver_assumptions(short_dense.profile,excessive_echo);});

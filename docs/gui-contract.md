@@ -246,9 +246,12 @@ See [Fast mode](fast-mode.md#fast-simulation) for operation and qualification li
 Fast Live and loopback waveform/waterfall snapshots follow captured PCM on a
 bounded display path independent of receiver acquisition and decoding. Loopback
 never substitutes generated playback samples for received plots. Input I/Q and
-equalized QAM points come from receiver progress and may lag capture. The FSK
-plot shows acquisition status until tone decisions arrive, then plots their
-normalized tone indices. Retained decisions and constellation points are
+equalized QAM points come from receiver progress and may lag capture. A provisional
+OFDM preamble constellation shows actual equalized points before marker verification
+and labels them **no lock yet**. The FSK bank shows normalized tone contrast
+from the opening fit and held cells, with the same **no lock yet** status.
+Once DATA decisions arrive, FSK plots their normalized tone indices.
+Retained decisions and constellation points are
 identified by their receiver-sample age. During or
 after an eligible loopback test, **Last loopback signal SNR** compares a payload
 signal estimate near decoded receiver progress with microphone noise captured during the 250 ms

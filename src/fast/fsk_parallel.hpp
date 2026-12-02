@@ -117,7 +117,7 @@ private:
 
 class Receiver {
 public:
-    Receiver(Profile,IntervalSink,SymbolObserver,ChannelAssumptions,WaveformSettings,std::stop_token);
+    Receiver(Profile,IntervalSink,SymbolObserver,SymbolObserver,ChannelAssumptions,WaveformSettings,std::stop_token);
     ~Receiver();
     std::size_t consume(std::span<const float>);
     void finish() noexcept;

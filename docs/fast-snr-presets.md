@@ -79,7 +79,7 @@ bulk **Room echo 0Hz 20ms** declaration selects up to 40 ms of stationary
 delay after margin when the clock and phase assumptions fit. It retains the
 40-second acquisition floor and then sends the nonce block. The short default
 retains its three-second acquisition floor plus the nonce block. Nonzero
-Doppler selects progressively wider OFDM tone spacing as needed. HF Moderate
+Doppler can select progressively wider OFDM tone spacing. Bulk HF Moderate
 uses 62.5 Hz spacing with separately verified joint equalization of adjacent
 blocks. HF Worst and Aurora Worst use 32-group parallel FSK on both
 acoustic profiles at their default Expected SNR of 22 dB for Short and
@@ -94,26 +94,26 @@ group with a 4 kHz center and its own fixed timing schedule. Both geometries
 use the same 22 dB Expected SNR floor. Returning to **Auto** restores the
 parallel waveform where admitted.
 [Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
-At the Short acoustic default, **HF Common** selects compact tracked
+At the Short acoustic default, **HF Typical** and **HF Common** select compact tracked
 4-QAM at 125 symbols/s centered at 1,500 Hz. This route takes precedence
-when the declared spread plus a 20% selection reserve reaches beyond
-the original Short moving-OFDM envelope and the validated narrow mode
-fits. The compact receiver admits up to 2.4 ms and 1.2 Hz after the
+when a 20% selection reserve exceeds 1 ms or 0.5 Hz, the room-tested
+compact receiver fits, and Expected SNR is at least 22 dB.
+The compact receiver admits up to 2.4 ms and 1.2 Hz after the
 user's margin. The 22 dB Expected SNR is still specified in 17.5 kHz.
 
-Short **EME Focused** uses the parallel bank at the same Expected SNR.
+Short **EME Focused**, **HF Moderate** and **Aurora Best** use the parallel
+bank at the same Expected SNR.
 The moving broadband Short QAM receiver fits 7.5 ms of signal delay.
 The independently measured 20 ms room echo-energy contour, plus the
 declared spread, gives a larger receiver-design reference for this
-waveform. The alternative only applies near the EME setting where
-the moving Short QAM candidate would otherwise apply and the bank
-admits the declaration. The effective region covers 5–7.2 Hz of
-Doppler and up to 2 ms of declared delay after margin. The room
-contour describes measured energy and the fitting limitation of
-this receiver.
+waveform. Short Auto applies the fallback when effective Doppler is at
+least 5 Hz, the 768-sample QAM candidate lacks this delay reserve, and
+the bank admits the declaration. The 5 Hz selection boundary includes
+the 6 Hz EME case with the 20% spread selection factor. The room contour
+describes measured energy and the fitting limitation of this receiver.
 The explicit 768-sample QAM geometry remains available by selecting
 4-QAM after Auto selects the bank, or with `--ofdm-fft 768` on the CLI.
-[HF Common and EME Focused measurements](validation.md#fast-eme-focused-and-hf-common-acoustic-loopback).
+[Acoustic qualification](validation.md#fast-short-acoustic-hf-typical-and-hf-moderate-retest).
 
 For the CLI, request these Auto geometries with `--profile acoustic
 --expected-snr 25` or `--profile acoustic-short --expected-snr 22`. A bare
@@ -365,14 +365,13 @@ the sum of competing tones. Four-tone admission required `R − C ≥ 0.375` and
 `R ≥ 0.75`. Two-tone admission required at least 3:1 against the strongest
 competitor and `R ≥ 0.75`. The earlier work check could tighten those limits.
 
-For **HF Moderate 10 Hz / 6 ms**, Auto selects prefix-free 4-QAM OFDM on
-**Speakers / mic · short** at 22 dB and **Speakers / microphone** at 25 dB in
-the 17.5 kHz reference band. The spread and 100 ppm relative audio clock
-bounds apply after margin, and the entered SNR stays the same. Each carrier
-runs at 62.5 symbols/s. The declared spread requires at least 40 seconds of
-training. Force Disable OFDM leaves the binary fallback available at these
-settings. Its public source rate is about 2.26 bit/s before startup, physical
-quiet and compression. [Operating results](validation.md#fast-hf-moderate-on-speakers-and-microphone).
+For **HF Moderate 10 Hz / 6 ms**, Auto selects parallel FSK for **Speakers /
+mic · short** and 62.5 Hz prefix-free 4-QAM OFDM for **Speakers / microphone**.
+The respective preset SNRs are 22 dB and 25 dB in the 17.5 kHz reference band.
+The declaration reserves at least 40 seconds of training. Force Disable OFDM
+leaves a single-group binary option. Its public source rate is about 2.26 bit/s
+before startup, physical quiet and compression.
+[Operating results](validation.md#fast-short-acoustic-hf-typical-and-hf-moderate-retest).
 
 In ideal white noise, orthogonal noncoherent 2-FSK needs about 10.94 dB
 of energy per bit over noise density for a raw bit error rate of 0.001.

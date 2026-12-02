@@ -996,6 +996,16 @@ struct Receiver::Impl {
             residual+=std::norm(observed[bin]-expected[bin]*gain*std::polar(1.,-2*pi*bin*delay/g.n));
         quiet_band_energy=std::max(1e-20,std::min(residual,raw_noise*g.n*g.active.size()));
     }
+    void observe_opening_symbols(std::span<const C> observed,const BlockFit& fit) const {
+        if(!observer)return;
+        // A bounded scatter from the measured opening, before confirmation.
+        const auto count=std::min<std::size_t>(128,g.data.size());
+        for(std::size_t i=0;i<count;++i) {
+            const auto k=g.data[i*g.data.size()/count];
+            const auto h=block_response(fit,k);
+            if(std::norm(h)>1e-30)observe(observer,observed[k]/h);
+        }
+    }
     void acquire() {
         pending=false;
         if(track_channel) {
@@ -1008,6 +1018,7 @@ struct Receiver::Impl {
             const auto observed=spectrum(verification_start+.5*g.memory*period,period,false);
             const auto fit=fit_block(observed,WaveformDomain::opening,block-1);
             select_tracking_signatures(fit.response);
+            observe_opening_symbols(observed,fit);
             if(!verify(observed,WaveformDomain::opening,block-1,signature,fit,
                 scaled_marker_errors(signature.size(),signature_errors)))return reject_opening();
 
@@ -1040,8 +1051,10 @@ struct Receiver::Impl {
         }
         const auto [delay,correlation]=delay_fit(cross,calibration,6.);
         const auto common=normalization>1e-30?correlation/normalization:C{};
+        const BlockFit opening_fit{common,delay,{}};
+        observe_opening_symbols(verification,opening_fit);
         if(std::abs(common)<=.1||std::abs(common)>=10||
-            !verify(verification,WaveformDomain::opening,block-1,check,BlockFit{common,delay,{}},
+            !verify(verification,WaveformDomain::opening,block-1,check,opening_fit,
                 scaled_marker_errors(check.size(),signature_errors)))return reject_opening();
         calibrate_quiet(verification_start,common,delay);
         select_tracking_signatures();
@@ -1406,7 +1419,7 @@ struct Receiver::Impl {
     void process_moving() {
         auto& rx=*moving;
         if(!rx.lock) {
-            rx.lock=rx.tracker.advance(moving_capture());
+            rx.lock=rx.tracker.advance(moving_capture(),[&](C value){observe(observer,value);});
             if(!rx.lock) {discard_audio(rx.tracker.oldest_input_needed());return;}
             state.acquired=true;
         }

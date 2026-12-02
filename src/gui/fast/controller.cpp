@@ -984,7 +984,7 @@ struct Controller::Impl {
         const auto capacity=expected_modem_rate_label(fast::shannon_capacity_bps(p,reference_snr));
         const bool manual_snr=f(F::fast_expected_snr).selected=="manual";
         auto& diagnostics=f(F::fast_diagnostics).text;
-        diagnostics="Steady "+payload+" · Shannon–Hartley "+capacity;
+        diagnostics="Steady est. "+payload+" · Shannon–Hartley "+capacity;
         if(!settings.expected_snr_db)
             diagnostics+=" · "+number(reference_snr,0)+" dB profile example";
         else if(manual_snr)
@@ -1007,8 +1007,7 @@ struct Controller::Impl {
         } else {
             detail+="\nAuto preset · "+number(reference_snr,0)+" dB SNR (assumed) over "+number(reference,0)+
                 " Hz reference bandwidth · occupied "+number(bandwidth,1)+" Hz";
-            if(p.modulation==fast::ModulationFamily::fsk)
-                detail+="\n"+resolved_preset(p.channel,reference_snr).note;
+            detail+="\n"+resolved_preset(p.channel,reference_snr).note;
             detail+="\nAuto uses the entered SNR. Match waveform settings at both ends.";
             detail+="\nEstimated rate is not measured throughput or receiver qualification. Actual reliability requires link testing.";
         }
@@ -1056,7 +1055,8 @@ struct Controller::Impl {
                 "OFDM · "+std::to_string(p.constellation)+"-QAM · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · "+
                     number(1000.*p.ofdm_receiver_memory_samples/p.sample_rate)+" ms equalizer memory · "+
                     number(1000.*p.ofdm_fft_size/p.sample_rate)+" ms blocks":
-                "Single carrier · "+number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<1000?2:0)+
+                "Single carrier · "+std::to_string(p.constellation)+"-QAM · "+
+                    number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<1000?2:0)+
                     " symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
             f(F::fast_detail).text+=" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "+
                 (f(F::fast_encryption).selected=="private"?"Serpent + AES-CBC + HMAC":

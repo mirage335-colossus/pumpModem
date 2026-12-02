@@ -253,15 +253,14 @@ void transfer(const Options& option, Reception test) {
     const auto declaration = channel_assumptions(effects);
     auto profile = fixture_profile(option.short_profile, option.depth);
     if (uniform_diffuse(option.paths)) {
-        // The receiver uses the ordinary Auto selection at the declared SNR,
-        // even when the simulated channel has a lower SNR.
-        const auto preset = resolve_snr_preset(channel_profile, expected_snr, declaration);
-        require(preset.profile.acoustic_ofdm && preset.profile.constellation == 4 &&
-                preset.profile.ofdm_fft_size == Schedule::samples_per_tile &&
-                preset.profile.ofdm_receiver_memory_samples == Schedule::delay_support &&
-                preset.expected_snr_db == expected_snr,
-            "Auto changed the moving 4-QAM geometry or Expected SNR for the diffuse fixture");
-        profile = preset.profile;
+        // Exercise the explicit moving QAM receiver at the declared SNR,
+        // even when a Short room preset or the injected SNR differs.
+        const auto qam = spread_acoustic_ofdm_profile(channel_profile, expected_snr, declaration);
+        require(qam && qam->acoustic_ofdm && qam->constellation == 4 &&
+                qam->ofdm_fft_size == Schedule::samples_per_tile &&
+                qam->ofdm_receiver_memory_samples == Schedule::delay_support,
+            "The moving 4-QAM geometry is unavailable at the declared SNR for the diffuse fixture");
+        profile = *qam;
         if (option.depth) profile.interleave_depth = *option.depth;
     }
     validate_fast_expected_snr(profile, expected_snr, declaration);
@@ -380,9 +379,17 @@ void transfer(const Options& option, Reception test) {
     WaveformSettings receiving{test == Reception::wrong_key ? fast_test::sequence_key(10) : *key,
         std::nullopt, capture_clock};
     StreamDecoder decoder(profile, receiving.key, source_quota, SourceEncoding::xz);
+    Receiver* receiver_for_diagnostics = nullptr;
+    bool saw_preamble_before_lock = false;
+    std::size_t preamble_points = 0;
     Receiver receiver(profile, [&](std::span<const float> soft, bool feedback) {
         return decoder.push_interval(soft, feedback);
-    }, {}, {}, {}, declaration, {}, ReceiverInputModel::unknown, receiving);
+    }, [&](std::complex<float> point) {
+        ++preamble_points;
+        if(receiver_for_diagnostics&&!receiver_for_diagnostics->progress().acquired)
+            saw_preamble_before_lock = true;
+    }, {}, {}, declaration, {}, ReceiverInputModel::unknown, receiving);
+    receiver_for_diagnostics = &receiver;
     const auto capture_start = static_cast<double>(epoch) + .25 - static_cast<double>(lead_samples) / rate +
         (test == Reception::wrong_epoch ? 10. : 0.);
     std::array<float, 1531> pcm{};
@@ -456,6 +463,8 @@ void transfer(const Options& option, Reception test) {
     if (test == Reception::busy_quiet) require(busy_samples == rate / 4, "missing in-band activity control");
 
     if (test == Reception::complete) {
+        require(preamble_points>0&&saw_preamble_before_lock,
+            "moving OFDM did not expose received preamble constellation points before lock");
         require(progress.acquired && progress.intervals == estimate.intervals,
             "moving OFDM did not process all the expected coding intervals");
         require(progress.physical_complete && completion &&

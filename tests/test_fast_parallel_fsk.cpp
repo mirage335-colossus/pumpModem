@@ -130,8 +130,8 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
     require(report.quiet_start_sample && *report.quiet_start_sample + six_seconds <= capture.pcm.size() &&
         report.source_samples == waveform.size() + preroll_samples,
         "parallel FSK fixture did not render the entire modeled channel tail and six quiet seconds");
-    require(report.cn0_db_hz &&
-        std::abs(*report.cn0_db_hz - 10. * std::log10(reference_bandwidth) - expected_snr) < 1e-9,
+    require(!effects.noise_dbm_hz || (report.cn0_db_hz &&
+        std::abs(*report.cn0_db_hz - 10. * std::log10(reference_bandwidth) - expected_snr) < 1e-9),
         "parallel FSK fixture used the wrong reference-band SNR");
     capture.quiet_start = *report.quiet_start_sample;
     capture.clock_ppm = report.sample_clock_error_ppm;
@@ -141,7 +141,10 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
     return capture;
 }
 
-enum class Case { complete, omitted_terminal, busy_lane, quiet_retry, busy_until_timeout, early_eof, continued };
+enum class Case {
+    complete, omitted_terminal, busy_lane, quiet_retry, busy_until_timeout, early_eof, continued,
+    foreign_signal, late_foreign_signal
+};
 
 std::string_view case_name(Case test) {
     switch (test) {
@@ -152,23 +155,32 @@ std::string_view case_name(Case test) {
     case Case::busy_until_timeout: return "busy_until_timeout";
     case Case::early_eof: return "early_eof";
     case Case::continued: return "continued";
+    case Case::foreign_signal: return "foreign_signal";
+    case Case::late_foreign_signal: return "late_foreign_signal";
     }
     return {};
 }
 
-void check_receive(const Profile& profile, const ChannelAssumptions& assumptions,
+std::optional<std::uint64_t> check_receive(const Profile& profile, const ChannelAssumptions& assumptions,
     const std::optional<Crypto>& key, std::size_t expected_intervals, const ModeledCapture& capture, Case test,
     std::span<const std::uint8_t> source = plaintext, std::size_t substituted_terminal_end = 0,
     std::optional<std::uint64_t> continuation_deadline = {}) {
     const WaveformSettings receiving{key, waveform_epoch};
     StreamDecoder decoder(profile, key, 1U << 20, SourceEncoding::raw);
     std::size_t verified = 0;
+    std::size_t preamble_points = 0;
+    bool unsliced_preamble = false, saw_preamble_before_acquisition = false;
     Receiver receiver(profile, ValidatedIntervalSink([&](std::span<const float> interval, bool) {
         require(interval.size() == physical_interval_bits, "parallel FSK reported variable codec geometry");
         auto result = decoder.push_interval_with_feedback(interval);
         if (result) ++verified;
         return result;
-    }), {}, {}, {}, assumptions, {}, ReceiverInputModel::unknown, receiving);
+    }), {}, [&](std::complex<float> score) {
+        if(std::isfinite(score.real()) && std::abs(score.real())<=1.F && score.imag()==0.F) {
+            ++preamble_points;
+            unsliced_preamble |= std::abs(score.real())<1.F && score.real()!=0.F;
+        }
+    }, {}, assumptions, {}, ReceiverInputModel::unknown, receiving);
 
     require(receiver.input_sample_rate() == bank::audio_rate &&
         receiver.input_model() == ReceiverInputModel::unknown,
@@ -206,6 +218,7 @@ void check_receive(const Profile& profile, const ChannelAssumptions& assumptions
             block = std::span<const float>(mixed).first(block.size());
         }
         const auto n = receiver.consume(block);
+        saw_preamble_before_acquisition |= preamble_points>0 && !receiver.progress().acquired;
         require(n <= block.size(), "parallel FSK consumed input it never observed");
         consumed += n;
         if(continuation_deadline && !resumed_at) {
@@ -216,6 +229,8 @@ void check_receive(const Profile& profile, const ChannelAssumptions& assumptions
     }
 
     const auto progress = receiver.progress();
+    require(saw_preamble_before_acquisition && unsliced_preamble,
+        "parallel FSK did not expose unsliced tone scores during preamble acquisition");
     const auto completion = receiver.physical_completion_input_tick();
     const auto payload = decoder.snapshot();
     std::cout << "case=" << case_name(test) << " clock_ppm=" << capture.clock_ppm
@@ -272,6 +287,7 @@ void check_receive(const Profile& profile, const ChannelAssumptions& assumptions
         require(!progress.physical_complete && !completion && !result && !decoder.snapshot().physical_end,
             "parallel FSK released content without the actual end and six seconds of quiet");
     }
+    return completion;
 }
 
 void bias_tone_labels(ModeledCapture& capture, std::size_t transmit_first, std::size_t transmit_past,
@@ -287,6 +303,72 @@ void bias_tone_labels(ModeledCapture& capture, std::size_t transmit_first, std::
         for(auto i = begin; i < end; ++i)
             capture.pcm[i] += static_cast<float>(interference * std::sin(radians_per_sample * i + phase));
     }
+}
+
+void check_foreign_signal(const Profile& profile, const std::optional<Crypto>& key,
+    const TransmittedBurst& burst) {
+    const std::optional<Crypto> foreign_key = fast_test::sequence_key(19);
+    const auto foreign_burst = transmit(profile, foreign_key, 417, plaintext);
+    SimulationSettings effects;
+    effects.seed = 1781;
+    effects.baseband_ppm = 100.;
+    effects.noise_dbm_hz.reset();
+    const auto assumptions = receiver_assumptions_for_effects(profile, effects);
+    const auto first = simulate(profile, effects, burst, false);
+    const auto foreign = simulate(profile, effects, foreign_burst, false);
+
+    constexpr auto overlap = 7 * bank::audio_rate;
+    constexpr float foreign_gain = .25F;
+    const auto insert_at = first.quiet_start + bank::audio_rate / 4;
+    const auto end = insert_at + overlap;
+    const auto foreign_data = static_cast<std::size_t>(std::ceil(
+        (preroll_samples + bank::leading_samples + bank::first_data_cell * bank::cell_samples) /
+        (1. + foreign.clock_ppm * 1.e-6)));
+    require(foreign_data + overlap < foreign.quiet_start - bank::terminal_cells * bank::cell_samples,
+        "parallel FSK foreign excerpt must end before its terminal");
+
+    // Render signal and noise separately to give the foreign excerpt identical
+    // noise samples in its standalone lock control and during the first tail.
+    const auto signal_power = .5 * profile.amplitude * profile.amplitude;
+    const auto noise_power = signal_power * (.5 * bank::audio_rate / reference_bandwidth) *
+        std::pow(10., -expected_snr / 10.);
+    std::mt19937_64 ambient(982435);
+    std::normal_distribution<float> noise(0.F, std::sqrt(noise_power));
+    auto mixed = first;
+    mixed.pcm.assign(std::max({first.pcm.size(), foreign.pcm.size(), end}), 0.F);
+    std::ranges::generate(mixed.pcm, [&] { return noise(ambient); });
+    auto solo = mixed;
+    solo.quiet_start = foreign.quiet_start;
+    for (std::size_t i = 0; i < foreign.pcm.size(); ++i)
+        solo.pcm[i] += foreign_gain * foreign.pcm[i];
+    for (std::size_t i = 0; i < overlap; ++i)
+        solo.pcm[foreign_data + i] = mixed.pcm[insert_at + i] + foreign_gain * foreign.pcm[foreign_data + i];
+    check_receive(profile, assumptions, foreign_key, foreign_burst.intervals, solo, Case::complete);
+
+    for (std::size_t i = 0; i < first.pcm.size(); ++i)
+        mixed.pcm[i] += first.pcm[i];
+    mixed.pcm.resize(end);
+    const auto clear_tick = check_receive(profile, assumptions, key, burst.intervals, mixed, Case::complete).value();
+
+    // Start B 3 ms before the end of the preceding disjoint aperture. Its
+    // Hann taper leaves that aperture clear. The final overlapping aperture
+    // sees 19 ms of B and must block the first six-second decision.
+    {
+        constexpr auto late_samples = bank::observation_samples / 2 + 3 * bank::audio_rate / 1000;
+        constexpr float late_gain = .49F;
+        auto late = mixed;
+        late.pcm.resize(clear_tick);
+        for (std::size_t i = 0; i < late_samples; ++i)
+            late.pcm[clear_tick - late_samples + i] += late_gain * foreign.pcm[foreign_data + i];
+        check_receive(profile, assumptions, key, burst.intervals, late, Case::late_foreign_signal);
+    }
+
+    for (std::size_t i = 0; i < overlap; ++i)
+        mixed.pcm[insert_at + i] += foreign_gain * foreign.pcm[foreign_data + i];
+    require(std::ranges::equal(std::span(mixed.pcm).subspan(insert_at, overlap),
+        std::span(solo.pcm).subspan(foreign_data, overlap)),
+        "parallel FSK foreign controls used different samples in the overlap");
+    check_receive(profile, assumptions, key, burst.intervals, mixed, Case::foreign_signal);
 }
 
 void scenarios() {
@@ -310,6 +392,7 @@ void scenarios() {
 
     const auto burst = transmit(profile, key, *effects.seed, plaintext);
     require(burst.intervals == 2, "parallel FSK private fox must occupy two fixed native intervals");
+    check_foreign_signal(profile, key, burst);
     const auto complete = simulate(profile, effects, burst, false);
     require(complete.clock_ppm > 0., "parallel FSK wide-spread fixture lost its positive clock draw");
     check_receive(profile, assumptions, key, burst.intervals, complete, Case::complete);
@@ -391,10 +474,16 @@ void scenarios() {
     bias_tone_labels(colored_terminal, terminal_begin, terminal_begin + terminal_samples, .075);
     check_receive(profile, mild, key, burst.intervals, colored_terminal, Case::complete);
     check_receive(profile, mild, key, burst.intervals, colored_terminal, Case::busy_lane);
+    // The same held terminal must work when the wider nonce aperture is
+    // unavailable. The declared envelope and the injected effects differ here.
+    check_receive(profile, assumptions, key, burst.intervals, colored_terminal, Case::complete);
+    check_receive(profile, assumptions, key, burst.intervals, colored_terminal, Case::busy_lane);
 
     auto colored_false_terminal = simulate(profile, effects, longer, false);
     bias_tone_labels(colored_false_terminal, terminal_begin, terminal_begin + terminal_samples, .075);
     check_receive(profile, mild, key, burst.intervals, colored_false_terminal, Case::continued,
+        {}, colored_terminal.quiet_start);
+    check_receive(profile, assumptions, key, burst.intervals, colored_false_terminal, Case::continued,
         {}, colored_terminal.quiet_start);
 
     effects.seed = 417;

@@ -755,12 +755,21 @@ Loopback plots show the captured input, including the physical audio path, rathe
 than the generated playback waveform. Input I/Q and equalized constellation
 points remain receiver observations and can lag while receiver work is pending.
 
-Before the first received payload symbols, the constellation panel shows
-**RX input I/Q**, labeled **Unsynchronized**. These are up to 512 actual
+Before the receiver has an OFDM preamble candidate, the constellation panel
+can show **RX input I/Q**, labeled **Unsynchronized**. These are up to 512 actual
 matched-filter observations on a free-running display clock, with the current
 automatic amplitude scale shown in the caption. Noise and unrecognized signals
 also produce points; this view does not indicate symbol lock or successful
 reception. It helps distinguish a blank capture from audio that has not acquired.
+When the OFDM receiver can equalize a preamble candidate, the panel shows
+those received points as **Preamble candidate constellation** with **no lock yet**
+while independent marker verification is pending. Candidate points can appear
+even when that verification fails.
+
+The 125 Hz binary FSK receiver displays **FSK preamble tone evidence**
+from its opening fit and held cells. The horizontal position records
+normalized high-versus-low tone contrast. DATA later appears as discrete
+tone decisions.
 
 Once payload symbols arrive, the panel switches to **RX equalized constellation**:
 up to 512 actual equalized I/Q values before symbol slicing. TX points are the

@@ -105,7 +105,8 @@ public:
     // The caller supplies the capture clock of the newest sample using the
     // same WaveformSettings as every Fast PHY. The scan advances only forward.
     // A held candidate is observed for the fixed remainder of its preamble.
-    std::optional<MovingOfdmLock> advance(MovingOfdmCapture capture) {
+    template<class Observe>
+    std::optional<MovingOfdmLock> advance(MovingOfdmCapture capture, Observe&& observe) {
         for(;;) {
             if(candidate_) {
                 const auto origin = candidate_->ordinal;
@@ -113,7 +114,7 @@ public:
                 const auto ready = candidate_->sample + (last_anchor + 2) * n + search_size + StaticRoomConditioner::halo/2;
                 if(capture.end() < ready) return {};
                 const auto resume=candidate_->sample+(MovingOfdmSchedule::bootstrap_tiles+2)*n;
-                auto lock = confirm(capture, origin);
+                auto lock = confirm(capture, origin, observe);
                 candidate_.reset();
                 if(lock) {
                     history_.clear();
@@ -533,7 +534,9 @@ private:
         return true;
     }
 
-    std::optional<MovingOfdmLock> confirm(MovingOfdmCapture capture, std::uint64_t origin) {
+    template<class Observe>
+    std::optional<MovingOfdmLock> confirm(MovingOfdmCapture capture, std::uint64_t origin,
+                                          Observe& observe) {
         constexpr std::size_t sparse_path_limit=4;
         constexpr double sparse_path_floor=.025;
         auto initial=fit_opening(capture,origin,sparse_path_limit,sparse_path_floor);
@@ -541,7 +544,7 @@ private:
         initial->raw_noise_variance=initial->real_noise_variance=noise_floor(capture,initial->clock,origin);
         auto diffuse=*initial;
         refine_clock(capture,diffuse,origin);
-        if(confirm_address(capture,diffuse,origin))return diffuse;
+        if(confirm_address(capture,diffuse,origin,observe))return diffuse;
         // A four-path fit can miss a densely scattered channel. A final
         // retry admits weaker path candidates from the same opening
         // observation. The independent marker thresholds stay fixed.
@@ -555,14 +558,16 @@ private:
                 tested=dense->path_count;
                 dense->raw_noise_variance=dense->real_noise_variance=noise_floor(capture,dense->clock,origin);
                 refine_clock(capture,*dense,origin);
-                if(confirm_address(capture,*dense,origin))return dense;
+                if(confirm_address(capture,*dense,origin,observe))return dense;
             }
         }
-        if(fit_stationary(capture,*initial,origin)&&confirm_address(capture,*initial,origin))return initial;
+        if(fit_stationary(capture,*initial,origin)&&confirm_address(capture,*initial,origin,observe))return initial;
         return {};
     }
 
-    bool confirm_address(MovingOfdmCapture capture,MovingOfdmLock& lock,std::uint64_t origin) {
+    template<class Observe>
+    bool confirm_address(MovingOfdmCapture capture,MovingOfdmLock& lock,std::uint64_t origin,
+                         Observe& observe) {
         Equalizer::Output output;
         // Hold three independent markers out of every fitted observation.
         // Require two across distinct fades; one deep fade can erase a bank.
@@ -578,6 +583,8 @@ private:
             unsigned errors = 0;
             for(std::size_t i = 0; i < 128; ++i) {
                 const auto k=first_bin+i*(schedule_.last_bin()-first_bin)/127;
+                // Publish measured held points even if this candidate fails.
+                observe(tile[k]);
                 std::array<double, 2> soft{};
                 const auto recovered = square_qam_soft_demodulate(4, tile[k], soft);
                 const auto expected = lock.waveform.label(Domain::opening, origin+bank.relative, k, 2);
