@@ -310,7 +310,7 @@ void run(const Options& option,bool encrypted,TerminalControl control=TerminalCo
     std::optional<Receiver> omitted_receiver;
     std::uint64_t omitted_quiet_samples=0;
     if(active) {
-        check(quiet>=6ULL*p.sample_rate&&closing_end>transmitted_data&&eof_cutoff<waveform_end,
+        check(quiet>=p.sample_rate/2&&closing_end>transmitted_data&&eof_cutoff<waveform_end,
             "Active FSK fixture lacks a closing pilot followed by a physical terminal");
         eof_receiver.emplace(p,ValidatedIntervalSink([&](std::span<const float> soft,bool request) {
             return eof_decoder.push_interval(soft,request);
@@ -541,26 +541,21 @@ void run(const Options& option,bool encrypted,TerminalControl control=TerminalCo
         const auto without_marker=omitted_decoder->snapshot();
         omitted_receiver->finish();
         omitted_decoder->finish(false);
-        check(omitted_quiet_samples>=6ULL*p.sample_rate&&omitted_receiver->progress().acquired&&
+        check(omitted_quiet_samples>=p.sample_rate/2&&omitted_receiver->progress().acquired&&
               without_marker.intervals==intervals&&without_marker.checksum_groups==intervals&&
               without_marker.ldpc_failed_frames==0&&!omitted_receiver->progress().physical_complete&&
               !omitted_receiver->physical_completion_input_tick()&&!omitted_decoder->result(),
-              "Verified FSK DATA and sustained physical quiet completed without a positive terminal");
+              "Verified FSK DATA completed before the missing-terminal timeout");
         std::cout<<"active_fsk_omitted_marker_control verified_intervals="<<without_marker.intervals
             <<" quiet_samples="<<omitted_quiet_samples<<" physical_complete=0 source_visible=0\n";
     }
 
-    if(busy_quiet) {
-        decoder.finish(false);
-        check(busy_samples==p.sample_rate/4&&receiver.progress().acquired&&
-              !receiver.progress().physical_complete&&!completion&&
-              timing_progress.longest_ledger_ticks<6ULL*p.sample_rate&&!decoder.result(),
-              "Independent legal activity in the quiet window gained physical completion");
-        return;
-    }
+    if(busy_quiet)
+        check(busy_samples==p.sample_rate/4&&completion&&*completion<busy_start,
+              "Verified terminal did not complete ahead of later legal tones");
     if(overlap_terminal) {
         check(pulse_samples>p.sample_rate/10&&receiver.progress().acquired&&
-              !receiver.progress().physical_complete&&timing_progress.longest_ledger_ticks==0&&
+              !receiver.progress().physical_complete&&timing_progress.active_terminal_margin==0.&&
               !receiver.physical_completion_input_tick()&&!decoder.result(),
               "Competing legal tones during the moving FSK terminal gained physical completion");
         std::cout<<"active_fsk_overlap_marker_control verified_intervals="<<stream_snapshot.intervals
@@ -570,11 +565,12 @@ void run(const Options& option,bool encrypted,TerminalControl control=TerminalCo
 
     check(receiver.progress().acquired&&receiver.progress().physical_complete,
           "Native FSK detector did not complete after SimulationChannel quiet");
-    const auto minimum_quiet=std::uint64_t{6}*p.sample_rate;
+    const auto earliest_marker=observed_end(transmitted-fsk::symbol_samples_ceil(p.sample_rate));
+    const auto latest_marker=waveform_end+p.sample_rate/2;
     check(completion&&completion==receiver.physical_completion_input_tick()&&
-          *completion>=scored_tail_start+minimum_quiet&&timing_progress.longest_ledger_ticks>=minimum_quiet&&
+          *completion>=earliest_marker&&*completion<=latest_marker&&timing_progress.active_terminal_margin>4.&&
           *completion<=receiver_observed&&receiver_observed<=samples,
-          "FSK must score six seconds of observed post-DATA absence before finish");
+          "FSK completion must be supported by its verified native marker samples");
     decoder.finish(receiver.progress().physical_complete);
     const auto decoded=decoder.result();
     const auto snapshot=decoder.snapshot();
@@ -593,7 +589,7 @@ void run(const Options& option,bool encrypted,TerminalControl control=TerminalCo
         <<" encrypted="<<encrypted<<" intervals="<<snapshot.intervals
         <<" plaintext_bytes="<<decoded->bytes().size()<<" authenticated="<<snapshot.authenticated
         <<" physical_complete="<<receiver.progress().physical_complete
-        <<" quiet_samples="<<*completion-scored_tail_start
+        <<" quiet_samples="<<(static_cast<std::int64_t>(*completion)-static_cast<std::int64_t>(scored_tail_start))
         <<" appended_quiet_samples="<<(quiet_start?samples-*quiet_start:0)<<" total_samples="<<samples
         <<" delay_ms="<<settings.delay_ms<<" doppler_hz="<<settings.doppler_hz
         <<" actual_clock_ppm="<<report.sample_clock_error_ppm;

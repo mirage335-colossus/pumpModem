@@ -304,22 +304,37 @@ I calculated these by matching the soft information available per bit for ideal 
 
 ## Transmission Quiet Gaps
 
+### Operating completion policy
+
+Fast ends reception immediately when the native receiver verifies the
+termination marker. If the marker is missed, completion requires
+45 seconds of continuous observed loss of physical lock or a rolling
+90-second window spent predominantly unlocked after a loss episode.
+Plausible physical activity interrupts the 45-second run even when its
+key or nonce is unknown. Brief confirmed lock counts toward the rolling
+window without resetting it. A mostly locked 45-second span clears prior
+loss observations. These are operating time limits.
+Source integrity and authentication still govern delivery. EOF, transport
+gaps, cancellation and local resource limits supply no additional
+observation. [Fast operating policy](../docs/fast-mode.md#integrity-physical-completion-and-bounded-storage).
+
 ### Statistical end-of-transmission evidence
 
-The trailing observation measures whether the receiver can establish or
-maintain a lock that predicts held-out symbols with sufficiently low
-inter-symbol interference. Use a common 95% confidence rule across Fast
-constellations, symbol rates, carrier arrangements and spread settings.
-Each receiver can use its own native observation model to measure the same
-statistical quantity. Ambient audio can be present during this observation.
+The research target is a common 95% confidence rule for whether the
+receiver can establish or maintain a lock. Held-out symbol predictions
+with low inter-symbol interference can measure the score. Different
+constellations, rates and carrier arrangements can supply native evidence
+to the same statistical rule. Ambient audio can be present during this
+observation. The operating time limits above have no universal confidence
+calibration.
 
 The receiver needs a stated boundary for a lockable continuation. Evidence
 from the servo must come from held samples outside the fit, cover the
 admitted continuation hypotheses, and account for repeated looks and
 restarts. Any physically lockable signal within the receiver's configured
 observation range interrupts provisional completion, regardless of its key
-or nonce. An addressed marker miss alone cannot establish absence. Require
-actual receiver observations after the terminal.
+or nonce. An addressed marker miss alone cannot establish absence. This
+research requires actual held receive observations.
 Incomplete samples, exhausted search and unobservable cases leave completion
 pending. A fully faded continuation and background can have identical
 observations, so the confidence claim covers the stated lockability boundary.

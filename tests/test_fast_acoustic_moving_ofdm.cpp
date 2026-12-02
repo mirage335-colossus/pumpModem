@@ -42,10 +42,10 @@ constexpr double doppler_hz = 10.;
 
 enum class Paths { direct, two, four, weak, late, room, eight, sixteen };
 enum class Reception { complete, no_terminal, early_eof, busy_quiet, wrong_key, wrong_epoch,
-    continued, single_terminal_bank, guards };
+    continued, single_terminal_bank, timeout, foreign, occupied_noise, guards };
 constexpr std::array path_names{"direct", "two", "four", "weak", "late", "room", "eight", "sixteen"};
 constexpr std::array reception_names{"complete", "no-terminal", "early-eof", "busy-quiet",
-    "wrong-key", "wrong-epoch", "continued", "single-terminal-bank", "guards"};
+    "wrong-key", "wrong-epoch", "continued", "single-terminal-bank", "timeout", "foreign", "occupied-noise", "guards"};
 
 struct Options {
     bool short_profile = true;
@@ -103,8 +103,6 @@ Options options(int argc, char** argv) {
         }
     }
     require(result.short_profile || !result.depth, "the depth override applies only to acoustic Short");
-    require(result.reception != Reception::continued || !result.random_nonce,
-        "the continuity fixture needs a fixed waveform nonce for its two matching streams");
     return result;
 }
 
@@ -290,20 +288,12 @@ void transfer(const Options& option, Reception test) {
         sending.nonce.emplace();
         for (auto& byte : *sending.nonce) byte = static_cast<std::uint8_t>(fixture_random());
     }
-    std::optional<StreamEncoder> ended_encoder;
-    std::optional<Transmitter> ended_transmitter;
-    TransmitEstimate ended_estimate;
-    std::uint64_t ended_samples = 0;
+    std::uint64_t interruption_start = 0;
+    std::size_t initial_intervals = 0;
     if (test == Reception::continued) {
-        // Overlay a complete, normally addressed transmission up to its
-        // terminal. Resume the longer stream at its existing public ordinal.
-        // Two passes stay streaming even with the optional large local source.
-        ended_estimate = estimate_transmission(profile, true, source.encoded.size());
-        ended_samples = transmission_samples(profile, ended_estimate.intervals);
-        ended_encoder.emplace(testing::deterministic_encoder(profile, key, byte_source(std::move(source.encoded)),
-            option.seed, SourceEncoding::xz));
-        ended_transmitter.emplace(profile, [&](std::span<std::uint8_t> out) { return ended_encoder->next_interval(out); },
-            SymbolObserver{}, sending);
+        initial_intervals = estimate_transmission(profile, true, source.encoded.size()).intervals;
+        interruption_start = transmission_samples(profile, initial_intervals) -
+            Schedule::terminal_tiles * Schedule::samples_per_tile;
         const auto extend = std::max<std::size_t>(1536, 2 * capacity_source_bytes_per_cycle(profile, true));
         auto longer = original;
         longer.resize(original.size() + extend);
@@ -317,11 +307,12 @@ void transfer(const Options& option, Reception test) {
         "moving OFDM estimate disagrees with its complete wire geometry");
     const auto terminal_samples = Schedule::terminal_tiles * Schedule::samples_per_tile;
     const bool cut_terminal = test == Reception::no_terminal || test == Reception::continued ||
-        test == Reception::single_terminal_bank;
+        test == Reception::single_terminal_bank || test == Reception::early_eof ||
+        test == Reception::busy_quiet || test == Reception::timeout;
     const auto keep_terminal = test == Reception::single_terminal_bank ?
         Schedule::terminal_bank_tiles * Schedule::samples_per_tile : 0;
     const auto receive_samples = cut_terminal ? waveform_samples - terminal_samples + keep_terminal : waveform_samples;
-    if (ended_transmitter) require(receive_samples > ended_samples + terminal_samples,
+    if (interruption_start) require(receive_samples > interruption_start + rate / 2,
         "continuation fixture has no later fully addressed DATA region");
     auto encoder = testing::deterministic_encoder(profile, key, byte_source(std::move(source.encoded)),
         option.seed, SourceEncoding::xz);
@@ -357,10 +348,11 @@ void transfer(const Options& option, Reception test) {
         const auto available = std::min<std::uint64_t>(out.size(), receive_samples - emitted);
         if (available) {
             const auto count = transmitter.read_analytic(out.first(available));
-            if (emitted < ended_samples) {
-                const auto overlay = std::min<std::uint64_t>(count, ended_samples - emitted);
-                require(ended_transmitter->read_analytic(out.first(overlay)) == overlay,
-                    "continuation fixture could not render the initial terminal");
+            if (interruption_start && emitted + count > interruption_start &&
+                emitted < interruption_start + rate / 2) {
+                const auto from = std::max(emitted, interruption_start) - emitted;
+                const auto to = std::min(emitted + count, interruption_start + rate / 2) - emitted;
+                std::fill(out.begin() + from, out.begin() + to, std::complex<float>{});
             }
             apply_path(out.first(count));
             emitted += count;
@@ -374,6 +366,8 @@ void transfer(const Options& option, Reception test) {
         }
         return count;
     });
+    if (test != Reception::complete)
+        simulation.reserve_quiet_observation((test == Reception::timeout ? 47 : 3) * rate);
 
     auto capture_clock = std::make_shared<std::atomic<double>>();
     WaveformSettings receiving{test == Reception::wrong_key ? fast_test::sequence_key(10) : *key,
@@ -384,7 +378,7 @@ void transfer(const Options& option, Reception test) {
     std::size_t preamble_points = 0;
     Receiver receiver(profile, [&](std::span<const float> soft, bool feedback) {
         return decoder.push_interval(soft, feedback);
-    }, [&](std::complex<float> point) {
+    }, [&](std::complex<float>) {
         ++preamble_points;
         if(receiver_for_diagnostics&&!receiver_for_diagnostics->progress().acquired)
             saw_preamble_before_lock = true;
@@ -456,20 +450,28 @@ void transfer(const Options& option, Reception test) {
         << " quiet_start=" << channel.quiet_start_sample.value_or(0) << " received=" << received
         << " cpu_wall_s=" << elapsed << " status=" << status.status << std::endl;
 
-    require(!lead && !tail && emitted == receive_samples && channel.quiet_start_sample,
+    require(!lead && !tail && emitted == receive_samples,
         "fixture did not render the required waveform and channel delay tail");
-    require(known_quiet >= (test == Reception::early_eof ? 2 : 6) * rate,
-        "fixture did not offer the intended independent quiet samples");
+    if (test != Reception::complete && test != Reception::timeout)
+        require(known_quiet >= rate / 2, "fixture did not offer post-waveform input");
     if (test == Reception::busy_quiet) require(busy_samples == rate / 4, "missing in-band activity control");
 
-    if (test == Reception::complete) {
+    if (test == Reception::complete || test == Reception::timeout) {
         require(preamble_points>0&&saw_preamble_before_lock,
             "moving OFDM did not expose received preamble constellation points before lock");
         require(progress.acquired && progress.intervals == estimate.intervals,
             "moving OFDM did not process all the expected coding intervals");
-        require(progress.physical_complete && completion &&
-            *completion >= *channel.quiet_start_sample + 6 * rate && *completion <= received,
-            "moving OFDM completed without six seconds of measured physical quiet, or never completed");
+        require(progress.physical_complete && completion && *completion <= received,
+            "moving OFDM did not produce an observed completion tick");
+        if (test == Reception::complete) {
+            require(*completion >= lead_samples + waveform_samples - terminal_samples - rate / 10 &&
+                *completion <= lead_samples + waveform_samples + rate,
+                "verified moving OFDM marker did not complete within DSP lookahead");
+        } else {
+            require(channel.quiet_start_sample&&*completion >= *channel.quiet_start_sample + 44 * rate &&
+                *completion <= *channel.quiet_start_sample + 46 * rate,
+                "missing moving OFDM marker did not complete near 45 seconds of observed unlock");
+        }
         require(exact && status.encrypted && status.authenticated && result->authenticated(),
             "moving OFDM did not recover the exact authenticated private payload");
         require(result->is_attachment() == !option.short_profile &&
@@ -481,8 +483,123 @@ void transfer(const Options& option, Reception test) {
         const bool wrong_address = test == Reception::wrong_key || test == Reception::wrong_epoch;
         require(progress.acquired != wrong_address, "negative case failed to exercise the expected acquisition decision");
         if (!wrong_address) require(progress.intervals > 0, "negative case did not reach the DATA stage");
-        if (test == Reception::continued) require(progress.intervals > ended_estimate.intervals,
-            "stale terminal masked the later addressed DATA");
+        if (test == Reception::continued) require(progress.intervals > initial_intervals,
+            "loss of lock masked later addressed DATA");
+    }
+}
+
+void unaddressed_grid(bool moving,bool modulated) {
+    constexpr auto rate=Schedule::audio_rate;
+    const auto p=moving?fixture_profile(true,{}):resolve_snr_preset(Channel::acoustic_short,22.).profile;
+    require(p.constellation==4&&p.acoustic_ofdm&&Schedule::matches(p)==moving,
+        "unaddressed-grid fixture no longer uses its 4-QAM geometry");
+    const auto first_key=fast_test::sequence_key(9);
+    const auto second_key=fast_test::sequence_key(10);
+    const WaveformSettings first_waveform{first_key,319834,{},detail::WireNonce{1,2,3,4,5}};
+    const WaveformSettings second_waveform{second_key,319840,{},detail::WireNonce{6,7,8,9,10}};
+    const auto first_intervals=cycle_intervals(p);
+    auto remaining=first_intervals;
+    std::mt19937 random(312419);
+    const auto next_bits=[&](std::span<std::uint8_t> bits) {
+        for(auto& bit:bits)bit=random()&1;
+    };
+    Transmitter first(p,[&](std::span<std::uint8_t> bits) {
+        if (!remaining) return false;
+        --remaining;
+        next_bits(bits);
+        return true;
+    },{},first_waveform);
+    std::array<Bytes,2> independent_bits;
+    std::size_t stored_intervals=0;
+    Transmitter second(p,[&](std::span<std::uint8_t> bits) {
+        next_bits(bits);
+        if(stored_intervals<independent_bits.size())
+            independent_bits[stored_intervals++].assign(bits.begin(),bits.end());
+        return true;
+    },{},second_waveform);
+    const auto terminal=moving?Schedule::terminal_tiles*p.ofdm_fft_size:p.ofdm_fft_size;
+    auto first_samples=transmission_samples(p,first_intervals)-terminal;
+    std::uint64_t gap=p.ofdm_fft_size*3+p.ofdm_fft_size/5;
+    auto second_samples=108*rate;
+    auto effects=fixture_effects(p.channel,417,22.);
+    if(!moving)effects.delay_ms=effects.doppler_hz=0.;
+    auto bounds=channel_assumptions(effects);
+    std::normal_distribution<float> gaussian(0.F,.10F);
+    std::complex<float> previous_noise{},highpass{},band_limited{};
+    const auto highpass_decay=static_cast<float>(std::exp(-2*std::numbers::pi*p.ofdm_low_hz/rate));
+    const auto lowpass_alpha=static_cast<float>(1-std::exp(-2*std::numbers::pi*p.ofdm_high_hz/rate));
+    SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> out) {
+        if(first_samples) {
+            const auto count=first.read_analytic(out.first(std::min<std::uint64_t>(first_samples,out.size())));
+            first_samples-=count;
+            return count;
+        }
+        if(gap) {
+            const auto count=std::min<std::uint64_t>(gap,out.size());
+            std::fill_n(out.begin(),count,std::complex<float>{});
+            gap-=count;
+            return static_cast<std::size_t>(count);
+        }
+        const auto capacity=std::min<std::uint64_t>(second_samples,out.size());
+        auto count=static_cast<std::size_t>(capacity);
+        if(modulated) count=second.read_analytic(out.first(count));
+        else for(auto& sample:out.first(count)) {
+            const std::complex<float> white{gaussian(random),gaussian(random)};
+            highpass=highpass_decay*(highpass+white-previous_noise);
+            previous_noise=white;
+            band_limited+=lowpass_alpha*(highpass-band_limited);
+            sample=band_limited;
+        }
+        second_samples-=count;
+        return count;
+    });
+    auto receiving=first_waveform;
+    receiving.nonce.reset();
+    std::size_t intervals=0;
+    Receiver receiver(p,[&](std::span<const float>,bool)->std::optional<ValidatedCapacityCycle> {
+        ++intervals;
+        return {};
+    },{},{},{},bounds,{},ReceiverInputModel::unknown,receiving);
+    std::unique_ptr<Receiver> addressed;
+    std::size_t addressed_intervals=0,addressed_errors=0;
+    if(modulated) {
+        auto independent_waveform=second_waveform;
+        independent_waveform.nonce.reset();
+        addressed=std::make_unique<Receiver>(p,[&](std::span<const float> soft,bool)->std::optional<ValidatedCapacityCycle> {
+            if(addressed_intervals<independent_bits.size()) {
+                const auto& expected=independent_bits[addressed_intervals];
+                require(expected.size()==soft.size(),"independent OFDM control decoded an unsupported interval");
+                for(std::size_t i=0;i<soft.size();++i)
+                    addressed_errors+=soft[i]==0.F||(soft[i]>0.F)!=bool(expected[i]);
+            }
+            ++addressed_intervals;
+            return {};
+        },SymbolObserver{},SymbolObserver{},std::stop_token{},bounds,std::nullopt,
+            ReceiverInputModel::unknown,std::move(independent_waveform));
+    }
+    std::array<float,1531> pcm{};
+    while(const auto count=channel.read(pcm)) {
+        const auto observed=std::span(pcm).first(count);
+        if(addressed&&addressed_intervals<independent_bits.size())addressed->push(observed);
+        receiver.push(observed);
+        if(receiver.progress().physical_complete)break;
+    }
+    const auto tick=receiver.physical_completion_input_tick();
+    std::cout<<"unaddressed OFDM moving="<<moving<<" modulated="<<modulated<<" acquired="<<receiver.progress().acquired
+        <<" intervals="<<intervals<<" remaining_foreign_samples="<<second_samples
+        <<" terminal_tick="<<tick.value_or(0)<<" addressed_intervals="<<addressed_intervals
+        <<" addressed_bit_errors="<<addressed_errors<<'\n';
+    require(receiver.progress().acquired&&intervals==first_intervals,
+        "different-key waveform changed first transfer DATA evidence");
+    if(modulated) {
+        require(addressed->progress().acquired&&addressed_intervals>=independent_bits.size()&&
+            addressed_errors*20<independent_bits.size()*physical_interval_bits,
+            "independent receiver did not recover the different-key OFDM signal from identical PCM");
+        require(!second_samples&&!receiver.progress().physical_complete,
+            "a live different-key OFDM waveform failed to hold physical lock beyond 90 seconds");
+    } else {
+        require(tick&&second_samples>15*rate&&second_samples<20*rate,
+            "filter-shaped noise did not complete near 90 seconds of uncertain lock");
     }
 }
 
@@ -490,7 +607,11 @@ void transfer(const Options& option, Reception test) {
 
 int main(int argc, char** argv) try {
     const auto option = options(argc, argv);
-    if (option.reception == Reception::guards) {
+    if (option.reception == Reception::foreign) {
+        unaddressed_grid(false,true);
+    } else if (option.reception == Reception::occupied_noise) {
+        unaddressed_grid(option.paths!=Paths::direct,false);
+    } else if (option.reception == Reception::guards) {
         for (const auto test : {Reception::complete, Reception::no_terminal, Reception::early_eof,
                  Reception::busy_quiet, Reception::wrong_key, Reception::wrong_epoch}) transfer(option, test);
     } else transfer(option, option.reception);

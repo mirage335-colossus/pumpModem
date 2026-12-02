@@ -43,8 +43,9 @@ Acoustic 2-FSK and 4-FSK use uninterrupted active training and DATA.
 Addressed timing words on either side of each group let the receiver estimate
 the response of earlier symbols and retain delayed evidence. A final timing
 word and an independently addressed sequence of legal tones identify the
-endpoint. The receiver then observes six seconds of scored quiet.
-[Current waveform](fast-mode.md#current-bounded-operating-policy).
+endpoint. A verified terminal completes reception as soon as the receiver
+sees its full support. A missed terminal uses the shared 45/90-second limits.
+[Fast physical completion](fast-mode.md#integrity-physical-completion-and-bounded-storage).
 The acoustic FSK options admit stationary delay spread shorter than
 one symbol within the exercised oscillator phase envelope. For nonzero
 diffuse Doppler, short independent tone measurements support up to 2 ms
@@ -82,9 +83,9 @@ At 31.25 symbols/s, the 28 known tones and 16 DATA tones per group give
 2,816 symbols (90.112 s) per 4-FSK interval and 5,632 symbols (180.224 s)
 per 2-FSK interval. A one-interval waveform takes 160.704 or 271.936
 seconds respectively, including training, coded nonce, closing timing word
-and 6.144 seconds of terminal tones. Releasing verified data requires six consecutive
-seconds of scored physical quiet after the terminal and its support guard.
-WAV and simulation reserve seven seconds of post-waveform samples.
+and 6.144 seconds of terminal tones. WAV and simulation reserve seven
+seconds of post-waveform samples. The receiver can verify the terminal and
+release the validated source before the reserve is consumed.
 
 Former throughput, quarantine, anchor and alarm figures below describe
 earlier rates and geometries. Current physical-completion evidence is scoped
@@ -102,7 +103,7 @@ loopback.
 
 ## Airtime and throughput across SNR settings
 
-At the clean −6 dB choice, 4-QAM runs at 918.030 baud and an interval has
+In the earlier format at the clean −6 dB choice, 4-QAM ran at 918.030 baud and an interval had
 1,024 DATA symbols. Even ignoring markers, pilots and filter support, three
 seconds of startup, those DATA symbols and six seconds of scored quiet take
 at least 10.115 seconds. Under the preceding format, a 48 kHz native seeded simulation decoded the

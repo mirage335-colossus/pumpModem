@@ -1,5 +1,6 @@
 #include "datapump/fast/modem.hpp"
 #include "fast/fsk_parallel.hpp"
+#include "fast/completion.hpp"
 
 #include <algorithm>
 #include <array>
@@ -152,6 +153,9 @@ int main() try {
     // aperture lies inside its first DATA group, where all tones match.
     std::vector<float> flat_prefix(12U*bank::audio_rate);
     const auto flat_prefix_first=emitted-flat_prefix.size();
+    const auto consume_source=[](Receiver& receiver,std::span<const float> input) {
+        return receiver.consume(input)==input.size()||receiver.progress().physical_complete;
+    };
     std::uint64_t sent=0;
     while(const auto count=tx.read(chunk)) {
         auto input=std::span(chunk).first(count);
@@ -163,8 +167,8 @@ int main() try {
             "Lost the independent source prefix before the splice");
         require(weak_tx.read(weak_input)==count,"Lost the weak source prefix before the splice");
         weaken(weak_input);
-        require(weak_rx.consume(weak_input)==count&&weak_present.consume(with_selected_noise(input))==count,
-            "Dropped a weak-continuation prefix before the splice");
+        require(weak_rx.consume(weak_input)==count,
+            "Dropped the independent weak-continuation prefix before the splice");
         if(sent+count>flat_prefix_first) {
             const auto first=std::max(sent,flat_prefix_first);
             std::ranges::copy(other_input.subspan(first-sent),flat_prefix.begin()+(first-flat_prefix_first));
@@ -174,12 +178,8 @@ int main() try {
             require(std::ranges::equal(input.first(prefix),extended_input.first(prefix)),
                 "The two sources did not share the same addressed opening and first interval");
         }
-        require(rx.consume(input)==count&&flat_other.consume(input)==count&&interrupted.consume(input)==count&&
-            background.consume(with_background(input))==count,
-            "Dropped single-group FSK source samples");
-        require(continuing.consume(input)==count&&resuming.consume(input)==count&&inconclusive.consume(input)==count&&
-            other_present.consume(input)==count,
-            "Dropped the shared prefix and its valid terminal");
+        require(consume_source(rx,input)&&consume_source(background,with_background(input)),
+            "Dropped single-group FSK source samples before the terminal");
         if(sent<lost_marker_end&&sent+count>lost_marker_start) {
             std::ranges::copy(input,partial_marker.begin());
             const auto first=std::max(sent,lost_marker_start)-sent;
@@ -188,29 +188,36 @@ int main() try {
             require(missed_marker.consume(std::span(partial_marker).first(count))==count,
                 "Capture stopped during the erased marker");
         } else {
-            require(missed_marker.consume(input)==count,"Capture stopped after the erased marker");
+            require(consume_source(missed_marker,input),"Capture stopped after the erased marker");
         }
         if(sent+count>terminal_start) {
             const auto prefix=sent<terminal_start?terminal_start-sent:0;
             std::ranges::fill(input.subspan(prefix),0.F);
         }
-        require(no_terminal.consume(input)==count,"Stopped before scoring the missing terminal");
+        require(weak_present.consume(with_selected_noise(input))==count,
+            "Dropped the weak continuation receiver's prefix and omitted terminal");
+        for(auto* observer:{&no_terminal,&flat_other,&interrupted,&continuing,&resuming,&inconclusive,&other_present})
+            require(observer->consume(input)==count,"Stopped before scoring the missing terminal");
         sent+=count;
     }
-    require(tx.finished()&&sent==emitted&&verified==10&&other_verified==1&&weak_verified==1&&rx.progress().acquired&&
-        !rx.progress().physical_complete,"Source accounting or completion before observed quiet");
+    require(tx.finished()&&sent==emitted&&verified==10&&other_verified==1&&weak_verified==1&&rx.progress().acquired,
+        "Source accounting failed");
+    const auto quiet_start=preroll+emitted;
+    const auto terminal_end=rx.physical_completion_input_tick();
+    const auto background_end=background.physical_completion_input_tick();
+    require(terminal_end&&*terminal_end<=quiet_start&&quiet_start-*terminal_end<=bank::observation_samples&&
+        background_end==terminal_end&&rx.progress().physical_complete,
+        "Single-group FSK needed input beyond verified terminal support");
     require(gap_intervals==1&&missed_marker.progress().failure.empty()&&missed_marker.progress().last_present_signal&&
         missed_marker.progress().last_present_signal->first>lost_marker_end,
         "The receiver did not reacquire DATA after a missed cadence marker");
 
-    // The short burst's terminal replaced the longer burst's same-slot
-    // timing word. The next 256 cells contain real DATA before a new marker.
+    // The continuing burst has a missing timing word in the same slot
+    // where the short transmitter sent its terminal.
     constexpr auto following_data=bank::single_data_cells*bank::cell_samples;
     constexpr auto next_marker_end=following_data+bank::single_marker_cells*bank::cell_samples;
-    const auto quiet_start=preroll+emitted;
     constexpr auto continuation_window=7U*bank::audio_rate;
-    static_assert(continuation_window>=6U*bank::audio_rate&&continuation_window<following_data,
-        "Continuing DATA must cover six seconds and end before the next marker at 16.384 seconds");
+    static_assert(continuation_window<following_data);
     for(unsigned observed=0;observed<continuation_window;) {
         const auto count=std::min(extended_chunk.size(),std::size_t{continuation_window-observed});
         auto data=std::span(extended_chunk).first(count);
@@ -222,7 +229,7 @@ int main() try {
     }
     require(extended_reads==2&&continuing.progress().acquired&&continuing.progress().intervals==1&&
         continuing.progress().failure.empty()&&!continuing.physical_completion_input_tick(),
-        "The decoy terminal did not leave an incomplete observed burst before the next marker");
+        "The missing cadence marker did not leave an incomplete observed burst before the next marker");
     continuing.finish();
     require(!continuing.progress().physical_complete&&!continuing.physical_completion_input_tick(),
         "EOF within the continued DATA completed single-group FSK");
@@ -256,13 +263,13 @@ int main() try {
     resuming.finish();
     require(!resuming.physical_completion_input_tick(),"EOF after resumed DATA credited physical completion");
     inconclusive.finish();
-    require(inconclusive.progress().failure=="Fast single-group FSK continuation confidence is inconclusive"&&
-        !inconclusive.physical_completion_input_tick(),"Partially verified continuation did not remain incomplete");
+    require(inconclusive.progress().failure.empty()&&!inconclusive.physical_completion_input_tick(),
+        "Partially verified continuation was counted as physical absence");
 
     chunk.fill(0.F);
     std::size_t quiet=0;
-    const auto linger=end_silence_samples(selected);
-    require(linger==26U*bank::audio_rate,"The transmitted tail does not cover the next full marker");
+    constexpr auto fallback_seconds=detail::completion_unlock_seconds;
+    constexpr auto linger=(detail::completion_degraded_seconds+10)*bank::audio_rate;
 
     // A separately addressed stream at the same physical timing can fail
     // the selected stream's marker check while its own receiver stays locked.
@@ -270,11 +277,11 @@ int main() try {
     std::uint64_t other_samples=0;
     while(const auto count=other_tx.read(other_chunk)) {
         const auto data=std::span(other_chunk).first(count);
-        require(other_rx.consume(data)==count,"The independent receiver stopped during native DATA");
+        require(consume_source(other_rx,data),"The independent receiver stopped during native DATA");
         auto weak_data=std::span(weak_chunk).first(count);
         require(weak_tx.read(weak_data)==count,"The weak source ended within the independent DATA");
         weaken(weak_data);
-        require(weak_rx.consume(weak_data)==count,"The weak independent receiver stopped during native DATA");
+        require(consume_source(weak_rx,weak_data),"The weak independent receiver stopped during native DATA");
         if(other_samples<linger&&other_present.progress().failure.empty()) {
             const auto offered=std::min<std::uint64_t>(count,linger-other_samples);
             (void)other_present.consume(data.first(offered));
@@ -294,7 +301,7 @@ int main() try {
             const auto offered=std::min<std::uint64_t>(count,flat_offered-other_samples);
             (void)flat_other.consume(data.first(offered));
             require(!flat_other.progress().physical_complete,
-                "Single-group FSK completed inside a constant-tone DATA group");
+                "Single-group FSK timed out while shifted foreign DATA remained present");
         }
         other_samples+=count;
     }
@@ -303,47 +310,48 @@ int main() try {
         "The independent native receiver did not demonstrate continuing lock");
     other_present.finish();
     require(other_present.progress().intervals==1&&!other_present.physical_completion_input_tick()&&
-        other_present.progress().failure=="Fast single-group FSK continuing activity remains unclassified",
+        other_present.progress().failure.empty(),
         "The independent transmission was counted as physical absence after its addressed marker missed");
     weak_present.finish();
     require(weak_present.progress().intervals==1&&!weak_present.physical_completion_input_tick()&&
-        weak_present.progress().failure=="Fast single-group FSK continuing activity remains unclassified",
+        weak_present.progress().failure.empty(),
         "The weak independent transmission was counted as physical absence after its addressed marker missed");
     flat_other.finish();
     require(flat_other.progress().intervals==1&&!flat_other.physical_completion_input_tick()&&
-        flat_other.progress().failure=="Fast single-group FSK continuing activity remains unclassified",
+        flat_other.progress().failure.empty(),
         "A locally stationary DATA group was counted as physical absence after its addressed marker missed");
 
-    constexpr auto interference_start=4U*bank::audio_rate;
+    constexpr auto interference_start=25U*bank::audio_rate;
     constexpr auto interference_end=interference_start+bank::audio_rate/10;
+    constexpr auto tail=(fallback_seconds+30)*bank::audio_rate;
     const auto ambient_omega=2.*std::numbers::pi*occupied_lower_hz(selected)/bank::audio_rate;
-    while(quiet<linger) {
-        const auto count=std::min<std::uint64_t>(chunk.size(),linger-quiet);
+    while(quiet<tail) {
+        const auto count=std::min<std::uint64_t>(chunk.size(),tail-quiet);
         const auto silence=std::span(chunk).first(count);
         std::ranges::fill(silence,0.F);
-        if(!rx.progress().physical_complete)(void)rx.consume(silence);
-        (void)no_terminal.consume(silence);
-        if(!background.progress().physical_complete)(void)background.consume(with_background(silence));
+        if(!no_terminal.progress().physical_complete)(void)no_terminal.consume(silence);
         for(unsigned i=0;i<count;++i)
             if(quiet+i>=interference_start&&quiet+i<interference_end)
                 silence[i]=static_cast<float>(selected.amplitude*std::sin(ambient_omega*(quiet+i)));
         if(!interrupted.progress().physical_complete)(void)interrupted.consume(silence);
         quiet+=count;
-        if(quiet<next_marker_end-bank::observation_samples)
-            require(!rx.progress().physical_complete&&!background.progress().physical_complete&&
-                !interrupted.progress().physical_complete,"Incomplete next marker completed single-group FSK");
     }
-    for(auto* observer:{&rx,&no_terminal,&background,&interrupted})observer->finish();
-    const auto end=rx.physical_completion_input_tick();
-    require(end&&*end>=quiet_start+next_marker_end-bank::observation_samples&&rx.progress().physical_complete,
-        "Single-group FSK failed to complete after scoring the next marker");
-    require(!no_terminal.progress().physical_complete&&!no_terminal.physical_completion_input_tick()&&
-        no_terminal.progress().failure.empty(),"Missing terminal did not leave reception pending");
-    require(background.progress().physical_complete&&background.physical_completion_input_tick()&&
-        *background.physical_completion_input_tick()>=quiet_start+next_marker_end-bank::observation_samples,
-        "A calibrated nonzero background prevented physical completion");
-    require(interrupted.progress().physical_complete&&interrupted.physical_completion_input_tick()==end,
-        "A brief tone without the addressed timing word changed the completion endpoint");
+    const auto missing_end=no_terminal.physical_completion_input_tick();
+    const auto interference_end_tick=interrupted.physical_completion_input_tick();
+    const auto physical_data_end=preroll+terminal_start;
+    require(no_terminal.progress().physical_complete&&missing_end&&
+        *missing_end+bank::observation_samples>=physical_data_end+fallback_seconds*bank::audio_rate&&
+        *missing_end<=physical_data_end+fallback_seconds*bank::audio_rate+bank::observation_samples,
+        "Missing single-group terminal did not complete after 45 observed unlocked seconds");
+    require(interrupted.progress().physical_complete&&interference_end_tick&&
+        *interference_end_tick+bank::observation_samples>=quiet_start+interference_end+fallback_seconds*bank::audio_rate,
+        "Single-group FSK credited unlocked time before an intervening valid tone");
+    for (auto* observer:{&rx,&background,&no_terminal,&interrupted}) {
+        const auto end=observer->physical_completion_input_tick();
+        observer->finish();
+        require(end&&observer->physical_completion_input_tick()==end,
+            "EOF changed a verified single-group completion endpoint");
+    }
     std::cout<<"Fast single-group binary FSK passed fixed geometry, exact DATA, and lock observation controls\n";
     return 0;
 } catch(const std::exception& error) {

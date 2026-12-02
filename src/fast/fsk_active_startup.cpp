@@ -2,10 +2,10 @@
 
 #include "fsk_active_diffuse.hpp"
 #include "fsk_schedule.hpp"
-#include "ssb_quiet.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -16,10 +16,7 @@ namespace {
 
 constexpr auto pi=std::numbers::pi_v<long double>;
 constexpr unsigned calibration_blocks=16;
-constexpr long double window_seconds=.032L;
 constexpr unsigned max_tones=4;
-constexpr std::array<double,4> quiet_probe_offsets{-500.,-250.,250.,500.};
-constexpr std::size_t quiet_probe_observations=32;
 constexpr auto hour_ticks=std::uint64_t{3600}*acquisition_analysis_rate;
 constexpr auto selectable_origins_per_hour=hour_ticks+4;
 
@@ -519,42 +516,6 @@ std::optional<long double> confirm_startup_tones(const StreamStartup& frame,cons
     return sigma;
 }
 
-// Use fixed, disjoint receive apertures inside the independently matched
-// terminal to measure its local broadband floor. Use the least of several
-// flanking bands so a narrow interferer cannot set its own quiet threshold.
-static Real terminal_background(NativeSupport raw,Real first,Real past,unsigned rate,double center_hz,
-        unsigned aperture) {
-    std::array<std::vector<Sample>,quiet_probe_offsets.size()> probes;
-    Real window_energy=0.L;
-    for(auto& probe:probes)probe.resize(aperture);
-    for(unsigned i=0;i<aperture;++i) {
-        const auto window=.5-.5*std::cos(2.*std::numbers::pi*i/(aperture-1));
-        window_energy+=window*window;
-        for(std::size_t band=0;band<probes.size();++band)
-            probes[band][i]=std::polar(window,2.*std::numbers::pi*(center_hz+quiet_probe_offsets[band])*i/rate);
-    }
-    std::array<std::array<double,quiet_probe_observations>,quiet_probe_offsets.size()> energies{};
-    for(std::size_t block=0;block<quiet_probe_observations;++block) {
-        const auto at=std::floor(std::lerp(first,past,(block+.5L)/quiet_probe_observations)-aperture/2.L);
-        const auto samples=slice(raw,at,aperture);
-        if(!samples)return 0.L;
-        for(std::size_t band=0;band<probes.size();++band) {
-            Sample sum{};
-            for(unsigned i=0;i<aperture;++i)sum+=static_cast<double>((*samples)[i])*probes[band][i];
-            energies[band][block]=std::norm(sum);
-        }
-    }
-    auto least=std::numeric_limits<double>::infinity();
-    for(auto& band:energies) {
-        const auto middle=band.begin()+quiet_probe_observations/2;
-        std::nth_element(band.begin(),middle,band.end());
-        least=std::min(least,*middle);
-    }
-    // For locally white Gaussian noise a complex projection has exponential
-    // energy. Allow sampling variation across the four median estimates.
-    return std::sqrt(least/(.45L*window_energy));
-}
-
 struct ConstellationTerminal::Impl {
     AcquisitionConfig config;
     StartupToneLimits limits;
@@ -565,15 +526,15 @@ struct ConstellationTerminal::Impl {
     unsigned block_samples;
     std::array<Affine,max_tones> tone_basis;
     std::optional<std::uint64_t> group;
-    std::uint64_t next_quiet_tick{};
     TerminalObservation result;
-    bool identified{};
+    std::optional<unsigned> previous_tone;
+    std::uint64_t next_activity_tick{},tone_decisions{},tone_changes{};
+    unsigned since_tone{};
     Real previous_projection{};
-    Real quiet_sigma{};
 
     Impl(AcquisitionConfig c,StartupToneLimits l,Real sigma,detail::WaveformContext context,double carrier)
         :config(c),limits(l),timing(c,l),noise_sigma(sigma),waveform(std::move(context)),startup_carrier_hz(carrier),
-         block_samples(static_cast<unsigned>(std::ceil(window_seconds*c.sample_rate))),quiet_sigma(sigma) {
+         block_samples(activity_aperture(c.sample_rate)) {
         if(!valid_tone_model(c,l)||!(sigma>=0.L&&std::isfinite(sigma)))
             throw Error("Invalid Fast FSK terminal observation bounds");
         for(unsigned tone=0;tone<c.tone_count;++tone) {
@@ -584,11 +545,67 @@ struct ConstellationTerminal::Impl {
 
     void interrupt() noexcept {
         group.reset();
-        next_quiet_tick=0;
         result={};
-        identified=false;
-        previous_projection=0.L;
-        quiet_sigma=noise_sigma;
+    }
+
+    detail::CompletionWatch::Lock observe_activity(NativeSupport raw) {
+        using Lock=detail::CompletionWatch::Lock;
+        const auto input=slice(raw,raw.first_tick,block_samples);
+        if(!input||raw.samples.size()!=block_samples)return Lock::possible;
+        if(next_activity_tick!=raw.first_tick) {
+            previous_tone.reset();
+            tone_decisions=tone_changes=0;
+            since_tone=0;
+            previous_projection=0.L;
+        }
+        next_activity_tick=raw.first_tick+block_samples;
+
+        // A pair of disjoint half-symbol apertures catches a tone split at an
+        // arbitrary input boundary. The trial allowance covers all apertures
+        // and tone comparisons in the capture hour.
+        constexpr auto comparisons=Real(max_tones)*max_tones*2;
+        const auto hour=std::floor(Real(raw.first_tick)/(Real(config.sample_rate)*3600.L));
+        const auto exponent=std::log(1.e6L*(hour+1.L)*(hour+2.L)*comparisons*
+            std::ceil(3600.L*config.sample_rate/block_samples));
+        const auto numeric=std::sqrt(Real(block_samples))*limits.sample_resolution;
+        const auto ceiling=noise_radius(noise_sigma,numeric,1,4,exponent);
+        const auto pair_ceiling=noise_radius(noise_sigma,numeric,2,4,exponent);
+        std::array<Real,max_tones> projected{};
+        Real strongest=0.L;
+        for(unsigned tone=0;tone<config.tone_count;++tone) {
+            const auto& rows=tone_basis[tone];
+            projected[tone]=observed_projection(std::span(rows).first(2),*input);
+            strongest=std::max(strongest,projected[tone]+observed_projection(std::span(rows).subspan(2),*input));
+        }
+        const auto possible=strongest>ceiling*ceiling||
+            strongest+previous_projection>pair_ceiling*pair_ceiling;
+        previous_projection=strongest;
+
+        // Independently check for a changing constellation. A single carrier
+        // can veto the shorter absence timer, but cannot sustain symbol lock.
+        // For 31.25 Hz spacing the adjacent pure tone's half-symbol projection
+        // has about 0.41 leakage power, so it still has to lose by a clear margin.
+        Real energy=0.L;
+        for(const auto x:*input)energy+=Real(x)*x;
+        const auto best=std::max_element(projected.begin(),projected.begin()+config.tone_count);
+        const auto winner=static_cast<unsigned>(best-projected.begin());
+        const auto wanted=*best;
+        *best=0.L;
+        const auto rival=*std::ranges::max_element(projected);
+        const auto decision=wanted>ceiling*ceiling&&wanted>=.72L*energy&&rival<=.65L*wanted;
+        const auto change=decision&&previous_tone&&since_tone<=3&&winner!=*previous_tone;
+        tone_decisions=(tone_decisions<<1U)|unsigned(decision);
+        tone_changes=(tone_changes<<1U)|unsigned(change);
+        if(decision) {
+            previous_tone=winner;
+            since_tone=0;
+        } else if(since_tone<=3)++since_tone;
+        // Of 64 half-symbol apertures, at least 32 fit inside a symbol on
+        // an arbitrary input grid. Allow eight of those to fade or straddle
+        // channel transients while requiring multiple distinct decisions.
+        if(possible&&std::popcount(tone_decisions)>=24&&std::popcount(tone_changes)>=4)
+            return Lock::locked;
+        return possible?Lock::possible:Lock::unlocked;
     }
 
     TerminalObservation observe(const StreamTerminal& frame,std::stop_token stop) {
@@ -601,90 +618,38 @@ struct ConstellationTerminal::Impl {
         if(frame.raw.samples.size()>std::numeric_limits<std::uint64_t>::max()-frame.raw.first_tick)
             return {};
         const auto raw_end=frame.raw.first_tick+frame.raw.samples.size();
-        if(!identified) {
-            const auto first=frame.terminal_start_raw.first_start;
-            const auto last=frame.terminal_start_raw.last_start;
-            // The causal servo can carry a multi-symbol family. The marker
-            // uses only apertures common to the entire admitted family.
-            const auto maximum_span=maximum_word_memory*fsk::symbol_samples_ceil(config.sample_rate);
-            if(first<frame.raw.first_tick||last<first||last-first>maximum_span) {
-                result.outcome=TerminalOutcome::missing_terminal;
-                return result;
-            }
-            const auto marker_end=std::ceil(last+timing.slot*active_terminal_tone_symbols/
-                (1.L-timing.fractional_clock)+timing.path+timing.halo);
-            if(marker_end>raw_end)return result;
-            const auto word=active_terminal_word(waveform,frame.close_group,config.tone_count);
-            const auto first_analysis=static_cast<std::uint64_t>(std::floor(first/timing.ratio));
-            const auto last_analysis=static_cast<std::uint64_t>(std::ceil(last/timing.ratio));
-            const auto terminal=propose_positive_pilot(frame.analysis,{first_analysis,last_analysis},
-                {limits.maximum_path_ticks,config.carrier_half_span_hz,0.,config.clock_bound_ppm,
-                    -startup_carrier_hz,config.tone_count,config.center_hz},stop,word);
-            if(stop.stop_requested())return {};
-            const auto hour=std::floor(Real(first)/(Real(config.sample_rate)*3600.L));
-            const auto tail=1.e-6L/((hour+1.L)*(hour+2.L)*selectable_origins_per_hour);
-            const auto noise=terminal?noise_radius(noise_sigma/std::sqrt(timing.ratio),limits.sample_resolution,
-                terminal->positive_slots,2,std::log(1/tail)):0.L;
-            const auto margin=terminal&&noise>0.L?std::sqrt(terminal->wanted_energy)/noise:0.L;
-            if(!(margin>required_multiple)||incompatible_terminal_activity(frame.analysis,first_analysis,last_analysis,
-                *terminal,word,config,limits,startup_carrier_hz,noise_sigma,stop)) {
-                result.outcome=TerminalOutcome::missing_terminal;
-                return result;
-            }
-            const auto calibration_span=timing.slot*active_terminal_tone_symbols;
-            const auto matched_start=terminal->hint_tick*timing.ratio;
-            const auto background=terminal_background(frame.raw,matched_start+timing.path,
-                matched_start+calibration_span-timing.path,config.sample_rate,config.center_hz,block_samples);
-            if(background>noise_sigma) {
-                const auto background_radius=noise_radius(background/std::sqrt(timing.ratio),limits.sample_resolution,
-                    terminal->positive_slots,2,std::log(1/tail));
-                if(std::sqrt(terminal->wanted_energy)>required_multiple*background_radius)quiet_sigma=background;
-            }
-            result.minimum_margin=margin;
-            next_quiet_tick=static_cast<std::uint64_t>(marker_end);
-            identified=true;
+        const auto first=frame.terminal_start_raw.first_start;
+        const auto last=frame.terminal_start_raw.last_start;
+        // The causal servo can carry a multi-symbol family. The marker
+        // uses only apertures common to the entire admitted family.
+        const auto maximum_span=maximum_word_memory*fsk::symbol_samples_ceil(config.sample_rate);
+        if(first<frame.raw.first_tick||last<first||last-first>maximum_span) {
+            result.outcome=TerminalOutcome::missing_terminal;
+            return result;
         }
-        // Score native samples only. The background estimate stays fixed
-        // through the quiet interval. A nearby carrier or any legal tone
-        // exceeding it interrupts the quiet run. The affine rows
-        // retain energy from small CFO and within-symbol frequency motion.
-        const auto required=std::uint64_t(config.sample_rate)*detail::physical_quiet_seconds;
-        const auto hour=std::floor(Real(next_quiet_tick)/(Real(config.sample_rate)*3600.L));
-        const auto comparisons=selectable_origins_per_hour*(required/block_samples+1)*max_tones*max_tones*2;
-        const auto exponent=std::log(1.e6L*(hour+1.L)*(hour+2.L)*comparisons);
-        const auto quantization=std::sqrt(Real(block_samples))*limits.sample_resolution;
-        const auto ceiling=noise_radius(quiet_sigma,quantization,1,4,exponent);
-        const auto paired_ceiling=noise_radius(quiet_sigma,quantization,2,4,exponent);
-        if(next_quiet_tick<frame.raw.first_tick) {
-            next_quiet_tick=frame.raw.first_tick;
-            result.credited_ticks=0;
-            previous_projection=0.L;
+        const auto marker_end=std::ceil(last+timing.slot*active_terminal_tone_symbols/
+            (1.L-timing.fractional_clock)+timing.path+timing.halo);
+        if(marker_end>raw_end)return result;
+        const auto word=active_terminal_word(waveform,frame.close_group,config.tone_count);
+        const auto first_analysis=static_cast<std::uint64_t>(std::floor(first/timing.ratio));
+        const auto last_analysis=static_cast<std::uint64_t>(std::ceil(last/timing.ratio));
+        const auto terminal=propose_positive_pilot(frame.analysis,{first_analysis,last_analysis},
+            {limits.maximum_path_ticks,config.carrier_half_span_hz,0.,config.clock_bound_ppm,
+                -startup_carrier_hz,config.tone_count,config.center_hz},stop,word);
+        if(stop.stop_requested())return {};
+        const auto hour=std::floor(Real(first)/(Real(config.sample_rate)*3600.L));
+        const auto tail=1.e-6L/((hour+1.L)*(hour+2.L)*selectable_origins_per_hour);
+        const auto noise=terminal?noise_radius(noise_sigma/std::sqrt(timing.ratio),limits.sample_resolution,
+            terminal->positive_slots,2,std::log(1/tail)):0.L;
+        const auto margin=terminal&&noise>0.L?std::sqrt(terminal->wanted_energy)/noise:0.L;
+        if(!(margin>required_multiple)||incompatible_terminal_activity(frame.analysis,first_analysis,last_analysis,
+            *terminal,word,config,limits,startup_carrier_hz,noise_sigma,stop)) {
+            result.outcome=TerminalOutcome::missing_terminal;
+            return result;
         }
-        while(next_quiet_tick<=raw_end&&block_samples<=raw_end-next_quiet_tick&&!stop.stop_requested()) {
-            const auto input=slice(frame.raw,next_quiet_tick,block_samples);
-            next_quiet_tick+=block_samples;
-            Real strongest=0.L;
-            if(input)for(unsigned tone=0;tone<config.tone_count;++tone)
-                strongest=std::max(strongest,observed_projection(tone_basis[tone],*input));
-            // The two blocks use disjoint native samples. Test every
-            // tone pair through the two maxima, including an isolated
-            // symbol split across the observation boundary.
-            if(!input||strongest>ceiling*ceiling||
-               strongest+previous_projection>paired_ceiling*paired_ceiling) {
-                previous_projection=strongest;
-                result.credited_ticks=0;
-                result.outcome=TerminalOutcome::continuing_or_ambiguous;
-                continue;
-            }
-            previous_projection=strongest;
-            result.credited_ticks+=block_samples;
-            result.outcome=TerminalOutcome::scored_absent;
-            if(result.credited_ticks>=required) {
-                result.completion_tick=next_quiet_tick;
-                result.outcome=TerminalOutcome::complete;
-                return result;
-            }
-        }
+        result.minimum_margin=margin;
+        result.completion_tick=static_cast<std::uint64_t>(marker_end);
+        result.outcome=TerminalOutcome::complete;
         return result;
     }
 };
@@ -695,6 +660,9 @@ ConstellationTerminal::ConstellationTerminal(AcquisitionConfig config,StartupTon
 ConstellationTerminal::~ConstellationTerminal()=default;
 TerminalObservation ConstellationTerminal::observe(const StreamTerminal& frame,std::stop_token stop) {
     return impl_->observe(frame,stop);
+}
+detail::CompletionWatch::Lock ConstellationTerminal::observe_activity(NativeSupport raw) {
+    return impl_->observe_activity(raw);
 }
 void ConstellationTerminal::interrupt() noexcept { impl_->interrupt(); }
 std::size_t ConstellationTerminal::workspace_bytes() const noexcept {
@@ -707,8 +675,7 @@ std::size_t startup_tone_workspace_bound(const AcquisitionConfig& config) noexce
     constexpr auto bins=std::max(public_slots+active_startup_confirmation_slots,active_terminal_tone_symbols);
     constexpr auto core=3*data_samples_per_symbol/4;
     const auto aperture=fsk::symbol_samples_ceil(config.sample_rate);
-    const auto noise_probes=quiet_probe_offsets.size()*(aperture*sizeof(Sample)+quiet_probe_observations*sizeof(double));
-    return 4*config.tone_count*aperture*sizeof(Real)+bins*core*5*sizeof(double)+noise_probes;
+    return 4*config.tone_count*aperture*sizeof(Real)+bins*core*5*sizeof(double);
 }
 
 } // namespace datapump::fast::fsk::active

@@ -289,8 +289,10 @@ validation purpose ends.
 
 ## Shared contracts
 
-Robust and Fast finish messages from scored physical absence in quiet slots.
-They must never use received packet lengths or arbitrary-length headers to select
+Robust finishes messages from scored physical absence in quiet slots. Fast
+finishes at a verified terminal or after actual receive observations satisfy
+its [lock-loss timeouts](docs/fast-mode.md#integrity-physical-completion-and-bounded-storage).
+Neither uses received packet lengths or arbitrary-length headers to select
 DSP geometry, allocations, or physical completion. Transport EOF, cancellation,
 local quotas and application metadata are not successful receiver completion.
 Preserve fixed public geometry and local resource bounds; interior missing slots

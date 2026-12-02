@@ -142,8 +142,8 @@ waveform. The search margin applies to receiver bounds.
 The Shift frequency is an RF coordinate for the oscillator model; it leaves the
 Fast audio carrier and passband fixed. Simulation results are labeled separately
 from live audio results. A simulation begins from a local transmission and
-retains the channel's delayed tail and scored quiet completion without opening
-hardware audio. Mode changes alter effect injection and audio ownership, not the
+retains the channel's delayed tail. The receiver verifies terminal and lock-loss
+evidence without opening hardware audio. Mode changes alter effect injection and audio ownership, not the
 transmitted format; peers must match the resolved local waveform settings.
 Power, path loss and noise define the modeled signal-to-noise ratio in normalized
 receiver-input units: link power and path loss set the equivalent received level
@@ -213,19 +213,20 @@ elapsed-time limits from the complete selected source, waveform, declared clock
 and channel tails, and receiver guards, with a maximum of 1,200 seconds for
 each. The elapsed-time limit includes source preparation. Oversized
 source/profile combinations are rejected before audio without truncation or a
-substitute source. Capture must begin within 5 seconds. After the complete
-source and waveform observation reserve are produced, capture stays open
-for a further two seconds, or nine for the 32-group FSK waveform. This grace
-can declare failure only. Physical completion still requires the receiver's
+substitute source. Capture must begin within 5 seconds. After playback,
+capture can stay open for up to 92 seconds within the overall test budget
+to observe lock-loss fallback. An unacquired receiver gets the normal
+two-second capture drain. Physical completion requires the receiver's
 own observations. Silence continues while the receiver
 finishes to avoid an audio-server drain wait. Progress distinguishes audio
 samples queued for playback from receiver samples captured. The queued count
 includes silence and does not confirm speaker output. Shared audio handoff waits
 at most 2 seconds and remains cancellable. Draft text/file selections remain
 intact after sending.
-A pass requires exact selected text bytes or file bytes and filename, integrity
-and scored physical absence; cancellation, limits and audio discontinuities
-remain incomplete. A verified result is added once to the ordinary Signals or
+A pass requires exact selected text bytes or file bytes and filename, integrity,
+and either a verified terminal or an observed loss-of-lock deadline.
+Cancellation, limits and audio discontinuities remain incomplete.
+A verified result is added once to the ordinary Signals or
 Files list with **LOOPBACK TEST** provenance. It uses the shared restricted text
 view and copy/paste behavior; completed attachments remain available only by an
 explicit Save action. Public mode checks integrity but does not authenticate a

@@ -145,7 +145,7 @@ struct AcousticReceiver::Impl {
     double startup_noise=0.;
     ModemProgress state;
     AcousticReceiveProgress observations;
-    std::uint64_t next_raw_observation{};
+    std::uint64_t next_raw_observation{},next_lock_observation{};
     ActiveFskStream stream;
 
     Impl(Profile wire,std::uint32_t rate,bool native_pcm,ChannelAssumptions assumptions,IntervalSink intervals,
@@ -182,14 +182,22 @@ struct AcousticReceiver::Impl {
         result.terminal=[this](const auto& support,std::stop_token token) {
             if(!terminal)return TerminalObservation{};
             const auto receipt=terminal->observe(support,token);
-            observations.terminal_ticks=receipt.credited_ticks;
             observations.terminal_margin=receipt.minimum_margin;
             return receipt;
         };
         result.interrupt_terminal=[this] {
             if(terminal)terminal->interrupt();
-            observations.terminal_ticks=0;
             observations.terminal_margin=0.;
+        };
+        result.activity=[this](NativeSupport support,detail::CompletionWatch::Lock verified) {
+            using Lock=detail::CompletionWatch::Lock;
+            const auto blind=terminal?terminal->observe_activity(support):Lock::possible;
+            const auto lock=std::max(blind,verified);
+            if(lock!=Lock::unlocked||support.first_tick!=next_lock_observation)
+                observations.terminal_ticks=0;
+            if(lock==Lock::unlocked)observations.terminal_ticks+=support.samples.size();
+            next_lock_observation=support.first_tick+support.samples.size();
+            return lock;
         };
         return result;
     }
@@ -226,7 +234,7 @@ struct AcousticReceiver::Impl {
     }
 
     std::optional<DataDecision> score_local_tone_data(const StreamPilot& support,const PositivePilotProposal& pilot,
-        std::stop_token token) const {
+        std::stop_token token,std::optional<ReceivedSignalRange>& observed) const {
         const bool diffuse=startup_limits.terminal_envelope==TerminalEnvelope::diffuse;
         const auto core=diffuse?diffuse_tone_core:3*chips/4;
         const auto inset=(chips-core)/2;
@@ -246,8 +254,12 @@ struct AcousticReceiver::Impl {
         // Independent startup noise and the converter averaging ratio set
         // the score scale. The fitted diffuse envelope retains that noise floor.
         const auto variance=std::max(1.e-30,4*startup_noise*startup_noise*analysis_rate/config.acquisition.sample_rate);
-        if(diffuse)return score_diffuse_tone_data(support.analysis.samples.subspan(offset,extent),
-            pilot.suggested_carrier_hz,variance,token);
+        if(diffuse) {
+            auto result=score_diffuse_tone_data(support.analysis.samples.subspan(offset,extent),
+                pilot.suggested_carrier_hz,variance,token);
+            if(result)record_data_aperture(*result,first,extent,observed);
+            return result;
+        }
         std::array<Sample,4> rotation{};
         for(unsigned tone=0;tone<count;++tone)
             rotation[tone]=std::polar(1.,-tau*(tone_offset_hz(tone,count)+pilot.suggested_carrier_hz)/analysis_rate);
@@ -274,7 +286,17 @@ struct AcousticReceiver::Impl {
                 result.soft[symbol*width+bit]=static_cast<float>(std::clamp((best[1]-best[0])/variance,-30.,30.));
             }
         }
+        record_data_aperture(result,first,extent,observed);
         return result;
+    }
+
+    static void record_data_aperture(const DataDecision& data,std::uint64_t first,std::size_t extent,
+            std::optional<ReceivedSignalRange>& observed) {
+        // Give continuous lock credit only when every observed symbol has
+        // separated bit hypotheses, including the worst decision in the bracket.
+        const auto weights=std::span(data.soft).first(data.bit_count);
+        if(!weights.empty()&&std::ranges::all_of(weights,[](auto weight){return std::abs(weight)>=4.F;}))
+            observed=ReceivedSignalRange{first,first+extent};
     }
 
     std::optional<DataDecision> score_diffuse_tone_data(std::span<const Sample> observations,double carrier_hz,
@@ -324,6 +346,8 @@ struct AcousticReceiver::Impl {
         // arrivals through the allowed delayed arrival families. A single
         // spectral peak is never the transmitted clock.
         const auto& local=proposed->local_starts;
+        const ReceivedSignalRange aperture{proposed->observed.first_tick,
+            proposed->observed.first_tick+proposed->observed.samples.size()};
         const detail::FskTimingInterval positive{
             std::max(support.predicted.lo,static_cast<long double>(local.lower)),
             std::min(support.predicted.hi,static_cast<long double>(local.upper)),
@@ -333,7 +357,9 @@ struct AcousticReceiver::Impl {
             ++observations.positive_pilots;
             observed_timing(positive);
             tracked_carrier_offset_hz=proposed->suggested_carrier_hz;
-            return {positive,{},tracked_carrier_offset_hz,score_local_tone_data(support,*proposed,token)};
+            std::optional<ReceivedSignalRange> observed_data;
+            auto data=score_local_tone_data(support,*proposed,token,observed_data);
+            return {positive,{},tracked_carrier_offset_hz,std::move(data),false,aperture,observed_data};
         }
         if(positive.lo>positive.hi)return {};
         ++observations.positive_pilots;
@@ -346,8 +372,9 @@ struct AcousticReceiver::Impl {
         // weak, unmodeled echoes and broadband noise. Keep that fit for a
         // genuinely mixed response.
         const bool locally_separated=proposed->tone_strength>=.80&&proposed->tone_contrast>=.94;
-        return {positive,allowance,tracked_carrier_offset_hz,score_local_tone_data(support,*proposed,token),
-            locally_separated};
+        std::optional<ReceivedSignalRange> observed_data;
+        auto data=score_local_tone_data(support,*proposed,token,observed_data);
+        return {positive,allowance,tracked_carrier_offset_hz,std::move(data),locally_separated,aperture,observed_data};
     }
 
     void publish(std::span<const float> weights) {

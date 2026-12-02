@@ -2,8 +2,8 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/resampler.hpp"
-#include "fsk_compatibility.hpp"
 #include "fsk_schedule.hpp"
+#include "moving_ofdm_schedule.hpp"
 #include "simulation_details.hpp"
 #include "../channel_random_process.hpp"
 
@@ -142,9 +142,25 @@ ChannelAssumptions receiver_assumptions_for_effects(const Profile& profile,const
     return *declaration;
 }
 
-std::optional<std::uint64_t> simulation_completion_guard_sample(const Profile& profile,
+std::optional<std::uint64_t> simulation_completion_guard_sample(const Profile&,
     const SimulationReport& report) noexcept {
-    return fsk::uses_active_training(profile)?report.data_end_sample:report.quiet_start_sample;
+    return report.earliest_data_end_sample;
+}
+
+std::uint64_t simulation_source_data_end_sample(const Profile& profile,std::size_t intervals) {
+    if(!intervals)return 0;
+    if(profile.modulation==ModulationFamily::fsk)return fsk::data_transmission_samples(profile,intervals);
+    const auto waveform=transmission_samples(profile,intervals);
+    if(profile.acoustic_ofdm) {
+        const auto tiles=acoustic_ofdm::MovingOfdmSchedule::matches(profile)?
+            acoustic_ofdm::MovingOfdmSchedule::terminal_tiles:1;
+        return waveform-tiles*profile.ofdm_fft_size;
+    }
+    // RRC shaping overlaps DATA and the terminal. Locate the end of the
+    // last DATA pulse without requiring the subsequent terminal pulse tail.
+    const auto data_support=preamble_symbols(profile)-1+total_interval_symbols(profile,intervals)+
+        pulse_tail_symbols(profile);
+    return static_cast<std::uint64_t>(std::floor(static_cast<double>(data_support)*profile.sample_rate/profile.symbol_rate))+1;
 }
 
 struct SimulationChannel::Impl {
@@ -154,6 +170,7 @@ struct SimulationChannel::Impl {
     const std::uint32_t sample_rate;
     std::optional<long double> converter_data_end_seconds;
     std::optional<std::uint64_t> converted_data_end;
+    std::optional<std::uint64_t> earliest_data_end;
     std::array<std::complex<float>, chunk_samples> analytic{};
     std::array<float, chunk_samples> in_real{}, in_imag{}, out_real{}, out_imag{};
     std::optional<audio::Resampler> real_resampler, imag_resampler;
@@ -228,6 +245,14 @@ struct SimulationChannel::Impl {
                     audio::Resampler::source_support_seconds(sample_rate,sample_rate,true);
         } else {
             converted_data_end=source_data_end;
+        }
+        if(source_data_end) {
+            const auto halo=clock!=0?
+                audio::Resampler::source_support_seconds(sample_rate,sample_rate,true)*sample_rate:0.;
+            const auto earliest=std::floor(std::max(0.L,
+                (static_cast<long double>(*source_data_end)-halo)/(1+clock*1e-6L)));
+            if(earliest<static_cast<long double>(std::numeric_limits<std::uint64_t>::max()))
+                earliest_data_end=static_cast<std::uint64_t>(earliest);
         }
 
         const double shift_ppm = relative_shift_ppm(assumptions);
@@ -439,6 +464,9 @@ struct SimulationChannel::Impl {
            report.output_samples>=*converted_data_end&&
            report.output_samples-*converted_data_end>=report.propagation_tail_samples)
             report.data_end_sample=*converted_data_end+report.propagation_tail_samples;
+        if(earliest_data_end&&!report.earliest_data_end_sample&&report.source_samples>=*source_data_end&&
+           report.output_samples>=*earliest_data_end)
+            report.earliest_data_end_sample=earliest_data_end;
         return written;
     }
 
@@ -455,14 +483,17 @@ SimulationChannel::SimulationChannel(const Profile& profile, const SimulationSet
 {
     validate(profile,settings,purpose);
     if(!source)throw Error("Fast simulation requires an emitted source");
-    if(source_data_end_sample&&(!*source_data_end_sample||!fsk::uses_active_training(profile)))
-        throw Error("Fast simulation DATA endpoint requires a nonempty acoustic FSK waveform with terminal noise");
+    if(source_data_end_sample&&!*source_data_end_sample)
+        throw Error("Fast simulation DATA endpoint requires a nonempty waveform");
     impl_=std::make_unique<Impl>(profile,settings,std::move(source),purpose,source_data_end_sample);
 }
 SimulationChannel::~SimulationChannel() = default;
 SimulationChannel::SimulationChannel(SimulationChannel&&) noexcept = default;
 SimulationChannel& SimulationChannel::operator=(SimulationChannel&&) noexcept = default;
 std::size_t SimulationChannel::read(std::span<float> output) { return impl_->read(output); }
+void SimulationChannel::reserve_quiet_observation(std::uint64_t samples) {
+    impl_->quiet_remaining=std::max(impl_->quiet_remaining,samples);
+}
 const SimulationReport& SimulationChannel::report() const { return impl_->report; }
 std::size_t SimulationChannel::workspace_bytes() const { return impl_->workspace_bytes(); }
 

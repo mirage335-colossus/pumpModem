@@ -144,7 +144,7 @@ public:
     // This evidence has no effect on source interpretation or completion.
     std::optional<ValidatedCapacityCycle> push_interval_with_feedback(std::span<const float> soft_bits);
     std::optional<ValidatedCapacityCycle> push_interval(std::span<const float> soft_bits,bool request_feedback);
-    // Only the DSP's observed six-second absence event may pass true here.
+    // Only the DSP's verified terminal or observed loss-of-lock deadline may pass true here.
     // EOF/cancellation pass false and cannot make a source available.
     // XZ source decoding, when locally requested, also waits for this event.
     void finish(bool physical_end);

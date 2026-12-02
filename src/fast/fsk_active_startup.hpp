@@ -27,6 +27,7 @@ public:
                           detail::WaveformContext,double startup_carrier_hz);
     ~ConstellationTerminal();
     TerminalObservation observe(const StreamTerminal&,std::stop_token={});
+    detail::CompletionWatch::Lock observe_activity(NativeSupport);
     void interrupt() noexcept;
     std::size_t workspace_bytes() const noexcept;
 

@@ -176,8 +176,7 @@ Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std
     block.fill(0);auto silence=silence_samples;
     while(silence){if(stop.stop_requested())throw Error("Fast WAV transmission cancelled");auto n=static_cast<std::size_t>(std::min<std::uint64_t>(silence,block.size()));writer.write(std::span(block).first(n));silence-=n;}
     writer.finish();result.transmit_fraction=1;result.transmitting=false;
-    result.status=silence_samples?"Fast waveform saved with quiet tail for receiver scoring":
-        "Fast waveform saved with active terminal";
+    result.status="Fast waveform saved with a termination marker";
     result.elapsed_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();return result;
 }
 }

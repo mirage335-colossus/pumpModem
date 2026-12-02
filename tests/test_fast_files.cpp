@@ -64,14 +64,24 @@ void test_files() {
     auto wrong=settings;wrong.key=fast_test::key(Bytes(32,5));const auto bad=receive_wave(wrong,wave);
     check(!bad.complete && !bad.file,"wrong key cannot release received WAV source");
 
-    // Remove the exact profile-specific tail so only active TX waveform remains.
-    // The tail can exceed the ordinary six-second floor; EOF itself is not absence.
-    const auto no_tail=directory.path/"without-tail.wav";std::filesystem::copy_file(wave,no_tail);
-    const auto old_size=std::filesystem::file_size(no_tail);
+    // Retain the full marker and a short drain for causal matched filtering.
+    // Then cut a second copy before the marker and confirm EOF cannot release data.
+    const auto short_drain=directory.path/"short-drain.wav";std::filesystem::copy_file(wave,short_drain);
+    const auto old_size=std::filesystem::file_size(short_drain);
     const auto removed=end_silence_samples(settings.profile)*2;
     check(old_size>removed+fast_wave_header_bytes,"tail fixture size");
-    retain_pcm_bytes(no_tail,static_cast<std::uint32_t>(old_size-removed-fast_wave_header_bytes));
-    const auto pending=receive_wave(settings,no_tail);check(!pending.physical_complete && !pending.complete && !pending.file,"EOF without six-second absence cannot release file");
+    const auto short_bytes=old_size-removed-fast_wave_header_bytes+2ULL*settings.profile.sample_rate;
+    retain_pcm_bytes(short_drain,static_cast<std::uint32_t>(short_bytes));
+    const auto marked=receive_wave(settings,short_drain);
+    check(marked.physical_complete&&marked.complete&&marked.file&&marked.physical_completion_input_tick&&
+        *marked.physical_completion_input_tick<=short_bytes/2&&
+        Bytes(marked.file->bytes().begin(),marked.file->bytes().end())==content,
+        "Verified WAV terminal did not release the exact file within the short filter drain");
+    const auto no_terminal=directory.path/"without-terminal.wav";std::filesystem::copy_file(wave,no_terminal);
+    const auto data_end=simulation_source_data_end_sample(settings.profile,tx.intervals);
+    retain_pcm_bytes(no_terminal,static_cast<std::uint32_t>(2*data_end));
+    const auto pending=receive_wave(settings,no_terminal);
+    check(!pending.physical_complete&&!pending.complete&&!pending.file,"WAV EOF manufactured physical completion without an observed terminal");
 
     const auto malformed=directory.path/"malformed.wav";write(malformed,Bytes{1,2,3});
     rejects([&]{receive_wave(settings,malformed);},"short local WAV rejected");
@@ -222,16 +232,23 @@ void acoustic_wave_tail() {
         const auto received=receive_wave(settings,wave);
         check(received.complete&&received.physical_complete&&received.file&&
             Bytes(received.file->bytes().begin(),received.file->bytes().end())==content,
-            "OFDM WAV tail does not cover complete physical absence blocks");
+            "Verified OFDM WAV terminal did not release the exact file");
         if(fft==16384) {
-            const auto shortened=directory.path/"five-second-tail.wav";
+            const auto shortened=directory.path/"one-second-tail.wav";
             std::filesystem::copy_file(wave,shortened);
-            const auto short_tail=static_cast<std::uint64_t>(settings.profile.sample_rate)*5;
-            const auto bytes=2*(estimate.samples-end_silence_samples(settings.profile)+short_tail);
+            const auto active=estimate.samples-end_silence_samples(settings.profile);
+            const auto bytes=2*(active+settings.profile.sample_rate);
             retain_pcm_bytes(shortened,static_cast<std::uint32_t>(bytes));
+            const auto accepted=receive_wave(settings,shortened);
+            check(accepted.complete&&accepted.file&&accepted.physical_completion_input_tick&&
+                  *accepted.physical_completion_input_tick<=bytes/2&&
+                  Bytes(accepted.file->bytes().begin(),accepted.file->bytes().end())==content,
+                  "Verified OFDM WAV terminal did not release the exact file within the short filter drain");
+            const auto data_end=simulation_source_data_end_sample(settings.profile,estimate.intervals);
+            retain_pcm_bytes(shortened,static_cast<std::uint32_t>(2*data_end));
             const auto pending=receive_wave(settings,shortened);
             check(!pending.physical_complete&&!pending.complete&&!pending.file,
-                "OFDM EOF or fractional absent block fabricated physical completion");
+                "OFDM EOF without a terminal fabricated physical completion");
         }
     }
 }

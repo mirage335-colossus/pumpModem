@@ -224,9 +224,10 @@ void fsk_terminal_data_endpoint(const FskMode& mode) {
     const auto terminal_end = report.output_samples - quiet_samples;
     require(quiet_samples >= 6ULL * p.sample_rate && report.quiet_start_sample == terminal_end,
             "Fast active FSK channel omitted scored quiet after terminal audio");
-    require(report.data_end_sample && *report.data_end_sample < terminal_end &&
-            simulation_completion_guard_sample(p, report) == report.data_end_sample,
-            "Fast channel confused final DATA support with the end of terminal audio");
+    const auto earliest_data_end=simulation_completion_guard_sample(p,report);
+    require(earliest_data_end&&report.data_end_sample&&*earliest_data_end<*report.data_end_sample&&
+            *report.data_end_sample<terminal_end,
+            "Fast channel confused earliest DATA with delayed DATA or end of terminal audio");
     const auto split = static_cast<std::ptrdiff_t>(*report.data_end_sample);
     const auto past = static_cast<std::ptrdiff_t>(terminal_end);
     require(pcm.size() == terminal.size() &&
@@ -518,15 +519,16 @@ void encrypted_session(bool spread = false) {
     require(!result.active && result.simulated && result.complete && result.physical_complete &&
             result.encrypted && result.authenticated && result.file,
             "Fast simulated receive did not complete and authenticate the protected source");
-    require(result.receiver_backend=="standard-ssb" && result.simulation && result.simulation->quiet_start_sample &&
-            result.physical_completion_input_tick &&
-            *result.physical_completion_input_tick >= *result.simulation->quiet_start_sample+6ULL*settings.profile.sample_rate,
-            "Fast simulated receive did not observe six seconds of quiet through the modeled receiver");
+    require(result.receiver_backend=="standard-ssb"&&result.simulation&&
+            result.simulation->earliest_data_end_sample&&result.physical_completion_input_tick&&
+            *result.physical_completion_input_tick>=*result.simulation->earliest_data_end_sample&&
+            *result.physical_completion_input_tick<*result.simulation->earliest_data_end_sample+2ULL*settings.profile.sample_rate,
+            "Fast simulated receive failed to complete promptly after the terminal");
     require(std::ranges::equal(result.file->bytes(), message), "Fast simulation changed the authenticated text");
     if (spread) {
         auto effective = settings.profile;
         effective.extended_training = true;
-        require(result.simulation->source_samples >= transmission_samples(effective, 2*cycle_intervals(effective)),
+        require(result.simulation->source_samples >= simulation_source_data_end_sample(effective,2*cycle_intervals(effective)),
             "Fast simulation omitted extended training for injected spread");
     }
 }
@@ -555,7 +557,7 @@ void ssb_diffuse_terminal(SimulationSettings effects=typical_ssb_effects(),doubl
                 if(emitted+i>=terminal_tick)output[i]={};
             emitted+=n;
             return n;
-        });
+        },ChannelPurpose::receiver_simulation,simulation_source_data_end_sample(p,1));
         std::size_t received=0;
         Receiver rx(p,ValidatedIntervalSink([&](std::span<const float>,bool) {
             ++received;
@@ -571,10 +573,10 @@ void ssb_diffuse_terminal(SimulationSettings effects=typical_ssb_effects(),doubl
         require(rx.progress().physical_complete==!omit,
             omit?"Diffuse SSB completed without an addressed terminal":"Diffuse SSB withheld a valid terminal");
         if(!omit) {
-            const auto quiet=channel.report().quiet_start_sample;
+            const auto data_end=simulation_completion_guard_sample(p,channel.report());
             const auto end=rx.physical_completion_input_tick();
-            require(quiet&&end&&*end>=*quiet+6ULL*p.sample_rate,
-                "Diffuse SSB terminal credited less than six seconds of physical quiet");
+            require(data_end&&end&&*end>=*data_end&&*end<*data_end+2ULL*p.sample_rate,
+                "Diffuse SSB did not promptly complete from its verified terminal");
         }
     }
 }

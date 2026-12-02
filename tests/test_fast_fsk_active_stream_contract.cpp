@@ -65,7 +65,7 @@ struct Calibration {
 
     TerminalObservation terminal(const StreamTerminal& candidate,std::stop_token stop) {
         const auto result=ledger.observe(candidate,stop);
-        if(result.outcome==TerminalOutcome::complete||result.outcome==TerminalOutcome::scored_absent)
+        if(result.outcome==TerminalOutcome::complete)
             minimum_terminal_margin=std::min(minimum_terminal_margin,static_cast<double>(result.minimum_margin));
         return result;
     }
@@ -119,15 +119,14 @@ void test() {
         const auto read=tx.read(source);
         if(!read)break;
         receive(std::span(source).first(read));
-        if(rx.progress().intervals)require(!codec.result(),"Codec exposed data before independent physical absence");
+        if(rx.progress().intervals)require(!codec.result(),"Codec exposed data before physical completion");
     }
-    require(!rx.completion(),"Terminal tones alone granted physical completion");
     const auto tx_end=position;
-    const auto quiet=fast::end_silence_samples(p);
-    for(std::size_t i=0;i<quiet&&!rx.completion();i+=chunk)
-        receive(std::span(zeros).first(std::min<std::uint64_t>(quiet-i,chunk)));
-    require(rx.completion().has_value()&&*rx.completion()>=tx_end+6ULL*rate,
-        "No independent physical end after sufficient observed quiet");
+    constexpr auto support=rate/2;
+    for(std::size_t i=0;i<support&&!rx.completion();i+=chunk)
+        receive(std::span(zeros).first(std::min<std::uint64_t>(support-i,chunk)));
+    require(rx.completion().has_value()&&*rx.completion()>=tx_end-fsk::symbol_samples_ceil(rate)&&
+        *rx.completion()<=tx_end+support,"Verified terminal did not complete at the end of its observed support");
     const auto state=rx.progress();
     require(state.intervals==encoder.intervals_emitted()&&state.physical_complete&&calibrated.minimum_terminal_margin>4.,
         "Canonical stream did not retain fixed coding cadence and terminal margin");

@@ -3,6 +3,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/simulation.hpp"
 #include "fast/fsk_parallel.hpp"
+#include "fast/completion.hpp"
 #include "fast_test_key.hpp"
 
 #include <algorithm>
@@ -29,7 +30,8 @@ namespace bank = datapump::fast::fsk::parallel;
 constexpr std::array<std::uint8_t, 3> plaintext{'f','o','x'};
 constexpr std::uint64_t waveform_epoch = 4148214;
 constexpr std::size_t preroll_samples = bank::audio_rate / 12 + 47;
-constexpr std::size_t six_seconds = 6 * bank::audio_rate;
+constexpr auto fallback_samples = detail::completion_unlock_seconds * bank::audio_rate;
+constexpr auto degraded_samples = detail::completion_degraded_seconds * bank::audio_rate;
 constexpr double expected_snr = 22.;
 constexpr double reference_bandwidth = 17500.;
 
@@ -122,14 +124,14 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
     ModeledCapture capture;
     std::array<float, 4079> block;
     while (const auto count = channel.read(block)) {
-        require(capture.pcm.size() + count <= 90 * bank::audio_rate,
-            "parallel FSK simulator exceeded its local 90-second fixture bound");
+        require(capture.pcm.size() + count <= 180 * bank::audio_rate,
+            "parallel FSK simulator exceeded its local 180-second fixture bound");
         capture.pcm.insert(capture.pcm.end(), block.begin(), block.begin() + count);
     }
     const auto& report = channel.report();
-    require(report.quiet_start_sample && *report.quiet_start_sample + six_seconds <= capture.pcm.size() &&
+    require(report.quiet_start_sample && *report.quiet_start_sample <= capture.pcm.size() &&
         report.source_samples == waveform.size() + preroll_samples,
-        "parallel FSK fixture did not render the entire modeled channel tail and six quiet seconds");
+        "parallel FSK fixture did not render the entire modeled channel tail");
     require(!effects.noise_dbm_hz || (report.cn0_db_hz &&
         std::abs(*report.cn0_db_hz - 10. * std::log10(reference_bandwidth) - expected_snr) < 1e-9),
         "parallel FSK fixture used the wrong reference-band SNR");
@@ -142,13 +144,15 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
 }
 
 enum class Case {
-    complete, omitted_terminal, busy_lane, quiet_retry, busy_until_timeout, early_eof, continued,
-    foreign_signal, late_foreign_signal
+    complete, truncated_payload, fallback, omitted_terminal, busy_lane, quiet_retry, busy_until_timeout, early_eof, continued,
+    foreign_signal, weak_foreign_holdover, late_foreign_signal
 };
 
 std::string_view case_name(Case test) {
     switch (test) {
     case Case::complete: return "complete";
+    case Case::truncated_payload: return "truncated_payload";
+    case Case::fallback: return "fallback";
     case Case::omitted_terminal: return "omitted_terminal";
     case Case::busy_lane: return "busy_lane";
     case Case::quiet_retry: return "quiet_retry";
@@ -156,6 +160,7 @@ std::string_view case_name(Case test) {
     case Case::early_eof: return "early_eof";
     case Case::continued: return "continued";
     case Case::foreign_signal: return "foreign_signal";
+    case Case::weak_foreign_holdover: return "weak_foreign_holdover";
     case Case::late_foreign_signal: return "late_foreign_signal";
     }
     return {};
@@ -163,7 +168,7 @@ std::string_view case_name(Case test) {
 
 std::optional<std::uint64_t> check_receive(const Profile& profile, const ChannelAssumptions& assumptions,
     const std::optional<Crypto>& key, std::size_t expected_intervals, const ModeledCapture& capture, Case test,
-    std::span<const std::uint8_t> source = plaintext, std::size_t substituted_terminal_end = 0,
+    std::span<const std::uint8_t> source = plaintext, std::size_t continuation_start = 0,
     std::optional<std::uint64_t> continuation_deadline = {}) {
     const WaveformSettings receiving{key, waveform_epoch};
     StreamDecoder decoder(profile, key, 1U << 20, SourceEncoding::raw);
@@ -185,11 +190,11 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
     require(receiver.input_sample_rate() == bank::audio_rate &&
         receiver.input_model() == ReceiverInputModel::unknown,
         "parallel FSK fixture granted a supplied sample timing or capture model");
-    const auto cutoff = test == Case::early_eof ? capture.quiet_start + 2 * bank::audio_rate :
+    const auto cutoff = test == Case::early_eof ? capture.quiet_start - 2 * bank::cell_samples :
         test == Case::continued ? capture.quiet_start - bank::audio_rate : capture.pcm.size();
     if (test == Case::continued)
-        require(cutoff >= substituted_terminal_end + six_seconds && cutoff < capture.quiet_start,
-            "continuation fixture must span six seconds beyond the substituted terminal and stop before the real end");
+        require(cutoff >= continuation_start + 6 * bank::audio_rate && cutoff < capture.quiet_start,
+            "continuation fixture must span six seconds beyond the missed marker and stop before the real end");
     const auto observed = std::span(capture.pcm).first(cutoff);
     const auto busy_start = capture.quiet_start + 3 * bank::audio_rate;
     const auto busy_length = test == Case::busy_until_timeout ? observed.size() - busy_start : 4 * bank::cell_samples;
@@ -223,7 +228,7 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         consumed += n;
         if(continuation_deadline && !resumed_at) {
             const auto last_present = receiver.progress().last_present_signal;
-            if(last_present && last_present->first > substituted_terminal_end)resumed_at = last_present->first;
+            if(last_present && last_present->first > continuation_start)resumed_at = last_present->first;
         }
         if (n != block.size()) break;
     }
@@ -245,15 +250,13 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         << " failure=" << progress.failure << std::endl;
     require(!decoder.result() && !payload.physical_end,
         "parallel FSK exposed authenticated content before independent physical completion");
-    const bool timed_out = test == Case::busy_until_timeout &&
-        progress.failure == "Fast parallel FSK terminal had no six-second observed quiet";
-    require(consumed == observed.size() || progress.physical_complete || timed_out,
+    require(consumed == observed.size() || progress.physical_complete,
         "parallel FSK stopped consuming an actual PCM prefix without physical completion");
     if (test == Case::continued) {
         require(progress.acquired && verified >= expected_intervals &&
             progress.intervals > expected_intervals && progress.last_present_signal &&
-            progress.last_present_signal->first > substituted_terminal_end,
-            "parallel FSK did not resume addressed DATA beyond the substituted terminal");
+            progress.last_present_signal->first > continuation_start,
+            "parallel FSK did not resume addressed DATA beyond the missed marker");
         if(continuation_deadline)
             require(resumed_at && *resumed_at < *continuation_deadline,
                 "parallel FSK missed the first continuing cadence with biased tones");
@@ -261,11 +264,10 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         require(progress.acquired && verified == expected_intervals && !payload.ldpc_failed_frames,
             "parallel FSK did not verify all native LDPC intervals through actual 48 kHz PCM");
     }
-    if (test == Case::busy_lane || test == Case::quiet_retry)
-        require(busy_samples == busy_length, "parallel FSK busy-quiet fixture did not deliver the entire single lane");
-    if (test == Case::busy_until_timeout)
-        require(timed_out && busy_samples >= (bank::quiet_observation_seconds-4)*bank::audio_rate,
-            "parallel FSK did not reject sustained activity within its observation budget");
+    if (test == Case::busy_lane)
+        require(busy_samples == 0, "parallel FSK needed the post-terminal interference samples");
+    if (test == Case::quiet_retry)
+        require(busy_samples == busy_length, "parallel FSK fixture dropped the single interfering lane");
 
     receiver.finish();
     require(receiver.progress().physical_complete == progress.physical_complete &&
@@ -273,19 +275,38 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         "parallel FSK EOF changed the actual physical completion");
     decoder.finish(progress.physical_complete);
     const auto result = decoder.result();
-    if (test == Case::complete || test == Case::quiet_retry) {
-        require(progress.physical_complete && completion &&
-            *completion >= capture.quiet_start + six_seconds && *completion <= consumed,
-            "parallel FSK did not complete from six seconds of independently measured quiet");
+    const bool marker = test == Case::complete || test == Case::truncated_payload || test == Case::busy_lane;
+    const bool timeout = test == Case::fallback || test == Case::quiet_retry || test == Case::busy_until_timeout;
+    if (marker || timeout) {
+        require(progress.physical_complete && completion && *completion <= consumed,
+            "parallel FSK did not complete from actual PCM");
+        constexpr auto marker_tolerance = 2 * bank::cell_samples;
+        if (marker)
+            require(*completion + marker_tolerance >= capture.quiet_start &&
+                *completion <= capture.quiet_start + marker_tolerance,
+                "parallel FSK did not complete at verified terminal support");
+        if (test == Case::fallback)
+            require(progress.last_present_signal &&
+                *completion + marker_tolerance >= progress.last_present_signal->past_last + fallback_samples &&
+                *completion <= capture.quiet_start + fallback_samples + bank::audio_rate,
+                "parallel FSK did not use 45 seconds of observed unlocked input");
         if (test == Case::quiet_retry)
-            require(*completion >= busy_start+busy_length+six_seconds-bank::observation_samples,
-                "parallel FSK counted quiet observed before the interfering tone");
-        require(result && result->authenticated() && decoder.snapshot().authenticated &&
-            std::ranges::equal(source, result->bytes()),
-            "parallel FSK failed exact authenticated recovery of its source");
+            require(*completion >= busy_start + busy_length + fallback_samples - marker_tolerance,
+                "parallel FSK counted unlocked time observed before the interfering tone");
+        if (test == Case::busy_until_timeout)
+            require(progress.last_present_signal &&
+                *completion + marker_tolerance >= progress.last_present_signal->past_last + degraded_samples &&
+                *completion <= busy_start + degraded_samples + bank::audio_rate,
+                "parallel FSK did not apply its 90-second mostly-unlocked completion");
+        if (test == Case::truncated_payload)
+            require(!result, "parallel FSK released a truncated payload after a verified terminal");
+        else
+            require(result && result->authenticated() && decoder.snapshot().authenticated &&
+                std::ranges::equal(source, result->bytes()),
+                "parallel FSK failed exact authenticated recovery of its source");
     } else {
         require(!progress.physical_complete && !completion && !result && !decoder.snapshot().physical_end,
-            "parallel FSK released content without the actual end and six seconds of quiet");
+            "parallel FSK released content before physical completion");
     }
     return completion;
 }
@@ -308,24 +329,28 @@ void bias_tone_labels(ModeledCapture& capture, std::size_t transmit_first, std::
 void check_foreign_signal(const Profile& profile, const std::optional<Crypto>& key,
     const TransmittedBurst& burst) {
     const std::optional<Crypto> foreign_key = fast_test::sequence_key(19);
-    const auto foreign_burst = transmit(profile, foreign_key, 417, plaintext);
+    const std::vector<std::uint8_t> foreign_source(9 * capacity_source_bytes_per_cycle(profile, true), 'b');
+    const auto foreign_burst = transmit(profile, foreign_key, 417, foreign_source);
     SimulationSettings effects;
     effects.seed = 1781;
     effects.baseband_ppm = 100.;
     effects.noise_dbm_hz.reset();
     const auto assumptions = receiver_assumptions_for_effects(profile, effects);
-    const auto first = simulate(profile, effects, burst, false);
+    const auto first = simulate(profile, effects, burst, true);
     const auto foreign = simulate(profile, effects, foreign_burst, false);
 
     constexpr auto overlap = 7 * bank::audio_rate;
-    constexpr float foreign_gain = .25F;
-    const auto insert_at = first.quiet_start + bank::audio_rate / 4;
+    constexpr auto sustained = degraded_samples + 10 * bank::audio_rate;
+    // Put genuinely lockable DATA across the clear channel's fallback tick.
+    const auto insert_at = first.quiet_start - bank::terminal_cells * bank::cell_samples +
+        fallback_samples - overlap / 2;
+    const auto sustained_start = first.quiet_start + bank::audio_rate / 4;
     const auto end = insert_at + overlap;
     const auto foreign_data = static_cast<std::size_t>(std::ceil(
         (preroll_samples + bank::leading_samples + bank::first_data_cell * bank::cell_samples) /
         (1. + foreign.clock_ppm * 1.e-6)));
-    require(foreign_data + overlap < foreign.quiet_start - bank::terminal_cells * bank::cell_samples,
-        "parallel FSK foreign excerpt must end before its terminal");
+    require(foreign_data + sustained < foreign.quiet_start - bank::terminal_cells * bank::cell_samples,
+        "parallel FSK foreign excerpt must exceed 90 seconds and end before its terminal");
 
     // Render signal and noise separately to give the foreign excerpt identical
     // noise samples in its standalone lock control and during the first tail.
@@ -334,25 +359,18 @@ void check_foreign_signal(const Profile& profile, const std::optional<Crypto>& k
         std::pow(10., -expected_snr / 10.);
     std::mt19937_64 ambient(982435);
     std::normal_distribution<float> noise(0.F, std::sqrt(noise_power));
-    auto mixed = first;
-    mixed.pcm.assign(std::max({first.pcm.size(), foreign.pcm.size(), end}), 0.F);
-    std::ranges::generate(mixed.pcm, [&] { return noise(ambient); });
-    auto solo = mixed;
-    solo.quiet_start = foreign.quiet_start;
-    for (std::size_t i = 0; i < foreign.pcm.size(); ++i)
-        solo.pcm[i] += foreign_gain * foreign.pcm[i];
-    for (std::size_t i = 0; i < overlap; ++i)
-        solo.pcm[foreign_data + i] = mixed.pcm[insert_at + i] + foreign_gain * foreign.pcm[foreign_data + i];
-    check_receive(profile, assumptions, foreign_key, foreign_burst.intervals, solo, Case::complete);
-
+    std::vector<float> ambient_pcm(std::max(foreign.pcm.size(), sustained_start + sustained));
+    std::ranges::generate(ambient_pcm, [&] { return noise(ambient); });
+    ModeledCapture mixed{ambient_pcm, first.quiet_start, first.clock_ppm, first.delay_ms, first.doppler_hz};
     for (std::size_t i = 0; i < first.pcm.size(); ++i)
         mixed.pcm[i] += first.pcm[i];
-    mixed.pcm.resize(end);
-    const auto clear_tick = check_receive(profile, assumptions, key, burst.intervals, mixed, Case::complete).value();
+    auto clear = mixed;
+    clear.pcm.resize(end);
+    const auto clear_tick = check_receive(profile, assumptions, key, burst.intervals, clear, Case::fallback).value();
 
     // Start B 3 ms before the end of the preceding disjoint aperture. Its
     // Hann taper leaves that aperture clear. The final overlapping aperture
-    // sees 19 ms of B and must block the first six-second decision.
+    // sees 19 ms of B and must block the first 45-second decision.
     {
         constexpr auto late_samples = bank::observation_samples / 2 + 3 * bank::audio_rate / 1000;
         constexpr float late_gain = .49F;
@@ -363,12 +381,28 @@ void check_foreign_signal(const Profile& profile, const std::optional<Crypto>& k
         check_receive(profile, assumptions, key, burst.intervals, late, Case::late_foreign_signal);
     }
 
-    for (std::size_t i = 0; i < overlap; ++i)
-        mixed.pcm[insert_at + i] += foreign_gain * foreign.pcm[foreign_data + i];
-    require(std::ranges::equal(std::span(mixed.pcm).subspan(insert_at, overlap),
-        std::span(solo.pcm).subspan(foreign_data, overlap)),
-        "parallel FSK foreign controls used different samples in the overlap");
-    check_receive(profile, assumptions, key, burst.intervals, mixed, Case::foreign_signal);
+    const auto check_overlap = [&](float opening_gain, float data_gain, Case test, std::size_t insert,
+        std::size_t duration) {
+        ModeledCapture solo{ambient_pcm, foreign.quiet_start, foreign.clock_ppm, foreign.delay_ms, foreign.doppler_hz};
+        for (std::size_t i = 0; i < foreign.pcm.size(); ++i)
+            solo.pcm[i] += (i < foreign_data ? opening_gain : data_gain) * foreign.pcm[i];
+        auto overlapping = mixed;
+        overlapping.pcm.resize(insert + duration);
+        for (std::size_t i = 0; i < duration; ++i) {
+            const auto active = data_gain * foreign.pcm[foreign_data + i];
+            solo.pcm[foreign_data + i] = ambient_pcm[insert + i] + active;
+            overlapping.pcm[insert + i] = solo.pcm[foreign_data + i];
+        }
+        check_receive(profile, assumptions, foreign_key, foreign_burst.intervals, solo, Case::complete, foreign_source);
+        require(std::ranges::equal(std::span(overlapping.pcm).subspan(insert, duration),
+            std::span(solo.pcm).subspan(foreign_data, duration)),
+            "parallel FSK foreign controls used different samples in the overlap");
+        check_receive(profile, assumptions, key, burst.intervals, overlapping, test);
+    };
+    check_overlap(.25F, .25F, Case::foreign_signal, sustained_start, sustained);
+    // The second receiver acquires at full amplitude and authenticates
+    // the same one-eighth-amplitude DATA used in the mixed capture.
+    check_overlap(1.F, .125F, Case::weak_foreign_holdover, insert_at, overlap);
 }
 
 void scenarios() {
@@ -398,23 +432,22 @@ void scenarios() {
     check_receive(profile, assumptions, key, burst.intervals, complete, Case::complete);
     check_receive(profile, assumptions, key, burst.intervals, complete, Case::busy_lane);
     check_receive(profile, assumptions, key, burst.intervals, complete, Case::early_eof);
+    const auto omitted = simulate(profile, effects, burst, true);
+    require(omitted.quiet_start == complete.quiet_start && omitted.pcm.size() == complete.pcm.size(),
+        "parallel FSK terminal controls changed the offered capture length or clock");
+    check_receive(profile, assumptions, key, burst.intervals, omitted, Case::omitted_terminal);
     {
-        auto extended = complete;
+        auto extended = omitted;
         const auto last_second = std::span(complete.pcm).last(bank::audio_rate);
         double noise_power = 0.;
         for(auto sample:last_second)noise_power+=double(sample)*sample;
         std::mt19937 ambient(25);
         std::normal_distribution<float> noise(0.F,std::sqrt(noise_power/bank::audio_rate));
-        extended.pcm.resize(extended.quiet_start+(bank::quiet_observation_seconds+1)*bank::audio_rate);
+        extended.pcm.resize(extended.quiet_start+degraded_samples+bank::audio_rate);
         std::ranges::generate(std::span(extended.pcm).subspan(complete.pcm.size()),[&]{return noise(ambient);});
         check_receive(profile, assumptions, key, burst.intervals, extended, Case::quiet_retry);
         check_receive(profile, assumptions, key, burst.intervals, extended, Case::busy_until_timeout);
     }
-
-    const auto omitted = simulate(profile, effects, burst, true);
-    require(omitted.quiet_start == complete.quiet_start && omitted.pcm.size() == complete.pcm.size(),
-        "parallel FSK terminal controls changed the offered capture length or clock");
-    check_receive(profile, assumptions, key, burst.intervals, omitted, Case::omitted_terminal);
 
     std::vector<std::uint8_t> longer_source(plaintext.size() + capacity_source_bytes_per_cycle(profile, true), 'x');
     std::ranges::copy(plaintext, longer_source.begin());
@@ -424,13 +457,17 @@ void scenarios() {
     const auto longer_capture = simulate(profile, effects, longer, false);
     check_receive(profile, assumptions, key, longer.intervals, longer_capture, Case::complete, longer_source);
 
-    // The shared key, epoch, and protected nonce make the shorter source's
-    // actual terminal valid at this exact boundary inside the longer source.
+    // A valid terminal at this addressed boundary is decisive. A matched
+    // capture with the marker removed must instead recover the later cadence.
     static_assert(bank::terminal_cells == bank::timing_cells);
     constexpr std::size_t terminal_samples = bank::terminal_cells * bank::cell_samples;
     const auto inserted_terminal = std::span(burst.pcm).last(terminal_samples);
     const auto terminal_start = burst.pcm.size() - inserted_terminal.size();
     std::ranges::copy(inserted_terminal, longer.pcm.begin() + terminal_start);
+    auto marked = simulate(profile, effects, longer, false);
+    marked.quiet_start = complete.quiet_start;
+    check_receive(profile, assumptions, key, burst.intervals, marked, Case::truncated_payload);
+    std::fill_n(longer.pcm.begin()+terminal_start,terminal_samples,std::complex<float>{});
     const auto continued = simulate(profile, effects, longer, false);
     require(continued.quiet_start == longer_capture.quiet_start && continued.pcm.size() == longer_capture.pcm.size(),
         "parallel FSK continuation changed the real endpoint or capture length");

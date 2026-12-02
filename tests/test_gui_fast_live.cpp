@@ -1151,6 +1151,14 @@ void completion_between_polls() {
     controller.poll();
     check(controller.field(F::fast_history).records.size()==1&&controller.field(F::fast_history).records.front().id==pending_id,
         "A terminal transmission appeared in received Signals after its active flag cleared");
+    // Reception can complete at the terminal while the fixture peer is still
+    // playing its finite PCM drain. Finish that playback before reusing the peer
+    // and resetting the shared input timeline for another burst.
+    while(peer.active()) {
+        check(std::chrono::steady_clock::now()<deadline,"First delayed-poll peer did not release playback");
+        std::this_thread::sleep_for(5ms);
+    }
+    check(peer.poll().error.empty(),"First delayed-poll peer reported a playback error");
     LiveAudioLink second_link;
     deadline=std::chrono::steady_clock::now()+45s;
     controller.activate(C::fast_listen);

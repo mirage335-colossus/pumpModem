@@ -1,5 +1,6 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
+#include "datapump/fast/simulation.hpp"
 #include "fast_test_key.hpp"
 #include <algorithm>
 #include <array>
@@ -45,14 +46,14 @@ void interrupted_pilot(Profile p,bool noisy_tail,bool phase_step=false) {
     bool eof_checked=!noisy_tail;
     // Mute only the short waveform section centered on the first pilot word.
     // The preceding payload symbols and all subsequent groups remain live.
-    // This admitted 1000-baud profile keeps the short disturbance well below
-    // the six-second physical-absence threshold while its following groups
-    // provide fresh, independently checked pilot evidence.
+    // This 1000-baud profile supplies fresh, independently checked pilot
+    // evidence immediately after the short disturbance.
     const double pulse_delay=std::ceil(6.4/p.rolloff);
     const auto pilot=preamble_symbols(p)+sync_symbols+p.pilot_spacing_symbols;
     const auto midpoint=(pilot+capacity_pilot_symbols*.5+pulse_delay)*p.sample_rate/p.symbol_rate;
     const auto half_width=5*p.sample_rate/p.symbol_rate;
-    require(2*half_width/p.sample_rate<6,"pilot fixture disturbance exceeded physical-end threshold");
+    require(2*half_width/p.sample_rate<1,"pilot fixture disturbance exceeded one second");
+    const auto terminal_start=simulation_source_data_end_sample(p,count);
     std::array<float,4093> block{};std::uint64_t at=0;
     const double gain=noisy_tail?.05:1;
     while(!tx.finished()) {
@@ -73,35 +74,23 @@ void interrupted_pilot(Profile p,bool noisy_tail,bool phase_step=false) {
                 eof_probe.reset();eof_checked=true;
             }
         }
-        if(rx.progress().physical_complete)
-            std::cerr<<"premature pilot end: baud="<<p.symbol_rate<<" seconds="<<double(at)/p.sample_rate<<'\n';
-        require(!rx.progress().physical_complete,"short pilot disturbance ended a continuing signal");
+        if(at<=terminal_start)
+            require(!rx.progress().physical_complete,"short pilot disturbance ended a continuing signal");
     }
     require(rx.progress().acquired,"pilot fixture never acquired initial marker");
     require(eof_checked,"acquired-stream EOF control was not exercised");
-    // A realistic noise floor after the last transmitted symbol must still
-    // reach physical end. Its power is 13 dB below the signal in the actual
-    // occupied audio band; it is not silently replaced by zero PCM.
+    // Feed a short drain for the matched filter. With noise enabled it is
+    // 13 dB below the signal in the actual occupied audio band.
     const auto power=p.amplitude*p.amplitude*gain*gain/2;
     const auto sigma=noisy_tail?std::sqrt(power*p.sample_rate/
         (2*occupied_bandwidth_hz(p)*std::pow(10.,13./10))):0;
     std::normal_distribution<float> noise(0,static_cast<float>(sigma));
-    const auto feed=[&](std::uint64_t samples,float noise_factor=1) {
-        while(samples) {
-            const auto n=std::min<std::uint64_t>(samples,block.size());
-            for(std::size_t j=0;j<n;++j)block[j]=noisy_tail?noise_factor*noise(random):0;
-            rx.push(std::span<const float>(block).first(n));samples-=n;
-        }
-    };
-    if(noisy_tail) {
-        // Broadband interference at 7 dB above signal must leave the verified
-        // endpoint pending. The later 13 dB quieter floor can then score.
-        feed(7ULL*p.sample_rate,10);
-        require(!rx.progress().physical_complete,"sustained high noise manufactured scored physical completion");
+    for(auto drain=std::uint64_t{p.sample_rate};drain&&!rx.progress().physical_complete;) {
+        const auto n=std::min<std::uint64_t>(drain,block.size());
+        for(std::size_t j=0;j<n;++j)block[j]=noisy_tail?noise(random):0;
+        rx.push(std::span<const float>(block).first(n));drain-=n;
     }
-    const auto partial=static_cast<std::uint64_t>(p.sample_rate*5.5);
-    feed(partial);
-    require(!rx.progress().physical_complete,"pilot presence counted fewer than six absent seconds");
+    require(rx.progress().physical_complete,"pilot recovery did not verify its terminal");
     require(received.size()==source.size(),"bad pilot changed fixed interval positions");
     std::size_t erased_first=0,later_errors=0,later_erasures=0;
     for(std::size_t j=0;j<physical_interval_bits;++j)erased_first+=received[j]==0;
@@ -110,9 +99,7 @@ void interrupted_pilot(Profile p,bool noisy_tail,bool phase_step=false) {
     }
     require(erased_first>0,"damaged pilot did not leave explicit timed erasures");
     require(later_errors==0&&later_erasures==0,"later good pilot groups did not resume exact decoding before another marker");
-    feed(end_silence_samples(p)-partial);
     rx.finish();
-    require(rx.progress().physical_complete,"trailing silence/noise did not finish pilot recovery fixture");
     std::cout<<"pilot recovery baud="<<p.symbol_rate<<" erased_first="<<erased_first
         <<" exact_later_intervals="<<count-1<<" noisy_tail="<<noisy_tail<<" phase_step="<<phase_step<<'\n';
 }
@@ -160,6 +147,7 @@ void interrupted_marker(Profile p) {
     const auto marker_start=(preamble_symbols(p)+total_interval_symbols(p,4)+
         std::ceil(6.4/p.rolloff))*p.sample_rate/p.symbol_rate;
     const auto midpoint=marker_start+sync_symbols*.5*p.sample_rate/p.symbol_rate;
+    const auto terminal_start=simulation_source_data_end_sample(p,count);
     constexpr double gain=.05;
     const auto power=p.amplitude*p.amplitude*gain*gain/2;
     const auto sigma=std::sqrt(power*p.sample_rate/
@@ -179,14 +167,13 @@ void interrupted_marker(Profile p) {
         silence_probe.push(std::span<const float>(silent).first(n));
         noise_probe.push(std::span<const float>(noisy).first(n));
         at+=n;
-        if(rx.progress().physical_complete)
-            std::cerr<<"premature marker end: baud="<<p.symbol_rate<<" seconds="<<double(at)/p.sample_rate<<'\n';
-        require(!rx.progress().physical_complete,"mid-marker phase step ended a continuing signal");
+        if(at<=terminal_start)
+            require(!rx.progress().physical_complete,"mid-marker phase step ended a continuing signal");
     }
-    // Faster supported profiles may finish their remaining fixed intervals
-    // before six seconds of absence have elapsed, so explicitly provide the
-    // complete scored physical tail to both loss controls.
-    auto tail=end_silence_samples(p);
+    // The loss controls receive actual PCM after losing the marker, but EOF
+    // must leave them pending when their observation is shorter than 45 s.
+    auto tail=6ULL*p.sample_rate;
+    require(at+tail-marker_start<45.*p.sample_rate,"missing-terminal fixture exceeds the short fallback");
     while(tail) {
         const auto n=static_cast<std::size_t>(std::min<std::uint64_t>(tail,block.size()));
         std::fill_n(silent.begin(),n,0.F);
@@ -202,19 +189,13 @@ void interrupted_marker(Profile p) {
     silence_probe.finish();
     noise_probe.finish();
     require(!silence_probe.progress().physical_complete&&!noise_probe.progress().physical_complete,
-        "scheduled marker silence/noise completed the transfer without a verified terminal");
-    // Leave the final pulse and equalizer lookahead enough time to drain, but
-    // do not let an EOF substitute for the physical absence observation.
-    const auto partial=static_cast<std::uint64_t>(p.sample_rate*5.5);
-    const auto feed_noise=[&](std::uint64_t samples) {
-        while(samples) {
-            const auto n=std::min<std::uint64_t>(samples,block.size());
-            for(std::size_t j=0;j<n;++j)block[j]=noise(random);
-            rx.push(std::span<const float>(block).first(n));samples-=n;
-        }
-    };
-    feed_noise(partial);
-    require(!rx.progress().physical_complete,"marker phase fixture counted fewer than six absent seconds");
+        "scheduled marker silence/noise completed before the missing-terminal fallback");
+    for(auto drain=std::uint64_t{p.sample_rate};drain&&!rx.progress().physical_complete;) {
+        const auto n=std::min<std::uint64_t>(drain,block.size());
+        for(std::size_t j=0;j<n;++j)block[j]=noise(random);
+        rx.push(std::span<const float>(block).first(n));drain-=n;
+    }
+    require(rx.progress().physical_complete,"marker phase recovery did not verify its terminal");
     require(received.size()==source.size(),"failed full marker changed fixed interval positions");
     for(std::size_t j=0;j<source.size();++j) {
         if(j>=4*physical_interval_bits&&j<8*physical_interval_bits)
@@ -222,9 +203,7 @@ void interrupted_marker(Profile p) {
         else require(received[j]!=0&&(received[j]>0)==bool(source[j]),
             "next valid full marker did not resume exact payload at its original position");
     }
-    feed_noise(end_silence_samples(p)-partial);
     rx.finish();
-    require(rx.progress().physical_complete,"noise tail did not finish marker phase fixture");
     std::cout<<"marker phase recovery baud="<<p.symbol_rate
         <<" erased_intervals=4 exact_intervals=8 acquired_silence_noise_controls=2\n";
 }
@@ -257,16 +236,21 @@ void continuation_after_terminal(Profile p) {
         received.insert(received.end(),soft.begin(),soft.end());
     },{},{},{},ReceiverInputModel::unknown,waveform);
     rx.push(short_pcm);
-    require(rx.progress().acquired&&!rx.progress().physical_complete,"coherent test did not acquire before the terminal splice");
-    // The first source ends with a real terminal. The second resumes at its
-    // own original sample positions and supplies no later terminal.
-    rx.push(std::span(long_pcm).subspan(short_size));
-    require(received.size()>9*physical_interval_bits,"continued DATA did not return at its original ordinal");
-    for(std::size_t j=8*physical_interval_bits;j<9*physical_interval_bits;++j)
-        require(received[j]!=0&&(received[j]>0)==bool(source[j]),"continued DATA changed an independently verified interval");
-    std::vector<float> quiet(end_silence_samples(p));
-    rx.push(quiet);rx.finish();
-    require(!rx.progress().physical_complete,"withdrawn terminal authorized source completion after continuing DATA");
+    // The first source ends with a verified terminal. Allow the receiver
+    // filter lookahead to drain and then supply later DATA at its original
+    // timeline position.
+    const auto drain=rx.progress().physical_complete?0U:p.sample_rate/4;
+    rx.push(std::vector<float>(drain));
+    const auto completion=rx.physical_completion_input_tick();
+    require(rx.progress().acquired&&completion&&*completion<=short_size+drain&&
+        received.size()==early_end*physical_interval_bits,"valid terminal did not complete at its own boundary");
+    for(std::size_t j=0;j<received.size();++j)
+        require(received[j]!=0&&(received[j]>0)==bool(source[j]),"completed DATA changed an independently verified interval");
+    require(rx.consume(std::span(long_pcm).subspan(short_size+drain))==0,
+        "Later DATA entered an already completed transfer");
+    rx.finish();
+    require(rx.physical_completion_input_tick()==completion&&received.size()==early_end*physical_interval_bits,
+        "Later data or EOF changed the verified endpoint");
 }
 }
 int main() {try {

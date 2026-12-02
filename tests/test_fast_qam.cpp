@@ -180,10 +180,10 @@ void sampled(unsigned order,unsigned sample_rate,double rolloff=.2,double ppm=0,
         {},{},{},ReceiverInputModel::unknown,waveform);
     const auto rx_workspace=rx.workspace_bytes();
     for(std::size_t i=0;i<pcm.size();i+=191)rx.push(std::span<const float>(pcm).subspan(i,std::min<std::size_t>(191,pcm.size()-i)));
-    require(!rx.progress().physical_complete,"EOF must not complete capacity RX");
-    block.assign(sample_rate*5,0);rx.push(block);
-    require(!rx.progress().physical_complete,"capacity receiver completed before six seconds of absence");
-    block.assign(sample_rate*2,0);rx.push(block);
+    // Give the receive filter time to observe the complete terminal.
+    block.assign(sample_rate/4,0);rx.push(block);
+    require(rx.physical_completion_input_tick()&&*rx.physical_completion_input_tick()<=pcm.size()+block.size(),
+        "Capacity QAM did not verify the terminal within the matched-filter drain");
     std::size_t errors=0;for(std::size_t i=0;i<std::min(input.size(),output.size());++i)for(std::size_t j=0;j<physical_interval_bits;++j)errors+=input[i][j]!=output[i][j];
     std::cout<<order<<"QAM "<<sample_rate<<" Hz alpha "<<rolloff<<" ppm "<<ppm<<" echo "<<echo<<" carrier "<<carrier_offset<<" noise "<<noise<<" intervals "<<output.size()<<" errors "<<errors<<" erasures "<<erasures<<" EVM "<<rx.progress().evm<<'\n';
     if(coded) {
@@ -195,8 +195,8 @@ void sampled(unsigned order,unsigned sample_rate,double rolloff=.2,double ppm=0,
         const auto decoded=ldpc::decode(ldpc::deinterleave(received_soft),p.code_rate);
         require(decoded.converged&&decoded.bytes==source,"dense QAM sampled PCM failed LDPC recovery");
     } else require(output==input,"high-order QAM sampled PCM failed");
-    require(rx.progress().physical_complete,"capacity absence did not complete");
-    require(rx.progress().evm<.01,"absent pilots contaminated capacity EVM");
+    require(rx.progress().physical_complete,"capacity terminal did not complete");
+    require(rx.progress().evm<.01,"terminal contaminated capacity EVM");
     const auto completed_workspace=rx.workspace_bytes();
     rx.finish();
     require(completed_workspace>=rx_workspace&&rx.workspace_bytes()==completed_workspace,

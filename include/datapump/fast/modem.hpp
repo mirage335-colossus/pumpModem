@@ -95,9 +95,9 @@ std::size_t preamble_symbols(const Profile& profile);
 // Exact transmit waveform length from local geometry, including any active
 // terminal waveform and excluding the subsequent silence.
 std::uint64_t transmission_samples(const Profile& profile, std::size_t interval_count);
-// Real transmitted silence sufficient for whole-symbol absence scoring. Slow
-// single-carrier groups also cover the complete marker/pilot recovery windows;
-// their required tail can therefore exceed six seconds by many symbol times.
+// Nominal trailing silence included by waveform and transport adapters.
+// A verified terminal can complete before this silence. Loss-of-lock fallback
+// uses the receiver's observed samples, independently of this duration.
 std::uint64_t end_silence_samples(const Profile& profile);
 
 class Transmitter {

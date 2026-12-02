@@ -39,6 +39,7 @@ public:
              bool track_channel=false,std::stop_token stop={});
     ~Receiver();
     void push(std::span<const float>);
+    std::size_t consume(std::span<const float>);
     void finish();
     const ModemProgress& progress() const;
     std::optional<std::uint64_t> physical_completion_input_tick() const noexcept;

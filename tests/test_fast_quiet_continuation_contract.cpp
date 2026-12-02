@@ -95,7 +95,7 @@ int main(int argc,char** argv) try {
         if(auto receipt=oracle.push_interval_with_feedback(soft))expected.push_back(std::move(*receipt));
     }
     check(expected.size()==bits.size()/cycle_intervals(p),"Noiseless codec oracle failed its fixed source");
-    oracle.finish(false);check(!oracle.result(),"Codec oracle exposed source without physical quiet");
+    oracle.finish(false);check(!oracle.result(),"Codec oracle exposed source without physical completion");
 
     constexpr std::size_t interruption_first_interval=4;
     constexpr double interruption_seconds=3.5;
@@ -103,8 +103,8 @@ int main(int argc,char** argv) try {
     const auto interruption_first=interval_boundary(p,schedule,interruption_first_interval);
     const auto interruption_last=interruption_first+static_cast<std::uint64_t>(interruption_seconds*p.sample_rate);
     check(interruption_first<interruption_last&&interruption_last<waveform.size()&&
-        interruption_last-interruption_first<6ULL*p.sample_rate,
-        "Brief physical interruption must fit within one six-second completion window");
+        interruption_last-interruption_first<45ULL*p.sample_rate,
+        "Brief physical interruption must fit within the missing-terminal timeout");
     auto resume_ordinal=interruption_first_interval;
     while(resume_ordinal<bits.size()&&interval_boundary(p,schedule,resume_ordinal)<interruption_last)
         ++resume_ordinal;
@@ -162,9 +162,9 @@ int main(int argc,char** argv) try {
             receiver.push(std::span<const float>(pcm).subspan(at,n));at+=n;
             peak_workspace=std::max(peak_workspace,receiver.workspace_bytes());
             check(!receiver.progress().physical_complete,
-                "Receiver completed during continuing data before terminal physical quiet");
+                "Receiver completed during continuing data before its terminal");
             check(!decoder.result()&&!decoder.snapshot().complete&&!decoder.snapshot().source_bytes,
-                "Protected source escaped before scored terminal quiet");
+                "Protected source escaped before physical completion");
         }
         const auto state=decoder.snapshot();
         std::cout<<std::setprecision(12)<<"phase="<<phase<<" input_tick="<<at<<" input_seconds="<<double(at)/p.sample_rate
@@ -185,12 +185,11 @@ int main(int argc,char** argv) try {
     feed_to(static_cast<std::size_t>(interruption_first),"strong_prefix");
     check(receiver.progress().acquired&&validated_cycles>0,"Strong prefix did not acquire and validate the source bootstrap");
     feed_to(static_cast<std::size_t>(interruption_last),"physical_interruption");
-    feed_to(waveform.size(),"strong_resumption");
-    // Stop at active-waveform EOF: terminal quiet preparation for this
-    // 918-baud profile is the separately reported 500-million-operation
-    // barrier. Positive scored-tail completion remains covered by the
-    // admitted profile in test_fast_pilot_presence.
-    decoder.finish(false);check(!decoder.result(),"Live waveform EOF manufactured source completion");
+    const auto terminal_start=static_cast<std::size_t>(std::floor(
+        (preamble_symbols(p)+schedule.total_interval_symbols(bits.size()))*p.sample_rate/p.symbol_rate));
+    check(terminal_start>interruption_last&&terminal_start<waveform.size(),
+        "Short acoustic fixture did not locate its terminal after resumption");
+    feed_to(terminal_start,"strong_resumption");
     check(receiver.progress().acquired&&receiver.progress().erased_intervals>0&&unknown_bits>0,
         "Brief physical interruption produced no scored erasures");
     check(resumed_nonzero_intervals>0&&resumed_exact_cycles>0,
@@ -201,7 +200,16 @@ int main(int argc,char** argv) try {
     const auto first_resumed_cycle=(resume_ordinal+cycle-1)/cycle;
     check(resumed_exact_cycles==received/cycle-first_resumed_cycle,
         "A fully observed resumed cycle failed its original protected-bit check");
-    std::cout<<"continuation_before_terminal_quiet=1 erased_intervals="<<receiver.progress().erased_intervals
+    at+=receiver.consume(std::span<const float>(pcm).subspan(at));
+    std::vector<float> drain(p.sample_rate/4);
+    for(auto& value:drain) {
+        ar=rho*ar+innovation*normal(noise);
+        value=static_cast<float>(sigma*ar);
+    }
+    at+=receiver.consume(drain);
+    check(receiver.physical_completion_input_tick()==at&&at<=waveform.size()+drain.size()&&received==bits.size(),
+        "The resumed coherent stream did not verify its terminal or retain all scheduled positions");
+    std::cout<<"continuation_verified_terminal=1 erased_intervals="<<receiver.progress().erased_intervals
         <<" resumed_nonzero_intervals="<<resumed_nonzero_intervals<<" resumed_exact_cycles="<<resumed_exact_cycles
         <<" hard_errors="<<hard_errors<<" unknown_bits="<<unknown_bits<<std::endl;
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

@@ -1,4 +1,7 @@
 # Maintained Fast contracts exercised by the normal test group.
+add_executable(test_fast_completion_policy tests/test_fast_completion_policy.cpp)
+target_include_directories(test_fast_completion_policy PRIVATE src)
+add_test(NAME fast_completion_policy COMMAND test_fast_completion_policy)
 add_executable(test_fast_configuration_contract
   tests/test_fast_configuration_contract.cpp)
 target_link_libraries(test_fast_configuration_contract PRIVATE datapump_fast datapump)
@@ -23,11 +26,18 @@ add_test(NAME fast_acoustic_moving_ofdm_room
   COMMAND test_fast_acoustic_moving_ofdm --short --paths room)
 add_test(NAME fast_acoustic_moving_ofdm_single_terminal_bank
   COMMAND test_fast_acoustic_moving_ofdm --short --paths direct --case single-terminal-bank)
+add_test(NAME fast_acoustic_moving_ofdm_missing_terminal
+  COMMAND test_fast_acoustic_moving_ofdm --short --paths two --case timeout)
+add_test(NAME fast_acoustic_ofdm_foreign_lock
+  COMMAND test_fast_acoustic_moving_ofdm --case foreign)
+add_test(NAME fast_acoustic_ofdm_ambiguous
+  COMMAND test_fast_acoustic_moving_ofdm --paths direct --case occupied-noise)
 set_tests_properties(fast_acoustic_moving_ofdm fast_acoustic_moving_ofdm_bulk
   fast_acoustic_moving_ofdm_guards fast_acoustic_moving_ofdm_continued
   fast_acoustic_moving_ofdm_four_ray fast_acoustic_moving_ofdm_eight_ray fast_acoustic_moving_ofdm_sixteen_ray
   fast_acoustic_moving_ofdm_room
-  fast_acoustic_moving_ofdm_single_terminal_bank PROPERTIES TIMEOUT 90)
+  fast_acoustic_moving_ofdm_single_terminal_bank fast_acoustic_moving_ofdm_missing_terminal
+  fast_acoustic_ofdm_foreign_lock fast_acoustic_ofdm_ambiguous PROPERTIES TIMEOUT 90)
 add_test(NAME fast_ssb_common_first_marker_contract COMMAND test_fast_simulation --ssb-first-marker)
 set_tests_properties(fast_ssb_common_first_marker_contract PROPERTIES TIMEOUT 60)
 add_test(NAME fast_ssb_diffuse_terminal_contract COMMAND test_fast_simulation --ssb-diffuse-terminal)
@@ -88,6 +98,12 @@ add_executable(test_fast_fsk_modem_contract
   tests/test_fast_fsk_modem_contract.cpp)
 target_include_directories(test_fast_fsk_modem_contract PRIVATE src)
 target_link_libraries(test_fast_fsk_modem_contract PRIVATE datapump_fast datapump)
+foreach(tail absent ambiguous foreign-lock intermittent-pilots)
+  add_test(NAME fast_fsk_missing_terminal_${tail}
+    COMMAND test_fast_fsk_modem_contract --case=0 --acoustic-path=short-clock-holdover
+      --native-rate=44100 --clock-ppm=-360 --missing-terminal-${tail})
+  set_tests_properties(fast_fsk_missing_terminal_${tail} PROPERTIES TIMEOUT 30)
+endforeach()
 add_test(NAME fast_fsk_wired_constellation_4
   COMMAND test_fast_fsk_modem_contract --wired-reference --case=0 --native-rate=48000 --clock-ppm=75 --snr-db=22)
 add_test(NAME fast_fsk_wired_constellation_2

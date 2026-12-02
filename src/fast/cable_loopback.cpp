@@ -1,8 +1,8 @@
 #include "cable_loopback.hpp"
+#include "completion.hpp"
 #include "datapump/resampler.hpp"
 #include "fsk_parallel.hpp"
 #include "receive_pcm_queue.hpp"
-#include "ssb_quiet.hpp"
 #include "../audio_rates.hpp"
 #include <algorithm>
 #include <array>
@@ -16,10 +16,9 @@
 namespace datapump::fast::detail {
 
 std::uint64_t cable_completion_grace_samples(const Profile& profile) noexcept {
-    // The waveform already posts seven seconds of source quiet. Keep a
-    // further second after the receiver's full raw observation allowance.
-    const auto seconds=fsk::parallel::matches(profile)?
-        fsk::parallel::quiet_observation_seconds-physical_quiet_seconds:2U;
+    // Allow the loss policy to observe the full interval on actual capture
+    // after playback, with headroom for receiver scoring windows.
+    const auto seconds=completion_degraded_seconds+2;
     return std::uint64_t(seconds)*profile.sample_rate;
 }
 
@@ -75,20 +74,21 @@ std::uint64_t cable_rescale_samples_floor(std::uint64_t samples,std::uint32_t fr
     return base+fraction;
 }
 
-std::optional<std::uint64_t> cable_fsk_terminal_completion_minimum(const Profile& profile,
+std::optional<std::uint64_t> cable_terminal_completion_minimum(const Profile& profile,
     const SimulationReport& channel,const ChannelAssumptions& assumptions,const CableResult& cable) {
     const auto capture_rate=cable.capture_sample_rate;
-    if(!channel.data_end_sample||!capture_rate||!cable.playback_format)return {};
+    const auto data_end=simulation_completion_guard_sample(profile,channel);
+    if(!data_end||!capture_rate||!cable.playback_format)return {};
     const auto clock=receiver_assumption_bounds(profile,assumptions).requested.clock_ppm*1.e-6L;
-    const auto nominal=cable_rescale_samples_floor(*channel.data_end_sample,profile.sample_rate,capture_rate);
+    const auto nominal=cable_rescale_samples_floor(*data_end,profile.sample_rate,capture_rate);
     const auto earliest=std::floor(static_cast<long double>(nominal)/(1+clock));
     const auto hardware_rate=cable.playback_format->hardware_rate;
     const auto support=std::ceil(audio::Resampler::source_support_seconds(profile.sample_rate,hardware_rate,false)*
         capture_rate/(1+clock));
-    // Capture may have buffered more before playback began. Only the
-    // consumed preroll is guaranteed. The symmetric playback FIR may mix
-    // in terminal noise earlier than the nominal DATA endpoint.
-    const auto prefix=cable_capture_preroll(capture_rate)+std::uint64_t(physical_quiet_seconds)*capture_rate;
+    // Only the consumed preroll is guaranteed. The symmetric playback FIR
+    // and the direct acoustic path can expose terminal symbols before the
+    // corresponding full end of DATA support in the modeled channel.
+    const auto prefix=cable_capture_preroll(capture_rate);
     const auto after_preroll=std::max(0.L,earliest-support);
     if(after_preroll>=static_cast<long double>(std::numeric_limits<std::uint64_t>::max()-prefix))
         throw Error("Fast cable terminal completion sample bound overflow");
@@ -112,7 +112,7 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
     std::atomic<bool> callback_may_block=false;
     std::atomic<bool> quiet_started=false,unexpected_playback_end=false,timed_out=false;
     std::atomic<bool> source_finished=false,output_limit=false;
-    std::atomic<std::uint64_t> transmitted=0,captured_samples=0,consumed_samples=0,completion_limit=0;
+    std::atomic<std::uint64_t> transmitted=0,captured_samples=0,consumed_samples=0,completion_limit=0,completion_start=0;
     std::atomic<CablePhase> phase=CablePhase::opening_capture;
     auto capture_deadline=std::min(options.deadline,Clock::now()+options.capture_start_timeout);
     const auto publish_progress=[&] {
@@ -295,6 +295,7 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
                             const auto end=std::max(capture_start+posted_input,captured_samples.load());
                             if(end>std::numeric_limits<std::uint64_t>::max()-grace)
                                 throw Error("Fast cable completion sample bound overflow");
+                            completion_start.store(end);
                             completion_limit.store(end+grace);
                             source_finished.store(true);
                             phase.store(CablePhase::waiting_completion);
@@ -333,7 +334,12 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
         const auto limit=input_limit();
         if(result.consumed_samples>=limit) {result.end=CableEnd::audio_limit;break;}
         if(!playback.joinable()&&Clock::now()>=capture_deadline) {result.end=CableEnd::capture_timeout;break;}
-        const auto completed_limit=source_finished.load()?completion_limit.load():limit;
+        const bool source_ended=source_finished.load();
+        auto completed_limit=source_ended?completion_limit.load():limit;
+        if(source_ended&&callbacks.has_acquired&&!callbacks.has_acquired()) {
+            const auto start=completion_start.load();
+            completed_limit=start+std::min<std::uint64_t>(completed_limit-start,2ULL*capture_rate.load());
+        }
         if(result.consumed_samples>=completed_limit) {result.end=CableEnd::no_completion;break;}
         const auto extent=static_cast<std::size_t>(std::min<std::uint64_t>(pcm.size(),
             std::min(limit,completed_limit)-result.consumed_samples));

@@ -5,10 +5,8 @@
 #include "session_state.hpp"
 #include "fsk_compatibility.hpp"
 #include "fsk_receiver.hpp"
-#include "fsk_schedule.hpp"
 #include "fsk_parallel.hpp"
 #include "simulation_details.hpp"
-#include "ssb_quiet.hpp"
 #include "ssb_receiver.hpp"
 #include "sync_keystream.hpp"
 #include "telemetry.hpp"
@@ -145,7 +143,7 @@ std::string_view cable_failure(detail::CableEnd end) noexcept {
     case detail::CableEnd::capture_eof:return "capture ended before reception completed";
     case detail::CableEnd::capture_timeout:return "audio input supplied no usable capture before the startup limit";
     case detail::CableEnd::playback_eof:return "playback ended before supplying the selected source";
-    case detail::CableEnd::no_completion:return "no complete message after playback and the receive tail";
+    case detail::CableEnd::no_completion:return "receiver did not establish completion during post-playback observation";
     case detail::CableEnd::audio_limit:return "source-derived audio limit reached";
     case detail::CableEnd::wall_limit:return "source-derived time limit reached";
     case detail::CableEnd::cancelled:return "cancelled";
@@ -194,18 +192,20 @@ LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effect
     const auto quiet=end_silence_samples(effective_profile);
     if(source_samples<quiet)throw Error("Invalid local Fast source estimate");
     // Match the native channel's finite support, without rendering samples.
-    // The estimate already includes physical quiet; scale only its waveform.
+    // The estimate includes the nominal drain. Scale only its waveform.
     const auto padding=effects.baseband_ppm>0.?
         std::ceil(audio::Resampler::source_support_seconds(effective_profile.sample_rate,effective_profile.sample_rate,true)*effective_profile.sample_rate)+1.:0.;
     const auto channel_tail=(effects.delay_ms>0.?std::ceil(requested.delay_ms*.001L*effective_profile.sample_rate)+3.:0.)+
         selective_tail;
     const auto waveform=std::ceil((source_samples-quiet+padding)/(1.-clock));
-    // Reserve capture preroll, device opening and the waveform's receive
-    // grace. These are local bounds, never receiver completion.
-    const auto samples=waveform+channel_tail+quiet+preroll+5ULL*effective_profile.sample_rate+
-        detail::cable_completion_grace_samples(effective_profile)+
+    // Keep the minimum transport drain for a valid terminal. Fallback uses
+    // remaining capacity up to the existing deadline and audio hard limit.
+    const auto source_and_transport=waveform+channel_tail+quiet+preroll+5ULL*effective_profile.sample_rate+
         audio::native_roundtrip_filter_halo_samples(effective_profile.sample_rate);
-    if(!std::isfinite(samples)||samples>hard_limit)too_long();
+    if(!std::isfinite(source_and_transport)||source_and_transport+2ULL*effective_profile.sample_rate>hard_limit)
+        too_long();
+    const auto samples=std::min<long double>(hard_limit,
+        source_and_transport+detail::cable_completion_grace_samples(effective_profile));
     const auto audio_limit=static_cast<std::uint64_t>(std::ceil(samples));
     const auto wall=std::min(1200.,std::ceil(20.+1.25*static_cast<double>(audio_limit)/effective_profile.sample_rate));
     return {audio_limit,wall,seconds};
@@ -434,16 +434,15 @@ struct Session::Impl {
                   Telemetry& telemetry, const TransmitEstimate& estimate) {
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
         auto receiver=make_receiver(s,decoder,telemetry,stop,{},transmitter.waveform_epoch());
-        const auto data_end=fsk::uses_active_training(s.profile)?
-            std::optional(fsk::data_transmission_samples(s.profile,estimate.intervals)):std::nullopt;
+        const auto data_end=simulation_source_data_end_sample(s.profile,estimate.intervals);
         SimulationChannel channel(s.profile,*s.simulation,[&](std::span<std::complex<float>> output) {
             return stop.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
         },ChannelPurpose::receiver_simulation,data_end);
         std::array<float,1024> block{};
         bool early_completion=false;
+        bool reserved_observation=false;
         while(!stop.stop_requested()) {
             execution::checkpoint();
-            const bool quiet=channel.report().quiet_start_sample.has_value();
             const auto count=channel.read(block);
             if(!count||stop.stop_requested())break;
             const auto samples=std::span<const float>(block).first(count);
@@ -451,19 +450,20 @@ struct Session::Impl {
             observe_receive(s,samples.first(consumed),receiver,decoder,telemetry,&channel.report(),estimate.samples);
             if(!receiver.progress().failure.empty())break;
             if(receiver.progress().physical_complete) {
-                // Source/channel state can invalidate a simulation result, but
-                // only the receiver's scored absence can complete it.
-                if(data_end||s.profile.acoustic_ofdm||ssb_capacity_framing(s.profile)) {
-                    const auto end=receiver.physical_completion_input_tick();
-                    const auto start=simulation_completion_guard_sample(s.profile,channel.report());
-                    early_completion=!end||!start||*end<*start||
-                        *end-*start<std::uint64_t(detail::physical_quiet_seconds)*s.profile.sample_rate;
-                } else early_completion=!quiet;
+                // The receiver decides completion. The known local source
+                // rejects a result that predates the final DATA support.
+                const auto end=receiver.physical_completion_input_tick();
+                const auto first=simulation_completion_guard_sample(s.profile,channel.report());
+                early_completion=!end||!first||*end<*first||*end>channel.report().output_samples-count+consumed;
                 break;
+            }
+            if(!reserved_observation&&channel.report().quiet_start_sample&&receiver.progress().acquired) {
+                channel.reserve_quiet_observation(detail::cable_completion_grace_samples(s.profile));
+                reserved_observation=true;
             }
         }
         finish_receive(stop,receiver,decoder,early_completion?
-            (data_end?"Receiver ended before the simulated post-DATA window":"Receiver ended before the simulated quiet window"):"");
+            "Receiver completion fell outside the observed simulated DATA boundary":"");
     }
     void loopback(std::stop_token stop,const Settings& s,const SimulationSettings& effects,std::uint64_t stream_id,
                   const std::filesystem::path& path,const std::optional<std::string>& text,
@@ -543,8 +543,7 @@ struct Session::Impl {
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             return !token.stop_requested() && encoder.next_interval(bits);
         },{},{s.key,epoch});
-        const auto data_end=fsk::uses_active_training(s.profile)?
-            std::optional(fsk::data_transmission_samples(s.profile,estimate.intervals)):std::nullopt;
+        const auto data_end=simulation_source_data_end_sample(s.profile,estimate.intervals);
         SimulationChannel channel(s.profile,effects,[&](std::span<std::complex<float>> output) {
             return token.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
         },ChannelPurpose::live_playback,data_end);
@@ -564,6 +563,7 @@ struct Session::Impl {
         detail::CableCallbacks callbacks;
         bool early_completion=false;
         bool acquired=false;
+        callbacks.has_acquired=[&]{return acquired;};
         callbacks.capture_observer=[&](std::span<const float> pcm) {
             if(auto* display=capture_display_ptr.load(std::memory_order_acquire))display->record_pcm(pcm);
             return true;
@@ -612,13 +612,8 @@ struct Session::Impl {
             }
             return detail::CableProduced{count,report.quiet_start_sample.has_value()};
         };
-        callbacks.consume=[&](std::span<const float> pcm,bool quiet_before) {
+        callbacks.consume=[&](std::span<const float> pcm,bool) {
             if(!receiver||!telemetry)throw Error("Fast receiver was not prepared before captured PCM");
-            bool source_boundary_posted=quiet_before;
-            if(data_end) {
-                std::lock_guard lock(report_mutex);
-                source_boundary_posted=published.data_end_sample.has_value();
-            }
             const auto consumed=receiver->consume(pcm);
             SimulationReport report;
             {
@@ -628,7 +623,6 @@ struct Session::Impl {
             observe_receive(s,pcm.first(consumed),*receiver,decoder,*telemetry,&report,estimate.samples,capture_display.get());
             const auto ended=receiver->progress().physical_complete;
             acquired=acquired||receiver->progress().acquired;
-            early_completion=ended&&!source_boundary_posted;
             return detail::CableConsumed{consumed,ended,receiver->progress().failure};
         };
         preparation_guard.request_stop();preparation_guard.join();
@@ -639,8 +633,8 @@ struct Session::Impl {
         if(!receiver||!telemetry)throw Error(transport.error.empty()?"Fast audio capture ended before receiver setup":transport.error);
         update([&](auto& out){out.loopback_stage="Verifying received source";});
         receiver->finish();
-        if(data_end&&!early_completion&&transport.end==detail::CableEnd::receiver) {
-            const auto minimum=detail::cable_fsk_terminal_completion_minimum(s.profile,channel.report(),
+        if(transport.end==detail::CableEnd::receiver) {
+            const auto minimum=detail::cable_terminal_completion_minimum(s.profile,channel.report(),
                 s.receiver_assumptions.value_or(ChannelAssumptions{}),transport);
             const auto completed=receiver->physical_completion_input_tick();
             early_completion=!minimum||!completed||*completed<*minimum||*completed>transport.consumed_samples;
@@ -689,8 +683,7 @@ struct Session::Impl {
             } else {
                 const auto reason=!transport.error.empty()?transport.error:
                     timed_out?std::string(cable_failure(detail::CableEnd::wall_limit)):
-                    early_completion?std::string(data_end?"receiver ended before the captured post-DATA window":
-                        "receiver ended before playback reached quiet"):
+                    early_completion?std::string("receiver completion fell outside the observed playback DATA boundary"):
                     end?(decoded.complete?std::string("received source differed from the selected input"):decoded.status):
                         transport.end==detail::CableEnd::no_completion&&!acquired?
                             std::string("no Fast training acquired before playback and the receive tail ended"):
@@ -747,7 +740,7 @@ struct Session::Impl {
             return count;
         },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),std::move(audio_options));
         update([&](auto& out) {
-            out.status=stop.stop_requested()?"Transmission cancelled":"Transmission sent; receiver observes physical absence";
+            out.status=stop.stop_requested()?"Transmission cancelled":"Transmission sent with a termination marker";
             if(!stop.stop_requested())out.transmit_fraction=1;
             // A sender cannot claim remote reception or authentication.
             out.complete=false;

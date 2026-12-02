@@ -28,10 +28,10 @@ int main() {
     const auto qam_estimate=estimate(qam,"budget");
     includes_quiet_tail(qam,qam_estimate);
     const auto qam_budget=loopback_budget(qam,effects,qam_estimate);
-    check(qam_budget.audio_limit_samples>=qam_estimate.samples&&
+    check(qam_budget.audio_limit_samples>=qam_estimate.samples+90ULL*qam.sample_rate&&
           qam_budget.audio_limit_samples<=1200ULL*qam.sample_rate&&qam_budget.wall_limit_seconds>qam_estimate.seconds&&
           qam_budget.deadline==std::chrono::steady_clock::time_point{},
-        "QAM budget omitted the exact source or local guards, exceeded its finite cap, or changed relative-deadline behavior");
+        "QAM budget omitted the source or fallback observation, exceeded its finite cap, or changed relative-deadline behavior");
 
     auto selective=effects;
     selective.selective_slow_depth=.25;
@@ -53,7 +53,7 @@ int main() {
               "Radio fixture did not produce 75 seconds of actual transmitted waveform");
         const auto radio_budget=loopback_budget(radio,effects,long_radio_source);
         check(radio_budget.audio_limit_samples>long_radio_source.samples&&
-              radio_budget.audio_limit_samples<1200ULL*radio.sample_rate,
+              radio_budget.audio_limit_samples<=1200ULL*radio.sample_rate,
               "Radio QAM cable budget rejected the selected schedule or omitted finite capture guards");
         check(radio_budget.wall_limit_seconds>long_radio_source.seconds&&radio_budget.wall_limit_seconds<=1200.,
               "Radio QAM source-derived wall budget did not include playback margin or stay under its cap");
@@ -106,7 +106,8 @@ int main() {
             if(budget.wall_limit_seconds==1200.&&budget.audio_limit_samples<1200ULL*fsk.sample_rate) {
                 fsk_wall_cap_reached=true;break;
             }
-            low=encoded_bytes+1;
+            if(budget.audio_limit_samples==1200ULL*fsk.sample_rate)high=encoded_bytes-1;
+            else low=encoded_bytes+1;
         } catch(const Error&) {high=encoded_bytes-1;}
     }
     check(fsk_wall_cap_reached,"FSK derived wall-time cap did not bind before the audio hard cap");

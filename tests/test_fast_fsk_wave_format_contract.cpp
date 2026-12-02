@@ -123,7 +123,7 @@ void continuous_symbol_roundtrip(fast::Channel channel) {
     const std::string message="fox";
     const auto tx=transmit_text_wave(settings,message,fixture.path);
     check(tx.intervals>0&&end_silence_samples(profile)==7ULL*wire_rate,
-        "Acoustic FSK WAV did not reserve physical quiet after its legal tone marker");
+        "Acoustic FSK WAV did not retain its post-waveform PCM tail");
     const auto data_end=(startup_symbols+interval_symbols*tx.intervals)*samples_per_symbol;
     const auto terminal_start=data_end+closing_symbols*samples_per_symbol;
     const auto past_end=terminal_start+terminal_symbols*samples_per_symbol;
@@ -133,20 +133,24 @@ void continuous_symbol_roundtrip(fast::Channel channel) {
           std::filesystem::file_size(fixture.path)==60+2*wave_end,
         "Acoustic FSK WAV/estimate did not cover DATA, the closing word, terminal and quiet tail");
 
+    // Retain the full terminal with a short causal observation allowance.
+    const auto observed_end=past_end+4*samples_per_symbol;
+    clip_wave(fixture.path,static_cast<std::uint32_t>(observed_end));
     const auto received=receive_wave(settings,fixture.path);
-    // Keep the complete marker and two physically observed seconds after it.
-    // This valid RIFF file ends well before the quiet decision can complete.
-    clip_wave(fixture.path,static_cast<std::uint32_t>(past_end+2ULL*wire_rate));
+    // A valid RIFF file can end inside the scheduled terminal. It still
+    // carries every DATA symbol and the closing word before that terminal.
+    const auto partial_terminal=terminal_start+(terminal_symbols/2)*samples_per_symbol;
+    clip_wave(fixture.path,static_cast<std::uint32_t>(partial_terminal));
     const auto pending=receive_wave(settings,fixture.path);
     check(pending.intervals==tx.intervals&&pending.checksum_groups>0&&pending.verified_bytes>0,
         "Cutting the acoustic FSK terminal discarded already verified DATA");
     check(!pending.physical_complete&&!pending.physical_completion_input_tick&&!pending.complete&&!pending.file,
-        "Acoustic FSK WAV EOF after its closing word invented physical completion");
+        "Acoustic FSK WAV EOF inside the terminal invented physical completion");
     if(!received.physical_complete||!received.physical_completion_input_tick)
-        throw std::runtime_error("Intact acoustic FSK WAV did not establish physical completion. "+received.status);
-    check(*received.physical_completion_input_tick>=past_end+6ULL*wire_rate&&
-          *received.physical_completion_input_tick<=wave_end,
-        "Acoustic FSK WAV did not score six seconds of quiet after its terminal marker");
+        throw std::runtime_error("Acoustic FSK WAV terminal did not establish prompt completion. "+received.status);
+    check(*received.physical_completion_input_tick>=past_end-samples_per_symbol&&
+          *received.physical_completion_input_tick<=observed_end,
+        "Acoustic FSK WAV completion fell outside the terminal's observed PCM support");
     check(received.complete&&received.file&&std::ranges::equal(received.file->bytes(),message)&&
           received.checksum_groups==pending.checksum_groups,
         "Acoustic FSK WAV roundtrip did not release the exact source");

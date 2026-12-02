@@ -1,6 +1,7 @@
 #include "fast_test_key.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/fast/simulation.hpp"
 #include "datapump/resampler.hpp"
 #include <algorithm>
 #include <array>
@@ -47,7 +48,7 @@ std::vector<float> convert(std::span<const float> pcm,unsigned from,unsigned to)
     return result;
 }
 struct Result {DecodeSnapshot codec;ModemProgress modem;Bytes bytes;};
-Result receive(Profile p,std::span<const float> pcm,double tail=7,unsigned key_offset=0) {
+Result receive(Profile p,std::span<const float> pcm,double tail=1,unsigned key_offset=0) {
     StreamDecoder decoder(p,key(key_offset),16*1024*1024);
     Receiver rx(p,[&](std::span<const float> soft){decoder.push_interval(soft);},{},{},{},
         ReceiverInputModel::unknown,{key(key_offset),fixture_epoch});
@@ -71,10 +72,12 @@ int main() {try {
     const auto received=receive(profile,pcm);
     require(received.modem.physical_complete&&received.codec.complete&&received.bytes==source,
         "current capacity profile failed sampled file roundtrip");
-    const auto pending=receive(profile,pcm,0);
-    require(!pending.modem.physical_complete&&!pending.codec.complete&&pending.bytes.empty(),
-        "transport EOF completed a capacity transfer");
-    const auto wrong_key=receive(profile,pcm,7,1);
+    const auto terminal_start=simulation_source_data_end_sample(profile,estimate.intervals);
+    require(terminal_start<pcm.size(),"sampled file fixture unexpectedly has no terminal");
+    const auto pending=receive(profile,std::span(pcm).first(terminal_start),0);
+    require(pending.modem.acquired&&!pending.modem.physical_complete&&!pending.codec.complete&&pending.bytes.empty(),
+        "transport EOF without a terminal completed a capacity transfer");
+    const auto wrong_key=receive(profile,pcm,1,1);
     require(!wrong_key.modem.acquired&&!wrong_key.modem.physical_complete&&!wrong_key.codec.complete&&wrong_key.bytes.empty(),
         "wrong key exposed capacity source bytes");
     std::cout<<"Fast sampled capacity-file regression passed\n";return 0;

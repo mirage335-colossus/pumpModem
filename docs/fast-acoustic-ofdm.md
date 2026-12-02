@@ -68,10 +68,9 @@ For declared motion, short blocks let the receiver estimate a fresh complex
 response from the existing addressed tracking tones on each block. Separate
 tones verify that response before the nonce, DATA, or terminal is accepted.
 The clock servo compares verified spectra when their relative response stays
-coherent. Terminal verification also bounds the raw in-band quiet threshold
-relative to the received terminal, so a poor opening fit cannot alone define
-quiet in a fade. The transmitted block and keystream addressing follow the
-same rules described above.
+coherent. In the absence of verified tracking, raw in-band activity can keep
+the consecutive loss-of-lock timer from advancing. The transmitted block and
+keystream addressing follow the same rules described above.
 
 ## Timing selected by declared spread
 
@@ -165,20 +164,22 @@ or the terminal after the last cycle. The 768-sample geometry emits
 `(preamble_tiles + C*cycle_tiles + terminal_tiles)*768` samples. Its preamble
 includes the nonce banks, its coding cycles include the fitting tiles, and
 its terminal consists of three banks. With no source interval, the emitted
-length is zero. The source airtime estimator
-also charges the physical quiet observation tail and the actual encoded
-source geometry. A 2,048-bit interval enters the codec at its fixed local
-positions. Erasures become committed only with independently verified
-continuation or termination. Holding them does not grow PCM retention with
-unscored silence.
+length is zero. The source airtime estimator includes the actual encoded
+source geometry and transmitted trailing silence. A 2,048-bit interval enters
+the codec at its fixed local positions. Verified continuation commits the
+erasures it spans. A verified terminal can establish the last positions;
+timeout alone cannot establish trailing erasures. The receiver retains bounded
+work buffers while observing loss of lock.
 
 The receiver verifies the terminal on held-out tones at the scheduled
-position. It then scores at least six consecutive seconds of raw received
-quiet after allowing for delayed energy. Quiet is scored before echo
-equalization. EOF, a source flag, FEC success and authentication cannot
-manufacture physical completion. The existing complete-source integrity
-checks apply after the physical evidence. Conditional ideal-channel marker
-calculations do not establish a receiver-wide false-alarm probability.
+position and passes the source to integrity and authentication checks as soon
+as those tones have been observed. If the terminal is missed, the shared Fast
+receiver policy uses 45 consecutive seconds without evidence of lock or a
+90-second window spent mostly without confirmed lock. These timers use observed
+audio. EOF, a source flag, FEC success and authentication cannot manufacture
+physical completion. Conditional ideal-channel marker calculations do not
+establish a receiver-wide false-alarm probability.
+[Fast completion policy](fast-mode.md#integrity-physical-completion-and-bounded-storage),
 [Integrity analysis](fast-capacity-integrity.md),
 [previous acoustic reception diagnosis](fast-acoustic-reception-diagnosis.md),
 [previous OFDM recovery tests](fast-acoustic-ofdm-recovery.md).

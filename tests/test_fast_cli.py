@@ -21,7 +21,8 @@ PROFILE = ("--profile", "wire", "--qam", "4", "--interleave", "1",
            "--symbol-rate", "12000", "--rolloff", "0.2")
 
 
-def expected_single_carrier_samples(info, intervals, rolloff, quiet_samples, minimum_training_seconds=20):
+def expected_single_carrier_samples(info, intervals, rolloff, quiet_samples, minimum_training_seconds=20,
+                                    *, terminal_symbols=64):
     marker_symbols = 64  # Current locally configured short sync marker.
     pilot_symbols = 16
     baud = info["symbol_rate"]
@@ -33,10 +34,10 @@ def expected_single_carrier_samples(info, intervals, rolloff, quiet_samples, min
     nonce_symbols = marker_symbols + nonce_labels + nonce_groups * pilot_symbols
     markers = (intervals + info["marker_spacing_intervals"] - 1) // info["marker_spacing_intervals"]
     data_and_pilots = info["interval_symbols"] - marker_symbols
-    # The terminal sync word is carried before the RRC tail. Include its full
-    # 64 symbols in the estimate, then the profile's two-sided pulse support.
+    # Include the carried terminal and the profile's two-sided pulse support.
+    # With zero terminal symbols this gives the end of the last DATA pulse.
     symbols = (training + nonce_symbols + intervals * data_and_pilots +
-               markers * marker_symbols + 64 + 2 * math.ceil(6.4 / rolloff) - 1)
+               markers * marker_symbols + terminal_symbols + 2 * math.ceil(6.4 / rolloff) - 1)
     return math.floor(symbols * info["sample_rate"] / baud) + 1 + quiet_samples
 
 
@@ -702,25 +703,22 @@ class FastCLI(unittest.TestCase):
         self.assertFalse(destination.exists())
 
     def test_valid_container_eof_does_not_complete(self):
+        info = json.loads(self.run_pump("fast-info", *PROFILE, "--json").stdout)
         for encrypted in (False, True):
-            path = self.directory / f"no-absence-{encrypted}.wav"
+            path = self.directory / f"before-terminal-{encrypted}.wav"
             shutil.copyfile(self.wave if encrypted else self.plain_wave, path)
+            tx = self.tx if encrypted else self.plain_tx
             with path.open("r+b") as file:
                 header = file.read(FAST_WAV_HEADER_SIZE)
                 self.assertEqual(header[:4], b"RIFF")
                 self.assertEqual(struct.unpack_from("<4s", header, FAST_WAV_DATA_SIZE_OFFSET - 4), (b"data",))
                 rate = struct.unpack_from("<I", header, 24)[0]
+                self.assertEqual(rate, info["sample_rate"])
                 source_size = struct.unpack_from("<I", header, FAST_WAV_DATA_SIZE_OFFSET)[0]
-                # Keep the emitted signal and five seconds of trailing samples.
-                # EOF arrives before the required six seconds of scored quiet.
-                pcm = file.read(source_size)
-                last_signal_byte = next(
-                    (offset for offset in range(len(pcm) - 2, -1, -2)
-                     if struct.unpack_from("<h", pcm, offset)[0] != 0),
-                    -2)
-                self.assertGreaterEqual(last_signal_byte, 0)
-                signal_end = last_signal_byte + 2
-                retained = signal_end + 2 * rate * 5
+                # RRC support overlaps DATA and the terminal. Keep the full
+                # DATA pulse support and cut before a full terminal observation.
+                retained = 2 * expected_single_carrier_samples(info, tx["intervals"], .20, 0,
+                                                               terminal_symbols=0)
                 self.assertGreater(retained, 0)
                 self.assertLess(retained, source_size)
                 file.truncate(FAST_WAV_HEADER_SIZE + retained)
@@ -736,6 +734,7 @@ class FastCLI(unittest.TestCase):
             self.assertFalse(result["complete"])
             self.assertGreater(result["intervals"], 0)
             self.assertFalse(result["authenticated"])
+            self.assertEqual(result["source_bytes"], 0)
             self.assertNotIn("text_preview", result)
             self.assertFalse(destination.exists())
 

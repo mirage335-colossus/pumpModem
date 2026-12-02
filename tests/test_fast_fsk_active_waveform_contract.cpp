@@ -145,19 +145,16 @@ void check_physical_completion(unsigned tones) {
         // A last positive pilot can leave more than one symbol of timing
         // uncertainty. The complete family still has common tone interiors.
         const MarkerWindow possible{first-slot,first+slot};
-        const auto partial=receiver.observe({1,{},possible,2,{0,std::span(pcm).first(marker_end+rate/2)},{0,observed}});
-        check(partial.outcome!=TerminalOutcome::complete,"Terminal classifier invented an unobserved quiet suffix");
+        const auto partial=receiver.observe({1,{},possible,2,{0,std::span(pcm).first(marker_end-slot/2)},{0,observed}});
+        check(partial.outcome!=TerminalOutcome::complete,"Terminal classifier invented unobserved marker support");
         const auto full=receiver.observe({1,{},possible,2,{0,pcm},{0,observed}});
-        if(fixture==Input::end)
+        if(fixture==Input::end||fixture==Input::quiet_interrupted)
             check(full.outcome==TerminalOutcome::complete&&full.minimum_margin>4.&&
-                full.credited_ticks>=6ULL*rate&&full.completion_tick>marker_end+6ULL*rate,
-                "Legal terminal and observed quiet did not finish within the bound");
-        else if(fixture==Input::quiet_interrupted)
-            check(full.outcome!=TerminalOutcome::complete&&full.credited_ticks<6ULL*rate,
-                "Separated quiet runs supplied false physical completion");
+                full.completion_tick>=marker_end&&full.completion_tick<marker_end+rate/2,
+                "Legal terminal did not complete at the end of its native support");
         else
-            check(full.outcome!=TerminalOutcome::complete&&full.credited_ticks==0,
-                "Unconfirmed termination or ongoing tone activity gained physical completion credit");
+            check(full.outcome!=TerminalOutcome::complete,
+                "Unconfirmed termination or overlapping activity gained physical completion credit");
     }
 }
 }

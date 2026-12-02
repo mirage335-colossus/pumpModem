@@ -554,11 +554,11 @@ void session_rate(std::uint32_t rate) {
              <<" wall_seconds="<<std::chrono::duration<double>(Clock::now()-begin).count()
              <<" status="<<std::quoted(result.status)<<" error="<<std::quoted(result.error)<<std::endl;
     check(result.complete&&result.physical_complete&&result.physical_completion_input_tick&&result.file,
-          "Actual Session did not finish from scored physical quiet");
+          "Actual Session did not finish from its verified terminal");
     check(!result.encrypted&&!result.authenticated&&result.checksum_groups>0&&result.source_bytes==source.size()&&
           std::ranges::equal(result.file->bytes(),source),"Actual Session source/checksum result changed");
     check(result.loopback_test&&!result.simulated&&result.simulation&&!result.simulation->link_budget_applied,
-          "Session did not use actual duplex PCM plus canonical physical quiet");
+          "Session did not use actual duplex PCM for terminal verification");
     const auto& simulation=*result.simulation;
     check(simulation.sample_clock_error_ppm==0.&&simulation.propagation_tail_samples==0&&
           simulation.data_end_sample==data_wire&&
@@ -576,17 +576,17 @@ void session_rate(std::uint32_t rate) {
     const auto waveform_input=preroll+fast::detail::cable_rescale_samples_floor(waveform_wire,48000,rate);
     const auto playback_support=static_cast<std::uint64_t>(std::ceil(
         audio::Resampler::source_support_seconds(48000,rate,false)*rate));
-    // The symmetric playback FIR can move the final tone's boundary by
-    // its support. Only observations after that boundary count as quiet.
-    const auto earliest_quiet=waveform_input>playback_support?waveform_input-playback_support:0;
-    const auto minimum_completion=earliest_quiet+6ULL*rate;
-    std::cout<<"quiet_bound wire_data_end="<<data_wire<<" wire_waveform_end="<<waveform_wire
+    // Allow front-end filter and PCM provider alignment around the terminal.
+    const auto minimum_completion=waveform_input-playback_support-rate/4;
+    const auto maximum_completion=waveform_input+2ULL*rate;
+    std::cout<<"terminal_bound wire_data_end="<<data_wire<<" wire_waveform_end="<<waveform_wire
              <<" mapped_capture_data_end="<<data_input<<" mapped_capture_waveform_end="<<waveform_input
              <<" appended_quiet_sent="<<simulation.quiet_start_sample.has_value()
              <<" playback_support_allowance="<<playback_support<<" minimum_completion_tick="<<minimum_completion
              <<" actual_completion_tick="<<*result.physical_completion_input_tick<<std::endl;
-    check(*result.physical_completion_input_tick>=minimum_completion&&*result.physical_completion_input_tick<=result.captured_samples,
-          "Physical completion lacks six actual seconds of observed post-terminal absence");
+    check(*result.physical_completion_input_tick>=minimum_completion&&*result.physical_completion_input_tick<=maximum_completion&&
+          *result.physical_completion_input_tick<=result.captured_samples,
+          "Physical completion fell outside prompt verification of the observed terminal");
     check(result.capture_sample_rate==rate&&provider::state.requested_wire_rate==48000&&
           fast::profile_id(settings.profile)==wire_id,"Native capture changed wire profile or sample units");
     check(result.captured_samples==provider::state.delivered&&

@@ -842,7 +842,7 @@ std::optional<ValidatedCapacityCycle> StreamDecoder::ingest_interval(std::span<c
 void StreamDecoder::finish(bool physical_end) {
     if(impl_->stats.physical_end)return;
     if(!physical_end) {
-        if(!impl_->stats.failed)impl_->stats.status="Incomplete: physical absence has not been observed";
+        if(!impl_->stats.failed)impl_->stats.status="Incomplete: no verified terminal or observed loss-of-lock timeout";
         return;
     }
     impl_->stats.physical_end=true;

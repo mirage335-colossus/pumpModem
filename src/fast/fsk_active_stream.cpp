@@ -1,8 +1,5 @@
 #include "fsk_active_stream.hpp"
 
-#include "fsk_schedule.hpp"
-#include "ssb_quiet.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -21,12 +18,13 @@ constexpr auto terminal_prefix_symbols=76U;
 constexpr auto terminal_ticks=active_terminal_tone_symbols*data_samples_per_symbol;
 static_assert(terminal_prefix_symbols<active_terminal_tone_symbols);
 constexpr auto analysis_history=2*(group_ticks+word_ticks)+maximum_data_memory*data_samples_per_symbol;
+// Ordinary pilot receipts need at most one word of lookahead. A closing
+// hypothesis can defer them until the overlapping terminal prefix is scored.
+constexpr unsigned maximum_pilot_lookahead_seconds=3;
 constexpr std::size_t raw_chunk=4096;
 constexpr std::string_view nonce_rejected="Fast FSK could not verify the protected start nonce";
 constexpr std::string_view timing_exhausted="Fast FSK could not continue within its symbol timing bounds";
-constexpr auto quiet_symbols=(detail::physical_quiet_seconds*symbol_period_denominator+
-    symbol_period_numerator-1)/symbol_period_numerator;
-constexpr auto retained_symbols=active_terminal_tone_symbols+quiet_symbols+
+constexpr auto retained_symbols=active_terminal_tone_symbols+
     2*(public_slots+maximum_data_symbols)+public_slots;
 static_assert(physical_interval_bits%(2*maximum_data_symbols)==0);
 
@@ -122,6 +120,13 @@ std::optional<MarkerWindow> native_bounds(const detail::FskTimingInterval& analy
     return MarkerWindow{first>0.L?static_cast<std::uint64_t>(first):0,static_cast<std::uint64_t>(last)};
 }
 
+std::uint64_t native_boundary(std::uint64_t analysis_tick,std::uint32_t rate) {
+    const auto seconds=analysis_tick/acquisition_analysis_rate;
+    const auto fraction=((analysis_tick%acquisition_analysis_rate)*rate+acquisition_analysis_rate-1)/
+        acquisition_analysis_rate;
+    return seconds>(largest-fraction)/rate?largest:seconds*rate+fraction;
+}
+
 struct NextPilot {
     detail::FskTimingInterval predicted;
     std::uint64_t observed_past;
@@ -166,6 +171,7 @@ struct ActiveFskStream::Impl {
     std::vector<Sample> score_samples;
     TimingServo timing;
     PilotServo pilot;
+    detail::CompletionWatch completion_watch;
     PositiveFskAcquisition acquisition;
     std::optional<detail::WaveformContext> waveform;
     std::optional<detail::WaveformContext> data_waveform;
@@ -176,6 +182,9 @@ struct ActiveFskStream::Impl {
     std::optional<NextPilot> next_pilot;
     std::optional<Closing> closing;
     std::optional<std::uint64_t> completed;
+    std::uint64_t activity_cursor{};
+    std::array<ReceivedSignalRange,8> verified_apertures{};
+    std::size_t next_verified_aperture{};
     std::uint64_t next_group=1,committed_groups=0;
     double carrier_hz=0.;
     bool interrupted=false,interval_present=false;
@@ -188,7 +197,8 @@ struct ActiveFskStream::Impl {
         first_data_group(config.startup_training_groups+detail::waveform_nonce_bits/bits_per_group),
         raw(static_cast<std::size_t>(symbol_tick(config.acquisition.sample_rate,retained_symbols))+raw_chunk),
         iq(analysis_history+config.acquisition.following_symbols*data_samples_per_symbol),
-        timing(clock),pilot(config.acquisition.tone_count),acquisition(config.acquisition,[this](const AcquisitionCandidate& candidate) {
+        timing(clock),pilot(config.acquisition.tone_count),completion_watch(config.acquisition.sample_rate),
+        acquisition(config.acquisition,[this](const AcquisitionCandidate& candidate) {
             return accept_startup(candidate);
         },hooks.openings) {}
 
@@ -223,6 +233,7 @@ struct ActiveFskStream::Impl {
         if(interrupted||completed)return;
         interrupted=true;
         state.failure=failure;
+        completion_watch.interrupt();
         reset_terminal();
         soft.fill(0.F);
         interval_present=false;
@@ -269,6 +280,7 @@ struct ActiveFskStream::Impl {
             if(state.acquired&&!stop.stop_requested()) {
                 advance_pilots(stop);
                 observe_terminal(stop);
+                observe_activity(stop);
             }
             if(!count)break;
         }
@@ -359,6 +371,75 @@ struct ActiveFskStream::Impl {
         if(!nonce) {interrupt(nonce_rejected);return;}
         data_waveform=waveform->with_nonce(*nonce);
         if(hooks.establish_nonce)hooks.establish_nonce(*data_waveform);
+        if(hooks.activity)reset_loss_monitor();
+    }
+
+    void reset_loss_monitor() {
+        activity_cursor=raw.past();
+        completion_watch.arm(activity_cursor);
+    }
+
+    void complete(std::uint64_t tick) {
+        completed=tick;
+        state.physical_complete=true;
+    }
+
+    void observe_activity(std::stop_token stop) {
+        using Lock=detail::CompletionWatch::Lock;
+        if(completed||!completion_watch.armed())return;
+        const auto rate=config.acquisition.sample_rate;
+        const auto aperture=activity_aperture(rate);
+        // Raw history covers several seconds, while a cursor advances on
+        // each delivered block. If support was dropped, count no lost PCM.
+        if(activity_cursor<raw.first()) {
+            reset_loss_monitor();
+            return;
+        }
+        auto activity_past=raw.past();
+        if(next_pilot) {
+            // Leave time for a scheduled pilot to certify its own aperture.
+            // The cap prevents a wide or stalled hypothesis from hiding PCM.
+            auto first=next_pilot->predicted;
+            if(last_positive&&last_positive->reference_tick+group_ticks==first.reference_tick) {
+                // The following pilot can also verify the intervening DATA,
+                // but only when the preceding pilot was observed in sequence.
+                const auto data=timing.predict(last_positive->reference_tick+word_ticks);
+                if(data)first=*data;
+            }
+            const auto earliest=native_bounds(first,rate);
+            const auto cap=std::uint64_t(rate)*maximum_pilot_lookahead_seconds;
+            const auto lower=activity_past>cap?activity_past-cap:0;
+            if(earliest)activity_past=std::min(activity_past,std::max(lower,earliest->first_start));
+        }
+        while(activity_cursor<=activity_past&&aperture<=activity_past-activity_cursor&&!stop.stop_requested()) {
+            const auto start=activity_cursor;
+            const auto samples=raw.samples().subspan(static_cast<std::size_t>(start-raw.first()),aperture);
+            activity_cursor+=aperture;
+            auto verified=Lock::unlocked;
+            for(const auto& support:verified_apertures) {
+                if(support.first<=start&&support.past_last>=activity_cursor) {
+                    verified=Lock::locked;
+                    break;
+                }
+                if(support.first<activity_cursor&&support.past_last>start)verified=Lock::possible;
+            }
+            if(completion_watch.observe(activity_cursor,hooks.activity({start,samples},verified))) {
+                complete(activity_cursor);
+                return;
+            }
+        }
+    }
+
+    void note_verified_aperture(const ReceivedSignalRange& analysis) {
+        if(analysis.first<iq.first()||analysis.past_last>iq.past()||analysis.first>=analysis.past_last)return;
+        const auto rate=config.acquisition.sample_rate;
+        const auto first=native_boundary(analysis.first,rate);
+        const auto past=native_boundary(analysis.past_last,rate);
+        if(past<=activity_cursor||past>raw.past())return;
+        // Four groups of receipts cover more than five seconds at the fixed
+        // group cadence, longer than the maximum unscored native history.
+        verified_apertures[next_verified_aperture]={first,past};
+        next_verified_aperture=(next_verified_aperture+1)%verified_apertures.size();
     }
 
     void display(const DataDecision& data) const {
@@ -459,6 +540,10 @@ struct ActiveFskStream::Impl {
                 continue;
             }
             const auto source_groups=group-first_data_group;
+            if(completion_watch.armed()) {
+                if(assessment.observed_pilot)note_verified_aperture(*assessment.observed_pilot);
+                if(data&&assessment.observed_data)note_verified_aperture(*assessment.observed_data);
+            }
             if(data)display(*data);
             if(data&&(std::ranges::any_of(data->bits,[](auto value){return value!=0;})||
                       std::ranges::any_of(data->soft,[](auto value){return value!=0.F;}))) {
@@ -487,14 +572,16 @@ struct ActiveFskStream::Impl {
            raw.past()<=closing->terminal_start.last_start)return;
         const auto receipt=hooks.terminal({closing->group,closing->pilot,closing->terminal_start,next_group,
                                             {raw.first(),raw.samples()},{iq.first(),iq.samples()}},stop);
-        if(stop.stop_requested()||receipt.outcome!=TerminalOutcome::complete||!receipt.completion_tick||
-           receipt.credited_ticks<std::uint64_t(detail::physical_quiet_seconds)*config.acquisition.sample_rate||
-           !(receipt.minimum_margin>required_multiple)||
-           *receipt.completion_tick<closing->terminal_start.first_start||*receipt.completion_tick>raw.past()||
-           receipt.credited_ticks>*receipt.completion_tick-closing->terminal_start.first_start)
+        if(stop.stop_requested())return;
+        if(receipt.outcome==TerminalOutcome::missing_terminal) {
+            reset_terminal();
             return;
-        completed=receipt.completion_tick;
-        state.physical_complete=true;
+        }
+        if(receipt.outcome!=TerminalOutcome::complete||!receipt.completion_tick||
+           !(receipt.minimum_margin>required_multiple)||
+           *receipt.completion_tick<closing->terminal_start.last_start||*receipt.completion_tick>raw.past())
+            return;
+        complete(*receipt.completion_tick);
     }
 };
 

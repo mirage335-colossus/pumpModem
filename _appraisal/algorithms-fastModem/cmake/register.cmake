@@ -26,6 +26,8 @@ function(register_fast_appraisals)
   add_fast_appraisal(test_fast_resampler_certificate fast_resampler_certificate datapump)
   add_fast_appraisal(fast_split_likelihood_confidence fast_split_likelihood_confidence datapump_fast datapump)
   add_fast_appraisal(fast_bank_likelihood_observations fast_bank_likelihood_observations)
+  add_fast_appraisal(fast_terminal_absence_energy fast_terminal_absence_energy datapump_fft)
+  target_include_directories(fast_terminal_absence_energy PRIVATE "${PROJECT_SOURCE_DIR}/include")
   add_test(NAME fast_split_likelihood_confidence COMMAND fast_split_likelihood_confidence)
   set_tests_properties(fast_split_likelihood_confidence PROPERTIES LABELS fast_appraisal TIMEOUT 30)
 

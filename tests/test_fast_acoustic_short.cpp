@@ -28,6 +28,7 @@ double reference_snr_db=3;
 constexpr double reference_bandwidth_hz=17500;
 constexpr std::size_t target_source_bytes=2560;
 constexpr std::size_t echo_delay_samples=240;
+constexpr std::size_t startup_samples=1371;
 constexpr std::uint64_t memory_quota=1024*1024;
 
 void require(bool ok,const std::string& message) {
@@ -50,7 +51,7 @@ Profile short_profile() {
         double(preamble_symbols(p))/p.symbol_rate;
     require(predata_seconds>=3.,"short acoustic waveform omitted its three-second pre-data acquisition interval");
     const auto short_estimate=estimate_transmission(p,true,60);
-    const auto quiet_samples=end_silence_samples(p);
+    const auto output_tail=end_silence_samples(p);
     const auto active_samples=transmission_samples(p,short_estimate.intervals);
     const auto predata_samples=p.acoustic_ofdm?
         static_cast<std::uint64_t>(preamble_symbols(p))*p.ofdm_fft_size:
@@ -58,9 +59,9 @@ Profile short_profile() {
     require(active_samples>predata_samples,
         "small-message estimate has no positive DATA airtime after its public pre-data training");
     const auto data_samples=active_samples-predata_samples;
-    const auto component_samples=predata_samples+data_samples+quiet_samples;
-    require(component_samples==short_estimate.samples&&short_estimate.samples==active_samples+quiet_samples,
-        "small-message estimate differs from actual pre-data, positive DATA, and scored-quiet samples");
+    const auto component_samples=predata_samples+data_samples+output_tail;
+    require(component_samples==short_estimate.samples&&short_estimate.samples==active_samples+output_tail,
+        "small-message estimate differs from actual pre-data, DATA, terminal, and output tail");
     if(reference_snr_db>=-6) {
         const auto upper_seconds=p.acoustic_ofdm?14.:
             (reference_snr_db==-6||reference_snr_db==-3?16.:0.);
@@ -165,9 +166,7 @@ struct Fixture {
         require(encoder.intervals_emitted()==estimate.intervals&&
             encoder.intervals_emitted()%cycle_intervals(profile)==0&&
             waveform.size()+end_silence_samples(profile)==estimate.samples,
-            "short acoustic estimate differs from actual complete sampled coding cycles and absence");
-        require(end_silence_samples(profile)>=6ULL*profile.sample_rate,
-            "short acoustic estimate omitted the mandatory six-second physical absence");
+            "short acoustic estimate differs from the active waveform and generated output tail");
     }
 };
 
@@ -197,7 +196,6 @@ void reject_diffuse_echo() {
 }
 
 std::vector<float> channel_signal(const Fixture& fixture,double ppm) {
-    constexpr std::size_t startup_samples=1371;
     std::vector<float> input(startup_samples+fixture.waveform.size());
     std::copy(fixture.waveform.begin(),fixture.waveform.end(),input.begin()+startup_samples);
     // Clock drift is applied before receiver noise so it cannot color the noise.
@@ -224,48 +222,36 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
         Receiver(f.profile,receive,{},{},{},{},{},ReceiverInputModel::unknown,f.waveform_settings()):
         Receiver(f.profile,[&](std::span<const float> soft){(void)receive(soft,false);},
             {},{},{},ReceiverInputModel::unknown,f.waveform_settings());
-    const auto initial_workspace=receiver.workspace_bytes();
-    std::optional<std::size_t> terminal_workspace;
     std::mt19937 random(seed);
     std::normal_distribution<float> gaussian(0,static_cast<float>(noise_sigma(f.profile)));
     std::array<float,1201> chunk{};
-    for(std::size_t at=0;at<signal.size();) {
+    for(std::size_t at=0;at<signal.size()&&!receiver.progress().physical_complete;) {
         const auto count=std::min(chunk.size(),signal.size()-at);
         for(std::size_t i=0;i<count;++i)chunk[i]=signal[at+i]+gaussian(random);
         receiver.push(std::span<const float>(chunk).first(count));at+=count;
-        require(!receiver.progress().physical_complete,
-            std::string(label)+": continuing signal was classified complete");
         require(!decoder.snapshot().complete&&!decoder.result()&&!decoder.snapshot().source_bytes,
-            "short acoustic source or metadata escaped before physical completion");
+            "short acoustic source or metadata escaped before codec finalization");
     }
     require(receiver.progress().acquired,std::string(label)+": valid short training was not acquired by "+
         std::string(receiver.backend_name()));
     decoder.finish(false);
     require(!decoder.result()&&!decoder.snapshot().complete,
-        "short acoustic cancellation or codec completion substituted for physical absence");
-    const auto feed_noise=[&](std::uint64_t samples) {
-        while(samples) {
-            const auto count=std::min<std::uint64_t>(samples,chunk.size());
-            for(std::size_t i=0;i<count;++i)chunk[i]=gaussian(random);
-            receiver.push(std::span<const float>(chunk).first(count));samples-=count;
-            if(receiver.progress().physical_complete) {
-                if(terminal_workspace)require(receiver.workspace_bytes()==*terminal_workspace,
-                    "short acoustic workspace changed after physical completion");
-                else terminal_workspace=receiver.workspace_bytes();
-            }
-        }
-    };
-    const auto partial=static_cast<std::uint64_t>(5.5*f.profile.sample_rate);
-    feed_noise(partial);
-    require(!receiver.progress().physical_complete,
-        "short acoustic profile completed after fewer than six seconds of observed absence");
-    decoder.finish(receiver.progress().physical_complete);
-    require(!decoder.result()&&!decoder.snapshot().complete&&!decoder.snapshot().source_bytes,
-        "short acoustic partial absence exposed source bytes or attachment metadata");
-    feed_noise(end_silence_samples(f.profile)-partial);
+        "short acoustic source escaped before the codec received physical completion");
+    auto samples=f.profile.sample_rate;
+    while(samples&&!receiver.progress().physical_complete) {
+        const auto count=std::min<std::size_t>(samples,chunk.size());
+        for(std::size_t i=0;i<count;++i)chunk[i]=gaussian(random);
+        receiver.push(std::span<const float>(chunk).first(count));
+        samples-=count;
+    }
+    const auto terminal_start=static_cast<std::uint64_t>(std::floor(
+        (startup_samples+simulation_source_data_end_sample(f.profile,f.estimate.intervals))*(1+ppm/1e6)));
+    const auto completion=receiver.physical_completion_input_tick();
     const auto completed_workspace=receiver.workspace_bytes();
+    require(receiver.consume(chunk)==0&&receiver.workspace_bytes()==completed_workspace&&
+        receiver.physical_completion_input_tick()==completion,"short acoustic input changed the completed endpoint");
     receiver.finish();decoder.finish(receiver.progress().physical_complete);
-    require(completed_workspace>0&&completed_workspace>=initial_workspace&&
+    require(completed_workspace>0&&
         completed_workspace<std::numeric_limits<std::size_t>::max()&&
         receiver.workspace_bytes()==completed_workspace,"short acoustic workspace accounting or EOF retention changed");
     const auto state=decoder.snapshot();const auto result=decoder.result();
@@ -283,6 +269,8 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
         <<" status="<<state.status<<'\n';
     require(receiver.progress().physical_complete&&state.physical_end,
         std::string(label)+": noisy short acoustic source did not complete physically");
+    require(completion&&*completion>=terminal_start&&*completion<=signal.size()+f.profile.sample_rate,
+        "short acoustic termination was not observed within the marker and receive-filter drain");
     if(attachment&&!encrypted) {
         require(!state.complete&&!result&&!state.source_bytes&&
             state.status=="Fast refuses unauthenticated file transfers",
@@ -318,8 +306,6 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
             "test_fast_acoustic_short.receiver_workspace_bytes","workspace_bytes"),
             "short acoustic receiver exceeded its profile-specific bounded workspace");
     }
-    // Standard coherent quiet owns its lazy curve cache and native worker
-    // stacks; the public high-water report covers the total retained workspace.
 }
 
 void incomplete_controls() {
@@ -327,11 +313,14 @@ void incomplete_controls() {
     StreamDecoder decoder(f.profile,f.key,memory_quota,SourceEncoding::xz);
     Receiver receiver(f.profile,[&](std::span<const float> soft){decoder.push_interval(soft);},
         {},{},{},ReceiverInputModel::unknown,f.waveform_settings());
-    receiver.push(f.waveform);receiver.finish();decoder.finish(receiver.progress().physical_complete);
+    const auto data_end=simulation_source_data_end_sample(f.profile,f.estimate.intervals);
+    receiver.push(std::span(f.waveform).first(data_end));
+    receiver.push(std::vector<float>(f.profile.sample_rate));
+    receiver.finish();decoder.finish(receiver.progress().physical_complete);
     require(receiver.progress().acquired&&!receiver.progress().physical_complete&&
         !decoder.snapshot().physical_end&&!decoder.snapshot().complete&&!decoder.result()&&
         !decoder.snapshot().source_bytes,
-        "short acoustic sampled EOF substituted for physical absence");
+        "short acoustic EOF substituted for a missing terminal");
 
     std::uint64_t intervals=0;
     Receiver truncated(f.profile,[&](std::span<const float>){++intervals;},

@@ -139,11 +139,15 @@ void sampled_radio(Channel channel,double snr_db,double common_offset_hz=0) {
         {},{},{},ReceiverInputModel::unknown,waveform);
     for(std::size_t at=0;at<pcm.size();at+=block.size())
         rx.push(std::span<const float>(pcm).subspan(at,std::min(block.size(),pcm.size()-at)));
-    require(!rx.progress().physical_complete&&!decoder.result(),"radio EOF manufactured completion");
+    require(!decoder.result(),"radio DATA exposed a source before the physical completion result");
     block.fill(0);
-    const auto tail=end_silence_samples(p);
-    for(std::uint64_t at=0;at<tail;at+=block.size())
-        rx.push(std::span<const float>(block).first(std::min<std::uint64_t>(block.size(),tail-at)));
+    for(std::size_t left=p.sample_rate;left&&!rx.progress().physical_complete;) {
+        const auto count=std::min(left,block.size());
+        rx.push(std::span<const float>(block).first(count));
+        left-=count;
+    }
+    const auto terminal=rx.physical_completion_input_tick();
+    require(terminal&&*terminal<=pcm.size()+p.sample_rate,"radio terminal did not complete within receive filter lookahead");
     rx.finish();decoder.finish(rx.progress().physical_complete);
     const auto state=decoder.snapshot();
     std::cout<<channel_name(channel)<<" input_snr_db="<<snr_db<<" common_offset_hz="<<common_offset_hz<<" complete="<<state.complete

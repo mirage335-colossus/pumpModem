@@ -1,9 +1,11 @@
 #pragma once
 
 #include "datapump/fast/modem.hpp"
+#include "completion.hpp"
 #include "fsk_active_acquisition.hpp"
 #include "fsk_active_completion.hpp"
 #include "fsk_active_servo.hpp"
+#include "fsk_schedule.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +34,10 @@ struct NativeSupport {
     std::uint64_t first_tick;
     std::span<const float> samples;
 };
+
+inline constexpr auto activity_aperture(std::uint32_t rate) noexcept {
+    return static_cast<unsigned>(symbol_samples_ceil(rate)/2);
+}
 
 struct StreamStartup {
     const AcquisitionCandidate& candidate;
@@ -69,6 +75,9 @@ struct PilotAssessment {
     // Independent local per-tone observations across the preceding DATA.
     std::optional<DataDecision> local_data;
     bool prefer_local_data{};
+    // Measured analysis spans for the matched pilot and reliably decided DATA.
+    std::optional<ReceivedSignalRange> observed_pilot;
+    std::optional<ReceivedSignalRange> observed_data;
 };
 
 struct StreamTerminal {
@@ -92,12 +101,13 @@ struct StreamHooks {
     // weights indicate zero, and zero is an unknown position.
     IntervalSink interval;
     SymbolObserver symbols;
-    // Optional pair. The implementation must report independent physical
-    // absence using only actually observed input. The reset is invoked when
-    // an independent positive pilot overrides the old closing hypothesis,
-    // or when the input is interrupted.
+    // Optional pair. Verify a closing marker from its complete supported
+    // PCM interval. A new candidate resets the marker-specific verification.
     std::function<TerminalObservation(const StreamTerminal&,std::stop_token)> terminal;
     std::function<void()> interrupt_terminal;
+    // Score disjoint observed native apertures after the protected opening.
+    // The second argument accounts for overlap with verified pilot/DATA.
+    std::function<detail::CompletionWatch::Lock(NativeSupport,detail::CompletionWatch::Lock)> activity;
 };
 
 class ActiveFskStream {

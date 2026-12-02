@@ -35,9 +35,9 @@ independent training tiles. The 768-sample geometry spreads the nonce over
 three tiles per acquisition bank, and other OFDM geometries use one nonce
 tile. Single-carrier QAM is limited
 to at least 64 symbols/s so its 2,048-symbol coherent fit stays within 32 seconds. Loss of
-lock leaves missed positions as erasures until bounded synchronization
-returns. Physical completion requires at least six seconds of observed absence
-of continuing DATA. FSK verifies a legal-tone terminal and then scores quiet.
+lock leaves missed positions as erasures when synchronization returns. A
+verified terminal ends reception immediately. Fast uses observed lock-loss
+time in [missing-terminal cases](fast-mode.md#integrity-physical-completion-and-bounded-storage).
 
 No measurement, negotiation or setting change occurs during transmission.
 Configure both peers with matching resolved waveform settings and declarations.

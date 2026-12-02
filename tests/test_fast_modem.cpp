@@ -66,10 +66,8 @@ Reception receive(Profile p,std::span<const float> pcm,std::size_t chunk,bool si
         for(std::size_t i=0;i<bits.size();++i) {bits[i]=soft[i]>0;result.erasures+=soft[i]==0;}
         result.output.push_back(bits);
     });
-    const auto initial_workspace=rx.workspace_bytes();
     std::optional<std::size_t> terminal_workspace;
     for(std::size_t i=0;i<pcm.size();i+=chunk)rx.push(pcm.subspan(i,std::min(chunk,pcm.size()-i)));
-    require(!rx.progress().physical_complete,"EOF substituted for observed absence");
     if(silence) {
         std::vector<float> zero(end_silence_samples(p));
         for(std::size_t i=0;i<zero.size();i+=chunk) {
@@ -80,15 +78,14 @@ Reception receive(Profile p,std::span<const float> pcm,std::size_t chunk,bool si
                 else terminal_workspace=rx.workspace_bytes();
             }
         }
-        require(rx.progress().physical_complete,"six seconds of whole-symbol absence failed to complete");
+        require(rx.progress().physical_complete,"Receiver did not recognize the transmitted terminal");
     }
-    // Quiet curves and worker stacks are admitted lazily. Construction usage
-    // is not a stream-wide bound. This checks terminal retention/EOF only;
-    // live bounds belong to cache/resource admission and the fixed FIR checks.
     const auto workspace=rx.workspace_bytes();
+    const auto before_finish=rx.physical_completion_input_tick();
     rx.finish();
-    require(workspace>0&&workspace>=initial_workspace&&workspace<std::numeric_limits<std::size_t>::max()&&
-        rx.workspace_bytes()==workspace,"RX workspace accounting or EOF retention changed");
+    require(workspace>0&&rx.workspace_bytes()==workspace&&
+        rx.physical_completion_input_tick()==before_finish,
+        "EOF changed accounted workspace or the physical completion receipt");
     result.progress=rx.progress();result.completion_tick=rx.physical_completion_input_tick();return result;
     } catch(const std::exception&) {
         std::cerr<<"receive call="<<call<<" channel="<<static_cast<unsigned>(p.channel)
@@ -242,12 +239,11 @@ void receive_wire_fixture(const Profile& profile,const WireFixture& fixture,std:
     StreamDecoder decoder(profile,std::nullopt,1U<<20,SourceEncoding::xz);
     Receiver receiver(profile,[&](auto bits,bool request){return decoder.push_interval(bits,request);},
         {},{},{},{},{},ReceiverInputModel::unknown,waveform);
-    const auto initial_workspace=receiver.workspace_bytes();
     std::optional<std::size_t> terminal_workspace;
     const auto began=std::chrono::steady_clock::now();
     std::size_t at=0;
     const auto push_to=[&](std::size_t limit) {
-        while(at<limit) {
+        while(at<limit&&!receiver.progress().physical_complete) {
             const auto count=std::min(chunk,limit-at);
             const auto consumed=receiver.consume(std::span(fixture.pcm).subspan(at,count));
             require(consumed>0&&consumed<=count,"wire fixture receiver stopped processing");
@@ -259,10 +255,9 @@ void receive_wire_fixture(const Profile& profile,const WireFixture& fixture,std:
             }
         }
     };
-    push_to(fixture.quiet_start+profile.sample_rate*11/2);
-    require(receiver.progress().acquired&&!receiver.progress().physical_complete&&!decoder.result(),
-            "wire feedback published before six seconds of scored absence");
-    push_to(fixture.pcm.size());
+    push_to(std::min(fixture.pcm.size(),fixture.quiet_start+profile.sample_rate/4));
+    require(receiver.progress().acquired&&receiver.progress().physical_complete&&!decoder.result(),
+            "wire feedback did not verify the terminal within its bounded channel drain");
     const auto workspace=receiver.workspace_bytes();
     receiver.finish();
     decoder.finish(receiver.progress().physical_complete);
@@ -274,9 +269,7 @@ void receive_wire_fixture(const Profile& profile,const WireFixture& fixture,std:
             "wire impairment fixture did not recover exact fox text");
     require(state.intervals==fixture.intervals&&state.ldpc_frames==8&&state.ldpc_failed_frames==0,
             "wire impairment fixture changed fixed geometry or lost coding frames");
-    // The coherent cache's live lease may grow after construction. Terminal
-    // retention is separate from its geometry/resource-admission bounds.
-    require(workspace>0&&workspace>=initial_workspace&&workspace<std::numeric_limits<std::size_t>::max()&&
+    require(workspace>0&&workspace<std::numeric_limits<std::size_t>::max()&&
         receiver.workspace_bytes()==workspace,"wire workspace accounting or EOF retention changed");
     std::cout<<"wire mode="<<receiver.backend_name()<<" chunk="<<chunk
              <<" interrupted="<<interrupted<<" input_seconds="<<double(at)/profile.sample_rate
@@ -318,7 +311,8 @@ void wire_feedback_nonrepeating_opening() {
         receiver.push(std::span(echoed).subspan(first,std::min(chunk,echoed.size()-first)));
     require(receiver.backend_name()=="wire-decision-feedback"&&receiver.progress().acquired&&received==input,
         "Independent opening did not train or preserve the decision-feedback DATA path through a static cable echo");
-    require(!receiver.progress().physical_complete,"Feedback DATA completed before scored quiet");
+    receiver.push(std::vector<float>(p.sample_rate/4));
+    require(receiver.progress().physical_complete,"Feedback receiver did not verify the terminal");
 }
 void wire_impairments() {
     auto profile=capacity_profile(Channel::wire);
@@ -375,61 +369,125 @@ void wire_impairments() {
 void terminal_marker_controls() {
     const auto p=profile(Channel::ssb);
     const auto input=data(1);
-    auto complete_wave=transmit(p,input,257);
-    auto complete=fixture_receiver(p,[](std::span<const float>){});
-    complete.push(complete_wave);
-    std::vector<float> quiet(end_silence_samples(p));
-    complete.push(quiet);
-    require(complete.progress().physical_complete,
-            "valid QAM terminator followed by scored physical absence did not complete");
-
+    const auto complete_wave=transmit(p,input,257);
     const auto terminal_start=static_cast<std::size_t>(std::floor(
         (preamble_symbols(p)+total_interval_symbols(p,1))*p.sample_rate/p.symbol_rate));
-    auto missing=complete_wave;
-    missing.resize(std::min(terminal_start,missing.size()));
-    missing.insert(missing.end(),quiet.begin(),quiet.end());
-    auto absent=fixture_receiver(p,[](std::span<const float>){});
-    absent.push(missing);
+    require(terminal_start<complete_wave.size(),"Fixture did not locate the independent QAM terminal");
+    const auto prefix=std::span(complete_wave).first(terminal_start);
+    const auto drain=std::vector<float>(p.sample_rate/4);
+    auto complete=fixture_receiver(p,[](std::span<const float>){});
+    complete.push(prefix);
+    require(!complete.progress().physical_complete,"QAM completed before its terminal");
+    const auto consumed=complete.consume(std::span(complete_wave).subspan(terminal_start));
+    const auto drained=complete.consume(drain);
+    const auto immediate=complete.physical_completion_input_tick();
+    require(complete.progress().physical_complete&&immediate&&*immediate==terminal_start+consumed+drained&&
+            *immediate<=complete_wave.size()+drain.size()&&complete.consume(drain)==0,
+            "QAM terminator did not complete at the first sufficient observation");
+
+    auto eof=fixture_receiver(p,[](std::span<const float>){});
+    eof.push(prefix);
+    eof.finish();
+    require(eof.progress().acquired&&!eof.progress().physical_complete&&!eof.physical_completion_input_tick(),
+            "EOF completed a QAM stream with a missing terminal");
+
+    const auto feed=[&](Receiver& rx,std::uint64_t count,auto&& signal) {
+        std::array<float,4093> block{};
+        std::uint64_t used=0;
+        while(used<count&&!rx.progress().physical_complete) {
+            const auto length=static_cast<std::size_t>(std::min<std::uint64_t>(block.size(),count-used));
+            for(std::size_t i=0;i<length;++i)block[i]=signal(used+i);
+            used+=rx.consume(std::span(block).first(length));
+        }
+        return used;
+    };
+    std::size_t delivered=0;
+    auto absent=fixture_receiver(p,[&](std::span<const float>){++delivered;});
+    absent.push(prefix);
+    std::mt19937 random(28891);
+    std::normal_distribution<float> noise(0.,.004F);
+    const auto quiet=[&](std::uint64_t){return noise(random);};
+    const auto partial=feed(absent,44ULL*p.sample_rate,quiet);
     require(!absent.progress().physical_complete,
-            "trailing silence completed without a positively detected QAM terminator");
+            "Missing QAM terminal completed before observing 45 seconds without lock");
+    const auto tail=feed(absent,2ULL*p.sample_rate,quiet);
+    const auto fallback=absent.physical_completion_input_tick();
+    require(fallback&&*fallback==prefix.size()+partial+tail&&delivered<=input.size()&&tail<=2ULL*p.sample_rate,
+            "Missing QAM terminal did not use the observed input clock or discarded tail intervals");
 
-    std::vector<float> continuing;
-    continuing.reserve(end_silence_samples(p));
-    for(std::size_t i=0;i<end_silence_samples(p);++i) {
-        const auto time=static_cast<double>(i)/p.sample_rate;
-        continuing.push_back(static_cast<float>(.2*std::cos(2*std::numbers::pi*p.carrier_hz*time)));
-    }
-    auto active=fixture_receiver(p,[](std::span<const float>){});
-    active.push(complete_wave);
-    active.push(continuing);
-    require(!active.progress().physical_complete,
-            "a detected terminator bypassed the required subsequent physical absence");
-
-    auto resumed=fixture_receiver(p,[](std::span<const float>){});
-    resumed.push(complete_wave);
-    const auto continuation=transmit(p,data(2),257);
-    resumed.push(continuation);
-    require(!resumed.progress().physical_complete,
-            "continuing QAM traffic after a terminal candidate was treated as final absence");
+    auto occupied=fixture_receiver(p,[](std::span<const float>){});
+    occupied.push(prefix);
+    const auto carrier=[&](std::uint64_t i) {
+        // Two steady tones one baud apart produce a clock-like energy
+        // modulation without evidence of changing constellation symbols.
+        const auto time=2*std::numbers::pi*i/p.sample_rate;
+        return .14F*static_cast<float>(std::cos((p.carrier_hz-.5*p.symbol_rate)*time)+
+            std::cos((p.carrier_hz+.5*p.symbol_rate)*time));
+    };
+    const auto ambiguous=feed(occupied,89ULL*p.sample_rate,carrier);
+    require(!occupied.progress().physical_complete,"Ambiguous energy was treated as either absence or verified lock");
+    const auto remaining=feed(occupied,2ULL*p.sample_rate,carrier);
+    const auto degraded=occupied.physical_completion_input_tick();
+    require(degraded&&*degraded==prefix.size()+ambiguous+remaining,
+            "A clock-like tone pair prevented the mostly-unlocked 90-second limit");
 
     const WaveformSettings unrelated{std::nullopt,0x7126,{},
         std::array<std::uint8_t,16>{0xca,0xdd,0x31,0x8f}};
-    const auto other=transmit(p,data(10),257,unrelated);
-    const auto other_data=static_cast<std::size_t>(std::ceil(
-        preamble_symbols(p)*p.sample_rate/p.symbol_rate));
-    require(other_data+quiet.size()<other.size(),"Unrelated waveform did not cover the quiet test");
-    std::vector<float> interfering(quiet.size());
-    const auto other_samples=std::span(other).subspan(other_data,quiet.size());
-    std::ranges::transform(other_samples,interfering.begin(),[](float value){return .55F*value;});
-    auto occupied=fixture_receiver(p,[](std::span<const float>){});
-    occupied.push(complete_wave);
-    occupied.push(interfering);
-    require(occupied.progress().acquired&&!occupied.progress().physical_complete,
-            "An unrelated QAM stream was counted as observed physical absence");
-    occupied.push(quiet);
-    require(occupied.physical_completion_input_tick()&&
-            *occupied.physical_completion_input_tick()>=complete_wave.size()+quiet.size()+6ULL*p.sample_rate,
-            "QAM interruption allowed completion before a new full quiet interval");
+    constexpr unsigned foreign_seconds=93;
+    const auto intervals=static_cast<std::size_t>(
+        std::ceil(foreign_seconds*p.symbol_rate/double(interval_symbols(p))))+2;
+    const auto foreign_bits=data(intervals);
+    const auto other=transmit(p,foreign_bits,257,unrelated);
+    const auto other_data=static_cast<std::size_t>(std::ceil(preamble_symbols(p)*p.sample_rate/p.symbol_rate));
+    const auto last=other_data+foreign_seconds*p.sample_rate;
+    // Remove the upper excess-band edge, where the timing-power witness
+    // gets its evidence. Use the same filtered and noisy PCM for the
+    // addressed lock witness and the foreign-DATA continuation test.
+    constexpr int half_filter=256;
+    require(last+half_filter<other.size(),"Foreign waveform did not cover the lock test");
+    const auto cutoff=2440./p.sample_rate;
+    std::array<double,half_filter+1> kernel{};
+    kernel[0]=2*cutoff;
+    for(int j=1;j<=half_filter;++j)
+        kernel[j]=std::sin(2*std::numbers::pi*cutoff*j)/(std::numbers::pi*j)*
+            (.5+.5*std::cos(std::numbers::pi*j/half_filter));
+    std::vector<float> filtered(last);
+    for(std::size_t i=half_filter;i<last;++i) {
+        double value=kernel[0]*other[i];
+        for(int j=1;j<=half_filter;++j)
+            value+=kernel[j]*(other[i-j]+other[i+j]);
+        filtered[i]=.25F*static_cast<float>(value);
+    }
+    const auto data_tick=[&](std::size_t count) {
+        return static_cast<std::size_t>(std::floor(
+            (preamble_symbols(p)+total_interval_symbols(p,count))*p.sample_rate/p.symbol_rate));
+    };
+    double power=0.;
+    for(auto sample:std::span(filtered).subspan(data_tick(0),data_tick(2)-data_tick(0)))power+=double(sample)*sample;
+    power/=data_tick(2)-data_tick(0);
+    const auto sigma=std::sqrt(power*p.sample_rate/(2.*occupied_bandwidth_hz(p)*std::pow(10.,28./10)));
+    std::mt19937 foreign_random(774882);
+    std::normal_distribution<float> foreign_noise(0.,static_cast<float>(sigma));
+    for(auto& sample:filtered)sample+=foreign_noise(foreign_random);
+
+    std::size_t known_intervals=0;
+    Receiver witness(p,[&](std::span<const float> soft) {
+        const auto& expected=foreign_bits.at(known_intervals++);
+        for(std::size_t bit=0;bit<soft.size();++bit)
+            require(soft[bit]!=0&&(soft[bit]>0)==bool(expected[bit]),"Low-pass foreign witness changed a decoded bit");
+    },{},{},{},ReceiverInputModel::unknown,unrelated);
+    witness.push(std::span(filtered).first(data_tick(3)));
+    require(known_intervals>=2,"The low-pass waveform did not establish independent receiver lock");
+
+    auto foreign=fixture_receiver(p,[](std::span<const float>){});
+    foreign.push(prefix);
+    feed(foreign,foreign_seconds*p.sample_rate,[&](std::uint64_t i){return filtered[other_data+i];});
+    require(foreign.progress().acquired&&!foreign.progress().physical_complete,
+            "Physically lockable low-pass QAM with a different epoch and nonce was scored as absence");
+    std::cout<<"QAM terminal control immediate_tail_samples="<<(*immediate>complete_wave.size()?*immediate-complete_wave.size():0)
+             <<" fallback_seconds="<<double(*fallback-prefix.size())/p.sample_rate
+             <<" degraded_seconds="<<double(*degraded-prefix.size())/p.sample_rate
+             <<" foreign_seconds="<<foreign_seconds<<'\n';
 }
 
 void acoustic_terminal_with_echo() {
@@ -448,8 +506,8 @@ void acoustic_terminal_with_echo() {
     const auto active=echo(wave);
     const auto received=receive(p,active,1200,true);
     require(received.output==input,"Short acoustic echo changed decoded DATA");
-    require(received.completion_tick&&*received.completion_tick>=active.size()+6ULL*p.sample_rate,
-            "Equalized terminal did not wait for six seconds of physical quiet");
+    require(received.completion_tick&&*received.completion_tick<=active.size()+p.sample_rate/4,
+            "Equalized terminal did not verify promptly");
 
     const auto terminal_start=static_cast<std::size_t>(std::floor(
         (preamble_symbols(p)+total_interval_symbols(p,1))*p.sample_rate/p.symbol_rate));
@@ -479,8 +537,8 @@ void acoustic_terminal_with_echo() {
     auto continuing=fixture_receiver(p,[](std::span<const float>){});
     continuing.push(active);
     continuing.push(carrier);
-    require(continuing.progress().acquired&&!continuing.progress().physical_complete,
-            "An equalized terminal bypassed the subsequent quiet requirement");
+    require(continuing.progress().acquired&&continuing.progress().physical_complete,
+            "An equalized terminal was vetoed by later interference");
 }
 
 int main(int argc,char** argv) {try {
@@ -544,7 +602,8 @@ int main(int argc,char** argv) {try {
         std::cerr<<"fractional got "<<fine.output.size()<<" wrong "<<wrong<<" erased "<<fine.erasures<<" evm "<<fine.progress.evm<<'\n';
     }
     require(fine.output==input,"44.1 kHz fractional timing/phase failed");
-    require(!fine.progress.physical_complete,"finish fabricated physical completion");
+    require(fine.completion_tick&&fine.completion_tick==large.completion_tick,
+            "44.1 kHz receive chunk size changed terminal completion");
     for(const auto order:{4u,64u,256u}) {
         auto dense_profile=p;dense_profile.constellation=order;
         auto dense_pcm=transmit(dense_profile,input,461);
@@ -622,11 +681,8 @@ int main(int argc,char** argv) {try {
         const auto completion_tick=receiver.physical_completion_input_tick();
         const auto before_finish=intervals;
         require(complete==completion_tick.has_value(),"interference completion lost its physical tick receipt");
-        // The public receipt exposes the completion observation, not the quiet
-        // run's start. This checks the earliest possible six-second endpoint
-        // and consumed input only; it does not prove six seconds after the
-        // hostile-tail boundary. Clean completion controls retain that gate.
-        if(completion_tick)require(*completion_tick>=std::uint64_t(profile.sample_rate)*6&&
+        // The receipt reports the observation tick in the delivered PCM.
+        if(completion_tick)require(*completion_tick>=std::uint64_t(profile.sample_rate)&&
             *completion_tick<=consumed,"interference completion tick is outside observed physical time");
         receiver.finish();
         require(receiver.progress().physical_complete==complete&&

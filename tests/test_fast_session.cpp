@@ -4,7 +4,6 @@
 #include "../src/fast/session_state.hpp"
 #include "../src/fast/telemetry.hpp"
 #include "../src/fast/fsk_schedule.hpp"
-#include "../src/fast/ssb_quiet.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/compression.hpp"
 #include "datapump/fast/modem.hpp"
@@ -285,15 +284,15 @@ void damaged_cycle_continues() {
     const auto opened=fixture::opened.load();
     fast::Session rx;rx.configure(s);rx.listen();
     await([&]{return fixture::opened>opened;},"Damaged cycle capture did not open");
-    // Supply enough real tail samples to finish scoring the last interval,
-    // but nowhere near the six seconds required for physical completion.
-    std::size_t tail=s.profile.sample_rate/10;
+    // Let the final interval reach the matched filter without providing the
+    // complete terminal. Keep the rest of the waveform in the transmitter.
+    const auto data_end=fast::simulation_source_data_end_sample(s.profile,4*cycle);
+    const auto wave_end=fast::transmission_samples(s.profile,4*cycle);
+    auto prefix=data_end+(wave_end-data_end)/2;
     audio::playback(s.profile.sample_rate,s.device,[&](std::span<float> output) {
-        if(const auto emitted=transmitter.read(output))return emitted;
-        const auto quiet=std::min(tail,output.size());
-        std::fill_n(output.begin(),quiet,0.f);
-        tail-=quiet;
-        return quiet;
+        const auto sent=transmitter.read(output.first(std::min<std::uint64_t>(prefix,output.size())));
+        prefix-=sent;
+        return sent;
     },{},{},audio::ChannelMode::left_mono);
     check(intervals==4*cycle,"Damaged session fixture must contain bootstrap and three source cycles");
     await_cable([&]{const auto r=rx.poll();return r.coding_cycles==4||!r.active;},"Later sampled cycle was not decoded after damage");
@@ -309,8 +308,15 @@ void damaged_cycle_continues() {
     check(stopping_before_end.cancelled&&!stopping_before_end.active&&!stopping_before_end.complete&&
         !stopping_before_end.physical_complete&&!stopping_before_end.file,
         "Stopping before physical end manufactured a completed result");
-    {std::lock_guard lock(fixture::mutex);fixture::input.resize(fixture::input.size()+fast::end_silence_samples(s.profile),0);}
-    await_cable([&]{return !rx.active();},"Damaged reception did not end after real physical absence");
+    std::size_t drain=s.profile.sample_rate/10;
+    audio::playback(s.profile.sample_rate,s.device,[&](std::span<float> output) {
+        if(const auto sent=transmitter.read(output))return sent;
+        const auto count=std::min(drain,output.size());
+        std::fill_n(output.begin(),count,0.f);
+        drain-=count;
+        return count;
+    },{},{},audio::ChannelMode::left_mono);
+    await_cable([&]{return !rx.active();},"Damaged reception did not end after its verified terminal");
     const auto result=rx.poll();
     check(result.physical_complete&&!result.complete&&!result.file&&!result.error.empty()&&
         result.failed_cycles==1&&result.checksum_groups==2&&!result.decoding_stopped,
@@ -547,7 +553,7 @@ void cable_test() {
     check(complete.loopback_test&&complete.physical_complete&&complete.authenticated&&complete.file&&
           !complete.file->is_attachment()&&complete.file->size()==draft.size()&&
           std::string(reinterpret_cast<const char*>(complete.file->bytes().data()),complete.file->bytes().size())==draft&&
-          complete.source_bytes==draft.size()&&complete.simulation&&complete.simulation->quiet_start_sample&&
+          complete.source_bytes==draft.size()&&complete.simulation&&complete.simulation->earliest_data_end_sample&&
           complete.status.find("exact selected text received (3 bytes)")!=std::string::npos&&
           complete.diagnostics&&!complete.diagnostics->transmitting&&complete.diagnostics->input_count>0,
           "Fast cable test did not expose the exact selected protected draft after actual PCM reception");
@@ -577,7 +583,10 @@ void cable_test() {
     fixture::reset({},false,false,true);
     {
         std::lock_guard lock(fixture::mutex);
-        fixture::capture_limit=static_cast<std::size_t>(*complete.simulation->quiet_start_sample)+settings.profile.sample_rate;
+        const auto preroll=fast::detail::cable_capture_preroll(settings.profile.sample_rate);
+        const auto data_end=*complete.simulation->earliest_data_end_sample;
+        const auto wave_end=fast::transmission_samples(settings.profile,complete.intervals);
+        fixture::capture_limit=preroll+data_end+(wave_end-data_end)/2;
     }
     session.test_loopback_text(channel,draft);
     await_cable([&]{return !session.active();},"Fast cable capture EOF did not stop the test");
@@ -694,17 +703,14 @@ void acoustic_fsk_active_tail_session() {
         const auto terminal_capture_samples=static_cast<std::uint64_t>(
             std::floor(terminal_samples/(1.+clock_error*1e-6)));
         const auto completion_rate=complete.capture_sample_rate?complete.capture_sample_rate:settings.profile.sample_rate;
-        const bool completed_after_quiet=complete.loopback_test==cable&&complete.simulated!=cable&&
+        const bool verified_terminal=complete.loopback_test==cable&&complete.simulated!=cable&&
               complete.physical_complete&&complete.physical_completion_input_tick&&complete.authenticated&&
               complete.file&&complete.file->bytes().size()==draft.size()&&
               std::equal(draft.begin(),draft.end(),complete.file->bytes().begin())&&
-              complete.simulation&&complete.simulation->data_end_sample&&
-              complete.simulation->quiet_start_sample&&quiet_start>data_end&&
-              quiet_start-data_end+1>=terminal_capture_samples&&
-              *complete.physical_completion_input_tick>=quiet_start+
-                  std::uint64_t(fast::detail::physical_quiet_seconds)*completion_rate&&
+              data_end&&*complete.physical_completion_input_tick>=data_end+terminal_capture_samples-completion_rate&&
+              *complete.physical_completion_input_tick<data_end+terminal_capture_samples+2ULL*completion_rate&&
               fixture::active==0;
-        if(!completed_after_quiet) {
+        if(!verified_terminal) {
             std::cerr<<"Acoustic FSK "<<(cable?"cable":"simulation")<<" completion "
                      <<complete.physical_completion_input_tick.value_or(0)<<" at "<<completion_rate
                      <<" Hz, DATA end "<<data_end<<", quiet start "<<quiet_start
@@ -712,14 +718,14 @@ void acoustic_fsk_active_tail_session() {
                      <<", authenticated "<<complete.authenticated
                      <<", retained bytes "<<(complete.file?complete.file->size():0)
                      <<", active providers "<<fixture::active<<'\n';
-            throw Error("Acoustic FSK Session did not observe the full legal-tone terminal and six seconds of physical quiet");
+            throw Error("Acoustic FSK Session did not complete promptly after the full legal-tone terminal");
         }
         if(cable)
             check(complete.peak_capture_backlog_samples>0&&
                   complete.peak_capture_backlog_samples<complete.capture_queue_capacity_samples,
                   "Acoustic FSK cable Session exhausted its finite capture reserve");
         std::cout<<"Acoustic FSK "<<(cable?"cable":"simulation")
-                 <<" completed after physical quiet at capture tick "<<*complete.physical_completion_input_tick<<'\n';
+                 <<" completed after the terminal at capture tick "<<*complete.physical_completion_input_tick<<'\n';
     }
 }
 int main(int argc,char** argv) try {

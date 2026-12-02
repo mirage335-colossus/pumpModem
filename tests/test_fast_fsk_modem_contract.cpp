@@ -8,6 +8,7 @@
 #include "fast/fsk_receiver.hpp"
 #include "fast/fsk_compatibility.hpp"
 #include "fast/ssb_receiver.hpp"
+#include "fast/sync_keystream.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -32,6 +33,7 @@ using Bits=std::array<std::uint8_t,physical_interval_bits>;
 using Soft=std::array<float,physical_interval_bits>;
 void check(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
 enum class Tail {zero,noise,ssb_white,ssb_band};
+enum class MissingTerminal { short_input, absent, ambiguous, foreign_lock, intermittent_pilots };
 enum class AcousticPath {
     room,weak_echo,weak_echo_10ms,late_echo,late_echo_10ms,direct,extended,short_reference,ordinary_reference,
     short_echo_16ms,short_echo_16ms_band,short_echo_16ms_fade,
@@ -141,7 +143,8 @@ void quiet_diagnostics(std::string_view label,const Receiver& receiver) {
 
 void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int clock_ppm,bool add_noise,
                          std::optional<double> expected_snr,bool long_payload,bool broadband_tail,
-                         bool common_gain_step,double carrier_drift_hz,bool wired=false,bool busy_tail=false) {
+                         bool common_gain_step,double carrier_drift_hz,bool wired=false,bool busy_tail=false,
+                         MissingTerminal missing=MissingTerminal::short_input) {
     const bool suppress_terminal=path==AcousticPath::short_clock_holdover;
     const bool clock_holdover=suppress_terminal||path==AcousticPath::short_clock_holdover_terminal;
     const bool last_slot_overlap=path==AcousticPath::short_terminal_last_slot_overlap;
@@ -279,7 +282,19 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
     const auto data_end=head+static_cast<std::uint64_t>(std::ceil(data_samples/wire_per_input));
     const auto waveform_end=head+static_cast<std::uint64_t>(std::ceil((pcm.size()+echo_ticks)/wire_per_input));
     const auto echo_closing_end=head+static_cast<std::uint64_t>(std::ceil((terminal_start+echo_ticks)/wire_per_input));
-    const auto total=waveform_end+static_cast<std::uint64_t>(std::ceil(end_silence_samples(profile)/wire_per_input));
+    const auto normal_total=waveform_end+static_cast<std::uint64_t>(std::ceil(end_silence_samples(profile)/wire_per_input));
+    const auto fallback_seconds=missing==MissingTerminal::short_input?0:
+        missing==MissingTerminal::absent?47:92;
+    const auto total=fallback_seconds?echo_closing_end+std::uint64_t(fallback_seconds)*rate:normal_total;
+    const auto foreign=detail::transmit_waveform(profile,waveform).with_nonce({23,65});
+    const auto foreign_symbols=fsk::active_terminal_word(foreign,1,profile.fsk_tones);
+    constexpr std::array<std::size_t,6> resumed_groups{20,21,40,41,60,61};
+    const auto closing_group=fsk::active_training_groups+schedule.nonce_groups()+
+        schedule.groups_per_interval*estimate.intervals;
+    const auto current=detail::transmit_waveform(profile,waveform).with_nonce(*waveform.nonce);
+    std::array<std::array<unsigned,fsk::active::pilot_word_size>,resumed_groups.size()> resumed_pilots{};
+    for(std::size_t i=0;i<resumed_groups.size();++i)
+        resumed_pilots[i]=fsk::active_pilot_word(current,closing_group+resumed_groups[i],profile.fsk_tones);
     StreamDecoder decoder(profile,key,1U<<20,SourceEncoding::raw);
     std::size_t received_intervals=0,payload_erasures=0,payload_sign_errors=0;
     Receiver receiver(profile,ValidatedIntervalSink([&](std::span<const float> evidence,bool feedback) {
@@ -333,6 +348,7 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
     const auto started=std::chrono::steady_clock::now();
     const auto deadline=started+std::chrono::seconds(90);
     std::uint64_t supplied=0,overlapped_samples=0,peak_quiet_credit=0,busy_tail_samples=0;
+    std::optional<std::uint64_t> before_resumed_pilots;
     while(supplied<total&&!receiver.progress().physical_complete) {
         check(std::chrono::steady_clock::now()<deadline,"Acoustic FSK fixture exceeded its local wall budget");
         const auto count=std::min<std::uint64_t>(total-supplied,block.size());
@@ -357,6 +373,29 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
             const bool exact_zero_tail=suppress_terminal&&tick>=terminal_start;
             block[i]=static_cast<float>(gain*(transmitted_gain(tick)*sample(tick)+early+late+negative_late))+
                 (add_noise&&!exact_zero_tail?innovation:0.F);
+            if(supplied+i>=echo_closing_end) {
+                const auto elapsed=static_cast<double>(supplied+i-echo_closing_end)/rate;
+                if(missing==MissingTerminal::ambiguous) {
+                    const auto tone=schedule.tone_frequency(schedule.tones()-1);
+                    block[i]+=static_cast<float>(.2*std::cos(2.*std::numbers::pi*tone*elapsed));
+                } else if(missing==MissingTerminal::foreign_lock&&elapsed>=43.) {
+                    const auto symbol=static_cast<std::size_t>((elapsed-43.)/fsk::symbol_period);
+                    const auto tone=schedule.tone_frequency(foreign_symbols[symbol%foreign_symbols.size()]);
+                    block[i]+=static_cast<float>(.2*std::cos(2.*std::numbers::pi*tone*elapsed));
+                } else if(missing==MissingTerminal::intermittent_pilots) {
+                    // Restore pairs of genuine addressed pilots on their
+                    // original transmit calendar while leaving DATA absent.
+                    const auto seconds=(tick-terminal_start)/profile.sample_rate;
+                    const auto slot=seconds/fsk::symbol_period+fsk::active::pilot_word_size;
+                    const auto symbol=static_cast<std::size_t>(slot);
+                    const auto at=symbol%fsk::active_group_symbols;
+                    const auto found=std::ranges::find(resumed_groups,symbol/fsk::active_group_symbols);
+                    if(found!=resumed_groups.end()&&at<fsk::active::pilot_word_size) {
+                        const auto tone=schedule.tone_frequency(resumed_pilots[found-resumed_groups.begin()][at]);
+                        block[i]+=static_cast<float>(.2*std::cos(2.*std::numbers::pi*tone*seconds));
+                    }
+                }
+            }
             if(terminal_overlap&&tick<pcm.size()) {
                 // One independently received upper-tone pulse in the first or last
                 // possible DATA position. Its half-cadence offset can mimic a terminal
@@ -386,8 +425,8 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
             if(postamble&&supplied+i>=postamble_start)
                 block[i]+=postamble->push(postamble_noise(postamble_random));
             if(busy_tail&&supplied+i>=waveform_end+rate/2) {
-                // Keep the verified marker intact. Independent bursts break
-                // the first quiet run and each subsequent one. Their level is
+                // Keep the independently verified marker intact. These later
+                // bursts belong outside that marker's support. Their level is
                 // about 40.7 dB-Hz in the 17.5 kHz acoustic reference band.
                 const auto local=(supplied+i-waveform_end-rate/2)%rate;
                 if(local<fsk::symbol_samples_ceil(rate)) {
@@ -405,6 +444,8 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
         const auto count_consumed=receiver.consume(std::span(block).first(count));
         check(count_consumed==count||receiver.progress().physical_complete,"Acoustic FSK capture stopped before physical completion");
         supplied+=count_consumed;
+        if(missing==MissingTerminal::intermittent_pilots&&!before_resumed_pilots&&supplied>echo_closing_end+rate)
+            before_resumed_pilots=native->quiet_progress().sync_present;
         if(terminal_overlap||excessive_delay||busy_tail)
             peak_quiet_credit=std::max(peak_quiet_credit,native->quiet_progress().ledger_ticks);
     }
@@ -443,22 +484,35 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
         <<" post_echo_observation_s="<<(completed&&*completed>=echo_closing_end?double(*completed-echo_closing_end)/rate:0.)
         <<" physical="<<completed.has_value()<<" authenticated="<<result.authenticated
         <<" checksummed_groups="<<before_finish.checksum_groups<<" failed_cycles="<<before_finish.failed_cycles<<'\n';
-    check(!completed||(*completed>=echo_closing_end+std::uint64_t{6}*rate&&*completed<=supplied),
-        "Acoustic FSK credited fewer than six observed seconds after the last possible payload or closing echo");
+    check(!completed||(*completed>=echo_closing_end&&*completed<=supplied),
+        "Acoustic FSK completion escaped observed native support");
     check(receiver.progress().acquired&&progress.sync_present>0,"Active FSK lacked observed positive synchronization");
     if(clock_holdover||strict_echo||carrier_drift_hz!=0.)
         check(payload_erasures==0&&payload_sign_errors==0,
             "Active FSK lost DATA evidence in the clock and delay fixture");
     if(busy_tail) {
-        check(supplied==total&&busy_tail_samples>2*fsk::symbol_samples_ceil(rate)&&
-              progress.active_terminal_margin>0.&&peak_quiet_credit>0&&
-              peak_quiet_credit<std::uint64_t{6}*rate,
-            "Recurring legal tones after the terminal did not interrupt scored quiet");
+        check(completed&&*completed<waveform_end+rate/2&&progress.active_terminal_margin>4.&&
+              received_intervals==expected.size()&&before_finish.checksum_groups==expected.size()&&
+              result.complete&&result.authenticated&&file&&std::ranges::equal(file->bytes(),source),
+            "Verified terminal did not complete ahead of later legal tones");
+        return;
+    }
+    if(fallback_seconds) {
         check(received_intervals==expected.size()&&before_finish.checksum_groups==expected.size()&&
-              payload_erasures==0&&payload_sign_errors==0&&before_finish.failed_cycles==0,
-            "The quiet interruption control lost verified DATA");
-        check(!completed&&!result.physical_end&&!result.complete&&!file,
-            "The quiet interruption control released its source");
+              progress.active_terminal_margin==0.,"Missing-terminal test did not retain DATA without marker evidence");
+        if(missing==MissingTerminal::foreign_lock) {
+            check(supplied==total&&!completed&&!file&&progress.ledger_ticks<std::uint64_t(rate),
+                "A physically lockable foreign nonce did not prevent fallback completion");
+        } else {
+            if(missing==MissingTerminal::intermittent_pilots)
+                check(before_resumed_pilots&&progress.sync_present>=*before_resumed_pilots+resumed_groups.size(),
+                    "Intermittent fixture did not verify all three pairs of addressed timing pilots");
+            const auto policy=missing==MissingTerminal::absent?45:90;
+            const auto threshold=echo_closing_end+std::uint64_t(policy)*rate;
+            check(completed&&*completed>=threshold-rate/4&&*completed<=threshold+rate/2&&
+                  result.complete&&result.authenticated&&file&&std::ranges::equal(file->bytes(),source),
+                "Missing-terminal fallback violated its observed time or whole-source verification bound");
+        }
         return;
     }
     if(suppress_terminal||terminal_overlap||excessive_delay) {
@@ -466,12 +520,12 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
               !before_finish.authenticated_groups&&before_finish.failed_cycles==0,
             "Active FSK did not retain all checksummed DATA before the negative terminal check");
         if(terminal_overlap)
-            check(supplied==total&&overlapped_samples>2*fsk::symbol_samples_ceil(rate)&&peak_quiet_credit==0,
+            check(supplied==total&&overlapped_samples>2*fsk::symbol_samples_ceil(rate),
                 "An active terminal with recurring DATA overlaps earned physical completion credit");
         if(excessive_delay)
-            check(supplied==total&&expected.size()==2&&peak_quiet_credit==0&&progress.active_terminal_margin==0.,
+            check(supplied==total&&expected.size()==2&&progress.active_terminal_margin==0.,
                 "The binary excessive-delay control did not withhold all physical credit");
-        check(!completed&&!result.physical_end&&!result.complete&&!file&&progress.ledger_ticks==0,
+        check(!completed&&!result.physical_end&&!result.complete&&!file,
             "Active FSK released DATA without an unambiguous constellation terminal");
         return;
     }
@@ -486,9 +540,8 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
               payload_sign_errors==0,"Acoustic FSK failed to regain correct DATA after the interior dropout");
     check(result.complete&&result.authenticated&&file&&std::ranges::equal(file->bytes(),source),
         "Acoustic FSK failed to recover the exact authenticated source");
-    check(progress.ledger_ticks>=std::uint64_t{6}*rate,"Active FSK completed without six seconds in its observed ledger");
-    check(*completed>=direct_end+std::uint64_t{6}*rate,
-        "Acoustic FSK failed to observe six full seconds after the terminal marker");
+    check(progress.active_terminal_margin>4.&&*completed>=direct_end-fsk::symbol_samples_ceil(rate)&&
+          *completed<=waveform_end+rate/2,"Acoustic FSK completion escaped the supported terminal interval");
 }
 
 void run(std::size_t index,Tail tail,double snr_db) {
@@ -512,8 +565,7 @@ void run(std::size_t index,Tail tail,double snr_db) {
     const auto active_training=schedule.active_training();
     const auto closing_end=active_training?fsk::symbol_tick(p.sample_rate,
         schedule.total_symbols(intervals)+fsk::active::pilot_word_size):emitted;
-    const auto minimum_absence=std::uint64_t{6}*p.sample_rate;
-    check(emitted>=closing_end&&quiet>=minimum_absence,
+    check(emitted>=closing_end&&quiet>=p.sample_rate/2,
         "FSK fixed framing omitted the required physical completion audio");
     // Reserve whole groups for interrupted observations above the scoring minimum.
     // The longest input remains bounded by this explicit limit.
@@ -595,7 +647,8 @@ void run(std::size_t index,Tail tail,double snr_db) {
     for(auto* receiver:{&plain,&typed,eof.get()})
         check(receiver->consume(leading)==leading.size(),"FSK receiver rejected leading idle samples");
     const auto waveform_end=leading.size()+emitted;
-    const auto quiet_minimum_tick=waveform_end+minimum_absence;
+    const auto earliest_marker=waveform_end-fsk::symbol_samples_ceil(p.sample_rate);
+    const auto latest_marker=waveform_end+p.sample_rate/2;
     std::uint64_t plain_observed=leading.size(),typed_observed=leading.size();
     const auto feed=[&](Receiver& receiver,std::span<const float> samples,std::uint64_t& observed,
                         std::string_view label) {
@@ -606,9 +659,9 @@ void run(std::size_t index,Tail tail,double snr_db) {
             "FSK receiver stalled without completing observed quiet");
         if(receiver.progress().physical_complete) {
             const auto tick=receiver.physical_completion_input_tick();
-            if(!tick||*tick<quiet_minimum_tick||*tick>observed) {
+            if(!tick||*tick<earliest_marker||*tick>std::min(observed,latest_marker)) {
                 quiet_diagnostics(label,receiver);
-                throw Error("FSK receiver completed before six seconds of observed post-DATA absence");
+                throw Error("FSK receiver did not complete in the observed terminal interval");
             }
         }
     };
@@ -697,7 +750,7 @@ void run(std::size_t index,Tail tail,double snr_db) {
           plain.progress().physical_complete&&typed.progress().physical_complete,
           tail==Tail::zero?"FSK zero-tail physical completion failed":"FSK stationary-noise physical completion gate failed");
     const auto plain_tick=plain.physical_completion_input_tick(),typed_tick=typed.physical_completion_input_tick();
-    check(plain_tick&&plain_tick==typed_tick&&*plain_tick>=quiet_minimum_tick&&
+    check(plain_tick&&plain_tick==typed_tick&&*plain_tick>=earliest_marker&&*plain_tick<=latest_marker&&
           *plain_tick<=std::min(plain_observed,typed_observed),
           "FSK completion tick escaped actual observed post-waveform absence or differs by API");
     check(plain.progress().intervals==intervals&&typed.progress().intervals==intervals&&
@@ -708,14 +761,14 @@ void run(std::size_t index,Tail tail,double snr_db) {
     check(plain_native&&typed_native&&plain_native->started_helpers()<plain_native->worker_budget()&&
           typed_native->started_helpers()<typed_native->worker_budget(),
           "FSK operating helpers exceeded their caller-inclusive budget");
-    check(plain_native->quiet_progress().longest_ledger_ticks>=std::uint64_t{6}*p.sample_rate&&
-          typed_native->quiet_progress().longest_ledger_ticks>=std::uint64_t{6}*p.sample_rate,
-          "FSK APIs completed without a contiguous six-second scored quiet ledger");
+    check(plain_native->quiet_progress().active_terminal_margin>4.&&
+          typed_native->quiet_progress().active_terminal_margin>4.,
+          "FSK APIs completed without independently verified terminal support");
     std::cout<<"fsk_case="<<index<<" mode="<<fsk_modes()[index].id<<" channel="<<channel_name(p.channel)
         <<" tail="<<(tail==Tail::zero?"zero":tail==Tail::ssb_band?"ssb-band":
             tail==Tail::ssb_white?"ssb-white":"stationary-noise")
         <<" source_bits="<<expected.size()*physical_interval_bits<<" tx_samples="<<emitted
-        <<" observed_quiet_samples="<<*plain_tick-waveform_end<<" appended_quiet_samples="<<quiet_delivered
+        <<" observed_quiet_samples="<<(static_cast<std::int64_t>(*plain_tick)-static_cast<std::int64_t>(waveform_end))<<" appended_quiet_samples="<<quiet_delivered
         <<" ideal_reference_model_assumed=0"
         <<" completion_tick="<<*plain_tick<<" plain_workspace="<<plain.workspace_bytes()
         <<" typed_workspace="<<typed.workspace_bytes()<<" wall_seconds="
@@ -735,6 +788,7 @@ int main(int argc,char** argv) try {
     bool long_acoustic_payload=false;
     bool broadband_tail=false;
     bool busy_tail=false;
+    auto missing=MissingTerminal::short_input;
     bool common_gain_step=false;
     bool wired_reference=false;
     double carrier_drift_hz=0.;
@@ -783,6 +837,10 @@ int main(int argc,char** argv) try {
         else if(argument=="--long-acoustic-payload")long_acoustic_payload=true;
         else if(argument=="--broadband-postamble")broadband_tail=true;
         else if(argument=="--busy-broadband-postamble")broadband_tail=busy_tail=true;
+        else if(argument=="--missing-terminal-absent")missing=MissingTerminal::absent;
+        else if(argument=="--missing-terminal-ambiguous")missing=MissingTerminal::ambiguous;
+        else if(argument=="--missing-terminal-foreign-lock")missing=MissingTerminal::foreign_lock;
+        else if(argument=="--missing-terminal-intermittent-pilots")missing=MissingTerminal::intermittent_pilots;
         else if(argument=="--common-gain-step")common_gain_step=true;
         else if(argument=="--native-rate=44100")native_rate=44100;
         else if(argument=="--native-rate=48000")native_rate=48000;
@@ -824,10 +882,12 @@ int main(int argc,char** argv) try {
         throw Error("Acoustic payload, phase and postamble controls require an acoustic path");
     if(wired_reference&&acoustic)
         throw Error("The wired profile has its own stationary reference case");
+    if(missing!=MissingTerminal::short_input&&acoustic!=AcousticPath::short_clock_holdover)
+        throw Error("The missing-terminal fallback fixtures require short-clock-holdover");
     if(wired_reference)run_acoustic_capture(selected,AcousticPath::short_reference,native_rate,clock_ppm,add_noise,snr_db,
         false,false,false,0.,true);
     else if(acoustic)run_acoustic_capture(selected,*acoustic,native_rate,clock_ppm,add_noise,snr_db,long_acoustic_payload,
-        broadband_tail,common_gain_step,carrier_drift_hz,false,busy_tail);
+        broadband_tail,common_gain_step,carrier_drift_hz,false,busy_tail,missing);
     else run(selected,tail,snr_db.value_or(20.));
     if(acoustic==AcousticPath::short_excessive_delay_withholding)
         std::cout<<"Fast binary FSK excessive-delay withholding control passed\n";

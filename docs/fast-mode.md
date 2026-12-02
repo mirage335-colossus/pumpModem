@@ -39,7 +39,7 @@ and signal-level checks. [Adaptive OFDM geometries](fast-acoustic-ofdm.md#timing
 At HF Moderate, acoustic Auto uses 4-QAM OFDM with 62.5 Hz carrier spacing
 and 16 ms symbols. The receiver estimates local path gains from separately
 addressed frames and jointly equalizes adjacent blocks. It tracks a fixed
-coding schedule, verifies held terminal symbols, and scores physical quiet.
+coding schedule and verifies held terminal symbols.
 Fast preserves the 40-second pre-DATA transmission at this spread.
 [Acoustic HF Moderate validation](validation.md#fast-hf-moderate-on-speakers-and-microphone).
 
@@ -65,16 +65,12 @@ The acoustic 125 Hz binary constellation sends one tone per group in each
 marker before each 256-symbol DATA group. The CLI mode
 `2-125spacing_15.625rate-32bank-FSK` configures 32 independent tone choices
 per cell and one receiver clock for the full bank. Both use the fixed native
-interval codec. A verified continuing cadence supersedes provisional
-termination. The 32-group receiver allows up to 15 seconds after the terminal
-and tail guard to collect six consecutive seconds of scored raw-input quiet.
-The one-group receiver observes the next scheduled timing marker and applies
-the shared 95% held-score calculation to every native timing hypothesis. The
-marker fits within the 26-second post-terminal sample reserve. The receiver
-admits background measured at startup. Unexplained activity leaves
-completion pending, including a different-nonce transmission that can miss
-every addressed marker test and a steady legal tone that can also represent
-continuing DATA.
+interval codec. A verified terminal ends either reception immediately. After
+a missed marker, the receiver continues observing its fixed cadence and
+scores physical activity against background measured at startup. A verified
+continuing cadence restores tracking. Plausible activity can also come from
+a different-nonce transmission or a steady legal tone. The same 45- and
+90-second observation policies apply to both geometries.
 [Parallel bank validation](validation.md#fast-aurora-live-loopback-and-parallel-fsk).
 
 The preceding OFF-aperture receiver’s paired finite-Gram analysis required
@@ -107,16 +103,17 @@ Ordinary FSK groups use successive independently addressed 28-symbol
 pilots and sixteen DATA symbols. The receiver fits the causal response on
 stationary channels and tracks short independent tone apertures with
 changing paths. The 192-symbol terminal has independent addressed tones.
-Both its verification and six seconds of scored physical absence are
-required. Old sustained tone runs were part of the preceding format.
+The receiver ends reception as soon as the entire terminal verification
+succeeds. Old sustained tone runs were part of the preceding format.
 [Acoustic FSK recovery research](../_ref/algorithms-fastModem/fast-fsk-off-timing-bound.md#positive-servo-with-whole-symbol-causal-data-evidence).
 
 The active training minimum is three seconds for the short Speakers/mic
 profile, twenty for other clean profiles, and forty for a profile with
 declared adverse conditions or FSK. The nominal opening phase is followed by
 the fixed nonce field. No received length chooses timing, allocation or
-completion. Missed fixed positions remain erasures. An independently verified
-terminal and a consecutive scored quiet interval are required for delivery.
+completion. Lost interior positions remain erasures when reception resumes.
+An independently verified terminal ends reception and starts final source
+validation.
 
 ### Nonrepeating waveform and outer encryption
 
@@ -160,10 +157,10 @@ FEC, interleaving, line coding and differential encoding precede the final
 physical mask. At reception, signed label evidence is unmasked before line
 decoding. Zero evidence remains zero. Regenerated coding-cycle feedback needs
 the same physical mapping before use as a waveform prediction. Since on-air
-DATA can contain any label, the former exact marker exclusion based on visible
-line anchors is replaced by address-matched verification on the acquired
-schedule and independent physical quiet. No finite marker alone establishes
-unconditional false-lock or reception probability.
+DATA can contain any label. Receivers verify the addressed marker on the
+acquired schedule and use independent lock-loss evidence when it is missing.
+No finite marker alone establishes unconditional false-lock or reception
+probability.
 [IBM 8b/10b paper](https://research.ibm.com/publications/transmission-code-for-high-speed-fibre-optic-data-networks),
 [ECMA-267 EFMPlus specification](https://www.ecma-international.org/wp-content/uploads/ECMA-267_3rd_edition_april_2001.pdf),
 [Fast design bounds](../_appraisal/fastModem-bounds.md#binary-constellation-differential-encoding).
@@ -472,24 +469,21 @@ and [compatibility research](../_ref/algorithms-fastModem/fast-fsk-compatibility
 The known-C/N0 admission screen applies to FSK. The short acoustic coherent
 profile retains its −6 dB choice and the [wireless clipboard latency goal](fast-acoustic-short.md).
 
-For the operating coherent quiet search, geometry is checked before receiver
+The former coherent quiet search checked geometry before receiver
 construction against a 1,024-cell/depth-24 family budget and a 500,000,000
 counted-preparation quota. For `Q` unique nonzero half-symbol positions, `T`
 nonzero symbol/tap terms and geometry block bound `B`, the checked reservation
 is `B*(712*Q + 432*T + 3134)` across newly prepared raw and filtered curves;
 frozen-filter reuse costs zero preparation operations. Exhaustion of the
-current 1,024-cell/depth-24 search unit interrupts quiet and commits one fixed
-erasure; it retains the positive causal guard, blocks back-credit across the
-gap, preserves the clock-expanded anchor without refreshing it, pops once and
-returns. It does not drain 64 units or replay. The separate 500,000,000
-preparation quota is terminal and cannot score physical absence. Only an
-actual strong point may refresh timing; a moderate point may veto quiet but
-cannot refresh the anchor. These engineering ceilings are not a universal CPU
-proof. No 32-second DATA replay or new group-recovery scheme is added. Invalid
-groups are committed as immediate fixed erasures. Retain only the most recent
-10 seconds plus one symbol of input. The exhaustion repair passes the current
-Session, telemetry, preset, prefix and GUI checks; see validation for exact
-results and the still-failing acoustic case.
+1,024-cell/depth-24 search unit interrupted quiet and committed one fixed
+erasure. It kept the causal guard and clock-expanded anchor without
+refreshing it. The separate 500,000,000 preparation quota ended the attempt
+without scoring physical absence. Strong points refreshed timing, and moderate
+points could veto quiet. The search kept the most recent 10 seconds plus one
+symbol of input. Its exhaustion repair passed the Session, telemetry, preset,
+prefix and GUI fixtures of that revision while an acoustic case still failed.
+The current receiver uses bounded forward observations for lock-loss completion.
+[Current completion policy](#integrity-physical-completion-and-bounded-storage).
 
 Historical tests passed all seven former modes through clean plain/typed
 fixed-interval roundtrips under the four-OFF schedule, including incomplete EOF and completion only after observed
@@ -640,10 +634,9 @@ source asynchronously and cancellably before opening audio. All formats use a
 capture preroll, clock correction, channel and filter tails, and completion
 grace. Its wall budget includes source preparation. Capture must start within
 **5 seconds**. A source/profile combination exceeding the audio budget is
-rejected, never truncated or replaced with a fixture. After the complete emitted
-source and its canonical quiet tail,
-the receiver has up to **2 seconds of captured audio** to establish physical
-completion. This is a failure deadline, not a synthetic completion signal.
+rejected, never truncated or replaced with a fixture. After playback, capture
+can remain open for up to **92 seconds** within the test budget to observe
+the lock-loss deadline. Without acquisition, capture drains for **2 seconds**.
 Playback continues with silence while the receiver finishes, avoiding an audio
 server drain wait. Progress separates audio samples queued for playback from
 samples captured at the receiver; the playback count includes silence and does
@@ -653,8 +646,8 @@ acknowledged after owned audio work closes. Capture starts before playback once
 the handoff succeeds. Console text and attachment drafts remain intact after
 sending.
 Test status, counters and captured receiver plots are labeled **LOOPBACK TEST**.
-A result enters Signals or Files only after scored physical absence, decoding,
-integrity and exact comparison with the selected source all pass. These rows
+A result enters Signals or Files after a verified terminal or an observed
+lock-loss timeout, decoding, integrity and exact source comparison. These rows
 retain **LOOPBACK TEST** provenance and use the ordinary restricted text
 presentation, copy, paste and explicit attachment-save actions. A failed,
 cancelled, timed-out or mismatched test does not publish a completed result.
@@ -686,8 +679,9 @@ and injection have different jobs:
 - Live loopback uses the selected TX volume, like ordinary transmission. It
   does not change the system mixer or apply an automatic gain adjustment.
 
-Simulation preserves modeled delayed tails. It propagates the continuous-symbol
-FSK terminal and supplies the post-transmit samples for scored quiet.
+Simulation preserves modeled delayed tails and propagates the continuous-symbol
+FSK terminal. Receive observations and modeled playback duration use the
+local scenario clock.
 Changing a channel profile or declaration revalidates the receiver envelope and
 deterministic Auto profile. Unsupported receiver bounds disable new listening
 and transmit actions while keeping declarations editable. Separately invalid
@@ -850,7 +844,7 @@ The GUI channel selector offers **Audio cable · QAM / LDPC**, **IC-7100 SSB ·
 **Speakers / mic · short**. The separate [short acoustic profile](fast-acoustic-short.md)
 uses smaller fixed coding blocks. Its single-carrier and OFDM profiles transmit
 at least three seconds of active keystream training before data. Total airtime also
-includes coding, source cycles and scored quiet. Use the actual-source airtime
+includes coding, source cycles, a terminal and the configured drain. Use the actual-source airtime
 estimate because profile geometry and source cycles affect duration. Earlier
 fade-capped,
 two-cycle estimates are preserved as historical results in the
@@ -1182,32 +1176,30 @@ public fallback. The encrypted cascade requires upgraded peers on both ends;
 earlier encrypted Fast suites are not automatically selected.
 
 Integrity-checked source areas accumulate in bounded RAM without interpretation.
-Only scored physical absence after the terminal can end reception. Most
-receivers require six scored seconds. The one-group 125 Hz FSK receiver
-observes the next complete cadence marker. EOF, cancellation, quotas, a valid
-digest, or a final flag cannot substitute for these observations. WAV profiles
-that score quiet include a post-pulse observation reserve.
-Continuous-symbol FSK carries its closing pilot and legal terminal tones in
-the WAV, followed by the quiet observation reserve.
-Only then can flags/padding be interpreted and an explicit Save handle appear.
-Incomplete cycles, missing finals, invalid fill, integrity failure and exhausted
-storage leave no completed source.
+The native receiver ends reception immediately at a verified terminal.
+Source validation then checks decoding, integrity and the selected authentication
+before a complete result appears in the signal browser or becomes eligible for Save.
+Missing cycles, invalid fill, integrity failures and exhausted storage leave an
+incomplete result.
 
-For single-carrier QAM, the receiver fixes a broadband limit from a held-out
-terminal residual, bounded between 12% and 40% of measured terminal power.
-It checks power across rolling 64-symbol windows, with a separate 16-symbol
-coherence check for narrow tones. FSK estimates nearby noise in separate bands
-before scoring the quiet interval. These observations have finite sensitivity.
-A deep fade or a transmitter far below the admissible receive level can make
-continued activity indistinguishable from background. Independent terminal
-evidence and complete-source authentication constrain what can be released.
-[Completion validation](validation.md#fast-ciphertext-waveform-and-interruption-recovery).
+After acquired reception loses lock, Fast continues observing its fixed
+physical schedule. **45 consecutive seconds** without evidence of lockable
+activity end the reception. Plausible physical activity breaks this run
+regardless of whether its address can be read. A **rolling 90-second**
+window ends the reception when more than half the observed time is
+unconfirmed. Brief locks count toward that window without resetting it.
+A mostly locked 45-second span clears prior losses. Fast measures both
+limits on actual received samples.
+EOF, transport gaps, processing backlog, cancellation and quotas provide
+no elapsed observation. A decoder flag, digest or size cannot select the end.
 
-The [statistical completion requirement](../_appraisal/fastModem-bounds.md#statistical-end-of-transmission-evidence)
-defines the trailing observation in terms of held-out servo lock evidence.
-The [common confidence calculation and native controls](validation.md#fast-held-out-lock-confidence)
-document the score contract and the additional receiver evidence required
-before it can authorize completion.
+WAV and simulation can include an observation reserve after the active
+terminal. It gives the matched filter access to remaining pulse support.
+For a missing terminal, the source of samples controls whether enough
+real observations are available. The 45- and 90-second settings are
+operating policy. The [held-out confidence experiments](validation.md#fast-held-out-lock-confidence)
+and [missing-terminal research](validation.md#fast-missing-terminal-fallback-qualification)
+record the measurement limits of a general statistical confidence claim.
 
 An uncorrectable source cycle leaves a hole at its fixed position; the decoder
 continues FEC and integrity checks on later cycles. Locally counted cycle and

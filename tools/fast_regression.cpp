@@ -140,7 +140,7 @@ bool run(const Profile& p,std::uint64_t bytes,std::uint64_t seed,double snr) {
         <<noise_variance<<','<<bandwidth<<','<<equivalent_bandwidth(p)<<','<<snr+10*std::log10(bandwidth/p.symbol_rate)<<','
         <<workspace<<','<<decoded.spool_bytes<<','<<wall<<','<<cpu<<','<<(wall/(seconds+static_cast<double>(tail_samples)/p.sample_rate))<<','<<maximum_callback<<','<<callback_deadline_misses
         <<','<<p.interleave_depth<<','<<p.amplitude<<'\n';
-    if(prematurely_complete)throw Error("Fast decoder completed before physical absence");
+    if(prematurely_complete)throw Error("Fast decoder completed before physical completion was reported to it");
     if(decoded.complete && !exact)throw Error("Fast decoder claimed completion with incorrect file contents");
     return exact;
 }

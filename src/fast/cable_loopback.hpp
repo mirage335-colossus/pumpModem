@@ -23,7 +23,7 @@ struct CableOptions {
     std::uint64_t audio_limit_samples=0;
     std::chrono::steady_clock::time_point deadline;
     std::chrono::milliseconds capture_start_timeout{5000};
-    // Zero selects the waveform's grace after its existing physical quiet.
+    // Zero selects the full native fallback observation allowance.
     std::uint64_t completion_grace_samples=0;
 };
 struct CableProduced {
@@ -46,6 +46,9 @@ struct CableCallbacks {
     std::function<CableProduced(std::span<float>)> produce;
     std::function<CableConsumed(std::span<const float>,bool quiet_before_input)> consume;
     std::function<std::uint64_t()> input_limit;
+    // The consumer can report that no receiver acquisition has ever armed
+    // fallback. Such a trial only needs the normal playback/capture drain.
+    std::function<bool()> has_acquired;
     audio::CaptureCallback capture_observer;
     // Optional display work runs on the watchdog, outside the audio and
     // receiver callbacks, with the current capture window only.
@@ -78,8 +81,8 @@ std::uint64_t cable_rescale_samples_ceil(std::uint64_t samples,std::uint32_t fro
 std::uint64_t cable_rescale_samples_floor(std::uint64_t samples,std::uint32_t from_rate,
                                           std::uint32_t to_rate);
 // Earliest defensible completion in native capture coordinates for a known
-// local acoustic FSK test source. The physical receiver never uses this bound.
-std::optional<std::uint64_t> cable_fsk_terminal_completion_minimum(const Profile&,const SimulationReport&,
+// local test source. The physical receiver never uses this bound.
+std::optional<std::uint64_t> cable_terminal_completion_minimum(const Profile&,const SimulationReport&,
     const ChannelAssumptions&,const CableResult&);
 // Non-receiver terminal results retain their cause and cancel pending DSP
 // before the caller closes its receiver stream.

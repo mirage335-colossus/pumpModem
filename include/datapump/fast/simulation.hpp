@@ -57,6 +57,9 @@ struct SimulationReport {
     // published once the producer has rendered through it. Includes the
     // simulated clock, converter and propagation, ahead of any audio device.
     std::optional<std::uint64_t> data_end_sample;
+    // Earliest channel-output tick allowed by the local DATA schedule and
+    // converter support, independent of later paths and terminal verification.
+    std::optional<std::uint64_t> earliest_data_end_sample;
     std::optional<std::uint64_t> quiet_start_sample;
     double received_power_dbm = 0;
     std::optional<double> cn0_db_hz;
@@ -86,6 +89,8 @@ ChannelAssumptions receiver_assumptions_for_effects(const Profile&,const Simulat
     ChannelPurpose purpose = ChannelPurpose::receiver_simulation);
 // Source-side receipt for test validation after independent receiver completion.
 std::optional<std::uint64_t> simulation_completion_guard_sample(const Profile&,const SimulationReport&) noexcept;
+// Local transmitter coordinate for the final DATA symbol before the terminal.
+std::uint64_t simulation_source_data_end_sample(const Profile&,std::size_t intervals);
 
 // The source supplies the whole analytic audio waveform, including its pulse
 // tail. Its real part is the modem's ordinary PCM. A zero read ends the source.
@@ -99,8 +104,7 @@ class SimulationChannel {
 public:
     using Source = std::function<std::size_t(std::span<std::complex<float>>)>;
 
-    // The optional exclusive source DATA endpoint is in transmitter samples,
-    // when the source contains an acoustic FSK terminal noise segment.
+    // The optional exclusive source DATA endpoint is in transmitter samples.
     SimulationChannel(const Profile& profile, const SimulationSettings& settings, Source source,
                       ChannelPurpose purpose = ChannelPurpose::receiver_simulation,
                       std::optional<std::uint64_t> source_data_end_sample = {});
@@ -111,6 +115,9 @@ public:
     SimulationChannel& operator=(const SimulationChannel&) = delete;
 
     std::size_t read(std::span<float> output);
+    // Extend explicit modeled observations after the waveform and channel
+    // tail, using the existing converter, propagation and receiver noise.
+    void reserve_quiet_observation(std::uint64_t samples);
     const SimulationReport& report() const;
     std::size_t workspace_bytes() const;
 

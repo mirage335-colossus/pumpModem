@@ -2,6 +2,7 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/session.hpp"
+#include "datapump/fast/simulation.hpp"
 #include "datapump/audio.hpp"
 #include "../src/fast/telemetry.hpp"
 #include "../src/fast/single_carrier_waveform.hpp"
@@ -289,7 +290,7 @@ Reception receive(const Profile& p,std::span<const float> pcm,SymbolObserver obs
         std::move(observer),std::move(input_observer),{},ReceiverInputModel::unknown,observer_waveform);
     for(std::size_t i=0;i<pcm.size();i+=197)receiver.push(pcm.subspan(i,std::min(std::size_t{197},pcm.size()-i)));
     std::array<float,2048> silence{};
-    for(std::size_t left=p.sample_rate*7;left;) {
+    for(std::size_t left=p.sample_rate;left&&!receiver.progress().physical_complete;) {
         const auto count=std::min(left,silence.size());receiver.push(std::span<const float>(silence).first(count));left-=count;
     }
     receiver.finish();result.progress=receiver.progress();return result;
@@ -382,7 +383,9 @@ void observers() {
         typed_soft.insert(typed_soft.end(),interval.begin(),interval.end());
         return {};
     },{},{},stop.get_token(),{},{},ReceiverInputModel::unknown,observer_waveform);
-    require(typed.consume(noisy)==noisy.size() && !typed_soft.empty() && typed_soft.size()<=baseline.soft.size() &&
+    const auto terminal_start=73+simulation_source_data_end_sample(p,bits.size());
+    const auto prefix=std::span(noisy).first(terminal_start);
+    require(typed.consume(prefix)==prefix.size() && !typed_soft.empty() && typed_soft.size()<=baseline.soft.size() &&
             std::ranges::equal(typed_soft,std::span(baseline.soft).first(typed_soft.size())),
             "Typed receiver sink changed current source evidence");
     stop.request_stop();

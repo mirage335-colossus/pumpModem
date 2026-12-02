@@ -2337,6 +2337,306 @@ preserve the strongest plausible lane. The existing seven-second tail
 contains only two complete marker opportunities. The operating bank receiver
 retains its current completion safeguards.
 
+## Fast missing-terminal fallback qualification
+
+The fallback acceptance criterion is at most 5% probability of declaring
+completion during a physically lockable continuation, including a different
+key or nonce and repeated attempts. Qualification also requires the rule
+to complete usefully on background. The candidate is evaluated offline
+against captured observations and native controls.
+
+On December 2, 2026, a native HF Moderate Short loopback omitted the
+28 terminal cells in its test playback source before applying the nominal
+6 ms / 10 Hz Gaussian channel draw. At 22 dB configured Expected SNR and
+100% Left mono app gain, the production receiver verified both LDPC frames,
+with zero LDPC failures. It exhausted its addressed timing reserve **14.08 s**
+after the last verified DATA and withheld the source. An observer attached
+to the native capture transport continued independently to record **56.70 s**
+after that DATA edge. There were no capture gaps or clipped microphone
+samples. The applied simulation produced 16 above-full-scale samples before
+the playback clamp. The exact replay epoch was `1796246603`. At 48 kHz,
+the DATA endpoint was tick `3122555`, the final interval was observable by
+`3122688`, and the receiver stopped by `3798528`. The test timestamp and
+the playback-side edit do not supply evidence to the production receiver.
+
+An occupied-to-guard statistic uses the native bank's 64 tone-center
+projections and 32 guard projections separated by at least three FFT bins.
+With white Gaussian PCM, the periodic 32 ms Hann window's squared weights
+have Fourier harmonics only through bin two. The selected bins are then
+independent in each aperture and the disjoint sample apertures are
+independent. Unknown common noise scale cancels in the ratio. A Chernoff
+lower-tail bound uses a cumulative occupied signal energy floor and a
+guard leakage ceiling. The example uses one tenth of the ideal per-lane
+held-marker reference, pooled across the bank, at most 10% guard leakage,
+and a 5% error budget split across six predeclared looks in one observation.
+The floor and leakage assumptions are hypothetical and require coverage
+of the weakest physically lockable signal before use in a receiver.
+[Native FFT appraisal](../_appraisal/algorithms-fastModem/fast_terminal_absence_energy.cpp).
+
+The acoustic capture was scored from tick `3130368`, 160 ms after the
+last interval was observable. The conditional score was pending at 6, 12
+and 16 seconds and first crossed at the **24-second** look. It also crossed
+at 32 and 48 seconds. The occupied-to-guard ratio was 2.170 at 48 seconds.
+The central white model predicts a ratio near two. Its upper-tail Chernoff
+bound on that observation is below `10^-45`. In this room the white noise
+assumption therefore cannot support using the 24-second result as a
+calibrated endpoint. Runtime guard-based calibration also needs a signal
+leakage and covariance model. [Noise calibration under fading](https://people.eecs.berkeley.edu/~sahai/Papers/DelayCoherenceDySpAN08.pdf).
+
+A distinct matched-noise control used PCM from the independently decoded
+quarter-gain foreign-bank waveform. A suffix taken from that waveform
+could be diluted by prior background. In fresh independent Gaussian
+background, the aggregate ratio excluded its hypothetical full-span
+signal family at every look for a 19 ms suffix. A 64 ms suffix stayed
+pending at 6 seconds and was diluted at 12, 24 and 48 seconds. A 128 ms
+suffix was diluted at 24 and 48 seconds. Guard-noise-level matching the
+modeled foreign excerpt to a separate room reference gave the same
+problem at 24 and 48 seconds for all three suffixes. The complete foreign
+record establishes independent decoding. Its cropped suffixes test
+late-observation sensitivity. The full-window cumulative energy floor
+omits relevant late-arrival geometries. A release rule would need a
+near-decision activity check with its own observation coverage.
+
+A complementary native single-group FSK test extended both Aurora models
+to **49.152 s** (two complete 384-cell cadences). It withheld clock, timing,
+key and nonce from the scoring path. The independent receiver recovered
+all 512 raw DATA decisions in both models, including a constant-DATA
+case with ordinary randomized timing cells. The difficult draw used
+13.2 ms / 66 Hz and 18 dB added Gaussian noise erosion (seed `21872`).
+The nominal draw used 11 ms / 55 Hz (seed `9017`). The signed prediction
+score used two separate 16 ms apertures in each cell, the previous held
+majority as the nuisance reference, and an empirical-Bernstein bet at
+`λ = 0.4`. The search used 16 phases and three clock values. Each of the
+48 hypotheses received a share of the time-uniform `.0125` endpoint
+budget covering the seven planned looks from 6.016 s to 49.152 s.
+
+| Observation | Nominal Aurora random / constant DATA lower bounds | Expanded Aurora random / constant DATA lower bounds | Highest matched background upper bounds, nominal / expanded |
+| --- | ---: | ---: | ---: |
+| 32.768 s | 0.693 / 0.511 | 0.682 / 0.510 | 0.812 / 0.816 |
+| 49.152 s | 0.705 / 0.542 | 0.693 / 0.537 | 0.793 / 0.797 |
+
+These are simultaneous bounds within each comparison, with Gaussian,
+single-tone, filtered-noise and differential two-tone controls. No
+decision threshold separated the weakest DATA from the strongest control.
+For the expanded draw, replacing only the final 1.024 s of a 49.152 s
+background segment with independently recovered waveform samples gave
+0.594 as its maximum upper score, below 0.597 for a clean matched
+background control. An average over the whole timeout hid late activity.
+
+An absolute-score control used the same fixtures and grid, scoring only
+whether the earlier aperture predicted the held tone. At 12.288 s the
+lowest DATA lower bound was 0.826, above upper bounds of 0.780 for matched
+white noise and 0.770 for filtered Gaussian noise. At 32.768 s it also
+separated the differential two-tone control (0.902 versus 0.896). Both
+stationary and diffusely faded legal-tone controls remained pending.
+These observations qualify separation for the named strong DATA fixtures
+and controls. Even at 49.152 s, the highest white-noise bound was 0.644,
+above the ideal orthogonal FSK lock-edge agreement reference of 0.625.
+The measured DATA separation does not supply a lower score floor for
+weaker continuations.
+
+The absolute score also used the genuine room tail starting at tick
+`3130368`, projected at the one-group tone geometry. The preceding
+transmission used the parallel bank. This supplies actual background
+and reverberation for the one-group score. Requiring every fixed timing
+candidate to exclude continuation controls false absence through any
+covering true candidate. With `.025` first-attempt risk, the earlier
+`λ = .4` gave a minimum upper bound of 0.63360 across all 875
+cell-aligned looks through 56.000 s.
+
+A second calculation selected `λ = .173` by minimizing the planned
+768-cell empirical-Bernstein radius at Bernoulli variance 0.25, using
+the analytic radius and the same first-attempt risk. On the same room
+record, the maximum upper bound over 48 candidates first fell below
+the ideal 0.625 reference at **29.888 s** (0.62477). Its minimum was
+0.60517 at 54.912 s. This reanalysis supports a roughly 30-second
+research candidate for continuous occupancy under a calibrated active
+agreement floor. The actual weakest holdover agreement, the coverage
+between grid points and useful minimum recent support still require
+qualification before enabling release. Select the bet before held
+samples in any operating trial.
+
+A fixed two-ray counterexample shows why the ideal floor cannot be
+assigned to the physical symbol timing. The native one-group fixture
+held a steady opening and then applied equal opposite Doppler components
+at ±15.625 Hz with zero differential delay and clock error. Their
+combined gain was zero at the center of each earlier 16 ms score
+aperture. The native receiver used its complete 32 ms Hann projection
+under a declared 11 ms / 55 Hz envelope and recovered all 512 raw DATA
+labels in four random and constant-DATA controls at 22 dB reference
+noise. At the exact symbol timing, the early and held decisions agreed
+on zero of 768 cells. At a displaced aperture in the same 48-candidate
+grid all selected decisions agreed, and the strongest lower bound
+was 0.954 at 29.888 s with the frozen `λ = .173` rule. The complete
+grid therefore held the signal pending in this case. A generic floor
+would need to cover at least one admissible hypothesis for every
+physically lockable continuation.
+
+For comparison, independent equal half-apertures in ideal orthogonal FSK
+give half-aperture error 0.25 at full-aperture error 0.125. Their two
+decisions agree with probability 0.625. Independent white background
+gives agreement probability 0.5. A fixed-look binomial test with 2.5%
+false-absence risk for the first attempt and 95% clean completion needs
+207 successive 64 ms cells (13.248 s) at one covered alignment. It accepts
+at most 115 agreements. With all 48 aligned candidates required to
+pass, a union bound for clean-signal power gives 401 cells (25.664 s),
+with at most 231 agreements per candidate. The exact binomial tails
+are 0.02490 for false absence at the covered alignment and at least
+0.95382 for joint background completion. This illustration assumes a
+covering candidate with independent observations, that minimum active
+agreement over the entire tested span, and valid white-background
+statistics for every candidate. The calculation has no calibrated
+runtime use for colored background, weaker warm lock or partial occupancy.
+
+Even with an exactly known waveform and white Gaussian noise, a detector
+with 5% false completion under an active signal can complete on clean
+background with probability at most `Φ(d − 1.64485)`, where `d²` is the
+observed squared signal distance after dividing by the noise variance.
+Requiring 95% clean-background completion in that ideal two-hypothesis
+case gives `d² ≥ 10.822`. Earlier quiet samples cannot increase the
+distance for a continuation that begins just before the last observation.
+A finite adaptive rule remains possible with calibrated signal separation
+and adequate new observation support. [Time-uniform confidence bounds](https://doi.org/10.1214/20-AOS1991).
+
+The qualification also found a weakness in ordinary completion after a
+verified terminal. In the matched flat-channel fixture, the foreign
+receiver independently authenticated two LDPC frames after a full-strength
+opening followed by one-eighth-amplitude DATA. Cold acquisition at one
+eighth failed on the same fixture. The earlier receiver released the
+first transfer at tick `3484969` while the identical foreign PCM and noise
+continued through tick `3543445`, another 1.218 s. The startup contrast
+reference was 1.453 and the existing fourfold threshold was 5.812. Across
+218 wholly active disjoint apertures the foreign contrast had median 3.754
+and maximum 5.025. Once acquired, this weaker signal can remain lockable
+below the cold-acquisition floor and the existing strong activity veto.
+
+The parallel FSK absence test added excess contrast above
+twice its frozen startup reference. Eight consecutive disjoint 32 ms
+apertures reset the quiet timer, covering four full 64 ms cells. This
+qualification interval exceeds the roughly 160 ms of reverberation seen
+in the earlier room controls. Current or unresolved weaker contrast
+holds the final-aperture decision. Original peak, stronger tone-contrast
+and addressed continuation checks remain active. The new regression
+withholds release through the full seven-second foreign overlap. This is
+a positive activity veto for the reproduced holdover case.
+The updated receiver recovered exact `fox` on the retained nominal HF
+Moderate room capture at its original 73.045 s completion tick. A fresh
+100% Left mono HF Moderate loopback delivered it in 72.950 s. Both LDPC
+frames verified, with zero clipped microphone samples. The final seven
+focused receiver and GUI checks passed.
+
+The statistical fallback remained unqualified. A fixed timeout does not
+supply the missing lockability and near-decision coverage in the evaluated
+rules. The physical capture and compact receipts in
+`local-evidence/fast-missing-terminal/` are retained to validate the next
+independent model against real background after an omitted terminal.
+Remove the capture when that comparison is resolved and recorded.
+
+## Fast verified-terminal and lock-loss completion
+
+The Fast receiver completes on a verified addressed terminal as soon as its
+receive support has arrived. This ends physical reception. The source codec
+then applies its existing integrity and authentication checks before the
+signal browser lists a complete message. Continuation can commit interior
+erasures. A timeout cannot establish the positions of additional trailing DATA.
+
+Without a terminal, the shared timer starts after physical acquisition and
+waveform nonce verification. It runs for 45 consecutive seconds without
+plausible lock evidence, or until over half of a rolling 90 seconds lacks
+confirmed lock. The receiver checks the rolling majority on complete seconds
+of its scored input. Brief locks count without resetting prior observations.
+Mostly confirmed lock over 45 seconds clears a loss episode, so isolated
+weak apertures from healthy reception cannot shorten a later quiet run.
+EOF, capture gaps, transport waits, and cancellation add no observations.
+The durations are operating deadlines. A calibrated false-completion bound
+would also need an active-signal separation floor, recent observation
+coverage, and error control across successive tests. [Time-uniform confidence bounds](https://doi.org/10.1214/20-AOS1991).
+
+Model tests measured 45.018 seconds after the waveform ended for moving
+4-QAM OFDM at declared 10 Hz and 6 ms, delivering 53 exact authenticated bytes.
+Active FSK at 44.1 and 48 kHz with opposed clock errors needed 45.020–45.023
+seconds after closing support with absent DATA and 90.422–90.463 seconds
+with a continuously ambiguous carrier or three isolated valid pilot pairs.
+Each pair counted as live evidence without discarding the rest of the
+degraded observation. Distinct-nonce active FSK kept both original receivers
+pending through 92 seconds. In the stationary OFDM probe,
+seven seconds of in-band interruption restarted the 45-second wait, and
+persistent unresolved in-band activity reached the 90-second limit.
+
+Receivers can score held timing and DATA independently of source decoding.
+For the 64 ms single and parallel FSK modes, the receiver also checks paired
+Hann apertures at four held-symbol phases. Sustained strong tone holds and
+transitions in a single lane establish lock evidence without the key. Both
+modes stayed pending throughout 100 seconds of foreign DATA that independent
+receivers decoded at the correct address. Matched runs without the tone-hold
+check ended while the foreign waveform was still present. A stationary tone
+still reached the 90-second limit. These controls bound the claim to the
+tested acquisition and holdover cases.
+
+A coherent SSB holdout used 4-QAM at one-quarter gain with a 2,440 Hz
+low-pass response and a modeled 28 dB channel. The independently addressed
+receiver verified both 2,048-bit intervals exactly. The preceding timing
+witness gave up at 45.140 seconds. Adding a held fourth-phase-moment check
+kept the selected receiver pending through 93 seconds of foreign DATA.
+Requiring symbol-to-symbol variation also rejected the fixed pair of tones
+whose separation was one baud. That ambiguous case reached the 90-second
+limit in 90.174 seconds. [Coherent timing recovery by squaring](https://doi.org/10.1109/26.1476),
+[Fourth-power carrier-phase estimation](https://doi.org/10.1109/TIT.1983.1056713).
+
+Stationary 4-QAM OFDM also uses a key-independent witness. On adjacent
+tiles, taking the fourth power of the same-carrier phase difference removes
+the QAM quadrant rotations and cancels a common channel phase. Distributed
+agreement across the carrier band and several fixed tile phases kept
+108 seconds of a different-key waveform pending. From identical PCM an
+independently addressed receiver recovered the first two DATA intervals
+with zero bit errors. The matched previous receiver reached the degraded
+deadline during that waveform. Wide filtered Gaussian noise still reached
+the 90-second limit with the witness enabled.
+
+On the short moving geometry at 10 Hz and 6 ms, the adjacent-tile phase
+test and a constant-modulus extension both lacked separation from the
+filtered-noise control. Rapid channel phase variation competes with the
+fourth-phase witness, and the short tiles offer only 217 active tones per
+comparison. With no injected spread and the same declaration, the
+experimental witness kept the full 108-second foreign stream pending, and
+the independently addressed receiver recovered both intervals exactly.
+With the modeled two-ray channel, the independently addressed receiver still
+acquired and recovered 98.0% of the first 4,096 DATA bits, while the blind
+witness timed out at about 90 seconds. That result did not justify enabling
+the witness on the short moving receiver.
+Moving OFDM still verifies its regression-tested addressed timing and DATA.
+Unresolved foreign occupancy can interrupt the 45-second run and still
+reach the 90-second limit. The stationary test also gives no qualification
+for dense QAM constellations.
+
+Replaying the retained 48 kHz HF Moderate Short room capture recovered
+exact `fox` at tick 3,207,445 (**66.822 s** into capture), compared with the
+prior release at 3,504,661 (**73.045 s**) on the same samples. A fresh
+intact-terminal loopback returned exact `fox` at tick 3,208,756
+(**66.849 s** into capture), with zero clipped microphone samples. The retained
+missing-terminal room recording supplied 56.70 seconds past verified DATA
+and stayed pending at EOF. Plausible activity prevented a continuous
+45-second run in that observation.
+
+A fresh speaker-to-microphone loopback used the HF Moderate Short profile,
+22 dB configured Expected SNR, a nominal 10 Hz / 6 ms Gaussian spread draw,
+Left mono and 100% app gain. A test-only playback edit zeroed the terminal
+cells before the channel model. The canonical receiver recovered exact `fox`
+at tick 5,291,976, **45.200 seconds** after the last observed DATA tick
+3,122,376. Both LDPC frames verified with no receiver failures, capture gaps
+or clipped microphone samples. The simulated transmit path had 39 clipped
+samples before playback. The test used epoch `1796251956` and 48 kHz PCM.
+
+The final focused CTest runs passed 32 checks, including the complete modem,
+CLI, stationary OFDM, simulation, and GUI loopback suites. The controls
+check the sample-clock deadlines, terminal readiness at different marker
+lengths, native capture rates, and withholding results from truncated or
+uncorrectable sources. The complete Fast Session and GUI live PCM checks also
+passed. The final native receiver replay reproduced tick 5,291,976 on the
+missing-terminal room capture. Compact loopback receipts in
+`local-evidence/fast-completion-policy/` record the capture hash and measured
+result for this comparison.
+
 ## Fast transmitted preamble and spectrum
 
 At HF Common, the Short profile's native preamble energy more than 250 Hz

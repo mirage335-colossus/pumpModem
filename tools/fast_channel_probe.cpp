@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <bit>
 #include <charconv>
 #include <chrono>
@@ -519,8 +518,8 @@ struct Probe {
           },{},waveform),
           channel(o.profile, o.channel, [&](std::span<std::complex<float>> out) { return tx.read_analytic(out); },
               (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation,
-              fsk::uses_active_training(o.profile)&&o.replay_capture.empty()?
-                std::optional{fsk::data_transmission_samples(o.profile,estimate.intervals)}:std::nullopt),
+              o.replay_capture.empty()?
+                std::optional{simulation_source_data_end_sample(o.profile,estimate.intervals)}:std::nullopt),
           decoder(o.profile, key, decoder_quota, SourceEncoding::xz),
           receiver(make_receiver(o,stop.get_token())),intervals_per_cycle(o.profile.capacity_mode?cycle_intervals(o.profile):0),
           // Allow public pilot lookahead and, for cable, the actual capture
@@ -744,20 +743,18 @@ Run offline(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
     std::array<float, block_samples> pcm{};
     while (probe.samples < probe.input_limit(limit) && Clock::now() < deadline) {
         const auto request = static_cast<std::size_t>(std::min<std::uint64_t>(pcm.size(), probe.input_limit(limit) - probe.samples));
-        const auto after_preceding_tail=simulation_completion_guard_sample(profile,probe.channel.report()).has_value();
         const auto n = probe.produce(std::span(pcm).first(request));
         if (!n) { run.end_reason = "simulated_channel_eof"; return run; }
         if(!receive_block(probe,std::span(pcm).first(n),run))return run;
         if(const auto reason=probe.bootstrap_end_reason()) { run.end_reason=reason; return run; }
         if (probe.progress().physical_complete) {
             if(probe.bootstrap_pending()) { run.end_reason="bootstrap_missing"; return run; }
-            bool after_tail=after_preceding_tail;
-            if (const auto complete=probe.completion_tick()) {
-                // The modeled endpoint is an external validation guard only.
-                const auto tail=simulation_completion_guard_sample(profile,probe.channel.report());
-                after_tail=tail&&*complete>=*tail&&*complete-*tail>=std::uint64_t{6}*profile.sample_rate;
-            }
-            run.end_reason = after_tail ? "physical_completion" : "early_physical_completion";
+            // The local model's DATA endpoint guards this measurement only.
+            // The native receiver derives completion from its observations.
+            const auto complete=probe.completion_tick();
+            const auto data_end=simulation_completion_guard_sample(profile,probe.channel.report());
+            run.end_reason = complete&&data_end&&*complete>=*data_end ?
+                "physical_completion":"early_physical_completion";
             return run;
         }
     }
@@ -889,28 +886,24 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
     const native::CableOptions options{o.profile,o.capture_device,o.playback_device,audio::ChannelMode::left_mono,
         o.tx_gain,native::cable_upper_hz(o.profile,probe.channel.report()),false,limit,deadline};
     native::CableCallbacks callbacks;
-    const bool active_training=fsk::uses_active_training(o.profile);
-    std::atomic<bool> data_tail_published=false;
     callbacks.produce=[&](std::span<float> pcm) {
         const auto count=probe.produce(pcm);
         const auto& report=probe.channel.report();
-        if(active_training&&report.data_end_sample)data_tail_published.store(true,std::memory_order_release);
         return native::CableProduced{count,report.quiet_start_sample.has_value()};
     };
-    callbacks.consume=[&](std::span<const float> pcm,bool quiet_before_input) {
-        const auto tail_before_input=active_training?data_tail_published.load(std::memory_order_acquire):quiet_before_input;
+    callbacks.consume=[&](std::span<const float> pcm,bool) {
         const auto previous=probe.samples;
         if(receive_block(probe,pcm,run)) {
             if(const auto reason=probe.bootstrap_end_reason())run.end_reason=reason;
             else if(probe.progress().physical_complete)
-                run.end_reason=probe.bootstrap_pending()?"bootstrap_missing":
-                    tail_before_input?"physical_completion":"early_physical_completion";
+                run.end_reason=probe.bootstrap_pending()?"bootstrap_missing":"physical_completion";
         }
         const auto failure=probe.progress().failure;
         return native::CableConsumed{static_cast<std::size_t>(probe.samples-previous),
             !run.end_reason.empty()&&failure.empty(),failure};
     };
     callbacks.input_limit=[&]{return probe.input_limit(limit);};
+    callbacks.has_acquired=[&]{return probe.progress().acquired;};
     if(run.retained_capture)callbacks.capture_observer=[&](std::span<const float> pcm) {
         auto& receipt=*run.retained_capture;
         const auto output=std::span(retained_pcm).subspan(receipt.recorded_samples);
@@ -938,11 +931,12 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
                 std::string(native::cable_end_name(transport.end));
         }
     }
-    if(active_training&&run.end_reason=="physical_completion") {
+    if(run.end_reason=="physical_completion") {
         const auto complete=probe.completion_tick();
-        const auto minimum=native::cable_fsk_terminal_completion_minimum(o.profile,probe.channel.report(),
-            *o.assumptions,transport);
-        if(!complete||!minimum||*complete<*minimum)run.end_reason="early_physical_completion";
+        const auto& report=probe.channel.report();
+        const auto minimum=native::cable_terminal_completion_minimum(o.profile,report,*o.assumptions,transport);
+        if(!complete||!minimum||*complete<*minimum||*complete>transport.consumed_samples)
+            run.end_reason="early_physical_completion";
     }
     if(run.retained_capture) {
         auto& receipt=*run.retained_capture;

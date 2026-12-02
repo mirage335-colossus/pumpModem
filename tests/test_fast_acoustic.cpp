@@ -148,7 +148,7 @@ void raw_case(double noise=0,double ppm=0,Profile p=config()) {
     require(rx.progress().acquired,"OFDM acquisition");require(rx.progress().physical_complete,"OFDM physical completion");
     require(received.size()==input.size(),"OFDM spurious or missing intervals");require(errors==0,"OFDM raw recovery");
 }
-void coded_and_absence() {
+void coded_and_terminal() {
     auto p=config();p.constellation=64;
     Bytes source(4096);std::mt19937 rng(1913);for(auto& b:source)b=static_cast<std::uint8_t>(rng());
     StreamEncoder encoder(p,std::nullopt,byte_source(source));std::vector<Bytes> bits;
@@ -157,10 +157,13 @@ void coded_and_absence() {
     const auto peak=std::abs(*std::max_element(pcm.begin(),pcm.end(),[](auto a,auto b){return std::abs(a)<std::abs(b);}));
     require(peak<.35,"OFDM cycle padding causes coherent clipping peak");
     StreamDecoder decoder(p,std::nullopt);auto rx=fixture_receiver(p,[&](std::span<const float> v){decoder.push_interval(v);});
-    rx.push(pcm);rx.push(std::vector<float>(48000*5));
-    require(!rx.progress().physical_complete,"OFDM completed before six seconds of whole absent blocks");
-    rx.push(std::vector<float>(end_silence_samples(p)-48000*5));
-    require(rx.progress().physical_complete,"OFDM missing physical completion");
+    const auto terminal_start=pcm.size()-p.ofdm_fft_size;
+    rx.push(std::span(pcm).first(terminal_start));
+    require(!rx.progress().physical_complete&&!decoder.result(),"OFDM DATA alone exposed the coded source");
+    rx.push(std::span(pcm).subspan(terminal_start));
+    rx.push(std::vector<float>(p.sample_rate));
+    const auto completion=rx.physical_completion_input_tick();
+    require(completion&&*completion<=pcm.size()+p.sample_rate,"verified OFDM terminal failed to complete within filter lookahead");
     decoder.finish(rx.progress().physical_complete);
     require(decoder.snapshot().complete,"OFDM full coded recovery");
     require(std::equal(source.begin(),source.end(),decoder.result()->bytes().begin(),decoder.result()->bytes().end()),"OFDM source mismatch");
@@ -173,8 +176,12 @@ void coded_and_absence() {
     bool invalid_rejected=false;
     try{const std::array<float,1> invalid{std::numeric_limits<float>::quiet_NaN()};rx.push(invalid);}catch(const std::exception&){invalid_rejected=true;}
     require(invalid_rejected,"OFDM post-completion input bypassed finiteness validation");
-    auto truncated=fixture_receiver(p,[](std::span<const float>){});truncated.push(pcm);truncated.finish();
-    require(!truncated.progress().physical_complete,"OFDM EOF fabricated absence");
+    auto truncated=fixture_receiver(p,[](std::span<const float>){});
+    truncated.push(std::span(pcm).first(terminal_start+p.ofdm_fft_size/8));
+    truncated.push(std::vector<float>(5ULL*p.sample_rate));
+    truncated.finish();
+    require(truncated.progress().acquired&&!truncated.progress().physical_complete,
+        "OFDM partial terminal or EOF fabricated completion");
     std::cout<<"OFDM codec64QAM peak="<<peak<<" exact bytes="<<source.size()<<'\n';
 }
 void flat_gain_and_noisy_refresh() {
@@ -299,7 +306,7 @@ int main(){try{
     training_is_in_constellation(4);training_is_in_constellation(16);training_is_in_constellation(256);
     reject_diffuse_echo(config(),1703);reject_diffuse_echo(config(),3360);
     raw_case();raw_case(.0001);raw_case(0,100);raw_case(0,-100);
-    coded_and_absence();flat_gain_and_noisy_refresh();startup_gain_and_capture_offsets();
+    coded_and_terminal();flat_gain_and_noisy_refresh();startup_gain_and_capture_offsets();
     noisy_startup_gain_without_spread();bad_training();missing_block();
     auto short_marker=config();short_marker.channel=Channel::acoustic_short;short_marker.ofdm_fft_size=2048;
     short_marker.ofdm_receiver_memory_samples=256;short_marker.ofdm_training_blocks=6;short_marker.ldpc_frame_bits=16200;

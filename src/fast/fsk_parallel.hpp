@@ -41,9 +41,6 @@ inline constexpr auto cadence_cells=timing_cells+data_cells;
 inline constexpr auto cadences_per_interval=4U;
 inline constexpr auto interval_cells=cadences_per_interval*cadence_cells;
 inline constexpr auto terminal_cells=timing_cells;
-// One busy episode, up to a parallel DATA cadence long, can begin before
-// the first six-second run completes. Leave time for a full new quiet run.
-inline constexpr auto quiet_observation_seconds=12U+(cadence_cells*cell_samples+audio_rate-1)/audio_rate;
 inline constexpr unsigned single_late_timing_cell=512;
 inline constexpr unsigned single_nonce_cells=detail::waveform_nonce_bits;
 inline constexpr unsigned single_marker_cells=128;

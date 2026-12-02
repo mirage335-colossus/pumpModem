@@ -1,10 +1,11 @@
 #include "fsk_parallel.hpp"
-#include "held_lock_confidence.hpp"
+#include "completion.hpp"
 
 #include "short_tile_transform.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -33,12 +34,13 @@ constexpr auto mild_early_span = audio_rate;
 constexpr auto clock_fit_radius = audio_rate * 32 / 1000;
 constexpr auto cadence_fit_radius = audio_rate * 18 / 1000;
 constexpr auto quiet_stride = observation_samples / 2;
-constexpr auto minimum_quiet = 6 * audio_rate;
 constexpr unsigned bank_tone_activity_windows = 1 + cell_samples / observation_samples;
-constexpr auto tail_guard = observation_samples;
+constexpr unsigned bank_sustained_tone_windows = 4 * cell_samples / observation_samples;
 constexpr auto pcm_limit = 4 * audio_rate;
 constexpr auto single_pcm_limit = (single_marker_cells+single_data_cells+3)*cell_samples;
-constexpr unsigned max_missed_cadences = 4;
+constexpr unsigned single_background_windows = 2*single_marker_cells;
+constexpr unsigned tone_hold_phases = cell_samples/quiet_stride;
+static_assert(cell_samples%quiet_stride==0);
 constexpr unsigned terminal_fold_cells = 8;
 constexpr unsigned marker_error_divisor = 16;
 constexpr unsigned adaptive_marker_errors = 29;
@@ -96,6 +98,58 @@ double bank_tone_contrast(const NoiseBins& bins) {
     }
     return tone/std::max(guard,1.e-16*window_energy);
 }
+
+class ToneHoldDetector {
+    enum class Tone : std::uint8_t { uncertain, low, high };
+    struct Lane {
+        Tone previous{};
+        std::uint32_t holds=0, transitions=0;
+    };
+    struct Phase {
+        std::array<Lane,group_count> lanes{};
+        bool locked=false;
+    };
+    std::array<Phase,tone_hold_phases> phases_{};
+    std::array<Tone,group_count> previous_aperture_{};
+    unsigned next_phase_=0;
+
+public:
+    bool observe(const NoiseBins& bins, const NoiseBins& noise, unsigned groups) {
+        // Two adjacent 32 ms Hann apertures overlap by 16 ms. Their 48 ms
+        // union fits inside a 64 ms cell at the nearest quarter-cell phase.
+        // A usable blind phase sustains both the current winning tone on the
+        // pair and actual label changes between consecutive held cells.
+        auto& phase=phases_[next_phase_];
+        phase.locked=false;
+        for(unsigned lane=0;lane<groups;++lane) {
+            const auto middle=bins_per_side+lane*center_bin_step;
+            const auto low=bins[middle-3]+bins[middle-2]+bins[middle-1];
+            const auto high=bins[middle+1]+bins[middle+2]+bins[middle+3];
+            const int side=high>low?1:-1;
+            const auto reference=noise[middle+side]+noise[middle+2*side]+noise[middle+3*side];
+            const auto winner=std::max(low,high);
+            const bool strong=winner>4.*std::min(low,high)&&
+                winner>5.*std::max(reference,3.e-16*window_energy);
+            const auto tone=strong?(high>low?Tone::high:Tone::low):Tone::uncertain;
+            const auto held=tone==previous_aperture_[lane]?tone:Tone::uncertain;
+            previous_aperture_[lane]=tone;
+
+            auto& history=phase.lanes[lane];
+            const bool hold=held!=Tone::uncertain;
+            const bool changed=hold&&history.previous!=Tone::uncertain&&held!=history.previous;
+            history.previous=held;
+            history.holds=(history.holds<<1)|hold;
+            history.transitions=(history.transitions<<1)|changed;
+            // A 32-cell history allows eight uncertain cells and still
+            // requires six observed transitions in one lane at one phase.
+            // This detects sustained symbol structure, while CW keeps only
+            // the raw-activity veto. It is not a calibrated error rate.
+            phase.locked|=std::popcount(history.holds)>=24&&std::popcount(history.transitions)>=6;
+        }
+        next_phase_=(next_phase_+1)%phases_.size();
+        return std::ranges::any_of(phases_,[](const Phase& candidate){return candidate.locked;});
+    }
+};
 
 struct ReferenceNoise {
     std::array<NoiseBins, reference_windows> measurements{};
@@ -269,7 +323,7 @@ bool supports_mild_spread_recovery(const ChannelAssumptions& a) noexcept {
 }
 
 struct Receiver::Impl {
-    enum class State { idle, opening, held, late, nonce, data, quiet, stopped };
+    enum class State { idle, opening, held, late, nonce, data, stopped };
 
     Profile profile;
     const Schedule schedule;
@@ -297,18 +351,23 @@ struct Receiver::Impl {
     std::array<BankHeldScore,bank_held_clock_ppm.size()> bank_held_scores{};
     unsigned single_nonce_next=0;
     std::array<float,detail::waveform_nonce_bits> single_nonce_weights{};
-    std::optional<double> single_pending_timing;
+    std::optional<double> pending_timing;
     Clock clock;
     double initial_period = 1.;
 
     std::array<float, physical_interval_bits> soft{};
     std::uint64_t group = 0, written_groups = 0;
     unsigned interval_missing = 0;
-    std::uint64_t quiet_window = 0, quiet_coverage = 0, quiet_first = 0;
-    std::uint64_t continuation_group = 0;
-    double bank_tone_limit = 0.;
-    unsigned bank_tone_windows = 0;
-    detail::HeldLockConfidence single_continuation_confidence;
+    detail::CompletionWatch completion_watch{audio_rate};
+    std::uint64_t verified_past = 0;
+    std::optional<std::uint64_t> absence_window;
+    bool disjoint_window = true;
+    ToneHoldDetector tone_hold;
+    double bank_tone_reference = 0.;
+    unsigned bank_tone_windows = 0, bank_sustained_windows = 0;
+    double single_band_reference = 0.;
+    std::array<bool,single_background_windows> single_band_history{};
+    unsigned single_band_count = 0, single_band_next = 0, single_band_above = 0;
 
     Impl(Profile p, IntervalSink intervals, SymbolObserver observer, SymbolObserver preamble,
          ChannelAssumptions assumptions,
@@ -727,6 +786,24 @@ struct Receiver::Impl {
         return nonce;
     }
 
+    static double single_band_power(const NoiseBins& bins) {
+        return std::accumulate(bins.begin(),bins.begin()+center_bin_step,0.);
+    }
+
+    void begin_data() {
+        verified_past=ticks(clock.at(schedule.first_data()));
+        completion_watch.arm(verified_past);
+        bank_tone_reference=6./5.;
+        single_band_reference=center_bin_step*1.e-16*window_energy;
+        for(unsigned i=0;i<noise.populated;++i) {
+            if(schedule.single)
+                single_band_reference=std::max(single_band_reference,single_band_power(noise.measurements[i]));
+            else
+                bank_tone_reference=std::max(bank_tone_reference,bank_tone_contrast(noise.measurements[i]));
+        }
+        phase=State::data;
+    }
+
     bool establish_nonce() {
         if(schedule.single) {
             if(single_nonce_next<single_nonce_weights.size()) {
@@ -748,7 +825,7 @@ struct Receiver::Impl {
                 opening.reset();
                 state.acquired=true;
                 state.clock_error_ppm=clock.ppm();
-                phase=State::data;
+                begin_data();
             }
             return true;
         }
@@ -766,7 +843,7 @@ struct Receiver::Impl {
             opening.reset();
             state.acquired = true;
             state.clock_error_ppm = clock.ppm();
-            phase = State::data;
+            begin_data();
             discard(window_at(clock.at(first_data_cell)-cadence_fit_radius));
         }
         return true;
@@ -928,203 +1005,146 @@ struct Receiver::Impl {
         state.clock_error_ppm = clock.ppm();
     }
 
-    bool data() {
-        const auto slot = group_cell(group);
-        // After a missed marker, the first discard can stop at the current
-        // end of input, before the next search window. Drop that intervening
-        // DATA as it arrives so it cannot crowd out the following cadence.
-        if(schedule.single)
-            discard(window_at(double(subtract(ticks(clock.at(slot)),cadence_fit_radius))));
-        const auto score_cells=schedule.single?schedule.marker_size():schedule.cadence_size();
-        if(!cadence_ready(slot,score_cells,cadence_fit_radius))return false;
-        const bool interval_boundary=group%schedule.interval_cadences()==0;
-        const auto pending=single_pending_timing.has_value();
-        auto timing=pending?single_pending_timing:verify_cadence(slot,Domain::timing,cadence_fit_radius);
-        auto terminal=pending?std::optional<double>{}:verify_cadence(slot,Domain::terminal,cadence_fit_radius);
-        if(!timing && !terminal && !stop.stop_requested())
-            timing=verify_adaptive_marker(slot,Domain::timing,cadence_fit_radius);
-        // The adaptive terminal uses the same narrow aperture as adaptive timing.
-        if(!schedule.single && interval_boundary && !timing && !terminal && !stop.stop_requested())
-            terminal=verify_adaptive_marker(slot,Domain::terminal,cadence_fit_radius);
-        if(stop.stop_requested())return false;
-        const auto period = clock.period*cell_samples;
-        if(timing&&!ready(*timing+(schedule.cadence_size()-1)*period)) {
-            if(schedule.single&&!terminal)single_pending_timing=timing;
-            return false;
+    void finish(std::uint64_t end) {
+        completion=end;
+        phase=State::stopped;
+        state.physical_complete=true;
+    }
+
+    void begin_absence() {
+        // The watch needs observed support. Roundoff near a marker aperture
+        // may already have released a few samples preceding the search.
+        if(verified_past<pcm_first)completion_watch.arm(pcm_first);
+        absence_window=std::max(verified_past,pcm_first);
+        disjoint_window=true;
+        tone_hold={};
+        bank_tone_windows=bank_sustained_windows=0;
+        single_band_count=single_band_next=single_band_above=0;
+    }
+
+    bool single_band_activity(const NoiseBins& bins) {
+        if(disjoint_window) {
+            if(single_band_count==single_band_history.size())
+                single_band_above-=single_band_history[single_band_next];
+            else
+                ++single_band_count;
+            const bool above=single_band_power(bins)>single_band_reference;
+            single_band_history[single_band_next]=above;
+            single_band_above+=above;
+            single_band_next=(single_band_next+1)%single_band_history.size();
         }
-        single_pending_timing.reset();
-        if(terminal && !timing && interval_boundary) {
-            drain_erasures(group);
+        // A weak legal tone may sit below each individual bin threshold.
+        // Account for the finite baseline using ranks of disjoint apertures.
+        double probability=1.;
+        const auto total=single_band_count+noise.populated;
+        for(unsigned i=0;i<noise.populated;++i)
+            probability*=double(total-single_band_above-i)/(total-i);
+        return probability<=.01;
+    }
+
+    bool bank_band_activity(const NoiseBins& bins) {
+        const auto contrast=bank_tone_contrast(bins);
+        const bool tone_rich=contrast>4.*bank_tone_reference;
+        const bool sustained_tone=contrast>2.*bank_tone_reference;
+        if(disjoint_window) {
+            bank_tone_windows=tone_rich?std::min(bank_tone_windows+1,bank_tone_activity_windows):0;
+            bank_sustained_windows=sustained_tone?
+                std::min(bank_sustained_windows+1,bank_sustained_tone_windows):0;
+        }
+        // Keep the acquisition and holdover tone guards even when the
+        // addressed words fail. A candidate at the current aperture also
+        // vetoes absence while its disjoint-aperture persistence is unknown.
+        return sustained_tone||bank_tone_windows>=bank_tone_activity_windows||
+            bank_sustained_windows>=bank_sustained_tone_windows;
+    }
+
+    void observe_absence() {
+        if(!absence_window)return;
+        auto& first=*absence_window;
+        while(available(first,observation_samples) && !stop.stop_requested()) {
+            const auto bins=powers(first);
+            const auto count=schedule.groups()*center_bin_step;
+            bool peak=false;
+            for(unsigned i=0;i<count;++i)peak|=bins[i]>noise.upper[i];
+            const bool band=schedule.single?single_band_activity(bins):bank_band_activity(bins);
+            using Lock=detail::CompletionWatch::Lock;
+            const bool held=tone_hold.observe(bins,noise.mean,schedule.groups());
+            const auto evidence=held?Lock::locked:peak||band?Lock::possible:Lock::unlocked;
+            if(completion_watch.observe(first+observation_samples,evidence)) {
+                finish(first+observation_samples);
+                return;
+            }
+            first+=quiet_stride;
+            disjoint_window=!disjoint_window;
+        }
+    }
+
+    bool data() {
+        const auto slot=group_cell(group);
+        const auto marker_first=window_at(clock.at(slot)-cadence_fit_radius);
+        discard(std::min(marker_first,absence_window.value_or(verified_past)));
+
+        const bool interval_boundary=group%schedule.interval_cadences()==0;
+        if(!pending_timing) {
+            const auto search_ready=cadence_ready(slot,schedule.marker_size(),cadence_fit_radius);
+            if(!search_ready && (!interval_boundary || !cadence_ready(slot,schedule.marker_size(),0))) {
+                observe_absence();
+                return false;
+            }
+            auto timing=verify_cadence(slot,Domain::timing,cadence_fit_radius);
+            auto terminal=interval_boundary?verify_cadence(slot,Domain::terminal,cadence_fit_radius):std::nullopt;
+            if(!timing && !terminal && !stop.stop_requested())
+                timing=verify_adaptive_marker(slot,Domain::timing,cadence_fit_radius);
+            if(!schedule.single && interval_boundary && !timing && !terminal && !stop.stop_requested())
+                terminal=verify_adaptive_marker(slot,Domain::terminal,cadence_fit_radius);
             if(stop.stop_requested())return false;
-            quiet_first=quiet_window=ticks(*terminal+schedule.marker_size()*cell_samples*clock.period)+tail_guard;
-            quiet_coverage = 0;
-            // Six tone bins and five guard bins per lane have a white-noise
-            // power ratio of 6/5. Allow 6 dB above this or the measured
-            // startup maximum before nominating unknown-tone activity.
-            bank_tone_limit=6./5.;
-            for(unsigned i=0;i<noise.populated;++i)
-                bank_tone_limit=std::max(bank_tone_limit,bank_tone_contrast(noise.measurements[i]));
-            bank_tone_limit*=4.;
-            bank_tone_windows=0;
-            continuation_group = group + 1;
-            phase = State::quiet;
-            discard(quiet_window);
-        } else {
-            if(timing && !terminal) {
+            if(terminal && !timing) {
                 drain_erasures(group);
                 if(stop.stop_requested())return false;
-                write_group(timing);
-                update_clock(slot,*timing);
-            }
-            ++group;
-            if(group-written_groups > max_missed_cadences) {
-                phase = State::stopped;
-                state.failure = "Fast parallel FSK lost addressed timing";
-            } else {
-                discard(window_at(clock.at(group_cell(group))-cadence_fit_radius));
-            }
-        }
-        return true;
-    }
-
-    bool single_group_background(std::uint64_t first,std::uint64_t end) const {
-        if(end<=first||end-first<minimum_quiet||!available(first,end-first))return false;
-        // A different nonce can miss every addressed word. Even a steady
-        // legal tone can be ongoing DATA, so unexplained power stays pending.
-        const auto band_power=[](const NoiseBins& bins) {
-            return std::accumulate(bins.begin(),bins.begin()+center_bin_step,0.);
-        };
-        double reference_max=center_bin_step*1.e-16*window_energy;
-        for(unsigned i=0;i<noise.populated;++i)
-            reference_max=std::max(reference_max,band_power(noise.measurements[i]));
-        unsigned held=0, above_reference=0;
-        const auto last=end-observation_samples;
-        for(auto tick=first;;tick=std::min(tick+quiet_stride,last)) {
-            if(stop.stop_requested())return false;
-            const auto bins=powers(tick);
-            for(unsigned i=0;i<center_bin_step;++i)
-                if(bins[i]>noise.upper[i])return false;
-            if((tick-first)%observation_samples==0) {
-                ++held;
-                above_reference+=band_power(bins)>reference_max;
-            }
-            if(tick==last)break;
-        }
-        // A weak continuation can stay below every individual peak veto.
-        // For exchangeable baseline and held powers, the probability that
-        // the top k ranks contain no baseline observations is the chance
-        // of drawing all baseline ranks from the remaining positions.
-        // This separate veto accounts for the finite startup reference.
-        double probability=1.;
-        const auto total=held+noise.populated;
-        for(unsigned i=0;i<noise.populated;++i)
-            probability*=double(total-above_reference-i)/(total-i);
-        return probability>.01;
-    }
-
-    bool single_group_quiet() {
-        const auto slot=group_cell(continuation_group);
-        const auto prediction=clock.at(slot);
-        const auto first=subtract(ticks(prediction),cadence_fit_radius);
-        const auto last=ticks(prediction)+cadence_fit_radius;
-        discard(window_at(static_cast<double>(first)));
-        if(!cadence_ready(slot,single_marker_cells,cadence_fit_radius+1))return false;
-
-        if(verify_cadence(slot,Domain::timing,cadence_fit_radius)) {
-            single_continuation_confidence.abandon_attempt();
-            group=continuation_group;
-            phase=State::data;
-            return true;
-        }
-        if(stop.stop_requested())return false;
-
-        std::array<unsigned,single_marker_cells> held{};
-        for(unsigned i=0;i<held.size();++i)held[i]=stream->label(Domain::timing,slot+i,0,1);
-        const auto period=clock.period*cell_samples;
-        constexpr auto lock_accuracy=1.-double(single_marker_allowed_errors)/single_marker_fold;
-        const auto excluded=[&](double at) {
-            auto confidence=single_continuation_confidence;
-            for(unsigned i=0;i<held.size();++i) {
-                const auto instant=at+i*period;
-                if(stop.stop_requested()||!ready(instant))return false;
-                const auto value=observe(instant,false).front();
-                const auto tick=window_at(instant);
-                const bool correct=value!=0.F&&unsigned(value>0.F)==held[i];
-                if(!confidence.observe(tick,tick+observation_samples,correct))return false;
-            }
-            return confidence.upper_mean().value_or(1.)<lock_accuracy;
-        };
-        // The servo tests the prediction and a coarse grid. A selected
-        // coarse interval can also propose any midpoint of that grid. Check
-        // all of those fixed hypotheses. Choosing one negative hypothesis
-        // would not exclude continuation at another timing alignment.
-        bool absent=excluded(prediction);
-        for(auto tick=first;absent&&tick<=last;tick+=coarse_step/2)
-            absent=excluded(static_cast<double>(tick));
-        if(stop.stop_requested())return false;
-        // Unlike positive continuation, this decision ends the receive
-        // attempt. A later terminal cannot reuse the allocated risk.
-        phase=State::stopped;
-        if(!absent) {
-            state.failure="Fast single-group FSK continuation confidence is inconclusive";
-        } else {
-            const auto end=window_at(clock.at(slot+single_marker_cells-1)+cadence_fit_radius+1)+observation_samples;
-            if(single_group_background(window_at(static_cast<double>(first)),end)) {
-                completion=end;
-                state.physical_complete=true;
-            } else if(!stop.stop_requested())state.failure="Fast single-group FSK continuing activity remains unclassified";
-        }
-        return true;
-    }
-
-    bool quiet() {
-        if(schedule.single)return single_group_quiet();
-        // Positive continuing timing supersedes an earlier terminal. Raw
-        // energy alone only interrupts the independently observed quiet.
-        const auto next_slot = group_cell(continuation_group);
-        if(cadence_ready(next_slot,schedule.marker_size(),cadence_fit_radius+1)) {
-            auto continued = verify_cadence(next_slot,Domain::timing,cadence_fit_radius);
-            if(!continued && !stop.stop_requested())
-                continued=verify_adaptive_marker(next_slot,Domain::timing,cadence_fit_radius);
-            if(stop.stop_requested())return false;
-            if(continued) {
-                if(continuation_group-written_groups > max_missed_cadences) {
-                    phase = State::stopped;
-                    state.failure = "Fast parallel FSK resumed beyond the timing reserve";
-                } else {
-                    group = continuation_group;
-                    phase = State::data;
-                    quiet_coverage = 0;
-                }
+                const auto last=*terminal+(schedule.marker_size()-1)*clock.period*cell_samples;
+                finish(window_at(last)+observation_samples);
                 return true;
             }
-            ++continuation_group;
+            // Positive held terminal apertures are already measured. Missing
+            // or conflicting candidates need the complete local search before
+            // becoming absent evidence.
+            if(!search_ready) {
+                observe_absence();
+                return false;
+            }
+            if(!timing || terminal) {
+                if(!absence_window)begin_absence();
+                ++group;
+                return true;
+            }
+            // A verified timing marker is positive evidence from the servo.
+            // Leave the following DATA in place until all its apertures arrive.
+            const auto last=*timing+(schedule.marker_size()-1)*clock.period*cell_samples;
+            const auto marker_past=window_at(last)+observation_samples;
+            if(completion_watch.observe(marker_past,detail::CompletionWatch::Lock::locked)) {
+                finish(marker_past);
+                return true;
+            }
+            absence_window.reset();
+            pending_timing=timing;
         }
-        if(!available(quiet_window, observation_samples))return false;
-        const auto bins = powers(quiet_window);
-        bool active = false;
-        for(unsigned bin = 0; bin < bins.size(); ++bin)active |= bins[bin] > noise.upper[bin];
-        // A foreign nonce can miss every addressed marker. Look for pooled
-        // energy in legal tone bands across more than one symbol of disjoint
-        // PCM apertures, even when no individual bin exceeds its raw veto.
-        const bool tone_rich=bank_tone_contrast(bins)>bank_tone_limit;
-        if((quiet_window-quiet_first)%observation_samples==0) {
-            if(tone_rich)
-                bank_tone_windows=std::min(bank_tone_windows+1,bank_tone_activity_windows);
-            else bank_tone_windows=0;
+
+        const auto timing=*pending_timing;
+        const auto last=timing+(schedule.cadence_size()-1)*clock.period*cell_samples;
+        if(!ready(last))return false;
+        const auto data_past=window_at(last)+observation_samples;
+        if(completion_watch.observe(data_past,detail::CompletionWatch::Lock::locked)) {
+            finish(data_past);
+            return true;
         }
-        if(active||(tone_rich&&bank_tone_windows>=bank_tone_activity_windows))quiet_coverage = 0;
-        else quiet_coverage = quiet_coverage ? quiet_coverage + quiet_stride : observation_samples;
-        if(quiet_coverage >= minimum_quiet && !tone_rich && !bank_tone_windows) {
-            completion = quiet_window + observation_samples;
-            phase = State::stopped;
-            state.physical_complete = true;
-        } else if(quiet_window-quiet_first >= quiet_observation_seconds*audio_rate) {
-            phase = State::stopped;
-            state.failure = "Fast parallel FSK terminal had no six-second observed quiet";
-        }
-        quiet_window += quiet_stride;
-        discard(std::min(quiet_window,window_at(clock.at(group_cell(continuation_group))-cadence_fit_radius)));
+        drain_erasures(group);
+        if(stop.stop_requested())return false;
+        write_group(timing);
+        if(stop.stop_requested())return false;
+        verified_past=data_past;
+        update_clock(slot,timing);
+        pending_timing.reset();
+        ++group;
         return true;
     }
 
@@ -1136,7 +1156,6 @@ struct Receiver::Impl {
         case State::late:return fit_clock();
         case State::nonce:return establish_nonce();
         case State::data:return data();
-        case State::quiet:return quiet();
         case State::stopped:return false;
         }
         return false;
@@ -1144,7 +1163,8 @@ struct Receiver::Impl {
 
     std::size_t consume(std::span<const float> samples) {
         if(phase == State::stopped || stop.stop_requested())return 0;
-        submitted_past = past()+samples.size();
+        const auto first=past();
+        submitted_past = first+samples.size();
         std::size_t consumed = 0;
         while(consumed < samples.size() && phase != State::stopped && !stop.stop_requested()) {
             const auto count=std::min({samples.size()-consumed,std::size_t{2048},capture_limit()-pcm.size()});
@@ -1163,6 +1183,7 @@ struct Receiver::Impl {
             consumed += count;
             while(!stop.stop_requested() && advance()) {}
         }
+        if(completion)consumed=std::min<std::uint64_t>(consumed,std::max(first,*completion)-first);
         return consumed;
     }
 };

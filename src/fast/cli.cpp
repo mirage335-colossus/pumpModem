@@ -76,8 +76,8 @@ Matching local settings (no negotiation or received lengths):
 Every physical interval has 2048 inner-coded bits plus fixed sync/pilots.
 Public zero-key operation is the default. Files require encryption or a signing key.
 Text is at most 32768 UTF-8 bytes and uses the same wire format as file bytes.
-WAV output includes the profile's physical completion waveform. Acoustic FSK
-uses an active terminal. Profiles with scored quiet include the required silence.
+WAV output includes the profile's terminal waveform and trailing silence.
+The receiver accepts a verified terminal as soon as it is observed.
 WAV output carries a local acquisition epoch for offline replay.
 EOF/cancellation is not physical end.
 SNR simulation is available only in the fast_regression test executable.

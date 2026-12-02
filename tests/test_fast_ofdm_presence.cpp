@@ -136,9 +136,8 @@ void continuing_signal(const Fixture& f,Change change,const char* name) {
             rx.push(std::span<const float>(chunk).first(count));samples-=count;
         }
     };
-    const auto partial=static_cast<std::uint64_t>(p.sample_rate*5.5);
-    feed_noise(partial);
-    require(!rx.progress().physical_complete,"OFDM recovery counted fewer than six seconds of true absence");
+    feed_noise(p.sample_rate);
+    require(rx.progress().physical_complete,"OFDM recovery missed the verified terminal");
     require(received.size()==f.bits.size(),"OFDM channel change deleted trailing fixed interval positions");
     std::size_t errors=0,erasures=0,checked=0;
     for(std::size_t begin=0;begin<received.size();begin+=physical_interval_bits) {
@@ -157,9 +156,8 @@ void continuing_signal(const Fixture& f,Change change,const char* name) {
         }
     }
     require(checked>cycle_intervals(p)/2,"OFDM recovery delivered mostly missing rather than observed payload");
-    feed_noise(end_silence_samples(p)-partial);
     rx.finish();
-    require(rx.progress().physical_complete,"continuing OFDM recovery failed to end after actual noisy absence");
+    require(rx.progress().physical_complete,"EOF changed verified OFDM completion");
     require(received.size()==f.bits.size(),"OFDM noisy tail appended phantom intervals");
     std::cout<<name<<" intervals="<<received.size()/physical_interval_bits<<" errors="<<errors
         <<" erasures="<<erasures<<" clock_ppm="<<rx.progress().clock_error_ppm<<'\n';
@@ -186,14 +184,16 @@ void muted_block_positions(const Fixture& f) {
         received.insert(received.end(),soft.begin(),soft.end());
     },{},{},{},ReceiverInputModel::unknown,fixed_waveform);
     std::array<float,4096> chunk{};
-    for(std::size_t at=0;at<f.pcm.size();) {
-        const auto count=std::min(chunk.size(),f.pcm.size()-at);
+    const auto marker_start=f.pcm.size()-length;
+    for(std::size_t at=0;at<marker_start;) {
+        const auto count=std::min(chunk.size(),marker_start-at);
         for(std::size_t i=0;i<count;++i)
             chunk[i]=(at+i>=erased_block*length&&at+i<(erased_block+1)*length)?0:f.pcm[at+i];
         rx.push(std::span<const float>(chunk).first(count));at+=count;
         require(!rx.progress().physical_complete,"one missing OFDM block ended the continuing source");
     }
-    // Drain the final observation without reaching six seconds of absence.
+    // Drain the last DATA tile while withholding the terminal and observing
+    // less than the loss-of-lock fallback interval.
     rx.push(std::vector<float>(p.sample_rate));
     require(received.size()==f.bits.size(),"muted OFDM block deleted fixed source coordinates");
     for(std::size_t i=0;i<received.size();++i) {
@@ -220,8 +220,7 @@ void terminal_commits_final_erasures(const Fixture& f) {
     auto pcm=f.pcm;
     std::fill(pcm.begin()+static_cast<std::ptrdiff_t>(last_data_block*length),
         pcm.begin()+static_cast<std::ptrdiff_t>(terminal_start),0.F);
-    const std::vector<float> quiet(end_silence_samples(p),0.F);
-    const auto partial=static_cast<std::size_t>(p.sample_rate);
+    const std::vector<float> observation(p.sample_rate,0.F);
 
     const auto check=[&](bool include_terminal) {
         std::vector<float> received;
@@ -233,9 +232,10 @@ void terminal_commits_final_erasures(const Fixture& f) {
         require(rx.progress().acquired&&received.size()==confirmed_bits,
             "receiver committed muted final DATA before terminal evidence");
         if(include_terminal)rx.push(std::span<const float>(pcm).last(length));
-        else rx.push(std::span<const float>(quiet).first(length));
-        rx.push(std::span<const float>(quiet).first(partial));
-        require(!rx.progress().physical_complete,"final OFDM erasure completed without six seconds of quiet");
+        else rx.push(std::span<const float>(observation).first(length));
+        rx.push(observation);
+        require(rx.progress().physical_complete==include_terminal,
+            "verified OFDM terminal failed to complete within receiver lookahead, or absence completed early");
         require(received.size()==(include_terminal?f.bits.size():confirmed_bits),
             "terminal evidence did not commit exactly the known final DATA positions");
         for(std::size_t i=0;i<received.size();++i) {
@@ -244,21 +244,20 @@ void terminal_commits_final_erasures(const Fixture& f) {
                 "terminal commit lost observed DATA before the final erasures");
         }
         const auto committed_bits=received.size();
-        rx.push(std::span<const float>(quiet).subspan(partial));
         if(!include_terminal) {
             const auto settled_workspace=rx.workspace_bytes();
-            // A live receiver can keep getting quiet after a lost terminal.
-            // It must not allocate another soft array for each inferred gap.
-            for(unsigned window=0;window<4;++window) {
-                rx.push(quiet);
+            for(unsigned second=0;second<42;++second) {
+                rx.push(observation);
                 require(rx.workspace_bytes()<=settled_workspace,"missing OFDM terminal grew receiver workspace during quiet");
                 require(!rx.progress().physical_complete&&received.size()==committed_bits,
                     "continued quiet after missing OFDM terminal released unconfirmed evidence");
             }
+            for(unsigned second=0;second<3;++second)rx.push(observation);
+            require(rx.progress().physical_complete&&rx.physical_completion_input_tick(),
+                "OFDM did not complete after the observed 45-second absence");
         }
         rx.finish();
-        require(rx.progress().physical_complete==include_terminal,
-            "final OFDM erasure completion did not require terminal and quiet evidence");
+        require(rx.progress().physical_complete,"transport EOF changed OFDM completion");
         require(received.size()==committed_bits,"quiet appended extra final OFDM interval positions");
     };
     check(true);
@@ -468,12 +467,9 @@ void current_preset_keyed_file_no_spread(double reference_snr,unsigned expected_
             rx.push(std::span<const float>(chunk).first(count));samples-=count;
         }
     };
-    const auto partial=static_cast<std::uint64_t>(p.sample_rate*5.5);
-    feed_noise(partial);
-    require(!rx.progress().physical_complete,"coded OFDM transfer ended before six seconds of observed absence");
-    decoder.finish(rx.progress().physical_complete);
-    require(!decoder.snapshot().complete&&!decoder.result(),"partial OFDM absence exposed the keyed source");
-    feed_noise(end_silence_samples(p)-partial);
+    feed_noise(p.sample_rate);
+    require(rx.progress().physical_complete&&!decoder.snapshot().complete&&!decoder.result(),
+        "coded OFDM terminal was missed or bypassed source finalization");
     rx.finish();decoder.finish(rx.progress().physical_complete);
     const auto state=decoder.snapshot();const auto result=decoder.result();
     require(rx.progress().physical_complete&&state.physical_end&&state.complete&&state.authenticated&&result,
@@ -565,55 +561,76 @@ void terminal_completion_contract(const Profile& p,double quiet_sigma=0,std::siz
     const auto append_terminal_tail=[&](std::vector<float>& samples) {
         for(auto sample:terminal_tail)samples.push_back(sample+quiet_sample());
     };
-    constexpr unsigned tail_seconds=8;
-    auto received=pcm;
-    append_terminal_tail(received);
-    append_quiet(received,static_cast<std::size_t>(p.sample_rate)*tail_seconds);
     std::size_t continuing_intervals=0;
     Receiver continuing(p,[&](std::span<const float>){++continuing_intervals;},{},{},{},ReceiverInputModel::unknown,fixed_waveform);
-    for(std::size_t at=0;at<pcm.size();at+=chunk.size()) {
-        const auto count=std::min(chunk.size(),pcm.size()-at);
+    for(std::size_t at=0;at<terminal_start;at+=chunk.size()) {
+        const auto count=std::min(chunk.size(),terminal_start-at);
         continuing.push(std::span<const float>(pcm).subspan(at,count));
         require(!continuing.progress().physical_complete,"ordinary OFDM refresh or active data completed the transfer");
     }
     require(continuing.progress().acquired&&continuing_intervals>0,
         "OFDM terminal control did not acquire DATA");
-    const auto received_tail=std::span<const float>(received).subspan(pcm.size());
-    const auto lookahead=3*p.ofdm_receiver_memory_samples;
-    if(terminal_echo_delay) {
-        continuing.push(received_tail.first(lookahead));
-        require(!continuing.progress().physical_complete&&continuing_intervals==bits.size()&&
-            !continuing.progress().erased_intervals,"acoustic echo regression lost DATA during receiver lookahead");
-    }
-    continuing.push(received_tail.subspan(terminal_echo_delay?lookahead:0));
-    require(continuing.progress().physical_complete,"terminal marker followed by quiet did not complete the transfer");
-    auto resumed=pcm;
-    append_terminal_tail(resumed);
-    append_quiet(resumed,static_cast<std::size_t>(p.sample_rate)*3);
-    const auto in_band=(p.ofdm_low_hz+p.ofdm_high_hz)*.5;
-    const auto interference=interference_seconds?static_cast<std::size_t>(interference_seconds)*p.sample_rate:length;
-    for(std::size_t i=0;i<interference;++i)
-        resumed.push_back(.30F*static_cast<float>(std::sin(2*std::numbers::pi*in_band*i/p.sample_rate))+quiet_sample());
-    append_quiet(resumed,static_cast<std::size_t>(p.sample_rate)*5);
-    std::size_t resumed_intervals=0;
-    Receiver signal_after_marker(p,[&](std::span<const float>){++resumed_intervals;},{},{},{},ReceiverInputModel::unknown,fixed_waveform);
-    signal_after_marker.push(resumed);
-    require(signal_after_marker.progress().acquired&&resumed_intervals>0,
-        "OFDM interrupted-quiet control did not acquire DATA");
-    require(!signal_after_marker.progress().physical_complete,"interrupted quiet was counted as six consecutive seconds");
-    std::vector<float> more_quiet;
-    append_quiet(more_quiet,static_cast<std::size_t>(p.sample_rate)*3);
-    signal_after_marker.push(more_quiet);
-    require(signal_after_marker.progress().physical_complete,"brief non-modem noise permanently invalidated a verified terminal");
-    std::generate(pcm.begin()+static_cast<std::ptrdiff_t>(terminal_start),pcm.end(),
-        quiet_sample);
-    append_quiet(pcm,static_cast<std::size_t>(p.sample_rate)*tail_seconds);
+    std::vector<float> tail(pcm.begin()+static_cast<std::ptrdiff_t>(terminal_start),pcm.end());
+    append_terminal_tail(tail);
+    append_quiet(tail,2ULL*p.sample_rate);
+    const auto used=continuing.consume(tail);
+    const auto completion=continuing.physical_completion_input_tick();
+    require(continuing.progress().physical_complete&&continuing_intervals==bits.size()&&
+        !continuing.progress().erased_intervals&&completion&&*completion>=terminal_start&&
+        *completion<=terminal_start+used&&used<length+p.sample_rate,
+        "verified OFDM terminal did not complete within DSP lookahead or consumed the following PCM");
+
+    std::generate(pcm.begin()+static_cast<std::ptrdiff_t>(terminal_start),pcm.end(),quiet_sample);
+    append_quiet(pcm,3ULL*p.sample_rate);
     std::size_t missing_intervals=0;
     Receiver missing(p,[&](std::span<const float>){++missing_intervals;},{},{},{},ReceiverInputModel::unknown,fixed_waveform);
     missing.push(pcm);
-    require(missing.progress().acquired&&missing_intervals>0,
-        "OFDM omitted-terminal control did not acquire DATA");
-    require(!missing.progress().physical_complete,"physical quiet without the terminal marker completed the transfer");
+    require(missing.progress().acquired&&missing_intervals==bits.size()&&!missing.progress().physical_complete,
+        "omitted OFDM terminal completed early or truncated DATA");
+    if(!interference_seconds) {
+        missing.finish();
+        require(!missing.progress().physical_complete,"EOF substituted for observed OFDM absence");
+        return;
+    }
+
+    // Resolved out-of-band noise is present throughout. Occupied carriers
+    // interrupt the consecutive unlock window even without an address match.
+    std::vector<float> resumed;
+    const auto in_band=(p.ofdm_low_hz+p.ofdm_high_hz)*.5;
+    const auto interference=static_cast<std::size_t>(interference_seconds)*p.sample_rate;
+    for(std::size_t i=0;i<interference;++i)
+        resumed.push_back(.30F*static_cast<float>(std::sin(2*std::numbers::pi*in_band*i/p.sample_rate))+quiet_sample());
+    append_quiet(resumed,43ULL*p.sample_rate);
+    missing.push(resumed);
+    require(!missing.progress().physical_complete,"occupied in-band tiles failed to break consecutive unlock");
+    resumed.clear();
+    append_quiet(resumed,4ULL*p.sample_rate);
+    missing.push(resumed);
+    require(missing.progress().physical_complete&&missing_intervals==bits.size(),
+        "OFDM did not complete on a new measured absence or released unsupported intervals");
+
+    Receiver occupied(p,[](std::span<const float>){},{},{},{},ReceiverInputModel::unknown,fixed_waveform);
+    occupied.push(pcm);
+    std::size_t unverified_samples=0;
+    const auto feed_unverified=[&](std::size_t samples) {
+        while(samples&&!occupied.progress().physical_complete) {
+            const auto count=std::min(samples,chunk.size());
+            for(auto& value:std::span(chunk).first(count)) {
+                const auto phase=2*std::numbers::pi*in_band*unverified_samples++/p.sample_rate;
+                value=.30F*static_cast<float>(std::sin(phase))+quiet_sample();
+            }
+            occupied.push(std::span(chunk).first(count));
+            samples-=count;
+        }
+    };
+    feed_unverified(85ULL*p.sample_rate);
+    require(occupied.progress().acquired&&!occupied.progress().physical_complete,
+        "in-band energy without lock was counted as consecutive absence");
+    feed_unverified(5ULL*p.sample_rate);
+    const auto occupied_end=occupied.physical_completion_input_tick();
+    require(occupied.progress().physical_complete&&occupied_end&&
+        *occupied_end>=terminal_start+89ULL*p.sample_rate&&*occupied_end<=terminal_start+91ULL*p.sample_rate,
+        "a persistently unresolved waveform did not complete on the measured 90-second bound");
 }
 
 double reference_noise_sigma(const Profile& p,double expected_snr) {
@@ -664,7 +681,7 @@ void stationary_room_file() {
         }
         rx.push(std::span<const float>(chunk).first(count));
         at+=count;
-        if(at<end+5*p.sample_rate)
+        if(at<(pcm.size()-p.ofdm_fft_size)*period+first_arrival)
             require(!rx.progress().physical_complete&&!decoder.result(),"echo or transport generated false completion");
     }
     decoder.finish(rx.progress().physical_complete);
@@ -696,25 +713,18 @@ void uncoupled_noise_does_not_enlarge_quiet_limits() {
 }
 
 template<class Sample>
-void splice_ofdm_continuation(const std::vector<Sample>& ended,std::vector<Sample>& continued,std::size_t block) {
+void interrupt_ofdm_continuation(std::size_t ended_samples,std::vector<Sample>& continued,std::size_t block) {
     constexpr auto radius=fast_test::ofdm_reference_radius;
-    require(ended.size()>=block+radius&&continued.size()>=ended.size()+6*block,
-        "OFDM continuation fixture lacks samples around the early terminal");
-    const auto early_terminal=ended.size()-block;
-    const auto first_modified=early_terminal-radius;
-    require(std::equal(ended.begin(),ended.begin()+static_cast<std::ptrdiff_t>(first_modified),continued.begin()),
-        "OFDM continuation fixture changed the nonce or addressed samples before the early terminal");
-    // Preserve the exact terminal from the ended burst, including the last
-    // samples of the preceding tile whose pulse depends on that terminal.
-    std::copy(ended.begin()+static_cast<std::ptrdiff_t>(first_modified),ended.end(),
-        continued.begin()+static_cast<std::ptrdiff_t>(first_modified));
-    std::fill(continued.begin()+static_cast<std::ptrdiff_t>(ended.size()),
-        continued.begin()+static_cast<std::ptrdiff_t>(early_terminal+6*block),Sample{});
+    require(ended_samples>=block+radius&&continued.size()>=ended_samples+6*block,
+        "OFDM continuation fixture lacks samples around the interruption");
+    const auto boundary=ended_samples-block;
+    std::fill(continued.begin()+static_cast<std::ptrdiff_t>(boundary-radius),
+        continued.begin()+static_cast<std::ptrdiff_t>(boundary+6*block),Sample{});
     // Omit the real closing marker and its influence on the preceding tile.
     continued.resize(continued.size()-block-radius);
 }
 
-void valid_continuation_revokes_old_terminal() {
+void valid_continuation_after_missing_marker() {
     const auto p=resolve_snr_preset(Channel::acoustic_short,22.).profile;
     const auto make_signal=[&](std::size_t cycles) {
         std::mt19937 encoder(937741);
@@ -733,19 +743,19 @@ void valid_continuation_revokes_old_terminal() {
     const auto block=p.ofdm_fft_size;
     const auto ended=make_signal(1);
     auto continued=make_signal(8);
-    splice_ofdm_continuation(ended,continued,block);
+    interrupt_ofdm_continuation(ended.size(),continued,block);
     Receiver control(p,[](std::span<const float>){},{},{},{},ReceiverInputModel::unknown,fixed_waveform);
     control.push(ended);
-    control.push(std::vector<float>(end_silence_samples(p)));
+    control.push(std::vector<float>(p.sample_rate));
     require(control.progress().acquired&&control.progress().physical_complete,
-        "ordinary continuation fixture spliced an unusable terminal");
+        "ordinary continuation control had an unusable terminal");
     continued.resize(continued.size()+13*p.sample_rate);
     std::size_t delivered=0;
     Receiver rx(p,[&](std::span<const float>){++delivered;},{},{},{},ReceiverInputModel::unknown,fixed_waveform);
     rx.push(continued);
     rx.finish();
     require(rx.progress().acquired&&delivered>cycle_intervals(p)&&!rx.progress().physical_complete,
-        "an authenticated-schedule continuation failed to revoke the preceding terminal");
+        "an addressed continuation failed to bridge the interrupted schedule");
 }
 
 struct SpreadCase {
@@ -814,6 +824,7 @@ void spread_message(const SpreadCase& link,unsigned seed,std::size_t bytes,bool 
         emitted+=count;
         return count;
     });
+    if(omit_terminal)channel.reserve_quiet_observation(2ULL*p.sample_rate);
     StreamDecoder decoder(p,key);
     Receiver rx(p,[&](std::span<const float> bits,bool feedback){return decoder.push_interval(bits,feedback);},
         {},{},{},declaration,{},ReceiverInputModel::unknown,receiving);
@@ -833,13 +844,14 @@ void spread_message(const SpreadCase& link,unsigned seed,std::size_t bytes,bool 
         "adapted OFDM receiver did not process all scheduled source intervals");
     const auto complete=rx.progress().physical_complete;
     const auto completion=rx.physical_completion_input_tick();
-    require(report.quiet_start_sample&&received>=*report.quiet_start_sample+6ULL*p.sample_rate,
-        "OFDM fixture did not reach six seconds of independently measured quiet");
     if(omit_terminal) {
+        require(report.quiet_start_sample&&received>=*report.quiet_start_sample+p.sample_rate/2,
+            "missing-terminal simulation did not deliver usable post-waveform observations");
         require(!complete&&!completion,"quiet without an OFDM terminal authorized delivery");
     } else {
-        require(complete&&completion&&*completion>=*report.quiet_start_sample+6ULL*p.sample_rate&&*completion<=received,
-            "OFDM did not report completion after six seconds of independently measured quiet");
+        require(complete&&completion&&*completion<=received&&
+            received<=report.quiet_start_sample.value_or(received)+p.sample_rate,
+            "OFDM did not report completion within receiver lookahead");
     }
     require(!decoder.result(),"decoder published OFDM content before physical completion was committed");
     rx.finish();
@@ -859,7 +871,7 @@ void spread_message(const SpreadCase& link,unsigned seed,std::size_t bytes,bool 
         <<" bytes="<<bytes<<" terminal="<<!omit_terminal<<'\n';
 }
 
-void spread_continuation_revokes_old_terminal() {
+void spread_continuation_after_missing_marker() {
     const auto effects=spread_effects(slow_moving,417);
     const auto declaration=channel_assumptions(effects);
     const auto p=resolved_spread_profile(slow_moving,declaration);
@@ -881,7 +893,7 @@ void spread_continuation_revokes_old_terminal() {
     const auto block=p.ofdm_fft_size;
     const auto ended=make_signal(1);
     auto continued=make_signal(8);
-    splice_ofdm_continuation(ended,continued,block);
+    interrupt_ofdm_continuation(ended.size(),continued,block);
     const auto check=[&](std::span<const std::complex<float>> signal,bool expect_complete) {
         std::size_t position=0;
         SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> out) {
@@ -901,15 +913,15 @@ void spread_continuation_revokes_old_terminal() {
         require(rx.progress().acquired&&quiet_start&&position==signal.size(),
             "spread continuation fixture did not process the full native stream");
         if(expect_complete) {
-            require(rx.progress().physical_complete&&completion&&*completion>=*quiet_start+6ULL*p.sample_rate,
+            require(rx.progress().physical_complete&&completion&&*completion<=*quiet_start+p.sample_rate,
                 "control stream did not validate the terminal used in the continuation fixture");
         } else {
             require(delivered>cycle_intervals(p)&&!rx.progress().physical_complete&&!completion,
-                "spread receiver completed from a stale terminal across later on-calendar DATA");
+                "spread receiver failed to retain later on-calendar DATA across an interruption");
         }
     };
-    // Prove the spliced terminal is independently usable under the same
-    // continuous channel, then require later valid DATA to revoke it.
+    // Compare the valid closing marker against an interrupted, ongoing stream
+    // at the same schedule coordinate.
     check(ended,true);
     check(continued,false);
 }
@@ -944,7 +956,7 @@ int main(int argc,char** argv) {try {
     run("terminal_completion_contract",[]{terminal_completion_contract(fixture_profile(0));});
     run("acoustic_terminal_echo_contract",acoustic_terminal_echo_contract);
     run("uncoupled_noise_does_not_enlarge_quiet_limits",uncoupled_noise_does_not_enlarge_quiet_limits);
-    run("valid_continuation_revokes_old_terminal",valid_continuation_revokes_old_terminal);
+    run("valid_continuation_after_missing_marker",valid_continuation_after_missing_marker);
     run("stationary_room_file",stationary_room_file);
     run("declared_stationary_short",[]{spread_message(short_stationary,417,63);});
     run("declared_stationary_bulk",[]{spread_message(bulk_stationary,82763,8192);});
@@ -953,7 +965,7 @@ int main(int argc,char** argv) {try {
     run("declared_wider_moving_short",[]{spread_message(short_wider_moving,417,63);});
     run("declared_spread_missing_terminal",[]{spread_message(slow_moving,417,63,true);});
     run("declared_wider_spread_missing_terminal",[]{spread_message(short_wider_moving,417,63,true);});
-    run("declared_spread_continuation",spread_continuation_revokes_old_terminal);
+    run("declared_spread_continuation",spread_continuation_after_missing_marker);
     run("wire_terminal_completion_contract",[]{preset_terminal_contract(Channel::wire,36);});
     run("fm3_terminal_completion_contract",[]{preset_terminal_contract(Channel::fm,3);});
     run("fm20_terminal_completion_contract",[]{preset_terminal_contract(Channel::fm,20);});

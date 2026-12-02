@@ -1,7 +1,9 @@
 #include "acoustic_ofdm.hpp"
 #include "acoustic_ofdm_moving_tracker.hpp"
 #include "acoustic_ofdm_short_equalizer.hpp"
+#include "completion.hpp"
 #include "moving_ofdm_schedule.hpp"
+#include "ofdm_grid_lock.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/speculation.h"
 #include "search_fft.hpp"
@@ -20,13 +22,14 @@ namespace {
 using C=std::complex<double>;
 using detail::WaveformContext;
 using detail::WaveformDomain;
+using detail::CompletionWatch;
 namespace transform=datapump::modem::detail::search_fft;
 constexpr double pi=std::numbers::pi;
 constexpr std::size_t signature_tones=128;
 constexpr unsigned signature_errors=16;
 // Once acquired, the fixed block/cycle ordinal is already established. Allow
-// noisier evidence to maintain it instead of confusing a few bad pilot signs
-// with six seconds of silence. This never admits a new training/alignment
+// noisier evidence to maintain it across a few bad pilot signs.
+// This never admits a new training/alignment
 // candidate, and verification tones remain excluded from every current fit.
 constexpr unsigned continuity_errors=32;
 unsigned scaled_marker_errors(std::size_t bins,unsigned reference) {
@@ -366,9 +369,10 @@ struct Receiver::Impl {
         std::array<double,ShortBlockEqualizer::input_tiles*ShortBlockEqualizer::tile_samples+
             2*ShortBlockEqualizer::receive_radius> window_pcm;
         ShortBlockEqualizer::Output equalized;
-        std::uint64_t next_tile,next_clock_tile,next_terminal_trial,next_quiet_frame=0;
+        std::uint64_t next_tile,next_clock_tile,next_terminal_trial;
+        std::array<std::uint64_t,ShortBlockEqualizer::input_tiles> verified_frames{};
         std::optional<std::uint64_t> terminal;
-        double next_quiet_sample=0.,quiet_ceiling=0.;
+        std::uint64_t terminal_proof=0;
 
         MovingReceive(const Profile& p,const Geometry& g,const WaveformSettings& settings,
                       ShortBlockEqualizer::TransmitPulse pulse,std::stop_token stop)
@@ -379,6 +383,8 @@ struct Receiver::Impl {
     Profile p;Geometry g;IntervalSink sink;SymbolObserver observer,input_observer;DiagnosticObserver diagnostic;ModemProgress state;
     WaveformSettings settings;
     const bool track_channel;
+    CompletionWatch completion;
+    std::optional<OfdmGridLock> grid_lock;
     std::optional<WaveformContext> context;
     transform::DoublePlan fft_plan;
     std::size_t equalizer_size;
@@ -391,9 +397,8 @@ struct Receiver::Impl {
     std::vector<OpeningReference> opening_references;
     std::size_t opening_window() const {return 3*g.n+32;}
     std::vector<std::size_t> signature,terminal_candidates,terminal_signature;
-    bool eof=false,pending=false,locked=false,nonce_pending=true,refresh=false,terminal_seen=false;
-    double candidate=0,next_window=0,period=1,quiet_seconds=0,raw_noise=0,quiet_band_energy=0;
-    double moving_quiet_ceiling=0.;
+    bool eof=false,pending=false,locked=false,nonce_pending=true,refresh=false;
+    double candidate=0,next_window=0,period=1,raw_noise=0,quiet_band_energy=0;
     bool matched_transmit_pulse=false;
     std::optional<std::uint64_t> completion_input_tick;
     std::size_t block_in_cycle=0,soft_count=0;
@@ -402,7 +407,7 @@ struct Receiver::Impl {
          DiagnosticObserver diag,WaveformSettings waveform,bool tracking,std::stop_token stop)
         :p(checked(config)),g(p),sink(std::move(target)),observer(std::move(cb)),
          input_observer(std::move(input)),diagnostic(std::move(diag)),settings(std::move(waveform)),
-         track_channel(tracking),
+         track_channel(tracking),completion(p.sample_rate),
          fft_plan(g.moving?1:std::max(4*g.n,std::bit_ceil(g.n+2*g.radius))),equalizer_size(std::bit_ceil(g.n+2*g.radius)),
          cycle_soft(g.cycle_bits),channel(g.moving?0:g.n),variance(g.moving?0:g.n,1) {
         validate(p);if(!sink)throw Error("Missing acoustic OFDM sink");
@@ -410,6 +415,7 @@ struct Receiver::Impl {
             moving=std::make_unique<MovingReceive>(p,g,settings,transmit_pulse(p),stop);
             return;
         }
+        if(p.constellation==4)grid_lock.emplace(g.active.size());
         if(p.frame_marker==FrameMarker::short_word&&
            (p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)) {
             terminal_candidates.reserve(g.active.size()-g.track.size());
@@ -694,13 +700,36 @@ struct Receiver::Impl {
         for(auto k:g.active)active_energy+=std::norm(observed[k]);
         return active_energy;
     }
-    bool quiet_signal(const std::vector<C>& observed) const {
-        return occupied_energy(observed)<=(track_channel?moving_quiet_ceiling:4*quiet_band_energy);
+    std::uint64_t observed_tick(double past) const {
+        return std::min(received,static_cast<std::uint64_t>(std::ceil(std::max(0.,past))));
+    }
+    bool observe_completion(std::uint64_t past,bool verified,bool possible) {
+        const auto lock=verified?CompletionWatch::Lock::locked:
+            possible?CompletionWatch::Lock::possible:CompletionWatch::Lock::unlocked;
+        if(!completion.observe(past,lock))return false;
+        pending_intervals=0;
+        state.physical_complete=true;
+        completion_input_tick=past;
+        return true;
+    }
+    bool observe_unaddressed(std::uint64_t past,std::span<const C> spectrum,double noise) {
+        const auto energy=occupied_energy(spectrum);
+        const bool possible=energy>4*noise;
+        if(!grid_lock)return observe_completion(past,false,possible);
+        if(!possible)grid_lock->reset();
+        const auto active=spectrum.subspan(g.first,g.active.size());
+        const auto floor=std::max(2*noise,.12*energy)/g.active.size();
+        return observe_completion(past,possible&&grid_lock->observe(active,floor),possible);
+    }
+    void complete_at_terminal(std::uint64_t proof) {
+        commit_pending_intervals();
+        state.physical_complete=true;
+        completion_input_tick=proof;
     }
     double moving_bin_noise(std::span<const C> observed,const BlockFit& fit,
                             WaveformDomain domain,std::uint64_t ordinal) const {
-        // Channel interpolation can miss a few held-out tones around a
-        // spectral null. Estimate the typical in-band residual power.
+        // Channel interpolation can miss held-out tones around a spectral
+        // null. Estimate the typical in-band residual power.
         std::vector<double> residual;
         residual.reserve(g.verify.size());
         for(auto k:g.verify)residual.push_back(std::norm(observed[k]-fit.response[k]*known(domain,ordinal,k)));
@@ -1091,6 +1120,7 @@ struct Receiver::Impl {
         state.acquired=true;
         track_clock(fit);
         next_window+=g.n*period;
+        completion.arm(observed_tick(next_window));
         ++block;
         ++state.symbols;
     }
@@ -1105,44 +1135,26 @@ struct Receiver::Impl {
             acquire_nonce(y,present,fit);
             return;
         }
-        if(terminal_seen) {
-            // Continue the established physical schedule. Genuine new DATA
-            // or frame evidence revokes an old terminal even at low power.
-            // Other activity resets consecutive quiet. Keep only the terminal
-            // flag and quiet count while observing fresh scheduled tiles.
-            if(present) {
-                terminal_seen=false;quiet_seconds=0;
-            } else {
-                const auto absence=spectrum(next_window+g.memory*period,period,false);
-                quiet_seconds=quiet_signal(absence)?quiet_seconds+g.n*period/p.sample_rate:0.;
-                if(quiet_seconds>=6.) {
-                    state.physical_complete=true;pending_intervals=0;
-                    completion_input_tick=std::min(received,static_cast<std::uint64_t>(
-                        std::ceil(next_window+(g.memory+g.n)*period)));
-                    return;
-                }
-            }
-        }
-        if(refresh) {
+        if(refresh&&!present) {
             const auto terminal=fit_block(y,WaveformDomain::terminal,block);
             const auto& end_signature=terminal_signature.empty()?signature:terminal_signature;
             if(gain_is_present(terminal)&&verify(y,WaveformDomain::terminal,block,end_signature,terminal,
                 scaled_marker_errors(end_signature.size(),continuity_errors))) {
-                // A final block with failed pilots can still contribute
-                // erasures, just as before an ordinary refresh.
-                commit_pending_intervals();
-                terminal_seen=true;quiet_seconds=0;refresh=false;
-                if(track_channel) {
-                    // A moving opening can overestimate the raw noise. Cap
-                    // it by the independent held-out terminal residual and
-                    // by a fraction of the observed terminal power. Freeze
-                    // this bound before scoring any absence.
-                    const auto terminal_noise=moving_bin_noise(y,terminal,WaveformDomain::terminal,block)*g.active.size();
-                    moving_quiet_ceiling=std::min({4*quiet_band_energy,4*terminal_noise,.25*occupied_energy(y)});
-                }
-                track_clock(terminal);
-                ++block;next_window+=g.n*period;++state.symbols;return;
+                ++state.symbols;
+                complete_at_terminal(observed_tick(next_window+(g.n+g.radius)*period+18));
+                return;
             }
+        }
+        // An independent held-out signature confirms lock. A different
+        // waveform (or unresolved interference) can still occupy these bins.
+        const auto past=observed_tick(next_window+g.n*period);
+        if(present) {
+            if(grid_lock)grid_lock->reset();
+            if(observe_completion(past,true,false))return;
+        } else {
+            const auto offset=grid_lock?grid_lock->offset(g.n):0.;
+            const auto raw=spectrum(next_window+(g.memory-offset)*period,period,false);
+            if(observe_unaddressed(past,raw,quiet_band_energy))return;
         }
         ++state.symbols;
         if(present)commit_pending_intervals();
@@ -1243,11 +1255,11 @@ struct Receiver::Impl {
         return residual/verification.size();
     }
 
-    double moving_band_energy(double origin,double sample_period) const {
+    ShortBlockEqualizer::Tile moving_spectrum(double origin,double sample_period) const {
         ShortBlockEqualizer::Tile spectrum;
         for(std::size_t i=0;i<g.n;++i)spectrum[i]=sample_at(origin+i*sample_period);
         moving->transform.apply(spectrum,false);
-        return occupied_energy(spectrum);
+        return spectrum;
     }
 
     bool moving_terminal_bank(std::uint64_t ordinal) {
@@ -1260,7 +1272,7 @@ struct Receiver::Impl {
             anchors[i]=*anchor;
         }
         // The two center words are withheld from every training fit. Both
-        // must survive an independent address check before quiet is eligible.
+        // must survive an independent address check.
         if(!moving_fit_window(ordinal,anchors))return false;
         for(std::size_t i=0;i<2;++i) {
             const auto held=ordinal+ShortBlockEqualizer::output_first_tile+i;
@@ -1270,25 +1282,25 @@ struct Receiver::Impl {
     }
 
     bool moving_verify_terminal(std::uint64_t ordinal) {
-        auto& rx=*moving;
         unsigned verified=0;
-        double level=0.;
         for(std::size_t bank=0;bank<MovingOfdmSchedule::terminal_banks;++bank) {
             const auto start=ordinal+bank*MovingOfdmSchedule::terminal_bank_tiles;
-            if(!moving_terminal_bank(start))continue;
-            ++verified;
-            level=std::max(level,moving_band_energy(rx.lock->clock.sample(start+2),rx.lock->clock.period));
+            if(moving_terminal_bank(start)&&++verified==2)return true;
         }
-        if(verified<2)return false;
-        rx.terminal=ordinal;
-        // Score quiet after the full declared multipath support and one
-        // receive-filter halo. This also covers the residual clock and
-        // resampling uncertainty at the final data coordinate.
-        rx.next_quiet_sample=rx.lock->clock.sample(ordinal+MovingOfdmSchedule::terminal_tiles,
-            g.memory+ShortBlockEqualizer::receive_radius+32.);
-        rx.next_quiet_frame=ordinal+MovingOfdmSchedule::terminal_tiles;
-        rx.quiet_ceiling=std::min(.25*level,4*g.n*g.active.size()*rx.lock->raw_noise_variance);
-        return true;
+        return false;
+    }
+
+    bool moving_observe_completion(std::uint64_t ordinal,bool present) {
+        const auto& rx=*moving;
+        if(rx.terminal)return false;
+        const auto& clock=rx.lock->clock;
+        const auto past=observed_tick(clock.sample(ordinal+1));
+        if(present) {
+            return observe_completion(past,true,false);
+        }
+        const auto noise=g.n*g.active.size()*rx.lock->raw_noise_variance;
+        const auto raw=moving_spectrum(clock.sample(ordinal),clock.period);
+        return observe_unaddressed(past,raw,noise);
     }
 
     void moving_data_tile(const ShortBlockEqualizer::Tile& values,std::uint64_t ordinal,bool fitted) {
@@ -1297,10 +1309,15 @@ struct Receiver::Impl {
         ++state.symbols;
         // Full frames fit the channel and clock. DATA timing coordinates
         // are independent of that fit and supply physical presence evidence.
-        if(g.moving->training(cycle_tile))return;
+        if(g.moving->training(cycle_tile)) {
+            const bool present=rx.verified_frames[ordinal%rx.verified_frames.size()]==ordinal;
+            moving_observe_completion(ordinal,present);
+            return;
+        }
         const auto domain=WaveformDomain::timing;
         const auto variance=fitted?moving_presence(values,ordinal,domain,g.verify):std::numeric_limits<double>::infinity();
         const bool present=std::isfinite(variance);
+        if(moving_observe_completion(ordinal,present))return;
         if(present) {
             commit_pending_intervals();
             const auto start=std::max(0.,rx.lock->clock.sample(ordinal));
@@ -1345,16 +1362,20 @@ struct Receiver::Impl {
         auto& rx=*moving;
         const auto first_tile=rx.next_tile-ShortBlockEqualizer::output_first_tile;
         const auto limit=first_tile+ShortBlockEqualizer::input_tiles;
-        const auto enough=[&](std::uint64_t ordinal) {
-            return received>rx.lock->clock.sample(ordinal,ShortBlockEqualizer::receive_radius+32.);
+        const auto support=[&](std::uint64_t ordinal) {
+            return rx.lock->clock.sample(ordinal,ShortBlockEqualizer::receive_radius+32.);
         };
         const auto conditioning_lookahead=rx.lock->stationary?2U:0U;
-        if(!enough(limit+1+conditioning_lookahead))return false;
+        if(received<=support(limit+1+conditioning_lookahead))return false;
         if(!rx.terminal&&rx.next_terminal_trial<limit) {
             constexpr auto terminal_lookahead=MovingOfdmSchedule::terminal_tiles+
                 ShortBlockEqualizer::input_tiles-MovingOfdmSchedule::terminal_bank_tiles;
-            if(!enough(rx.next_terminal_trial+terminal_lookahead+conditioning_lookahead))return false;
-            if(!moving_verify_terminal(rx.next_terminal_trial))rx.next_terminal_trial+=g.blocks;
+            const auto terminal_support=support(rx.next_terminal_trial+terminal_lookahead+conditioning_lookahead);
+            if(received<=terminal_support)return false;
+            if(moving_verify_terminal(rx.next_terminal_trial)) {
+                rx.terminal=rx.next_terminal_trial;
+                rx.terminal_proof=static_cast<std::uint64_t>(std::floor(terminal_support))+1;
+            } else rx.next_terminal_trial+=g.blocks;
         }
         std::array<ShortBlockEqualizer::Anchor,ShortBlockEqualizer::maximum_anchors> anchors;
         std::size_t count=0;
@@ -1369,7 +1390,9 @@ struct Receiver::Impl {
             if(terminal&&tile!=*rx.terminal)continue; // Keep held-out terminal tile 3 independent.
             const auto domain=terminal?WaveformDomain::terminal:WaveformDomain::frame;
             if(tile>=rx.next_clock_tile&&!terminal) {
-                (void)rx.tracker.observe_frame(moving_capture(),*rx.lock,tile,domain,true);
+                constexpr double frame_threshold=.065;
+                if(rx.tracker.observe_frame(moving_capture(),*rx.lock,tile,domain,true)>=frame_threshold)
+                    rx.verified_frames[tile%rx.verified_frames.size()]=tile;
                 rx.next_clock_tile=tile+cadence;
             }
             if(const auto value=moving_anchor(tile,domain))anchors[count++]=*value;
@@ -1383,37 +1406,9 @@ struct Receiver::Impl {
             if(rx.terminal&&rx.next_tile>=*rx.terminal)break;
             moving_data_tile(rx.equalized[i],rx.next_tile,fitted);
             ++rx.next_tile;
+            if(state.physical_complete)return false;
         }
         return !rx.terminal||rx.next_tile<*rx.terminal;
-    }
-
-    bool moving_continued(std::uint64_t observed) {
-        auto& rx=*moving;
-        constexpr auto cadence=MovingOfdmSchedule::cadence;
-        constexpr auto frame_threshold=.12;
-        const auto capture=moving_capture();
-        while(observed>=rx.lock->clock.sample(rx.next_quiet_frame+cadence,2048.)) {
-            const auto tile=rx.next_quiet_frame;
-            rx.next_quiet_frame+=cadence;
-            const auto recognized=[&](std::uint64_t ordinal) {
-                return rx.tracker.observe_frame(capture,*rx.lock,ordinal,WaveformDomain::frame,false)>=frame_threshold;
-            };
-            if(!recognized(tile)||!recognized(tile+cadence))continue;
-            // Keep the public ordinal after a gap. Older input was already
-            // retired, so those fixed slots become erasures before resuming.
-            const ShortBlockEqualizer::Tile absent{};
-            while(rx.next_tile<tile) {
-                moving_data_tile(absent,rx.next_tile,false);
-                ++rx.next_tile;
-            }
-            rx.next_clock_tile=tile;
-            const auto offset=tile-g.moving->preamble_tiles();
-            rx.next_terminal_trial=tile+g.blocks-offset%g.blocks;
-            rx.terminal.reset();
-            quiet_seconds=0.;
-            return true;
-        }
-        return false;
     }
 
     void process_moving() {
@@ -1422,29 +1417,11 @@ struct Receiver::Impl {
             rx.lock=rx.tracker.advance(moving_capture(),[&](C value){observe(observer,value);});
             if(!rx.lock) {discard_audio(rx.tracker.oldest_input_needed());return;}
             state.acquired=true;
+            completion.arm(observed_tick(rx.lock->clock.sample(rx.next_tile)));
         }
         while((!rx.terminal||rx.next_tile<*rx.terminal)&&moving_solve_next()) {}
-        const auto period=rx.lock->clock.period;
-        if(rx.terminal&&rx.next_tile>=*rx.terminal) {
-            commit_pending_intervals();
-            while(received>=rx.next_quiet_sample+g.n*period+18.) {
-                const auto observed=static_cast<std::uint64_t>(std::floor(rx.next_quiet_sample+g.n*period+18.));
-                if(moving_continued(observed))return;
-                const auto energy=moving_band_energy(rx.next_quiet_sample,period);
-                if(energy<=rx.quiet_ceiling)quiet_seconds+=g.n*period/p.sample_rate;
-                else quiet_seconds=0.;
-                rx.next_quiet_sample+=g.n*period;
-                constexpr auto continuation_lookahead=(MovingOfdmSchedule::cadence+3)*ShortBlockEqualizer::tile_samples;
-                if(quiet_seconds>=6.+continuation_lookahead/double(p.sample_rate)) {
-                    state.physical_complete=true;
-                    completion_input_tick=static_cast<std::uint64_t>(std::ceil(rx.next_quiet_sample));
-                    break;
-                }
-            }
-        }
-        const auto retain=rx.terminal&&rx.next_tile>=*rx.terminal?
-            std::min(rx.next_quiet_sample,rx.lock->clock.sample(rx.next_quiet_frame,-2.*g.n-64.)):
-            rx.lock->clock.sample(rx.next_tile, -4.*g.n);
+        if(rx.terminal&&rx.next_tile>=*rx.terminal)complete_at_terminal(rx.terminal_proof);
+        const auto retain=rx.lock->clock.sample(rx.next_tile, -4.*g.n);
         const auto conditioning_history=rx.lock->stationary?StaticRoomConditioner::halo+512.:0.;
         discard_audio(static_cast<std::uint64_t>(std::max(0.,retain-256.-conditioning_history)));
     }
@@ -1472,19 +1449,25 @@ struct Receiver::Impl {
                 search();
             }
         }
-        const auto keep=locked?std::max(0.,next_window-g.radius*1.001-32):pending?std::max(0.,candidate-g.radius-32):
+        const auto history=grid_lock?std::max(g.radius,g.n):g.radius;
+        const auto keep=locked?std::max(0.,next_window-history*1.001-32):pending?std::max(0.,candidate-g.radius-32):
             std::max(0.,static_cast<double>(next_search-opening_window())-g.memory);
         discard_audio(static_cast<std::uint64_t>(std::min<double>(received,keep)));
     }
-    void push(std::span<const float> values) {
+    std::size_t consume(std::span<const float> values) {
         if(eof)throw Error("Acoustic samples supplied after EOF");
         // Interpolation uses signed sample coordinates; preserve room for its
         // tap offsets and floating-point coordinate rounding near the limit.
         const auto limit=static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())-8*g.n;
         if(values.size()>limit||received>limit-values.size())throw Error("Acoustic OFDM sample coordinate overflow");
         for(auto v:values)if(!std::isfinite(v))throw Error("Nonfinite acoustic PCM");
-        for(std::size_t offset=0;offset<values.size()&&!state.physical_complete;offset+=g.n/2)
-            ingest(values.subspan(offset,std::min<std::size_t>(g.n/2,values.size()-offset)));
+        std::size_t offset=0;
+        while(offset<values.size()&&!state.physical_complete) {
+            const auto batch=std::min<std::size_t>(g.n/2,values.size()-offset);
+            ingest(values.subspan(offset,batch));
+            offset+=batch;
+        }
+        return offset;
     }
 };
 
@@ -1505,7 +1488,8 @@ Receiver::Receiver(Profile p,IntervalSink s,SymbolObserver o,SymbolObserver i,
                    DiagnosticObserver d,WaveformSettings settings,bool track_channel,std::stop_token stop)
     :impl_(std::make_unique<Impl>(p,std::move(s),std::move(o),std::move(i),std::move(d),std::move(settings),track_channel,stop)){}
 Receiver::~Receiver()=default;
-void Receiver::push(std::span<const float> values){impl_->push(values);}
+void Receiver::push(std::span<const float> values){(void)consume(values);}
+std::size_t Receiver::consume(std::span<const float> values){return impl_->consume(values);}
 void Receiver::finish(){impl_->eof=true;}
 const ModemProgress& Receiver::progress()const{return impl_->state;}
 std::optional<std::uint64_t> Receiver::physical_completion_input_tick()const noexcept{return impl_->completion_input_tick;}
@@ -1520,7 +1504,8 @@ std::size_t Receiver::workspace_bytes()const {
     }
     auto opening_bytes=rx.opening_references.capacity()*sizeof(Impl::OpeningReference);
     for(const auto& reference:rx.opening_references)opening_bytes+=reference.spectrum.capacity()*sizeof(C);
-    return sizeof(Impl)+(rx.pcm.capacity()+rx.cycle_soft.capacity())*sizeof(float)+
+    const auto grid_bytes=rx.grid_lock?rx.grid_lock->workspace_bytes():0;
+    return sizeof(Impl)+grid_bytes+(rx.pcm.capacity()+rx.cycle_soft.capacity())*sizeof(float)+
         (rx.equalizer.capacity()+rx.channel.capacity()+rx.moving_reference.capacity()+rx.decision_waveform.capacity()+
             std::max(15*rx.g.n,rx.equalizer_size+2*rx.g.n))*sizeof(C)+
         (rx.variance.capacity()+rx.impulse.capacity()+rx.decision_input.capacity()+
