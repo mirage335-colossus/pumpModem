@@ -40,6 +40,7 @@ set(_aliases
   "fast_configuration_admission=test_fast_configuration_contract"
   "fast_ssb_common_first_marker_contract=test_fast_simulation"
   "fast_ssb_diffuse_terminal_contract=test_fast_simulation"
+  "fast_ssb_wider_diffuse_terminal_contract=test_fast_simulation"
   "fast_native_session_transport_contract=test_fast_native_session_rate_contract"
   "fast_session_acoustic_fsk_active_tail=test_fast_session"
   "gui_self_check=datapump-gui" "gui_workflow=datapump-gui"
@@ -105,7 +106,7 @@ foreach(_fsk_acoustic_case weak_echo_4 weak_echo_2 weak_echo_10ms broadband_post
   set(_prerequisites_fast_fsk_acoustic_${_fsk_acoustic_case} test_fast_fsk_modem_contract)
 endforeach()
 set(_prerequisites_fast_fsk_binary_codec_contract test_fast_fsk_codec_contract)
-foreach(_fsk_diffuse_case radio_diffuse_4 radio_diffuse_2 fm_diffuse_2 acoustic_short_diffuse_4 acoustic_diffuse_2 acoustic_short_diffuse_zero_db_4 acoustic_short_diffuse_zero_db_2 acoustic_short_diffuse_faded_binary)
+foreach(_fsk_diffuse_case radio_diffuse_4 radio_diffuse_2 fm_diffuse_2 ssb_hf_moderate fm_hf_moderate acoustic_short_diffuse_4 acoustic_diffuse_2 acoustic_short_diffuse_zero_db_4 acoustic_short_diffuse_zero_db_2 acoustic_short_diffuse_faded_binary)
   set(_prerequisites_fast_fsk_${_fsk_diffuse_case} test_fast_fsk_codec_contract)
 endforeach()
 foreach(_test IN LISTS _tests)

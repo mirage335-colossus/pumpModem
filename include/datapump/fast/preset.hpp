@@ -28,9 +28,10 @@ double default_expected_snr(Channel channel);
 double shannon_capacity_bps(const Profile&, double reference_snr_db);
 std::vector<double> expected_snr_options(Channel channel,OfdmPolicy policy=OfdmPolicy::automatic);
 // Expected SNR is signal power divided by noise power in the channel's fixed
-// reference bandwidth. These checks cover optimistic AWGN information rate
-// and the current public marker-lock energy screen, not a channel guarantee.
-void validate_fast_expected_snr(const Profile&, double expected_snr_db);
+// reference bandwidth. These checks cover optimistic AWGN information rate,
+// the marker-lock energy screen and measured service floors for declared spread.
+void validate_fast_expected_snr(const Profile&, double expected_snr_db,
+                                const ChannelAssumptions& assumptions = {});
 // Configured signal-to-noise spectral density in dB-Hz, as used by native
 // simulation link budgets. It is not a band-integrated SNR value.
 void validate_fast_cn0(const Profile&, double cn0_db_hz);

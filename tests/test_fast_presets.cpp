@@ -555,13 +555,12 @@ int main() {try {
     rejects([&]{validate_receiver_assumptions(*faster,common);});
     auto aurora=common;
     aurora.delay_ms=3.;aurora.doppler_hz=10.;
-    // The continuous-symbol RF receiver admits the matched Common point.
-    // Broader delayed and moving cases need their own positive timing and
-    // physical absence support before Auto can select FSK for them.
+    // Four-tone retains the previously qualified envelope.
     rejects([&]{validate_receiver_assumptions(fallback,wider);});
     auto faster_fading=common;faster_fading.doppler_hz=1.01;
     rejects([&]{validate_receiver_assumptions(fallback,faster_fading);});
-    rejects([&]{resolve_snr_preset(Channel::ssb,20.,aurora);});
+    require(resolve_snr_preset(Channel::ssb,20.,aurora).profile.fsk_tones==2,
+        "Auto did not select its binary radio fallback for the 3 ms/10 Hz model");
     auto worst=common;worst.delay_ms=7.;worst.doppler_hz=30.;
     require(!spread_qpsk_profile(Channel::ssb,worst)&&!spread_qpsk_profile(Channel::fm,typical),
         "An unqualified channel selected tracked SSB QPSK");
@@ -665,6 +664,35 @@ int main() {try {
         require(receiver_assumption_bounds(fast.profile,moving).requested.delay_ms==2.,
             "Moving acoustic OFDM omitted the margin-adjusted delay");
         rejects([&]{validate_receiver_assumptions(slow.profile,moving);});
+    }
+    ChannelAssumptions wider_ssb;
+    wider_ssb.delay_ms=3.;wider_ssb.doppler_hz=1.5;wider_ssb.baseband_ppm=100.;
+    const auto short_dense=resolve_snr_preset(Channel::acoustic_short,20.,wider_ssb);
+    require(short_dense.expected_snr_db==20.&&short_dense.profile.acoustic_ofdm&&
+        short_dense.profile.ofdm_fft_size==4096&&short_dense.profile.ofdm_receiver_memory_samples==512&&
+        short_dense.profile.ofdm_pilot_stride==2&&short_dense.profile.interleave_depth==8,
+        "Auto failed to use denser pilots and deeper interleaving on the wider Short acoustic path");
+    rejects([&]{resolve_snr_preset(Channel::acoustic,25.,wider_ssb);});
+    auto excessive_echo=wider_ssb;excessive_echo.delay_ms=3.01;
+    rejects([&]{validate_receiver_assumptions(short_dense.profile,excessive_echo);});
+    const auto coherent=resolve_snr_preset(Channel::ssb,20.,wider_ssb);
+    require(coherent.expected_snr_db==20.&&coherent.profile.modulation==ModulationFamily::qam&&
+        coherent.profile.constellation==4&&coherent.profile.symbol_rate==125.,
+        "Auto did not prefer tracked 4-QAM to binary FSK in the wider SSB envelope");
+    ChannelAssumptions moderate=wider_ssb;
+    moderate.delay_ms=6.;moderate.doppler_hz=10.;
+    for(const auto channel:{Channel::ssb,Channel::fm}) {
+        const auto fallback=resolve_snr_preset(channel,20.,moderate);
+        require(fallback.expected_snr_db==20.&&fallback.profile.modulation==ModulationFamily::fsk&&
+            fallback.profile.fsk_tones==2&&fallback.profile.fsk_spacing_hz==62.5&&
+            fallback.profile.symbol_rate==31.25,
+            "Radio HF Moderate did not select the qualified binary fallback");
+        rejects([&]{resolve_snr_preset(channel,19.,moderate);});
+        rejects([&]{validate_fast_expected_snr(fallback.profile,19.,moderate);});
+        auto worst=moderate;worst.delay_ms=7.;worst.doppler_hz=30.;
+        rejects([&]{resolve_snr_preset(channel,20.,worst);});
+        worst.margin=2.;worst.baseband_ppm=0.;
+        rejects([&]{validate_receiver_assumptions(fallback.profile,worst);});
     }
     auto fixed_ssb_excess=clean;
     fixed_ssb_excess.shift_ppm=1.;

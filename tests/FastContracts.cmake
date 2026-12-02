@@ -8,6 +8,8 @@ add_test(NAME fast_ssb_common_first_marker_contract COMMAND test_fast_simulation
 set_tests_properties(fast_ssb_common_first_marker_contract PROPERTIES TIMEOUT 60)
 add_test(NAME fast_ssb_diffuse_terminal_contract COMMAND test_fast_simulation --ssb-diffuse-terminal)
 set_tests_properties(fast_ssb_diffuse_terminal_contract PROPERTIES TIMEOUT 90)
+add_test(NAME fast_ssb_wider_diffuse_terminal_contract COMMAND test_fast_simulation --ssb-wider-diffuse-terminal)
+set_tests_properties(fast_ssb_wider_diffuse_terminal_contract PROPERTIES TIMEOUT 190)
 add_executable(test_fast_fsk_profile_contract
   tests/test_fast_fsk_profile_contract.cpp)
 target_link_libraries(test_fast_fsk_profile_contract PRIVATE datapump_fast datapump)
@@ -244,6 +246,12 @@ add_test(NAME fast_fsk_radio_diffuse_2 COMMAND test_fast_fsk_codec_contract --ch
   --seed=382687 --delay-ms=1 --doppler-hz=.5 --snr-2500-db=21.8227123 --encrypted=keyed --omit-terminal-control)
 add_test(NAME fast_fsk_fm_diffuse_2 COMMAND test_fast_fsk_codec_contract --channel=fm --mode=1
   --seed=382687 --delay-ms=2 --doppler-hz=1 --snr-2500-db=21.8227123 --encrypted=keyed)
+add_test(NAME fast_fsk_ssb_hf_moderate COMMAND test_fast_fsk_codec_contract --channel=ssb --mode=1
+  --seed=417 --delay-ms=6 --doppler-hz=10 --snr-2500-db=19.8227123 --clock-ppm=100 --phase-deg=.5
+  --encrypted=keyed --omit-terminal-control --overlap-terminal-control)
+add_test(NAME fast_fsk_fm_hf_moderate COMMAND test_fast_fsk_codec_contract --channel=fm --mode=1
+  --seed=13104524732062708118 --delay-ms=6 --doppler-hz=10 --snr-2500-db=25.8227123 --clock-ppm=100 --phase-deg=.5
+  --encrypted=keyed --omit-terminal-control --overlap-terminal-control)
 add_test(NAME fast_fsk_acoustic_short_diffuse_4 COMMAND test_fast_fsk_codec_contract --mode=0
   --sample-rate=44100 --seed=20261201 --delay-ms=2 --doppler-hz=1 --clock-ppm=450 --phase-deg=.5
   --snr-2500-db=30.4509804 --encrypted=keyed --omit-terminal-control)
@@ -261,6 +269,7 @@ add_test(NAME fast_fsk_acoustic_short_diffuse_faded_binary COMMAND test_fast_fsk
   --snr-2500-db=8.4509804 --encrypted=keyed --omit-terminal-control)
 set_tests_properties(fast_fsk_codec_contract fast_fsk_binary_codec_contract
   fast_fsk_radio_diffuse_4 fast_fsk_radio_diffuse_2 fast_fsk_fm_diffuse_2
+  fast_fsk_ssb_hf_moderate fast_fsk_fm_hf_moderate
   fast_fsk_acoustic_short_diffuse_4 fast_fsk_acoustic_diffuse_2
   fast_fsk_acoustic_short_diffuse_zero_db_4 fast_fsk_acoustic_short_diffuse_zero_db_2
   fast_fsk_acoustic_short_diffuse_faded_binary PROPERTIES TIMEOUT 190)

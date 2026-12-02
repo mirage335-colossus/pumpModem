@@ -138,7 +138,10 @@ void check_settings(const Settings& s) {
     if(s.key&&s.amateur_key)throw Error("Fast confidentiality keys and AMATEUR authentication keys are separate modes");
     if(s.key&&!s.key->has_private_confidentiality())
         throw Error("Fast file confidentiality requires a private non-AMATEUR keyfile");
-    if(s.expected_snr_db)validate_fast_expected_snr(s.profile,*s.expected_snr_db);
+    if(s.expected_snr_db) {
+        const auto assumptions=s.receiver_assumptions.value_or(s.simulation?channel_assumptions(*s.simulation):ChannelAssumptions{});
+        validate_fast_expected_snr(s.profile,*s.expected_snr_db,assumptions);
+    }
     if(s.simulation)(void)receiver_assumptions_for_effects(s.profile,*s.simulation,s.receiver_assumptions);
     else validate_receiver_assumptions(s.profile,s.receiver_assumptions.value_or(ChannelAssumptions{}));
     if(s.quota_bytes<65536||s.quota_bytes>256ULL*1024*1024)

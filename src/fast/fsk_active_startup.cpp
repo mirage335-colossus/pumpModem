@@ -108,13 +108,22 @@ constexpr auto terminal_slot=data_samples_per_symbol;
 constexpr auto terminal_core=3*terminal_slot/4;
 using RivalToneRows=std::array<std::array<std::array<Sample,terminal_core>,max_tones>,max_tones>;
 
-RivalToneRows rival_tone_rows(unsigned tone_count) {
+RivalToneRows rival_tone_rows(unsigned tone_count,bool fit_curvature) {
     constexpr double center=.5*(terminal_core-1);
     std::array<double,terminal_core> time{};
     double second_moment=0.;
     for(std::size_t n=0;n<terminal_core;++n) {
         time[n]=static_cast<double>(n)-center;
         second_moment+=time[n]*time[n];
+    }
+    std::array<double,terminal_core> quadratic{};
+    double quadratic_norm=0.;
+    if(fit_curvature) {
+        for(std::size_t n=0;n<terminal_core;++n) {
+            // Centered even basis, orthogonal to both the constant and slope.
+            quadratic[n]=time[n]*time[n]-second_moment/terminal_core;
+            quadratic_norm+=quadratic[n]*quadratic[n];
+        }
     }
     RivalToneRows rows{};
     for(unsigned expected=0;expected<tone_count;++expected) {
@@ -125,7 +134,7 @@ RivalToneRows rival_tone_rows(unsigned tone_count) {
             const auto expected_step=2.*std::numbers::pi*tone_offset_hz(expected,tone_count)/
                 acquisition_analysis_rate;
             auto& row=rows[expected][rival];
-            Sample constant{},linear{};
+            Sample constant{},linear{},curve{};
             for(std::size_t n=0;n<terminal_core;++n) {
                 row[n]=std::polar(1.,relative_step*time[n]);
                 constant+=row[n];
@@ -133,9 +142,13 @@ RivalToneRows rival_tone_rows(unsigned tone_count) {
             }
             constant/=terminal_core;
             linear/=second_moment;
+            if(fit_curvature) {
+                for(std::size_t n=0;n<terminal_core;++n)curve+=row[n]*quadratic[n];
+                curve/=quadratic_norm;
+            }
             double square_norm=0.;
             for(std::size_t n=0;n<terminal_core;++n) {
-                row[n]=(row[n]-constant-linear*time[n])*std::polar(1.,expected_step*time[n]);
+                row[n]=(row[n]-constant-linear*time[n]-curve*quadratic[n])*std::polar(1.,expected_step*time[n]);
                 square_norm+=std::norm(row[n]);
             }
             const auto norm=std::sqrt(square_norm);
@@ -147,10 +160,10 @@ RivalToneRows rival_tone_rows(unsigned tone_count) {
 
 bool incompatible_moving_terminal(AnalysisSupport observed,const PositivePilotProposal& proposal,
         std::span<const unsigned> word,const AcquisitionConfig& config,double startup_carrier_hz,Real sigma,
-        std::stop_token stop) {
+        bool fit_curvature,std::stop_token stop) {
     constexpr auto section=maximum_fitted_word_size;
     const auto noise=24.*static_cast<double>(sigma*sigma)*acquisition_analysis_rate/config.sample_rate;
-    const auto rows=rival_tone_rows(config.tone_count);
+    const auto rows=rival_tone_rows(config.tone_count,fit_curvature);
     std::vector<Sample> corrected;
     unsigned incompatible_sections=0;
     for(std::size_t offset=0;offset<word.size();offset+=section) {
@@ -163,10 +176,12 @@ bool incompatible_moving_terminal(AnalysisSupport observed,const PositivePilotPr
         if(support.samples.size()!=section*terminal_slot)return true;
         double peak=0.;
         double energy=0.;
-        // For the admitted short moving channel, the pilot's central
-        // aperture excludes transitions. Its complex gain may change
-        // independently for each tone and each symbol. Remove the
-        // expected tone and its local gain slope before scoring rivals.
+        // The pilot's central aperture reduces transition contamination.
+        // Its complex gain may change
+        // independently for each tone and each symbol. Remove its local
+        // gain envelope before scoring rivals on the same aperture. The
+        // wider binary tones leave room for a quadratic term in diffuse
+        // conditions while still retaining most competing-tone energy.
         for(std::size_t i=0;i<section;++i) {
             const auto input=support.samples.subspan(i*terminal_slot+(terminal_slot-terminal_core)/2,
                 terminal_core);
@@ -245,13 +260,14 @@ bool incompatible_stationary_terminal_gain(AnalysisSupport observed,const Positi
 
 bool incompatible_terminal_activity(AnalysisSupport observed,std::uint64_t first,std::uint64_t last,
         const PositivePilotProposal& proposal,std::span<const unsigned> word,const AcquisitionConfig& config,
-        unsigned path_ticks,double startup_carrier_hz,Real sigma,bool moving_path,std::stop_token stop) {
-    if(moving_path)return incompatible_moving_terminal(observed,proposal,word,config,startup_carrier_hz,sigma,stop);
+        StartupToneLimits limits,double startup_carrier_hz,Real sigma,std::stop_token stop) {
+    if(limits.moving_path)return incompatible_moving_terminal(observed,proposal,word,config,startup_carrier_hz,
+        sigma,limits.quadratic_terminal_envelope,stop);
     if(incompatible_stationary_terminal_gain(observed,proposal,word,config,sigma,stop))return true;
     constexpr auto slot=data_samples_per_symbol;
     constexpr auto slots=maximum_fitted_word_size;
     static_assert(active_terminal_tone_symbols%slots==0);
-    const auto memory=std::max<std::uint64_t>(1,(last-first+path_ticks+slot-1)/slot);
+    const auto memory=std::max<std::uint64_t>(1,(last-first+limits.maximum_path_ticks+slot-1)/slot);
     if(memory>maximum_word_memory)return true;
     std::vector<Sample> corrected;
     std::size_t checked=0;
@@ -500,7 +516,7 @@ struct ConstellationTerminal::Impl {
                 terminal->positive_slots,2,std::log(1/tail)):0.L;
             const auto margin=terminal&&noise>0.L?std::sqrt(terminal->wanted_energy)/noise:0.L;
             if(!(margin>required_multiple)||incompatible_terminal_activity(frame.analysis,first_analysis,last_analysis,
-                *terminal,word,config,limits.maximum_path_ticks,startup_carrier_hz,noise_sigma,limits.moving_path,stop)) {
+                *terminal,word,config,limits,startup_carrier_hz,noise_sigma,stop)) {
                 result.outcome=TerminalOutcome::missing_terminal;
                 return result;
             }

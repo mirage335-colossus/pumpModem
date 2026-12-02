@@ -2,6 +2,7 @@
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
 #include "acoustic_ofdm.hpp"
+#include "fsk_active_receiver.hpp"
 #include "fsk_compatibility.hpp"
 #include "fsk_schedule.hpp"
 #include "single_carrier_waveform.hpp"
@@ -242,6 +243,13 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
         candidate.ofdm_fft_size=fft;
         if(admits(candidate))return candidate;
     }
+    if(short_profile) {
+        candidate.ofdm_fft_size=4096;
+        candidate.ofdm_receiver_memory_samples=512;
+        candidate.ofdm_pilot_stride=2;
+        candidate.interleave_depth=8;
+        if(admits(candidate))return candidate;
+    }
     return {};
 }
 bool within_nominal_crystal_envelope(const ChannelAssumptions& assumptions) {
@@ -404,10 +412,12 @@ double shannon_capacity_bps(const Profile& p,double reference_snr_db) {
     if(!std::isfinite(reference_snr_db))throw Error("Fast reference SNR must be finite");
     return gaussian_capacity(occupied_bandwidth_hz(p),reference_snr_db+10.*std::log10(reference_bandwidth(p.channel)));
 }
-void validate_fast_expected_snr(const Profile& p,double expected_snr_db) {
+void validate_fast_expected_snr(const Profile& p,double expected_snr_db,const ChannelAssumptions& assumptions) {
     validate(p);
     if(!std::isfinite(expected_snr_db))
         throw Error("Fast Expected SNR must be finite");
+    if(expected_snr_db<20.&&fsk::active::uses_binary_radio_envelope(p,assumptions))
+        throw Error("Fast binary radio FSK at this spread requires at least 20 dB Expected SNR in 2.4 kHz");
     const auto reference=reference_bandwidth(p.channel);
     validate_snr_admission(p,expected_snr_db+10.*std::log10(reference));
 }
@@ -652,7 +662,7 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
         if(policy==OfdmPolicy::automatic) {
             if(const auto ofdm=acoustic_spread_ofdm(c,expected,assumptions))
                 return {*ofdm,expected,reference_bandwidth(c),assumptions.doppler_hz>0.?
-                    "Acoustic OFDM uses wider tone spacing and tracks the declared changing paths at reception.":
+                    "Acoustic OFDM selects tone spacing and pilot density to track the declared changing paths.":
                     "Acoustic OFDM selects receiver overlap and timing for the declared stationary echoes."};
         }
         const auto expected_cn0=expected+10.*std::log10(reference_bandwidth(c));
@@ -685,12 +695,13 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                 if(fsk::uses_active_training(candidate))validate_receiver_assumptions(candidate,assumptions);
             } catch(const Error& error) {physical_reason=error.what();continue;}
             try {
-                // The moving acoustic receiver uses local tone apertures and
-                // its own bounded acquisition, timing, and input admission.
-                // The older OFF-aperture certificate does not describe it.
-                if(acoustic_channel(c)&&assumptions.doppler_hz>0.&&fsk::uses_active_training(candidate)) {
+                const auto binary_radio=fsk::active::uses_binary_radio_envelope(candidate,assumptions);
+                // These paths use local tone apertures with bounded capture
+                // admission. The old OFF-aperture certificate is unrelated.
+                if(fsk::uses_active_training(candidate)&&
+                   (binary_radio||(acoustic_channel(c)&&assumptions.doppler_hz>0.))) {
                     result.profile=candidate;
-                    validate_fast_expected_snr(result.profile,expected);
+                    validate_fast_expected_snr(result.profile,expected,assumptions);
                     return result;
                 }
                 detail::validate_fsk_minimum_reference_work(candidate,assumptions);

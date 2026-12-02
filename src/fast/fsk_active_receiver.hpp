@@ -5,6 +5,7 @@
 namespace datapump::fast::fsk::active {
 
 ChannelBounds active_receiver_bounds(const Profile&,const ChannelAssumptions&);
+bool uses_binary_radio_envelope(const Profile&,const ChannelAssumptions&) noexcept;
 
 struct AcousticReceiveProgress {
     std::uint64_t input_ticks{},pilot_attempts{},positive_pilots{},erased_data_groups{};

@@ -120,20 +120,47 @@ double occupied_lower(const Profile& p){return std::ceil(p.ofdm_low_hz*p.ofdm_ff
 double occupied_upper(const Profile& p){return std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate)*p.sample_rate/p.ofdm_fft_size;}
 double gross_bitrate(const Profile& p){Geometry g(p);return static_cast<double>(g.cycle_bits)*p.sample_rate/((g.blocks+1)*g.n);}
 
+namespace {
+constexpr std::size_t transmit_pulse_radius=96;
+auto transmit_pulse(const Profile& p) {
+    // The symmetric pulse shapes the complete stream, including block
+    // joins. The 100 Hz guards leave the edge carriers usable while the
+    // Blackman-windowed sinc attenuates skirts farther from the band.
+    constexpr auto guard_hz=100.;
+    const auto low=(occupied_lower(p)-guard_hz)/p.sample_rate;
+    const auto high=(occupied_upper(p)+guard_hz)/p.sample_rate;
+    std::array<float,transmit_pulse_radius+1> pulse{};
+    pulse[0]=static_cast<float>(2*(high-low));
+    for(std::size_t i=1;i<=transmit_pulse_radius;++i) {
+        const auto t=static_cast<double>(i);
+        const auto angle=pi*t/transmit_pulse_radius;
+        const auto taper=.42+.5*std::cos(angle)+.08*std::cos(2*angle);
+        pulse[i]=static_cast<float>(taper*(std::sin(2*pi*high*t)-std::sin(2*pi*low*t))/(pi*t));
+    }
+    return pulse;
+}
+}
+
 struct Transmitter::Impl {
+    using Sample=std::complex<float>;
+    static constexpr auto pulse_radius=transmit_pulse_radius;
     Profile p;Geometry g;IntervalReader source;SymbolObserver observer;
     WaveformContext context;
     transform::DoublePlan fft_plan;
     Bytes bits;
-    std::vector<float> pcm;
-    std::vector<std::complex<float>> analytic;
-    std::size_t position=0,block_in_cycle=0;
+    std::vector<Sample> window,next_block;
+    std::vector<C> next_data_points;
+    const std::array<float,pulse_radius+1> pulse;
+    std::size_t position,block_in_cycle=0;
     std::uint64_t block=0,samples=0;bool done=false,have_cycle=false,refresh=false;
     bool transmitted_cycle=false,terminal_pending=false,terminal_emitted=false;
+    bool primed=false,next_ready=false;
     Impl(Profile config,IntervalReader reader,SymbolObserver cb,WaveformContext waveform)
         :p(checked(config)),g(p),source(std::move(reader)),observer(std::move(cb)),
-         context(std::move(waveform)),fft_plan(g.n),bits(g.cycle_bits) {
+         context(std::move(waveform)),fft_plan(g.n),bits(g.cycle_bits),
+         window(g.n+2*pulse_radius),next_block(g.n),pulse(transmit_pulse(p)),position(g.n) {
         validate(p);if(!source)throw Error("Missing acoustic OFDM source");
+        if(observer)next_data_points.reserve(g.data.size());
     }
     bool load_cycle() {
         for(std::size_t i=0;i<g.cycle_intervals;++i) {
@@ -149,10 +176,8 @@ struct Transmitter::Impl {
         }
         have_cycle=true;transmitted_cycle=true;block_in_cycle=0;refresh=block>=acoustic_ofdm::preamble_symbols(p);return true;
     }
-    template<class Sample>
-    bool next(std::vector<Sample>& output) {
-        if(terminal_emitted){done=true;return false;}
-        if(!have_cycle&&!terminal_pending&&!load_cycle()){done=true;return false;}
+    bool next() {
+        if(terminal_emitted||(!have_cycle&&!terminal_pending&&!load_cycle()))return false;
         std::vector<C> spectrum(g.n);
         if(terminal_pending) {
             for(const auto k:g.active)spectrum[k]=symbol(p,context,WaveformDomain::terminal,block,k);
@@ -191,37 +216,56 @@ struct Transmitter::Impl {
                     label=(label<<1)|(offset<bits.size()?bits[offset]:0U);
                 label^=context.label(WaveformDomain::data,block,k,g.bps);
                 spectrum[k]=qam(p.constellation,label);
-                observe(observer,spectrum[k]);
+                if(observer)next_data_points.push_back(spectrum[k]);
             }
             if(++block_in_cycle==g.blocks)have_cycle=false;
         }
         if(block==std::numeric_limits<std::uint64_t>::max())throw Error("Acoustic OFDM block counter exhausted");
         ++block;
-        if constexpr(std::is_same_v<Sample,float>)
-            for(const auto k:g.active)spectrum[g.n-k]=std::conj(spectrum[k]);
         transform::fft(spectrum,true,fft_plan);
         // One fixed scale for every block; amplitude/4.5 is nominal RMS.
-        const auto scale=p.amplitude*g.n/(4.5*std::sqrt(2.*g.active.size()));
-        output.resize(g.n);
-        for(std::size_t i=0;i<g.n;++i) {
-            const auto value=spectrum[i];
-            if constexpr(std::is_same_v<Sample,float>)
-                output[i]=static_cast<float>(value.real()*scale);
-            else
-                // The real path sums conjugate bins. The analytic projection
-                // doubles the positive bins to reproduce that same real part.
-                output[i]=static_cast<std::complex<float>>(value*(2*scale));
-        }
-        position=0;return true;
+        const auto scale=2*p.amplitude*g.n/(4.5*std::sqrt(2.*g.active.size()));
+        for(std::size_t i=0;i<g.n;++i)next_block[i]=static_cast<Sample>(spectrum[i]*scale);
+        return true;
     }
-    template<class Sample>
-    std::size_t read(std::span<Sample> out,std::vector<Sample>& buffer) {
+    bool prepare_block() {
+        if(!primed) {
+            primed=true;
+            next_ready=next();
+        }
+        if(!next_ready) {done=true;return false;}
+        // Cache partial neighbors from the actual addressed stream. Fill
+        // the boundary beyond the burst locally, without emitting a tail.
+        std::copy_n(window.begin()+g.n,pulse_radius,window.begin());
+        std::copy(next_block.begin(),next_block.end(),window.begin()+pulse_radius);
+        for(const auto point:next_data_points)observe(observer,point);
+        next_data_points.clear();
+        next_ready=next();
+        const auto tail=window.begin()+g.n+pulse_radius;
+        if(next_ready)std::copy_n(next_block.begin(),pulse_radius,tail);
+        else std::fill_n(tail,pulse_radius,Sample{});
+        position=0;
+        return true;
+    }
+    template<class Output>
+    static Output project(Sample sample) noexcept {
+        if constexpr(std::is_same_v<Output,float>)return sample.real();
+        else return sample;
+    }
+    template<class Output>
+    std::size_t read(std::span<Output> out) {
         if(done)return 0;
         std::size_t count=0;
         while(count<out.size()) {
-            if(position==buffer.size()&&!next(buffer))break;
-            const auto amount=std::min(out.size()-count,buffer.size()-position);
-            std::copy_n(buffer.begin()+static_cast<std::ptrdiff_t>(position),amount,out.begin()+static_cast<std::ptrdiff_t>(count));
+            if(position==g.n&&!prepare_block())break;
+            const auto amount=std::min(out.size()-count,g.n-position);
+            for(std::size_t i=0;i<amount;++i) {
+                const auto center=position+i+pulse_radius;
+                auto value=project<Output>(window[center])*pulse[0];
+                for(std::size_t j=1;j<=pulse_radius;++j)
+                    value+=(project<Output>(window[center-j])+project<Output>(window[center+j]))*pulse[j];
+                out[count+i]=value;
+            }
             count+=amount;position+=amount;samples+=amount;
         }
         return count;
@@ -257,6 +301,7 @@ struct Receiver::Impl {
     bool eof=false,pending=false,locked=false,nonce_pending=true,refresh=false,terminal_seen=false;
     double candidate=0,next_window=0,period=1,quiet_seconds=0,raw_noise=0,quiet_band_energy=0;
     double moving_quiet_ceiling=0.;
+    bool matched_transmit_pulse=false;
     std::optional<std::uint64_t> completion_input_tick;
     std::size_t block_in_cycle=0,soft_count=0;
     Impl(Profile config,IntervalSink target,SymbolObserver cb,SymbolObserver input,
@@ -580,7 +625,16 @@ struct Receiver::Impl {
         std::copy(impulse.begin(),impulse.end(),equalizer.begin());
         transform::fft(equalizer,false,fft_plan);
         const auto noise=raw_noise*g.n;
-        for(auto& tone:equalizer)tone=std::conj(tone)/(std::norm(tone)+noise);
+        double inverse_floor=noise;
+        if(matched_transmit_pulse) {
+            // The transmit pulse deliberately suppresses frequencies with no
+            // desired bins. Their near-null reciprocals ring after overlap
+            // truncation. Bound the inverse without changing measured noise.
+            double peak=0.;
+            for(const auto tone:equalizer)peak=std::max(peak,std::norm(tone));
+            inverse_floor=std::max(inverse_floor,.001*peak);
+        }
+        for(auto& tone:equalizer)tone=std::conj(tone)/(std::norm(tone)+inverse_floor);
         transform::fft(equalizer,true,fft_plan);
         std::fill(equalizer.begin()+static_cast<std::ptrdiff_t>(g.radius+1),
             equalizer.end()-static_cast<std::ptrdiff_t>(g.radius),C{});
@@ -636,6 +690,7 @@ struct Receiver::Impl {
         // Estimate the linear convolution of arbitrary adjacent tiles. Only
         // observed samples supported by these transmitted tiles fit the model.
         constexpr std::size_t tiles=3;
+        matched_transmit_pulse=false;
         const auto start=block-1-tiles;
         const auto capture=candidate+(p.ofdm_training_blocks-1-tiles)*g.n*period;
         const auto count=tiles*g.n;
@@ -659,7 +714,8 @@ struct Receiver::Impl {
             return xy*xy/(xx*yy+1e-30);
         };
         double fraction=0.;
-        if(score(0.)>.80) {
+        const bool near_flat=score(0.)>.80;
+        if(near_flat) {
             for(const auto step:{.5,.25}) {
                 const auto left=score(fraction-step);
                 const auto center=score(fraction);
@@ -682,7 +738,30 @@ struct Receiver::Impl {
         const auto flat_residual=std::max(0.,observed_power-xy*flat_gain);
         impulse[dominant]=flat_gain;
         double residual=flat_residual;
-        if(flat_residual<.01*observed_power)candidate+=fraction*period;
+        if(near_flat&&dominant>=transmit_pulse_radius) {
+            // Compare two bounded flat-arrival fits on the training bank.
+            // An unstructured long impulse fit can confuse the transmitted
+            // band edge with a physical echo, especially in a narrow band.
+            const auto pulse=transmit_pulse(p);
+            double shaped_x2=0.,shaped_xy=0.;
+            for(std::size_t i=g.memory;i<count;++i) {
+                const auto center=i-dominant;
+                auto shaped=source[center].real()*pulse.front();
+                for(std::size_t j=1;j<pulse.size();++j)
+                    shaped+=(source[center-j].real()+source[center+j].real())*pulse[j];
+                shaped_x2+=shaped*shaped;shaped_xy+=shaped*observed[i];
+            }
+            const auto gain=shaped_x2>0.?shaped_xy/shaped_x2:0.;
+            const auto shaped_residual=std::max(0.,observed_power-shaped_xy*gain);
+            if(shaped_residual<residual&&shaped_residual<.01*observed_power) {
+                impulse[dominant]=gain*pulse.front();
+                for(std::size_t j=1;j<pulse.size();++j)
+                    impulse[dominant-j]=impulse[dominant+j]=gain*pulse[j];
+                residual=shaped_residual;
+                matched_transmit_pulse=true;
+            }
+        }
+        if(residual<.01*observed_power)candidate+=fraction*period;
         else {
             if(fraction!=0.) {
                 for(std::size_t i=g.memory;i<count;++i)observed[i]=sample_at(capture+i*period);
@@ -1054,11 +1133,15 @@ struct Receiver::Impl {
 Transmitter::Transmitter(Profile p,IntervalReader r,SymbolObserver o,WaveformContext context)
     :impl_(std::make_unique<Impl>(p,std::move(r),std::move(o),std::move(context))){}
 Transmitter::~Transmitter()=default;
-std::size_t Transmitter::read(std::span<float> out){return impl_->read(out,impl_->pcm);}
-std::size_t Transmitter::read_analytic(std::span<std::complex<float>> out){return impl_->read(out,impl_->analytic);}
+std::size_t Transmitter::read(std::span<float> out){return impl_->read(out);}
+std::size_t Transmitter::read_analytic(std::span<std::complex<float>> out){return impl_->read(out);}
 bool Transmitter::finished()const{return impl_->done;}
 std::uint64_t Transmitter::samples_generated()const{return impl_->samples;}
-std::size_t Transmitter::workspace_bytes()const{return sizeof(Impl)+impl_->bits.capacity()+impl_->pcm.capacity()*sizeof(float)+impl_->analytic.capacity()*sizeof(std::complex<float>)+impl_->g.n*sizeof(C)+impl_->fft_plan.working_bytes();}
+std::size_t Transmitter::workspace_bytes()const {
+    return sizeof(Impl)+impl_->bits.capacity()+
+        (impl_->window.capacity()+impl_->next_block.capacity())*sizeof(Impl::Sample)+
+        (impl_->g.n+impl_->next_data_points.capacity())*sizeof(C)+impl_->fft_plan.working_bytes();
+}
 Receiver::Receiver(Profile p,IntervalSink s,SymbolObserver o,SymbolObserver i,
                    DiagnosticObserver d,WaveformSettings settings,bool track_channel)
     :impl_(std::make_unique<Impl>(p,std::move(s),std::move(o),std::move(i),std::move(d),std::move(settings),track_channel)){}

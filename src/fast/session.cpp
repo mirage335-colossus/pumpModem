@@ -75,7 +75,10 @@ void check_settings(const Settings& s) {
     if(s.key&&s.amateur_key)throw Error("Fast confidentiality keys and AMATEUR authentication keys are separate modes");
     if(s.key&&!s.key->has_private_confidentiality())
         throw Error("Fast file confidentiality requires a private non-AMATEUR keyfile");
-    if(s.expected_snr_db)validate_fast_expected_snr(s.profile,*s.expected_snr_db);
+    if(s.expected_snr_db) {
+        const auto assumptions=s.receiver_assumptions.value_or(s.simulation?channel_assumptions(*s.simulation):ChannelAssumptions{});
+        validate_fast_expected_snr(s.profile,*s.expected_snr_db,assumptions);
+    }
     if(s.profile.modulation==ModulationFamily::fsk)(void)fsk_audio_rate_floor(s.profile);
     if(s.simulation)(void)receiver_assumptions_for_effects(s.profile,*s.simulation,s.receiver_assumptions);
     else {
@@ -757,6 +760,8 @@ struct Session::Impl {
                 if(settings.simulation)throw Error("Choose live audio before starting a Fast cable test");
                 applied_effects=receiver_assumptions_for_effects(settings.profile,*cable,
                     settings.receiver_assumptions,ChannelPurpose::live_playback);
+                if(settings.expected_snr_db)
+                    validate_fast_expected_snr(settings.profile,*settings.expected_snr_db,*applied_effects);
                 if(text?text->empty():path.empty())throw Error("Choose nonempty Fast cable test text or a source file");
                 const auto max_audio=1200ULL;
                 const auto max_wall=1200.;

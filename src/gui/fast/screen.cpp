@@ -106,7 +106,7 @@ const std::vector<Control>& screen() {
         placed(Kind::label,Field::fast_status,Command::none,"",Slot::fast_status),
         [] {auto c=placed(Kind::choice,Field::fast_simulation,Command::none,"Mode",Slot::none);
             c.page=Page::fast_simulation;c.row=0;c.stretch=3;c.purpose=ControlPurpose::setup;
-            c.help="Live audio uses the selected audio device. Simulation uses the modeled receive link in software. Live loopback uses TX volume and the physical input, with the selected oscillator, spread and fading effects. It monitors live input between tests.";return c;}(),
+            c.help="Live audio sends the selected modem waveform for communications. Simulation applies the modeled channel in software. Live loopback applies the selected oscillator, spread and fading effects to playback and uses the physical input. It monitors live input between tests.";return c;}(),
         [] {auto c=placed(Kind::text,Field::fast_sim_tx_power,Command::none,"Transmit power (W)",Slot::none);
             c.page=Page::fast_simulation;c.row=1;c.stretch=1;c.purpose=ControlPurpose::planning;
             c.help="Simulation only. Average transmit power assumed in the modeled receive link budget.";return c;}(),

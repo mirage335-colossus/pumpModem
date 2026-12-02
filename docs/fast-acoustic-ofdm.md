@@ -14,8 +14,8 @@ protection, line coding, LDPC and outer Reed–Solomon codec. The profile binds 
 constellation, coding and training duration. Both peers use matching local
 waveform settings. Positive-frequency bins run from
 `ceil(low * N / 48000)` to `floor(high * N / 48000)`. Their negative-frequency
-conjugates produce real audio. DC, Nyquist and bins outside the band are zero.
-An active tile always lasts `N / 48000` seconds.
+conjugates produce real audio. The mapper sets DC, Nyquist and bins outside
+the band to zero. An active tile always lasts `N / 48000` seconds.
 
 A locally selected pilot comb uses effective stride
 `max(2, min(requested_stride, floor(active_bins / 258)))`. Alternate pilots
@@ -33,8 +33,13 @@ the subsequent DATA and reference context before the first source label.
 [Fast waveform and encryption](fast-mode.md#nonrepeating-waveform-and-outer-encryption).
 
 The transmitted PCM uses one scale with nominal RMS `amplitude / 4.5` for
-unit-mean constellation energy. Transient peaks can exceed that RMS, and TX
-headroom depends on the audio device. [Acoustic routing measurements](fast-acoustic-routing-diagnosis.md).
+unit-mean constellation energy. One symmetric, 193-tap Blackman-windowed sinc
+pulse shapes the addressed stream from the first opening tile through the
+terminal. The filter uses 100 Hz guards outside the lowest and highest active
+tones. The same pulse applies to the real and analytic output, including tile
+joins, with zero extension at the ends of the finite burst. Transient peaks can
+exceed the nominal RMS and audio headroom depends on the device. [Acoustic routing measurements](fast-acoustic-routing-diagnosis.md),
+[OFDM pulse-shaping analysis](https://doi.org/10.1186/s13638-024-02370-8).
 
 ## Receiver overlap and tracking
 
@@ -42,10 +47,11 @@ Correlation proposes an opening arrival. Distinct opening tiles fit relative
 sample-clock drift. A later tile is held out for verification. The proposed
 arrival may be a strong reflection, so the fit allows precursors within the
 local receive support. It estimates linear convolution on three known
-adjacent tiles. A nearly flat path can use a one-tap fit when that model
-explains the measured waveform. Other paths use a bounded dense frequency-
-domain least-squares fit. The configured sample-clock and spread envelope
-remains an admission bound.
+adjacent tiles. A nearly flat path compares a one-tap fit with the known
+transmit pulse. When the pulse fits better, the inverse is regularized at its
+stopband nulls before the overlap window is truncated. Other paths use the
+bounded frequency-domain least-squares fit. The configured sample-clock and
+spread envelope remains an admission bound.
 
 The receiver forms a regularized inverse from the fitted response and
 retains the center of each overlapped receive window. The spectrum reflects
@@ -86,6 +92,12 @@ margin. The oscillator and sampled-band checks also apply.
 | Bulk, stationary | 40 ms | 0 Hz | 32,768 | 1.46 Hz | 4,096 |
 | Short or bulk, moving | 2 ms | 0.5 Hz | 4,096 | 11.72 Hz | 256 |
 | Short or bulk, moving | 2 ms | 1 Hz | 2,048 | 23.44 Hz | 256 |
+| Short, moving, dense pilots | 3 ms | 1.5 Hz | 4,096 | 11.72 Hz | 512 |
+
+The last row uses the stride-2 pilot comb and interleaves eight LDPC
+codewords. Auto checks the two preceding moving configurations first. This
+denser pilot grid tracks a longer delayed path and deeper interleaving
+spreads the remaining errors over more codewords.
 
 Auto considers these geometries at 20 dB Expected SNR for short and 25 dB
 for bulk in the original 17.5 kHz acoustic reference band. A declared spread

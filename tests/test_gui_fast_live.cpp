@@ -182,6 +182,92 @@ struct LiveAudioLink {
     }
 };
 
+void communications_waveform() {
+    using F=ui::Field;using C=ui::Command;
+    const auto channel=fast::Channel::ssb;
+    constexpr auto modulation="4-31.25spacing_31.25rate-FSK";
+    auto profile=fast::profile(channel);
+    fast::apply_fsk_mode(profile,modulation);
+    const auto samples_per_symbol=static_cast<std::size_t>(profile.sample_rate/profile.symbol_rate);
+    constexpr std::size_t symbols=32;
+    const auto extent=(symbols+1)*samples_per_symbol;
+
+    const auto playback=[&](const char* mode) {
+        LiveAudioLink link;
+        {
+            std::lock_guard lock(fixture::mutex);
+            fixture::transmitted.clear();
+        }
+        fast_ui::Controller controller([] {return true;});
+        controller.select(F::fast_profile,"ssb");
+        controller.select(F::fast_simulation,mode);
+        controller.select(F::fast_sim_baseband_oscillator,"off");
+        controller.select(F::fast_sim_shift_oscillator,"off");
+        controller.edit(F::fast_sim_shift_hz,"0");
+        controller.edit(F::fast_sim_margin,"1");
+        controller.select(F::fast_sim_spread,"ft8-disturbed");
+        controller.select(F::fast_constellation,modulation);
+        controller.edit(F::fast_device,"fixture");
+        controller.edit(F::fast_text,"Declared spread waveform check");
+        controller.set_selected(true);
+        const auto wait=[&](auto predicate,const char* message) {
+            const auto deadline=std::chrono::steady_clock::now()+12s;
+            while(!predicate()) {
+                controller.poll();
+                if(std::chrono::steady_clock::now()>=deadline)
+                    throw Error(std::string(message)+". "+controller.field(F::fast_status).text);
+                std::this_thread::sleep_for(5ms);
+            }
+        };
+        wait([&] {return controller.enabled(C::fast_transmit);},"Fast spread waveform fixture cannot transmit");
+        check(controller.field(F::fast_constellation).selected==modulation&&
+              controller.field(F::fast_sim_spread).selected=="ft8-disturbed",
+              "Fast spread waveform fixture lost its modulation or HF Common declaration");
+        controller.activate(C::fast_transmit);
+        wait([&] {
+            std::lock_guard lock(fixture::mutex);
+            return fixture::transmitted.size()>=extent;
+        },"Fast spread waveform fixture did not reach device playback");
+        controller.close();
+        wait([&] {return controller.ready_to_close();},"Fast spread waveform fixture did not release audio");
+        std::lock_guard lock(fixture::mutex);
+        // The first symbol includes the intentional burst-on ramp.
+        return std::vector<float>(fixture::transmitted.begin()+static_cast<std::ptrdiff_t>(samples_per_symbol),
+                                  fixture::transmitted.begin()+static_cast<std::ptrdiff_t>(extent));
+    };
+
+    const auto clean=playback("live");
+    const auto faded=playback("loopback");
+    const double nominal_power=profile.amplitude*profile.amplitude/2.;
+    const auto legal_symbols=[&](const std::vector<float>& samples) {
+        std::size_t count=0;
+        for(std::size_t first=0;first<samples.size();first+=samples_per_symbol) {
+            double power=0.;
+            for(std::size_t i=0;i<samples_per_symbol;++i)power+=samples[first+i]*samples[first+i];
+            if(std::abs(power/samples_per_symbol-nominal_power)>.02*nominal_power)continue;
+            for(unsigned tone=0;tone<profile.fsk_tones;++tone) {
+                const auto frequency=fast::occupied_lower_hz(profile)+tone*profile.fsk_spacing_hz;
+                const auto angle=2.*std::numbers::pi*frequency/profile.sample_rate;
+                double real=0.,imag=0.;
+                for(std::size_t i=0;i<samples_per_symbol;++i) {
+                    real+=samples[first+i]*std::cos(i*angle);
+                    imag+=samples[first+i]*std::sin(i*angle);
+                }
+                if(2.*(real*real+imag*imag)/samples_per_symbol >= .999*power) {
+                    ++count;
+                    break;
+                }
+            }
+        }
+        return count;
+    };
+    const auto clean_count=legal_symbols(clean);
+    if(clean_count!=symbols)
+        throw Error("Communications playback recognized "+std::to_string(clean_count)+
+                    " of "+std::to_string(symbols)+" legal constant-power FSK symbols");
+    check(legal_symbols(faded)<symbols,"Explicit Live loopback failed to apply its selected fading");
+}
+
 void configure_live_peer(fast::Session& peer,fast::Channel channel,
         const std::optional<fast::AmateurKey>& signing_key={}) {
     fast::Settings settings;
@@ -1090,9 +1176,10 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--incomplete-history") {incomplete_history_reason();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--keygen-staging") {generated_key_preserves_capture();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--loopback") {application_loopback();return 0;}
+        if(argc==2&&std::string_view(argv[1])=="--communications-waveform") {communications_waveform();return 0;}
         check(argc==1,"Unknown Fast GUI live test selector");
         audio_reconfiguration();deselect_during_fsk_preflight_stops_monitor();continuous_console();completion_between_polls();
-        incomplete_history_reason();
+        incomplete_history_reason();communications_waveform();
         // Exercise the ordinary controller/session path for cable and both
         // separate acoustic profiles, including their startup, coding cycle
         // and physical-end geometry.

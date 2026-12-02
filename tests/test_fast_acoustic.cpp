@@ -1,7 +1,9 @@
+#include "fast_ofdm_test_pulse.hpp"
 #include "fast_test_key.hpp"
 #include "resource_test_margin.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/codec.hpp"
+#include "../src/fast/sync_keystream.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -27,14 +29,14 @@ Profile config() {
     p.constellation=16;p.code_rate=CodeRate::three_quarters;p.interleave_depth=1;p.amplitude=.2;
     return p;
 }
-void fft(std::vector<std::complex<double>>& values) {
+void inverse_fft(std::vector<std::complex<double>>& values) {
     const auto n=values.size();
     for(std::size_t i=1,j=0;i<n;++i) {
         auto bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;
         if(i<j)std::swap(values[i],values[j]);
     }
     for(std::size_t length=2;length<=n;length*=2) {
-        const auto step=std::polar(1.,-2*std::numbers::pi/length);
+        const auto step=std::polar(1.,2*std::numbers::pi/length);
         for(std::size_t start=0;start<n;start+=length) {
             auto rotation=std::complex<double>{1,0};
             for(std::size_t j=0;j<length/2;++j) {
@@ -43,6 +45,7 @@ void fft(std::vector<std::complex<double>>& values) {
             }
         }
     }
+    for(auto& value:values)value/=static_cast<double>(n);
 }
 std::complex<double> qam(unsigned order,unsigned label) {
     const auto axis=static_cast<unsigned>(std::countr_zero(order)/2);
@@ -57,23 +60,33 @@ void training_is_in_constellation(unsigned order) {
     const auto n=p.ofdm_fft_size;
     std::vector<float> block(n);
     std::size_t intervals=0;
+    const WaveformSettings settings{std::nullopt,fixture_epoch,{},fixture_nonce};
     Transmitter tx(p,[&](std::span<std::uint8_t> bits) {
         if(intervals++>=cycle_intervals(p))return false;
         std::fill(bits.begin(),bits.end(),0);return true;
-    },{},{std::nullopt,fixture_epoch,{},fixture_nonce});
+    },{},settings);
     require(tx.read(block)==n,"OFDM training block was incomplete");
-    std::vector<std::complex<double>> spectrum(n);
-    for(std::size_t i=0;i<n;++i)spectrum[i]=block[i];
-    fft(spectrum);
     const auto first=static_cast<std::size_t>(std::ceil(p.ofdm_low_hz*n/p.sample_rate));
     const auto last=static_cast<std::size_t>(std::floor(p.ofdm_high_hz*n/p.sample_rate));
     const auto scale=p.amplitude*n/(4.5*std::sqrt(2.*(last-first+1)));
-    for(auto bin=first;bin<=last;++bin) {
-        const auto observed=spectrum[bin]/scale;
-        double nearest=std::numeric_limits<double>::infinity();
-        for(unsigned label=0;label<order;++label)nearest=std::min(nearest,std::abs(observed-qam(order,label)));
-        require(nearest<1e-5,"OFDM training or marker bin is outside the configured DATA constellation");
+    const auto context=fast::detail::transmit_waveform(p,settings);
+    const auto width=std::countr_zero(order);
+    std::vector<double> raw(2*n);
+    for(std::size_t tile=0;tile<2;++tile) {
+        std::vector<std::complex<double>> spectrum(n);
+        for(auto bin=first;bin<=last;++bin) {
+            spectrum[bin]=qam(order,context.label(fast::detail::WaveformDomain::opening,tile,bin,width));
+            spectrum[n-bin]=std::conj(spectrum[bin]);
+        }
+        inverse_fft(spectrum);
+        for(std::size_t i=0;i<n;++i)raw[tile*n+i]=spectrum[i].real()*scale;
     }
+    const auto pulse=fast_test::ofdm_reference_pulse(p.sample_rate,
+        static_cast<double>(first)*p.sample_rate/n,static_cast<double>(last)*p.sample_rate/n);
+    const std::span<const double> raw_samples(raw);
+    for(std::size_t i=0;i<n;++i)
+        require(std::abs(block[i]-fast_test::ofdm_reference_sample(raw_samples,i,pulse).real())<2e-6,
+            "OFDM training does not use the configured pulse-shaped DATA constellation");
 }
 std::vector<float> transmit(Profile p,const std::vector<Bytes>& bits,const std::optional<Crypto>& key={}) {
     std::size_t index=0,calls=0;Transmitter tx(p,[&](std::span<std::uint8_t> out){

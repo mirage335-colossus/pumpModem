@@ -271,8 +271,10 @@ for 16-QAM. The half-rate 16,200-bit profile uses a 1,500 Hz carrier,
 0.10 RRC rolloff, and a 16-symbol pilot word after every 16 DATA symbols.
 The relative audio clock bound is 100 ppm nominal with zero separate RF
 offset. The 175-symbol/s admission is limited to the Common geometry after
-clock scaling. The other tracked SSB rates use the margin-adjusted limits
-2.01 ms, 1.01 Hz, `DR ≤ 0.26` and `B/R ≤ 0.0081`.
+clock scaling. The 125-symbol/s 4-QAM geometry supports up to 3 ms of
+differential delay and 1.5 Hz of Doppler width after margin. Other tracked
+SSB rates use margin-adjusted limits of 2.01 ms, 1.01 Hz, `DR ≤ 0.26`, and
+`B/R ≤ 0.0081`.
 In the 2.4 kHz reference band the SNR floors are 20 dB for QPSK and 26 dB
 for 16-QAM. With the earlier 256-symbol-marker waveform, the expected sustained
 public payload rate moved from
@@ -293,8 +295,8 @@ single-carrier geometry. **Auto** can choose acoustic OFDM when the declaration
 fits one of its bounded geometries at the selected Expected SNR.
 [Native acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 
-Acoustic OFDM Auto chooses FFT spacing and receive memory from the declared
-Doppler and delay after margin. It keeps Expected SNR in the original band.
+Acoustic OFDM Auto chooses FFT spacing, pilot density and receive memory from
+the declared Doppler and delay after margin. It keeps Expected SNR in the original band.
 When the declaration or selected SNR falls outside these OFDM configurations,
 Auto checks the other applicable receivers. Live selective AM remains unsupported.
 [Adaptive OFDM geometries](fast-acoustic-ofdm.md#timing-selected-by-declared-spread).

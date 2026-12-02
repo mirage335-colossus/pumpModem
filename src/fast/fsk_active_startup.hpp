@@ -10,6 +10,7 @@ struct StartupToneLimits {
     long double sample_resolution;
     long double converter_half_support_seconds;
     bool moving_path{};
+    bool quadratic_terminal_envelope{};
 };
 
 // Return the independently calibrated noise amplitude after a separate

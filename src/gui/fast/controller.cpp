@@ -356,7 +356,7 @@ struct Controller::Impl {
             try {
                 if(!settings.receiver_assumptions)throw Error("Incomplete receiver declaration");
                 const auto& preset=resolved_preset(channel,snr);
-                fast::validate_fast_expected_snr(preset.profile,snr);
+                fast::validate_fast_expected_snr(preset.profile,snr,*settings.receiver_assumptions);
                 fast::validate_receiver_assumptions(preset.profile,*settings.receiver_assumptions);
                 options.push_back({id,label+reference});
             } catch(const std::exception& error) {
@@ -390,9 +390,10 @@ struct Controller::Impl {
         candidate.extended_training=f(F::fast_sim_selective).selected!="off"||
             fast::requires_extended_training(settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
         fast::validate(candidate);
-        if(expected_snr)fast::validate_fast_expected_snr(candidate,*expected_snr);
+        const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
+        if(expected_snr)fast::validate_fast_expected_snr(candidate,*expected_snr,assumptions);
         if(check_assumptions)
-            fast::validate_receiver_assumptions(candidate,settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
+            fast::validate_receiver_assumptions(candidate,assumptions);
         if(fsk)f(F::fast_frame_marker).selected="short";
         settings.profile=std::move(candidate);
     }
@@ -633,10 +634,10 @@ struct Controller::Impl {
     }
     fast::Settings effective_settings(bool include_simulation) const {
         if(!receiver_ready())throw Error(declaration_error.empty()?"Select receiver channel assumptions":declaration_error);
+        const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
         if(settings.expected_snr_db)
-            fast::validate_fast_expected_snr(settings.profile,*settings.expected_snr_db);
-        fast::validate_receiver_assumptions(settings.profile,
-            settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
+            fast::validate_fast_expected_snr(settings.profile,*settings.expected_snr_db,assumptions);
+        fast::validate_receiver_assumptions(settings.profile,assumptions);
         auto effective=settings;effective.device=f(F::fast_device).selected;effective.shellcode_mode=shellcode_mode;
         effective.simulation=include_simulation?std::optional<fast::SimulationSettings>(simulation_settings):std::nullopt;
         if(effective.simulation&&!simulation_validation_error.empty())throw Error(simulation_validation_error);
@@ -796,7 +797,7 @@ struct Controller::Impl {
             if(declaration_error.empty()) {
                 try {
                     if(settings.expected_snr_db)
-                        fast::validate_fast_expected_snr(settings.profile,*settings.expected_snr_db);
+                        fast::validate_fast_expected_snr(settings.profile,*settings.expected_snr_db,*settings.receiver_assumptions);
                     fast::validate_receiver_assumptions(settings.profile,*settings.receiver_assumptions);
                 } catch(const std::exception& e) {
                     declaration_error=e.what();

@@ -963,13 +963,27 @@ one-sided exact 95% lower success bound is 90.19% for each geometry under
 this model. End-to-end goodput was about 2.16 kbit/s for the 61,568-byte short
 tests and 10.71 kbit/s for the 310,355-byte bulk tests.
 
-A trial at 3 ms and 1.5 Hz
-using 2,048-sample blocks with 512 samples of receive memory passed several
-four-ray cases and missed the opening on the tested two-ray cases. Auto keeps
-that joint spread outside OFDM admission. The spread configuration retains
-the specified 40 seconds before DATA and uses the final addressed opening
-tiles for acquisition. One of three short moving-path probes with an
-experimental three-second opening missed acquisition.
+At 3 ms and 1.5 Hz, the earlier 2,048-sample block with 512 samples of receive
+memory passed some four-ray trials and missed the opening on the tested
+two-ray trials. Increasing the FFT to 4,096 samples and doubling the pilot
+density improved short acquisition. With depth-2 interleaving, a long trial
+at 4 ms and 1.5 Hz still acquired and then failed 45 of 712 LDPC frames.
+The matched depth-8 trial recovered the file with zero failed frames. The
+spread configuration retains the specified 40 seconds before DATA and uses
+the final addressed opening tiles for acquisition. One of three short
+moving-path probes with an experimental three-second opening missed acquisition.
+
+With the pulse-shaped waveform, Short at 3 ms and 1.5 Hz recovered 28 of 29
+authenticated 63-byte trials at 20 dB. Each cohort used independently seeded
+two-ray and four-ray Gaussian channels as above. The unsuccessful trial missed
+the opening. The one-sided exact 95% lower success bound is 84.66%. Two
+120,000-byte two-ray holdouts recovered every byte after about 193 seconds of
+DATA with zero failed LDPC frames and about 4.01 kbit/s end-to-end goodput. A
+missing-terminal control withheld output. At 4 ms and 1.5 Hz, Short recovered
+23 of 29 and Bulk recovered 26 of 29. At 4 ms and 1 Hz, Short recovered 26 of
+29 and Bulk recovered three of four multi-minute holdouts. The larger spreads
+remain outside the supported OFDM geometry. A longer pilot interpolation and
+deeper interleaving also missed acquisition at some of those limits.
 
 In one physical speaker/microphone capture at the short profile's 12 ms
 stationary declaration, the receiver verified the terminal with zero sign
@@ -990,6 +1004,75 @@ The controlled path counts omit the richer time-varying response found in
 physical rooms. Measured acoustic trajectories show why testing a declared
 Doppler bound on hardware requires controlled motion and response measurements.
 [Damiano et al., measured room responses along a moving trajectory](https://doi.org/10.1186/s13636-026-00449-2).
+
+## Fast higher-spread radio receivers
+
+Tracked SSB 4-QAM at 125 symbols/s recovered six of six independent
+authenticated multi-minute transfers at 3 ms and 1.5 Hz, 20 dB Expected SNR
+in 2.4 kHz. Three equal-power two-ray trials used 2,500 bytes, and three
+independent four-ray trials used 1,600 bytes with the powers and lag fractions
+listed above. Each completed after at least six seconds of measured quiet,
+with zero erased intervals or failed LDPC frames. This is a bounded sample of
+modeled channels. Auto prefers this geometry to the binary radio fallback.
+
+HF Moderate at 6 ms and 10 Hz permits 50–83.33 symbols/s per QAM carrier.
+Native 80-symbol/s SSB 4-QAM trials at 20 and 30 dB missed acquisition with
+both the ordinary 16-DATA gap and a four-DATA gap between pilot groups. Matched
+clean and HF Common controls acquired. The Moderate candidate with denser
+pilots found a coarse proposal at 20 dB and failed both held-out checks.
+The current opening estimator fits a complex gain over a window much longer
+than the channel's coherence time at this spread. A more general coherent
+receiver would need distributed pilot evidence and a time-varying delay
+estimate. [Pilot-assisted tracking](https://www2.ensc.sfu.ca/~whitmore/courses/ensc803/materials/Cavers_1991.pdf),
+[Delay–Doppler equalization study](https://arxiv.org/abs/2403.16453).
+
+At HF Moderate, wide-spread binary FSK at 31.25 symbols/s and 62.5 Hz tone
+spacing recovered all 29 independently seeded authenticated radio trials
+(15 SSB, 14 FM) at 20 dB in 2.4 kHz. The trial duration was about 459 seconds
+including seven seconds of offered quiet. The one-sided exact 95% lower
+success bound is 90.19% for this two-ray radio mixture. Eight additional
+radio trials at 26 and 32 dB passed. The old affine terminal fit missed two
+upper-SNR terminals. A quadratic fit over the existing 24 ms analysis window
+reduced the idealized B=10 Hz curvature leakage by 18× while retaining about
+78% of the energy projected from an opposing 62.5 Hz tone. Exact controls
+withheld delivery for an omitted terminal, an opposing tone in the terminal,
+or separately injected legal activity in the quiet window. Hardware and more
+general propagation remain outside these results. [ITU-R F.1487 channel model](https://www.itu.int/rec/R-REC-F.1487-0-200005-I).
+
+At nominal HF Worst, a scoped binary trial at 7 ms and 30 Hz recovered DATA
+and withheld delivery because terminal verification failed. A four-tone
+trial missed the protected nonce. At twice that Doppler width the fixed
+31.25-symbol/s rate is outside the specified limit.
+
+## Fast transmitted preamble and spectrum
+
+At HF Common, the Short profile's native preamble energy more than 250 Hz
+outside the configured OFDM band fell from 0.04884% to 0.000469% of total
+power (20.17 dB), and Bulk fell from 0.03456% to 0.000289% (20.77 dB). The
+comparison used identical addressed symbols and unaligned Hann analysis
+windows. DATA showed similar reductions and active RMS changed by less than
+0.07 dB. Native waveform tests rebuild every phase from the addressed legal
+symbols and the same specified pulse. They also check the exact emitted
+length, real/analytic agreement and the separate physical quiet requirement.
+
+In the noiseless 32,768-sample OFDM terminal control, the initial shaped
+waveform failed the held-out opening when the receiver modeled it as a flat
+one-tap signal. A matched pulse reduced the training residual from 1.35% to
+0.93% and recovered the original terminal controls with the same verification
+thresholds. The matched inverse initially amplified stopband nulls in the
+2,048-sample short control. A floor scaled to the fitted response reduced
+that ringing and recovered all 20,480 raw bits exactly. The floor applies to
+equalization, while noise measurement and completion scoring use the received
+samples.
+
+The shared GUI audio fixture checked a declared HF Common 4-FSK opening in
+both Communications and Live loopback. After the startup taper, 32 full
+symbols in Communications matched the configured legal tones and nominal
+power. The explicit Live loopback independently applied the selected fading.
+The repaired shaped waveform also recovered an exact authenticated 43-byte
+file through physical speakers and microphone in about 49 seconds. The Short
+profile was set to 20 dB Expected SNR and a 12 ms stationary declaration, and
+the audio path used the room's natural response.
 
 ## Fast ciphertext waveform and interruption recovery
 

@@ -19,6 +19,8 @@ bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
     if(p.channel==Channel::ssb) {
         if(p.constellation==4&&p.symbol_rate==175.)
             return delay<=.002*(1.+100.*.5e-6)&&doppler<=1./(1.-100.*.5e-6);
+        if(p.constellation==4&&p.symbol_rate==125.)
+            return delay<=.003*(1.+100.*.5e-6)&&doppler<=1.5/(1.-100.*.5e-6);
         return delay<=.00201&&doppler<=1.01&&p.symbol_rate*delay<=.26&&doppler<=.0081*p.symbol_rate;
     }
     return delay<=.001*(1.+100.*.5e-6)&&doppler<=.5/(1.-100.*.5e-6);
@@ -32,10 +34,13 @@ double ofdm_spread_delay_limit_ms(const Profile& p,double doppler_hz) {
     }
     const bool short_profile=p.channel==Channel::acoustic_short;
     if((p.channel!=Channel::acoustic&&!short_profile)||p.constellation!=4||
-       p.interleave_depth!=2||p.ofdm_pilot_stride!=4||
        p.ofdm_low_hz!=500.||p.ofdm_high_hz!=(short_profile?14000.:18000.)||
        p.ldpc_frame_bits!=(short_profile?1944U:64800U)||
        p.ofdm_training_blocks!=(short_profile?6U:16U))return 0.;
+    if(short_profile&&p.extended_training&&doppler_hz>0.&&doppler_hz<=1.5&&
+       p.ofdm_fft_size==4096&&p.ofdm_receiver_memory_samples==512&&p.interleave_depth==8&&
+       p.ofdm_pilot_stride==2&&p.code_rate==CodeRate::half)return 3.;
+    if(p.interleave_depth!=2||p.ofdm_pilot_stride!=4)return 0.;
     if(!short_profile&&doppler_hz==0.&&p.ofdm_fft_size==8192&&p.ofdm_receiver_memory_samples==2048&&
        p.code_rate==CodeRate::two_thirds)
         return 12.;

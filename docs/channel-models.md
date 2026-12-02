@@ -63,16 +63,34 @@ semantics. Shorter blocks and per-block channel fitting cover the bounded
 moving acoustic configurations. Individual propagation trials do not establish
 receiver performance for arbitrary power-delay profiles.
 [Adaptive acoustic OFDM](fast-acoustic-ofdm.md#timing-selected-by-declared-spread).
+
+For a QAM carrier with symbol rate `R`, the specification requires
+`5B ≤ R ≤ 1/(2D)` after the spread margin, with `D` in seconds. A margin
+applied to both spread dimensions multiplies `DB` by its square. HF Moderate
+at 6 ms and 10 Hz requires 50–83.33 symbols/s per carrier. This translates to
+576–960 samples per OFDM block at 48 kHz. The implemented FFT sizes and
+single-block nonce allocation cannot serve that case. At 2× HF Moderate, or
+even 1× HF Worst (7 ms and 30 Hz), the QAM interval is empty. Fixed FSK also
+requires a Doppler width at most 31.25 Hz. HF Worst at 2× exceeds that rate
+even with the wider-spaced two-tone alphabet. [ITU-R F.1487 HF channel examples](https://www.itu.int/rec/R-REC-F.1487-0-200005-I).
+
+In Live audio, the spread declaration selects the waveform and receiver
+limits. The transmitter sends the resulting modem audio through the device.
+Explicit Live loopback plays the signal with the selected synthetic
+impairments, while Simulation applies them in software.
+
 The shared
 finite-window calculation and native FSK detector implement configuration
 admission. The active catalog is `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`: both run at 31.25 symbols/s, with 31.25 Hz
 and 62.5 Hz tone spacing, respectively. The waveform holds constant analytic
 power through active training, DATA and adjacent tone changes. All FSK profiles
-verify a legal-tone terminal followed by scored quiet. SSB, FM and either
-speaker/microphone profile with nonzero Doppler use per-symbol tone apertures
-within 2 ms differential delay and 1 Hz diffuse Doppler after margin. The tone
-plots show the observed tone centers. Acoustic Auto checks supported OFDM,
+verify a legal-tone terminal followed by scored quiet. Four-tone radio FSK and
+either moving speaker/microphone FSK profile use up to 2 ms differential delay
+and 1 Hz diffuse Doppler after margin. For SSB and FM, binary FSK can use a
+quadratic terminal fit at up to 6 ms and 10 Hz. Auto considers that radio
+fallback from 20 dB Expected SNR in 2.4 kHz after checking the available QAM
+receivers. The tone plots show the observed tone centers. Acoustic Auto checks supported OFDM,
 then tracked QAM, ordinary four-tone FSK and two-tone FSK. It
 can choose only a candidate passing spread, finite-window, bounded-work and
 known-signal checks; otherwise it rejects the configuration.

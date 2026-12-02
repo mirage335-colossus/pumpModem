@@ -1,4 +1,5 @@
 #include "fast_test_key.hpp"
+#include "fast_ofdm_test_pulse.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
@@ -324,15 +325,16 @@ void prefix_free_ciphertext_tiles() {
     std::size_t distinct_domains=0;
     std::vector<std::size_t> data_bins;
     for(std::size_t k=first;k<=last;++k)if((k-first)%stride!=0)data_bins.push_back(k);
-    for(const auto ordinal:{std::size_t{0},std::size_t{1},preamble-1,preamble,pcm.size()/n-1}) {
+    std::vector<double> expected_raw(pcm.size());
+    for(std::size_t ordinal=0;ordinal<pcm.size()/n;++ordinal) {
         std::vector<std::complex<double>> tones(n);
-        for(std::size_t i=0;i<n;++i)tones[i]=pcm[ordinal*n+i];
-        fft(tones,false);
-        std::size_t used_data_bits=0;
+        const bool terminal=ordinal==pcm.size()/n-1;
+        std::size_t used_data_bits=ordinal<preamble?0:(ordinal-preamble)*data_bins.size()*4;
         for(std::size_t k=first;k<=last;++k) {
             auto domain=detail::WaveformDomain::opening;
             unsigned source=0;
-            if(ordinal==preamble-1) {
+            if(terminal)domain=detail::WaveformDomain::terminal;
+            else if(ordinal==preamble-1) {
                 if((k-first)%stride==0)domain=detail::WaveformDomain::timing;
                 else {
                     domain=detail::WaveformDomain::fill;
@@ -343,7 +345,7 @@ void prefix_free_ciphertext_tiles() {
                         break;
                     }
                 }
-            } else if(ordinal==preamble) {
+            } else if(ordinal>=preamble) {
                 if((k-first)%stride==0)domain=detail::WaveformDomain::timing;
                 else {
                     domain=used_data_bits<intervals*physical_interval_bits?detail::WaveformDomain::data:
@@ -351,15 +353,22 @@ void prefix_free_ciphertext_tiles() {
                     used_data_bits+=4;
                 }
             }
-            if(ordinal==pcm.size()/n-1)domain=detail::WaveformDomain::terminal;
             const auto& selected=ordinal<preamble?context:data_context;
             const auto expected=source^selected.label(domain,ordinal,k,4);
-            require(std::abs(tones[k]/scale-constellation[expected])<1e-5,
-                "OFDM tile contains an unmasked, copied or invalid physical label");
+            tones[k]=constellation[expected];
+            tones[n-k]=std::conj(tones[k]);
             if(ordinal<2)opening_labels[expected]=true;
             if(domain==detail::WaveformDomain::data)distinct_domains+=expected!=0;
         }
+        fft(tones,true);
+        for(std::size_t i=0;i<n;++i)expected_raw[ordinal*n+i]=tones[i].real()*scale;
     }
+    const auto pulse=fast_test::ofdm_reference_pulse(p.sample_rate,
+        static_cast<double>(first)*p.sample_rate/n,static_cast<double>(last)*p.sample_rate/n);
+    const std::span<const double> raw(expected_raw);
+    for(std::ptrdiff_t i=0;i<static_cast<std::ptrdiff_t>(pcm.size());++i)
+        require(std::abs(pcm[i]-fast_test::ofdm_reference_sample(raw,i,pulse).real())<2e-6,
+            "OFDM audio differs from the expected pulse-shaped 16-QAM ciphertext lattice");
     require(std::ranges::all_of(opening_labels,[](bool seen){return seen;})&&distinct_domains>0&&
         !std::equal(pcm.begin(),pcm.begin()+n,pcm.begin()+n),
         "OFDM opening or zero DATA did not use full fresh ciphertext labels");
@@ -686,6 +695,25 @@ void uncoupled_noise_does_not_enlarge_quiet_limits() {
     terminal_completion_contract(p,reference_noise_sigma(p,25.),0,.35,7);
 }
 
+template<class Sample>
+void splice_ofdm_continuation(const std::vector<Sample>& ended,std::vector<Sample>& continued,std::size_t block) {
+    constexpr auto radius=fast_test::ofdm_reference_radius;
+    require(ended.size()>=block+radius&&continued.size()>=ended.size()+6*block,
+        "OFDM continuation fixture lacks samples around the early terminal");
+    const auto early_terminal=ended.size()-block;
+    const auto first_modified=early_terminal-radius;
+    require(std::equal(ended.begin(),ended.begin()+static_cast<std::ptrdiff_t>(first_modified),continued.begin()),
+        "OFDM continuation fixture changed the nonce or addressed samples before the early terminal");
+    // Preserve the exact terminal from the ended burst, including the last
+    // samples of the preceding tile whose pulse depends on that terminal.
+    std::copy(ended.begin()+static_cast<std::ptrdiff_t>(first_modified),ended.end(),
+        continued.begin()+static_cast<std::ptrdiff_t>(first_modified));
+    std::fill(continued.begin()+static_cast<std::ptrdiff_t>(ended.size()),
+        continued.begin()+static_cast<std::ptrdiff_t>(early_terminal+6*block),Sample{});
+    // Omit the real closing marker and its influence on the preceding tile.
+    continued.resize(continued.size()-block-radius);
+}
+
 void valid_continuation_revokes_old_terminal() {
     const auto p=resolve_snr_preset(Channel::acoustic_short,22.).profile;
     const auto make_signal=[&](std::size_t cycles) {
@@ -705,16 +733,12 @@ void valid_continuation_revokes_old_terminal() {
     const auto block=p.ofdm_fft_size;
     const auto ended=make_signal(1);
     auto continued=make_signal(8);
-    const auto early_terminal=ended.size()-block;
-    require(std::equal(ended.begin(),ended.begin()+static_cast<std::ptrdiff_t>(early_terminal),continued.begin()),
-        "ordinary continuation fixture is not under the same nonce and opening schedule");
-    // Replace the first cycle boundary by a genuine terminal from the same
-    // paired transmitter. The later DATA still has the actual on-calendar
-    // physical addresses. Withhold the real final terminal.
-    std::copy(ended.end()-block,ended.end(),continued.begin()+static_cast<std::ptrdiff_t>(early_terminal));
-    std::fill(continued.begin()+static_cast<std::ptrdiff_t>(early_terminal+block),
-        continued.begin()+static_cast<std::ptrdiff_t>(early_terminal+6*block),0.F);
-    continued.resize(continued.size()-block);
+    splice_ofdm_continuation(ended,continued,block);
+    Receiver control(p,[](std::span<const float>){},{},{},{},ReceiverInputModel::unknown,fixed_waveform);
+    control.push(ended);
+    control.push(std::vector<float>(end_silence_samples(p)));
+    require(control.progress().acquired&&control.progress().physical_complete,
+        "ordinary continuation fixture spliced an unusable terminal");
     continued.resize(continued.size()+13*p.sample_rate);
     std::size_t delivered=0;
     Receiver rx(p,[&](std::span<const float>){++delivered;},{},{},{},ReceiverInputModel::unknown,fixed_waveform);
@@ -732,6 +756,8 @@ struct SpreadCase {
     unsigned fft_size;
     unsigned memory_samples;
     CodeRate rate;
+    unsigned interleave_depth=2;
+    unsigned pilot_stride=4;
 };
 
 constexpr SpreadCase short_stationary{Channel::acoustic_short,20.,4.,0.,2048,512,CodeRate::half};
@@ -739,6 +765,7 @@ constexpr SpreadCase bulk_stationary{Channel::acoustic,25.,12.,0.,8192,2048,Code
 constexpr SpreadCase slow_moving{Channel::acoustic_short,20.,1.,.5,4096,256,CodeRate::half};
 constexpr SpreadCase faster_moving{Channel::acoustic_short,20.,2.,1.,2048,256,CodeRate::half};
 constexpr SpreadCase bulk_moving{Channel::acoustic,25.,2.,1.,2048,256,CodeRate::half};
+constexpr SpreadCase short_wider_moving{Channel::acoustic_short,20.,3.,1.5,4096,512,CodeRate::half,8,2};
 
 SimulationSettings spread_effects(const SpreadCase& link,unsigned seed) {
     SimulationSettings effects;
@@ -757,7 +784,8 @@ SimulationSettings spread_effects(const SpreadCase& link,unsigned seed) {
 Profile resolved_spread_profile(const SpreadCase& link,const ChannelAssumptions& declaration) {
     const auto p=resolve_snr_preset(link.channel,link.expected_snr,declaration).profile;
     require(p.channel==link.channel&&p.acoustic_ofdm&&p.extended_training&&p.constellation==4&&
-        p.code_rate==link.rate&&p.interleave_depth==2&&p.ofdm_fft_size==link.fft_size&&
+        p.code_rate==link.rate&&p.interleave_depth==link.interleave_depth&&p.ofdm_pilot_stride==link.pilot_stride&&
+        p.ofdm_fft_size==link.fft_size&&
         p.ofdm_receiver_memory_samples==link.memory_samples,
         "declared spread did not use its qualified OFDM profile");
     return p;
@@ -853,15 +881,7 @@ void spread_continuation_revokes_old_terminal() {
     const auto block=p.ofdm_fft_size;
     const auto ended=make_signal(1);
     auto continued=make_signal(8);
-    require(ended.size()>=block&&continued.size()>=ended.size()+6*block,
-        "spread continuation fixture lacks source blocks around the early terminal");
-    const auto early_terminal=ended.size()-block;
-    require(std::equal(ended.begin(),ended.begin()+static_cast<std::ptrdiff_t>(early_terminal),continued.begin()),
-        "spread continuation fixture changed the nonce or opening schedule");
-    std::copy(ended.end()-block,ended.end(),continued.begin()+static_cast<std::ptrdiff_t>(early_terminal));
-    std::fill(continued.begin()+static_cast<std::ptrdiff_t>(early_terminal+block),
-        continued.begin()+static_cast<std::ptrdiff_t>(early_terminal+6*block),std::complex<float>{});
-    continued.resize(continued.size()-block);
+    splice_ofdm_continuation(ended,continued,block);
     const auto check=[&](std::span<const std::complex<float>> signal,bool expect_complete) {
         std::size_t position=0;
         SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> out) {
@@ -930,7 +950,9 @@ int main(int argc,char** argv) {try {
     run("declared_stationary_bulk",[]{spread_message(bulk_stationary,82763,8192);});
     run("declared_moving_short",[]{spread_message(slow_moving,1781,63);spread_message(faster_moving,82763,63);});
     run("declared_moving_bulk",[]{spread_message(bulk_moving,417,8192);});
+    run("declared_wider_moving_short",[]{spread_message(short_wider_moving,417,63);});
     run("declared_spread_missing_terminal",[]{spread_message(slow_moving,417,63,true);});
+    run("declared_wider_spread_missing_terminal",[]{spread_message(short_wider_moving,417,63,true);});
     run("declared_spread_continuation",spread_continuation_revokes_old_terminal);
     run("wire_terminal_completion_contract",[]{preset_terminal_contract(Channel::wire,36);});
     run("fm3_terminal_completion_contract",[]{preset_terminal_contract(Channel::fm,3);});

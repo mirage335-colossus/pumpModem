@@ -38,6 +38,7 @@ Fast Modem needs some new rules.
   - FSK rate must be no higher than 31.25Hz .
   - FSK rate must be slower than the expected delay spread.
   - FSK tone spacing must be greater than the expected doppler spread in Hz.
+  - QAM should be preferred for higher bitrate throughput if within these rules and is shown better by testing.
 
 - OFDM, if used, must have carrier spacing more than expected doppler spread, and OFDM subcarrier constellations must follow the symbol rate and constellation rules.
 

@@ -1,6 +1,7 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/stream_codec.hpp"
+#include "fast_ofdm_test_pulse.hpp"
 #include "fast_test_key.hpp"
 #include "../src/fast/fsk_schedule.hpp"
 #include "../src/fast/line_code.hpp"
@@ -14,6 +15,7 @@
 #include <complex>
 #include <cstdint>
 #include <iostream>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -184,18 +186,40 @@ void single_carrier_mapping() {
     }
 }
 
+double out_of_band_fraction(std::span<const std::complex<float>> signal,double rate,double low,double high) {
+    constexpr std::size_t n=16384;
+    std::vector<Scalar> bins(n);
+    fft::DoublePlan plan(n);
+    double outside=0.,total=0.;
+    // An unaligned window includes joins between independently addressed tiles.
+    for(std::size_t start=197;start<48000;start+=4093) {
+        for(std::size_t i=0;i<n;++i) {
+            const auto taper=.5-.5*std::cos(2*std::numbers::pi*i/n);
+            bins[i]=taper*signal[start+i].real();
+        }
+        fft::fft(bins,false,plan);
+        for(std::size_t k=0;k<=n/2;++k) {
+            const auto power=std::norm(bins[k]);
+            total+=power;
+            const auto frequency=k*rate/n;
+            if(frequency<low-250.||frequency>high+250.)outside+=power;
+        }
+    }
+    return outside/total;
+}
+
 std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const WaveformSettings& settings,
                               std::size_t intervals) {
-    std::size_t supplied=0;
     const auto opening_context=detail::transmit_waveform(p,settings);
     const auto context=opening_context.with_nonce(*settings.nonce);
     const auto nonce_bits=detail::encode_waveform_nonce(*settings.nonce);
-    Transmitter tx(p,[&](std::span<std::uint8_t> out) {
+    const auto reader=[&bits,intervals,supplied=std::size_t{}](std::span<std::uint8_t> out) mutable {
         if(supplied==intervals)return false;
         ++supplied;
         std::ranges::copy(bits,out.begin());
         return true;
-    },{},settings);
+    };
+    Transmitter tx(p,reader,{},settings), analytic_tx(p,reader,{},settings);
     const std::size_t n=p.ofdm_fft_size;
     const auto count=cycle_intervals(p);
     const auto cycle_bits=count*physical_interval_bits;
@@ -217,23 +241,16 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     const auto blocks_per_cycle=(cycle_bits+bits_per_block-1)/bits_per_block;
     const auto cycles=intervals/count;
     const auto tiles=preamble+cycles*(blocks_per_cycle+1);
-    const auto scale=p.amplitude*n/(4.5*std::sqrt(2.*active));
-    std::vector<float> wave;
-    std::vector<float> block(n);
+    const auto scale=2*p.amplitude*n/(4.5*std::sqrt(2.*active));
+    std::vector<std::complex<float>> raw(tiles*n),analytic(raw.size());
+    std::vector<float> wave(raw.size());
     std::vector<Scalar> spectrum(n);
     fft::DoublePlan plan(n);
     for(std::size_t ordinal=0;ordinal<tiles;++ordinal) {
-        require(tx.read(block)==n,"Prefix-free OFDM tile has missing samples");
-        wave.insert(wave.end(),block.begin(),block.end());
-        std::copy(block.begin(),block.end(),spectrum.begin());
-        fft::fft(spectrum,false,plan);
+        std::ranges::fill(spectrum,Scalar{});
         const auto cycle_position=ordinal<preamble?0:(ordinal-preamble)%(blocks_per_cycle+1);
         auto offset=cycle_position*bits_per_block;
-        for(std::size_t bin=0;bin<=n/2;++bin) {
-            if(bin<first||bin>last) {
-                require(std::abs(spectrum[bin]/scale)<1e-6,"Inactive OFDM bin carried a waveform");
-                continue;
-            }
+        for(std::size_t bin=first;bin<=last;++bin) {
             WaveformDomain role=WaveformDomain::opening;
             unsigned logical=0;
             if(ordinal+1==tiles)role=WaveformDomain::terminal;
@@ -257,12 +274,42 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
             }
             const auto& selected=ordinal<preamble?opening_context:context;
             const auto expected=logical^selected.label(role,ordinal,bin,width);
-            require(std::abs(spectrum[bin]/scale-detail::square_qam_point(p.constellation,expected))<1e-6,
-                "OFDM transmitted a copied sample or a wrong physical-role ciphertext label");
+            spectrum[bin]=detail::square_qam_point(p.constellation,expected);
         }
+        fft::fft(spectrum,true,plan);
+        for(std::size_t i=0;i<n;++i)raw[ordinal*n+i]=static_cast<std::complex<float>>(scale*spectrum[i]);
     }
-    require(tx.read(block)==0&&tx.finished()&&wave.size()==transmission_samples(p,intervals),
+    for(std::size_t start=0;start<wave.size();start+=727) {
+        const auto part=std::span(wave).subspan(start,std::min<std::size_t>(727,wave.size()-start));
+        require(tx.read(part)==part.size(),"OFDM real output ended within its fixed schedule");
+    }
+    for(std::size_t start=0;start<analytic.size();start+=4093) {
+        const auto part=std::span(analytic).subspan(start,std::min<std::size_t>(4093,analytic.size()-start));
+        require(analytic_tx.read_analytic(part)==part.size(),"OFDM analytic output ended within its fixed schedule");
+    }
+    std::array<float,1> more_pcm{};
+    std::array<std::complex<float>,1> more_analytic{};
+    require(tx.read(more_pcm)==0&&tx.finished()&&analytic_tx.read_analytic(more_analytic)==0&&analytic_tx.finished()&&
+        tx.samples_generated()==transmission_samples(p,intervals)&&analytic_tx.samples_generated()==tx.samples_generated(),
         "Prefix-free OFDM emitted samples outside its fixed physical geometry");
+    // Independently synthesize each addressed constellation tile, place
+    // zeros on every inactive bin, and convolve the complete raw burst. This
+    // checks the actual waveform at starts, joins and the cropped terminal.
+    const auto low=first*p.sample_rate/static_cast<double>(n);
+    const auto high=last*p.sample_rate/static_cast<double>(n);
+    const auto pulse=fast_test::ofdm_reference_pulse(p.sample_rate,low,high);
+    const std::span<const std::complex<float>> raw_samples(raw);
+    for(std::ptrdiff_t i=0;i<static_cast<std::ptrdiff_t>(raw.size());++i) {
+        const auto expected=fast_test::ofdm_reference_sample(raw_samples,i,pulse);
+        require(std::abs(static_cast<Scalar>(analytic[i])-expected)<2e-6&&
+            std::abs(wave[i]-expected.real())<2e-6,
+            "OFDM output differs from the pulse-shaped addressed ciphertext lattice");
+    }
+    if(p.extended_training) {
+        const auto raw_leakage=out_of_band_fraction(raw,p.sample_rate,low,high);
+        require(raw_leakage>0.&&out_of_band_fraction(analytic,p.sample_rate,low,high)<.1*raw_leakage,
+            "OFDM pulse did not suppress opening skirts away from the configured band");
+    }
     require(!std::equal(wave.begin(),wave.begin()+n,wave.begin()+n),
         "Adjacent OFDM opening tiles repeat");
     return wave;
@@ -333,6 +380,15 @@ void ofdm_mapping(bool receive) {
         check_ofdm_receive(p,bits,one,first,intervals);
         check_ofdm_receive(p,bits,two,second,intervals);
     }
+    ChannelAssumptions spread;
+    spread.delay_ms=2.;spread.doppler_hz=1.;
+    const auto extended=resolve_snr_preset(Channel::acoustic_short,20.,spread).profile;
+    require(extended.acoustic_ofdm&&extended.extended_training,"Fixture must exercise extended OFDM opening");
+    (void)verify_ofdm(extended,coded_interval(extended),first,2*cycle_intervals(extended));
+    Transmitter empty(p,[](std::span<std::uint8_t>){return false;},{},first);
+    std::array<float,1> no_source{};
+    require(empty.read(no_source)==0&&empty.samples_generated()==0&&empty.finished(),
+        "OFDM pulse emitted a waveform without source intervals");
 }
 } // namespace
 

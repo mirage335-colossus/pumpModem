@@ -180,7 +180,7 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     s.profile.extended_training|=extended_training;
     if(s.receiver_assumptions)validate_receiver_assumptions(s.profile,declaration);
     else validate(s.profile);
-    if(s.expected_snr_db)validate_fast_expected_snr(s.profile,*s.expected_snr_db);
+    if(s.expected_snr_db)validate_fast_expected_snr(s.profile,*s.expected_snr_db,declaration);
     if(encryption_enabled(a)&&load_key) {
         auto ring=load_keyring(a.get("keyfile"),a.has("pad")?std::optional<std::filesystem::path>(a.get("pad")):std::nullopt);
         if(ring.empty())throw Error("Fast keyfile has no keys");

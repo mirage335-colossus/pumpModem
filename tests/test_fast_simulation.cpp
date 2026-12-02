@@ -531,11 +531,10 @@ void encrypted_session(bool spread = false) {
     }
 }
 
-void ssb_diffuse_terminal() {
-    const auto effects=typical_ssb_effects();
+void ssb_diffuse_terminal(SimulationSettings effects=typical_ssb_effects(),double rate=250.) {
     const auto assumptions=channel_assumptions(effects);
     const auto selected=spread_qpsk_profile(Channel::ssb,assumptions);
-    require(selected&&selected->symbol_rate==250.,"Diffuse terminal fixture lost its tracked profile");
+    require(selected&&selected->symbol_rate==rate,"Diffuse terminal fixture lost its tracked 4-QAM profile");
     auto p=*selected;
     p.extended_training=true;
     const WaveformSettings waveform{fast_test::sequence_key(),effects.seed,{},fast::detail::WireNonce{0x6c,0x74}};
@@ -823,6 +822,14 @@ int main(int argc,char** argv) try {
     }
     if(argc==2&&std::string_view(argv[1])=="--ssb-diffuse-terminal") {
         ssb_diffuse_terminal();
+        return 0;
+    }
+    if(argc==2&&std::string_view(argv[1])=="--ssb-wider-diffuse-terminal") {
+        auto effects=typical_ssb_effects();
+        effects.seed=417;
+        effects.delay_ms=3.;
+        effects.doppler_hz=1.5;
+        ssb_diffuse_terminal(effects,125.);
         return 0;
     }
     simulation_audio_bounds();
