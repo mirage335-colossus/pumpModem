@@ -928,6 +928,41 @@ struct Controller::Impl {
             test=std::string("LIVE AUDIO · ")+(snapshot.error.empty()?snapshot.status:snapshot.error);
         else test="LIVE AUDIO · no active audio session.";
     }
+    void describe_waveform(const fast::Profile& p) {
+        const auto payload=expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).selected=="private"));
+        const auto bandwidth=fast::occupied_bandwidth_hz(p);
+        const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
+        const auto reference_snr=settings.expected_snr_db.value_or(fast::default_expected_snr(p.channel));
+        const auto capacity=expected_modem_rate_label(fast::shannon_capacity_bps(p,reference_snr));
+        const bool manual_snr=f(F::fast_expected_snr).selected=="manual";
+        auto& diagnostics=f(F::fast_diagnostics).text;
+        diagnostics="Steady "+payload+" · Shannon–Hartley "+capacity;
+        if(!settings.expected_snr_db)
+            diagnostics+=" · "+number(reference_snr,0)+" dB profile example";
+        else if(manual_snr)
+            diagnostics+=" · retained "+number(reference_snr,0)+" dB SNR";
+        diagnostics+=" · BW "+number(bandwidth,0)+" Hz";
+        auto& detail=f(F::fast_detail).text;
+        detail+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+
+            " bits · Steady modem payload: "+payload+" · excludes startup, quiet and compression";
+        detail+="\nShannon–Hartley ideal · "+capacity+" over "+number(bandwidth,1)+" Hz occupied · "+
+            number(reference_snr,0)+" dB over the "+number(reference,0)+" Hz reference band"+
+            (settings.expected_snr_db?" (expected SNR).":" (profile example).");
+        detail+="\nAssumes flat noise and equal received signal power.";
+        if(manual_snr) {
+            if(settings.expected_snr_db) {
+                detail+="\nManual waveform · retained "+number(reference_snr,0)+
+                    " dB expected SNR over "+number(reference,0)+" Hz reference bandwidth for admission.";
+                detail+="\nThe retained SNR is an assumption, not a measurement; it no longer selects the waveform.";
+            } else detail+="\nManual settings · no expected-SNR target.";
+            detail+="\nBoth peers must match profile, modulation, symbol rate, coding and encryption.";
+        } else {
+            detail+="\nAuto preset · "+number(reference_snr,0)+" dB SNR (assumed) over "+number(reference,0)+
+                " Hz reference bandwidth · occupied "+number(bandwidth,1)+" Hz";
+            detail+="\nAuto uses the entered SNR. Match waveform settings at both ends.";
+            detail+="\nEstimated rate is not measured throughput or receiver qualification. Actual reliability requires link testing.";
+        }
+    }
     void refresh() {
         const bool edit=editable();
         bool supports_disabled=true;
@@ -959,21 +994,27 @@ struct Controller::Impl {
         update_qr();
         const auto& p=settings.profile;
         f(F::fast_frame_marker).options.front().enabled=p.modulation!=fast::ModulationFamily::fsk;
-        const double gross=fast::gross_bitrate(p);
-        const auto waveform=p.modulation==fast::ModulationFamily::fsk?
-            std::to_string(p.fsk_tones)+"-FSK · "+number(p.fsk_spacing_hz,2)+" Hz tone spacing · "+
-                number(p.symbol_rate,4)+" symbols/s":p.acoustic_ofdm?
-            "OFDM · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · "+
-                number(1000.*p.ofdm_receiver_memory_samples/p.sample_rate)+" ms equalizer memory · "+
-                number(1000.*p.ofdm_fft_size/p.sample_rate)+" ms blocks":
-            "Single carrier · "+number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<1000?2:0)+
-                " symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
-        f(F::fast_detail).text="Next: "+std::string(fast::channel_name(p.channel))+" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "
-            +(f(F::fast_encryption).selected=="private"?"Serpent + AES-CBC + HMAC":
-             f(F::fast_encryption).selected=="amateur_auth"?"AMATEUR zeros + Ed25519 authentication":"AMATEUR zeros");
-        f(F::fast_detail).text+="\nPre-data training: at least "+
-            std::to_string(fast::minimum_preamble_seconds(p))+" s";
-        if(!declaration_error.empty()&&mode!="loopback")f(F::fast_detail).text+="\nReceiver assumptions need correction before starting.";
+        // A rejected draft leaves the last valid profile in settings for UI
+        // editing. Only an admitted draft has a prospective waveform and rate.
+        const bool waveform_ready=receiver_ready();
+        f(F::fast_detail).text="Next: "+std::string(fast::channel_name(p.channel));
+        if(waveform_ready) {
+            const auto waveform=p.modulation==fast::ModulationFamily::fsk?
+                std::to_string(p.fsk_tones)+"-FSK · "+number(p.fsk_spacing_hz,2)+" Hz tone spacing · "+
+                    number(p.symbol_rate,4)+" symbols/s":p.acoustic_ofdm?
+                "OFDM · "+std::to_string(p.constellation)+"-QAM · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · "+
+                    number(1000.*p.ofdm_receiver_memory_samples/p.sample_rate)+" ms equalizer memory · "+
+                    number(1000.*p.ofdm_fft_size/p.sample_rate)+" ms blocks":
+                "Single carrier · "+number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<1000?2:0)+
+                    " symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
+            f(F::fast_detail).text+=" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "+
+                (f(F::fast_encryption).selected=="private"?"Serpent + AES-CBC + HMAC":
+                 f(F::fast_encryption).selected=="amateur_auth"?"AMATEUR zeros + Ed25519 authentication":"AMATEUR zeros");
+        } else f(F::fast_detail).text+=" · waveform unavailable";
+        if(waveform_ready||p.extended_training)
+            f(F::fast_detail).text+="\nPre-data training: at least "+
+                std::to_string(fast::minimum_preamble_seconds(p))+" s";
+        if(!waveform_ready&&mode!="loopback")f(F::fast_detail).text+="\nReceiver assumptions need correction before starting.";
         else if(mode=="live")f(F::fast_detail).text+="\nLive audio · Uses declared receiver bounds with captured audio.";
         else if(mode=="simulation")f(F::fast_detail).text+="\nSimulation applies the declared channel effects.";
         if(mode=="loopback") {
@@ -981,14 +1022,10 @@ struct Controller::Impl {
                 (declaration_error.empty()?"":" blocked")+" · sends the selected Console "+
                 std::string(f(F::fast_source).selected=="text"?"text":"file")+
                 " with declared effects. Enter a source to start.\nUses TX volume · ";
-            f(F::fast_detail).text+=p.modulation==fast::ModulationFamily::fsk?
+            f(F::fast_detail).text+=waveform_ready&&p.modulation==fast::ModulationFamily::fsk?
                 "preflights the XZ source and tail with source-derived audio and elapsed-time limits up to 1200 s.":
                 "source-derived audio and elapsed-time limits up to 1200 s, including preparation and receiver guards.";
         }
-        const auto expected_payload=expected_modem_rate_label(
-            expected_modem_bitrate(p,f(F::fast_encryption).selected=="private"));
-        f(F::fast_detail).text+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+
-            " bits · Steady modem payload: "+expected_payload+" · excludes startup, quiet and compression";
         const bool active_loopback=snapshot.active&&snapshot.loopback_test;
         const auto loopback_stage=stopping_loopback?"Stopping loopback test":
             snapshot.loopback_stage.empty()?"Loopback test":snapshot.loopback_stage;
@@ -999,13 +1036,14 @@ struct Controller::Impl {
             number(static_cast<double>(snapshot.transmitted_samples)/receiving_profile.sample_rate)+" s · RX captured "+
             number(static_cast<double>(snapshot.captured_samples)/(snapshot.capture_sample_rate?
                 snapshot.capture_sample_rate:receiving_profile.sample_rate))+" s";
-        f(F::fast_rate).text="Gross: "+number(gross/1000)+" kbit/s\n"+
-            (snapshot.simulated||snapshot.loopback_test?"Replay processing: ":"Measured source: ")+
+        auto& rate=f(F::fast_rate).text;
+        rate=waveform_ready?"Gross: "+number(fast::gross_bitrate(p)/1000)+" kbit/s\n":"";
+        rate+=std::string(snapshot.simulated||snapshot.loopback_test?"Replay processing: ":"Measured source: ")+
             number(snapshot.goodput_bps/1000)+" kbit/s";
         const auto size=f(F::fast_text).visible?std::optional<std::uint64_t>(f(F::fast_text).text.size()):file_size;
         if(estimate_key.empty()) {
             source_estimate.reset();estimate_key="cached";
-            if(mode!="loopback"&&size&&*size<=settings.quota_bytes)try {
+            if(waveform_ready&&mode!="loopback"&&size&&*size<=settings.quota_bytes)try {
                 if(f(F::fast_text).visible)source_estimate=fast::estimate_xz_transmission(p,f(F::fast_encryption).selected=="private",
                     fast::byte_source(Bytes(f(F::fast_text).text.begin(),f(F::fast_text).text.end())),settings.quota_bytes,
                     {},f(F::fast_encryption).selected=="amateur_auth");
@@ -1017,9 +1055,9 @@ struct Controller::Impl {
                 }
             }catch(const Error&) {} // A draft estimate cannot interrupt reception.
         }
-        f(F::fast_airtime).text=mode=="loopback"?"Loopback test · selected source":source_estimate?
+        f(F::fast_airtime).text=mode=="loopback"?"Loopback test · selected source":waveform_ready&&source_estimate?
             std::string(f(F::fast_text).visible?"Transmit ≈ ":"Transmit ≤ ")+number(source_estimate->seconds)+" s":"Transmit time —";
-        if(source_estimate&&mode!="loopback")f(F::fast_rate).text+=" · Estimated source: "+number(source_estimate->source_bps/1000)+" kbit/s";
+        if(waveform_ready&&source_estimate&&mode!="loopback")rate+=" · Estimated source: "+number(source_estimate->source_bps/1000)+" kbit/s";
         if(active_loopback)f(F::fast_airtime).text=loopback_stage+" · "+number(snapshot.elapsed_seconds,0)+" s elapsed";
         else if(snapshot.active&&snapshot.transmitting&&snapshot.estimated_seconds>0)f(F::fast_airtime).text=
             std::string(snapshot.simulated?"Simulating ":"Transmitting ")+
@@ -1028,17 +1066,6 @@ struct Controller::Impl {
             (snapshot.simulated?" s audio left":" s left");
         if(snapshot.estimated_seconds>0&&!snapshot.loopback_test)
             f(F::fast_progress).text+=" · "+number(snapshot.transmit_fraction*100,1)+"% · "+number(snapshot.estimated_seconds)+" s estimated total";
-        const auto bandwidth=fast::occupied_bandwidth_hz(p);
-        const auto reference=fast::expected_snr_reference_band(p.channel).bandwidth_hz();
-        const auto reference_snr=settings.expected_snr_db.value_or(fast::default_expected_snr(p.channel));
-        const auto capacity=expected_modem_rate_label(fast::shannon_capacity_bps(p,reference_snr));
-        const bool manual_snr=f(F::fast_expected_snr).selected=="manual";
-        f(F::fast_diagnostics).text="Steady "+expected_payload+" · Shannon–Hartley "+capacity;
-        if(!settings.expected_snr_db)
-            f(F::fast_diagnostics).text+=" · "+number(reference_snr,0)+" dB profile example";
-        else if(manual_snr)
-            f(F::fast_diagnostics).text+=" · retained "+number(reference_snr,0)+" dB SNR";
-        f(F::fast_diagnostics).text+=" · BW "+number(bandwidth,0)+" Hz";
         const auto now=fast::Telemetry::Clock::now();
         const auto& input=snapshot.diagnostics;
         if(const auto measured=loopback_signal_snr(snapshot,now)) {
@@ -1049,26 +1076,8 @@ struct Controller::Impl {
             f(F::fast_snr).text="Input RMS "+number(20*std::log10(std::max(1e-6,static_cast<double>(input->waveform_rms))))+" dBFS";
             if(!input->acquired)f(F::fast_snr).text+=" · No Fast signal acquired";
         } else f(F::fast_snr).text="Receive level —";
-        f(F::fast_detail).text+="\nShannon–Hartley ideal · "+capacity+" over "+number(bandwidth,1)+" Hz occupied · "+
-            number(reference_snr,0)+" dB over the "+number(reference,0)+" Hz reference band"+
-            (settings.expected_snr_db?" (expected SNR).":" (profile example).");
-        f(F::fast_detail).text+="\nAssumes flat noise and equal received signal power.";
-        if(manual_snr) {
-            if(settings.expected_snr_db) {
-                f(F::fast_detail).text+="\nManual waveform · retained "+number(reference_snr,0)+
-                    " dB expected SNR over "+number(reference,0)+" Hz reference bandwidth for admission.";
-                f(F::fast_detail).text+="\nThe retained SNR is an assumption, not a measurement; it no longer selects the waveform.";
-            } else {
-                f(F::fast_detail).text+="\nManual settings · no expected-SNR target.";
-            }
-            f(F::fast_detail).text+="\nBoth peers must match profile, modulation, symbol rate, coding and encryption.";
-        } else {
-            f(F::fast_detail).text+="\nAuto preset · "+
-                number(reference_snr,0)+" dB SNR (assumed) over "+number(reference,0)+
-                " Hz reference bandwidth · occupied "+number(bandwidth,1)+" Hz";
-            f(F::fast_detail).text+="\nAuto uses the entered SNR. Match waveform settings at both ends.";
-            f(F::fast_detail).text+="\nEstimated rate is not measured throughput or receiver qualification. Actual reliability requires link testing.";
-        }
+        if(waveform_ready) describe_waveform(p);
+        else f(F::fast_diagnostics).text="Waveform unavailable";
         f(F::fast_tracking).text=snapshot.intervals&&(!snapshot.transmitting||snapshot.simulated||snapshot.loopback_test)?
             "RX EVM "+number(snapshot.evm*100,2)+"% · carrier "+number(snapshot.carrier_error_hz,2)+" Hz\nClock error "+number(snapshot.clock_error_ppm,2)+" ppm":
             "RX tracking · awaiting received intervals";

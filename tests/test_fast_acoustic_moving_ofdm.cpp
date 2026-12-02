@@ -1,0 +1,450 @@
+#include "datapump/fast/codec.hpp"
+#include "datapump/fast/compression.hpp"
+#include "datapump/fast/modem.hpp"
+#include "datapump/fast/preset.hpp"
+#include "datapump/fast/simulation.hpp"
+#include "fast/moving_ofdm_schedule.hpp"
+#include "channel_random_process.hpp"
+#include "fast_test_key.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <numbers>
+#include <optional>
+#include <random>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+using namespace datapump::fast;
+
+namespace {
+
+using datapump::Bytes;
+using datapump::channel_model::detail::FixedGaussianRay;
+using Schedule = acoustic_ofdm::MovingOfdmSchedule;
+
+constexpr std::size_t maximum_test_bytes = 384 * 1024;
+constexpr std::uint64_t source_quota = 512 * 1024;
+constexpr double delay_ms = 6.;
+constexpr double doppler_hz = 10.;
+
+enum class Paths { direct, two, four, weak, late, room };
+enum class Reception { complete, no_terminal, early_eof, busy_quiet, wrong_key, wrong_epoch,
+    continued, single_terminal_bank, guards };
+constexpr std::array path_names{"direct", "two", "four", "weak", "late", "room"};
+constexpr std::array reception_names{"complete", "no-terminal", "early-eof", "busy-quiet",
+    "wrong-key", "wrong-epoch", "continued", "single-terminal-bank", "guards"};
+
+struct Options {
+    bool short_profile = true;
+    Paths paths = Paths::two;
+    Reception reception = Reception::complete;
+    std::uint64_t seed = 417;
+    unsigned lead_ms = 631;
+    std::optional<unsigned> depth;
+    std::optional<std::size_t> bytes;
+    bool random_nonce = false;
+};
+
+void require(bool condition, std::string_view message) {
+    if (!condition) throw std::runtime_error(std::string(message));
+}
+
+template<class Integer>
+Integer positive_integer(std::string_view value) {
+    Integer result{};
+    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
+    require(error == std::errc{} && end == value.data() + value.size(), "invalid test integer");
+    return result;
+}
+
+Options options(int argc, char** argv) {
+    Options result;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view argument = argv[i];
+        if (argument == "--short") result.short_profile = true;
+        else if (argument == "--bulk") result.short_profile = false;
+        else if (argument == "--random-nonce") result.random_nonce = true;
+        else {
+            require(i + 1 < argc, "missing test option value");
+            const std::string_view value = argv[++i];
+            if (argument == "--seed") result.seed = positive_integer<std::uint64_t>(value);
+            else if (argument == "--depth") {
+                result.depth = positive_integer<unsigned>(value);
+                require(*result.depth >= 1 && *result.depth <= 16, "test interleave depth must be in 1..16");
+            } else if (argument == "--bytes") {
+                result.bytes = positive_integer<std::size_t>(value);
+                require(*result.bytes >= 1 && *result.bytes <= maximum_test_bytes,
+                    "test source size must be between 1 byte and 384 KiB");
+            } else if (argument == "--lead-ms") {
+                result.lead_ms = positive_integer<unsigned>(value);
+                require(result.lead_ms <= 2000, "test capture lead must be at most two seconds");
+            } else if (argument == "--paths") {
+                const auto found = std::ranges::find(path_names, value);
+                require(found != path_names.end(), "unknown test path mixture");
+                result.paths = static_cast<Paths>(found - path_names.begin());
+            } else if (argument == "--case") {
+                const auto found = std::ranges::find(reception_names, value);
+                require(found != reception_names.end(), "unknown test reception case");
+                result.reception = static_cast<Reception>(found - reception_names.begin());
+            } else throw std::runtime_error("unknown moving OFDM test option");
+        }
+    }
+    require(result.short_profile || !result.depth, "the depth override applies only to acoustic Short");
+    require(result.reception != Reception::continued || !result.random_nonce,
+        "the continuity fixture needs a fixed waveform nonce for its two matching streams");
+    return result;
+}
+
+Profile fixture_profile(bool short_profile, std::optional<unsigned> depth) {
+    auto profile = capacity_profile(short_profile ? Channel::acoustic_short : Channel::acoustic);
+    profile.constellation = 4;
+    profile.code_rate = CodeRate::half;
+    profile.interleave_depth = depth.value_or(short_profile ? 4 : 1);
+    if (short_profile) profile.ldpc_frame_bits = 1944;
+    profile.ofdm_fft_size = Schedule::samples_per_tile;
+    profile.ofdm_receiver_memory_samples = Schedule::delay_support;
+    profile.ofdm_pilot_stride = 2;
+    profile.ofdm_low_hz = 500.;
+    profile.ofdm_high_hz = short_profile ? 14000. : 18000.;
+    require(profile.sample_rate == Schedule::audio_rate &&
+        profile.acoustic_ofdm && profile.modulation == ModulationFamily::qam,
+        "fixture is not the moving 4-QAM production geometry");
+    return profile;
+}
+
+SimulationSettings fixture_effects(const Profile& profile, std::uint64_t seed, double expected_snr) {
+    SimulationSettings effects;
+    effects.seed = seed;
+    effects.delay_ms = delay_ms;
+    effects.doppler_hz = doppler_hz;
+    effects.baseband_ppm = 100.;
+    effects.baseband_phase_rad_sqrt_s = .5 * std::numbers::pi / 180.;
+    const auto band = expected_snr_reference_band(profile.channel).bandwidth_hz();
+    require(band == 17500., "test SNR must use the original acoustic reference bandwidth");
+    const auto received_power = 30. + 10. * std::log10(effects.transmit_watts) - effects.path_loss_db;
+    effects.noise_dbm_hz = received_power - expected_snr - 10. * std::log10(band);
+    return effects;
+}
+
+class DiffusePath {
+public:
+    static constexpr std::size_t tail_samples = Schedule::delay_support;
+
+    DiffusePath(Paths paths, std::uint64_t seed)
+        : geometry_(geometry(paths)),
+          rays_{FixedGaussianRay(doppler_hz, seed ^ 0x0d7368b1ULL),
+                FixedGaussianRay(doppler_hz, seed ^ 0x411ed45aULL),
+                FixedGaussianRay(doppler_hz, seed ^ 0x5a440252ULL),
+                FixedGaussianRay(doppler_hz, seed ^ 0x50ff3d97ULL)} {}
+
+    void apply(std::span<std::complex<float>> pcm) {
+        for (auto& input : pcm) {
+            const auto cursor = sample_ % history_.size();
+            history_[cursor] = input;
+            const auto time = static_cast<long double>(sample_) / Schedule::audio_rate;
+            std::complex<double> mixed{};
+            for (std::size_t ray = 0; ray < geometry_.count; ++ray) {
+                const auto index = (cursor + history_.size() - geometry_.lags[ray]) % history_.size();
+                mixed += std::sqrt(geometry_.power[ray]) * rays_[ray].value(time) *
+                    static_cast<std::complex<double>>(history_[index]);
+            }
+            input = static_cast<std::complex<float>>(mixed);
+            ++sample_;
+        }
+    }
+
+private:
+    struct Geometry {
+        std::size_t count;
+        std::array<std::size_t, 4> lags;
+        std::array<double, 4> power;
+    };
+
+    static Geometry geometry(Paths paths) {
+        if (paths == Paths::four) return {4, {0, 60, 153, tail_samples}, {.45, .25, .20, .10}};
+        if (paths == Paths::weak) return {2, {0, tail_samples}, {.99, .01}};
+        return {2, {0, tail_samples}, {.10, .90}};
+    }
+
+    Geometry geometry_;
+    std::array<FixedGaussianRay, 4> rays_;
+    std::array<std::complex<float>, tail_samples + 1> history_{};
+    std::uint64_t sample_ = 0;
+};
+
+class RoomPath {
+public:
+    static constexpr std::size_t tail_samples = Schedule::delay_support;
+
+    RoomPath() {
+        // Broad, overlapping low-pass reflections model a room plus audio
+        // hardware. One stationary FIR covers the full declared 6 ms support.
+        constexpr std::array centers{18, 39, 61, 95, 132, 165, 198, 231, 270};
+        constexpr std::array gains{.74, -.37, .20, .26, -.24, .18, .16, -.21, .15};
+        constexpr auto radius = 18;
+        for (std::size_t path = 0; path < centers.size(); ++path) {
+            for (int offset = -radius; offset <= radius; ++offset) {
+                const auto angle = std::numbers::pi * offset;
+                const auto window = .54 + .46 * std::cos(angle / radius);
+                const auto lowpass = offset == 0 ? .64 : std::sin(.64 * angle) / angle;
+                response_[centers[path] + offset] += static_cast<float>(gains[path] * window * lowpass);
+            }
+            response_[centers[path]] += static_cast<float>(.28 * gains[path]);
+        }
+    }
+
+    void apply(std::span<std::complex<float>> pcm) {
+        for (auto& input : pcm) {
+            history_[cursor_] = history_[cursor_ + response_.size()] = input;
+            std::complex<float> filtered{};
+            for (std::size_t lag = 0; lag < response_.size(); ++lag)
+                filtered += response_[lag] * history_[cursor_ + response_.size() - lag];
+            input = filtered;
+            if (++cursor_ == response_.size()) cursor_ = 0;
+        }
+    }
+
+private:
+    std::array<float, tail_samples + 1> response_{};
+    std::array<std::complex<float>, 2 * (tail_samples + 1)> history_{};
+    std::size_t cursor_ = 0;
+};
+
+void transfer(const Options& option, Reception test) {
+    constexpr std::uint64_t epoch = 1745780025;
+    const auto start = std::chrono::steady_clock::now();
+    const auto profile = fixture_profile(option.short_profile, option.depth);
+    const auto expected_snr = option.short_profile ? 22. : 25.;
+    auto effects = fixture_effects(profile, option.seed, expected_snr);
+    const auto declaration = channel_assumptions(effects);
+    validate_fast_expected_snr(profile, expected_snr, declaration);
+    validate_receiver_assumptions(profile, declaration);
+    const auto rate = static_cast<std::uint64_t>(profile.sample_rate);
+    const auto preamble_samples = preamble_symbols(profile) * Schedule::samples_per_tile;
+    const auto minimum_preamble = 40 * rate;
+    require(preamble_samples >= minimum_preamble && preamble_samples < minimum_preamble + rate / 10,
+        "moving OFDM preamble missed the configured spread's 40-second minimum airtime");
+
+    // Bulk exercises the attachment envelope. Short exercises text. Both
+    // use production XZ interpretation and whole-source authentication.
+    std::mt19937_64 fixture_random(option.seed ^ 0x71616d5f7061796cULL);
+    Bytes original(option.bytes.value_or(option.short_profile ? 53 : 1800));
+    for (auto& byte : original) byte = static_cast<std::uint8_t>(fixture_random());
+    constexpr std::string_view filename = "moving-ofdm-fixture.bin";
+    const auto prepare = [&](const Bytes& bytes) {
+        return option.short_profile ? prepare_xz_source(byte_source(bytes), source_quota) :
+            prepare_xz_attachment(byte_source(bytes), filename, source_quota);
+    };
+    auto source = prepare(original);
+    require(source.source_bytes == original.size(), "source fixture changed the original byte count");
+
+    const std::optional key{fast_test::sequence_key(9)};
+    WaveformSettings sending{key, epoch};
+    if (!option.random_nonce) {
+        sending.nonce.emplace();
+        for (auto& byte : *sending.nonce) byte = static_cast<std::uint8_t>(fixture_random());
+    }
+    std::optional<StreamEncoder> ended_encoder;
+    std::optional<Transmitter> ended_transmitter;
+    TransmitEstimate ended_estimate;
+    std::uint64_t ended_samples = 0;
+    if (test == Reception::continued) {
+        // Overlay a complete, normally addressed transmission up to its
+        // terminal. Resume the longer stream at its existing public ordinal.
+        // Two passes stay streaming even with the optional large local source.
+        ended_estimate = estimate_transmission(profile, true, source.encoded.size());
+        ended_samples = transmission_samples(profile, ended_estimate.intervals);
+        ended_encoder.emplace(testing::deterministic_encoder(profile, key, byte_source(std::move(source.encoded)),
+            option.seed, SourceEncoding::xz));
+        ended_transmitter.emplace(profile, [&](std::span<std::uint8_t> out) { return ended_encoder->next_interval(out); },
+            SymbolObserver{}, sending);
+        const auto extend = std::max<std::size_t>(1536, 2 * capacity_source_bytes_per_cycle(profile, true));
+        auto longer = original;
+        longer.resize(original.size() + extend);
+        for (auto& byte : std::span(longer).subspan(original.size()))
+            byte = static_cast<std::uint8_t>(fixture_random());
+        source = prepare(longer);
+    }
+    const auto estimate = estimate_transmission(profile, true, source.encoded.size());
+    const auto waveform_samples = transmission_samples(profile, estimate.intervals);
+    require(estimate.intervals > 0 && waveform_samples + end_silence_samples(profile) == estimate.samples,
+        "moving OFDM estimate disagrees with its complete wire geometry");
+    const auto terminal_samples = Schedule::terminal_tiles * Schedule::samples_per_tile;
+    const bool cut_terminal = test == Reception::no_terminal || test == Reception::continued ||
+        test == Reception::single_terminal_bank;
+    const auto keep_terminal = test == Reception::single_terminal_bank ?
+        Schedule::terminal_bank_tiles * Schedule::samples_per_tile : 0;
+    const auto receive_samples = cut_terminal ? waveform_samples - terminal_samples + keep_terminal : waveform_samples;
+    if (ended_transmitter) require(receive_samples > ended_samples + terminal_samples,
+        "continuation fixture has no later fully addressed DATA region");
+    auto encoder = testing::deterministic_encoder(profile, key, byte_source(std::move(source.encoded)),
+        option.seed, SourceEncoding::xz);
+    Transmitter transmitter(profile, [&](std::span<std::uint8_t> out) { return encoder.next_interval(out); },
+        {}, sending);
+
+    // The direct path declares the same maximum spread as the other paths.
+    // Custom paths apply a fixed-delay bank or a stationary room response
+    // before the native simulator adds clock distortion and noise.
+    std::optional<DiffusePath> diffuse;
+    std::optional<RoomPath> room;
+    if (option.paths == Paths::room) room.emplace();
+    else if (option.paths != Paths::direct && option.paths != Paths::two) diffuse.emplace(option.paths, option.seed);
+    if (option.paths != Paths::two) effects.delay_ms = effects.doppler_hz = 0.;
+    const auto apply_path = [&](std::span<std::complex<float>> samples) {
+        if (diffuse) diffuse->apply(samples);
+        if (room) room->apply(samples);
+    };
+    const auto lead_samples = rate * option.lead_ms / 1000;
+    auto lead = lead_samples;
+    auto tail = (diffuse || room) ? Schedule::delay_support : 0;
+    std::uint64_t emitted = 0;
+    SimulationChannel simulation(profile, effects, [&](std::span<std::complex<float>> out) {
+        if (lead) {
+            const auto count = std::min<std::uint64_t>(out.size(), lead);
+            std::fill_n(out.begin(), count, std::complex<float>{});
+            apply_path(out.first(count));
+            lead -= count;
+            return static_cast<std::size_t>(count);
+        }
+        const auto available = std::min<std::uint64_t>(out.size(), receive_samples - emitted);
+        if (available) {
+            const auto count = transmitter.read_analytic(out.first(available));
+            if (emitted < ended_samples) {
+                const auto overlay = std::min<std::uint64_t>(count, ended_samples - emitted);
+                require(ended_transmitter->read_analytic(out.first(overlay)) == overlay,
+                    "continuation fixture could not render the initial terminal");
+            }
+            apply_path(out.first(count));
+            emitted += count;
+            return count;
+        }
+        const auto count = std::min(out.size(), tail);
+        if (count) {
+            std::fill_n(out.begin(), count, std::complex<float>{});
+            apply_path(out.first(count));
+            tail -= count;
+        }
+        return count;
+    });
+
+    auto capture_clock = std::make_shared<std::atomic<double>>();
+    WaveformSettings receiving{test == Reception::wrong_key ? fast_test::sequence_key(10) : *key,
+        std::nullopt, capture_clock};
+    StreamDecoder decoder(profile, receiving.key, source_quota, SourceEncoding::xz);
+    Receiver receiver(profile, [&](std::span<const float> soft, bool feedback) {
+        return decoder.push_interval(soft, feedback);
+    }, {}, {}, {}, declaration, {}, ReceiverInputModel::unknown, receiving);
+    const auto capture_start = static_cast<double>(epoch) + .25 - static_cast<double>(lead_samples) / rate +
+        (test == Reception::wrong_epoch ? 10. : 0.);
+    std::array<float, 1531> pcm{};
+    std::uint64_t received = 0;
+    std::uint64_t busy_samples = 0;
+    while (auto count = simulation.read(pcm)) {
+        const auto quiet_start = simulation.report().quiet_start_sample;
+        if (quiet_start && test == Reception::early_eof) {
+            const auto eof = *quiet_start + 2 * rate;
+            count = std::min<std::uint64_t>(count, eof - received);
+        }
+        if (!count) break;
+        if (quiet_start && test == Reception::busy_quiet) {
+            const auto busy_start = *quiet_start + 2 * rate;
+            for (std::size_t i = 0; i < count; ++i) {
+                if (received + i < busy_start || received + i >= busy_start + rate / 4) continue;
+                // An interfering legal-band tone occupies OFDM bin 64. The
+                // disturbance exists only in this independent receiver test.
+                const auto phase = 2. * std::numbers::pi * 64. * (received + i - busy_start) / Schedule::samples_per_tile;
+                pcm[i] += static_cast<float>(profile.amplitude * .25 * std::cos(phase));
+                ++busy_samples;
+            }
+        }
+        received += count;
+        capture_clock->store(capture_start + static_cast<double>(received - 1) / rate, std::memory_order_relaxed);
+        receiver.push(std::span<const float>(pcm).first(count));
+        if (receiver.progress().physical_complete) break;
+    }
+
+    const auto& channel = simulation.report();
+    const auto completion = receiver.physical_completion_input_tick();
+    const auto progress = receiver.progress();
+    const auto known_quiet = channel.quiet_start_sample && received >= *channel.quiet_start_sample ?
+        received - *channel.quiet_start_sample : 0;
+    require(channel.cn0_db_hz &&
+        std::abs(*channel.cn0_db_hz - 10. * std::log10(17500.) - expected_snr) < 1e-9,
+        "test simulation did not apply its specified reference-band SNR");
+    require(!decoder.result(), "receiver published private data before physical completion was committed");
+    receiver.finish();
+    require(receiver.progress().physical_complete == progress.physical_complete &&
+        receiver.physical_completion_input_tick() == completion,
+        "transport EOF changed the OFDM physical completion decision");
+    decoder.finish(progress.physical_complete);
+    const auto status = decoder.snapshot();
+    const auto result = decoder.result();
+    const auto exact = result && std::ranges::equal(original, result->bytes());
+    const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    std::cout << "profile=" << channel_name(profile.channel) << " seed=" << option.seed
+        << " paths=" << path_names[static_cast<unsigned>(option.paths)]
+        << " case=" << reception_names[static_cast<unsigned>(test)]
+        << " lead_ms=" << option.lead_ms << " depth=" << profile.interleave_depth
+        << " actual_clock_ppm=" << channel.sample_clock_error_ppm
+        << " expected_snr=" << expected_snr << " preamble=" << static_cast<double>(preamble_samples) / rate
+        << " bytes=" << original.size() << " acquired=" << progress.acquired
+        << " intervals=" << progress.intervals << '/' << estimate.intervals
+        << " erased=" << progress.erased_intervals << " failed_cycles=" << status.failed_cycles
+        << " complete=" << progress.physical_complete << " authenticated=" << status.authenticated
+        << " exact=" << exact << " end_tick=" << completion.value_or(0)
+        << " quiet_start=" << channel.quiet_start_sample.value_or(0) << " received=" << received
+        << " cpu_wall_s=" << elapsed << " status=" << status.status << std::endl;
+
+    require(!lead && !tail && emitted == receive_samples && channel.quiet_start_sample,
+        "fixture did not render the required waveform and channel delay tail");
+    require(known_quiet >= (test == Reception::early_eof ? 2 : 6) * rate,
+        "fixture did not offer the intended independent quiet samples");
+    if (test == Reception::busy_quiet) require(busy_samples == rate / 4, "missing in-band activity control");
+
+    if (test == Reception::complete) {
+        require(progress.acquired && progress.intervals == estimate.intervals,
+            "moving OFDM did not process all the expected coding intervals");
+        require(progress.physical_complete && completion &&
+            *completion >= *channel.quiet_start_sample + 6 * rate && *completion <= received,
+            "moving OFDM completed without six seconds of measured physical quiet, or never completed");
+        require(exact && status.encrypted && status.authenticated && result->authenticated(),
+            "moving OFDM did not recover the exact authenticated private payload");
+        require(result->is_attachment() == !option.short_profile &&
+            (option.short_profile || result->filename() == filename),
+            "moving OFDM changed the decoded attachment metadata");
+    } else {
+        require(!progress.physical_complete && !completion && !result && !status.authenticated,
+            "moving OFDM accepted incomplete or incorrectly addressed input");
+        const bool wrong_address = test == Reception::wrong_key || test == Reception::wrong_epoch;
+        require(progress.acquired != wrong_address, "negative case failed to exercise the expected acquisition decision");
+        if (!wrong_address) require(progress.intervals > 0, "negative case did not reach the DATA stage");
+        if (test == Reception::continued) require(progress.intervals > ended_estimate.intervals,
+            "stale terminal masked the later addressed DATA");
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) try {
+    const auto option = options(argc, argv);
+    if (option.reception == Reception::guards) {
+        for (const auto test : {Reception::complete, Reception::no_terminal, Reception::early_eof,
+                 Reception::busy_quiet, Reception::wrong_key, Reception::wrong_epoch}) transfer(option, test);
+    } else transfer(option, option.reception);
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << "moving acoustic OFDM contract: " << error.what() << '\n';
+    return 1;
+}

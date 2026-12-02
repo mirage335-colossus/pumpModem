@@ -68,8 +68,9 @@ For a QAM carrier with symbol rate `R`, the specification requires
 `5B ≤ R ≤ 1/(2D)` after the spread margin, with `D` in seconds. A margin
 applied to both spread dimensions multiplies `DB` by its square. HF Moderate
 at 6 ms and 10 Hz requires 50–83.33 symbols/s per carrier. This translates to
-576–960 samples per OFDM block at 48 kHz. The implemented FFT sizes and
-single-block nonce allocation cannot serve that case. At 2× HF Moderate, or
+576–960 samples per OFDM block at 48 kHz. The 768-sample acoustic geometry
+uses 62.5 symbols/s per carrier and spans its protected nonce across three
+tiles. At 2× HF Moderate, or
 even 1× HF Worst (7 ms and 30 Hz), the QAM interval is empty. Fixed FSK also
 requires a Doppler width at most 31.25 Hz. HF Worst at 2× exceeds that rate
 even with the wider-spaced two-tone alphabet. [ITU-R F.1487 HF channel examples](https://www.itu.int/rec/R-REC-F.1487-0-200005-I).
@@ -85,12 +86,17 @@ admission. The active catalog is `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`: both run at 31.25 symbols/s, with 31.25 Hz
 and 62.5 Hz tone spacing, respectively. The waveform holds constant analytic
 power through active training, DATA and adjacent tone changes. All FSK profiles
-verify a legal-tone terminal followed by scored quiet. Four-tone radio FSK and
-either moving speaker/microphone FSK profile use up to 2 ms differential delay
-and 1 Hz diffuse Doppler after margin. For SSB and FM, binary FSK can use a
-quadratic terminal fit at up to 6 ms and 10 Hz. Auto considers that radio
-fallback from 20 dB Expected SNR in 2.4 kHz after checking the available QAM
-receivers. The tone plots show the observed tone centers. Acoustic Auto checks supported OFDM,
+verify a legal-tone terminal followed by scored quiet. Four-tone FSK for radio
+and moving speaker/microphone links uses up to 2 ms differential delay and
+1 Hz diffuse Doppler after margin. Binary FSK can use a quadratic terminal fit
+at up to 6 ms and 10 Hz on SSB, FM and both moving acoustic profiles. The wider
+acoustic mode limits the relative audio clock to 100 ppm after margin. Acoustic
+Auto prefers the 768-sample 4-QAM geometry when the earlier coherent geometries
+do not fit. The wider binary fallback uses 20 dB in 2.4 kHz for radio, and
+22 dB for acoustic Short or 25 dB for acoustic Bulk in 17.5 kHz.
+[Acoustic HF Moderate validation](validation.md#fast-hf-moderate-on-speakers-and-microphone).
+
+The tone plots show the observed tone centers. Acoustic Auto checks supported OFDM,
 then tracked QAM, ordinary four-tone FSK and two-tone FSK. It
 can choose only a candidate passing spread, finite-window, bounded-work and
 known-signal checks; otherwise it rejects the configuration.

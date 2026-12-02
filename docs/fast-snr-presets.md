@@ -29,7 +29,9 @@ word and lasts 63.552 seconds for 4-FSK or 84.672 seconds for 2-FSK.
 With that timing word included, the first source symbol starts at 64.448 or
 85.568 seconds, respectively.
 Single-carrier acquisition fits a bounded recent training suffix. OFDM uses
-independent training blocks and one nonce block. Single-carrier QAM is limited
+independent training tiles. The 768-sample geometry spreads the nonce over
+three tiles per acquisition bank, and other OFDM geometries use one nonce
+tile. Single-carrier QAM is limited
 to at least 64 symbols/s so its 2,048-symbol coherent fit stays within 32 seconds. Loss of
 lock leaves missed positions as erasures until bounded synchronization
 returns. Physical completion requires at least six seconds of observed absence
@@ -310,6 +312,15 @@ bound `R` with the strongest individual competing-tone upper bound `C`, never
 the sum of competing tones. Four-tone admission required `R − C ≥ 0.375` and
 `R ≥ 0.75`. Two-tone admission required at least 3:1 against the strongest
 competitor and `R ≥ 0.75`. The earlier work check could tighten those limits.
+
+For **HF Moderate 10 Hz / 6 ms**, Auto selects prefix-free 4-QAM OFDM on
+**Speakers / mic · short** at 22 dB and **Speakers / microphone** at 25 dB in
+the 17.5 kHz reference band. The spread and 100 ppm relative audio clock
+bounds apply after margin, and the entered SNR stays the same. Each carrier
+runs at 62.5 symbols/s. The declared spread requires at least 40 seconds of
+training. Force Disable OFDM leaves the binary fallback available at these
+settings. Its public source rate is about 2.26 bit/s before startup, physical
+quiet and compression. [Operating results](validation.md#fast-hf-moderate-on-speakers-and-microphone).
 
 In ideal white noise, orthogonal noncoherent 2-FSK needs about 10.94 dB
 of energy per bit over noise density for a raw bit error rate of 0.001.

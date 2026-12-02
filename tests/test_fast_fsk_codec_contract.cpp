@@ -8,6 +8,7 @@
 #include "fast/fsk_receiver.hpp"
 #include "fast/fsk_schedule.hpp"
 #include "fast/ssb_receiver.hpp"
+#include "fast/sync_keystream.hpp"
 
 #include <algorithm>
 #include <array>
@@ -59,6 +60,7 @@ struct Options {
     std::uint64_t seed=417;
     bool omit_terminal_control=false;
     bool overlap_terminal_control=false;
+    bool busy_quiet_control=false;
     bool expect_no_acquisition=false;
     enum class Encryption { both,public_only,keyed_only } encryption=Encryption::both;
 };
@@ -76,6 +78,7 @@ Options options(int argc,char** argv) {
         else if(arg.starts_with("--phase-deg="))out.phase_degrees=number(value("--phase-deg="),"phase diffusion");
         else if(arg=="--omit-terminal-control")out.omit_terminal_control=true;
         else if(arg=="--overlap-terminal-control")out.overlap_terminal_control=true;
+        else if(arg=="--busy-quiet-control")out.busy_quiet_control=true;
         else if(arg=="--expect-no-acquisition")out.expect_no_acquisition=true;
         else if(arg.starts_with("--sample-rate=")) {
             unsigned rate=0;const auto v=value("--sample-rate=");
@@ -105,14 +108,18 @@ Options options(int argc,char** argv) {
             "--noise-dbm-hz=dBm/Hz OR --snr-2500-db=dB --encrypted=public|keyed|both "
             "--delay-ms=ms --doppler-hz=Hz --clock-ppm=ppm --phase-deg=degrees/sqrt(s) "
             "--selective-slow=fraction --selective-fast=fraction --seed=N --omit-terminal-control "
-            "--overlap-terminal-control (input model: unknown)");
+            "--overlap-terminal-control --busy-quiet-control (input model: unknown)");
     }
     if(out.noise_dbm_hz&&out.snr_2500_db)
         throw Error("Use either --noise-dbm-hz or --snr-2500-db, not both");
     return out;
 }
 
-void run(const Options& option,bool encrypted,bool overlap_terminal=false) {
+enum class TerminalControl { ordinary, competing_tone, busy_quiet };
+
+void run(const Options& option,bool encrypted,TerminalControl control=TerminalControl::ordinary) {
+    const bool overlap_terminal=control==TerminalControl::competing_tone;
+    const bool busy_quiet=control==TerminalControl::busy_quiet;
     auto p=capacity_profile(option.channel);
     apply_fsk_mode(p,fsk_modes()[option.mode].id);
     p.sample_rate=option.sample_rate;
@@ -185,16 +192,28 @@ void run(const Options& option,bool encrypted,bool overlap_terminal=false) {
     const auto marker_symbol=schedule.total_symbols(intervals)+fsk::active::pilot_word_size;
     const auto marker_tick=fsk::symbol_tick(p.sample_rate,marker_symbol);
     const auto pulse_ramp=p.sample_rate*fsk::ramp_seconds;
-    const auto pulse_omega=2.*std::numbers::pi*schedule.tone_frequency(schedule.tones()-1)/p.sample_rate;
+    std::array<double,pulse_slots.size()> pulse_omega{};
+    if(overlap_terminal) {
+        check(active,"FSK competing-tone control needs an addressed terminal");
+        const auto terminal_group=(marker_symbol-fsk::active::pilot_word_size-
+            fsk::active_settling_symbols-fsk::active_opening_symbols)/fsk::active_group_symbols;
+        const auto terminal_word=fsk::active_terminal_word(
+            detail::WaveformContext(p,waveform,*waveform.epoch).with_nonce(*waveform.nonce),terminal_group,schedule.tones());
+        for(std::size_t i=0;i<pulse_slots.size();++i) {
+            const auto rival=(terminal_word[pulse_slots[i]]+1)%schedule.tones();
+            pulse_omega[i]=2.*std::numbers::pi*schedule.tone_frequency(rival)/p.sample_rate;
+        }
+    }
     std::uint64_t emitted=0,pulse_samples=0;
     SimulationChannel channel(p,settings,[&](std::span<std::complex<float>> output) {
         const auto count=transmitter.read_analytic(output);
-        if(overlap_terminal)for(auto slot:pulse_slots) {
+        if(overlap_terminal)for(std::size_t i=0;i<pulse_slots.size();++i) {
+            const auto slot=pulse_slots[i];
             const auto first=fsk::symbol_tick(p.sample_rate,marker_symbol+slot);
             const auto past=fsk::symbol_tick(p.sample_rate,marker_symbol+slot+1);
             for(auto tick=std::max(first,emitted);tick<std::min(past,emitted+count);++tick) {
                 const auto ramp=std::min({1.,(tick-first)/pulse_ramp,(past-tick)/pulse_ramp});
-                const auto pulse=std::polar(p.amplitude*ramp,pulse_omega*(tick-marker_tick));
+                const auto pulse=std::polar(p.amplitude*ramp,pulse_omega[i]*(tick-marker_tick));
                 output[tick-emitted]+=static_cast<std::complex<float>>(pulse);
                 ++pulse_samples;
             }
@@ -307,7 +326,10 @@ void run(const Options& option,bool encrypted,bool overlap_terminal=false) {
 
     std::array<float,2048> pcm{};
     const auto started=std::chrono::steady_clock::now();
-    std::uint64_t samples=0,receiver_observed=0;
+    std::uint64_t samples=0,receiver_observed=0,busy_samples=0;
+    const auto busy_start=waveform_end+3*p.sample_rate;
+    const auto busy_past=busy_start+p.sample_rate/4;
+    const auto busy_omega=2.*std::numbers::pi*schedule.tone_frequency(schedule.tones()-1)/p.sample_rate;
     while(const auto count=channel.read(pcm)) {
         if(std::chrono::steady_clock::now()-started>std::chrono::seconds(180))
             throw Error("FSK codec fixture exceeded its 180-second wall budget");
@@ -331,6 +353,12 @@ void run(const Options& option,bool encrypted,bool overlap_terminal=false) {
                     "FSK receiver treated ordinary quiet as a missing terminal marker");
                 omitted_quiet_samples+=only_quiet.size();
             }
+        }
+        // Introduce unrelated legal-tone activity after propagation, in the
+        // middle of the offered physical quiet, only on the receiver under test.
+        if(busy_quiet)for(auto tick=std::max(busy_start,samples);tick<std::min(busy_past,samples+count);++tick) {
+            pcm[tick-samples]+=static_cast<float>(p.amplitude*std::cos(busy_omega*(tick-busy_start)));
+            ++busy_samples;
         }
         if(!receiver.progress().physical_complete) {
             const auto consumed=receiver.consume(std::span(pcm).first(count));
@@ -486,7 +514,7 @@ void run(const Options& option,bool encrypted,bool overlap_terminal=false) {
               timing_progress.timing_width_min>=0&&timing_progress.timing_width_max>=timing_progress.timing_width_min,
               "FSK qualified timing interval widths were not finite and ordered");
     }
-    if(active)check(timing_progress.timing_reference_nominal_tick==
+    if(active&&!busy_quiet)check(timing_progress.timing_reference_nominal_tick==
         std::round((schedule.total_symbols(intervals)-public_symbol)*samples_per_symbol),
         "Active codec did not retain its independently scheduled closing public word");
     check(stream_snapshot.intervals==intervals&&stream_snapshot.ldpc_frames==intervals&&stream_snapshot.ldpc_failed_frames==0&&
@@ -522,6 +550,14 @@ void run(const Options& option,bool encrypted,bool overlap_terminal=false) {
             <<" quiet_samples="<<omitted_quiet_samples<<" physical_complete=0 source_visible=0\n";
     }
 
+    if(busy_quiet) {
+        decoder.finish(false);
+        check(busy_samples==p.sample_rate/4&&receiver.progress().acquired&&
+              !receiver.progress().physical_complete&&!completion&&
+              timing_progress.longest_ledger_ticks<6ULL*p.sample_rate&&!decoder.result(),
+              "Independent legal activity in the quiet window gained physical completion");
+        return;
+    }
     if(overlap_terminal) {
         check(pulse_samples>p.sample_rate/10&&receiver.progress().acquired&&
               !receiver.progress().physical_complete&&timing_progress.longest_ledger_ticks==0&&
@@ -577,7 +613,8 @@ int main(int argc,char** argv) try {
     const auto selected=options(argc,argv);
     if(selected.encryption!=Options::Encryption::keyed_only)run(selected,false);
     if(selected.encryption!=Options::Encryption::public_only)run(selected,true);
-    if(selected.overlap_terminal_control)run(selected,true,true);
+    if(selected.overlap_terminal_control)run(selected,true,TerminalControl::competing_tone);
+    if(selected.busy_quiet_control)run(selected,true,TerminalControl::busy_quiet);
     std::cout<<"Fast FSK source-codec physical roundtrip passed\n";
     return 0;
 } catch(const std::exception& error) {

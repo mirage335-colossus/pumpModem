@@ -20,8 +20,9 @@ constexpr auto chips=data_samples_per_symbol;
 constexpr auto maximum_room_support=chips;
 constexpr double maximum_local_tone_delay_ms=2.;
 constexpr double maximum_local_tone_doppler_hz=1.;
-constexpr double maximum_binary_radio_delay_ms=6.;
-constexpr double maximum_binary_radio_doppler_hz=10.;
+constexpr double maximum_extended_binary_delay_ms=6.;
+constexpr double maximum_extended_binary_doppler_hz=10.;
+constexpr double maximum_extended_acoustic_clock_ppm=100./(1.-100.*.5e-6);
 constexpr double local_tone_frontend_support_ms=2.;
 
 bool is_radio(Channel channel) noexcept {
@@ -55,8 +56,8 @@ StreamConfig receive_config(std::uint32_t rate,const Profile& profile,const Chan
 
 }
 
-bool uses_binary_radio_envelope(const Profile& p,const ChannelAssumptions& assumptions) noexcept {
-    return p.modulation==ModulationFamily::fsk&&p.fsk_tones==2&&is_radio(p.channel)&&
+bool uses_extended_binary_envelope(const Profile& p,const ChannelAssumptions& assumptions) noexcept {
+    return p.modulation==ModulationFamily::fsk&&p.fsk_tones==2&&uses_local_tone_apertures(p.channel,assumptions)&&
         (assumptions.delay_ms*assumptions.margin>maximum_local_tone_delay_ms||
          assumptions.doppler_hz*assumptions.margin>maximum_local_tone_doppler_hz);
 }
@@ -89,9 +90,14 @@ ChannelBounds active_receiver_bounds(const Profile& profile,const ChannelAssumpt
         // The separately expanded capture support accounts for the ADC clock.
         const auto delay_ms=assumptions.delay_ms*assumptions.margin;
         const auto doppler_hz=assumptions.doppler_hz*assumptions.margin;
-        if(uses_binary_radio_envelope(profile,assumptions)) {
-            if(delay_ms>maximum_binary_radio_delay_ms||doppler_hz>maximum_binary_radio_doppler_hz)
-                throw Error("Fast binary radio FSK requires at most 6 ms differential delay and 10 Hz diffuse Doppler width after margin");
+        if(uses_extended_binary_envelope(profile,assumptions)) {
+            const bool radio=is_radio(profile.channel);
+            if(delay_ms>maximum_extended_binary_delay_ms||doppler_hz>maximum_extended_binary_doppler_hz)
+                throw Error(radio?
+                    "Fast binary radio FSK requires at most 6 ms differential delay and 10 Hz diffuse Doppler width after margin":
+                    "Fast binary acoustic FSK requires at most 6 ms differential delay and 10 Hz diffuse Doppler width after margin");
+            if(!radio&&clock>maximum_extended_acoustic_clock_ppm)
+                throw Error("Fast binary acoustic FSK at this spread requires at most 100 ppm relative sample clock after margin");
         } else if(delay_ms>maximum_local_tone_delay_ms||doppler_hz>maximum_local_tone_doppler_hz)
             throw Error("Fast FSK on moving paths requires at most 2 ms differential delay and 1 Hz diffuse Doppler width after margin");
     } else if(doppler>0.)
@@ -127,7 +133,7 @@ struct AcousticReceiver::Impl {
              sample_resolution,static_cast<long double>(audio::native_roundtrip_filter_halo_samples(profile.sample_rate,
                  fsk_public_minimum_hardware_rate,fsk_public_minimum_hardware_rate))/profile.sample_rate+
                  audio::Resampler::source_support_seconds(profile.sample_rate,profile.sample_rate,true)+3.L/profile.sample_rate,
-                 assumptions.doppler_hz>0.,uses_binary_radio_envelope(profile,assumptions)},
+                 assumptions.doppler_hz>0.,uses_extended_binary_envelope(profile,assumptions)},
          sink(std::move(intervals)),input_observer(std::move(raw)),
          stream(config,hooks(std::move(symbols))) {
         if(!sink)throw Error("Fast continuous-symbol FSK requires an interval sink");

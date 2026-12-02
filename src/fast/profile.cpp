@@ -2,6 +2,7 @@
 #include "acoustic_ofdm.hpp"
 #include "fsk_schedule.hpp"
 #include "line_code.hpp"
+#include "moving_ofdm_schedule.hpp"
 #include "single_carrier_waveform.hpp"
 #include "sync_keystream.hpp"
 #include <algorithm>
@@ -23,9 +24,10 @@ void append_framing_identity(Bytes& out,const Profile& p) {
     out.push_back(static_cast<std::uint8_t>(detail::resolved_line_code(p)));
     out.push_back(static_cast<std::uint8_t>(detail::use_differential_encoding(p)));
     out.push_back(static_cast<std::uint8_t>(p.frame_marker));
-    static_assert(detail::waveform_nonce_bits<=65535);
-    out.push_back(static_cast<std::uint8_t>(detail::waveform_nonce_bits>>8));
-    out.push_back(static_cast<std::uint8_t>(detail::waveform_nonce_bits));
+    const auto nonce_bits=acoustic_ofdm::MovingOfdmSchedule::matches(p)?
+        detail::moving_waveform_nonce_bits:detail::waveform_nonce_bits;
+    out.push_back(static_cast<std::uint8_t>(nonce_bits>>8));
+    out.push_back(static_cast<std::uint8_t>(nonce_bits));
 }
 }
 
@@ -72,7 +74,8 @@ bool supports_short_ssb_frame(const Profile& p) noexcept {
 }
 
 unsigned minimum_preamble_seconds(const Profile& p) noexcept {
-    if(p.modulation==ModulationFamily::fsk||p.extended_training||detail::uses_local_qam_tracking(p))return 40;
+    if(p.modulation==ModulationFamily::fsk||p.extended_training||detail::uses_local_qam_tracking(p)||
+       acoustic_ofdm::MovingOfdmSchedule::matches(p))return 40;
     return p.channel==Channel::acoustic_short?3:20;
 }
 Profile profile(Channel channel) {return capacity_profile(channel);}
@@ -199,15 +202,22 @@ void validate(const Profile& p) {
             throw Error("OFDM requires a cable, FM or acoustic capacity profile");
         if(p.sample_rate!=48000)
             throw Error("Acoustic OFDM currently requires 48000 Hz processing audio");
-        if(!std::has_single_bit(p.ofdm_fft_size)||p.ofdm_fft_size<2048||p.ofdm_fft_size>32768||
-           p.ofdm_receiver_memory_samples<256||p.ofdm_receiver_memory_samples>p.ofdm_fft_size)
+        using Moving=acoustic_ofdm::MovingOfdmSchedule;
+        const auto short_transform=Moving::matches(p);
+        if(short_transform && ((p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short)||
+           p.constellation!=4||p.ofdm_receiver_memory_samples!=Moving::delay_support||
+           p.ofdm_pilot_stride!=2||p.ofdm_low_hz!=500.||
+           p.ofdm_high_hz!=(p.channel==Channel::acoustic_short?14000.:18000.)))
+            throw Error("Fast moving acoustic OFDM requires its fixed 4-QAM passband and delay support");
+        if(!short_transform&&(!std::has_single_bit(p.ofdm_fft_size)||p.ofdm_fft_size<2048||p.ofdm_fft_size>32768||
+           p.ofdm_receiver_memory_samples<256||p.ofdm_receiver_memory_samples>p.ofdm_fft_size))
             throw Error("Invalid acoustic OFDM FFT or receiver equalizer memory");
         if(p.ofdm_pilot_stride<2||p.ofdm_pilot_stride>32)
             throw Error("Acoustic OFDM pilot stride must be 2..32");
         if(!std::isfinite(p.ofdm_low_hz)||!std::isfinite(p.ofdm_high_hz)||p.ofdm_low_hz<100||
            p.ofdm_high_hz>20000||p.ofdm_high_hz-p.ofdm_low_hz<1000)
             throw Error("Invalid acoustic OFDM passband");
-        if(std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate)-
+        if(!short_transform&&std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate)-
            std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate)+1<512)
             throw Error("Acoustic OFDM requires at least 512 active frequency bins");
     }

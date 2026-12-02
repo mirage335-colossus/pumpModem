@@ -3,6 +3,7 @@
 #include "fsk_active_receiver.hpp"
 #include "fsk_compatibility.hpp"
 #include "fsk_schedule.hpp"
+#include "moving_ofdm_schedule.hpp"
 #include "phase_envelope.hpp"
 #include "single_carrier_waveform.hpp"
 #include <algorithm>
@@ -28,6 +29,7 @@ bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
 
 double ofdm_spread_delay_limit_ms(const Profile& p,double doppler_hz) {
     if(!p.acoustic_ofdm)return 0.;
+    if(acoustic_ofdm::MovingOfdmSchedule::matches(p))return doppler_hz<=10.?6.:0.;
     if(doppler_hz==0.) {
         const auto room=acoustic_ofdm::stationary_room_delay_limit_ms(p);
         if(room>0.)return room;

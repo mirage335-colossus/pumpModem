@@ -5,6 +5,7 @@
 #include "fsk_active_receiver.hpp"
 #include "fsk_compatibility.hpp"
 #include "fsk_schedule.hpp"
+#include "moving_ofdm_schedule.hpp"
 #include "single_carrier_waveform.hpp"
 #include <algorithm>
 #include <array>
@@ -250,6 +251,13 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
         candidate.interleave_depth=8;
         if(admits(candidate))return candidate;
     }
+    // Short prefix-free tiles retain spacing above the declared Doppler
+    // while the joint receiver fits echoes into adjacent transmitted tiles.
+    candidate.ofdm_fft_size=acoustic_ofdm::MovingOfdmSchedule::samples_per_tile;
+    candidate.ofdm_receiver_memory_samples=acoustic_ofdm::MovingOfdmSchedule::delay_support;
+    candidate.ofdm_pilot_stride=2;
+    candidate.interleave_depth=short_profile?4:1;
+    if(admits(candidate))return candidate;
     return {};
 }
 bool within_nominal_crystal_envelope(const ChannelAssumptions& assumptions) {
@@ -416,8 +424,20 @@ void validate_fast_expected_snr(const Profile& p,double expected_snr_db,const Ch
     validate(p);
     if(!std::isfinite(expected_snr_db))
         throw Error("Fast Expected SNR must be finite");
-    if(expected_snr_db<20.&&fsk::active::uses_binary_radio_envelope(p,assumptions))
-        throw Error("Fast binary radio FSK at this spread requires at least 20 dB Expected SNR in 2.4 kHz");
+    if(fsk::active::uses_extended_binary_envelope(p,assumptions)) {
+        const auto minimum=p.channel==Channel::acoustic_short?22:p.channel==Channel::acoustic?25:20;
+        if(expected_snr_db<minimum) {
+            const auto band=acoustic_channel(p.channel)?"17.5 kHz":"2.4 kHz";
+            throw Error("Fast binary FSK at this spread requires at least "+std::to_string(minimum)+
+                        " dB Expected SNR in "+band);
+        }
+    }
+    if(acoustic_ofdm::MovingOfdmSchedule::matches(p)) {
+        const auto minimum=p.channel==Channel::acoustic_short?22:25;
+        if(expected_snr_db<minimum)
+            throw Error("Fast moving acoustic OFDM requires at least "+std::to_string(minimum)+
+                        " dB Expected SNR in 17.5 kHz");
+    }
     const auto reference=reference_bandwidth(p.channel);
     validate_snr_admission(p,expected_snr_db+10.*std::log10(reference));
 }
@@ -695,11 +715,11 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                 if(fsk::uses_active_training(candidate))validate_receiver_assumptions(candidate,assumptions);
             } catch(const Error& error) {physical_reason=error.what();continue;}
             try {
-                const auto binary_radio=fsk::active::uses_binary_radio_envelope(candidate,assumptions);
+                const auto extended_binary=fsk::active::uses_extended_binary_envelope(candidate,assumptions);
                 // These paths use local tone apertures with bounded capture
                 // admission. The old OFF-aperture certificate is unrelated.
                 if(fsk::uses_active_training(candidate)&&
-                   (binary_radio||(acoustic_channel(c)&&assumptions.doppler_hz>0.))) {
+                   (extended_binary||(acoustic_channel(c)&&assumptions.doppler_hz>0.))) {
                     result.profile=candidate;
                     validate_fast_expected_snr(result.profile,expected,assumptions);
                     return result;
@@ -756,7 +776,7 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
     };
     add(p);
     if(p.acoustic_ofdm) {
-        for(unsigned size=2048;size<=32768;size*=2) {
+        if(!acoustic_ofdm::MovingOfdmSchedule::matches(p))for(unsigned size=2048;size<=32768;size*=2) {
             auto q=p;q.ofdm_fft_size=size;
             if(size>=q.ofdm_receiver_memory_samples)add(q);
         }
@@ -779,6 +799,11 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
 }
 Profile apply_symbol_rate_option(Profile p,std::string_view id) {
     validate(p);
+    if(acoustic_ofdm::MovingOfdmSchedule::matches(p)) {
+        if(id!="auto"&&id!=symbol_rate_option_id(p))
+            throw Error("Fast moving acoustic OFDM uses fixed 62.5-symbol/s carriers");
+        return p;
+    }
     if(p.modulation==ModulationFamily::fsk) {
         if(id!="auto"&&id!=symbol_rate_option_id(p))
             throw Error("The selected Fast FSK mode has a fixed "+number(p.symbol_rate)+"-symbol/s rate");

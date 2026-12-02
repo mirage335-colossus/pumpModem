@@ -17,7 +17,7 @@ waveform settings. Positive-frequency bins run from
 conjugates produce real audio. The mapper sets DC, Nyquist and bins outside
 the band to zero. An active tile always lasts `N / 48000` seconds.
 
-A locally selected pilot comb uses effective stride
+The 2,048–32,768-sample geometries use a pilot comb with effective stride
 `max(2, min(requested_stride, floor(active_bins / 258)))`. Alternate pilots
 fit the common gain and timing or independently verify them. A short marker
 uses 128 held-out tones. The Unique setting uses the configured full bank.
@@ -27,8 +27,9 @@ termination use the full configured QAM alphabet.
 
 The independently generated opening lasts at least the minimum training
 duration, rounded to whole tiles. A bounded clock search or an explicit
-local file epoch identifies its reference sequence. The next tile carries
-the fixed masked physical nonce, spread across DATA bins. That nonce derives
+local file epoch identifies its reference sequence. The larger FFT geometries
+carry the fixed masked physical nonce in one tile. The 768-sample geometry
+spreads it over three tiles inside each acquisition bank. The nonce derives
 the subsequent DATA and reference context before the first source label.
 [Fast waveform and encryption](fast-mode.md#nonrepeating-waveform-and-outer-encryption).
 
@@ -43,7 +44,7 @@ exceed the nominal RMS and audio headroom depends on the device. [Acoustic routi
 
 ## Receiver overlap and tracking
 
-Correlation proposes an opening arrival. Distinct opening tiles fit relative
+For the larger FFT geometries, correlation proposes an opening arrival. Distinct opening tiles fit relative
 sample-clock drift. A later tile is held out for verification. The proposed
 arrival may be a strong reflection, so the fit allows precursors within the
 local receive support. It estimates linear convolution on three known
@@ -93,14 +94,25 @@ margin. The oscillator and sampled-band checks also apply.
 | Short or bulk, moving | 2 ms | 0.5 Hz | 4,096 | 11.72 Hz | 256 |
 | Short or bulk, moving | 2 ms | 1 Hz | 2,048 | 23.44 Hz | 256 |
 | Short, moving, dense pilots | 3 ms | 1.5 Hz | 4,096 | 11.72 Hz | 512 |
+| Short or bulk, HF Moderate | 6 ms | 10 Hz | 768 | 62.5 Hz | 288 |
 
-The last row uses the stride-2 pilot comb and interleaves eight LDPC
+Moving Short at 3 ms and 1.5 Hz uses the stride-2 pilot comb and interleaves eight LDPC
 codewords. Auto checks the two preceding moving configurations first. This
 denser pilot grid tracks a longer delayed path and deeper interleaving
 spreads the remaining errors over more codewords.
 
-Auto considers these geometries at 20 dB Expected SNR for short and 25 dB
-for bulk in the original 17.5 kHz acoustic reference band. A declared spread
+The 768-sample mode uses a full channel-estimation tile for every two DATA
+tiles. It jointly equalizes adjacent blocks and checks separate timing tones
+on each DATA tile. Its preamble has independently addressed acquisition banks
+and a protected nonce spanning three tiles. If the sparse moving-path fit
+cannot verify the opening, the receiver tries a bounded stationary response
+fit for densely reflected, stable room audio. Both models reserve the same
+separate set of opening symbols for verification.
+[HF Moderate validation](validation.md#fast-hf-moderate-on-speakers-and-microphone).
+
+Auto considers the earlier geometries from 20 dB Expected SNR for Short and
+25 dB for Bulk in the original 17.5 kHz acoustic reference band. The
+768-sample geometry starts at 22 dB for Short and 25 dB for Bulk. A declared spread
 selects at least 40 seconds of pre-data training. The timing and memory choices
 are made before transmission and both peers need to select the same waveform.
 The bulk **Room echo 0Hz 20ms** declaration can still use 40 ms of stationary
@@ -117,9 +129,9 @@ and waveforms. [Overlap equalization](https://kazunorihayashi.github.io/paper/js
 [Zou et al., comb-pilot mobile acoustic channel estimation](https://doi.org/10.3389/frcmn.2024.1465902).
 Finite pilot windows can cause aliasing even at similar delay–Doppler
 products. The separate delay and Doppler limits therefore both matter. The
-current per-block correction estimates a diagonal frequency response. A
-delay–Doppler equalizer that explicitly models interference between tones
-would need its own validation on this waveform before widening the bounds.
+larger FFT geometries fit a diagonal frequency response to each block. The
+768-sample receiver uses adjacent time-domain tiles to model intersymbol and
+intercarrier interference. Its validation covers the 6 ms and 10 Hz limits.
 [Gong et al., finite-window channel estimation](https://arxiv.org/abs/2408.09381),
 [Ma et al., delay–Doppler-aided OFDM](https://arxiv.org/abs/2508.04253v2).
 
@@ -129,11 +141,14 @@ recorded in the [parallel FSK appraisal](../_ref/algorithms-fastModem/fast-diffu
 
 ## Duration and physical completion
 
-For `C` complete coding cycles and `B` DATA tiles per cycle, the emitted
-length is `(training_tiles + 1 + C*(B+1))*N` samples. The single tile after
-training carries the nonce. Between cycles the extra tile carries a refresh.
-After the last cycle it carries the terminal. With
-no source interval, the emitted length is zero. The source airtime estimator
+For `C` complete coding cycles and `B` DATA tiles per cycle, the larger FFT
+geometries emit `(training_tiles + 1 + C*(B+1))*N` samples. Their tile after
+training carries the nonce. The extra tile between cycles carries a refresh,
+or the terminal after the last cycle. The 768-sample geometry emits
+`(preamble_tiles + C*cycle_tiles + terminal_tiles)*768` samples. Its preamble
+includes the nonce banks, its coding cycles include the fitting tiles, and
+its terminal consists of three banks. With no source interval, the emitted
+length is zero. The source airtime estimator
 also charges the physical quiet observation tail and the actual encoded
 source geometry. A 2,048-bit interval enters the codec at its fixed local
 positions. Erasures become committed only with independently verified

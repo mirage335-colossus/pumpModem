@@ -4,6 +4,25 @@ add_executable(test_fast_configuration_contract
 target_link_libraries(test_fast_configuration_contract PRIVATE datapump_fast datapump)
 target_include_directories(test_fast_configuration_contract PRIVATE src)
 add_test(NAME fast_configuration_admission COMMAND test_fast_configuration_contract --admission-only)
+add_executable(test_fast_acoustic_moving_ofdm tests/test_fast_acoustic_moving_ofdm.cpp)
+target_include_directories(test_fast_acoustic_moving_ofdm PRIVATE src)
+target_link_libraries(test_fast_acoustic_moving_ofdm PRIVATE datapump_fast datapump)
+add_test(NAME fast_acoustic_moving_ofdm COMMAND test_fast_acoustic_moving_ofdm)
+add_test(NAME fast_acoustic_moving_ofdm_bulk COMMAND test_fast_acoustic_moving_ofdm --bulk --seed 1781)
+add_test(NAME fast_acoustic_moving_ofdm_guards
+  COMMAND test_fast_acoustic_moving_ofdm --short --paths direct --random-nonce --case guards)
+add_test(NAME fast_acoustic_moving_ofdm_continued
+  COMMAND test_fast_acoustic_moving_ofdm --short --paths direct --case continued)
+add_test(NAME fast_acoustic_moving_ofdm_four_ray
+  COMMAND test_fast_acoustic_moving_ofdm --short --paths four --seed 417)
+add_test(NAME fast_acoustic_moving_ofdm_room
+  COMMAND test_fast_acoustic_moving_ofdm --short --paths room)
+add_test(NAME fast_acoustic_moving_ofdm_single_terminal_bank
+  COMMAND test_fast_acoustic_moving_ofdm --short --paths direct --case single-terminal-bank)
+set_tests_properties(fast_acoustic_moving_ofdm fast_acoustic_moving_ofdm_bulk
+  fast_acoustic_moving_ofdm_guards fast_acoustic_moving_ofdm_continued
+  fast_acoustic_moving_ofdm_four_ray fast_acoustic_moving_ofdm_room
+  fast_acoustic_moving_ofdm_single_terminal_bank PROPERTIES TIMEOUT 90)
 add_test(NAME fast_ssb_common_first_marker_contract COMMAND test_fast_simulation --ssb-first-marker)
 set_tests_properties(fast_ssb_common_first_marker_contract PROPERTIES TIMEOUT 60)
 add_test(NAME fast_ssb_diffuse_terminal_contract COMMAND test_fast_simulation --ssb-diffuse-terminal)
@@ -252,6 +271,12 @@ add_test(NAME fast_fsk_ssb_hf_moderate COMMAND test_fast_fsk_codec_contract --ch
 add_test(NAME fast_fsk_fm_hf_moderate COMMAND test_fast_fsk_codec_contract --channel=fm --mode=1
   --seed=13104524732062708118 --delay-ms=6 --doppler-hz=10 --snr-2500-db=25.8227123 --clock-ppm=100 --phase-deg=.5
   --encrypted=keyed --omit-terminal-control --overlap-terminal-control)
+add_test(NAME fast_fsk_acoustic_short_hf_moderate COMMAND test_fast_fsk_codec_contract --mode=1
+  --seed=417 --delay-ms=6 --doppler-hz=10 --snr-2500-db=30.4509804 --clock-ppm=100 --phase-deg=.5
+  --encrypted=keyed --omit-terminal-control --overlap-terminal-control --busy-quiet-control)
+add_test(NAME fast_fsk_acoustic_hf_moderate COMMAND test_fast_fsk_codec_contract --channel=acoustic --mode=1
+  --seed=417 --delay-ms=6 --doppler-hz=10 --snr-2500-db=33.4509804 --clock-ppm=100 --phase-deg=.5
+  --encrypted=keyed --omit-terminal-control --overlap-terminal-control --busy-quiet-control)
 add_test(NAME fast_fsk_acoustic_short_diffuse_4 COMMAND test_fast_fsk_codec_contract --mode=0
   --sample-rate=44100 --seed=20261201 --delay-ms=2 --doppler-hz=1 --clock-ppm=450 --phase-deg=.5
   --snr-2500-db=30.4509804 --encrypted=keyed --omit-terminal-control)
@@ -269,7 +294,7 @@ add_test(NAME fast_fsk_acoustic_short_diffuse_faded_binary COMMAND test_fast_fsk
   --snr-2500-db=8.4509804 --encrypted=keyed --omit-terminal-control)
 set_tests_properties(fast_fsk_codec_contract fast_fsk_binary_codec_contract
   fast_fsk_radio_diffuse_4 fast_fsk_radio_diffuse_2 fast_fsk_fm_diffuse_2
-  fast_fsk_ssb_hf_moderate fast_fsk_fm_hf_moderate
+  fast_fsk_ssb_hf_moderate fast_fsk_fm_hf_moderate fast_fsk_acoustic_short_hf_moderate fast_fsk_acoustic_hf_moderate
   fast_fsk_acoustic_short_diffuse_4 fast_fsk_acoustic_diffuse_2
   fast_fsk_acoustic_short_diffuse_zero_db_4 fast_fsk_acoustic_short_diffuse_zero_db_2
   fast_fsk_acoustic_short_diffuse_faded_binary PROPERTIES TIMEOUT 190)

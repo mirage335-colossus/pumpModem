@@ -2099,7 +2099,7 @@ void Receiver::initialize_standard(Profile p,IntervalSink sink,SymbolObserver ob
                                   const ReceiverAssumptionBounds& bounds,WaveformSettings waveform,bool track_channel) {
     standard_ssb_=ssb_capacity_framing(p);
     if(p.acoustic_ofdm)acoustic_=std::make_unique<acoustic_ofdm::Receiver>(p,std::move(sink),std::move(observer),
-        std::move(input_observer),acoustic_ofdm::DiagnosticObserver{},std::move(waveform),track_channel);
+        std::move(input_observer),acoustic_ofdm::DiagnosticObserver{},std::move(waveform),track_channel,stop_);
     else impl_=std::make_unique<Impl>(p,std::move(sink),std::move(observer),std::move(input_observer),
         bounds.admitted,stop_,std::move(waveform));
 }

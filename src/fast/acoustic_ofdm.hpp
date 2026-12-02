@@ -36,7 +36,7 @@ private:
 class Receiver {
 public:
     Receiver(Profile,IntervalSink,SymbolObserver,SymbolObserver,DiagnosticObserver,WaveformSettings,
-             bool track_channel=false);
+             bool track_channel=false,std::stop_token stop={});
     ~Receiver();
     void push(std::span<const float>);
     void finish();

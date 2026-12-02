@@ -88,8 +88,7 @@ WaveformContext WaveformContext::with_nonce(const WireNonce& nonce) const {
 namespace {
 constexpr auto nonce_credential_bytes=4U;
 constexpr auto nonce_body_bytes=WireNonce{}.size()+nonce_credential_bytes;
-constexpr auto nonce_wire_bytes=waveform_nonce_bits/8;
-constexpr auto nonce_parity=nonce_wire_bytes-nonce_body_bytes;
+constexpr auto maximum_nonce_wire_bytes=moving_waveform_nonce_bits/8;
 
 std::array<std::uint8_t,nonce_credential_bytes> nonce_credential(const WireNonce& nonce) {
     std::array<std::uint8_t,32> digest{};
@@ -103,35 +102,48 @@ std::array<std::uint8_t,nonce_credential_bytes> nonce_credential(const WireNonce
 }
 
 std::array<std::uint8_t,waveform_nonce_bits> encode_waveform_nonce(const WireNonce& nonce) {
-    const auto credential=nonce_credential(nonce);
-    Bytes body(nonce.begin(),nonce.end());
-    body.insert(body.end(),credential.begin(),credential.end());
-    const auto codeword=fec::rs_encode(body,nonce_parity);
     std::array<std::uint8_t,waveform_nonce_bits> result{};
-    for(std::size_t i=0;i<result.size();++i)result[i]=(codeword[i/8]>>(7-i%8))&1U;
+    encode_waveform_nonce(nonce,result);
     return result;
 }
 
+void encode_waveform_nonce(const WireNonce& nonce,std::span<std::uint8_t> result) {
+    if(result.size()!=waveform_nonce_bits&&result.size()!=moving_waveform_nonce_bits)
+        throw Error("Fast waveform nonce requires its fixed coded width");
+    const auto credential=nonce_credential(nonce);
+    Bytes body(nonce.begin(),nonce.end());
+    body.insert(body.end(),credential.begin(),credential.end());
+    const auto codeword=fec::rs_encode(body,result.size()/8-nonce_body_bytes);
+    for(std::size_t i=0;i<result.size();++i)result[i]=(codeword[i/8]>>(7-i%8))&1U;
+}
+
 std::optional<WireNonce> decode_waveform_nonce(std::span<const float> evidence) {
-    if(evidence.size()!=waveform_nonce_bits)return {};
+    if(evidence.size()!=waveform_nonce_bits&&evidence.size()!=moving_waveform_nonce_bits)return {};
+    const auto nonce_wire_bytes=evidence.size()/8;
+    const auto nonce_parity=nonce_wire_bytes-nonce_body_bytes;
     Bytes received(nonce_wire_bytes);
-    std::array<float,nonce_wire_bytes> confidence;
-    confidence.fill(std::numeric_limits<float>::infinity());
+    std::array<float,maximum_nonce_wire_bytes> storage;
+    auto confidence=std::span(storage).first(nonce_wire_bytes);
+    std::ranges::fill(confidence,std::numeric_limits<float>::infinity());
     for(std::size_t i=0;i<evidence.size();++i) {
         if(!std::isfinite(evidence[i]))return {};
         confidence[i/8]=std::min(confidence[i/8],std::abs(evidence[i]));
         if(evidence[i]>0.F)received[i/8]|=static_cast<std::uint8_t>(1U<<(7-i%8));
     }
-    std::array<std::size_t,nonce_wire_bytes> least_confident{};
+    std::array<std::size_t,maximum_nonce_wire_bytes> sorted{};
+    auto least_confident=std::span(sorted).first(nonce_wire_bytes);
     for(std::size_t i=0;i<least_confident.size();++i)least_confident[i]=i;
     std::ranges::stable_sort(least_confident,[&](auto a,auto b){return confidence[a]<confidence[b];});
     const auto erasures=static_cast<std::size_t>(std::ranges::count(confidence,0.F));
     if(erasures>nonce_parity)return {};
-    // Bounded generalized-minimum-distance trials on the fixed 60-byte
+    // Bounded generalized-minimum-distance trials on each fixed short code
     // word. Each candidate must pass its independent nonce checksum.
-    for(std::size_t extra=0;extra<=24&&erasures+extra<=nonce_parity;extra+=8) {
+    const auto moving=evidence.size()==moving_waveform_nonce_bits;
+    const std::size_t maximum_extra=moving?48:24;
+    const std::size_t step=moving?4:8;
+    for(std::size_t extra=0;extra<=maximum_extra&&erasures+extra<=nonce_parity;extra+=step) {
         auto candidate=received;
-        try {(void)fec::rs_correct(candidate,nonce_parity,std::span(least_confident).first(erasures+extra));}
+        try {(void)fec::rs_correct(candidate,nonce_parity,least_confident.first(erasures+extra));}
         catch(const Error&) {continue;}
         WireNonce nonce{};
         std::copy_n(candidate.begin(),nonce.size(),nonce.begin());

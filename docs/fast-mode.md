@@ -36,16 +36,26 @@ SNR. It then checks tracked single-carrier QAM, four-tone FSK, and two-tone FSK.
 It rejects the request if no candidate passes geometry, compatibility, work
 and signal-level checks. [Adaptive OFDM geometries](fast-acoustic-ofdm.md#timing-selected-by-declared-spread).
 
+At HF Moderate, acoustic Auto uses 4-QAM OFDM with 62.5 Hz carrier spacing
+and 16 ms symbols. The receiver estimates local path gains from separately
+addressed frames and jointly equalizes adjacent blocks. It tracks a fixed
+coding schedule, verifies held terminal symbols, and scores physical quiet.
+Fast preserves the 40-second pre-DATA transmission at this spread.
+[Acoustic HF Moderate validation](validation.md#fast-hf-moderate-on-speakers-and-microphone).
+
 The current FSK catalog has `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`, with 31.25 and 62.5 Hz tone spacing,
 respectively. FSK requires `R ≤ 31.25`, symbol duration greater than `D`,
 and tone spacing greater than `B`, after margin. SSB, FM and either
 speaker/microphone profile with nonzero Doppler use short noncoherent tone
-measurements within 2 ms differential delay and 1 Hz diffuse Doppler,
-including the configured margin. Wired and stationary acoustic FSK use the
-stationary causal-response fit. Both need to satisfy their bounded oscillator
-and receiver checks.
-[Moving-acoustic FSK validation](validation.md#fast-fsk-with-bounded-acoustic-path-motion).
+measurements. Four-tone operation is bounded to 2 ms differential delay and
+1 Hz diffuse Doppler. Binary operation extends to 6 ms and 10 Hz, with a
+100 ppm relative audio-clock limit for acoustic profiles at the higher
+spread. These bounds include the configured margin. Wired and stationary
+acoustic FSK use the stationary causal-response fit. All geometries must
+pass their oscillator and receiver checks.
+[Moving-acoustic FSK validation](validation.md#fast-fsk-with-bounded-acoustic-path-motion) ·
+[Acoustic HF Moderate validation](validation.md#fast-hf-moderate-on-speakers-and-microphone).
 
 The preceding OFF-aperture receiver’s paired finite-Gram analysis required
 wanted energy `R ≥ 0.75` with `R − C ≥ 0.375` for four tones or `R/C ≥ 3`
@@ -113,9 +123,10 @@ fixed-width acquisition hint explicitly supplied by the transmit file writer.
 The hint never chooses waveform geometry or credits quiet.
 
 The transmitter generates a new 128-bit physical nonce before the first DATA
-symbol. The fixed nonce field uses a 60-byte Reed–Solomon word with 40 parity
-bytes. It is masked and mapped at the same
-rate and constellation. The receiver checks its fixed error-detection field
+symbol. The 768-sample acoustic OFDM profile uses an 80-byte Reed–Solomon word
+with 60 parity bytes. The other profiles use a 60-byte word with 40 parity
+bytes. Both mask and map it at the configured rate and constellation. The
+receiver checks its fixed error-detection field
 and uses the recovered nonce to derive new AES key material. In FSK the closing
 timing word used to decode the nonce still uses the opening context and precedes
 the first source label. Later timing, frame, terminal, fill and all DATA

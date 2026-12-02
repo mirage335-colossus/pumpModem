@@ -103,6 +103,63 @@ void policy_spread_recovery() {
         controller.close();
     }
 }
+void acoustic_hf_moderate() {
+    using F=ui::Field;using C=ui::Command;
+    struct Case {const char* profile;const char* snr;const char* shift_oscillator;};
+    constexpr std::array cases{Case{"acoustic-short","22","ic-7100"},Case{"acoustic","25","crystal"}};
+    for(const auto& item:cases) {
+        unsigned acquisitions=0;
+        fast_ui::Controller controller([&] {++acquisitions;return false;});
+        controller.select(F::fast_profile,item.profile);
+        controller.select(F::fast_sim_baseband_oscillator,"crystal");
+        controller.select(F::fast_sim_shift_oscillator,item.shift_oscillator);
+        controller.select(F::fast_sim_selective,"off");
+        controller.edit(F::fast_sim_margin,"1");
+        controller.edit(F::fast_sim_shift_hz,"0");
+        controller.edit(F::fast_text,"HF Moderate acoustic draft");
+        const auto clean_airtime=controller.field(F::fast_airtime).text;
+        const auto clean_rate=controller.field(F::fast_diagnostics).text;
+        check(controller.field(F::fast_simulation).selected=="live"&&
+              controller.field(F::fast_ofdm).selected=="auto"&&controller.enabled(C::fast_transmit)&&
+              controller.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos,
+            "The matching clean acoustic configuration did not start in OFDM Auto");
+
+        controller.select(F::fast_sim_spread,"hf-moderate");
+        const auto& snr=controller.field(F::fast_expected_snr);
+        const auto choice=std::ranges::find(snr.options,std::string_view(item.snr),[](const auto& option) {
+            return std::string_view(option.id);
+        });
+        const auto diagnostic=std::string(item.profile)+" HF Moderate did not admit 4-QAM OFDM with its original Expected SNR: "+
+            controller.field(F::fast_status).text;
+        check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
+              snr.selected==item.snr&&choice!=snr.options.end()&&choice->enabled&&
+              choice->label.find("unsupported")==std::string::npos&&
+              controller.field(F::fast_constellation).selected=="4"&&
+              controller.field(F::fast_detail).text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&
+              controller.field(F::fast_detail).text.find("16.0 ms blocks")!=std::string::npos,
+            diagnostic.c_str());
+        check(controller.field(F::fast_airtime).text.starts_with("Transmit ≈ ")&&
+              controller.field(F::fast_airtime).text!=clean_airtime&&
+              controller.field(F::fast_diagnostics).text.starts_with("Steady ")&&
+              controller.field(F::fast_diagnostics).text!=clean_rate,
+            "HF Moderate displayed the previous OFDM airtime or rate");
+
+        controller.select(F::fast_sim_spread,"hf-worst");
+        check(!controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen)&&
+              controller.field(F::fast_expected_snr).enabled&&controller.field(F::fast_expected_snr).selected==item.snr&&
+              !controller.field(F::fast_airtime).text.starts_with("Transmit ≈ ")&&
+              !controller.field(F::fast_diagnostics).text.starts_with("Steady ")&&
+              controller.field(F::fast_detail).text.find("Steady modem payload:")==std::string::npos,
+            "A rejected acoustic declaration displayed estimates for the previously admitted waveform");
+        controller.select(F::fast_sim_spread,"none");
+        check(controller.enabled(C::fast_transmit)&&acquisitions==0&&
+              controller.field(F::fast_expected_snr).selected==item.snr&&
+              controller.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos&&
+              controller.field(F::fast_airtime).text==clean_airtime&&controller.field(F::fast_diagnostics).text==clean_rate,
+            "Clearing a rejected acoustic declaration did not restore the original OFDM metrics");
+        controller.close();
+    }
+}
 void rate_and_spectrum_presentation() {
     auto profile=fast::resolve_snr_preset(fast::Channel::wire,36).profile;
     const auto payload=fast_ui::expected_modem_bitrate(profile,false);
@@ -632,7 +689,7 @@ void fast_fsk_catalog_ui() {
     spread_snr.select(F::fast_expected_snr,"20");
     check(spread_snr.field(F::fast_expected_snr).selected=="20"&&spread_snr.enabled(ui::Command::fast_transmit),
           "Selecting a supported SNR did not recover from an unsupported spread draft");
-    spread_snr.select(F::fast_sim_spread,"hf-moderate");
+    spread_snr.select(F::fast_sim_spread,"hf-worst");
     check(available_snr("20")&&available_snr("10")&&!spread_snr.enabled(ui::Command::fast_transmit),
           "A spread outside the receiver geometry made Expected SNR uneditable");
     spread_snr.select(F::fast_expected_snr,"10");
@@ -682,7 +739,7 @@ void fast_fsk_catalog_ui() {
         check(short_tone_available(four)&&short_tone_available(two)&&short_manual.enabled(ui::Command::fast_listen),
             "Acoustic FSK did not stay selectable under bounded moving spread");
     }
-    short_manual.select(F::fast_sim_spread,"hf-moderate");
+    short_manual.select(F::fast_sim_spread,"hf-worst");
     check(!short_tone_available(four)&&!short_tone_available(two)&&!short_manual.enabled(ui::Command::fast_listen),
         "Acoustic FSK remained selectable under an unsupported moving diffuse declaration");
     short_manual.select(F::fast_sim_spread,"none");
@@ -2038,6 +2095,6 @@ void robust_native_settings() {
 }
 }
 int main() {
-    try {policy_spread_recovery();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
+    try {policy_spread_recovery();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

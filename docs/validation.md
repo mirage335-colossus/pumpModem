@@ -1044,6 +1044,159 @@ and withheld delivery because terminal verification failed. A four-tone
 trial missed the protected nonce. At twice that Doppler width the fixed
 31.25-symbol/s rate is outside the specified limit.
 
+## Fast HF Moderate on speakers and microphone
+
+### Prefix-free 4-QAM OFDM
+
+Auto selects the 768-sample geometry at 48 kHz for a 6 ms delay and 10 Hz
+diffuse Doppler declaration at 22 dB in acoustic Short and 25 dB in Bulk.
+Both SNRs use the original 17.5 kHz reference band. The waveform has 62.5 Hz
+carrier spacing, 16 ms symbols and at least 40 seconds before DATA. It keeps
+the transmitted pulse and constellation geometry constant through the burst.
+There is no cyclic prefix or repeated time-domain waveform. Physically
+transmitted coordinates include independently addressed opening, timing,
+frame and terminal words and the masked fixed-size DATA layout. Ordinary
+Communications leaves the channel unmodified.
+
+Every third DATA-phase tile fits local path gains. The overlap receiver
+jointly solves eight tiles and emits four. Separate held symbols score
+opening and DATA presence. Three independently addressed terminal banks
+require two verified banks and at least six seconds of measured quiet before
+delivery. A later recognized DATA frame pair revokes a previously scored
+terminal. The native continuation fixture removes the later terminal and
+checks that the receiver advances fixed positions without exposing data.
+
+Initial integrated modeled cohorts recovered 28 of 29 Short and 29 of 29
+Bulk cases. They included equal and unequal two-ray, four-ray, and direct
+paths. A 256 KiB Bulk holdout recovered all 2,479 intervals at about
+4.34 kbit/s delivered over approximately 484 seconds, including acquisition
+and physical end. A diagnostic on the remaining Short acquisition issue
+found 21 wrong bytes in the 60-byte protected nonce, just beyond the old
+20-byte hard correction radius. The 768 geometry now uses an 80-byte
+protected nonce code within its three fixed tiles and evaluates independent
+opening banks before DATA. The information field remains 16 bytes of nonce
+and four bytes of checksum.
+
+With the expanded bootstrap, 29 of 29 trials passed on each profile. Each
+profile had 12 equal two-ray, 12 four-ray, two weak-echo, two late-dominant,
+and one direct case. Both cohorts passed again on the build with stationary
+room conditioning. The hash-derived seeds used
+`fast-moving-4qam-holdout-v2/{short|bulk}/{index}` for indices 0 through 28,
+interpreting the first eight SHA-256 bytes in little-endian order. Capture
+lead was seed modulo 2,000 ms. Successful private delivery required byte
+equality and a raw completion tick at least six seconds after modeled quiet
+began. These counts describe the specified channel mixture. The separate
+96 KiB Short and 256 KiB Bulk trials recovered all 1,150 and 2,479 intervals
+with no erased intervals or failed coding cycles, at 2.53 and 4.34 kbit/s
+delivered. Those rates include the preamble and physical end.
+
+The initial physical Short and Bulk trials transmitted the intended 53-byte
+and 1,800-byte attachments but decoded no DATA. The known-epoch Short
+recording also withheld output, while the exact transmitted WAV recovered
+the authenticated text. Measured occupied signal relative to initial
+quiet was about 31 dB on the recorded path. A stable, colored response had
+97.5% of its estimated energy within 6 ms, with about 76% represented by
+four narrow tap clusters. These results distinguish hardware response from
+the modeled few-ray fading checks. A linear stationary inverse fitted using
+only 0.256 seconds of continuous known training from the capture recovered
+the exact 20-byte private source and verified physical completion on replay.
+The runtime fits that stationary response inside the bounded acquisition
+bank, verifies held symbols, and scores quiet against the raw input. In a
+subsequent live Short trial on the default PipeWire speaker and microphone
+at 95% speaker volume and 20% microphone volume, it delivered the exact
+authenticated 53-byte attachment, recovered all 10 intervals and eight
+LDPC frames, and verified physical completion. The corresponding Bulk live
+trial delivered the exact authenticated 1,800-byte attachment, recovered all
+74 intervals and both LDPC frames, and verified physical completion. Both
+used the natural room response. Native dense stationary 6 ms fixtures cover
+both profiles. The single-bank omission fixture withholds the transfer even
+after 6.25 seconds of raw quiet. An AMATEUR zeros text and an authentication-
+only attachment also completed through canonical WAV TX/RX, with independent
+verification of the signed attachment. All 15 targeted tests passed, including
+the selected waveform and airtime in the GUI, the active FSK fallback, and
+the preceding acoustic OFDM receiver's contracts.
+
+### Binary fallback
+
+The extended binary waveform covers the same declared spread at up to
+100 ppm nominal relative audio clock. It uses 31.25 symbols/s, 62.5 Hz tone
+spacing and the receiver's 24 ms quadratic terminal fit. Auto considers this
+after OFDM and coherent single-carrier QAM.
+[Channel model](channel-models.md) ·
+[ITU-R F.1487](https://www.itu.int/rec/R-REC-F.1487-0-200005-I).
+
+The native end-to-end contracts cover the exact Short 22 dB and Bulk 25 dB
+settings at 48 kHz, 100 ppm, 0.5°/√s oscillator phase diffusion and zero RF
+offset. Both recovered the exact authenticated source across two DATA intervals
+and scored approximately 6.05 seconds of physical quiet before delivery.
+EOF after DATA, an omitted terminal with offered quiet, opposing legal tones
+in the terminal, and a 250 ms legal-frequency carrier in the quiet window
+each withheld delivery. The GUI tests also exercise both settings, preserve the
+selected SNR and check that the airtime and throughput describe the selected
+waveform. The small public text fixture estimates about 459 seconds at about
+2.26 bit/s steady payload rate before startup, quiet and compression.
+
+The independent modeled cohorts passed 29 of 29 per profile, each with 15
+equal-power two-ray cases and 14 four-ray cases. The four-ray mixture had
+relative powers 0.45, 0.25, 0.20 and 0.10 and relative lags 0, 0.21, 0.53 and
+1.0 of the 6 ms declared support. Each recovered the exact three bytes with
+private authentication, no interval erasures, and physical completion after
+6.044–6.052 seconds of quiet. Each cohort gives a 90.19% one-sided exact 95%
+lower success bound for its modeled population. Short and Bulk additional
+30 dB cases passed, as did one AMATEUR zeros case for each at its default
+Expected SNR. AMATEUR zeros verified byte recovery and the physical end.
+One separate encrypted 1,024-byte Bulk holdout recovered all 35 intervals
+without erasures and authenticated the exact bytes after 6.05 seconds of
+quiet. The simulated transfer took about 107 minutes of audio, about
+1.28 bit/s delivered for that source. It demonstrates long-transfer
+recovery and puts the fallback's cost in perspective.
+
+An initial live speaker/microphone test at the Short setting decoded three
+intact LDPC intervals without erasures. The test's wall timeout interrupted
+the 819.6-second attachment at 89.6%, before authentication or physical
+completion could be tested. A retry transmitted the complete waveform and
+decoded all four LDPC intervals without erasures. The receiver withheld the
+file because it did not verify physical completion before listener timeout.
+Communications used the room's natural channel.
+
+The 6 ms and 10 Hz declaration permits 50–83.33 symbols/s per QAM carrier.
+At 80 symbols/s the native tracked single-carrier candidate missed the opening
+at both acoustic Expected SNR settings. At 1 ms and 0.5 Hz the matched
+acquisition controls passed. The existing local gain estimate spans
+137.5 ms from its first to last pilot. At 10 Hz Doppler, that span has very
+little path correlation under the Gaussian model. A shorter local tracker
+with one DATA symbol between eight independently addressed pilots verified
+both held-out opening checks at both Expected SNR settings. Neither protected
+nonce decoded. Short observed 30 erased and 17 incorrect Reed–Solomon bytes,
+and Bulk observed 37 erased and 12 incorrect bytes. Each exceeded the 40-byte
+parity budget under the `2 errors + erasures` rule. The two milder matched
+controls decoded the nonce with no hard errors.
+
+An exploratory prefix-free 4-QAM OFDM receiver used 16 ms at 48 kHz
+(62.5 symbols/s per carrier). For two equal-power stationary paths separated
+by 6 ms, a one-tap receiver's ideal diagonal signal-to-interference ratio is
+`[1 + (1 − f)^2] / [1 − (1 − f)^2] = 3.58 dB`, where `f = 6/16`.
+Adding 10 Hz diffuse Doppler and the two acoustic SNR settings gave
+15.07–25.58% raw symbol errors over 12 modeled two-ray trials with exact
+channel knowledge and one-tap diagonal equalization. Bounded joint adjacent-
+block equalization reduced the range to 1.01–1.86% with gain and slope
+estimates from independently addressed training tiles every third interval.
+With fractional second-ray delays of 173–288 samples and the delay fitted
+from four training tiles, the delay error stayed under 0.05 sample and the
+raw symbol errors ranged from 0.86–2.21%. Both experiments used aligned
+samples and synthetic baseband without the native transmit pulse. Those
+component runs preceded the addressed acquisition, multi-tile nonce,
+clock tracking, error correction and physical completion checks above.
+In a later four-ray discriminator, applying the native continuous 193-tap
+transmit pulse, real audio projection and a causal 4 ms analytic front end
+gave 1.16–2.41% raw errors over 12 fitted-delay trials. The eight-tile joint
+solver advanced the emitted stream across 0.768 seconds of audio in
+0.158–0.178 seconds per fixture on one Ryzen 5 PRO 5650U thread. This control
+gave the receiver the sample alignment, clock and path count.
+[Joint interference estimation and equalization](https://doi.org/10.1109/TWC.2026.3653808) ·
+[Delay–Doppler equalization study](https://arxiv.org/abs/2403.16453) ·
+[Delay and Doppler estimation for OFDM](https://arxiv.org/abs/2508.04253).
+
 ## Fast transmitted preamble and spectrum
 
 At HF Common, the Short profile's native preamble energy more than 250 Hz

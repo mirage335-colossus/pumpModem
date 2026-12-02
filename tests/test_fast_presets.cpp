@@ -672,7 +672,11 @@ int main() {try {
         short_dense.profile.ofdm_fft_size==4096&&short_dense.profile.ofdm_receiver_memory_samples==512&&
         short_dense.profile.ofdm_pilot_stride==2&&short_dense.profile.interleave_depth==8,
         "Auto failed to use denser pilots and deeper interleaving on the wider Short acoustic path");
-    rejects([&]{resolve_snr_preset(Channel::acoustic,25.,wider_ssb);});
+    require(resolve_snr_preset(Channel::acoustic_short,22.,wider_ssb).profile.acoustic_ofdm,
+        "Auto chose FSK where wider Short acoustic OFDM was qualified");
+    const auto bulk_moving=resolve_snr_preset(Channel::acoustic,25.,wider_ssb).profile;
+    require(bulk_moving.acoustic_ofdm&&bulk_moving.ofdm_fft_size==768&&bulk_moving.constellation==4,
+        "Bulk Auto did not select the prefix-free 4-QAM geometry for larger spread");
     auto excessive_echo=wider_ssb;excessive_echo.delay_ms=3.01;
     rejects([&]{validate_receiver_assumptions(short_dense.profile,excessive_echo);});
     const auto coherent=resolve_snr_preset(Channel::ssb,20.,wider_ssb);

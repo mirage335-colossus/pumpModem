@@ -52,7 +52,7 @@ Matching local settings (no negotiation or received lengths):
   --symbol-rate HZ --carrier HZ --rolloff N --amplitude N
   --marker-spacing 1..16            Single-carrier capacity intervals per full marker (16)
   --pilot-spacing 16..1024           Single-carrier capacity data symbols per pilot group (256)
-  --ofdm-fft 2048..32768 --ofdm-pilots 2..32
+  --ofdm-fft 768 or 2048..32768 --ofdm-pilots 2..32
   --ofdm-equalizer-memory SAMPLES   OFDM receiver-only delay support
   --ofdm-low HZ --ofdm-high HZ      Acoustic OFDM defaults: FFT 32768, equalizer memory 4096, pilots 16
                                     Band 500..18000 Hz; 48000 Hz audio required

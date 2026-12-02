@@ -546,10 +546,14 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
 }
 
 void acoustic_fsk_receiver_admission() {
-    constexpr auto reason="2 ms differential delay and 1 Hz diffuse Doppler width after margin";
     for(const auto channel:{Channel::acoustic,Channel::acoustic_short})for(const auto& mode:fsk_modes()) {
         auto profile=capacity_profile(channel);
         apply_fsk_mode(profile,mode.id);
+        const bool binary=mode.tones==2;
+        const auto max_delay=binary?6.:2.;
+        const auto max_doppler=binary?10.:1.;
+        const auto reason=binary?"6 ms differential delay and 10 Hz diffuse Doppler width after margin":
+            "2 ms differential delay and 1 Hz diffuse Doppler width after margin";
         ChannelAssumptions stationary;
         stationary.delay_ms=30.;
         stationary.baseband_ppm=100.;
@@ -571,16 +575,39 @@ void acoustic_fsk_receiver_admission() {
             "With OFDM disabled, Auto did not select FSK beyond the moving-acoustic single-carrier QAM envelope");
 
         auto with_margin=moving;
+        with_margin.baseband_ppm=0.;
         with_margin.baseband_phase_rad_sqrt_s=.2*std::numbers::pi/180.;
+        with_margin.delay_ms=max_delay/2.;
+        with_margin.doppler_hz=max_doppler/2.;
         with_margin.margin=2.;
         validate_receiver_assumptions(profile,with_margin);
         with_margin.margin=2.01;
         rejects_with([&]{validate_receiver_assumptions(profile,with_margin);},reason,
             "Moving acoustic FSK ignored the selected search margin");
-        for(const auto& settings:{SimulationSettings{.delay_ms=2.01,.doppler_hz=1.},
-                                  SimulationSettings{.delay_ms=2.,.doppler_hz=1.01}})
+        for(const auto& settings:{SimulationSettings{.delay_ms=max_delay+.01,.doppler_hz=max_doppler},
+                                  SimulationSettings{.delay_ms=max_delay,.doppler_hz=max_doppler+.01}})
             rejects_with([&]{validate(profile,settings);},reason,
                 "Moving diffuse simulation bypassed an individual acoustic FSK spread limit");
+
+        if(binary) {
+            auto moderate=moving;
+            moderate.delay_ms=6.;
+            moderate.doppler_hz=10.;
+            const auto expected=channel==Channel::acoustic_short?22.:25.;
+            const auto selected=resolve_snr_preset(channel,expected,moderate,OfdmPolicy::disabled);
+            require(selected.profile.modulation==ModulationFamily::fsk&&selected.profile.fsk_tones==2&&
+                selected.profile.symbol_rate==31.25&&selected.profile.fsk_spacing_hz==62.5&&
+                selected.expected_snr_db==expected,"Acoustic HF Moderate lost its binary fallback with OFDM disabled");
+            const auto preferred=resolve_snr_preset(channel,expected,moderate);
+            require(preferred.profile.acoustic_ofdm&&preferred.profile.constellation==4&&
+                preferred.profile.ofdm_fft_size==768&&preferred.expected_snr_db==expected,
+                "Acoustic HF Moderate Auto did not prefer the supported 62.5-symbol/s 4-QAM geometry");
+            rejects_with([&]{resolve_snr_preset(channel,expected-1.,moderate);},"dB Expected SNR in 17.5 kHz",
+                "Acoustic HF Moderate accepted an Expected SNR below its exercised floor");
+            moderate.baseband_ppm=100.01;
+            rejects_with([&]{validate_receiver_assumptions(selected.profile,moderate);},"100 ppm",
+                "Acoustic HF Moderate accepted a wider relative clock than qualified");
+        }
 
         auto excess_phase=stationary;
         excess_phase.baseband_phase_rad_sqrt_s=100.;

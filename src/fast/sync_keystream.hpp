@@ -9,9 +9,11 @@ namespace datapump::fast::detail {
 enum class WaveformDomain : std::uint8_t {opening=1,timing,frame,terminal,data,fill,nonce};
 using WireNonce=std::array<std::uint8_t,16>;
 inline constexpr std::size_t waveform_nonce_bits=480;
+inline constexpr std::size_t moving_waveform_nonce_bits=640;
 
 WireNonce new_waveform_nonce();
 std::array<std::uint8_t,waveform_nonce_bits> encode_waveform_nonce(const WireNonce&);
+void encode_waveform_nonce(const WireNonce&,std::span<std::uint8_t> output);
 std::optional<WireNonce> decode_waveform_nonce(std::span<const float>);
 
 // Every backend supplies its fixed physical block and label ordinals. A read
