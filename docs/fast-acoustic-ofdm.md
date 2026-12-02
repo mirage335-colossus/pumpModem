@@ -94,7 +94,7 @@ margin. The oscillator and sampled-band checks also apply.
 | Short or bulk, moving | 2 ms | 0.5 Hz | 4,096 | 11.72 Hz | 256 |
 | Short or bulk, moving | 2 ms | 1 Hz | 2,048 | 23.44 Hz | 256 |
 | Short, moving, dense pilots | 3 ms | 1.5 Hz | 4,096 | 11.72 Hz | 512 |
-| Short or bulk, HF Moderate | 6 ms | 10 Hz | 768 | 62.5 Hz | 288 |
+| Short or bulk, HF Moderate | 7.5 ms | 12 Hz | 768 | 62.5 Hz | 360 |
 
 Moving Short at 3 ms and 1.5 Hz uses the stride-2 pilot comb and interleaves eight LDPC
 codewords. Auto checks the two preceding moving configurations first. This
@@ -104,10 +104,14 @@ spreads the remaining errors over more codewords.
 The 768-sample mode uses a full channel-estimation tile for every two DATA
 tiles. It jointly equalizes adjacent blocks and checks separate timing tones
 on each DATA tile. Its preamble has independently addressed acquisition banks
-and a protected nonce spanning three tiles. If the sparse moving-path fit
-cannot verify the opening, the receiver tries a bounded stationary response
-fit for densely reflected, stable room audio. Both models reserve the same
-separate set of opening symbols for verification.
+and a protected nonce spanning three tiles. The opening fit starts with up
+to four moving paths. If it fills that budget and fails independent
+verification, it retries the same bounded observation with up to eight
+paths, then up to sixteen with a lower path-discovery threshold. A separate
+stationary fit covers stable room reflections. All fits reserve the same
+opening symbols and the same thresholds for independent verification.
+Dense fits use earlier training tiles to give clock calibration a longer
+baseline across the same transmitted preamble.
 [HF Moderate validation](validation.md#fast-hf-moderate-on-speakers-and-microphone).
 
 Auto considers the earlier geometries from 20 dB Expected SNR for Short and
@@ -131,7 +135,12 @@ Finite pilot windows can cause aliasing even at similar delay–Doppler
 products. The separate delay and Doppler limits therefore both matter. The
 larger FFT geometries fit a diagonal frequency response to each block. The
 768-sample receiver uses adjacent time-domain tiles to model intersymbol and
-intercarrier interference. Its validation covers the 6 ms and 10 Hz limits.
+intercarrier interference. At HF Moderate, the 1.20× checks cover 7.2 ms and
+12 Hz, including independent four-ray fading and signed clock offsets near
+120 ppm. A Short case with eight independently fading equal-power rays
+passed at 7.19 ms, 12 Hz and a modeled 20 dB with 22 dB configured. That
+measures the noise reserve in this fixture. Auto uses the selected Expected
+SNR directly.
 [Gong et al., finite-window channel estimation](https://arxiv.org/abs/2408.09381),
 [Ma et al., delay–Doppler-aided OFDM](https://arxiv.org/abs/2508.04253v2).
 

@@ -7,7 +7,7 @@ APSK/convolutional operation is retired. Fast bounds every nonzero declared or
 injected spread before waveform generation or source access. Tracked SSB and
 acoustic QAM and the FSK receivers have separate geometry screens. The FSK
 catalog has two 31.25-symbol/s modes. With a spread declaration, Auto considers
-eligible tracked 16-QAM or QPSK before four-tone and then two-tone FSK. Clean
+eligible coherent OFDM and tracked QAM before four-tone and then two-tone FSK. Clean
 QAM candidates also face the exact asymptotic source-rate and marker
 screens below. Auto does not add the former Gaussian-tail SNR surcharge to
 the declared SNR. FSK still checks its fixed timing floor, channel geometry,
@@ -77,7 +77,13 @@ bulk **Room echo 0Hz 20ms** declaration selects up to 40 ms of stationary
 delay after margin when the clock and phase assumptions fit. It retains the
 40-second acquisition floor and then sends the nonce block. The short default
 retains its three-second acquisition floor plus the nonce block. Nonzero
-Doppler can select the supported tracked-QAM or FSK configurations.
+Doppler selects progressively wider OFDM tone spacing as needed. HF Moderate
+uses 62.5 Hz spacing with separately verified joint equalization of adjacent
+blocks. HF Worst uses the fixed binary fallback on both acoustic profiles.
+At Aurora Worst that fallback is available on acoustic Short with a guarded
+diffuse-channel receiver. The default Expected SNR stays at 22 dB for Short
+and 25 dB for Bulk in the 17.5 kHz reference band.
+[Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
 For the CLI, request these Auto geometries with `--profile acoustic
 --expected-snr 25` or `--profile acoustic-short --expected-snr 22`. A bare
 profile option selects the CLI's manual reference geometry.

@@ -1197,6 +1197,134 @@ gave the receiver the sample alignment, clock and path count.
 [Delay–Doppler equalization study](https://arxiv.org/abs/2403.16453) ·
 [Delay and Doppler estimation for OFDM](https://arxiv.org/abs/2508.04253).
 
+## Fast acoustic spread trend checks
+
+Each previously admitted dropdown option was exercised with a representative
+complete native transfer. The source was `fox` in AMATEUR zeros, with Short
+22 dB or Bulk 25 dB Expected SNR in the 17.5 kHz reference band. The common
+simulation used seed 417, a nominal 100 ppm crystal and no separate RF shift.
+For nonzero Doppler it used independent Gaussian-fading rays with no specular
+component and the selected width `B = 2σ` on each ray. Room Echo used a
+stationary delayed path. All entries recovered exact bytes, verified physical
+completion, and completed without an LDPC failure.
+
+| Dropdown choice | Delay / width | OFDM spacing | Profile | Time to completion |
+| --- | --- | ---: | --- | ---: |
+| None | 0 ms / 0 Hz | 11.72 Hz | Short | 10.11 s |
+| Sub9 best | 0.005 ms / 0.001 Hz | 11.72 Hz | Short | 47.02 s |
+| Sub9 moderate | 0.05 ms / 0.005 Hz | 11.72 Hz | Short | 47.02 s |
+| Sub9 worst | 5 ms / 0.05 Hz | 62.5 Hz | Short | 48.73 s |
+| HF best | 0.5 ms / 0.1 Hz | 11.72 Hz | Short | 47.02 s |
+| HF typical | 1 ms / 0.5 Hz | 11.72 Hz | Bulk | 57.78 s |
+| HF common | 2 ms / 1 Hz | 23.44 Hz | Bulk | 63.32 s |
+| HF moderate | 6 ms / 10 Hz | 62.5 Hz | Short | 48.73 s |
+| Aurora best | 3 ms / 10 Hz | 62.5 Hz | Short | 48.73 s |
+| EME focused | 0.5 ms / 6 Hz | 62.5 Hz | Bulk | 59.48 s |
+| Room echo | 20 ms / 0 Hz | 1.465 Hz | Bulk | 67.63 s |
+
+At nominal HF Worst the allowed QAM interval is empty. The fixed binary FSK
+fallback used 31.25 symbols/s and 62.5 Hz tone spacing. Short at 22 dB and
+Bulk at 25 dB recovered three exact private bytes over 7 ms and 30 Hz with
+no interval erasures and at least 6.04 seconds of independently measured
+quiet. The Short contract withheld delivery for early EOF, a missing terminal,
+opposing-tone activity and a 250 ms interruption in the quiet period.
+
+At Aurora Worst, neither acoustic profile has a feasible QAM interval.
+The Short profile at 22 dB completed the same authenticated three-byte
+fixture at 11 ms and 55 Hz using the fixed binary waveform. Its 16 ms
+receive aperture uses a Gaussian covariance fit to distinguish the tones
+when their envelopes vary within a symbol. The two LDPC intervals decoded
+without erasures and the receiver observed 6.047 seconds of raw quiet.
+Early EOF, an omitted terminal, competing-tone activity during the terminal,
+and a 250 ms interruption in quiet all withheld delivery. The waveform's
+62.5 Hz spacing leaves 7.5 Hz over its nominal diffuse width, and the admitted
+receiver envelope ends at 55 Hz. An exploratory Bulk case decoded both DATA
+intervals but falsely rejected its terminal. Aurora Worst remains available
+on Short only. A separate Short test declared the same Aurora envelope
+while the actual model had no delay or Doppler. It recovered the exact
+three bytes and completed after 6.058 seconds of raw quiet. In a higher-SNR
+Short holdout at the full spread, the payload and actual quiet verified, but
+the receiver published two ordinary timing observations during the real
+terminal and failed the closing timing assertion. This limits confidence in
+Aurora timing beyond the representative transfer. A separate 9 ms and 40 Hz
+Short run failed one LDPC frame.
+
+A fixed per-carrier rate is feasible when `5B ≤ R ≤ 1/(2D)`, with `D` in
+seconds. A multiplier `m` on both spread dimensions can reach
+`min(R/(5B), 1/(2DR))` at fixed rate, with zero spread terms omitted. When
+both are nonzero the continuous-rate optimum is `sqrt(5B/(2D))` and its
+maximum common multiplier is `1/sqrt(10BD)`. For HF Moderate, 62.5 symbols/s
+is close to the continuous optimum of 64.55 symbols/s. The wider receive
+geometry recovered exact 53-byte Short and 1,800-byte Bulk transfers at
+7.2 ms and 12 Hz. A distinct four-ray Short case with a 7.19 ms last path
+also passed. Short passed with the actual 1.20× search setting and with
+measured +118.329 and −118.944 ppm clock offsets. A denser Short fixture used
+eight equal-power, independently fading Gaussian rays from 0 to 7.1875 ms
+at 12 Hz. The four-path acquisition failed. With a bounded eight-path retry
+on the same opening observation, the receiver authenticated all 53 bytes,
+decoded all ten intervals, and confirmed quiet. The configuration retained
+22 dB Expected SNR while the model supplied 20 dB. This is a measured 2 dB
+reserve for that fixture. The table and boundary checks cover representative
+channels; success probabilities across control settings and propagation
+models remain unmeasured.
+
+A nominal 6 ms, 10 Hz and 22 dB Short case used 16 equal-power,
+independently fading Gaussian paths. The eight-path fit nominated all three
+openings but had at least 48 incorrect labels out of 128 per marker.
+Increasing the fit cap alone found up to 13 paths and reduced the best
+count to 47. Exact simulated delays and clock isolated the deficit to
+acquisition by passing the unchanged independent marker checks. A final
+bounded retry lowered the normalized extra-path discovery floor from
+0.025 to 0.012. It fit 16 delays and completed the native fixture with the
+receiver's own clock estimate and the original verification thresholds.
+All 53 authenticated bytes and all ten LDPC intervals verified after
+6.10 seconds of measured quiet. With the original clock calibration, an
+independent seed acquired and reached physical completion on all ten
+intervals, but a Reed–Solomon cycle failed and the receiver withheld the
+payload. Giving the receiver exact simulated delays or the exact affine
+clock independently restored that holdout. Jointly scoring more initial
+correlation peaks still failed the same cycle. Using earlier training
+anchors for dense clock calibration passed both seeds with clock errors
+below 0.2 ppm, exact authenticated payloads and at least 6.10 seconds of
+physical quiet. A separate diagnostic using the existing training anchors
+to refine fractional path delays also recovered both seeds. The earlier
+clock anchors reuse the existing preamble and verification thresholds.
+
+The reported Short 22 dB and Left mono speaker/microphone loopback missed
+acquisition at both 50% and 100% transmit gain with the full synthetic HF
+Moderate channel applied before playback. The capture RMS increased by
+6.7 dB. Software waveform peak was 0.731 at 100%, with zero counted digital
+or captured clipped samples in both runs. At 100%, the projected signal in
+17.5 kHz was 21.54 dB above the median post-playback quiet window. Across
+the same post-playback windows, the 10th and 90th percentiles of noise power
+gave 23.80 and 5.37 dB. An independent room inverse improved held waveform
+correlation but still failed the addressed marker checks. The software
+checks above apply the selected model without this additional analog
+response and fluctuating noise. Both recordings still missed acquisition
+when replayed through the receiver with the eight-path retry. A separate
+100% Left mono control with no synthetic impairment retained the HF
+Moderate 768-sample waveform and declaration. It also missed acquisition,
+with zero counted clipped samples. The ordinary Short waveform missed
+acquisition in another unimpeded Left mono control in this room session.
+An unimpeded stereo diagnostic sent the HF Moderate message; the receiver
+reported zero verified intervals at its deadline. Fast starts in Left mono.
+The 100% Left mono recording with synthetic HF Moderate had about 24 dB
+of variation across the average receive gains of 500–1,500 Hz and
+12–14 kHz. Errors persisted in both bands through several held markers.
+The best conditioned marker with the expanded delay support had
+29 errors among 52 symbols below 6 kHz and 33 among 76 above. Ignoring
+weak high-frequency bins alone would still fail the held check.
+The default path used the analog speakers and internal microphone at 48 kHz.
+The audio server listed no virtual capture processor on that path.
+
+For FSK, Gaussian rays with the same Doppler width preserve the per-tone
+envelope covariance when the observation falls inside a single delayed
+symbol. Delay geometry and independent verification still matter where
+neighboring symbols enter the aperture. [ITU-R F.1487](https://www.itu.int/rec/R-REC-F.1487-0-200005-I) ·
+[Noncoherent FSK under time-selective Rayleigh fading](https://iris.unimore.it/handle/11380/460452) ·
+[Delay sparsity and Doppler mismatch in prefix-free multicarrier reception](https://phil-schniter.web.app/pdf/jsac08_uw.pdf) ·
+[Joint ICI and ISI estimation for prefix-free multicarrier reception](https://doi.org/10.1109/TWC.2026.3653808).
+
 ## Fast transmitted preamble and spectrum
 
 At HF Common, the Short profile's native preamble energy more than 250 Hz

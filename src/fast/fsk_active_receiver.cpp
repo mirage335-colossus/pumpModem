@@ -1,5 +1,6 @@
 #include "fsk_active_receiver.hpp"
 
+#include "fsk_active_diffuse.hpp"
 #include "fsk_schedule.hpp"
 #include "fsk_active_startup.hpp"
 #include "phase_envelope.hpp"
@@ -22,6 +23,10 @@ constexpr double maximum_local_tone_delay_ms=2.;
 constexpr double maximum_local_tone_doppler_hz=1.;
 constexpr double maximum_extended_binary_delay_ms=6.;
 constexpr double maximum_extended_binary_doppler_hz=10.;
+constexpr double maximum_acoustic_binary_delay_ms=7.;
+constexpr double maximum_acoustic_binary_doppler_hz=30.;
+constexpr double maximum_short_diffuse_delay_ms=11.;
+constexpr double maximum_short_diffuse_width_hz=55.;
 constexpr double maximum_extended_acoustic_clock_ppm=100./(1.-100.*.5e-6);
 constexpr double local_tone_frontend_support_ms=2.;
 
@@ -32,6 +37,21 @@ bool is_radio(Channel channel) noexcept {
 bool uses_local_tone_apertures(Channel channel,const ChannelAssumptions& assumptions) noexcept {
     return is_radio(channel)||
         ((channel==Channel::acoustic||channel==Channel::acoustic_short)&&assumptions.doppler_hz>0.);
+}
+
+bool uses_diffuse_tone_covariance(const Profile& profile,const ChannelAssumptions& assumptions) noexcept {
+    return profile.channel==Channel::acoustic_short&&profile.fsk_tones==2&&
+        assumptions.doppler_hz*assumptions.margin>maximum_acoustic_binary_doppler_hz;
+}
+
+TerminalEnvelope terminal_envelope(const Profile& profile,const ChannelAssumptions& assumptions) noexcept {
+    if(uses_diffuse_tone_covariance(profile,assumptions))return TerminalEnvelope::diffuse;
+    if(!uses_extended_binary_envelope(profile,assumptions))return TerminalEnvelope::affine;
+    if(!is_radio(profile.channel)&&
+       (assumptions.delay_ms*assumptions.margin>maximum_extended_binary_delay_ms||
+        assumptions.doppler_hz*assumptions.margin>maximum_extended_binary_doppler_hz))
+        return TerminalEnvelope::quartic;
+    return TerminalEnvelope::quadratic;
 }
 
 std::optional<TrackingRange> tracked_range(const detail::FskTimingInterval& interval) {
@@ -80,7 +100,8 @@ ChannelBounds active_receiver_bounds(const Profile& profile,const ChannelAssumpt
     const auto doppler=assumptions.doppler_hz*assumptions.margin/scale;
     if(!(delay<symbol_period*1000.)||!(doppler<profile.fsk_spacing_hz))
         throw Error("Fast FSK symbol duration must exceed differential delay, and tone spacing must exceed Doppler width");
-    if(doppler>profile.symbol_rate)
+    const bool diffuse=uses_diffuse_tone_covariance(profile,assumptions);
+    if(!diffuse&&doppler>profile.symbol_rate)
         throw Error("Fast FSK Doppler width after margin exceeds the fixed 31.25-symbol/s rate");
     if(profile.carrier_hz<1000.||
        clock>1000.||std::max(frequency,profile.carrier_hz*100.e-6)>4.)
@@ -92,10 +113,15 @@ ChannelBounds active_receiver_bounds(const Profile& profile,const ChannelAssumpt
         const auto doppler_hz=assumptions.doppler_hz*assumptions.margin;
         if(uses_extended_binary_envelope(profile,assumptions)) {
             const bool radio=is_radio(profile.channel);
-            if(delay_ms>maximum_extended_binary_delay_ms||doppler_hz>maximum_extended_binary_doppler_hz)
-                throw Error(radio?
+            const auto delay_limit=diffuse?maximum_short_diffuse_delay_ms:
+                radio?maximum_extended_binary_delay_ms:maximum_acoustic_binary_delay_ms;
+            const auto doppler_limit=diffuse?maximum_short_diffuse_width_hz:
+                radio?maximum_extended_binary_doppler_hz:maximum_acoustic_binary_doppler_hz;
+            if(delay_ms>delay_limit||doppler_hz>doppler_limit)
+                throw Error(diffuse?
+                    "Fast diffuse binary acoustic Short FSK requires at most 11 ms differential delay and 55 Hz diffuse Doppler width after margin":radio?
                     "Fast binary radio FSK requires at most 6 ms differential delay and 10 Hz diffuse Doppler width after margin":
-                    "Fast binary acoustic FSK requires at most 6 ms differential delay and 10 Hz diffuse Doppler width after margin");
+                    "Fast binary acoustic FSK requires at most 7 ms differential delay and 30 Hz diffuse Doppler width after margin");
             if(!radio&&clock>maximum_extended_acoustic_clock_ppm)
                 throw Error("Fast binary acoustic FSK at this spread requires at most 100 ppm relative sample clock after margin");
         } else if(delay_ms>maximum_local_tone_delay_ms||doppler_hz>maximum_local_tone_doppler_hz)
@@ -133,7 +159,8 @@ struct AcousticReceiver::Impl {
              sample_resolution,static_cast<long double>(audio::native_roundtrip_filter_halo_samples(profile.sample_rate,
                  fsk_public_minimum_hardware_rate,fsk_public_minimum_hardware_rate))/profile.sample_rate+
                  audio::Resampler::source_support_seconds(profile.sample_rate,profile.sample_rate,true)+3.L/profile.sample_rate,
-                 assumptions.doppler_hz>0.,uses_extended_binary_envelope(profile,assumptions)},
+                 assumptions.doppler_hz>0.,terminal_envelope(profile,assumptions),
+                 uses_diffuse_tone_covariance(profile,assumptions)?assumptions.doppler_hz*assumptions.margin:0.},
          sink(std::move(intervals)),input_observer(std::move(raw)),
          stream(config,hooks(std::move(symbols))) {
         if(!sink)throw Error("Fast continuous-symbol FSK requires an interval sink");
@@ -200,8 +227,9 @@ struct AcousticReceiver::Impl {
 
     std::optional<DataDecision> score_local_tone_data(const StreamPilot& support,const PositivePilotProposal& pilot,
         std::stop_token token) const {
-        constexpr auto core=3*chips/4;
-        constexpr auto inset=(chips-core)/2;
+        const bool diffuse=startup_limits.terminal_envelope==TerminalEnvelope::diffuse;
+        const auto core=diffuse?diffuse_tone_core:3*chips/4;
+        const auto inset=(chips-core)/2;
         constexpr auto tau=2.*std::numbers::pi;
         if(pilot.hint_tick<group_ticks||!support.preceding_positive||
            support.preceding_positive->reference_tick+group_ticks!=support.predicted.reference_tick)
@@ -209,18 +237,20 @@ struct AcousticReceiver::Impl {
         // The observed following pattern fixes the local sampling point.
         // The entire timing family is retained for physical completion.
         const auto first=pilot.hint_tick-group_ticks+public_slots*chips+inset;
-        constexpr auto extent=(maximum_data_symbols-1)*chips+core;
+        const auto extent=(maximum_data_symbols-1)*chips+core;
         if(first<support.analysis.first_tick||first-support.analysis.first_tick>support.analysis.samples.size()||
            extent>support.analysis.samples.size()-(first-support.analysis.first_tick))return {};
         const auto count=config.acquisition.tone_count;
         const auto width=tone_bits(count);
         const auto offset=first-support.analysis.first_tick;
+        // Independent startup noise and the converter averaging ratio set
+        // the score scale. The fitted diffuse envelope retains that noise floor.
+        const auto variance=std::max(1.e-30,4*startup_noise*startup_noise*analysis_rate/config.acquisition.sample_rate);
+        if(diffuse)return score_diffuse_tone_data(support.analysis.samples.subspan(offset,extent),
+            pilot.suggested_carrier_hz,variance,token);
         std::array<Sample,4> rotation{};
         for(unsigned tone=0;tone<count;++tone)
             rotation[tone]=std::polar(1.,-tau*(tone_offset_hz(tone,count)+pilot.suggested_carrier_hz)/analysis_rate);
-        // Use the independent startup PCM reference with the converter's
-        // averaging ratio to scale the reliability, then bound outliers.
-        const auto variance=std::max(1.e-30,4*startup_noise*startup_noise*analysis_rate/config.acquisition.sample_rate);
         DataDecision result;
         result.bit_count=maximum_data_symbols*width;
         for(unsigned symbol=0;symbol<maximum_data_symbols;++symbol) {
@@ -243,6 +273,37 @@ struct AcousticReceiver::Impl {
                 }
                 result.soft[symbol*width+bit]=static_cast<float>(std::clamp((best[1]-best[0])/variance,-30.,30.));
             }
+        }
+        return result;
+    }
+
+    std::optional<DataDecision> score_diffuse_tone_data(std::span<const Sample> observations,double carrier_hz,
+        double variance,std::stop_token token) const {
+        constexpr auto core=diffuse_tone_core;
+        double power=0.;
+        for(unsigned symbol=0;symbol<maximum_data_symbols;++symbol)
+            for(const auto value:observations.subspan(symbol*chips,core))power+=std::norm(value);
+        power=std::max(variance,power/(maximum_data_symbols*core)-variance);
+        DiffuseToneFactor<double> factor;
+        // The two tone hypotheses share the same factor after derotation,
+        // so their log determinants cancel in each soft decision.
+        if(!factor.factor(startup_limits.diffuse_width_hz,std::max(.001,variance/power)))return {};
+        std::array<std::array<Sample,core>,2> derotation{};
+        for(unsigned tone=0;tone<derotation.size();++tone) {
+            const auto step=-2.*std::numbers::pi*(tone_offset_hz(tone,2)+carrier_hz)/analysis_rate;
+            for(std::size_t i=0;i<core;++i)derotation[tone][i]=std::polar(1.,step*i);
+        }
+        DataDecision result;
+        result.bit_count=maximum_data_symbols;
+        for(unsigned symbol=0;symbol<maximum_data_symbols;++symbol) {
+            if(token.stop_requested())return {};
+            const auto input=observations.subspan(symbol*chips,core);
+            std::array<double,2> scores{};
+            for(unsigned tone=0;tone<derotation.size();++tone)
+                scores[tone_to_label(tone)]=factor.energy(input,derotation[tone]);
+            const auto difference=(scores[0]-scores[1])/power;
+            if(!std::isfinite(difference))return {};
+            result.soft[symbol]=static_cast<float>(std::clamp(difference,-30.,30.));
         }
         return result;
     }
@@ -329,8 +390,11 @@ std::uint32_t AcousticReceiver::input_sample_rate() const noexcept {return impl_
 std::optional<std::uint64_t> AcousticReceiver::completion() const noexcept {return impl_->stream.completion();}
 std::size_t AcousticReceiver::workspace_bytes() const noexcept {
     const auto terminal=impl_->terminal?impl_->terminal->workspace_bytes():0;
+    constexpr auto diffuse_scratch=sizeof(DiffuseToneFactor<double>)+sizeof(DiffuseToneFactor<Sample>)+
+        4*diffuse_tone_core*sizeof(Sample)+maximum_fitted_word_size*sizeof(double);
     return sizeof(*this)+sizeof(Impl)+impl_->stream.workspace_bytes()+
-        startup_tone_workspace_bound(impl_->config.acquisition)+terminal;
+        startup_tone_workspace_bound(impl_->config.acquisition)+terminal+
+        (impl_->startup_limits.terminal_envelope==TerminalEnvelope::diffuse?diffuse_scratch:0);
 }
 unsigned AcousticReceiver::worker_budget() const noexcept {
     return 1;

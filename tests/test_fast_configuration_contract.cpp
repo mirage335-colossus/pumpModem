@@ -550,9 +550,11 @@ void acoustic_fsk_receiver_admission() {
         auto profile=capacity_profile(channel);
         apply_fsk_mode(profile,mode.id);
         const bool binary=mode.tones==2;
-        const auto max_delay=binary?6.:2.;
-        const auto max_doppler=binary?10.:1.;
-        const auto reason=binary?"6 ms differential delay and 10 Hz diffuse Doppler width after margin":
+        const bool diffuse=binary&&channel==Channel::acoustic_short;
+        const auto max_delay=diffuse?11.:binary?7.:2.;
+        const auto max_doppler=diffuse?55.:binary?30.:1.;
+        const auto reason=diffuse?"11 ms differential delay and 55 Hz diffuse Doppler width after margin":
+            binary?"7 ms differential delay and 30 Hz diffuse Doppler width after margin":
             "2 ms differential delay and 1 Hz diffuse Doppler width after margin";
         ChannelAssumptions stationary;
         stationary.delay_ms=30.;
@@ -602,6 +604,35 @@ void acoustic_fsk_receiver_admission() {
             require(preferred.profile.acoustic_ofdm&&preferred.profile.constellation==4&&
                 preferred.profile.ofdm_fft_size==768&&preferred.expected_snr_db==expected,
                 "Acoustic HF Moderate Auto did not prefer the supported 62.5-symbol/s 4-QAM geometry");
+            auto worst=moderate;
+            worst.delay_ms=7.;
+            worst.doppler_hz=30.;
+            const auto worst_selected=resolve_snr_preset(channel,expected,worst);
+            require(worst_selected.profile.modulation==ModulationFamily::fsk&&worst_selected.profile.fsk_tones==2&&
+                worst_selected.profile.symbol_rate==31.25&&worst_selected.profile.fsk_spacing_hz==62.5&&
+                worst_selected.expected_snr_db==expected,
+                "Acoustic HF Worst Auto did not select the fixed binary FSK geometry");
+            rejects_with([&]{resolve_snr_preset(channel,expected-1.,worst);},"dB Expected SNR in 17.5 kHz",
+                "Acoustic HF Worst accepted an Expected SNR below its exercised floor");
+            auto aurora=worst;
+            aurora.delay_ms=11.;
+            aurora.doppler_hz=55.;
+            if(diffuse) {
+                const auto aurora_selected=resolve_snr_preset(channel,expected,aurora);
+                require(aurora_selected.profile.modulation==ModulationFamily::fsk&&
+                    aurora_selected.profile.fsk_tones==2&&aurora_selected.profile.symbol_rate==31.25&&
+                    aurora_selected.profile.fsk_spacing_hz==62.5&&aurora_selected.expected_snr_db==expected,
+                    "Acoustic Short Aurora Worst Auto did not select the fixed binary FSK geometry");
+                rejects_with([&]{resolve_snr_preset(channel,expected-1.,aurora);},"dB Expected SNR in 17.5 kHz",
+                    "Acoustic Short Aurora Worst accepted an Expected SNR below its exercised floor");
+                auto excessive_delay=worst;
+                excessive_delay.delay_ms+=.01;
+                rejects_with([&]{validate_receiver_assumptions(profile,excessive_delay);},"7 ms differential delay",
+                    "Acoustic HF Worst accepted a longer delay in its quartic receiver");
+            } else {
+                rejects_with([&]{validate_receiver_assumptions(profile,aurora);},"Doppler width after margin",
+                    "Acoustic Bulk accepted the unqualified Aurora Worst mode");
+            }
             rejects_with([&]{resolve_snr_preset(channel,expected-1.,moderate);},"dB Expected SNR in 17.5 kHz",
                 "Acoustic HF Moderate accepted an Expected SNR below its exercised floor");
             moderate.baseband_ppm=100.01;

@@ -468,7 +468,7 @@ struct Controller::Impl {
         f(F::fast_symbol_rate).selected="auto";
         const bool acoustic=channel==fast::Channel::acoustic||acoustic_short;
         const auto saved=profile_audio.find(channel);
-        const AudioDraft initial_audio{acoustic?audio::ChannelMode::stereo:audio::ChannelMode::left_mono,
+        const AudioDraft initial_audio{audio::ChannelMode::left_mono,
             acoustic_short?"50":acoustic?"70":"100"};
         const auto& audio_draft=saved==profile_audio.end()?initial_audio:saved->second;
         settings.channel_mode=audio_draft.mode;
@@ -870,7 +870,7 @@ struct Controller::Impl {
     }
     void cancel_pending_start() {
         if(pending_start==C::fast_transmit) {
-            status_message=loopback_start()?"Cable test cancelled before audio was acquired.":"Cancelled before audio was acquired.";
+            status_message=loopback_start()?"Loopback test cancelled before audio was acquired.":"Cancelled before audio was acquired.";
             if(loopback_start()) {
                 last_loopback_status=status_message;
                 last_loopback_snr.reset();
@@ -880,7 +880,7 @@ struct Controller::Impl {
     }
     void fail_start(C command,std::string error) {
         if(command==C::fast_transmit&&f(F::fast_simulation).selected=="loopback") {
-            last_loopback_status="Cable test incomplete · "+error;
+            last_loopback_status="Loopback test incomplete · "+error;
             last_loopback_snr.reset();
             error=last_loopback_status;
         }

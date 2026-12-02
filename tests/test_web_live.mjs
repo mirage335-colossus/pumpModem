@@ -436,7 +436,7 @@ async function scenario(options,rate) {
         await transport.send(encodeEvent({version:1,generation:snapshot.generation,sequence:String(next),target:action.id,kind:4}));
         await wait(()=>metrics.pcmFrames>0,'actual C++ transmission PCM',30000);
         assert.equal(metrics.playbackGain,.50,'short acoustic default lost its playback gain');
-        assert.equal(metrics.playbackChannels,2,'short acoustic default lost its both-speaker output');
+        assert.equal(metrics.playbackChannels,0,'short acoustic default lost its Left mono output');
         // The shared application locks the admitted message during TX, while
         // local presentation choices remain editable. Exercise an actual
         // allowed UI update without changing the physical transmission.
@@ -520,7 +520,7 @@ async function scenario(options,rate) {
         await wait(()=>senderMetrics.drains===1&&metrics.incomingFrames>0,'sender physical drain',60000);
         assert.equal(senderMetrics.endpoints,1,'expected exactly one sender playback endpoint');
         assert.equal(senderMetrics.playbackGain,.50,'sender lost its configured playback gain');
-        assert.equal(senderMetrics.playbackChannels,2,'sender lost its both-speaker output');
+        assert.equal(senderMetrics.playbackChannels,0,'sender lost its Left mono output');
         assert.equal(metrics.incomingFrames,senderMetrics.pcmFrames,'device did not consume every sender sample');
         assert(receivedAt>=link.absenceEndAt(physical.origin()),'received content escaped the six-second physical absence boundary');
         assert(metrics.captureStarts<=streams+1,'receiver restarted more than once while completing incoming reception');

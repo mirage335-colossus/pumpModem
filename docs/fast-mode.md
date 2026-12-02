@@ -49,13 +49,15 @@ respectively. FSK requires `R ≤ 31.25`, symbol duration greater than `D`,
 and tone spacing greater than `B`, after margin. SSB, FM and either
 speaker/microphone profile with nonzero Doppler use short noncoherent tone
 measurements. Four-tone operation is bounded to 2 ms differential delay and
-1 Hz diffuse Doppler. Binary operation extends to 6 ms and 10 Hz, with a
-100 ppm relative audio-clock limit for acoustic profiles at the higher
-spread. These bounds include the configured margin. Wired and stationary
+1 Hz diffuse Doppler. Binary operation extends to 6 ms and 10 Hz for radio and
+7 ms and 30 Hz for moving acoustics. A Gaussian covariance detector extends
+the same binary waveform to 11 ms and 55 Hz on acoustic Short. The wider
+acoustic fits use a 100 ppm relative audio-clock limit. These bounds include
+the configured margin. Wired and stationary
 acoustic FSK use the stationary causal-response fit. All geometries must
 pass their oscillator and receiver checks.
 [Moving-acoustic FSK validation](validation.md#fast-fsk-with-bounded-acoustic-path-motion) ·
-[Acoustic HF Moderate validation](validation.md#fast-hf-moderate-on-speakers-and-microphone).
+[Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
 
 The preceding OFF-aperture receiver’s paired finite-Gram analysis required
 wanted energy `R ≥ 0.75` with `R − C ≥ 0.375` for four tones or `R/C ≥ 3`

@@ -677,6 +677,18 @@ int main() {try {
     const auto bulk_moving=resolve_snr_preset(Channel::acoustic,25.,wider_ssb).profile;
     require(bulk_moving.acoustic_ofdm&&bulk_moving.ofdm_fft_size==768&&bulk_moving.constellation==4,
         "Bulk Auto did not select the prefix-free 4-QAM geometry for larger spread");
+    for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
+        auto moderate=wider_ssb;
+        moderate.delay_ms=6.;moderate.doppler_hz=10.;moderate.margin=1.2;
+        moderate.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+        const auto expected=default_expected_snr(channel);
+        const auto preset=resolve_snr_preset(channel,expected,moderate);
+        require(preset.profile.acoustic_ofdm&&preset.profile.ofdm_fft_size==768&&
+            preset.profile.ofdm_receiver_memory_samples==360&&preset.expected_snr_db==expected,
+            "Acoustic HF Moderate did not keep the crystal and SNR at 1.20x spread margin");
+        moderate.margin=1.21;
+        rejects([&]{validate_receiver_assumptions(preset.profile,moderate);});
+    }
     auto excessive_echo=wider_ssb;excessive_echo.delay_ms=3.01;
     rejects([&]{validate_receiver_assumptions(short_dense.profile,excessive_echo);});
     const auto coherent=resolve_snr_preset(Channel::ssb,20.,wider_ssb);

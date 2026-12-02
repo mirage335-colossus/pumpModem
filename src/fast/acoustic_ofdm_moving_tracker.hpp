@@ -198,8 +198,9 @@ private:
     static constexpr auto first_bin = MovingOfdmSchedule::first_bin;
     static constexpr auto search_size = std::size_t{2048};
     static constexpr auto pulse_radius = Equalizer::transmit_radius;
-    static constexpr auto fit_padding = 326;
-    static constexpr auto max_lag = 290;
+    static constexpr auto max_lag = static_cast<int>(Equalizer::maximum_fitted_delay);
+    static constexpr auto fit_padding = max_lag + 36;
+    static constexpr std::size_t routine_path_limit = 8;
     static constexpr auto first_fit = 2;
     static constexpr auto fit_count = MovingOfdmSchedule::last_clock_fit_tile - first_fit;
     using Curve = std::array<double, search_size - n>;
@@ -355,7 +356,8 @@ private:
         }
     }
 
-    std::optional<MovingOfdmLock> fit_opening(MovingOfdmCapture capture, std::uint64_t origin) const {
+    std::optional<MovingOfdmLock> fit_opening(MovingOfdmCapture capture, std::uint64_t origin,
+                                             std::size_t path_limit,double path_power_floor) const {
         std::array<Curve, fit_count> evidence;
         for(std::size_t i = 0; i < evidence.size(); ++i) {
             const auto relative = i + first_fit + static_cast<std::size_t>(i + first_fit >= 20);
@@ -397,7 +399,7 @@ private:
         delays.fill(std::numeric_limits<double>::infinity());
         delays.front()=dominant.offset;
         std::size_t paths = 1;
-        while(paths < delays.size()) {
+        while(paths < path_limit) {
             const auto nearest = *std::min_element(delays.begin(), delays.begin()+paths);
             const auto farthest = *std::max_element(delays.begin(), delays.begin()+paths);
             const auto left = std::max(-double(max_lag), farthest-max_lag);
@@ -409,7 +411,7 @@ private:
                 const auto value = score(lag, ppm);
                 if(value > best.power) best = {value, lag};
             }
-            if(best.power < std::max(.025, .055*dominant.power)) break;
+            if(best.power < std::max(path_power_floor, .055*dominant.power)) break;
             delays[paths++] = best.offset;
         }
         std::ranges::sort(delays);
@@ -460,10 +462,14 @@ private:
     void refine_clock(MovingOfdmCapture capture, MovingOfdmLock& lock, std::uint64_t origin) {
         constexpr int subdivisions = 8;
         constexpr auto step = .125;
-        constexpr std::array calibration{21U,24U,27U,30U,33U,36U,39U,42U};
+        constexpr std::array calibration{3U,6U,9U,12U,15U,18U,21U,24U,27U,30U,33U,36U,39U,42U};
+        // More independently fading paths need a longer baseline to
+        // separate clock drift from changes in the fitted path gains.
+        constexpr auto earlier_anchors=6;
+        const auto anchors=std::span(calibration).subspan(lock.path_count>routine_path_limit?0:earlier_anchors);
         const auto coarse_clock = lock.clock;
         double w=0., wx=0., wy=0., xx=0., xy=0.;
-        for(auto relative : calibration) {
+        for(auto relative : anchors) {
             std::array<double, 2*subdivisions+1> residuals{};
             double best=std::numeric_limits<double>::infinity(), power=0.;
             int at=0;
@@ -528,12 +534,30 @@ private:
     }
 
     std::optional<MovingOfdmLock> confirm(MovingOfdmCapture capture, std::uint64_t origin) {
-        auto initial=fit_opening(capture,origin);
+        constexpr std::size_t sparse_path_limit=4;
+        constexpr double sparse_path_floor=.025;
+        auto initial=fit_opening(capture,origin,sparse_path_limit,sparse_path_floor);
         if(!initial)return {};
         initial->raw_noise_variance=initial->real_noise_variance=noise_floor(capture,initial->clock,origin);
         auto diffuse=*initial;
         refine_clock(capture,diffuse,origin);
         if(confirm_address(capture,diffuse,origin))return diffuse;
+        // A four-path fit can miss a densely scattered channel. A final
+        // retry admits weaker path candidates from the same opening
+        // observation. The independent marker thresholds stay fixed.
+        if(initial->path_count==sparse_path_limit) {
+            constexpr std::array retries{std::pair{routine_path_limit,sparse_path_floor},
+                std::pair{Equalizer::maximum_paths,.012}};
+            auto tested=sparse_path_limit;
+            for(const auto& [limit,floor]:retries) {
+                auto dense=fit_opening(capture,origin,limit,floor);
+                if(!dense||dense->path_count<=tested)continue;
+                tested=dense->path_count;
+                dense->raw_noise_variance=dense->real_noise_variance=noise_floor(capture,dense->clock,origin);
+                refine_clock(capture,*dense,origin);
+                if(confirm_address(capture,*dense,origin))return dense;
+            }
+        }
         if(fit_stationary(capture,*initial,origin)&&confirm_address(capture,*initial,origin))return initial;
         return {};
     }

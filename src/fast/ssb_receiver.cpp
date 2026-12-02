@@ -8,11 +8,18 @@
 #include "single_carrier_waveform.hpp"
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <sstream>
 #include <string_view>
 
 namespace datapump::fast {
 namespace {
+using MovingOfdm=acoustic_ofdm::MovingOfdmSchedule;
+constexpr double moving_clock_support_ppm=120.;
+constexpr double moving_phase_support=.6*std::numbers::pi/180.;
+constexpr long double moving_phase_variance=
+    static_cast<long double>(moving_phase_support)*moving_phase_support/(1.L-moving_clock_support_ppm*.5e-6L);
+
 bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
     // This pilot tracker is exercised in a narrower envelope than the
     // general rate rule. Keep both the absolute and normalized limits.
@@ -29,7 +36,8 @@ bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
 
 double ofdm_spread_delay_limit_ms(const Profile& p,double doppler_hz) {
     if(!p.acoustic_ofdm)return 0.;
-    if(acoustic_ofdm::MovingOfdmSchedule::matches(p))return doppler_hz<=10.?6.:0.;
+    if(MovingOfdm::matches(p))
+        return doppler_hz<=MovingOfdm::doppler_support_hz?1000.*MovingOfdm::delay_support/MovingOfdm::audio_rate:0.;
     if(doppler_hz==0.) {
         const auto room=acoustic_ofdm::stationary_room_delay_limit_ms(p);
         if(room>0.)return room;
@@ -74,7 +82,9 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
         const bool supported_ofdm=ofdm_delay_limit>0.&&a.delay_ms*a.margin<=ofdm_delay_limit;
         if(selective||(spread&&!supported_ofdm&&!bounded_diffuse_qam(p,delay,doppler)))
             throw Error("Fast QAM and OFDM are not qualified for a diffuse channel with delay, Doppler or selective amplitude modulation; choose a compatible FSK waveform");
-        if(!detail::within_exercised_phase_envelope(a))
+        const auto phase_supported=MovingOfdm::matches(p)?
+            detail::declared_phase_variance(a)<=moving_phase_variance:detail::within_exercised_phase_envelope(a);
+        if(!phase_supported)
             throw Error("Fast QAM phase diffusion exceeds the exercised oscillator envelope; reduce phase noise or search margin");
         return {};
     }
@@ -158,7 +168,8 @@ ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const Chann
     if(p.acoustic_ofdm) {
         // Convert the tested nominal relative clocks to the same two-end
         // ratio convention used for requests.
-        constexpr double clock_limit=100./(1.-100.*.5e-6);
+        const auto nominal_clock=MovingOfdm::matches(p)?moving_clock_support_ppm:100.;
+        const auto clock_limit=nominal_clock/(1.-nominal_clock*.5e-6);
         const auto equalizer_span_ms=(a.delay_ms>0.||a.doppler_hz>0.)?
             ofdm_spread_delay_limit_ms(p,doppler):1000.*p.ofdm_receiver_memory_samples/p.sample_rate;
         if(clock_ppm>clock_limit||rf_offset>0.)

@@ -43,17 +43,17 @@ class SourceDigest {
 public:
     SourceDigest() {
         if(!context_ || EVP_DigestInit_ex(context_.get(),EVP_sha256(),nullptr)!=1)
-            throw Error("Cannot initialize Fast cable test source verification");
+            throw Error("Cannot initialize Fast loopback test source verification");
     }
     void append(std::span<const std::uint8_t> bytes) {
         if(EVP_DigestUpdate(context_.get(),bytes.data(),bytes.size())!=1)
-            throw Error("Cannot verify Fast cable test source");
+            throw Error("Cannot verify Fast loopback test source");
     }
     SourceHash finish() {
         SourceHash hash{};
         unsigned count=0;
         if(EVP_DigestFinal_ex(context_.get(),hash.data(),&count)!=1 || count!=hash.size())
-            throw Error("Cannot verify Fast cable test source");
+            throw Error("Cannot verify Fast loopback test source");
         return hash;
     }
 private:
@@ -252,7 +252,7 @@ struct Session::Impl {
                 coding.failed_cycles?"Receiving fast stream with missing data; continuing decoding":
                 dsp.acquired?"Receiving fast stream; content pending":"Listening for Fast modem training";
             if(!out.timing_diagnostic.empty())status+=". "+out.timing_diagnostic;
-            out.status=out.loopback_test?"Cable test · "+status:simulation?"Simulation · "+status:status;
+            out.status=out.loopback_test?"Loopback test · "+status:simulation?"Simulation · "+status:status;
             out.receiver_backend=receiver.backend_name();
             if(simulation) {
                 out.simulation=*simulation;
@@ -500,14 +500,14 @@ struct Session::Impl {
             SourceDigest digest;
             input=prepare_xz_attachment([&](std::span<std::uint8_t> output) {
                 if(Clock::now()>=preparation_deadline)
-                    throw Error(std::to_string(static_cast<unsigned>(preparation_wall))+"-second cable test time limit reached during source preparation");
+                    throw Error(std::to_string(static_cast<unsigned>(preparation_wall))+"-second loopback test time limit reached during source preparation");
                 const auto count=source(output);
                 digest.append(output.first(count));
                 return count;
             },filename,s.quota_bytes,token);
             expected_hash=digest.finish();
         }
-        if(!input.source_bytes)throw Error("Choose nonempty Fast cable test text or file content");
+        if(!input.source_bytes)throw Error("Choose nonempty Fast loopback test text or file content");
         const auto source_bytes=input.source_bytes;
         const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value());
         auto budget=loopback_budget(s.profile,effects,estimate);
@@ -626,7 +626,7 @@ struct Session::Impl {
         };
         preparation_guard.request_stop();preparation_guard.join();
         if(Clock::now()>=deadline)
-            throw Error(std::to_string(static_cast<unsigned>(budget.wall_limit_seconds))+"-second cable test time limit reached during preparation");
+            throw Error(std::to_string(static_cast<unsigned>(budget.wall_limit_seconds))+"-second loopback test time limit reached during preparation");
         const auto transport=detail::run_cable_loopback(options,callbacks,receiver_stop);
         callbacks.publish_display();
         if(!receiver||!telemetry)throw Error(transport.error.empty()?"Fast audio capture ended before receiver setup":transport.error);
@@ -674,10 +674,10 @@ struct Session::Impl {
             // equality. Failed, cancelled and mismatched tests expose no file.
             out.file=complete?file:nullptr;
             out.loopback_stage=complete?"Complete":!publish?"Cancelled":"Incomplete";
-            if(!publish)out.status="Cable test cancelled; transfer incomplete";
+            if(!publish)out.status="Loopback test cancelled; transfer incomplete";
             else if(complete) {
                 out.transmit_fraction=1.;
-                out.status=std::string("Cable test passed · exact selected ")+(text?"text":"file")+
+                out.status=std::string("Loopback test passed · exact selected ")+(text?"text":"file")+
                     " received ("+std::to_string(source_bytes)+" bytes)";
             } else {
                 const auto reason=!transport.error.empty()?transport.error:
@@ -688,7 +688,7 @@ struct Session::Impl {
                         transport.end==detail::CableEnd::no_completion&&!acquired?
                             std::string("no Fast training acquired before playback and the receive tail ended"):
                             std::string(cable_failure(transport.end));
-                out.status="Cable test incomplete · "+reason;
+                out.status="Loopback test incomplete · "+reason;
                 if(decoded.decoding_stopped&&!out.timing_diagnostic.empty())
                     out.status+=". "+out.timing_diagnostic;
             }
@@ -757,12 +757,12 @@ struct Session::Impl {
             check_settings(settings);
             std::optional<ChannelAssumptions> applied_effects;
             if(cable) {
-                if(settings.simulation)throw Error("Choose live audio before starting a Fast cable test");
+                if(settings.simulation)throw Error("Choose live audio before starting a Fast loopback test");
                 applied_effects=receiver_assumptions_for_effects(settings.profile,*cable,
                     settings.receiver_assumptions,ChannelPurpose::live_playback);
                 if(settings.expected_snr_db)
                     validate_fast_expected_snr(settings.profile,*settings.expected_snr_db,*applied_effects);
-                if(text?text->empty():path.empty())throw Error("Choose nonempty Fast cable test text or a source file");
+                if(text?text->empty():path.empty())throw Error("Choose nonempty Fast loopback test text or a source file");
                 const auto max_audio=1200ULL;
                 const auto max_wall=1200.;
                 if(budget&&(!budget->audio_limit_samples||budget->audio_limit_samples>max_audio*settings.profile.sample_rate||
@@ -809,7 +809,7 @@ struct Session::Impl {
             }
             stream_id=next_diagnostics_stream_id();
             current.diagnostics=initial_diagnostics(s.profile,tx&&!s.simulation&&!cable,stream_id);
-            current.status=cable?"Preparing Fast cable test":s.simulation?"Preparing Fast simulation":
+            current.status=cable?"Preparing Fast loopback test":s.simulation?"Preparing Fast simulation":
                 tx?"Preparing fast transmission":"Opening fast audio input";
         }
         if(worker.joinable())worker.join();
@@ -826,8 +826,8 @@ struct Session::Impl {
             catch(const std::exception& e) {update([&](auto& out) {
                 if(!stop.stop_requested())out.error=out.loopback_test&&
                     std::chrono::duration<double>(Clock::now()-started).count()>=out.loopback_wall_limit_seconds?
-                    std::to_string(static_cast<unsigned>(out.loopback_wall_limit_seconds))+"-second cable test time limit reached":e.what();
-                out.status=out.loopback_test?"Cable test incomplete":"Fast transfer incomplete";
+                    std::to_string(static_cast<unsigned>(out.loopback_wall_limit_seconds))+"-second loopback test time limit reached":e.what();
+                out.status=out.loopback_test?"Loopback test incomplete":"Fast transfer incomplete";
                 if(out.loopback_test)out.loopback_stage=stop.stop_requested()?"Cancelled":"Incomplete";
             });}
             update([&](auto& out) {

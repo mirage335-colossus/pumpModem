@@ -33,10 +33,10 @@ public:
     // 500 Hz through 18 kHz at the public 48 kHz source clock.
     static constexpr std::size_t minimum_bin = MovingOfdmSchedule::first_bin;
     static constexpr std::size_t maximum_bin = MovingOfdmSchedule::bulk_last_bin;
-    static constexpr std::size_t maximum_paths = 4;
+    static constexpr std::size_t maximum_paths = 16;
     static constexpr std::size_t maximum_anchors = 6;
-    // Two samples of estimator tolerance at the physical 288-sample bound.
-    static constexpr double maximum_fitted_delay = 290.;
+    // Two samples of estimator tolerance beyond the declared path support.
+    static constexpr double maximum_fitted_delay = MovingOfdmSchedule::delay_support + 2.;
 
     using Tile = std::array<Complex, tile_samples>;
     using Output = std::array<Tile, output_tiles>;

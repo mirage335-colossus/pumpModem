@@ -864,7 +864,7 @@ void application_loopback() {
                   "Active loopback progress confused queued playback and capture with an estimated finish");
             saw_sending|=sending;saw_completion_wait|=waiting;
         }
-        return app.field(F::fast_status).text.find("Cable test passed")!=std::string::npos;
+        return app.field(F::fast_status).text.find("Loopback test passed")!=std::string::npos;
     },"Application loopback did not report the exact captured fox source");
     check(saw_sending&&saw_completion_wait,"Application did not show both playback and physical completion phases");
     wait([&]{return fixture::capture_active==1&&app.bitmap(waterfall).title=="Live RX waterfall";},
@@ -896,7 +896,7 @@ void application_loopback() {
     // while blocking new transfers and receiver starts with the invalid draft.
     app.select_page(ui::Page::fast_simulation);
     check(app.field(F::fast_sim_status).text.find("LOOPBACK TEST")!=std::string::npos&&
-          app.field(F::fast_sim_status).text.find("Cable test passed")!=std::string::npos,
+          app.field(F::fast_sim_status).text.find("Loopback test passed")!=std::string::npos,
           "Switching to Simulation hid the last loopback outcome");
     const auto capture_opens=fixture::capture_opens.load();
     const auto samples_before_model=fixture::capture_samples.load();
@@ -982,7 +982,7 @@ void application_loopback() {
     app.select(F::fast_simulation,"loopback");
     app.select_page(ui::Page::console);
     app.activate(C::fast_transmit);
-    wait([&]{return app.field(F::fast_status).text.find("Cable test passed")!=std::string::npos&&
+    wait([&]{return app.field(F::fast_status).text.find("Loopback test passed")!=std::string::npos&&
                     app.field(F::fast_history).records.size()==2;},
          "Second Application loopback did not create exactly one additional received signal");
     check(app.field(F::fast_history).records[0].id!=app.field(F::fast_history).records[1].id&&
@@ -1064,7 +1064,7 @@ void application_loopback() {
     app.select_page(ui::Page::fast_simulation);app.select(F::fast_simulation,"loopback");app.select_page(ui::Page::console);
     app.activate(C::fast_transmit);
     wait([&]{return app.field(F::fast_files).records.size()==1&&
-                    app.field(F::fast_sim_status).text.find("Cable test passed")!=std::string::npos;},
+                    app.field(F::fast_sim_status).text.find("Loopback test passed")!=std::string::npos;},
          "Application did not publish the completed public audio loopback attachment");
     check(app.enabled(C::fast_save)&&!app.enabled(C::fast_copy_signal),
           "Application attachment did not use the Files/Save actions");
@@ -1227,8 +1227,8 @@ int main(int argc,char** argv) {
             const auto channel=fast::parse_channel(profile);
             {
                 std::lock_guard lock(fixture::mutex);
-                const auto routing=channel==fast::Channel::wire?audio::ChannelMode::left_mono:audio::ChannelMode::stereo;
-                check(fixture::last_channels==routing,"GUI session did not pass the selected default output routing to playback");
+                check(fixture::last_channels==audio::ChannelMode::left_mono,
+                    "GUI session did not pass the Left mono default to playback");
                 check(!fixture::transmitted.empty(),"Live Fast TX produced no PCM");
             }
             LiveAudioLink link;

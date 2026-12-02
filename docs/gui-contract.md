@@ -168,7 +168,7 @@ bounds.
 
 The shared Modulation / QAM selector includes the currently admitted 2-FSK and
 4-FSK modes. The room defaults use 22 dB for short and 25 dB for bulk, with
-stereo output and per-profile TX volume. The −6 dB short-acoustic choice is
+Left mono output and per-profile TX volume. The −6 dB short-acoustic choice is
 below the Fast FSK supported-service floor. Selecting FSK directly from that
 choice switches Expected SNR to Manual and reports the cleared assumption.
 To keep a numeric assumption, select an offered SNR at or above the FSK

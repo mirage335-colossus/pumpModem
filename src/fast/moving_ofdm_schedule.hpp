@@ -29,7 +29,8 @@ public:
     static constexpr std::size_t terminal_bank_tiles = 6;
     static constexpr std::size_t terminal_banks = 3;
     static constexpr std::size_t terminal_tiles = terminal_bank_tiles * terminal_banks;
-    static constexpr std::size_t delay_support = 288;
+    static constexpr std::size_t delay_support = 360;
+    static constexpr double doppler_support_hz = 12.;
     static constexpr std::size_t last_clock_fit_tile = 27;
     static constexpr std::array<std::size_t, 3> nonce_tiles{34, 35, 37};
 

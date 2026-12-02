@@ -1,5 +1,6 @@
 #include "fsk_active_startup.hpp"
 
+#include "fsk_active_diffuse.hpp"
 #include "fsk_schedule.hpp"
 #include "ssb_quiet.hpp"
 
@@ -106,26 +107,56 @@ struct RunTiming {
 
 constexpr auto terminal_slot=data_samples_per_symbol;
 constexpr auto terminal_core=3*terminal_slot/4;
-using RivalToneRows=std::array<std::array<std::array<Sample,terminal_core>,max_tones>,max_tones>;
+// At 2 kHz, the shorter binary aperture leaves six milliseconds on each
+// side of the slot. It reduces delayed transition and fast-envelope leakage.
+template<TerminalEnvelope envelope>
+constexpr auto moving_terminal_core=envelope==TerminalEnvelope::quartic?5*terminal_slot/8:terminal_core;
 
-RivalToneRows rival_tone_rows(unsigned tone_count,bool fit_curvature) {
-    constexpr double center=.5*(terminal_core-1);
-    std::array<double,terminal_core> time{};
+template<TerminalEnvelope envelope>
+auto rival_tone_rows(unsigned tone_count) {
+    constexpr auto core=moving_terminal_core<envelope>;
+    constexpr double center=.5*(core-1);
+    std::array<double,core> time{};
     double second_moment=0.;
-    for(std::size_t n=0;n<terminal_core;++n) {
+    for(std::size_t n=0;n<core;++n) {
         time[n]=static_cast<double>(n)-center;
         second_moment+=time[n]*time[n];
     }
-    std::array<double,terminal_core> quadratic{};
+    std::array<double,core> quadratic{},cubic{},quartic{};
     double quadratic_norm=0.;
-    if(fit_curvature) {
-        for(std::size_t n=0;n<terminal_core;++n) {
+    double cubic_norm=0.,quartic_norm=0.;
+    if constexpr(envelope!=TerminalEnvelope::affine) {
+        for(std::size_t n=0;n<core;++n) {
             // Centered even basis, orthogonal to both the constant and slope.
-            quadratic[n]=time[n]*time[n]-second_moment/terminal_core;
+            quadratic[n]=time[n]*time[n]-second_moment/core;
             quadratic_norm+=quadratic[n]*quadratic[n];
         }
     }
-    RivalToneRows rows{};
+    if constexpr(envelope==TerminalEnvelope::quartic) {
+        const auto remove_projection=[](auto& values,const auto& basis) {
+            double cross=0.,norm=0.;
+            for(std::size_t i=0;i<core;++i) {
+                cross+=values[i]*basis[i];
+                norm+=basis[i]*basis[i];
+            }
+            for(std::size_t i=0;i<core;++i)values[i]-=cross/norm*basis[i];
+        };
+        std::array<double,core> constant;
+        constant.fill(1.);
+        for(std::size_t n=0;n<core;++n) {
+            cubic[n]=time[n]*time[n]*time[n];
+            quartic[n]=cubic[n]*time[n];
+        }
+        // On the centered aperture, the odd and even bases are orthogonal.
+        remove_projection(cubic,time);
+        remove_projection(quartic,constant);
+        remove_projection(quartic,quadratic);
+        for(std::size_t n=0;n<core;++n) {
+            cubic_norm+=cubic[n]*cubic[n];
+            quartic_norm+=quartic[n]*quartic[n];
+        }
+    }
+    std::array<std::array<std::array<Sample,core>,max_tones>,max_tones> rows{};
     for(unsigned expected=0;expected<tone_count;++expected) {
         for(unsigned rival=0;rival<tone_count;++rival) {
             if(rival==expected)continue;
@@ -135,20 +166,32 @@ RivalToneRows rival_tone_rows(unsigned tone_count,bool fit_curvature) {
                 acquisition_analysis_rate;
             auto& row=rows[expected][rival];
             Sample constant{},linear{},curve{};
-            for(std::size_t n=0;n<terminal_core;++n) {
+            for(std::size_t n=0;n<core;++n) {
                 row[n]=std::polar(1.,relative_step*time[n]);
                 constant+=row[n];
                 linear+=row[n]*time[n];
             }
-            constant/=terminal_core;
+            constant/=core;
             linear/=second_moment;
-            if(fit_curvature) {
-                for(std::size_t n=0;n<terminal_core;++n)curve+=row[n]*quadratic[n];
+            if constexpr(envelope!=TerminalEnvelope::affine) {
+                for(std::size_t n=0;n<core;++n)curve+=row[n]*quadratic[n];
                 curve/=quadratic_norm;
             }
+            Sample cubic_gain{},quartic_gain{};
+            if constexpr(envelope==TerminalEnvelope::quartic) {
+                for(std::size_t n=0;n<core;++n) {
+                    cubic_gain+=row[n]*cubic[n];
+                    quartic_gain+=row[n]*quartic[n];
+                }
+                cubic_gain/=cubic_norm;
+                quartic_gain/=quartic_norm;
+            }
             double square_norm=0.;
-            for(std::size_t n=0;n<terminal_core;++n) {
-                row[n]=(row[n]-constant-linear*time[n]-curve*quadratic[n])*std::polar(1.,expected_step*time[n]);
+            for(std::size_t n=0;n<core;++n) {
+                auto residual=row[n]-constant-linear*time[n]-curve*quadratic[n];
+                if constexpr(envelope==TerminalEnvelope::quartic)
+                    residual=residual-cubic_gain*cubic[n]-quartic_gain*quartic[n];
+                row[n]=residual*std::polar(1.,expected_step*time[n]);
                 square_norm+=std::norm(row[n]);
             }
             const auto norm=std::sqrt(square_norm);
@@ -158,12 +201,14 @@ RivalToneRows rival_tone_rows(unsigned tone_count,bool fit_curvature) {
     return rows;
 }
 
+template<TerminalEnvelope envelope>
 bool incompatible_moving_terminal(AnalysisSupport observed,const PositivePilotProposal& proposal,
         std::span<const unsigned> word,const AcquisitionConfig& config,double startup_carrier_hz,Real sigma,
-        bool fit_curvature,std::stop_token stop) {
+        std::stop_token stop) {
     constexpr auto section=maximum_fitted_word_size;
+    constexpr auto core=moving_terminal_core<envelope>;
     const auto noise=24.*static_cast<double>(sigma*sigma)*acquisition_analysis_rate/config.sample_rate;
-    const auto rows=rival_tone_rows(config.tone_count,fit_curvature);
+    const auto rows=rival_tone_rows<envelope>(config.tone_count);
     std::vector<Sample> corrected;
     unsigned incompatible_sections=0;
     for(std::size_t offset=0;offset<word.size();offset+=section) {
@@ -176,27 +221,23 @@ bool incompatible_moving_terminal(AnalysisSupport observed,const PositivePilotPr
         if(support.samples.size()!=section*terminal_slot)return true;
         double peak=0.;
         double energy=0.;
-        // The pilot's central aperture reduces transition contamination.
-        // Its complex gain may change
-        // independently for each tone and each symbol. Remove its local
-        // gain envelope before scoring rivals on the same aperture. The
-        // wider binary tones leave room for a quadratic term in diffuse
-        // conditions while still retaining most competing-tone energy.
+        // Remove the addressed tone's local gain envelope before scoring
+        // rivals. Only binary FSK uses the higher-order projections, where
+        // the wider tone spacing leaves usable competing-tone energy.
         for(std::size_t i=0;i<section;++i) {
-            const auto input=support.samples.subspan(i*terminal_slot+(terminal_slot-terminal_core)/2,
-                terminal_core);
+            const auto input=support.samples.subspan(i*terminal_slot+(terminal_slot-core)/2,core);
             for(const auto& sample:input)energy+=std::norm(sample);
             const auto expected=reference[i];
             for(unsigned tone=0;tone<config.tone_count;++tone) {
                 if(tone==expected)continue;
                 const auto& row=rows[expected][tone];
                 Sample coefficient{};
-                for(std::size_t n=0;n<terminal_core;++n)coefficient+=input[n]*row[n];
+                for(std::size_t n=0;n<core;++n)coefficient+=input[n]*row[n];
                 peak=std::max(peak,std::norm(coefficient));
             }
         }
-        // The affine model leaves a small curvature residual as the
-        // path moves, even when the observation has no thermal noise.
+        // Allow a small envelope residual even without thermal noise. Each
+        // section still has to satisfy the same independent rival thresholds.
         const auto threshold=std::max(noise,1.e-3*energy/section);
         if(peak>4.*threshold)return true;
         if(peak>threshold&&++incompatible_sections==2)return true;
@@ -258,11 +299,79 @@ bool incompatible_stationary_terminal_gain(AnalysisSupport observed,const Positi
     return false;
 }
 
+bool incompatible_diffuse_terminal(AnalysisSupport observed,const PositivePilotProposal& proposal,
+        std::span<const unsigned> word,const AcquisitionConfig& config,double startup_carrier_hz,Real sigma,
+        double width_hz,std::stop_token stop) {
+    constexpr auto section=maximum_fitted_word_size;
+    constexpr auto core=diffuse_tone_core;
+    constexpr auto rival_spacing=tone_spacing_hz(2);
+    // A fixed decision scale over the addressed word for the nominal
+    // covariance hypotheses. Section power is estimated from this capture.
+    const auto threshold=std::log(word.size()/1.e-3);
+    const auto noise=4.*static_cast<double>(sigma*sigma)*acquisition_analysis_rate/config.sample_rate;
+    std::array<std::array<Sample,core>,2> derotation{};
+    for(unsigned tone=0;tone<derotation.size();++tone) {
+        const auto step=-2.*std::numbers::pi*tone_offset_hz(tone,2)/acquisition_analysis_rate;
+        const auto advance=std::polar(1.,step);
+        Sample phase{1.};
+        for(auto& value:derotation[tone]) {
+            value=phase;
+            phase*=advance;
+        }
+    }
+    std::vector<Sample> corrected;
+    for(std::size_t offset=0;offset<word.size();offset+=section) {
+        if(stop.stop_requested())return true;
+        const auto reference=word.subspan(offset,section);
+        const auto first=proposal.hint_tick+offset*terminal_slot;
+        const auto carrier=refine_word_carrier(observed,first,reference,config.tone_count,
+            proposal.suggested_carrier_hz,-startup_carrier_hz,config.carrier_half_span_hz);
+        const auto support=rotate_window(observed,first,section*terminal_slot,carrier,corrected);
+        if(support.samples.size()!=section*terminal_slot)return true;
+        const auto input=[&](std::size_t i) {
+            return support.samples.subspan(i*terminal_slot+(terminal_slot-core)/2,core);
+        };
+        std::array<double,section> power{};
+        for(std::size_t i=0;i<section;++i) {
+            for(const auto value:input(i))power[i]+=std::norm(value);
+            power[i]/=core;
+        }
+        const auto middle=power.begin()+section/2;
+        std::nth_element(power.begin(),middle,power.end());
+        const auto gain=std::max({1.e-30,noise,*middle/std::numbers::ln2-noise});
+        const auto ridge=std::max(.001,noise/gain);
+        DiffuseToneFactor<double> wanted;
+        DiffuseToneFactor<Sample> mixed;
+        const auto wanted_det=wanted.factor(width_hz,ridge);
+        const auto mixed_det=mixed.factor(width_hz,ridge,rival_spacing);
+        if(!wanted_det||!mixed_det)return true;
+        for(std::size_t i=0;i<section;++i) {
+            const auto tone=reference[i];
+            const auto expected=wanted.energy(input(i),derotation[tone]);
+            const auto rival=mixed.energy(input(i),derotation[tone],tone!=0);
+            const auto ratio=(expected-rival)/gain+*wanted_det-*mixed_det;
+            if(!std::isfinite(ratio)||ratio>threshold)return true;
+        }
+    }
+    return false;
+}
+
 bool incompatible_terminal_activity(AnalysisSupport observed,std::uint64_t first,std::uint64_t last,
         const PositivePilotProposal& proposal,std::span<const unsigned> word,const AcquisitionConfig& config,
         StartupToneLimits limits,double startup_carrier_hz,Real sigma,std::stop_token stop) {
-    if(limits.moving_path)return incompatible_moving_terminal(observed,proposal,word,config,startup_carrier_hz,
-        sigma,limits.quadratic_terminal_envelope,stop);
+    if(limits.moving_path) {
+        switch(limits.terminal_envelope) {
+        case TerminalEnvelope::affine:
+            return incompatible_moving_terminal<TerminalEnvelope::affine>(observed,proposal,word,config,startup_carrier_hz,sigma,stop);
+        case TerminalEnvelope::quadratic:
+            return incompatible_moving_terminal<TerminalEnvelope::quadratic>(observed,proposal,word,config,startup_carrier_hz,sigma,stop);
+        case TerminalEnvelope::quartic:
+            return incompatible_moving_terminal<TerminalEnvelope::quartic>(observed,proposal,word,config,startup_carrier_hz,sigma,stop);
+        case TerminalEnvelope::diffuse:
+            return incompatible_diffuse_terminal(observed,proposal,word,config,startup_carrier_hz,sigma,
+                limits.diffuse_width_hz,stop);
+        }
+    }
     if(incompatible_stationary_terminal_gain(observed,proposal,word,config,sigma,stop))return true;
     constexpr auto slot=data_samples_per_symbol;
     constexpr auto slots=maximum_fitted_word_size;
@@ -347,7 +456,9 @@ bool valid_tone_model(const AcquisitionConfig& config,const StartupToneLimits& l
         limits.maximum_path_ticks<=maximum_word_memory*data_samples_per_symbol&&
         limits.common_phase_rad_sqrt_s>=0.&&std::isfinite(limits.common_phase_rad_sqrt_s)&&
         limits.sample_resolution>=0.&&std::isfinite(limits.sample_resolution)&&
-        limits.converter_half_support_seconds>=0.&&std::isfinite(limits.converter_half_support_seconds);
+        limits.converter_half_support_seconds>=0.&&std::isfinite(limits.converter_half_support_seconds)&&
+        (limits.terminal_envelope!=TerminalEnvelope::diffuse||
+            (limits.moving_path&&config.tone_count==2&&limits.diffuse_width_hz>0.&&std::isfinite(limits.diffuse_width_hz)));
 }
 
 } // namespace

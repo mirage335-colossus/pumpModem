@@ -4,13 +4,16 @@
 
 namespace datapump::fast::fsk::active {
 
+enum class TerminalEnvelope { affine, quadratic, quartic, diffuse };
+
 struct StartupToneLimits {
     unsigned maximum_path_ticks;
     long double common_phase_rad_sqrt_s;
     long double sample_resolution;
     long double converter_half_support_seconds;
     bool moving_path{};
-    bool quadratic_terminal_envelope{};
+    TerminalEnvelope terminal_envelope=TerminalEnvelope::affine;
+    double diffuse_width_hz{};
 };
 
 // Return the independently calibrated noise amplitude after a separate

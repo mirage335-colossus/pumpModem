@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 using namespace datapump::fast;
 
@@ -39,10 +40,10 @@ constexpr std::uint64_t source_quota = 512 * 1024;
 constexpr double delay_ms = 6.;
 constexpr double doppler_hz = 10.;
 
-enum class Paths { direct, two, four, weak, late, room };
+enum class Paths { direct, two, four, weak, late, room, eight, sixteen };
 enum class Reception { complete, no_terminal, early_eof, busy_quiet, wrong_key, wrong_epoch,
     continued, single_terminal_bank, guards };
-constexpr std::array path_names{"direct", "two", "four", "weak", "late", "room"};
+constexpr std::array path_names{"direct", "two", "four", "weak", "late", "room", "eight", "sixteen"};
 constexpr std::array reception_names{"complete", "no-terminal", "early-eof", "busy-quiet",
     "wrong-key", "wrong-epoch", "continued", "single-terminal-bank", "guards"};
 
@@ -124,30 +125,37 @@ Profile fixture_profile(bool short_profile, std::optional<unsigned> depth) {
     return profile;
 }
 
-SimulationSettings fixture_effects(const Profile& profile, std::uint64_t seed, double expected_snr) {
+SimulationSettings fixture_effects(Channel channel, std::uint64_t seed, double modeled_snr) {
     SimulationSettings effects;
     effects.seed = seed;
     effects.delay_ms = delay_ms;
     effects.doppler_hz = doppler_hz;
     effects.baseband_ppm = 100.;
     effects.baseband_phase_rad_sqrt_s = .5 * std::numbers::pi / 180.;
-    const auto band = expected_snr_reference_band(profile.channel).bandwidth_hz();
+    const auto band = expected_snr_reference_band(channel).bandwidth_hz();
     require(band == 17500., "test SNR must use the original acoustic reference bandwidth");
     const auto received_power = 30. + 10. * std::log10(effects.transmit_watts) - effects.path_loss_db;
-    effects.noise_dbm_hz = received_power - expected_snr - 10. * std::log10(band);
+    effects.noise_dbm_hz = received_power - modeled_snr - 10. * std::log10(band);
     return effects;
+}
+
+bool uniform_diffuse(Paths paths) {
+    return paths == Paths::eight || paths == Paths::sixteen;
 }
 
 class DiffusePath {
 public:
-    static constexpr std::size_t tail_samples = Schedule::delay_support;
+    DiffusePath(Paths paths, std::uint64_t seed, double delay, double width)
+        : geometry_(geometry(paths, delay)), history_(tail_samples() + 1) {
+        constexpr std::array old_salts{0x0d7368b1ULL, 0x411ed45aULL, 0x5a440252ULL, 0x50ff3d97ULL};
+        rays_.reserve(geometry_.count);
+        for (std::size_t i = 0; i < geometry_.count; ++i) {
+            const auto salt = uniform_diffuse(paths) ? (i + 1) * 0x9e3779b97f4a7c15ULL : old_salts[i];
+            rays_.emplace_back(width, seed ^ salt);
+        }
+    }
 
-    DiffusePath(Paths paths, std::uint64_t seed)
-        : geometry_(geometry(paths)),
-          rays_{FixedGaussianRay(doppler_hz, seed ^ 0x0d7368b1ULL),
-                FixedGaussianRay(doppler_hz, seed ^ 0x411ed45aULL),
-                FixedGaussianRay(doppler_hz, seed ^ 0x5a440252ULL),
-                FixedGaussianRay(doppler_hz, seed ^ 0x50ff3d97ULL)} {}
+    std::size_t tail_samples() const { return geometry_.lags[geometry_.count - 1]; }
 
     void apply(std::span<std::complex<float>> pcm) {
         for (auto& input : pcm) {
@@ -168,19 +176,30 @@ public:
 private:
     struct Geometry {
         std::size_t count;
-        std::array<std::size_t, 4> lags;
-        std::array<double, 4> power;
+        std::array<std::size_t, 16> lags;
+        std::array<double, 16> power;
     };
 
-    static Geometry geometry(Paths paths) {
+    static Geometry geometry(Paths paths, double delay) {
+        constexpr auto tail_samples = Schedule::delay_support;
+        if (uniform_diffuse(paths)) {
+            const auto last = static_cast<std::size_t>(std::floor(delay * Schedule::audio_rate / 1000.));
+            Geometry result{paths == Paths::eight ? 8U : 16U, {}, {}};
+            // Spread unit expected power over independent diffuse taps.
+            for (std::size_t i = 0; i < result.count; ++i) {
+                result.lags[i] = i * last / (result.count - 1);
+                result.power[i] = 1. / result.count;
+            }
+            return result;
+        }
         if (paths == Paths::four) return {4, {0, 60, 153, tail_samples}, {.45, .25, .20, .10}};
         if (paths == Paths::weak) return {2, {0, tail_samples}, {.99, .01}};
         return {2, {0, tail_samples}, {.10, .90}};
     }
 
     Geometry geometry_;
-    std::array<FixedGaussianRay, 4> rays_;
-    std::array<std::complex<float>, tail_samples + 1> history_{};
+    std::vector<FixedGaussianRay> rays_;
+    std::vector<std::complex<float>> history_;
     std::uint64_t sample_ = 0;
 };
 
@@ -225,10 +244,26 @@ private:
 void transfer(const Options& option, Reception test) {
     constexpr std::uint64_t epoch = 1745780025;
     const auto start = std::chrono::steady_clock::now();
-    const auto profile = fixture_profile(option.short_profile, option.depth);
+    const auto channel_profile = option.short_profile ? Channel::acoustic_short : Channel::acoustic;
     const auto expected_snr = option.short_profile ? 22. : 25.;
-    auto effects = fixture_effects(profile, option.seed, expected_snr);
+    const bool stress_diffuse = option.paths == Paths::eight;
+    const auto modeled_snr = stress_diffuse ? expected_snr - 2. : expected_snr;
+    auto effects = fixture_effects(channel_profile, option.seed, modeled_snr);
+    if (stress_diffuse) effects.margin = 1.2;
     const auto declaration = channel_assumptions(effects);
+    auto profile = fixture_profile(option.short_profile, option.depth);
+    if (uniform_diffuse(option.paths)) {
+        // The receiver uses the ordinary Auto selection at the declared SNR,
+        // even when the simulated channel has a lower SNR.
+        const auto preset = resolve_snr_preset(channel_profile, expected_snr, declaration);
+        require(preset.profile.acoustic_ofdm && preset.profile.constellation == 4 &&
+                preset.profile.ofdm_fft_size == Schedule::samples_per_tile &&
+                preset.profile.ofdm_receiver_memory_samples == Schedule::delay_support &&
+                preset.expected_snr_db == expected_snr,
+            "Auto changed the moving 4-QAM geometry or Expected SNR for the diffuse fixture");
+        profile = preset.profile;
+        if (option.depth) profile.interleave_depth = *option.depth;
+    }
     validate_fast_expected_snr(profile, expected_snr, declaration);
     validate_receiver_assumptions(profile, declaration);
     const auto rate = static_cast<std::uint64_t>(profile.sample_rate);
@@ -300,7 +335,8 @@ void transfer(const Options& option, Reception test) {
     std::optional<DiffusePath> diffuse;
     std::optional<RoomPath> room;
     if (option.paths == Paths::room) room.emplace();
-    else if (option.paths != Paths::direct && option.paths != Paths::two) diffuse.emplace(option.paths, option.seed);
+    else if (option.paths != Paths::direct && option.paths != Paths::two)
+        diffuse.emplace(option.paths, option.seed, effects.delay_ms * effects.margin, effects.doppler_hz * effects.margin);
     if (option.paths != Paths::two) effects.delay_ms = effects.doppler_hz = 0.;
     const auto apply_path = [&](std::span<std::complex<float>> samples) {
         if (diffuse) diffuse->apply(samples);
@@ -308,7 +344,8 @@ void transfer(const Options& option, Reception test) {
     };
     const auto lead_samples = rate * option.lead_ms / 1000;
     auto lead = lead_samples;
-    auto tail = (diffuse || room) ? Schedule::delay_support : 0;
+    const auto path_tail = diffuse ? diffuse->tail_samples() : room ? RoomPath::tail_samples : 0;
+    auto tail = path_tail;
     std::uint64_t emitted = 0;
     SimulationChannel simulation(profile, effects, [&](std::span<std::complex<float>> out) {
         if (lead) {
@@ -381,7 +418,7 @@ void transfer(const Options& option, Reception test) {
     const auto known_quiet = channel.quiet_start_sample && received >= *channel.quiet_start_sample ?
         received - *channel.quiet_start_sample : 0;
     require(channel.cn0_db_hz &&
-        std::abs(*channel.cn0_db_hz - 10. * std::log10(17500.) - expected_snr) < 1e-9,
+        std::abs(*channel.cn0_db_hz - 10. * std::log10(17500.) - modeled_snr) < 1e-9,
         "test simulation did not apply its specified reference-band SNR");
     require(!decoder.result(), "receiver published private data before physical completion was committed");
     receiver.finish();
@@ -394,8 +431,13 @@ void transfer(const Options& option, Reception test) {
     const auto exact = result && std::ranges::equal(original, result->bytes());
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::cout << "profile=" << channel_name(profile.channel) << " seed=" << option.seed
-        << " paths=" << path_names[static_cast<unsigned>(option.paths)]
-        << " case=" << reception_names[static_cast<unsigned>(test)]
+        << " paths=" << path_names[static_cast<unsigned>(option.paths)];
+    if (uniform_diffuse(option.paths)) {
+        std::cout << " spread_margin=" << declaration.margin << " modeled_snr=" << modeled_snr
+            << " injected_delay_ms=" << 1000. * path_tail / rate
+            << " injected_B_Hz=" << declaration.doppler_hz * declaration.margin;
+    }
+    std::cout << " case=" << reception_names[static_cast<unsigned>(test)]
         << " lead_ms=" << option.lead_ms << " depth=" << profile.interleave_depth
         << " actual_clock_ppm=" << channel.sample_clock_error_ppm
         << " expected_snr=" << expected_snr << " preamble=" << static_cast<double>(preamble_samples) / rate

@@ -69,8 +69,30 @@ Fast Modem needs some new rules.
 
 # Advice
 
-## Transmitter Compliance and Equalization
+## Testing Generalization for Spread, 90% Reliability Generally, etc
 
+Please establish trends and sufficiently generous margins to communicate through all of the different spread options. Reliability for each configuration can be inferred by at least one successful test result from each dropdown option, and generalized principles of what works (eg. appropriate amounts of OFDM spacing, appropriate QAM symbol rate, for the amount of spread, etc).
+
+Individual testing campaigns to establish 90% reliability for every configuration parameter should NOT be the development method.
+
+Logically, theoretically, and experimentally, determine trend setting results, extrapolate appropriate automatic decisions, limits, etc, with reasonably generous margins, to achieve the 90% success rate across a range of options indirectly.
+
+
+In addition to testing HF moderate and therabouts amount of spread, it may also be helpful to test the most extreme spread - aurora - sooner rather than later to determine appropriate scaling for such decisions as OFDM, symbol rate for QAM, etc.
+
+
+Also beware the simulated spread the dropdown options provide for Live loopback testing may be unrealistic, the real-world case is usually the worst case of absolutely diffuse spread. Thus the automatic decisions chosen (eg. OFDM spacing, QAM symbol rate, but also other decisions) must directly accommodate the spread (eg. OFDM spacing much greater than the amount of doppler spread and able to accommodate the delay spread, QAM symbol rate not nearly too slow nor too fast, some small SNR margin not fixed to an arbitrary value but based on what testing, theory, simulation, etc, shows could be needed for a worse form of spread such as totally diffuse, etc).
+
+The automatic configuration decision algorithms are there to help the user to declare their situation in terms of possible spread and SNR, set up a receiver, and 'fire and forget' on a transmitter with the same settings.
+
+
+Instead of directly proving 90% reliability at exactly optimum settings, it may be better to achieve >90% reliability at some settings, <90% reliability at other settings, and extrapolate the correct settings across a range of configuration settings to approximately achieve the desired ~90% reliability across a range of configuration settings (eg. declared spread, etc).
+
+Do good science, establishing a calculated basis for default, automatic, etc, configuration, with theoretically grounded margins, not just testing until it happens to work.
+
+
+
+## Transmitter Compliance and Equalization
 
 This arrangement is obviously unnecessarily fragile and unnecessarily transmits plaintext outside the outer encryption layer.
 
@@ -411,6 +433,7 @@ A receiver which happens to sometimes work under worse deleterious conditions th
 Getting a little more bitrate by a workaround to some particular less than diffuse narrow case of spread, is not useful.
 
 
+
 ## Intensive FFT
 
 Intensive FFT should be avoided. This advice has been suggested in that context.
@@ -418,6 +441,11 @@ Intensive FFT should be avoided. This advice has been suggested in that context.
 ```Markdown
 Estimate symbol timing and carrier offset incrementally from the known preamble. Verify lock in a small, explicitly capped neighborhood. After lock, score the scheduled symbols and update the clock with local early–late feedback from known sync or reliable transitions. Hold the clock estimate when timing evidence is poor. On loss of lock, mark missed positions as erasures and reacquire only from incoming sync. Set limits on acquisition work, worst receiver-call stall, input backlog, and peak workspace, including when acquisition fails.
 ```
+
+
+## Stereo vs Mono
+
+Stereo cannot be relied upon, which is why Left mono is preferred. Sound wavelength is hugely different at frequency, laptop stereo speakers are separated by more than one wavelength and by different numbers of wavelengths across most of the audio spectrum, mechanical rattle causing intermodulation distortion between speakers is also problematic, and there may be other problems. Using stereo instead of mono just to get a little more transmit power and slightly higher throughput is too fragile and not worth it.
 
 
 

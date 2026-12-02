@@ -70,15 +70,24 @@ applied to both spread dimensions multiplies `DB` by its square. HF Moderate
 at 6 ms and 10 Hz requires 50–83.33 symbols/s per carrier. This translates to
 576–960 samples per OFDM block at 48 kHz. The 768-sample acoustic geometry
 uses 62.5 symbols/s per carrier and spans its protected nonce across three
-tiles. At 2× HF Moderate, or
-even 1× HF Worst (7 ms and 30 Hz), the QAM interval is empty. Fixed FSK also
-requires a Doppler width at most 31.25 Hz. HF Worst at 2× exceeds that rate
-even with the wider-spaced two-tone alphabet. [ITU-R F.1487 HF channel examples](https://www.itu.int/rec/R-REC-F.1487-0-200005-I).
+tiles. Its waveform bounds are 8 ms and 12.5 Hz. The moving equalizer accepts
+up to 7.5 ms and 12 Hz with up to 120 ppm relative clock and 0.6°/√s nominal
+relative phase diffusion. HF Moderate at 1.20× uses 7.2 ms and 12 Hz, with
+16 ms symbols and spacing 5.21 times the diffuse width. At 2× HF Moderate,
+or 1× HF Worst (7 ms and 30 Hz) or Aurora Worst (11 ms and 55 Hz), the QAM
+interval is empty. [ITU-R F.1487 HF channel examples](https://www.itu.int/rec/R-REC-F.1487-0-200005-I).
 
 In Live audio, the spread declaration selects the waveform and receiver
 limits. The transmitter sends the resulting modem audio through the device.
+Fast starts with Left mono output. Feeding identical audio through spatially
+separated speakers can add frequency-dependent cancellations where the
+two paths arrive with opposing phases.
 Explicit Live loopback plays the signal with the selected synthetic
-impairments, while Simulation applies them in software.
+impairments through the physical audio path. The microphone then sees both
+responses, along with the real input noise. Simulation applies the selected
+effects at its modeled input in software. A low actual signal level or room
+echo outside the declared end-to-end support can defeat a physical loopback
+at the same GUI settings. [Acoustic spread checks](validation.md#fast-acoustic-spread-trend-checks).
 
 The shared
 finite-window calculation and native FSK detector implement configuration
@@ -88,13 +97,18 @@ and 62.5 Hz tone spacing, respectively. The waveform holds constant analytic
 power through active training, DATA and adjacent tone changes. All FSK profiles
 verify a legal-tone terminal followed by scored quiet. Four-tone FSK for radio
 and moving speaker/microphone links uses up to 2 ms differential delay and
-1 Hz diffuse Doppler after margin. Binary FSK can use a quadratic terminal fit
-at up to 6 ms and 10 Hz on SSB, FM and both moving acoustic profiles. The wider
-acoustic mode limits the relative audio clock to 100 ppm after margin. Acoustic
-Auto prefers the 768-sample 4-QAM geometry when the earlier coherent geometries
-do not fit. The wider binary fallback uses 20 dB in 2.4 kHz for radio, and
-22 dB for acoustic Short or 25 dB for acoustic Bulk in 17.5 kHz.
-[Acoustic HF Moderate validation](validation.md#fast-hf-moderate-on-speakers-and-microphone).
+1 Hz diffuse Doppler after margin. Binary FSK uses a quadratic terminal fit
+through 6 ms and 10 Hz on SSB, FM and moving acoustic profiles. Acoustic HF Worst
+uses a 20 ms quartic terminal fit through 7 ms and 30 Hz. The wider acoustic
+binary mode limits the relative audio clock to 100 ppm after margin.
+Acoustic Short uses a Gaussian covariance detector above 30 Hz, through
+11 ms and 55 Hz. At Aurora Worst, the fixed binary spacing leaves 7.5 Hz
+between the diffuse width and the next tone. Its guarded receive interval
+accounts for the spectral broadening within a symbol. Acoustic Auto prefers
+the 768-sample 4-QAM geometry when the earlier coherent geometries do not fit.
+The wider binary fallback uses 20 dB in 2.4 kHz for radio, and 22 dB for
+acoustic Short or 25 dB for acoustic Bulk in 17.5 kHz.
+[Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
 
 The tone plots show the observed tone centers. Acoustic Auto checks supported OFDM,
 then tracked QAM, ordinary four-tone FSK and two-tone FSK. It
