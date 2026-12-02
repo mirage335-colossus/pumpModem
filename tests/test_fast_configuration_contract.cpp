@@ -573,8 +573,14 @@ void acoustic_fsk_receiver_admission() {
         corner.doppler_hz=1.;
         validate_receiver_assumptions(profile,corner);
         const auto automatic=resolve_snr_preset(channel,22.,corner,OfdmPolicy::disabled);
-        require(automatic.profile.modulation==ModulationFamily::fsk,
-            "With OFDM disabled, Auto did not select FSK beyond the moving-acoustic single-carrier QAM envelope");
+        if(channel==Channel::acoustic_short) {
+            require(automatic.profile.modulation==ModulationFamily::qam&&!automatic.profile.acoustic_ofdm&&
+                automatic.profile.symbol_rate==125.&&automatic.profile.carrier_hz==1500.,
+                "With OFDM disabled, Short lost the compact HF Common tracked QAM profile");
+        } else {
+            require(automatic.profile.modulation==ModulationFamily::fsk,
+                "With OFDM disabled, Bulk did not select FSK beyond its single-carrier QAM envelope");
+        }
 
         auto with_margin=moving;
         with_margin.baseband_ppm=0.;

@@ -68,7 +68,7 @@ SourceReader checked_file_source(const std::filesystem::path& path,std::uint64_t
     return file_source(path);
 }
 std::uint32_t fsk_audio_rate_floor(const Profile& profile) {
-    if(fsk::parallel::matches(profile))return fsk::parallel::audio_rate;
+    if(fsk::parallel::uses_bank(profile))return fsk::parallel::audio_rate;
     const auto floor=std::max(fsk_public_minimum_hardware_rate,profile.fsk_minimum_hardware_rate);
     if(floor>192000)throw Error("Fast FSK native capture rate hint exceeds the supported 192000 Hz maximum");
     return floor;
@@ -94,8 +94,8 @@ void check_settings(const Settings& s) {
 void check_format(const Settings& s,const audio::StreamFormat& f,bool native_capture=false) {
     const auto high=occupied_upper_hz(s.profile);
     if(high>f.usable_passband_hz)throw Error("Fast waveform exceeds this audio device's usable passband");
-    if(native_capture&&fsk::parallel::matches(s.profile)&&f.hardware_rate!=fsk::parallel::audio_rate)
-        throw Error("Fast parallel FSK requires native 48 kHz capture");
+    if(native_capture&&fsk::parallel::uses_bank(s.profile)&&f.hardware_rate!=fsk::parallel::audio_rate)
+        throw Error("Fast 125 Hz binary FSK requires native 48 kHz capture");
     if(s.profile.modulation==ModulationFamily::fsk) {
         const auto floor=fsk_audio_rate_floor(s.profile);
         const auto rates=audio::detail::rate_candidates(s.profile.sample_rate,floor);
@@ -200,9 +200,10 @@ LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effect
     const auto channel_tail=(effects.delay_ms>0.?std::ceil(requested.delay_ms*.001L*effective_profile.sample_rate)+3.:0.)+
         selective_tail;
     const auto waveform=std::ceil((source_samples-quiet+padding)/(1.-clock));
-    // Reserve capture preroll, device opening, and the existing two-second
-    // post-playback grace. These are local bounds, never receiver completion.
-    const auto samples=waveform+channel_tail+quiet+preroll+7ULL*effective_profile.sample_rate+
+    // Reserve capture preroll, device opening and the waveform's receive
+    // grace. These are local bounds, never receiver completion.
+    const auto samples=waveform+channel_tail+quiet+preroll+5ULL*effective_profile.sample_rate+
+        detail::cable_completion_grace_samples(effective_profile)+
         audio::native_roundtrip_filter_halo_samples(effective_profile.sample_rate);
     if(!std::isfinite(samples)||samples>hard_limit)too_long();
     const auto audio_limit=static_cast<std::uint64_t>(std::ceil(samples));
@@ -314,7 +315,7 @@ struct Session::Impl {
                 const bool native=s.profile.modulation==ModulationFamily::fsk;
                 if(native) {
                     options.minimum_hardware_rate=fsk_audio_rate_floor(s.profile);
-                    options.maximum_hardware_rate=fsk::parallel::matches(s.profile)?fsk::parallel::audio_rate:192000;
+                    options.maximum_hardware_rate=fsk::parallel::uses_bank(s.profile)?fsk::parallel::audio_rate:192000;
                     options.capture_rate_mode=audio::CaptureRateMode::native;
                 }
                 options.capture_discontinuity=[&queue] {

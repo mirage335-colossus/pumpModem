@@ -57,6 +57,7 @@ struct Profile {
     ModulationFamily modulation=ModulationFamily::qam;
     unsigned fsk_tones=4;
     double fsk_spacing_hz=31.25;
+    unsigned fsk_groups=1;
     // Local minimum host audio rate for FSK discovery; zero uses automatic minimum.
     // It is not peer waveform geometry and never enters profile_id().
     std::uint32_t fsk_minimum_hardware_rate=0;

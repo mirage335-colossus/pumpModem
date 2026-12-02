@@ -15,6 +15,14 @@
 
 namespace datapump::fast::detail {
 
+std::uint64_t cable_completion_grace_samples(const Profile& profile) noexcept {
+    // The waveform already posts seven seconds of source quiet. Keep a
+    // further second after the receiver's full raw observation allowance.
+    const auto seconds=fsk::parallel::matches(profile)?
+        fsk::parallel::quiet_observation_seconds-physical_quiet_seconds:2U;
+    return std::uint64_t(seconds)*profile.sample_rate;
+}
+
 double cable_upper_hz(const Profile& profile,const SimulationReport& channel) {
     const auto upper=occupied_upper_hz(profile);
     // Preserve the existing two-Doppler-width capture convention. The report
@@ -121,16 +129,16 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
         return result;
     }
     std::stop_callback cancel_audio(stop,[&]{audio_stop.request_stop();});
-    const bool parallel=fsk::parallel::matches(options.profile);
-    const auto fsk_rate_floor=parallel?fsk::parallel::audio_rate:options.profile.modulation==ModulationFamily::fsk?
+    const bool bank=fsk::parallel::uses_bank(options.profile);
+    const auto fsk_rate_floor=bank?fsk::parallel::audio_rate:options.profile.modulation==ModulationFamily::fsk?
         std::max(fsk_public_minimum_hardware_rate,options.profile.fsk_minimum_hardware_rate):0U;
     if(fsk_rate_floor>192000)throw Error("Fast FSK native capture rate hint exceeds the supported 192000 Hz maximum");
     const auto rates=audio::detail::rate_candidates(rate,fsk_rate_floor);
     const auto check_format=[&](const audio::StreamFormat& format,bool capture) {
         if(options.required_upper_hz>format.usable_passband_hz)
             throw Error("modeled Fast waveform exceeds the selected audio endpoint's passband");
-        if(parallel&&capture&&format.hardware_rate!=fsk::parallel::audio_rate)
-            throw Error("Fast parallel FSK requires native 48 kHz capture");
+        if(bank&&capture&&format.hardware_rate!=fsk::parallel::audio_rate)
+            throw Error("Fast 125 Hz binary FSK requires native 48 kHz capture");
         if(options.profile.modulation==ModulationFamily::fsk) {
             const bool rate_allowed=std::ranges::find(rates,format.hardware_rate)!=rates.end()&&
                 (!capture||format.hardware_rate<=192000);
@@ -168,7 +176,7 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
             audio_options.minimum_hardware_rate=fsk_rate_floor;
             if(options.profile.modulation==ModulationFamily::fsk) {
                 audio_options.capture_rate_mode=audio::CaptureRateMode::native;
-                audio_options.maximum_hardware_rate=parallel?fsk::parallel::audio_rate:192000;
+                audio_options.maximum_hardware_rate=bank?fsk::parallel::audio_rate:192000;
             }
             audio_options.capture_discontinuity=[&] {
                 constexpr auto reason="audio input discontinuity; received sample time was lost";
@@ -279,8 +287,8 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
                             // is never receiver completion. Include both the
                             // emitted timeline and capture's current position.
                             const auto input_rate=capture_rate.load();
-                            const auto grace=options.completion_grace_samples?
-                                cable_rescale_samples_ceil(options.completion_grace_samples,rate,input_rate):2ULL*input_rate;
+                            const auto grace=cable_rescale_samples_ceil(options.completion_grace_samples?
+                                options.completion_grace_samples:cable_completion_grace_samples(options.profile),rate,input_rate);
                             const auto posted_input=cable_rescale_samples_ceil(posted,rate,input_rate);
                             if(capture_start>std::numeric_limits<std::uint64_t>::max()-posted_input)
                                 throw Error("Fast cable completion sample bound overflow");

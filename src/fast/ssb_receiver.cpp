@@ -25,6 +25,11 @@ constexpr long double moving_phase_variance=
 bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
     // This pilot tracker is exercised in a narrower envelope than the
     // general rate rule. Keep both the absolute and normalized limits.
+    if(detail::uses_narrow_acoustic_tracking(p)) {
+        // The compact acoustic format passed HF Common with 1.2 times the
+        // delay and Doppler. The 1.5 times trial missed acquisition.
+        return delay<=.0024*(1.+100.*.5e-6)&&doppler<=1.2/(1.-100.*.5e-6);
+    }
     if(!detail::uses_local_qam_tracking(p))return false;
     if(p.channel==Channel::ssb) {
         if(p.constellation==4&&p.symbol_rate==175.)
@@ -147,7 +152,7 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
 } // namespace
 
 void validate_waveform_assumptions(const Profile& p,const ChannelAssumptions& a) {
-    if(fsk::parallel::matches(p)) (void)parallel_receiver_assumptions(p,a);
+    if(fsk::parallel::uses_bank(p)) (void)parallel_receiver_assumptions(p,a);
     else if(fsk::uses_active_training(p)) (void)fsk::active::active_receiver_bounds(p,a);
     else (void)checked_waveform_assumptions(p,a);
 }
@@ -159,7 +164,7 @@ std::optional<ChannelBounds> detail::coherent_receiver_bounds(const Profile& p,c
 }
 
 ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const ChannelAssumptions& a) {
-    if(fsk::parallel::matches(p))return parallel_receiver_assumptions(p,a);
+    if(fsk::parallel::uses_bank(p))return parallel_receiver_assumptions(p,a);
     if(fsk::uses_active_training(p)) {
         const auto bounds=fsk::active::active_receiver_bounds(p,a);
         return {bounds,bounds,false};

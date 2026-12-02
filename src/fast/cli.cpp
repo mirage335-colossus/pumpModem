@@ -45,9 +45,10 @@ Matching local settings (no negotiation or received lengths):
   --fsk-mode ID                     Select a fixed FSK waveform:
                                     4-31.25spacing_31.25rate-FSK
                                     2-62.5spacing_31.25rate-FSK
+                                    2-125spacing_15.625rate-FSK (acoustic profiles, 48 kHz)
                                     2-125spacing_15.625rate-32bank-FSK (acoustic profiles, 48 kHz)
                                     Single-group acoustic FSK uses a 4000 Hz nominal carrier
-                                    Parallel mode uses 7250 Hz and requires 22 dB Expected SNR in 17.5 kHz
+                                    Parallel mode uses 7250 Hz. Both 125 Hz modes require 22 dB Expected SNR in 17.5 kHz
                                     Conflicts with --qam; Expected SNR, if supplied, must support it
   --code-rate 1/2|2/3|3/4|7/9|8/9|9/10   LDPC rates; short acoustic permits a subset
   --interleave 1..16                 Defaults: cable/radio 4, acoustic 8, acoustic-short 1
@@ -145,9 +146,13 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     if(a.has("fsk-mode")) {
         const auto mode=parse_fsk_mode(a.get("fsk-mode"));
         apply_fsk_mode(s.profile,mode.id);
-        if(mode.groups>1&&!s.expected_snr_db)s.expected_snr_db=fsk::parallel::minimum_snr_db;
+        if(fsk::parallel::uses_bank(s.profile)&&!s.expected_snr_db)
+            s.expected_snr_db=fsk::parallel::minimum_snr_db;
     }
     else if(s.expected_snr_db)s.profile=resolve_snr_preset(channel,*s.expected_snr_db,declaration).profile;
+    if(a.has("ofdm-fft")&&!a.has("fsk-mode")&&s.expected_snr_db&&!s.profile.acoustic_ofdm) {
+        if(const auto ofdm=spread_acoustic_ofdm_profile(channel,*s.expected_snr_db,declaration))s.profile=*ofdm;
+    }
     if(a.has("qam")&&s.profile.modulation==ModulationFamily::fsk)
         throw Error("--qam conflicts with the FSK profile selected for declared spread");
     if(a.has("fsk-mode")&&((a.has("code-rate")&&a.get("code-rate")!="1/2")||
@@ -249,10 +254,11 @@ int cli_main(int argc,char** argv) {
                 return item.tones==p.fsk_tones&&item.spacing_hz==p.fsk_spacing_hz&&item.symbol_rate==p.symbol_rate;
             });
             if(mode==catalog.end())throw Error("Validated Fast FSK profile is absent from its catalog");
-            modulation_configuration=",\"fsk_mode\":\""+std::string(mode->id)+"\",\"fsk_tones\":"+
+            parallel_fsk=fsk::parallel::matches(p);
+            const auto waveform_mode=parallel_fsk?fsk::parallel::mode_id:mode->id;
+            modulation_configuration=",\"fsk_mode\":\""+std::string(waveform_mode)+"\",\"fsk_tones\":"+
                 std::to_string(p.fsk_tones)+",\"fsk_spacing_hz\":"+std::to_string(p.fsk_spacing_hz);
-            parallel_fsk=mode->groups>1;
-            if(parallel_fsk)modulation_configuration+=",\"fsk_groups\":"+std::to_string(mode->groups)+
+            if(parallel_fsk)modulation_configuration+=",\"fsk_groups\":"+std::to_string(p.fsk_groups)+
                 ",\"fsk_group_spacing_hz\":"+std::to_string(fsk::parallel::center_bin_step*fsk::parallel::bin_hz);
         } else modulation_configuration=",\"constellation\":"+std::to_string(p.constellation);
         std::cout<<std::setprecision(std::numeric_limits<double>::max_digits10);

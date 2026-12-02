@@ -40,6 +40,7 @@ constexpr double nominal_acoustic_snr_db=13.;
 constexpr double strong_acoustic_snr_db=20.;
 constexpr double short_room_snr_db=22.;
 constexpr double bulk_room_snr_db=25.;
+constexpr double acoustic_spread_reserve=1.2;
 bool acoustic_channel(Channel c) {return c==Channel::acoustic||c==Channel::acoustic_short;}
 double maximum_expected_snr(Channel c) {
     switch(c) {
@@ -65,9 +66,11 @@ double tracked_qam_minimum_cn0(unsigned constellation) {
     return (constellation==16?tracked_qam16_minimum_snr_db:tracked_qpsk_minimum_snr_db)+
         10.*std::log10(reference_bandwidth(Channel::ssb));
 }
-bool meets_tracked_qam_floor(unsigned constellation,double cn0) {
-    const auto minimum=tracked_qam_minimum_cn0(constellation);
+bool meets_cn0_floor(double cn0,double minimum) {
     return cn0>=minimum-16.*std::numeric_limits<double>::epsilon()*minimum;
+}
+bool meets_tracked_qam_floor(unsigned constellation,double cn0) {
+    return meets_cn0_floor(cn0,tracked_qam_minimum_cn0(constellation));
 }
 double source_information_rate(const Profile& p) {
     const auto coding_cycle=cycle_intervals(p);
@@ -95,14 +98,14 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
     if(!std::isfinite(cn0_db_hz))
         throw Error("Fast SNR admission requires a finite C/N0");
     if(p.modulation==ModulationFamily::fsk) {
-        if(fsk::parallel::matches(p)) {
+        if(fsk::parallel::uses_bank(p)) {
             const auto minimum_snr=fsk::parallel::minimum_snr_db;
             const auto minimum=minimum_snr+10.*std::log10(reference_bandwidth(p.channel));
             // The link budget can recover C/N0 by subtracting two power
             // levels, while the preset reaches it by adding bandwidth.
             const auto roundoff=16.*std::numeric_limits<double>::epsilon()*minimum;
             if(cn0_db_hz<minimum-roundoff)
-                throw Error("Parallel Fast FSK requires at least "+std::to_string(static_cast<int>(minimum_snr))+
+                throw Error("Fast 125 Hz binary FSK requires at least "+std::to_string(static_cast<int>(minimum_snr))+
                     " dB Expected SNR in 17.5 kHz");
             return;
         }
@@ -110,6 +113,9 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
         return;
     }
     if(detail::uses_local_qam_tracking(p)) {
+        if(detail::uses_narrow_acoustic_tracking(p) &&
+           !meets_cn0_floor(cn0_db_hz,short_room_snr_db+10.*std::log10(reference_bandwidth(p.channel))))
+            throw Error("Narrow acoustic 4-QAM requires at least 22 dB Expected SNR in 17.5 kHz");
         // Keep the tested signal-level margin for pilot interpolation across
         // changing diffuse fades, separately from the AWGN/marker floors.
         if(!meets_tracked_qam_floor(p.constellation,cn0_db_hz))
@@ -283,6 +289,58 @@ bool within_nominal_crystal_envelope(const ChannelAssumptions& assumptions) {
         (rf_ppm>0.||(!assumptions.shared_reference&&assumptions.shift_phase_rad_sqrt_s>0.));
     return nominal_clock<=100.&&nominal_phase<=crystal_phase&&!differential_rf;
 }
+
+std::optional<Profile> narrow_acoustic_spread_qam(Channel channel,const ChannelAssumptions& assumptions) {
+    if(channel!=Channel::acoustic_short||assumptions.doppler_hz==0.)return {};
+    // Near the ordinary Short OFDM envelope, require 20% additional delay
+    // and Doppler coverage. The wider OFDM candidates missed physical room
+    // acquisition there. The 125-baud lower-band tracker qualified at the
+    // nominal point and at the expanded spread in the native model.
+    const auto margin=assumptions.margin*acoustic_spread_reserve;
+    if(assumptions.delay_ms*margin<=2.&&assumptions.doppler_hz*margin<=1.)return {};
+    auto p=profile(channel);
+    p.extended_training=true;
+    p.acoustic_ofdm=false;
+    p.ofdm_training_blocks=16;
+    p.constellation=4;
+    p.code_rate=CodeRate::half;
+    p.ldpc_frame_bits=1944;
+    p.interleave_depth=1;
+    p.marker_spacing_intervals=1;
+    p.pilot_spacing_symbols=16;
+    p.symbol_rate=125.;
+    p.carrier_hz=1500.;
+    p.rolloff=.10;
+    // Match nominal real PCM power to the ordinary acoustic OFDM profile.
+    p.amplitude*=std::sqrt(2.)/4.5;
+    try {validate_receiver_assumptions(p,assumptions);}
+    catch(const Error&) {return {};}
+    return p;
+}
+
+std::optional<Profile> parallel_acoustic_spread_fsk(Channel channel,double expected,
+                                                    const ChannelAssumptions& assumptions) {
+    if(!fsk::parallel::supports_channel(channel)||expected<fsk::parallel::minimum_snr_db)return {};
+    auto p=profile(channel);
+    apply_fsk_mode(p,fsk::parallel::mode_id);
+    try {
+        validate_receiver_assumptions(p,assumptions);
+        validate_fast_expected_snr(p,expected,assumptions);
+    } catch(const Error&) {return {};}
+    return p;
+}
+
+bool short_moving_ofdm_lacks_room_reserve(const Profile& p,const ChannelAssumptions& assumptions) {
+    if(p.channel!=Channel::acoustic_short||!acoustic_ofdm::MovingOfdmSchedule::matches(p)||
+       assumptions.doppler_hz*assumptions.margin<6./acoustic_spread_reserve||
+       !fsk::parallel::supports_mild_spread_recovery(assumptions))return false;
+    // The 20 ms broadband room energy window is a receiver-design
+    // reference. Compare it to fitted delay support in this moving
+    // equalizer. It is not a bound on QAM or on the narrow-band path.
+    constexpr double room_reference_ms=20.;
+    const auto fitted_delay_ms=1000.*p.ofdm_receiver_memory_samples/p.sample_rate;
+    return fitted_delay_ms<room_reference_ms+assumptions.delay_ms*assumptions.margin;
+}
 std::optional<Profile> strong_clean_ssb_profile(double expected,const ChannelAssumptions& assumptions) {
     // The narrow, decimated 64-QAM path was exercised with the nominal
     // crystal envelope and no differential RF oscillator contribution.
@@ -438,7 +496,7 @@ void validate_fast_expected_snr(const Profile& p,double expected_snr_db,const Ch
     validate(p);
     if(!std::isfinite(expected_snr_db))
         throw Error("Fast Expected SNR must be finite");
-    if(!fsk::parallel::matches(p)&&fsk::active::uses_extended_binary_envelope(p,assumptions)) {
+    if(!fsk::parallel::uses_bank(p)&&fsk::active::uses_extended_binary_envelope(p,assumptions)) {
         const auto minimum=p.channel==Channel::acoustic_short?22:p.channel==Channel::acoustic?25:20;
         if(expected_snr_db<minimum) {
             const auto band=acoustic_channel(p.channel)?"17.5 kHz":"2.4 kHz";
@@ -652,6 +710,8 @@ std::optional<Profile> spread_qam_profile(Channel c,const ChannelAssumptions& as
     if((constellation!=4&&constellation!=16)||
        (c!=Channel::ssb&&!acoustic_channel(c))||(assumptions.delay_ms==0.&&assumptions.doppler_hz==0.)||
        assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)return {};
+    if(constellation==4)
+        if(const auto narrow=narrow_acoustic_spread_qam(c,assumptions))return narrow;
     auto candidate=profile(c);
     candidate.extended_training=true;
     candidate.constellation=constellation;
@@ -685,6 +745,14 @@ std::optional<Profile> spread_qpsk_profile(Channel c,const ChannelAssumptions& a
     return spread_qam_profile(c,assumptions,4);
 }
 
+std::optional<Profile> spread_acoustic_ofdm_profile(Channel c,double expected,
+                                                   const ChannelAssumptions& assumptions) {
+    validate(assumptions);
+    validate_expected_snr_range(c,expected);
+    if(assumptions.delay_ms==0.&&assumptions.doppler_hz==0.)return {};
+    return acoustic_spread_ofdm(c,expected,assumptions);
+}
+
 SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions& assumptions,OfdmPolicy policy) {
     validate(assumptions);
     validate_expected_snr_range(c,expected);
@@ -693,11 +761,24 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
     if(reserve_for_fades) {
         if(assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)
             throw Error("Fast receiver declarations do not support selective amplitude modulation; apply it as a diagnostic simulation effect");
+        if(expected>=short_room_snr_db) {
+            if(const auto narrow=narrow_acoustic_spread_qam(c,assumptions)) {
+                validate_fast_expected_snr(*narrow,expected);
+                return {*narrow,expected,reference_bandwidth(c),
+                    "Tracked 4-QAM uses the lower acoustic band where Short OFDM lacks its 20% spread reserve."};
+            }
+        }
         if(policy==OfdmPolicy::automatic) {
-            if(const auto ofdm=acoustic_spread_ofdm(c,expected,assumptions))
+            if(const auto ofdm=acoustic_spread_ofdm(c,expected,assumptions)) {
+                if(short_moving_ofdm_lacks_room_reserve(*ofdm,assumptions)) {
+                    if(const auto bank=parallel_acoustic_spread_fsk(c,expected,assumptions))
+                        return {*bank,expected,reference_bandwidth(c),
+                            "Auto uses parallel FSK where moving 4-QAM lacks the measured Short acoustic room delay reserve."};
+                }
                 return {*ofdm,expected,reference_bandwidth(c),assumptions.doppler_hz>0.?
                     "Acoustic OFDM selects tone spacing and pilot density to track the declared changing paths.":
                     "Acoustic OFDM selects receiver overlap and timing for the declared stationary echoes."};
+            }
         }
         const auto expected_cn0=expected+10.*std::log10(reference_bandwidth(c));
         for(const auto order:{16U,4U}) {
@@ -726,35 +807,29 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
         else
             fallback_reason="FSK fits the selected spread and Expected SNR. Available QAM waveforms exceed their qualified bounds.";
         SnrPreset result{profile(c),expected,reference_bandwidth(c),std::move(fallback_reason)};
-        if(fsk::parallel::supports_channel(c)&&policy==OfdmPolicy::automatic&&
-           expected>=fsk::parallel::minimum_snr_db) {
-            auto candidate=profile(c);
-            apply_fsk_mode(candidate,fsk::parallel::mode_id);
-            try {
-                validate_receiver_assumptions(candidate,assumptions);
-                validate_fast_expected_snr(candidate,expected,assumptions);
-                result.profile=candidate;
+        if(policy==OfdmPolicy::automatic) {
+            if(const auto bank=parallel_acoustic_spread_fsk(c,expected,assumptions)) {
+                result.profile=*bank;
                 result.note+=" The 32-group FSK waveform uses 125 Hz tone separation within each pair.";
                 return result;
-            } catch(const Error&) {
-                // A single-group FSK profile may still fit the declaration.
             }
         }
         std::string physical_reason;
         // The catalog lists normal four-tone FSK before the wider fallback.
-        for(const auto& mode:fsk_modes()) {
+        for(const auto& mode:fsk_modes(c)) {
             auto candidate=profile(c);
             apply_fsk_mode(candidate,mode.id);
             try {
                 validate(candidate);
-                if(fsk::uses_active_training(candidate))validate_receiver_assumptions(candidate,assumptions);
+                if(fsk::parallel::uses_bank(candidate)||fsk::uses_active_training(candidate))
+                    validate_receiver_assumptions(candidate,assumptions);
             } catch(const Error& error) {physical_reason=error.what();continue;}
             try {
                 const auto extended_binary=fsk::active::uses_extended_binary_envelope(candidate,assumptions);
                 // These paths use local tone apertures with bounded capture
                 // admission. The old OFF-aperture certificate is unrelated.
-                if(fsk::uses_active_training(candidate)&&
-                   (extended_binary||(acoustic_channel(c)&&assumptions.doppler_hz>0.))) {
+                if(fsk::parallel::uses_bank(candidate)||(fsk::uses_active_training(candidate)&&
+                   (extended_binary||(acoustic_channel(c)&&assumptions.doppler_hz>0.)))) {
                     result.profile=candidate;
                     validate_fast_expected_snr(result.profile,expected,assumptions);
                     return result;

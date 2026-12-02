@@ -13,6 +13,7 @@
 
 namespace datapump::fast::fsk::parallel {
 
+inline constexpr std::string_view constellation_id="2-125spacing_15.625rate-FSK";
 inline constexpr std::string_view mode_id="2-125spacing_15.625rate-32bank-FSK";
 inline constexpr std::uint32_t audio_rate=48000;
 inline constexpr unsigned group_count=32;
@@ -25,6 +26,8 @@ inline constexpr double rate=15.625;
 inline constexpr double tone_spacing_hz=125.;
 inline constexpr int carrier_bin=232;
 inline constexpr double carrier_hz=carrier_bin*bin_hz;
+inline constexpr int single_carrier_bin=128;
+inline constexpr double single_carrier_hz=single_carrier_bin*bin_hz;
 inline constexpr int center_bin_step=11;
 inline constexpr auto training_cells=640U;
 inline constexpr auto nonce_cells=detail::waveform_nonce_bits/group_count;
@@ -38,6 +41,19 @@ inline constexpr auto cadence_cells=timing_cells+data_cells;
 inline constexpr auto cadences_per_interval=4U;
 inline constexpr auto interval_cells=cadences_per_interval*cadence_cells;
 inline constexpr auto terminal_cells=timing_cells;
+// One busy episode, up to a parallel DATA cadence long, can begin before
+// the first six-second run completes. Leave time for a full new quiet run.
+inline constexpr auto quiet_observation_seconds=12U+(cadence_cells*cell_samples+audio_rate-1)/audio_rate;
+inline constexpr unsigned single_late_timing_cell=512;
+inline constexpr unsigned single_nonce_cells=detail::waveform_nonce_bits;
+inline constexpr unsigned single_marker_cells=128;
+inline constexpr unsigned single_data_cells=256;
+inline constexpr unsigned single_cadences_per_interval=physical_interval_bits/single_data_cells;
+// After the terminal, the next continuation marker is preceded by a full
+// DATA group. Include its complete physical support and a device/tail second.
+inline constexpr auto single_quiet_source_seconds=1U+
+    ((single_data_cells+single_marker_cells)*cell_samples+audio_rate-1)/audio_rate;
+static_assert(single_cadences_per_interval*single_data_cells==physical_interval_bits);
 inline constexpr double max_delay_ms=13.2;
 inline constexpr double max_doppler_hz=66.;
 inline constexpr double max_clock_ppm=120.;
@@ -49,10 +65,19 @@ constexpr bool supports_channel(Channel channel) noexcept {
     return channel==Channel::acoustic_short||channel==Channel::acoustic;
 }
 
-inline bool matches(const Profile& profile) noexcept {
+bool supports_mild_spread_recovery(const ChannelAssumptions&) noexcept;
+
+inline bool has_bank_constellation(const Profile& profile) noexcept {
     return profile.modulation==ModulationFamily::fsk&&profile.fsk_tones==2&&
         profile.fsk_spacing_hz==tone_spacing_hz&&profile.symbol_rate==rate;
 }
+inline bool matches(const Profile& profile) noexcept {
+    return has_bank_constellation(profile)&&profile.fsk_groups==group_count;
+}
+inline bool matches_single(const Profile& profile) noexcept {
+    return has_bank_constellation(profile)&&profile.fsk_groups==1;
+}
+inline bool uses_bank(const Profile& profile) noexcept {return matches(profile)||matches_single(profile);}
 constexpr int center_bin(unsigned group) noexcept {
     return carrier_bin+static_cast<int>(group)*center_bin_step-
         static_cast<int>((group_count-1)*center_bin_step/2);
@@ -60,6 +85,21 @@ constexpr int center_bin(unsigned group) noexcept {
 constexpr int tone_bin(unsigned group,unsigned label) noexcept {
     return center_bin(group)+(label?2:-2);
 }
+struct Schedule {
+    explicit Schedule(const Profile& p) noexcept : single(matches_single(p)) {}
+    const bool single;
+    unsigned groups() const noexcept {return single?1U:group_count;}
+    unsigned nonce_size() const noexcept {return single?single_nonce_cells:nonce_cells;}
+    unsigned first_data() const noexcept {return training_cells+nonce_size();}
+    unsigned marker_size() const noexcept {return single?single_marker_cells:timing_cells;}
+    unsigned data_size() const noexcept {return single?single_data_cells:data_cells;}
+    unsigned cadence_size() const noexcept {return marker_size()+data_size();}
+    unsigned interval_cadences() const noexcept {return single?single_cadences_per_interval:cadences_per_interval;}
+    unsigned interval_size() const noexcept {return interval_cadences()*cadence_size();}
+    unsigned late_timing() const noexcept {return single?single_late_timing_cell:late_timing_cell;}
+    int center(unsigned group) const noexcept {return single?single_carrier_bin:center_bin(group);}
+    int tone(unsigned group,unsigned label) const noexcept {return center(group)+(label?2:-2);}
+};
 
 class Transmitter {
 public:

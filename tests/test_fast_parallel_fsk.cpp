@@ -141,13 +141,15 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
     return capture;
 }
 
-enum class Case { complete, omitted_terminal, busy_lane, early_eof, continued };
+enum class Case { complete, omitted_terminal, busy_lane, quiet_retry, busy_until_timeout, early_eof, continued };
 
 std::string_view case_name(Case test) {
     switch (test) {
     case Case::complete: return "complete";
     case Case::omitted_terminal: return "omitted_terminal";
     case Case::busy_lane: return "busy_lane";
+    case Case::quiet_retry: return "quiet_retry";
+    case Case::busy_until_timeout: return "busy_until_timeout";
     case Case::early_eof: return "early_eof";
     case Case::continued: return "continued";
     }
@@ -178,7 +180,8 @@ void check_receive(const Profile& profile, const ChannelAssumptions& assumptions
             "continuation fixture must span six seconds beyond the substituted terminal and stop before the real end");
     const auto observed = std::span(capture.pcm).first(cutoff);
     const auto busy_start = capture.quiet_start + 3 * bank::audio_rate;
-    constexpr std::size_t busy_length = 4 * bank::cell_samples;
+    const auto busy_length = test == Case::busy_until_timeout ? observed.size() - busy_start : 4 * bank::cell_samples;
+    const bool inject_tone = test == Case::busy_lane || test == Case::quiet_retry || test == Case::busy_until_timeout;
     constexpr std::size_t ramp = bank::audio_rate / 500;
     constexpr double omega = 2. * std::numbers::pi * bank::tone_bin(14, 1) *
         bank::bin_hz / bank::audio_rate;
@@ -188,7 +191,7 @@ void check_receive(const Profile& profile, const ChannelAssumptions& assumptions
     std::optional<std::uint64_t> resumed_at;
     while (consumed < observed.size() && !receiver.progress().physical_complete) {
         auto block = observed.subspan(consumed).first(std::min(mixed.size(), observed.size() - consumed));
-        if (test == Case::busy_lane && consumed < busy_start + busy_length &&
+        if (inject_tone && consumed < busy_start + busy_length &&
             consumed + block.size() > busy_start) {
             std::ranges::copy(block, mixed.begin());
             const auto first = std::max(busy_start, consumed);
@@ -227,7 +230,9 @@ void check_receive(const Profile& profile, const ChannelAssumptions& assumptions
         << " failure=" << progress.failure << std::endl;
     require(!decoder.result() && !payload.physical_end,
         "parallel FSK exposed authenticated content before independent physical completion");
-    require(consumed == observed.size() || progress.physical_complete,
+    const bool timed_out = test == Case::busy_until_timeout &&
+        progress.failure == "Fast parallel FSK terminal had no six-second observed quiet";
+    require(consumed == observed.size() || progress.physical_complete || timed_out,
         "parallel FSK stopped consuming an actual PCM prefix without physical completion");
     if (test == Case::continued) {
         require(progress.acquired && verified >= expected_intervals &&
@@ -241,8 +246,11 @@ void check_receive(const Profile& profile, const ChannelAssumptions& assumptions
         require(progress.acquired && verified == expected_intervals && !payload.ldpc_failed_frames,
             "parallel FSK did not verify all native LDPC intervals through actual 48 kHz PCM");
     }
-    if (test == Case::busy_lane)
+    if (test == Case::busy_lane || test == Case::quiet_retry)
         require(busy_samples == busy_length, "parallel FSK busy-quiet fixture did not deliver the entire single lane");
+    if (test == Case::busy_until_timeout)
+        require(timed_out && busy_samples >= (bank::quiet_observation_seconds-4)*bank::audio_rate,
+            "parallel FSK did not reject sustained activity within its observation budget");
 
     receiver.finish();
     require(receiver.progress().physical_complete == progress.physical_complete &&
@@ -250,10 +258,13 @@ void check_receive(const Profile& profile, const ChannelAssumptions& assumptions
         "parallel FSK EOF changed the actual physical completion");
     decoder.finish(progress.physical_complete);
     const auto result = decoder.result();
-    if (test == Case::complete) {
+    if (test == Case::complete || test == Case::quiet_retry) {
         require(progress.physical_complete && completion &&
             *completion >= capture.quiet_start + six_seconds && *completion <= consumed,
             "parallel FSK did not complete from six seconds of independently measured quiet");
+        if (test == Case::quiet_retry)
+            require(*completion >= busy_start+busy_length+six_seconds-bank::observation_samples,
+                "parallel FSK counted quiet observed before the interfering tone");
         require(result && result->authenticated() && decoder.snapshot().authenticated &&
             std::ranges::equal(source, result->bytes()),
             "parallel FSK failed exact authenticated recovery of its source");
@@ -304,6 +315,18 @@ void scenarios() {
     check_receive(profile, assumptions, key, burst.intervals, complete, Case::complete);
     check_receive(profile, assumptions, key, burst.intervals, complete, Case::busy_lane);
     check_receive(profile, assumptions, key, burst.intervals, complete, Case::early_eof);
+    {
+        auto extended = complete;
+        const auto last_second = std::span(complete.pcm).last(bank::audio_rate);
+        double noise_power = 0.;
+        for(auto sample:last_second)noise_power+=double(sample)*sample;
+        std::mt19937 ambient(25);
+        std::normal_distribution<float> noise(0.F,std::sqrt(noise_power/bank::audio_rate));
+        extended.pcm.resize(extended.quiet_start+(bank::quiet_observation_seconds+1)*bank::audio_rate);
+        std::ranges::generate(std::span(extended.pcm).subspan(complete.pcm.size()),[&]{return noise(ambient);});
+        check_receive(profile, assumptions, key, burst.intervals, extended, Case::quiet_retry);
+        check_receive(profile, assumptions, key, burst.intervals, extended, Case::busy_until_timeout);
+    }
 
     const auto omitted = simulate(profile, effects, burst, true);
     require(omitted.quiet_start == complete.quiet_start && omitted.pcm.size() == complete.pcm.size(),
@@ -356,6 +379,42 @@ void scenarios() {
     const auto next_cadence = static_cast<std::uint64_t>((resumed + cadence_samples) * period);
     check_receive(profile, assumptions, key, burst.intervals, colored_continued, Case::continued,
         {}, colored.quiet_start, next_cadence);
+
+    effects.delay_ms = .5;
+    effects.doppler_hz = 6.;
+    effects.seed = 1781;
+    const auto mild = receiver_assumptions_for_effects(profile, effects);
+    auto colored_terminal = simulate(profile, effects, burst, false);
+    const auto terminal_begin = preroll_samples + terminal_start;
+    // The full terminal carries known labels. Add interference only there
+    // to exercise the independent marker correction before raw quiet.
+    bias_tone_labels(colored_terminal, terminal_begin, terminal_begin + terminal_samples, .075);
+    check_receive(profile, mild, key, burst.intervals, colored_terminal, Case::complete);
+    check_receive(profile, mild, key, burst.intervals, colored_terminal, Case::busy_lane);
+
+    auto colored_false_terminal = simulate(profile, effects, longer, false);
+    bias_tone_labels(colored_false_terminal, terminal_begin, terminal_begin + terminal_samples, .075);
+    check_receive(profile, mild, key, burst.intervals, colored_false_terminal, Case::continued,
+        {}, colored_terminal.quiet_start);
+
+    effects.seed = 417;
+    effects.baseband_ppm = 100.;
+    const auto transient_assumptions = receiver_assumptions_for_effects(profile, effects);
+    const auto transient_burst = transmit(profile, key, *effects.seed, plaintext);
+    auto transient_capture = simulate(profile, effects, transient_burst, false);
+    // A finite, unaddressed transient arrives before the true opening near
+    // 606 ms. The same modeled noise precedes playback and follows the tail.
+    constexpr auto additional_preroll = 272 * bank::audio_rate / 1000;
+    constexpr auto transient_start = 151 * bank::audio_rate / 1000;
+    constexpr auto transient_length = 20 * bank::audio_rate / 1000;
+    constexpr auto frequency = bank::tone_bin(12, 1) * bank::bin_hz;
+    std::vector<float> leading(transient_capture.pcm.end() - additional_preroll, transient_capture.pcm.end());
+    for(unsigned i = 0; i < transient_length; ++i)
+        leading[transient_start+i] += .2F * std::sin(2. * std::numbers::pi * frequency * i / bank::audio_rate);
+    transient_capture.pcm.insert(transient_capture.pcm.begin(), leading.begin(), leading.end());
+    transient_capture.quiet_start += additional_preroll;
+    check_receive(profile, transient_assumptions, key, transient_burst.intervals, transient_capture, Case::complete);
+    check_receive(profile, transient_assumptions, key, transient_burst.intervals, transient_capture, Case::busy_lane);
 }
 
 } // namespace

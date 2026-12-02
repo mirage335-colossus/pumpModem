@@ -26,6 +26,7 @@ double edge_gain(std::uint64_t distance) noexcept {
 }
 
 struct Transmitter::Impl {
+    const Schedule schedule;
     const detail::WaveformContext opening;
     const detail::WireNonce nonce;
     const detail::WaveformContext protected_waveform;
@@ -44,16 +45,17 @@ struct Transmitter::Impl {
     Output output=Output::unset;
 
     Impl(Profile profile,IntervalReader reader,SymbolObserver callback,detail::WaveformContext context):
-        opening(std::move(context)),nonce(opening.transmit_nonce()),protected_waveform(opening.with_nonce(nonce)),
+        schedule(profile),opening(std::move(context)),nonce(opening.transmit_nonce()),protected_waveform(opening.with_nonce(nonce)),
         nonce_bits(detail::encode_waveform_nonce(nonce)),source(std::move(reader)),observer(std::move(callback)) {
         if(!source)throw Error("Missing Fast parallel FSK source");
-        if(!matches(profile)||profile.sample_rate!=audio_rate||profile.carrier_hz!=carrier_hz||
+        if(!uses_bank(profile)||profile.sample_rate!=audio_rate||
+           profile.carrier_hz!=(schedule.single?single_carrier_hz:carrier_hz)||
            !std::isfinite(profile.amplitude)||profile.amplitude<=0.||profile.amplitude>1.)
             throw Error("Invalid Fast parallel FSK transmit geometry");
-        for(unsigned group=0;group<group_count;++group) {
+        for(unsigned group=0;group<schedule.groups();++group) {
             const auto phase=tau*opening.label(detail::WaveformDomain::fill,0,group,phase_bits)/phase_count;
             for(unsigned label=0;label<2;++label) {
-                const auto bin=tone_bin(group,label);
+                const auto bin=schedule.tone(group,label);
                 auto& tone=tones[group][label];
                 for(unsigned i=0;i<tone.size();++i)
                     tone[i]=static_cast<std::complex<float>>(
@@ -66,7 +68,7 @@ struct Transmitter::Impl {
         double peak=0.;
         for(unsigned i=0;i<observation_samples;++i) {
             double low=0.,high=0.;
-            for(const auto& group:tones) {
+            for(const auto& group:std::span(tones).first(schedule.groups())) {
                 const auto a=group[0][i].real(),b=group[1][i].real();
                 low+=std::min(a,b);
                 high+=std::max(a,b);
@@ -74,15 +76,15 @@ struct Transmitter::Impl {
             peak=std::max({peak,-low,high});
         }
         constexpr double full_scale=1.-std::numeric_limits<float>::epsilon();
-        scale=std::min(profile.amplitude/std::sqrt(double{group_count}),full_scale/peak);
+        scale=std::min(profile.amplitude/std::sqrt(static_cast<double>(schedule.groups())),full_scale/peak);
     }
 
     bool prepare() {
         if(done)return false;
         if(cell>=(std::numeric_limits<std::uint64_t>::max()-leading_samples)/cell_samples)
             throw Error("Fast parallel FSK sample count overflow");
-        const auto data_position=cell>=first_data_cell?(cell-first_data_cell)%interval_cells:0;
-        const bool new_interval=cell>first_data_cell&&data_position==0;
+        const auto data_position=cell>=schedule.first_data()?(cell-schedule.first_data())%schedule.interval_size():0;
+        const bool new_interval=cell>schedule.first_data()&&data_position==0;
         if(!terminal_start&&(cell==0||new_interval)) {
             if(!source(bits)) {
                 if(cell==0) {
@@ -98,17 +100,18 @@ struct Transmitter::Impl {
         auto domain=Domain::timing;
         if(terminal_start)domain=Domain::terminal;
         else if(cell<training_cells)domain=Domain::opening;
-        else if(cell<first_data_cell)domain=Domain::nonce;
-        else if(data_position%cadence_cells>=timing_cells)domain=Domain::data;
-        const auto& waveform=cell<first_data_cell?opening:protected_waveform;
+        else if(cell<schedule.first_data())domain=Domain::nonce;
+        else if(data_position%schedule.cadence_size()>=schedule.marker_size())domain=Domain::data;
+        const auto& waveform=cell<schedule.first_data()?opening:protected_waveform;
         cell_wave.fill({});
-        for(unsigned group=0;group<group_count;++group) {
+        for(unsigned group=0;group<schedule.groups();++group) {
             auto label=waveform.label(domain,cell,group,1);
             if(domain==Domain::nonce)
-                label^=nonce_bits[(cell-training_cells)*group_count+group];
+                label^=nonce_bits[(cell-training_cells)*schedule.groups()+group];
             else if(domain==Domain::data) {
-                const auto slot=data_position/cadence_cells*data_cells+data_position%cadence_cells-timing_cells;
-                label^=bits[slot*group_count+group];
+                const auto slot=data_position/schedule.cadence_size()*schedule.data_size()+
+                    data_position%schedule.cadence_size()-schedule.marker_size();
+                label^=bits[slot*schedule.groups()+group];
                 if(observer)try {observer({label?1.F:-1.F,0.F});} catch(...) {}
             }
             const auto& tone=tones[group][label];
@@ -123,7 +126,7 @@ struct Transmitter::Impl {
         // half-cells. Its boundary phase is independent of the chosen tone.
         double gain=scale;
         if(cell==0)gain*=edge_gain(offset);
-        const bool last=terminal_start&&cell-*terminal_start==terminal_cells-1;
+        const bool last=terminal_start&&cell-*terminal_start==schedule.marker_size()-1;
         if(last)gain*=edge_gain(cell_samples-1-offset);
         const auto value=cell_wave[offset%observation_samples]*gain;
         ++samples;

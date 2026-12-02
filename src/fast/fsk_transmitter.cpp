@@ -185,7 +185,7 @@ struct Transmitter::Impl {
 
 Transmitter::Transmitter(Profile p,IntervalReader source,SymbolObserver observer,
         std::optional<detail::WaveformContext> context) {
-    if(parallel::matches(p))
+    if(parallel::uses_bank(p))
         parallel_=std::make_unique<parallel::Transmitter>(p,std::move(source),std::move(observer),
             context?std::move(*context):detail::transmit_waveform(p,{}));
     else impl_=std::make_unique<Impl>(p,std::move(source),std::move(observer),std::move(context));

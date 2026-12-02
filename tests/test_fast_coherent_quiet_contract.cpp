@@ -2,6 +2,7 @@
 #include "fast/coherent_quiet_curve.hpp"
 #include "fast/coherent_quiet_polynomial.hpp"
 #include "fast/filter_history.hpp"
+#include "fast/held_lock_confidence.hpp"
 #include "fast_coherent_quiet_fixture.hpp"
 
 #include <algorithm>
@@ -192,6 +193,107 @@ void common_signal_and_fragment_vetoes() {
     });
     expect(classic.score(), Presence::present,
         "Four spaced classic pilots did not form one actual sixteen-symbol fragment");
+}
+
+void held_lock_confidence_distinguishes_matched_power() {
+    constexpr unsigned looks = 64;
+    constexpr std::array<C, 4> alphabet{C(1.), C(0., 1.), C(-1.), C(0., -1.)};
+    HeldLockConfidence tone, continuation;
+    const auto score = [](HeldLockConfidence& confidence, const CoherentQuietEvidence& evidence) {
+        if (evidence.fully_observed && evidence.presence == Presence::present)
+            return confidence.observe(evidence.required_first_tick, evidence.required_past_last_tick, 1.);
+        if (evidence.fully_observed && evidence.presence == Presence::absent &&
+            evidence.family_partition_complete)
+            return confidence.observe(evidence.required_first_tick, evidence.required_past_last_tick,
+                evidence.largest_negative_leaf_mean_upper);
+        confidence.interrupt();
+        return false;
+    };
+
+    Fixture fixture;
+    fixture.cell.center_high = 2.;
+    for (unsigned look = 0; look < looks; ++look) {
+        fixture.reference += fixture.ring.size();
+        fixture.past_last += fixture.ring.size();
+        // Fix the timing family and held words before either observation.
+        for (std::size_t w = 0; w < fixture.words.size(); ++w)
+            for (std::size_t k = 0; k < fixture.words[w].count; ++k)
+                fixture.words[w].known[k] = alphabet[(look + 3 * w + k + k / 4) % alphabet.size()];
+
+        // A constant complex input is a carrier at the mixer frequency.
+        std::ranges::fill(fixture.ring, C(2.));
+        const auto interfering = fixture.score();
+        expect(interfering, Presence::absent, "An unaddressed tone fit the held words");
+        require(!interfering.exact_zero && score(tone, interfering),
+            "A fully observed nonzero tone yielded no held response bound");
+
+        // Change only phase, retaining exactly the same power at every input
+        // tick through the admitted timing shifts and cubic interpolation.
+        for (std::size_t w = 0; w < fixture.words.size(); ++w)
+            for (std::size_t k = 0; k < fixture.words[w].count; ++k)
+                for (int phase = -2; phase <= 4; ++phase)
+                    fixture.put(fixture.tick(w, k, phase), 2. * fixture.words[w].known[k]);
+        require(std::ranges::all_of(fixture.ring, [](C sample) {return std::norm(sample) == 4.;}),
+            "The tone and continuing held words had different input power");
+        const auto wanted = fixture.score();
+        expect(wanted, Presence::present, "Matched-power addressed continuation lost positive lock evidence");
+        require(score(continuation, wanted), "Fully observed continuation lost its presence veto");
+    }
+
+    const auto tone_bound = tone.upper_mean();
+    const auto continuation_bound = continuation.upper_mean();
+    require(tone_bound && *tone_bound < .5 && continuation_bound && *continuation_bound == 1.,
+        "The held-score confidence bound did not separate the matched-power controls");
+
+    fixture.reference += fixture.ring.size();
+    fixture.past_last = fixture.reference;
+    const auto missing = fixture.score();
+    expect(missing, Presence::pending, "Missing future samples were reported as scored input");
+    require(!score(tone, missing) && !tone.upper_mean(),
+        "Missing support carried an earlier negative bound through an observation gap");
+    std::cout << "Fast held-lock component control: looks=" << looks
+        << " common_power=4 tone_upper=" << *tone_bound
+        << " continuation_upper=" << *continuation_bound << '\n';
+}
+
+void held_lock_confidence_checks_chronology_and_restarts() {
+    HeldLockConfidence confidence;
+    require(!confidence.upper_mean(), "A confidence bound existed before any held scores");
+    constexpr std::uint64_t count = 64;
+    const auto feed = [&](std::uint64_t start) {
+        for (std::uint64_t i = start; i < start + count; ++i)
+            require(confidence.observe(2 * i, 2 * i + 1, .25),
+                "A valid chronological held score was rejected");
+    };
+    feed(0);
+    const auto original = confidence.upper_mean();
+    require(original && *original > .25 && *original < 1.,
+        "A finite held-score segment did not yield a nontrivial upper bound");
+    confidence.interrupt();
+    require(!confidence.upper_mean(), "Interrupted observations still supplied a bound");
+    require(!confidence.observe(2 * (count - 1), 2 * count, .25) && !confidence.upper_mean(),
+        "An interrupted segment allowed the same physical samples to be rescored");
+
+    feed(count);
+    const auto restarted = confidence.upper_mean();
+    require(restarted && *restarted > *original && *restarted < 1.,
+        "Restarting spent the same confidence budget on the same score sequence");
+    HeldLockConfidence abandoned;
+    abandoned.abandon_attempt();
+    for (std::uint64_t i=0; i<count; ++i)
+        require(abandoned.observe(2*i,2*i+1,.25),"An abandoned attempt rejected fresh support");
+    require(abandoned.upper_mean()==restarted,
+        "A tested attempt with no scores failed to spend its confidence allocation");
+    require(!confidence.observe(4 * count - 2, 4 * count + 1, .25) && !confidence.upper_mean(),
+        "An overlapping observation supplied confidence evidence");
+
+    constexpr auto next = 4 * count;
+    for (const auto invalid : {std::numeric_limits<double>::quiet_NaN(),
+             std::numeric_limits<double>::infinity(), -.01, 1.01})
+        require(!confidence.observe(next, next + 1, invalid) && !confidence.upper_mean(),
+            "An invalid held score supplied confidence evidence");
+    require(!confidence.observe(next, next, .25) && !confidence.upper_mean(),
+        "An empty observation supplied confidence evidence");
 }
 
 void shared_timing_avoids_independent_word_overfit() {
@@ -686,6 +788,8 @@ int main() {
         overlapping_filter_observations_are_shared();
         observed_zero_curve_support();
         common_signal_and_fragment_vetoes();
+        held_lock_confidence_checks_chronology_and_restarts();
+        held_lock_confidence_distinguishes_matched_power();
         shared_timing_avoids_independent_word_overfit();
         shared_clock_avoids_independent_word_overfit();
         complementary_fixed_projections_preserve_presence();

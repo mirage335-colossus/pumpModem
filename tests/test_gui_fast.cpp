@@ -46,6 +46,7 @@ std::size_t fsk_catalog_count(const ui::FieldState& field) {
         return option.id.ends_with("-FSK");
     });
 }
+constexpr auto wide_binary_fsk="2-125spacing_15.625rate-FSK";
 void policy_spread_recovery() {
     using F=ui::Field;
     for(const auto& [channel,snr]:{std::pair{"wire","36"},std::pair{"fm","10"}}) {
@@ -103,6 +104,161 @@ void policy_spread_recovery() {
         controller.close();
     }
 }
+void manual_qam_ofdm_policy() {
+    using F=ui::Field;using C=ui::Command;
+    fast_ui::Controller controller([] {return false;});
+    controller.select(F::fast_profile,"fm");
+    controller.edit(F::fast_text,"fox");
+    check(controller.field(F::fast_constellation).selected=="16"&&
+          controller.field(F::fast_expected_snr).selected=="20",
+        "FM did not start at its 20 dB Auto preset");
+
+    controller.select(F::fast_constellation,"4");
+    const auto& detail=controller.field(F::fast_detail);
+    check(controller.field(F::fast_constellation).selected=="4"&&
+          controller.field(F::fast_expected_snr).selected=="manual"&&
+          detail.text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
+        "Explicit FM 4-QAM did not select an admitted OFDM waveform");
+
+    controller.select(F::fast_ofdm,"disabled");
+    check(controller.field(F::fast_ofdm).selected=="disabled"&&
+          controller.field(F::fast_constellation).selected=="4"&&
+          detail.text.find("Single carrier")!=std::string::npos&&controller.enabled(C::fast_transmit),
+        "Disabling OFDM changed the explicit QAM order or left OFDM active");
+
+    controller.select(F::fast_ofdm,"auto");
+    check(controller.field(F::fast_ofdm).selected=="auto"&&
+          controller.field(F::fast_constellation).selected=="4"&&
+          detail.text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
+        "Returning to Auto did not restore the manual FM 4-QAM OFDM waveform");
+
+    controller.select(F::fast_ofdm,"disabled");
+    controller.select(F::fast_constellation,"16");
+    controller.select(F::fast_coding,"half");
+    check(controller.field(F::fast_constellation).selected=="16"&&
+          controller.field(F::fast_coding).selected=="half"&&
+          detail.text.find("Single carrier")!=std::string::npos&&controller.enabled(C::fast_transmit),
+        "Force Disable prevented changing the FM constellation or coding");
+    controller.select(F::fast_ofdm,"auto");
+    check(controller.field(F::fast_ofdm).selected=="auto"&&
+          controller.field(F::fast_constellation).selected=="16"&&
+          controller.field(F::fast_coding).selected=="half"&&
+          detail.text.find(" · OFDM · 16-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
+        "Returning to Auto discarded the constellation or coding edited while OFDM was disabled");
+
+    controller.select(F::fast_constellation,"4");
+    controller.select(F::fast_ofdm,"disabled");
+    controller.select(F::fast_sim_spread,"sub9-best");
+    check(!controller.enabled(C::fast_transmit),"Manual FM QAM accepted an unsupported spread declaration");
+    controller.select(F::fast_ofdm,"auto");
+    check(controller.field(F::fast_ofdm).selected=="auto"&&
+          controller.field(F::fast_constellation).selected=="4"&&!controller.enabled(C::fast_transmit),
+        "An unsupported manual QAM draft prevented restoring policy or lost the selected constellation");
+    controller.select(F::fast_sim_spread,"none");
+    check(controller.field(F::fast_ofdm).selected=="auto"&&
+          controller.field(F::fast_constellation).selected=="4"&&
+          detail.text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
+        "Clearing the spread did not restore the manual OFDM waveform on the same channel");
+    controller.close();
+}
+void blocked_manual_qam_ofdm_policy() {
+    using F=ui::Field;using C=ui::Command;
+    fast_ui::Controller controller([] {return false;});
+    controller.edit(F::fast_text,"fox");
+    controller.select(F::fast_sim_spread,"hf-moderate");
+    controller.select(F::fast_constellation,"4");
+    const auto& detail=controller.field(F::fast_detail);
+    check(controller.field(F::fast_expected_snr).selected=="manual"&&
+          detail.text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
+        "HF Moderate did not retain the explicitly selected moving 4-QAM waveform");
+
+    controller.select(F::fast_ofdm,"disabled");
+    check(controller.field(F::fast_ofdm).selected=="disabled"&&
+          controller.field(F::fast_constellation).selected=="4"&&!controller.enabled(C::fast_transmit),
+        "Force Disable admitted an unqualified HF Moderate single-carrier QAM waveform");
+    check(std::ranges::any_of(controller.field(F::fast_coding).options,[](const auto& option) {
+        return option.id=="two-thirds"&&option.enabled;
+    }),"The blocked manual QAM draft omitted the coding option used in this regression");
+    controller.select(F::fast_coding,"two-thirds");
+    check(controller.field(F::fast_ofdm).selected=="disabled"&&!controller.enabled(C::fast_transmit),
+        "Editing coding re-enabled the retained OFDM waveform under Force Disable");
+
+    controller.select(F::fast_ofdm,"auto");
+    check(controller.field(F::fast_ofdm).selected=="auto"&&
+          controller.field(F::fast_constellation).selected=="4"&&
+          detail.text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
+        "Returning to Auto did not recover the admitted HF Moderate QAM waveform");
+    controller.close();
+}
+void fsk_constellation_ofdm_policy() {
+    using F=ui::Field;using C=ui::Command;
+    fast_ui::Controller controller([] {return false;});
+    controller.edit(F::fast_text,"fox");
+    controller.select(F::fast_sim_spread,"aurora-worst");
+
+    const auto check_wide_choice=[&] {
+        const auto& options=controller.field(F::fast_constellation).options;
+        const auto wide=std::ranges::find(options,wide_binary_fsk,&ui::Option::id);
+        check(wide!=options.end()&&wide->enabled&&
+              wide->label=="2-FSK · 125.00 Hz spacing · 15.625 symbols/s"&&
+              std::ranges::none_of(options,[](const auto& option) {
+                  return option.id=="2-125spacing_15.625rate-32bank-FSK";
+              })&&
+              std::ranges::count_if(options,[](const auto& option) {
+                  return option.label.starts_with("2-FSK · 125.00 Hz spacing")||
+                      option.label.find("parallel groups")!=std::string::npos;
+              })==1,
+            "Wide 2-FSK was not a single enabled constellation choice independent of OFDM");
+    };
+    const auto check_resolved_geometry=[&](bool parallel) {
+        const auto& detail=controller.field(F::fast_detail).text;
+        check(controller.field(F::fast_profile).selected=="acoustic-short"&&
+              controller.field(F::fast_constellation).selected==wide_binary_fsk&&
+              controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
+              detail.find("125.00 Hz tone spacing")!=std::string::npos&&
+              (detail.find("parallel groups")!=std::string::npos)==parallel,
+            parallel?"Auto did not resolve parallel transmission for the selected wide 2-FSK constellation":
+                "Force Disable did not resolve single-group transmission for the selected wide 2-FSK constellation");
+        check_wide_choice();
+    };
+    check(controller.field(F::fast_expected_snr).selected=="22"&&
+          controller.field(F::fast_ofdm).selected=="auto", "Aurora Worst did not start at its Short Auto settings");
+    check_resolved_geometry(true);
+    const auto waveform_estimates=[&] {
+        const auto& diagnostics=controller.field(F::fast_diagnostics).text;
+        const auto bandwidth=diagnostics.find(" · BW ");
+        check(diagnostics.starts_with("Steady ")&&bandwidth!=std::string::npos,
+            "Wide 2-FSK did not report its resolved steady rate and bandwidth");
+        return std::pair{diagnostics.substr(0,diagnostics.find(" · Shannon")),diagnostics.substr(bandwidth)};
+    };
+    const auto parallel_estimates=waveform_estimates();
+
+    controller.select(F::fast_ofdm,"disabled");
+    check(controller.field(F::fast_ofdm).selected=="disabled","Force Disable did not apply to the same channel");
+    check_wide_choice();
+    controller.select(F::fast_constellation,wide_binary_fsk);
+    check_resolved_geometry(false);
+    const auto single_estimates=waveform_estimates();
+    check(single_estimates.first!=parallel_estimates.first&&single_estimates.second!=parallel_estimates.second,
+        "Forcing one FSK group retained the parallel rate and bandwidth estimates");
+
+    controller.select(F::fast_ofdm,"auto");
+    check(controller.field(F::fast_ofdm).selected=="auto"&&
+          waveform_estimates()==parallel_estimates,
+        "Returning to Auto did not restore the parallel estimates on the same channel");
+    check_resolved_geometry(true);
+    controller.select(F::fast_ofdm,"disabled");
+    check_resolved_geometry(false);
+    controller.select(F::fast_ofdm,"auto");
+    check_resolved_geometry(true);
+    check(waveform_estimates()==parallel_estimates,"A second policy round trip changed the parallel estimates");
+
+    controller.select(F::fast_sim_spread,"ft8-disturbed");
+    check(controller.field(F::fast_sim_spread).selected=="ft8-disturbed",
+        "The alternate spread was not applied to the selected constellation");
+    check_resolved_geometry(true);
+    controller.close();
+}
 void acoustic_hf_moderate() {
     using F=ui::Field;using C=ui::Command;
     struct Case {const char* profile;const char* snr;const char* shift_oscillator;};
@@ -146,7 +302,7 @@ void acoustic_hf_moderate() {
 
         const bool short_profile=std::string_view(item.profile)=="acoustic-short";
         constexpr auto binary="2-62.5spacing_31.25rate-FSK";
-        const auto parallel=fast::fsk_modes(fast::Channel::acoustic_short).back().id;
+        constexpr auto parallel=wide_binary_fsk;
         controller.select(F::fast_sim_spread,"hf-worst");
         check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
               controller.field(F::fast_expected_snr).selected==item.snr&&
@@ -188,6 +344,24 @@ void acoustic_hf_moderate() {
         check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
               controller.field(F::fast_constellation).selected==parallel,
             "Acoustic Aurora Best could not choose the parallel FSK fallback");
+        if(short_profile) {
+            controller.select(F::fast_expected_snr,item.snr);
+            controller.select(F::fast_sim_spread,"ft8-disturbed");
+            const auto& hf_detail=controller.field(F::fast_detail).text;
+            check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
+                  controller.field(F::fast_expected_snr).selected==item.snr&&
+                  controller.field(F::fast_constellation).selected=="4"&&
+                  hf_detail.find("125.00 symbols/s · 1500 Hz carrier")!=std::string::npos&&
+                  hf_detail.find(" · OFDM · ")==std::string::npos,
+                "Short HF Common did not expose the lower-band tracked 4-QAM preset");
+            controller.select(F::fast_sim_spread,"eme-focused");
+            check(controller.enabled(C::fast_transmit)&&controller.field(F::fast_constellation).selected==parallel,
+                "Short EME Focused Auto did not select its acoustic-room fallback");
+            controller.select(F::fast_constellation,"4");
+            check(controller.enabled(C::fast_transmit)&&
+                  controller.field(F::fast_detail).text.find(" · OFDM · 4-QAM · ")!=std::string::npos,
+                "Short EME Focused lost explicit coherent selection");
+        }
         controller.close();
     }
 }
@@ -2146,6 +2320,6 @@ void robust_native_settings() {
 }
 }
 int main() {
-    try {policy_spread_recovery();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
+    try {policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

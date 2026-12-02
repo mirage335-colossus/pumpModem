@@ -59,13 +59,23 @@ pass their oscillator and receiver checks.
 [Moving-acoustic FSK validation](validation.md#fast-fsk-with-bounded-acoustic-path-motion) ·
 [Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
 
-The acoustic parallel mode, `2-125spacing_15.625rate-32bank-FSK`, uses
-32 independent tone choices per 64 ms cell and one receiver clock for
-the full bank. Its protected nonce and DATA use the same fixed native
-interval codec. Separate addressed timing and terminal folds are scored
-before a six-second observed quiet run across the occupied bank can
-expose the source. A verified continuing cadence supersedes provisional
-termination. [Parallel bank validation](validation.md#fast-aurora-live-loopback-and-parallel-fsk).
+The acoustic 125 Hz binary constellation sends one tone per group in each
+64 ms cell. The single-group `2-125spacing_15.625rate-FSK` waveform uses a
+4 kHz center, streams its nonce one symbol at a time and sends a 128-symbol
+marker before each 256-symbol DATA group. The CLI mode
+`2-125spacing_15.625rate-32bank-FSK` configures 32 independent tone choices
+per cell and one receiver clock for the full bank. Both use the fixed native
+interval codec. A verified continuing cadence supersedes provisional
+termination. The 32-group receiver allows up to 15 seconds after the terminal
+and tail guard to collect six consecutive seconds of scored raw-input quiet.
+The one-group receiver observes the next scheduled timing marker and applies
+the shared 95% held-score calculation to every native timing hypothesis. The
+marker fits within the 26-second post-terminal sample reserve. The receiver
+admits background measured at startup. Unexplained activity leaves
+completion pending, including a different-nonce transmission that can miss
+every addressed marker test and a steady legal tone that can also represent
+continuing DATA.
+[Parallel bank validation](validation.md#fast-aurora-live-loopback-and-parallel-fsk).
 
 The preceding OFF-aperture receiver’s paired finite-Gram analysis required
 wanted energy `R ≥ 0.75` with `R − C ≥ 0.375` for four tones or `R/C ≥ 3`
@@ -1163,9 +1173,11 @@ public fallback. The encrypted cascade requires upgraded peers on both ends;
 earlier encrypted Fast suites are not automatically selected.
 
 Integrity-checked source areas accumulate in bounded RAM without interpretation.
-**Six seconds of fully scored physical absence** is the only end event.
-EOF, cancellation, quotas, a valid digest, or a final flag cannot substitute for
-it. WAV profiles that score quiet include a post-pulse quiet interval.
+Only scored physical absence after the terminal can end reception. Most
+receivers require six scored seconds. The one-group 125 Hz FSK receiver
+observes the next complete cadence marker. EOF, cancellation, quotas, a valid
+digest, or a final flag cannot substitute for these observations. WAV profiles
+that score quiet include a post-pulse observation reserve.
 Continuous-symbol FSK carries its closing pilot and legal terminal tones in
 the WAV, followed by the quiet observation reserve.
 Only then can flags/padding be interpreted and an explicit Save handle appear.
@@ -1181,6 +1193,12 @@ A deep fade or a transmitter far below the admissible receive level can make
 continued activity indistinguishable from background. Independent terminal
 evidence and complete-source authentication constrain what can be released.
 [Completion validation](validation.md#fast-ciphertext-waveform-and-interruption-recovery).
+
+The [statistical completion requirement](../_appraisal/fastModem-bounds.md#statistical-end-of-transmission-evidence)
+defines the trailing observation in terms of held-out servo lock evidence.
+The [common confidence calculation and native controls](validation.md#fast-held-out-lock-confidence)
+document the score contract and the additional receiver evidence required
+before it can authorize completion.
 
 An uncorrectable source cycle leaves a hole at its fixed position; the decoder
 continues FEC and integrity checks on later cycles. Locally counted cycle and

@@ -111,8 +111,11 @@ The wider binary fallback uses 20 dB in 2.4 kHz for radio, and 22 dB for
 acoustic Short or 25 dB for acoustic Bulk in 17.5 kHz.
 [Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
 
-Acoustic Auto checks supported QAM OFDM, then tracked QAM, then parallel
-binary FSK before the single-group options. The parallel detector uses
+Acoustic Auto prefers supported QAM. Short HF Common uses a narrower
+tracked QAM waveform, and Short EME Focused selects the parallel bank
+when the moving OFDM waveform lacks the measured room delay reserve.
+[Acoustic selection and measurements](validation.md#fast-eme-focused-and-hf-common-acoustic-loopback).
+The parallel detector uses
 32 pairs on a 343.75 Hz group grid and scans a shared 32 ms observation
 inside each 64 ms symbol. Adjacent groups leave 218.75 Hz between their
 closest tones. It supports up to 13.2 ms differential delay and 66 Hz

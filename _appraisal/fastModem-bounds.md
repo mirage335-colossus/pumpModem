@@ -304,6 +304,26 @@ I calculated these by matching the soft information available per bit for ideal 
 
 ## Transmission Quiet Gaps
 
+### Statistical end-of-transmission evidence
+
+The trailing observation measures whether the receiver can establish or
+maintain a lock that predicts held-out symbols with sufficiently low
+inter-symbol interference. Use a common 95% confidence rule across Fast
+constellations, symbol rates, carrier arrangements and spread settings.
+Each receiver can use its own native observation model to measure the same
+statistical quantity. Ambient audio can be present during this observation.
+
+The receiver needs a stated boundary for a lockable continuation. Evidence
+from the servo must come from held samples outside the fit, cover the
+admitted continuation hypotheses, and account for repeated looks and
+restarts. Any physically lockable signal within the receiver's configured
+observation range interrupts provisional completion, regardless of its key
+or nonce. An addressed marker miss alone cannot establish absence. Require
+actual receiver observations after the terminal.
+Incomplete samples, exhausted search and unobservable cases leave completion
+pending. A fully faded continuation and background can have identical
+observations, so the confidence claim covers the stated lockability boundary.
+
 `No-gap servo.`
 
 ```Markdown

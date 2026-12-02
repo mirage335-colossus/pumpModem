@@ -96,10 +96,12 @@ Developer page to Console. Security and keyfile controls stay on Console.
 Sim / live offers
 **Live audio** (the default), **Simulation**, and **Live loopback test**.
 The **OFDM** choice in Modem details offers **Auto** and **Force Disable**.
-The details show which waveform Auto resolved. Force Disable excludes OFDM
-from new presets and replaces an active OFDM selection with a compatible
-single-carrier profile. The policy persists while switching Fast channel
-profiles.
+The constellation dropdown lists the FSK tone count, tone spacing and symbol
+rate. For acoustic **2-FSK · 125.00 Hz spacing · 15.625 symbols/s**, Auto can
+use 32 groups and Force Disable uses one group. Modem details shows the
+resolved waveform. Policy changes refresh waveform availability immediately
+and retain an explicit constellation choice. Both peers must resolve the same
+waveform. The policy persists while switching Fast channel profiles.
 
 Fast security offers private keyfile encryption, **AMATEUR zeros**, and
 **AMATEUR authentication**. AMATEUR authentication loads a locally trusted
@@ -211,10 +213,11 @@ elapsed-time limits from the complete selected source, waveform, declared clock
 and channel tails, and receiver guards, with a maximum of 1,200 seconds for
 each. The elapsed-time limit includes source preparation. Oversized
 source/profile combinations are rejected before audio without truncation or a
-substitute source. Capture must begin within 5 seconds. After the complete source and
-canonical quiet tail are produced, up to 2 seconds of captured audio are allowed
-for receiver completion; this grace can declare failure only and cannot
-manufacture successful completion. Silence continues while the receiver
+substitute source. Capture must begin within 5 seconds. After the complete
+source and waveform observation reserve are produced, capture stays open
+for a further two seconds, or nine for the 32-group FSK waveform. This grace
+can declare failure only. Physical completion still requires the receiver's
+own observations. Silence continues while the receiver
 finishes to avoid an audio-server drain wait. Progress distinguishes audio
 samples queued for playback from receiver samples captured. The queued count
 includes silence and does not confirm speaker output. Shared audio handoff waits

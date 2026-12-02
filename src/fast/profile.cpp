@@ -20,8 +20,7 @@ constexpr std::array<FskMode,2> fsk_catalog{{
 }};
 constexpr std::array acoustic_fsk_catalog{
     fsk_catalog[0],fsk_catalog[1],
-    FskMode{fsk::parallel::mode_id,2,fsk::parallel::tone_spacing_hz,
-        fsk::parallel::rate,fsk::parallel::group_count}
+    FskMode{fsk::parallel::constellation_id,2,fsk::parallel::tone_spacing_hz,fsk::parallel::rate}
 };
 
 void append_framing_identity(Bytes& out,const Profile& p) {
@@ -44,16 +43,21 @@ std::span<const FskMode> fsk_modes(Channel channel) noexcept {
 }
 FskMode parse_fsk_mode(std::string_view id) {
     for(const auto& mode:acoustic_fsk_catalog)if(mode.id==id)return mode;
+    if(id==fsk::parallel::mode_id)
+        return {id,2,fsk::parallel::tone_spacing_hz,fsk::parallel::rate,fsk::parallel::group_count};
     throw Error("Unknown Fast FSK mode");
 }
 void apply_fsk_mode(Profile& p,std::string_view id) {
     const auto mode=parse_fsk_mode(id);
-    if(mode.groups>1&&!fsk::parallel::supports_channel(p.channel))
-        throw Error("Parallel Fast FSK requires a Speakers/mic profile");
+    const auto bank_constellation=mode.symbol_rate==fsk::parallel::rate;
+    if(bank_constellation&&!fsk::parallel::supports_channel(p.channel))
+        throw Error("Fast 125 Hz binary FSK requires a Speakers/mic profile");
     if(mode.groups>1)p.carrier_hz=fsk::parallel::carrier_hz;
-    else if(fsk::parallel::matches(p))p.carrier_hz=fsk::active::acoustic_center_hz;
+    else if(bank_constellation)p.carrier_hz=fsk::parallel::single_carrier_hz;
+    else if(fsk::parallel::uses_bank(p))p.carrier_hz=fsk::active::acoustic_center_hz;
     p.capacity_mode=true;p.acoustic_ofdm=false;p.compact_convolutional=false;
     p.modulation=ModulationFamily::fsk;p.fsk_tones=mode.tones;p.fsk_spacing_hz=mode.spacing_hz;
+    p.fsk_groups=mode.groups;
     p.fsk_minimum_hardware_rate=0;
     p.constellation=4;p.code_rate=CodeRate::half;p.ldpc_frame_bits=1944;p.interleave_depth=1;
     p.symbol_rate=mode.symbol_rate;p.robust=false;
@@ -188,7 +192,7 @@ void validate(const Profile& p) {
     if(p.preamble_marker!=EndpointMarker::symbols||p.terminator_marker!=EndpointMarker::symbols)
         throw Error("Fast preamble and terminator require constellation symbols");
     const bool fsk=p.modulation==ModulationFamily::fsk;
-    const bool parallel=fsk::parallel::matches(p);
+    const bool bank=fsk::parallel::uses_bank(p);
     if(p.modulation!=ModulationFamily::qam&&!fsk)throw Error("Unknown Fast modulation family");
     if(fsk) {
         if(p.frame_marker!=FrameMarker::short_word)
@@ -203,11 +207,14 @@ void validate(const Profile& p) {
         });
         if(mode==catalog.end())
             throw Error("Fast FSK requires one of the fixed catalog modes for this channel");
-        if(parallel) {
-            if(p.sample_rate!=fsk::parallel::audio_rate||p.carrier_hz!=fsk::parallel::carrier_hz||
+        if(!bank&&p.fsk_groups!=1)
+            throw Error("Fast FSK group count does not fit the selected constellation");
+        if(bank) {
+            const auto carrier=fsk::parallel::matches_single(p)?fsk::parallel::single_carrier_hz:fsk::parallel::carrier_hz;
+            if(p.sample_rate!=fsk::parallel::audio_rate||p.carrier_hz!=carrier||
                p.marker_spacing_intervals!=1||p.pilot_spacing_symbols!=fsk::parallel::data_cells||
                (p.fsk_minimum_hardware_rate!=0&&p.fsk_minimum_hardware_rate!=fsk::parallel::audio_rate))
-                throw Error("Parallel Fast FSK requires its fixed 48 kHz acoustic geometry");
+                throw Error("Fast 125 Hz binary FSK requires its fixed 48 kHz acoustic geometry");
         } else if((p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
                   p.carrier_hz!=fsk::active::acoustic_center_hz)
             throw Error("Fast acoustic FSK requires its nominal 4000 Hz carrier");
@@ -300,15 +307,16 @@ Bytes profile_id(const Profile& p) {
         const auto append_text=[&](std::string_view text) {
             append(text.size());out.insert(out.end(),text.begin(),text.end());
         };
-        const bool parallel=fsk::parallel::matches(p);
-        if(parallel) {
-            constexpr std::string_view identity="datapump/fast/fsk/parallel/v1";
+        const bool bank=fsk::parallel::uses_bank(p);
+        const fsk::parallel::Schedule schedule(p);
+        if(bank) {
+            const std::string_view identity=schedule.single?"datapump/fast/fsk/single-125/v1":"datapump/fast/fsk/parallel/v1";
             out.assign(identity.begin(),identity.end());
         }
         // Bind the public native-audio floor and nominal logical processing
         // rate. Peers must agree on the latter; hardware converter rates and
         // clocks remain local. Local floor hints cannot relax the baseline.
-        append(parallel?fsk::parallel::audio_rate:fsk_public_minimum_hardware_rate);
+        append(bank?fsk::parallel::audio_rate:fsk_public_minimum_hardware_rate);
         append(p.sample_rate);
         append(static_cast<unsigned>(p.channel));append(p.fsk_tones);
         append(std::bit_cast<std::uint64_t>(p.fsk_spacing_hz));
@@ -316,24 +324,24 @@ Bytes profile_id(const Profile& p) {
         append(std::bit_cast<std::uint64_t>(p.carrier_hz));
         append(static_cast<unsigned>(p.code_rate));append(p.ldpc_frame_bits);append(p.interleave_depth);
         append(physical_interval_bits);
-        if(parallel) {
-            append(fsk::parallel::group_count);
-            append(fsk::parallel::center_bin_step);
+        if(bank) {
+            append(schedule.groups());
+            append(schedule.single?0U:fsk::parallel::center_bin_step);
             append(fsk::parallel::observation_samples);
             append(fsk::parallel::cell_samples);
             append(fsk::parallel::leading_samples);
             append(fsk::parallel::training_cells);
-            append(fsk::parallel::nonce_cells);
-            append(fsk::parallel::cadences_per_interval);
-            append(fsk::parallel::timing_cells);
-            append(fsk::parallel::data_cells);
-            append(fsk::parallel::terminal_cells);
+            append(schedule.nonce_size());
+            append(schedule.interval_cadences());
+            append(schedule.marker_size());
+            append(schedule.data_size());
+            append(schedule.marker_size());
             append_text("DataPump/Fast/ParallelFSK/addressed-absolute-cell-and-group/v1");
             append_text("DataPump/Fast/ParallelFSK/continuous-phase-with-burst-edge-tapers/v1");
             append(std::bit_cast<std::uint64_t>(fsk::parallel::edge_ramp_seconds));
-            for(unsigned group=0;group<fsk::parallel::group_count;++group)
+            for(unsigned group=0;group<schedule.groups();++group)
                 for(unsigned label=0;label<p.fsk_tones;++label)
-                    append(fsk::parallel::tone_bin(group,label));
+                    append(schedule.tone(group,label));
         } else {
             append(fsk::active_settling_symbols);append(fsk::active_training_groups);
             append(fsk::active_opening_symbols);
@@ -407,7 +415,7 @@ Bytes profile_id(const Profile& p) {
 double gross_bitrate(const Profile& p) {
     validate(p);
     if(p.acoustic_ofdm)return acoustic_ofdm::gross_bitrate(p);
-    const auto groups=fsk::parallel::matches(p)?fsk::parallel::group_count:1U;
+    const auto groups=p.modulation==ModulationFamily::fsk?p.fsk_groups:1U;
     return p.symbol_rate*modulation_bits_per_symbol(p)*groups;
 }
 double occupied_lower_hz(const Profile& p) {

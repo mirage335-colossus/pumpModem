@@ -1326,6 +1326,174 @@ neighboring symbols enter the aperture. [ITU-R F.1487](https://www.itu.int/rec/R
 [Delay sparsity and Doppler mismatch in prefix-free multicarrier reception](https://phil-schniter.web.app/pdf/jsac08_uw.pdf) ·
 [Joint ICI and ISI estimation for prefix-free multicarrier reception](https://doi.org/10.1109/TWC.2026.3653808).
 
+## Fast EME Focused and HF Common acoustic loopback
+
+The Short acoustic settings were 22 dB Expected SNR in 17.5 kHz,
+100% app TX volume, Left mono, the Free-running crystal and IC-7100
+oscillator choices, no shift, and search margin one. The original
+resolver chose 768-sample 4-QAM OFDM for EME Focused (6 Hz and 0.5 ms)
+and 2,048-sample 4-QAM OFDM for HF Common (1 Hz and 2 ms). Both
+matched native simulations recovered exact `fox` and scored physical
+quiet. Both original physical loopbacks failed before acquisition.
+Playback peaks were 0.798 and 0.642 of full scale, respectively, with
+no clipped microphone samples.
+
+The waveform envelope alone permits multiplying both declared spread
+dimensions by `min(R/(5B), 1/(2DR))` at fixed rate, with differential
+delay `D` in seconds and `B` the two-RMS Doppler width. These factors
+are 2.08 for 62.5-symbol/s EME Focused and 4.69 for 23.4375-symbol/s
+HF Common. The original HF receiver admits exactly 2 ms and 1 Hz
+on that geometry. Its implementation provides a factor of one
+before changing the waveform. The wider 768 receiver's 7.5 ms and
+12 Hz limits give a nominal spread factor of two for EME Focused,
+before clock and phase limits. These numbers describe the declared
+channel. The physical microphone also receives the room response.
+
+An independent measurement cross-correlated the recorded microphone
+samples with the first eight seconds of recreated playback using the
+same epoch, seed, oscillator settings and channel law. A band-limited
+cross-spectral fit gave about −11 dB gain at 500–3,000 Hz, −23 dB
+at 3–6 kHz and −25 to −26 dB at 6–14 kHz. The best 3, 6, 8 and
+20 ms impulse windows contained approximately 87%, 90%, 91% and
+94% of estimated power. The estimates agreed across a room-only EME
+control and both injected-spread recordings. The best-window
+percentages are energy contours and do not bound the last echo.
+Using 23 nonoverlapping active Hann windows and 17 post-playback
+quiet windows, the approximate signal-to-quiet ratios in 17.5 kHz
+were 26.3 dB for injected EME, 29.0 dB for injected HF Common, and
+27.2 dB for room-only EME. This estimates active signal power by
+subtracting the later quiet power. The quiet measurement does not
+capture noise changes during playback. A linear response fitted
+from the first four seconds and evaluated on disjoint seconds 4–8
+gave only 11.4, 11.3 and 11.2 dB prediction-to-residual ratios.
+The residual includes channel-model error and is distinct from
+ambient noise.
+
+In HF Common the effective tracking-pilot spacing is 93.75 Hz, after
+the short band limits the configured stride and fit and held pilots
+alternate. For an individual path at residual delay `τ`, real and
+imaginary cubic interpolation at the midpoint predicts a fraction
+`[9 cos(π Δf τ) − cos(3π Δf τ)]/8` of its response. The fraction is
+0.546 at 4 ms and reaches zero at 5.33 ms. A dense 4,096-sample
+geometry halves the pilot spacing to 46.875 Hz, giving a fraction
+of 0.960 at 4 ms. Its configured 3 ms and 1.5 Hz envelope gives
+1.5× spread admission for HF Common before clock and phase limits.
+The full-band matched seed 1781 completed at 1.2× and missed
+acquisition at 1.5×. Full-band physical replay still failed the
+independent protected opening or nonce tests. A 500–6,600 Hz
+candidate retained enough coordinates for the fixed nonce and
+passed the matched model at 1.0×, 1.2× and 1.5× spread. It missed
+the physical held opening in the tested receiver. Selecting
+stronger independent non-fit bins made the first marker and nonce
+timing valid on replay. The protected nonce still failed with the
+existing decoder.
+
+The selected HF Common Short replacement uses 125-baud tracked
+4-QAM centered at 1,500 Hz, 137.5 Hz occupied bandwidth, and the
+1,944-bit half-rate LDPC frame. Its fixed amplitude matches nominal
+real-PCM power of the previous acoustic OFDM waveform. The inherent
+QAM timing rule gives a 2.0× simultaneous nominal spread multiplier,
+limited by delay. The actual compact tracker admits 2.4 ms and
+1.2 Hz, keeping the demonstrated 1.2× reserve at nominal HF Common
+without changing its 22 dB Expected SNR or requiring a new clock
+setting. The 3 ms and 1.5 Hz compact model missed acquisition.
+The native Auto waveform delivered exact `fox` in 87.825 seconds
+through 100% Left mono speakers and microphone with nominal HF Common
+fading added before playback. The second modeled draw used a
+different seed than the private nominal physical qualification.
+Both transfers verified two native LDPC intervals and scored
+physical quiet. The native Auto test clipped no playback or capture
+samples.
+
+For EME Focused Gaussian width, pilot correlation is
+`exp(−(π B Δt)^2/2)`. At 6 Hz it is 0.664 over the 48 ms
+training separation and about `9e-6` over a standalone 256 ms
+stationary training fit. Two bracketing noiseless pilots give
+about 2.06% normalized midpoint gain-prediction error. This
+distinguishes local moving-gain estimation from a dense fixed room
+fit. A diagnostic inverse fitted on an independent room-only
+recording improved held-marker errors on the injected-spread
+recording. The protected nonce still failed even with a bounded
+all-erasure-count Reed–Solomon search. That inverse used the exact
+local playback reference and does not qualify the operating receiver.
+On a separate room-only replay, a stationary-conditioned clock and
+extended independent marker checks reached DATA. The receiver produced
+20,480 finite decisions with no erasures, but 2,892 hard bits were
+wrong and all four LDPC frames failed. Bit errors were 1.28% at
+0.5–3 kHz and 25.93% at 6–9 kHz. The frequency-stratified independent
+binary symmetric approximation gives a hard-decision information
+rate of 0.472 bit per coded bit for that capture. The decoder's soft
+evidence had empirical bit-metric GMI 0.547, leaving little margin
+for the rate-1/2 LDPC in that capture. Neither calculation estimates
+the success probability of other transmissions.
+A clean-configuration Short loopback also missed acquisition on the
+same room path. Its playback peak was 0.401 and no microphone samples
+clipped.
+
+A 16-group binary bank covering 750–6,031 Hz concentrated nominal power
+by 3 dB per group relative to the 32-group bank. It recovered exact bytes
+in both matched spread models. Neither physical case completed at unity
+gain, and the HF Common retry at 65% also missed acquisition. The narrower
+band and higher group power alone did not resolve the room path.
+
+Short EME Focused Auto selects the existing 32-group parallel
+FSK waveform at 22 dB. The moving broadband QAM receiver fits
+7.5 ms of delay. The independently measured room delay reference
+is 20 ms before including the declared 0.5 ms. This models the
+receiver limitation observed in the failed live tests. The
+energy-contour reference has finite measured tails, and explicit
+768-sample QAM remains available.
+
+Three independent physical captures demonstrated why the parallel
+receiver needed distinct safeguards. One passed narrow opening and
+held markers and missed its nonce. Two 32 ms Hann observations offset
+by ±8 ms supply a 48 ms power observation with the original tone grid.
+The 64 ms cell leaves 8 ms at either edge. Reserving 4 ms for local
+phase choice and 2 ms for timing uncertainty leaves 2 ms for declared
+delay. The wider recovery is limited to 7.2 Hz after margin. For
+a centered spectrum, the finite-second-moment cosine bound with
+`B=2σ` gives real correlations of at least 0.934 between the
+16-ms-separated look centers and 0.738 across an individual
+32 ms observation. The power sum preserves the original coherent
+transform length. Two disjoint
+addressed sets independently verify the proposed phase before the
+bounded nonce-erasure trials. A second capture had 17 errors across
+its 192 held labels and passed the per-cell check. The mild-spread
+aggregate allows 20 errors. The independent wrong-word probability
+is below `2^-100` per held comparison before its companion fit gate.
+
+A third capture opened after a transient had occupied the receiver's
+original half-second timing range. The mild-spread receiver now searches
+one second during the preamble. If an independently verified later
+arrival leaves eight additional windows of genuine pre-opening input
+and a full cell of separation, these windows can lower the frozen
+per-bin quiet thresholds. In the native regression an unrelated
+early tone caused the half-second receiver to miss the opening.
+Extending the timing range alone recovered the message but retained an
+onset noise estimate high enough to miss a subsequent active tone. The second noise
+measurement kept that tone from completing the test. The adaptive
+terminal keeps separate training and two independent verification
+sets. Recognition of continuing DATA still cancels provisional
+termination before delivery.
+
+With the final receiver, all three unmodified EME room recordings
+recovered exact `fox` and physical quiet. Removed terminal, early EOF,
+and a competing lane during quiet withheld delivery. A fresh native
+Auto run with nominal EME fading before playback and 100% Left mono
+delivered exact `fox` in 73.000 seconds. Both LDPC frames verified.
+It had 60 modeled samples beyond full scale before the playback
+clamp, zero clipped microphone samples, and at most 1,200 queued
+capture samples. The native Auto
+controls for both EME and HF Common also recovered exact `fox` at
+22 dB with 20% more modeled delay and Doppler than their nominal
+declarations. Those expanded controls held oscillator effects Off;
+they establish modeled spread reserve separately from physical and
+oscillator tests.
+[ITU-R fading convention](https://www.itu.int/rec/R-REC-F.1487-0-200005-I) ·
+[Pilot estimation](https://nova.stanford.edu/people/pdf/sync.pdf) ·
+[Time-varying multicarrier equalization](https://phil-schniter.web.app/pdf/jsac08_uw.pdf) ·
+[Measured room impulse responses](https://doi.org/10.1186/s13636-026-00449-2).
+
 ## Fast Aurora live loopback and parallel FSK
 
 At 22 dB Expected SNR in 17.5 kHz, the 100% Left mono Short loopback with
@@ -1510,6 +1678,62 @@ Replay recovered the nonce, both native intervals, and the terminal.
 Occupied-band activity interrupted the quiet ledger at 3.776 seconds
 or less.
 
+The later Short Aurora Worst report reached the terminal but exhausted
+its eight-second quiet observation. The receiver had already scored
+captured PCM through that deadline. Fresh native and GUI-session controls
+at 22 dB, 100% Left mono, with crystal and IC-7100 declarations and nominal
+Gaussian spread recovered exact `fox` in 72.950 and 73.272 seconds. Both
+decoded two LDPC frames. In the native recording, the acoustic and modeled
+tails vetoed the first four windows. Subsequent quiet passed.
+
+A controlled replay added a 100 ms, 4 kHz tone with 0.005 PCM peak
+four seconds into the physical recording's quiet observation. This reset
+seven overlapping windows and reproduced the reported failure after both
+LDPC frames verified. With the original activity thresholds and a longer
+observation budget, the same recording recovered the exact source after
+a new six-second run. Early EOF and sustained single-tone activity withheld
+delivery. The production parallel receiver now allows 15 seconds. Two six-
+second runs and one 2.816-second cadence fit in that budget, including an
+interruption just before the first run would complete. Live loopback keeps
+capture open for this budget. Playback still emits seven seconds of quiet.
+
+A fresh physical Short loopback used 100% Left mono and the same nominal
+Aurora Worst fading. A separate audio stream played a 100 ms tone during
+the quiet observation. The last veto was at 4.256 seconds. A subsequent
+288,000 contiguous samples satisfied the six-second quiet requirement.
+The shared GUI session recovered exact `fox` in 77.45 seconds wall time
+from 77.15 seconds of captured PCM, with both LDPC frames verified and
+at most 1,200 capture samples queued at 48 kHz.
+
+The receiver freezes its pre-opening power reference. With eight independent
+noise measurements per bin and a stationary complex Gaussian model, an
+observation exceeds `t` times its estimated mean with probability
+`(1 + t/8)^−8`. The existing `t ≈ 191.7` gives a union bound of about
+`2.2e-6` across 352 bins and up to 939 overlapping looks at 15 seconds. That
+calculation covers stationary noise, while the restart addresses a measured
+finite disturbance. [Noise uncertainty and energy detection](https://people.eecs.berkeley.edu/~sahai/Papers/tandra_sahai_revised_submission.jstsp.final.pdf).
+
+With the 125 Hz constellation explicitly selected and OFDM disabled, the
+one-group schedule uses 32 ms observations inside 64 ms symbols and tones
+at 3,937.5 and 4,062.5 Hz. Its two 64-label terminal folds each allow eight
+errors, for a combined wrong-address probability below `2^-63` per offset
+under independent labels. At 22 dB in 17.5 kHz, the Short native receiver
+recovered exact `fox` at both 11 ms and 55 Hz and at 13.2 ms and 66 Hz. Both
+Gaussian trials included sample-clock error of about −26 ppm, verified two
+LDPC frames, and completed at 479.445 seconds of captured input. The steady
+AMATEUR zeros estimate is 2.075 bit/s before acquisition and quiet. The fixed
+schedule test also withheld delivery for an omitted terminal or a sustained
+tone in the receive band. A 100 ms tone four seconds after the terminal
+required a fresh six-second quiet observation before delivery.
+
+A fresh one-group physical Short test at 100% Left mono also recovered `fox`
+under nominal Aurora Worst. The native receiver verified both LDPC frames
+and scored physical completion after 479.850 seconds of captured input.
+The modeled clock error was +54.08 ppm. The input had no clipped microphone
+samples. The injected playback model produced 10,019 samples above full
+scale before limiting, with a maximum requested peak of 1.346. Peak queued
+capture was 15,600 samples, or 325 ms at 48 kHz, with no audio gaps.
+
 Two fresh 100% Left mono Short captures then recovered exact `fox`
 in AMATEUR zeros from native playback and confirmed physical completion.
 The ordinary room test and the test applying Aurora Worst before playback each
@@ -1537,6 +1761,377 @@ after 523.09 seconds of sampled input. Delivered throughput for this
 attachment was 17.62 bit/s including all startup and completion.
 The sustained encrypted schedule estimates 22.02 bit/s. Native
 receiver work took 0.455 seconds in the rerun with lane calibration.
+
+## Fast held-out lock confidence
+
+The [statistical termination requirement](../_appraisal/fastModem-bounds.md#statistical-end-of-transmission-evidence)
+uses one inference rule with normalized held-out servo evidence. The native
+confidence component bounds the mean conditional expected score of the
+observed segment. Each score is fixed by a prediction rule before its held
+samples are revealed and lies in `[0, 1]`. A complete timing-family upper
+envelope can supply an upper bound on that score. Observed upper bounds can
+be conservative without tightening the confidence interval artificially.
+
+For `n` eligible observations, bounded scores give a Hoeffding variance
+process `V = n/4`. The prototype adds
+`sqrt((V+1) log((V+1)/α²))/n` to the observed mean and clips the upper endpoint
+to one. This normal-mixture bound holds over all looks in one segment.
+Restart `j`, starting at zero, receives `α = .05/((j+1)(j+2))`. The total
+over all segments is `.05`. The component rejects reused sample support
+and discards the current estimate when the caller reports an unscored
+required observation. The physical receiver must independently verify
+continuous input, complete candidate coverage and positive continuation.
+When release requires excluding every candidate, one covered lockable
+candidate suffices to bound false exclusion. Selecting just the lowest
+candidate score gives no such protection.
+A qualifying adapter must establish how its score relates to a usable
+lock, including weak, delayed and partially occupied continuations.
+[Howard et al., time-uniform confidence sequences](https://doi.org/10.1214/20-AOS1991) ·
+[Choe and Ramdas, confidence across filtrations](https://arxiv.org/abs/2402.09698).
+
+Blind recovery can use timing-dependent correlations in the received
+symbols without knowing their nonce. For a linearly pulse-shaped waveform,
+the square-law symbol-clock line comes from overlap of the pulse spectrum
+with a copy shifted by the symbol rate. The line can weaken as excess
+bandwidth shrinks or multipath changes that overlap. A small sample-clock
+line therefore needs a demonstrated sensitivity floor before it can justify
+absence. OFDM with independent high-cardinality symbol combinations can
+also be close to Gaussian in time. Testing Gaussianity alone cannot separate
+it from power-matched Gaussian background. Window or carrier structure and
+its held predictability are separate observables.
+[Oerder and Meyr, filter-and-square timing](https://doi.org/10.1109/26.1476) ·
+[Tian et al., fourth-order timing analysis](https://arxiv.org/abs/2607.17135) ·
+[Gorcin and Arslan, OFDM identification](https://arxiv.org/abs/1501.00001).
+
+An alternative inverse test uses distance to the set of lockable
+continuations. Let `S` cover every admissible continuing waveform within a
+held aperture, and calibrate `U` so the weighted noise norm exceeds it at
+most 5% of the time. If a continuing waveform `s` belongs to `S`, then
+`inf_{v∈S} ||W(y−v)|| ≤ ||W(y−s)||`. A certified lower bound on the
+left-hand side above `U` could therefore support absence. The residual of
+the best tried fit is an upper bound and cannot serve that purpose. A
+noise model and a nontrivial minimum observable strength are needed even
+with a complete timing search. This calculation is a possible shared
+decision boundary and has no operating qualification here.
+[Juditsky and Nemirovski, hypothesis testing with affine detectors](https://arxiv.org/abs/1604.02576) ·
+[Tandra and Sahai, noise calibration and delay coherence](https://people.eecs.berkeley.edu/~sahai/Papers/DelayCoherenceDySpAN08.pdf).
+
+A controlled native QAM family test used 64 disjoint held apertures and
+equal input power at every sample. The upper endpoint was 0.206 for an
+unaddressed carrier and 1.000 for addressed continuation. The test used
+fixed timing-family geometry and held symbol templates. A physically
+unavailable next aperture supplied no confidence credit. This measures
+separation in the native scoring component. Complete receiver calibration
+also needs real captured inputs, changing channels and sufficient held
+observations within the trailing period.
+
+In the one-group 125 Hz FSK waveform, the next timing marker begins
+16.384 seconds after a candidate terminal and takes another 8.192 seconds
+to verify. A native control verified a valid terminal in place of the next
+cadence's marker, then received seven seconds of the longer waveform's DATA.
+The operating receiver withheld completion, including on EOF. A private
+comparison that bypassed the raw activity reset while retaining the
+marker schedule completed prematurely. The new statistical component is
+qualified for the controlled score test. The operating one-group receiver now
+uses the longer observation. It verifies the normal positive marker first,
+then scores 128 expected tone decisions on disjoint 32 ms apertures for each
+predeclared timing candidate. The candidates include the exact predicted
+timing and every point and midpoint of the existing coarse search. Every
+candidate must have an upper mean below `0.875`, the acceptance accuracy of
+the native held marker folds. The null concerns a compatible timing candidate
+with mean conditional score at least that high. The marker's captured span
+is 8.192 seconds, including 4.096 seconds of held support per candidate.
+The preceding DATA interval supplies no confidence samples. The reserve is
+26 seconds after the terminal, including the nominal 24.576 seconds for the
+complete marker and timing slack.
+A verified continuation resumes DATA. Incomplete input and inconclusive
+scores withhold completion. Addressed evidence alone also excluded every
+timing candidate while a genuine different-nonce waveform was still sending
+DATA. A separate native receiver recovered that waveform's two source
+intervals and observed DATA across the tested endpoint. The operating check
+therefore also checks the actual raw observation against startup background.
+An experimental exception fitted a stationary tone on one 32 ms aperture,
+then held that fit fixed across the remaining samples. It falsely completed
+when a valid physical one-tone DATA group from the other stream covered the
+entire held aperture. The operating path keeps that ambiguous evidence pending.
+
+Instantaneous peak limits alone also allowed a weaker different-nonce
+stream to complete prematurely. With independent Gaussian background at
+PCM standard deviation 0.01 and a 0.012 receive gain on the second stream,
+a separate receiver recovered all 4,096 raw bits from the same samples.
+The operating safeguard now also counts held 32 ms band powers that exceed
+every startup reference. If `m` held powers and `n` reference powers are
+exchangeable under stable background, the probability that the `k` highest
+ranks all come from the held set is `C(m+n−k,n)/C(m+n,n)`. It vetoes release
+at a probability of 0.01 or less. The disjoint held intervals avoid
+overlap from the FFT windows. Temporally correlated or changing ambient
+power can depart from exchangeability. This test can keep reception
+pending and supplies no evidence of absence on its own. The native weak
+continuation regression withheld release. A build with only this sustained
+veto disabled falsely completed on the same sampled input.
+
+The native one-group regression completed at the same scored endpoint for
+silence and a brief interruption. Nonzero background also completed after
+the held aperture when its level matched the startup reference. With a
+genuine continuation the following addressed marker resumed DATA. The
+nominal and 1.2× Aurora Worst native Gaussian probes at 22 dB recovered
+exact `fox` after 24.588 and 24.601 seconds of observed post-terminal time.
+Both verified two LDPC frames. The modeled sample-clock errors were
+−26.50 and −26.07 ppm. The acquisition estimates from the receiver were
+−61 and −90 ppm. The longest receiver call was 259 ms during concurrent
+regression runs.
+
+A 100% Left mono room trial acquired in 72.28 seconds and hit the one-group
+PCM capacity at 228.14 seconds, before any complete LDPC interval. A missed
+marker caused the receiver to keep the intervening DATA until the next
+marker and its complete DATA group arrived. A deterministic erased-marker
+fixture reproduced that stop. The repair drops samples as they arrive
+until the earliest candidate aperture for the next cadence. The full
+buffered cadence and both timing margins fit in the existing 387-cell
+capacity, with more than 8,800 samples to spare at the 120 ppm bound.
+The regression verifies one correctly positioned erased group and bit-exact
+recovery of the following groups within the same fixed interval.
+A fresh physical trial of the cadence repair at 100% Left mono recovered
+exact `fox` in 498.275 seconds of captured audio with both LDPC frames
+verified. The modeled playback requested a 1.348 maximum PCM peak before
+limiting, and the microphone capture recorded zero clipped samples.
+Another trial observed physical completion while one LDPC frame failed and
+the source stayed incomplete. The final build with both safeguards recovered
+exact `fox` in 498.225 seconds of captured audio. Both LDPC frames passed.
+Peak capture backlog was 15,600 samples at 48 kHz. The synthetic spread
+requested a peak of 1.366 before limiting, with 9,385 samples counted as
+clipped before playback. The microphone capture recorded no clipped samples.
+The eight focused Fast regression tests passed on the final build.
+
+A DATA experiment tested 93 disjoint one-group FSK cells (5.952 seconds)
+with supplied symbol alignment and oscillator effects off. The native
+Gaussian cases used 22 dB in 17.5 kHz at 11 ms and 55 Hz (seed 417) and
+13.2 ms and 66 Hz (seed 1781). Two central 16 ms apertures ranked the two
+tones without sharing samples. The earlier aperture nominated a tone. The
+held aperture checked that prediction against a stationary nuisance that
+predicted the majority of preceding held labels. Power-matched controls used
+a fixed legal tone, a diffusely faded fixed tone, and white noise. Both DATA
+records produced 32 excess correct predictions in 93 cells, compared with
+zero for either tone control and 23 and 20 for white noise. The maximum noise
+upper endpoint (0.4194) exceeded the observed DATA mean (0.3441).
+
+A signed version scored both gains and losses as
+`(1 + correct_early_prediction − correct_nuisance_prediction)/2`. Both DATA
+means were 0.672043. The fixed-tone control's upper endpoint was 0.672120
+and the largest diffuse-tone and white-noise endpoints were 0.666744 and
+0.645238. These favorable aligned samples contain useful information before
+the next marker. They leave no demonstrated score floor between all of the
+matched-power control endpoints and the observed DATA means. Receiver timing
+uncertainty and a lower population bound on lockable DATA remain necessary
+for operating qualification.
+
+As a theoretical sensitivity comparison for the same signed scores, a
+one-sided empirical-Bernstein boundary can use fixed prediction `0.5`,
+`λ = 0.5` and segment `α = .025`. Its radius is
+`(log(1/α) + (−log(1−λ)−λ) Σ(score−0.5)²)/(n λ)`. This gives a largest
+control upper endpoint of 0.6054 and a DATA lower endpoint of 0.5595.
+Each endpoint uses its own one-sided budget. The endpoints overlap even
+before accounting for timing uncertainty or additional channel draws.
+[Howard et al., empirical-Bernstein confidence sequence](https://arxiv.org/pdf/1810.08240#page=13).
+
+Extending the supplied-alignment DATA comparison to 256 held looks
+(16.384 seconds) separated the same two channel draws and matched controls
+with a variance-adaptive bound. It used `λ = .4` and the mean of prior scores
+as the predictable reference, with `.0125` per endpoint. Across exact
+alignment and ±4 ms timing perturbations, the lowest DATA lower endpoint
+was 0.6201 and the highest ambient upper endpoint was 0.5874. The Hoeffding
+endpoints still overlapped. These are per-comparison results for two channel
+draws. Additional calibration is needed before the blind DATA approach can
+shorten the one-group receiver's longer addressed-marker observation.
+
+A second native DATA test withheld the nonce, bits and timing from the
+scorer. It searched 16 phases at 4 ms spacing over a full symbol, at
+−120, 0 and +120 ppm, using 256 held cells per candidate. After correcting
+for all 48 candidates, the strongest simultaneous DATA lower endpoints
+were 0.645 and 0.639. The corresponding power-matched nuisance upper
+endpoints were 0.668 and 0.660. The full-search intervals still overlap.
+As a separate diagnostic, disjoint tone-transition counts were 62 and 63
+out of 128 for DATA, versus at most 23 and 25 for the nuisance controls.
+This test provides a candidate presence discriminator and no calibrated
+decision threshold.
+
+Six additional transparent-geometry native controls added up to 18 dB of
+white-noise erosion at nominal and expanded Aurora Worst, and recovered
+255–256 of 256 raw DATA labels. Their confirmed disjoint transition counts
+were 60–65. A stationary two-tone control with a 6.1 Hz differential
+envelope scored 65–69 despite sending both tones simultaneously. A legal
+native waveform with 256 identical physical DATA labels acquired timing
+and reconstructed 256 of 256 raw labels, with only one confirmed disjoint
+transition. This last control checks physical observability directly. It
+does not assert an integrity-verified source payload. A constant-tone
+excerpt gives identical local observations to a matching steady nuisance
+until further distinctive symbols arrive.
+
+An ideal orthogonal binary FSK calculation illustrates the sensitivity
+needed for an absence threshold. In stationary AWGN with equal tone
+energies and independent observations, noncoherent error over the full
+aperture is `0.5 exp(−Es/(2N0))`. Full-aperture error of `0.125` gives error
+`0.25` in each equal-energy half. The two decisions agree with probability
+`0.625`, so the expected signed gain score against a chance predictor is
+`0.5625`. Even this idealized near-boundary score sits below the measured
+nuisance upper endpoints. The calculation uses rectangular orthogonal
+observations and applies to the benchmark, with physical Fast apertures,
+noise, timing and diffuse fading requiring their own relation between the
+full decision and its held score.
+
+A second split prediction kept the full 32 ms Hann aperture on separate
+even and odd PCM samples. The two lattices gave 253–256 agreements out of
+256 for native DATA under nominal and 1.2× spread and added noise erosion.
+Power-matched 4 kHz filtered Gaussian noise also gave 256 agreements, with
+near-unit cross-lattice coherence and balanced decisions. White noise gave
+at most 139 agreements. The physical receive filter can correlate the two
+lattices even though they share no sample indices. Separate sub-apertures
+in time distinguished these particular noise controls. Those results
+do not establish a minimum prediction score for every lockable signal.
+
+The full native coherent receiver also ran a diagnostic with the same
+acoustic 16-QAM, 1,000-baud waveform and noise seed at two noise levels.
+Six seconds supplied 16 disjoint full-family receipts. The upper endpoint
+was 0.614522 with in-band noise 13 dB below signal and 0.614523 with noise
+7 dB above signal. The existing power-aware receiver completed only the
+first case. A separate FM continuation fixture logged 46 verified native
+pilots after a candidate terminal and withheld completion. The coherent
+criterion distinguishes its existing strong mean threshold of 0.64 from
+the deterministic all-negative family threshold of 0.30 and the independent
+positive-fragment checks. A trial replacement using the held upper score and
+native positive line veto falsely completed while a genuine SSB transmission
+restarted and while a different-nonce acoustic QAM waveform continued. The
+operating coherent receiver retains its existing safeguards.
+
+A nonce-independent SSB diagnostic paired Fourier coefficients one baud
+apart across the two excess-band edges in 68 disjoint source blocks. The
+restarted and different-nonce continuations gave normalized coherence of
+0.712 and 0.710. Equal-RMS white noise gave 0.040. Independently scrambling
+the coefficient phases while preserving their exact powers gave 0.031 and
+0.021. Two steady tones on opposite edges also give coherence near one,
+and loss of one edge can remove the observable. With a 2,440 Hz low-pass
+and 28 dB nominal in-band SNR the native SSB receiver recovered both
+2,048-bit intervals exactly while the edge coherence only reached 0.063.
+The timing feature can support a positive veto when its spectral support
+is verified.
+[Harris et al., band-edge timing recovery](https://s3.amazonaws.com/embeddedrelated/user/6420/wpmc_2012_be_synch_camera_ready_40098.pdf).
+
+A full-band follow-up fit timing, phase, gain and noise on two seconds of
+matched-filter input and evaluated a fixed 4-QAM likelihood on the following
+2.75 seconds. Its competitors were a Gaussian model and a complex linear
+line predictor. Mean log-score gains for restart, foreign nonce and the
+exact edge-cut waveform were 6.81, 8.10 and 1.56 nats per symbol. Matched
+white noise and a matched-spectrum phase-scrambled control gave −0.10 and
+−0.09. A quarter-baud tone showed almost zero nearest-point error, yet the
+line model predicted it better than 4-QAM. A half-symbol step between the fit
+and held segment yielded a strongly negative score despite each side being
+separately lockable. A frozen model can miss a real change of timing.
+
+Refitting on adjacent 250, 500 and 1,000 ms windows handled the artificial
+step, including held support separated from fit support and two fixed phase
+calendars. It still missed physically lockable cable 64-QAM with echoes.
+The native decision-feedback receiver recovered 112 exact 2,048-bit
+intervals with two or three 0.75-amplitude echoes, spaced one millisecond
+apart. All 81 held scalar-likelihood comparisons within a six-second DATA
+cut were negative in both cases. The three-echo DATA's largest score over
+all grids was −0.230 nats per symbol. Two of eight independent
+spectrum-matched noise controls scored higher (−0.211 and −0.179).
+The scalar observation needs a jointly fitted and independently held
+equalizer before it can cover this geometry.
+As a positive reference, the exact three echo coefficients and delays
+restored a separately held likelihood score from −0.415 to +1.409 nats
+per symbol using a causal inverse, matching the clean waveform. That
+reference required the true channel and supplied no blind acquisition result.
+[Tong et al., blind channel identification](https://people.ece.cornell.edu/ltong/papers/TongXuKailath94IT.pdf).
+
+A bounded blind initialization tried a 24-tap minimum-phase spectral factor
+over ten fractional timing phases and fixed or fitted carrier drift. It
+fit on a 1.25-second prefix, left a 125 ms raw-input gap, and excluded a
+further 96 symbols after resetting the inverse. The same frozen inverse
+was applied to the Gaussian reference. The held 64-QAM score was +0.019
+nats per symbol for the three-echo channel and +0.019 with added 0.001 PCM
+RMS white noise. It was +1.804 with the true channel in the same assay.
+Eight equal-spectrum and equal-power scrambled controls scored −0.314 or
+lower. The unregularized factor produced no stable inverse. Fit and
+held work took about 32 and 7 ms respectively. Filtering, fitting and
+scoring together took 71 ms for 5.461 seconds of PCM on the Ryzen 5 PRO
+5650U. This establishes a limited positive witness for the tested static
+channel and no negative decision rule for other channel phases or fading.
+[Slock, blind spectral factorization](https://www.eurecom.fr/publication/558/download/cm-slocdi-970101d.pdf).
+
+A separate phase control paired the two-tap channels `[1, 0.75]` and
+`[0.75, 1]` with one millisecond between taps. Their response magnitudes
+are identical. The native 64-QAM receiver recovered all 229,376 bits through
+each. The blind minimum-phase fit scored +0.363 nats per held symbol on the
+first channel and −0.371 on the reflected channel. A bounded family added
+one causal and one backward stable inverse using the largest nonzero
+autocovariance lag among the first 24. The prefix selected the matching
+phase in both cases, with held scores +1.501 and +1.509. True-channel
+references reached +1.839 and +1.818. Eight spectrum- and power-matched
+controls scored −0.505 or lower. The independent fits and holds used a
+125 ms raw-input gap and separate resets, with bounded inverse support.
+Including all six diagnostic candidates took 77–82 ms for 5.461 seconds of
+PCM. This confirms observability under the tested two-tap family. Additional
+roots or changing paths require covered hypotheses before a numerical miss
+can establish absence.
+[MIT minimum-phase and all-pass notes](https://ocw.mit.edu/courses/6-341-discrete-time-signal-processing-fall-2005/aa0fbb84ec39521a7a44e481c7ce0d7c_lec03.pdf).
+
+The existing cable receiver is a positive reference for that adapter. It
+fits 21 half-symbol-spaced feedforward taps and 24 feedback taps using known
+training, then checks marker labels excluded from the fit against the
+expected symbol minus the feedback prediction. The check prevents a
+feedback filter from creating successful decisions out of silence. Raw
+matched-filter support can still overlap the labelled fit. The blind
+version needs an equivalent check without a known marker, explicit raw
+sample separation, and a covered channel, timing and carrier fit. Falling
+into an incorrect blind equalizer solution is not evidence of absence.
+The operating solve already uses about 400,000 complex normal-equation
+terms for one labelled fit, so its cost cannot be inferred from the
+scalar-grid measurement.
+[Ding et al., incorrect blind equalizer minima](https://people.ece.cornell.edu/johnson/pubLinxEE/IEEE-TC-9-1991).
+
+Stationary OFDM on the 32,768-sample FFT uses a 49,183-sample raw held
+aperture including its filter and interpolation support. The 32,768-sample
+step gives four disjoint complete apertures wholly inside the first six
+seconds after the terminal. In a private native diagnostic the ambient
+Gaussian tail gave 114–141 correct held signs out of 256, with nearly zero
+normalized prediction improvement. Its old gain gate skipped all of those
+verification tests. A strong in-band tone produced seven raw-power vetoes
+and zero verified locks. Exact-zero input yielded no usable channel fit and
+hence no existing held score. Resumed native DATA at both 32,768 and 4,096
+samples per FFT gave all 256 signs correctly and about 0.500 normalized
+prediction improvement in the first verified block. An OFDM statistical
+adapter needs a prediction and an observation-validity rule that also cover
+the zero-fit case. A longer tail provides more fresh apertures once that
+evidence is defined.
+
+In a separate stationary 4,096-sample 4-QAM control, the receiver verified
+zero addressed blocks from an independently decodable different-nonce
+continuation. A blind held-power check normalized with the previously
+verified channel, fit the scale on alternate bins, and used 576 other bins
+for scoring. All 18 aligned foreign DATA apertures had normalized error
+of 0.005–0.007 versus 0.74–0.97 for the matched Gaussian ambient control.
+A strong tone had about 7% occupied-bin support. Moving the same valid
+continuation by half an OFDM symbol gave errors of 0.64–1.00 on the old
+lattice, overlapping ambient. The aligned test supplies a positive
+presence witness. An absence certificate requires coverage of timing and
+channel alternatives that could still lock.
+The native overlap inverse and decision-directed channel fit supply a
+starting point. In the existing fit, the held tile's tentative labels
+come from that same tile, and the channel starts from addressed training.
+That residual cannot serve as independently held blind lock evidence
+without a separate prediction model.
+
+The native 32-group FSK diagnostic counted eight disjoint held apertures per
+2.816-second marker. Forty apertures across five markers placed the largest
+ambient per-lane upper endpoints at 0.859 and 0.784 in the nominal and 1.2×
+Aurora Worst draws, with adaptive calibration on separate samples. Three
+markers left an upper endpoint of 1.000. A genuine isolated lane verified
+40 of 40 decisions, yet pooling across lanes reduced the largest upper
+endpoint to 0.565 and 0.557. A bank-wide absence decision must therefore
+preserve the strongest plausible lane. The existing seven-second tail
+contains only two complete marker opportunities. The operating bank receiver
+retains its current completion safeguards.
 
 ## Fast transmitted preamble and spectrum
 

@@ -3,6 +3,7 @@
 #include "datapump/fast/modem.hpp"
 #include <array>
 #include <cstdint>
+#include <stop_token>
 
 namespace datapump::fast::detail {
 
@@ -15,6 +16,7 @@ WireNonce new_waveform_nonce();
 std::array<std::uint8_t,waveform_nonce_bits> encode_waveform_nonce(const WireNonce&);
 void encode_waveform_nonce(const WireNonce&,std::span<std::uint8_t> output);
 std::optional<WireNonce> decode_waveform_nonce(std::span<const float>);
+std::optional<WireNonce> decode_parallel_fsk_nonce(std::span<const float>,std::stop_token);
 
 // Every backend supplies its fixed physical block and label ordinals. A read
 // is repeatable for receiver scoring and can never advance another address.

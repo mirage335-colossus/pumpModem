@@ -37,7 +37,7 @@ Receiver::Receiver(Profile p,IntervalSink sink,ChannelAssumptions a,SymbolObserv
                    std::stop_token stop,std::optional<NativeReceiverInput> native,ReceiverInputModel model,
                    WaveformSettings waveform) {
     const auto rate=validate_input_format(p,a,native,stop,model);
-    if(parallel::matches(p))
+    if(parallel::uses_bank(p))
         parallel_=std::make_unique<parallel::Receiver>(p,std::move(sink),std::move(observer),a,std::move(waveform),stop);
     else active_=std::make_unique<active::AcousticReceiver>(p,rate,native.has_value(),a,std::move(sink),
             std::move(observer),std::move(raw),stop,std::move(waveform));
@@ -95,6 +95,7 @@ QuietProgress Receiver::quiet_progress() const {
 
 std::uint64_t end_silence_samples(const Profile& p) {
     validate(p);
+    if(parallel::matches_single(p))return std::uint64_t(p.sample_rate)*parallel::single_quiet_source_seconds;
     // A standalone WAV or simulated channel supplies actual post-marker
     // observations. The extra second covers path, clock and block support.
     return std::uint64_t(p.sample_rate)*(detail::physical_quiet_seconds+1);

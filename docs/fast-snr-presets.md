@@ -88,9 +88,33 @@ common floor of 22 dB in the 17.5 kHz reference band. The sustained
 capacity is about 36.2 source bits/s in AMATEUR zeros and 22.0 bits/s
 with encryption, with 125 Hz spacing within each pair and 15.625
 symbols/s per group. It requires native 48 kHz capture.
-**Force Disable** excludes the bank and uses an admitted
-single-group waveform where available.
+An explicit choice of the 125 Hz binary constellation retains that tone
+spacing and symbol rate under **Force Disable**. The policy resolves one
+group with a 4 kHz center and its own fixed timing schedule. Both geometries
+use the same 22 dB Expected SNR floor. Returning to **Auto** restores the
+parallel waveform where admitted.
 [Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
+At the Short acoustic default, **HF Common** selects compact tracked
+4-QAM at 125 symbols/s centered at 1,500 Hz. This route takes precedence
+when the declared spread plus a 20% selection reserve reaches beyond
+the original Short moving-OFDM envelope and the validated narrow mode
+fits. The compact receiver admits up to 2.4 ms and 1.2 Hz after the
+user's margin. The 22 dB Expected SNR is still specified in 17.5 kHz.
+
+Short **EME Focused** uses the parallel bank at the same Expected SNR.
+The moving broadband Short QAM receiver fits 7.5 ms of signal delay.
+The independently measured 20 ms room echo-energy contour, plus the
+declared spread, gives a larger receiver-design reference for this
+waveform. The alternative only applies near the EME setting where
+the moving Short QAM candidate would otherwise apply and the bank
+admits the declaration. The effective region covers 5–7.2 Hz of
+Doppler and up to 2 ms of declared delay after margin. The room
+contour describes measured energy and the fitting limitation of
+this receiver.
+The explicit 768-sample QAM geometry remains available by selecting
+4-QAM after Auto selects the bank, or with `--ofdm-fft 768` on the CLI.
+[HF Common and EME Focused measurements](validation.md#fast-eme-focused-and-hf-common-acoustic-loopback).
+
 For the CLI, request these Auto geometries with `--profile acoustic
 --expected-snr 25` or `--profile acoustic-short --expected-snr 22`. A bare
 profile option selects the CLI's manual reference geometry.
@@ -332,7 +356,8 @@ Auto checks the other applicable receivers. Live selective AM remains unsupporte
 
 The current catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both run at 31.25 symbols/s. The four-tone
-mode uses 31.25 Hz spacing and two-tone uses 62.5 Hz. The former radio and wire
+mode uses 31.25 Hz spacing and two-tone uses 62.5 Hz. The acoustic catalog
+also offers `2-125spacing_15.625rate-FSK`. The former radio and wire
 OFF-aperture projection included multipath trim, clock error, both converter
 supports, ramps and rounding. It compared the wanted-tone lower
 bound `R` with the strongest individual competing-tone upper bound `C`, never

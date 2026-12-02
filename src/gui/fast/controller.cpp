@@ -90,6 +90,7 @@ struct Controller::Impl {
     std::map<fast::Channel,AudioDraft> profile_audio;
     std::map<std::tuple<fast::Channel,double,fast::OfdmPolicy>,fast::SnrPreset> resolved_presets;
     std::optional<fast::Channel> selected_channel;
+    std::optional<fast::Profile> manual_ofdm_profile;
     fast::Snapshot snapshot;
     std::string status_message="Choose matching settings at both ends.";
     std::string last_loopback_status;
@@ -247,12 +248,42 @@ struct Controller::Impl {
         return settings.profile.channel==fast::Channel::acoustic_short&&settings.expected_snr_db&&
             *settings.expected_snr_db<fsk_reference_floor(settings.profile.channel);
     }
+    fast::Profile fsk_constellation_profile(std::string_view id,std::optional<double> expected,
+                                            fast::OfdmPolicy policy) const {
+        const auto channel=settings.profile.channel;
+        auto candidate=fast::profile(channel);
+        const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
+        if(id==fast::fsk::parallel::constellation_id&&policy==fast::OfdmPolicy::automatic&&
+           expected.value_or(fast::default_expected_snr(channel))>=fast::fsk::parallel::minimum_snr_db) {
+            auto bank=candidate;
+            fast::apply_fsk_mode(bank,fast::fsk::parallel::mode_id);
+            try {
+                fast::validate_receiver_assumptions(bank,assumptions);
+                if(expected)fast::validate_fast_expected_snr(bank,*expected,assumptions);
+                return bank;
+            } catch(const Error&) {
+                // The selected FSK alphabet can still use a single carrier.
+            }
+        }
+        fast::apply_fsk_mode(candidate,id);
+        return candidate;
+    }
     fast::Profile base_qam_profile() const {
         const auto channel=settings.profile.channel;
         auto candidate=fast::profile(channel);
         if(candidate.acoustic_ofdm&&ofdm_policy()==fast::OfdmPolicy::disabled)
             candidate=fast::resolve_snr_preset(channel,
                 settings.expected_snr_db.value_or(fast::default_expected_snr(channel)),ofdm_policy()).profile;
+        return candidate;
+    }
+    fast::Profile manual_qam_profile(const fast::Profile& requested,fast::OfdmPolicy policy) {
+        if(!requested.acoustic_ofdm||policy==fast::OfdmPolicy::automatic)return requested;
+        const auto channel=requested.channel;
+        auto candidate=channel==fast::Channel::wire||channel==fast::Channel::fm?fast::profile(channel):
+            resolved_preset(channel,settings.expected_snr_db.value_or(fast::default_expected_snr(channel)),policy).profile;
+        if(candidate.modulation!=fast::ModulationFamily::qam)
+            throw Error("The selected QAM constellation has no admitted single-carrier waveform for these settings");
+        candidate.constellation=requested.constellation;
         return candidate;
     }
     void sync_coding_options() {
@@ -298,26 +329,21 @@ struct Controller::Impl {
         const auto channel=settings.profile.channel;
         const std::string_view snr_action=short_fsk_clears_expected_snr()?" · Switch to Manual SNR":"";
         for(const auto& mode:fast::fsk_modes(channel)) {
-            const auto tones=std::to_string(mode.tones);
-            const auto spacing=number(mode.spacing_hz,2);
-            auto label=tones+"-FSK";
-            const bool parallel=mode.id==fast::fsk::parallel::mode_id;
-            label+=parallel?" · 32 parallel groups":snr_action;
-            label+=" · "+spacing+" Hz spacing · "+number(mode.symbol_rate,parallel?3:2)+" symbols/s";
+            const bool wide=mode.id==fast::fsk::parallel::constellation_id;
+            auto label=std::to_string(mode.tones)+"-FSK · "+number(mode.spacing_hz,2)+
+                " Hz spacing · "+number(mode.symbol_rate,wide?3:2)+" symbols/s";
+            if(!wide)label+=snr_action;
             bool enabled=true;
-            const auto parallel_floor=fast::fsk::parallel::minimum_snr_db;
-            if(parallel&&ofdm_policy()==fast::OfdmPolicy::disabled) {
+            const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
+            try {
+                // Enable the alphabet independently of the current OFDM policy.
+                const auto candidate=fsk_constellation_profile(mode.id,settings.expected_snr_db,fast::OfdmPolicy::automatic);
+                fast::validate_receiver_assumptions(candidate,assumptions);
+                if(wide&&settings.expected_snr_db)
+                    fast::validate_fast_expected_snr(candidate,*settings.expected_snr_db,assumptions);
+            } catch(const Error&) {
                 enabled=false;
-                label+=" · OFDM disabled";
-            } else if(parallel&&settings.expected_snr_db&&*settings.expected_snr_db<parallel_floor) {
-                enabled=false;
-                label+=" · requires "+number(parallel_floor,0)+" dB Expected SNR";
-            }
-            if(settings.receiver_assumptions) {
-                auto candidate=fast::profile(channel);
-                fast::apply_fsk_mode(candidate,mode.id);
-                try {fast::validate_receiver_assumptions(candidate,*settings.receiver_assumptions);}
-                catch(const Error&) {enabled=false;label+=" · Unsupported channel settings";}
+                label+=" · Unsupported channel settings";
             }
             f(F::fast_constellation).options.push_back({std::string(mode.id),std::move(label),enabled});
         }
@@ -328,7 +354,8 @@ struct Controller::Impl {
         if(settings.profile.modulation==fast::ModulationFamily::fsk) {
             const auto modes=fast::fsk_modes(settings.profile.channel);
             const auto mode=std::find_if(modes.begin(),modes.end(),[&](const auto& candidate) {
-                return candidate.tones==settings.profile.fsk_tones&&candidate.spacing_hz==settings.profile.fsk_spacing_hz;
+                return candidate.tones==settings.profile.fsk_tones&&candidate.spacing_hz==settings.profile.fsk_spacing_hz&&
+                    candidate.symbol_rate==settings.profile.symbol_rate;
             });
             f(F::fast_constellation).selected=mode==modes.end()?std::string{}:std::string(mode->id);
         } else f(F::fast_constellation).selected=std::to_string(settings.profile.constellation);
@@ -439,6 +466,7 @@ struct Controller::Impl {
     }
     void set_profile(fast::Channel channel) {
         remember_audio();
+        manual_ofdm_profile.reset();
         if(selected_channel) {
             auto& saved=declarations[*selected_channel];
             for(std::size_t i=0;i<declaration_choices.size();++i)
@@ -805,6 +833,9 @@ struct Controller::Impl {
             declaration_error=preset_error;
             if(declaration_error.empty()) {
                 try {
+                    if(ofdm_policy()==fast::OfdmPolicy::disabled&&
+                       (settings.profile.acoustic_ofdm||fast::fsk::parallel::matches(settings.profile)))
+                        throw Error("The selected constellation has no admitted single-carrier waveform for these settings");
                     if(settings.expected_snr_db)
                         fast::validate_fast_expected_snr(settings.profile,*settings.expected_snr_db,*settings.receiver_assumptions);
                     fast::validate_receiver_assumptions(settings.profile,*settings.receiver_assumptions);
@@ -836,12 +867,20 @@ struct Controller::Impl {
     }
     void declaration_changed(bool ownership_changed=false) {
         read_declaration();
-        if(settings.receiver_assumptions&&settings.expected_snr_db) {
+        if(settings.receiver_assumptions) {
             try {
+                auto candidate=settings.profile;
                 if(f(F::fast_expected_snr).selected!="manual") {
-                    commit_profile(automatic_profile(),settings.expected_snr_db);
-                    sync_profile_fields();sync_rate_options();
-                } else commit_profile(settings.profile,settings.expected_snr_db);
+                    candidate=automatic_profile();
+                } else if(manual_ofdm_profile) {
+                    candidate=manual_qam_profile(*manual_ofdm_profile,ofdm_policy());
+                } else if(candidate.modulation==fast::ModulationFamily::fsk) {
+                    candidate=fsk_constellation_profile(f(F::fast_constellation).selected,
+                        settings.expected_snr_db,ofdm_policy());
+                }
+                commit_profile(std::move(candidate),settings.expected_snr_db);
+                if(ofdm_policy()==fast::OfdmPolicy::automatic)manual_ofdm_profile.reset();
+                sync_profile_fields();sync_rate_options();
             } catch(const std::exception& error) {
                 preset_error=error.what();
             }
@@ -1462,11 +1501,12 @@ void Controller::select(F field,std::string id) {
         }
         if(field==F::fast_line_code||field==F::fast_differential||field==F::fast_timing_marker||
            field==F::fast_frame_marker||field==F::fast_terminator_marker||field==F::fast_preamble_marker) {
-            auto candidate=p.settings.profile;
+            auto candidate=p.manual_qam_profile(p.settings.profile,p.ofdm_policy());
             auto previous=std::exchange(p.f(field).selected,std::move(id));
             try {p.commit_profile(std::move(candidate),p.settings.expected_snr_db);}
             catch(...) {p.f(field).selected=std::move(previous);throw;}
-            p.make_manual();p.sync_profile_fields();p.settings_changed();++p.revision;p.refresh();return;
+            p.make_manual();p.sync_profile_fields();p.revalidate_channel_settings();
+            p.settings_changed();++p.revision;p.refresh();return;
         }
         if(field==F::fast_profile) {
             if(id==p.f(field).selected)return;
@@ -1475,6 +1515,7 @@ void Controller::select(F field,std::string id) {
         else if(field==F::fast_expected_snr) {
             if(id=="manual") {p.settings.expected_snr_db.reset();p.make_manual();}
             else {
+                p.manual_ofdm_profile.reset();
                 const auto expected=std::stod(id);
                 p.settings.expected_snr_db=expected;
                 p.f(F::fast_symbol_rate).selected="auto";
@@ -1492,20 +1533,28 @@ void Controller::select(F field,std::string id) {
             if(id==p.f(field).selected)return;
             const auto policy=id=="disabled"?fast::OfdmPolicy::disabled:fast::OfdmPolicy::automatic;
             const bool preset=p.f(F::fast_expected_snr).selected!="manual";
-            const bool multicarrier=p.settings.profile.acoustic_ofdm||fast::fsk::parallel::matches(p.settings.profile);
-            if(!preset&&(!multicarrier||policy!=fast::OfdmPolicy::disabled)) {
-                p.f(field).selected=std::move(id);
-                p.sync_snr_options();
-                ++p.revision;p.refresh();return;
-            }
+            const auto previous=p.settings.profile;
             const auto channel=p.settings.profile.channel;
             const auto expected=p.settings.expected_snr_db;
-            const bool manual_single_carrier=!preset&&policy==fast::OfdmPolicy::disabled&&
-                (channel==fast::Channel::wire||channel==fast::Channel::fm);
-            const auto candidate=manual_single_carrier?fast::profile(channel):
-                p.resolved_preset(channel,expected.value_or(fast::default_expected_snr(channel)),policy).profile;
-            p.commit_profile(candidate,expected);
-            p.preset_error.clear();
+            if(!preset&&previous.acoustic_ofdm&&policy==fast::OfdmPolicy::disabled&&!p.manual_ofdm_profile)
+                p.manual_ofdm_profile=previous;
+            if(preset) {
+                p.commit_profile(p.resolved_preset(channel,*expected,policy).profile,expected);
+                p.preset_error.clear();
+            } else {
+                // The policy is a request even when the current manual
+                // waveform cannot realize it. Keep a reversible draft.
+                try {
+                    auto candidate=p.manual_ofdm_profile?p.manual_qam_profile(*p.manual_ofdm_profile,policy):
+                        previous.modulation==fast::ModulationFamily::fsk?
+                            p.fsk_constellation_profile(p.f(F::fast_constellation).selected,expected,policy):previous;
+                    p.commit_profile(std::move(candidate),expected);
+                    p.preset_error.clear();
+                    if(policy==fast::OfdmPolicy::automatic)p.manual_ofdm_profile.reset();
+                } catch(const Error& error) {
+                    p.preset_error=error.what();
+                }
+            }
             p.f(field).selected=id;
             p.f(F::fast_symbol_rate).selected=preset?"auto":fast::symbol_rate_option_id(p.settings.profile);
             p.sync_snr_options();p.sync_rate_options();
@@ -1527,37 +1576,51 @@ void Controller::select(F field,std::string id) {
             auto candidate=p.settings.profile;
             auto expected_snr=p.settings.expected_snr_db;
             if(fsk_mode!=modes.end()) {
-                candidate=fast::profile(candidate.channel);
-                fast::apply_fsk_mode(candidate,id);
+                candidate=p.fsk_constellation_profile(id,expected_snr,p.ofdm_policy());
                 // The Short acoustic option explicitly offers to switch to
                 // Manual SNR when the retained assumption is below the FSK
                 // floor. Commit the drop only after validating the waveform.
-                if(!fast::fsk::parallel::matches(candidate)&&p.short_fsk_clears_expected_snr()) {
+                if(id!=fast::fsk::parallel::constellation_id&&p.short_fsk_clears_expected_snr()) {
                     cleared_fsk_snr=expected_snr;
                     expected_snr.reset();
                 }
             }
             else {
                 if(candidate.modulation==fast::ModulationFamily::fsk) {
+                    const bool parallel=fast::fsk::parallel::matches(candidate);
                     candidate=p.base_qam_profile();
                     if((id=="4"||id=="16")&&p.settings.receiver_assumptions) {
-                        if(auto spread=fast::spread_qam_profile(candidate.channel,*p.settings.receiver_assumptions,
-                            id=="4"?4U:16U))candidate=std::move(*spread);
+                        const auto& assumptions=*p.settings.receiver_assumptions;
+                        auto spread=parallel&&id=="4"&&expected_snr&&p.ofdm_policy()==fast::OfdmPolicy::automatic?
+                            fast::spread_acoustic_ofdm_profile(candidate.channel,*expected_snr,assumptions):
+                            std::optional<fast::Profile>{};
+                        if(!spread)spread=fast::spread_qam_profile(candidate.channel,assumptions,id=="4"?4U:16U);
+                        if(spread)candidate=std::move(*spread);
                     }
                 }
                 candidate.modulation=fast::ModulationFamily::qam;
                 candidate.constellation=static_cast<unsigned>(std::stoul(id));
+                candidate=p.manual_qam_profile(candidate,p.ofdm_policy());
             }
             p.commit_profile(std::move(candidate),expected_snr);
+            if(fsk_mode!=modes.end())p.manual_ofdm_profile.reset();
+            else if(p.manual_ofdm_profile)
+                p.manual_ofdm_profile->constellation=p.settings.profile.constellation;
             p.settings.expected_snr_db=expected_snr;p.make_manual();p.sync_rate_options();
         }
         else if(field==F::fast_coding) {
-            auto candidate=p.settings.profile;candidate.code_rate=coding_rate(id);
-            p.commit_profile(std::move(candidate),p.settings.expected_snr_db);p.make_manual();p.sync_rate_options();
+            auto candidate=p.manual_qam_profile(p.settings.profile,p.ofdm_policy());
+            candidate.code_rate=coding_rate(id);
+            p.commit_profile(std::move(candidate),p.settings.expected_snr_db);
+            if(p.manual_ofdm_profile)p.manual_ofdm_profile->code_rate=p.settings.profile.code_rate;
+            p.make_manual();p.sync_rate_options();
         }
         else if(field==F::fast_depth) {
-            auto candidate=p.settings.profile;candidate.interleave_depth=static_cast<unsigned>(std::stoul(id));
-            p.commit_profile(std::move(candidate),p.settings.expected_snr_db);p.make_manual();p.sync_rate_options();
+            auto candidate=p.manual_qam_profile(p.settings.profile,p.ofdm_policy());
+            candidate.interleave_depth=static_cast<unsigned>(std::stoul(id));
+            p.commit_profile(std::move(candidate),p.settings.expected_snr_db);
+            if(p.manual_ofdm_profile)p.manual_ofdm_profile->interleave_depth=p.settings.profile.interleave_depth;
+            p.make_manual();p.sync_rate_options();
         }
         else if(field==F::fast_mono) {
             p.settings.channel_mode=id=="left"?audio::ChannelMode::left_mono:id=="right"?audio::ChannelMode::right_mono:audio::ChannelMode::stereo;

@@ -12,6 +12,7 @@ namespace datapump::fast::detail {
 inline std::uint32_t cable_capture_preroll(std::uint32_t rate) noexcept {
     return static_cast<std::uint32_t>((static_cast<std::uint64_t>(rate)+3)/4);
 }
+std::uint64_t cable_completion_grace_samples(const Profile&) noexcept;
 
 struct CableOptions {
     Profile profile;
@@ -22,7 +23,7 @@ struct CableOptions {
     std::uint64_t audio_limit_samples=0;
     std::chrono::steady_clock::time_point deadline;
     std::chrono::milliseconds capture_start_timeout{5000};
-    // Zero selects two seconds, after the source's existing physical quiet.
+    // Zero selects the waveform's grace after its existing physical quiet.
     std::uint64_t completion_grace_samples=0;
 };
 struct CableProduced {

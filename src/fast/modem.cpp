@@ -276,10 +276,11 @@ std::size_t interval_symbols(const Profile& p,std::size_t index) {
 }
 std::size_t total_interval_symbols(const Profile& p,std::size_t count) {
     validate(p);
-    if(fsk::parallel::matches(p)) {
-        if(count>std::numeric_limits<std::size_t>::max()/fsk::parallel::interval_cells)
+    if(fsk::parallel::uses_bank(p)) {
+        const auto interval=fsk::parallel::Schedule(p).interval_size();
+        if(count>std::numeric_limits<std::size_t>::max()/interval)
             throw Error("Fast parallel FSK interval count overflow");
-        return count*fsk::parallel::interval_cells;
+        return count*interval;
     }
     if(p.modulation==ModulationFamily::fsk)return fsk::Schedule(p).total_interval_symbols(count);
     if(p.acoustic_ofdm)return count?acoustic_ofdm::transmission_samples(p,count)/p.ofdm_fft_size-acoustic_ofdm::preamble_symbols(p)-1:0;

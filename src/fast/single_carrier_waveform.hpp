@@ -9,7 +9,18 @@
 
 namespace datapump::fast::detail {
 
+inline bool uses_narrow_acoustic_tracking(const Profile& p) noexcept {
+    return p.channel==Channel::acoustic_short && p.capacity_mode &&
+        p.modulation==ModulationFamily::qam && !p.acoustic_ofdm &&
+        p.constellation==4 && p.sample_rate==48000 &&
+        p.carrier_hz==1500. && p.symbol_rate==125. && p.rolloff==.10 &&
+        p.code_rate==CodeRate::half && p.ldpc_frame_bits==1944 && p.interleave_depth==1 &&
+        p.frame_marker==FrameMarker::short_word && p.marker_spacing_intervals==1 &&
+        p.pilot_spacing_symbols==16;
+}
+
 inline bool uses_local_qam_tracking(const Profile& p) noexcept {
+    if(uses_narrow_acoustic_tracking(p))return true;
     const bool ssb_qam=(p.constellation==4&&p.symbol_rate>=125.&&p.symbol_rate<=250.)||
         (p.constellation==16&&p.marker_spacing_intervals==1&&(p.symbol_rate==125.||p.symbol_rate==250.));
     const bool tracked_ssb=p.channel==Channel::ssb&&p.carrier_hz==1500.&&ssb_qam;

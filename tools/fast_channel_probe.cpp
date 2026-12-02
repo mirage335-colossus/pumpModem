@@ -403,7 +403,8 @@ Options parse(int argc, char** argv) {
     if (ldpc_bits) o.profile.ldpc_frame_bits = *ldpc_bits;
     else o.profile=normalize_ssb_frame_size(o.profile);
     validate_fast_expected_snr(o.profile,snr);
-    o.profile.extended_training=o.channel.selective_slow_depth>0.||o.channel.selective_fast_depth>0.;
+    o.profile.extended_training |= o.channel.selective_slow_depth>0.||o.channel.selective_fast_depth>0.||
+        (o.assumptions&&requires_extended_training(*o.assumptions));
     if (o.max_audio_seconds < .05 || o.max_audio_seconds > 600 ||
         o.max_wall_seconds < .05 || o.max_wall_seconds > 900 ||
         !o.source_bytes || o.source_bytes > 512 * 1024)

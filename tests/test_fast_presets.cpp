@@ -530,7 +530,25 @@ int main() {try {
         validate_fast_expected_snr(qam16.profile,qam16_floor+.01);
         rejects([&]{validate_fast_expected_snr(qam16.profile,qam16_floor-.01);});
         rejects([&]{validate_fast_expected_snr(qpsk.profile,qpsk_floor-.01);});
-        require(!spread_qpsk_profile(c,common),"Acoustic QAM exceeded its exercised diffuse support");
+        const auto common_qam=spread_qpsk_profile(c,common);
+        if(c==Channel::acoustic_short) {
+            require(common_qam&&!common_qam->acoustic_ofdm&&common_qam->symbol_rate==125.&&
+                common_qam->carrier_hz==1500.&&common_qam->ldpc_frame_bits==1944,
+                "HF Common did not qualify the compact lower-band Short tracker");
+            const auto selected=resolve_snr_preset(c,22.,common).profile;
+            require(profile_id(selected)==profile_id(*common_qam),
+                "Short HF Common Auto retained the failed full-band waveform");
+            auto reserve=common;
+            reserve.delay_ms=2.4;reserve.doppler_hz=1.2;
+            validate_receiver_assumptions(selected,reserve);
+            auto over=reserve;over.delay_ms=2.401;
+            rejects([&]{validate_receiver_assumptions(selected,over);});
+            over=reserve;over.doppler_hz=1.201;
+            rejects([&]{validate_receiver_assumptions(selected,over);});
+            rejects([&]{validate_fast_expected_snr(selected,21.99);});
+        } else {
+            require(!common_qam,"Bulk acoustic QAM exceeded its exercised diffuse support");
+        }
         for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled}) {
             const auto options=expected_snr_options(c,policy);
             for(const double expected:{16.,20.,23.,26.,30.})
@@ -677,6 +695,22 @@ int main() {try {
     const auto bulk_moving=resolve_snr_preset(Channel::acoustic,25.,wider_ssb).profile;
     require(bulk_moving.acoustic_ofdm&&bulk_moving.ofdm_fft_size==768&&bulk_moving.constellation==4,
         "Bulk Auto did not select the prefix-free 4-QAM geometry for larger spread");
+    auto eme=wider_ssb;
+    eme.delay_ms=.5;eme.doppler_hz=6.;
+    const auto eme_short=resolve_snr_preset(Channel::acoustic_short,22.,eme);
+    require(eme_short.profile.modulation==ModulationFamily::fsk&&
+        eme_short.profile.symbol_rate==15.625&&eme_short.profile.fsk_spacing_hz==125.,
+        "Short EME Focused Auto did not reserve room delay");
+    auto eme_reserve=eme;
+    eme_reserve.margin=1.2;
+    require(profile_id(resolve_snr_preset(Channel::acoustic_short,22.,eme_reserve).profile)==
+            profile_id(eme_short.profile),
+        "Short EME Focused lost its parallel bank at 1.2x spread margin");
+    const auto eme_ofdm=spread_acoustic_ofdm_profile(Channel::acoustic_short,22.,eme);
+    require(eme_ofdm&&eme_ofdm->ofdm_fft_size==768&&eme_ofdm->constellation==4,
+        "The explicit Short EME Focused QAM profile disappeared");
+    require(resolve_snr_preset(Channel::acoustic,25.,eme).profile.acoustic_ofdm,
+        "A Short acoustic qualification changed the Bulk EME preset");
     for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
         const auto expected=default_expected_snr(channel);
         auto aurora=wider_ssb;
@@ -763,13 +797,14 @@ int main() {try {
     for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
         constexpr double minimum_snr=22.;
         const auto modes=fsk_modes(channel);
-        require(modes.size()==3&&modes.back().groups==32,
-            "An acoustic catalog lost the 32-group FSK bank");
-        const auto& bank_mode=modes.back();
+        require(modes.size()==3&&modes.back().groups==1&&
+            modes.back().id=="2-125spacing_15.625rate-FSK",
+            "The acoustic catalog did not expose the 125 Hz constellation independently of grouping");
+        constexpr std::string_view bank_mode="2-125spacing_15.625rate-32bank-FSK";
         auto bank=capacity_profile(channel);
-        apply_fsk_mode(bank,bank_mode.id);
+        apply_fsk_mode(bank,bank_mode);
         validate(bank);
-        require(bank.symbol_rate==15.625&&bank.fsk_spacing_hz==125.&&bank.carrier_hz==7250.&&
+        require(bank.fsk_groups==32&&bank.symbol_rate==15.625&&bank.fsk_spacing_hz==125.&&bank.carrier_hz==7250.&&
             bank.ldpc_frame_bits==1944&&bank.code_rate==CodeRate::half&&bank.interleave_depth==1&&
             modulation_bits_per_symbol(bank)==1&&gross_bitrate(bank)==500.&&
             occupied_lower_hz(bank)==1875.&&occupied_upper_hz(bank)==12656.25&&
@@ -779,7 +814,7 @@ int main() {try {
         apply_fsk_mode(bank,fsk_modes().back().id);
         require(bank.carrier_hz==4000.&&profile_id(bank)!=bank_identity,
             "Switching back to single-group FSK retained parallel geometry or identity");
-        apply_fsk_mode(bank,bank_mode.id);
+        apply_fsk_mode(bank,bank_mode);
         validate_fast_expected_snr(bank,minimum_snr);
         rejects([&]{validate_fast_expected_snr(bank,minimum_snr-.01);});
         const auto bank_cn0=minimum_snr+10.*std::log10(17500.);
@@ -789,7 +824,7 @@ int main() {try {
         rejects([&]{validate(bank);});
     }
     for(const auto channel:{Channel::wire,Channel::ssb,Channel::fm}) {
-        require(fsk_modes(channel).size()==fsk_modes().size(),"A non-acoustic catalog offered the parallel bank");
+        require(fsk_modes(channel).size()==fsk_modes().size(),"A non-acoustic catalog offered the acoustic 125 Hz constellation");
         auto bank=capacity_profile(channel);
         const auto bank_id=fsk_modes(Channel::acoustic_short).back().id;
         rejects([&]{apply_fsk_mode(bank,bank_id);});

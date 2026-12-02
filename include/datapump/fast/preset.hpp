@@ -48,6 +48,8 @@ SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,Policy polic
 // Signal level is validated separately when it is known.
 std::optional<Profile> spread_qam_profile(Channel,const ChannelAssumptions&,unsigned constellation);
 std::optional<Profile> spread_qpsk_profile(Channel,const ChannelAssumptions&);
+// Explicit coherent waveform selection without the acoustic Auto fallback.
+std::optional<Profile> spread_acoustic_ofdm_profile(Channel,double,const ChannelAssumptions&);
 // An explicit wire edit outside the supported short SSB geometries selects the
 // ordinary capacity frame. Matching edits retain the current frame size.
 Profile normalize_ssb_frame_size(Profile profile) noexcept;
