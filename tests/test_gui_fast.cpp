@@ -1222,6 +1222,95 @@ void expected_profile_controls() {
         }),"Cable Expected retained an acoustic bandwidth allowance in the display");
     controller.close();
 }
+
+void generous_fsk_controls() {
+    using F=ui::Field;using C=ui::Command;
+    fast_ui::Controller controller([] {return false;});
+    const auto& expected=controller.field(F::fast_expected_snr);
+    const auto& ofdm=controller.field(F::fast_ofdm);
+    const auto& detail=controller.field(F::fast_detail).text;
+    const auto& constellation=controller.field(F::fast_constellation);
+    const auto expected_admission=[&](std::string_view id,bool admitted) {
+        return std::ranges::any_of(expected.options,[&](const ui::Option& option) {
+            return option.id==id&&option.enabled==admitted;
+        });
+    };
+    const auto single_group=[&] {
+        return constellation.selected=="4-31.25spacing_31.25rate-FSK"&&
+            detail.find(" · 4-FSK · 31.25 Hz tone spacing · 31.2500 symbols/s")!=std::string::npos&&
+            controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen);
+    };
+
+    controller.edit(F::fast_text,"Lower Expected fallback");
+    controller.select(F::fast_expected_snr,"generous:10");
+    const auto clean_short_detail=detail;
+    check(expected.selected=="generous:10"&&detail.find(" · OFDM · 4-QAM · ")!=std::string::npos,
+        "Short's clean 10 dB profile lost its admitted OFDM waveform");
+    controller.select(F::fast_sim_spread,"ft8-disturbed");
+    check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&ofdm.selected=="auto"&&
+        single_group()&&controller.field(F::fast_airtime).text.starts_with("Transmit ≈ "),
+        "Short at 10 dB and HF Common spread did not present single-group FSK and its airtime");
+    check(expected_admission("generous:0",false),
+        "Short at HF Common spread admitted the weaker 0 dB FSK declaration");
+    controller.select(F::fast_ofdm,"disabled");
+    check(ofdm.selected=="disabled"&&single_group(),
+        "Force Disable lost the admitted Short single-group FSK waveform");
+    controller.select(F::fast_ofdm,"auto");
+    check(ofdm.selected=="auto"&&single_group(),
+        "Returning to OFDM Auto lost the admitted Short single-group FSK waveform");
+    controller.select(F::fast_sim_spread,"acoustic-worst");
+    check(expected.selected=="generous:10"&&expected_admission("generous:10",false)&&
+        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
+        "Short 10 dB bypassed the spread limits for FSK fallback");
+    controller.select(F::fast_sim_spread,"ft8-disturbed");
+    check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&single_group(),
+        "Returning to HF Common did not restore Short FSK");
+    controller.select(F::fast_sim_spread,"none");
+    check(expected.selected=="generous:10"&&detail==clean_short_detail&&
+        controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
+        "Clearing spread did not return Short to its admitted OFDM waveform");
+
+    controller.select(F::fast_profile,"ssb");
+    controller.select(F::fast_sim_spread,"none");
+    const auto tested_detail=detail;
+    check_auto_snr(expected,"20","2.4");
+    check(expected_admission("generous:10",true)&&expected_admission("generous:0",false),
+        "SSB did not expose the lower usable FSK choice and reject a weaker one");
+    controller.select(F::fast_expected_snr,"generous:10");
+    check(expected.selected=="generous:10"&&ofdm.selected=="auto"&&single_group()&&
+        controller.field(F::fast_airtime).text.starts_with("Transmit ≈ "),
+        "SSB Auto did not present the admitted lower Expected FSK waveform and its airtime");
+    controller.select(F::fast_ofdm,"disabled");
+    check(ofdm.selected=="disabled"&&single_group(),
+        "Force Disable did not preserve the SSB single-group FSK fallback");
+    controller.select(F::fast_ofdm,"auto");
+    check(ofdm.selected=="auto"&&single_group(),
+        "Returning to OFDM Auto lost the admitted SSB fallback");
+    controller.select(F::fast_sim_spread,"aurora-best");
+    check(expected.selected=="generous:10"&&expected_admission("generous:10",false)&&
+        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
+        "A lower Expected FSK waveform bypassed the stronger radio spread requirements");
+    controller.select(F::fast_sim_spread,"none");
+    check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&single_group(),
+        "Returning to a supported spread did not restore lower Expected FSK");
+    controller.select(F::fast_expected_snr,"20");
+    check_auto_snr(expected,"20","2.4");
+    check(detail==tested_detail,"Returning to Tested did not restore the original SSB QAM waveform");
+
+    controller.select(F::fast_profile,"wire");
+    controller.select(F::fast_expected_snr,"generous:0");
+    check(expected.selected=="generous:0"&&detail.find(" · OFDM · ")!=std::string::npos,
+        "Lower Expected cable Auto displaced the admitted QAM OFDM waveform");
+    const auto cable_auto_detail=detail;
+    controller.select(F::fast_ofdm,"disabled");
+    check(ofdm.selected=="disabled"&&expected.selected=="generous:0"&&single_group(),
+        "Lower Expected cable Force Disable did not fall back to single-group FSK");
+    controller.select(F::fast_ofdm,"auto");
+    check(ofdm.selected=="auto"&&expected.selected=="generous:0"&&detail==cable_auto_detail,
+        "Restoring cable Auto did not restore the admitted QAM OFDM waveform");
+    controller.close();
+}
+
 void snr_and_symbol_rate_controls() {
     using F=ui::Field;using C=ui::Command;
     unsigned acquisitions=0;
@@ -2351,6 +2440,6 @@ void robust_native_settings() {
 }
 }
 int main() {
-    try {policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
+    try {policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();generous_fsk_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

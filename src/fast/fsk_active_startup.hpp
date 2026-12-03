@@ -4,6 +4,8 @@
 
 namespace datapump::fast::fsk::active {
 
+inline constexpr long double startup_calibration_fraction=.5L;
+
 enum class TerminalEnvelope { affine, quadratic, quartic, diffuse };
 
 struct StartupToneLimits {

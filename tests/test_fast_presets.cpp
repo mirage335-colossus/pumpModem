@@ -167,9 +167,137 @@ void check_generous_presets() {
     rejects([&]{generous_budget(tested.profile,22.,80);});
     rejects([&]{generous_budget(tested.profile,std::numeric_limits<double>::quiet_NaN(),0);});
 }
+
+void check_generous_fsk_presets() {
+    const ChannelAssumptions clean;
+    auto common=clean;
+    common.delay_ms=2.;
+    common.doppler_hz=1.;
+    const auto short_tested=resolve_snr_preset(Channel::acoustic_short,22.,common);
+    require(short_tested.profile.modulation==ModulationFamily::qam,
+        "Short Tested stopped preferring admitted QAM at HF Common spread");
+    for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled}) {
+        const auto selected=resolve_generous_snr_preset(short_tested,10.,20,common,policy);
+        const auto& p=selected.profile;
+        require(p.channel==Channel::acoustic_short&&p.modulation==ModulationFamily::fsk&&
+            !p.acoustic_ofdm&&p.fsk_groups==1&&p.fsk_tones==4&&p.fsk_spacing_hz==31.25&&p.symbol_rate==31.25,
+            "Short at 10 dB and HF Common spread did not choose the catalog single-group 4-FSK");
+        require(selected.generous&&selected.generous->declared_snr_db==10.&&
+            selected.generous->bandwidth_loss_percent==40&&selected.generous->total_carriers==0,
+            "Short FSK changed the declared SNR or frequency-loss allowance");
+
+        const auto reference=selected.reference_bandwidth_hz;
+        const auto residual=std::pow(10.,-19.6/10.);
+        const auto samples_per_symbol=fsk_public_minimum_hardware_rate/p.symbol_rate;
+        const auto calibration_residual=residual*samples_per_symbol/std::floor(.5*samples_per_symbol);
+        const auto ambient_density=std::pow(10.,(7.-10.)/10.)/reference;
+        const auto calibration_band=fsk_public_minimum_hardware_rate/2.;
+        const auto wanted_amplitude=std::sqrt(.6)-std::sqrt(calibration_residual);
+        const auto timing_cn0=wanted_amplitude*wanted_amplitude/
+            (ambient_density+calibration_residual/calibration_band);
+        require(std::abs(selected.expected_snr_db-10.*std::log10(timing_cn0/reference))<1e-8,
+            "Short FSK timing did not budget the full residual in the raw calibration aperture");
+        const auto bandwidth=occupied_bandwidth_hz(p);
+        require(std::abs(selected.generous->usable_bandwidth_hz-.6*bandwidth)<1e-8&&
+            std::abs(selected.generous->capacity_bps-
+                .6*bandwidth*std::log2(1.+1./(ambient_density*bandwidth+residual)))<1e-7,
+            "Short FSK changed the surviving-band capacity calculation");
+        const auto weaker=generous_budget(p,0.,40);
+        require(weaker.design_snr_db<selected.expected_snr_db&&weaker.capacity_bps<selected.generous->capacity_bps,
+            "A weaker Short declaration improved the FSK budget");
+        validate_fast_expected_snr(p,selected.expected_snr_db,common);
+        validate_receiver_assumptions(p,common);
+        rejects([&]{resolve_generous_snr_preset(short_tested,0.,40,common,policy);});
+    }
+    auto marginal_fsk=profile(Channel::acoustic_short);
+    apply_fsk_mode(marginal_fsk,"2-62.5spacing_31.25rate-FSK");
+    // With only 12% of modeled bandwidth surviving, the wanted tone still
+    // wins without noise. The opening would have too little contrast once
+    // ambient noise is included, even though its timing budget passes.
+    const auto marginal_budget=generous_budget(marginal_fsk,22.,68);
+    validate_fast_expected_snr(marginal_fsk,marginal_budget.design_snr_db,common);
+    validate_receiver_assumptions(marginal_fsk,common);
+    constexpr double aperture=.024;
+    constexpr double analysis_rate=2000.;
+    const auto samples=aperture*analysis_rate;
+    const auto spacing=std::numbers::pi*marginal_fsk.fsk_spacing_hz/analysis_rate;
+    const auto overlap=std::abs(std::sin(samples*spacing)/(samples*std::sin(spacing)));
+    const auto contrast=std::sqrt(.12)*(1.-overlap)-
+        2.*std::sqrt(std::pow(10.,-19.6/10.)*.032/aperture);
+    require(contrast>0.,"Marginal Short FSK fixture must have positive noiseless contrast");
+    const auto ambient_variance=std::pow(10.,(7.-22.)/10.)/(17500.*aperture);
+    const auto single_decision_bound=marginal_fsk.fsk_tones*std::exp(-contrast*contrast/(4.*ambient_variance));
+    require(single_decision_bound>.05&&single_decision_bound<.25,
+        "Marginal Short FSK fixture must separate a loose single-decision screen from a full opening");
+    rejects([&]{resolve_generous_snr_preset(short_tested,22.,68,common,OfdmPolicy::disabled);});
+    for(const auto& assumptions:{clean,common}) {
+        const auto tested=resolve_snr_preset(Channel::ssb,20.,assumptions);
+        require(tested.profile.modulation==ModulationFamily::qam,
+            "SSB Tested stopped preferring admitted QAM");
+        for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled}) {
+            const auto selected=resolve_generous_snr_preset(tested,10.,0,assumptions,policy);
+            const auto& p=selected.profile;
+            require(p.channel==Channel::ssb&&p.modulation==ModulationFamily::fsk&&
+                !p.acoustic_ofdm&&p.fsk_groups==1&&p.fsk_tones==4&&
+                p.fsk_spacing_hz==31.25&&p.symbol_rate==31.25&&p.frame_marker==FrameMarker::short_word,
+                "Lower SSB Generous did not choose the admitted single-group 4-FSK geometry");
+            require(selected.generous&&selected.generous->declared_snr_db==10.&&
+                selected.generous->bandwidth_loss_percent==20&&selected.generous->total_carriers==0&&
+                std::abs(selected.expected_snr_db-(10.+10.*std::log10(.8)))<1e-10,
+                "Switching SSB to FSK discarded the Generous bandwidth-loss allowance");
+            validate_fast_expected_snr(p,selected.expected_snr_db,assumptions);
+            validate_receiver_assumptions(p,assumptions);
+            require(estimate_transmission(p,false,60).seconds>0.,
+                "Selected Generous FSK did not produce an airtime estimate");
+            rejects([&]{resolve_generous_snr_preset(tested,0.,0,assumptions,policy);});
+        }
+    }
+    auto disturbed=common;
+    disturbed.delay_ms=3.;
+    disturbed.doppler_hz=10.;
+    const auto radio_binary=resolve_snr_preset(Channel::ssb,20.,disturbed);
+    require(radio_binary.profile.modulation==ModulationFamily::fsk&&radio_binary.profile.fsk_tones==2,
+        "The stronger spread test no longer uses the Tested radio binary waveform");
+    rejects([&]{resolve_generous_snr_preset(radio_binary,10.,0,disturbed);});
+
+    const auto cable=resolve_snr_preset(Channel::wire,36.,clean);
+    rejects([&]{resolve_snr_preset(Channel::wire,36.,clean,OfdmPolicy::disabled);});
+    const auto cable_auto=resolve_generous_snr_preset(cable,0.,0,clean);
+    require(cable_auto.profile.modulation==ModulationFamily::qam&&cable_auto.profile.acoustic_ofdm,
+        "FSK displaced the already admitted lower Expected cable OFDM waveform");
+    const auto cable_single=resolve_generous_snr_preset(cable,0.,0,clean,OfdmPolicy::disabled);
+    require(cable_single.profile.modulation==ModulationFamily::fsk&&
+        cable_single.profile.fsk_groups==1&&!cable_single.profile.acoustic_ofdm,
+        "The Tested OFDM reference overrode Force Disable in Generous");
+    rejects([&]{resolve_generous_snr_preset(cable,-10.,0,clean,OfdmPolicy::disabled);});
+
+    auto aurora=clean;
+    aurora.delay_ms=11.;
+    aurora.doppler_hz=55.;
+    const auto bank=resolve_snr_preset(Channel::acoustic_short,22.,aurora);
+    require(bank.profile.modulation==ModulationFamily::fsk&&bank.profile.fsk_groups==32&&
+        bank.profile.fsk_spacing_hz==125.&&bank.profile.symbol_rate==15.625,
+        "The Tested acoustic parallel FSK reference lost its tone geometry");
+    const auto budget=generous_budget(bank.profile,22.,0);
+    require(budget.total_carriers==32&&budget.lost_carriers==7&&budget.design_snr_db<22.,
+        "The acoustic parallel FSK budget did not count whole-group losses and receiver SNR");
+    for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled})
+        rejects([&]{resolve_generous_snr_preset(bank,22.,0,aurora,policy);});
+
+    auto wide_pair=profile(Channel::acoustic_short);
+    apply_fsk_mode(wide_pair,"2-125spacing_15.625rate-FSK");
+    const auto wide_budget=generous_budget(wide_pair,10.,20);
+    const auto width=occupied_bandwidth_hz(wide_pair);
+    const auto reference=expected_snr_reference_band(wide_pair.channel).bandwidth_hz();
+    const auto noise=width/reference*std::pow(10.,(7.-10.)/10.)+std::pow(10.,-19.6/10.);
+    require(std::abs(wide_budget.design_snr_db-10.*std::log10(.6*width/(reference*noise)))<1e-8,
+        "The ordinary Short timing budget leaked into the wide-pair receiver");
+    rejects([&]{validate_fast_expected_snr(wide_pair,wide_budget.design_snr_db,common);});
+}
 }
 int main() {try {
     check_generous_presets();
+    check_generous_fsk_presets();
     for(const auto channel:{Channel::wire,Channel::acoustic,Channel::ssb,Channel::fm}) {
         const auto options=expected_snr_options(channel);
         const auto nominal=channel==Channel::wire?65.:channel==Channel::acoustic?13.:20.;

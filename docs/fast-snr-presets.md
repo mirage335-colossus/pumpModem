@@ -92,6 +92,8 @@ Only **Tested** has empirical reception results. Their scope depends on the
 channel, actual waveform and test environment in the validation record.
 Every Generous choice uses the same theoretical calculation starting with the
 corresponding Tested waveform for the current channel, spread and OFDM policy.
+If **Force Disable** lacks a Tested waveform, Generous can use the Auto Tested
+reference for its rate bound and still select only a single-carrier waveform.
 If Tested fails a reception check, improve that waveform and then recalculate
 its Generous derivatives. When Tested works, change the shared automatic
 calculation to improve its extrapolations. The checks for Generous cover the
@@ -117,11 +119,12 @@ effective-bandwidth allowance.
 For a candidate occupying bandwidth `B` and reference bandwidth `W`, the
 noise-to-signal ratio is `n = (B/W) × 10^((m − s)/10) + e`. Here `s` is the
 displayed SNR, `m = 7` dB and `e = 10^(−19.6/10)` for acoustic channels,
-and both allowances are zero for direct connections. If `q` is the surviving
-bandwidth fraction, the existing receiver admission checks use the
-reference-band design SNR `10 log10(qB/(Wn))` dB. The surviving-band Gaussian
-capacity screen uses `qB log2(1 + 1/n)` bits/s. These expressions model flat
-ambient noise and equal power across the occupied band. [Parallel-channel
+and both allowances are zero for direct connections. With `q` as the surviving
+bandwidth fraction, the occupied-band design SNR is `10 log10(qB/(Wn))` dB.
+Ordinary Short FSK uses the timing calculation below for receiver admission.
+The surviving-band Gaussian capacity screen uses `qB log2(1 + 1/n)` bits/s
+for every candidate. These expressions model flat ambient noise and equal
+power across the occupied band. [Parallel-channel
 capacity, Tse and Viswanath §5.3.3](https://web.stanford.edu/~dntse/Chapters_PDF/Fundamentals_Wireless_Communication_chapter5.pdf#page=16).
 
 For example, the clean Short 8,192-sample FFT at 48 kHz has 2,987 active
@@ -129,16 +132,18 @@ carriers. Baseline Generous reserves 598 of those carriers, leaving about
 14.00 kHz of modeled usable bandwidth. At the 22 dB declared reference,
 the calculated admission SNR is 12.74 dB.
 
-The resolver keeps the Tested modulation family and selects an admitted source
-rate at or below the Tested rate. In QAM it can lower the constellation order
-or code rate and narrow the occupied band within the receiver's supported
-geometry. **OFDM Auto** prefers an admitted candidate using the Tested carrier
-arrangement. If no OFDM QAM candidate fits, it can select existing single-carrier
-QAM with the same margins and receiver admission checks. **Force Disable**
-limits the search to the single-carrier path. Changing the spread or OFDM
-policy recalculates the choice. Modem details shows the resolved carrier type
-and symbol rate. Generous also requires the smallest standalone message for
-each single-carrier QAM candidate to fit the 1,200-second live loopback limit.
+The resolver selects an admitted source rate at or below the Tested rate.
+**OFDM Auto** tries the Tested QAM carrier arrangement first, then considers
+existing single-carrier QAM. Within those arrangements it can lower the
+constellation order or code rate and narrow the occupied band within the
+receiver's supported geometry. When no QAM candidate fits, it compares the
+existing FSK waveforms and selects the highest admitted steady source rate
+after framing and coding. **OFDM Auto** allows single-group FSK and the
+32-group acoustic bank. **Force Disable** allows single-carrier QAM and
+single-group FSK. Changing the spread or OFDM policy recalculates the
+choice. Modem details shows the resolved carrier type and symbol rate.
+For single-carrier QAM and FSK, the smallest standalone message must fit
+the 1,200-second live loopback limit.
 
 For Short with **Doppler / delay** set to **None**, the 10 dB Generous choice
 uses OFDM. The 0 dB choice selects single-carrier 4-QAM at about 318 symbols/s
@@ -159,6 +164,69 @@ narrower band can exceed that allowance and disrupt timing or decoding. A
 choice stays disabled when the budget or receiver limits reject every candidate.
 [LDPC decoding under block fading, Boutros et al.](https://arxiv.org/abs/0710.1182) ·
 [Single-carrier equalization near spectral nulls, Cuypers and Moonen](https://doi.org/10.1186/s13638-016-0591-7).
+
+### FSK fallback and timing limits
+
+FSK candidates keep the catalog tone spacings and symbol rates. Generous
+applies the same power and bandwidth-loss budget to each candidate and checks
+its acquisition timing, spread and receiver workload. With fixed total received
+power, parallel FSK divides that power between groups. The loss allowance
+rounds up to whole groups, so the baseline reserves 7 of 32. The Gaussian
+capacity calculation across the FSK band is optimistic because the span
+includes gaps between tones. A deep notch can remove a tone alternative even
+if the aggregate budget passes.
+[Parallel FSK appraisal](validation.md#parallel-binary-fsk-appraisal) ·
+[Effects of timing and frequency errors in noncoherent FSK](https://ntrs.nasa.gov/citations/20060039373).
+
+The modeled design level must meet the 40.5 dB-Hz timing floor for ordinary
+31.25-symbol/s FSK. Short checks that floor using the receiver's raw preamble
+calibration. At the minimum supported native rate of 44.1 kHz, the centered
+half-symbol calibration window contains 705 samples. Charging the full
+32 ms symbol's residual to that window gives a normalized error power
+`e_cal = e × (0.032 × 44100) / 705`. The timing estimate uses remaining
+tone amplitude `sqrt(q) − sqrt(e_cal)` and adds `e_cal / (44100/2)` to the
+ambient noise density `10^((m − s)/10) / W`. This reflects how the receiver
+estimates residual variance on raw samples and scales it to the analysis
+rate.
+
+Short also checks tone contrast separately in the 24 ms observation used
+for the addressed pilots. The full modeled symbol error can concentrate
+in this window, giving an amplitude error bound of `sqrt(e × 32/24)`
+on each unit-norm projection. The check subtracts that bound from the
+wanted tone amplitude and adds it to the strongest nominal rival response.
+The rival response uses the largest absolute overlap of the sampled tone
+templates at the catalog separations. For amplitude gap `g`, noise below
+`g/2` in all tone projections preserves the winner. A union bound
+across the opening and independent confirmation requires at least 95%
+modeled probability of all their hard tone decisions being correct.
+This bound concerns tone decisions alone. It assumes bounded error per
+symbol and flat Gaussian ambient noise independent of the modeled
+residual. A deep notch or concentrated
+interference can exceed that model. [Native FSK results with
+bounded acoustic path motion](validation.md#fast-fsk-with-bounded-acoustic-path-motion).
+
+For Short with **HF common 1Hz 2ms**, the 10 dB Generous choice reserves 40%
+bandwidth loss, producing a timing design level of 41.22 dB-Hz. Both OFDM
+policies select single-group 4-FSK at 31.25 symbols/s with 31.25 Hz tone
+spacing. At 0 dB with the same spread, the timing design level drops to
+29.12 dB-Hz. These values describe configuration and admission. The
+reception results in the validation record apply to their Tested
+waveforms and conditions.
+
+The 125 Hz binary pair uses a separate 22 dB design SNR floor in 17.5 kHz
+with either one group or 32. Its original occupied-band calculation caps
+the parallel bank at about 16.42 dB design SNR even as modeled ambient noise
+tends to zero. The occupied-band calculation for ordinary 4-FSK on the
+long **Speakers / microphone** profile similarly caps its timing design
+level at about 38.35 dB-Hz. Additional bandwidth loss lowers both bounds.
+
+For SSB with **HF common 1Hz 2ms**, the 10 dB choice gives a 9.03 dB design
+SNR in 2.4 kHz, or 42.83 dB-Hz. Both OFDM policies select single-group
+4-FSK with 31.25 Hz tone spacing and 31.25 symbols/s. The steady public
+source rate is estimated at 4.53 bit/s, and 60 encoded public source bytes
+take about 258 seconds including the trailing reserve. At 0 dB the same
+calculation gives 32.83 dB-Hz and rejects ordinary FSK before receiver setup.
+These results are configuration estimates.
 
 ## Tested reference waveforms
 

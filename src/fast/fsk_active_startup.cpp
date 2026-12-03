@@ -468,7 +468,7 @@ std::optional<long double> confirm_startup_tones(const StreamStartup& frame,cons
     const RunTiming timing(config,limits);
     const auto& context=*candidate.waveform;
     const auto cfo=candidate.suggested_carrier_hz;
-    const auto aperture=static_cast<unsigned>(std::floor(.5L*timing.slot));
+    const auto aperture=static_cast<unsigned>(std::floor(startup_calibration_fraction*timing.slot));
     const auto opening=candidate.hint_preamble_tick*timing.ratio;
     auto calibration_start=opening-calibration_blocks*timing.slot;
     std::size_t first_symbol=active_settling_symbols-calibration_blocks;

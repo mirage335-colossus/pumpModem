@@ -52,11 +52,12 @@ SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,const Channe
 // Theoretical margin model for the selected waveform. Frequency loss is in
 // percentage points beyond the common 20% loss. Only acoustic paths add loss.
 GenerousBudget generous_budget(const Profile&,double declared_snr_db,unsigned additional_loss_percent);
-// Apply the Tested rate and modulation bounds, with existing single-carrier
-// QAM as a fallback when its OFDM geometry cannot meet the margins.
+// Apply the Tested rate bound and declared margins. Search QAM before FSK and
+// restrict selection to a single carrier or tone group when OFDM is disabled.
 // The result's expected_snr_db is the conservative design value for admission.
 SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_snr_db,
-                                    unsigned additional_loss_percent,const ChannelAssumptions&);
+                                    unsigned additional_loss_percent,const ChannelAssumptions&,
+                                    OfdmPolicy policy=OfdmPolicy::automatic);
 // A typed policy can stand alone while an empty braced third argument
 // continues to select the channel assumptions overload.
 template<std::same_as<OfdmPolicy> Policy>

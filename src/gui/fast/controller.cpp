@@ -455,11 +455,17 @@ struct Controller::Impl {
         auto& resolution=found->second;
         if(inserted)try {
             if(!settings.receiver_assumptions)throw Error("Select valid receiver channel assumptions");
-            auto tested=resolved_preset(channel,policy);
+            auto tested=[&] {
+                try {return resolved_preset(channel,policy);}
+                catch(const Error&) {
+                    if(policy==fast::OfdmPolicy::automatic)throw;
+                    return resolved_preset(channel,fast::OfdmPolicy::automatic);
+                }
+            }();
             tested.profile=configured_profile(std::move(tested.profile));
             const auto snr=row==generous_choices.end()?tested.expected_snr_db:static_cast<double>(row->snr_db);
             const auto loss=row==generous_choices.end()?0U:row->additional_loss;
-            resolution.preset=fast::resolve_generous_snr_preset(tested,snr,loss,*settings.receiver_assumptions);
+            resolution.preset=fast::resolve_generous_snr_preset(tested,snr,loss,*settings.receiver_assumptions,policy);
         }catch(const Error& error) {
             resolution.error=error.what();
         }

@@ -24,7 +24,7 @@ constexpr auto opening_symbols=Schedule::preamble_symbols();
 static_assert(slot==symbol_samples_rounded(acquisition_analysis_rate));
 
 constexpr unsigned stride=slot/16;
-constexpr unsigned core=3*slot/4;
+constexpr unsigned core=tone_observation_samples;
 constexpr unsigned core_offset=(slot-core)/2;
 constexpr unsigned history_samples=6144;
 constexpr unsigned snapshot_history=history_samples/stride;

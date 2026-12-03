@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fsk_active_data.hpp"
 #include "fsk_active_geometry.hpp"
 #include "sync_keystream.hpp"
 
@@ -15,6 +16,7 @@
 namespace datapump::fast::fsk::active {
 
 inline constexpr unsigned acquisition_analysis_rate=2000;
+inline constexpr unsigned tone_observation_samples=3*data_samples_per_symbol/4;
 
 // A continuous capture-local 2 kHz analysis grid. Raw input consumption
 // stops after the bundle that an observer declines, preserving coordinates

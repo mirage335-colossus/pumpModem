@@ -4,6 +4,7 @@
 #include "datapump/fast/session.hpp"
 #include "acoustic_ofdm.hpp"
 #include "fsk_active_receiver.hpp"
+#include "fsk_active_startup.hpp"
 #include "fsk_compatibility.hpp"
 #include "fsk_parallel.hpp"
 #include "fsk_schedule.hpp"
@@ -920,6 +921,54 @@ double surviving_fraction(const GenerousBudget& budget) {
     return surviving_fraction(budget.bandwidth_loss_percent);
 }
 
+bool uses_short_fsk_timing_budget(const Profile& p) {
+    return p.channel==Channel::acoustic_short&&fsk::uses_active_training(p)&&!fsk::parallel::uses_bank(p);
+}
+
+double short_fsk_design_snr(const GenerousMargins& margins,double surviving,double reference) {
+    namespace receiver=fsk::active;
+    // Charge the full modeled per-symbol residual even if it is concentrated
+    // in the shortest calibration window. The receiver estimates variance
+    // from raw samples, then scales it to its analysis rate. Use the lowest
+    // supported native rate for this calibration allowance.
+    const auto samples_per_symbol=fsk::symbol_period*fsk_public_minimum_hardware_rate;
+    const auto calibration_samples=std::floor(receiver::startup_calibration_fraction*samples_per_symbol);
+    const auto calibration_error=margins.residual_error_to_signal*samples_per_symbol/
+        static_cast<double>(calibration_samples);
+    const auto calibrated_tone=std::sqrt(surviving)-std::sqrt(calibration_error);
+    const auto noise_density=margins.reference_noise_to_signal/reference+
+        calibration_error/(.5*fsk_public_minimum_hardware_rate);
+    if(!(calibrated_tone>0.))
+        throw Error("Fast Short FSK has no calibration signal left after its acoustic residual allowance");
+    return 10.*std::log10(calibrated_tone*calibrated_tone/(reference*noise_density));
+}
+
+void validate_short_fsk_tone_contrast(const Profile& p,const GenerousMargins& margins,
+                                     double surviving,double reference) {
+    namespace receiver=fsk::active;
+    // Check the shorter tone observations separately. Bound each unit-norm
+    // projection by the residual amplitude, including a coherent rival.
+    const auto aperture=static_cast<double>(receiver::tone_observation_samples)/receiver::acquisition_analysis_rate;
+    const auto projection_error=std::sqrt(margins.residual_error_to_signal*fsk::symbol_period/aperture);
+    double overlap=0.;
+    for(unsigned separation=1;separation<p.fsk_tones;++separation) {
+        const auto x=std::numbers::pi*separation*p.fsk_spacing_hz/receiver::acquisition_analysis_rate;
+        const auto length=receiver::tone_observation_samples;
+        overlap=std::max(overlap,std::abs(std::sin(length*x)/(length*std::sin(x))));
+    }
+    const auto gap=std::sqrt(surviving)*(1.-overlap)-2.*projection_error;
+    // A noise magnitude below half the gap in every projection preserves
+    // all hard decisions in the opening and independent confirmation.
+    // Bound that finite Gaussian tail separately from the timing screen.
+    constexpr auto opening_observations=fsk::active_opening_symbols+
+        fsk::active_startup_confirmation_slots+receiver::public_slots;
+    constexpr double opening_error_probability=.05;
+    const auto ambient_variance=margins.reference_noise_to_signal/(reference*aperture);
+    const auto compared_projections=static_cast<double>(opening_observations*p.fsk_tones);
+    if(!(gap>0.)||gap*gap<4.*ambient_variance*std::log(compared_projections/opening_error_probability))
+        throw Error("Fast Short FSK lacks tone contrast under the modeled acoustic noise and residual");
+}
+
 double generous_qam_target_db(const Profile& p) {
     const auto marker_floor=(p.acoustic_ofdm||compact_acoustic_framing(p))?6.:13.;
     return std::max(marker_floor,decoder_snr(p.constellation,p.code_rate,p.channel));
@@ -989,6 +1038,8 @@ GenerousBudget generous_budget(const Profile& p,double declared_snr_db,unsigned 
     const auto noise=margins.reference_noise_to_signal*(bandwidth/reference)+margins.residual_error_to_signal;
     budget.usable_bandwidth_hz=fraction*bandwidth;
     budget.design_snr_db=10.*std::log10(budget.usable_bandwidth_hz/(reference*noise));
+    if(uses_short_fsk_timing_budget(p))
+        budget.design_snr_db=short_fsk_design_snr(margins,fraction,reference);
     budget.capacity_bps=budget.usable_bandwidth_hz*std::log1p(1./noise)/std::numbers::ln2;
     if(!std::isfinite(budget.design_snr_db)||!std::isfinite(budget.capacity_bps)||!(budget.capacity_bps>0.))
         throw Error("Fast Generous requires a positive finite channel budget");
@@ -996,7 +1047,8 @@ GenerousBudget generous_budget(const Profile& p,double declared_snr_db,unsigned 
 }
 
 SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_snr_db,
-                                    unsigned additional_loss_percent,const ChannelAssumptions& assumptions) {
+                                    unsigned additional_loss_percent,const ChannelAssumptions& assumptions,
+                                    OfdmPolicy policy) {
     if(tested.generous)
         throw Error("Fast Generous must start from the Tested preset");
     const auto& base=tested.profile;
@@ -1005,16 +1057,27 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
     const auto margins=generous_margins(base.channel,declared_snr_db,additional_loss_percent);
     const auto reference=reference_bandwidth(base.channel);
     const auto tested_rate=source_information_rate(base);
+    const bool allow_multicarrier=policy==OfdmPolicy::automatic;
     auto best_rate=0.;
     std::optional<SnrPreset> best;
     std::string reason;
+    const auto apply_reference_framing=[&](Profile& p) {
+        p.line_code=base.line_code;
+        p.differential_encoding=base.differential_encoding;
+        p.timing_marker=base.timing_marker;
+        p.frame_marker=p.modulation==ModulationFamily::fsk?FrameMarker::short_word:base.frame_marker;
+        p.terminator_marker=base.terminator_marker;
+        p.preamble_marker=base.preamble_marker;
+        p.extended_training=base.extended_training||p.extended_training;
+    };
     const auto consider=[&](const Profile& p) {
         try {
             const auto budget=generous_budget(p,declared_snr_db,additional_loss_percent);
             if(budget.total_carriers&&code_rate_value(p.code_rate)>=surviving_fraction(budget))
                 throw Error("Fast coding rate leaves no reserve for the erased carriers");
             validate_fast_expected_snr(p,budget.design_snr_db,assumptions);
-            validate_receiver_assumptions(p,assumptions);
+            if(uses_short_fsk_timing_budget(p))
+                validate_short_fsk_tone_contrast(p,margins,surviving_fraction(budget),reference);
             if(p.modulation==ModulationFamily::qam &&
                marker_esn0_db(p,budget.design_snr_db+10.*std::log10(reference))<generous_qam_target_db(p))
                 throw Error("Fast design SNR falls below the finite-code QAM estimate");
@@ -1023,9 +1086,12 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
                 throw Error("Fast source rate meets or exceeds the surviving-band capacity bound");
             if(rate>tested_rate)
                 throw Error("Fast source rate exceeds the Tested waveform's source rate");
-            if(p.modulation==ModulationFamily::qam&&!p.acoustic_ofdm&&
+            if(!p.acoustic_ofdm&&
                estimate_transmission(p,false,0).seconds>=max_loopback_audio_seconds)
-                throw Error("Fast single-carrier QAM cannot fit a minimum transfer within the live loopback audio limit");
+                throw Error("Fast waveform cannot fit a minimum transfer within the live loopback audio limit");
+            if(p.modulation==ModulationFamily::fsk&&!fsk::parallel::uses_bank(p)&&!fsk::uses_active_training(p))
+                detail::validate_fsk_minimum_reference_work(p,assumptions);
+            validate_receiver_assumptions(p,assumptions);
             if(rate>best_rate) {
                 best_rate=rate;
                 best=SnrPreset{p,budget.design_snr_db,reference,
@@ -1057,13 +1123,12 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
             }
         }
     };
-    if(base.modulation==ModulationFamily::fsk)consider(base);
-    else search_qam(base);
+    if(base.modulation==ModulationFamily::qam&&(allow_multicarrier||!base.acoustic_ofdm))search_qam(base);
 
     if(!best&&base.acoustic_ofdm) {
         // Keep OFDM when it fits. Otherwise start from the channel's
         // existing single-carrier receiver geometry, before applying the
-        // same lower-SNR calculation. Never search through FSK fallbacks here.
+        // same lower-SNR calculation.
         std::optional<Profile> single_carrier;
         try {
             if(assumptions.delay_ms>0.||assumptions.doppler_hz>0.)
@@ -1071,20 +1136,30 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
             else
                 single_carrier=resolve_snr_preset(base.channel,tested.expected_snr_db,
                                                  assumptions,OfdmPolicy::disabled).profile;
-        } catch(const Error&) {
+        } catch(const Error& error) {
             // The channel may have no supported single-carrier Auto geometry.
+            reason=error.what();
         }
         if(single_carrier&&single_carrier->modulation==ModulationFamily::qam&&!single_carrier->acoustic_ofdm) {
-            auto& p=*single_carrier;
-            p.line_code=base.line_code;
-            p.differential_encoding=base.differential_encoding;
-            p.timing_marker=base.timing_marker;
-            p.frame_marker=base.frame_marker;
-            p.terminator_marker=base.terminator_marker;
-            p.preamble_marker=base.preamble_marker;
-            p.extended_training=base.extended_training||p.extended_training;
-            search_qam(p);
+            apply_reference_framing(*single_carrier);
+            search_qam(*single_carrier);
         }
+    }
+    if(!best) {
+        // The 125 Hz pair and the parallel bank share a constellation and
+        // have separate schedules. Compare their framed source rates.
+        if(base.modulation==ModulationFamily::fsk&&(allow_multicarrier||base.fsk_groups==1))
+            consider(base);
+        const auto consider_fsk=[&](std::string_view id) {
+            auto candidate=profile(base.channel);
+            apply_fsk_mode(candidate,id);
+            apply_reference_framing(candidate);
+            consider(candidate);
+        };
+        if(allow_multicarrier&&fsk::parallel::supports_channel(base.channel))
+            consider_fsk(fsk::parallel::mode_id);
+        for(const auto& mode:fsk_modes(base.channel))
+            consider_fsk(mode.id);
     }
     if(!best)
         throw Error("No supported Fast Generous waveform fits the Tested reference: "+reason);
