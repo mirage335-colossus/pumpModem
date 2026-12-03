@@ -7,6 +7,7 @@
 
 namespace datapump::fast {
 inline constexpr std::size_t physical_interval_bits=2048;
+inline constexpr std::size_t long_delay_data_observations=4;
 inline constexpr std::size_t text_byte_limit=32768;
 inline constexpr std::size_t capacity_pilot_symbols=16;
 inline constexpr std::size_t ssb_capacity_pilot_symbols=capacity_pilot_symbols;
@@ -69,7 +70,7 @@ struct Profile {
     FrameMarker frame_marker=FrameMarker::short_word;
     EndpointMarker terminator_marker=EndpointMarker::symbols;
     EndpointMarker preamble_marker=EndpointMarker::symbols;
-    // Sends each common OFDM codeword label on two independently masked coordinates.
+    // Sends each common OFDM codeword label on independently masked coordinates.
     bool ofdm_interleaved=false;
     // Uses the dense tracking-tone layout for slow, long acoustic paths.
     bool ofdm_long_delay=false;

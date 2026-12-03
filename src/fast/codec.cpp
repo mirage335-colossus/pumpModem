@@ -21,6 +21,7 @@
 #include <limits>
 #include <mutex>
 #include <new>
+#include <numbers>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -30,6 +31,7 @@ namespace {
 // Only corrupted received data may leave a recoverable hole. Allocation,
 // cryptographic-library and geometry errors remain fatal to this decoder.
 struct CorruptCycle : Error { using Error::Error; };
+struct CorruptOuterRs : CorruptCycle { using CorruptCycle::CorruptCycle; };
 constexpr std::size_t private_source_mac_bytes=32;
 constexpr std::size_t private_area_check_bytes=16;
 constexpr std::size_t short_credential_bytes=16;
@@ -332,25 +334,59 @@ Bytes encode_capacity_wire(const Profile& p,std::span<const std::uint8_t> system
     whitening_bits(mask_key,wire.size(),wire_ordinal,[&](std::size_t i,unsigned bit){wire[i]^=static_cast<std::uint8_t>(bit);});
     return wire;
 }
-Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapshot& stats) {
+Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapshot& stats,
+                      bool use_bootstrap_fill=false,std::span<const int> known_area={}) {
     Bytes decoded;decoded.reserve(capacity_info_bytes(p));
     const auto& rotations=capacity_rotations(p);
+    const auto decode_frame=[&](unsigned block,std::span<float> block_soft) {
+        for(std::size_t column=0;column<p.ldpc_frame_bits;++column)
+            block_soft[column]=wire[column*p.interleave_depth+(block+rotations[column])%p.interleave_depth];
+        auto input=ldpc::deinterleave(block_soft,p.ldpc_frame_bits);
+        const auto alignment=impose_capacity_alignment_prior(p,block,input);
+        std::vector<float> before_fill;
+        if(use_bootstrap_fill) {
+            // A separate bootstrap carries exactly 32 bytes of salt and 32
+            // bytes of credential, then canonical zeros before the RS parity.
+            // These positions are fixed locally and exclude the alignment byte.
+            const auto frame_bytes=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;
+            const auto frame_start=block*frame_bytes;
+            const auto start=std::max<std::size_t>(frame_start,64);
+            const auto end=std::min(frame_start+frame_bytes,capacity_data_bytes(p));
+            if(start<end) {
+                before_fill=input;
+                std::fill(input.begin()+static_cast<std::ptrdiff_t>((start-frame_start)*8),
+                          input.begin()+static_cast<std::ptrdiff_t>((end-frame_start)*8),-50.F);
+            }
+        }
+        if(!known_area.empty()) {
+            const auto frame_bytes=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;
+            const auto frame_start=block*frame_bytes;
+            before_fill=input;
+            for(std::size_t i=0;i<frame_bytes&&frame_start+i<known_area.size();++i) {
+                const auto byte=known_area[frame_start+i];
+                if(byte<0)continue;
+                for(unsigned bit=0;bit<8;++bit)input[i*8+bit]=(byte&(128>>bit))?50.F:-50.F;
+            }
+        }
+        // A failed LDPC syndrome can still leave only a few erroneous symbols.
+        // Let the outer RS repair those; the full-cycle digest is mandatory.
+        auto result=ldpc::decode(input,p.code_rate,ldpc::default_iterations,p.ldpc_frame_bits);
+        const auto& received=before_fill.empty()?input:before_fill;
+        std::uint64_t changed_bits=0;
+        for(std::size_t bit=0;bit<result.bytes.size()*8;++bit)
+            if(changed_from_received(received,alignment,bit,bool((result.bytes[bit/8]>>(7-bit%8))&1U)))++changed_bits;
+        return std::pair{std::move(result),changed_bits};
+    };
     const auto workers=p.acoustic_ofdm?
         std::min({4U,p.interleave_depth,std::max(1U,execution::concurrency())}):1U;
     if(workers==1) {
         // Preserve the cable decoder's sequential path and scratch lifetime.
         std::vector<float> block_soft(p.ldpc_frame_bits);
-        for(std::size_t block=0;block<p.interleave_depth;++block) {
-            for(std::size_t column=0;column<p.ldpc_frame_bits;++column)block_soft[column]=wire[column*p.interleave_depth+(block+rotations[column])%p.interleave_depth];
-            // A failed LDPC syndrome can still leave only a few erroneous symbols.
-            // Let the outer RS repair those; the full-cycle digest is mandatory.
-            auto input=ldpc::deinterleave(block_soft,p.ldpc_frame_bits);
-            const auto prior=impose_capacity_alignment_prior(p,static_cast<unsigned>(block),input);
-            auto result=ldpc::decode(input,p.code_rate,ldpc::default_iterations,p.ldpc_frame_bits);
+        for(unsigned block=0;block<p.interleave_depth;++block) {
+            const auto [result,changed_bits]=decode_frame(block,block_soft);
             ++stats.ldpc_frames;stats.ldpc_iterations+=result.iterations;
             if(!result.converged)++stats.ldpc_failed_frames;
-            for(std::size_t bit=0;bit<result.bytes.size()*8;++bit)
-                if(changed_from_received(input,prior,bit,bool((result.bytes[bit/8]>>(7-bit%8))&1U)))++stats.ldpc_changed_bits;
+            stats.ldpc_changed_bits+=changed_bits;
             append(decoded,result.bytes);
             execution::checkpoint();
         }
@@ -369,13 +405,9 @@ Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapsho
                 auto& frame=frames[block];
                 try {
                     std::vector<float> block_soft(p.ldpc_frame_bits);
-                    for(std::size_t column=0;column<p.ldpc_frame_bits;++column)
-                        block_soft[column]=wire[column*p.interleave_depth+(block+rotations[column])%p.interleave_depth];
-                    auto input=ldpc::deinterleave(block_soft,p.ldpc_frame_bits);
-                    const auto prior=impose_capacity_alignment_prior(p,block,input);
-                    frame.result=ldpc::decode(input,p.code_rate,ldpc::default_iterations,p.ldpc_frame_bits);
-                    for(std::size_t bit=0;bit<frame.result.bytes.size()*8;++bit)
-                        if(changed_from_received(input,prior,bit,bool((frame.result.bytes[bit/8]>>(7-bit%8))&1U)))++frame.changed_bits;
+                    auto [result,changed_bits]=decode_frame(block,block_soft);
+                    frame.result=std::move(result);
+                    frame.changed_bits=changed_bits;
                 }catch(...) {frame.error=std::current_exception();}
                 execution::checkpoint();
             }
@@ -409,11 +441,51 @@ Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapsho
     catch(const Error& error) {
         const std::string_view why=error.what();
         if(why=="Uncorrectable capacity Reed-Solomon cycle" || why=="Too many capacity Reed-Solomon erasures")
-            throw CorruptCycle(error.what());
+            throw CorruptOuterRs(error.what());
         throw;
     }
     for(std::size_t i=0;i<decoded.size();++i)if(decoded[i]!=before[i])++stats.corrected_bytes;
     decoded.resize(capacity_data_bytes(p));return decoded;
+}
+
+std::vector<std::pair<double,std::size_t>> rank_xz_final_padding(const Profile& profile,
+    std::span<const float> soft,std::size_t width,std::uint64_t ordinal,bool signed_mode) {
+    const auto frame_bits=ldpc::data_bits(profile.code_rate,profile.ldpc_frame_bits)&~std::size_t{7};
+    const auto& rotations=capacity_rotations(profile);
+    std::vector<double> zero_gain(width),delimiter_bonus(width);
+    for(unsigned frame=0;frame<profile.interleave_depth;++frame) {
+        for(std::size_t column=0;column<profile.ldpc_frame_bits;++column) {
+            const auto bit=ldpc::interleave_index(column,profile.ldpc_frame_bits);
+            if(bit>=frame_bits)continue;
+            const auto byte=(frame*frame_bits+bit)/8;
+            if(byte>=width)continue;
+            const auto position=column*profile.interleave_depth+(frame+rotations[column])%profile.interleave_depth;
+            // Line decoding normally preserves this invariant from ingest.
+            // Guard ranking independently so its comparator never sees NaN.
+            if(!std::isfinite(soft[position]))return {};
+            const auto llr=std::clamp(static_cast<double>(soft[position]),-16.,16.);
+            // Measure evidence for zero against an unknown uniform source bit.
+            // A delimiter flips only its high bit, changing that score by LLR.
+            zero_gain[byte]+=std::numbers::ln2-std::log1p(std::exp(llr));
+            if(bit%8==0)delimiter_bonus[byte]=llr;
+        }
+    }
+    std::vector<std::pair<double,std::size_t>> ranks;
+    const auto preceding=ordinal*(width-1);
+    const auto minimum=32+(signed_mode?AmateurKey::signature_bytes:0);
+    double gain=0.;
+    for(auto byte=width;byte>1;) {
+        --byte;
+        gain+=zero_gain[byte];
+        // One XZ stream is four-byte aligned, as is the optional signature.
+        // The candidate only sets priors inside the already fixed source area.
+        const auto encoded=preceding+byte-1;
+        if(encoded>=minimum&&encoded%4==0)ranks.emplace_back(gain+delimiter_bonus[byte],byte);
+    }
+    const auto count=std::min<std::size_t>(ranks.size(),4);
+    std::partial_sort(ranks.begin(),ranks.begin()+static_cast<std::ptrdiff_t>(count),ranks.end(),std::greater<>{});
+    ranks.resize(count);
+    return ranks;
 }
 }
 
@@ -629,6 +701,11 @@ std::uint64_t StreamEncoder::source_bytes()const{return impl_->source_count;}
 std::uint64_t StreamEncoder::intervals_emitted()const{return impl_->intervals;}
 
 struct StreamDecoder::Impl {
+    struct FailedFinalCandidate {
+        std::uint64_t ordinal;
+        DecodeSnapshot before_decode;
+        std::vector<float> soft;
+    };
     Profile profile;std::optional<Crypto> crypto;std::optional<AmateurKey> amateur_key;std::optional<Crypto> public_stream_key;std::uint64_t quota;DecodeSnapshot stats;Bytes plain,valid_areas;
     std::vector<float> soft;Bytes salt,cycle_mask;std::unique_ptr<ConfidentialityCbc> cipher;std::uint64_t ordinal=0,cycles=0;
     OuterCipher bootstrap_cipher;
@@ -636,6 +713,7 @@ struct StreamDecoder::Impl {
     const std::size_t logical_width,logical_cycle;
     const bool public_attachments;
     bool bootstrap_received=false;SourceEncoding source_encoding;
+    std::optional<FailedFinalCandidate> failed_final;
     std::shared_ptr<const ReceivedFile> received;
     Impl(Profile p,const std::optional<Crypto>& c,std::uint64_t q,SourceEncoding encoding,
          const std::optional<AmateurKey>& verifier,bool shellcode_mode):profile(p),crypto(c),amateur_key(verifier),quota(std::min<std::uint64_t>(q,256ULL*1024*1024)),
@@ -657,6 +735,9 @@ struct StreamDecoder::Impl {
     }
     void fail(const std::string& why) {stats.failed=true;stats.decoding_stopped=true;stats.status=why;}
     std::optional<ValidatedCapacityCycle> cycle(bool want_feedback) {
+        // A rejected interior cycle must keep its hole. Only the most recent
+        // complete coding cycle can turn out to be the physically final area.
+        failed_final.reset();
         if(stats.coding_cycles==std::numeric_limits<std::uint64_t>::max())throw Error("Fast cycle counter exhausted");
         const auto physical_cycle=stats.coding_cycles++;
         if(physical_cycle&&!transfer_cipher)throw Error("Fast outer cipher bootstrap is missing");
@@ -689,9 +770,32 @@ struct StreamDecoder::Impl {
             stats.failed=true;
         };
         Bytes systematic;
+        const auto before_bootstrap=bootstrap&&profile.ofdm_long_delay&&!source_bootstrap_framing(profile)&&
+            capacity_data_bytes(profile)>64?std::optional{stats}:std::nullopt;
+        const bool allow_final_retry=profile.channel==Channel::acoustic_short&&profile.ofdm_long_delay&&
+            profile.ldpc_frame_bits<=1944&&profile.interleave_depth<=2&&!source_bootstrap_framing(profile)&&
+            !crypto&&source_encoding==SourceEncoding::xz;
+        const auto before_final=!bootstrap&&!stats.failed&&allow_final_retry?std::optional{stats}:std::nullopt;
         try {
-            systematic=capacity_decode(profile,soft,stats);
+            try {
+                systematic=capacity_decode(profile,soft,stats);
+            }catch(const CorruptCycle& first_error) {
+                if(!before_bootstrap)throw;
+                // Retry only a failed fixed FEC word. A decodable malformed
+                // bootstrap still reaches the unchanged canonical fill check.
+                auto retry=*before_bootstrap;
+                retry.ldpc_iterations=stats.ldpc_iterations;
+                try {
+                    systematic=capacity_decode(profile,soft,retry,true);
+                }catch(const CorruptCycle&) {
+                    stats.ldpc_iterations=retry.ldpc_iterations;
+                    throw CorruptCycle(first_error.what());
+                }
+                stats=std::move(retry);
+            }
         }catch(const CorruptCycle& error) {
+            if(before_final&&dynamic_cast<const CorruptOuterRs*>(&error))
+                failed_final.emplace(FailedFinalCandidate{first_ordinal,*before_final,std::move(soft)});
             reject(error.what());
             if(bootstrap)fail(error.what());
             soft.clear();return std::nullopt;
@@ -754,6 +858,53 @@ struct StreamDecoder::Impl {
             // Decoding and integrity checks have already succeeded. Optional
             // channel evidence can be dropped if its allocation fails.
             return std::nullopt;
+        }
+    }
+    void recover_final_area() {
+        if(!failed_final||stats.decoding_stopped||stats.failed_cycles!=1||!soft.empty()||
+           !bootstrap_received||!public_stream_key||!cycles||failed_final->ordinal!=cycles-1)return;
+        if(valid_areas.size()!=cycles||valid_areas.back()!=0||
+           std::ranges::any_of(std::span(valid_areas).first(valid_areas.size()-1),[](auto valid){return !valid;}))return;
+        auto candidate=std::move(*failed_final);
+        failed_final.reset();
+        const auto width=source_bytes_per_group(profile,false);
+        const auto ranks=rank_xz_final_padding(profile,candidate.soft,width,candidate.ordinal,amateur_key.has_value());
+        for(const auto& [gain,delimiter]:ranks) {
+            std::vector<int> known_area(width,-1);
+            known_area[0]=1;
+            if(!candidate.ordinal&&delimiter>12) {
+                // The selected XZ source format requires CRC32. Its fixed
+                // stream header is known under the public stream mask.
+                Bytes header{0xfd,0x37,0x7a,0x58,0x5a,0,0,1,0x69,0x22,0xde,0x36};
+                xor_public_cipher(*public_stream_key,0,header);
+                std::copy(header.begin(),header.end(),known_area.begin()+1);
+            }
+            known_area[delimiter]=0x80;
+            std::fill(known_area.begin()+static_cast<std::ptrdiff_t>(delimiter+1),known_area.end(),0);
+            auto retry=candidate.before_decode;
+            retry.ldpc_iterations=stats.ldpc_iterations;
+            try {
+                const auto systematic=capacity_decode(profile,candidate.soft,retry,false,known_area);
+                auto area=public_open(profile,salt,candidate.ordinal,systematic,source_encoding,amateur_key.has_value());
+                stats.ldpc_iterations=retry.ldpc_iterations;
+                const bool canonical=area[0]==1&&area[delimiter]==0x80&&
+                    std::ranges::all_of(std::span(area).subspan(delimiter+1),[](auto byte){return byte==0;});
+                if(canonical)std::copy(area.begin(),area.end(),plain.end()-static_cast<std::ptrdiff_t>(width));
+                OPENSSL_cleanse(area.data(),area.size());
+                if(!canonical)continue;
+                valid_areas.back()=1;
+                stats.ldpc_frames=retry.ldpc_frames;
+                stats.ldpc_failed_frames=retry.ldpc_failed_frames;
+                stats.ldpc_changed_bits=retry.ldpc_changed_bits;
+                stats.corrected_bytes=retry.corrected_bytes;
+                stats.verified_bytes+=width;
+                ++stats.checksum_groups;
+                --stats.failed_cycles;
+                stats.failed=false;
+                return;
+            }catch(const CorruptCycle&) {
+                stats.ldpc_iterations=retry.ldpc_iterations;
+            }
         }
     }
     std::shared_ptr<ReceivedFile::Impl> interpret_capacity() {
@@ -846,9 +997,12 @@ void StreamDecoder::finish(bool physical_end) {
         return;
     }
     impl_->stats.physical_end=true;
-    if(impl_->stats.failed)return;
     bool private_source_verified=false;
     try {
+        if(impl_->stats.failed) {
+            impl_->recover_final_area();
+            if(impl_->stats.failed)return;
+        }
         auto output=impl_->interpret();
         if(impl_->crypto||impl_->amateur_key) {
             const auto trailer_size=impl_->crypto?private_source_mac_bytes:AmateurKey::signature_bytes;

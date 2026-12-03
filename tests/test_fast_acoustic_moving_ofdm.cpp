@@ -281,7 +281,7 @@ void transfer(const Options& option, Reception test) {
     const auto rate = static_cast<std::uint64_t>(profile.sample_rate);
     const auto preamble_samples = preamble_symbols(profile) * profile.ofdm_fft_size;
     const auto minimum_preamble = 40 * rate;
-    const auto preamble_rounding = option.acoustic_worst ? 3 * profile.ofdm_fft_size : rate / 10;
+    const auto preamble_rounding = option.acoustic_worst ? 7 * profile.ofdm_fft_size : rate / 10;
     require(preamble_samples >= minimum_preamble && preamble_samples < minimum_preamble + preamble_rounding,
         "moving OFDM preamble missed the configured spread's 40-second minimum airtime");
     const auto terminal_samples = (option.acoustic_worst ? 1 : Schedule::terminal_tiles) * profile.ofdm_fft_size;

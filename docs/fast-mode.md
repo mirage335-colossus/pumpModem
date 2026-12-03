@@ -700,6 +700,8 @@ The opt-in native FLTK checks require the selected physical audio path and an
 available display. The `--fast-live-loopback acoustic-short-auto 100` scenario
 uses the actual button with speakers and microphone, checks exact received
 text from Signals, and checks monitoring after each of two consecutive tests.
+The `--fast-live-loopback acoustic-short-worst 100` scenario runs one such
+test with the 35 ms and 0.50 Hz synthetic spread applied before the speakers.
 Other `--fast-live-loopback` scenarios exercise the cable or an explicit SNR
 choice. The unattended `gui_fast_loopback` regression uses simulated audio
 devices with the production modem.

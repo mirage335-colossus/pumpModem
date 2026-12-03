@@ -26,11 +26,14 @@ using detail::CompletionWatch;
 namespace transform=datapump::modem::detail::search_fft;
 constexpr double pi=std::numbers::pi;
 constexpr std::size_t signature_tones=128;
+constexpr std::size_t long_delay_nonce_tiles=6;
 constexpr unsigned signature_errors=16;
 // Allow noisier evidence at established block ordinals. Long-delay OFDM also
 // uses this threshold to confirm an opening after the adjacent correlation
 // checks. The channel fit excludes the verification tones in either case.
 constexpr unsigned continuity_errors=32;
+constexpr unsigned soft_evidence_errors=64;
+constexpr double long_delay_llr_limit=8.;
 unsigned scaled_marker_errors(std::size_t bins,unsigned reference) {
     const auto scaled=(static_cast<std::uint64_t>(reference)*bins+signature_tones-1)/signature_tones;
     return static_cast<unsigned>(std::max<std::uint64_t>(1,scaled));
@@ -64,7 +67,7 @@ double interpolation_weight(double coordinate) {
 }
 struct Geometry {
     std::size_t n,memory,radius,first,last,bps,cycle_bits,cycle_intervals,blocks;
-    std::size_t wire_labels=0,interleave_step=0,nonce_bits;
+    std::size_t wire_labels=0,interleave_step=0,long_delay_group_width=0,nonce_bits;
     std::vector<std::size_t> data,track,verify,active;
     std::optional<MovingOfdmSchedule> moving;
     explicit Geometry(const Profile& p):n(p.ofdm_fft_size),memory(p.ofdm_receiver_memory_samples),radius(2*memory),
@@ -99,8 +102,13 @@ struct Geometry {
         }
         if(verify.size()<signature_tones)throw Error("Acoustic OFDM has insufficient independent marker tones");
         wire_labels=(cycle_bits+bps-1)/bps;
-        const auto observations=p.ofdm_interleaved?2*wire_labels:wire_labels;
-        blocks=(observations+data.size()-1)/data.size();
+        if(p.ofdm_long_delay) {
+            long_delay_group_width=data.size()/long_delay_data_observations;
+            blocks=(wire_labels+long_delay_group_width-1)/long_delay_group_width;
+        } else {
+            const auto observations=p.ofdm_interleaved?2*wire_labels:wire_labels;
+            blocks=(observations+data.size()-1)/data.size();
+        }
         if(p.ofdm_interleaved) {
             // Start near the golden-ratio fraction to avoid a short periodic
             // walk through coded labels. Coprimality makes the map bijective.
@@ -112,6 +120,16 @@ struct Geometry {
     bool interleaved() const {return interleave_step!=0;}
     std::size_t data_offset(std::size_t tile,std::size_t lane) const {
         if(!interleaved())return (tile*data.size()+lane)*bps;
+        if(long_delay_group_width) {
+            const auto band=lane/long_delay_group_width;
+            if(band>=long_delay_data_observations)return cycle_bits;
+            // Every band carries the same common code with independently
+            // addressed symbols. Stagger the intervals to span time fades.
+            const auto rotated=(tile+band*blocks/long_delay_data_observations)%blocks;
+            const auto label=rotated*long_delay_group_width+lane%long_delay_group_width;
+            if(label>=wire_labels)return cycle_bits;
+            return ((std::uint64_t(label)*interleave_step)%wire_labels)*bps;
+        }
         const auto count=(2*wire_labels+blocks-1-tile)/blocks;
         const auto before=lane*count/data.size();
         if(before==(lane+1)*count/data.size())return cycle_bits;
@@ -125,11 +143,12 @@ struct Geometry {
         return ((std::uint64_t(label)*interleave_step)%wire_labels)*bps;
     }
     std::size_t nonce_labels() const {return (nonce_bits+bps-1)/bps;}
-    std::size_t nonce_bin(std::size_t label,std::size_t tile) const {
-        return data[(label*data.size()/nonce_labels()+tile*(data.size()/2))%data.size()];
+    std::size_t nonce_bin(std::size_t label,std::size_t tile,std::size_t tiles) const {
+        const auto rotation=tile*data.size()/tiles;
+        return data[(label*data.size()/nonce_labels()+rotation)%data.size()];
     }
 };
-std::size_t nonce_tiles(const Profile& p) {return p.ofdm_long_delay?2:1;}
+std::size_t nonce_tiles(const Profile& p) {return p.ofdm_long_delay?long_delay_nonce_tiles:1;}
 std::size_t first_nonce_tile(const Profile& p) {return acoustic_ofdm::preamble_symbols(p)-nonce_tiles(p);}
 void observe(const SymbolObserver& callback,C value) {if(callback)try{callback(static_cast<std::complex<float>>(value));}catch(...) {}}
 std::uint64_t checked_product(std::uint64_t a,std::uint64_t b) {
@@ -316,7 +335,7 @@ struct Transmitter::Impl {
             for(const auto k:g.data)spectrum[k]=symbol(p,context,WaveformDomain::fill,block,k);
             std::size_t offset=0;
             for(std::size_t i=0;i<g.nonce_labels();++i) {
-                const auto bin=g.nonce_bin(i,block-first_nonce_tile(p));
+                const auto bin=g.nonce_bin(i,block-first_nonce_tile(p),nonce_tiles(p));
                 unsigned label=0;
                 for(std::size_t j=0;j<g.bps;++j,++offset)
                     label=(label<<1)|(offset<coded.size()?coded[offset]:0U);
@@ -445,11 +464,14 @@ struct Receiver::Impl {
     std::vector<C> channel,equalizer,moving_reference;
     std::vector<double> variance,impulse,decision_input;
     std::vector<C> decision_waveform;
-    std::vector<OpeningReference> opening_references;
+    std::array<std::vector<OpeningReference>,2> opening_references;
+    std::size_t opening_pair_offset=0;
     std::size_t opening_window() const {return 3*g.n+32;}
     std::size_t overlap_lookahead() const {return g.radius+(p.ofdm_long_delay?g.memory/2:0);}
     std::vector<std::size_t> signature,terminal_candidates,terminal_signature;
-    bool eof=false,pending=false,locked=false,nonce_pending=true,refresh=false,cycle_has_timing=false;
+    std::vector<std::size_t> marker_tones,noise_tones;
+    bool eof=false,pending=false,locked=false,nonce_pending=true,refresh=false,cycle_has_evidence=false;
+    bool nonce_has_timing=false;
     double candidate=0,next_window=0,period=1,raw_noise=0,quiet_band_energy=0;
     bool matched_transmit_pulse=false;
     std::optional<std::uint64_t> completion_input_tick;
@@ -470,11 +492,18 @@ struct Receiver::Impl {
             return;
         }
         if(p.constellation==4)grid_lock.emplace(g.active.size());
+        if(p.ofdm_long_delay) {
+            // Noise calibration and sign verification use separate known
+            // tones, both outside the channel and clock tracking bank.
+            for(std::size_t i=0;i<g.verify.size();++i)
+                (i%2?marker_tones:noise_tones).push_back(g.verify[i]);
+        }
         if(p.frame_marker==FrameMarker::short_word&&
            (p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)) {
             terminal_candidates.reserve(g.active.size()-g.track.size());
             for(const auto bin:g.active)
-                if(!std::binary_search(g.track.begin(),g.track.end(),bin))terminal_candidates.push_back(bin);
+                if(!std::binary_search(g.track.begin(),g.track.end(),bin)&&
+                   !std::binary_search(noise_tones.begin(),noise_tones.end(),bin))terminal_candidates.push_back(bin);
         }
         block=first_nonce_tile(p);
         next_search=opening_window();
@@ -491,15 +520,15 @@ struct Receiver::Impl {
         transform::fft(ref,true,fft_plan);
         return ref;
     }
-    void prepare_opening_references(std::uint64_t ordinal,double seconds_ago) {
+    void prepare_opening_references(std::vector<OpeningReference>& bank,std::uint64_t ordinal,double seconds_ago) {
         auto possibilities=detail::receive_waveforms(p,settings,seconds_ago);
         std::vector<OpeningReference> next;
         next.reserve(possibilities.size());
         for(auto& possibility:possibilities) {
-            const auto found=std::ranges::find_if(opening_references,[&](const OpeningReference& cached) {
+            const auto found=std::ranges::find_if(bank,[&](const OpeningReference& cached) {
                 return cached.context.epoch()==possibility.epoch();
             });
-            if(found!=opening_references.end()) {
+            if(found!=bank.end()) {
                 next.push_back(std::move(*found));
                 continue;
             }
@@ -510,7 +539,7 @@ struct Receiver::Impl {
             transform::fft(reference,false,fft_plan);
             next.push_back({std::move(possibility),std::move(reference),energy});
         }
-        opening_references=std::move(next);
+        bank=std::move(next);
     }
     double sample_at(double time) const {
         // Keep a legal fallback element even for empty storage. Selecting the
@@ -587,37 +616,46 @@ struct Receiver::Impl {
             observe(input_observer,work[2*k]/static_cast<double>(g.n));
         // Absolute opening addresses include the settling tiles. Their airtime
         // and the current input window locate a bounded set of wall-clock epochs.
-        const auto ordinal=first_nonce_tile(p)-p.ofdm_training_blocks;
-        const auto historical=(received-start-g.n/2+ordinal*g.n)/static_cast<double>(p.sample_rate);
-        prepare_opening_references(ordinal,historical);
+        const auto first_ordinal=first_nonce_tile(p)-p.ofdm_training_blocks;
         std::vector<C> correlation(2*g.n);
-        double best=.012;
-        for(const auto& reference:opening_references) {
-            for(std::size_t i=0;i<work.size();++i)correlation[i]=work[i]*std::conj(reference.spectrum[i]);
-            transform::fft(correlation,true,fft_plan);
-            auto highest=best;
-            std::size_t offset=0;
-            for(std::size_t i=0;i<g.n;++i) {
-                const auto power=energy[i+g.n]-energy[i];
-                if(power<=g.n*1e-12)continue;
-                const auto score=std::norm(correlation[i])/(reference.energy*power+1e-30);
-                if(score>highest) {highest=score;offset=i;}
-            }
-            if(highest>best&&adjacent_opening(reference.context,ordinal+1,start+offset+g.n-first,highest)) {
-                best=highest;
-                double correction=0.;
-                if(offset>0&&offset+1<g.n) {
-                    const auto left=std::abs(correlation[offset-1]);
-                    const auto middle=std::abs(correlation[offset]);
-                    const auto right=std::abs(correlation[offset+1]);
-                    const auto curvature=left-2*middle+right;
-                    if(curvature<0.)correction=std::clamp(.5*(left-right)/curvature,-.5,.5);
+        const auto try_pair=[&](std::vector<OpeningReference>& bank,std::size_t pair_offset) {
+            const auto ordinal=first_ordinal+pair_offset;
+            const auto historical=(received-start-g.n/2+ordinal*g.n)/static_cast<double>(p.sample_rate);
+            prepare_opening_references(bank,ordinal,historical);
+            double best=.012;
+            for(const auto& reference:bank) {
+                for(std::size_t i=0;i<work.size();++i)correlation[i]=work[i]*std::conj(reference.spectrum[i]);
+                transform::fft(correlation,true,fft_plan);
+                auto highest=best;
+                std::size_t offset=0;
+                for(std::size_t i=0;i<g.n;++i) {
+                    const auto power=energy[i+g.n]-energy[i];
+                    if(power<=g.n*1e-12)continue;
+                    const auto score=std::norm(correlation[i])/(reference.energy*power+1e-30);
+                    if(score>highest) {highest=score;offset=i;}
                 }
-                candidate=static_cast<double>(start+offset)+correction-.5*g.memory;
-                context=reference.context;
-                pending=true;
+                if(highest>best&&adjacent_opening(reference.context,ordinal+1,start+offset+g.n-first,highest)) {
+                    best=highest;
+                    double correction=0.;
+                    if(offset>0&&offset+1<g.n) {
+                        const auto left=std::abs(correlation[offset-1]);
+                        const auto middle=std::abs(correlation[offset]);
+                        const auto right=std::abs(correlation[offset+1]);
+                        const auto curvature=left-2*middle+right;
+                        if(curvature<0.)correction=std::clamp(.5*(left-right)/curvature,-.5,.5);
+                    }
+                    // Keep candidate in the original training coordinates.
+                    candidate=static_cast<double>(start+offset)+correction-.5*g.memory-pair_offset*g.n;
+                    opening_pair_offset=pair_offset;
+                    context=reference.context;
+                    pending=true;
+                }
             }
-        }
+        };
+        try_pair(opening_references[0],0);
+        // Long-delay training has room for one more pair and independent
+        // confirmation tiles. Reuse the current input FFT for that attempt.
+        if(!pending&&p.ofdm_long_delay&&p.ofdm_training_blocks>=6)try_pair(opening_references[1],2);
         next_search+=g.n/2;
     }
     // Known training/pilot coordinates select this timing correction. Held-out
@@ -743,25 +781,36 @@ struct Receiver::Impl {
         order.resize(count);return order;
     }
     void select_tracking_signatures(std::span<const C> response={}) {
-        signature=strongest(g.verify,response);
+        signature=strongest(p.ofdm_long_delay?marker_tones:g.verify,response);
         // Terminal blocks carry a known symbol even on DATA tones. Select
         // the strongest held-out tones before observing a terminal, leaving
         // every timing and gain fit pilot outside the verification bank.
         if(!terminal_candidates.empty())terminal_signature=strongest(terminal_candidates,response);
     }
-    bool verify(const std::vector<C>& observed,WaveformDomain domain,std::uint64_t ordinal,
-                std::span<const std::size_t> bins,const BlockFit& fit,unsigned max_errors=signature_errors) const {
-        unsigned errors=0;double signal=0,residual=0;
+    struct MarkerEvidence {
+        unsigned errors=0;
+        double signal=0,residual=0;
+
+        bool confirms(unsigned limit) const {return errors<=limit&&signal>1e-16&&residual<signal;}
+    };
+    MarkerEvidence measure_marker(const std::vector<C>& observed,WaveformDomain domain,std::uint64_t ordinal,
+                                  std::span<const std::size_t> bins,const BlockFit& fit) const {
+        MarkerEvidence evidence;
         for(auto k:bins) {
             const auto symbol=known(domain,ordinal,k);
             const auto h=block_response(fit,k);
             const auto expected=h*symbol;
             const auto normalized=std::norm(expected)>1e-30?observed[k]/h:C{};
-            errors+=(normalized.real()>0)!=(symbol.real()>0);
-            errors+=(normalized.imag()>0)!=(symbol.imag()>0);
-            signal+=std::norm(expected);residual+=std::norm(observed[k]-expected);
+            evidence.errors+=(normalized.real()>0)!=(symbol.real()>0);
+            evidence.errors+=(normalized.imag()>0)!=(symbol.imag()>0);
+            evidence.signal+=std::norm(expected);
+            evidence.residual+=std::norm(observed[k]-expected);
         }
-        return errors<=max_errors&&signal>1e-16&&residual<signal;
+        return evidence;
+    }
+    bool verify(const std::vector<C>& observed,WaveformDomain domain,std::uint64_t ordinal,
+                std::span<const std::size_t> bins,const BlockFit& fit,unsigned max_errors=signature_errors) const {
+        return measure_marker(observed,domain,ordinal,bins,fit).confirms(max_errors);
     }
     double occupied_energy(std::span<const C> observed) const {
         double active_energy=0;
@@ -799,8 +848,9 @@ struct Receiver::Impl {
         // Channel interpolation can miss held-out tones around a spectral
         // null. Estimate the typical in-band residual power.
         std::vector<double> residual;
-        residual.reserve(g.verify.size());
-        for(auto k:g.verify)residual.push_back(std::norm(observed[k]-fit.response[k]*known(domain,ordinal,k)));
+        const auto& bins=p.ofdm_long_delay?noise_tones:g.verify;
+        residual.reserve(bins.size());
+        for(auto k:bins)residual.push_back(std::norm(observed[k]-fit.response[k]*known(domain,ordinal,k)));
         const auto median=residual.begin()+static_cast<std::ptrdiff_t>(residual.size()/2);
         std::nth_element(residual.begin(),median,residual.end());
         return std::max(1e-20,*median/std::numbers::ln2);
@@ -884,15 +934,22 @@ struct Receiver::Impl {
         for(std::size_t lag=1;lag<=g.n/4;++lag)
             equalizer[equalizer_size-lag]=tap(g.n-lag,lag);
         transform::fft(equalizer,false,fft_plan);
+        const auto bin_stride=equalizer_size/g.n;
+        for(auto k:g.active)taps[k]=equalizer[k*bin_stride];
         regularize_overlap_inverse(noise);
         transform::fft(equalizer,false,fft_plan);
-        for(auto k:g.active)variance[k]=std::max(1e-20,noise*std::norm(equalizer[k*equalizer_size/g.n]));
+        // Predict the post-filter response from the regularized impulse
+        // model. Fitting another full-aperture response to the filtered
+        // pilots would fit the amplified interference and noise again.
+        for(auto k:g.active) {
+            const auto weight=equalizer[k*bin_stride];
+            variance[k]=std::max(1e-20,noise*std::norm(weight));
+            taps[k]*=weight;
+        }
         observed=spectrum(start,period);
-        auto adjusted=fit_block(observed,domain,ordinal);
-        adjusted.delay=fit.delay;
-        adjusted.clock_response=std::move(fit.response);
-        adjusted.equalized_noise=moving_bin_noise(observed,adjusted,domain,ordinal);
-        fit=std::move(adjusted);
+        fit.clock_response=std::move(fit.response);
+        fit.response=std::move(taps);
+        fit.equalized_noise=moving_bin_noise(observed,fit,domain,ordinal);
     }
     double fit_impulse(std::span<const C> waveform,std::span<const double> observed,
                        std::span<double> estimate,unsigned steps) const {
@@ -1071,18 +1128,20 @@ struct Receiver::Impl {
         clear_decision_history();
     }
     bool fit_clock() {
-        const auto first_ordinal=block-p.ofdm_training_blocks;
-        const auto strongest_arrival=candidate+.5*g.memory;
+        const auto first_ordinal=block-p.ofdm_training_blocks+opening_pair_offset;
+        const auto strongest_arrival=candidate+.5*g.memory+opening_pair_offset*g.n;
+        const auto& tones=p.ofdm_long_delay?g.track:g.active;
         auto anchor=spectrum(strongest_arrival,1.,false);
-        for(auto k:g.active)anchor[k]/=known(WaveformDomain::opening,first_ordinal,k);
+        for(auto k:tones)anchor[k]/=known(WaveformDomain::opening,first_ordinal,k);
         std::vector<C> cross(g.n);
         double xx=0,xy=0;
-        for(std::size_t i=1;i<p.ofdm_training_blocks-1;++i) {
+        const auto clock_tiles=opening_pair_offset?2U:p.ofdm_training_blocks-1U;
+        for(std::size_t i=1;i<clock_tiles;++i) {
             auto current=spectrum(strongest_arrival+i*g.n,1.,false);
-            for(auto k:g.active)
+            for(auto k:tones)
                 cross[k]=current[k]/known(WaveformDomain::opening,first_ordinal+i,k)*std::conj(anchor[k]);
             const auto elapsed=static_cast<double>(i*g.n);
-            const auto [delay,peak]=delay_fit(cross,g.active,4.+elapsed*.00013);
+            const auto [delay,peak]=delay_fit(cross,tones,4.+elapsed*.00013);
             if(!std::isfinite(delay)||std::abs(peak)<1e-20)return false;
             xx+=elapsed*elapsed;
             xy+=elapsed*delay;
@@ -1091,8 +1150,9 @@ struct Receiver::Impl {
         if(!std::isfinite(velocity)||std::abs(velocity)>.0003)return false;
         period=1.+velocity;
         // Correlation against a nominal-rate tile measures its center.
-        // Shift the alignment back to the physical first sample of the tile.
-        candidate-=.5*(g.n-1)*velocity;
+        // Shift the alignment back to the physical first sample of training
+        // from the center of the correlation tile.
+        candidate-=(opening_pair_offset*g.n+.5*(g.n-1))*velocity;
         return true;
     }
     void reject_opening() {
@@ -1101,6 +1161,7 @@ struct Receiver::Impl {
         moving_reference.clear();
         block=first_nonce_tile(p);
         nonce_soft.fill(0.F);
+        nonce_has_timing=false;
         next_search=received+opening_window();
     }
     void calibrate_quiet(double start,C gain,double delay) {
@@ -1135,35 +1196,85 @@ struct Receiver::Impl {
             if(std::norm(h)>1e-30)observe(observer,observed[k]/h);
         }
     }
+    double long_delay_opening_center() const {
+        // The correlation peak can sit at either end of the path. Estimate
+        // where the energy is on two known opening tiles and place the FFT
+        // window near the middle, reducing interference at both boundaries.
+        std::vector<double> weights(g.n);
+        // Center on the second pair when it supplied the acquisition. In
+        // either case leave the later confirmation tiles outside this fit.
+        const auto first_tile=opening_pair_offset?p.ofdm_training_blocks-opening_pair_offset:5U;
+        for(auto back:{first_tile,first_tile-1}) {
+            const auto start=candidate+((p.ofdm_training_blocks-back)*g.n+.5*g.memory)*period;
+            const auto observed=spectrum(start,period,false);
+            std::vector<C> taps(g.n);
+            for(auto k:g.active) {
+                taps[k]=observed[k]/known(WaveformDomain::opening,block-back,k);
+                taps[g.n-k]=std::conj(taps[k]);
+            }
+            transform::fft(taps,true,fft_plan);
+            for(std::size_t i=0;i<g.n;++i)weights[i]+=std::norm(taps[(i+g.n/2)%g.n]);
+        }
+        const auto peak=std::ranges::max(weights);
+        auto ordered=weights;
+        const auto median=ordered.begin()+g.n/2;
+        std::nth_element(ordered.begin(),median,ordered.end());
+        const auto threshold=std::max(8.*(*median/std::numbers::ln2),.02*peak);
+        for(auto& energy:weights)energy=std::max(0.,energy-threshold);
+        const auto total=std::accumulate(weights.begin(),weights.end(),0.);
+        if(total<=0.)return 0.;
+        double accumulated=0.;
+        int low=-1,high=0;
+        for(std::size_t i=0;i<g.n;++i) {
+            accumulated+=weights[i];
+            if(low<0&&accumulated>=.05*total)low=static_cast<int>(i);
+            if(accumulated>=.95*total) {high=static_cast<int>(i);break;}
+        }
+        const auto half_aperture=static_cast<int>(g.n/4);
+        const auto middle=static_cast<int>(g.n/2);
+        const auto span=high-low;
+        if(span<static_cast<int>(g.n/64)||span>=2*half_aperture)return 0.;
+        const auto shift=std::clamp((low+high)/2-middle,-half_aperture/2,half_aperture/2);
+        const auto energy=[&](int center) {
+            return std::accumulate(weights.begin()+center-half_aperture,weights.begin()+center+half_aperture,0.);
+        };
+        return energy(middle+shift)>=.97*energy(middle)?shift:0.;
+    }
     void acquire() {
         pending=false;
         if(track_channel) {
-            // Short blocks can tolerate the bounded clock error until the
-            // per-tile servo has fresh channel observations. A common fit
-            // across the opening may be inconsistent while paths are moving.
+            // Start at nominal clock if changes in the opening channel
+            // make the common clock fit unreliable. The per-tile servo
+            // refines the result from fresh channel observations.
             period=1.;
             (void)fit_clock();
-            const auto verification_start=candidate+(p.ofdm_training_blocks-1)*g.n*period;
-            const auto first=verification_start+.5*g.memory*period;
-            auto observed=spectrum(first,period,false);
-            auto fit=fit_block(observed,WaveformDomain::opening,block-1);
-            const auto raw_bin_noise=moving_bin_noise(observed,fit,WaveformDomain::opening,block-1);
-            if(p.ofdm_long_delay)equalize_long_delay(first,WaveformDomain::opening,block-1,observed,fit);
-            select_tracking_signatures(fit.response);
-            observe_opening_symbols(observed,fit);
+            if(p.ofdm_long_delay)candidate+=long_delay_opening_center()*period;
             const auto errors=p.ofdm_long_delay?continuity_errors:signature_errors;
-            if(!verify(observed,WaveformDomain::opening,block-1,signature,fit,
-                scaled_marker_errors(signature.size(),errors)))return reject_opening();
+            const auto attempts=p.ofdm_long_delay?
+                std::min<std::size_t>(3,p.ofdm_training_blocks-opening_pair_offset-2):1;
+            for(unsigned back=0;back<attempts;++back) {
+                const auto ordinal=block-1-back;
+                const auto first=candidate+((p.ofdm_training_blocks-1-back)*g.n+.5*g.memory)*period;
+                auto observed=spectrum(first,period,false);
+                auto fit=fit_block(observed,WaveformDomain::opening,ordinal);
+                const auto raw_bin_noise=moving_bin_noise(observed,fit,WaveformDomain::opening,ordinal);
+                if(p.ofdm_long_delay)equalize_long_delay(first,WaveformDomain::opening,ordinal,observed,fit);
+                select_tracking_signatures(fit.response);
+                observe_opening_symbols(observed,fit);
+                if(!verify(observed,WaveformDomain::opening,ordinal,signature,fit,
+                    scaled_marker_errors(signature.size(),errors)))continue;
 
-            // Estimate raw in-band noise from the independent observation
-            // bank; never update the quiet floor from silence or DATA fades.
-            raw_noise=raw_bin_noise/g.n;
-            quiet_band_energy=raw_noise*g.n*g.active.size();
-            moving_reference=fit.clock_response.empty()?fit.response:fit.clock_response;
-            locked=true;
-            next_window=candidate+p.ofdm_training_blocks*g.n*period;
-            state.clock_error_ppm=(period-1)*1e6;state.symbols=block;
-            return;
+                // Estimate raw in-band noise from the independent observation
+                // bank; never update the quiet floor from silence or DATA fades.
+                raw_noise=raw_bin_noise/g.n;
+                quiet_band_energy=raw_noise*g.n*g.active.size();
+                moving_reference=fit.clock_response.empty()?std::move(fit.response):std::move(fit.clock_response);
+                locked=true;
+                next_window=candidate+p.ofdm_training_blocks*g.n*period;
+                state.clock_error_ppm=(period-1)*1e6;state.symbols=block;
+                return;
+            }
+            return reject_opening();
         }
         if(!fit_clock()||!fit_channel())return reject_opening();
         auto check=strongest(g.active);
@@ -1214,16 +1325,17 @@ struct Receiver::Impl {
             track_channel?raw_noise*g.n:variance[k];
         return std::max(floor,error/std::max<std::size_t>(past-first,1));
     }
-    void acquire_nonce(const std::vector<C>& observed,bool present,const BlockFit& fit) {
+    void acquire_nonce(const std::vector<C>& observed,bool present,bool soft_evidence,const BlockFit& fit) {
         if(!present&&nonce_tiles(p)==1)return reject_opening();
         auto soft=std::span(nonce_soft).first(g.nonce_bits);
-        if(present) {
+        if(soft_evidence) {
+            const auto llr_limit=p.ofdm_long_delay?long_delay_llr_limit:24.;
             std::array<double,22> metrics{};
             const auto residuals=g.interleaved()?pilot_residuals(observed,g.verify,WaveformDomain::timing,fit):
                 std::vector<double>{};
             std::size_t offset=0;
             for(std::size_t i=0;i<g.nonce_labels();++i) {
-                const auto k=g.nonce_bin(i,block-first_nonce_tile(p));
+                const auto k=g.nonce_bin(i,block-first_nonce_tile(p),nonce_tiles(p));
                 const auto h=block_response(fit,k);
                 const auto power=std::norm(h);
                 const auto noise=g.interleaved()?bin_noise(k,g.verify,residuals,fit):
@@ -1234,22 +1346,26 @@ struct Receiver::Impl {
                     square_qam_soft_demodulate(p.constellation,observed[k]/h,std::span(metrics).first(g.bps));
                 for(std::size_t j=0;j<g.bps&&offset<soft.size();++j,++offset) {
                     const auto sign=(mask>>(g.bps-1-j))&1U?-1.:1.;
-                    soft[offset]+=static_cast<float>(std::clamp(sign*metrics[j]*power/noise,-24.,24.));
+                    soft[offset]+=static_cast<float>(std::clamp(sign*metrics[j]*power/noise,-llr_limit,llr_limit));
                 }
             }
+        }
+        if(present) {
+            nonce_has_timing=true;
             track_clock(fit);
         }
         next_window+=g.n*period;
         ++block;
         ++state.symbols;
         if(block!=acoustic_ofdm::preamble_symbols(p))return;
+        if(!nonce_has_timing)return reject_opening();
         // Each admitted tile contributes evidence under its own physical
         // mask. An absent timing word leaves those observations erased.
         const auto nonce=g.interleaved()?detail::decode_waveform_nonce_gmd(soft,stop_token):
             detail::decode_waveform_nonce(soft);
         if(!nonce)return reject_opening();
         context=context->with_nonce(*nonce);
-        opening_references.clear();
+        for(auto& bank:opening_references)bank.clear();
         nonce_pending=false;
         state.acquired=true;
         completion.arm(observed_tick(next_window));
@@ -1264,12 +1380,17 @@ struct Receiver::Impl {
             equalize_long_delay(first,domain,block,y,fit);
             // Path gains can change between tiles. Choose verification
             // tones using the current fit from the separate tracking comb.
-            signature=strongest(g.verify,fit.response);
+            signature=strongest(marker_tones,fit.response);
         }
-        const bool present=gain_is_present(fit)&&
-            verify(y,domain,block,signature,fit,scaled_marker_errors(signature.size(),continuity_errors));
+        const auto marker=measure_marker(y,domain,block,signature,fit);
+        const bool present=gain_is_present(fit)&&marker.confirms(scaled_marker_errors(signature.size(),continuity_errors));
+        // For 256 independent random signs, at most 64 errors has
+        // Hoeffding bound exp(-32). Use this gate for coding evidence on
+        // the established schedule, without confirming physical lock.
+        const bool soft_evidence=present||(p.ofdm_long_delay&&!refresh&&
+            marker.confirms(scaled_marker_errors(signature.size(),soft_evidence_errors)));
         if(nonce_pending) {
-            acquire_nonce(y,present,fit);
+            acquire_nonce(y,present,soft_evidence,fit);
             return;
         }
         if(refresh&&!present) {
@@ -1306,6 +1427,7 @@ struct Receiver::Impl {
         }
         const auto& noise_bins=track_channel||g.interleaved()?g.verify:g.track;
         const auto pilot_variance=pilot_residuals(y,noise_bins,domain,fit);
+        const auto llr_limit=p.ofdm_long_delay?long_delay_llr_limit:24.;
         double error=0;std::size_t count=0;
         std::array<double,22> metrics{};
         for(std::size_t lane=0;lane<g.data.size();++lane) {
@@ -1323,20 +1445,23 @@ struct Receiver::Impl {
             // A global post-equalization floor misses noise amplification in
             // deep frequency-selective fades and yields confidently wrong bits.
             const auto nv=bin_noise(k,noise_bins,pilot_variance,fit)/std::max(norm,1e-30);
-            if(diagnostic)try{diagnostic({block,(block-acoustic_ofdm::preamble_symbols(p))/(g.blocks+1)*g.cycle_bits+offset,k,value,nv,norm,state.clock_error_ppm,fit.delay,present});}catch(...){}
+            if(diagnostic)try{diagnostic({block,(block-acoustic_ofdm::preamble_symbols(p))/(g.blocks+1)*g.cycle_bits+offset,k,value,nv,norm,state.clock_error_ppm,fit.delay,soft_evidence});}catch(...){}
             unsigned closest=0;
-            const auto observed=present&&std::isfinite(value.real())&&std::isfinite(value.imag())&&std::isfinite(nv);
+            const auto observed=soft_evidence&&std::isfinite(value.real())&&std::isfinite(value.imag())&&std::isfinite(nv);
             if(observed)closest=square_qam_soft_demodulate(p.constellation,value,std::span(metrics).first(g.bps));
             error+=std::norm(value-qam(p.constellation,closest));++count;
             const auto mask=context->label(WaveformDomain::data,block,k,g.bps);
             for(std::size_t j=0;j<g.bps&&offset<g.cycle_bits;++j,++offset) {
                 const auto polarity=(mask>>(g.bps-1-j))&1U?-1.:1.;
                 if(observed)cycle_soft[offset]+=static_cast<float>(
-                    std::clamp(polarity*metrics[j]/std::max(nv,1e-8),-24.,24.));
+                    std::clamp(polarity*metrics[j]/std::max(nv,1e-8),-llr_limit,llr_limit));
             }
         }
+        // Coding evidence can survive a fade below tracking confidence.
+        // A later strict marker or the scored loss-of-lock policy still
+        // decides physical completion independently of these intervals.
+        cycle_has_evidence|=soft_evidence;
         if(present) {
-            cycle_has_timing=true;
             const auto start=std::max(0.,next_window);
             const auto end=next_window+g.n*period;
             if(end>start)
@@ -1354,7 +1479,10 @@ struct Receiver::Impl {
         ++block;++block_in_cycle;next_window+=g.n*period;
         if(g.interleaved()) {
             // Every interval draws observations from all scheduled tiles.
-            if(block_in_cycle==g.blocks)report_ready_intervals(g.cycle_intervals,cycle_has_timing);
+            if(block_in_cycle==g.blocks) {
+                if(cycle_has_evidence)commit_pending_intervals();
+                report_ready_intervals(g.cycle_intervals,cycle_has_evidence);
+            }
         } else {
             const auto ready=std::min(g.cycle_bits,block_in_cycle*g.data.size()*g.bps)/physical_interval_bits;
             report_ready_intervals(ready,present);
@@ -1362,7 +1490,7 @@ struct Receiver::Impl {
         if(block_in_cycle==g.blocks) {
             block_in_cycle=soft_count=0;
             refresh=true;
-            cycle_has_timing=false;
+            cycle_has_evidence=false;
             std::ranges::fill(cycle_soft,0.F);
         }
     }
@@ -1586,7 +1714,8 @@ struct Receiver::Impl {
                 if(received<next_window+(g.n+overlap_lookahead())*period+18)break;
                 process_block();
             } else if(pending) {
-                if(received<candidate+(p.ofdm_training_blocks*g.n+overlap_lookahead())*1.001+20)break;
+                const auto center_allowance=p.ofdm_long_delay?g.n/8:0;
+                if(received<candidate+(p.ofdm_training_blocks*g.n+overlap_lookahead()+center_allowance)*1.001+20)break;
                 acquire();
             } else {
                 if(received<next_search)break;
@@ -1646,14 +1775,18 @@ std::size_t Receiver::workspace_bytes()const {
             moving.transform.working_bytes()-ShortTileTransform::size*sizeof(C)+sizeof(StaticRoomConditioner)+
             StaticRoomConditioner::fft_size*sizeof(C)+(StaticRoomConditioner::minimum_training_samples*3+2*rx.g.n)*sizeof(double);
     }
-    auto opening_bytes=rx.opening_references.capacity()*sizeof(Impl::OpeningReference);
-    for(const auto& reference:rx.opening_references)opening_bytes+=reference.spectrum.capacity()*sizeof(C);
+    std::size_t opening_bytes=0;
+    for(const auto& bank:rx.opening_references) {
+        opening_bytes+=bank.capacity()*sizeof(Impl::OpeningReference);
+        for(const auto& reference:bank)opening_bytes+=reference.spectrum.capacity()*sizeof(C);
+    }
     const auto grid_bytes=rx.grid_lock?rx.grid_lock->workspace_bytes():0;
     return sizeof(Impl)+grid_bytes+(rx.pcm.capacity()+rx.cycle_soft.capacity())*sizeof(float)+
         (rx.equalizer.capacity()+rx.channel.capacity()+rx.moving_reference.capacity()+rx.decision_waveform.capacity()+
             std::max(15*rx.g.n,rx.equalizer_size+2*rx.g.n))*sizeof(C)+
         (rx.variance.capacity()+rx.impulse.capacity()+rx.decision_input.capacity()+
             rx.g.memory+1+3*rx.g.n)*sizeof(double)+rx.fft_plan.working_bytes()+opening_bytes+
-        (rx.terminal_candidates.capacity()+rx.terminal_signature.capacity())*sizeof(std::size_t);
+        (rx.terminal_candidates.capacity()+rx.terminal_signature.capacity()+rx.marker_tones.capacity()+
+            rx.noise_tones.capacity())*sizeof(std::size_t);
 }
 }

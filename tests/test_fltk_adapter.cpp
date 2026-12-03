@@ -2041,7 +2041,8 @@ void clipboard() {
 // exercises native callbacks, the shared Application and the real audio route.
 void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_view gain="30") {
     using F=ui::Field;using C=ui::Command;
-    const bool auto_acoustic_scenario=scenario=="acoustic-short-auto";
+    const bool worst_acoustic_scenario=scenario=="acoustic-short-worst";
+    const bool auto_acoustic_scenario=scenario=="acoustic-short-auto"||worst_acoustic_scenario;
     const auto temporary=std::filesystem::temp_directory_path()/
         ("datapump-fast-browser-"+std::to_string(Clock::now().time_since_epoch().count()));
     std::filesystem::create_directory(temporary);
@@ -2085,7 +2086,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     const std::string_view expected_shift_oscillator=(shifted_scenario||auto_acoustic_scenario)?"ic-7100":"off";
     const std::string_view expected_shift_hz=shifted_scenario?"30000000":"0";
     const std::string_view expected_spread=wire_scenario?
-        (scenario=="wire-clean"?"none":"hf-best"):"none";
+        (scenario=="wire-clean"?"none":"hf-best"):worst_acoustic_scenario?"acoustic-worst":"none";
     const std::string_view expected_selective="off";
     require(scenario=="acoustic-short"||auto_acoustic_scenario||weak_acoustic_scenario||scenario=="wire-clean"||
             scenario=="wire-hf-best"||scenario=="wire-hf-best-shift",
@@ -2115,7 +2116,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         application.select(F::fast_sim_baseband_oscillator,"crystal");
         application.select(F::fast_sim_shift_oscillator,std::string(expected_shift_oscillator));
         application.edit(F::fast_sim_shift_hz,"0");
-        application.select(F::fast_sim_spread,"none");
+        application.select(F::fast_sim_spread,std::string(expected_spread));
         application.select(F::fast_sim_selective,"off");
     }
     if(auto_acoustic_scenario) {
@@ -2159,7 +2160,11 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     require(std::string_view(selected_shift)==expected_shift_oscillator,"Scenario shift oscillator selection did not take effect");
     require(std::string_view(selected_selective)==expected_selective,"Scenario selective-amplitude selection did not take effect");
     require(selected_shift_hz==expected_shift_hz,"Scenario shift frequency selection did not take effect");
-    if(expected_spread!="none")
+    if(worst_acoustic_scenario) {
+        require(application.field(F::fast_constellation).selected=="4"&&
+                application.field(F::fast_detail).text.find(" · OFDM · 4-QAM · ")!=std::string::npos,
+            "Acoustic worst Short loopback must use automatic 4-QAM OFDM");
+    } else if(expected_spread!="none")
         require(application.field(F::fast_constellation).selected.ends_with("-FSK"),
             "Nonzero spread loopback must resolve to an admitted FSK profile before transmission");
     std::cout<<"scenario="<<scenario<<" selected_gain="<<selected_volume<<"% profile="
@@ -2204,7 +2209,10 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                 throw std::runtime_error("Active physical loopback terminated: "+test_status);
             }
             return rows.size()==expected_records&&rows.back().cells.front().text.find("LOOPBACK TEST")!=std::string::npos;
-        },std::chrono::seconds(auto_acoustic_scenario?40:weak_acoustic_scenario?75:115),
+        // The long-delay waveform takes about 48 seconds to play. Give the
+        // receiver time to observe its 90-second upper fallback if the end
+        // marker is faded.
+        },std::chrono::seconds(worst_acoustic_scenario?150:auto_acoustic_scenario?40:weak_acoustic_scenario?75:115),
             "Physical loopback did not deliver a Signals row");
         const auto row=application.field(F::fast_history).records.back();
         application.select_page(ui::Page::console);Fl::wait(.15);
@@ -2287,13 +2295,17 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     }
     run(false,1);
     if(auto_acoustic_scenario) {
-        const auto first_id=application.field(F::fast_history).records.front().id;
-        run(false,2);
+        if(!worst_acoustic_scenario) {
+            const auto first_id=application.field(F::fast_history).records.front().id;
+            run(false,2);
+            require(application.field(F::fast_history).records.front().id==first_id&&
+                    application.field(F::fast_history).records.back().id!=first_id,
+                "Short acoustic loopbacks did not publish distinct results");
+        }
         const auto& rows=application.field(F::fast_history).records;
-        require(rows.front().id==first_id&&rows.back().id!=first_id&&
-                std::ranges::all_of(rows,[](const auto& row) {
+        require(std::ranges::all_of(rows,[](const auto& row) {
                     return row.cells.front().text.starts_with("LOOPBACK TEST · checksum verified, unauthenticated");
-                }),"Short acoustic loopbacks did not publish two distinct public results");
+                }),"Short acoustic loopback did not publish a verified public result");
         application.close();wait([&]{return application.finished();},std::chrono::seconds(8),
             "Native Fast did not release audio on close");
         std::cout<<"Native Fast Short Auto loopback checks passed\n";

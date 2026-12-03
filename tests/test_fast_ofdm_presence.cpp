@@ -6,6 +6,7 @@
 #include "datapump/fast/simulation.hpp"
 #include "../src/fast/sync_keystream.hpp"
 #include "../src/fast/acoustic_ofdm.hpp"
+#include "../src/search_fft.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -991,7 +992,10 @@ Profile resolved_spread_profile(const SpreadCase& link,const ChannelAssumptions&
     return p;
 }
 
-void spread_message(const SpreadCase& link,unsigned seed,std::size_t bytes,bool omit_terminal=false) {
+enum class PreambleLoss { none, opening_pair, first_three_nonce_tiles };
+
+void spread_message(const SpreadCase& link,unsigned seed,std::size_t bytes,bool omit_terminal=false,
+                    PreambleLoss loss=PreambleLoss::none) {
     const auto effects=spread_effects(link,seed);
     const auto declaration=channel_assumptions(effects);
     const auto p=resolved_spread_profile(link,declaration);
@@ -1007,10 +1011,19 @@ void spread_message(const SpreadCase& link,unsigned seed,std::size_t bytes,bool 
     const auto plan=estimate_transmission(p,true,original.size());
     const auto complete_samples=transmission_samples(p,plan.intervals);
     const auto source_limit=omit_terminal?complete_samples-p.ofdm_fft_size:complete_samples;
+    require(loss==PreambleLoss::none||p.ofdm_long_delay,"invalid long-delay preamble outage fixture");
+    const auto nonce_start=acoustic_ofdm::preamble_symbols(p)-6;
+    const auto block_size=p.ofdm_fft_size;
+    const auto loss_start=loss==PreambleLoss::opening_pair?(nonce_start-p.ofdm_training_blocks)*block_size:nonce_start*block_size;
+    const auto lost_tiles=loss==PreambleLoss::opening_pair?2:loss==PreambleLoss::first_three_nonce_tiles?3:0;
+    const auto loss_end=loss_start+lost_tiles*block_size;
     std::uint64_t emitted=0;
     SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> out) {
         const auto capacity=std::min<std::uint64_t>(out.size(),source_limit-emitted);
         const auto count=tx.read_analytic(out.first(capacity));
+        const auto start=std::max<std::uint64_t>(emitted,loss_start);
+        const auto end=std::min<std::uint64_t>(emitted+count,loss_end);
+        if(start<end)std::ranges::fill(out.subspan(start-emitted,end-start),std::complex<float>{});
         emitted+=count;
         return count;
     });
@@ -1059,6 +1072,163 @@ void spread_message(const SpreadCase& link,unsigned seed,std::size_t bytes,bool 
     std::cout<<"declared_spread delay_ms="<<link.delay_ms<<" doppler_hz="<<link.doppler_hz
         <<" expected_snr="<<link.expected_snr<<" fft="<<p.ofdm_fft_size<<" seed="<<seed
         <<" bytes="<<bytes<<" terminal="<<!omit_terminal<<'\n';
+}
+
+void acoustic_worst_weak_tiles() {
+    constexpr unsigned seed=1781;
+    const auto effects=spread_effects(short_long_echo,seed);
+    const auto declaration=channel_assumptions(effects);
+    const auto p=resolved_spread_profile(short_long_echo,declaration);
+    const datapump::Bytes source{'f','o','x'};
+    const WaveformSettings sending{std::nullopt,193373,{},detail::WireNonce{41,17,32,61,6}};
+    auto receiving=sending;
+    receiving.nonce.reset();
+    auto encoder=testing::deterministic_encoder(p,std::nullopt,byte_source(source),seed,SourceEncoding::raw);
+    std::size_t intervals=0;
+    Transmitter tx(p,[&](std::span<std::uint8_t> bits) {
+        if(!encoder.next_interval(bits))return false;
+        ++intervals;
+        return true;
+    },{},sending);
+    SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> out) {
+        return tx.read_analytic(out);
+    },ChannelPurpose::live_playback);
+    std::array<float,1024> block{};
+    std::vector<float> pcm;
+    while(const auto count=channel.read(block))
+        pcm.insert(pcm.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
+
+    // Model a weak upper room band and an 8 ms reflection downstream of the
+    // declared diffuse playback effects. The upper band retains 5% of its
+    // nominal amplitude, with a finite transition centered at 4 kHz.
+    constexpr int filter_radius=48;
+    constexpr double shelf=.05;
+    constexpr std::size_t room_lag=385;
+    constexpr double room_echo=.25;
+    const auto cutoff=4000./p.sample_rate;
+    std::array<double,2*filter_radius+1> transfer{};
+    for(int lag=-filter_radius;lag<=filter_radius;++lag) {
+        const auto x=std::numbers::pi*lag;
+        const auto angle=x/filter_radius;
+        const auto window=.42+.5*std::cos(angle)+.08*std::cos(2.*angle);
+        transfer[lag+filter_radius]=window*(lag?std::sin(2.*cutoff*x)/x:2.*cutoff);
+    }
+    const auto sum=std::accumulate(transfer.begin(),transfer.end(),0.);
+    for(auto& tap:transfer)tap*=(1.-shelf)/sum;
+    transfer[filter_radius]+=shelf;
+    std::vector<float> colored(pcm.size());
+    for(std::size_t i=filter_radius;i+filter_radius<pcm.size();++i) {
+        double value=0.;
+        for(std::size_t j=0;j<transfer.size();++j)value+=transfer[j]*pcm[i+j-filter_radius];
+        colored[i]=static_cast<float>(value);
+    }
+    for(std::size_t i=room_lag;i<pcm.size();++i)
+        pcm[i]=static_cast<float>(colored[i]+room_echo*colored[i-room_lag]);
+
+    // Fade most of the second coding cycle and leave the terminal start
+    // unfaded. Add independent receiver noise referenced to the preamble.
+    const auto n=static_cast<std::size_t>(p.ofdm_fft_size);
+    const auto data_start=acoustic_ofdm::preamble_symbols(p)*n;
+    const auto fade_end=acoustic_ofdm::transmission_samples(p,intervals)-n/2;
+    require(intervals==2*cycle_intervals(p)&&fade_end<=pcm.size()&&data_start<fade_end,
+        "Weak-tile fixture did not generate its two fixed coding cycles and tail");
+    const auto fade_start=data_start+(fade_end+3*n/2-data_start)/2;
+    const auto power_begin=pcm.begin()+static_cast<std::ptrdiff_t>(2*n);
+    const auto power_end=pcm.begin()+static_cast<std::ptrdiff_t>(data_start);
+    const auto power=std::inner_product(power_begin,power_end,power_begin,0.)/(data_start-2*n);
+    const auto bw=expected_snr_reference_band(p.channel).bandwidth_hz();
+    const auto sigma=std::sqrt(power*p.sample_rate/(2.*bw*std::pow(10.,short_long_echo.expected_snr/10.)));
+    std::mt19937 random(71127);
+    std::normal_distribution<double> noise(0.,sigma);
+    for(std::size_t i=0;i<pcm.size();++i) {
+        const auto fade=i>fade_start&&i<fade_end?std::min(1.,std::min(i-fade_start,fade_end-i)/2400.):0.;
+        pcm[i]=static_cast<float>(pcm[i]*(1.-fade*(1.-.65))+noise(random));
+    }
+
+    StreamDecoder decoder(p,std::nullopt);
+    Receiver rx(p,[&](std::span<const float> bits,bool feedback){return decoder.push_interval(bits,feedback);},
+        {},{},{},declaration,{},ReceiverInputModel::unknown,receiving);
+    for(std::size_t i=0;i<pcm.size()&&!rx.progress().physical_complete;i+=block.size())
+        rx.push(std::span(pcm).subspan(i,std::min(block.size(),pcm.size()-i)));
+    const auto terminal=rx.physical_completion_input_tick();
+    require(rx.progress().acquired&&rx.progress().intervals==intervals,
+        "Weak-tile fixture lost acquisition or an accounted coding interval");
+    require(rx.progress().physical_complete&&terminal&&*terminal>=fade_end&&*terminal<=pcm.size(),
+        "Weak-tile fixture did not verify the physical terminal");
+    require(!decoder.result(),"Weak-tile payload was published without completion");
+    rx.finish();decoder.finish(true);
+    const auto result=decoder.result();
+    require(result&&std::ranges::equal(source,result->bytes()),
+        "Useful weak DATA tiles did not recover the exact source");
+}
+
+void acoustic_worst_weak_tile_interval_order() {
+    const auto declaration=channel_assumptions(spread_effects(short_long_echo,82211));
+    const auto p=resolved_spread_profile(short_long_echo,declaration);
+    const auto intervals=cycle_intervals(p);
+    const auto n=static_cast<std::size_t>(p.ofdm_fft_size);
+    const WaveformSettings sending{std::nullopt,193373,{},detail::WireNonce{41,17,32,61,6}};
+    auto receiving=sending;
+    receiving.nonce.reset();
+    std::mt19937 random(82211);
+    std::size_t sent=0;
+    Transmitter tx(p,[&](std::span<std::uint8_t> bits) {
+        if(sent==2*intervals)return false;
+        ++sent;
+        for(auto& bit:bits)bit=static_cast<std::uint8_t>(random()&1U);
+        return true;
+    },{},sending);
+    std::array<float,1024> chunk{};
+    std::vector<float> pcm;
+    while(const auto count=tx.read(chunk))
+        pcm.insert(pcm.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(count));
+
+    // Erase all first-cycle DATA, the intervening refresh and the terminal.
+    require(sent==2*intervals&&pcm.size()==acoustic_ofdm::transmission_samples(p,sent),
+        "Weak-only ordering fixture did not generate two complete cycles");
+    const auto data_start=acoustic_ofdm::preamble_symbols(p)*n;
+    const auto terminal_start=pcm.size()-n;
+    const auto second_start=data_start+((terminal_start-data_start)/(2*n)+1)*n;
+    std::fill(pcm.begin()+data_start,pcm.begin()+second_start,0.F);
+    pcm.resize(terminal_start+4*n);
+    std::fill(pcm.begin()+terminal_start,pcm.end(),0.F);
+
+    // Disturb two fifths of the held-out marker tones in each remaining
+    // tile. The small signs disagree while leaving the fit, noise and DATA
+    // bins intact. This separates useful DATA evidence from strict lock.
+    namespace transform=datapump::modem::detail::search_fft;
+    const auto first_bin=static_cast<std::size_t>(std::ceil(p.ofdm_low_hz*n/p.sample_rate));
+    const auto last_bin=static_cast<std::size_t>(std::floor(p.ofdm_high_hz*n/p.sample_rate));
+    const auto first_verify=first_bin+(1+4-first_bin%4)%4;
+    const transform::DoublePlan fft(n);
+    std::vector<std::complex<double>> spectrum(n);
+    for(auto start=second_start;start<terminal_start;start+=n) {
+        std::copy_n(pcm.begin()+start,n,spectrum.begin());
+        transform::fft(spectrum,false,fft);
+        for(auto k=first_verify+4;k<=last_bin;k+=8) {
+            if(random()>=2ULL*std::mt19937::max()/5)continue;
+            spectrum[k].real(-.3*spectrum[k].real());
+            spectrum[n-k]=std::conj(spectrum[k]);
+        }
+        transform::fft(spectrum,true,fft);
+        for(std::size_t i=0;i<n;++i)pcm[start+i]=static_cast<float>(spectrum[i].real());
+    }
+
+    std::vector<std::size_t> nonzero;
+    Receiver rx(p,[&](std::span<const float> bits,bool)->std::optional<ValidatedCapacityCycle> {
+        nonzero.push_back(std::ranges::count_if(bits,[](float bit){return bit!=0;}));
+        return {};
+    },{},{},{},declaration,{},ReceiverInputModel::unknown,receiving);
+    for(std::size_t i=0;i<pcm.size();i+=chunk.size())
+        rx.push(std::span(pcm).subspan(i,std::min(chunk.size(),pcm.size()-i)));
+    rx.finish();
+    const auto report=rx.progress();
+    require(report.acquired&&!report.last_present_signal&&!report.physical_complete&&
+        !rx.physical_completion_input_tick(),"Weak-only DATA incorrectly confirmed physical lock or completion");
+    require(nonzero.size()==2*intervals&&report.erased_intervals==intervals&&
+        std::ranges::all_of(std::span(nonzero).first(intervals),[](auto count){return count==0;})&&
+        std::ranges::all_of(std::span(nonzero).last(intervals),[](auto count){return count>0;}),
+        "An earlier erased cycle was not reported before the weak-only DATA cycle");
 }
 
 void spread_continuation_after_missing_marker() {
@@ -1173,6 +1343,10 @@ int main(int argc,char** argv) {try {
     run("acoustic_worst_bulk",[]{spread_message(bulk_long_echo,82763,8192);});
     run("acoustic_worst_short_margin",[]{spread_message(short_long_echo_margin,1781,63);});
     run("acoustic_worst_bulk_margin",[]{spread_message(bulk_long_echo_margin,417,2048);});
+    run("acoustic_worst_opening_pair_outage",[]{spread_message(short_long_echo,417,63,false,PreambleLoss::opening_pair);});
+    run("acoustic_worst_nonce_outage",[]{spread_message(short_long_echo,417,63,false,PreambleLoss::first_three_nonce_tiles);});
+    run("acoustic_worst_weak_tiles",acoustic_worst_weak_tiles);
+    run("acoustic_worst_weak_tile_interval_order",acoustic_worst_weak_tile_interval_order);
     run("acoustic_worst_missing_terminal",[]{spread_message(short_long_echo,417,63,true);});
     run("declared_spread_missing_terminal",[]{spread_message(slow_moving,417,63,true);});
     run("declared_wider_spread_missing_terminal",[]{spread_message(short_wider_moving,417,63,true);});

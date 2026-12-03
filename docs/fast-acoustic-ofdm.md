@@ -65,7 +65,7 @@ The independently generated opening lasts at least the minimum training
 duration, rounded to whole tiles. A bounded clock search or an explicit
 local file epoch identifies its reference sequence. The ordinary larger FFT
 geometries carry the fixed masked physical nonce in one tile. The long-delay
-geometry uses two tiles for nonce diversity. The 768-sample geometry
+geometry uses six tiles for nonce diversity. The 768-sample geometry
 spreads it over three tiles inside each acquisition bank. The nonce derives
 the subsequent DATA and reference context before the first source label.
 [Fast waveform and encryption](fast-mode.md#nonrepeating-waveform-and-outer-encryption).
@@ -218,26 +218,65 @@ tone under `5B ≤ R ≤ 1/(2D)`. The selected rate is 5.859375 symbols/s per
 tone, with spacing 9.77 times the effective Doppler width.
 
 The receiver fits the channel on even-numbered bins, spaced 11.71875 Hz.
-This comb gives an 85.333 ms unaliased delay aperture. The 4,096-sample
-receive memory retains about 42.667 ms on either side of the strongest
-opening arrival. The receiver uses a regularized overlap inverse on each
-tile to reduce interference between adjacent tiles and within each tile.
-Alternating odd bins carry independent timing verification or DATA. The
-shared code is frequency- and time-interleaved across DATA carriers, and
-separate timing observations limit confidence in weak or distorted bands.
+This comb gives an 85.333 ms unaliased delay aperture. The receiver starts
+near the strongest opening arrival, then uses the middle of the significant
+delay energy measured on two known preamble tiles before the last three
+opening checks. It bounds the shift by
+21.333 ms and requires the shifted aperture to retain the estimated energy.
+The 4,096-sample receive memory covers about 42.667 ms on either side of the
+selected center. The per-tile overlap inverse reduces interference between
+adjacent tiles and within each tile. The receiver predicts the resulting
+channel by multiplying the fitted channel response by the truncated inverse.
+This preserves the tap regularization when computing symbol confidence.
+Alternating odd bins carry timing observations or DATA. The receiver uses
+separate timing tones for noise calibration and sign verification, with
+clock fitting restricted to the tracking bank. Every
+coded DATA label is observed on four equally spaced carriers with times
+staggered across the coding cycle. All four carry the same modulation and
+code under independent masks. The receiver combines their soft evidence
+and uses separate timing observations to limit confidence in weak or
+distorted bands.
 Pilot-grid sampling and prefix-free interference analysis motivate this
 geometry. Finite-band observation, Gaussian Doppler tails, and individual
 path strengths still affect reception.
 [Hoeher, Kaiser and Robertson, two-dimensional pilot sampling](https://www2.spsc.tugraz.at/people/franklyn/ICASSP97/pdf/scan/ic971845.pdf),
 [Cruz-Roldán et al., intersymbol and intercarrier interference](https://arxiv.org/abs/2012.04527).
 
-The fixed preamble carries the RS(80,20) physical nonce on two independently
-masked tiles. The second rotates the mapping by half the DATA-tone bank
-to move each coded label across the passband. Each tile contributes soft
-evidence only after its own timing verification. The receiver combines the
-evidence before nonce decoding and switches to the nonce-derived DATA
-context after both observations. The profile identity binds this schedule.
+The receiver searches a second pair of adjacent opening tiles in the same
+rolling FFT window when the first pair does not correlate. With the second
+pair it estimates timing and delay center from those tiles, then verifies
+independent later tiles before trying the nonce. This gives a brief early
+fade another chance within the existing preamble. Both pairs use the
+same timing and marker thresholds.
+
+The fixed preamble carries the RS(80,20) physical nonce on six independently
+masked tiles. The mapping rotates by one sixth of the DATA-tone bank per
+tile, so each coded label is observed across the band over about 0.85 seconds.
+That separation reduces the correlation of the first and last observations
+to about 0.41 for a 0.50 Hz Gaussian Doppler width (`B = 2σ`). Each tile's
+own timing observations gate its soft evidence. The
+receiver combines the evidence before nonce decoding and switches to the
+nonce-derived DATA context after the final tile. The profile identity binds
+the new schedule, so both stations need the current long-delay waveform.
 [Long-delay validation and limits](validation.md#fast-acoustic-worst-spread).
+
+On the established long-delay schedule, a tile with up to 64 sign errors
+out of 256 and residual energy below predicted signal energy can still
+contribute soft bits. Clock updates and physical lock confirmation use
+the 32-error gate. The receiver requires at least one tile that passes
+that gate during nonce decoding, and verifies the nonce checksum. Each
+long-delay observation is capped at an LLR magnitude of eight before
+combining to limit the effect of overconfident errors from residual
+interference. A failed separate bootstrap gets one LDPC retry using its
+fixed, locally known zero fill. After physical completion, the Short
+long-delay receiver can also retry one rejected final AMATEUR XZ area
+when every preceding area verified. It ranks the canonical pad positions
+using the soft observations and the XZ stream's four-byte alignment, then
+tries the best four at most. Each decode retains the existing Reed–Solomon,
+area checksum, canonical padding, and XZ checks. A signed transfer still
+requires the selected Ed25519 identity. The retry uses the configured
+coding dimensions, and transport EOF cannot trigger it.
+[Repeated payload failure checks](validation.md#fast-acoustic-worst-weak-payload-observations).
 
 Parallel FSK groups have a separate 31.25 Hz tone grid determined by the
 existing 32 ms FSK symbols. Their possible packing and power tradeoffs are
@@ -247,7 +286,7 @@ recorded in the [parallel FSK appraisal](../_ref/algorithms-fastModem/fast-diffu
 
 For `C` complete coding cycles and `B` DATA tiles per cycle, the larger FFT
 geometries emit `(training_tiles + nonce_tiles + C*(B+1))*N` samples. The
-long-delay geometry uses two nonce tiles, and the ordinary larger FFT
+long-delay geometry uses six nonce tiles, and the ordinary larger FFT
 geometries use one. The extra tile between cycles carries a refresh,
 or the terminal after the last cycle. The 768-sample geometry emits
 `(preamble_tiles + C*cycle_tiles + terminal_tiles)*768` samples. Its preamble

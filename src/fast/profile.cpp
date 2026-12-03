@@ -417,7 +417,7 @@ Bytes profile_id(const Profile& p) {
             out.insert(out.end(),loading.begin(),loading.end());
         }
         if(p.ofdm_long_delay) {
-            constexpr std::string_view schedule="/long-delay-ofdm/v1";
+            constexpr std::string_view schedule="/long-delay-ofdm/v3";
             out.insert(out.end(),schedule.begin(),schedule.end());
         }
         append_framing_identity(out,p);

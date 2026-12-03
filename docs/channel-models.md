@@ -75,7 +75,8 @@ limits together. The 35 ms is an end-to-end differential-delay declaration.
 In Live loopback, the synthetic echoes are added to the physical room path and
 their combined delay can exceed that declaration.
 [Long-delay geometry](fast-acoustic-ofdm.md#acoustic-worst-long-delay-geometry),
-[Native and live tests](validation.md#fast-acoustic-worst-spread).
+[Native spread tests](validation.md#fast-acoustic-worst-spread),
+[GUI loopback with the synthetic overlay](validation.md#fast-acoustic-worst-gui-loopback-with-synthetic-spread).
 
 For a QAM carrier with symbol rate `R`, the specification requires
 `5B ≤ R ≤ 1/(2D)` after the spread margin, with `D` in seconds. A margin

@@ -292,24 +292,31 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         detail::waveform_nonce_bits);
     detail::encode_waveform_nonce(*settings.nonce,nonce_bits);
     const auto nonce_labels=(nonce_bits.size()+width-1)/width;
-    const std::size_t nonce_tiles=p.ofdm_long_delay?2:1;
+    const std::size_t nonce_tiles=p.ofdm_long_delay?6:1;
     const auto nonce_start=preamble-nonce_tiles;
     std::vector<std::vector<std::optional<std::size_t>>> nonce_positions(
         nonce_tiles,std::vector<std::optional<std::size_t>>(n));
-    auto nonce_bins=data_bins;
-    for(auto& positions:nonce_positions) {
+    for(std::size_t tile=0;tile<nonce_tiles;++tile) {
+        auto nonce_bins=data_bins;
+        // Rotate a fresh bank so rounding an earlier offset cannot shift a
+        // later observation. The known opening context lasts through this bank.
+        const auto rotation=tile*nonce_bins.size()/nonce_tiles;
+        std::rotate(nonce_bins.begin(),nonce_bins.begin()+rotation,nonce_bins.end());
+        auto& positions=nonce_positions[tile];
         for(std::size_t label=0;label<nonce_labels;++label)
             positions[nonce_bins[label*nonce_bins.size()/nonce_labels]]=label*width;
-        std::rotate(nonce_bins.begin(),nonce_bins.begin()+nonce_bins.size()/2,nonce_bins.end());
     }
     if(p.ofdm_long_delay) {
         const auto training_samples=static_cast<std::size_t>(minimum_preamble_seconds(p))*p.sample_rate;
         require(nonce_start==std::max<std::size_t>(p.ofdm_training_blocks,(training_samples+n-1)/n)&&
             data_bins.size()==747&&nonce_bits.size()==detail::extended_waveform_nonce_bits,
-            "Long-delay geometry lost its two-tile extended nonce or even-bin tracking lattice");
+            "Long-delay geometry lost its six-tile extended nonce or even-bin tracking lattice");
     }
     const auto wire_labels=(cycle_bits+width-1)/width;
-    const auto blocks_per_cycle=p.ofdm_interleaved?
+    constexpr std::size_t long_observations=4;
+    const auto group_width=data_bins.size()/long_observations;
+    const auto blocks_per_cycle=p.ofdm_long_delay?
+        (wire_labels+group_width-1)/group_width:p.ofdm_interleaved?
         (2*wire_labels+data_bins.size()-1)/data_bins.size():
         (cycle_bits+bits_per_block-1)/bits_per_block;
     const auto interleave_step=[&] {
@@ -318,41 +325,69 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         while(std::gcd(step,wire_labels)!=1)++step;
         return step;
     }();
-    // Build a per-tile slot map independently of the production mapper. The
-    // interleaved schedule assigns two observations to every wire label,
-    // distributes those slots across tiles, then places each tile's slots
-    // uniformly over its ordered DATA bins. Noninterleaved mapping retains
-    // the historical consecutive schedule.
+    // Build a per-tile slot map independently of the production mapper.
     std::vector<std::vector<std::size_t>> data_offsets(
         blocks_per_cycle,std::vector<std::size_t>(data_bins.size(),cycle_bits));
     std::vector<std::vector<std::size_t>> observation_tiles(wire_labels);
     std::vector<std::vector<std::size_t>> observation_bins(wire_labels);
-    for(std::size_t tile=0;tile<blocks_per_cycle;++tile) {
-        if(!interleave_step) {
-            for(std::size_t lane=0;lane<data_bins.size();++lane) {
-                const auto bit=(tile*data_bins.size()+lane)*width;
-                if(bit<cycle_bits)data_offsets[tile][lane]=bit;
+    if(p.ofdm_long_delay) {
+        // Spread each label from its unshifted location into every frequency
+        // group, staggering its time by a quarter of the cycle per group.
+        for(std::size_t serial=0;serial<wire_labels;++serial) {
+            const auto label=serial*interleave_step%wire_labels;
+            const auto frequency=serial%group_width;
+            const auto unshifted_tile=serial/group_width;
+            for(std::size_t group=0;group<long_observations;++group) {
+                const auto stagger=group*blocks_per_cycle/long_observations;
+                const auto tile=(unshifted_tile+blocks_per_cycle-stagger)%blocks_per_cycle;
+                const auto lane=frequency+group*group_width;
+                data_offsets[tile][lane]=label*width;
+                observation_tiles[label].push_back(tile);
+                observation_bins[label].push_back(lane);
             }
-            continue;
         }
-        const auto slots=2*wire_labels;
-        const auto tile_slots=(slots+blocks_per_cycle-1-tile)/blocks_per_cycle;
-        for(std::size_t ordinal=0;ordinal<tile_slots;++ordinal) {
-            const auto past_lane=((ordinal+1)*data_bins.size()+tile_slots-1)/tile_slots;
-            const auto serial=ordinal*blocks_per_cycle+tile;
-            const auto shift=blocks_per_cycle>1&&wire_labels%blocks_per_cycle==0?1U:0U;
-            const auto unpermuted=serial<wire_labels?serial:(serial-wire_labels+shift)%wire_labels;
-            const auto label=(unpermuted*interleave_step)%wire_labels;
-            data_offsets[tile][past_lane-1]=label*width;
-            observation_tiles[label].push_back(tile);
-            observation_bins[label].push_back(past_lane-1);
+    } else {
+        // The other interleaved schedule distributes two observations across
+        // the tiles and spreads each tile's slots over its ordered DATA bins.
+        // Noninterleaved mapping retains the historical consecutive schedule.
+        for(std::size_t tile=0;tile<blocks_per_cycle;++tile) {
+            if(!interleave_step) {
+                for(std::size_t lane=0;lane<data_bins.size();++lane) {
+                    const auto bit=(tile*data_bins.size()+lane)*width;
+                    if(bit<cycle_bits)data_offsets[tile][lane]=bit;
+                }
+                continue;
+            }
+            const auto slots=2*wire_labels;
+            const auto tile_slots=(slots+blocks_per_cycle-1-tile)/blocks_per_cycle;
+            for(std::size_t ordinal=0;ordinal<tile_slots;++ordinal) {
+                const auto past_lane=((ordinal+1)*data_bins.size()+tile_slots-1)/tile_slots;
+                const auto serial=ordinal*blocks_per_cycle+tile;
+                const auto shift=blocks_per_cycle>1&&wire_labels%blocks_per_cycle==0?1U:0U;
+                const auto unpermuted=serial<wire_labels?serial:(serial-wire_labels+shift)%wire_labels;
+                const auto label=(unpermuted*interleave_step)%wire_labels;
+                data_offsets[tile][past_lane-1]=label*width;
+                observation_tiles[label].push_back(tile);
+                observation_bins[label].push_back(past_lane-1);
+            }
         }
     }
-    if(p.ofdm_interleaved) {
+    if(p.ofdm_long_delay) {
+        for(std::size_t label=0;label<wire_labels;++label) {
+            auto& times=observation_tiles[label];
+            auto& frequencies=observation_bins[label];
+            std::ranges::sort(times);
+            std::ranges::sort(frequencies);
+            require(times.size()==long_observations&&frequencies.size()==long_observations&&
+                std::ranges::adjacent_find(times)==times.end()&&
+                std::ranges::adjacent_find(frequencies)==frequencies.end(),
+                "Long-delay OFDM did not place four observations of each DATA label on distinct tiles and tones");
+        }
+    } else if(p.ofdm_interleaved) {
         for(std::size_t label=0;label<wire_labels;++label)
             require(observation_tiles[label].size()==2&&observation_tiles[label][0]!=observation_tiles[label][1],
                 "Interleaved OFDM did not place both observations of each DATA label on distinct tiles");
-        if(!p.ofdm_long_delay&&p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.) {
+        if(p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.) {
             require(data_bins.size()==2715&&wire_labels==3072&&blocks_per_cycle==3,
                 "Full-band Short geometry lost its expected three-tile duplicate-observation schedule");
             auto minimum_separation=std::numeric_limits<double>::infinity();
@@ -490,8 +525,9 @@ void check_ofdm_receive(const Profile& p,const Interval& expected,std::span<cons
     require(must_reject(pcm.first(pcm.size()-p.ofdm_fft_size),{settings.key,settings.epoch}),
         "Missing-terminal control did not exercise an acquired receiver");
     auto no_nonce=std::vector<float>(pcm.begin(),pcm.end());
-    const auto at=(preamble_symbols(p)-1)*p.ofdm_fft_size;
-    std::fill_n(no_nonce.begin()+static_cast<std::ptrdiff_t>(at),p.ofdm_fft_size,0.F);
+    const auto nonce_samples=(p.ofdm_long_delay?6:1)*p.ofdm_fft_size;
+    const auto at=preamble_symbols(p)*p.ofdm_fft_size-nonce_samples;
+    std::fill_n(no_nonce.begin()+static_cast<std::ptrdiff_t>(at),nonce_samples,0.F);
     require(!must_reject(no_nonce,{settings.key,settings.epoch}),"Receiver acquired without a valid transmitted nonce");
 }
 
@@ -536,7 +572,10 @@ void ofdm_mapping(bool receive) {
     spread.spread_evolution=SpreadEvolution::gaussian;
     const auto long_delay=resolve_snr_preset(Channel::acoustic_short,22.,spread).profile;
     require(long_delay.ofdm_long_delay,"Fixture must exercise the long-delay acoustic OFDM lattice");
-    (void)verify_ofdm(long_delay,coded_interval(long_delay),first,cycle_intervals(long_delay));
+    const auto long_bits=coded_interval(long_delay);
+    const auto long_intervals=cycle_intervals(long_delay);
+    const auto long_pcm=verify_ofdm(long_delay,long_bits,first,long_intervals);
+    if(receive)check_ofdm_receive(long_delay,long_bits,long_pcm,first,long_intervals);
     Transmitter empty(p,[](std::span<std::uint8_t>){return false;},{},first);
     std::array<float,1> no_source{};
     require(empty.read(no_source)==0&&empty.samples_generated()==0&&empty.finished(),

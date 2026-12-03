@@ -1069,7 +1069,9 @@ struct Controller::Impl {
             f(F::fast_detail).text+=" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "+
                 (f(F::fast_encryption).selected=="private"?"Serpent + AES-CBC + HMAC":
                  f(F::fast_encryption).selected=="amateur_auth"?"AMATEUR zeros + Ed25519 authentication":"AMATEUR zeros");
-            if(p.ofdm_interleaved)f(F::fast_detail).text+=" · two observations per coded label";
+            if(p.ofdm_long_delay)f(F::fast_detail).text+=" · "+std::to_string(fast::long_delay_data_observations)+
+                " observations per coded label";
+            else if(p.ofdm_interleaved)f(F::fast_detail).text+=" · two observations per coded label";
         } else f(F::fast_detail).text+=" · waveform unavailable";
         if(waveform_ready||p.extended_training)
             f(F::fast_detail).text+="\nPre-data training: at least "+

@@ -2867,6 +2867,10 @@ until a later qualification supersedes these results.
 
 ## Fast Acoustic worst spread
 
+This section records the first long-delay waveform. The current waveform
+and the combined room-and-synthetic path are covered by the
+[GUI loopback follow-up](#fast-acoustic-worst-gui-loopback-with-synthetic-spread).
+
 Fast's **Acoustic worst 0.5Hz 35ms** declaration uses the new long-delay
 4-QAM OFDM geometry on both speaker/microphone profiles at their default
 Expected SNRs. It keeps the nominal 500 Hz–18 kHz band and evaluates the
@@ -2933,6 +2937,193 @@ Communications waveform check passed.
 Compact run and replay receipts under `local-evidence/fast-acoustic-worst/`
 retain the capture hashes. The raw captures were removed after replay.
 Retain the receipts until later qualification supersedes this evidence.
+
+## Fast Acoustic worst GUI loopback with synthetic spread
+
+The earlier physical Short probes exercised the declared waveform with
+the room as their only path. The GUI report prompted a separate test with
+35 ms and 0.50 Hz synthetic Gaussian spread applied before the speakers.
+The native FLTK button scenario used `fox`, AMATEUR zeros, Short Auto
+22 dB, Left mono at 100%, crystal and IC-7100 references, zero shift and
+the system-default audio device.
+
+The baseline GUI reported no acquisition. A native probe with these
+settings and seed 1781 recorded 52.725 seconds of unclipped, continuous
+48 kHz input. Same-epoch replay found an opening candidate with normalized
+correlation 0.0275 and confirmed the adjacent tile. It fitted −56.95 ppm
+relative timing and failed the held-out opening with 39 sign errors against
+the 32-error limit and a residual-to-signal energy ratio of 0.599. Matched
+opening analysis placed the strongest two lobes near −0.15 and +34.85 ms,
+with about 96% of above-floor matched energy in the original aperture.
+Centering that aperture on the observed delays reduced the opening residual
+to 0.412 and the errors to 24. Neither admitting the weak nonce tile with
+several different soft weights nor relaxing the opening check recovered the
+two-tile nonce. The measured behavior motivated estimating the post-inverse
+response from the fitted channel and transmitting six masked nonce
+observations over different times and carriers.
+
+The six-nonce candidate acquired and verified the terminal in both the
+native GUI and the seeded native probe. Both payload LDPC frames failed
+in each run, so neither published a source. The GUI estimated 12.9 dB in
+17.5 kHz at the receiver. Same-epoch replay of the probe reproduced both
+LDPC failures and the completion tick. The current waveform carries four
+soft observations of each coded DATA label on separated frequencies and
+tiles under the same modulation, level and code. The marker error limits
+and the declared SNR stayed at their previous values.
+
+With the four-observation waveform, the native GUI recovered exact `fox` in 47.975
+seconds, published the checksum-verified AMATEUR zeros Signals row and
+resumed monitoring. It estimated 20.4 dB in the 17.5 kHz reference band,
+with no unconverged LDPC frames. A fresh probe using the original seed 1781,
+the same injected spread and realized +54.08 ppm clock offset, recovered
+the exact three bytes and verified the terminal in 47.80 seconds of
+captured PCM. The matched replay reproduced the source hash and completion
+tick. That run had no clipping or capture discontinuity and used 0.0163
+seconds of receiver wall time per second of captured audio. The Short
+steady payload estimate is 533.9 bit/s, down from 960.9 bit/s on the
+two-observation waveform. The airtime measured for `fox` includes about
+41 seconds of training and nonce transmission.
+
+The final receiver uses separate preamble tiles for centering and
+verification, and separate tone banks for noise calibration, clock fitting
+and sign verification. It replayed the same seeded capture with exact
+source hash and zero failed LDPC frames. The verified terminal tick moved
+from 2,294,177 to 2,294,174 because of the revised timing estimate.
+The fresh GUI test published exact `fox` in 47.920 seconds and resumed
+monitoring afterward. It measured 24.0 dB with zero unconverged LDPC frames.
+
+The final seven focused CTests passed. They cover the four DATA observations
+and six nonce tiles in an independent exact-PCM reconstruction, wrong epoch
+and missing nonce rejection, loss of the first three nonce tiles, the
+16-ray declared spread, the two acoustic profiles at the 1.20× bounds,
+terminal/absence checks and the GUI controller. The native Communications
+waveform check also passed. The measurements cover one
+physical route and the specified models. Compact receipts under
+`local-evidence/fast-acoustic-worst-live/` retain the replay and capture
+hashes until a later qualification supersedes this evidence. The raw
+recordings were removed after matched replay.
+
+## Fast Acoustic worst weak payload observations
+
+A later GUI report showed **Uncorrectable capacity Reed-Solomon cycle**
+with the four-observation waveform at 533.9 bit/s. A physical GUI capture
+at the same settings with seed 210 recovered `fox`, while its matched
+replay exposed seven consecutive first-cycle DATA tiles that failed the
+strong timing proof. Against the recorded transmitted bits, the rejected
+observations had 24.4–32.9% hard bit error rates and positive estimated
+information after soft demapping. A second passing capture, seed 7, also
+had rejected tiles with useful evidence. These were real cases of discarded
+payload information even where the source happened to survive.
+
+To isolate bootstrap and source recovery, two derived captures applied
+0.48 amplitude during the first or second coding cycle of the seed 210
+recording and added independent noise to preserve the ambient RMS measured
+before playback. Both retained a verified terminal and failed the original
+outer Reed–Solomon decode after two unconverged LDPC frames. Uncapping
+access to the rejected observations at the old ±24 LLR limit did not recover
+either source. The bounded 64-sign soft evidence rule and per-observation
+±8 cap recovered the source-only fade. The bootstrap fade required the
+additional LDPC retry with canonical zero fill. Removing both cycles almost
+entirely still yielded zero source bytes even with a verified terminal.
+
+The updated receiver also recovered exact `fox` and verified the terminal
+in unmodified captures from native probe seed 89 and GUI seed 170, both
+previously rejected before acquisition. These tests used the same wire
+profile, Expected SNR and timing-proof thresholds as the baseline. The
+measurement scope is the recorded room path and the named impairments.
+For context, known padding as fixed LDPC input evidence is described in
+[ATSC A/327:2018, §6.5.4](https://www.atsc.org/wp-content/uploads/2021/04/A327-2018-Physical-Layer-RP.pdf#page=92)
+and in the [August 2026 revision](https://www.atsc.org/wp-content/uploads/2026/09/A327-2026-08-Physical-Layer-RP.pdf#page=107).
+
+The deterministic `acoustic_worst_weak_tiles` regression combines Gaussian
+spread with an 8 ms room echo, a weak upper band and a fade during the
+second code cycle. The original native receiver acquired and verified the
+terminal, then failed source recovery. The revised receiver recovered exact
+`fox` at the verified terminal. The bootstrap-fill test also checks that
+a correctly encoded noncanonical bootstrap is rejected.
+
+One fresh seed-170 GUI run decoded both cycles with zero failed LDPC frames,
+but its end marker was missed. The old 70-second GUI test harness canceled
+before the receiver could finish observing the physical lock-loss interval.
+The harness now gives the existing fallback time to run.
+
+A second seed-170 GUI trial reached the fallback and reproduced the
+reported failure. Its replay acquired the waveform and delivered six fixed
+intervals. The bootstrap verified and the two source LDPC frames failed to
+converge. Raising the weak-tile LLR cap and changing channel calibration
+did not recover the source. Supplying the final area's format padding
+recovered it in a diagnostic run. The receiver ranks candidate padding
+positions from the systematic soft bits and XZ's four-byte alignment,
+then tries up to four candidates. It retries only a final failed outer RS
+area with a verified bootstrap, all preceding areas valid, no partial next
+cycle and independent physical completion. The area checksum, padding, XZ decode
+and applicable Ed25519 checks still govern acceptance.
+[XZ stream layout](https://tukaani.org/xz/xz-file-format.txt).
+
+The failed run's recording stopped at 75 seconds, so it was extended
+offline with 80 seconds of recorded room ambience to replay the fallback.
+Both decoders reached the same physical completion tick (6,314,501 at
+48 kHz, about 131.8 seconds from the start of the capture). The decoder
+with the final-area retry recovered exact `fox`, verified 206 area bytes
+and converged all four LDPC frames. The decoder with weak observations
+and bootstrap recovery alone rejected the source. Replaying the original
+75-second recording yielded no result because it ended before the
+physical fallback completed.
+
+A fresh GUI run with the same Gaussian fade seed and a fresh waveform
+epoch and nonce received exact `fox` after 47.959 seconds, with no RS
+corrections and all four LDPC frames converged. It used Speakers / mic ·
+short, Acoustic worst 0.5 Hz / 35 ms, Auto 22 dB, Left mono, 100% gain and
+AMATEUR zeros. A replay of its unmodified microphone capture verified
+the end at input tick 2,294,968, with no clipped samples; native monitoring
+resumed after the GUI run. The 533.9 bit/s steady payload estimate and
+wire identity are unchanged by the receiver changes in this section.
+
+An unseeded standard GUI trial stopped before acquisition and processed
+zero LDPC frames. Its raw capture showed sustained playback and similar
+power around the opening compared with successful trials. It did not
+contain the random local waveform epoch needed for an addressed replay.
+A separate randomly seeded GUI run with epoch logging received exact
+`fox` after 47.952 seconds, around 23.2 dB over the 17.5 kHz reference
+band. Replay of its unmodified microphone recording confirmed completion
+at tick 2,293,892.
+
+The native search previously had only one pair of coarse opening references.
+In an offline comparison, muting the first pair in the epoch-logged capture
+prevented acquisition with the original search. With a second pair in the
+live preamble, the receiver verified the subsequent held-out marker and
+nonce and recovered exact `fox`. Muting the first pair in the other passing
+capture also prevented original acquisition. The second pair recovered all
+206 checked area bytes, with the original recording ending about 17 ms
+before its required terminal lookahead. The available recording lacks the
+epoch for the unmodified acquisition failure, so whether that failure used
+the same mechanism remains unresolved. This change uses a second proposal
+when the original pair is missed. It does not rescan earlier samples after
+a primary proposal fails verification.
+
+The focused `acoustic_worst_opening_pair_outage` regression recovered 63
+exact authenticated bytes through the native 35 ms / 0.5 Hz model at
+22 dB with the first pair erased, and verified the terminal. The earlier
+receiver failed to acquire that input. Wrong-epoch replay of the same
+48-second room capture remained unacquired, with median receiver time
+of 0.208 seconds before the change and 0.345 seconds after it (three timing
+replicas, one explicit epoch). The second pair reuses the forward FFT.
+
+The final standard GUI run, using random fading and the updated receiver,
+received exact `fox` after 47.986 seconds and resumed monitoring. It
+measured approximately 28.0 dB over the reference band, with zero RS
+corrections and all four LDPC frames converged. These runs demonstrate
+individual results in the tested room and channel models. They do not
+estimate a reliability percentage.
+
+The eight focused CTests and the native Communications waveform check
+passed. Codec checks include unsigned and signed padding recovery across
+source areas, rejection of a fully erased final area or a wrong signer,
+and EOF or a partial later cycle preventing recovery.
+Compact receipts under `local-evidence/fast-payload-repeat/` retain the
+source, capture and outcome provenance until a later qualification
+supersedes the results. Raw recordings and diagnostic builds were removed
+after the comparisons.
 
 ## Fast transmitted preamble and spectrum
 
