@@ -149,11 +149,17 @@ const std::vector<Control>& screen() {
         suite(Kind::label,Field::count,Command::none,"Test suite",Slot::fast_suite_title),
         suite(Kind::label,Field::fast_suite_status,Command::none,"",Slot::fast_suite_status),
         suite(Kind::action,Field::count,Command::fast_suite_spreads,"All spreads",Slot::fast_suite_spreads,
-            "Run the selected mode for each Doppler / delay choice with the current Expected and channel profile."),
+            "Run the selected mode for each Doppler / delay choice with the current Expected and channel profile. "
+            "The estimate covers transmitted or simulated audio. Setup, processing, and extra receive waiting can add time. "
+            "Attached files use a size-based upper bound."),
         suite(Kind::action,Field::count,Command::fast_suite_expected,"All spreads, all Expected profiles",Slot::fast_suite_expected,
-            "Run each Doppler / delay and Expected combination for the current channel profile."),
+            "Run each Doppler / delay and Expected combination for the current channel profile. "
+            "The estimate covers transmitted or simulated audio. Setup, processing, and extra receive waiting can add time. "
+            "Attached files use a size-based upper bound."),
         suite(Kind::action,Field::count,Command::fast_suite_channels,"All spreads, all Expected profiles, all channel profiles",Slot::fast_suite_channels,
-            "Run each channel profile and its Doppler / delay and Expected combinations on the selected audio route."),
+            "Run each channel profile and its Doppler / delay and Expected combinations on the selected audio route. "
+            "The estimate covers transmitted or simulated audio. Setup, processing, and extra receive waiting can add time. "
+            "Attached files use a size-based upper bound."),
         [] {auto c=suite(Kind::text,Field::fast_suite_log,Command::none,"Test log",Slot::fast_suite_log);
             c.multiline=true;c.tab_navigation=true;c.scrollable=true;c.appends_text=true;c.byte_limit=fast_suite_log_byte_limit;return c;}()
     };

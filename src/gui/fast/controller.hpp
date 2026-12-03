@@ -25,7 +25,7 @@ public:
     void toggle(ui::Field,bool);
     void activate(ui::Command);
     bool enabled(ui::Command) const;
-    std::string command_label(ui::Command) const;
+    std::string command_label(ui::Command,bool include_suite_estimate=true) const;
     const ui::FieldState& field(ui::Field) const;
     void complete_service(ui::ServiceResult);
     std::vector<ui::ServiceRequest> take_services();
@@ -37,8 +37,10 @@ public:
     std::string bitmap_caption(ui::Bitmap,unsigned width=640) const;
     std::string bitmap_title(ui::Bitmap) const;
 private:
-    void advance_suite();
     struct Impl;
+    explicit Controller(const Impl& draft);
+    void advance_suite();
+    void calculate_suite_estimates() const;
     std::unique_ptr<Impl> impl_;
 };
 }

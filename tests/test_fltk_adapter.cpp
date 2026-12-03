@@ -737,6 +737,8 @@ void fast_mode_visibility() {
         });
         require(mode_declaration!=ui::console_screen().end(),"Fast Simulation has no shared Mode declaration");
         verify_fast_page(ui::Page::fast_simulation);
+        const auto fast_draft=app.application.field(ui::Field::fast_text).text;
+        app.application.edit(ui::Field::fast_text,"fox");refresh();
         capture_fast_layout(*window,"simulation-developer");
         const auto mode_frame=app.application.control_layout(*mode_declaration,window->w(),window->h()).frame;
         require(mode_frame.y==app.application.tabs_bounds(window->w(),window->h()).y+
@@ -751,13 +753,20 @@ void fast_mode_visibility() {
             for(const auto command:{ui::Command::fast_suite_spreads,ui::Command::fast_suite_expected,
                                     ui::Command::fast_suite_channels}) {
                 const auto label=app.application.command_label(command);
+                const auto estimate=label.find(" · ≈ ");
+                require(estimate!=std::string::npos&&label.ends_with(" audio"),
+                    "Fast Sim / live omitted a suite audio time estimate");
                 const auto* action=find_button(*window,label);
                 require(action&&action->visible_r(),"Fast Sim / live hid a suite action");
                 fl_font(action->labelfont(),action->labelsize());
                 require(fl_width(label.c_str())<=action->w()-12,
                     "Fast suite action label clips at the native minimum window size");
+                const auto long_estimate=label.substr(0,estimate)+" · ≈ 9999d 23h audio";
+                require(fl_width(long_estimate.c_str())<=action->w()-12,
+                    "Fast suite action has insufficient space for a long time estimate");
             }
         }
+        app.application.edit(ui::Field::fast_text,fast_draft);
         app.application.toggle(ui::Field::developer_mode,false);refresh();verify_fast_page(ui::Page::console);
         app.application.toggle(ui::Field::developer_mode,true);app.application.select_page(ui::Page::fast_modem);refresh();
         require(symbol_rate->visible_r()&&!text->visible_r(),"Fast modem page did not separate details from message controls");

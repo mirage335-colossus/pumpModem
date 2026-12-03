@@ -439,7 +439,9 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         else if(declaration.field==ui::Field::audio_sample_rate)view.label+=" · "+state.display_text;
     }
     if(declaration.kind==ui::Kind::action) {
-        const auto current=command_label(declaration.command);
+        const auto current=fast_ui::owns(declaration.command)?
+            impl_->fast_controller.command_label(declaration.command,view.visible&&declaration.page==page()):
+            command_label(declaration.command);
         if(!current.empty())view.label=current;
         const bool available=enabled(declaration.command);
         view.enabled=view.enabled&&available;

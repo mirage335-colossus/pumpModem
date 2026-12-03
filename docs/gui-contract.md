@@ -105,6 +105,13 @@ numeric SNR assumption. Unavailable cases are logged with their reason.
 Cancel stops the active test and leaves later cases unstarted. The suite
 restores the original selections when it ends.
 
+Each suite button shows the estimated total audio duration for its scope and
+the current source. Unavailable configurations contribute no audio. Text uses
+its compressed size and attachments use an upper bound from their size. The
+estimate covers scheduled audio in the selected mode. Simulation processing,
+audio setup, and extra receive time when a loopback misses its terminal marker
+can change the suite's elapsed time.
+
 Use the editable **Test log** to review or annotate the effective settings,
 results, and executable SHA-256. It keeps the results even as older Signals
 rows leave the signal browser. The ordinary receive restrictions govern

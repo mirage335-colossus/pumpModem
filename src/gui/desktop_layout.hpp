@@ -202,7 +202,8 @@ struct DesktopLayout {
         out[Slot::fast_suite_title]={suite_x,suite_title_y,suite_title_width,20};
         out[Slot::fast_suite_status]={suite_x+suite_title_width,suite_title_y,std::max(0,suite_width-suite_title_width),20};
         constexpr int suite_actions_y=suite_title_y+28;
-        const int spreads_width=(suite_width-suite_gap)/3;
+        // Both first-row actions need room for a duration after their scope.
+        const int spreads_width=(suite_width-suite_gap)*44/100;
         out[Slot::fast_suite_spreads]={suite_x,suite_actions_y,spreads_width,action_height};
         out[Slot::fast_suite_expected]={suite_x+spreads_width+suite_gap,suite_actions_y,suite_width-spreads_width-suite_gap,action_height};
         out[Slot::fast_suite_channels]={suite_x,suite_actions_y+action_height+suite_gap,suite_width,action_height};

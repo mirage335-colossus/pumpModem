@@ -7,6 +7,7 @@
 #include "datapump/types.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/amateur_key.hpp"
+#include "datapump/fast/attachment.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/tuning.hpp"
 #include "fixture_keyfile.hpp"
@@ -17,6 +18,8 @@
 #include <fstream>
 #include <filesystem>
 #include <iostream>
+#include <random>
+#include <sstream>
 #include <thread>
 using namespace datapump;
 using namespace datapump::gui;
@@ -498,6 +501,27 @@ void damaged_reception_presentation() {
 const ui::Control& control(ui::Field field);
 void fast_suite_controls() {
     using F=ui::Field;using C=ui::Command;
+    const auto estimated_seconds=[](std::string_view label) {
+        constexpr std::string_view separator=" · ≈ ", suffix=" audio";
+        const auto marker=label.find(separator);
+        check(marker!=std::string_view::npos&&label.ends_with(suffix),
+              "Fast suite action did not show an audio time estimate");
+        const auto start=marker+separator.size();
+        std::istringstream time(std::string(label.substr(start,label.size()-suffix.size()-start)));
+        std::uint64_t total=0,amount=0;
+        char unit='\0';
+        while(time>>amount>>unit) {
+            switch(unit) {
+            case 'd':total+=amount*86400;break;
+            case 'h':total+=amount*3600;break;
+            case 'm':total+=amount*60;break;
+            case 's':total+=amount;break;
+            default:throw Error("Fast suite estimate contains an unknown time unit");
+            }
+        }
+        check(total>0,"Fast suite estimate is not positive");
+        return total;
+    };
     const auto& editor=control(F::fast_suite_log);
     check(editor.page==ui::Page::fast_simulation&&editor.panel==ui::Slot::fast_suite_frame&&
           editor.kind==ui::Kind::text&&editor.multiline&&editor.scrollable&&!editor.read_only,
@@ -534,6 +558,9 @@ void fast_suite_controls() {
     simulation.select(F::fast_sim_baseband_oscillator,"off");
     simulation.select(F::fast_sim_shift_oscillator,"off");
     simulation.edit(F::fast_sim_noise,"off");
+    for(const auto command:{C::fast_suite_spreads,C::fast_suite_expected,C::fast_suite_channels})
+        check(simulation.command_label(command).ends_with(" · select source"),
+              "Fast suite action offered an estimate without a source");
     simulation.edit(F::fast_text,"fox");
     simulation.set_selected(true);
     check(simulation.enabled(C::fast_suite_spreads)&&simulation.enabled(C::fast_suite_expected)&&
@@ -542,6 +569,51 @@ void fast_suite_controls() {
     const auto spread_count=simulation.field(F::fast_sim_spread).options.size();
     const auto expected=simulation.field(F::fast_expected_snr).selected;
     const auto waveform=simulation.field(F::fast_detail).text;
+    const auto spread_seconds=estimated_seconds(simulation.command_label(C::fast_suite_spreads));
+    const auto expected_seconds=estimated_seconds(simulation.command_label(C::fast_suite_expected));
+    const auto channel_seconds=estimated_seconds(simulation.command_label(C::fast_suite_channels));
+    check(spread_seconds<expected_seconds&&expected_seconds<channel_seconds,
+          "Fast suite estimates did not increase with the runnable scope");
+    const auto& airtime=simulation.field(F::fast_airtime).text;
+    constexpr std::string_view ordinary_prefix="Transmit ≈ ";
+    check(airtime.starts_with(ordinary_prefix),"Fast ordinary action did not show an audio time estimate");
+    const auto ordinary_seconds=std::stod(airtime.substr(ordinary_prefix.size()));
+    check(std::abs(static_cast<double>(spread_seconds)-ordinary_seconds)<2.,
+          "The Wire suite estimate did not match the single runnable spread");
+    check(simulation.field(F::fast_profile).selected=="wire"&&simulation.field(F::fast_sim_spread).selected=="none"&&
+          simulation.field(F::fast_expected_snr).selected==expected&&simulation.field(F::fast_detail).text==waveform&&
+          simulation.field(F::fast_history).records.empty()&&audio_requests==0,
+          "Estimating the Fast suite affected the active draft or tried to acquire audio");
+    std::mt19937 random(42);
+    std::string long_text(fast::text_byte_limit,' ');
+    for(auto& letter:long_text)letter=static_cast<char>(' '+random()%95);
+    simulation.edit(F::fast_text,std::move(long_text));
+    check(estimated_seconds(simulation.command_label(C::fast_suite_channels))>channel_seconds,
+          "Fast suite estimate did not update when the selected source grew");
+    simulation.edit(F::fast_text,"fox");
+    const auto path=std::filesystem::temp_directory_path()/("fast-suite-estimate-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
+    struct RemoveEstimateSource {std::filesystem::path path;~RemoveEstimateSource(){
+        std::error_code error;std::filesystem::remove(path,error);
+    }} cleanup{path};
+    {std::ofstream output(path,std::ios::binary);output<<"attachment";}
+    simulation.activate(C::fast_choose_file);
+    const auto file_requests=simulation.take_services();
+    check(file_requests.size()==1,"Fast suite estimate fixture could not open the file picker");
+    simulation.complete_service({file_requests.front().id,false,path.string(),{}});
+    check(simulation.command_label(C::fast_suite_channels).ends_with(" · no runnable cases"),
+          "Fast suite estimated a public attachment that cannot be sent");
+    simulation.set_shellcode_mode(true);
+    check(simulation.command_label(C::fast_suite_spreads).find(" · ≤ ")!=std::string::npos,
+          "Fast suite did not show an upper audio bound for the permitted attachment");
+    simulation.set_shellcode_mode(false);
+    simulation.activate(C::fast_use_text);
+    check(estimated_seconds(simulation.command_label(C::fast_suite_channels))==channel_seconds,
+          "Fast suite did not restore the selected text estimate when switching source type");
+    simulation.edit(F::fast_text,fast::attachment::prefix("attachment.bin")+"data");
+    check(simulation.command_label(C::fast_suite_channels).ends_with(" · no runnable cases"),
+          "Fast suite estimated text containing a disallowed public attachment");
+    simulation.edit(F::fast_text,"fox");
     const auto log=[&]() -> const std::string& {return simulation.field(F::fast_suite_log).text;};
     simulation.edit(F::fast_suite_log,"Operator note\n");
     simulation.activate(C::fast_suite_spreads);
@@ -592,6 +664,9 @@ void fast_suite_controls() {
     simulation.edit(F::fast_suite_log,{});
     check(simulation.enabled(C::fast_suite_channels)&&!simulation.enabled(C::fast_transmit),
           "Fast suites could not report a blocked shared simulation setting");
+    check(simulation.command_label(C::fast_suite_spreads).ends_with(" · no runnable cases")&&
+          simulation.command_label(C::fast_suite_channels).ends_with(" · no runnable cases"),
+          "Fast suite estimates included cases blocked by the simulation draft");
     simulation.activate(C::fast_suite_channels);
     wait(simulation,[&] {return log().find("Suite finished")!=std::string::npos;},
          "The preflight-only all-channel suite did not finish");
@@ -615,10 +690,21 @@ void fast_suite_controls() {
     fast_ui::Controller cancelled([&] {++audio_requests;return false;});
     cancelled.select(F::fast_profile,"wire");
     cancelled.select(F::fast_simulation,"loopback");
+    std::ofstream(path,std::ios::trunc).close();
+    cancelled.set_shellcode_mode(true);
+    cancelled.select(F::fast_source,"file");
+    cancelled.edit(F::fast_file,path.string());
+    check(cancelled.command_label(C::fast_suite_channels).ends_with(" · no runnable cases"),
+          "Fast suite estimated a loopback that preflight would reject for an empty file");
+    cancelled.set_shellcode_mode(false);
+    cancelled.select(F::fast_source,"text");
     cancelled.edit(F::fast_text,"fox");
     cancelled.set_selected(true);
-    check(cancelled.command_label(C::fast_suite_expected).starts_with("Run loopback test"),
-          "Fast suite did not display its loopback action");
+    const auto acquire_before_estimate=audio_requests;
+    const auto loopback_label=cancelled.command_label(C::fast_suite_expected);
+    check(loopback_label.starts_with("Run loopback test"),"Fast suite did not display its loopback action");
+    (void)estimated_seconds(loopback_label);
+    check(audio_requests==acquire_before_estimate,"Estimating the Fast loopback suite requested audio");
     const auto acquire_before_start=audio_requests;
     cancelled.activate(C::fast_suite_expected);
     wait(cancelled,[&] {return audio_requests>acquire_before_start&&cancelled.enabled(C::fast_cancel);},
