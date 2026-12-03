@@ -209,7 +209,7 @@ int main() {try {
     const auto short_room=resolve_snr_preset(Channel::acoustic_short,short_room_snr).profile;
     require(short_room.acoustic_ofdm&&short_room.constellation==4&&short_room.code_rate==CodeRate::half&&
         short_room.ldpc_frame_bits==1944&&short_room.interleave_depth==2&&short_room.ofdm_fft_size==8192&&
-        short_room.ofdm_receiver_memory_samples==4096&&short_room.ofdm_low_hz==500.&&short_room.ofdm_high_hz==10000.&&
+        short_room.ofdm_receiver_memory_samples==4096&&short_room.ofdm_low_hz==500.&&short_room.ofdm_high_hz==18000.&&
         short_room.ofdm_interleaved&&supports_ofdm_interleaving(short_room),
         "short profile did not retain its room geometry with time/frequency interleaving");
     require(apply_symbol_rate_option(short_room,"ofdm:4096").ofdm_interleaved,
@@ -627,7 +627,8 @@ int main() {try {
     room_echo.delay_ms=20.;room_echo.margin=2.;room_echo.baseband_ppm=50.;
     const auto room_bulk=resolve_snr_preset(Channel::acoustic,25.,room_echo).profile;
     require(room_bulk.acoustic_ofdm&&room_bulk.constellation==4&&room_bulk.ofdm_receiver_memory_samples==4096&&
-        room_bulk.ofdm_fft_size==32768&&room_bulk.interleave_depth==4&&minimum_preamble_seconds(room_bulk)==40,
+        room_bulk.ofdm_fft_size==32768&&room_bulk.interleave_depth==4&&room_bulk.ofdm_low_hz==500.&&
+        room_bulk.ofdm_high_hz==18000.&&minimum_preamble_seconds(room_bulk)==40,
         "stationary room echo did not select the qualified bulk OFDM geometry and training");
     require(receiver_assumption_bounds(room_bulk,room_echo).admitted.delay_ms==40.,
         "stationary room echo admission omitted its effective delay bound");
@@ -646,6 +647,7 @@ int main() {try {
         compact_profile.acoustic_ofdm&&compact_profile.constellation==4&&
         compact_profile.code_rate==CodeRate::two_thirds&&compact_profile.interleave_depth==2&&
         compact_profile.ofdm_fft_size==8192&&compact_profile.ofdm_receiver_memory_samples==2048&&
+        compact_profile.ofdm_low_hz==500.&&compact_profile.ofdm_high_hz==18000.&&
         symbol_rate_option_id(compact_profile)=="ofdm:8192"&&minimum_preamble_seconds(compact_profile)==40,
         "Bulk OFDM did not resolve the smaller stationary delay declaration at the selected SNR");
     const auto compact_bounds=receiver_assumption_bounds(compact_profile,compact_echo);
@@ -668,6 +670,7 @@ int main() {try {
         require(selected.expected_snr_db==20.&&selected.reference_bandwidth_hz==17500.&&
             p.acoustic_ofdm&&p.constellation==4&&p.code_rate==CodeRate::half&&p.ldpc_frame_bits==1944&&
             p.ofdm_fft_size==(delay<=2.?2048U:8192U)&&p.ofdm_receiver_memory_samples==memory&&
+            p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.&&
             support.requested.delay_ms==2.*delay&&support.admitted.delay_ms==2.*delay&&
             minimum_preamble_seconds(p)==40,
             "Short OFDM did not resolve receiver memory from the margin-adjusted stationary delay");
@@ -706,7 +709,8 @@ int main() {try {
     const auto short_dense=resolve_snr_preset(Channel::acoustic_short,20.,wider_ssb);
     require(short_dense.expected_snr_db==20.&&short_dense.profile.acoustic_ofdm&&
         short_dense.profile.ofdm_fft_size==4096&&short_dense.profile.ofdm_receiver_memory_samples==512&&
-        short_dense.profile.ofdm_pilot_stride==2&&short_dense.profile.interleave_depth==8,
+        short_dense.profile.ofdm_pilot_stride==2&&short_dense.profile.interleave_depth==8&&
+        short_dense.profile.ofdm_low_hz==500.&&short_dense.profile.ofdm_high_hz==18000.,
         "Auto failed to use denser pilots and deeper interleaving on the wider Short acoustic path");
     require(resolve_snr_preset(Channel::acoustic_short,22.,wider_ssb).profile.acoustic_ofdm,
         "Auto chose FSK where wider Short acoustic OFDM was qualified");
@@ -744,6 +748,7 @@ int main() {try {
         const bool short_room=channel==Channel::acoustic_short;
         const auto best_qam=spread_acoustic_ofdm_profile(channel,expected,aurora);
         require(best_qam&&best_qam->acoustic_ofdm&&best_qam->constellation==4&&
+            best_qam->ofdm_low_hz==500.&&best_qam->ofdm_high_hz==18000.&&
             static_cast<double>(best_qam->sample_rate)/best_qam->ofdm_fft_size==62.5,
             "Aurora Best lost the explicit 62.5 Hz 4-QAM geometry");
         require(profile_id(best)==profile_id(short_room?eme_short.profile:*best_qam),
@@ -768,7 +773,8 @@ int main() {try {
         moderate.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
         const auto preset=resolve_snr_preset(channel,expected,moderate);
         const auto moderate_qam=spread_acoustic_ofdm_profile(channel,expected,moderate);
-        require(moderate_qam&&moderate_qam->ofdm_fft_size==768&&moderate_qam->ofdm_receiver_memory_samples==360,
+        require(moderate_qam&&moderate_qam->ofdm_fft_size==768&&moderate_qam->ofdm_receiver_memory_samples==360&&
+            moderate_qam->ofdm_low_hz==500.&&moderate_qam->ofdm_high_hz==18000.,
             "Acoustic HF Moderate lost the explicit OFDM receiver support at 1.20x spread margin");
         require(preset.expected_snr_db==expected&&
             profile_id(preset.profile)==profile_id(short_room?eme_short.profile:*moderate_qam),

@@ -75,7 +75,7 @@ struct Geometry {
         nonce_bits(nonce_wire_bits(p)) {
         cycle_bits=cycle_intervals*physical_interval_bits;
         if(MovingOfdmSchedule::matches(p)) {
-            moving.emplace(p.channel==Channel::acoustic_short,minimum_preamble_seconds(p),cycle_bits);
+            moving.emplace(minimum_preamble_seconds(p),cycle_bits);
             for(auto k=first;k<=last;++k) {
                 active.push_back(k);
                 if(moving->payload_bin(k))data.push_back(k);
@@ -93,8 +93,9 @@ struct Geometry {
             } else data.push_back(k);
         }
         if(verify.size()<signature_tones)throw Error("Acoustic OFDM has insufficient independent marker tones");
-        blocks=(cycle_bits+data.size()*bps-1)/(data.size()*bps);
         wire_labels=(cycle_bits+bps-1)/bps;
+        const auto observations=p.ofdm_interleaved?2*wire_labels:wire_labels;
+        blocks=(observations+data.size()-1)/data.size();
         if(p.ofdm_interleaved) {
             // Start near the golden-ratio fraction to avoid a short periodic
             // walk through coded labels. Coprimality makes the map bijective.
@@ -106,13 +107,17 @@ struct Geometry {
     bool interleaved() const {return interleave_step!=0;}
     std::size_t data_offset(std::size_t tile,std::size_t lane) const {
         if(!interleaved())return (tile*data.size()+lane)*bps;
-        const auto count=(wire_labels+blocks-1-tile)/blocks;
+        const auto count=(2*wire_labels+blocks-1-tile)/blocks;
         const auto before=lane*count/data.size();
         if(before==(lane+1)*count/data.size())return cycle_bits;
         // Equalize occupancy across the passband and cycle, including when
         // the last physical label is partial or some tones carry fresh fill.
         const auto serial=before*blocks+tile;
-        return ((std::uint64_t(serial)*interleave_step)%wire_labels)*bps;
+        // Partners occupy opposite halves of the frequency order. Rotate
+        // the second copy by one slot if they would share a time tile.
+        const auto shift=blocks>1&&wire_labels%blocks==0;
+        const auto label=serial<wire_labels?serial:(serial-wire_labels+shift)%wire_labels;
+        return ((std::uint64_t(label)*interleave_step)%wire_labels)*bps;
     }
     std::size_t nonce_labels() const {return (nonce_bits+bps-1)/bps;}
     std::size_t nonce_bin(std::size_t label) const {return data[label*data.size()/nonce_labels()];}
@@ -170,7 +175,7 @@ std::uint64_t transmission_samples(const Profile& p,std::size_t intervals) {
 std::size_t interval_symbols(const Profile& p,std::size_t){Geometry g(p);return (g.blocks+g.cycle_intervals-1)/g.cycle_intervals;}
 std::size_t preamble_symbols(const Profile& p){
     if(MovingOfdmSchedule::matches(p))
-        return MovingOfdmSchedule(p.channel==Channel::acoustic_short,minimum_preamble_seconds(p),0).preamble_tiles();
+        return MovingOfdmSchedule(minimum_preamble_seconds(p),0).preamble_tiles();
     return p.ofdm_training_blocks+additional_training_blocks(p)+1;
 }
 std::size_t pulse_tail_symbols(const Profile&){return 0;}
@@ -1243,12 +1248,14 @@ struct Receiver::Impl {
             const auto nv=bin_noise(k,noise_bins,pilot_variance)/std::max(norm,1e-30);
             if(diagnostic)try{diagnostic({block,(block-acoustic_ofdm::preamble_symbols(p))/(g.blocks+1)*g.cycle_bits+offset,k,value,nv,norm,state.clock_error_ppm,fit.delay,present});}catch(...){}
             unsigned closest=0;
-            if(present&&std::isfinite(value.real())&&std::isfinite(value.imag()))closest=square_qam_soft_demodulate(p.constellation,value,std::span(metrics).first(g.bps));
+            const auto observed=present&&std::isfinite(value.real())&&std::isfinite(value.imag())&&std::isfinite(nv);
+            if(observed)closest=square_qam_soft_demodulate(p.constellation,value,std::span(metrics).first(g.bps));
             error+=std::norm(value-qam(p.constellation,closest));++count;
             const auto mask=context->label(WaveformDomain::data,block,k,g.bps);
             for(std::size_t j=0;j<g.bps&&offset<g.cycle_bits;++j,++offset) {
                 const auto polarity=(mask>>(g.bps-1-j))&1U?-1.:1.;
-                cycle_soft[offset]=present?static_cast<float>(std::clamp(polarity*metrics[j]/std::max(nv,1e-8),-24.,24.)):0.F;
+                if(observed)cycle_soft[offset]+=static_cast<float>(
+                    std::clamp(polarity*metrics[j]/std::max(nv,1e-8),-24.,24.));
             }
         }
         if(present) {

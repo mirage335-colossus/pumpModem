@@ -21,22 +21,19 @@ the band to zero. An active tile always lasts `N / 48000` seconds.
 
 Stationary Speakers / mic · short Auto at 22 dB and above uses the same
 4-QAM constellation, tone power, symbol rate and common codec across its
-500 Hz–10 kHz band. Each DATA carrier carries coded bits from the same
+500 Hz–18 kHz nominal band. Each DATA carrier carries coded bits from the same
 interleaved RS/LDPC stream. The common symbol rate follows the OFDM
 geometry and its declared-spread limits.
 
-The fixed Short mapping spreads cycle bit labels over both DATA carriers
-and OFDM tiles. For each tile, carrier positions select approximately even
-steps through the coded cycle. A fixed stride relatively prime to the
-cycle length permutes the selected labels, giving a reversible mapping
-with no label collisions. Unfilled positions use fresh addressed fill.
-Independent training, nonce, pilot, marker and terminal coordinates retain
-their existing schedules. The mapping version is part of waveform identity.
-Codeword positions recovered from the remaining carriers and tiles return
-to the same LDPC and RS decoders, with erasures represented by zero soft
-evidence. This distributes many localized spectral losses across the shared
-code, subject to the finite code redundancy and the receiver's ability to
-acquire and track.
+The fixed Short mapping distributes two observations of every coded label
+across DATA carriers and tiles. In the default 8,192-point geometry, each
+pair uses different tiles and tones separated by at least 8.73 kHz. The
+transmitter masks each occurrence independently at its physical address.
+Unfilled positions use fresh addressed fill. The receiver adds the
+per-tone soft evidence before the existing LDPC and RS decoding. A lost
+observation contributes zero evidence. The common modulation and coded
+stream apply across the band, with one physical schedule in the waveform
+identity. [Frequency-diversity combining](https://doi.org/10.1587/transcom.E94.B.194).
 
 This design follows the fixed, low-cost permutation structure used by
 OFDM standards. IEEE 802.11a permutes coded bits across subcarriers and QAM
@@ -125,10 +122,11 @@ keystream addressing follow the same rules described above.
 ## Timing selected by declared spread
 
 The measured-room Auto profiles use 4-QAM and a nominal 4,096-sample receive
-memory. At 48 kHz with no declared spread, the short profile uses 8,192-sample
-blocks, 5.859375 Hz spacing and uniform loading through 10 kHz. The bulk
-profile uses 32,768-sample blocks and 1.46484 Hz spacing.
-[Short room loopback](validation.md#fast-short-unequal-subcarrier-loading).
+memory and a nominal 500 Hz–18 kHz band. At 48 kHz with no declared spread,
+the short profile uses 8,192-sample blocks and 5.859375 Hz spacing. The bulk
+profile uses 32,768-sample blocks and 1.46484 Hz spacing. The 768-sample moving
+geometry also spans 500 Hz–18 kHz for both acoustic profiles.
+[Acoustic passband qualification](validation.md#fast-acoustic-18-khz-band).
 A declared Doppler width after margin must be smaller than the spacing, and
 the existing QAM geometry screen additionally requires at least five symbols/s
 per hertz of effective Doppler width. Symbol duration must also be at least

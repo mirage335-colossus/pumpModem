@@ -32,7 +32,7 @@ public:
     static constexpr std::size_t transmit_radius = 96;
     // 500 Hz through 18 kHz at the public 48 kHz source clock.
     static constexpr std::size_t minimum_bin = MovingOfdmSchedule::first_bin;
-    static constexpr std::size_t maximum_bin = MovingOfdmSchedule::bulk_last_bin;
+    static constexpr std::size_t maximum_bin = MovingOfdmSchedule::last_occupied_bin;
     static constexpr std::size_t maximum_paths = 16;
     static constexpr std::size_t maximum_anchors = 6;
     // Two samples of estimator tolerance beyond the declared path support.

@@ -227,10 +227,7 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
     candidate.code_rate=CodeRate::half;
     candidate.interleave_depth=2;
     candidate.ofdm_pilot_stride=4;
-    if(short_profile) {
-        candidate.ldpc_frame_bits=1944;
-        candidate.ofdm_high_hz=14000.;
-    }
+    if(short_profile)candidate.ldpc_frame_bits=1944;
     const auto admits=[&](const Profile& p) {
         try {
             validate_receiver_assumptions(p,assumptions);
@@ -586,7 +583,7 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     if(c==Channel::acoustic_short) {
         if(!force_single_carrier&&expected>=short_room_snr_db&&
            assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
-            // Use the full measured-room band and spread each coded cycle
+            // Use the full nominal acoustic band and spread each coded cycle
             // across its OFDM tiles and tones.
             result.profile.constellation=4;
             result.profile.code_rate=CodeRate::half;
@@ -594,9 +591,8 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
             result.profile.ldpc_frame_bits=1944;
             result.profile.ofdm_fft_size=8192;
             result.profile.ofdm_receiver_memory_samples=4096;
-            result.profile.ofdm_high_hz=10000.;
             result.profile.ofdm_interleaved=true;
-            result.note+=" The complete LDPC/RS codeword is interleaved across the occupied OFDM tones and time tiles.";
+            result.note+=" Each coded label is independently masked on two separated tones and time tiles.";
         } else {
             result.profile=short_acoustic_preset(std::min(expected,nominal),force_single_carrier);
         }

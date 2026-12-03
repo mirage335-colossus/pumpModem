@@ -4,15 +4,15 @@ Select **Speakers / mic · short** for short messages over speakers and a
 microphone. The initial GUI uses 22 dB Expected SNR, Left mono and 100%
 TX volume. With **Doppler / delay** set to **None**, Auto uses 4-QAM OFDM,
 half-rate 1,944-bit LDPC at depth two, FFT 8192 and an 85.33 ms receive
-equalizer span. The uniformly loaded 500 Hz–10 kHz band uses the same
+equalizer span. The uniformly loaded 500 Hz–18 kHz nominal band uses the same
 4-QAM symbol rate and RS/LDPC code on every DATA carrier.
-A fixed frequency-and-time interleaver distributes the coded cycle across
-the band and its OFDM tiles. A 63-byte example with 116 encoded bytes has an
+A fixed frequency-and-time interleaver gives each coded label two masked
+observations on separated tones and tiles. A 63-byte example with 116 encoded bytes has an
 11.19-second transmit estimate including the trailing reserve. A verified terminal allows the
 receiver to publish before the transmitted drain ends. Select the same
 preset with
 `--profile acoustic-short --expected-snr 22`.
-[Physical Short loopback and interleaver controls](validation.md#fast-short-uniform-ofdm-interleaving).
+[Physical Short loopback and interleaver controls](validation.md#fast-acoustic-18-khz-band).
 
 The clean −6 dB single-carrier choice uses 4-QAM, rate-2/3 QC LDPC,
 interleave depth one and 918.030 baud. The first-source format puts the salt and the first source area

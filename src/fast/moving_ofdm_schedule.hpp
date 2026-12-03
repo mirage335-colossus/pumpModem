@@ -18,8 +18,7 @@ public:
     static constexpr std::size_t samples_per_tile = ShortTileTransform::size;
     static constexpr std::size_t audio_rate = 48000;
     static constexpr std::size_t first_bin = 8;
-    static constexpr std::size_t short_last_bin = 224;
-    static constexpr std::size_t bulk_last_bin = 288;
+    static constexpr std::size_t last_occupied_bin = 288;
     static constexpr std::size_t bits_per_bin = 2;
     static constexpr std::size_t cadence = 3;
     static constexpr std::size_t bootstrap_tiles = 45;
@@ -38,9 +37,8 @@ public:
         return profile.acoustic_ofdm && profile.ofdm_fft_size == samples_per_tile;
     }
 
-    MovingOfdmSchedule(bool short_profile, std::size_t minimum_preamble_seconds,
-                       std::size_t cycle_bits)
-        : last_bin_(short_profile ? short_last_bin : bulk_last_bin), cycle_bits_(cycle_bits) {
+    MovingOfdmSchedule(std::size_t minimum_preamble_seconds, std::size_t cycle_bits)
+        : cycle_bits_(cycle_bits) {
         const auto minimum = minimum_preamble_seconds * audio_rate;
         const auto tile_count = (minimum + samples_per_tile - 1) / samples_per_tile;
         const auto minimum_bootstrap = bootstrap_tiles + bootstrap_settling_tiles +
@@ -49,8 +47,8 @@ public:
         preamble_tiles_ = ((all_tiles + cadence - 1) / cadence) * cadence;
     }
 
-    std::size_t last_bin() const noexcept { return last_bin_; }
-    std::size_t payload_bins() const noexcept { return (last_bin_ - first_bin + 1) / 2; }
+    std::size_t last_bin() const noexcept { return last_occupied_bin; }
+    std::size_t payload_bins() const noexcept { return (last_occupied_bin - first_bin + 1) / 2; }
     std::size_t payload_bits_per_tile() const noexcept { return payload_bins() * bits_per_bin; }
     std::size_t preamble_tiles() const noexcept { return preamble_tiles_; }
     std::size_t bootstrap_origin(std::size_t bank) const noexcept {
@@ -63,7 +61,7 @@ public:
     }
 
     bool payload_bin(std::size_t bin) const noexcept {
-        return bin > first_bin && bin <= last_bin_ && ((bin - first_bin) % 2 != 0);
+        return bin > first_bin && bin <= last_occupied_bin && ((bin - first_bin) % 2 != 0);
     }
 
     std::optional<std::size_t> nonce_bit(std::size_t ordinal, std::size_t bin) const noexcept {
@@ -88,7 +86,6 @@ public:
     }
 
 private:
-    std::size_t last_bin_;
     std::size_t cycle_bits_;
     std::size_t preamble_tiles_;
 };

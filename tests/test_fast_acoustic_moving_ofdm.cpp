@@ -116,7 +116,7 @@ Profile fixture_profile(bool short_profile, std::optional<unsigned> depth) {
     profile.ofdm_receiver_memory_samples = Schedule::delay_support;
     profile.ofdm_pilot_stride = 2;
     profile.ofdm_low_hz = 500.;
-    profile.ofdm_high_hz = short_profile ? 14000. : 18000.;
+    profile.ofdm_high_hz = 18000.;
     require(profile.sample_rate == Schedule::audio_rate &&
         profile.acoustic_ofdm && profile.modulation == ModulationFamily::qam,
         "fixture is not the moving 4-QAM production geometry");

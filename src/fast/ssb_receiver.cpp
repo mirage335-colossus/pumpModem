@@ -51,7 +51,7 @@ double ofdm_spread_delay_limit_ms(const Profile& p,double doppler_hz) {
     }
     const bool short_profile=p.channel==Channel::acoustic_short;
     if((p.channel!=Channel::acoustic&&!short_profile)||p.constellation!=4||
-       p.ofdm_low_hz!=500.||p.ofdm_high_hz!=(short_profile?14000.:18000.)||
+       p.ofdm_low_hz!=500.||p.ofdm_high_hz!=18000.||
        p.ldpc_frame_bits!=(short_profile?1944U:64800U)||
        p.ofdm_training_blocks!=(short_profile?6U:16U))return 0.;
     if(short_profile&&p.extended_training&&doppler_hz>0.&&doppler_hz<=1.5&&

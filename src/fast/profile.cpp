@@ -240,7 +240,7 @@ void validate(const Profile& p) {
         if(short_transform && ((p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short)||
            p.constellation!=4||p.ofdm_receiver_memory_samples!=Moving::delay_support||
            p.ofdm_pilot_stride!=2||p.ofdm_low_hz!=500.||
-           p.ofdm_high_hz!=(p.channel==Channel::acoustic_short?14000.:18000.)))
+           p.ofdm_high_hz!=18000.))
             throw Error("Fast moving acoustic OFDM requires its fixed 4-QAM passband and delay support");
         if(!short_transform&&(!std::has_single_bit(p.ofdm_fft_size)||p.ofdm_fft_size<2048||p.ofdm_fft_size>32768||
            p.ofdm_receiver_memory_samples<256||p.ofdm_receiver_memory_samples>p.ofdm_fft_size))
@@ -404,7 +404,7 @@ Bytes profile_id(const Profile& p) {
         append(std::bit_cast<std::uint64_t>(p.ofdm_low_hz));
         append(std::bit_cast<std::uint64_t>(p.ofdm_high_hz));
         if(p.ofdm_interleaved) {
-            constexpr std::string_view loading="/time-frequency-interleave/v1";
+            constexpr std::string_view loading="/time-frequency-diversity/v1";
             out.insert(out.end(),loading.begin(),loading.end());
         }
         append_framing_identity(out,p);

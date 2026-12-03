@@ -69,7 +69,7 @@ struct Profile {
     FrameMarker frame_marker=FrameMarker::short_word;
     EndpointMarker terminator_marker=EndpointMarker::symbols;
     EndpointMarker preamble_marker=EndpointMarker::symbols;
-    // Distributes the common OFDM codeword across frequency and time tiles.
+    // Sends each common OFDM codeword label on two independently masked coordinates.
     bool ofdm_interleaved=false;
 };
 struct FskMode {

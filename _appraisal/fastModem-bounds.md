@@ -67,6 +67,14 @@ Fast Modem needs some new rules.
 
 
 
+## New Rules for Channel profiles
+
+### Speakers / microphone and Speakers / microphone (short)
+
+- Nominal frequency bandwidth should 500 Hz to 18 kHz .
+
+
+
 # Advice
 
 ## Testing Generalization for Spread, 90% Reliability Generally, etc

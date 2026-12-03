@@ -704,8 +704,8 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
     auto p=resolve_snr_preset(Channel::acoustic_short,expected_snr,assumptions).profile;
     p.ofdm_interleaved=interleaved;
     require(p.acoustic_ofdm&&p.constellation==4,"Short room check lost the Auto OFDM profile");
-    require(p.ofdm_high_hz>=10000.&&p.ofdm_low_hz<=500.,
-        "Short room check lost its common 500–10,000 Hz carriers");
+    require(p.ofdm_high_hz==18000.&&p.ofdm_low_hz==500.,
+        "Short room check lost its nominal 500–18,000 Hz passband");
     const datapump::Bytes original{'f','o','x'};
     const auto key=fast_test::key(datapump::Bytes(32,0x42));
     const WaveformSettings waveform{key,193375,{},detail::WireNonce{36,21,9,45}};
@@ -716,22 +716,18 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
     std::vector<float> pcm;
     while(const auto count=tx.read(chunk))pcm.insert(pcm.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(count));
 
-    if(one_data_tile_fade) {
-        const auto first_data=(preamble_symbols(p)+1)*p.ofdm_fft_size;
-        const auto fade_start=first_data+p.ofdm_fft_size;
-        require(fade_start+p.ofdm_fft_size<pcm.size()-p.ofdm_fft_size,
-            "Selected full-tile fade falls outside the fixed data cycle");
-        std::fill_n(pcm.begin()+static_cast<std::ptrdiff_t>(fade_start),p.ofdm_fft_size,0.F);
-    }
-    if(over_budget_data_loss) {
+    if(one_data_tile_fade||over_budget_data_loss) {
         const auto n=p.ofdm_fft_size;
         const auto preamble=preamble_symbols(p);
         const auto cycle_tiles=acoustic_ofdm::transmission_samples(p,cycle_intervals(p))/n-preamble;
-        require(cycle_tiles==4,
-            "Over-budget control no longer has three DATA tiles per coding cycle");
-        for(auto tile=preamble;tile+cycle_tiles<=pcm.size()/n;tile+=cycle_tiles) {
-            const auto start=(tile+1)*n;
-            std::fill_n(pcm.begin()+static_cast<std::ptrdiff_t>(start),(cycle_tiles-2)*n,0.F);
+        require(cycle_tiles>=3&&preamble+cycle_tiles<=pcm.size()/n,
+            "Tile loss fixture is missing a fixed DATA cycle");
+        if(one_data_tile_fade) {
+            const auto last_data=preamble+cycle_tiles-2;
+            std::fill_n(pcm.begin()+static_cast<std::ptrdiff_t>(last_data*n),n,0.F);
+        } else {
+            for(auto tile=preamble;tile+cycle_tiles<=pcm.size()/n;tile+=cycle_tiles)
+                std::fill_n(pcm.begin()+static_cast<std::ptrdiff_t>(tile*n),(cycle_tiles-1)*n,0.F);
         }
     }
 
@@ -847,23 +843,25 @@ void short_interleaver_coordinates() {
     std::vector<float> pcm(acoustic_ofdm::transmission_samples(p,intervals));
     require(tx.read(pcm)==pcm.size()&&delivered==sent.size(),
         "Interleaver coordinate fixture did not transmit one complete fixed cycle");
-    std::vector<unsigned> coordinate_count(sent.size());
-    std::vector<std::vector<std::uint64_t>> tiles_by_interval(intervals);
+    struct Pair {std::uint64_t block=0;std::size_t bin=0;unsigned count=0;};
+    const auto bits_per_label=std::countr_zero(p.constellation);
+    std::vector<Pair> pairs(sent.size()/bits_per_label);
     std::vector<float> received_bits;
     bool invalid_coordinate=false;
     acoustic_ofdm::Receiver rx(p,[&](std::span<const float> values) {
         received_bits.insert(received_bits.end(),values.begin(),values.end());
     },{},{},[&](const acoustic_ofdm::Observation& observation) {
-        if(observation.bit_offset>=coordinate_count.size()||
-           p.constellation==0||std::countr_zero(p.constellation)>coordinate_count.size()-observation.bit_offset) {
+        if(observation.bit_offset>=sent.size()||observation.bit_offset%bits_per_label) {
             invalid_coordinate=true;
             return;
         }
-        const auto bits_per_label=std::countr_zero(p.constellation);
-        for(std::size_t bit=0;bit<bits_per_label;++bit) {
-            const auto offset=observation.bit_offset+bit;
-            ++coordinate_count[offset];
-            tiles_by_interval[offset/physical_interval_bits].push_back(observation.block);
+        auto& pair=pairs[observation.bit_offset/bits_per_label];
+        if(pair.count++==0) {
+            pair.block=observation.block;
+            pair.bin=observation.bin;
+        } else {
+            const auto bins=std::max(pair.bin,observation.bin)-std::min(pair.bin,observation.bin);
+            invalid_coordinate|=pair.block==observation.block||bins*double(p.sample_rate)/p.ofdm_fft_size<8700.;
         }
     },waveform);
     rx.push(pcm);
@@ -871,17 +869,12 @@ void short_interleaver_coordinates() {
     rx.push(quiet);
     require(rx.progress().acquired&&rx.progress().physical_complete,
         "Clean interleaved cycle failed acquisition or terminal verification");
-    require(!invalid_coordinate&&std::ranges::all_of(coordinate_count,[](unsigned count){return count==1;}),
-        "Interleaved OFDM did not map each fixed wire bit exactly once");
+    require(!invalid_coordinate&&std::ranges::all_of(pairs,[](const Pair& pair){return pair.count==2;}),
+        "Short OFDM did not place every coded label at two separated tones and time tiles");
     require(received_bits.size()==sent.size(),"Clean interleaved OFDM returned the wrong number of wire bits");
     for(std::size_t i=0;i<sent.size();++i)
         require(received_bits[i]!=0.F&&((received_bits[i]>0.F)==bool(sent[i])),
             "Clean interleaved OFDM changed or erased a fixed wire bit");
-    for(auto& tiles:tiles_by_interval) {
-        std::ranges::sort(tiles);
-        tiles.erase(std::unique(tiles.begin(),tiles.end()),tiles.end());
-        require(tiles.size()>1,"An interleaved physical interval stayed in one OFDM tile");
-    }
 }
 
 void acoustic_terminal_echo_contract() {
@@ -1152,10 +1145,10 @@ int main(int argc,char** argv) {try {
     run("valid_continuation_after_missing_marker",valid_continuation_after_missing_marker);
     run("stationary_room_file",stationary_room_file);
     run("colored_short_room_text",[]{colored_short_room_text();});
-    run("short_low_edge_interleaved",[]{colored_short_room_text(500.,3000.);});
-    run("short_high_edge_interleaved",[]{colored_short_room_text(7500.,10000.);});
+    run("short_low_edge_interleaved",[]{colored_short_room_text(500.,5000.);});
+    run("short_high_edge_interleaved",[]{colored_short_room_text(13500.,18000.);});
     run("short_interior_notch_interleaved",[]{colored_short_room_text(4000.,5600.);});
-    run("short_high_edge_legacy_order",[]{colored_short_room_text(7500.,10000.,false);});
+    run("short_high_edge_legacy_order",[]{colored_short_room_text(13500.,18000.,false);});
     run("short_single_tile_fade_comparison",[] {
         const auto interleaved=colored_short_room_text(0.,0.,true,true,false);
         const auto legacy=colored_short_room_text(0.,0.,false,true,false);
@@ -1164,7 +1157,7 @@ int main(int argc,char** argv) {try {
     });
     run("short_over_budget_tile_loss",[] {
         const auto exact=colored_short_room_text(0.,0.,true,false,false,true);
-        require(!exact,"Short OFDM published a source after two of three DATA tiles were erased in every cycle");
+        require(!exact,"Short OFDM published a source after every DATA tile was erased");
     });
     run("short_interleaver_coordinates",short_interleaver_coordinates);
     run("declared_stationary_short",[]{spread_message(short_stationary,417,63);});

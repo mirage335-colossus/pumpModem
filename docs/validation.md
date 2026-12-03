@@ -2751,6 +2751,9 @@ results are recorded in
 
 ## Fast Short uniform OFDM interleaving
 
+This section records the previous 10 kHz Short Auto waveform. See the
+[18 kHz qualification](#fast-acoustic-18-khz-band) for the current band.
+
 Short Auto at 22 dB Expected SNR with **Doppler / delay** set to **None**
 uses one power, constellation and symbol rate across its nominal
 500 Hz–10 kHz band. The fixed 8,192-point transform uses 5.859375 Hz
@@ -2814,6 +2817,53 @@ Compact receipts under `local-evidence/fast-uniform-ofdm/` record the
 exact-nonce-stage replay, physical outcomes and capture hashes. The raw
 captures were removed after matching their replays and extracting receipts.
 Retain the receipts until a later validation supersedes this comparison.
+
+## Fast acoustic 18 kHz band
+
+The full-band OFDM presets for Speakers / microphone and Speakers / mic ·
+short both configure 500 Hz–18 kHz. The stationary 48 kHz Short and bulk
+grids start at 503.906 and 500.977 Hz respectively, with 18 kHz as the
+highest carrier in both. The 768-sample moving grid uses bins 8–288, for
+exact edges of 500 Hz and 18 kHz. The nominal SNR reference is 17.5 kHz
+wide. Weak-signal selections use the existing narrower waveform rules.
+
+The first full-band Short candidate sent one observation per coded label.
+All three physical probe trials verified the opening and terminal. Two
+failed both payload LDPC frames in the first cycle and returned no source.
+Same-epoch replay reproduced both failures. The median SNR inferred from
+the equalizer residuals was 5.7–6.8 dB in 500 Hz–4 kHz and −8.8 to −4.4 dB
+in the three higher bands of 4–8, 8–12 and 12–18 kHz on those two captures.
+This is receiver-side evidence for one room and equipment setup.
+
+The one-observation candidate used two DATA tiles. It assigned opposite
+members of each differential pair to different tiles and failed the
+whole-DATA-tile loss test. The selected three-tile geometry carries two
+independently masked observations per coded label. A coordinate test
+checks all 3,072 label pairs, with distinct tiles and at least 8.73 kHz
+of separation in each pair. The receiver combines the soft evidence.
+The current waveform recovered the authenticated source through a
+whole-DATA-tile outage and separately recovered from the nominal
+500–5,000 Hz, 13,500–18,000 Hz and 4,000–5,600 Hz rejection fixtures.
+When all DATA tiles were removed, it verified the terminal and withheld
+the source.
+
+The selected Short waveform returned exact bytes at a verified terminal
+in three new 48 kHz physical probe trials, including a 64-byte private
+authenticated message. Each completed after 5.075 seconds of captured PCM
+with no unconverged LDPC blocks. The route used the system-default speaker
+and microphone, Left mono, 100% app gain and 22 dB configured Expected
+SNR. The probe applied the configured oscillator effects, including a
+−26.5 ppm sample-clock offset, with no added noise or spread. The steady
+public payload estimate is 2.40 kbit/s.
+
+Two native FLTK loopbacks published exact `fox` in 5.157 and 5.235 seconds
+and resumed monitoring. Their estimated reference-band SNRs were 22.9
+and 23.1 dB, with Expected SNR set to 22 dB. All 11 focused CTests
+passed. Native coverage included preset admission, exact waveform and
+mask reconstruction, stationary acoustic reception, and the moving
+Short and bulk guards and multipath cases. Compact capture and run
+receipts under `local-evidence/fast-acoustic-18khz/` retain provenance
+until a later qualification supersedes these results.
 
 ## Fast transmitted preamble and spectrum
 
