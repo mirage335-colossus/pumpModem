@@ -104,40 +104,49 @@ double qam_marker_esn0_floor(const Profile& p) {
     }
     return (p.acoustic_ofdm||compact_acoustic_framing(p))?6.:13.;
 }
-void validate_wide_fsk_cn0(const Profile& p,double cn0_db_hz) {
+void validate_wide_fsk_cn0(const Profile& p,double cn0_db_hz,const ChannelAssumptions& assumptions) {
     namespace receiver=fsk::parallel;
     if(p.channel==Channel::acoustic_short) {
         // The bank shares total signal power across its pairs. Each pair
         // compares two five-bin noise bands on the same analysis grid.
         // Short Aurora holdouts bracket separate acquisition levels for
         // the single-pair and bank marker/nonce schedules.
-        const double minimum_per_pair_db=p.fsk_groups==1?12.:14.;
+        const auto margin=assumptions.margin*acoustic_spread_reserve;
+        // Below half the reciprocal of the tone separation, uncorrelated
+        // taps cannot rotate through a half circle between the two tones.
+        // Keep inside that 4 ms bound and the diffuse holdout envelope.
+        const bool shallow_single=p.fsk_groups==1&&assumptions.doppler_hz>0.&&
+            assumptions.delay_ms*margin<=3.6&&assumptions.doppler_hz*margin<=12.;
+        // The single-pair Hann aperture is 32 ms. At 17.4 dB in that
+        // aperture (7.4 dB in its ten-bin decision band), the signed sum
+        // of correlated bin energies leaves room for the held-word error
+        // allowance in the qualified short-delay geometry.
+        const double minimum_per_pair_db=p.fsk_groups==1?(shallow_single?7.4:12.):14.;
         const auto minimum=minimum_per_pair_db+10.*std::log10(p.fsk_groups*receiver::decision_bandwidth_hz);
         if(!meets_cn0_floor(cn0_db_hz,minimum))
             throw Error("Fast Short 125 Hz FSK is below its per-pair tone observation floor ("+
-                std::to_string(static_cast<int>(minimum_per_pair_db))+" dB across the detector band)");
+                std::to_string(minimum_per_pair_db)+" dB across the detector band)");
         return;
     }
     const auto minimum=receiver::bulk_minimum_snr_db+10.*std::log10(reference_bandwidth(p.channel));
     if(!meets_cn0_floor(cn0_db_hz,minimum))
         throw Error("Fast 125 Hz binary FSK requires at least 22 dB Expected SNR in 17.5 kHz");
 }
-void validate_snr_admission(const Profile& p,double cn0_db_hz) {
+void validate_snr_admission(const Profile& p,double cn0_db_hz,const ChannelAssumptions& assumptions={}) {
     validate(p);
+    validate(assumptions);
     if(!std::isfinite(cn0_db_hz))
         throw Error("Fast SNR admission requires a finite C/N0");
     if(p.modulation==ModulationFamily::fsk) {
         if(fsk::parallel::uses_bank(p)) {
-            validate_wide_fsk_cn0(p,cn0_db_hz);
+            validate_wide_fsk_cn0(p,cn0_db_hz,assumptions);
             return;
         }
         detail::validate_fsk_supported_cn0(cn0_db_hz);
         return;
     }
-    if(detail::uses_local_qam_tracking(p)) {
-        if(detail::uses_narrow_acoustic_tracking(p) &&
-           !meets_cn0_floor(cn0_db_hz,short_room_snr_db+10.*std::log10(reference_bandwidth(p.channel))))
-            throw Error("Narrow acoustic 4-QAM requires at least 22 dB Expected SNR in 17.5 kHz");
+    const bool narrow_tracking=detail::uses_narrow_acoustic_tracking(p);
+    if(detail::uses_local_qam_tracking(p)&&!narrow_tracking) {
         // Keep the tested signal-level margin for pilot interpolation across
         // changing diffuse fades, separately from the AWGN/marker floors.
         if(!meets_tracked_qam_floor(p.constellation,cn0_db_hz))
@@ -165,7 +174,26 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
         throw Error("Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound");
 
     const auto marker_floor=qam_marker_esn0_floor(p);
-    const auto marker_esn0=marker_esn0_db(p,cn0_db_hz);
+    auto marker_esn0=marker_esn0_db(p,cn0_db_hz);
+    if(narrow_tracking) {
+        // For a unit-power diffuse channel with RMS angular Doppler w,
+        // the RMS increment over dt is bounded by w*dt. Linear interpolation
+        // at fraction u between noiseless pilot endpoints then has RMS
+        // error at most 2*u*(1-u)*w*T. Average its square at the DATA
+        // symbols, which take up the central half of the pilot interval.
+        // Charge this as reserve for the complex-gain tracker. The declared
+        // width is two RMS, so angular RMS Doppler is pi*B.
+        const auto group=p.pilot_spacing_symbols+capacity_pilot_symbols;
+        const auto width=assumptions.doppler_hz*assumptions.margin*acoustic_spread_reserve;
+        const auto drift=std::numbers::pi*width*group/p.symbol_rate;
+        double tracking_error=0.;
+        for(unsigned i=0;i<p.pilot_spacing_symbols;++i) {
+            const auto u=(i+.5*(capacity_pilot_symbols+1.))/group;
+            const auto error=2.*u*(1.-u)*drift;
+            tracking_error+=error*error/p.pilot_spacing_symbols;
+        }
+        marker_esn0=-10.*std::log10(std::pow(10.,-marker_esn0/10.)+tracking_error);
+    }
     // Exact zero-spread square-QAM hard-decision result in AWGN with
     // perfect timing, channel and carrier knowledge. A usable timing/ISI
     // servo still needs margin above this project admission floor.
@@ -263,7 +291,7 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
     const auto admits=[&](const Profile& p) {
         try {
             validate_receiver_assumptions(p,assumptions);
-            validate_fast_expected_snr(p,expected);
+            validate_fast_expected_snr(p,expected,assumptions);
             return true;
         } catch(const Error&) {return false;}
     };
@@ -277,10 +305,24 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
         long_delay.interleave_depth=short_profile?2:1;
         long_delay.ofdm_interleaved=true;
         long_delay.ofdm_long_delay=true;
-        if(admits(long_delay))return long_delay;
         if(short_profile) {
-            auto narrow=narrow_short_long_delay(long_delay);
-            if(admits(narrow))return narrow;
+            // Room measurements qualified the denser Short code through
+            // a 5 ms injected path. At 35 ms even rate 2/3 lost cycles.
+            // Reserve 20% on the shorter qualified delay; the long
+            // equalizer aperture itself remains available at half rate.
+            const auto padded_delay_ms=assumptions.delay_ms*assumptions.margin*acoustic_spread_reserve;
+            const auto max_rate=padded_delay_ms<=6.?CodeRate::three_quarters:CodeRate::half;
+            for(const auto& geometry:{long_delay,narrow_short_long_delay(long_delay)}) {
+                for(const auto rate:{CodeRate::three_quarters,CodeRate::two_thirds,CodeRate::half}) {
+                    if(code_rate_value(rate)>code_rate_value(max_rate))continue;
+                    auto p=geometry;
+                    p.code_rate=rate;
+                    if(marker_esn0_db(p,expected+10.*std::log10(reference_bandwidth(channel)))>=
+                       decoder_snr(p.constellation,rate,p.channel)&&admits(p))return p;
+                }
+            }
+        } else if(admits(long_delay)) {
+            return long_delay;
         }
         return {};
     };
@@ -344,17 +386,8 @@ bool within_nominal_crystal_envelope(const ChannelAssumptions& assumptions) {
     return nominal_clock<=100.&&nominal_phase<=crystal_phase&&!differential_rf;
 }
 
-std::optional<Profile> narrow_acoustic_spread_qam(Channel channel,const ChannelAssumptions& assumptions,
-                                                bool prefer_short_room=false) {
+std::optional<Profile> narrow_acoustic_spread_qam(Channel channel,const ChannelAssumptions& assumptions) {
     if(channel!=Channel::acoustic_short||assumptions.doppler_hz==0.)return {};
-    // In the Short room, broadband OFDM missed acquisition at 1 ms and
-    // 0.5 Hz. The lower-band tracker completed there and through HF Common.
-    // Apply that preference to Auto at the measured room SNR. Other callers
-    // can use the original receiver envelope when selecting manual timing.
-    const auto margin=assumptions.margin*acoustic_spread_reserve;
-    const auto delay_limit=prefer_short_room?1.:2.;
-    const auto doppler_limit=prefer_short_room?.5:1.;
-    if(assumptions.delay_ms*margin<=delay_limit&&assumptions.doppler_hz*margin<=doppler_limit)return {};
     auto p=profile(channel);
     p.extended_training=true;
     p.acoustic_ofdm=false;
@@ -567,10 +600,10 @@ void validate_fast_expected_snr(const Profile& p,double expected_snr_db,const Ch
                         " dB Expected SNR in 17.5 kHz");
     }
     const auto reference=reference_bandwidth(p.channel);
-    validate_snr_admission(p,expected_snr_db+10.*std::log10(reference));
+    validate_snr_admission(p,expected_snr_db+10.*std::log10(reference),assumptions);
 }
-void validate_fast_cn0(const Profile& p,double cn0_db_hz) {
-    validate_snr_admission(p,cn0_db_hz);
+void validate_fast_cn0(const Profile& p,double cn0_db_hz,const ChannelAssumptions& assumptions) {
+    validate_snr_admission(p,cn0_db_hz,assumptions);
 }
 std::vector<double> expected_snr_options(Channel c,OfdmPolicy policy) {
     const auto top=maximum_expected_snr(c),bottom=minimum_expected_snr(c);
@@ -762,7 +795,9 @@ std::optional<Profile> spread_qam_profile(Channel c,const ChannelAssumptions& as
     if((constellation!=4&&constellation!=16)||
        (c!=Channel::ssb&&!acoustic_channel(c))||(assumptions.delay_ms==0.&&assumptions.doppler_hz==0.)||
        assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)return {};
-    if(constellation==4)
+    if(constellation==4&&
+       (assumptions.delay_ms*assumptions.margin*acoustic_spread_reserve>2.||
+        assumptions.doppler_hz*assumptions.margin*acoustic_spread_reserve>1.))
         if(const auto narrow=narrow_acoustic_spread_qam(c,assumptions))return narrow;
     auto candidate=profile(c);
     candidate.extended_training=true;
@@ -815,11 +850,26 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
             throw Error("Fast receiver declarations do not support selective amplitude modulation; apply it as a diagnostic simulation effect");
         const auto ofdm=policy==OfdmPolicy::automatic?
             acoustic_spread_ofdm(c,expected,assumptions):std::nullopt;
-        if(expected>=short_room_snr_db&&!(ofdm&&ofdm->ofdm_long_delay)) {
-            if(const auto narrow=narrow_acoustic_spread_qam(c,assumptions,true)) {
-                validate_fast_expected_snr(*narrow,expected);
-                return {*narrow,expected,reference_bandwidth(c),
-                    "Tracked 4-QAM uses the lower acoustic band based on Short room acquisition tests."};
+        const auto margin=assumptions.margin*acoustic_spread_reserve;
+        if(c==Channel::acoustic_short&&expected>=short_room_snr_db&&!(ofdm&&ofdm->ofdm_long_delay)&&
+           (assumptions.delay_ms*margin>1.||assumptions.doppler_hz*margin>.5)) {
+            if(const auto narrow=narrow_acoustic_spread_qam(c,assumptions)) {
+                // This compact OFDM geometry missed opening in the room at
+                // the spread served by the lower-band QAM tracker. Compare
+                // the two room-qualified alternatives instead.
+                if(policy==OfdmPolicy::automatic) {
+                    if(const auto bank=parallel_acoustic_spread_fsk(c,expected,assumptions);
+                       bank&&source_information_rate(*bank)>source_information_rate(*narrow))
+                        return {*bank,expected,reference_bandwidth(c),
+                            "Parallel FSK is faster than the room-qualified tracked single-carrier QAM."};
+                }
+                try {
+                    validate_fast_expected_snr(*narrow,expected,assumptions);
+                    return {*narrow,expected,reference_bandwidth(c),
+                        "Tracked 4-QAM uses the lower acoustic band based on Short room acquisition tests."};
+                } catch(const Error&) {
+                    // The local tracker may be below its per-symbol floor.
+                }
             }
         }
         if(ofdm) {
@@ -837,11 +887,11 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
         }
         const auto expected_cn0=expected+10.*std::log10(reference_bandwidth(c));
         for(const auto order:{16U,4U}) {
-            if(!meets_tracked_qam_floor(order,expected_cn0))continue;
             const auto coherent=spread_qam_profile(c,assumptions,order);
-            if(!coherent)continue;
+            if(!coherent||(!detail::uses_narrow_acoustic_tracking(*coherent)&&
+                           !meets_tracked_qam_floor(order,expected_cn0)))continue;
             try {
-                validate_fast_expected_snr(*coherent,expected);
+                validate_fast_expected_snr(*coherent,expected,assumptions);
                 return {*coherent,expected,reference_bandwidth(c),
                     coherent->constellation==16?
                         "Tracked single-carrier 16-QAM fits the declared spread and known signal-level floor.":
@@ -1173,6 +1223,9 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
     auto best_rate=0.;
     std::optional<SnrPreset> best;
     std::string reason;
+    std::string reference_reason;
+    std::string bank_reason;
+    std::string tracked_reason;
     const auto apply_reference_framing=[&](Profile& p) {
         p.line_code=base.line_code;
         p.differential_encoding=base.differential_encoding;
@@ -1239,6 +1292,12 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
             return true;
         } catch(const Error& error) {
             reason=error.what();
+            if(base.channel==Channel::acoustic_short) {
+                if(p.acoustic_ofdm&&base.acoustic_ofdm&&reference_reason.empty())
+                    reference_reason=reason;
+                if(fsk::parallel::matches(p)&&bank_reason.empty())bank_reason=reason;
+                if(detail::uses_narrow_acoustic_tracking(p)&&tracked_reason.empty())tracked_reason=reason;
+            }
             return false;
         }
     };
@@ -1263,6 +1322,12 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
     };
     if(base.modulation==ModulationFamily::qam&&(allow_multicarrier||!base.acoustic_ofdm))search_qam(base);
 
+    if(!best) {
+        if(auto narrow=narrow_acoustic_spread_qam(base.channel,assumptions)) {
+            apply_reference_framing(*narrow);
+            search_qam(*narrow);
+        }
+    }
     if(!best&&base.acoustic_ofdm) {
         // Keep OFDM when it fits. Otherwise start from the channel's
         // existing single-carrier receiver geometry, before applying the
@@ -1283,7 +1348,8 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
             search_qam(*single_carrier);
         }
     }
-    if(!best) {
+    if(!best||(base.channel==Channel::acoustic_short&&base.modulation==ModulationFamily::fsk&&
+               allow_multicarrier&&best_rate<tested_rate)) {
         // The 125 Hz pair and the parallel bank share a constellation and
         // have separate schedules. Compare their framed source rates.
         if(base.modulation==ModulationFamily::fsk&&(allow_multicarrier||base.fsk_groups==1))
@@ -1299,8 +1365,13 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
         for(const auto& mode:fsk_modes(base.channel))
             consider_fsk(mode.id);
     }
-    if(!best)
+    if(!best) {
+        const auto& multicarrier_reason=reference_reason.empty()?bank_reason:reference_reason;
+        if(!tracked_reason.empty())reason="Tracked 4-QAM: "+tracked_reason+". FSK: "+reason;
+        if(!multicarrier_reason.empty()&&multicarrier_reason!=reason)
+            reason=multicarrier_reason+". Single-carrier fallbacks: "+reason;
         throw Error("No supported Fast Generous waveform fits the Tested reference: "+reason);
+    }
     return *best;
 }
 

@@ -6,10 +6,12 @@ single-carrier QAM and OFDM receive paths. Classic
 APSK/convolutional operation is retired. Fast bounds every nonzero declared or
 injected spread before waveform generation or source access. Tracked SSB and
 acoustic QAM and the FSK receivers have separate geometry screens. The FSK
-catalog has two single-group 31.25-symbol/s modes and a parallel binary mode
-for acoustic profiles. With a spread declaration, Auto considers eligible
-coherent OFDM and tracked QAM before parallel FSK and the single-group
-alternatives. Clean
+catalog has two single-group 31.25-symbol/s modes and a 125 Hz,
+15.625-symbol/s binary mode that can use a single pair or a 32-pair bank
+on acoustic profiles. With a spread declaration, Auto evaluates coherent
+OFDM and tracked QAM against the channel bounds and uses FSK where the
+supported QAM alternatives lack the room delay reserve or give lower
+source throughput. Clean
 QAM candidates also face the exact asymptotic source-rate and marker
 screens below. **Auto: Tested** uses the declared SNR directly. FSK checks
 its fixed timing floor, channel geometry, and receiver work budget. These screens
@@ -137,15 +139,15 @@ carriers. Baseline Generous reserves 598 of those carriers, leaving about
 the calculated admission SNR is 12.74 dB.
 
 The resolver selects an admitted source rate at or below the Tested rate.
-**OFDM Auto** tries the Tested QAM carrier arrangement first, then considers
-existing single-carrier QAM. Within those arrangements it can lower the
-constellation order or code rate and narrow the occupied band within the
-receiver's supported geometry. When no QAM candidate fits, it compares the
-existing FSK waveforms and selects the highest admitted steady source rate
-after framing and coding. **OFDM Auto** allows single-group FSK and the
-32-group acoustic bank. **Force Disable** allows single-carrier QAM and
-single-group FSK. Changing the spread or OFDM policy recalculates the
-choice. Modem details shows the resolved carrier type and symbol rate.
+**OFDM Auto** tries the Tested QAM carrier arrangement when available.
+It can lower the constellation order or code rate and narrow the occupied
+band within the receiver's supported geometry. It also considers compatible
+single-carrier QAM and FSK fallbacks. Where Short Tested uses an FSK bank,
+Generous compares the admitted bank with compact QAM and single-group FSK
+using estimated steady source rates after framing and coding. **Force
+Disable** restricts the comparison to single-carrier waveforms. Changing
+the spread or OFDM policy recalculates the choice. Modem details shows
+the resolved carrier type and symbol rate.
 For single-carrier QAM and FSK, the smallest standalone message must fit
 the 1,200-second live loopback limit.
 
@@ -170,14 +172,49 @@ choice stays disabled when the budget or receiver limits reject every candidate.
 [Single-carrier equalization near spectral nulls, Cuypers and Moonen](https://doi.org/10.1186/s13638-016-0591-7).
 
 For Short **Acoustic worst 0.5Hz 35ms**, the full long-delay OFDM band fits
-Baseline and 20 dB Generous. Their design SNRs are 12.74 and 11.17 dB
-across 17.5 kHz. At 10 dB and a 40% loss allowance, the same calculation
-selects the narrower 0.5–11 kHz geometry. It gives about 2.84 dB per active
-symbol and reserves at least 128 held marker tones after a contiguous notch.
+Baseline and 20 dB Generous with half-rate LDPC at an estimated 533.9 bit/s
+in AMATEUR zeros. Their design SNRs are 12.74 and 11.17 dB across 17.5 kHz.
+At 10 dB and a 40% loss allowance, the same calculation selects the narrower
+0.5–11 kHz geometry at half rate. It gives about 2.84 dB per active symbol
+and reserves at least 128 held marker tones after a contiguous notch.
 At 0 dB and 60% loss the same power calculation would require a band below
 700 Hz to reach the 2.8 dB marker screen. Holding 128 tones from the marker
 comb after that loss requires about 15 kHz.
 [Short low-SNR validation](validation.md#acoustic-worst-at-10-db-generous).
+
+For the slow-spread Short OFDM family, the rate ceiling can rise to 3/4
+when the declared delay, multiplied by the user's search margin and the
+1.2 selection factor, is at most 6 ms. This uses the 5 ms room control as
+its reference. The same live setup at 35 ms recovered exact payload at
+rate 1/2 and lost coding cycles at rates 2/3 and 3/4. At 20% modeled loss,
+the shorter-delay profiles can retain rate 3/4 at an estimated 851.6 bit/s.
+At 40% loss they use rate 1/2 and the narrower band, for about 331.4 bit/s.
+The full-band code rate and kept bandwidth depend on the receiver's delay
+and marker checks as well as surviving-band source capacity.
+[Short rate and sensitivity calibration](validation.md#short-expected-throughput-and-sensitivity-calibration).
+
+Compact Short 4-QAM uses the same 125-symbol/s, 1.5 kHz waveform with
+half-rate, 1,944-bit LDPC. Admission uses energy per symbol and reserves
+power for gain interpolation across each pilot interval. If the padded
+Doppler width is `B` in hertz over two RMS deviations, the angular RMS
+spread is `πB`. A unit-power diffuse channel has RMS gain change bounded
+by `πB × dt` over time `dt`. For an ideal linear interpolation at
+fraction `u` between pilots separated by `T` seconds, the model charges
+the squared error bound `[2u(1 − u)πBT]²`, averaged at the DATA symbols,
+against the marker SNR budget. The check estimates headroom for the
+existing receiver. Fading, pilot-estimation errors and a narrow notch can
+still cause acquisition or decoding failure.
+
+Short **HF Common** uses the faster 32-pair bank in Tested, Baseline
+Generous and the 20 dB choice with OFDM Auto, at about 36.2 bit/s. The
+40% bandwidth loss at 10 dB excludes the bank and compact 4-QAM fits
+at about 24.1 bit/s. The padded gain-interpolation budget puts that
+same carrier below the 6 dB marker threshold at 0 dB. Longer modeled
+transfers showed failures at that level even though some short examples
+completed. The 0 dB compact option is admitted for shallower declarations
+where the calculated tracking budget fits. Its admission expresses
+the modeled margin.
+[Short rate and sensitivity calibration](validation.md#short-expected-throughput-and-sensitivity-calibration).
 
 ### FSK fallback and timing limits
 
@@ -219,21 +256,26 @@ residual. A deep notch or concentrated
 interference can exceed that model. [Native FSK results with
 bounded acoustic path motion](validation.md#fast-fsk-with-bounded-acoustic-path-motion).
 
-For Short with **HF common 1Hz 2ms**, the 10 dB Generous choice reserves 40%
-bandwidth loss, producing a timing design level of 41.22 dB-Hz. Both OFDM
-policies select single-group 4-FSK at 31.25 symbols/s with 31.25 Hz tone
-spacing. At 0 dB with the same spread, the timing design level drops to
-29.12 dB-Hz. These values describe configuration and admission. The
-reception results in the validation record apply to their Tested
-waveforms and conditions.
+The ordinary Short 4-FSK fallback at 31.25 symbols/s and 31.25 Hz tone
+spacing gives a timing design level of 41.22 dB-Hz at 10 dB with 40%
+modeled bandwidth loss. At 0 dB and 60% loss the timing design level
+drops to 29.12 dB-Hz. For HF Common, the current selector compares this
+fallback with the faster compact 4-QAM.
 
 The Short 125 Hz receiver compares five 31.25 Hz FFT bins on each side of
 each pair. With `G` equally powered groups, the nominal ratio of signal to
 noise in one pair's 312.5 Hz decision band is
-`C/N₀ − 10 log10(G × 312.5 Hz)` in dB. The Short admission floors are 12 dB
-for the single pair and 14 dB per pair for the 32-group bank, or approximately
+`C/N₀ − 10 log10(G × 312.5 Hz)` in dB. The Short floors are 12 dB for the
+single pair and 14 dB per pair for the 32-group bank, or approximately
 −5.48 and 11.57 dB respectively across the 17.5 kHz reference with all groups
-present. With Short **Aurora worst 55Hz 11ms**, OFDM Auto uses the bank for
+present. For a single pair receiving diffuse spread, the floor is 7.4 dB
+across the same band when the padded delay is at most 3.6 ms and the padded
+Doppler width is at most 12 Hz. Both use the user's search margin and the
+1.2 selection factor. Within this envelope, the 32 ms Hann aperture and
+correlated-bin energy calculation leave room for the held-word error
+allowance under the modeled diffuse conditions.
+
+With Short **Aurora worst 55Hz 11ms**, OFDM Auto uses the bank for
 Baseline and 20 dB Generous. It reserves seven missing groups, limits marker
 verification to 24 strong group decisions per cell, and keeps nonce bytes
 and differential DATA pairs local to each group. The SNR screen divides
@@ -248,11 +290,14 @@ only `2q − 1` of its power when the entire loss falls on that tone. The
 receiver budget uses this lower fraction. A 20% average loss leaves at
 least 60% of each tone's power in this model. The 10 dB choice budgets 40%
 average loss, so the weaker tone can retain just 20%. This gives −10.08 dB
-of design SNR in 17.5 kHz and fails the receiver's admission screen. The
-parallel alternative also fails at 10 dB, which budgets thirteen missing
-groups and 0.58 dB after that loss. At
-50% loss or more, the budget allows erasing a tone altogether. A notch
+of design SNR in 17.5 kHz, about 7.40 dB in the 312.5 Hz decision band.
+The single-pair fallback thus fits at 10 dB for **Aurora Best** and
+**EME Focused** under the shallow-delay check and gives about 2.08 bit/s.
+Aurora Worst still needs the 12 dB floor. The bank also fails this loss
+allowance because it would need to reserve thirteen missing groups.
+At 50% loss or more, the budget permits complete loss of a tone. A notch
 covering the entire pair can prevent reception regardless of nominal SNR.
+[Short rate and sensitivity calibration](validation.md#short-expected-throughput-and-sensitivity-calibration).
 On the long **Speakers / microphone** profile, the 125 Hz constellation
 has a 22 dB admission floor in 17.5 kHz. The occupied-band calculation for
 ordinary 4-FSK on that profile caps its timing design level at about 38.35 dB-Hz.
@@ -267,9 +312,9 @@ These results are configuration estimates.
 
 ## Tested reference waveforms
 
-At the measured acoustic room settings, Auto uses 4-QAM OFDM and small
-half-rate LDPC blocks for short messages. Short Auto with no declared spread
-uses an 8,192-sample FFT with uniform 4-QAM loading from 500 Hz to 18 kHz.
+At the measured acoustic room settings, Short Auto with no declared spread
+uses an 8,192-sample FFT with uniform 4-QAM loading from 500 Hz to 18 kHz
+and small half-rate LDPC blocks.
 Its common LDPC/RS codeword uses two independently masked observations per
 label on separated carriers and tiles. Bulk uses the same nominal band
 with 4-QAM OFDM, rate 2/3 and depth four. Every active block occupies one
@@ -292,12 +337,16 @@ group with a 4 kHz center and its own fixed timing schedule. Returning to
 **Auto** restores the parallel waveform where its receiver and profile
 admission checks pass.
 [Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
-At the Short acoustic default, **HF Typical** and **HF Common** select compact tracked
-4-QAM at 125 symbols/s centered at 1,500 Hz. This route takes precedence
-when a 20% selection reserve exceeds 1 ms or 0.5 Hz, the room-tested
-compact receiver fits, and Expected SNR is at least 22 dB.
-The compact receiver admits up to 2.4 ms and 1.2 Hz after the
-user's margin. The 22 dB Expected SNR is still specified in 17.5 kHz.
+
+With Short Tested and OFDM Auto, **HF Typical** uses slow-spread OFDM.
+**HF Common** uses the 32-pair bank after the 2,048-sample OFDM candidate
+missed acquisition in the room despite recovering the payload in diffuse
+simulation. The bank delivered the same live message exactly. With
+**Force Disable**, these two declarations can use compact tracked 4-QAM
+at 125 symbols/s centered at 1.5 kHz. The compact receiver admits up to
+2.4 ms of delay and 1.2 Hz of Doppler width after the user's margin.
+The 22 dB Tested SNR is specified over 17.5 kHz.
+[Short rate and sensitivity calibration](validation.md#short-expected-throughput-and-sensitivity-calibration).
 
 Short **EME Focused**, **HF Moderate** and **Aurora Best** use the parallel
 bank at the same Expected SNR.
@@ -320,11 +369,10 @@ profile option selects the CLI's manual reference geometry.
 For QAM under a diffuse declaration, the per-carrier symbol rate must be
 at least `5B` and at most `1/(2D)`, where `B` is Doppler width in hertz
 and `D` is differential delay in seconds after margin. Nominal Aurora Best
-allows 50–166.7 symbols/s per carrier. At the acoustic Expected SNR
-defaults, Auto selects 4-QAM OFDM with 62.5 Hz spacing for both profiles.
-The current room's Aurora Best QAM live tests failed. The selectable
-32-group FSK constellation in Developer mode completed the Short live
-trial at 22 dB with the selected fading model applied before playback.
+allows 50–166.7 symbols/s per carrier. The moving 4-QAM OFDM candidate
+with 62.5 Hz spacing fits those rate bounds, but the room's Aurora Best
+QAM live tests failed. The 32-pair bank completed the Short live trial
+at a 22 dB declaration, with the fading model applied before playback.
 Nominal Aurora Worst requires at least 275 symbols/s for Doppler and at
 most 45.45 symbols/s for delay. The same bounds apply to each carrier in
 QAM OFDM. Increasing Expected SNR leaves the timing interval empty.

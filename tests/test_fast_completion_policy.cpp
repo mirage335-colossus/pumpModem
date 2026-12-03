@@ -84,6 +84,13 @@ void recovery_and_rolling_majority() {
     require(!watch.observe(160ULL * rate, Lock::possible), "A previous loss episode expired after a fresh lock");
     watch.interrupt();
     require(!watch.observe(300ULL * rate, Lock::unlocked), "An input discontinuity supplied completion evidence");
+
+    watch.arm(0);
+    require(!watch.observe(1ULL * rate, Lock::possible), "Short uncertainty ended reception");
+    require(!watch.observe(44ULL * rate, Lock::locked), "Confirmed lock ended reception");
+    require(!watch.observe(45ULL * rate, Lock::possible), "New uncertainty ended reception too soon");
+    require(!watch.observe(90ULL * rate - 1, Lock::possible), "90-second deadline ended one sample early");
+    require(watch.observe(90ULL * rate, Lock::possible), "Earlier lock cleared a current loss-of-lock episode");
 }
 } // namespace
 

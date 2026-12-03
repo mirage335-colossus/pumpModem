@@ -96,7 +96,7 @@ void validate(const Profile& profile, const SimulationSettings& settings, Channe
     // This service screen applies only to a known simulated carrier/noise ratio.
     if (purpose == ChannelPurpose::receiver_simulation && settings.noise_dbm_hz)
         validate_fast_cn0(profile, 30 + 10 * std::log10(settings.transmit_watts) -
-            settings.path_loss_db - *settings.noise_dbm_hz);
+            settings.path_loss_db - *settings.noise_dbm_hz,assumptions);
 
     const double clock = relative_clock_bound(assumptions) * 1e-6;
     const double shift = settings.shift_hz * relative_shift_ppm(assumptions) * 1e-6 /

@@ -377,10 +377,18 @@ void acoustic_hf_moderate() {
             const auto& hf_detail=controller.field(F::fast_detail).text;
             check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
                   controller.field(F::fast_expected_snr).selected==item.snr&&
+                  controller.field(F::fast_constellation).selected==parallel&&
+                  hf_detail.find("32 parallel groups")!=std::string::npos&&
+                  controller.field(F::fast_diagnostics).text.find("36.2 bit/s")!=std::string::npos,
+                "Short HF Common Tested did not select the faster 32-pair FSK bank");
+            controller.select(F::fast_ofdm,"disabled");
+            check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
+                  controller.field(F::fast_expected_snr).selected==item.snr&&
                   controller.field(F::fast_constellation).selected=="4"&&
                   hf_detail.find("125.00 symbols/s · 1500 Hz carrier")!=std::string::npos&&
                   hf_detail.find(" · OFDM · ")==std::string::npos,
-                "Short HF Common did not expose the lower-band tracked 4-QAM preset");
+                "Short HF Common Tested lost its tracked 4-QAM preset with OFDM disabled");
+            controller.select(F::fast_ofdm,"auto");
             controller.select(F::fast_sim_spread,"eme-focused");
             check(controller.enabled(C::fast_transmit)&&controller.field(F::fast_constellation).selected==parallel,
                 "Short EME Focused Auto did not select its acoustic-room fallback");
@@ -1169,17 +1177,31 @@ void expected_profile_controls() {
             generous_detail.find("4 observations per coded label")!=std::string::npos&&
             controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen);
     };
+    const auto& coding=controller.field(F::fast_coding);
     check(controller.field(F::fast_sim_spread).selected=="acoustic-worst"&&
         expected.selected=="generous-baseline"&&expected_admission("generous-baseline",true)&&
-        long_delay_ofdm()&&waveform()!=generous_waveform,
+        long_delay_ofdm()&&coding.selected=="half"&&waveform()!=generous_waveform,
         "Acoustic Worst did not refresh Baseline Generous to the long-delay OFDM waveform");
     controller.select(F::fast_expected_snr,"generous:20");
-    check(expected.selected=="generous:20"&&expected_admission("generous:20",true)&&long_delay_ofdm(),
-        "Short Acoustic Worst did not admit long-delay OFDM at 20 dB");
+    check(expected.selected=="generous:20"&&expected_admission("generous:20",true)&&long_delay_ofdm()&&
+        coding.selected=="half",
+        "Short Acoustic Worst did not retain half-rate long-delay OFDM at 20 dB");
     controller.select(F::fast_expected_snr,"generous:10");
     check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&long_delay_ofdm()&&
+        coding.selected=="half"&&
         generous_detail.find("504–10998 Hz")!=std::string::npos,
         "Short Acoustic Worst did not narrow the long-delay band at 10 dB");
+    for(const auto spread:{"sub9-best","sub9-moderate","sub9-worst","hf-best","hf-midlatitude-moderate"}) {
+        controller.select(F::fast_sim_spread,spread);
+        controller.select(F::fast_expected_snr,"generous:20");
+        check(expected.selected=="generous:20"&&expected_admission("generous:20",true)&&long_delay_ofdm()&&
+            coding.selected=="three-quarters"&&generous_detail.find("504–18000 Hz")!=std::string::npos,
+            "Short smaller-delay spread lost the full-band three-quarter-rate OFDM waveform at 20 dB");
+        controller.select(F::fast_expected_snr,"generous:10");
+        check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&long_delay_ofdm()&&
+            coding.selected=="half"&&generous_detail.find("504–10998 Hz")!=std::string::npos,
+            "Short smaller-delay spread lost the narrow half-rate OFDM waveform at 10 dB");
+    }
     controller.select(F::fast_expected_snr,"generous-baseline");
     controller.select(F::fast_sim_spread,"none");
     check(controller.field(F::fast_sim_spread).selected=="none"&&
@@ -1218,6 +1240,15 @@ void expected_profile_controls() {
         !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen)&&
         controller.field(F::fast_diagnostics).text=="Waveform unavailable",
         "The low-SNR single carrier bypassed the declared spread limits");
+    for(const auto spread:{"sub9-best","sub9-moderate","hf-best","hf-midlatitude-moderate"}) {
+        controller.select(F::fast_sim_spread,spread);
+        check(single_carrier()&&generous_detail.find("125.00 symbols/s · 1500 Hz carrier")!=std::string::npos,
+            "Short shallow spread did not admit the tracked 4-QAM waveform at 0 dB");
+    }
+    controller.select(F::fast_sim_spread,"sub9-worst");
+    check(expected.selected==lower_id&&expected_admission(lower_id,false)&&
+        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
+        "Sub9 Worst admitted the shallow-delay 0 dB fallback");
     controller.select(F::fast_sim_spread,"none");
     check(single_carrier()&&waveform()==lower_waveform,
         "Clearing spread did not restore the automatic single-carrier fallback");
@@ -1261,6 +1292,12 @@ void generous_fsk_controls() {
             detail.find(" · 4-FSK · 31.25 Hz tone spacing · 31.2500 symbols/s")!=std::string::npos&&
             controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen);
     };
+    const auto short_tracked_qam=[&] {
+        return constellation.selected=="4"&&
+            detail.find(" · Single carrier · 4-QAM · 125.00 symbols/s · 1500 Hz carrier")!=std::string::npos&&
+            controller.field(F::fast_diagnostics).text.find("24.1 bit/s")!=std::string::npos&&
+            controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen);
+    };
 
     controller.edit(F::fast_text,"Lower Expected fallback");
     controller.select(F::fast_expected_snr,"generous:10");
@@ -1269,28 +1306,48 @@ void generous_fsk_controls() {
         "Short's clean 10 dB profile lost its admitted OFDM waveform");
     controller.select(F::fast_sim_spread,"ft8-disturbed");
     check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&ofdm.selected=="auto"&&
-        single_group()&&controller.field(F::fast_airtime).text.starts_with("Transmit ≈ "),
-        "Short at 10 dB and HF Common spread did not present single-group FSK and its airtime");
+        short_tracked_qam()&&controller.field(F::fast_airtime).text.starts_with("Transmit ≈ "),
+        "Short at 10 dB and HF Common spread did not present tracked 4-QAM and its airtime");
     check(expected_admission("generous:0",false),
-        "Short at HF Common spread admitted the weaker 0 dB FSK declaration");
+        "Short at HF Common spread admitted the weaker 0 dB declaration");
     controller.select(F::fast_ofdm,"disabled");
-    check(ofdm.selected=="disabled"&&single_group(),
-        "Force Disable lost the admitted Short single-group FSK waveform");
+    check(ofdm.selected=="disabled"&&expected.selected=="generous:10"&&short_tracked_qam(),
+        "Force Disable lost the admitted Short tracked 4-QAM waveform");
     controller.select(F::fast_ofdm,"auto");
-    check(ofdm.selected=="auto"&&single_group(),
-        "Returning to OFDM Auto lost the admitted Short single-group FSK waveform");
+    check(ofdm.selected=="auto"&&expected.selected=="generous:10"&&short_tracked_qam(),
+        "Returning to OFDM Auto lost the admitted Short tracked 4-QAM waveform");
+    for(const auto id:{"generous-baseline","generous:20"}) {
+        controller.select(F::fast_expected_snr,id);
+        check(expected.selected==id&&expected_admission(id,true)&&constellation.selected==wide_binary_fsk&&
+            detail.find("32 parallel groups")!=std::string::npos&&
+            controller.field(F::fast_diagnostics).text.find("36.2 bit/s")!=std::string::npos&&
+            controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
+            "Short HF Common lost the 32-pair bank at a stronger Generous level");
+    }
+    controller.select(F::fast_expected_snr,"generous:10");
     controller.select(F::fast_sim_spread,"acoustic-worst");
     check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&
         detail.find("OFDM · 4-QAM · 504–10998 Hz")!=std::string::npos&&
         controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
-        "Short 10 dB did not replace its HF Common FSK waveform with long-delay OFDM");
+        "Short 10 dB did not replace its HF Common single carrier with long-delay OFDM");
     controller.select(F::fast_sim_spread,"ft8-disturbed");
-    check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&single_group(),
-        "Returning to HF Common did not restore Short FSK");
-    controller.select(F::fast_sim_spread,"aurora-worst");
-    check(expected.selected=="generous:10"&&expected_admission("generous:10",false)&&
-        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
-        "Aurora Worst admitted the 10 dB setting despite the weaker tone's loss budget");
+    check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&short_tracked_qam(),
+        "Returning to HF Common did not restore Short tracked 4-QAM");
+    for(const auto spread:{"eme-focused","aurora-best"}) {
+        controller.select(F::fast_sim_spread,spread);
+        check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&
+            constellation.selected==wide_binary_fsk&&
+            detail.find("125.00 Hz tone spacing · 15.6250 symbols/s")!=std::string::npos&&
+            detail.find("32 parallel groups")==std::string::npos&&
+            controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
+            "Short shallow spread at 10 dB did not select the admitted single wide FSK pair");
+    }
+    for(const auto spread:{"hf-moderate","hf-worst","aurora-worst"}) {
+        controller.select(F::fast_sim_spread,spread);
+        check(expected.selected=="generous:10"&&expected_admission("generous:10",false)&&
+            !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
+            "Short stronger spread admitted the 10 dB setting despite the weaker tone's loss budget");
+    }
     controller.select(F::fast_expected_snr,"generous:20");
     const auto wide_pair=[&](bool bank) {
         return expected.selected=="generous:20"&&expected_admission("generous:20",true)&&

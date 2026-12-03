@@ -548,12 +548,26 @@ The shredding key may be transmitted multiple times but should only be transmitt
 
 ## Generous profiles
 
+This is from a conversation requesting complete testing and optimization of all the associated Fast Modem Expected profiles for each Spread declaration.
+
 ```Markdown
 The Tested profile represents near best-case conditions. The other expected profiles are intended to allow the user to request a profile with enough margins for worse situations.
 
 Thus, 22dB is not a SNR the profile is expected to achieve, but rather the Tested profile is known to have worked in a 22dB or better environment, so the Generous profiles are given automatically chosen parameters to achieve communications under lower SNR, such as 10dB.
 
 If the Generous profiles are blocked, it is appropriate to test these profiles, and change the automatic decision algorithms to consistently make choices with the theoretical margins, experiments, simulations under additional noise, etc, so all the Generous profiles will parametrically follow tweaks made to repair the Tested profile under similar but slightly different failing conditions in future tests.
+```
+
+```
+Live loopback test of each spread option with each expected profile for the Speakers / mic - short Channel profile may be useful towards attempting to enable expected profiles for each spread option for the Speakers / mic - short Channel profile. Attempting to improve both throughput and sensitivity may be useful.
+
+For Fast Modem, please continue to attempt to support fully diffuse spread , use only servo lock instead of historical search, keep the transmit stream strictly pure ciphertext, follow relevant specification rules, etc.
+
+The point of this testing is to implement changes to tested and automatic decision generous configurations, etc, to get as much of the Generous profiles working as possible.
+
+Notably, some less worse spread declarations have imposed worse throughput, and maybe also worse lack of sensitivity, than some worse spread declarations. Some expected profiles have not shown benefit in throughput which might be expected at a 10dB difference in SNR. There may be some opportunities to enable more expected profiles in the GUI.
+
+Developing the automatic decisions for Expected profiles to follow can benefit from thoroughly cross-referencing configurations with trends from simulations and live loopback testing, etc, exploring changes with live loopback testing, and thoroughly avoiding neglecting any of the possible spread declarations or associated possible expected profiles.
 ```
 
 

@@ -45,7 +45,7 @@ void validate_fast_expected_snr(const Profile&, double expected_snr_db,
                                 const ChannelAssumptions& assumptions = {});
 // Configured signal-to-noise spectral density in dB-Hz, as used by native
 // simulation link budgets. It is not a band-integrated SNR value.
-void validate_fast_cn0(const Profile&, double cn0_db_hz);
+void validate_fast_cn0(const Profile&, double cn0_db_hz, const ChannelAssumptions& = {});
 SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db);
 SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,const ChannelAssumptions&,
                              OfdmPolicy policy=OfdmPolicy::automatic);

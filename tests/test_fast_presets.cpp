@@ -183,6 +183,21 @@ void check_generous_presets() {
         profile_id(weak_long_delay.profile),"Explicit Short SNR did not select the same narrow acoustic waveform");
     rejects([&]{resolve_generous_snr_preset(spread_tested,10.,20,long_delay,OfdmPolicy::disabled);});
     rejects([&]{resolve_generous_snr_preset(spread_tested,0.,40,long_delay);});
+    auto shorter=long_delay;
+    shorter.delay_ms=5.;
+    shorter.doppler_hz=.05;
+    const auto shorter_tested=resolve_snr_preset(Channel::acoustic_short,22.,shorter);
+    const auto stronger=resolve_generous_snr_preset(shorter_tested,20.,0,shorter);
+    const auto weaker=resolve_generous_snr_preset(shorter_tested,10.,20,shorter);
+    require(stronger.profile.ofdm_long_delay&&stronger.profile.code_rate==CodeRate::three_quarters&&
+        weaker.profile.ofdm_long_delay&&weaker.profile.code_rate==CodeRate::half,
+        "Short slow-spread code rate did not respond to the surviving-carrier fraction");
+    shorter.delay_ms=.05;
+    shorter.doppler_hz=.005;
+    const auto shallow=resolve_snr_preset(Channel::acoustic_short,22.,shorter);
+    const auto compact=resolve_generous_snr_preset(shallow,0.,40,shorter);
+    require(!compact.profile.acoustic_ofdm&&compact.profile.modulation==ModulationFamily::qam&&
+        compact.profile.symbol_rate==125., "Short lost its compact QAM at 0 dB for shallow slow spread");
     const auto fm=resolve_snr_preset(Channel::fm,20.,clean);
     rejects([&]{resolve_generous_snr_preset(fm,0.,0,clean);});
     rejects([&]{generous_budget(tested.profile,22.,80);});
@@ -195,19 +210,32 @@ void check_generous_fsk_presets() {
     common.delay_ms=2.;
     common.doppler_hz=1.;
     const auto short_tested=resolve_snr_preset(Channel::acoustic_short,22.,common);
-    require(short_tested.profile.modulation==ModulationFamily::qam,
-        "Short Tested stopped preferring admitted QAM at HF Common spread");
+    const auto common_bank=resolve_generous_snr_preset(short_tested,20.,0,common);
+    require(short_tested.profile.modulation==ModulationFamily::fsk&&short_tested.profile.fsk_groups==32&&
+        profile_id(common_bank.profile)==profile_id(short_tested.profile),
+        "HF Common did not retain its room-qualified 32-pair bank at 20 dB");
+    const auto single_reference=resolve_snr_preset(Channel::acoustic_short,22.,common,OfdmPolicy::disabled);
+    require(single_reference.profile.modulation==ModulationFamily::qam&&!single_reference.profile.acoustic_ofdm&&
+        single_reference.profile.symbol_rate==125.,"HF Common lost its compact tracked 4-QAM when OFDM is disabled");
+    const auto design_snr=generous_budget(single_reference.profile,10.,20).design_snr_db;
+    require(profile_id(resolve_snr_preset(Channel::acoustic_short,design_snr,common,OfdmPolicy::disabled).profile)==
+        profile_id(single_reference.profile),"Explicit Short SNR still uses the broadband QAM floor");
+    auto fsk_reference=short_tested;
+    apply_fsk_mode(fsk_reference.profile,"4-31.25spacing_31.25rate-FSK");
     for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled}) {
         const auto selected=resolve_generous_snr_preset(short_tested,10.,20,common,policy);
-        const auto& p=selected.profile;
+        require(profile_id(selected.profile)==profile_id(single_reference.profile),
+            "HF Common did not retain compact QAM when 40% loss excluded the bank");
+        const auto fsk=resolve_generous_snr_preset(fsk_reference,10.,20,common,policy);
+        const auto& p=fsk.profile;
         require(p.channel==Channel::acoustic_short&&p.modulation==ModulationFamily::fsk&&
             !p.acoustic_ofdm&&p.fsk_groups==1&&p.fsk_tones==4&&p.fsk_spacing_hz==31.25&&p.symbol_rate==31.25,
             "Short at 10 dB and HF Common spread did not choose the catalog single-group 4-FSK");
-        require(selected.generous&&selected.generous->declared_snr_db==10.&&
-            selected.generous->bandwidth_loss_percent==40&&selected.generous->total_carriers==0,
+        require(fsk.generous&&fsk.generous->declared_snr_db==10.&&
+            fsk.generous->bandwidth_loss_percent==40&&fsk.generous->total_carriers==0,
             "Short FSK changed the declared SNR or frequency-loss allowance");
 
-        const auto reference=selected.reference_bandwidth_hz;
+        const auto reference=fsk.reference_bandwidth_hz;
         const auto residual=std::pow(10.,-19.6/10.);
         const auto samples_per_symbol=fsk_public_minimum_hardware_rate/p.symbol_rate;
         const auto calibration_residual=residual*samples_per_symbol/std::floor(.5*samples_per_symbol);
@@ -216,19 +244,19 @@ void check_generous_fsk_presets() {
         const auto wanted_amplitude=std::sqrt(.6)-std::sqrt(calibration_residual);
         const auto timing_cn0=wanted_amplitude*wanted_amplitude/
             (ambient_density+calibration_residual/calibration_band);
-        require(std::abs(selected.expected_snr_db-10.*std::log10(timing_cn0/reference))<1e-8,
+        require(std::abs(fsk.expected_snr_db-10.*std::log10(timing_cn0/reference))<1e-8,
             "Short FSK timing did not budget the full residual in the raw calibration aperture");
         const auto bandwidth=occupied_bandwidth_hz(p);
-        require(std::abs(selected.generous->usable_bandwidth_hz-.6*bandwidth)<1e-8&&
-            std::abs(selected.generous->capacity_bps-
+        require(std::abs(fsk.generous->usable_bandwidth_hz-.6*bandwidth)<1e-8&&
+            std::abs(fsk.generous->capacity_bps-
                 .6*bandwidth*std::log2(1.+1./(ambient_density*bandwidth+residual)))<1e-7,
             "Short FSK changed the surviving-band capacity calculation");
         const auto weaker=generous_budget(p,0.,40);
-        require(weaker.design_snr_db<selected.expected_snr_db&&weaker.capacity_bps<selected.generous->capacity_bps,
+        require(weaker.design_snr_db<fsk.expected_snr_db&&weaker.capacity_bps<fsk.generous->capacity_bps,
             "A weaker Short declaration improved the FSK budget");
-        validate_fast_expected_snr(p,selected.expected_snr_db,common);
+        validate_fast_expected_snr(p,fsk.expected_snr_db,common);
         validate_receiver_assumptions(p,common);
-        rejects([&]{resolve_generous_snr_preset(short_tested,0.,40,common,policy);});
+        rejects([&]{resolve_generous_snr_preset(fsk_reference,0.,40,common,policy);});
     }
     auto marginal_fsk=profile(Channel::acoustic_short);
     apply_fsk_mode(marginal_fsk,"2-62.5spacing_31.25rate-FSK");
@@ -311,6 +339,20 @@ void check_generous_fsk_presets() {
     require(std::abs(wide_budget.design_snr_db-10.*std::log10(.2*width/(reference*noise)))<1e-8,
         "The wide-pair receiver did not charge 40% mean loss to the weaker tone");
     rejects([&]{generous_budget(wide_pair,22.,30);});
+    auto shallow=clean;
+    shallow.delay_ms=3.;
+    shallow.doppler_hz=10.;
+    const auto shallow_tested=resolve_snr_preset(Channel::acoustic_short,22.,shallow);
+    const auto weak_pair=resolve_generous_snr_preset(shallow_tested,10.,20,shallow);
+    require(weak_pair.profile.modulation==ModulationFamily::fsk&&weak_pair.profile.fsk_groups==1&&
+        weak_pair.profile.fsk_spacing_hz==125., "Shallow diffuse G10 lost the admitted single pair");
+    validate_fast_expected_snr(wide_pair,wide_budget.design_snr_db,shallow);
+    auto deeper=shallow;
+    deeper.delay_ms=3.1;
+    rejects([&]{validate_fast_expected_snr(wide_pair,wide_budget.design_snr_db,deeper);});
+    auto wider=shallow;
+    wider.doppler_hz=10.1;
+    rejects([&]{validate_fast_expected_snr(wide_pair,wide_budget.design_snr_db,wider);});
     for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled}) {
         for(const auto declared:{22.,20.}) {
             const auto result=resolve_generous_snr_preset(bank,declared,0,aurora,policy);
@@ -835,9 +877,9 @@ int main() {try {
             require(common_qam&&!common_qam->acoustic_ofdm&&common_qam->symbol_rate==125.&&
                 common_qam->carrier_hz==1500.&&common_qam->ldpc_frame_bits==1944,
                 "HF Common did not qualify the compact lower-band Short tracker");
-            const auto selected=resolve_snr_preset(c,22.,common).profile;
+            const auto selected=resolve_snr_preset(c,22.,common,OfdmPolicy::disabled).profile;
             require(profile_id(selected)==profile_id(*common_qam),
-                "Short HF Common Auto retained the failed full-band waveform");
+                "Short HF Common lost the compact tracker with OFDM disabled");
             auto reserve=common;
             reserve.delay_ms=2.4;reserve.doppler_hz=1.2;
             validate_receiver_assumptions(selected,reserve);
@@ -845,7 +887,9 @@ int main() {try {
             rejects([&]{validate_receiver_assumptions(selected,over);});
             over=reserve;over.doppler_hz=1.201;
             rejects([&]{validate_receiver_assumptions(selected,over);});
-            rejects([&]{validate_fast_expected_snr(selected,21.99);});
+            const auto admitted=generous_budget(selected,10.,20).design_snr_db;
+            validate_fast_expected_snr(selected,admitted,common);
+            rejects([&]{validate_fast_expected_snr(selected,generous_budget(selected,0.,40).design_snr_db,common);});
         } else {
             require(!common_qam,"Bulk acoustic QAM exceeded its exercised diffuse support");
         }

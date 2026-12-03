@@ -472,7 +472,7 @@ Options parse(int argc, char** argv) {
     else o.profile=normalize_ssb_frame_size(o.profile);
     o.profile.ofdm_interleaved=o.profile.ofdm_interleaved&&supports_ofdm_interleaving(o.profile);
     o.profile.ofdm_long_delay=o.profile.ofdm_long_delay&&supports_ofdm_long_delay(o.profile);
-    if(!o.short_expectation)validate_fast_expected_snr(o.profile,snr);
+    if(!o.short_expectation)validate_fast_expected_snr(o.profile,snr,o.assumptions.value_or(ChannelAssumptions{}));
     else if(o.short_expectation->expected_snr_db)
         validate_fast_expected_snr(o.profile,*o.short_expectation->expected_snr_db,*o.assumptions);
     o.profile.extended_training |= o.channel.selective_slow_depth>0.||o.channel.selective_fast_depth>0.||

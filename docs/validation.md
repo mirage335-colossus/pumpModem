@@ -3534,6 +3534,212 @@ passed all 11 selected admission, waveform, FSK, and completion checks,
 and all eight affected HF Moderate and Aurora Best cases in the
 many-ray band-loss suite at seed `20261214`.
 
+### Short Expected throughput and sensitivity calibration
+
+The next Short revision evaluated all 13 spread declarations against the
+nine Expected choices. The table gives native GUI steady public source
+rates in bit/s. A dash means the shared decision calculation rejected the
+choice before opening an audio stream. Manual initially uses the Tested
+waveform. The six newly selectable cells use the same +7 dB ambient noise,
+19.6 dB residual signal-to-error ratio, and 20% base frequency loss as the
+rest of Generous. Additional declared loss continues to round up to a
+whole carrier or FSK pair where applicable.
+
+| Spread | Manual / Tested | Baseline G | G20 | G10 | G0 | G−10 | G−20 | G−30 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| None | 2,400 | 2,400 | 2,400 | 1,200 | 81.1 | — | — | — |
+| Acoustic Worst | 533.9 | 533.9 | 533.9 | 331.4 | — | — | — | — |
+| Sub9 Best | 851.6 | 851.6 | 851.6 | 331.4 | 24.1 | — | — | — |
+| Sub9 Moderate | 851.6 | 851.6 | 851.6 | 331.4 | 24.1 | — | — | — |
+| Sub9 Worst | 851.6 | 851.6 | 851.6 | 331.4 | — | — | — | — |
+| HF Best | 851.6 | 851.6 | 851.6 | 331.4 | 24.1 | — | — | — |
+| HF Typical | 851.6 | 851.6 | 851.6 | 331.4 | 24.1 | — | — | — |
+| HF Common | 36.2 | 36.2 | 36.2 | 24.1 | — | — | — | — |
+| HF Moderate | 36.2 | 36.2 | 36.2 | — | — | — | — | — |
+| HF Worst | 36.2 | 36.2 | 36.2 | — | — | — | — | — |
+| Aurora Best | 36.2 | 36.2 | 36.2 | 2.08 | — | — | — | — |
+| Aurora Worst | 36.2 | 36.2 | 36.2 | — | — | — | — | — |
+| EME Focused | 36.2 | 36.2 | 36.2 | 2.08 | — | — | — | — |
+
+**Long-delay OFDM.** The common 8,192-sample geometry retains the 4,096-sample
+receiver memory, 5.859 Hz tone spacing, and uniform 4-QAM. Its continuous
+steady coding cycle is 3.072 seconds. A 3/4-rate code increases public
+capacity from 205 to 327 bytes per cycle. The selector limits the higher
+code rate to 6 ms of padded declared delay, based on the 5 ms Sub9 Worst
+live pass with a 20% declaration reserve. This leaves the long receiver
+aperture available for the room. At 35 ms of injected Acoustic Worst
+spread, 3/4 and 2/3 both found the opening and terminal on seed `20261208`
+and lost both tested coding cycles. Half rate on the same setup and seed
+recovered the authenticated three-byte text in 47.825 s of sampled audio,
+with no failed frames. All three captures were unclipped. The physical
+trial estimates belong to the selected room route and are distinct from
+the 22 dB configuration reference. In native trials separate from the
+room, all six long-delay declarations recovered 513 authenticated bytes
+at both higher rates with a 20% upper band hole and eight or sixteen
+independent Gaussian rays. Forcing rate 3/4 in the same native control at
+the 1.2× Sub9 Worst boundary recovered the 513 bytes at 6 ms and
+0.06 Hz. The corresponding 42 ms and 0.60 Hz Acoustic Worst model also
+passed. The matched room failure at 35 ms limits the rate increase.
+At G10 the 40% band hole rules out rates 2/3
+and 3/4, and the 0.5–11 kHz half-rate comb preserves the needed held tones.
+The narrower G10 geometry and sensitivity therefore carry forward.
+The canonical G20 selector recovered exact authenticated 513-byte
+attachments in all six long-delay declarations. For short public text,
+one Sub9 Moderate G20 holdout missed acquisition under the same 20% lost
+carrier allowance. The other long-delay G20 cases passed both draws.
+The final 3/4-rate G20 GUI loopback recovered exact `fox` at each of the
+five changed spreads. In Sub9 Best, Moderate, and Worst order, completion
+took 47.91, 47.94, and 47.92 s. HF Best and HF Typical took 47.96 and
+47.99 s. Reported room levels were 25.7, 10.4, 22.1, 22.0, and 19.8 dB
+over 17.5 kHz. Each had four LDPC blocks, zero failed blocks, and
+unclipped capture. The room runs use synthetic spread and the actual
+acoustic route. The band loss and noise budget are exercised by the
+separate native model runs.
+
+**HF Common.** The 125-baud single carrier previously capped Tested at
+24.15 bit/s and left Generous at 4.53 bit/s. The 23.4375 Hz spacing of the
+2048-sample OFDM candidate passed both native G20 trials at 3.84 kbit/s.
+Its 256-sample equalizer memory failed to acquire in the live room with
+1 Hz and 2 ms of added diffuse spread. The 32-pair bank recovered exact
+authenticated `fox` after 78.15 s of audio in the same room, alongside
+exact many-ray and seven-missing-pair simulations at G20. It is the
+Tested reference when Auto is enabled and keeps its 36.22 bit/s steady
+rate through G20. G10 would lose thirteen pairs, beyond its seven-pair
+reserve, so the selector tries the established 125-baud 4-QAM tracker.
+Its 24.15 bit/s response is measured through the same framing calculation.
+The finalized GUI G20 bank acquired at 24.9 dB measured room SNR and
+rejected the payload after one failed LDPC block. A matched native public
+audio comparison then held the payload, Gaussian channel seed `20261228`,
+oscillators, route, gain and mixer fixed across the bank and compact
+profiles. The bank received exact `fox` at 66.88 s with 18.55 dB measured
+room SNR. The compact profile also received it exactly at 80.46 s. Both
+verified physical completion and both LDPC blocks. The bank is the
+faster feasible setting, and its prior DATA failure remains part of the
+room evidence.
+The compact control also exposed stale lock reporting when nonce-bound
+pilots restored DATA tracking after a missed frame marker. The receiver
+now reports lock after the same two independently usable observations
+it already requires to resume demapping. Replaying the identical PCM
+preserved the exact message and terminal tick, and the native telemetry
+reported 31.25 dB over 17.5 kHz where it had previously reported no SNR.
+The two room recordings had different measured signal levels.
+
+**Weak coherent fallback.** Short's 125-baud 4-QAM uses adjacent 16-symbol
+known pilot groups to interpolate complex gain for the 16 intervening
+DATA symbols. For a unit-power channel with RMS angular Doppler `w`,
+the RMS increment is bounded by `w * dt` from its power spectrum.
+The interpolation error at fraction `u` is bounded by `2u(1−u)wT`
+for pilot-center spacing `T = 32/125` seconds. The selector budgets the
+mean squared error over the DATA positions in addition to the Generous
+noise and residual terms. This bounds the ideal interpolation contribution
+given the Doppler second moment. Actual pilot estimation, lock and
+deep spectral nulls still require evidence. HF Common G10 had two exact
+native eight-ray results with zero LDPC failures at 24.15 bit/s. Its G0
+allowance exceeds this tracking budget and remains disabled. A diagnostic
+bypass at G0 delivered both short texts and failed both 161-byte texts
+in fresh matched tests, once at acquisition and once at error correction.
+Both 22 dB counterparts completed. At other shallow spreads the smaller
+tracking charge can make G0 admissible. In independent native G0 fixtures,
+Sub9 Best and Moderate each passed twice. HF Best passed one of three,
+with two acquisition misses. HF Typical initially passed one of two,
+with valid DATA and no verified termination in the other. Both matched
+fixtures completed after the shared fallback correction below. A narrow-band signal still has
+little frequency diversity. Slow correlated fading and outages explain
+why any single room trial or a single realized delay/Doppler ranking has
+limited predictive value. The receiver uses its existing bounded
+preamble and local pilot tracking. [HF tracking study, Ji and Wu, 2025](https://doi.org/10.3390/s25144246) ·
+[Fading and diversity, Tse and Viswanath](https://web.stanford.edu/~dntse/papers/main.pdf#page=126) ·
+[Iterative LDPC under block fading, Boutros et al.](https://arxiv.org/abs/0710.1182).
+
+**Weak FSK fallback.** The 125 Hz single-pair receiver integrates one
+32 ms Hann window. Each side sums the energy of five FFT bins. Accounting
+for their covariance, the isolated Gaussian symbol model predicts 2.14%
+and 1.75% average hard-decision errors at the G10 weaker-tone budget for
+padded Doppler widths of 7.2 and 12 Hz respectively. The tightest held
+fold allows eight errors in 64 decisions. The model omits intersymbol
+interference and correlation between cells. The 7.4 dB detector-band
+screen also requires padded delay at most 3.6 ms. The two 125 Hz-spaced
+tones then see a phase span below half a circle across uncorrelated taps.
+Two native eight-ray trials each for EME Focused and Aurora Best recovered
+the exact short text with the 40% power-loss model, a verified terminal, and
+about 473 s of sampled audio. HF Moderate had one exact result and one
+acquisition miss with the same weaker-tone budget and greater delay.
+Aurora Worst failed under that asymmetric tone loss. The narrower
+admission keeps these latter paths on the higher-level 32-pair bank.
+At 60% loss the single-pair model can lose a complete tone. No remaining
+profile at −10 dB or below met both marker and rate budgets. [Detector
+calculation](../_appraisal/algorithms-fastModem/fast_short_single_pair_fsk_theory.py) ·
+[Quadratic detector analysis, Turin](https://www.worldradiohistory.com/Archive-IRE/50s/IRE-1958-09.pdf#page=35).
+
+The component and GUI checks reproduce the 67 selectable rows. The native
+probe rejected all 50 disabled cells during preflight. The final matrix
+is identical across the explicit-number admission correction and
+the initial GUI build used for the live EME Focused G10 case. That case
+received exact `fox` after 473.97 seconds, verified both LDPC blocks with
+zero failed blocks, and reported 27.5 dB measured room SNR over 17.5 kHz.
+The first Aurora Best G10 room trial reached fallback completion after
+523.9 seconds and rejected the source because its capacity final flag
+was missing. It delivered one valid LDPC interval. Its last SNR reading
+was 27.7 dB and 181 seconds old at completion. This isolates a loss of
+end-to-end reception despite the low-SNR model passes.
+The predeclared public Aurora Best holdout at seed `20261205` verified
+both LDPC blocks with zero failures and delivered exact `fox` in
+473.67 s of sampled audio, at 29.90 dB reported room SNR. The clean
+two-ray control and weak eight-ray loss control for that seed both
+completed. A replay using the captured epoch recovered the exact source
+at the identical completion tick. The clean two-ray control with the
+same epoch and decoded public nonce also recovered the source. Both
+verified all 16 timing groups and the terminal with zero skipped groups.
+The captured signal was unclipped. The injected playback waveform
+requested a peak of 1.409 full scale and clipped 11,785 samples before
+capture. This supplies a room success for the single-pair choice while
+retaining the original late loss as a separate result.
+HF Common G10 received exact `fox` after 80.62 seconds at 27.6 dB
+measured room SNR with zero failed LDPC frames. The exact EME Focused
+and HF Common results confirm their selected waveforms on the physical
+route. The weaker-signal evidence comes from the independent native loss
+and noise runs.
+
+At G0 the fresh GUI trials recovered exact `fox` under every selectable
+spread. None used 318.12-baud QAM and finished in 18.80 s at 29.2 dB
+measured room SNR. The 125-baud waveform finished in 80.74 s for Sub9
+Best at 26.0 dB, 80.57 s for Sub9 Moderate at 32.0 dB, 80.62 s for HF
+Best at 29.5 dB, and 80.81 s for HF Typical at 20.2 dB. All had zero
+failed LDPC frames and unclipped capture. The 0 dB native trials above
+include the declared loss and noise model.
+
+The HF Typical G0 missing-terminal replay also exposed a shared
+completion-policy error. Its Gaussian-noise tail supplied 360 contiguous
+windows in 91.97 s, of which 314 were unlocked and 46 were possible based
+on received power. No window confirmed lock. The old policy cleared its
+90-second loss history 10.82 s into that tail while the current window
+was unconfirmed, because earlier DATA evidence still dominated the
+45-second recovery calculation. Recovery now requires current confirmed
+lock. The replay recovered exact text through the rolling policy after
+55.875 s of actual quiet. The last 90 seconds in that replay included
+64.912 seconds without confirmed lock and 25.088 seconds with confirmed
+lock during DATA. The matched positive terminal fixture still ends at
+the marker.
+
+The named Fast group exposed existing Wire encrypted-text failures in
+the empty text and UTF-8/newline/embedded-NUL fixtures. Deterministic
+clean-WAV checks at entropy seed `2` reproduced both uncorrectable
+Reed–Solomon cycles, 74 intervals, and verified physical terminals
+against both the current and unmodified `7d4c5c66` objects. The paired
+public modes passed. These fixtures use no Expected selection and no
+simulated channel.
+That group run passed 167 of 169 checks. The other failure was a GUI
+assertion expecting the former Short HF Common default. The corrected
+GUI regression passed on the final source. The final affected CTest run
+passed all 11 receiver, completion, preset, and GUI loopback checks.
+
+The small receipts under `local-evidence/short-generous-trends/` preserve
+the native cases, room metrics, and selection provenance. The failed
+Acoustic Worst 2/3 recording supports receiver replay. Its matched
+half-rate control is recorded by receipt. The compact HF Common recording
+is the input for the lock-reporting regression replay. Retire these
+recordings when equivalent reproducible fixtures replace the comparisons.
+
 ## Fast Acoustic worst spread
 
 This section records the first long-delay waveform. The current waveform

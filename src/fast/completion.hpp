@@ -75,10 +75,13 @@ private:
             recovery_unconfirmed_ += second_unconfirmed_;
             head_ = (head_ + 1) % history_.size();
             second_ticks_ = second_unconfirmed_ = 0;
-            if (filled_ >= recovery_seconds && recovery_unconfirmed_ * 2 < recovery_seconds * rate_) {
+            // Older lock may still dominate the recovery window just as a
+            // signal disappears. Only current confirmed lock can establish
+            // recovery and clear the accumulated loss-of-lock evidence.
+            if (!unconfirmed && filled_ >= recovery_seconds &&
+                recovery_unconfirmed_ * 2 < recovery_seconds * rate_) {
                 clear_degraded();
-                if (!unconfirmed) return false;
-                degraded_ = span != 0;
+                return false;
             }
             if (filled_ == history_.size() &&
                 recent_unconfirmed_ > completion_degraded_seconds * rate_ / 2) return true;

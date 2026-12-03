@@ -1657,6 +1657,7 @@ struct Receiver::Impl {
                 // missed marker. The first good word establishes an endpoint
                 // only. No timing search can jump a public group or interval.
                 marker_good=capacity_interval_present=true;
+                if(!acquiring_nonce)state.acquired=data_anchor_initialized=true;
                 const auto nv=current.residual+previous_channel.residual;
                 const auto scale=4.*std::numbers::sqrt2/nv;
                 double squared_error=0.;
