@@ -4,6 +4,7 @@
 #include "datapump/fast/file_transfer.hpp"
 #include "datapump/tuning.hpp"
 #include "fast/fsk_compatibility.hpp"
+#include "fast/fsk_parallel.hpp"
 
 #include <algorithm>
 #include <array>
@@ -476,6 +477,35 @@ void auto_spread_preset_uses_supported_waveforms() {
     }
 }
 
+void short_generous_presets_reserve_held_tones() {
+    constexpr auto channel=Channel::acoustic_short;
+    constexpr auto tested_db=22.;
+    const ChannelAssumptions clean;
+    const auto clean_tested=resolve_snr_preset(channel,tested_db,clean);
+    const auto clean_weak=resolve_generous_snr_preset(clean_tested,10.,20,clean);
+    require(clean_weak.profile.acoustic_ofdm&&clean_weak.generous,
+        "Short stationary Generous preset lost the denser held-marker comb");
+    const auto& reserve=*clean_weak.generous;
+    const auto stride=clean_weak.profile.ofdm_pilot_stride;
+    const auto spacing=2*stride;
+    require(reserve.lost_carriers==(reserve.total_carriers*40+99)/100&&
+        (reserve.total_carriers+stride-1)/spacing>=(reserve.lost_carriers+spacing-1)/spacing+128,
+        "Short stationary Generous preset cannot observe 128 independent marker tones after the band loss");
+
+    ChannelAssumptions slow_spread;
+    slow_spread.doppler_hz=.05;
+    slow_spread.delay_ms=5.;
+    const auto spread_tested=resolve_snr_preset(channel,tested_db,slow_spread);
+    require(spread_tested.profile.ofdm_long_delay,
+        "Short slow-spread Tested preset skipped the longer equalizer aperture");
+    const auto spread_weak=resolve_generous_snr_preset(spread_tested,10.,20,slow_spread);
+    require(spread_weak.profile.ofdm_long_delay&&spread_weak.profile.constellation==4&&
+        spread_weak.profile.ofdm_high_hz<spread_tested.profile.ofdm_high_hz&&
+        spread_weak.generous&&spread_weak.generous->bandwidth_loss_percent==40,
+        "Short slow-spread Generous preset did not fit the same 4-QAM receiver to the margin");
+    validate_receiver_assumptions(spread_weak.profile,slow_spread);
+}
+
 void fsk_geometry_catalog_band_boundary_and_receipts() {
     const ChannelAssumptions clean;
     auto wide = capacity_profile(Channel::ssb);
@@ -628,9 +658,22 @@ void acoustic_fsk_receiver_admission() {
                 worst_selected.expected_snr_db==expected,
                 "Acoustic HF Worst Auto did not select its admitted binary FSK geometry");
             require(resolve_snr_preset(channel,22.,worst).profile.fsk_spacing_hz==125.,
-                "Acoustic HF Worst lost the common parallel bank SNR floor");
-            rejects_with([&]{resolve_snr_preset(channel,21.,worst);},"dB Expected SNR in 17.5 kHz",
-                "Acoustic HF Worst accepted an Expected SNR below its exercised floor");
+                "Acoustic HF Worst lost the 22 dB parallel bank preset");
+            const auto check_bank_floor=[&](const ChannelAssumptions& spread) {
+                if(channel==Channel::acoustic) {
+                    rejects_with([&]{resolve_snr_preset(channel,21.,spread);},"dB Expected SNR in 17.5 kHz",
+                        "Bulk acoustic accepted Expected SNR below its parallel FSK floor");
+                    return;
+                }
+                const auto preset=resolve_snr_preset(channel,21.,spread);
+                require(fsk::parallel::matches(preset.profile),"Short did not use its per-pair parallel FSK budget");
+                const auto pair_band=fsk::parallel::group_count*fsk::parallel::decision_bandwidth_hz;
+                const auto floor=14.+10.*std::log10(pair_band/preset.reference_bandwidth_hz);
+                validate_fast_expected_snr(preset.profile,floor+.01,spread);
+                rejects_with([&]{validate_fast_expected_snr(preset.profile,floor-.01,spread);},"per-pair tone observation floor",
+                    "Short acoustic accepted Expected SNR below its per-pair FSK floor");
+            };
+            check_bank_floor(worst);
             auto aurora=worst;
             aurora.delay_ms=11.;
             aurora.doppler_hz=55.;
@@ -640,9 +683,8 @@ void acoustic_fsk_receiver_admission() {
                 aurora_selected.profile.fsk_spacing_hz==125.&&aurora_selected.expected_snr_db==expected,
                 "Acoustic Aurora Worst Auto did not select parallel binary FSK");
             require(resolve_snr_preset(channel,22.,aurora).profile.fsk_spacing_hz==125.,
-                "Acoustic Aurora Worst lost the common parallel bank SNR floor");
-            rejects_with([&]{resolve_snr_preset(channel,21.,aurora);},"",
-                "Acoustic Aurora Worst accepted an Expected SNR below its exercised floor");
+                "Acoustic Aurora Worst lost the 22 dB parallel bank preset");
+            check_bank_floor(aurora);
             if(diffuse) {
                 auto excessive_delay=worst;
                 excessive_delay.delay_ms+=.01;
@@ -657,8 +699,7 @@ void acoustic_fsk_receiver_admission() {
                 require(fallback.profile.fsk_spacing_hz==125.,
                     "Acoustic HF Moderate did not use the bank below the Bulk QAM floor");
             }
-            rejects_with([&]{resolve_snr_preset(channel,21.,moderate);},"dB Expected SNR in 17.5 kHz",
-                "Acoustic HF Moderate accepted an Expected SNR below its exercised floor");
+            check_bank_floor(moderate);
             moderate.baseband_ppm=100.01;
             rejects_with([&]{validate_receiver_assumptions(selected.profile,moderate);},"100 ppm",
                 "Acoustic HF Moderate accepted a wider relative clock than qualified");
@@ -684,6 +725,7 @@ void run_admission_only() {
     injected_effects_reject_before_simulation_source_pull(phase_cases);
     public_entry_points_reject_before_io(phase_cases, {}, "phase");
     auto_spread_preset_uses_supported_waveforms();
+    short_generous_presets_reserve_held_tones();
     fsk_geometry_catalog_band_boundary_and_receipts();
     acoustic_fsk_receiver_admission();
     known_fsk_noise_rejects_before_source();

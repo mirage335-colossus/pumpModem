@@ -738,6 +738,42 @@ void scenarios() {
     transient_capture.quiet_start += additional_preroll;
     check_receive(profile, transient_assumptions, key, transient_burst.intervals, transient_capture, Case::complete);
     check_receive(profile, transient_assumptions, key, transient_burst.intervals, transient_capture, Case::busy_lane);
+
+    effects.delay_ms = 6.;
+    effects.doppler_hz = 10.;
+    const auto moderate = receiver_assumptions_for_effects(profile, effects);
+    auto nonce_capture = simulate(profile, effects, transient_burst, false);
+    const auto nonce_sample = [&](unsigned cell) {
+        const auto tx_sample = preroll_samples + bank::leading_samples + cell * bank::cell_samples;
+        return static_cast<std::size_t>(std::llround(tx_sample / (1. + nonce_capture.clock_ppm * 1.e-6)));
+    };
+    const auto first_nonce = nonce_sample(bank::training_cells);
+    const auto past_nonce = nonce_sample(bank::first_data_cell);
+    // Receiver-side interference only during the nonce. Twenty-two
+    // affected lanes can disturb more bytes than its 40 parity bytes can
+    // erase. The spurs lie in the broad tone bands and outside the cores.
+    constexpr unsigned disturbed_lanes = 22;
+    std::array<double, disturbed_lanes> spur_frequencies{};
+    for(unsigned i = 0; i < disturbed_lanes; ++i) {
+        const auto lane = i * 13 % bank::group_count;
+        const auto spur_bin = bank::center_bin(lane) + (lane % 2 ? 5 : -5);
+        spur_frequencies[i] = spur_bin * bank::bin_hz;
+    }
+    for(auto tick = first_nonce; tick < past_nonce; ++tick) {
+        const auto seconds = (tick - first_nonce) / double(bank::audio_rate);
+        double spurs = 0.;
+        for(unsigned i = 0; i < disturbed_lanes; ++i)
+            spurs += std::sin(2. * std::numbers::pi * (spur_frequencies[i] * seconds + .37 * i * i));
+        const auto edge = std::min({1., (tick - first_nonce) / 240., (past_nonce - tick - 1) / 240.});
+        nonce_capture.pcm[tick] += static_cast<float>(.09 * edge * spurs);
+    }
+    for(auto& sample : nonce_capture.pcm)sample *= .5F;
+    require(std::ranges::all_of(nonce_capture.pcm, [](float x) { return std::abs(x) < 1.F; }),
+        "parallel FSK nonce fixture must leave input headroom");
+    check_receive(profile, moderate, key, transient_burst.intervals, nonce_capture, Case::complete);
+    check_receive(profile, moderate, key, transient_burst.intervals, nonce_capture, Case::early_eof);
+    check_receive(profile, moderate, std::optional<Crypto>(fast_test::sequence_key(19)),
+        transient_burst.intervals, nonce_capture, Case::wrong_key);
 }
 
 } // namespace

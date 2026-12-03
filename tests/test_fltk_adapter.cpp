@@ -2101,7 +2101,7 @@ void clipboard() {
 #endif
 }
 }
-void inspect_short_worst_expected(Application& application,std::string_view spread_id) {
+void inspect_short_expected(Application& application,std::string_view spread_id) {
     using F=ui::Field;using C=ui::Command;
     struct ExpectedRow {const char* id;double snr;unsigned extra_loss;};
     constexpr std::array rows{
@@ -2109,7 +2109,7 @@ void inspect_short_worst_expected(Application& application,std::string_view spre
         ExpectedRow{"generous:20",20.,0},ExpectedRow{"generous:10",10.,20},ExpectedRow{"generous:0",0.,40},
         ExpectedRow{"generous:-10",-10.,40},ExpectedRow{"generous:-20",-20.,40},ExpectedRow{"generous:-30",-30.,40}};
     const auto& expected=application.field(F::fast_expected_snr);
-    require(expected.options.size()==rows.size(),"Short worst-spread Expected menu has an unexpected number of entries");
+    require(expected.options.size()==rows.size(),"Short Expected menu has an unexpected number of entries");
     const auto spread=tuning::parse_fast_spread_preset(spread_id);
     const auto baseband=tuning::parse_oscillator_preset(application.field(F::fast_sim_baseband_oscillator).selected);
     const auto shift=tuning::parse_oscillator_preset(application.field(F::fast_sim_shift_oscillator).selected);
@@ -2126,7 +2126,7 @@ void inspect_short_worst_expected(Application& application,std::string_view spre
         application.select(F::fast_expected_snr,"22");
         const auto& row=rows[i];
         const auto option=expected.options[i];
-        require(option.id==row.id,"Unexpected Short worst-spread Expected entry or order");
+        require(option.id==row.id,"Unexpected Short Expected entry or order");
         application.select(F::fast_expected_snr,row.id);
         const bool admitted=expected.selected==row.id&&application.enabled(C::fast_transmit);
         std::cout<<"expected_matrix spread="<<spread_id<<" id="<<row.id<<" label="<<std::quoted(option.label)
@@ -2152,14 +2152,16 @@ void inspect_short_worst_expected(Application& application,std::string_view spre
 // Explicit opt-in physical cable check. Never part of unattended CTest: this
 // exercises native callbacks, the shared Application and the real audio route.
 void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_view gain="30",
-                        std::string_view requested_expected={},bool inspect_expected=false) {
+                        std::string_view requested_expected={},bool inspect_expected=false,
+                        std::string_view short_spread={},unsigned timeout_seconds=0) {
     using F=ui::Field;using C=ui::Command;
     const bool acoustic_worst=scenario=="acoustic-short-worst";
     const bool aurora_worst=scenario=="acoustic-short-aurora-worst";
     const bool worst_spread=acoustic_worst||aurora_worst;
-    const bool auto_acoustic_scenario=scenario=="acoustic-short-auto"||worst_spread;
-    require((requested_expected.empty()&&!inspect_expected)||worst_spread,
-        "An Expected matrix case requires a Short worst-spread scenario");
+    const bool matrix_case=!short_spread.empty();
+    const bool auto_acoustic_scenario=scenario=="acoustic-short-auto"||worst_spread||matrix_case;
+    require(requested_expected.empty()||worst_spread||matrix_case,
+        "An Expected matrix case requires a Short automatic scenario");
     const auto temporary=std::filesystem::temp_directory_path()/
         ("datapump-fast-browser-"+std::to_string(Clock::now().time_since_epoch().count()));
     std::filesystem::create_directory(temporary);
@@ -2197,7 +2199,8 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     const std::string_view expected_snr=requested_expected.empty()?(wire_scenario?"36":"22"):requested_expected;
     const std::string_view expected_baseband=wire_scenario?"off":"crystal";
     const std::string_view expected_shift_oscillator=auto_acoustic_scenario?"ic-7100":"off";
-    const std::string_view expected_spread=acoustic_worst?"acoustic-worst":aurora_worst?"aurora-worst":"none";
+    const std::string_view expected_spread=matrix_case?short_spread:
+        acoustic_worst?"acoustic-worst":aurora_worst?"aurora-worst":"none";
     const std::string_view expected_selective="off";
     require(scenario=="acoustic-short"||auto_acoustic_scenario||wire_scenario,
             "Unknown physical Fast loopback scenario");
@@ -2257,7 +2260,15 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     require(std::string_view(selected_selective)==expected_selective,"Scenario selective-amplitude selection did not take effect");
     require(selected_shift_hz=="0","Scenario shift frequency selection did not take effect");
     if(inspect_expected) {
-        inspect_short_worst_expected(application,expected_spread);
+        const auto spreads=application.field(F::fast_sim_spread).options;
+        for(const auto& option:spreads) {
+            if((matrix_case||worst_spread)&&option.id!=expected_spread)continue;
+            application.select(F::fast_expected_snr,"22");
+            application.select(F::fast_sim_spread,option.id);
+            require(application.field(F::fast_sim_spread).selected==option.id,"Short spread option did not select");
+            std::cout<<"spread_matrix id="<<option.id<<" label="<<std::quoted(option.label)<<'\n';
+            inspect_short_expected(application,option.id);
+        }
         application.close();
         return;
     }
@@ -2288,7 +2299,19 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         wait([&]{find_visible(*window);return button!=nullptr;},std::chrono::seconds(8),"Native loopback button is unavailable");
         const auto began=Clock::now();button->do_callback();
         std::size_t ticks=0;auto revision=application.bitmap(waterfall).revision;
-        unsigned changes=0;bool saw_active=false;std::string active_snr,active_correction;
+        unsigned changes=0;
+        bool saw_active=false,saw_lock=false,saw_clipping=false;
+        auto next_progress=began;
+        std::string active_snr,active_correction,active_tracking,active_progress,active_stage;
+        const auto diagnostics=[&](std::ostream& output,std::string_view prefix) {
+            output<<prefix<<"_fast_snr="<<(active_snr.empty()?"unavailable":active_snr)<<'\n'
+                  <<prefix<<"_fast_correction="<<active_correction<<'\n'
+                  <<prefix<<"_fast_tracking="<<active_tracking<<'\n';
+            if(matrix_case)
+                output<<prefix<<"_fast_lock_observed="<<saw_lock<<'\n'
+                      <<prefix<<"_fast_capture_clipping_observed="<<saw_clipping<<'\n'
+                      <<prefix<<"_fast_progress="<<active_progress<<'\n';
+        };
         wait([&]{
             const auto next=application.bitmap(waterfall).revision;if(next!=revision){++changes;revision=next;}
             if(++ticks%100==0)application.select_page(application.page()==ui::Page::console?ui::Page::fast_simulation:ui::Page::console);
@@ -2298,19 +2321,36 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                 const auto& current_snr=application.field(F::fast_snr).text;
                 if(current_snr.find("Last loopback signal SNR")!=std::string::npos)
                     active_snr=current_snr;
-                if(application.enabled(C::fast_cancel))active_correction=application.field(F::fast_correction).text;
+                if(application.enabled(C::fast_cancel)) {
+                    active_correction=application.field(F::fast_correction).text;
+                    const auto& tracking=application.field(F::fast_tracking).text;
+                    if(!tracking.empty())active_tracking=tracking;
+                    if(matrix_case) {
+                        saw_lock|=tracking.starts_with("RX EVM")||tracking.find("Modem synchronized")!=std::string::npos;
+                        saw_clipping|=tracking.find("CLIPPING")!=std::string::npos;
+                        active_progress=application.field(F::fast_progress).text;
+                        const auto stage=active_progress.substr(0,active_progress.find(" · "));
+                        const auto now=Clock::now();
+                        if(stage!=active_stage||now>=next_progress) {
+                            std::cout<<"loopback_progress="<<std::quoted(active_progress)<<" elapsed="
+                                     <<std::chrono::duration<double>(now-began).count()<<std::endl;
+                            active_stage=stage;
+                            next_progress=now+std::chrono::seconds(5);
+                        }
+                    }
+                }
             }
             const auto& test_status=application.field(F::fast_sim_status).text;
             if(saw_active&&test_status.find("Loopback test incomplete")!=std::string::npos) {
-                std::cerr<<"failed_fast_correction="<<active_correction<<'\n'
-                         <<"failed_fast_snr="<<(active_snr.empty()?"unavailable":active_snr)<<'\n'
+                diagnostics(std::cerr,"failed");
+                std::cerr<<"failed_elapsed="<<std::chrono::duration<double>(Clock::now()-began).count()<<'\n'
                          <<"failed_fast_detail="<<application.field(F::fast_detail).text<<'\n';
                 throw std::runtime_error("Active physical loopback terminated: "+test_status);
             }
             return rows.size()==expected_records&&rows.back().cells.front().text.find("LOOPBACK TEST")!=std::string::npos;
         // The single-pair Aurora schedule takes about eight minutes. Allow
         // playback and the receiver fallback when the terminal is faded.
-        },std::chrono::seconds(aurora_worst&&expected_snr.starts_with("generous")?600:
+        },std::chrono::seconds(timeout_seconds?timeout_seconds:aurora_worst&&expected_snr.starts_with("generous")?600:
             worst_spread?180:auto_acoustic_scenario?40:115),
             "Physical loopback did not deliver a Signals row");
         const auto row=application.field(F::fast_history).records.back();
@@ -2344,9 +2384,8 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         std::cout<<"received "<<row.cells.front().text<<" elapsed="<<std::chrono::duration<double>(Clock::now()-began).count()
                  <<" waterfall_changes="<<changes<<'\n';
         if(!wire_scenario) {
-            std::cout<<"active_fast_snr="<<(active_snr.empty()?"unavailable":active_snr)<<'\n'
-                     <<"active_fast_correction="<<active_correction<<'\n'
-                     <<"fast_sim_status_after="<<application.field(F::fast_sim_status).text<<'\n';
+            diagnostics(std::cout,"active");
+            std::cout<<"fast_sim_status_after="<<application.field(F::fast_sim_status).text<<'\n';
         }
         monitor("after");
         application.select_page(ui::Page::fast_simulation);monitor("other-tab");
@@ -2394,7 +2433,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     }
     run(false,1);
     if(auto_acoustic_scenario) {
-        if(!worst_spread) {
+        if(!worst_spread&&!matrix_case) {
             const auto first_id=application.field(F::fast_history).records.front().id;
             run(false,2);
             require(application.field(F::fast_history).records.front().id==first_id&&
@@ -2600,6 +2639,18 @@ void fast_live_acoustic_peer() {
 }
 int main(int argc,char** argv) {
     try {
+        if((argc==2||argc==3)&&std::string_view(argv[1])=="--fast-short-expected-matrix") {
+            theme::apply_palette();
+            fast_live_loopback("acoustic-short-auto","100",{},true,argc==3?std::string_view(argv[2]):std::string_view{});
+            return 0;
+        }
+        if((argc==4||argc==5)&&std::string_view(argv[1])=="--fast-short-live") {
+            const auto timeout=argc==5?std::stoi(argv[4]):1305;
+            require(timeout>0,"Short matrix wall limit must be positive");
+            theme::apply_palette();
+            fast_live_loopback("acoustic-short-auto","100",argv[3],false,argv[2],static_cast<unsigned>(timeout));
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--fast-short-worst-expected") {
             theme::apply_palette();
             fast_live_loopback("acoustic-short-aurora-worst","100",{},true);

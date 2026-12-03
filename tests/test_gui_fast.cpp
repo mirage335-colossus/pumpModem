@@ -363,8 +363,16 @@ void acoustic_hf_moderate() {
             controller.select(F::fast_expected_snr,item.snr);
             controller.select(F::fast_sim_spread,"hf-midlatitude-moderate");
             check(controller.enabled(C::fast_transmit)&&controller.field(F::fast_constellation).selected=="4"&&
+                  controller.field(F::fast_detail).text.find("85.3 ms equalizer memory · 170.7 ms blocks")!=std::string::npos,
+                "Short HF Typical Auto did not select the larger 4-QAM delay aperture");
+            controller.select(F::fast_ofdm,"disabled");
+            check(controller.enabled(C::fast_transmit)&&controller.field(F::fast_constellation).selected=="4"&&
                   controller.field(F::fast_detail).text.find("125.00 symbols/s · 1500 Hz carrier")!=std::string::npos,
-                "Short HF Typical did not select the room-tested lower-band 4-QAM waveform");
+                "Short HF Typical lost the lower-band 4-QAM waveform when OFDM was disabled");
+            controller.select(F::fast_ofdm,"auto");
+            check(controller.enabled(C::fast_transmit)&&
+                  controller.field(F::fast_detail).text.find("85.3 ms equalizer memory · 170.7 ms blocks")!=std::string::npos,
+                "Short HF Typical did not restore its larger delay aperture on returning to OFDM Auto");
             controller.select(F::fast_sim_spread,"ft8-disturbed");
             const auto& hf_detail=controller.field(F::fast_detail).text;
             check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&

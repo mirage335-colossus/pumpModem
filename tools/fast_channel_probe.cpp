@@ -12,6 +12,7 @@
 #include "fast/ssb_receiver.hpp"
 #include "fast/fsk_receiver.hpp"
 #include "fast/fsk_schedule.hpp"
+#include "fast_short_matrix_channel.hpp"
 
 #include <algorithm>
 #include <array>
@@ -57,11 +58,20 @@ constexpr auto large_estimate_bytes = 50'000'000ULL;
 constexpr std::string_view filename = "fast-test.bin";
 constexpr std::size_t block_samples = 4096;
 constexpr std::size_t retained_capture_samples = 75*48000;
+constexpr unsigned short_matrix_quiet_seconds = 92;
+
+struct ShortExpectation {
+    std::string id;
+    double declared_snr_db = 0;
+    std::optional<double> expected_snr_db;
+    std::optional<GenerousBudget> budget;
+};
 
 struct Options {
     Profile profile = capacity_profile(Channel::ssb);
     SimulationSettings channel;
     std::optional<ChannelAssumptions> assumptions;
+    std::optional<ShortExpectation> short_expectation;
     std::string base_oscillator = "crystal", shift_oscillator = "ic-7100", spread = "hf-worst";
     std::string capture_device, playback_device;
     std::filesystem::path retain_capture;
@@ -75,6 +85,7 @@ struct Options {
     bool text_specified = false, source_bytes_specified = false;
     bool bootstrap_gate = false, bootstrap_only = false;
     bool replay_paced = false;
+    bool short_many_ray = false, short_frequency_loss = false;
 };
 
 struct Metrics {
@@ -228,6 +239,10 @@ void usage() {
         "   --assume-spread ID --assume-selective-depth D --assume-shift-hz Hz --assume-margin N]\n"
         "  [--assume-selective-slow-depth D --assume-selective-fast-depth D]\n"
         "  [--seed N] [--source-bytes N] [--text UTF8] [--max-audio-seconds S] [--max-wall-seconds S]\n"
+        "  [--short-expected ID]             Resolve a Short GUI Expected choice against --spread\n"
+        "                                     IDs: manual, 22, generous-baseline, generous:20/10/0/-10/-20/-30\n"
+        "  [--short-many-ray]                Use 8 or 16 diffuse Gaussian paths in Short matrix tests\n"
+        "  [--short-frequency-loss]          Apply explicit Generous carrier loss where supported\n"
         "  [--bootstrap-gate]                Continue the short SSB trial only after a verified bootstrap\n"
         "  [--bootstrap-only]                Stop an offline gated trial at the first coding cycle\n"
         "  [--profile-override [--expected-snr dB] [--fsk-mode ID] [--constellation N] [--code-rate R] [--depth N]\n"
@@ -255,6 +270,34 @@ T integer(std::string_view value, const char* name) {
     return result;
 }
 
+SnrPreset resolve_short_expectation(ShortExpectation& expected,const ChannelAssumptions& assumptions) {
+    constexpr auto channel=Channel::acoustic_short;
+    const auto reference=default_expected_snr(channel);
+    auto tested=resolve_snr_preset(channel,reference,assumptions);
+    tested.profile.extended_training|=requires_extended_training(assumptions);
+    expected.declared_snr_db=reference;
+    if(expected.id=="manual")return tested;
+    if(expected.id=="22") {
+        expected.expected_snr_db=reference;
+        return tested;
+    }
+    unsigned additional_loss=0;
+    if(expected.id!="generous-baseline") {
+        if(!std::string_view(expected.id).starts_with("generous:"))
+            throw Error("Unknown Short GUI Expected choice");
+        constexpr std::array allowed{20,10,0,-10,-20,-30};
+        const auto declared=integer<int>(std::string_view(expected.id).substr(9),"Short Expected SNR");
+        if(std::ranges::find(allowed,declared)==allowed.end())
+            throw Error("Unknown Short GUI Generous SNR");
+        expected.declared_snr_db=declared;
+        additional_loss=declared<=0?40:declared==10?20:0;
+    }
+    auto resolved=resolve_generous_snr_preset(tested,expected.declared_snr_db,additional_loss,assumptions);
+    expected.expected_snr_db=resolved.expected_snr_db;
+    expected.budget=resolved.generous;
+    return resolved;
+}
+
 Options parse(int argc, char** argv) {
     Options o;
     Channel channel = Channel::ssb;
@@ -262,6 +305,7 @@ Options parse(int argc, char** argv) {
     std::optional<unsigned> constellation, depth, pilot_spacing, marker_spacing, ldpc_bits;
     std::optional<std::string> code_rate, fsk_mode;
     std::string assume_base = "off", assume_shift = "off", assume_spread = "none";
+    bool manual_noise=false;
     const auto declared = [&]() -> ChannelAssumptions& {
         if(!o.assumptions)o.assumptions.emplace();
         return *o.assumptions;
@@ -311,6 +355,7 @@ Options parse(int argc, char** argv) {
         else if (option == "--margin") o.channel.margin = number(value(), "margin");
         else if (option == "--shift-hz") o.channel.shift_hz = number(value(), "shift frequency");
         else if (option == "--noise-dbm-hz") {
+            manual_noise=true;
             const auto noise = value();
             if (noise == "off") o.channel.noise_dbm_hz.reset();
             else o.channel.noise_dbm_hz = number(noise, "noise density");
@@ -328,6 +373,9 @@ Options parse(int argc, char** argv) {
         else if (option == "--bootstrap-gate") o.bootstrap_gate = true;
         else if (option == "--bootstrap-only") o.bootstrap_only = true;
         else if (option == "--profile-override") o.profile_override = true;
+        else if (option == "--short-expected") o.short_expectation=ShortExpectation{value(),0.,{}, {}};
+        else if (option == "--short-many-ray") o.short_many_ray=true;
+        else if (option == "--short-frequency-loss") o.short_frequency_loss=true;
         else if (option == "--fsk-mode") fsk_mode = value();
         else if (option == "--expected-snr") expected_snr = number(value(), "expected SNR");
         else if (option == "--constellation") constellation = integer<unsigned>(value(), "constellation");
@@ -359,6 +407,18 @@ Options parse(int argc, char** argv) {
     }
     const bool has_override = expected_snr || constellation || code_rate || depth ||
         symbol_rate || pilot_spacing || marker_spacing || rolloff || ldpc_bits || fsk_mode;
+    if(o.short_expectation) {
+        if(channel!=Channel::acoustic_short || o.assumptions || has_override || manual_noise || o.bootstrap_gate ||
+           o.live || !o.replay_capture.empty() || o.channel.selective_slow_depth!=0. || o.channel.selective_fast_depth!=0.)
+            throw Error("--short-expected requires an offline Short probe with matching injected and declared spread");
+        auto& a=declared();
+        assume_base=o.base_oscillator;
+        assume_shift=o.shift_oscillator;
+        assume_spread=o.spread;
+        a.margin=o.channel.margin;
+        a.shift_hz=o.channel.shift_hz;
+    } else if(o.short_many_ray||o.short_frequency_loss)
+        throw Error("Short matrix effects require --short-expected");
     if(o.text_specified && o.source_bytes_specified)
         throw Error("--text and --source-bytes are mutually exclusive");
     if(o.text_specified && (o.text.empty() || o.text.size()>512*1024 || !valid_utf8(o.text)))
@@ -389,7 +449,16 @@ Options parse(int argc, char** argv) {
         a->doppler_hz=spread.doppler_hz;
     }
     const auto snr = expected_snr.value_or(default_expected_snr(channel));
-    o.profile = fsk_mode ? datapump::fast::profile(channel) :
+    if(o.short_expectation) {
+        const auto resolved=resolve_short_expectation(*o.short_expectation,*o.assumptions);
+        o.profile=resolved.profile;
+        // The carrier-loss fixture accounts for the removed power in its
+        // own noise calibration. Keep the admission level for noise-only runs.
+        const auto noise_snr=o.short_frequency_loss&&resolved.generous?
+            resolved.generous->design_snr_db:resolved.expected_snr_db;
+        o.channel.noise_dbm_hz=30.+10.*std::log10(o.channel.transmit_watts)-o.channel.path_loss_db-
+            noise_snr-10.*std::log10(resolved.reference_bandwidth_hz);
+    } else o.profile = fsk_mode ? datapump::fast::profile(channel) :
         (o.assumptions?resolve_snr_preset(channel,snr,*o.assumptions):resolve_snr_preset(channel,snr)).profile;
     if(fsk_mode)apply_fsk_mode(o.profile,*fsk_mode);
     if (constellation) o.profile.constellation = *constellation;
@@ -403,7 +472,9 @@ Options parse(int argc, char** argv) {
     else o.profile=normalize_ssb_frame_size(o.profile);
     o.profile.ofdm_interleaved=o.profile.ofdm_interleaved&&supports_ofdm_interleaving(o.profile);
     o.profile.ofdm_long_delay=o.profile.ofdm_long_delay&&supports_ofdm_long_delay(o.profile);
-    validate_fast_expected_snr(o.profile,snr);
+    if(!o.short_expectation)validate_fast_expected_snr(o.profile,snr);
+    else if(o.short_expectation->expected_snr_db)
+        validate_fast_expected_snr(o.profile,*o.short_expectation->expected_snr_db,*o.assumptions);
     o.profile.extended_training |= o.channel.selective_slow_depth>0.||o.channel.selective_fast_depth>0.||
         (o.assumptions&&requires_extended_training(*o.assumptions));
     if (o.max_audio_seconds < .05 || o.max_audio_seconds > 600 ||
@@ -445,6 +516,7 @@ Options parse(int argc, char** argv) {
     o.spread = spread.id;
     o.channel.doppler_hz = spread.doppler_hz;
     o.channel.delay_ms = spread.delay_ms;
+    if(o.short_expectation&&spread.doppler_hz>0.)o.channel.spread_evolution=SpreadEvolution::gaussian;
     o.channel.seed = o.seed;
     o.profile.extended_training |= requires_extended_training(channel_assumptions(o.channel))||
         (o.assumptions&&requires_extended_training(*o.assumptions));
@@ -455,7 +527,11 @@ Options parse(int argc, char** argv) {
     // Captured PCM already includes the actual audio environment and any
     // selected TX-side stress. The report must not imply a second modeled
     // receive link budget/noise stage was applied during replay.
-    o.assumptions=receiver_assumptions_for_effects(o.profile,o.channel,o.assumptions,
+    auto declaration_effects=o.channel;
+    // The actual finite-noise channel validates again with the per-carrier
+    // pre-loss noise density when it is constructed below.
+    if(o.short_frequency_loss)declaration_effects.noise_dbm_hz.reset();
+    o.assumptions=receiver_assumptions_for_effects(o.profile,declaration_effects,o.assumptions,
         (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation);
     if(o.bootstrap_gate && (o.profile.ldpc_frame_bits!=16200 || !ssb_capacity_framing(o.profile)))
         throw Error("the bootstrap gate requires the standard short Fast SSB profile");
@@ -482,6 +558,7 @@ struct Probe {
     const WaveformSettings waveform;
     StreamEncoder encoder;
     Transmitter tx;
+    std::optional<datapump::fast::probe::ShortMatrixChannel> short_channel;
     SimulationChannel channel;
     StreamDecoder decoder;
     Receiver receiver;
@@ -518,7 +595,13 @@ struct Probe {
                   std::ranges::copy(bits,transmitted_prefix[prefix_sent++].begin());
               return true;
           },{},waveform),
-          channel(o.profile, o.channel, [&](std::span<std::complex<float>> out) { return tx.read_analytic(out); },
+          short_channel(o.short_expectation?std::optional<datapump::fast::probe::ShortMatrixChannel>(
+              std::in_place,o.profile,o.channel,o.short_expectation->budget,o.short_many_ray,o.short_frequency_loss,
+              transmission_samples(o.profile,estimate.intervals)):std::nullopt),
+          channel(o.profile, short_channel?short_channel->settings():o.channel, [&](std::span<std::complex<float>> out) {
+              if(!short_channel)return tx.read_analytic(out);
+              return short_channel->read(out,[&](auto samples) {return tx.read_analytic(samples);});
+          },
               (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation,
               o.replay_capture.empty()?
                 std::optional{simulation_source_data_end_sample(o.profile,estimate.intervals)}:std::nullopt),
@@ -529,6 +612,8 @@ struct Probe {
           bootstrap_limit_samples(o.bootstrap_gate?transmission_samples(o.profile,intervals_per_cycle)+
               o.profile.sample_rate/(o.live?2:4):0),
           receiver_stop(stop) {
+        if(o.short_expectation)
+            channel.reserve_quiet_observation(std::uint64_t{short_matrix_quiet_seconds}*o.profile.sample_rate);
         record_memory("receiver_ready");
     }
 
@@ -1184,11 +1269,14 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"carrier_hz\":" << p.carrier_hz << ",\"occupied_lower_hz\":" << occupied_lower_hz(p)
         << ",\"occupied_upper_hz\":" << occupied_upper_hz(p) << ",\"rolloff\":" << p.rolloff
         << ",\"gross_bitrate\":" << gross_bitrate(p) << ",\"constellation\":" << p.constellation
+        << ",\"modulation\":" << json_string(p.modulation==ModulationFamily::fsk?"fsk":"qam")
+        << ",\"fsk_tones\":" << p.fsk_tones << ",\"fsk_groups\":" << p.fsk_groups
+        << ",\"fsk_spacing_hz\":" << p.fsk_spacing_hz
         << ",\"code_rate\":" << json_string(code_rate_name(p.code_rate)) << ",\"interleave_depth\":" << p.interleave_depth
         << ",\"marker_spacing_intervals\":" << p.marker_spacing_intervals << ",\"pilot_spacing_symbols\":" << p.pilot_spacing_symbols << '}'
         << ",\"channel\":{\"transmit_watts\":" << c.transmit_watts << ",\"path_loss_db\":" << c.path_loss_db
         << ",\"noise_dbm_hz\":";
-    optional_json(c.noise_dbm_hz);
+    optional_json(probe.short_channel?probe.short_channel->settings().noise_dbm_hz:c.noise_dbm_hz);
     std::cout << ",\"base_oscillator\":" << json_string(o.base_oscillator) << ",\"shift_oscillator\":" << json_string(o.shift_oscillator)
         << ",\"baseband_ppm\":" << c.baseband_ppm << ",\"shift_ppm\":" << c.shift_ppm
         << ",\"baseband_phase_rad_sqrt_s\":" << c.baseband_phase_rad_sqrt_s
@@ -1201,14 +1289,18 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     if(cr.link_budget_applied)std::cout << cr.received_power_dbm;else std::cout << "null";
     std::cout << ",\"cn0_db_hz\":";
     optional_json(cr.cn0_db_hz);
-    std::cout << ",\"spread_delay_ms\":" << cr.spread_delay_ms << ",\"spread_doppler_hz\":" << cr.spread_doppler_hz
-        << ",\"spread_evolution\":" << json_string(cr.spread_evolution==SpreadEvolution::gaussian?"gaussian":"fixed")
-        << ",\"gaussian_doppler_width_hz\":" << cr.gaussian_doppler_width_hz
-        << ",\"propagation_frequency_allowance_hz\":" << cr.propagation_frequency_allowance_hz
+    const bool composed_paths=probe.short_channel&&probe.short_channel->path_count()>2;
+    std::cout << ",\"spread_delay_ms\":" << (composed_paths?c.delay_ms*c.margin:cr.spread_delay_ms)
+        << ",\"spread_doppler_hz\":" << (composed_paths?c.doppler_hz*c.margin:cr.spread_doppler_hz)
+        << ",\"spread_evolution\":" << json_string(composed_paths||cr.spread_evolution==SpreadEvolution::gaussian?"gaussian":"fixed")
+        << ",\"gaussian_doppler_width_hz\":" << (composed_paths?c.doppler_hz*c.margin:cr.gaussian_doppler_width_hz)
+        << ",\"propagation_frequency_allowance_hz\":"
+        << (composed_paths?3.*c.doppler_hz*c.margin:cr.propagation_frequency_allowance_hz)
         << ",\"selective_spacing_hz\":" << cr.selective_spacing_hz << ",\"noise_variance\":" << cr.noise_variance
         << ",\"nominal_signal_power\":" << cr.nominal_signal_power << ",\"sample_clock_error_ppm\":" << cr.sample_clock_error_ppm
         << ",\"shift_error_hz\":" << cr.shift_error_hz << ",\"clock_bound_ppm\":" << cr.clock_bound_ppm
-        << ",\"frequency_bound_hz\":" << cr.frequency_bound_hz << ",\"propagation_tail_samples\":" << cr.propagation_tail_samples << '}'
+        << ",\"frequency_bound_hz\":" << cr.frequency_bound_hz << ",\"propagation_tail_samples\":"
+        << cr.propagation_tail_samples+(probe.short_channel?probe.short_channel->tail_samples():0) << '}'
         << ",\"receiver_assumptions\":";
     if(o.assumptions) {
         const auto bounds=receiver_assumption_bounds(p,*o.assumptions);
@@ -1222,6 +1314,25 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         write_bounds(bounds.admitted);
         std::cout << '}';
     } else std::cout << "null";
+    if(o.short_expectation) {
+        const auto& choice=*o.short_expectation;
+        std::cout << ",\"short_expectation\":{\"id\":" << json_string(choice.id)
+            << ",\"declared_snr_db\":";
+        optional_json(choice.id=="manual"?std::nullopt:std::optional{choice.declared_snr_db});
+        std::cout << ",\"expected_snr_db\":";
+        optional_json(choice.expected_snr_db);
+        if(choice.budget)std::cout << ",\"design_snr_db\":" << choice.budget->design_snr_db
+            << ",\"bandwidth_loss_percent\":" << choice.budget->bandwidth_loss_percent
+            << ",\"lost_carriers\":" << choice.budget->lost_carriers
+            << ",\"total_carriers\":" << choice.budget->total_carriers;
+        std::cout << ",\"path_count\":" << probe.short_channel->path_count()
+            << ",\"loss_model\":" << json_string(probe.short_channel->loss_model())
+            << ",\"reserved_quiet_seconds\":" << short_matrix_quiet_seconds
+            << ",\"preloss_reference_snr_db\":";
+        const auto reference=expected_snr_reference_band(p.channel).bandwidth_hz();
+        optional_json(cr.cn0_db_hz?std::optional{*cr.cn0_db_hz-10.*std::log10(reference)}:std::nullopt);
+        std::cout << '}';
+    }
     std::cout << ",\"max_audio_seconds\":" << o.max_audio_seconds << ",\"max_wall_seconds\":" << o.max_wall_seconds
         << ",\"capture_device\":" << json_string(o.capture_device) << ",\"playback_device\":" << json_string(o.playback_device)
         << ",\"tx_gain\":" << o.tx_gain << ",\"capture_format\":";

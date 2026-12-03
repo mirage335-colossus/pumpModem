@@ -204,6 +204,31 @@ SNR directly.
 [Gong et al., finite-window channel estimation](https://arxiv.org/abs/2408.09381),
 [Ma et al., delay–Doppler-aided OFDM](https://arxiv.org/abs/2508.04253v2).
 
+### Short stationary OFDM with band-loss reserve
+
+The Generous selector fits the stationary pilot comb and occupied band to
+the per-tone error budget. With `N` active bins and pilot stride `s`, the
+receiver has `floor((N + s − 1) / (2s))` held verification tones. A single
+contiguous missing band of `L` rounded-up bins can take at most
+`ceil(L / (2s))` of them. The selector preserves at least 128 held tones
+and charges the complete band loss against the capacity and code-rate
+screens. It evaluates the held tones at their own SNR. Their transmit
+power is independent of the bins that the receiver loses.
+
+When it needs a different comb, it compares feasible pilot strides and
+keeps the fewest DATA tiles per coding cycle. At equal rate it uses the
+narrowest band, starting at the existing lower edge. This increases
+energy per active bin on the measured acoustic path. For Short at 10 dB
+Generous with no declared spread, that calculation can retain at least
+131 held tones with 1,317 active bins and stride three, including the
+40% localized loss. The receiver still verifies the independently masked
+nonce and decodes the same code stream. Interference distributed over
+the verification comb can erode more evidence than a single band loss.
+Finite-grid pilot studies also find boundary effects under correlated
+fading. The held-tone count is a geometry check, and receiver holdouts
+exercise the ability to decode at those finite boundaries.
+[Yu, Gong and Lai, finite-block pilot design (2026)](https://arxiv.org/abs/2605.02213).
+
 ### Acoustic worst long-delay geometry
 
 **Acoustic worst 0.5Hz 35ms** selects the long-delay OFDM geometry on both
@@ -217,6 +242,25 @@ The fixed 8,192-sample transform at 48 kHz gives 170.667 ms tiles and
 `D = 42 ms` and width `B = 0.60 Hz` require `3 ≤ R ≤ 11.905` symbols/s per
 tone under `5B ≤ R ≤ 1/(2D)`. The selected rate is 5.859375 symbols/s per
 tone, with spacing 9.77 times the effective Doppler width.
+
+At the Tested reference, Short Auto gives the larger aperture priority for
+slow, delayed paths within its Doppler bound. For example,
+Sub9 Worst has a 5 ms declaration and 0.05 Hz Doppler width. Its previous
+moving geometry fitted up to 7.5 ms, leaving little allowance for the
+room beyond the spread declaration. The longer geometry spans the room
+and declared delayed paths while remaining inside the rate bounds. If
+the full band misses the Generous power budget, Short tries the narrower
+band with the same receiver, rate bounds, and surviving-marker checks.
+
+For a rectangular tile, Doppler alone spreads at most
+`π²(B / Δf)² / 12` of mean power out of a tone when `B` is twice the
+centered RMS Doppler width. This follows by averaging the loss of the
+matched tone response over the Doppler spectrum and bounding
+`1 − cos(x) ≤ x²/2`. At the margined Acoustic Worst width, the bound is
+0.86%. At the Sub9 Worst width it is 0.0086%. The delay aperture and
+equalizer handle separate interference from adjacent tiles. A deep fade
+can still erase particular observations. [Robertson and Kaiser, Doppler
+interference model](https://elib.dlr.de/22625/1/ETT.pdf).
 
 The receiver fits the channel on even-numbered bins, spaced 11.71875 Hz.
 This comb gives an 85.333 ms unaliased delay aperture. The receiver starts

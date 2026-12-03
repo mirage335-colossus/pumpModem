@@ -118,8 +118,7 @@ void check_generous_presets() {
         const auto generous=resolve_generous_snr_preset(tested,tested.expected_snr_db,0,clean);
         const auto& base=tested.profile;
         const auto& p=generous.profile;
-        require(generous.generous&&generous.expected_snr_db==generous.generous->design_snr_db&&
-            generous.expected_snr_db<tested.expected_snr_db&&p.channel==channel&&
+        require(generous.generous&&generous.expected_snr_db<tested.expected_snr_db&&p.channel==channel&&
             p.modulation==base.modulation&&p.acoustic_ofdm==base.acoustic_ofdm&&
             p.constellation<=base.constellation&&code_rate_value(p.code_rate)<=code_rate_value(base.code_rate)&&
             p.ofdm_fft_size==base.ofdm_fft_size&&p.ofdm_receiver_memory_samples==base.ofdm_receiver_memory_samples&&
@@ -129,7 +128,11 @@ void check_generous_presets() {
         validate_fast_expected_snr(p,generous.expected_snr_db,clean);
         validate_receiver_assumptions(p,clean);
         const auto& budget=*generous.generous;
-        require(code_rate_value(p.code_rate)<1.-double(budget.lost_carriers)/budget.total_carriers,
+        const auto surviving=1.-double(budget.lost_carriers)/budget.total_carriers;
+        const auto marker_reserve=channel==Channel::acoustic_short?-10.*std::log10(surviving):0.;
+        require(std::abs(generous.expected_snr_db-budget.design_snr_db-marker_reserve)<1e-8,
+            "Generous did not preserve the signal level of surviving Short OFDM tones");
+        require(code_rate_value(p.code_rate)<surviving,
             "Generous left no coding reserve after accounting for lost carriers");
         rejects([&]{resolve_generous_snr_preset(generous,tested.expected_snr_db,0,clean);});
     }
@@ -1037,10 +1040,15 @@ int main() {try {
     auto short_typical_assumptions=wider_ssb;
     short_typical_assumptions.delay_ms=1.;short_typical_assumptions.doppler_hz=.5;
     const auto typical_short=resolve_snr_preset(Channel::acoustic_short,22.,short_typical_assumptions);
-    require(!typical_short.profile.acoustic_ofdm&&typical_short.profile.constellation==4&&
-        typical_short.profile.symbol_rate==125.&&typical_short.profile.carrier_hz==1500.&&
-        typical_short.expected_snr_db==22.&&typical_short.note.find("Short room acquisition")!=std::string::npos,
-        "Short HF Typical Auto did not select the demonstrated lower-band 4-QAM waveform at 22 dB");
+    require(typical_short.profile.ofdm_long_delay&&typical_short.profile.constellation==4&&
+        typical_short.profile.ofdm_fft_size==8192&&typical_short.expected_snr_db==22.,
+        "Short HF Typical Auto did not reserve the larger 4-QAM room aperture");
+    const auto typical_single=resolve_snr_preset(Channel::acoustic_short,22.,short_typical_assumptions,
+                                                  OfdmPolicy::disabled);
+    require(!typical_single.profile.acoustic_ofdm&&typical_single.profile.constellation==4&&
+        typical_single.profile.symbol_rate==125.&&typical_single.profile.carrier_hz==1500.&&
+        typical_single.expected_snr_db==22.,
+        "Short HF Typical lost the demonstrated lower-band 4-QAM waveform with OFDM disabled");
     const auto bulk_moving=resolve_snr_preset(Channel::acoustic,25.,wider_ssb).profile;
     require(bulk_moving.acoustic_ofdm&&bulk_moving.ofdm_fft_size==768&&bulk_moving.constellation==4,
         "Bulk Auto did not select the prefix-free 4-QAM geometry for larger spread");

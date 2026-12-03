@@ -3247,6 +3247,293 @@ any group loss. The aperture change alone was insufficient. The
 acoustic Short sensitivity improvement uses the existing QAM waveform
 family and bounded servo. [Long-delay geometry](fast-acoustic-ofdm.md#acoustic-worst-long-delay-geometry).
 
+### Complete Short Expected and spread matrix
+
+At Fast modem source `ee06e0fe`, the native FLTK probe checked all 13
+Doppler/delay choices and all nine Expected choices for
+**Speakers / mic · short** with OFDM Auto. It began
+each cell from Tested. Manual retained that waveform and cleared the
+configured SNR assumption. All 60 enabled selections and 57 disabled
+selections agreed with native preflight. The compiled 48 kHz probe sent
+AMATEUR zeros `fox` at seed `20261206`. Settings were the free-running
+crystal, IC-7100 shift oscillator, no frequency shift or selective AM, and
+search margin 1. Manual and Tested used 22 dB over 17.5 kHz.
+
+The equivalent-noise suite used the simulator's normal Gaussian two-ray
+model for nonzero spread and the receiver's design or equivalent admission
+level for each Generous waveform. It completed 59 of 60 enabled cases. The
+second suite used eight equal-mean-power Gaussian paths, or 16 for Acoustic
+Worst, with fractional delays spanning the selected support. It completed 57
+of 60. For Generous OFDM it applied an upper-band FIR notch sized to the
+rounded loss allowance. Parallel FSK lost whole centered pairs and the
+receiver noise was calibrated to avoid charging their power twice. Ordinary
+FSK and single-carrier QAM used their equivalent-noise budgets. No-spread
+cases retained a direct propagation path. Completion required exact bytes
+and a receiver-observed end. The channel could supply up to 92 seconds of
+observed quiet with receiver noise if the transmitted terminal was missed.
+The path draws and notch placement define the tested conditions. The sweep
+does not estimate a reception probability or cover arbitrary diffuse laws.
+
+`Pass` means exact recovery and physical completion in both suites. `Loss`
+means the equivalent-noise run passed and the multi-path/loss run failed to
+acquire. `Miss` means both runs failed to acquire. `–` is a disabled cell,
+with no transmission attempted. Generous columns use their displayed SNRs.
+
+| Spread | Manual | Tested | Baseline | 20 dB | 10 dB | 0 dB | −10 dB | −20 dB | −30 dB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| None | Pass | Pass | Pass | Pass | Loss | Pass | – | – | – |
+| Acoustic Worst | Pass | Pass | Pass | Pass | Pass | – | – | – | – |
+| Sub9 Best | Pass | Pass | Pass | Pass | Pass | – | – | – | – |
+| Sub9 Moderate | Pass | Pass | Pass | Pass | Pass | – | – | – | – |
+| Sub9 Worst | Pass | Pass | Pass | Loss | – | – | – | – | – |
+| HF Best | Pass | Pass | Pass | Pass | Miss | – | – | – | – |
+| HF Typical | Pass | Pass | Pass | Pass | Pass | – | – | – | – |
+| HF Common | Pass | Pass | Pass | Pass | Pass | – | – | – | – |
+| HF Moderate | Pass | Pass | Pass | Pass | – | – | – | – | – |
+| HF Worst | Pass | Pass | Pass | Pass | – | – | – | – | – |
+| Aurora Best | Pass | Pass | Pass | Pass | – | – | – | – | – |
+| Aurora Worst | Pass | Pass | Pass | Pass | – | – | – | – | – |
+| EME Focused | Pass | Pass | Pass | Pass | – | – | – | – | – |
+
+With seed `20261207`, Sub9 Worst at Generous 20 recovered `fox` after
+removing the same seven pairs. None at Generous 10 still did not acquire
+with the 40% notch. Its 827-bin waveform has a verifier comb with about
+138 tones. The notch leaves about 83 usable comb tones for a 128-tone
+check. A temporary native trace confirmed that the receiver accepted the
+opening in both runs. The nonce timing check saw 45 sign errors with the
+notch, exceeding the limit of 32 before nonce FEC. The equivalent-noise
+control saw 13 and completed. HF Best
+at Generous 10 still missed acquisition with eight paths in the holdout.
+It passed the two-ray holdout at the same modeled level. A control at
+5 dB over 17.5 kHz on the original two-ray seed still missed with the
+same four-tone waveform. These controls show why the successful holdout
+does not qualify the full declared channel envelope.
+
+The native GUI also received exact `fox` in 18.72 seconds for None at
+Generous 0. HF Best at Generous 10 recovered exact `fox` in 297.30 seconds.
+The estimated room SNRs were 28.6 and 29.0 dB over 17.5 kHz, respectively.
+Sub9 Worst at Tested missed training with the live synthetic overlay.
+All three used Left mono, 100% application gain and ALC257 mixer levels of 90%
+speaker and 20% microphone. The live observations exercise the acoustic
+hardware path. The declared lower SNR levels were assessed in software.
+A native audio control kept the Sub9 Worst Tested waveform and receiver
+declaration while omitting injected delay and Doppler. It again stopped
+without acquiring or producing an interval after 50.64 seconds of input,
+with no reported audio error or clipping. The same native audio probe then
+recovered exact `fox` with None at Tested in 5.08 seconds.
+
+The compact receipts are kept in `local-evidence/short-full-matrix/` for
+comparison with the next matrix run. The probe can reproduce a selected
+structured cell using the shared preset and fixed channel fixture.
+
+```sh
+cmake --build build/dev --target fast_channel_probe
+build/dev/fast_channel_probe --channel acoustic-short --spread acoustic-worst \
+  --short-expected generous:10 --short-many-ray --short-frequency-loss \
+  --seed 20261206 --encryption no --text fox --max-audio-seconds 600
+```
+
+### Short acoustic selection with a longer equalizer
+
+The Short selector gives the larger 4-QAM OFDM delay aperture priority
+when the declared slow, delayed path fits it at the Tested reference. A
+matched native Sub9 Worst check combined eight independent Gaussian paths
+with a fixed six-ray room response. Room energy contours were 87%, 90%,
+91%, and 94% through 3, 6, 8, and 20 ms, with a last ray at 29 ms. The
+selected spread added as much as 5 ms. The old 768-sample moving geometry
+missed acquisition on both seeds `20261206` and `20261207`. The
+8,192-sample geometry recovered exact `fox` at the physical terminal in
+47.53 seconds on both. The matched HF Typical comparison recovered one
+of two with tracked single-carrier QAM and both with the longer OFDM
+geometry. These modeled rooms cover one delay-power profile.
+[Selection and delay bounds](fast-acoustic-ofdm.md#acoustic-worst-long-delay-geometry).
+
+The new selector also gives the stationary Short waveform more held
+marker tones per unit bandwidth. All 28 changed GUI combinations recovered
+exact `fox` with receiver-observed completion on the native many-ray and
+band-loss sweep at seed `20261206`. This includes the newly admitted
+Sub9 Worst Generous 10 dB case. The five slow-spread Generous 10 dB cases
+use 331 bit/s steady 4-QAM OFDM. The corresponding old selections used
+4.53 bit/s 4-FSK or were unavailable. The stationary 10 dB estimate is
+1.20 kbit/s versus 739 bit/s before the denser comb. A separate stationary
+trial with a centered 40% notch verified timing and exceeded the RS nonce
+correction budget. One HF Best Generous 10 dB trial with the combined
+room and notch acquired and verified the terminal but exceeded the
+capacity-code correction budget. The model cases give evidence for the
+configuration choices at the specified noise and losses. A single room
+or seed set gives no probability of reception in other environments.
+[Stationary marker budget](fast-acoustic-ofdm.md#short-stationary-ofdm-with-band-loss-reserve).
+
+A new seed `20261209` recovered exact 65-byte Sub9 Worst Generous 10 dB
+text after six milliseconds and 0.06 Hz of diffuse spread, with eight
+independent Gaussian paths and 717 of 1,792 active bins removed at the
+upper edge. The 1.2× search margin allowed 120 ppm and the realized clock
+offset was +54.86 ppm. It completed in 51.285 seconds of sampled audio
+with zero failed LDPC frames or clipped samples. Both stations need a
+matching resolved OFDM profile because the keystream binds its geometry.
+
+The lower unresolved profiles have different limits. At Acoustic Worst
+and 0 dB, the 60% occupied-band loss allowance and the 2.8 dB held-tone
+floor leave a long-delay OFDM band of about 695 Hz in the noise budget.
+The same loss allowance requires about 15 kHz to retain 128 held tones
+on the available comb. At Aurora Worst the margined Doppler and delay
+would require at least 330 and at most 37.9 symbols/s respectively for
+QAM. Its parallel FSK receiver can reserve seven of 32 missing pairs,
+while the Generous 10 dB profile needs thirteen. These limits keep the
+corresponding options disabled.
+
+The Aurora Worst throughput comparison kept the 32 pairs, 125 Hz tone
+separation, 15.625 symbols/s, and 2,048 coded bits per physical interval.
+An experimental schedule sent 32 DATA cells after each 28-cell timing
+marker and used two cadences per interval. The established schedule sends
+16 DATA cells and uses four cadences. Matched native fixtures recovered
+exact authenticated payloads at 55 Hz / 11 ms with two Gaussian paths,
+and at 66 Hz / 13.2 ms with eight paths, seven missing tone pairs, and a
+384 ms outage confined to DATA. The steady estimate rose from 36.2 to
+53.1 bit/s. In four separate missed or interfered marker cases, the
+experimental schedule still observed physical continuation but lost one
+LDPC interval every time, while the established schedule recovered all
+intervals. One lost marker erases half a candidate interval, consuming
+its nominal half-rate parity allowance before the other impairments. The
+production waveform keeps 16 DATA cells per marker.
+
+### Short parallel FSK nonce recovery
+
+Two matched 48 kHz recordings from the live HF Moderate Short loopback
+had a valid opening, independent held markers and an accepted clock fit.
+Both failed to decode the waveform nonce with the five-bin-per-tone
+detector. The recordings retained the test's public waveform epoch and
+contained no counted clipped input samples. The first signal's active
+RMS was −37.14 dBFS and its peak was −19.29 dBFS.
+
+The narrower nonce detector reuses the 32 ms Hann window, with 31.25 Hz
+transform bins. It keeps each nominal tone bin and its inner neighbor.
+Its admission bounds three RMS Doppler widths on either side of the tone
+after the 1.2× reserve and the full 120 ppm clock error at the highest
+tone. That keeps the modeled offset inside two-thirds of a transform bin,
+where nominal-bin loss is at most about 2.6 dB. The 16 ms unused time at
+each end of a cell leaves 10 ms after reserving 4 ms for phase proposals
+and 2 ms for timing error. These limits qualify a narrower receive
+observation while leaving the broader detector available for more spread.
+[Harris, finite Fourier windows](https://www.cs.cmu.edu/afs/cs/user/bhiksha/WWW/courses/dsp/spring2013/WWW/schedule/readings/windows_comparison2_harris.pdf).
+
+Replaying the two recordings through the native receiver recovered exact
+`fox` at the verified terminal at 66.886 and 66.878 seconds of input. The
+maximum sample-push costs were 12.7 and 14.3 ms. The successful EME Focused
+Manual reference decoded in 66.883 seconds with either receiver. Two
+earlier EME Generous trials acquired and then failed the capacity code.
+The narrower nonce observation addresses the earlier acquisition stage.
+
+A matched EME Focused Generous 20 dB recording exposed a different
+failure. The receiver verified the terminal, but its first LDPC frame
+exhausted 50 iterations with 87 erroneous bytes. Neither 100 iterations
+nor switching to the two-window observation at the original phase
+recovered the exact source. The final mild-spread receiver refines DATA
+timing within ±4 ms using the current marker. It calibrates the tone
+pairs on cells 8–19, ranks the candidate phases on cells 0–7, and checks
+the single best phase on cells 20–27. An accepted phase uses both Hann
+looks for every DATA bit in the cadence. The extra read support at either
+edge is 12 ms and fits the existing four-second PCM buffer.
+
+The failed recording then recovered exact checksum-verified `fox` at the
+same terminal tick, `3,209,976`, with 22 total LDPC iterations and zero
+failed frames. Replays at 127, 509, 1,200, and 4,096 samples per push gave
+the same result. They used 76.8–95.7 ms of total receiver wall time
+over the 66.87 seconds of sampled input, with a maximum push of 19.7 ms.
+Fresh eight-ray Gaussian simulations with seven missing pairs passed.
+A wrong key withheld acquisition. Truncating the recording before the
+terminal recovered both LDPC frames while withholding completion and
+delivery. All 29 native parallel-FSK contract scenarios passed with the
+new receiver.
+
+Aurora Best required closer Hann centers under the same timing and
+correlation bounds. The 16 ms guard on each side includes 4 ms of phase
+refinement, 2 ms of timing reserve, and 1.2 times the declared delay.
+The half-separation of the looks is also bounded by
+`8 ms × min(1, 7.2 Hz / B)`, where `B` is the margined two-RMS Doppler
+width with the 1.2× reserve. Together these bounds give ±4.8 ms at
+Aurora Best and ±2.8 ms at HF Moderate at search margin one. The existing
+nonce spectral screen gates this wider-spread extension. For equal
+first-fold hard error counts, the receiver uses calibrated signed log loss
+from that fold to choose between phases. The final fold verifies only
+the winner.
+
+Two live trials of Aurora Best at Tested reached DATA and then failed the
+capacity code. One recording yielded 274 erased and 413 wrong protected
+labels, with 224 of those erasures concentrated in three tone pairs. The
+adaptive spacing and phase replay recovered exact `fox` at the same
+66.882-second terminal, with 41 LDPC iterations and zero failed frames.
+It also recovered the previously successful Aurora Manual and both HF
+Moderate recordings. Three fresh diffuse Aurora trials with eight paths
+and seven missing pairs passed. The separate Aurora Best Baseline
+acquisition failure got past the opening match. A diagnostic using 12
+forward-scored held preamble cells passed the held stage and then failed
+the nonce. The production receiver uses the earlier held check.
+
+### Live loopback of all Short Expected settings
+
+The native FLTK loopback checked all 117 menu combinations on December 3,
+2026. Preflight disabled 56 and the speakers and microphone exercised all
+61 admitted combinations. Manual started from the Tested waveform for
+the selected spread and cleared its SNR declaration. Each run played the
+three-byte AMATEUR zeros text `fox` on the ALC257 route with Left mono,
+100% app gain, 90% speaker mixer, and 20% microphone mixer. The loopback
+added the selected Gaussian spread before playback and checked the exact
+text in the Signals browser. The room SNR is the app estimate over 17.5
+kHz. The measured receive time includes the preamble and any observation
+needed to confirm physical completion.
+
+The matrix uses the final applicable receiver for each configuration.
+Every Tested setting recovered the exact text. The final trials gave 58
+exact results and three preamble misses. HF Moderate Baseline and
+Generous 20 dB had earlier exact results with the same waveform and
+preamble path. Aurora Best Baseline Generous failed in all its trials,
+first after detecting the signal and then during acquisition. The six
+None and five Acoustic Worst configurations recovered exactly, as did
+all four of EME Focused, HF Worst, and Aurora Worst. The three HF Common
+Generous FSK selections used approximately 46 seconds of observed lock
+loss before delivering their exact text. G20, G10, G0, G−10, G−20, and
+G−30 identify the Generous levels in dB.
+
+| Spread | Manual | Tested | Baseline Generous | G20 | G10 | G0 | G−10 | G−20 | G−30 |
+|---|---|---|---|---|---|---|---|---|---|
+| None 0Hz 0ms | Exact 5.2 s / 23.4 dB | Exact 5.2 s / 23.6 dB | Exact 5.2 s / 25.3 dB | Exact 5.2 s / 25.5 dB | Exact 6.6 s / 26.3 dB | Exact 18.8 s / 29.0 dB | Disabled | Disabled | Disabled |
+| Acoustic worst 0.5Hz 35ms | Exact 48.1 s / 23.8 dB | Exact 47.9 s / 24.6 dB | Exact 47.9 s / 27.5 dB | Exact 48.0 s / 27.8 dB | Exact 51.7 s / 25.3 dB | Disabled | Disabled | Disabled | Disabled |
+| Sub9 best 0.001Hz 0.005ms | Exact 47.9 s / 30.0 dB | Exact 47.9 s / 29.4 dB | Exact 47.9 s / 26.2 dB | Exact 47.9 s / 14.0 dB | Exact 51.6 s / 11.8 dB | Disabled | Disabled | Disabled | Disabled |
+| Sub9 moderate 0.005Hz 0.05ms | Exact 47.9 s / 22.9 dB | Exact 47.9 s / 20.3 dB | Exact 47.9 s / 22.4 dB | Exact 47.9 s / 25.4 dB | Exact 51.7 s / 22.9 dB | Disabled | Disabled | Disabled | Disabled |
+| Sub9 worst 0.05Hz 5ms | Exact 47.9 s / 23.2 dB | Exact 47.9 s / 19.0 dB | Exact 47.9 s / 20.3 dB | Exact 47.9 s / 21.7 dB | Exact 51.7 s / 25.9 dB | Disabled | Disabled | Disabled | Disabled |
+| HF best 0.1Hz 0.5ms | Exact 47.9 s / 21.1 dB | Exact 47.9 s / 23.7 dB | Exact 47.9 s / 23.7 dB | Exact 47.9 s / 20.3 dB | Exact 51.7 s / 27.5 dB | Disabled | Disabled | Disabled | Disabled |
+| HF typical 0.5Hz 1ms | Exact 47.9 s / 18.3 dB | Exact 47.9 s / 13.3 dB | Exact 47.9 s / 28.0 dB | Exact 47.9 s / 16.6 dB | Exact 51.7 s / 22.3 dB | Disabled | Disabled | Disabled | Disabled |
+| HF common 1Hz 2ms | Exact 80.6 s / 31.2 dB | Exact 80.6 s / 33.4 dB | Exact 297.3 s / 24.6 dB | Exact 297.3 s / 29.6 dB | Exact 297.3 s / 30.5 dB | Disabled | Disabled | Disabled | Disabled |
+| HF moderate 10Hz 6ms | Exact 67.0 s / 26.3 dB | Exact 67.0 s / 25.9 dB | Preamble miss (earlier exact) | Preamble miss (earlier exact) | Disabled | Disabled | Disabled | Disabled | Disabled |
+| HF worst 30Hz 7ms | Exact 67.1 s / 25.9 dB | Exact 67.0 s / 27.6 dB | Exact 67.0 s / 25.0 dB | Exact 67.0 s / 26.2 dB | Disabled | Disabled | Disabled | Disabled | Disabled |
+| Aurora best 10Hz 3ms | Exact 67.1 s / 23.5 dB | Exact 67.0 s / 24.6 dB | Preamble miss | Exact 67.0 s / 23.7 dB | Disabled | Disabled | Disabled | Disabled | Disabled |
+| Aurora worst 55Hz 11ms | Exact 67.0 s / 25.7 dB | Exact 67.0 s / 25.1 dB | Exact 67.1 s / 26.0 dB | Exact 67.0 s / 29.4 dB | Disabled | Disabled | Disabled | Disabled | Disabled |
+| EME focused 6Hz 0.5ms | Exact 67.0 s / 27.8 dB | Exact 67.0 s / 23.8 dB | Exact 67.0 s / 25.0 dB | Exact 67.0 s / 27.0 dB | Disabled | Disabled | Disabled | Disabled | Disabled |
+
+One HF Typical Generous 10 dB trial and one partial HF Moderate Tested
+trial overlapped due to a duplicate audio lock. Both were excluded.
+Their fresh serial trials delivered the exact text after the launcher
+was corrected to use a single device lock. Other genuine misses remain
+in the per-case records, including EME Focused Tested's first final-build
+trial. Its serial confirmation recovered exact text, as did HF Common
+Manual's confirmation. These observations cover the specific room,
+hardware setup, and channel draws. They give individual reception
+results for each setting.
+
+The receipts under `local-evidence/live-short-current/` record the
+resolved profile, executable hash, exact received bytes, failure stage,
+and prior attempts for each cell. The bounded PCM captures support the
+matched replays above. Retire them when reproducible fixtures supersede
+those comparisons and the outstanding acquisition diagnosis. Run
+`build/dev/test_fltk_adapter --fast-short-expected-matrix` to enumerate the menu, or
+`build/dev/test_fltk_adapter --fast-short-live hf-moderate 22 180` to
+repeat one physical case on the default audio route. The full Fast group
+passed 169 checks before the last two DATA refinements. The final build
+passed all 11 selected admission, waveform, FSK, and completion checks,
+and all eight affected HF Moderate and Aurora Best cases in the
+many-ray band-loss suite at seed `20261214`.
+
 ## Fast Acoustic worst spread
 
 This section records the first long-delay waveform. The current waveform

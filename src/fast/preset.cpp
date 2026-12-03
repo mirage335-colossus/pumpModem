@@ -268,7 +268,8 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
         } catch(const Error&) {return false;}
     };
     const auto long_delay_profile=[&]() -> std::optional<Profile> {
-        if(assumptions.doppler_hz==0.||assumptions.delay_ms*assumptions.margin<=12.)return {};
+        if(assumptions.doppler_hz==0.||
+           (assumptions.delay_ms*assumptions.margin<=12.&&(!short_profile||expected<short_room_snr_db)))return {};
         auto long_delay=candidate;
         long_delay.ofdm_fft_size=8192;
         long_delay.ofdm_receiver_memory_samples=4096;
@@ -304,6 +305,12 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
             if(admits(room))return room;
         }
         return {};
+    }
+    if(short_profile&&expected>=short_room_snr_db&&assumptions.delay_ms>0.) {
+        // The room can add delayed energy to an already delayed, moving
+        // path. Use the qualified larger aperture when its Doppler bound
+        // allows it. The faster compact receivers have less room support.
+        if(const auto long_delay=long_delay_profile())return long_delay;
     }
     candidate.ofdm_receiver_memory_samples=256;
     for(const auto fft:{4096U,2048U}) {
@@ -806,27 +813,27 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
     if(reserve_for_fades) {
         if(assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.)
             throw Error("Fast receiver declarations do not support selective amplitude modulation; apply it as a diagnostic simulation effect");
-        if(expected>=short_room_snr_db) {
+        const auto ofdm=policy==OfdmPolicy::automatic?
+            acoustic_spread_ofdm(c,expected,assumptions):std::nullopt;
+        if(expected>=short_room_snr_db&&!(ofdm&&ofdm->ofdm_long_delay)) {
             if(const auto narrow=narrow_acoustic_spread_qam(c,assumptions,true)) {
                 validate_fast_expected_snr(*narrow,expected);
                 return {*narrow,expected,reference_bandwidth(c),
                     "Tracked 4-QAM uses the lower acoustic band based on Short room acquisition tests."};
             }
         }
-        if(policy==OfdmPolicy::automatic) {
-            if(const auto ofdm=acoustic_spread_ofdm(c,expected,assumptions)) {
-                if(short_moving_ofdm_lacks_room_reserve(*ofdm,assumptions)) {
-                    if(const auto bank=parallel_acoustic_spread_fsk(c,expected,assumptions))
-                        return {*bank,expected,reference_bandwidth(c),
-                            "Auto uses parallel FSK where moving 4-QAM lacks the measured Short acoustic room delay reserve."};
-                }
-                if(ofdm->ofdm_long_delay)
-                    return {*ofdm,expected,reference_bandwidth(c),
-                        "Acoustic OFDM uses dense tracking tones for slow, long echoes."};
-                return {*ofdm,expected,reference_bandwidth(c),assumptions.doppler_hz>0.?
-                    "Acoustic OFDM selects tone spacing and pilot density to track the declared changing paths.":
-                    "Acoustic OFDM selects receiver overlap and timing for the declared stationary echoes."};
+        if(ofdm) {
+            if(short_moving_ofdm_lacks_room_reserve(*ofdm,assumptions)) {
+                if(const auto bank=parallel_acoustic_spread_fsk(c,expected,assumptions))
+                    return {*bank,expected,reference_bandwidth(c),
+                        "Auto uses parallel FSK where moving 4-QAM lacks the measured Short acoustic room delay reserve."};
             }
+            if(ofdm->ofdm_long_delay)
+                return {*ofdm,expected,reference_bandwidth(c),
+                    "Acoustic OFDM uses dense tracking tones for slow, delayed paths."};
+            return {*ofdm,expected,reference_bandwidth(c),assumptions.doppler_hz>0.?
+                "Acoustic OFDM selects tone spacing and pilot density to track the declared changing paths.":
+                "Acoustic OFDM selects receiver overlap and timing for the declared stationary echoes."};
         }
         const auto expected_cn0=expected+10.*std::log10(reference_bandwidth(c));
         for(const auto order:{16U,4U}) {
@@ -941,6 +948,27 @@ OfdmBins active_ofdm_bins(const Profile& p) {
     };
 }
 
+bool short_dense_stationary_comb(const Profile& p,const ChannelAssumptions& assumptions) {
+    return p.channel==Channel::acoustic_short&&p.acoustic_ofdm&&!p.ofdm_long_delay&&
+        !acoustic_ofdm::MovingOfdmSchedule::matches(p)&&
+        assumptions.delay_ms==0.&&assumptions.doppler_hz==0.;
+}
+
+constexpr auto stationary_marker_grid=2*acoustic_ofdm::short_marker_tones+2;
+
+std::size_t short_stationary_pilot_stride(const Profile& p,std::size_t bins) {
+    return std::max<std::size_t>(2,std::min<std::size_t>(p.ofdm_pilot_stride,bins/stationary_marker_grid));
+}
+
+bool retains_short_stationary_markers(std::size_t bins,std::size_t lost,std::size_t stride) {
+    // Verification tones start at offset stride and recur every 2*stride.
+    // A missing frequency interval can erase at most ceil(lost/(2*stride)).
+    const auto spacing=2*stride;
+    const auto markers=(bins+stride-1)/spacing;
+    const auto erased=(lost+spacing-1)/spacing;
+    return markers>=erased+acoustic_ofdm::short_marker_tones;
+}
+
 double surviving_fraction(unsigned loss_percent) {
     return (100.-loss_percent)/100.;
 }
@@ -1003,7 +1031,45 @@ double generous_qam_target_db(const Profile& p) {
     return std::max(qam_marker_esn0_floor(p),decoder_snr(p.constellation,p.code_rate,p.channel));
 }
 
-std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& margins) {
+bool fit_short_stationary_comb(Profile& p,std::size_t max_bins,unsigned loss_percent) {
+    const auto bits_per_label=std::countr_zero(p.constellation);
+    const auto coded_bits=cycle_intervals(p)*physical_interval_bits;
+    const auto labels_per_cycle=(coded_bits+bits_per_label-1)/bits_per_label;
+    const auto observations=p.ofdm_interleaved?2*labels_per_cycle:labels_per_cycle;
+    const auto nonce_labels=(acoustic_ofdm::nonce_wire_bits(p)+bits_per_label-1)/bits_per_label;
+    const auto lost=[&](std::size_t bins){return (bins*loss_percent+99)/100;};
+    std::size_t best_tiles=std::numeric_limits<std::size_t>::max(),best_bins=0,best_stride=0;
+    const auto max_stride=short_stationary_pilot_stride(p,max_bins);
+    for(std::size_t stride=2;stride<=max_stride;++stride) {
+        // Each stride reserves one bin for tracking or verification. The
+        // rounding of a lost bin or a marker can change viability by one.
+        auto widest=max_bins;
+        while(widest+2*stride>max_bins&&!retains_short_stationary_markers(widest,lost(widest),stride))--widest;
+        const auto grid_min=stride==2?512:stride*stationary_marker_grid;
+        if(widest<grid_min||!retains_short_stationary_markers(widest,lost(widest),stride))continue;
+        const auto slots=widest*(stride-1)/stride;
+        if(slots<nonce_labels)continue;
+        const auto tiles=(observations+slots-1)/slots;
+        const auto needed=std::max(nonce_labels,(observations+tiles-1)/tiles);
+        auto bins=std::max(grid_min,(needed*stride+stride-2)/(stride-1));
+        while(bins<widest&&!retains_short_stationary_markers(bins,lost(bins),stride))++bins;
+        if(tiles<best_tiles||(tiles==best_tiles&&bins<best_bins)) {
+            best_tiles=tiles;
+            best_bins=bins;
+            best_stride=stride;
+        }
+    }
+    if(!best_bins)return false;
+    const auto band=active_ofdm_bins(p);
+    p.ofdm_pilot_stride=static_cast<unsigned>(best_stride);
+    // Keep the filled band on the strongest part of the measured speaker
+    // and microphone response when less than the full bandwidth will fit.
+    p.ofdm_high_hz=std::min(p.ofdm_high_hz,(band.first+best_bins-1)*band.spacing_hz);
+    return true;
+}
+
+std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& margins,
+                                          const ChannelAssumptions& assumptions) {
     if(p.ofdm_long_delay&&p.channel==Channel::acoustic_short) {
         // Keep the FFT, equalizer memory, nonce and lower acoustic edge.
         // The narrower comb concentrates energy in the measured usable band.
@@ -1014,8 +1080,9 @@ std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& marg
         return std::nullopt;
 
     constexpr std::size_t minimum_ofdm_bins=512;
-    auto fraction=surviving_fraction(margins.bandwidth_loss_percent);
-    if(p.acoustic_ofdm)
+    const bool dense_comb=short_dense_stationary_comb(p,assumptions);
+    auto fraction=dense_comb?1.:surviving_fraction(margins.bandwidth_loss_percent);
+    if(p.acoustic_ofdm&&!dense_comb)
         fraction-=1./minimum_ofdm_bins; // bound the round-up of erased bins
     const auto target=std::pow(10.,(generous_qam_target_db(p)+marker_bin_quantization_margin_db)/10.);
     // OFDM Es/N0 divides C/N0 by occupied bandwidth. In single-carrier
@@ -1028,8 +1095,13 @@ std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& marg
     if(p.acoustic_ofdm) {
         const auto bins=active_ofdm_bins(p);
         const auto count=std::floor(width/bins.spacing_hz);
-        if(count<minimum_ofdm_bins||count>=bins.count())
-            return std::nullopt;
+        if(count<minimum_ofdm_bins)return std::nullopt;
+        if(dense_comb) {
+            const auto max_bins=static_cast<std::size_t>(std::min(count,static_cast<double>(bins.count())));
+            return fit_short_stationary_comb(p,max_bins,margins.bandwidth_loss_percent)&&valid(p)?
+                std::optional<Profile>(p):std::nullopt;
+        }
+        if(count>=bins.count())return std::nullopt;
         const auto new_count=static_cast<std::size_t>(count);
         const auto first=bins.first+(bins.count()-new_count)/2;
         const auto last=first+new_count-1;
@@ -1125,6 +1197,14 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
                     throw Error("Fast long-delay OFDM has too few held marker tones after the modeled band loss");
             }
             auto admission_snr=budget.design_snr_db;
+            if(short_dense_stationary_comb(p,assumptions)) {
+                const auto stride=short_stationary_pilot_stride(p,budget.total_carriers);
+                if(!retains_short_stationary_markers(budget.total_carriers,budget.lost_carriers,stride))
+                    throw Error("Fast stationary OFDM has too few held marker tones after the modeled band loss");
+                // A held tone is evaluated at its own SNR. The deleted
+                // bins reduce total capacity, but leave that tone's power.
+                admission_snr-=10.*std::log10(surviving_fraction(budget));
+            }
             if(p.channel==Channel::acoustic_short&&fsk::parallel::matches(p)) {
                 if(budget.lost_carriers>fsk::parallel::short_bank_max_missing_groups)
                     throw Error("Fast parallel FSK cannot reserve the requested lost groups");
@@ -1137,7 +1217,7 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
             if(uses_short_fsk_timing_budget(p))
                 validate_short_fsk_tone_contrast(p,margins,surviving_fraction(budget),reference);
             if(p.modulation==ModulationFamily::qam &&
-               marker_esn0_db(p,budget.design_snr_db+10.*std::log10(reference))<generous_qam_target_db(p))
+               marker_esn0_db(p,admission_snr+10.*std::log10(reference))<generous_qam_target_db(p))
                 throw Error("Fast design SNR falls below the finite-code QAM estimate");
             const auto rate=source_information_rate(p);
             if(rate>=budget.capacity_bps)
@@ -1175,7 +1255,7 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
                 p.code_rate=rate;
                 if(detail::uses_local_qam_tracking(p)!=detail::uses_local_qam_tracking(geometry))continue;
                 if(!consider(p)) {
-                    if(const auto narrow=narrow_generous_qam(p,margins))consider(*narrow);
+                    if(const auto narrow=narrow_generous_qam(p,margins,assumptions))consider(*narrow);
                 }
                 if(best_rate==tested_rate)return;
             }

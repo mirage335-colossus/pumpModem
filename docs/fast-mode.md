@@ -72,6 +72,28 @@ uses its second byte position for independently addressed ciphertext fill.
 Each differential DATA pair uses two successive cells of the same tone pair.
 Losing that tone pair therefore erases the associated positions without
 spreading the erasure through differential decoding to a neighboring pair.
+Short can make a second nonce observation with the nominal and inner
+adjacent bins of each tone. It uses this observation when the normal nonce
+decode misses and the declared Doppler and delay fit the tighter window.
+The check reserves 20% on the declared spread, allows for worst-case clock
+shift, and tests at most five phase positions within 4 ms. Two independent
+addressed folds must confirm each position. If confirmed phases decode to
+different valid nonces, the receiver retries acquisition. A verified nonce
+selects the keystream context for DATA and terminal detection.
+[HF Moderate capture comparison](validation.md#short-parallel-fsk-nonce-recovery).
+
+For a Short bank with at most 2 ms of declared delay and 7.2 Hz of
+Doppler after the selected margin, the DATA detector can sum two Hann
+observations 16 ms apart. Other Short banks that pass the narrower nonce
+detector's spread screen can use closer observations. Their spacing fits
+the delayed paths within the 64 ms cell and preserves the same lower
+bound on correlation between observations. The detector considers five
+phases within 4 ms of the current marker's timing. Middle cells calibrate the tone
+pairs, the first held fold selects a phase, and the final held fold
+verifies it. The ordinary observation handles a failed phase check. The
+coarse timing servo and terminal detector use the original marker timing.
+[EME Focused and Aurora Best DATA checks](validation.md#short-parallel-fsk-nonce-recovery).
+
 Both geometries use the fixed native interval codec. A verified terminal
 ends either reception immediately. After
 a missed marker, the receiver continues observing its fixed cadence and
