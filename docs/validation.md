@@ -2637,6 +2637,67 @@ missing-terminal room capture. Compact loopback receipts in
 `local-evidence/fast-completion-policy/` record the capture hash and measured
 result for this comparison.
 
+## Fast Short no-spread acoustic loopback
+
+The Short Auto 22 dB preset with **None** selected for Doppler/delay was
+tested over the physical speaker and microphone at 48 kHz. The room
+trials used system-default audio, Left mono, 100% app gain, a crystal
+baseband oscillator, IC-7100 shift oscillator at zero RF shift, and no
+synthetic spread, selective AM or AWGN. The old 4,096-point 500–14,000 Hz
+preset missed the nonce on three of four native probe captures. In the
+fourth, the opening and terminal verified but both LDPC frames failed.
+The native FLTK button reproduced the source failure. Correct-epoch
+replay preserved the probe failures, and the matched flat simulation
+delivered exact `fox`. Capture had no clipping or discontinuity, with
+1,200 samples peak backlog. This isolated the observed failures from
+epoch search and audio queue loss.
+
+The Welch reference-band SNR estimate was 23.5–24.1 dB on the four
+recordings, using quiet pre-playback and active preamble windows with a
+500–18,000 Hz noise reference. Received density above 4 kHz was about
+14–21 dB below the lower band. On the acquired recording the upper-tone
+equalized residual was much larger than that of the low tones. More
+uniform inverse regularization, a measured per-tone response, and a
+pure time-advance receiver failed to recover the four matched recordings.
+Fitting five or seven known training tiles recovered the DATA failure,
+but all three nonce failures persisted. Linear overlap equalization has
+to suppress interference between tiles as well as recover weak tones.
+[Prefix-free OFDM interference model](https://arxiv.org/abs/1908.08900).
+
+| FFT and upper band edge | Exact live native probe outcomes | Steady public payload estimate |
+| --- | --- | ---: |
+| 4,096 and 14 kHz | 0/4 | 3.84 kbit/s |
+| 4,096 and 8 kHz | 0/1 | 1.75 kbit/s |
+| 8,192 and 14 kHz | 0/1 | 3.20 kbit/s |
+| 8,192 and 4.5 kHz | 1/1 | 0.87 kbit/s |
+| 4,096 and 6.6 kHz | 4/4, including private text | 1.48 kbit/s |
+| 8,192 and 8 kHz | 4/4, including private text and 75% gain | 1.92 kbit/s |
+
+The selected preset uses the last row. Moving the upper edge to 8 kHz
+removes the weakest upper tones, while the longer block increases the
+stationary impulse fit's usable samples from 8,192 to 20,480 with the
+same 4,096-sample receive memory. The narrowest successful candidate had
+lower steady payload rate and longer short-message latency. At the new
+default, public and private live probe transfers of 3 or 65 bytes took
+5.400–5.425 seconds of capture. The rebuilt native FLTK **Run loopback
+test** button published two exact `fox` results in 5.556 and 5.533 seconds
+of elapsed time. Both appeared in Signals, copied the exact text and
+resumed live monitoring. All eight LDPC frames verified. The subcarrier
+spacing is 5.859375 Hz at the
+48 kHz reference rate. This preset applies without a spread declaration.
+Results reflect the tested room and route, with no success probability
+inferred from the trial count.
+
+All ten focused CTests passed, including the live GUI fixture, shared GUI
+loopback, complete OFDM presence suite, and the new Short 22 dB modeled
+room regression with signed echoes and a +73 ppm clock offset.
+
+The compact receipts in `local-evidence/fast-short-none/` retain capture
+hashes, trial configurations and exact-source outcomes for the current
+Short Auto qualification. Replace the receipts when a later physical
+qualification supersedes these measurements. The raw audio and trial
+executables were removed after the matched replays and comparisons.
+
 ## Fast transmitted preamble and spectrum
 
 At HF Common, the Short profile's native preamble energy more than 250 Hz

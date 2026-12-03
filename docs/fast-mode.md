@@ -689,19 +689,20 @@ test-channel or link-budget settings disable Simulation and explicit loopback;
 they do not insert effects into ordinary Live PCM. Diagnostics report the
 required frequency range, available sampled band, and oscillator/channel
 allowances.
-It reuses native spread and selective-AM kernels without using the Robust
-receiver. A loopback pass requires physical absence, integrity verification and
-exact reception of the selected text bytes or file bytes and filename. An audio/time limit, capture gap or
+It reuses the native spread and selective-AM kernels. A loopback pass requires
+a verified terminal or observed lock-loss deadline, integrity verification,
+and exact reception of the selected text bytes or file bytes and filename. An audio/time limit, capture gap or
 early receiver end is incomplete. A cable test exercises that local audio path
 with synthetic propagation effects; it does not establish RF propagation or
 transceiver qualification. See the [current measured outcomes and limits](fast-radio-capacity.md#propagation-and-differential-carrier-qualification).
 
-The opt-in native FLTK check `build/dev/test_fltk_adapter --fast-live-loopback`
-requires the connected physical cable and an available display. It exercises
-the actual button, received Signals, copy, encrypted text, attachment saving,
-and live plots across tab changes. It is not part of unattended CTest. The
-`gui_fast_loopback` regression exercises the shared Application with mocked
-audio hardware and the production modem; it is not physical-cable evidence.
+The opt-in native FLTK checks require the selected physical audio path and an
+available display. The `--fast-live-loopback acoustic-short-auto 100` scenario
+uses the actual button with speakers and microphone, checks exact received
+text from Signals, and checks monitoring after each of two consecutive tests.
+Other `--fast-live-loopback` scenarios exercise the cable or an explicit SNR
+choice. The unattended `gui_fast_loopback` regression uses simulated audio
+devices with the production modem.
 
 The bounded native probe runs the ordered editable manual cases, including
 encryption, exact attachment comparison and scored physical completion:

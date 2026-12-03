@@ -75,8 +75,9 @@ keystream addressing follow the same rules described above.
 ## Timing selected by declared spread
 
 The measured-room Auto profiles use 4-QAM and a nominal 4,096-sample receive
-memory. At 48 kHz, the short profile uses 4,096-sample blocks and 11.71875 Hz
-spacing. The bulk profile uses 32,768-sample blocks and 1.46484 Hz spacing.
+memory. At 48 kHz with no declared spread, the short profile uses 8,192-sample
+blocks, 5.859375 Hz spacing and the 500–8,000 Hz band. The bulk profile uses
+32,768-sample blocks and 1.46484 Hz spacing. [Short room loopback](validation.md#fast-short-no-spread-acoustic-loopback).
 A declared Doppler width after margin must be smaller than the spacing, and
 the existing QAM geometry screen additionally requires at least five symbols/s
 per hertz of effective Doppler width. Symbol duration must also be at least

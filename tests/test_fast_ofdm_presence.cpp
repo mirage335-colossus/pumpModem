@@ -13,6 +13,7 @@
 #include <functional>
 #include <iostream>
 #include <numbers>
+#include <numeric>
 #include <random>
 #include <span>
 #include <stdexcept>
@@ -691,6 +692,85 @@ void stationary_room_file() {
         "prefix-free OFDM did not recover the authenticated file with 40 ms stationary spread");
 }
 
+void colored_short_room_text() {
+    // None declares no injected spread, while a real acoustic room still
+    // adds echoes and speaker/microphone response. Model those effects on PCM.
+    constexpr double expected_snr=22.;
+    const ChannelAssumptions assumptions{.baseband_ppm=100.};
+    const auto p=resolve_snr_preset(Channel::acoustic_short,expected_snr,assumptions).profile;
+    require(p.acoustic_ofdm&&p.constellation==4,"Short room check lost the Auto OFDM profile");
+    const datapump::Bytes original{'f','o','x'};
+    const auto key=fast_test::key(datapump::Bytes(32,0x42));
+    const WaveformSettings waveform{key,193375,{},detail::WireNonce{36,21,9,45}};
+    std::mt19937 random(947315);
+    auto encoder=testing::deterministic_encoder(p,key,byte_source(original),947315);
+    Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);},{},waveform);
+    std::array<float,4096> chunk{};
+    std::vector<float> pcm;
+    while(const auto count=tx.read(chunk))pcm.insert(pcm.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(count));
+
+    // A causal low shelf approximates the broad upper-band loss measured
+    // on the room route. Its 0.18 high-frequency gain gives about 15 dB loss.
+    constexpr int filter_radius=48;
+    constexpr double high_band_gain=.18;
+    std::array<double,2*filter_radius+1> response{};
+    const auto cutoff=2.*4000./p.sample_rate;
+    for(int lag=-filter_radius;lag<=filter_radius;++lag) {
+        const auto argument=std::numbers::pi*lag;
+        const auto lowpass=lag?std::sin(cutoff*argument)/argument:cutoff;
+        response[lag+filter_radius]=lowpass*(.5+.5*std::cos(argument/filter_radius));
+    }
+    const auto dc_gain=std::accumulate(response.begin(),response.end(),0.);
+    for(auto& tap:response)tap*=(1.-high_band_gain)/dc_gain;
+    response[filter_radius]+=high_band_gain;
+    std::vector<double> filtered(pcm.size()+response.size()-1);
+    for(std::size_t i=0;i<pcm.size();++i)
+        for(std::size_t j=0;j<response.size();++j)filtered[i+j]+=pcm[i]*response[j];
+
+    const auto sample=[&](double coordinate) {
+        if(coordinate<0||coordinate>=static_cast<double>(filtered.size()-1))return 0.;
+        const auto i=static_cast<std::size_t>(coordinate);
+        return filtered[i]+(coordinate-i)*(filtered[i+1]-filtered[i]);
+    };
+    constexpr double first_arrival=4518.625,period=1.000073;
+    constexpr double reflection_delay=1152.5;
+    const auto end=static_cast<std::size_t>(std::ceil((filtered.size()+reflection_delay)*period+first_arrival));
+    std::vector<double> room(end+p.sample_rate/2);
+    for(std::size_t at=0;at<end;++at) {
+        const auto t=(at-first_arrival)/period;
+        room[at]=sample(t)-.55*sample(t-reflection_delay)+.22*sample(t-384.);
+    }
+    // Keep 22 dB in the original 17.5 kHz reference band after propagation.
+    // Capture starts before the first arrival and ends after the filter halo.
+    const auto power=std::inner_product(room.begin(),room.begin()+static_cast<std::ptrdiff_t>(end),
+        room.begin(),0.)/(end-first_arrival);
+    const auto bandwidth=expected_snr_reference_band(p.channel).bandwidth_hz();
+    const auto sigma=std::sqrt(power*p.sample_rate/(2*bandwidth*std::pow(10.,expected_snr/10)));
+    std::normal_distribution<double> noise(0.,sigma);
+    StreamDecoder decoder(p,key);
+    Receiver rx(p,[&](std::span<const float> bits,bool)->std::optional<ValidatedCapacityCycle>{
+        decoder.push_interval(bits);
+        return {};
+    },{},{},{},assumptions,{},ReceiverInputModel::unknown,{key,waveform.epoch});
+    const auto terminal_start=static_cast<std::size_t>((pcm.size()-p.ofdm_fft_size)*period+first_arrival);
+    for(std::size_t at=0;at<room.size()&&!rx.progress().physical_complete;) {
+        const auto count=std::min(chunk.size(),room.size()-at);
+        for(std::size_t i=0;i<count;++i)chunk[i]=static_cast<float>(room[at+i]+noise(random));
+        rx.push(std::span<const float>(chunk).first(count));
+        at+=count;
+        if(at<terminal_start)
+            require(!rx.progress().physical_complete&&!decoder.result(),"Colored room channel generated false completion");
+    }
+    const auto completion=rx.physical_completion_input_tick();
+    require(rx.progress().acquired,"Short Auto did not acquire through the colored room channel");
+    require(rx.progress().physical_complete&&completion&&*completion>=terminal_start&&*completion<=room.size(),
+        "Short Auto did not verify the terminal promptly through the colored room channel");
+    decoder.finish(rx.progress().physical_complete);
+    const auto result=decoder.result();
+    require(result&&decoder.snapshot().authenticated&&std::ranges::equal(original,result->bytes()),
+        "Short Auto did not recover exact authenticated text through the colored room channel");
+}
+
 void acoustic_terminal_echo_contract() {
     auto p=profile(Channel::acoustic_short);
     p.constellation=4;
@@ -958,6 +1038,7 @@ int main(int argc,char** argv) {try {
     run("uncoupled_noise_does_not_enlarge_quiet_limits",uncoupled_noise_does_not_enlarge_quiet_limits);
     run("valid_continuation_after_missing_marker",valid_continuation_after_missing_marker);
     run("stationary_room_file",stationary_room_file);
+    run("colored_short_room_text",colored_short_room_text);
     run("declared_stationary_short",[]{spread_message(short_stationary,417,63);});
     run("declared_stationary_bulk",[]{spread_message(bulk_stationary,82763,8192);});
     run("declared_moving_short",[]{spread_message(slow_moving,1781,63);spread_message(faster_moving,82763,63);});

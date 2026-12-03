@@ -208,8 +208,8 @@ int main() {try {
     require(short_room_snr==22.,"short profile lost its room SNR");
     const auto short_room=resolve_snr_preset(Channel::acoustic_short,short_room_snr).profile;
     require(short_room.acoustic_ofdm&&short_room.constellation==4&&short_room.code_rate==CodeRate::half&&
-        short_room.ldpc_frame_bits==1944&&short_room.interleave_depth==2&&short_room.ofdm_fft_size==4096&&
-        short_room.ofdm_receiver_memory_samples==4096&&short_room.ofdm_high_hz==14000.,
+        short_room.ldpc_frame_bits==1944&&short_room.interleave_depth==2&&short_room.ofdm_fft_size==8192&&
+        short_room.ofdm_receiver_memory_samples==4096&&short_room.ofdm_low_hz==500.&&short_room.ofdm_high_hz==8000.,
         "short profile did not retain the room geometry");
     require(estimate_transmission(short_room,true,116).seconds<13.&&
         estimate_transmission(short_room,false,116,true).seconds<13.,

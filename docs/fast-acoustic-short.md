@@ -1,12 +1,15 @@
 # Fast acoustic short transfers
 
 Select **Speakers / mic · short** for short messages over speakers and a
-microphone. The initial GUI uses 22 dB Expected SNR, stereo output and 50%
-TX volume. Its OFDM preset uses 4-QAM, half-rate 1,944-bit LDPC at depth two,
-FFT 4096, an 85.33 ms receive equalizer span, and a 500–14,000 Hz band. Its
-estimated airtime for a 63-byte example with 116 encoded bytes is 10.42 seconds with
-either a private MAC or an AMATEUR signature. The same preset can be selected
-with `--profile acoustic-short --expected-snr 22`.
+microphone. The initial GUI uses 22 dB Expected SNR, Left mono and 100%
+TX volume. With **Doppler / delay** set to **None**, Auto uses 4-QAM OFDM,
+half-rate 1,944-bit LDPC at depth two, FFT 8192, an 85.33 ms receive equalizer
+span, and a 500–8,000 Hz band. The airtime estimate for a 63-byte example
+with 116 encoded bytes is 11.53 seconds with either a private MAC or an
+AMATEUR signature. A verified terminal allows the receiver to publish
+before the transmitted drain ends. Select the same preset with
+`--profile acoustic-short --expected-snr 22`.
+[Physical Short loopback results](validation.md#fast-short-no-spread-acoustic-loopback).
 
 The clean −6 dB single-carrier choice uses 4-QAM, rate-2/3 QC LDPC,
 interleave depth one and 918.030 baud. The first-source format puts the salt and the first source area

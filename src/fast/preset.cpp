@@ -586,16 +586,17 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     if(c==Channel::acoustic_short) {
         if(!force_single_carrier&&expected>=short_room_snr_db&&
            assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
-            // Receiver memory covers the room response. Small coding frames
-            // keep authenticated short messages within the airtime target.
+            // The acoustic route has less usable high-frequency energy than
+            // the flat-noise reference suggests. Longer blocks give the
+            // stationary equalizer more training samples for the same memory.
             result.profile.constellation=4;
             result.profile.code_rate=CodeRate::half;
             result.profile.interleave_depth=2;
             result.profile.ldpc_frame_bits=1944;
-            result.profile.ofdm_fft_size=4096;
+            result.profile.ofdm_fft_size=8192;
             result.profile.ofdm_receiver_memory_samples=4096;
-            result.profile.ofdm_high_hz=14000.;
-            result.note+=" The room preset uses 4-QAM OFDM with receive-side echo equalization.";
+            result.profile.ofdm_high_hz=8000.;
+            result.note+=" The Short room preset uses 4-QAM OFDM below 8 kHz with receive-side echo equalization.";
         } else {
             result.profile=short_acoustic_preset(std::min(expected,nominal),force_single_carrier);
         }

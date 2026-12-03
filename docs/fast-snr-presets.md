@@ -72,8 +72,9 @@ physical SNR value.
 | IC-7100 FM | 20 dB | 20 to −20 dB | 2,400 Hz |
 
 At the measured acoustic room settings, Auto uses 4-QAM OFDM and small
-half-rate LDPC blocks for short messages. It uses 4-QAM OFDM, rate 2/3 and
-depth four for bulk. Every active block occupies one FFT interval. The
+half-rate LDPC blocks for short messages. Short Auto with no declared spread
+uses an 8,192-sample FFT and a 500–8,000 Hz band. Bulk uses 4-QAM OFDM,
+rate 2/3 and depth four. Every active block occupies one FFT interval. The
 4,096-sample equalizer memory is a local receiver setting. The optional
 bulk **Room echo 0Hz 20ms** declaration selects up to 40 ms of stationary
 delay after margin when the clock and phase assumptions fit. It retains the

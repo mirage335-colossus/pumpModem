@@ -2041,6 +2041,7 @@ void clipboard() {
 // exercises native callbacks, the shared Application and the real audio route.
 void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_view gain="30") {
     using F=ui::Field;using C=ui::Command;
+    const bool auto_acoustic_scenario=scenario=="acoustic-short-auto";
     const auto temporary=std::filesystem::temp_directory_path()/
         ("datapump-fast-browser-"+std::to_string(Clock::now().time_since_epoch().count()));
     std::filesystem::create_directory(temporary);
@@ -2060,7 +2061,10 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     const auto& waterfall=*std::find_if(controls.begin(),controls.end(),[](const auto& c){return c.bitmap==ui::Bitmap::fast_waterfall;});
     const auto& signals=*std::find_if(controls.begin(),controls.end(),[](const auto& c){return c.field==F::fast_history;});
     const auto monitor=[&](const char* stage) {
-        wait([&]{return application.bitmap(waterfall).title=="Live RX waterfall";},std::chrono::seconds(8),"Capture did not become live");
+        wait([&]{
+            return application.bitmap(waterfall).title=="Live RX waterfall"&&
+                (!auto_acoustic_scenario||application.field(F::fast_status).text.find("Listening for Fast modem training")!=std::string::npos);
+        },std::chrono::seconds(8),"Capture did not become live");
         const auto revision=application.bitmap(waterfall).revision;
         const auto until=Clock::now()+std::chrono::milliseconds(700);
         while(Clock::now()<until)Fl::wait(.01);
@@ -2071,19 +2075,19 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         scenario=="wire-hf-best-shift";
     const auto weak_acoustic_scenario=scenario=="acoustic-short-minus10"||
         scenario=="acoustic-short-minus13";
-    const auto scenario_gain=weak_acoustic_scenario?std::string_view("100"):gain;
+    const auto scenario_gain=(auto_acoustic_scenario||weak_acoustic_scenario)?std::string_view("100"):gain;
     const auto shifted_scenario=scenario=="wire-hf-best-shift";
     const std::string_view expected_profile=wire_scenario?"wire":"acoustic-short";
-    const std::string_view expected_snr=wire_scenario?"25":
+    const std::string_view expected_snr=wire_scenario?"25":auto_acoustic_scenario?"22":
         scenario=="acoustic-short-minus10"?"-10":
         scenario=="acoustic-short-minus13"?"-13":"-6";
     const std::string_view expected_baseband=wire_scenario&&!shifted_scenario?"off":"crystal";
-    const std::string_view expected_shift_oscillator=shifted_scenario?"ic-7100":"off";
+    const std::string_view expected_shift_oscillator=(shifted_scenario||auto_acoustic_scenario)?"ic-7100":"off";
     const std::string_view expected_shift_hz=shifted_scenario?"30000000":"0";
     const std::string_view expected_spread=wire_scenario?
         (scenario=="wire-clean"?"none":"hf-best"):"none";
     const std::string_view expected_selective="off";
-    require(scenario=="acoustic-short"||weak_acoustic_scenario||scenario=="wire-clean"||
+    require(scenario=="acoustic-short"||auto_acoustic_scenario||weak_acoustic_scenario||scenario=="wire-clean"||
             scenario=="wire-hf-best"||scenario=="wire-hf-best-shift",
             "Unknown physical Fast loopback scenario");
     require(gain=="10"||gain=="30"||gain=="50"||gain=="75"||gain=="100",
@@ -2106,14 +2110,36 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
             application.edit(F::fast_sim_shift_hz,"30000000");
         }
     } else {
-        // Retain the acoustic crystal clock without a separate RF shift.
         application.select(F::fast_profile,"acoustic-short");
         application.select(F::fast_expected_snr,std::string(expected_snr));
         application.select(F::fast_sim_baseband_oscillator,"crystal");
-        application.select(F::fast_sim_shift_oscillator,"off");
+        application.select(F::fast_sim_shift_oscillator,std::string(expected_shift_oscillator));
         application.edit(F::fast_sim_shift_hz,"0");
         application.select(F::fast_sim_spread,"none");
         application.select(F::fast_sim_selective,"off");
+    }
+    if(auto_acoustic_scenario) {
+        application.toggle(F::developer_mode,true);
+        application.select(F::fast_source,"text");
+        application.select(F::fast_encryption,"amateur_zeros");
+        application.select(F::fast_mono,"left");
+        application.select(F::fast_device,"default");
+        application.edit(F::fast_sim_margin,"1");
+        const auto& snr=application.field(F::fast_expected_snr);
+        const auto selected=std::ranges::find(snr.options,snr.selected,&ui::Option::id);
+        require(selected!=snr.options.end()&&selected->enabled&&selected->label.starts_with("Auto: 22 dB SNR"),
+            "Short acoustic Expected SNR did not resolve to Auto 22 dB");
+        require(application.field(F::developer_mode).checked&&!application.field(F::shellcode_mode).checked&&
+                application.field(F::fast_encryption).selected=="amateur_zeros"&&
+                application.field(F::fast_mono).selected=="left"&&
+                application.field(F::fast_device).selected=="default"&&
+                application.field(F::fast_sim_margin).text=="1"&&
+                application.field(F::fast_symbol_rate).selected=="auto"&&
+                application.field(F::fast_ofdm).selected=="auto"&&
+                !application.field(F::fast_exclusive).checked,
+            "Short acoustic scenario did not retain its automatic waveform and public left-mono settings");
+        std::cout<<"short_auto_snr="<<selected->label<<" device=default routing=left security=amateur_zeros margin=1\n"
+                 <<"short_auto_profile="<<application.field(F::fast_detail).text<<'\n';
     }
     application.edit(F::fast_text,"fox");
     const auto& selected_profile=application.field(F::fast_profile).selected;
@@ -2158,7 +2184,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         wait([&]{find_visible(*window);return button!=nullptr;},std::chrono::seconds(8),"Native loopback button is unavailable");
         const auto began=Clock::now();button->do_callback();
         std::size_t ticks=0;auto revision=application.bitmap(waterfall).revision;
-        unsigned changes=0;bool saw_active=false;std::string active_snr;
+        unsigned changes=0;bool saw_active=false;std::string active_snr,active_correction;
         wait([&]{
             const auto next=application.bitmap(waterfall).revision;if(next!=revision){++changes;revision=next;}
             if(++ticks%100==0)application.select_page(application.page()==ui::Page::console?ui::Page::fast_simulation:ui::Page::console);
@@ -2168,15 +2194,17 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                 const auto& current_snr=application.field(F::fast_snr).text;
                 if(current_snr.find("Last loopback signal SNR")!=std::string::npos)
                     active_snr=current_snr;
+                if(application.enabled(C::fast_cancel))active_correction=application.field(F::fast_correction).text;
             }
             const auto& test_status=application.field(F::fast_sim_status).text;
-            if(saw_active&&test_status.find("Cable test incomplete")!=std::string::npos) {
-                std::cerr<<"failed_fast_correction="<<application.field(F::fast_correction).text<<'\n'
+            if(saw_active&&test_status.find("Loopback test incomplete")!=std::string::npos) {
+                std::cerr<<"failed_fast_correction="<<active_correction<<'\n'
+                         <<"failed_fast_snr="<<(active_snr.empty()?"unavailable":active_snr)<<'\n'
                          <<"failed_fast_detail="<<application.field(F::fast_detail).text<<'\n';
                 throw std::runtime_error("Active physical loopback terminated: "+test_status);
             }
             return rows.size()==expected_records&&rows.back().cells.front().text.find("LOOPBACK TEST")!=std::string::npos;
-        },std::chrono::seconds(weak_acoustic_scenario?75:115),
+        },std::chrono::seconds(auto_acoustic_scenario?40:weak_acoustic_scenario?75:115),
             "Physical loopback did not deliver a Signals row");
         const auto row=application.field(F::fast_history).records.back();
         application.select_page(ui::Page::console);Fl::wait(.15);
@@ -2210,11 +2238,12 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                  <<" waterfall_changes="<<changes<<'\n';
         if(!wire_scenario) {
             std::cout<<"active_fast_snr="<<(active_snr.empty()?"unavailable":active_snr)<<'\n'
+                     <<"active_fast_correction="<<active_correction<<'\n'
                      <<"fast_sim_status_after="<<application.field(F::fast_sim_status).text<<'\n';
         }
         monitor("after");
         application.select_page(ui::Page::fast_simulation);monitor("other-tab");
-        require(application.field(F::fast_sim_status).text.find("Cable test passed")!=std::string::npos,"Monitoring erased the last test result");
+        require(application.field(F::fast_sim_status).text.find("Loopback test passed")!=std::string::npos,"Monitoring erased the last test result");
         require(application.field(F::fast_history).records.size()==expected_records,"Monitoring duplicated received history");
         application.select_page(ui::Page::console);
         wait([&]{auto* label=find_label(*window,row.cells.front().text);return label&&label->visible_r();},
@@ -2246,17 +2275,30 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         wait([&]{
             const auto& status=application.field(F::fast_sim_status).text;
             return !application.enabled(C::fast_cancel)&&application.enabled(C::fast_transmit)&&
-                status.find("Cable test cancelled")!=std::string::npos;
+                status.find("Loopback test cancelled")!=std::string::npos;
         },std::chrono::seconds(15),"Cancelled loopback did not finish and release the transmit controls");
         require(application.field(F::fast_history).records.empty()&&application.field(F::fast_files).records.empty(),
             "Cancelled loopback published an incomplete message or file");
         const auto& cancel_status=application.field(F::fast_sim_status).text;
-        require(cancel_status.find("Cable test cancelled")!=std::string::npos,
+        require(cancel_status.find("Loopback test cancelled")!=std::string::npos,
             "Cancelled loopback did not retain a cancellation result");
         std::cout<<"cancelled wire-clean loopback; restarting capture\n";
         monitor("after-cancel");
     }
     run(false,1);
+    if(auto_acoustic_scenario) {
+        const auto first_id=application.field(F::fast_history).records.front().id;
+        run(false,2);
+        const auto& rows=application.field(F::fast_history).records;
+        require(rows.front().id==first_id&&rows.back().id!=first_id&&
+                std::ranges::all_of(rows,[](const auto& row) {
+                    return row.cells.front().text.starts_with("LOOPBACK TEST · checksum verified, unauthenticated");
+                }),"Short acoustic loopbacks did not publish two distinct public results");
+        application.close();wait([&]{return application.finished();},std::chrono::seconds(8),
+            "Native Fast did not release audio on close");
+        std::cout<<"Native Fast Short Auto loopback checks passed\n";
+        return;
+    }
     if(weak_acoustic_scenario) {
         application.close();wait([&]{return application.finished();},std::chrono::seconds(8),
             "Native Fast did not release audio on close");
