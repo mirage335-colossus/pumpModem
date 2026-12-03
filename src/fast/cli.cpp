@@ -48,7 +48,7 @@ Matching local settings (no negotiation or received lengths):
                                     2-125spacing_15.625rate-FSK (acoustic profiles, 48 kHz)
                                     2-125spacing_15.625rate-32bank-FSK (acoustic profiles, 48 kHz)
                                     Single-group acoustic FSK uses a 4000 Hz nominal carrier
-                                    Parallel mode uses 7250 Hz. Both 125 Hz modes require 22 dB Expected SNR in 17.5 kHz
+                                    Parallel mode uses 7250 Hz. The default reference for either 125 Hz mode is 22 dB in 17.5 kHz
                                     Conflicts with --qam; Expected SNR, if supplied, must support it
   --code-rate 1/2|2/3|3/4|7/9|8/9|9/10   LDPC rates; short acoustic permits a subset
   --interleave 1..16                 Defaults: cable/radio 4, acoustic 8, acoustic-short 1
@@ -150,7 +150,8 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
         const auto mode=parse_fsk_mode(a.get("fsk-mode"));
         apply_fsk_mode(s.profile,mode.id);
         if(fsk::parallel::uses_bank(s.profile)&&!s.expected_snr_db)
-            s.expected_snr_db=fsk::parallel::minimum_snr_db;
+            s.expected_snr_db=channel==Channel::acoustic_short?default_expected_snr(channel):
+                fsk::parallel::bulk_minimum_snr_db;
     }
     else if(s.expected_snr_db)s.profile=resolve_snr_preset(channel,*s.expected_snr_db,declaration).profile;
     if(a.has("ofdm-fft")&&!a.has("fsk-mode")&&s.expected_snr_db&&!s.profile.acoustic_ofdm) {

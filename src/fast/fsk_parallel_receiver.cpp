@@ -24,7 +24,6 @@ using Labels = std::array<unsigned, group_count>;
 using Scores = std::array<float, group_count>;
 using NoiseBins = std::array<double, group_count * center_bin_step>;
 static_assert(observation_samples == Transform::size);
-constexpr unsigned bins_per_side = center_bin_step / 2;
 constexpr unsigned first_bin = center_bin(0) - bins_per_side;
 constexpr unsigned minimum_reference_windows = 4, reference_windows = 8;
 constexpr auto coarse_step = audio_rate * 4 / 1000;
@@ -42,7 +41,6 @@ constexpr unsigned single_background_windows = 2*single_marker_cells;
 constexpr unsigned tone_hold_phases = cell_samples/quiet_stride;
 static_assert(cell_samples%quiet_stride==0);
 constexpr unsigned terminal_fold_cells = 8;
-constexpr unsigned marker_error_divisor = 16;
 constexpr unsigned adaptive_marker_errors = 29;
 constexpr auto samples_per_ms = audio_rate / 1000;
 constexpr auto wide_window_offset = 8*samples_per_ms;
@@ -525,7 +523,6 @@ struct Receiver::Impl {
         // Allow a bounded label error fraction as well as one wholly
         // missed fit cell. For independent wrong labels this accepts
         // 14/224 with probability <2^-151 per retained observation set.
-        constexpr auto allowed_errors = (fit_cells.size()-1)*group_count/marker_error_divisor;
         const auto match = [&](std::uint64_t tick) {
             unsigned total = 0, worst = 0;
             for(unsigned k = 0; k < fit_cells.size(); ++k) {
@@ -534,9 +531,9 @@ struct Receiver::Impl {
                 worst = std::max(worst, bad);
                 // A missing opening observation may erase one cell. It
                 // cannot authorize either of the independent held folds.
-                if(total - worst > allowed_errors)return false;
+                if(total - worst > opening_allowed_errors)return false;
             }
-            return total - worst <= allowed_errors;
+            return total - worst <= opening_allowed_errors;
         };
         const auto coarse = scan(first,last,coarse_step,match);
         if(!coarse)return {};

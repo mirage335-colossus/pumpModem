@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iomanip>
 #include <numbers>
 #include <FL/Fl_Image_Surface.H>
 #include <FL/Fl_Tooltip.H>
@@ -2100,20 +2101,75 @@ void clipboard() {
 #endif
 }
 }
+void inspect_short_worst_expected(Application& application,std::string_view spread_id) {
+    using F=ui::Field;using C=ui::Command;
+    struct ExpectedRow {const char* id;double snr;unsigned extra_loss;};
+    constexpr std::array rows{
+        ExpectedRow{"manual",0.,0},ExpectedRow{"22",22.,0},ExpectedRow{"generous-baseline",22.,0},
+        ExpectedRow{"generous:20",20.,0},ExpectedRow{"generous:10",10.,20},ExpectedRow{"generous:0",0.,40},
+        ExpectedRow{"generous:-10",-10.,40},ExpectedRow{"generous:-20",-20.,40},ExpectedRow{"generous:-30",-30.,40}};
+    const auto& expected=application.field(F::fast_expected_snr);
+    require(expected.options.size()==rows.size(),"Short worst-spread Expected menu has an unexpected number of entries");
+    const auto spread=tuning::parse_fast_spread_preset(spread_id);
+    const auto baseband=tuning::parse_oscillator_preset(application.field(F::fast_sim_baseband_oscillator).selected);
+    const auto shift=tuning::parse_oscillator_preset(application.field(F::fast_sim_shift_oscillator).selected);
+    fast::SimulationSettings effects;
+    effects.baseband_ppm=baseband.clock_error_ppm;
+    effects.baseband_phase_rad_sqrt_s=baseband.phase_noise_degrees_per_sqrt_second*std::numbers::pi/180.;
+    effects.shift_ppm=shift.clock_error_ppm;
+    effects.shift_phase_rad_sqrt_s=shift.phase_noise_degrees_per_sqrt_second*std::numbers::pi/180.;
+    effects.delay_ms=spread.delay_ms;effects.doppler_hz=spread.doppler_hz;
+    const auto assumptions=fast::channel_assumptions(effects);
+    auto tested=fast::resolve_snr_preset(fast::Channel::acoustic_short,22.,assumptions);
+    tested.profile.extended_training=fast::requires_extended_training(assumptions);
+    for(std::size_t i=0;i<rows.size();++i) {
+        application.select(F::fast_expected_snr,"22");
+        const auto& row=rows[i];
+        const auto option=expected.options[i];
+        require(option.id==row.id,"Unexpected Short worst-spread Expected entry or order");
+        application.select(F::fast_expected_snr,row.id);
+        const bool admitted=expected.selected==row.id&&application.enabled(C::fast_transmit);
+        std::cout<<"expected_matrix spread="<<spread_id<<" id="<<row.id<<" label="<<std::quoted(option.label)
+                 <<" admitted="<<admitted<<" selected="<<expected.selected;
+        if(admitted) {
+            const std::string_view detail=application.field(F::fast_detail).text;
+            std::cout<<" waveform="<<std::quoted(detail.substr(0,detail.find('\n')))
+                     <<" estimate="<<std::quoted(application.field(F::fast_diagnostics).text)<<'\n';
+            require(option.enabled,"A disabled Short Expected option was admitted");
+            if(std::string_view(row.id)=="manual")
+                require(detail.find("Expected SNR unspecified")!=std::string_view::npos,
+                    "Manual did not clear the Tested SNR assumption");
+        } else {
+            require(!option.enabled&&expected.selected=="22","An enabled Short Expected option was not admitted");
+            std::string reason;
+            try {(void)fast::resolve_generous_snr_preset(tested,row.snr,row.extra_loss,assumptions);}
+            catch(const Error& error) {reason=error.what();}
+            std::cout<<" reason="<<std::quoted(reason)<<'\n';
+            require(!reason.empty(),"Production resolver disagrees with the disabled Expected entry");
+        }
+    }
+}
 // Explicit opt-in physical cable check. Never part of unattended CTest: this
 // exercises native callbacks, the shared Application and the real audio route.
-void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_view gain="30") {
+void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_view gain="30",
+                        std::string_view requested_expected={},bool inspect_expected=false) {
     using F=ui::Field;using C=ui::Command;
-    const bool worst_acoustic_scenario=scenario=="acoustic-short-worst";
-    const bool auto_acoustic_scenario=scenario=="acoustic-short-auto"||worst_acoustic_scenario;
+    const bool acoustic_worst=scenario=="acoustic-short-worst";
+    const bool aurora_worst=scenario=="acoustic-short-aurora-worst";
+    const bool worst_spread=acoustic_worst||aurora_worst;
+    const bool auto_acoustic_scenario=scenario=="acoustic-short-auto"||worst_spread;
+    require((requested_expected.empty()&&!inspect_expected)||worst_spread,
+        "An Expected matrix case requires a Short worst-spread scenario");
     const auto temporary=std::filesystem::temp_directory_path()/
         ("datapump-fast-browser-"+std::to_string(Clock::now().time_since_epoch().count()));
     std::filesystem::create_directory(temporary);
     struct Cleanup {std::filesystem::path path;~Cleanup(){std::error_code e;std::filesystem::remove_all(path,e);}} cleanup{temporary};
-    Launch launch;NativeApp app(launch);auto* window=application_window();
+    Launch launch;launch.simulation=inspect_expected;
+    NativeApp app(launch);auto* window=application_window();
     require(window,"Physical Fast check has no native window");
     auto& application=app.application;
     application.enable_service_completions(true);
+    if(inspect_expected)application.select(F::fast_mode,"fast");
     const auto wait=[&](auto predicate,std::chrono::seconds timeout,const char* failure) {
         const auto deadline=Clock::now()+timeout;
         while(!predicate()) {
@@ -2138,10 +2194,10 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     const bool wire_scenario=scenario=="wire-clean";
     const auto scenario_gain=auto_acoustic_scenario?std::string_view("100"):gain;
     const std::string_view expected_profile=wire_scenario?"wire":"acoustic-short";
-    const std::string_view expected_snr=wire_scenario?"36":"22";
+    const std::string_view expected_snr=requested_expected.empty()?(wire_scenario?"36":"22"):requested_expected;
     const std::string_view expected_baseband=wire_scenario?"off":"crystal";
     const std::string_view expected_shift_oscillator=auto_acoustic_scenario?"ic-7100":"off";
-    const std::string_view expected_spread=worst_acoustic_scenario?"acoustic-worst":"none";
+    const std::string_view expected_spread=acoustic_worst?"acoustic-worst":aurora_worst?"aurora-worst":"none";
     const std::string_view expected_selective="off";
     require(scenario=="acoustic-short"||auto_acoustic_scenario||wire_scenario,
             "Unknown physical Fast loopback scenario");
@@ -2162,6 +2218,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         application.select(F::fast_mono,"left");
         application.select(F::fast_device,"default");
         application.edit(F::fast_sim_margin,"1");
+        application.select(F::fast_expected_snr,"22");
         const auto& snr=application.field(F::fast_expected_snr);
         const auto selected=std::ranges::find(snr.options,snr.selected,&ui::Option::id);
         require(selected!=snr.options.end()&&selected->enabled&&selected->label=="Auto: Tested 22dB SNR 17.5kHz bw",
@@ -2175,7 +2232,10 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                 application.field(F::fast_ofdm).selected=="auto"&&
                 !application.field(F::fast_exclusive).checked,
             "Short acoustic scenario did not retain its automatic waveform and public left-mono settings");
-        std::cout<<"short_auto_snr="<<selected->label<<" device=default routing=left security=amateur_zeros margin=1\n"
+        if(!requested_expected.empty())application.select(F::fast_expected_snr,std::string(requested_expected));
+        const auto actual=std::ranges::find(snr.options,snr.selected,&ui::Option::id);
+        require(actual!=snr.options.end(),"Short acoustic Expected has no current entry");
+        std::cout<<"short_auto_snr="<<actual->label<<" device=default routing=left security=amateur_zeros margin=1\n"
                  <<"short_auto_profile="<<application.field(F::fast_detail).text<<'\n';
     }
     application.edit(F::fast_text,"fox");
@@ -2196,7 +2256,12 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     require(std::string_view(selected_shift)==expected_shift_oscillator,"Scenario shift oscillator selection did not take effect");
     require(std::string_view(selected_selective)==expected_selective,"Scenario selective-amplitude selection did not take effect");
     require(selected_shift_hz=="0","Scenario shift frequency selection did not take effect");
-    if(worst_acoustic_scenario) {
+    if(inspect_expected) {
+        inspect_short_worst_expected(application,expected_spread);
+        application.close();
+        return;
+    }
+    if(acoustic_worst&&expected_snr=="22") {
         require(application.field(F::fast_constellation).selected=="4"&&
                 application.field(F::fast_detail).text.find(" · OFDM · 4-QAM · ")!=std::string::npos,
             "Acoustic worst Short loopback must use automatic 4-QAM OFDM");
@@ -2243,10 +2308,10 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                 throw std::runtime_error("Active physical loopback terminated: "+test_status);
             }
             return rows.size()==expected_records&&rows.back().cells.front().text.find("LOOPBACK TEST")!=std::string::npos;
-        // The long-delay waveform takes about 48 seconds to play. Give the
-        // receiver time to observe its 90-second upper fallback if the end
-        // marker is faded.
-        },std::chrono::seconds(worst_acoustic_scenario?150:auto_acoustic_scenario?40:115),
+        // The single-pair Aurora schedule takes about eight minutes. Allow
+        // playback and the receiver fallback when the terminal is faded.
+        },std::chrono::seconds(aurora_worst&&expected_snr.starts_with("generous")?600:
+            worst_spread?180:auto_acoustic_scenario?40:115),
             "Physical loopback did not deliver a Signals row");
         const auto row=application.field(F::fast_history).records.back();
         application.select_page(ui::Page::console);Fl::wait(.15);
@@ -2329,7 +2394,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     }
     run(false,1);
     if(auto_acoustic_scenario) {
-        if(!worst_acoustic_scenario) {
+        if(!worst_spread) {
             const auto first_id=application.field(F::fast_history).records.front().id;
             run(false,2);
             require(application.field(F::fast_history).records.front().id==first_id&&
@@ -2535,10 +2600,17 @@ void fast_live_acoustic_peer() {
 }
 int main(int argc,char** argv) {
     try {
-        if(argc>=2&&argc<=4&&std::string_view(argv[1])=="--fast-live-loopback") {
+        if(argc==2&&std::string_view(argv[1])=="--fast-short-worst-expected") {
+            theme::apply_palette();
+            fast_live_loopback("acoustic-short-aurora-worst","100",{},true);
+            fast_live_loopback("acoustic-short-worst","100",{},true);
+            return 0;
+        }
+        if(argc>=2&&argc<=5&&std::string_view(argv[1])=="--fast-live-loopback") {
             theme::apply_palette();
             fast_live_loopback(argc>=3?std::string_view(argv[2]):std::string_view("acoustic-short"),
-                argc>=4?std::string_view(argv[3]):std::string_view("30"));return 0;
+                argc>=4?std::string_view(argv[3]):std::string_view("30"),
+                argc>=5?std::string_view(argv[4]):std::string_view{});return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--fast-live-acoustic-peer") {
             theme::apply_palette();fast_live_acoustic_peer();return 0;

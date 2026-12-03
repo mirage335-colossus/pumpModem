@@ -88,16 +88,19 @@ reproducing the other operating points and measurements below.
 
 ## Generous calculation
 
-Only **Tested** has empirical reception results. Their scope depends on the
-channel, actual waveform and test environment in the validation record.
-Every Generous choice uses the same theoretical calculation starting with the
-corresponding Tested waveform for the current channel, spread and OFDM policy.
+**Tested** records a favorable reference for the channel and its waveform. For
+Short that reference is 22 dB across 17.5 kHz. The Generous labels declare a
+channel SNR in the same band before applying the margins. Each waveform has
+its own receiver requirements. Every Generous choice uses the same calculation
+starting with the corresponding Tested waveform for the current channel,
+spread and OFDM policy.
 If **Force Disable** lacks a Tested waveform, Generous can use the Auto Tested
 reference for its rate bound and still select only a single-carrier waveform.
 If Tested fails a reception check, improve that waveform and then recalculate
 its Generous derivatives. When Tested works, change the shared automatic
-calculation to improve its extrapolations. The checks for Generous cover the
-budget and configuration logic. [Fast validation record](validation.md).
+calculation to improve its extrapolations. Added-noise and frequency-loss
+simulations check those extrapolations and constrain receiver admission.
+[Short worst-spread validation](validation.md#short-generous-admission-under-noise-and-frequency-loss).
 
 Both speaker/microphone profiles budget 7 dB of extra ambient noise (`6 + 1` dB)
 and a 19.6 dB signal-to-residual-error ratio (`20.6 − 1` dB). The 20.6 dB
@@ -121,7 +124,8 @@ noise-to-signal ratio is `n = (B/W) × 10^((m − s)/10) + e`. Here `s` is the
 displayed SNR, `m = 7` dB and `e = 10^(−19.6/10)` for acoustic channels,
 and both allowances are zero for direct connections. With `q` as the surviving
 bandwidth fraction, the occupied-band design SNR is `10 log10(qB/(Wn))` dB.
-Ordinary Short FSK uses the timing calculation below for receiver admission.
+Short FSK uses the timing or tone-contrast calculation below for receiver
+admission.
 The surviving-band Gaussian capacity screen uses `qB log2(1 + 1/n)` bits/s
 for every candidate. These expressions model flat ambient noise and equal
 power across the occupied band. [Parallel-channel
@@ -164,6 +168,14 @@ narrower band can exceed that allowance and disrupt timing or decoding. A
 choice stays disabled when the budget or receiver limits reject every candidate.
 [LDPC decoding under block fading, Boutros et al.](https://arxiv.org/abs/0710.1182) ·
 [Single-carrier equalization near spectral nulls, Cuypers and Moonen](https://doi.org/10.1186/s13638-016-0591-7).
+
+With Short **Acoustic worst 0.5Hz 35ms**, Baseline Generous and the 20 dB
+choice retain long-delay 4-QAM OFDM. Their modeled design SNRs are 12.74 dB
+and 11.17 dB across 17.5 kHz. The shared marker-energy, finite-code and
+capacity screens apply to this geometry. The 10 dB choice with 40% total
+frequency loss gives about 0.69 dB design SNR. Acquisition under the combined
+noise, notch and widened spread depended on the channel realization, and
+this choice remains disabled. [Long-delay qualification](validation.md#short-generous-admission-under-noise-and-frequency-loss).
 
 ### FSK fallback and timing limits
 
@@ -213,12 +225,30 @@ spacing. At 0 dB with the same spread, the timing design level drops to
 reception results in the validation record apply to their Tested
 waveforms and conditions.
 
-The 125 Hz binary pair uses a separate 22 dB design SNR floor in 17.5 kHz
-with either one group or 32. Its original occupied-band calculation caps
-the parallel bank at about 16.42 dB design SNR even as modeled ambient noise
-tends to zero. The occupied-band calculation for ordinary 4-FSK on the
-long **Speakers / microphone** profile similarly caps its timing design
-level at about 38.35 dB-Hz. Additional bandwidth loss lowers both bounds.
+The Short 125 Hz receiver compares five 31.25 Hz FFT bins on each side of
+each pair. With `G` equally powered groups, the nominal ratio of signal to
+noise in one pair's 312.5 Hz decision band is
+`C/N₀ − 10 log10(G × 312.5 Hz)` in dB. The Short admission floors are 12 dB
+for the single pair and 14 dB per pair for the 32-group bank, or approximately
+−5.48 and 11.57 dB respectively across the 17.5 kHz reference. The bank uses a
+stricter opening with hard decisions on all pairs. Seven absent pairs at the
+20% loss setting can exceed that opening's fixed error budget regardless of
+payload parity. The bank therefore stays unavailable for Short Generous at
+that loss. [Short Aurora holdouts](validation.md#short-generous-admission-under-noise-and-frequency-loss).
+
+With Short **Aurora worst 55Hz 11ms**, Baseline Generous and the 20 dB
+choice select one 125 Hz pair at 15.625 symbols/s. The two tones carry equal
+mean power. If `q` is the surviving fraction, the weaker tone may retain
+only `2q − 1` of its power when the entire loss falls on that tone. The
+receiver budget uses this lower fraction. A 20% average loss leaves at
+least 60% of each tone's power in this model. The 10 dB choice budgets 40%
+average loss, so the weaker tone can retain just 20%. This gives −10.08 dB
+of design SNR in 17.5 kHz and fails the receiver's admission screen. At
+50% loss or more, the budget allows erasing a tone altogether. A notch
+covering the entire pair can prevent reception regardless of nominal SNR.
+On the long **Speakers / microphone** profile, the 125 Hz constellation
+has a 22 dB admission floor in 17.5 kHz. The occupied-band calculation for
+ordinary 4-FSK on that profile caps its timing design level at about 38.35 dB-Hz.
 
 For SSB with **HF common 1Hz 2ms**, the 10 dB choice gives a 9.03 dB design
 SNR in 2.4 kHz, or 42.83 dB-Hz. Both OFDM policies select single-group
@@ -245,16 +275,15 @@ Doppler can select progressively wider OFDM tone spacing. Bulk HF Moderate
 uses 62.5 Hz spacing with separately verified joint equalization of adjacent
 blocks. HF Worst and Aurora Worst use 32-group parallel FSK on both
 acoustic profiles at their default Expected SNR of 22 dB for Short and
-25 dB for Bulk. The identical bank geometry on both profiles uses a
-common floor of 22 dB in the 17.5 kHz reference band. The sustained
+25 dB for Bulk. The sustained
 capacity is about 36.2 source bits/s in AMATEUR zeros and 22.0 bits/s
 with encryption, with 125 Hz spacing within each pair and 15.625
 symbols/s per group. It requires native 48 kHz capture.
 An explicit choice of the 125 Hz binary constellation retains that tone
 spacing and symbol rate under **Force Disable**. The policy resolves one
-group with a 4 kHz center and its own fixed timing schedule. Both geometries
-use the same 22 dB Expected SNR floor. Returning to **Auto** restores the
-parallel waveform where admitted.
+group with a 4 kHz center and its own fixed timing schedule. Returning to
+**Auto** restores the parallel waveform where its receiver and profile
+admission checks pass.
 [Acoustic spread trend checks](validation.md#fast-acoustic-spread-trend-checks).
 At the Short acoustic default, **HF Typical** and **HF Common** select compact tracked
 4-QAM at 125 symbols/s centered at 1,500 Hz. This route takes precedence

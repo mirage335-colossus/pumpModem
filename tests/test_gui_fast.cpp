@@ -1156,11 +1156,22 @@ void expected_profile_controls() {
     check(expected_admission("generous-baseline",true)&&controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
         "The initial Baseline Generous waveform was not admitted");
     controller.select(F::fast_sim_spread,"acoustic-worst");
+    const auto long_delay_ofdm=[&] {
+        return generous_detail.find(" · OFDM · 4-QAM · ")!=std::string::npos&&
+            generous_detail.find("4 observations per coded label")!=std::string::npos&&
+            controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen);
+    };
     check(controller.field(F::fast_sim_spread).selected=="acoustic-worst"&&
-        expected.selected=="generous-baseline"&&expected_admission("generous-baseline",false)&&
-        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen)&&
-        controller.field(F::fast_diagnostics).text=="Waveform unavailable",
-        "An unsupported spread left a stale Baseline Generous waveform admitted");
+        expected.selected=="generous-baseline"&&expected_admission("generous-baseline",true)&&
+        long_delay_ofdm()&&waveform()!=generous_waveform,
+        "Acoustic Worst did not refresh Baseline Generous to the long-delay OFDM waveform");
+    controller.select(F::fast_expected_snr,"generous:20");
+    check(expected.selected=="generous:20"&&expected_admission("generous:20",true)&&long_delay_ofdm(),
+        "Short Acoustic Worst did not admit long-delay OFDM at 20 dB");
+    controller.select(F::fast_expected_snr,"generous:10");
+    check(expected.selected=="generous:20"&&expected_admission("generous:10",false)&&long_delay_ofdm(),
+        "Short Acoustic Worst allowed the unqualified 10 dB choice to replace 20 dB");
+    controller.select(F::fast_expected_snr,"generous-baseline");
     controller.select(F::fast_sim_spread,"none");
     check(controller.field(F::fast_sim_spread).selected=="none"&&
         expected.selected=="generous-baseline"&&expected_admission("generous-baseline",true)&&
@@ -1195,7 +1206,8 @@ void expected_profile_controls() {
     const auto lower_waveform=waveform();
     controller.select(F::fast_sim_spread,"acoustic-worst");
     check(expected.selected==lower_id&&expected_admission(lower_id,false)&&
-        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
+        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen)&&
+        controller.field(F::fast_diagnostics).text=="Waveform unavailable",
         "The low-SNR single carrier bypassed the declared spread limits");
     controller.select(F::fast_sim_spread,"none");
     check(single_carrier()&&waveform()==lower_waveform,
@@ -1265,7 +1277,28 @@ void generous_fsk_controls() {
     controller.select(F::fast_sim_spread,"ft8-disturbed");
     check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&single_group(),
         "Returning to HF Common did not restore Short FSK");
+    controller.select(F::fast_sim_spread,"aurora-worst");
+    check(expected.selected=="generous:10"&&expected_admission("generous:10",false)&&
+        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
+        "Aurora Worst admitted the 10 dB setting despite the weaker tone's loss budget");
+    controller.select(F::fast_expected_snr,"generous:20");
+    const auto single_wide_pair=[&] {
+        return expected.selected=="generous:20"&&expected_admission("generous:20",true)&&
+            constellation.selected==wide_binary_fsk&&
+            detail.find(" · 2-FSK · 125.00 Hz tone spacing · 15.6250 symbols/s")!=std::string::npos&&
+            detail.find("weaker tone")!=std::string::npos&&
+            controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen);
+    };
+    check(ofdm.selected=="auto"&&single_wide_pair()&&expected_admission("generous:0",false),
+        "Short Aurora Worst Auto did not select the single wide pair at 20 dB");
+    controller.select(F::fast_ofdm,"disabled");
+    check(ofdm.selected=="disabled"&&single_wide_pair(),
+        "Force Disable did not retain the admitted Aurora Worst single wide pair");
+    controller.select(F::fast_ofdm,"auto");
+    check(ofdm.selected=="auto"&&single_wide_pair(),
+        "Restoring OFDM Auto did not retain the admitted Aurora Worst single wide pair");
     controller.select(F::fast_sim_spread,"none");
+    controller.select(F::fast_expected_snr,"generous:10");
     check(expected.selected=="generous:10"&&detail==clean_short_detail&&
         controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
         "Clearing spread did not return Short to its admitted OFDM waveform");

@@ -293,8 +293,7 @@ struct Controller::Impl {
         const auto expected=settings.expected_snr_db;
         auto candidate=fast::profile(channel);
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
-        if(id==fast::fsk::parallel::constellation_id&&policy==fast::OfdmPolicy::automatic&&
-           (!expected||*expected>=fast::fsk::parallel::minimum_snr_db)) {
+        if(id==fast::fsk::parallel::constellation_id&&policy==fast::OfdmPolicy::automatic) {
             auto bank=candidate;
             fast::apply_fsk_mode(bank,fast::fsk::parallel::mode_id);
             try {
@@ -1083,6 +1082,8 @@ struct Controller::Impl {
             if(budget.total_carriers>1)
                 detail+=" ("+std::to_string(budget.lost_carriers)+" of "+
                     std::to_string(budget.total_carriers)+" carriers budgeted lost)";
+            if(fast::fsk::parallel::matches_single(p))
+                detail+="\nThe receiver budget charges the loss to the weaker tone.";
             detail+="\nShannon–Hartley ideal · "+capacity+" over "+
                 number(budget.usable_bandwidth_hz,1)+" Hz modeled usable bandwidth.";
         } else if(reference_snr) {

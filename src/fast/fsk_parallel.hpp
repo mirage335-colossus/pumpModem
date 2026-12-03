@@ -34,6 +34,9 @@ inline constexpr auto nonce_cells=detail::waveform_nonce_bits/group_count;
 inline constexpr auto first_data_cell=training_cells+nonce_cells;
 inline constexpr auto late_timing_cell=624U;
 inline constexpr std::array<unsigned,8> fit_cells{2,3,5,7,8,9,11,13};
+inline constexpr unsigned marker_error_divisor=16;
+inline constexpr auto opening_checked_cells=fit_cells.size()-1;
+inline constexpr auto opening_allowed_errors=opening_checked_cells*group_count/marker_error_divisor;
 inline constexpr std::array<unsigned,6> held_cells{160,161,320,321,480,481};
 inline constexpr auto timing_cells=28U;
 inline constexpr auto data_cells=16U;
@@ -54,7 +57,9 @@ static_assert(single_cadences_per_interval*single_data_cells==physical_interval_
 inline constexpr double max_delay_ms=13.2;
 inline constexpr double max_doppler_hz=66.;
 inline constexpr double max_clock_ppm=120.;
-inline constexpr double minimum_snr_db=22.;
+inline constexpr double bulk_minimum_snr_db=22.;
+inline constexpr unsigned bins_per_side=center_bin_step/2;
+inline constexpr double decision_bandwidth_hz=2*bins_per_side*bin_hz;
 static_assert(nonce_cells*group_count==detail::waveform_nonce_bits);
 static_assert(cadences_per_interval*data_cells*group_count==physical_interval_bits);
 

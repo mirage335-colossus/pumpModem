@@ -2911,6 +2911,205 @@ the previous controller. The sample does not establish a reception
 probability. Generous checks covered the budget and configuration, with
 physical reception checks confined to Tested.
 
+### Short worst-spread Expected matrix
+
+The native FLTK probe checked all nine **Expected** entries on
+**Speakers / mic · short** with each of **Aurora worst 55Hz 11ms** and
+**Acoustic worst 0.5Hz 35ms**, using modem source `d9a55324`. Settings
+were OFDM Auto, Free-running crystal, IC-7100 shift oscillator, zero
+frequency shift, and search margin 1. The GUI admitted Tested 22 dB
+and Manual for each spread. Manual was reached from Tested and kept
+the waveform while clearing the numeric SNR assumption.
+
+All seven Generous entries were disabled for both spreads. Selection
+attempts left Tested selected and the native resolver independently
+rejected the corresponding requests. Aurora's QAM spacing requirement
+of at least 275 symbols/s exceeds its delay limit of 45.45 symbols/s.
+The parallel FSK bank's Baseline Generous design SNR was 11.99 dB in
+17.5 kHz against its 22 dB floor. Acoustic worst's long-delay OFDM
+Baseline Generous design SNR was 12.74 dB against its 22 dB floor.
+Its 35 ms delay also exceeds the supported FSK aperture. The remaining
+Generous entries have weaker budgets. The rejected entries generated
+no transmissions.
+
+The native 48 kHz simulations used one Gaussian two-ray realization
+per spread at seed `20261203`, with 22 dB SNR in 17.5 kHz and
+−31.91 ppm realized clock error. Both recovered exact AMATEUR zeros
+`fox` with no unconverged LDPC frames. Aurora used 32 binary FSK
+groups, 125 Hz tone spacing and 15.625 symbols/s per group. It completed
+at input tick 3,190,947, or 66.478 seconds. Acoustic worst used long-delay
+4-QAM OFDM, FFT 8192, half-rate 1,944-bit LDPC and depth two. It completed
+at tick 2,277,467, or 47.447 seconds. The corresponding Manual settings
+used the same waveforms and channel effects.
+
+Physical checks used the native Loopback button, the default ALC257
+speaker/microphone route, Left mono, 100% app volume, and unchanged
+system speaker and microphone levels of 90% and 20%. Each case used
+exact AMATEUR zeros `fox` and the nominal synthetic spread before
+speaker playback. The physical room path remained part of the capture.
+
+| Spread | Expected | Live result | Time | Estimated SNR in 17.5 kHz |
+| --- | --- | --- | ---: | ---: |
+| Aurora worst | Tested | Exact `fox` in Signals | 67.03 s | 28.7 dB |
+| Aurora worst | Manual | Exact `fox` in Signals | 67.00 s | 28.9 dB |
+| Acoustic worst | Tested, first run | Training never acquired | 56.15 s of capture | Unavailable |
+| Acoustic worst | Manual | Exact `fox` in Signals | 47.98 s | 19.0 dB |
+| Acoustic worst | Tested, one unchanged repeat | Exact `fox` in Signals | 47.95 s | 17.0 dB |
+
+Live success times run from the Loopback button to the verified Signals
+row. The failed capture was continuous and had 77 raw samples near full
+scale at 51.84 seconds. The four passes had no samples near full scale and
+no unconverged LDPC frames. The repeat confirms the Tested waveform can
+complete in this setup. The cause of the earlier acquisition failure
+remains unresolved. This comparison covers a seeded model point per spread
+and individual physical room runs with independently realized impairments.
+
+The opt-in FLTK selector `--fast-short-worst-expected` repeats the
+18-entry check without audio. With the physical route available,
+`--fast-live-loopback acoustic-short-aurora-worst 100 22` and
+`--fast-live-loopback acoustic-short-worst 100 22` repeat the two Tested
+checks. Replace `22` with `manual` to reproduce the Manual selection.
+Compact native JSON, GUI logs and PCM hashes and statistics are under
+`local-evidence/short-worst-expected/`. The raw captures were removed
+after summarizing their continuity and peak levels. Retain the receipts
+until a later check supersedes this matrix.
+
+### Short Generous admission under noise and frequency loss
+
+The Short **Tested** reference is 22 dB in 17.5 kHz. For these checks
+the receiver and transmit waveform came from the native modem. The exploratory
+fixtures supplied independent white receiver noise below the former
+admission gate to measure acquisition and end-to-end reception. They also
+tested frequency loss separately from the reduction in aggregate SNR. These
+are scoped simulated-channel results. The previous matrix's room checks used
+Tested and Manual. The current room results are recorded below.
+
+#### Aurora worst 55 Hz / 11 ms
+
+The Gaussian two-ray model used the nominal Aurora Worst spread, including
+the crystal clock and phase settings and zero RF shift. The public text
+was `fox`. The 125 Hz single pair completed at −5.30 dB in 17.5 kHz on
+seeds `20261203` and `20261204`, and at −12.00 dB on seed `20261203`.
+All three recovered exact bytes, both intervals and a verified terminal,
+with zero unconverged LDPC frames and about 473.3 seconds of input. The
+ordinary 62.5 Hz binary mode completed at +0.58 dB on seed `20261203` and
+failed acquisition at −5.30 dB on the same seed.
+
+With each of its 32 pairs present, the 125 Hz bank completed at 8 and 12 dB
+on seed `20261203` and at 12 dB on seed `20261204`. In separate controls,
+the experiment removed both tones of seven neighboring groups before
+the channel. A central seven-group loss at 22 and 12 dB on `20261203`
+and an edge seven-group loss at 22 dB on `20261204` all failed before
+acquisition. A 13-group central loss at 22 dB also failed. The input SNR
+in these erasure cases specifies the nominal all-group power before loss.
+
+The bank fits eight opening cells, may discard one cell, and accepts at
+most 14 incorrect hard decisions across the remaining 224 positions.
+If seven lost pairs supply independent random signs and all other signs
+are correct, the false-sign count in any fixed set of seven cells is
+`Binomial(49, 1/2)`. Its probability of at most 14 mistakes is 0.19%.
+A union bound over eight retained sets gives at most 1.52% at the correct
+timing in this idealized case, before held-cell checks and the nonce. This
+agrees with the observed acquisition failures. The 32-group bank is admitted
+at Tested. Short Generous requires seven or more groups of frequency-loss
+reserve in this bank and excludes it before comparing payload rates.
+
+The Short admission floors use 12 dB for one pair and 14 dB per group for
+the 32-group bank in their 312.5 Hz per-pair decision band. These correspond
+to approximately −5.48 and 11.57 dB of equivalent SNR in 17.5 kHz. With
+mean loss concentrated on one of two equiprobable tones, 20% loss leaves
+60% of that tone's power. Baseline and 20 dB Generous use that fraction for
+their design SNRs of −4.17 and −4.22 dB, respectively. At 40% mean loss,
+the weaker tone can retain only 20%, giving the 10 dB choice a −10.08 dB
+design SNR. At 50% loss or more, a tone can disappear. This excludes the
+0 dB and lower choices regardless of whether flat-noise acquisition works.
+Noncoherent tone decisions can collect more energy with a longer observation
+at fixed power, with timing and frequency offsets reducing that advantage.
+[Hinedi, Simon and Raphaeli](https://ntrs.nasa.gov/citations/20060039373).
+
+An independent eight-ray path check spread equal expected power across delays
+from 0 to 13.2 ms with a 66 Hz Gaussian Doppler width. At a uniform
+−5.3068 dB design SNR, seed `20261205` completed. A calibrated projection
+attenuated only one of the two tone alternatives before propagation. With
+40% mean power loss (tone powers 0.2 and 1.0), the same seed failed to acquire
+at the 10 dB choice's noise level. With 20% mean loss (0.6 and 1.0), it
+completed exactly at the 20 dB choice's noise level. Deleting one tone also
+prevented acquisition. The mixed conditions preserve independent white input
+noise after propagation and set it to the equivalent padded ambient and
+residual power. Flat-noise tests at −12.14 dB in the two-ray model sometimes
+completed. The eight-ray holdout failed at −12.14 dB on `20261205` and at
+−12.5 dB on `20261204`.
+
+#### Acoustic worst 0.5 Hz / 35 ms
+
+The long-delay 4-QAM receiver used 8,192-sample FFTs, half-rate 1,944-bit
+LDPC, four independently masked observations per label and a 63-byte
+authenticated source. Main stress cases used 16 diffuse rays at 42 ms
+and 0.60 Hz, 20% beyond the nominal delay and Doppler declaration. The
+frequency-loss filter preceded independent receiver noise. The noise
+included the budgeted residual power expressed as added white noise.
+
+| Nominal band | Removed frequencies | Measured SNR in 17.5 kHz | Seed | Result |
+| --- | --- | ---: | ---: | --- |
+| 0.5–18 kHz | 7.5–11 kHz (20%) | 12.836 dB | 1781 | Exact, authenticated, verified terminal |
+| 0.5–18 kHz | 7.5–11 kHz (20%) | 11.269 dB | 1781 | Exact, authenticated, verified terminal |
+| 0.5–18 kHz | 11–18 kHz (40%) | 0.711 dB | 3271 | Exact, authenticated, verified terminal |
+| 0.5–18 kHz | 11–18 kHz (40%) | 0.829 dB | 1781 | Failed acquisition |
+| 4–14.5 kHz | 10.3–14.5 kHz (40%) | 0.594 dB | 3271 | Exact, authenticated, verified terminal |
+| 4–14.5 kHz | 10.3–14.5 kHz (40%) | 0.692 dB | 1781 | Failed acquisition |
+
+Passes recovered all six intervals without erasure or failed codec cycles.
+Both 20% loss cases accepted the verified terminal about 0.194 seconds
+after the transmitted waveform. At 0.69 dB modeled without a notch under
+widened spread, the two seeds acquired and decoded all six intervals but
+missed the terminal. With an extended tail, seed `3271` recovered the exact
+authenticated source through ordinary lock-loss completion, 44.142 seconds
+after the known quiet onset. The 45-second receiver timer starts from the
+last confirmed physical lock. Tests at −4 and −10 dB failed acquisition.
+
+Baseline Generous and the 20 dB Generous choice retain long-delay OFDM.
+Their resulting design SNRs of 12.74 and 11.17 dB clear the existing
+marker, finite-code and capacity screens. The 10 dB Generous choice gives
+about 0.69 dB design SNR with 40% total bandwidth loss. The mixed acquisition
+and terminal results support keeping that setting disabled. Narrowing the
+geometry in the exploratory fixture preserved the same seed-dependent
+outcomes and added about 3.75 seconds of source airtime. The admitted
+configurations use the standard waveform format and physical completion
+rules. The results cover individual notch geometries and diffuse draws.
+Underwater OFDM experiments also show that the channel estimate and
+equalizer structure can be decisive in moving multipath. Fast's admission
+uses its own air-channel geometry and native measurements.
+[Kuniyoshi et al., 2024](https://www.mdpi.com/2077-1312/12/10/1712).
+
+#### Production preset and room checks
+
+The native FLTK probe exercised all nine Expected choices for each spread
+and verified selections and disabled states against the resolver. Only
+Baseline and 20 dB Generous were admitted for each spread. The production
+link-budget simulator completed exact AMATEUR zeros `fox` at the four final
+design levels (Aurora −4.168 and −4.219 dB, Acoustic 12.737 and 11.171 dB).
+These 48 kHz cases used the nominal Gaussian two-ray spread and seed
+`20261204`. Each finished by the physical detector with zero unconverged
+LDPC frames. Completion took 473.33 seconds of input for Aurora and 47.46
+for Acoustic Worst.
+
+Aurora's single pair also completed exact `fox` at a uniform −5.3068 dB
+with 66 Hz and 13.2 ms on `20261203` and `20261204`. The asymmetric eight-ray
+failure above governs admission for the 10 dB choice.
+
+The native Loopback button recovered exact Acoustic Worst Generous 20 dB
+`fox` and published the verified Signals entry in 47.93 seconds. Room SNR
+was estimated at 20.9 dB across 17.5 kHz. The test used Left mono, 100% app
+volume, and the ALC257 route with mixer levels of 90% speaker and 20%
+microphone. The room result exercises the actual device path and the
+unchanged synthetic spread option. The lower design SNR and notch checks
+above used controlled simulation.
+
+An exploratory live Aurora Worst single-pair run with the earlier 10 dB
+aggregate budget also published exact `fox` using the same route and gain.
+It took 473.90 seconds, with room SNR estimated at 28.9 dB in 17.5 kHz.
+The admitted Aurora Generous settings transmit the same single-pair waveform.
+
 ## Fast Acoustic worst spread
 
 This section records the first long-delay waveform. The current waveform

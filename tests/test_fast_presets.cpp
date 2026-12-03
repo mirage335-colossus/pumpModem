@@ -161,6 +161,16 @@ void check_generous_presets() {
     long_delay.delay_ms=35.;
     long_delay.doppler_hz=.5;
     const auto spread_tested=resolve_snr_preset(tested.profile.channel,22.,long_delay);
+    for(const auto declared:{22.,20.}) {
+        const auto expected=resolve_generous_snr_preset(spread_tested,declared,0,long_delay);
+        require(expected.profile.ofdm_long_delay&&profile_id(expected.profile)==profile_id(spread_tested.profile)&&
+            expected.expected_snr_db<declared,
+            "Acoustic worst Generous did not admit the Tested long-delay waveform at the reduced design SNR");
+        const auto modeled=resolve_snr_preset(tested.profile.channel,expected.expected_snr_db,long_delay);
+        require(profile_id(modeled.profile)==profile_id(expected.profile),
+            "Explicit Short SNR cannot select the supported long-delay waveform");
+    }
+    rejects([&]{resolve_generous_snr_preset(spread_tested,10.,20,long_delay);});
     rejects([&]{resolve_generous_snr_preset(spread_tested,0.,40,long_delay);});
     const auto fm=resolve_snr_preset(Channel::fm,20.,clean);
     rejects([&]{resolve_generous_snr_preset(fm,0.,0,clean);});
@@ -281,18 +291,32 @@ void check_generous_fsk_presets() {
     const auto budget=generous_budget(bank.profile,22.,0);
     require(budget.total_carriers==32&&budget.lost_carriers==7&&budget.design_snr_db<22.,
         "The acoustic parallel FSK budget did not count whole-group losses and receiver SNR");
-    for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled})
-        rejects([&]{resolve_generous_snr_preset(bank,22.,0,aurora,policy);});
-
     auto wide_pair=profile(Channel::acoustic_short);
     apply_fsk_mode(wide_pair,"2-125spacing_15.625rate-FSK");
     const auto wide_budget=generous_budget(wide_pair,10.,20);
     const auto width=occupied_bandwidth_hz(wide_pair);
     const auto reference=expected_snr_reference_band(wide_pair.channel).bandwidth_hz();
     const auto noise=width/reference*std::pow(10.,(7.-10.)/10.)+std::pow(10.,-19.6/10.);
-    require(std::abs(wide_budget.design_snr_db-10.*std::log10(.6*width/(reference*noise)))<1e-8,
-        "The ordinary Short timing budget leaked into the wide-pair receiver");
-    rejects([&]{validate_fast_expected_snr(wide_pair,wide_budget.design_snr_db,common);});
+    require(std::abs(wide_budget.design_snr_db-10.*std::log10(.2*width/(reference*noise)))<1e-8,
+        "The wide-pair receiver did not charge 40% mean loss to the weaker tone");
+    rejects([&]{generous_budget(wide_pair,22.,30);});
+    for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled}) {
+        for(const auto declared:{22.,20.}) {
+            const auto result=resolve_generous_snr_preset(bank,declared,0,aurora,policy);
+            require(result.profile.fsk_groups==1&&result.profile.fsk_spacing_hz==125.&&
+                result.profile.symbol_rate==15.625&&!result.profile.acoustic_ofdm,
+                "Aurora Generous needs the single wide pair when the bank cannot reserve the lost groups");
+            require(result.generous&&result.generous->declared_snr_db==declared,
+                "Aurora selection changed the user's reference-band declaration");
+        }
+        rejects([&]{resolve_generous_snr_preset(bank,10.,20,aurora,policy);});
+        rejects([&]{resolve_generous_snr_preset(bank,0.,40,aurora,policy);});
+    }
+    rejects([&]{validate_fast_expected_snr(wide_pair,wide_budget.design_snr_db,aurora);});
+    const auto modeled_pair=resolve_snr_preset(Channel::acoustic_short,-5.3,aurora);
+    require(modeled_pair.profile.fsk_groups==1&&modeled_pair.profile.fsk_spacing_hz==125.,
+        "The ordinary FSK timing floor preempted the lower-SNR Short wide pair");
+    rejects([&]{validate_fast_expected_snr(wide_pair,-6.,aurora);});
 }
 }
 int main() {try {
@@ -924,7 +948,7 @@ int main() {try {
         auto beyond_doppler=acoustic_worst;beyond_doppler.doppler_hz=.61;
         rejects([&]{validate_receiver_assumptions(long_delay,beyond_doppler);});
         rejects([&]{resolve_snr_preset(channel,expected,acoustic_worst,OfdmPolicy::disabled);});
-        rejects([&]{resolve_snr_preset(channel,expected-1.,acoustic_worst);});
+        rejects([&]{resolve_snr_preset(channel,short_profile?5.:expected-1.,acoustic_worst);});
         require(apply_symbol_rate_option(long_delay,"auto").ofdm_long_delay&&
             apply_symbol_rate_option(long_delay,"ofdm:8192").ofdm_long_delay,
             "Open or exact manual OFDM timing lost the long-delay waveform");
@@ -1113,7 +1137,8 @@ int main() {try {
         rejects([&]{apply_symbol_rate_option(fsk,"sc:6.25");});
     }
     for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
-        constexpr double minimum_snr=22.;
+        const auto minimum_snr=channel==Channel::acoustic_short?
+            14.+10.*std::log10(32.*312.5/17500.):22.;
         const auto modes=fsk_modes(channel);
         require(modes.size()==3&&modes.back().groups==1&&
             modes.back().id=="2-125spacing_15.625rate-FSK",

@@ -546,6 +546,18 @@ The shredding key may be transmitted multiple times but should only be transmitt
 
 
 
+## Generous profiles
+
+```Markdown
+The Tested profile represents near best-case conditions. The other expected profiles are intended to allow the user to request a profile with enough margins for worse situations.
+
+Thus, 22dB is not a SNR the profile is expected to achieve, but rather the Tested profile is known to have worked in a 22dB or better environment, so the Generous profiles are given automatically chosen parameters to achieve communications under lower SNR, such as 10dB.
+
+If the Generous profiles are blocked, it is appropriate to test these profiles, and change the automatic decision algorithms to consistently make choices with the theoretical margins, experiments, simulations under additional noise, etc, so all the Generous profiles will parametrically follow tweaks made to repair the Tested profile under similar but slightly different failing conditions in future tests.
+```
+
+
+
 # Improvements
 
 Also, Fast Modem may need some improvement, particularly at lower SNR, but not weak-signal conditions which are off limits.

@@ -95,20 +95,31 @@ double marker_esn0_db(const Profile& p,double cn0_db_hz) {
     }
     return cn0_db_hz-10.*std::log10(p.symbol_rate);
 }
+void validate_wide_fsk_cn0(const Profile& p,double cn0_db_hz) {
+    namespace receiver=fsk::parallel;
+    if(p.channel==Channel::acoustic_short) {
+        // The bank shares total signal power across its pairs. Each pair
+        // compares two five-bin noise bands on the same analysis grid.
+        // Short Aurora holdouts bracket separate acquisition levels for
+        // the single-pair and bank marker/nonce schedules.
+        const double minimum_per_pair_db=p.fsk_groups==1?12.:14.;
+        const auto minimum=minimum_per_pair_db+10.*std::log10(p.fsk_groups*receiver::decision_bandwidth_hz);
+        if(!meets_cn0_floor(cn0_db_hz,minimum))
+            throw Error("Fast Short 125 Hz FSK is below its per-pair tone observation floor ("+
+                std::to_string(static_cast<int>(minimum_per_pair_db))+" dB across the detector band)");
+        return;
+    }
+    const auto minimum=receiver::bulk_minimum_snr_db+10.*std::log10(reference_bandwidth(p.channel));
+    if(!meets_cn0_floor(cn0_db_hz,minimum))
+        throw Error("Fast 125 Hz binary FSK requires at least 22 dB Expected SNR in 17.5 kHz");
+}
 void validate_snr_admission(const Profile& p,double cn0_db_hz) {
     validate(p);
     if(!std::isfinite(cn0_db_hz))
         throw Error("Fast SNR admission requires a finite C/N0");
     if(p.modulation==ModulationFamily::fsk) {
         if(fsk::parallel::uses_bank(p)) {
-            const auto minimum_snr=fsk::parallel::minimum_snr_db;
-            const auto minimum=minimum_snr+10.*std::log10(reference_bandwidth(p.channel));
-            // The link budget can recover C/N0 by subtracting two power
-            // levels, while the preset reaches it by adding bandwidth.
-            const auto roundoff=16.*std::numeric_limits<double>::epsilon()*minimum;
-            if(cn0_db_hz<minimum-roundoff)
-                throw Error("Fast 125 Hz binary FSK requires at least "+std::to_string(static_cast<int>(minimum_snr))+
-                    " dB Expected SNR in 17.5 kHz");
+            validate_wide_fsk_cn0(p,cn0_db_hz);
             return;
         }
         detail::validate_fsk_supported_cn0(cn0_db_hz);
@@ -125,14 +136,9 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
                 "Fast tracked 16-QAM is below its supported service C/N0 floor (26 dB in 2.4 kHz)":
                 "Fast tracked 4-QAM is below its supported service C/N0 floor (20 dB in 2.4 kHz)");
     }
-    if(p.ofdm_long_delay) {
-        const bool short_profile=p.channel==Channel::acoustic_short;
-        const auto minimum=short_profile?short_room_snr_db:bulk_room_snr_db;
-        if(!meets_cn0_floor(cn0_db_hz,minimum+10.*std::log10(reference_bandwidth(p.channel))))
-            throw Error(short_profile?
-                "Fast long-delay acoustic OFDM requires at least 22 dB Expected SNR in 17.5 kHz":
-                "Fast long-delay acoustic OFDM requires at least 25 dB Expected SNR in 17.5 kHz");
-    }
+    if(p.ofdm_long_delay&&p.channel==Channel::acoustic&&
+       !meets_cn0_floor(cn0_db_hz,bulk_room_snr_db+10.*std::log10(reference_bandwidth(p.channel))))
+        throw Error("Fast long-delay acoustic OFDM requires at least 25 dB Expected SNR in 17.5 kHz");
 
     const auto bandwidth=occupied_bandwidth_hz(p);
     const auto information_rate=source_information_rate(p);
@@ -229,7 +235,8 @@ Profile bulk_room_profile() {
 std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,const ChannelAssumptions& assumptions) {
     if(!acoustic_channel(channel)||assumptions.shift_hz!=0.)return {};
     const bool short_profile=channel==Channel::acoustic_short;
-    if(expected<(short_profile?strong_acoustic_snr_db:bulk_room_snr_db))return {};
+    const bool room_snr=expected>=(short_profile?strong_acoustic_snr_db:bulk_room_snr_db);
+    if(!short_profile&&!room_snr)return {};
 
     auto candidate=profile(channel);
     candidate.extended_training=true;
@@ -245,6 +252,19 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
             return true;
         } catch(const Error&) {return false;}
     };
+    const auto long_delay_profile=[&]() -> std::optional<Profile> {
+        if(assumptions.doppler_hz==0.||assumptions.delay_ms*assumptions.margin<=12.)return {};
+        auto long_delay=candidate;
+        long_delay.ofdm_fft_size=8192;
+        long_delay.ofdm_receiver_memory_samples=4096;
+        long_delay.ofdm_pilot_stride=2;
+        long_delay.interleave_depth=short_profile?2:1;
+        long_delay.ofdm_interleaved=true;
+        long_delay.ofdm_long_delay=true;
+        if(admits(long_delay))return long_delay;
+        return {};
+    };
+    if(!room_snr)return long_delay_profile();
     if(assumptions.doppler_hz==0.) {
         if(short_profile) {
             candidate.ofdm_fft_size=2048;
@@ -278,16 +298,7 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
         candidate.interleave_depth=8;
         if(admits(candidate))return candidate;
     }
-    if(assumptions.delay_ms*assumptions.margin>12.) {
-        auto long_delay=candidate;
-        long_delay.ofdm_fft_size=8192;
-        long_delay.ofdm_receiver_memory_samples=4096;
-        long_delay.ofdm_pilot_stride=2;
-        long_delay.interleave_depth=short_profile?2:1;
-        long_delay.ofdm_interleaved=true;
-        long_delay.ofdm_long_delay=true;
-        if(admits(long_delay))return long_delay;
-    }
+    if(const auto long_delay=long_delay_profile())return long_delay;
     // Short prefix-free tiles retain spacing above the declared Doppler
     // while the joint receiver fits echoes into adjacent transmitted tiles.
     candidate.ofdm_fft_size=acoustic_ofdm::MovingOfdmSchedule::samples_per_tile;
@@ -340,7 +351,7 @@ std::optional<Profile> narrow_acoustic_spread_qam(Channel channel,const ChannelA
 
 std::optional<Profile> parallel_acoustic_spread_fsk(Channel channel,double expected,
                                                     const ChannelAssumptions& assumptions) {
-    if(!fsk::parallel::supports_channel(channel)||expected<fsk::parallel::minimum_snr_db)return {};
+    if(!fsk::parallel::supports_channel(channel))return {};
     auto p=profile(channel);
     apply_fsk_mode(p,fsk::parallel::mode_id);
     try {
@@ -813,7 +824,7 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                 // A slower FSK profile may be usable at this signal level.
             }
         }
-        detail::validate_fsk_supported_expected_snr(expected,reference_bandwidth(c));
+        if(c!=Channel::acoustic_short)detail::validate_fsk_supported_expected_snr(expected,reference_bandwidth(c));
         const auto geometry=detail::qam_spread_bounds(assumptions);
         std::string fallback_reason;
         if(geometry.minimum_symbol_rate()>geometry.maximum_symbol_rate())
@@ -1040,6 +1051,14 @@ GenerousBudget generous_budget(const Profile& p,double declared_snr_db,unsigned 
     budget.design_snr_db=10.*std::log10(budget.usable_bandwidth_hz/(reference*noise));
     if(uses_short_fsk_timing_budget(p))
         budget.design_snr_db=short_fsk_design_snr(margins,fraction,reference);
+    if(p.channel==Channel::acoustic_short&&fsk::parallel::matches_single(p)) {
+        // The two tones carry equal mean power. Charge the full power loss
+        // to one alternative because the opening compares both tones.
+        const auto weakest_tone=2.*fraction-1.;
+        if(!(weakest_tone>0.))
+            throw Error("Fast Short 125 Hz FSK cannot reserve the loss of a complete tone");
+        budget.design_snr_db+=10.*std::log10(weakest_tone/fraction);
+    }
     budget.capacity_bps=budget.usable_bandwidth_hz*std::log1p(1./noise)/std::numbers::ln2;
     if(!std::isfinite(budget.design_snr_db)||!std::isfinite(budget.capacity_bps)||!(budget.capacity_bps>0.))
         throw Error("Fast Generous requires a positive finite channel budget");
@@ -1075,6 +1094,11 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
             const auto budget=generous_budget(p,declared_snr_db,additional_loss_percent);
             if(budget.total_carriers&&code_rate_value(p.code_rate)>=surviving_fraction(budget))
                 throw Error("Fast coding rate leaves no reserve for the erased carriers");
+            // The bank opening can discard one cell. A lost pair can
+            // produce a wrong hard decision in every retained cell.
+            if(p.channel==Channel::acoustic_short&&fsk::parallel::matches(p)&&
+               budget.lost_carriers*fsk::parallel::opening_checked_cells>fsk::parallel::opening_allowed_errors)
+                throw Error("Fast parallel FSK opening cannot reserve the requested lost groups");
             validate_fast_expected_snr(p,budget.design_snr_db,assumptions);
             if(uses_short_fsk_timing_budget(p))
                 validate_short_fsk_tone_contrast(p,margins,surviving_fraction(budget),reference);
