@@ -25,14 +25,16 @@ using detail::WaveformDomain;
 using detail::CompletionWatch;
 namespace transform=datapump::modem::detail::search_fft;
 constexpr double pi=std::numbers::pi;
-constexpr std::size_t signature_tones=128;
+constexpr std::size_t signature_tones=short_marker_tones;
 constexpr std::size_t long_delay_nonce_tiles=6;
 constexpr unsigned signature_errors=16;
-// Allow noisier evidence at established block ordinals. Long-delay OFDM also
-// uses this threshold to confirm an opening after the adjacent correlation
-// checks. The channel fit excludes the verification tones in either case.
+// The continuity gate can also accept one long-delay opening tile after
+// the adjacent correlation checks. Channel fits exclude verification tones.
 constexpr unsigned continuity_errors=32;
+constexpr unsigned corroboration_errors=48;
+constexpr unsigned corroboration_tiles=2;
 constexpr unsigned soft_evidence_errors=64;
+constexpr double nonce_timing_threshold=80.;
 constexpr double long_delay_llr_limit=8.;
 unsigned scaled_marker_errors(std::size_t bins,unsigned reference) {
     const auto scaled=(static_cast<std::uint64_t>(reference)*bins+signature_tones-1)/signature_tones;
@@ -471,7 +473,7 @@ struct Receiver::Impl {
     std::vector<std::size_t> signature,terminal_candidates,terminal_signature;
     std::vector<std::size_t> marker_tones,noise_tones;
     bool eof=false,pending=false,locked=false,nonce_pending=true,refresh=false,cycle_has_evidence=false;
-    bool nonce_has_timing=false;
+    double nonce_timing_evidence=0.;
     double candidate=0,next_window=0,period=1,raw_noise=0,quiet_band_energy=0;
     bool matched_transmit_pulse=false;
     std::optional<std::uint64_t> completion_input_tick;
@@ -1161,7 +1163,7 @@ struct Receiver::Impl {
         moving_reference.clear();
         block=first_nonce_tile(p);
         nonce_soft.fill(0.F);
-        nonce_has_timing=false;
+        nonce_timing_evidence=0.;
         next_search=received+opening_window();
     }
     void calibrate_quiet(double start,C gain,double delay) {
@@ -1252,6 +1254,7 @@ struct Receiver::Impl {
             const auto errors=p.ofdm_long_delay?continuity_errors:signature_errors;
             const auto attempts=p.ofdm_long_delay?
                 std::min<std::size_t>(3,p.ofdm_training_blocks-opening_pair_offset-2):1;
+            unsigned corroborated_tiles=0;
             for(unsigned back=0;back<attempts;++back) {
                 const auto ordinal=block-1-back;
                 const auto first=candidate+((p.ofdm_training_blocks-1-back)*g.n+.5*g.memory)*period;
@@ -1261,8 +1264,16 @@ struct Receiver::Impl {
                 if(p.ofdm_long_delay)equalize_long_delay(first,WaveformDomain::opening,ordinal,observed,fit);
                 select_tracking_signatures(fit.response);
                 observe_opening_symbols(observed,fit);
-                if(!verify(observed,WaveformDomain::opening,ordinal,signature,fit,
-                    scaled_marker_errors(signature.size(),errors)))continue;
+                const auto evidence=measure_marker(observed,WaveformDomain::opening,ordinal,signature,fit);
+                if(!evidence.confirms(scaled_marker_errors(signature.size(),errors))) {
+                    // Two independently addressed held-out tiles can corroborate
+                    // a weak opening at this same bounded servo candidate.
+                    // For random independent signs, <=48 of 256 mistakes twice
+                    // has Hoeffding bound exp(-100), before at most three pairs.
+                    if(!p.ofdm_long_delay||
+                       !evidence.confirms(scaled_marker_errors(signature.size(),corroboration_errors))||
+                       ++corroborated_tiles<corroboration_tiles)continue;
+                }
 
                 // Estimate raw in-band noise from the independent observation
                 // bank; never update the quiet floor from silence or DATA fades.
@@ -1325,7 +1336,8 @@ struct Receiver::Impl {
             track_channel?raw_noise*g.n:variance[k];
         return std::max(floor,error/std::max<std::size_t>(past-first,1));
     }
-    void acquire_nonce(const std::vector<C>& observed,bool present,bool soft_evidence,const BlockFit& fit) {
+    void acquire_nonce(const std::vector<C>& observed,bool present,double timing_evidence,
+                       bool soft_evidence,const BlockFit& fit) {
         if(!present&&nonce_tiles(p)==1)return reject_opening();
         auto soft=std::span(nonce_soft).first(g.nonce_bits);
         if(soft_evidence) {
@@ -1351,14 +1363,14 @@ struct Receiver::Impl {
             }
         }
         if(present) {
-            nonce_has_timing=true;
+            nonce_timing_evidence=nonce_timing_threshold;
             track_clock(fit);
-        }
+        } else nonce_timing_evidence+=timing_evidence;
         next_window+=g.n*period;
         ++block;
         ++state.symbols;
         if(block!=acoustic_ofdm::preamble_symbols(p))return;
-        if(!nonce_has_timing)return reject_opening();
+        if(nonce_timing_evidence<nonce_timing_threshold)return reject_opening();
         // Each admitted tile contributes evidence under its own physical
         // mask. An absent timing word leaves those observations erased.
         const auto nonce=g.interleaved()?detail::decode_waveform_nonce_gmd(soft,stop_token):
@@ -1390,7 +1402,13 @@ struct Receiver::Impl {
         const bool soft_evidence=present||(p.ofdm_long_delay&&!refresh&&
             marker.confirms(scaled_marker_errors(signature.size(),soft_evidence_errors)));
         if(nonce_pending) {
-            acquire_nonce(y,present,soft_evidence,fit);
+            // Compare a 1/4 sign-error alternative with fair signs on the
+            // held-out bank. With six independently addressed tiles, dropping
+            // ineligible contributions costs at most 63 subsets in the
+            // random-sign bound 63 exp(-80). Clock updates use strong tiles.
+            const auto timing_evidence=p.ofdm_long_delay&&soft_evidence&&gain_is_present(fit)?
+                std::max(0.,2.*signature.size()*std::log(1.5)-marker.errors*std::log(3.)):0.;
+            acquire_nonce(y,present,timing_evidence,soft_evidence,fit);
             return;
         }
         if(refresh&&!present) {

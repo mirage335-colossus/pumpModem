@@ -3,6 +3,14 @@
 #include "sync_keystream.hpp"
 
 namespace datapump::fast::acoustic_ofdm {
+inline constexpr double short_long_delay_low_hz=500.;
+inline constexpr double short_long_delay_high_hz=11000.;
+inline constexpr unsigned short_marker_tones=128;
+inline constexpr unsigned long_delay_marker_stride=8;
+inline bool matches_narrow_long_delay_band(const Profile& p) noexcept {
+    return p.channel==Channel::acoustic_short&&p.ofdm_low_hz==short_long_delay_low_hz&&
+        p.ofdm_high_hz==short_long_delay_high_hz;
+}
 bool enabled(const Profile&);
 std::size_t nonce_wire_bits(const Profile&);
 double stationary_room_delay_limit_ms(const Profile&) noexcept;

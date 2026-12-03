@@ -68,8 +68,9 @@ receiver performance for arbitrary power-delay profiles.
 [Adaptive acoustic OFDM](fast-acoustic-ofdm.md#timing-selected-by-declared-spread).
 
 At **Acoustic worst 0.5Hz 35ms**, OFDM Auto uses a 500 Hz–18 kHz 4-QAM
-waveform on both acoustic profiles at their 22 dB Short and 25 dB Bulk
-Expected SNR floors in 17.5 kHz. The long-delay receiver admits up to 42 ms
+waveform on both acoustic profiles at their Tested references, 22 dB Short
+and 25 dB Bulk in 17.5 kHz. Short 10 dB Generous selects a 0.5–11 kHz
+band using the same symbol rate and delay support. The long-delay receiver admits up to 42 ms
 and 0.60 Hz after applying the spread margin. The 1.20× setting reaches both
 limits together. The 35 ms is an end-to-end differential-delay declaration.
 In Live loopback, the synthetic echoes are added to the physical room path and
@@ -134,9 +135,11 @@ The parallel detector uses
 32 pairs on a 343.75 Hz group grid and scans a shared 32 ms observation
 inside each 64 ms symbol. Adjacent groups leave 218.75 Hz between their
 closest tones. It supports up to 13.2 ms differential delay and 66 Hz
-Doppler width after margin, with native 48 kHz input, at least 22 dB
-Expected SNR in 17.5 kHz on either acoustic profile, and the specified
-clock and phase bounds. [Aurora live and native checks](validation.md#fast-aurora-live-loopback-and-parallel-fsk).
+Doppler width after margin, with native 48 kHz input and the specified
+clock and phase bounds. Short requires 14 dB per surviving group over the
+312.5 Hz decision band. Its bank synchronizer and coded mappings allow
+Short Generous to budget seven missing groups. Bulk retains its 22 dB floor
+in 17.5 kHz. [Current Aurora validation](validation.md#aurora-worst-parallel-fsk-with-missing-tone-groups).
 
 The previous OFF-aperture finite-window projection used causal multipath trim and
 symmetric clock, both converter supports, ramps and rounding. Its `R` is the

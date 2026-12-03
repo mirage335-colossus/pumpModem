@@ -207,10 +207,11 @@ SNR directly.
 ### Acoustic worst long-delay geometry
 
 **Acoustic worst 0.5Hz 35ms** selects the long-delay OFDM geometry on both
-speaker/microphone profiles when OFDM is Auto and the Expected SNR is at
-least 22 dB for Short or 25 dB for Bulk, measured in the 17.5 kHz reference
-band. It uses prefix-free 4-QAM over the nominal 500 Hz–18 kHz band. All
-occupied tones have the same constellation, nominal energy and block rate.
+speaker/microphone profiles with OFDM Auto at their 22 dB Short and 25 dB
+Bulk Tested references in 17.5 kHz. The Short 10 dB Generous choice uses
+the 0.5–11 kHz nominal band to put more energy into each active tone.
+Tested, Baseline, and 20 dB Short use 500 Hz–18 kHz. All use prefix-free
+4-QAM with uniform tone energy and block rate.
 The fixed 8,192-sample transform at 48 kHz gives 170.667 ms tiles and
 5.859375 Hz tone spacing. At the 1.20× spread margin, the effective delay
 `D = 42 ms` and width `B = 0.60 Hz` require `3 ≤ R ≤ 11.905` symbols/s per
@@ -236,6 +237,11 @@ staggered across the coding cycle. All four carry the same modulation and
 code under independent masks. The receiver combines their soft evidence
 and uses separate timing observations to limit confidence in weak or
 distorted bands.
+If a single strong opening tile is unavailable, two independent held tiles
+can corroborate the same candidate. The receiver can also accumulate timing
+evidence over the six current nonce tiles. Weak evidence leaves the timing
+servo unchanged. Both checks use held marker tones outside the tracking and
+noise fits. [Short low-SNR validation](validation.md#acoustic-worst-at-10-db-generous).
 Pilot-grid sampling and prefix-free interference analysis motivate this
 geometry. Finite-band observation, Gaussian Doppler tails, and individual
 path strengths still affect reception.

@@ -106,12 +106,13 @@ struct Transmitter::Impl {
         cell_wave.fill({});
         for(unsigned group=0;group<schedule.groups();++group) {
             auto label=waveform.label(domain,cell,group,1);
-            if(domain==Domain::nonce)
-                label^=nonce_bits[(cell-training_cells)*schedule.groups()+group];
-            else if(domain==Domain::data) {
+            if(domain==Domain::nonce) {
+                const auto index=schedule.nonce_bit(cell-training_cells,group);
+                if(index<nonce_bits.size())label^=nonce_bits[index];
+            } else if(domain==Domain::data) {
                 const auto slot=data_position/schedule.cadence_size()*schedule.data_size()+
                     data_position%schedule.cadence_size()-schedule.marker_size();
-                label^=bits[slot*schedule.groups()+group];
+                label^=bits[schedule.data_bit(slot,group)];
                 if(observer)try {observer({label?1.F:-1.F,0.F});} catch(...) {}
             }
             const auto& tone=tones[group][label];

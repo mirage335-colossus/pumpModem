@@ -2,12 +2,14 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/simulation.hpp"
+#include "channel_random_process.hpp"
 #include "fast/fsk_parallel.hpp"
 #include "fast/completion.hpp"
 #include "fast_test_key.hpp"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -15,9 +17,11 @@
 #include <exception>
 #include <iostream>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -98,27 +102,124 @@ struct ModeledCapture {
     double doppler_hz;
 };
 
+// Filter the analytic source, before propagation and receiver noise. Every
+// tone has an integer number of periods in a 32 ms half-cell. Estimate the
+// removed tones from its untapered half and retain the normal burst ramps.
+void remove_tone_groups(TransmittedBurst& burst, std::span<const unsigned> groups) {
+    using Complex = std::complex<double>;
+    using Tone = std::array<Complex, bank::observation_samples>;
+    std::vector<Tone> removed_tones;
+    removed_tones.reserve(2 * groups.size());
+    for (const auto group : groups) {
+        require(group < bank::group_count, "parallel FSK notch selected an invalid group");
+        for (unsigned label = 0; label < 2; ++label) {
+            auto& tone = removed_tones.emplace_back();
+            const auto bin = bank::tone_bin(group, label);
+            for (unsigned i = 0; i < tone.size(); ++i)
+                tone[i] = std::polar(1., 2. * std::numbers::pi * bin * i / tone.size());
+        }
+    }
+    const auto active = std::span(burst.pcm).subspan(bank::leading_samples);
+    require(active.size() % bank::cell_samples == 0, "parallel FSK notch lost its cell boundary");
+    double full_power = 0., surviving_power = 0.;
+    std::vector<Complex> coefficients(removed_tones.size());
+    for (std::size_t first = 0; first < active.size(); first += bank::cell_samples) {
+        auto cell = active.subspan(first, bank::cell_samples);
+        const auto intact = cell.subspan(first == 0 ? bank::observation_samples : 0, bank::observation_samples);
+        for (std::size_t k = 0; k < removed_tones.size(); ++k) {
+            auto& coefficient = coefficients[k];
+            coefficient = {};
+            for (std::size_t i = 0; i < intact.size(); ++i)
+                coefficient += static_cast<Complex>(intact[i]) * std::conj(removed_tones[k][i]);
+            coefficient /= intact.size();
+        }
+        for (std::size_t i = 0; i < cell.size(); ++i) {
+            Complex subtraction{};
+            for (std::size_t k = 0; k < removed_tones.size(); ++k)
+                subtraction += coefficients[k] * removed_tones[k][i % bank::observation_samples];
+            const auto index = first + i;
+            const auto edge = std::min(index, active.size() - 1 - index);
+            constexpr auto ramp = bank::edge_ramp_seconds * bank::audio_rate;
+            const auto gain = edge >= ramp ? 1. : .5 - .5 * std::cos(std::numbers::pi * edge / ramp);
+            full_power += std::norm(cell[i]);
+            cell[i] -= static_cast<std::complex<float>>(gain * subtraction);
+            surviving_power += std::norm(cell[i]);
+        }
+    }
+    const auto retained = 1. - static_cast<double>(groups.size()) / bank::group_count;
+    require(std::abs(surviving_power / full_power - retained) < .001,
+        "parallel FSK notch changed power outside its selected groups");
+}
+
+class DiffusePath {
+    static constexpr unsigned paths = 8;
+    std::array<std::size_t, paths> lags_{};
+    std::array<double, paths> gains_{};
+    std::vector<channel_model::detail::FixedGaussianRay> rays_;
+    std::vector<std::complex<float>> history_;
+    std::size_t tick_ = 0;
+public:
+    DiffusePath(const SimulationSettings& effects, bool unequal_power)
+        : history_(static_cast<std::size_t>(std::round(effects.delay_ms * effects.margin * bank::audio_rate / 1000)) + 1) {
+        constexpr std::array lag_fractions{0., .09, .17, .42, .60, .71, .85, 1.};
+        constexpr std::array powers{1., 2., 4., 3., 5., 2., 3., 1.};
+        constexpr auto total = std::accumulate(powers.begin(), powers.end(), 0.);
+        for (unsigned i = 0; i < paths; ++i) {
+            lags_[i] = unequal_power ? std::lround(lag_fractions[i] * tail()) : i * tail() / (paths - 1);
+            gains_[i] = std::sqrt(unequal_power ? powers[i] / total : 1. / paths);
+            rays_.emplace_back(effects.doppler_hz * effects.margin, *effects.seed ^ ((i + 1) * 0x9e3779b97f4a7c15ULL));
+        }
+    }
+    std::size_t tail() const { return history_.size() - 1; }
+    void apply(std::span<std::complex<float>> samples) {
+        for (auto& sample : samples) {
+            const auto position = tick_ % history_.size();
+            history_[position] = sample;
+            const auto time = static_cast<long double>(tick_) / bank::audio_rate;
+            std::complex<double> mixed{};
+            for (unsigned i = 0; i < paths; ++i) {
+                const auto past = (position + history_.size() - lags_[i]) % history_.size();
+                mixed += gains_[i] * rays_[i].value(time) * static_cast<std::complex<double>>(history_[past]);
+            }
+            sample = static_cast<std::complex<float>>(mixed);
+            ++tick_;
+        }
+    }
+};
+
+enum class PathModel { native, equal_eight, unequal_eight };
+
 ModeledCapture simulate(const Profile& profile, const SimulationSettings& effects,
-    const TransmittedBurst& burst, bool omit_terminal) {
+    const TransmittedBurst& burst, bool omit_terminal, double intact_snr = expected_snr,
+    PathModel path_model = PathModel::native) {
     const auto waveform = std::span(burst.pcm);
     const auto terminal_start = waveform.size() - bank::terminal_cells * bank::cell_samples;
+    auto modeled = effects;
+    std::optional<DiffusePath> path;
+    if (path_model != PathModel::native) {
+        path.emplace(effects, path_model == PathModel::unequal_eight);
+        // The input path below supplies the complete delayed tail. Use the
+        // standard simulator for its oscillator, sample clock and AWGN.
+        modeled.delay_ms = modeled.doppler_hz = 0.;
+        modeled.spread_evolution = SpreadEvolution::fixed;
+    }
+    const auto source_size = preroll_samples + waveform.size() + (path ? path->tail() : 0);
     std::size_t position = 0;
-    SimulationChannel channel(profile, effects, [&](std::span<std::complex<float>> output) {
+    SimulationChannel channel(profile, modeled, [&](std::span<std::complex<float>> output) {
+        const auto count = std::min(output.size(), source_size - position);
+        auto block = output.first(count);
+        std::ranges::fill(block, std::complex<float>{});
         if (position < preroll_samples) {
-            const auto count = std::min(output.size(), preroll_samples - position);
-            std::ranges::fill(output.first(count), std::complex<float>{});
-            position += count;
-            return count;
+            block = block.first(std::min(block.size(), preroll_samples - position));
+        } else {
+            const auto start = position - preroll_samples;
+            const auto past = omit_terminal ? terminal_start : waveform.size();
+            if (start < past)
+                std::ranges::copy(waveform.subspan(start, std::min(count, past - start)), block.begin());
         }
-        const auto waveform_position = position - preroll_samples;
-        const auto count = std::min(output.size(), waveform.size() - waveform_position);
-        const auto copy = omit_terminal && waveform_position < terminal_start ?
-            std::min(count, terminal_start - waveform_position) :
-            (omit_terminal ? std::size_t{0} : count);
-        std::ranges::copy(waveform.subspan(waveform_position, copy), output.begin());
-        std::ranges::fill(output.first(count).subspan(copy), std::complex<float>{});
-        position += count;
-        return count;
+        if (path) path->apply(block);
+        position += block.size();
+        return block.size();
     });
 
     ModeledCapture capture;
@@ -130,22 +231,22 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
     }
     const auto& report = channel.report();
     require(report.quiet_start_sample && *report.quiet_start_sample <= capture.pcm.size() &&
-        report.source_samples == waveform.size() + preroll_samples,
+        report.source_samples == source_size,
         "parallel FSK fixture did not render the entire modeled channel tail");
     require(!effects.noise_dbm_hz || (report.cn0_db_hz &&
-        std::abs(*report.cn0_db_hz - 10. * std::log10(reference_bandwidth) - expected_snr) < 1e-9),
+        std::abs(*report.cn0_db_hz - 10. * std::log10(reference_bandwidth) - intact_snr) < 1e-9),
         "parallel FSK fixture used the wrong reference-band SNR");
     capture.quiet_start = *report.quiet_start_sample;
     capture.clock_ppm = report.sample_clock_error_ppm;
-    capture.delay_ms = report.spread_delay_ms;
-    capture.doppler_hz = report.spread_doppler_hz;
+    capture.delay_ms = effects.delay_ms * effects.margin;
+    capture.doppler_hz = effects.doppler_hz * effects.margin;
     require(capture.clock_ppm != 0., "parallel FSK fixture lost its unknown sample clock offset");
     return capture;
 }
 
 enum class Case {
     complete, truncated_payload, fallback, omitted_terminal, busy_lane, quiet_retry, busy_until_timeout, early_eof, continued,
-    foreign_signal, weak_foreign_holdover, late_foreign_signal
+    foreign_signal, weak_foreign_holdover, late_foreign_signal, wrong_key
 };
 
 std::string_view case_name(Case test) {
@@ -162,6 +263,7 @@ std::string_view case_name(Case test) {
     case Case::foreign_signal: return "foreign_signal";
     case Case::weak_foreign_holdover: return "weak_foreign_holdover";
     case Case::late_foreign_signal: return "late_foreign_signal";
+    case Case::wrong_key: return "wrong_key";
     }
     return {};
 }
@@ -206,6 +308,7 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
     std::array<float, 1973> mixed;
     std::size_t consumed = 0, busy_samples = 0;
     std::optional<std::uint64_t> resumed_at;
+    const auto started = std::chrono::steady_clock::now();
     while (consumed < observed.size() && !receiver.progress().physical_complete) {
         auto block = observed.subspan(consumed).first(std::min(mixed.size(), observed.size() - consumed));
         if (inject_tone && consumed < busy_start + busy_length &&
@@ -234,8 +337,7 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
     }
 
     const auto progress = receiver.progress();
-    require(saw_preamble_before_acquisition && unsliced_preamble,
-        "parallel FSK did not expose unsliced tone scores during preamble acquisition");
+    const auto decode_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     const auto completion = receiver.physical_completion_input_tick();
     const auto payload = decoder.snapshot();
     std::cout << "case=" << case_name(test) << " clock_ppm=" << capture.clock_ppm
@@ -246,13 +348,20 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         << " consumed=" << consumed << " offered=" << observed.size()
         << " quiet_start=" << capture.quiet_start << " completion=" << completion.value_or(0)
         << " busy_samples=" << busy_samples
+        << " receiver_seconds=" << decode_time
         << " last_data=" << (progress.last_present_signal ? progress.last_present_signal->past_last : 0)
         << " failure=" << progress.failure << std::endl;
+    if (test != Case::wrong_key)
+        require(saw_preamble_before_acquisition && unsliced_preamble,
+            "parallel FSK did not expose unsliced tone scores during preamble acquisition");
     require(!decoder.result() && !payload.physical_end,
         "parallel FSK exposed authenticated content before independent physical completion");
     require(consumed == observed.size() || progress.physical_complete,
         "parallel FSK stopped consuming an actual PCM prefix without physical completion");
-    if (test == Case::continued) {
+    if (test == Case::wrong_key) {
+        require(!progress.acquired && !verified && !progress.intervals,
+            "parallel FSK acquired an unrelated waveform address");
+    } else if (test == Case::continued) {
         require(progress.acquired && verified >= expected_intervals &&
             progress.intervals > expected_intervals && progress.last_present_signal &&
             progress.last_present_signal->first > continuation_start,
@@ -309,6 +418,93 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
             "parallel FSK released content before physical completion");
     }
     return completion;
+}
+
+void check_coding_layout(const Profile& profile) {
+    const bank::Schedule schedule(profile);
+    std::array<unsigned, detail::waveform_nonce_bits> observations{};
+    unsigned fills = 0;
+    for (unsigned group = 0; group < schedule.groups(); ++group) {
+        std::array<bool, detail::waveform_nonce_bits / 8> bytes{};
+        for (unsigned cell = 0; cell < schedule.nonce_size(); ++cell) {
+            const auto bit = schedule.nonce_bit(cell, group);
+            if (bit == observations.size()) {
+                ++fills;
+            } else {
+                require(bit < observations.size(), "parallel FSK nonce mapped outside its fixed codeword");
+                ++observations[bit];
+                bytes[bit / 8] = true;
+            }
+        }
+        require(std::ranges::count(bytes, true) <= 2,
+            "parallel FSK nonce mapped one missing group across more than two codeword bytes");
+    }
+    require(fills == schedule.groups() * schedule.nonce_size() - observations.size() &&
+        std::ranges::all_of(observations, [](unsigned count) { return count == 1; }),
+        "parallel FSK nonce did not map all codeword bits to independent coordinates");
+
+    std::array<unsigned, physical_interval_bits> data_positions{};
+    for (std::size_t cell = 0; cell < schedule.interval_cadences() * schedule.data_size(); cell += 2) {
+        for (unsigned group = 0; group < schedule.groups(); ++group) {
+            const auto first = schedule.data_bit(cell, group);
+            const auto second = schedule.data_bit(cell + 1, group);
+            require(first < data_positions.size() && first % 2 == 1 && second == (first + 1) % data_positions.size(),
+                "parallel FSK separated the two differential labels of one lane");
+            ++data_positions[first];
+            ++data_positions[second];
+        }
+    }
+    require(std::ranges::all_of(data_positions, [](unsigned count) { return count == 1; }),
+        "parallel FSK did not map every DATA bit to an independent physical coordinate");
+}
+
+void diffuse_aurora(std::string_view variant, double snr) {
+    constexpr std::array central_groups{12U, 13U, 14U, 15U, 16U, 17U, 18U};
+    constexpr std::array dispersed_groups{2U, 6U, 10U, 17U, 22U, 25U, 30U};
+    // A spread across one parity stresses neighboring differential labels.
+    constexpr std::array odd_groups{1U, 3U, 5U, 7U, 9U, 11U, 13U};
+    constexpr std::array severe_groups{1U, 3U, 5U, 7U, 9U, 11U, 13U, 15U, 17U, 19U, 23U, 27U, 31U};
+    const bool holdout = variant == "holdout";
+    const bool eight_paths = variant == "wide" || variant == "severe" || holdout;
+    std::span<const unsigned> groups;
+    if (variant == "nominal") groups = central_groups;
+    else if (variant == "wide") groups = dispersed_groups;
+    else if (holdout) groups = odd_groups;
+    else if (variant == "severe") groups = severe_groups;
+    else require(variant == "clean", "unknown parallel FSK Aurora fixture");
+
+    auto profile = capacity_profile(Channel::acoustic_short);
+    apply_fsk_mode(profile, bank::mode_id);
+    check_coding_layout(profile);
+    SimulationSettings effects;
+    effects.seed = holdout ? 20261207 : variant == "severe" ? 20261205 : eight_paths ? 20261204 : 20261203;
+    effects.delay_ms = eight_paths ? bank::max_delay_ms : 11.;
+    effects.doppler_hz = eight_paths ? bank::max_doppler_hz : 55.;
+    effects.baseband_ppm = 100.;
+    effects.baseband_phase_rad_sqrt_s = .5 * std::numbers::pi / 180.;
+    effects.spread_evolution = SpreadEvolution::gaussian;
+    const auto fraction = 1. - static_cast<double>(groups.size()) / bank::group_count;
+    const auto intact_snr = snr - 10. * std::log10(fraction);
+    const auto received_dbm = 30. + 10. * std::log10(effects.transmit_watts) - effects.path_loss_db;
+    effects.noise_dbm_hz = received_dbm - intact_snr - 10. * std::log10(reference_bandwidth);
+    const auto assumptions = receiver_assumptions_for_effects(profile, effects);
+    const std::optional<Crypto> key = fast_test::sequence_key();
+    std::vector<std::uint8_t> source(plaintext.begin(), plaintext.end());
+    if (holdout) {
+        source.resize(source.size() + 2 * capacity_source_bytes_per_cycle(profile, true));
+        std::mt19937_64 bytes(*effects.seed ^ 0x46534b5041594c44ULL);
+        std::ranges::generate(source, [&] { return static_cast<std::uint8_t>(bytes()); });
+    }
+    auto burst = transmit(profile, key, *effects.seed, source);
+    if (!groups.empty()) remove_tone_groups(burst, groups);
+    const auto path_model = holdout ? PathModel::unequal_eight : eight_paths ? PathModel::equal_eight : PathModel::native;
+    const auto capture = simulate(profile, effects, burst, false, intact_snr, path_model);
+    std::cout << "aurora=" << variant << " taps=" << (eight_paths ? 8 : 2) << " seed=" << *effects.seed
+        << " lost_groups=" << groups.size() << " snr_after_loss=" << snr << " snr_intact=" << intact_snr
+        << " source_bytes=" << source.size() << std::endl;
+    check_receive(profile, assumptions, key, burst.intervals, capture, Case::complete, source);
+    check_receive(profile, assumptions, std::optional<Crypto>(fast_test::sequence_key(19)),
+        burst.intervals, capture, Case::wrong_key);
 }
 
 void bias_tone_labels(ModeledCapture& capture, std::size_t transmit_first, std::size_t transmit_past,
@@ -410,6 +606,7 @@ void scenarios() {
     apply_fsk_mode(profile, bank::mode_id);
     require(bank::matches(profile) && profile.sample_rate == bank::audio_rate,
         "parallel FSK fixture selected the wrong native profile");
+    check_coding_layout(profile);
     const std::optional<Crypto> key = fast_test::sequence_key();
 
     SimulationSettings effects;
@@ -545,9 +742,17 @@ void scenarios() {
 
 } // namespace
 
-int main() {
+int main(int argc, char* argv[]) {
     try {
-        scenarios();
+        if (argc == 1) {
+            scenarios();
+        } else {
+            require((argc == 3 || argc == 4) && std::string_view(argv[1]) == "--aurora",
+                "use --aurora clean|nominal|wide|holdout|severe [SNR after carrier loss]");
+            const auto snr = argc == 4 ? std::stod(argv[3]) : 12.;
+            require(std::isfinite(snr), "parallel FSK fixture needs a finite SNR");
+            diffuse_aurora(argv[2], snr);
+        }
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "parallel Fast FSK contract: " << error.what() << '\n';

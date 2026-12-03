@@ -51,6 +51,8 @@ constexpr std::array reception_names{"complete", "no-terminal", "early-eof", "bu
 struct Options {
     bool short_profile = true;
     bool acoustic_worst = false;
+    bool acoustic_worst_weak = false;
+    bool centered_notch = false;
     Paths paths = Paths::two;
     Reception reception = Reception::complete;
     std::uint64_t seed = 417;
@@ -79,6 +81,11 @@ Options options(int argc, char** argv) {
         if (argument == "--short") result.short_profile = true;
         else if (argument == "--bulk") result.short_profile = false;
         else if (argument == "--acoustic-worst") result.acoustic_worst = true;
+        else if (argument == "--acoustic-worst-weak") {
+            result.acoustic_worst = true;
+            result.acoustic_worst_weak = true;
+            result.paths = Paths::sixteen;
+        } else if (argument == "--centered-notch") result.centered_notch = true;
         else if (argument == "--random-nonce") result.random_nonce = true;
         else {
             require(i + 1 < argc, "missing test option value");
@@ -106,9 +113,14 @@ Options options(int argc, char** argv) {
         }
     }
     require(result.short_profile || !result.depth, "the depth override applies only to acoustic Short");
-    if (result.acoustic_worst) require(result.short_profile && result.paths == Paths::sixteen &&
-        result.reception == Reception::complete && !result.depth,
-        "the Acoustic worst fixture uses the Short Auto profile and a complete sixteen-ray transfer");
+    require(!result.centered_notch || result.acoustic_worst_weak, "the centered notch needs the weak Acoustic worst fixture");
+    if (result.acoustic_worst) {
+        const bool negative = result.acoustic_worst_weak &&
+            (result.reception == Reception::wrong_key || result.reception == Reception::wrong_epoch);
+        require(result.short_profile && result.paths == Paths::sixteen && !result.depth &&
+            (result.reception == Reception::complete || negative),
+            "the Acoustic worst fixture uses the Short Auto profile and a sixteen-ray transfer");
+    }
     return result;
 }
 
@@ -245,24 +257,77 @@ private:
     std::size_t cursor_ = 0;
 };
 
+class BandReject {
+public:
+    static constexpr std::size_t radius = 96;
+    static constexpr std::size_t tail_samples = 2 * radius;
+
+    BandReject(double low_hz, double high_hz) {
+        const auto low = low_hz / Schedule::audio_rate;
+        const auto high = high_hz / Schedule::audio_rate;
+        constexpr auto pi = std::numbers::pi;
+        for (std::size_t i = 0; i < coefficients_.size(); ++i) {
+            const auto tap = static_cast<double>(i) - radius;
+            const auto angle = pi * tap / radius;
+            const auto window = .42 + .5 * std::cos(angle) + .08 * std::cos(2. * angle);
+            const auto pass = tap == 0. ? 2. * (high - low) :
+                (std::sin(2. * pi * high * tap) - std::sin(2. * pi * low * tap)) / (pi * tap);
+            coefficients_[i] = static_cast<float>((tap == 0. ? 1. : 0.) - window * pass);
+        }
+    }
+
+    void apply(std::span<std::complex<float>> samples) {
+        for (auto& sample : samples) {
+            history_[cursor_ + coefficients_.size()] = history_[cursor_] = sample;
+            std::complex<float> filtered{};
+            for (std::size_t i = 0; i < coefficients_.size(); ++i)
+                filtered += history_[cursor_ + 1 + i] * coefficients_[i];
+            sample = filtered;
+            if (++cursor_ == coefficients_.size()) cursor_ = 0;
+        }
+    }
+
+private:
+    std::array<float, tail_samples + 1> coefficients_{};
+    std::array<std::complex<float>, 2 * (tail_samples + 1)> history_{};
+    std::size_t cursor_ = 0;
+};
+
 void transfer(const Options& option, Reception test) {
     constexpr std::uint64_t epoch = 1745780025;
     const auto start = std::chrono::steady_clock::now();
     const auto channel_profile = option.short_profile ? Channel::acoustic_short : Channel::acoustic;
-    const auto expected_snr = option.short_profile ? 22. : 25.;
+    const auto tested_snr = option.short_profile ? 22. : 25.;
+    auto expected_snr = tested_snr;
     const bool stress_diffuse = option.paths == Paths::eight;
-    const auto modeled_snr = stress_diffuse ? expected_snr - 2. : expected_snr;
+    auto modeled_snr = stress_diffuse ? tested_snr - 2. : tested_snr;
     auto effects = fixture_effects(channel_profile, option.seed, modeled_snr);
     if (option.acoustic_worst) {
         const auto spread = datapump::tuning::fast_acoustic_worst_spread;
         effects.delay_ms = spread.delay_ms;
         effects.doppler_hz = spread.doppler_hz;
     }
-    if (stress_diffuse) effects.margin = 1.2;
+    if (stress_diffuse || option.acoustic_worst_weak) effects.margin = 1.2;
     const auto declaration = channel_assumptions(effects);
     auto profile = fixture_profile(option.short_profile, option.depth);
     if (option.acoustic_worst) {
-        profile = resolve_snr_preset(channel_profile, expected_snr, declaration).profile;
+        const auto tested = resolve_snr_preset(channel_profile, tested_snr, declaration);
+        if (option.acoustic_worst_weak) {
+            const auto generous = resolve_generous_snr_preset(tested, 10., 20, declaration);
+            profile = generous.profile;
+            expected_snr = generous.expected_snr_db;
+            require(profile.ofdm_low_hz == tested.profile.ofdm_low_hz &&
+                profile.ofdm_high_hz < tested.profile.ofdm_high_hz,
+                "the weak Acoustic worst profile did not concentrate its transmit power");
+            const auto width = profile.ofdm_high_hz - profile.ofdm_low_hz;
+            const auto reference = expected_snr_reference_band(channel_profile).bandwidth_hz();
+            // Air-channel noise includes the padded ambient PSD and the
+            // residual error budget spread across the occupied frequencies.
+            // The separate FIR then applies 40% frequency loss to the signal.
+            modeled_snr = -10. * std::log10(std::pow(10., (7. - 10.) / 10.) +
+                std::pow(10., -19.6 / 10.) * reference / width);
+            effects.noise_dbm_hz = fixture_effects(channel_profile, option.seed, modeled_snr).noise_dbm_hz;
+        } else profile = tested.profile;
         require(profile.ofdm_long_delay && profile.acoustic_ofdm && profile.constellation == 4,
             "Acoustic worst Auto did not select long-delay 4-QAM OFDM");
     } else if (uniform_diffuse(option.paths)) {
@@ -343,14 +408,22 @@ void transfer(const Options& option, Reception test) {
     else if (option.paths != Paths::direct && option.paths != Paths::two)
         diffuse.emplace(option.paths, option.seed, effects.delay_ms * effects.margin, effects.doppler_hz * effects.margin);
     if (option.paths != Paths::two) effects.delay_ms = effects.doppler_hz = 0.;
+    std::optional<BandReject> notch;
+    if (option.acoustic_worst_weak) {
+        const auto width = profile.ofdm_high_hz - profile.ofdm_low_hz;
+        if (option.centered_notch)
+            notch.emplace(profile.ofdm_low_hz + .3 * width, profile.ofdm_low_hz + .7 * width);
+        else notch.emplace(profile.ofdm_low_hz + .6 * width, 21000.);
+    }
     const auto apply_path = [&](std::span<std::complex<float>> samples) {
         if (diffuse) diffuse->apply(samples);
         if (room) room->apply(samples);
+        if (notch) notch->apply(samples);
     };
     const auto lead_samples = rate * option.lead_ms / 1000;
     auto lead = lead_samples;
     const auto path_tail = diffuse ? diffuse->tail_samples() : room ? RoomPath::tail_samples : 0;
-    auto tail = path_tail;
+    auto tail = path_tail + (notch ? BandReject::tail_samples : 0U);
     std::uint64_t emitted = 0;
     SimulationChannel simulation(profile, effects, [&](std::span<std::complex<float>> out) {
         if (lead) {

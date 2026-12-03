@@ -95,6 +95,15 @@ double marker_esn0_db(const Profile& p,double cn0_db_hz) {
     }
     return cn0_db_hz-10.*std::log10(p.symbol_rate);
 }
+double qam_marker_esn0_floor(const Profile& p) {
+    if(p.ofdm_long_delay&&acoustic_ofdm::matches_narrow_long_delay_band(p)) {
+        // Two independent held tiles authorize the long-delay opening.
+        // At 2.8 dB, ideal QPSK has about 8.4% sign errors. Each held
+        // tile has room for 18.75% with actual estimation and fading.
+        return 2.8;
+    }
+    return (p.acoustic_ofdm||compact_acoustic_framing(p))?6.:13.;
+}
 void validate_wide_fsk_cn0(const Profile& p,double cn0_db_hz) {
     namespace receiver=fsk::parallel;
     if(p.channel==Channel::acoustic_short) {
@@ -155,7 +164,7 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
     if(std::isfinite(capacity)&&information_rate>=capacity*(1.-numeric_margin))
         throw Error("Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound");
 
-    const auto marker_floor=(p.acoustic_ofdm||compact_acoustic_framing(p))?6.:13.;
+    const auto marker_floor=qam_marker_esn0_floor(p);
     const auto marker_esn0=marker_esn0_db(p,cn0_db_hz);
     // Exact zero-spread square-QAM hard-decision result in AWGN with
     // perfect timing, channel and carrier knowledge. A usable timing/ISI
@@ -232,6 +241,12 @@ Profile bulk_room_profile() {
     p.interleave_depth=4;
     return p;
 }
+Profile narrow_short_long_delay(Profile profile) {
+    profile.ofdm_low_hz=acoustic_ofdm::short_long_delay_low_hz;
+    profile.ofdm_high_hz=acoustic_ofdm::short_long_delay_high_hz;
+    return profile;
+}
+
 std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,const ChannelAssumptions& assumptions) {
     if(!acoustic_channel(channel)||assumptions.shift_hz!=0.)return {};
     const bool short_profile=channel==Channel::acoustic_short;
@@ -262,6 +277,10 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
         long_delay.ofdm_interleaved=true;
         long_delay.ofdm_long_delay=true;
         if(admits(long_delay))return long_delay;
+        if(short_profile) {
+            auto narrow=narrow_short_long_delay(long_delay);
+            if(admits(narrow))return narrow;
+        }
         return {};
     };
     if(!room_snr)return long_delay_profile();
@@ -981,13 +1000,15 @@ void validate_short_fsk_tone_contrast(const Profile& p,const GenerousMargins& ma
 }
 
 double generous_qam_target_db(const Profile& p) {
-    const auto marker_floor=(p.acoustic_ofdm||compact_acoustic_framing(p))?6.:13.;
-    return std::max(marker_floor,decoder_snr(p.constellation,p.code_rate,p.channel));
+    return std::max(qam_marker_esn0_floor(p),decoder_snr(p.constellation,p.code_rate,p.channel));
 }
 
 std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& margins) {
-    // These schedules bind their frequencies and symbol timing. The
-    // theoretical search can only change bandwidth in the other schedules.
+    if(p.ofdm_long_delay&&p.channel==Channel::acoustic_short) {
+        // Keep the FFT, equalizer memory, nonce and lower acoustic edge.
+        // The narrower comb concentrates energy in the measured usable band.
+        return narrow_short_long_delay(p);
+    }
     if(p.ofdm_long_delay||acoustic_ofdm::MovingOfdmSchedule::matches(p)||
        detail::uses_local_qam_tracking(p))
         return std::nullopt;
@@ -1094,12 +1115,25 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
             const auto budget=generous_budget(p,declared_snr_db,additional_loss_percent);
             if(budget.total_carriers&&code_rate_value(p.code_rate)>=surviving_fraction(budget))
                 throw Error("Fast coding rate leaves no reserve for the erased carriers");
-            // The bank opening can discard one cell. A lost pair can
-            // produce a wrong hard decision in every retained cell.
-            if(p.channel==Channel::acoustic_short&&fsk::parallel::matches(p)&&
-               budget.lost_carriers*fsk::parallel::opening_checked_cells>fsk::parallel::opening_allowed_errors)
-                throw Error("Fast parallel FSK opening cannot reserve the requested lost groups");
-            validate_fast_expected_snr(p,budget.design_snr_db,assumptions);
+            if(p.ofdm_long_delay&&p.channel==Channel::acoustic_short) {
+                // A contiguous missing band can remove at most one marker
+                // per comb stride, rounded up to the next whole marker.
+                constexpr auto stride=acoustic_ofdm::long_delay_marker_stride;
+                const auto marker_tones=budget.total_carriers/stride;
+                const auto lost_markers=(budget.lost_carriers+stride-1)/stride;
+                if(marker_tones<lost_markers+acoustic_ofdm::short_marker_tones)
+                    throw Error("Fast long-delay OFDM has too few held marker tones after the modeled band loss");
+            }
+            auto admission_snr=budget.design_snr_db;
+            if(p.channel==Channel::acoustic_short&&fsk::parallel::matches(p)) {
+                if(budget.lost_carriers>fsk::parallel::short_bank_max_missing_groups)
+                    throw Error("Fast parallel FSK cannot reserve the requested lost groups");
+                // The surviving pairs retain their individual power. Undo
+                // the aggregate loss before the full-bank validator divides
+                // by the configured group count to obtain per-pair SNR.
+                admission_snr-=10.*std::log10(surviving_fraction(budget));
+            }
+            validate_fast_expected_snr(p,admission_snr,assumptions);
             if(uses_short_fsk_timing_budget(p))
                 validate_short_fsk_tone_contrast(p,margins,surviving_fraction(budget),reference);
             if(p.modulation==ModulationFamily::qam &&
@@ -1118,7 +1152,7 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
             validate_receiver_assumptions(p,assumptions);
             if(rate>best_rate) {
                 best_rate=rate;
-                best=SnrPreset{p,budget.design_snr_db,reference,
+                best=SnrPreset{p,admission_snr,reference,
                     "Theoretical reserve for "+std::to_string(budget.bandwidth_loss_percent)+
                     "% bandwidth loss. Design SNR "+number(budget.design_snr_db,4)+" dB.",budget};
             }

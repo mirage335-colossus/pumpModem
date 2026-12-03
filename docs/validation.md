@@ -2976,6 +2976,10 @@ until a later check supersedes this matrix.
 
 ### Short Generous admission under noise and frequency loss
 
+This section records the earlier 32-pair waveform and acoustic receiver.
+The current results are in [Aurora Worst](#aurora-worst-parallel-fsk-with-missing-tone-groups)
+and [Acoustic Worst](#acoustic-worst-at-10-db-generous).
+
 The Short **Tested** reference is 22 dB in 17.5 kHz. For these checks
 the receiver and transmit waveform came from the native modem. The exploratory
 fixtures supplied independent white receiver noise below the former
@@ -3109,6 +3113,139 @@ An exploratory live Aurora Worst single-pair run with the earlier 10 dB
 aggregate budget also published exact `fox` using the same route and gain.
 It took 473.90 seconds, with room SNR estimated at 28.9 dB in 17.5 kHz.
 The admitted Aurora Generous settings transmit the same single-pair waveform.
+
+### Aurora Worst parallel FSK with missing tone groups
+
+Short Aurora Worst requires at least 275 symbols/s per QAM carrier for
+Doppler and at most 45.45 symbols/s for differential delay. Parallel
+binary FSK keeps the 15.625-symbol/s rate and 125 Hz spacing inside each
+pair. The 343.75 Hz center grid leaves 218.75 Hz between neighboring pairs'
+closest tones. The receiver checks independent masked marker folds against
+the strongest 24 observed group decisions per cell. The ordering uses
+absolute measured tone contrast before comparison with the expected labels.
+Seven erased groups leave one additional group outside this evidence set.
+
+The bank's nonce carries whole Reed–Solomon bytes on individual groups.
+Seven missing groups can erase at most 14 of 60 bytes, against 40 parity
+bytes. The two labels of a DATA differential pair occupy the same group
+in successive cells. In a native line-code check, seven odd groups erased
+438 of 1,962 decoded positions. The previous mapping erased 852 positions
+because a missing label also invalidated its partner on another group.
+Each physical coordinate retains its own outer mask. The changed bank
+schedule uses a new waveform identity. [Bank waveform and nonce](fast-mode.md).
+
+The table uses native 48 kHz PCM, the Short 32-group bank, and independent
+receiver white noise calibrated after modeled group removal. The widened
+cases used Gaussian fading at 66 Hz over up to 13.2 ms delay and oscillator
+variation. These limits are 20% above the Aurora Worst declaration.
+
+| Erased groups and diffuse path | SNR in 17.5 kHz | Payload | Completion |
+| --- | ---: | ---: | ---: |
+| Middle seven, 55 Hz / 11 ms, two rays | 11.989 dB | 3 bytes | 66.633 s |
+| Dispersed seven, eight equal-power rays | 10.608 dB | 3 bytes | 66.631 s |
+| Seven consecutive odd groups, eight irregularly spaced unequal-power rays | 10.608 dB | 161 bytes | 89.150 s |
+
+All three recovered exact authenticated data and the verified terminal,
+with zero failed LDPC frames. Wrong-key controls acquired nothing. The
+receiver consumed approximately 0.05–0.08 seconds of local elapsed time
+per capture on this Ryzen 5 PRO 5650U, excluding PCM generation. The
+holdout with 161 bytes used seed `20261207` and +70.77 ppm realized clock
+offset. Removing only the lower alternative of 13 dispersed groups also
+passed in one eight-ray trial with 11.68 dB before attenuation. A 13-group
+erasure passed at 12 dB after revising the differential mapping. These
+additional cases leave the qualification at seven groups. The 10 dB
+Generous budget calls for thirteen groups at just 0.58 dB after loss.
+
+With OFDM Auto, Short Baseline and 20 dB Generous therefore use the bank
+at an estimated 36.2 payload bit/s. With OFDM Force Disable the single
+pair remains available at 2.08 bit/s. The prior single-pair model took
+473.33 seconds for the same three-byte message. The selection charges
+lost groups to the capacity and synchronization checks. To assess the
+SNR of surviving pairs it divides the surviving power by the surviving
+group count. Each surviving pair keeps its original transmit power.
+The native GUI's 20 dB Generous loopback published exact `fox` in 67.04
+seconds over the ALC257 speaker/microphone route. Measured SNR was 29.2 dB
+in 17.5 kHz with Left mono, 100% application gain, and mixer levels of 90%
+speaker and 20% microphone. The group-loss and lower-noise evidence comes
+from the controlled simulations above.
+
+Reliability weighting has improved multiband noncoherent detection in
+field studies. Coding limits derived for independent flat fades are a
+mechanism check rather than a guarantee for the correlated Fast bank.
+The tests here include completely diffuse rays, full-group loss and one
+pattern of asymmetric tone loss. These trials establish the observed
+conditions and provide no reception-probability estimate.
+[Choi, Yoo and Stark](https://web.eecs.umich.edu/~stark/2002B.pdf) ·
+[Jeong and Jung](https://www.mdpi.com/2076-3417/12/10/4883).
+
+### Acoustic Worst at 10 dB Generous
+
+Short selects a 0.5–11 kHz nominal band for the 10 dB Generous budget.
+It keeps the 8,192-point transform, 4-QAM, four independently masked DATA
+observations per label, and the same linear overlap equalizer. The
+1,792 active bins keep 448 nonce DATA coordinates. A single contiguous
+40% notch removes at most 90 of 224 held marker tones, leaving 134 for
+the 128-tone check. At the declared 10 dB over 17.5 kHz, the shared acoustic
+noise and residual allowances give 0.625 dB integrated design SNR and
+2.844 dB per symbol on the narrower comb. Full width gives about 0.69 dB
+per symbol under the same loss budget.
+
+Opening verification originally failed on seed `1781` with 37, 35, and
+47 sign errors across three held 256-sign tiles. A single strong tile still
+qualifies under the 32-error continuity gate. Otherwise two independently
+addressed held tiles at up to 48 errors each can corroborate the same timing
+candidate. The ideal random-sign false-match bound for those pairs is
+`3 e^-100` per candidate. During the fixed six nonce tiles, independently
+held timing-sign evidence can accumulate across tiles. The positive
+log-likelihood contributions for a 25% sign-error alternative over fair
+signs must total at least 80. At most 63 nonempty subsets are possible,
+giving a `63 e^-80` random-sign bound for that weak-evidence route. Strong
+tiles alone update the clock. The nonce checksum, existing current-slot
+tracking, terminal verification, and source authentication still apply.
+
+The final lower band recovered exact authenticated data and accepted the
+verified terminal in 16-ray Gaussian models with 42 ms delay and 0.60 Hz
+Doppler. The notch preceded independent receiver noise. The 63-byte cases
+used seed `1781` with an upper notch and `6421` with a center notch. The
+513-byte holdout at seed `9401` used an upper notch and recovered all 15
+intervals with no failed cycles, completing at sample 3,216,958 (67.02 s).
+The final wrong-key control produced no accepted intervals or physical end.
+
+Receiver development used the same-width centered 4–14.5 kHz band. It
+passed positive upper, center and lower notch cases and rejected wrong-key
+and wrong-epoch controls. A 513-byte run in that band spent 1.31 seconds in
+the receiver over 67.02 seconds of input, with a 16.7 ms largest push over
+31.9 ms input chunks and zero modeled backlog. With the terminal removed,
+6.58 seconds of observed quiet kept the source pending. After offering a
+longer tail the receiver released the exact authenticated source 44.82
+seconds after the known quiet onset. The 45-second policy measures elapsed
+time from the last physical lock.
+The noise and notch tests model particular diffuse power-delay draws and
+contiguous frequency loss. A comb of adversarial narrow notches could
+target the held tones with less aggregate loss.
+
+The first GUI test with a centered 4–14.5 kHz band missed training. A matched
+native probe comparison kept the 10.5 kHz bandwidth, 48 kHz PCM, left-only
+route, mixer levels and nominal synthetic spread fixed, with seed `20261204`.
+Each transmission used its own ciphertext epoch.
+The centered band acquired and decoded six intervals but reached the local
+90-second cap without physical completion. The same width placed at the
+profile's lower edge recovered exact `fox` and the verified terminal at
+51.54 seconds of input. Neither capture clipped. Average input power during
+5–35 seconds integrated over the respective active bands was −46.66 and
+−38.59 dBFS. These measurements motivate placing the narrowed band at the
+lower edge, where this speaker/microphone path carries more usable energy.
+The rebuilt GUI verified the final 10 dB Generous selection and published
+exact `fox` in 51.71 seconds on the same room route. The app did not publish
+a calibrated live SNR for that capture.
+
+An FSK control compared the existing 32 ms aperture with a 16 ms Hann
+aperture centered over the shared part of each 64 ms symbol. At 42 ms
+of delay, the shorter aperture leaves ±3 ms timing clearance. Both
+receivers failed to acquire in an eight-ray, 0.60 Hz, 12 dB case before
+any group loss. The aperture change alone was insufficient. The
+acoustic Short sensitivity improvement uses the existing QAM waveform
+family and bounded servo. [Long-delay geometry](fast-acoustic-ofdm.md#acoustic-worst-long-delay-geometry).
 
 ## Fast Acoustic worst spread
 

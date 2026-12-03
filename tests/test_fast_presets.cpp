@@ -170,7 +170,15 @@ void check_generous_presets() {
         require(profile_id(modeled.profile)==profile_id(expected.profile),
             "Explicit Short SNR cannot select the supported long-delay waveform");
     }
-    rejects([&]{resolve_generous_snr_preset(spread_tested,10.,20,long_delay);});
+    const auto weak_long_delay=resolve_generous_snr_preset(spread_tested,10.,20,long_delay);
+    require(weak_long_delay.profile.ofdm_long_delay&&weak_long_delay.profile.ofdm_low_hz==500.&&
+        weak_long_delay.profile.ofdm_high_hz==11000.&&weak_long_delay.profile.ofdm_fft_size==8192&&
+        weak_long_delay.generous&&weak_long_delay.generous->total_carriers==1792&&
+        weak_long_delay.generous->lost_carriers==717,
+        "Acoustic Worst did not narrow the qualified long-delay waveform for 40% loss");
+    require(profile_id(resolve_snr_preset(tested.profile.channel,weak_long_delay.expected_snr_db,long_delay).profile)==
+        profile_id(weak_long_delay.profile),"Explicit Short SNR did not select the same narrow acoustic waveform");
+    rejects([&]{resolve_generous_snr_preset(spread_tested,10.,20,long_delay,OfdmPolicy::disabled);});
     rejects([&]{resolve_generous_snr_preset(spread_tested,0.,40,long_delay);});
     const auto fm=resolve_snr_preset(Channel::fm,20.,clean);
     rejects([&]{resolve_generous_snr_preset(fm,0.,0,clean);});
@@ -303,11 +311,19 @@ void check_generous_fsk_presets() {
     for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled}) {
         for(const auto declared:{22.,20.}) {
             const auto result=resolve_generous_snr_preset(bank,declared,0,aurora,policy);
-            require(result.profile.fsk_groups==1&&result.profile.fsk_spacing_hz==125.&&
+            const auto groups=policy==OfdmPolicy::automatic?32U:1U;
+            require(result.profile.fsk_groups==groups&&result.profile.fsk_spacing_hz==125.&&
                 result.profile.symbol_rate==15.625&&!result.profile.acoustic_ofdm,
-                "Aurora Generous needs the single wide pair when the bank cannot reserve the lost groups");
+                "Aurora Generous did not use the qualified grouping for the OFDM policy");
             require(result.generous&&result.generous->declared_snr_db==declared,
                 "Aurora selection changed the user's reference-band declaration");
+            const auto loss_db=groups==32?10.*std::log10(25./32.):0.;
+            require(std::abs(result.expected_snr_db+loss_db-result.generous->design_snr_db)<1e-8,
+                "Aurora admission double-charged the power of missing frequency groups");
+            if(groups==32)require(result.generous->lost_carriers==7&&
+                estimate_transmission(result.profile,false,1024).seconds<
+                    estimate_transmission(wide_pair,false,1024).seconds/10.,
+                "Aurora Generous bank lost its measured group reserve or airtime benefit");
         }
         rejects([&]{resolve_generous_snr_preset(bank,10.,20,aurora,policy);});
         rejects([&]{resolve_generous_snr_preset(bank,0.,40,aurora,policy);});
@@ -948,7 +964,7 @@ int main() {try {
         auto beyond_doppler=acoustic_worst;beyond_doppler.doppler_hz=.61;
         rejects([&]{validate_receiver_assumptions(long_delay,beyond_doppler);});
         rejects([&]{resolve_snr_preset(channel,expected,acoustic_worst,OfdmPolicy::disabled);});
-        rejects([&]{resolve_snr_preset(channel,short_profile?5.:expected-1.,acoustic_worst);});
+        rejects([&]{resolve_snr_preset(channel,short_profile?0.5:expected-1.,acoustic_worst);});
         require(apply_symbol_rate_option(long_delay,"auto").ofdm_long_delay&&
             apply_symbol_rate_option(long_delay,"ofdm:8192").ofdm_long_delay,
             "Open or exact manual OFDM timing lost the long-delay waveform");

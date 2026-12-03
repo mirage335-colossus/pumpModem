@@ -64,14 +64,22 @@ The acoustic 125 Hz binary constellation sends one tone per group in each
 4 kHz center, streams its nonce one symbol at a time and sends a 128-symbol
 marker before each 256-symbol DATA group. The CLI mode
 `2-125spacing_15.625rate-32bank-FSK` configures 32 independent tone choices
-per cell and one receiver clock for the full bank. Both use the fixed native
-interval codec. A verified terminal ends either reception immediately. After
+per cell and one receiver clock for the full bank. The bank's v2 nonce spans
+sixteen cells (1.024 seconds). Each Reed–Solomon byte stays on one tone pair
+for eight cells, with up to two bytes per pair. Seven missing pairs therefore
+consume at most 14 of the nonce word's 40 parity bytes. Every eighth pair
+uses its second byte position for independently addressed ciphertext fill.
+Each differential DATA pair uses two successive cells of the same tone pair.
+Losing that tone pair therefore erases the associated positions without
+spreading the erasure through differential decoding to a neighboring pair.
+Both geometries use the fixed native interval codec. A verified terminal
+ends either reception immediately. After
 a missed marker, the receiver continues observing its fixed cadence and
 scores physical activity against background measured at startup. A verified
 continuing cadence restores tracking. Plausible activity can also come from
 a different-nonce transmission or a steady legal tone. The same 45- and
 90-second observation policies apply to both geometries.
-[Parallel bank validation](validation.md#fast-aurora-live-loopback-and-parallel-fsk).
+[Parallel bank validation](validation.md#aurora-worst-parallel-fsk-with-missing-tone-groups).
 
 The preceding OFF-aperture receiver’s paired finite-Gram analysis required
 wanted energy `R ≥ 0.75` with `R − C ≥ 0.375` for four tones or `R/C ≥ 3`

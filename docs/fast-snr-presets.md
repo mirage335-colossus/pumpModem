@@ -169,13 +169,15 @@ choice stays disabled when the budget or receiver limits reject every candidate.
 [LDPC decoding under block fading, Boutros et al.](https://arxiv.org/abs/0710.1182) ·
 [Single-carrier equalization near spectral nulls, Cuypers and Moonen](https://doi.org/10.1186/s13638-016-0591-7).
 
-With Short **Acoustic worst 0.5Hz 35ms**, Baseline Generous and the 20 dB
-choice retain long-delay 4-QAM OFDM. Their modeled design SNRs are 12.74 dB
-and 11.17 dB across 17.5 kHz. The shared marker-energy, finite-code and
-capacity screens apply to this geometry. The 10 dB choice with 40% total
-frequency loss gives about 0.69 dB design SNR. Acquisition under the combined
-noise, notch and widened spread depended on the channel realization, and
-this choice remains disabled. [Long-delay qualification](validation.md#short-generous-admission-under-noise-and-frequency-loss).
+For Short **Acoustic worst 0.5Hz 35ms**, the full long-delay OFDM band fits
+Baseline and 20 dB Generous. Their design SNRs are 12.74 and 11.17 dB
+across 17.5 kHz. At 10 dB and a 40% loss allowance, the same calculation
+selects the narrower 0.5–11 kHz geometry. It gives about 2.84 dB per active
+symbol and reserves at least 128 held marker tones after a contiguous notch.
+At 0 dB and 60% loss the same power calculation would require a band below
+700 Hz to reach the 2.8 dB marker screen. Holding 128 tones from the marker
+comb after that loss requires about 15 kHz.
+[Short low-SNR validation](validation.md#acoustic-worst-at-10-db-generous).
 
 ### FSK fallback and timing limits
 
@@ -230,20 +232,25 @@ each pair. With `G` equally powered groups, the nominal ratio of signal to
 noise in one pair's 312.5 Hz decision band is
 `C/N₀ − 10 log10(G × 312.5 Hz)` in dB. The Short admission floors are 12 dB
 for the single pair and 14 dB per pair for the 32-group bank, or approximately
-−5.48 and 11.57 dB respectively across the 17.5 kHz reference. The bank uses a
-stricter opening with hard decisions on all pairs. Seven absent pairs at the
-20% loss setting can exceed that opening's fixed error budget regardless of
-payload parity. The bank therefore stays unavailable for Short Generous at
-that loss. [Short Aurora holdouts](validation.md#short-generous-admission-under-noise-and-frequency-loss).
+−5.48 and 11.57 dB respectively across the 17.5 kHz reference with all groups
+present. With Short **Aurora worst 55Hz 11ms**, OFDM Auto uses the bank for
+Baseline and 20 dB Generous. It reserves seven missing groups, limits marker
+verification to 24 strong group decisions per cell, and keeps nonce bytes
+and differential DATA pairs local to each group. The SNR screen divides
+surviving power across surviving groups. Baseline and 20 dB Generous use
+the same receiver checks and correspond to 11.99 and 10.61 dB after the
+group loss. [Short Aurora holdouts](validation.md#aurora-worst-parallel-fsk-with-missing-tone-groups).
 
-With Short **Aurora worst 55Hz 11ms**, Baseline Generous and the 20 dB
-choice select one 125 Hz pair at 15.625 symbols/s. The two tones carry equal
+With OFDM Force Disable, those choices select one 125 Hz pair at 15.625
+symbols/s. The two tones carry equal
 mean power. If `q` is the surviving fraction, the weaker tone may retain
 only `2q − 1` of its power when the entire loss falls on that tone. The
 receiver budget uses this lower fraction. A 20% average loss leaves at
 least 60% of each tone's power in this model. The 10 dB choice budgets 40%
 average loss, so the weaker tone can retain just 20%. This gives −10.08 dB
-of design SNR in 17.5 kHz and fails the receiver's admission screen. At
+of design SNR in 17.5 kHz and fails the receiver's admission screen. The
+parallel alternative also fails at 10 dB, which budgets thirteen missing
+groups and 0.58 dB after that loss. At
 50% loss or more, the budget allows erasing a tone altogether. A notch
 covering the entire pair can prevent reception regardless of nominal SNR.
 On the long **Speakers / microphone** profile, the 125 Hz constellation

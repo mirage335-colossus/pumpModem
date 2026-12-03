@@ -42,6 +42,7 @@ constexpr unsigned tone_hold_phases = cell_samples/quiet_stride;
 static_assert(cell_samples%quiet_stride==0);
 constexpr unsigned terminal_fold_cells = 8;
 constexpr unsigned adaptive_marker_errors = 29;
+constexpr unsigned short_error_divisor = 8;
 constexpr auto samples_per_ms = audio_rate / 1000;
 constexpr auto wide_window_offset = 8*samples_per_ms;
 constexpr std::array<int,5> nonce_phase_ms{0,-2,2,-4,4};
@@ -239,6 +240,21 @@ unsigned errors(const Scores& observed, const Labels& wanted) {
     return count;
 }
 
+unsigned strongest_errors(const Scores& observed, const Labels& wanted) {
+    std::array<unsigned,group_count> lanes{};
+    std::iota(lanes.begin(),lanes.end(),0U);
+    // Selection depends only on the received magnitude. None of the
+    // expected signs can influence membership in this test.
+    const auto stronger = [&](unsigned a,unsigned b) {
+        return std::abs(observed[a])>std::abs(observed[b]);
+    };
+    std::nth_element(lanes.begin(),lanes.begin()+short_bank_retained_lanes,lanes.end(),stronger);
+    unsigned count=0;
+    for(const auto lane:std::span(lanes).first(short_bank_retained_lanes))
+        count+=observed[lane]==0.F||unsigned(observed[lane]>0.F)!=wanted[lane];
+    return count;
+}
+
 struct LaneCorrection {
     float bias = 0.F;
     std::array<float,2> weight{1.F,1.F};
@@ -247,6 +263,7 @@ struct LaneCorrection {
         const auto centered = raw - bias;
         return std::clamp(centered * weight[centered > 0.F], -30.F, 30.F);
     }
+    bool erased() const noexcept {return weight[0]==0.F&&weight[1]==0.F;}
 };
 
 using Corrections = std::array<LaneCorrection, group_count>;
@@ -280,7 +297,7 @@ std::optional<float> lane_bias(const LaneEvidence<Count>& evidence, unsigned fol
 }
 
 template<std::size_t Count>
-LaneCorrection calibrate_lane(const LaneEvidence<Count>& evidence) {
+LaneCorrection calibrate_lane(const LaneEvidence<Count>& evidence,bool erase_unreliable) {
     LaneCorrection result;
     const std::array bias{lane_bias(evidence,0),lane_bias(evidence,1)};
     const auto comparable=bias[0] && bias[1] && std::signbit(*bias[0])==std::signbit(*bias[1]);
@@ -301,6 +318,10 @@ LaneCorrection calibrate_lane(const LaneEvidence<Count>& evidence) {
         const auto prediction=unsigned(evidence.scores[fold][i]>threshold);
         ++evaluated[prediction];
         wrong[prediction]+=prediction!=evidence.labels[fold][i];
+    }
+    if(erase_unreliable&&wrong[0]+wrong[1]>Count/2) {
+        result.weight={0.F,0.F};
+        return result;
     }
     // Compare the Jeffreys-smoothed posterior log odds with those of a
     // zero-error label on the same sample support. Sparse classes retain
@@ -326,6 +347,7 @@ struct Receiver::Impl {
     Profile profile;
     const Schedule schedule;
     const bool mild_spread;
+    const bool short_bank;
     IntervalSink sink;
     SymbolObserver symbols, preamble_observer;
     WaveformSettings settings;
@@ -372,6 +394,7 @@ struct Receiver::Impl {
          WaveformSettings waveform, std::stop_token token)
         :profile(std::move(p)), schedule(profile),
          mild_spread(!schedule.single&&supports_mild_spread_recovery(assumptions)),
+         short_bank(!schedule.single&&profile.channel==Channel::acoustic_short),
          sink(std::move(intervals)), symbols(std::move(observer)), preamble_observer(std::move(preamble)),
          settings(std::move(waveform)), stop(token) {
         if(!sink || !uses_bank(profile) || profile.sample_rate != audio_rate)
@@ -463,7 +486,8 @@ struct Receiver::Impl {
 
     template<std::size_t Count>
     std::optional<Corrections> learn_lanes(const Waveform& waveform, Domain domain, const Clock& timing,
-        std::uint64_t first, const std::array<unsigned,Count>& slots, Aperture aperture = Aperture::narrow) const {
+        std::uint64_t first, const std::array<unsigned,Count>& slots, Aperture aperture = Aperture::narrow,
+        bool erase_unreliable=false) const {
         static_assert(Count%2==0);
         constexpr auto per_fold=Count/2;
         std::array<LaneEvidence<per_fold>,group_count> evidence{};
@@ -479,8 +503,14 @@ struct Receiver::Impl {
             }
         }
         Corrections corrections;
-        for(unsigned lane=0; lane<group_count; ++lane)corrections[lane]=calibrate_lane(evidence[lane]);
+        for(unsigned lane=0; lane<group_count; ++lane)
+            corrections[lane]=calibrate_lane(evidence[lane],erase_unreliable);
         return corrections;
+    }
+
+    unsigned bank_errors(double at,const Labels& wanted) const {
+        const auto observed=observe(at,short_bank);
+        return short_bank?strongest_errors(observed,wanted):errors(observed,wanted);
     }
 
     template<class Scorer>
@@ -520,20 +550,22 @@ struct Receiver::Impl {
         }
         std::array<Labels, fit_cells.size()> refs{};
         for(unsigned k = 0; k < fit_cells.size(); ++k)refs[k] = expected(waveform, Domain::opening, anchor + fit_cells[k]);
-        // Allow a bounded label error fraction as well as one wholly
-        // missed fit cell. For independent wrong labels this accepts
-        // 14/224 with probability <2^-151 per retained observation set.
+        // At 21/168 errors, the wrong-label binomial tail for a fixed
+        // retained set is below 2^-79. Charge up to eight dropped-cell
+        // choices separately from the independent held observations.
+        const auto allowed=short_bank?opening_checked_cells*short_bank_retained_lanes/short_error_divisor:
+            opening_allowed_errors;
         const auto match = [&](std::uint64_t tick) {
             unsigned total = 0, worst = 0;
             for(unsigned k = 0; k < fit_cells.size(); ++k) {
-                const auto bad = errors(observe(tick + fit_cells[k]*cell_samples, false), refs[k]);
+                const auto bad = bank_errors(tick + fit_cells[k]*cell_samples, refs[k]);
                 total += bad;
                 worst = std::max(worst, bad);
                 // A missing opening observation may erase one cell. It
                 // cannot authorize either of the independent held folds.
-                if(total - worst > opening_allowed_errors)return false;
+                if(total - worst > allowed)return false;
             }
-            return total - worst <= opening_allowed_errors;
+            return total - worst <= allowed;
         };
         const auto coarse = scan(first,last,coarse_step,match);
         if(!coarse)return {};
@@ -656,17 +688,18 @@ struct Receiver::Impl {
         }
         const auto labels=expected(*opening,Domain::opening,ordinal);
         for(std::size_t i=0;i<bank_held_scores.size();++i) {
-            const auto scores=observe(bank_held_tick(ordinal,bank_held_clock_ppm[i]),false);
+            const auto scores=observe(bank_held_tick(ordinal,bank_held_clock_ppm[i]),short_bank);
             if(bank_held_clock_ppm[i]==0.)publish_preamble(scores);
-            const auto bad=errors(scores,labels);
+            const auto bad=short_bank?strongest_errors(scores,labels):errors(scores,labels);
             auto& score=bank_held_scores[i];
             score.errors+=bad;
             score.good_cells+=bad<=4;
         }
         // A single clock hypothesis must account for all six held cells.
-        // Even at the mild-spread 20/192 limit the five-branch union bound
-        // stays below 2^-100 for independent uniformly wrong binary labels.
-        const unsigned allowed_errors = mild_spread ? 20 : 16;
+        // For Short, 18/144 gives a wrong-label tail below 2^-68
+        // for each clock hypothesis.
+        const unsigned allowed_errors = short_bank?held_cells.size()*short_bank_retained_lanes/short_error_divisor:
+            mild_spread?20:16;
         if(++next_held != held_cells.size()) {
             discard(window_at(bank_held_tick(held_cells[next_held],bank_held_clock_ppm.front())));
         } else if(std::ranges::none_of(bank_held_scores,[&](const auto& score) {
@@ -713,21 +746,27 @@ struct Receiver::Impl {
             if(stop.stop_requested())return {};
             observations[ordinal-training_cells]=observe(timing.at(ordinal),true,aperture);
         }
-        const auto decode=[&](const Corrections& corrections) -> std::optional<detail::WireNonce> {
+        std::optional<Corrections> calibration;
+        if(short_bank)
+            calibration=learn_lanes(*opening,Domain::opening,timing,0,nonce_reference_cells,aperture,true);
+        const auto decode=[&](bool correct) -> std::optional<detail::WireNonce> {
             std::array<float,detail::waveform_nonce_bits> weights{};
             for(unsigned ordinal=training_cells; ordinal<first_data_cell; ++ordinal) {
                 for(unsigned lane=0; lane<group_count; ++lane) {
+                    const auto bit=schedule.nonce_bit(ordinal-training_cells,lane);
+                    if(bit==weights.size()||(short_bank&&calibration&&(*calibration)[lane].erased()))continue;
                     const auto mask=opening->label(Domain::nonce,ordinal,lane,1);
-                    const auto value=corrections[lane].apply(observations[ordinal-training_cells][lane]);
-                    weights[(ordinal-training_cells)*group_count+lane]=mask?-value:value;
+                    auto value=observations[ordinal-training_cells][lane];
+                    if(correct)value=(*calibration)[lane].apply(value);
+                    weights[bit]=mask?-value:value;
                 }
             }
             if(aperture == Aperture::wide)return detail::decode_waveform_nonce_gmd(weights,stop);
             return detail::decode_waveform_nonce(weights);
         };
-        if(const auto nonce=decode({}))return nonce;
-        if(const auto corrections=learn_lanes(*opening,Domain::opening,timing,0,nonce_reference_cells,aperture))
-            return decode(*corrections);
+        if(const auto nonce=decode(false))return nonce;
+        if(!short_bank)calibration=learn_lanes(*opening,Domain::opening,timing,0,nonce_reference_cells,aperture);
+        if(calibration)return decode(true);
         return {};
     }
 
@@ -882,9 +921,10 @@ struct Receiver::Impl {
             nominated[i] = expected(*stream, domain, slot+i);
             held[i] = expected(*stream, domain, slot+timing_cells-terminal_fold_cells+i);
         }
-        // The nominated and held sets independently accept at most
-        // 16/256 errors, below 2^-172 per set for independent wrong labels.
-        constexpr auto allowed_errors = terminal_fold_cells*group_count/marker_error_divisor;
+        // Short accepts up to 24/192 wrong labels in each disjoint fold,
+        // below 2^-90 per fold. Bulk compares all 256 labels and allows 16.
+        const auto allowed_errors=short_bank?terminal_fold_cells*short_bank_retained_lanes/short_error_divisor:
+            terminal_fold_cells*group_count/marker_error_divisor;
         const auto period = clock.period * cell_samples;
         const auto pred = clock.at(slot);
         const auto start = ticks(pred);
@@ -893,7 +933,7 @@ struct Receiver::Impl {
             for(unsigned i = 0; i < words.size(); ++i) {
                 const auto observation = at+(offset+i)*period;
                 if(!ready(observation))return false;
-                bad += errors(observe(observation,false),words[i]);
+                bad += bank_errors(observation,words[i]);
                 if(bad > allowed_errors)return false;
             }
             return true;
@@ -920,17 +960,19 @@ struct Receiver::Impl {
         }
         const auto pred=clock.at(slot);
         const auto start=ticks(pred);
+        const auto allowed=short_bank?terminal_fold_cells*short_bank_retained_lanes/short_error_divisor:
+            adaptive_marker_errors;
         const auto compare=[&](const Clock& timing,const Corrections& corrections,unsigned offset,const auto& words) {
             unsigned count=0;
             for(unsigned i=0; i<words.size(); ++i) {
                 const auto at=timing.at(slot+offset+i);
                 if(!ready(at) || stop.stop_requested())return false;
-                const auto observed=observe(at,true);
-                for(unsigned lane=0; lane<group_count; ++lane) {
-                    const auto value=corrections[lane].apply(observed[lane]);
-                    count+=value==0.F || unsigned(value>0.F)!=words[i][lane];
-                }
-                if(count>adaptive_marker_errors)return false;
+                auto observed=observe(at,true);
+                for(unsigned lane=0; lane<group_count; ++lane)observed[lane]=corrections[lane].apply(observed[lane]);
+                if(short_bank)count+=strongest_errors(observed,words[i]);
+                else for(unsigned lane=0; lane<group_count; ++lane)
+                    count+=observed[lane]==0.F||unsigned(observed[lane]>0.F)!=words[i][lane];
+                if(count>allowed)return false;
             }
             return true;
         };
@@ -938,9 +980,9 @@ struct Receiver::Impl {
             const Clock timing{slot,at,clock.period};
             const auto corrections=learn_lanes(*stream,domain,timing,slot,adaptive_reference_cells);
             if(!corrections || !compare(timing,*corrections,0,nominated))return false;
-            // The two 256-label folds are excluded from adaptive training.
-            // An independent wrong word of at most 29 errors has probability
-            // below 2^-128 per fold before the finite tap search.
+            // Both verification folds are excluded from adaptive training.
+            // Short admits 24/192 and bulk 29/256, with wrong-word
+            // probabilities below 2^-90 and 2^-128 per fold, respectively.
             return !verify_held || compare(timing,*corrections,held_start,held);
         };
         const auto rough=scan(subtract(start,radius),start+radius,coarse_step,
@@ -952,13 +994,14 @@ struct Receiver::Impl {
 
     void write_group(std::optional<double> at) {
         const auto count=schedule.data_size()*schedule.groups();
-        const auto position=written_groups%schedule.interval_cadences()*count;
+        const auto first=written_groups%schedule.interval_cadences()*schedule.data_size();
         if(at) {
             const auto slot = group_cell(written_groups);
             const auto period = clock.period*cell_samples;
             const Clock timing{slot,*at,clock.period};
             const auto corrections=schedule.single?Corrections{}:
-                learn_lanes(*stream,Domain::timing,timing,slot,payload_reference_cells).value_or(Corrections{});
+                learn_lanes(*stream,Domain::timing,timing,slot,payload_reference_cells,Aperture::narrow,
+                    short_bank).value_or(Corrections{});
             for(unsigned k = 0; k < schedule.data_size(); ++k) {
                 if(stop.stop_requested())return;
                 const auto physical=slot+schedule.marker_size()+k;
@@ -966,7 +1009,7 @@ struct Receiver::Impl {
                 for(unsigned lane = 0; lane < schedule.groups(); ++lane) {
                     const auto mask = stream->label(Domain::data,physical,lane,1);
                     const auto value=corrections[lane].apply(observed[lane]);
-                    soft[position+k*schedule.groups()+lane]=mask?-value:value;
+                    soft[schedule.data_bit(first+k,lane)]=mask?-value:value;
                     if(symbols&&value!=0.F) {
                         try { symbols({value>0.F?1.F:-1.F,0.F}); } catch(...) {}
                     }
@@ -976,7 +1019,9 @@ struct Receiver::Impl {
             state.last_present_signal=ReceivedSignalRange{ticks(*at+schedule.marker_size()*period),
                 ticks(*at+schedule.cadence_size()*period)};
         } else {
-            std::fill_n(soft.begin()+position,count,0.F);
+            for(unsigned k=0;k<schedule.data_size();++k)
+                for(unsigned lane=0;lane<schedule.groups();++lane)
+                    soft[schedule.data_bit(first+k,lane)]=0.F;
             ++interval_missing;
         }
         if(++written_groups%schedule.interval_cadences()==0) {

@@ -30,13 +30,18 @@ inline constexpr int single_carrier_bin=128;
 inline constexpr double single_carrier_hz=single_carrier_bin*bin_hz;
 inline constexpr int center_bin_step=11;
 inline constexpr auto training_cells=640U;
-inline constexpr auto nonce_cells=detail::waveform_nonce_bits/group_count;
+inline constexpr unsigned nonce_bits_per_byte=8;
+inline constexpr unsigned nonce_lanes_per_block=8;
+inline constexpr unsigned nonce_cells=2*nonce_bits_per_byte;
 inline constexpr auto first_data_cell=training_cells+nonce_cells;
 inline constexpr auto late_timing_cell=624U;
 inline constexpr std::array<unsigned,8> fit_cells{2,3,5,7,8,9,11,13};
 inline constexpr unsigned marker_error_divisor=16;
 inline constexpr auto opening_checked_cells=fit_cells.size()-1;
 inline constexpr auto opening_allowed_errors=opening_checked_cells*group_count/marker_error_divisor;
+inline constexpr unsigned short_bank_retained_lanes=24;
+// Preserve one additional observation slot for a temporary fade.
+inline constexpr unsigned short_bank_max_missing_groups=group_count-short_bank_retained_lanes-1;
 inline constexpr std::array<unsigned,6> held_cells{160,161,320,321,480,481};
 inline constexpr auto timing_cells=28U;
 inline constexpr auto data_cells=16U;
@@ -60,7 +65,10 @@ inline constexpr double max_clock_ppm=120.;
 inline constexpr double bulk_minimum_snr_db=22.;
 inline constexpr unsigned bins_per_side=center_bin_step/2;
 inline constexpr double decision_bandwidth_hz=2*bins_per_side*bin_hz;
-static_assert(nonce_cells*group_count==detail::waveform_nonce_bits);
+static_assert(group_count%nonce_lanes_per_block==0);
+static_assert(nonce_cells*group_count-nonce_bits_per_byte*(group_count/nonce_lanes_per_block)==
+    detail::waveform_nonce_bits);
+static_assert(data_cells%2==0);
 static_assert(cadences_per_interval*data_cells*group_count==physical_interval_bits);
 
 constexpr bool supports_channel(Channel channel) noexcept {
@@ -92,9 +100,26 @@ struct Schedule {
     const bool single;
     unsigned groups() const noexcept {return single?1U:group_count;}
     unsigned nonce_size() const noexcept {return single?single_nonce_cells:nonce_cells;}
+    unsigned nonce_bit(unsigned offset,unsigned lane) const noexcept {
+        if(single)return offset;
+        // Keep each Reed–Solomon byte on one lane so losing an entire
+        // tone pair erases at most two bytes. Every eighth lane uses its
+        // second eight cells for independently masked fill.
+        const auto byte=offset/nonce_bits_per_byte;
+        if(byte==1&&lane%nonce_lanes_per_block==nonce_lanes_per_block-1)return detail::waveform_nonce_bits;
+        const auto index=2*lane-lane/nonce_lanes_per_block+byte;
+        return index*nonce_bits_per_byte+offset%nonce_bits_per_byte;
+    }
     unsigned first_data() const noexcept {return training_cells+nonce_size();}
     unsigned marker_size() const noexcept {return single?single_marker_cells:timing_cells;}
     unsigned data_size() const noexcept {return single?single_data_cells:data_cells;}
+    std::size_t data_bit(std::size_t data_cell,unsigned lane) const noexcept {
+        if(single)return data_cell;
+        // The line code compares even positions with the preceding odd
+        // positions. Keep both labels on one lane in successive cells.
+        const auto slot=(data_cell/2)*2*group_count+2*lane+data_cell%2;
+        return (slot+1)%physical_interval_bits;
+    }
     unsigned cadence_size() const noexcept {return marker_size()+data_size();}
     unsigned interval_cadences() const noexcept {return single?single_cadences_per_interval:cadences_per_interval;}
     unsigned interval_size() const noexcept {return interval_cadences()*cadence_size();}

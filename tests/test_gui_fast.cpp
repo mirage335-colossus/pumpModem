@@ -1169,8 +1169,9 @@ void expected_profile_controls() {
     check(expected.selected=="generous:20"&&expected_admission("generous:20",true)&&long_delay_ofdm(),
         "Short Acoustic Worst did not admit long-delay OFDM at 20 dB");
     controller.select(F::fast_expected_snr,"generous:10");
-    check(expected.selected=="generous:20"&&expected_admission("generous:10",false)&&long_delay_ofdm(),
-        "Short Acoustic Worst allowed the unqualified 10 dB choice to replace 20 dB");
+    check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&long_delay_ofdm()&&
+        generous_detail.find("504–10998 Hz")!=std::string::npos,
+        "Short Acoustic Worst did not narrow the long-delay band at 10 dB");
     controller.select(F::fast_expected_snr,"generous-baseline");
     controller.select(F::fast_sim_spread,"none");
     check(controller.field(F::fast_sim_spread).selected=="none"&&
@@ -1271,9 +1272,10 @@ void generous_fsk_controls() {
     check(ofdm.selected=="auto"&&single_group(),
         "Returning to OFDM Auto lost the admitted Short single-group FSK waveform");
     controller.select(F::fast_sim_spread,"acoustic-worst");
-    check(expected.selected=="generous:10"&&expected_admission("generous:10",false)&&
-        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
-        "Short 10 dB bypassed the spread limits for FSK fallback");
+    check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&
+        detail.find("OFDM · 4-QAM · 504–10998 Hz")!=std::string::npos&&
+        controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
+        "Short 10 dB did not replace its HF Common FSK waveform with long-delay OFDM");
     controller.select(F::fast_sim_spread,"ft8-disturbed");
     check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&single_group(),
         "Returning to HF Common did not restore Short FSK");
@@ -1282,21 +1284,21 @@ void generous_fsk_controls() {
         !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
         "Aurora Worst admitted the 10 dB setting despite the weaker tone's loss budget");
     controller.select(F::fast_expected_snr,"generous:20");
-    const auto single_wide_pair=[&] {
+    const auto wide_pair=[&](bool bank) {
         return expected.selected=="generous:20"&&expected_admission("generous:20",true)&&
             constellation.selected==wide_binary_fsk&&
-            detail.find(" · 2-FSK · 125.00 Hz tone spacing · 15.6250 symbols/s")!=std::string::npos&&
-            detail.find("weaker tone")!=std::string::npos&&
+            detail.find("125.00 Hz tone spacing · 15.6250 symbols/s")!=std::string::npos&&
+            detail.find(bank?"32 parallel groups":"weaker tone")!=std::string::npos&&
             controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen);
     };
-    check(ofdm.selected=="auto"&&single_wide_pair()&&expected_admission("generous:0",false),
-        "Short Aurora Worst Auto did not select the single wide pair at 20 dB");
+    check(ofdm.selected=="auto"&&wide_pair(true)&&expected_admission("generous:0",false),
+        "Short Aurora Worst Auto did not select the erasure-tolerant bank at 20 dB");
     controller.select(F::fast_ofdm,"disabled");
-    check(ofdm.selected=="disabled"&&single_wide_pair(),
+    check(ofdm.selected=="disabled"&&wide_pair(false),
         "Force Disable did not retain the admitted Aurora Worst single wide pair");
     controller.select(F::fast_ofdm,"auto");
-    check(ofdm.selected=="auto"&&single_wide_pair(),
-        "Restoring OFDM Auto did not retain the admitted Aurora Worst single wide pair");
+    check(ofdm.selected=="auto"&&wide_pair(true),
+        "Restoring OFDM Auto did not restore the admitted Aurora Worst parallel bank");
     controller.select(F::fast_sim_spread,"none");
     controller.select(F::fast_expected_snr,"generous:10");
     check(expected.selected=="generous:10"&&detail==clean_short_detail&&

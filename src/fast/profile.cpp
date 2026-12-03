@@ -179,10 +179,11 @@ bool supports_ofdm_interleaving(const Profile& p) noexcept {
     return p.acoustic_ofdm&&!acoustic_ofdm::MovingOfdmSchedule::matches(p);
 }
 bool supports_ofdm_long_delay(const Profile& p) noexcept {
+    const bool full_band=p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.;
     return (p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
         p.modulation==ModulationFamily::qam&&p.constellation==4&&p.acoustic_ofdm&&p.ofdm_interleaved&&
         p.sample_rate==48000&&p.ofdm_fft_size==8192&&p.ofdm_receiver_memory_samples==4096&&
-        p.ofdm_pilot_stride==2&&p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.;
+        p.ofdm_pilot_stride==2&&(full_band||acoustic_ofdm::matches_narrow_long_delay_band(p));
 }
 void validate(const Profile& p) {
     (void)channel_name(p.channel);(void)code_rate_value(p.code_rate);
@@ -322,7 +323,7 @@ Bytes profile_id(const Profile& p) {
         const bool bank=fsk::parallel::uses_bank(p);
         const fsk::parallel::Schedule schedule(p);
         if(bank) {
-            const std::string_view identity=schedule.single?"datapump/fast/fsk/single-125/v1":"datapump/fast/fsk/parallel/v1";
+            const std::string_view identity=schedule.single?"datapump/fast/fsk/single-125/v1":"datapump/fast/fsk/parallel/v2";
             out.assign(identity.begin(),identity.end());
         }
         // Bind the public native-audio floor and nominal logical processing

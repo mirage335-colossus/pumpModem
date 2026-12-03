@@ -54,7 +54,8 @@ SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,const Channe
 GenerousBudget generous_budget(const Profile&,double declared_snr_db,unsigned additional_loss_percent);
 // Apply the Tested rate bound and declared margins. Search QAM before FSK and
 // restrict selection to a single carrier or tone group when OFDM is disabled.
-// The result's expected_snr_db is the conservative design value for admission.
+// The result's expected_snr_db is the value for receiver admission. A bank
+// uses the equivalent full-bank level to preserve the surviving pairs' SNR.
 SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_snr_db,
                                     unsigned additional_loss_percent,const ChannelAssumptions&,
                                     OfdmPolicy policy=OfdmPolicy::automatic);
