@@ -1148,22 +1148,22 @@ void expected_profile_controls() {
         "Generous selection disabled OFDM policy or spread controls");
     const auto generous_waveform=waveform();
     const auto generous_diagnostics=controller.field(F::fast_diagnostics).text;
-    const auto baseline_admission=[&](bool admitted) {
+    const auto expected_admission=[&](std::string_view id,bool admitted) {
         return std::ranges::any_of(expected.options,[&](const ui::Option& option) {
-            return option.id=="generous-baseline"&&option.enabled==admitted;
+            return option.id==id&&option.enabled==admitted;
         });
     };
-    check(baseline_admission(true)&&controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
+    check(expected_admission("generous-baseline",true)&&controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
         "The initial Baseline Generous waveform was not admitted");
     controller.select(F::fast_sim_spread,"acoustic-worst");
     check(controller.field(F::fast_sim_spread).selected=="acoustic-worst"&&
-        expected.selected=="generous-baseline"&&baseline_admission(false)&&
+        expected.selected=="generous-baseline"&&expected_admission("generous-baseline",false)&&
         !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen)&&
         controller.field(F::fast_diagnostics).text=="Waveform unavailable",
         "An unsupported spread left a stale Baseline Generous waveform admitted");
     controller.select(F::fast_sim_spread,"none");
     check(controller.field(F::fast_sim_spread).selected=="none"&&
-        expected.selected=="generous-baseline"&&baseline_admission(true)&&
+        expected.selected=="generous-baseline"&&expected_admission("generous-baseline",true)&&
         controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
         waveform()==generous_waveform&&controller.field(F::fast_diagnostics).text==generous_diagnostics,
         "Clearing the spread did not restore the selected Baseline Generous waveform and admission");
@@ -1178,6 +1178,39 @@ void expected_profile_controls() {
     check(controller.field(F::fast_symbol_rate).selected=="auto"&&waveform()==tested_waveform&&
         controller.field(F::fast_diagnostics).text==tested_diagnostics,
         "Selecting Tested did not restore the short-acoustic geometry and rate estimate");
+
+    controller.select(F::fast_expected_snr,"generous:10");
+    check(expected.selected=="generous:10"&&generous_detail.find(" · OFDM · 4-QAM · ")!=std::string::npos,
+        "Generous did not prefer admitted OFDM at 10 dB");
+    constexpr auto lower_id="generous:0";
+    controller.select(F::fast_expected_snr,lower_id);
+    const auto single_carrier=[&] {
+        return expected.selected==lower_id&&expected_admission(lower_id,true)&&
+            generous_detail.find(" · Single carrier · 4-QAM · ")!=std::string::npos&&
+            controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen);
+    };
+    check(controller.field(F::fast_ofdm).selected=="auto"&&single_carrier()&&
+        controller.field(F::fast_airtime).text.starts_with("Transmit ≈ "),
+        "OFDM Auto did not admit single-carrier 4-QAM and estimate its airtime at 0 dB");
+    const auto lower_waveform=waveform();
+    controller.select(F::fast_sim_spread,"acoustic-worst");
+    check(expected.selected==lower_id&&expected_admission(lower_id,false)&&
+        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
+        "The low-SNR single carrier bypassed the declared spread limits");
+    controller.select(F::fast_sim_spread,"none");
+    check(single_carrier()&&waveform()==lower_waveform,
+        "Clearing spread did not restore the automatic single-carrier fallback");
+    controller.select(F::fast_ofdm,"disabled");
+    check(controller.field(F::fast_ofdm).selected=="disabled"&&single_carrier(),
+        "Force Disable did not allow the 0 dB single-carrier configuration");
+    controller.select(F::fast_ofdm,"auto");
+    check(controller.field(F::fast_ofdm).selected=="auto"&&single_carrier()&&waveform()==lower_waveform,
+        "Returning to OFDM Auto did not restore the lower Expected profile waveform");
+    controller.select(F::fast_expected_snr,"22");
+    check_auto_snr(expected,"22","17.5");
+    check(generous_detail.find(" · OFDM · 4-QAM · ")!=std::string::npos&&waveform()==tested_waveform&&
+        controller.field(F::fast_diagnostics).text==tested_diagnostics,
+        "Returning from single-carrier Generous to Tested did not restore the original OFDM waveform");
 
     controller.select(F::fast_expected_snr,"generous-baseline");
     controller.select(F::fast_profile,"wire");

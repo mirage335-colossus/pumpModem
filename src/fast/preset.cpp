@@ -1,6 +1,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/fast/session.hpp"
 #include "acoustic_ofdm.hpp"
 #include "fsk_active_receiver.hpp"
 #include "fsk_compatibility.hpp"
@@ -1022,6 +1023,9 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
                 throw Error("Fast source rate meets or exceeds the surviving-band capacity bound");
             if(rate>tested_rate)
                 throw Error("Fast source rate exceeds the Tested waveform's source rate");
+            if(p.modulation==ModulationFamily::qam&&!p.acoustic_ofdm&&
+               estimate_transmission(p,false,0).seconds>=max_loopback_audio_seconds)
+                throw Error("Fast single-carrier QAM cannot fit a minimum transfer within the live loopback audio limit");
             if(rate>best_rate) {
                 best_rate=rate;
                 best=SnrPreset{p,budget.design_snr_db,reference,
@@ -1035,27 +1039,55 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
         }
     };
 
-    if(base.modulation==ModulationFamily::fsk) {
-        consider(base);
-    } else {
+    const auto search_qam=[&](const Profile& geometry) {
         constexpr std::array rates{CodeRate::nine_tenths,CodeRate::eight_ninths,CodeRate::seven_ninths,
             CodeRate::three_quarters,CodeRate::two_thirds,CodeRate::half};
-        for(auto constellation=base.constellation;constellation>=4;constellation/=4) {
+        const auto max_code_rate=std::min(code_rate_value(base.code_rate),code_rate_value(geometry.code_rate));
+        for(auto constellation=std::min(base.constellation,geometry.constellation);constellation>=4;constellation/=4) {
             for(const auto rate:rates) {
-                if(code_rate_value(rate)>code_rate_value(base.code_rate))continue;
-                auto p=base;
+                if(code_rate_value(rate)>max_code_rate)continue;
+                auto p=geometry;
                 p.constellation=constellation;
                 p.code_rate=rate;
-                if(detail::uses_local_qam_tracking(p)!=detail::uses_local_qam_tracking(base))continue;
+                if(detail::uses_local_qam_tracking(p)!=detail::uses_local_qam_tracking(geometry))continue;
                 if(!consider(p)) {
                     if(const auto narrow=narrow_generous_qam(p,margins))consider(*narrow);
                 }
-                if(best&&best_rate==tested_rate)return *best;
+                if(best_rate==tested_rate)return;
             }
+        }
+    };
+    if(base.modulation==ModulationFamily::fsk)consider(base);
+    else search_qam(base);
+
+    if(!best&&base.acoustic_ofdm) {
+        // Keep OFDM when it fits. Otherwise start from the channel's
+        // existing single-carrier receiver geometry, before applying the
+        // same lower-SNR calculation. Never search through FSK fallbacks here.
+        std::optional<Profile> single_carrier;
+        try {
+            if(assumptions.delay_ms>0.||assumptions.doppler_hz>0.)
+                single_carrier=spread_qam_profile(base.channel,assumptions,4);
+            else
+                single_carrier=resolve_snr_preset(base.channel,tested.expected_snr_db,
+                                                 assumptions,OfdmPolicy::disabled).profile;
+        } catch(const Error&) {
+            // The channel may have no supported single-carrier Auto geometry.
+        }
+        if(single_carrier&&single_carrier->modulation==ModulationFamily::qam&&!single_carrier->acoustic_ofdm) {
+            auto& p=*single_carrier;
+            p.line_code=base.line_code;
+            p.differential_encoding=base.differential_encoding;
+            p.timing_marker=base.timing_marker;
+            p.frame_marker=base.frame_marker;
+            p.terminator_marker=base.terminator_marker;
+            p.preamble_marker=base.preamble_marker;
+            p.extended_training=base.extended_training||p.extended_training;
+            search_qam(p);
         }
     }
     if(!best)
-        throw Error("Fast Generous settings are unsupported within the Tested waveform: "+reason);
+        throw Error("No supported Fast Generous waveform fits the Tested reference: "+reason);
     return *best;
 }
 

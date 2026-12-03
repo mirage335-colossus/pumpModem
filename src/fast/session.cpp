@@ -185,7 +185,7 @@ LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effect
     const auto selective_tail=detail::selective_am_active(effects)?
         detail::selective_am_tail_samples(effective_profile.sample_rate*(1.+static_cast<double>(clock)),
             detail::selective_am_spacing_hz(effective_profile)):0;
-    const auto hard_limit=1200ULL*effective_profile.sample_rate;
+    const auto hard_limit=std::uint64_t{max_loopback_audio_seconds}*effective_profile.sample_rate;
     const auto too_long=[fsk=p.modulation==ModulationFamily::fsk] {
         throw Error(std::string("The selected Fast ")+(fsk?"FSK ":"")+"source and profile exceed the 1200-second loopback audio limit");
     };
@@ -766,7 +766,7 @@ struct Session::Impl {
                 if(settings.expected_snr_db)
                     validate_fast_expected_snr(settings.profile,*settings.expected_snr_db,*applied_effects);
                 if(text?text->empty():path.empty())throw Error("Choose nonempty Fast loopback test text or a source file");
-                const auto max_audio=1200ULL;
+                const auto max_audio=std::uint64_t{max_loopback_audio_seconds};
                 const auto max_wall=1200.;
                 if(budget&&(!budget->audio_limit_samples||budget->audio_limit_samples>max_audio*settings.profile.sample_rate||
                    !std::isfinite(budget->wall_limit_seconds)||budget->wall_limit_seconds<=0.||

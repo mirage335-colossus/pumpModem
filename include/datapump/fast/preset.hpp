@@ -52,7 +52,8 @@ SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,const Channe
 // Theoretical margin model for the selected waveform. Frequency loss is in
 // percentage points beyond the common 20% loss. Only acoustic paths add loss.
 GenerousBudget generous_budget(const Profile&,double declared_snr_db,unsigned additional_loss_percent);
-// Search within the waveform family and receiver bounds of the Tested preset.
+// Apply the Tested rate and modulation bounds, with existing single-carrier
+// QAM as a fallback when its OFDM geometry cannot meet the margins.
 // The result's expected_snr_db is the conservative design value for admission.
 SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_snr_db,
                                     unsigned additional_loss_percent,const ChannelAssumptions&);

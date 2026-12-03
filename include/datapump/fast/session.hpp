@@ -16,6 +16,7 @@
 namespace datapump::fast {
 class ReceivedFile;
 struct TransmitEstimate;
+inline constexpr unsigned max_loopback_audio_seconds=1200;
 struct LoopbackBudget {
     std::uint64_t audio_limit_samples=0;
     double wall_limit_seconds=0;

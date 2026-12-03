@@ -138,7 +138,32 @@ void check_generous_presets() {
     require(narrowed.profile.acoustic_ofdm&&narrowed.profile.ofdm_interleaved&&
         occupied_bandwidth_hz(narrowed.profile)<occupied_bandwidth_hz(tested.profile),
         "Generous weak Short declaration did not narrow within Tested OFDM geometry");
-    rejects([&]{resolve_generous_snr_preset(tested,22.,40,clean);});
+
+    const auto lower=resolve_generous_snr_preset(tested,0.,40,clean);
+    const auto& carrier=lower.profile;
+    const auto single_tested=resolve_snr_preset(tested.profile.channel,22.,clean,OfdmPolicy::disabled);
+    require(carrier.channel==tested.profile.channel&&carrier.modulation==ModulationFamily::qam&&
+        carrier.constellation==4&&carrier.code_rate==tested.profile.code_rate&&
+        !carrier.acoustic_ofdm&&!carrier.ofdm_interleaved&&!carrier.ofdm_long_delay&&
+        carrier.symbol_rate>=64.&&carrier.symbol_rate<single_tested.profile.symbol_rate,
+        "The 0 dB Generous Short profile did not narrow to supported single-carrier 4-QAM");
+    require(lower.generous&&lower.generous->declared_snr_db==0.&&
+        lower.generous->bandwidth_loss_percent==60&&lower.generous->total_carriers==0&&
+        lower.generous->lost_carriers==0&&
+        std::abs(lower.generous->usable_bandwidth_hz-.4*occupied_bandwidth_hz(carrier))<1e-8&&
+        estimate_transmission(carrier,false,1000000).source_bps<lower.generous->capacity_bps,
+        "Single-carrier Generous omitted the loss allowance or exceeded its capacity estimate");
+    validate_fast_expected_snr(carrier,lower.expected_snr_db,clean);
+    validate_receiver_assumptions(carrier,clean);
+    rejects([&]{resolve_generous_snr_preset(tested,-10.,40,clean);});
+
+    auto long_delay=clean;
+    long_delay.delay_ms=35.;
+    long_delay.doppler_hz=.5;
+    const auto spread_tested=resolve_snr_preset(tested.profile.channel,22.,long_delay);
+    rejects([&]{resolve_generous_snr_preset(spread_tested,0.,40,long_delay);});
+    const auto fm=resolve_snr_preset(Channel::fm,20.,clean);
+    rejects([&]{resolve_generous_snr_preset(fm,0.,0,clean);});
     rejects([&]{generous_budget(tested.profile,22.,80);});
     rejects([&]{generous_budget(tested.profile,std::numeric_limits<double>::quiet_NaN(),0);});
 }

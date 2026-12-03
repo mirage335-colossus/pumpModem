@@ -129,15 +129,36 @@ carriers. Baseline Generous reserves 598 of those carriers, leaving about
 14.00 kHz of modeled usable bandwidth. At the 22 dB declared reference,
 the calculated admission SNR is 12.74 dB.
 
-The resolver keeps the Tested modulation family and chooses the highest
-admitted source rate at or below the Tested rate. In QAM it can lower the
-constellation order or code rate and narrow the band where the receiver
-supports that change. For multicarrier candidates, nominal code rate must
-fall below the surviving carrier fraction. The placement of lost carriers
-can still affect acquisition, tracking and iterative decoding, so the capacity
-and parity screens give theoretical admission only. A choice stays disabled
-when these checks or the existing receiver limits reject every candidate.
-[LDPC decoding under block fading, Boutros et al.](https://arxiv.org/abs/0710.1182).
+The resolver keeps the Tested modulation family and selects an admitted source
+rate at or below the Tested rate. In QAM it can lower the constellation order
+or code rate and narrow the occupied band within the receiver's supported
+geometry. **OFDM Auto** prefers an admitted candidate using the Tested carrier
+arrangement. If no OFDM QAM candidate fits, it can select existing single-carrier
+QAM with the same margins and receiver admission checks. **Force Disable**
+limits the search to the single-carrier path. Changing the spread or OFDM
+policy recalculates the choice. Modem details shows the resolved carrier type
+and symbol rate. Generous also requires the smallest standalone message for
+each single-carrier QAM candidate to fit the 1,200-second live loopback limit.
+
+For Short with **Doppler / delay** set to **None**, the 10 dB Generous choice
+uses OFDM. The 0 dB choice selects single-carrier 4-QAM at about 318 symbols/s
+in 382 Hz, with half-rate 1,944-bit LDPC. It budgets 60% bandwidth loss. A
+public message with 60 encoded source bytes takes an estimated 26.32 seconds
+including the trailing reserve. The −10 dB choice would require about
+32 symbols/s under the same calculation, below the receiver's 64-symbol/s
+minimum. These are configuration estimates.
+
+For multicarrier candidates the nominal code rate must fall below the surviving
+carrier fraction. The placement of lost carriers can still affect acquisition,
+tracking and iterative decoding. Single-carrier QAM charges the surviving
+fraction against its received signal power and modeled usable bandwidth. A
+narrower occupied band collects less ambient noise power at equal received
+signal power. The residual-error term models the error remaining after
+equalization and limits the gain from narrowing. A deep notch inside the
+narrower band can exceed that allowance and disrupt timing or decoding. A
+choice stays disabled when the budget or receiver limits reject every candidate.
+[LDPC decoding under block fading, Boutros et al.](https://arxiv.org/abs/0710.1182) ·
+[Single-carrier equalization near spectral nulls, Cuypers and Moonen](https://doi.org/10.1186/s13638-016-0591-7).
 
 ## Tested reference waveforms
 
