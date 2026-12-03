@@ -53,7 +53,7 @@ The preceding room measurement found substantially lower energy above 4 kHz
 on its specific route. Both observations motivate per-tone channel and
 noise estimation at the receiver.
 
-The 2,048–32,768-sample geometries use a pilot comb with effective stride
+The ordinary 2,048–32,768-sample geometries use a pilot comb with effective stride
 `max(2, min(requested_stride, floor(active_bins / 258)))`. Alternate pilots
 fit the common gain and timing or independently verify them. A short marker
 uses 128 held-out tones. The Unique setting uses the configured full bank.
@@ -63,8 +63,9 @@ termination use the full configured QAM alphabet.
 
 The independently generated opening lasts at least the minimum training
 duration, rounded to whole tiles. A bounded clock search or an explicit
-local file epoch identifies its reference sequence. The larger FFT geometries
-carry the fixed masked physical nonce in one tile. The 768-sample geometry
+local file epoch identifies its reference sequence. The ordinary larger FFT
+geometries carry the fixed masked physical nonce in one tile. The long-delay
+geometry uses two tiles for nonce diversity. The 768-sample geometry
 spreads it over three tiles inside each acquisition bank. The nonce derives
 the subsequent DATA and reference context before the first source label.
 [Fast waveform and encryption](fast-mode.md#nonrepeating-waveform-and-outer-encryption).
@@ -144,6 +145,7 @@ margin. The oscillator and sampled-band checks also apply.
 | Short or bulk, moving | 2 ms | 1 Hz | 2,048 | 23.44 Hz | 256 |
 | Short, moving, dense pilots | 3 ms | 1.5 Hz | 4,096 | 11.72 Hz | 512 |
 | Short or bulk, HF Moderate | 7.5 ms | 12 Hz | 768 | 62.5 Hz | 360 |
+| Short or bulk, Acoustic worst | 42 ms | 0.60 Hz | 8,192 | 5.86 Hz | 4,096 |
 
 Moving Short at 3 ms and 1.5 Hz uses the stride-2 pilot comb and interleaves eight LDPC
 codewords. Auto checks the two preceding moving configurations first. This
@@ -190,7 +192,8 @@ and waveforms. [Overlap equalization](https://kazunorihayashi.github.io/paper/js
 [Zou et al., comb-pilot mobile acoustic channel estimation](https://doi.org/10.3389/frcmn.2024.1465902).
 Finite pilot windows can cause aliasing even at similar delay–Doppler
 products. The separate delay and Doppler limits therefore both matter. The
-larger FFT geometries fit a diagonal frequency response to each block. The
+other moving FFT geometries above 768 samples fit a diagonal frequency
+response to each block. The
 768-sample receiver uses adjacent time-domain tiles to model intersymbol and
 intercarrier interference. At HF Moderate, the 1.20× checks cover 7.2 ms and
 12 Hz, including independent four-ray fading and signed clock offsets near
@@ -201,6 +204,41 @@ SNR directly.
 [Gong et al., finite-window channel estimation](https://arxiv.org/abs/2408.09381),
 [Ma et al., delay–Doppler-aided OFDM](https://arxiv.org/abs/2508.04253v2).
 
+### Acoustic worst long-delay geometry
+
+**Acoustic worst 0.5Hz 35ms** selects the long-delay OFDM geometry on both
+speaker/microphone profiles when OFDM is Auto and the Expected SNR is at
+least 22 dB for Short or 25 dB for Bulk, measured in the 17.5 kHz reference
+band. It uses prefix-free 4-QAM over the nominal 500 Hz–18 kHz band. All
+occupied tones have the same constellation, nominal energy and block rate.
+The fixed 8,192-sample transform at 48 kHz gives 170.667 ms tiles and
+5.859375 Hz tone spacing. At the 1.20× spread margin, the effective delay
+`D = 42 ms` and width `B = 0.60 Hz` require `3 ≤ R ≤ 11.905` symbols/s per
+tone under `5B ≤ R ≤ 1/(2D)`. The selected rate is 5.859375 symbols/s per
+tone, with spacing 9.77 times the effective Doppler width.
+
+The receiver fits the channel on even-numbered bins, spaced 11.71875 Hz.
+This comb gives an 85.333 ms unaliased delay aperture. The 4,096-sample
+receive memory retains about 42.667 ms on either side of the strongest
+opening arrival. The receiver uses a regularized overlap inverse on each
+tile to reduce interference between adjacent tiles and within each tile.
+Alternating odd bins carry independent timing verification or DATA. The
+shared code is frequency- and time-interleaved across DATA carriers, and
+separate timing observations limit confidence in weak or distorted bands.
+Pilot-grid sampling and prefix-free interference analysis motivate this
+geometry. Finite-band observation, Gaussian Doppler tails, and individual
+path strengths still affect reception.
+[Hoeher, Kaiser and Robertson, two-dimensional pilot sampling](https://www2.spsc.tugraz.at/people/franklyn/ICASSP97/pdf/scan/ic971845.pdf),
+[Cruz-Roldán et al., intersymbol and intercarrier interference](https://arxiv.org/abs/2012.04527).
+
+The fixed preamble carries the RS(80,20) physical nonce on two independently
+masked tiles. The second rotates the mapping by half the DATA-tone bank
+to move each coded label across the passband. Each tile contributes soft
+evidence only after its own timing verification. The receiver combines the
+evidence before nonce decoding and switches to the nonce-derived DATA
+context after both observations. The profile identity binds this schedule.
+[Long-delay validation and limits](validation.md#fast-acoustic-worst-spread).
+
 Parallel FSK groups have a separate 31.25 Hz tone grid determined by the
 existing 32 ms FSK symbols. Their possible packing and power tradeoffs are
 recorded in the [parallel FSK appraisal](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md#parallel-copies-of-the-fast-tone-alphabets).
@@ -208,8 +246,9 @@ recorded in the [parallel FSK appraisal](../_ref/algorithms-fastModem/fast-diffu
 ## Duration and physical completion
 
 For `C` complete coding cycles and `B` DATA tiles per cycle, the larger FFT
-geometries emit `(training_tiles + 1 + C*(B+1))*N` samples. Their tile after
-training carries the nonce. The extra tile between cycles carries a refresh,
+geometries emit `(training_tiles + nonce_tiles + C*(B+1))*N` samples. The
+long-delay geometry uses two nonce tiles, and the ordinary larger FFT
+geometries use one. The extra tile between cycles carries a refresh,
 or the terminal after the last cycle. The 768-sample geometry emits
 `(preamble_tiles + C*cycle_tiles + terminal_tiles)*768` samples. Its preamble
 includes the nonce banks, its coding cycles include the fitting tiles, and

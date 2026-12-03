@@ -190,6 +190,7 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     auto quota=a.integer("quota-mb",256);if(!quota||quota>256)throw Error("Fast quota must be 1..256 MiB");s.quota_bytes=quota*1024*1024;
     s.profile=normalize_ssb_frame_size(std::move(s.profile));
     s.profile.ofdm_interleaved=s.profile.ofdm_interleaved&&supports_ofdm_interleaving(s.profile);
+    s.profile.ofdm_long_delay=s.profile.ofdm_long_delay&&supports_ofdm_long_delay(s.profile);
     s.profile.extended_training|=extended_training;
     if(s.receiver_assumptions)validate_receiver_assumptions(s.profile,declaration);
     else validate(s.profile);
@@ -309,6 +310,7 @@ int cli_main(int argc,char** argv) {
             <<",\"ofdm_low_hz\":"<<p.ofdm_low_hz<<",\"ofdm_high_hz\":"<<p.ofdm_high_hz
             <<",\"occupied_lower_hz\":"<<occupied_lower_hz(p)<<",\"occupied_upper_hz\":"<<occupied_upper_hz(p);
         if(p.ofdm_interleaved)std::cout<<",\"ofdm_interleaved\":true";
+        if(p.ofdm_long_delay)std::cout<<",\"ofdm_long_delay\":true";
         if(p.channel==Channel::acoustic_short)
             std::cout<<",\"ldpc_frame_bits\":"<<p.ldpc_frame_bits<<",\"ofdm_training_blocks\":"<<p.ofdm_training_blocks;
         if(p.channel==Channel::ssb)

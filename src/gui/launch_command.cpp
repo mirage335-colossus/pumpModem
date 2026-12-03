@@ -340,7 +340,7 @@ Patch parse_arguments(std::span<const std::string> arguments) {
             if(!preset.baseband_supported)invalid("This oscillator is an RF Shift example; its audio-clock accuracy is not specified.");
             result.oscillator=std::string(preset.id);
         }
-        else if(flag=="--spread-preset")result.spread_preset=std::string(tuning::parse_spread_preset(value).id);
+        else if(flag=="--spread-preset")result.spread_preset=std::string(tuning::parse_fast_spread_preset(value).id);
         else if(flag=="--selective-perturbation") {
             bool valid=value=="off";
             for(const auto* kind:{"slow","fast","each"})for(const auto* depth:{"1","5","10","25","65"})
@@ -414,7 +414,7 @@ std::string format(const Patch& settings) {
     if(settings.noise_dbm_hz)add("--noise-dbm-hz",numeric(*settings.noise_dbm_hz));
     if(settings.oscillator)add("--oscillator",std::string(tuning::parse_oscillator_preset(*settings.oscillator).id));
     if(settings.rf_oscillator)add("--rf-oscillator",std::string(tuning::parse_oscillator_preset(*settings.rf_oscillator).id));
-    if(settings.spread_preset)add("--spread-preset",std::string(tuning::parse_spread_preset(*settings.spread_preset).id));
+    if(settings.spread_preset)add("--spread-preset",std::string(tuning::parse_fast_spread_preset(*settings.spread_preset).id));
     if(settings.selective_perturbation)add("--selective-perturbation",*settings.selective_perturbation);
     if(settings.rf_shift_hz)add("--shift",numeric(*settings.rf_shift_hz));
     if(settings.search_margin)add("--search-margin",numeric(*settings.search_margin));

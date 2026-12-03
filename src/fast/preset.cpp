@@ -123,6 +123,14 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz) {
                 "Fast tracked 16-QAM is below its supported service C/N0 floor (26 dB in 2.4 kHz)":
                 "Fast tracked 4-QAM is below its supported service C/N0 floor (20 dB in 2.4 kHz)");
     }
+    if(p.ofdm_long_delay) {
+        const bool short_profile=p.channel==Channel::acoustic_short;
+        const auto minimum=short_profile?short_room_snr_db:bulk_room_snr_db;
+        if(!meets_cn0_floor(cn0_db_hz,minimum+10.*std::log10(reference_bandwidth(p.channel))))
+            throw Error(short_profile?
+                "Fast long-delay acoustic OFDM requires at least 22 dB Expected SNR in 17.5 kHz":
+                "Fast long-delay acoustic OFDM requires at least 25 dB Expected SNR in 17.5 kHz");
+    }
 
     const auto bandwidth=occupied_bandwidth_hz(p);
     const auto information_rate=source_information_rate(p);
@@ -267,6 +275,16 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
         candidate.ofdm_pilot_stride=2;
         candidate.interleave_depth=8;
         if(admits(candidate))return candidate;
+    }
+    if(assumptions.delay_ms*assumptions.margin>12.) {
+        auto long_delay=candidate;
+        long_delay.ofdm_fft_size=8192;
+        long_delay.ofdm_receiver_memory_samples=4096;
+        long_delay.ofdm_pilot_stride=2;
+        long_delay.interleave_depth=short_profile?2:1;
+        long_delay.ofdm_interleaved=true;
+        long_delay.ofdm_long_delay=true;
+        if(admits(long_delay))return long_delay;
     }
     // Short prefix-free tiles retain spacing above the declared Doppler
     // while the joint receiver fits echoes into adjacent transmitted tiles.
@@ -774,6 +792,9 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
                         return {*bank,expected,reference_bandwidth(c),
                             "Auto uses parallel FSK where moving 4-QAM lacks the measured Short acoustic room delay reserve."};
                 }
+                if(ofdm->ofdm_long_delay)
+                    return {*ofdm,expected,reference_bandwidth(c),
+                        "Acoustic OFDM uses dense tracking tones for slow, long echoes."};
                 return {*ofdm,expected,reference_bandwidth(c),assumptions.doppler_hz>0.?
                     "Acoustic OFDM selects tone spacing and pilot density to track the declared changing paths.":
                     "Acoustic OFDM selects receiver overlap and timing for the declared stationary echoes."};
@@ -886,7 +907,7 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
     };
     add(p);
     if(p.acoustic_ofdm) {
-        if(!acoustic_ofdm::MovingOfdmSchedule::matches(p))for(unsigned size=2048;size<=32768;size*=2) {
+        if(!p.ofdm_long_delay&&!acoustic_ofdm::MovingOfdmSchedule::matches(p))for(unsigned size=2048;size<=32768;size*=2) {
             auto q=p;q.ofdm_fft_size=size;
             if(size>=q.ofdm_receiver_memory_samples)add(q);
         }
@@ -912,6 +933,11 @@ Profile apply_symbol_rate_option(Profile p,std::string_view id) {
     if(acoustic_ofdm::MovingOfdmSchedule::matches(p)) {
         if(id!="auto"&&id!=symbol_rate_option_id(p))
             throw Error("Fast moving acoustic OFDM uses fixed 62.5-symbol/s carriers");
+        return p;
+    }
+    if(p.ofdm_long_delay) {
+        if(id!="auto"&&id!=symbol_rate_option_id(p))
+            throw Error("Fast long-delay acoustic OFDM uses its fixed 8192-sample FFT");
         return p;
     }
     if(p.modulation==ModulationFamily::fsk) {

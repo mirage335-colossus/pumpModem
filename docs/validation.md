@@ -2865,6 +2865,75 @@ Short and bulk guards and multipath cases. Compact capture and run
 receipts under `local-evidence/fast-acoustic-18khz/` retain provenance
 until a later qualification supersedes these results.
 
+## Fast Acoustic worst spread
+
+Fast's **Acoustic worst 0.5Hz 35ms** declaration uses the new long-delay
+4-QAM OFDM geometry on both speaker/microphone profiles at their default
+Expected SNRs. It keeps the nominal 500 Hz–18 kHz band and evaluates the
+declared delay and Doppler together. The signed aperture, per-tile overlap
+inverse and nonce schedule are described in the
+[acoustic OFDM guide](fast-acoustic-ofdm.md#acoustic-worst-long-delay-geometry).
+
+The native Gaussian two-ray model used flat receiver noise set by the
+17.5 kHz reference band, 100 ppm clock offset and 0.5 degrees per square
+root second oscillator phase diffusion. These cases recovered the exact
+private authenticated source and verified the physical terminal.
+
+| Profile | Reference SNR | Differential delay | Doppler width | Seed | Source bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short | 22 dB | 35 ms | 0.50 Hz | 417 | 63 |
+| Bulk | 25 dB | 35 ms | 0.50 Hz | 82763 | 8192 |
+| Short | 22 dB | 42 ms | 0.60 Hz | 1781 | 63 |
+| Bulk | 25 dB | 42 ms | 0.60 Hz | 417 | 2048 |
+
+A separate Short test at 22 dB distributed equal mean power among 16
+independent Gaussian fading paths spaced uniformly across 35 ms. With a
+0.50 Hz Doppler width, seed 1781 and a realized +54.08 ppm clock offset,
+the receiver recovered the exact authenticated 63-byte message with six
+of six intervals, zero erasures and a verified terminal. This test
+exercises a more distributed delay profile than the two-ray model.
+
+The Short 35 ms case with the terminal removed acquired and processed the
+scheduled intervals. Two seconds of post-transmission samples and transport
+EOF did not complete the transfer or publish its content.
+
+The initial diagonal-only receiver located candidate openings but failed
+held-out signs under the joint spread. A noise-regularized overlap inverse
+reduced those errors. A physical capture with the first nonce schedule
+passed both opening and nonce timing verification but failed the RS nonce
+decoder in matched-epoch replay. The two-tile schedule adds time and frequency
+diversity with independent physical masks. In the Short 42 ms holdout,
+both nonce tiles had 40 sign errors out of 256 before the receiver used that
+tile's tracking comb to choose its held-out tones. Current-tile selection
+passed that holdout with the existing 32-error threshold. The waveform oracle
+reconstructs the exact PCM for both nonce tiles and the nonce-derived payload.
+
+An independent Bulk probe at the nominal spread and 25 dB returned all
+32,768 authenticated bytes at the verified terminal. Seed 271828 delivered
+216.49 seconds of simulated PCM, including the extended preamble, for
+1.21 kbit/s source goodput. The realized sample-clock offset was −59.74 ppm.
+
+Two physical Short probe runs with the declaration selected recovered the
+exact 21-byte private authenticated message at a verified terminal. Both used
+the system-default speaker and microphone, Left mono, 100% app gain and
+22 dB configured Expected SNR. The hardware room path supplied the only
+propagation effects. Completion took 44.35–44.38 seconds of captured PCM,
+including the required 40-second extended training minimum. Neither capture
+clipped. Matched-epoch replay verified both with the final receiver. The
+final native live run spent 0.015 seconds of receiver wall time per second
+of input on this host. These results cover one room and the cited model
+realizations. They give no success-probability estimate or field
+qualification for other delay profiles.
+
+The final receiver passed all eight focused CTests, including the GUI
+dropdown and the complete OFDM presence suite, plus the separate 16-ray
+regression. The 13 manual-case parser checks and the native GUI
+Communications waveform check passed.
+
+Compact run and replay receipts under `local-evidence/fast-acoustic-worst/`
+retain the capture hashes. The raw captures were removed after replay.
+Retain the receipts until later qualification supersedes this evidence.
+
 ## Fast transmitted preamble and spectrum
 
 At HF Common, the Short profile's native preamble energy more than 250 Hz

@@ -43,6 +43,7 @@ SPREAD = {
     "none 0hz 0ms": "none",
     "none - 0 hz 0 ms": "none",
     "none — 0 hz 0 ms": "none",
+    "acoustic worst 0.5hz 35ms": "acoustic-worst",
     "sub9 best 0.001hz 0.005ms": "sub9-best",
     "sub9 moderate 0.005hz 0.05ms": "sub9-moderate",
     "sub9 worst 0.05hz 5ms": "sub9-worst",

@@ -71,6 +71,13 @@ class FastManualCaseParserTests(unittest.TestCase):
                 parsed = cases.load_cases(path)
             self.assertEqual(parsed[0]["spread"], "none")
 
+    def test_acoustic_worst_spread_label_is_accepted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "cases.md"
+            path.write_text(HF.replace("HF worst 30Hz 7ms", "Acoustic worst 0.5Hz 35ms", 1), encoding="utf-8")
+            parsed = cases.load_cases(path)
+        self.assertEqual(parsed[0]["spread"], "acoustic-worst")
+
     def test_duplicate_field_is_rejected(self):
         text = HF.replace("130 dB\tPath loss", "130 dB\tTransmit Power", 1)
         with tempfile.TemporaryDirectory() as temp:

@@ -368,6 +368,9 @@ void parsing_and_formatting() {
         auto model=settings;model.spread_preset=spread.id;model.selective_perturbation="fast-25";
         check(launch_command::parse(launch_command::format(model))==model,"spread and perturbation must round-trip");
     }
+    check(launch_command::parse("--spread-preset 'Acoustic worst 0.5Hz 35ms'").spread_preset=="acoustic-worst"&&
+          launch_command::parse(launch_command::format([&] { auto model=settings;model.spread_preset="acoustic-worst";return model; }())).spread_preset=="acoustic-worst",
+          "Fast-only acoustic spread label and ID must survive launch parsing and round trip");
     check(datapump::tuning::parse_spread_preset("none").name=="None 0Hz 0ms",
           "No-spread selection must use the compact display label");
     for(const auto* label:{"None 0Hz 0ms","None — 0 Hz 0 ms","None - 0 Hz 0 ms"})

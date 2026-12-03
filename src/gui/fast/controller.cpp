@@ -427,6 +427,7 @@ struct Controller::Impl {
         candidate=fast::normalize_ssb_frame_size(std::move(candidate));
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
         candidate.ofdm_interleaved=candidate.ofdm_interleaved&&fast::supports_ofdm_interleaving(candidate);
+        candidate.ofdm_long_delay=candidate.ofdm_long_delay&&fast::supports_ofdm_long_delay(candidate);
         candidate.extended_training=f(F::fast_sim_selective).selected!="off"||
             fast::requires_extended_training(assumptions);
         fast::validate(candidate);
@@ -477,12 +478,18 @@ struct Controller::Impl {
         }
         const auto retained=declarations.find(channel);
         const bool radio=channel==fast::Channel::ssb;
+        const bool acoustic=channel==fast::Channel::acoustic;
         const bool acoustic_short=channel==fast::Channel::acoustic_short;
         auto& spread_choices=f(F::fast_sim_spread).options;
-        std::erase_if(spread_choices,[](const auto& option){return option.id==tuning::fast_room_echo.id;});
-        if(channel==fast::Channel::acoustic)
+        std::erase_if(spread_choices,[](const auto& option){return option.id==tuning::fast_room_echo.id||
+            option.id==tuning::fast_acoustic_worst_spread.id;});
+        if(acoustic||acoustic_short) {
             spread_choices.insert(spread_choices.begin()+1,
-                {std::string(tuning::fast_room_echo.id),std::string(tuning::fast_room_echo.name)});
+                {std::string(tuning::fast_acoustic_worst_spread.id),std::string(tuning::fast_acoustic_worst_spread.name)});
+            if(acoustic)
+                spread_choices.insert(spread_choices.begin()+2,
+                    {std::string(tuning::fast_room_echo.id),std::string(tuning::fast_room_echo.name)});
+        }
         const DeclarationDraft initial{{"crystal",radio||acoustic_short?"ic-7100":"crystal",
             std::string(radio?tuning::fast_hf_common_spread.id:"none"),"off"},{"1","0"}};
         const auto& draft=retained==declarations.end()?initial:retained->second;

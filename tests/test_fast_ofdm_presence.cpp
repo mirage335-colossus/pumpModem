@@ -962,6 +962,10 @@ constexpr SpreadCase slow_moving{Channel::acoustic_short,20.,1.,.5,4096,256,Code
 constexpr SpreadCase faster_moving{Channel::acoustic_short,20.,2.,1.,2048,256,CodeRate::half};
 constexpr SpreadCase bulk_moving{Channel::acoustic,25.,2.,1.,2048,256,CodeRate::half};
 constexpr SpreadCase short_wider_moving{Channel::acoustic_short,20.,3.,1.5,4096,512,CodeRate::half,8,2};
+constexpr SpreadCase short_long_echo{Channel::acoustic_short,22.,35.,.5,8192,4096,CodeRate::half,2,2};
+constexpr SpreadCase bulk_long_echo{Channel::acoustic,25.,35.,.5,8192,4096,CodeRate::half,1,2};
+constexpr SpreadCase short_long_echo_margin{Channel::acoustic_short,22.,42.,.6,8192,4096,CodeRate::half,2,2};
+constexpr SpreadCase bulk_long_echo_margin{Channel::acoustic,25.,42.,.6,8192,4096,CodeRate::half,1,2};
 
 SimulationSettings spread_effects(const SpreadCase& link,unsigned seed) {
     SimulationSettings effects;
@@ -1165,6 +1169,11 @@ int main(int argc,char** argv) {try {
     run("declared_moving_short",[]{spread_message(slow_moving,1781,63);spread_message(faster_moving,82763,63);});
     run("declared_moving_bulk",[]{spread_message(bulk_moving,417,8192);});
     run("declared_wider_moving_short",[]{spread_message(short_wider_moving,417,63);});
+    run("acoustic_worst_short",[]{spread_message(short_long_echo,417,63);});
+    run("acoustic_worst_bulk",[]{spread_message(bulk_long_echo,82763,8192);});
+    run("acoustic_worst_short_margin",[]{spread_message(short_long_echo_margin,1781,63);});
+    run("acoustic_worst_bulk_margin",[]{spread_message(bulk_long_echo_margin,417,2048);});
+    run("acoustic_worst_missing_terminal",[]{spread_message(short_long_echo,417,63,true);});
     run("declared_spread_missing_terminal",[]{spread_message(slow_moving,417,63,true);});
     run("declared_wider_spread_missing_terminal",[]{spread_message(short_wider_moving,417,63,true);});
     run("declared_spread_continuation",spread_continuation_after_missing_marker);

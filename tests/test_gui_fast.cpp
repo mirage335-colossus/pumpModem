@@ -1199,6 +1199,30 @@ void snr_and_symbol_rate_controls() {
         controller.field(F::fast_symbol_rate).selected=="auto"&&controller.field(F::fast_mono).selected=="left"&&
         controller.field(F::fast_volume).selected=="100",
         "Acoustic profile did not load its independent default SNR and playback settings");
+    const auto& acoustic_spreads=controller.field(F::fast_sim_spread).options;
+    check(acoustic_spreads.size()>2&&acoustic_spreads[0].id=="none"&&
+        acoustic_spreads[1].id=="acoustic-worst"&&acoustic_spreads[1].label=="Acoustic worst 0.5Hz 35ms"&&
+        acoustic_spreads[2].id=="room-echo",
+        "Fast acoustic declared spread must follow None and precede the other Fast-only acoustic choice");
+    controller.select(F::fast_profile,"acoustic-short");
+    check(controller.field(F::fast_sim_spread).options.size()>1&&
+        controller.field(F::fast_sim_spread).options[1].id=="acoustic-worst",
+        "Fast short-acoustic profile omitted its declared acoustic worst spread");
+    controller.select(F::fast_sim_spread,"acoustic-worst");
+    check(controller.field(F::fast_sim_spread).selected=="acoustic-worst"&&
+        controller.field(F::fast_detail).text.find("OFDM · 4-QAM")!=std::string::npos&&
+        controller.field(F::fast_detail).text.find("waveform unavailable")==std::string::npos,
+        "Fast short-acoustic worst spread did not select a usable 4-QAM OFDM waveform");
+    controller.select(F::fast_sim_spread,"none");
+    controller.select(F::fast_profile,"acoustic");
+    const auto acoustic_worst=tuning::parse_fast_spread_preset("acoustic-worst");
+    check(acoustic_worst.delay_ms==35.&&acoustic_worst.doppler_hz==.5&&
+        acoustic_worst.doppler_law==tuning::SpreadPreset::DopplerLaw::gaussian_rays,
+        "Fast acoustic worst spread did not resolve to 0.5 Hz Gaussian Doppler and 35 ms delay");
+    controller.select(F::fast_sim_spread,"acoustic-worst");
+    check(controller.field(F::fast_detail).text.find("OFDM · 4-QAM")!=std::string::npos&&
+        controller.field(F::fast_detail).text.find("waveform unavailable")==std::string::npos,
+        "Fast bulk-acoustic worst spread did not select a usable 4-QAM OFDM waveform");
     controller.select(F::fast_sim_spread,"room-echo");
     const auto& room_detail=controller.field(F::fast_detail).text;
     check(controller.field(F::fast_sim_spread).selected=="room-echo"&&

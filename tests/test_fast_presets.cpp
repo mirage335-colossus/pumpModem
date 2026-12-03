@@ -659,6 +659,47 @@ int main() {try {
     require(profile_id(resolve_snr_preset(Channel::acoustic,25.,compact_echo).profile)==profile_id(room_bulk),
         "Bulk OFDM did not switch to long room geometry at the smaller delay limit");
 
+    ChannelAssumptions acoustic_worst;
+    acoustic_worst.delay_ms=35.;acoustic_worst.doppler_hz=.5;
+    acoustic_worst.baseband_ppm=100.;
+    acoustic_worst.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+    acoustic_worst.spread_evolution=SpreadEvolution::gaussian;
+    for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
+        const auto short_profile=channel==Channel::acoustic_short;
+        const auto expected=default_expected_snr(channel);
+        const auto long_delay=resolve_snr_preset(channel,expected,acoustic_worst).profile;
+        require(long_delay.ofdm_long_delay&&supports_ofdm_long_delay(long_delay)&&
+            long_delay.ldpc_frame_bits==(short_profile?1944U:64800U)&&
+            long_delay.interleave_depth==(short_profile?2U:1U)&&long_delay.code_rate==CodeRate::half&&
+            long_delay.extended_training,
+            "Acoustic worst did not select its long-delay acoustic OFDM geometry");
+        auto wider=acoustic_worst;wider.margin=1.2;
+        const auto bounds=receiver_assumption_bounds(long_delay,wider);
+        require(bounds.requested.delay_ms==42.&&bounds.admitted.delay_ms==42.&&
+            profile_id(resolve_snr_preset(channel,expected,wider).profile)==profile_id(long_delay),
+            "The margin changed or exceeded the long-delay waveform at 1.2x");
+        wider.margin=2.;
+        rejects([&]{resolve_snr_preset(channel,expected,wider);});
+        auto beyond_delay=acoustic_worst;beyond_delay.delay_ms=42.01;
+        rejects([&]{validate_receiver_assumptions(long_delay,beyond_delay);});
+        auto beyond_doppler=acoustic_worst;beyond_doppler.doppler_hz=.61;
+        rejects([&]{validate_receiver_assumptions(long_delay,beyond_doppler);});
+        rejects([&]{resolve_snr_preset(channel,expected,acoustic_worst,OfdmPolicy::disabled);});
+        rejects([&]{resolve_snr_preset(channel,expected-1.,acoustic_worst);});
+        require(apply_symbol_rate_option(long_delay,"auto").ofdm_long_delay&&
+            apply_symbol_rate_option(long_delay,"ofdm:8192").ofdm_long_delay,
+            "Open or exact manual OFDM timing lost the long-delay waveform");
+        rejects([&]{apply_symbol_rate_option(long_delay,"ofdm:4096");});
+        auto ordinary=long_delay;ordinary.ofdm_long_delay=false;
+        require(profile_id(ordinary)!=profile_id(long_delay),
+            "Long-delay pilots shared a wire identity with ordinary interleaved OFDM");
+        rejects([&]{validate_receiver_assumptions(ordinary,acoustic_worst);});
+        auto invalid=long_delay;invalid.ofdm_pilot_stride=4;
+        rejects([&]{validate(invalid);});
+        apply_fsk_mode(invalid,fsk_modes().front().id);
+        require(!invalid.ofdm_long_delay,"Switching to FSK retained long-delay OFDM tracking");
+    }
+
     ChannelAssumptions short_echo;
     short_echo.margin=2.;short_echo.baseband_ppm=50.;
     for(const auto delay:{1.,2.,6.}) {

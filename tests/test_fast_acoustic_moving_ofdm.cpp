@@ -3,6 +3,7 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/simulation.hpp"
+#include "datapump/tuning.hpp"
 #include "fast/moving_ofdm_schedule.hpp"
 #include "channel_random_process.hpp"
 #include "fast_test_key.hpp"
@@ -49,6 +50,7 @@ constexpr std::array reception_names{"complete", "no-terminal", "early-eof", "bu
 
 struct Options {
     bool short_profile = true;
+    bool acoustic_worst = false;
     Paths paths = Paths::two;
     Reception reception = Reception::complete;
     std::uint64_t seed = 417;
@@ -76,6 +78,7 @@ Options options(int argc, char** argv) {
         const std::string_view argument = argv[i];
         if (argument == "--short") result.short_profile = true;
         else if (argument == "--bulk") result.short_profile = false;
+        else if (argument == "--acoustic-worst") result.acoustic_worst = true;
         else if (argument == "--random-nonce") result.random_nonce = true;
         else {
             require(i + 1 < argc, "missing test option value");
@@ -103,6 +106,9 @@ Options options(int argc, char** argv) {
         }
     }
     require(result.short_profile || !result.depth, "the depth override applies only to acoustic Short");
+    if (result.acoustic_worst) require(result.short_profile && result.paths == Paths::sixteen &&
+        result.reception == Reception::complete && !result.depth,
+        "the Acoustic worst fixture uses the Short Auto profile and a complete sixteen-ray transfer");
     return result;
 }
 
@@ -247,10 +253,19 @@ void transfer(const Options& option, Reception test) {
     const bool stress_diffuse = option.paths == Paths::eight;
     const auto modeled_snr = stress_diffuse ? expected_snr - 2. : expected_snr;
     auto effects = fixture_effects(channel_profile, option.seed, modeled_snr);
+    if (option.acoustic_worst) {
+        const auto spread = datapump::tuning::fast_acoustic_worst_spread;
+        effects.delay_ms = spread.delay_ms;
+        effects.doppler_hz = spread.doppler_hz;
+    }
     if (stress_diffuse) effects.margin = 1.2;
     const auto declaration = channel_assumptions(effects);
     auto profile = fixture_profile(option.short_profile, option.depth);
-    if (uniform_diffuse(option.paths)) {
+    if (option.acoustic_worst) {
+        profile = resolve_snr_preset(channel_profile, expected_snr, declaration).profile;
+        require(profile.ofdm_long_delay && profile.acoustic_ofdm && profile.constellation == 4,
+            "Acoustic worst Auto did not select long-delay 4-QAM OFDM");
+    } else if (uniform_diffuse(option.paths)) {
         // Exercise the explicit moving QAM receiver at the declared SNR,
         // even when a Short room preset or the injected SNR differs.
         const auto qam = spread_acoustic_ofdm_profile(channel_profile, expected_snr, declaration);
@@ -264,10 +279,12 @@ void transfer(const Options& option, Reception test) {
     validate_fast_expected_snr(profile, expected_snr, declaration);
     validate_receiver_assumptions(profile, declaration);
     const auto rate = static_cast<std::uint64_t>(profile.sample_rate);
-    const auto preamble_samples = preamble_symbols(profile) * Schedule::samples_per_tile;
+    const auto preamble_samples = preamble_symbols(profile) * profile.ofdm_fft_size;
     const auto minimum_preamble = 40 * rate;
-    require(preamble_samples >= minimum_preamble && preamble_samples < minimum_preamble + rate / 10,
+    const auto preamble_rounding = option.acoustic_worst ? 3 * profile.ofdm_fft_size : rate / 10;
+    require(preamble_samples >= minimum_preamble && preamble_samples < minimum_preamble + preamble_rounding,
         "moving OFDM preamble missed the configured spread's 40-second minimum airtime");
+    const auto terminal_samples = (option.acoustic_worst ? 1 : Schedule::terminal_tiles) * profile.ofdm_fft_size;
 
     // Bulk exercises the attachment envelope. Short exercises text. Both
     // use production XZ interpretation and whole-source authentication.
@@ -292,8 +309,7 @@ void transfer(const Options& option, Reception test) {
     std::size_t initial_intervals = 0;
     if (test == Reception::continued) {
         initial_intervals = estimate_transmission(profile, true, source.encoded.size()).intervals;
-        interruption_start = transmission_samples(profile, initial_intervals) -
-            Schedule::terminal_tiles * Schedule::samples_per_tile;
+        interruption_start = transmission_samples(profile, initial_intervals) - terminal_samples;
         const auto extend = std::max<std::size_t>(1536, 2 * capacity_source_bytes_per_cycle(profile, true));
         auto longer = original;
         longer.resize(original.size() + extend);
@@ -305,7 +321,6 @@ void transfer(const Options& option, Reception test) {
     const auto waveform_samples = transmission_samples(profile, estimate.intervals);
     require(estimate.intervals > 0 && waveform_samples + end_silence_samples(profile) == estimate.samples,
         "moving OFDM estimate disagrees with its complete wire geometry");
-    const auto terminal_samples = Schedule::terminal_tiles * Schedule::samples_per_tile;
     const bool cut_terminal = test == Reception::no_terminal || test == Reception::continued ||
         test == Reception::single_terminal_bank || test == Reception::early_eof ||
         test == Reception::busy_quiet || test == Reception::timeout;

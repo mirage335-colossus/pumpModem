@@ -22,6 +22,8 @@ add_test(NAME fast_acoustic_moving_ofdm_eight_ray
   COMMAND test_fast_acoustic_moving_ofdm --short --paths eight --seed 417 --lead-ms 631)
 add_test(NAME fast_acoustic_moving_ofdm_sixteen_ray
   COMMAND test_fast_acoustic_moving_ofdm --short --paths sixteen --seed 1781 --lead-ms 739)
+add_test(NAME fast_acoustic_worst_sixteen_ray
+  COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst --paths sixteen --seed 1781 --lead-ms 739 --bytes 63)
 add_test(NAME fast_acoustic_moving_ofdm_room
   COMMAND test_fast_acoustic_moving_ofdm --short --paths room)
 add_test(NAME fast_acoustic_moving_ofdm_single_terminal_bank
@@ -35,7 +37,7 @@ add_test(NAME fast_acoustic_ofdm_ambiguous
 set_tests_properties(fast_acoustic_moving_ofdm fast_acoustic_moving_ofdm_bulk
   fast_acoustic_moving_ofdm_guards fast_acoustic_moving_ofdm_continued
   fast_acoustic_moving_ofdm_four_ray fast_acoustic_moving_ofdm_eight_ray fast_acoustic_moving_ofdm_sixteen_ray
-  fast_acoustic_moving_ofdm_room
+  fast_acoustic_moving_ofdm_room fast_acoustic_worst_sixteen_ray
   fast_acoustic_moving_ofdm_single_terminal_bank fast_acoustic_moving_ofdm_missing_terminal
   fast_acoustic_ofdm_foreign_lock fast_acoustic_ofdm_ambiguous PROPERTIES TIMEOUT 90)
 add_test(NAME fast_ssb_common_first_marker_contract COMMAND test_fast_simulation --ssb-first-marker)

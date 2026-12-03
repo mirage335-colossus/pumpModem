@@ -402,6 +402,7 @@ Options parse(int argc, char** argv) {
     if (ldpc_bits) o.profile.ldpc_frame_bits = *ldpc_bits;
     else o.profile=normalize_ssb_frame_size(o.profile);
     o.profile.ofdm_interleaved=o.profile.ofdm_interleaved&&supports_ofdm_interleaving(o.profile);
+    o.profile.ofdm_long_delay=o.profile.ofdm_long_delay&&supports_ofdm_long_delay(o.profile);
     validate_fast_expected_snr(o.profile,snr);
     o.profile.extended_training |= o.channel.selective_slow_depth>0.||o.channel.selective_fast_depth>0.||
         (o.assumptions&&requires_extended_training(*o.assumptions));
@@ -1174,6 +1175,7 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"ofdm\":" << p.acoustic_ofdm << ",\"ofdm_fft_size\":" << p.ofdm_fft_size
         << ",\"ofdm_receiver_memory_samples\":" << p.ofdm_receiver_memory_samples
         << ",\"ofdm_interleaved\":" << p.ofdm_interleaved
+        << ",\"ofdm_long_delay\":" << p.ofdm_long_delay
         << ",\"ofdm_pilot_stride\":" << p.ofdm_pilot_stride
         << ",\"ofdm_training_blocks\":" << p.ofdm_training_blocks << ",\"ldpc_frame_bits\":" << p.ldpc_frame_bits
         << ",\"compact_convolutional\":" << p.compact_convolutional << ",\"amplitude\":" << p.amplitude

@@ -30,7 +30,10 @@ interval. Continuous-symbol FSK receives its legal-tone terminal through the sam
 propagation path. Simulation runs entirely in software.
 
 Fast channel labels use the compact `label #Hz #ms` format to preserve GUI
-space. Fast's independent Doppler/delay dropdown lists **HF typical 0.5Hz 1ms**,
+space. On both speaker/microphone profiles, Fast's Doppler/delay dropdown shows
+**Acoustic worst 0.5Hz 35ms** immediately after **None 0Hz 0ms**. The new
+option is specific to Fast and represents slowly changing long room echoes.
+The dropdown also lists **HF typical 0.5Hz 1ms**,
 **HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. Typical and
 common are ITU-R F.1487 mid-latitude examples. This dropdown declares expected
 diffuse spread and receiver bounds. Fast Simulation uses the selected values
@@ -63,6 +66,16 @@ semantics. Shorter blocks and per-block channel fitting cover the bounded
 moving acoustic configurations. Individual propagation trials do not establish
 receiver performance for arbitrary power-delay profiles.
 [Adaptive acoustic OFDM](fast-acoustic-ofdm.md#timing-selected-by-declared-spread).
+
+At **Acoustic worst 0.5Hz 35ms**, OFDM Auto uses a 500 Hz–18 kHz 4-QAM
+waveform on both acoustic profiles at their 22 dB Short and 25 dB Bulk
+Expected SNR floors in 17.5 kHz. The long-delay receiver admits up to 42 ms
+and 0.60 Hz after applying the spread margin. The 1.20× setting reaches both
+limits together. The 35 ms is an end-to-end differential-delay declaration.
+In Live loopback, the synthetic echoes are added to the physical room path and
+their combined delay can exceed that declaration.
+[Long-delay geometry](fast-acoustic-ofdm.md#acoustic-worst-long-delay-geometry),
+[Native and live tests](validation.md#fast-acoustic-worst-spread).
 
 For a QAM carrier with symbol rate `R`, the specification requires
 `5B ≤ R ≤ 1/(2D)` after the spread margin, with `D` in seconds. A margin

@@ -56,6 +56,7 @@ void apply_fsk_mode(Profile& p,std::string_view id) {
     else if(fsk::parallel::uses_bank(p))p.carrier_hz=fsk::active::acoustic_center_hz;
     p.capacity_mode=true;p.acoustic_ofdm=false;p.compact_convolutional=false;
     p.ofdm_interleaved=false;
+    p.ofdm_long_delay=false;
     p.modulation=ModulationFamily::fsk;p.fsk_tones=mode.tones;p.fsk_spacing_hz=mode.spacing_hz;
     p.fsk_groups=mode.groups;
     p.fsk_minimum_hardware_rate=0;
@@ -177,6 +178,12 @@ CodeRate parse_code_rate(std::string_view name) {
 bool supports_ofdm_interleaving(const Profile& p) noexcept {
     return p.acoustic_ofdm&&!acoustic_ofdm::MovingOfdmSchedule::matches(p);
 }
+bool supports_ofdm_long_delay(const Profile& p) noexcept {
+    return (p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
+        p.modulation==ModulationFamily::qam&&p.constellation==4&&p.acoustic_ofdm&&p.ofdm_interleaved&&
+        p.sample_rate==48000&&p.ofdm_fft_size==8192&&p.ofdm_receiver_memory_samples==4096&&
+        p.ofdm_pilot_stride==2&&p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.;
+}
 void validate(const Profile& p) {
     (void)channel_name(p.channel);(void)code_rate_value(p.code_rate);
     if(!p.capacity_mode||p.robust)throw Error("Fast requires the current capacity format");
@@ -229,6 +236,8 @@ void validate(const Profile& p) {
         throw Error("SSB capacity requires its configured marker every interval");
     if(p.ofdm_interleaved&&!supports_ofdm_interleaving(p))
         throw Error("OFDM time/frequency interleaving requires the ordinary OFDM schedule");
+    if(p.ofdm_long_delay&&!supports_ofdm_long_delay(p))
+        throw Error("Fast long-delay acoustic OFDM requires its fixed dense 4-QAM geometry");
     if(p.acoustic_ofdm) {
         if(!p.capacity_mode||(p.channel!=Channel::wire&&p.channel!=Channel::fm&&
            p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short))
@@ -383,7 +392,7 @@ Bytes profile_id(const Profile& p) {
         return out;
     }
     Bytes out{'d','a','t','a','p','u','m','p','/','f','a','s','t','/','v','1'};
-    out.reserve(192); // The complete fixed local context is smaller than this.
+    out.reserve(216); // The complete fixed local context is smaller than this.
     out.back()=p.acoustic_ofdm?'9':ssb_capacity_framing(p)?'7':'8';
     if(source_bootstrap_framing(p)) {
         constexpr std::string_view context="/source-bootstrap/v1";
@@ -406,6 +415,10 @@ Bytes profile_id(const Profile& p) {
         if(p.ofdm_interleaved) {
             constexpr std::string_view loading="/time-frequency-diversity/v1";
             out.insert(out.end(),loading.begin(),loading.end());
+        }
+        if(p.ofdm_long_delay) {
+            constexpr std::string_view schedule="/long-delay-ofdm/v1";
+            out.insert(out.end(),schedule.begin(),schedule.end());
         }
         append_framing_identity(out,p);
         return out;

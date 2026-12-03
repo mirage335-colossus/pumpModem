@@ -71,6 +71,8 @@ struct Profile {
     EndpointMarker preamble_marker=EndpointMarker::symbols;
     // Sends each common OFDM codeword label on two independently masked coordinates.
     bool ofdm_interleaved=false;
+    // Uses the dense tracking-tone layout for slow, long acoustic paths.
+    bool ofdm_long_delay=false;
 };
 struct FskMode {
     std::string_view id;
@@ -99,6 +101,7 @@ bool standard_ssb_capacity_timing(const Profile& profile) noexcept;
 // rate and output level are local choices, outside wire geometry.
 bool supports_short_ssb_frame(const Profile& profile) noexcept;
 bool supports_ofdm_interleaving(const Profile&) noexcept;
+bool supports_ofdm_long_delay(const Profile&) noexcept;
 // The small LDPC family shares the short channel's compact acoustic markers.
 inline bool small_ldpc_frame(unsigned bits) {return bits==648||bits==1296||bits==1944;}
 // This current short format carries its first protected source area beside

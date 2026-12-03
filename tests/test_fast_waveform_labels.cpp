@@ -278,8 +278,13 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     // The addressed pilot grid keeps room for 128 held-out and 128 fitting
     // tones. Smaller OFDM profiles consequently use denser spacing.
     const auto stride=std::max<std::size_t>(2,std::min<std::size_t>(p.ofdm_pilot_stride,active/258));
+    const auto is_data_bin=[&](std::size_t bin) {
+        // Long-delay tracking occupies the even bins, with independent
+        // verification on the odd bins that are 1 modulo 4.
+        return p.ofdm_long_delay?bin%4==3:(bin-first)%stride!=0;
+    };
     std::vector<std::size_t> data_bins;
-    for(auto bin=first;bin<=last;++bin)if((bin-first)%stride)data_bins.push_back(bin);
+    for(auto bin=first;bin<=last;++bin)if(is_data_bin(bin))data_bins.push_back(bin);
     const auto bits_per_block=data_bins.size()*width;
     std::array<std::uint8_t,detail::extended_waveform_nonce_bits> nonce_storage;
     auto nonce_bits=std::span(nonce_storage).first(p.ofdm_interleaved&&
@@ -287,9 +292,22 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         detail::waveform_nonce_bits);
     detail::encode_waveform_nonce(*settings.nonce,nonce_bits);
     const auto nonce_labels=(nonce_bits.size()+width-1)/width;
-    std::vector<std::optional<std::size_t>> nonce_positions(n);
-    for(std::size_t label=0;label<nonce_labels;++label)
-        nonce_positions[data_bins[label*data_bins.size()/nonce_labels]]=label*width;
+    const std::size_t nonce_tiles=p.ofdm_long_delay?2:1;
+    const auto nonce_start=preamble-nonce_tiles;
+    std::vector<std::vector<std::optional<std::size_t>>> nonce_positions(
+        nonce_tiles,std::vector<std::optional<std::size_t>>(n));
+    auto nonce_bins=data_bins;
+    for(auto& positions:nonce_positions) {
+        for(std::size_t label=0;label<nonce_labels;++label)
+            positions[nonce_bins[label*nonce_bins.size()/nonce_labels]]=label*width;
+        std::rotate(nonce_bins.begin(),nonce_bins.begin()+nonce_bins.size()/2,nonce_bins.end());
+    }
+    if(p.ofdm_long_delay) {
+        const auto training_samples=static_cast<std::size_t>(minimum_preamble_seconds(p))*p.sample_rate;
+        require(nonce_start==std::max<std::size_t>(p.ofdm_training_blocks,(training_samples+n-1)/n)&&
+            data_bins.size()==747&&nonce_bits.size()==detail::extended_waveform_nonce_bits,
+            "Long-delay geometry lost its two-tile extended nonce or even-bin tracking lattice");
+    }
     const auto wire_labels=(cycle_bits+width-1)/width;
     const auto blocks_per_cycle=p.ofdm_interleaved?
         (2*wire_labels+data_bins.size()-1)/data_bins.size():
@@ -334,7 +352,7 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         for(std::size_t label=0;label<wire_labels;++label)
             require(observation_tiles[label].size()==2&&observation_tiles[label][0]!=observation_tiles[label][1],
                 "Interleaved OFDM did not place both observations of each DATA label on distinct tiles");
-        if(p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.) {
+        if(!p.ofdm_long_delay&&p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.) {
             require(data_bins.size()==2715&&wire_labels==3072&&blocks_per_cycle==3,
                 "Full-band Short geometry lost its expected three-tile duplicate-observation schedule");
             auto minimum_separation=std::numeric_limits<double>::infinity();
@@ -363,9 +381,9 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
             WaveformDomain role=WaveformDomain::opening;
             unsigned logical=0;
             if(ordinal+1==tiles)role=WaveformDomain::terminal;
-            else if(ordinal+1==preamble) {
-                if((bin-first)%stride==0)role=WaveformDomain::timing;
-                else if(const auto at=nonce_positions[bin]) {
+            else if(ordinal>=nonce_start&&ordinal<preamble) {
+                if(!is_data_bin(bin))role=WaveformDomain::timing;
+                else if(const auto at=nonce_positions[ordinal-nonce_start][bin]) {
                     role=WaveformDomain::nonce;
                     for(unsigned bit=0;bit<width;++bit)
                         logical=(logical<<1)|(*at+bit<nonce_bits.size()?nonce_bits[*at+bit]:0U);
@@ -373,7 +391,7 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
             }
             else if(ordinal>=preamble) {
                 if(cycle_position==blocks_per_cycle)role=WaveformDomain::frame;
-                else if((bin-first)%stride==0)role=WaveformDomain::timing;
+                else if(!is_data_bin(bin))role=WaveformDomain::timing;
                 else if(data_offsets[cycle_position][lane]>=cycle_bits) {
                     role=WaveformDomain::fill;
                     ++lane;
@@ -514,6 +532,11 @@ void ofdm_mapping(bool receive) {
     const auto extended=resolve_snr_preset(Channel::acoustic_short,20.,spread).profile;
     require(extended.acoustic_ofdm&&extended.extended_training,"Fixture must exercise extended OFDM opening");
     (void)verify_ofdm(extended,coded_interval(extended),first,2*cycle_intervals(extended));
+    spread.delay_ms=35.;spread.doppler_hz=.5;
+    spread.spread_evolution=SpreadEvolution::gaussian;
+    const auto long_delay=resolve_snr_preset(Channel::acoustic_short,22.,spread).profile;
+    require(long_delay.ofdm_long_delay,"Fixture must exercise the long-delay acoustic OFDM lattice");
+    (void)verify_ofdm(long_delay,coded_interval(long_delay),first,cycle_intervals(long_delay));
     Transmitter empty(p,[](std::span<std::uint8_t>){return false;},{},first);
     std::array<float,1> no_source{};
     require(empty.read(no_source)==0&&empty.samples_generated()==0&&empty.finished(),
