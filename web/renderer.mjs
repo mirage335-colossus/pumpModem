@@ -157,7 +157,7 @@ export class Renderer {
         }
         if(!view){view=this.makeControl(c);this.views.set(c.id,view);}
         view.data=c;view.history=c.history;view.invalidate=false;
-        view.node.className=`dp-control dp-${c.kind}${inDocument?' dp-document-control':''}`;
+        view.node.className=`dp-control dp-${c.kind}${inDocument?' dp-document-control':''}${c.geometry?.border?' dp-bordered':''}`;
         view.node.style.fontSize=`${c.fontSize||13}px`;text(view.label,c.label);view.node.title=c.help||'';
         if(c.geometry) {
             const g=c.geometry,limit=inDocument?documentExtent:16384;place(view.node,g.frame,undefined,limit);
@@ -181,11 +181,14 @@ export class Renderer {
             const shownText=overridden?c.disabledText:c.text;
             // A disabled presentation is authoritative even while an earlier
             // edit is awaiting acknowledgment. Restore the base on withdrawal.
-            if((overridden||view.presentationOverride||(!view.composing&&!pending))&&view.input.value!==shownText) {
-                const start=view.input.selectionStart,end=view.input.selectionEnd,scroll=view.input.scrollTop;
-                view.input.value=shownText;
-                if(this.doc.activeElement===view.input)view.input.setSelectionRange(Math.min(start,shownText.length),Math.min(end,shownText.length));
-                view.input.scrollTop=scroll;
+            if(overridden||view.presentationOverride||(!view.composing&&!pending)) {
+                if(view.input.value!==shownText) {
+                    const start=view.input.selectionStart,end=view.input.selectionEnd,scroll=view.input.scrollTop;
+                    view.input.value=shownText;
+                    if(this.doc.activeElement===view.input)view.input.setSelectionRange(Math.min(start,shownText.length),Math.min(end,shownText.length));
+                    view.input.scrollTop=scroll;
+                }
+                if(c.appendOnlyText)view.editBase=view.input.value;
             }
             view.presentationOverride=overridden;
             if(c.cursorEnd!=='0'&&c.cursorEnd!==view.cursorEnd&&!view.composing) {
@@ -255,7 +258,19 @@ export class Renderer {
         const input=(tag,type)=>{const item=element(this.doc,tag);if(type)item.type=type;item.id=`dp-${c.id}`;view.input=item;view.node.append(item);return item;};
         if(c.kind==='text') {
             const edit=input(c.multiline?'textarea':'input',c.multiline?null:'text');edit.spellcheck=false;edit.autocomplete='off';
-            const commit=()=>{const d=view.data;if(view.composing||!view.enabled||this.views.get(d.id)!==view||!view.node.isConnected)return;if(!validText(edit.value,d.byteLimit,d.multiline)){this.error('Text exceeds this field’s input policy');edit.value=d.text;return;}view.pending=this.event('edit',d.id,{value:edit.value});};
+            const commit=()=>{
+                const d=view.data;
+                if(view.composing||!view.enabled||this.views.get(d.id)!==view||!view.node.isConnected)return;
+                if(!validText(edit.value,d.byteLimit,d.multiline)) {
+                    this.error('Text exceeds this field’s input policy');edit.value=view.editBase??d.text;return;
+                }
+                const value={value:edit.value};
+                if(d.appendOnlyText) {
+                    value.amount=1+utf8.encode(view.editBase??'').byteLength;
+                    view.editBase=edit.value;
+                }
+                view.pending=this.event('edit',d.id,value);
+            };
             edit.addEventListener('compositionstart',()=>{view.composing=true;});
             edit.addEventListener('compositionend',()=>{view.composing=false;commit();});
             edit.addEventListener('input',event=>{if(!event.isComposing)commit();});

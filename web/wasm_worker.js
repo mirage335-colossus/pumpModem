@@ -35,12 +35,18 @@ async function process(message) {
         for(const key of ['fetch','XMLHttpRequest','WebSocket','WebTransport','EventSource','RTCPeerConnection','importScripts']) {
             try {Object.defineProperty(self,key,{value:deny,writable:false,configurable:false});} catch {}
         }
+        let checksum='';
+        try {
+            const digest=await self.crypto?.subtle?.digest('SHA-256',message.wasmBytes);
+            if(digest)checksum=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+        } catch {} // The application can report an unavailable checksum.
         runtime=await createDataPump({wasmBinary:message.wasmBytes,noInitialRun:true,
             locateFile:deny,
             instantiateWasm:(imports,receive)=>{WebAssembly.instantiate(message.wasmBytes,imports)
                 .then(result=>receive(result.instance,result.module)).catch(fatal);return {};},
             print:()=>{},printErr:line=>postMessage({type:'diagnostic',message:String(line).slice(0,4096)}),
             onAbort:reason=>fatal(new Error(String(reason)))});
+        if(checksum)await call('datapump_web_set_executable_sha256',[checksum,checksum.length],['string','number']);
         await call('datapump_web_create');flush();
         // The cooperative pump has a 4ms budget. A 10ms service interval can
         // fall behind continuous capture when a DSP turn exhausts that budget.

@@ -25,7 +25,7 @@ enum class Field {
     fast_pure_ciphertext, fast_line_code, fast_differential, fast_timing_marker, fast_frame_marker, fast_terminator_marker, fast_preamble_marker,
     fast_progress, fast_rate, fast_tracking, fast_correction, fast_auth, fast_detail, fast_ofdm, fast_history, fast_airtime, fast_diagnostics, fast_snr, fast_qr_brightness, fast_files,
     fast_simulation, fast_sim_tx_power, fast_sim_path_loss, fast_sim_noise, fast_sim_baseband_oscillator, fast_sim_shift_oscillator,
-    fast_sim_spread, fast_sim_selective, fast_sim_margin, fast_sim_shift_hz, fast_sim_status,
+    fast_sim_spread, fast_sim_selective, fast_sim_margin, fast_sim_shift_hz, fast_sim_status, fast_suite_status, fast_suite_log,
     legacy_profile, legacy_carrier, legacy_squelch, legacy_transcript, legacy_text, legacy_status, legacy_device, legacy_volume, legacy_exclusive, legacy_mono,
     search_arithmetic, doppler, fhss_list, fhss_list_status, receiver_strategy, receiver_cpu_budget,
     symbol_burst, symbol_burst_random, calendar_epoch, calendar_ordinal, live_noise_dbfs_hz,
@@ -44,6 +44,7 @@ enum class Command {
     planner_power_100w, planner_power_4w, planner_power_1w, planner_power_100mw,
     planner_power_2mw, planner_power_1mw, planner_power_30uw, planner_power_1uw,
     fast_open_key, fast_generate_key, fast_choose_file, fast_transmit, fast_listen, fast_cancel, fast_save, fast_use_text, fast_clear_received, fast_copy_signal, fast_paste_signal, fast_toggle_qr_expanded,
+    fast_suite_spreads, fast_suite_expected, fast_suite_channels,
     legacy_transmit,
     fhss_apply,
     toggle_waterfall_expanded, toggle_helper_waterfall_expanded, load_amateur, replay_simulation,
@@ -65,6 +66,7 @@ enum class TextTone { normal, muted, data, inverse, negative, discouraged };
 enum class BitmapCaption { footer, overlay_error };
 inline constexpr char transmit_volume_help[] = "Transmit audio gain relative to the modem's existing output. 100% preserves the original level. Values above 100% can clip. Does not change system volume or received audio.";
 inline constexpr char exclusive_audio_help[] = "Off prefers shared audio without silently falling back to direct hardware. If System default is unavailable, advertised PipeWire/PulseAudio routes are tried. Explicit device choices retain their routing. On selects exclusive direct hardware and may prevent other instances from using that device; the default hardware card can differ from the system's default audio route. Exclusive access is unavailable with the Windows WinMM backend.";
+inline constexpr std::size_t fast_suite_log_byte_limit=1024*1024;
 // Overlay controls use viewport-relative insets and optional fixed dimensions.
 // A zero width/height fills the space between the corresponding insets.
 struct OverlayPlacement {
@@ -137,8 +139,12 @@ struct Control {
     bool read_only = false; // Selectable/scrollable native text without editing.
     ControlPurpose purpose = ControlPurpose::auxiliary;
     Command right_click = Command::none;
-    int unslotted_height = 28;
+    int unslotted_height = ui::unslotted_height;
+    Slot panel = Slot::none; // Controls share the frame whose slot matches this value.
+    bool scrollable = false; // Multiline editors can scroll independently of the page.
+    bool appends_text = false; // The model can append while the editor has pending input.
 };
+inline bool panel_frame(const Control& c) {return c.panel!=Slot::none&&c.panel==c.slot;}
 const std::vector<Control>& console_screen();
 struct PageDefinition {
     Page id;

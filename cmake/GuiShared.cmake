@@ -7,7 +7,7 @@ if(NOT TARGET datapump_gui_application)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/gui_adapter_boundary.cmake"
     COMMENT "Checking the shared GUI/native adapter boundary" VERBATIM)
   add_library(datapump_gui_application STATIC EXCLUDE_FROM_ALL
-    src/gui/application.cpp src/gui/controller.cpp src/gui/gui_smoke.cpp src/gui/launch_command.cpp
+    src/gui/application.cpp src/gui/controller.cpp src/gui/executable_checksum.cpp src/gui/gui_smoke.cpp src/gui/launch_command.cpp
     src/gui/screen_console.cpp src/gui/plot_render.cpp src/gui/resource_monitor.cpp src/gui/state.cpp
     src/gui/fast/controller.cpp src/gui/fast/screen.cpp src/gui/fast/plots.cpp
     src/gui/legacy/controller.cpp src/gui/legacy/screen.cpp src/gui/legacy/plots.cpp

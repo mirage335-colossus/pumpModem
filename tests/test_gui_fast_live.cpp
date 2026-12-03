@@ -773,6 +773,56 @@ void generated_key_preserves_capture() {
     wait([&]{return controller.ready_to_close();},"Fast keygen fixture did not close");
 }
 
+void application_suite_loopback() {
+    using F=ui::Field;using C=ui::Command;
+    LiveAudioLink link;
+    fixture::capture_overlap=false;
+    Application app(Launch{});
+    app.toggle(F::developer_mode,true);
+    app.select_page(ui::Page::fast_simulation);
+    app.select(F::fast_profile,"acoustic-short");
+    app.select(F::fast_simulation,"loopback");
+    app.select(F::fast_sim_spread,"none");
+    app.select(F::fast_sim_baseband_oscillator,"off");
+    app.select(F::fast_sim_shift_oscillator,"off");
+    app.select(F::fast_volume,"30");
+    app.edit(F::fast_device,"fixture");
+    app.edit(F::fast_text,"fox");
+    app.start();
+    const auto wait=[&](const auto& predicate,const char* failure,std::chrono::seconds timeout) {
+        const auto deadline=std::chrono::steady_clock::now()+timeout;
+        do {
+            app.tick();
+            if(predicate())return;
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error(std::string(failure)+". "+app.field(F::fast_sim_status).text+". "+
+                            app.field(F::fast_suite_log).text);
+            std::this_thread::sleep_for(5ms);
+        }while(true);
+    };
+    wait([&] {return fixture::capture_active==1&&app.enabled(C::fast_suite_spreads);},
+         "Loopback suite did not start with ordinary background capture",10s);
+    const auto previous_opens=fixture::capture_opens.load();
+    app.activate(C::fast_suite_spreads);
+    const auto& log=app.field(F::fast_suite_log).text;
+    wait([&] {return log.find("Signals: LOOPBACK TEST")!=std::string::npos&&log.find("fox")!=std::string::npos;},
+         "The first live loopback suite case did not receive exact text",20s);
+    const auto& rows=app.field(F::fast_history).records;
+    check(rows.size()==1&&!rows.front().cells.empty()&&rows.front().cells.front().text.ends_with("fox")&&
+          log.find("Signals: "+rows.front().cells.front().text)!=std::string::npos&&
+          fixture::capture_opens>previous_opens&&!fixture::capture_overlap&&fixture::playback_gain==.3,
+          "The suite changed the normal Signals record, audio ownership or gain");
+    check(app.enabled(C::fast_cancel),"Live suite became uncancellable after its first completed case");
+    app.activate(C::fast_cancel);
+    wait([&] {return log.find("Suite cancelled")!=std::string::npos&&fixture::capture_active==1;},
+         "Cancelling the loopback suite did not restore background capture",15s);
+    check(app.field(F::fast_sim_spread).selected=="none"&&app.field(F::fast_text).text=="fox"&&
+          app.field(F::fast_history).records.size()==1&&!fixture::capture_overlap&&!app.enabled(C::fast_cancel),
+          "Cancelling the suite changed its initial controls or published a spurious result");
+    app.close();
+    wait([&] {return app.finished()&&fixture::capture_active==0;},"Loopback suite did not release fake audio",5s);
+}
+
 void application_loopback() {
     using F=ui::Field;using C=ui::Command;using B=ui::Bitmap;
     {
@@ -1195,7 +1245,8 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--continuous-console") {continuous_console();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--incomplete-history") {incomplete_history_reason();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--keygen-staging") {generated_key_preserves_capture();return 0;}
-        if(argc==2&&std::string_view(argv[1])=="--loopback") {application_loopback();return 0;}
+        if(argc==2&&std::string_view(argv[1])=="--loopback") {application_loopback();application_suite_loopback();return 0;}
+        if(argc==2&&std::string_view(argv[1])=="--suite-loopback") {application_suite_loopback();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--communications-waveform") {communications_waveform();return 0;}
         check(argc==1,"Unknown Fast GUI live test selector");
         audio_reconfiguration();deselect_during_fsk_preflight_stops_monitor();continuous_console();completion_between_polls();

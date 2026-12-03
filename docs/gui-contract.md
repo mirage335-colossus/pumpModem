@@ -95,6 +95,24 @@ available in Developer mode. Turning Developer mode off returns an active
 Developer page to Console. Security and keyfile controls stay on Console.
 Sim / live offers
 **Live audio** (the default), **Simulation**, and **Live loopback test**.
+Its **Test suite** panel runs the ordinary action for each combination in
+the selected scope. **All spreads** keeps the current channel and Expected
+selection. The other scopes cross spreads with Expected choices on the
+current channel or on every channel. Each channel supplies its own spread
+menu and saved audio and oscillator settings. When sweeping Expected choices,
+the Manual case starts from that spread's Tested waveform and clears its
+numeric SNR assumption. Unavailable cases are logged with their reason.
+Cancel stops the active test and leaves later cases unstarted. The suite
+restores the original selections when it ends.
+
+Use the editable **Test log** to review or annotate the effective settings,
+results, and executable SHA-256. It keeps the results even as older Signals
+rows leave the signal browser. The ordinary receive restrictions govern
+which content the log can include. Live audio records transmission results.
+Simulation and live loopback record reception results. Each suite uses the
+selected source and audio device. Changing a channel profile does not switch
+the physical audio connection.
+
 The **OFDM** choice in Modem details offers **Auto** and **Force Disable**.
 The constellation dropdown lists the FSK tone count, tone spacing and symbol
 rate. For acoustic **2-FSK · 125.00 Hz spacing · 15.625 symbols/s**, Auto can

@@ -18,6 +18,8 @@ body.dp-page { margin:0; height:100dvh; display:flex; flex-direction:column; ove
 .datapump button:disabled { cursor:default; opacity:.55; }
 .datapump button[aria-current="page"],.datapump [aria-selected="true"] { outline:2px solid #4385cb; outline-offset:-2px; }
 .dp-control { position:absolute; }
+.dp-bordered { box-shadow:inset 0 0 0 1px GrayText; }
+.dp-bordered.dp-label { pointer-events:none; }
 .dp-control label { display:block; line-height:16px; overflow:hidden; white-space:nowrap; }
 .dp-control label:empty { display:none; }
 .dp-control textarea { resize:none; white-space:pre-wrap; }

@@ -496,6 +496,153 @@ void damaged_reception_presentation() {
         "Damaged reception hid the explicit cancellation state");
 }
 const ui::Control& control(ui::Field field);
+void fast_suite_controls() {
+    using F=ui::Field;using C=ui::Command;
+    const auto& editor=control(F::fast_suite_log);
+    check(editor.page==ui::Page::fast_simulation&&editor.panel==ui::Slot::fast_suite_frame&&
+          editor.kind==ui::Kind::text&&editor.multiline&&editor.scrollable&&!editor.read_only,
+          "Fast test suite log is not an editable, scrollable multiline field in its Sim / live panel");
+    for(const auto command:{C::fast_suite_spreads,C::fast_suite_expected,C::fast_suite_channels}) {
+        const auto& controls=ui::console_screen();
+        check(std::ranges::any_of(controls,[&](const auto& item) {
+            return item.page==editor.page&&item.panel==editor.panel&&item.kind==ui::Kind::action&&item.command==command;
+        }),"Fast test suite panel omitted a requested scope action");
+    }
+    const auto wait=[](fast_ui::Controller& controller,const auto& ready,const char* failure) {
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+        while(!ready()) {
+            controller.poll();
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error(std::string(failure)+". "+controller.field(F::fast_suite_log).text);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    };
+    const auto count_lines=[](std::string_view log,std::string_view prefix) {
+        std::size_t count=0;
+        for(std::size_t start=0;start<log.size();) {
+            if(log.substr(start).starts_with(prefix))++count;
+            const auto end=log.find('\n',start);
+            if(end==std::string_view::npos)break;
+            start=end+1;
+        }
+        return count;
+    };
+
+    unsigned audio_requests=0;
+    fast_ui::Controller simulation([&] {++audio_requests;return false;},true);
+    simulation.select(F::fast_profile,"wire");
+    simulation.select(F::fast_sim_baseband_oscillator,"off");
+    simulation.select(F::fast_sim_shift_oscillator,"off");
+    simulation.edit(F::fast_sim_noise,"off");
+    simulation.edit(F::fast_text,"fox");
+    simulation.set_selected(true);
+    check(simulation.enabled(C::fast_suite_spreads)&&simulation.enabled(C::fast_suite_expected)&&
+          simulation.enabled(C::fast_suite_channels)&&simulation.command_label(C::fast_suite_spreads).starts_with("Simulate"),
+          "Fast simulation did not offer mode-aware suite actions");
+    const auto spread_count=simulation.field(F::fast_sim_spread).options.size();
+    const auto expected=simulation.field(F::fast_expected_snr).selected;
+    const auto waveform=simulation.field(F::fast_detail).text;
+    const auto log=[&]() -> const std::string& {return simulation.field(F::fast_suite_log).text;};
+    simulation.edit(F::fast_suite_log,"Operator note\n");
+    simulation.activate(C::fast_suite_spreads);
+    check(simulation.enabled(C::fast_cancel)&&!simulation.enabled(C::fast_suite_expected),
+          "The Fast suite could not be cancelled or allowed another suite to start");
+    wait(simulation,[&] {return log().find("Executable SHA-256")!=std::string::npos;},
+         "Fast test suite did not log its executable identity");
+    simulation.edit(F::fast_suite_log,"Edited operator note\n"+log());
+    wait(simulation,[&] {return log().find("Suite finished")!=std::string::npos;},
+         "Fast Wire simulation suite did not finish");
+    check(log().starts_with("Edited operator note\nOperator note\n"),"Suite output replaced edits to the log");
+    const auto checksum_label=log().find("Executable SHA-256");
+    const auto checksum=log().find_first_not_of(" :\t",checksum_label+std::string_view("Executable SHA-256").size());
+    check(checksum!=std::string::npos&&checksum+64<=log().size()&&
+          std::ranges::all_of(std::string_view(log()).substr(checksum,64),[](unsigned char c){return std::isxdigit(c)!=0;})&&
+          (checksum+64==log().size()||std::isxdigit(static_cast<unsigned char>(log()[checksum+64]))==0),
+          "Suite log did not contain a complete hexadecimal executable checksum");
+    check(spread_count>1&&count_lines(log(),"SKIPPED")==spread_count-1&&
+          log().find("stationary propagation")!=std::string::npos,
+          "The Wire suite did not record each unsupported spread and its reason");
+    const auto& rows=simulation.field(F::fast_history).records;
+    check(rows.size()==1&&!rows.front().cells.empty()&&rows.front().cells.front().text.find("SIMULATED")!=std::string::npos&&
+          rows.front().cells.front().text.ends_with("fox")&&log().find(rows.front().cells.front().text)!=std::string::npos,
+          "The suite did not log the ordinary simulated Signals result");
+    check(simulation.field(F::fast_sim_spread).selected=="none"&&simulation.field(F::fast_expected_snr).selected==expected&&
+          simulation.field(F::fast_profile).selected=="wire"&&simulation.field(F::fast_detail).text==waveform&&
+          simulation.field(F::fast_text).text=="fox"&&audio_requests==0&&!simulation.enabled(C::fast_cancel),
+          "The simulation suite changed the starting controls or requested an audio device");
+
+    // A shared invalid simulation value blocks playback while still exercising
+    // the real menu and preflight for every combination of the largest scope.
+    const auto channels=simulation.field(F::fast_profile).options;
+    check(!channels.empty(),"The Fast channel profile menu is empty");
+    std::vector<std::string> saved_margins;
+    std::size_t matrix_size=0;
+    for(const auto& channel:channels) {
+        simulation.select(F::fast_profile,channel.id);
+        const auto margin="1."+std::to_string(saved_margins.size()+1);
+        simulation.edit(F::fast_sim_margin,margin);
+        saved_margins.push_back(margin);
+        matrix_size+=simulation.field(F::fast_sim_spread).options.size()*simulation.field(F::fast_expected_snr).options.size();
+    }
+    simulation.select(F::fast_profile,channels.front().id);
+    simulation.select(F::fast_expected_snr,"manual");
+    simulation.edit(F::fast_sim_noise,"invalid shared noise");
+    const auto initial_spread=simulation.field(F::fast_sim_spread).selected;
+    const auto manual_waveform=simulation.field(F::fast_detail).text;
+    simulation.edit(F::fast_suite_log,{});
+    check(simulation.enabled(C::fast_suite_channels)&&!simulation.enabled(C::fast_transmit),
+          "Fast suites could not report a blocked shared simulation setting");
+    simulation.activate(C::fast_suite_channels);
+    wait(simulation,[&] {return log().find("Suite finished")!=std::string::npos;},
+         "The preflight-only all-channel suite did not finish");
+    check(count_lines(log(),"Case ")==matrix_size&&count_lines(log(),"SKIPPED")==matrix_size&&
+          log().find("Noise density")!=std::string::npos&&simulation.field(F::fast_history).records.size()==1&&audio_requests==0,
+          "All-channel preflight did not enumerate and skip the complete channel, spread and Expected matrix");
+    check(simulation.field(F::fast_profile).selected==channels.front().id&&
+          simulation.field(F::fast_sim_spread).selected==initial_spread&&
+          simulation.field(F::fast_expected_snr).selected=="manual"&&simulation.field(F::fast_detail).text==manual_waveform,
+          "The all-channel suite lost its starting Manual waveform");
+    for(std::size_t i=0;i<channels.size();++i) {
+        check(log().find(channels[i].label)!=std::string::npos,"The suite omitted a native channel profile");
+        simulation.select(F::fast_profile,channels[i].id);
+        check(simulation.field(F::fast_sim_margin).text==saved_margins[i]&&
+              simulation.field(F::fast_sim_noise).text=="invalid shared noise",
+              "The all-channel suite overwrote an independent declaration or shared simulation draft");
+    }
+    simulation.close();
+
+    // Delay audio ownership to cancel an actual queued loopback without a device.
+    fast_ui::Controller cancelled([&] {++audio_requests;return false;});
+    cancelled.select(F::fast_profile,"wire");
+    cancelled.select(F::fast_simulation,"loopback");
+    cancelled.edit(F::fast_text,"fox");
+    cancelled.set_selected(true);
+    check(cancelled.command_label(C::fast_suite_expected).starts_with("Run loopback test"),
+          "Fast suite did not display its loopback action");
+    const auto acquire_before_start=audio_requests;
+    cancelled.activate(C::fast_suite_expected);
+    wait(cancelled,[&] {return audio_requests>acquire_before_start&&cancelled.enabled(C::fast_cancel);},
+         "The matched Expected loopback suite did not queue its ordinary audio operation");
+    cancelled.activate(C::fast_cancel);
+    wait(cancelled,[&] {return cancelled.field(F::fast_suite_log).text.find("Suite cancelled")!=std::string::npos;},
+         "Cancelling a queued Fast suite did not end the suite");
+    check(cancelled.field(F::fast_sim_spread).selected=="none"&&
+          cancelled.field(F::fast_expected_snr).selected=="36"&&cancelled.field(F::fast_history).records.empty()&&
+          cancelled.enabled(C::fast_suite_expected)&&!cancelled.enabled(C::fast_cancel),
+          "Cancelled Fast loopback suite started playback, retained suite settings, or stayed active");
+    // Leave the same unavailable audio acquisition pending through the normal
+    // start deadline. The suite must record the real loopback failure and finish.
+    cancelled.edit(F::fast_suite_log,{});
+    cancelled.activate(C::fast_suite_spreads);
+    wait(cancelled,[&] {return cancelled.field(F::fast_suite_log).text.find("Suite finished")!=std::string::npos;},
+         "The Fast suite did not advance after an ordinary loopback start failure");
+    const auto& failed_log=cancelled.field(F::fast_suite_log).text;
+    check(failed_log.find("Loopback test incomplete")!=std::string::npos&&
+          failed_log.find("Timed out waiting for the audio device")!=std::string::npos&&
+          cancelled.field(F::fast_history).records.empty()&&!cancelled.enabled(C::fast_cancel),
+          "The suite lost the ordinary loopback error or fabricated a received record");
+    cancelled.close();
+}
 void fast_simulation_controls() {
     using F=ui::Field;using C=ui::Command;
     Application app({.simulation=true});
@@ -2540,6 +2687,6 @@ void robust_native_settings() {
 }
 }
 int main() {
-    try {policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();generous_fsk_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
+    try {policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_suite_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();generous_fsk_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

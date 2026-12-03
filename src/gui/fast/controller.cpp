@@ -5,6 +5,7 @@
 #include "../audio_controls.hpp"
 #include "../utf8_policy.hpp"
 #include "../plot_render.hpp"
+#include "../executable_checksum.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/audio_entropy.hpp"
 #include "plots.hpp"
@@ -42,6 +43,10 @@ constexpr std::array simulation_budget_fields{F::fast_sim_tx_power,F::fast_sim_p
 constexpr std::array waveform_fields{F::fast_symbol_rate,F::fast_constellation,F::fast_coding,
     F::fast_fec,F::fast_depth,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,
     F::fast_frame_marker,F::fast_terminator_marker,F::fast_preamble_marker};
+constexpr std::array suite_draft_fields{F::fast_profile,F::fast_expected_snr,F::fast_sim_spread,
+    F::fast_sim_baseband_oscillator,F::fast_sim_shift_oscillator,F::fast_sim_selective,
+    F::fast_sim_margin,F::fast_sim_shift_hz,F::fast_mono,F::fast_volume,F::fast_epoch};
+constexpr std::size_t suite_result_room=8192;
 constexpr std::string_view generous_baseline="generous-baseline";
 struct GenerousChoice { std::string_view id; int snr_db; unsigned additional_loss; };
 constexpr std::array generous_choices{
@@ -107,6 +112,22 @@ std::filesystem::path path_from_text(const std::string& text) {
 std::string path_text(const std::filesystem::path& path) {
     const auto value=path.u8string();return {value.begin(),value.end()};
 }
+std::string_view suite_scope(C command) {
+    switch(command) {
+    case C::fast_suite_spreads:return "all spreads";
+    case C::fast_suite_expected:return "all spreads, all expected profiles";
+    case C::fast_suite_channels:return "all spreads, all expected profiles, all channel profiles";
+    default:return {};
+    }
+}
+std::string suite_continuation(std::string text) {
+    std::size_t pos=0;
+    while((pos=text.find('\n',pos))!=std::string::npos) {
+        text.insert(pos+1,"  ");
+        pos+=3;
+    }
+    return text;
+}
 }
 struct Controller::Impl {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
@@ -124,6 +145,26 @@ struct Controller::Impl {
         std::string volume;
     };
     std::map<fast::Channel,AudioDraft> profile_audio;
+    struct Suite {
+        struct Case {std::string spread,expected;};
+        explicit Suite(C command):scope(command) {}
+        C scope;
+        fast::Settings settings;
+        std::map<fast::Channel,DeclarationDraft> declarations;
+        std::map<fast::Channel,AudioDraft> profile_audio;
+        std::optional<fast::Profile> manual_ofdm_profile;
+        bool manual_waveform=false,tape_time_valid=true;
+        std::string preset_error;
+        std::optional<fast::GenerousBudget> expected_budget;
+        std::vector<std::pair<F,ui::FieldState>> fields;
+        std::vector<std::string> channels;
+        std::vector<Case> cases;
+        std::size_t next_channel=0,next_case=0,attempts=0,skipped=0,succeeded=0,failed=0;
+        bool waiting=false,started=false,cancelled=false,log_full=false;
+        std::string error;
+    };
+    std::optional<Suite> suite;
+    bool selecting_suite_case=false;
     std::map<std::pair<fast::Channel,fast::OfdmPolicy>,fast::SnrPreset> resolved_presets;
     struct GenerousResolution {
         std::optional<fast::SnrPreset> preset;
@@ -593,7 +634,8 @@ struct Controller::Impl {
     bool editable() const {
         // The worker can release audio between UI polls. Keep controls locked
         // until the cancelled loopback's terminal result has been observed.
-        return !closing&&!key_loading&&!loopback_preflighting&&!stopping_loopback&&pending_start!=C::fast_transmit&&!session.poll().transmitting;
+        return !closing&&(!suite||selecting_suite_case)&&!key_loading&&!loopback_preflighting&&
+            !stopping_loopback&&pending_start!=C::fast_transmit&&!session.poll().transmitting;
     }
     bool live_audio_mode() const {return f(F::fast_simulation).selected!="simulation";}
     bool receiver_ready() const {return declaration_error.empty()&&settings.receiver_assumptions.has_value();}
@@ -601,6 +643,11 @@ struct Controller::Impl {
         if(f(F::fast_encryption).selected=="private")return settings.key.has_value();
         if(f(F::fast_encryption).selected=="amateur_auth")return settings.amateur_key.has_value();
         return true;
+    }
+    bool source_ready() const {
+        return key_ready()&&(f(F::fast_encryption).selected!="amateur_auth"||
+            (settings.amateur_key&&settings.amateur_key->can_sign()))&&
+            !f(f(F::fast_source).selected=="text"?F::fast_text:F::fast_file).text.empty();
     }
     std::shared_ptr<const fast::ReceivedFile> selected_file() const {
         const auto id=!f(F::fast_files).selected.empty()?f(F::fast_files).selected:f(F::fast_history).selected;
@@ -618,24 +665,25 @@ struct Controller::Impl {
         switch(command) {
         case C::fast_cancel: {
             const auto current=session.poll();
+            if(suite)return !suite->cancelled;
             return pending_start==C::fast_transmit||(current.active&&current.transmitting&&!stopping_loopback);
         }
+        case C::fast_suite_spreads:case C::fast_suite_expected:case C::fast_suite_channels:
+            return edit&&selected&&pending.empty()&&source_ready();
         case C::fast_save: {
-            const auto file=selected_file();return file&&file->save_allowed(shellcode_mode)&&!key_loading;
+            const auto file=selected_file();return !suite&&file&&file->save_allowed(shellcode_mode)&&!key_loading;
         }
         case C::fast_copy_signal:case C::fast_paste_signal: {
             const auto file=selected_signal();return file&&file->clipboard_allowed(command==C::fast_copy_signal&&shellcode_mode)&&
                 (command!=C::fast_paste_signal||edit);
         }
-        case C::fast_clear_received:case C::fast_toggle_qr_expanded:return true;
+        case C::fast_clear_received:return !suite;
+        case C::fast_toggle_qr_expanded:return true;
         case C::fast_use_text:case C::fast_choose_file:return edit;
-        case C::fast_transmit:return edit&&key_ready()&&receiver_ready()&&simulation_validation_error.empty()&&
-            (f(F::fast_encryption).selected!="amateur_auth"||
-                (settings.amateur_key&&settings.amateur_key->can_sign()))&&
+        case C::fast_transmit:return edit&&source_ready()&&receiver_ready()&&simulation_validation_error.empty()&&
             (f(F::fast_source).selected=="text"||f(F::fast_encryption).selected!="amateur_zeros"||
-                (shellcode_mode&&fast::public_audio_transfer_profile(settings.profile.channel)))&&
-            !f(f(F::fast_source).selected=="text"?F::fast_text:F::fast_file).text.empty();
-        case C::fast_listen:return live_audio_mode()&&edit&&key_ready()&&receiver_ready()&&tape_time_valid&&
+                (shellcode_mode&&fast::public_audio_transfer_profile(settings.profile.channel)));
+        case C::fast_listen:return !suite&&live_audio_mode()&&edit&&key_ready()&&receiver_ready()&&tape_time_valid&&
             pending_start==C::none&&!session.active();
         case C::fast_open_key:case C::fast_generate_key:return edit&&f(F::fast_encryption).selected!="amateur_zeros";
         default:return false;
@@ -651,36 +699,33 @@ struct Controller::Impl {
             brightness=="off"?plots::QrBrightness::off:plots::QrBrightness::dark;
         qr=plots::PlotSnapshot::qr(std::move(code),mode);++qr_revision;
     }
+    std::string signal_label(const fast::Snapshot& capture,bool for_suite=false) const {
+        auto label=(capture.simulated?std::string("SIMULATED · "):std::string())+transfer_stage(capture);
+        if(!capture.loopback_test||capture.complete)
+            label+=" · "+std::to_string(capture.source_bytes)+" bytes";
+        if(capture.active&&!capture.transmitting)label+=" · "+std::to_string(capture.intervals)+" intervals";
+        if(!capture.active&&!capture.complete&&!capture.cancelled&&!capture.error.empty()) {
+            constexpr std::size_t error_limit=512;
+            label+=" · "+received_text(std::string_view(capture.error).substr(0,error_limit));
+            if(capture.error.size()>error_limit)label+="…";
+        }
+        if(capture.file) {
+            const auto& file=*capture.file;
+            if(file.is_attachment())label+=" · "+received_text(file.filename());
+            else if(file.size()<=fast::text_byte_limit&&(!for_suite||file.clipboard_allowed(false)))
+                label+=" · "+received_signal_preview(file.bytes(),file.authenticated(),!for_suite&&shellcode_mode);
+        }
+        return label;
+    }
     void refresh_history() {
         auto& signals=f(F::fast_history);auto& files=f(F::fast_files);
         signals.records.clear();files.records.clear();
         for(const auto& entry:history) {
             const auto& capture=entry.snapshot;
-            auto label=(capture.simulated?std::string("SIMULATED · "):std::string())+
-                transfer_stage(capture);
-            if(!capture.loopback_test||capture.complete)
-                label+=" · "+std::to_string(capture.source_bytes)+" bytes";
-            if(capture.active&&!capture.transmitting)label+=" · "+std::to_string(capture.intervals)+" intervals";
-            if(!capture.active&&!capture.complete&&!capture.cancelled&&!capture.error.empty()) {
-                // Automatic relistening replaces the status field. Keep the
-                // final diagnostic with its signal, bounded and text-filtered.
-                constexpr std::size_t error_limit=512;
-                label+=" · "+received_text(std::string_view(capture.error).substr(0,error_limit));
-                if(capture.error.size()>error_limit)label+="…";
-            }
-            if(capture.file) {
-                const auto bytes=capture.file->bytes();
-                if(!capture.file->is_attachment()&&bytes.size()<=fast::text_byte_limit) {
-                    // Filter before any native text processing. Every source
-                    // byte maps independently to one printable ASCII byte.
-                    auto preview=received_signal_preview(bytes,capture.file->authenticated(),shellcode_mode);
-                    label+=" · "+preview;
-                }
-                if(capture.file->is_attachment()) {
-                    const auto filename=received_text(capture.file->filename());
-                    label+=" · "+filename;
-                    files.records.push_back({entry.id,{{filename+" · "+std::to_string(capture.file->size())+" bytes",5,1,-8,26,12}},true,true});
-                }
+            auto label=signal_label(capture);
+            if(capture.file&&capture.file->is_attachment()) {
+                const auto filename=received_text(capture.file->filename());
+                files.records.push_back({entry.id,{{filename+" · "+std::to_string(capture.file->size())+" bytes",5,1,-8,26,12}},true,true});
             }
             signals.records.push_back({entry.id,{{std::move(label),5,1,-8,26,12}},true,
                 capture.file&&!capture.file->is_attachment()&&capture.file->size()<=fast::text_byte_limit});
@@ -973,7 +1018,7 @@ struct Controller::Impl {
     }
     void settings_changed() {
         estimate_key.clear();retry_after={};
-        const bool monitor=selected&&live_audio_mode()&&key_ready()&&receiver_ready()&&tape_time_valid;
+        const bool monitor=selected&&!suite&&live_audio_mode()&&key_ready()&&receiver_ready()&&tape_time_valid;
         if(pending_start==C::fast_listen) {
             if(monitor)pending_monitor_settings=effective_settings(false);
             else {pending_start=C::none;pending_monitor_settings.reset();}
@@ -1012,10 +1057,126 @@ struct Controller::Impl {
             last_loopback_snr.reset();
             error=last_loopback_status;
         }
+        if(command==C::fast_transmit&&suite&&suite->waiting)suite->error=error;
         discard_pending_start();
         retry_after=std::chrono::steady_clock::now()+std::chrono::seconds(2);
         status_message=std::move(error);
         ++revision;
+    }
+    std::string option_label(F field,std::string_view id) const {
+        const auto& options=f(field).options;
+        const auto match=std::ranges::find(options,id,&ui::Option::id);
+        return match==options.end()?std::string(id):match->label;
+    }
+    std::string option_label(F field) const {
+        return option_label(field,f(field).selected);
+    }
+    bool append_suite_log(std::string_view entry) {
+        auto& text=f(F::fast_suite_log).text;
+        const bool separator=!text.empty()&&text.back()!='\n';
+        if(entry.size()+separator+1>ui::fast_suite_log_byte_limit-text.size()) {
+            if(suite)suite->log_full=true;
+            f(F::fast_suite_status).text="Test log is full. Shorten the log to make room.";
+            ++revision;
+            return false;
+        }
+        if(separator)text+='\n';
+        text+=entry;
+        text+='\n';
+        ++revision;
+        return true;
+    }
+    void begin_suite(C command) {
+        auto& run=suite.emplace(command);
+        run.settings=settings;
+        run.declarations=declarations;
+        run.profile_audio=profile_audio;
+        run.manual_ofdm_profile=manual_ofdm_profile;
+        run.manual_waveform=manual_waveform;
+        run.tape_time_valid=tape_time_valid;
+        run.preset_error=preset_error;
+        run.expected_budget=expected_budget;
+        for(auto field:suite_draft_fields)run.fields.emplace_back(field,f(field));
+        for(auto field:waveform_fields)run.fields.emplace_back(field,f(field));
+        if(command==C::fast_suite_channels) {
+            for(const auto& option:f(F::fast_profile).options)if(option.enabled)run.channels.push_back(option.id);
+        } else run.channels.push_back(f(F::fast_profile).selected);
+        const auto checksum=executable_sha256();
+        append_suite_log("\nSuite started · "+std::string(suite_scope(command))+" · "+option_label(F::fast_simulation)+
+            "\nExecutable SHA-256: "+std::string(checksum.empty()?"Unavailable":checksum));
+        if(!run.log_full)f(F::fast_suite_status).text="Starting suite…";
+    }
+    void finish_suite() {
+        auto run=std::move(*suite);
+        suite.reset();
+        settings=std::move(run.settings);
+        selected_channel=settings.profile.channel;
+        declarations=std::move(run.declarations);
+        profile_audio=std::move(run.profile_audio);
+        manual_ofdm_profile=std::move(run.manual_ofdm_profile);
+        manual_waveform=run.manual_waveform;
+        tape_time_valid=run.tape_time_valid;
+        expected_budget=std::move(run.expected_budget);
+        for(auto& [field,state]:run.fields)f(field)=std::move(state);
+        read_declaration();
+        preset_error=std::move(run.preset_error);
+        revalidate_channel_settings();
+        sync_expected_options();
+        settings_changed();
+        auto summary=std::string(run.cancelled?"Suite cancelled":run.log_full?"Suite stopped because the test log is full":"Suite finished")+" · "+
+            std::to_string(run.attempts)+" attempted · "+std::to_string(run.succeeded)+" succeeded · "+
+            std::to_string(run.failed)+" failed · "+std::to_string(run.skipped)+" skipped";
+        f(F::fast_suite_status).text=summary;
+        append_suite_log(summary);
+    }
+    bool log_suite_configuration() {
+        const auto& detail=f(F::fast_detail).text;
+        std::ostringstream entry;
+        entry<<detail.substr(0,detail.find('\n'))<<'\n'<<f(F::fast_diagnostics).text<<'\n';
+        entry<<"OFDM: "<<option_label(F::fast_ofdm)<<" · Inner code: "<<option_label(F::fast_coding)
+            <<" · LDPC/frame: "<<settings.profile.ldpc_frame_bits<<" bits · Interleave: "<<option_label(F::fast_depth)
+            <<" · Reed–Solomon: "<<option_label(F::fast_fec)<<'\n';
+        const auto& profile=settings.profile;
+        entry<<"Line coding: "<<(profile.line_code==fast::LineCode::none?"None":"Arbitrary")
+            <<" · Differential: "<<(profile.differential_encoding==fast::DifferentialEncoding::disabled?"Disabled":"Enabled")
+            <<" · Keystream: "<<option_label(F::fast_pure_ciphertext)
+            <<" · Timing: Sync words · Frame marker: "<<(profile.frame_marker==fast::FrameMarker::unique?"Unique":"Short")
+            <<" · Preamble: "<<option_label(F::fast_preamble_marker)
+            <<" · Terminator: "<<option_label(F::fast_terminator_marker)<<'\n';
+        entry<<"Baseband: "<<option_label(F::fast_sim_baseband_oscillator)<<" · Shift oscillator: "
+            <<option_label(F::fast_sim_shift_oscillator)<<" · Selective AM: "<<option_label(F::fast_sim_selective)
+            <<" · Search margin: "<<f(F::fast_sim_margin).text<<" · Shift: "<<f(F::fast_sim_shift_hz).text<<" Hz\n";
+        entry<<"Source: "<<option_label(F::fast_source)<<" · Security: "<<option_label(F::fast_encryption);
+        if(live_audio_mode())entry<<" · Device: "<<option_label(F::fast_device)<<" · Routing: "<<option_label(F::fast_mono)
+            <<" · Volume: "<<option_label(F::fast_volume)<<" · Exclusive: "<<(settings.exclusive?"yes":"no");
+        else entry<<" · Transmit power: "<<f(F::fast_sim_tx_power).text<<" W · Path loss: "
+            <<f(F::fast_sim_path_loss).text<<" dB · Noise: "<<f(F::fast_sim_noise).text<<" dBm/Hz or off";
+        return append_suite_log(entry.str());
+    }
+    void log_suite_result() {
+        auto& run=*suite;
+        const bool cancelled=run.started?snapshot.cancelled:run.cancelled&&run.error.empty();
+        const bool receive_test=f(F::fast_simulation).selected!="live";
+        const bool success=run.started&&!cancelled&&snapshot.error.empty()&&
+            (!receive_test||(snapshot.complete&&snapshot.physical_complete&&snapshot.file));
+        if(success)++run.succeeded;
+        else if(!cancelled)++run.failed;
+        const auto& message=!run.error.empty()?run.error:!run.started?status_message:
+            snapshot.error.empty()||cancelled?snapshot.status:snapshot.error;
+        auto result=std::string(cancelled?"CANCELLED":success?(receive_test?"COMPLETE":"TRANSMITTED"):"FAILED")+
+            " · "+suite_continuation(received_text(std::string_view(message).substr(0,2048)));
+        if(run.started) {
+            result+="\nElapsed: "+number(snapshot.elapsed_seconds,2)+" s · Intervals: "+std::to_string(snapshot.intervals);
+            if(snapshot.waveform_epoch)result+=" · Waveform epoch: "+std::to_string(*snapshot.waveform_epoch);
+            if(snapshot.simulation)result+=" · Channel seed: "+std::to_string(snapshot.simulation->seed);
+            if(const auto snr=loopback_signal_snr(snapshot))
+                result+=" · Received SNR: "+number(snr->db)+" dB over "+number(snr->reference_bandwidth_hz,0)+" Hz";
+            const auto signal=std::ranges::find(history,current_history,&HistoryEntry::id);
+            if(signal!=history.end())result+="\nSignals: "+suite_continuation(signal_label(signal->snapshot,true));
+        }
+        append_suite_log(result);
+        run.waiting=run.started=false;
+        run.error.clear();
     }
     void refresh_status() {
         const auto& mode=f(F::fast_simulation).selected;
@@ -1123,6 +1284,7 @@ struct Controller::Impl {
         const auto mode=f(F::fast_simulation).selected;
         const bool simulated=mode=="simulation";
         f(F::fast_simulation).enabled=edit&&!simulation_only;
+        f(F::fast_suite_log).enabled=!closing;
         for(const auto field:simulation_budget_fields) {
             f(field).enabled=edit&&simulated;
             f(field).disabled_text=simulated?"":"Simulation only";
@@ -1277,6 +1439,7 @@ struct Controller::Impl {
             }
             else if(f(F::fast_source).selected=="text")session.transmit_text(f(F::fast_text).text);
             else session.transmit(path_from_text(f(F::fast_file).text));
+            if(suite&&suite->waiting)suite->started=true;
         }
         else session.listen();
         show_transmit_tape_time=current_transmitting&&f(F::fast_simulation).selected=="live";
@@ -1367,6 +1530,86 @@ struct Controller::Impl {
 Controller::Controller(std::function<bool()> acquire,bool simulation_only)
     :impl_(std::make_unique<Impl>(std::move(acquire),simulation_only)) {}
 Controller::~Controller() {close();}
+void Controller::advance_suite() {
+    auto& p=*impl_;
+    if(!p.suite||p.closing)return;
+    auto& run=*p.suite;
+    if(run.waiting) {
+        if(p.pending_start==C::fast_transmit||p.loopback_preflighting||(run.started&&p.snapshot.active))return;
+        p.log_suite_result();
+    }
+    const bool more=run.next_case<run.cases.size()||run.next_channel<run.channels.size();
+    if(more&&p.f(F::fast_suite_log).text.size()>ui::fast_suite_log_byte_limit-2*suite_result_room)
+        run.log_full=true;
+    if(run.cancelled||run.log_full||!more) {
+        p.finish_suite();
+        return;
+    }
+
+    // Use the real dropdown handlers and the ordinary send action. While
+    // doing so the frontend is still locked to the externally visible suite.
+    p.selecting_suite_case=true;
+    if(run.next_case==run.cases.size()) {
+        select(F::fast_profile,run.channels[run.next_channel++]);
+        run.cases.clear();
+        run.next_case=0;
+        for(const auto& spread:p.f(F::fast_sim_spread).options) {
+            if(run.scope==C::fast_suite_spreads)
+                run.cases.push_back({spread.id,p.f(F::fast_expected_snr).selected});
+            else for(const auto& expected:p.f(F::fast_expected_snr).options)
+                run.cases.push_back({spread.id,expected.id});
+        }
+    }
+    if(run.cases.empty()) {
+        p.selecting_suite_case=false;
+        return;
+    }
+    const auto& test=run.cases[run.next_case++];
+    const auto title="Case "+std::to_string(run.attempts+run.skipped+1)+" · "+p.option_label(F::fast_profile)+
+        " · "+p.option_label(F::fast_sim_spread,test.spread)+" · "+p.option_label(F::fast_expected_snr,test.expected);
+    p.f(F::fast_suite_status).text=title;
+    if(!p.append_suite_log("\n"+title)) {
+        p.selecting_suite_case=false;
+        p.finish_suite();
+        return;
+    }
+    std::string unavailable;
+    const auto choose_expected=[&](const std::string& id) {
+        const auto& options=p.f(F::fast_expected_snr).options;
+        const auto option=std::ranges::find(options,id,&ui::Option::id);
+        if(option!=options.end()&&option->enabled) {
+            select(F::fast_expected_snr,id);
+            if(p.f(F::fast_expected_snr).selected==id&&p.receiver_ready())return;
+        }
+        try {(void)p.resolved_expected(p.settings.profile.channel,p.ofdm_policy(),id);}
+        catch(const std::exception& e) {unavailable=e.what();}
+        if(unavailable.empty())unavailable=p.declaration_error.empty()?"Expected profile is unavailable.":p.declaration_error;
+    };
+    select(F::fast_sim_spread,test.spread);
+    if(p.f(F::fast_sim_spread).selected!=test.spread)unavailable="Spread option is unavailable.";
+    if(unavailable.empty()&&run.scope!=C::fast_suite_spreads) {
+        if(test.expected=="manual") {
+            // Manual retains a waveform. Give each cross-product cell the
+            // same reproducible starting point rather than the previous case.
+            choose_expected(number(fast::default_expected_snr(p.settings.profile.channel),0));
+        }
+        if(unavailable.empty())choose_expected(test.expected);
+    }
+    if(unavailable.empty()&&!p.enabled(C::fast_transmit)) {
+        unavailable=!p.declaration_error.empty()?p.declaration_error:!p.simulation_validation_error.empty()?
+            p.simulation_validation_error:"The ordinary action is disabled for this source and security mode.";
+    }
+    if(!unavailable.empty()) {
+        ++run.skipped;
+        p.append_suite_log("SKIPPED · "+suite_continuation(received_text(unavailable)));
+    } else if(p.log_suite_configuration()&&
+              p.f(F::fast_suite_log).text.size()<=ui::fast_suite_log_byte_limit-suite_result_room) {
+        ++run.attempts;
+        run.waiting=true;
+        activate(C::fast_transmit);
+    } else run.log_full=true;
+    p.selecting_suite_case=false;
+}
 void Controller::poll() {
     auto& p=*impl_;
     std::optional<Impl::Loaded> loaded;
@@ -1433,7 +1676,7 @@ void Controller::poll() {
     }
     const auto snapshot=p.session.poll();
     p.observe_snapshot(snapshot);
-    if(!p.closing&&p.pending_generated&&!snapshot.active&&!p.session.active()) {
+    if(!p.closing&&!p.suite&&p.pending_generated&&!snapshot.active&&!p.session.active()) {
         auto ready=std::move(*p.pending_generated);p.pending_generated.reset();
         p.apply_loaded_key(std::move(ready));++p.revision;
     } else if(!p.closing&&p.pending_generated&&snapshot.error.empty()) {
@@ -1467,6 +1710,7 @@ void Controller::poll() {
             p.fail_start(command,e.what());
         }
     }
+    advance_suite();
     if(p.selected&&std::chrono::steady_clock::now()>=p.retry_after&&p.enabled(C::fast_listen)) {
         activate(C::fast_listen);
     }
@@ -1476,6 +1720,7 @@ void Controller::set_selected(bool selected) {
     auto& p=*impl_;if(p.closing||p.selected==selected)return;
     p.selected=selected;p.retry_after={};
     if(!selected) {
+        if(p.suite&&!p.suite->cancelled)activate(C::fast_cancel);
         p.cancel_pending_start();
         const auto current=p.session.poll();
         // Ordinary background reception releases the shared audio path when
@@ -1489,6 +1734,7 @@ void Controller::set_selected(bool selected) {
 void Controller::set_shellcode_mode(bool enabled) {
     auto& p=*impl_;if(p.shellcode_mode==enabled)return;
     p.shellcode_mode=enabled;
+    if(p.suite&&!p.suite->cancelled)activate(C::fast_cancel);
     if(!enabled) {
         for(auto& [id,request]:p.pending)
             if(request.command==C::fast_save&&request.file&&!request.file->save_allowed())
@@ -1514,7 +1760,7 @@ void Controller::set_shellcode_mode(bool enabled) {
 }
 void Controller::close() {auto& p=*impl_;if(p.closing)return;p.closing=true;p.discard_pending_start();p.worker.request_stop();p.loopback_worker.request_stop();p.session.close();p.pending_generated.reset();p.pending.clear();p.services.clear();p.refresh();}
 bool Controller::ready_to_close() const {return impl_->closing&&!impl_->key_loading&&!impl_->loopback_preflighting&&impl_->session.ready_to_close();}
-bool Controller::active() const {return impl_->session.active()||impl_->pending_start!=C::none||impl_->loopback_preflighting;}
+bool Controller::active() const {return impl_->suite||impl_->session.active()||impl_->pending_start!=C::none||impl_->loopback_preflighting;}
 ui::SimulationStartup Controller::simulation_startup() const {
     const auto& error=impl_->declaration_error.empty()?impl_->simulation_validation_error:impl_->declaration_error;
     return {!impl_->live_audio_mode()&&error.empty(),error};
@@ -1524,6 +1770,14 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 }
 void Controller::edit(F field,std::string text) {
     auto& p=*impl_;if(!owns(field)||!p.f(field).enabled||!p.f(field).visible)return;
+    if(field==F::fast_suite_log) {
+        const auto room=p.suite&&p.suite->waiting?suite_result_room:0;
+        if(text.size()>ui::fast_suite_log_byte_limit-room) {
+            p.f(F::fast_suite_status).text="Shorten the log to leave room for the active test result.";
+            ++p.revision;return;
+        }
+        p.f(field).text=std::move(text);++p.revision;return;
+    }
     if(field==F::fast_epoch) {
         p.settings.receive_epoch=parse_tape_time(text);
         p.tape_time_valid=text.empty()||p.settings.receive_epoch.has_value();
@@ -1565,7 +1819,7 @@ void Controller::edit(F field,std::string text) {
     }
 }
 void Controller::select(F field,std::string id) {
-    auto& p=*impl_;if(!owns(field)||!p.f(field).enabled)return;
+    auto& p=*impl_;if(!owns(field)||(!p.f(field).enabled&&!p.selecting_suite_case))return;
     if(field==F::fast_history||field==F::fast_files) {
         if(std::none_of(p.f(field).records.begin(),p.f(field).records.end(),[&](const auto& record){return record.id==id;}))return;
         p.f(field).selected=std::move(id);
@@ -1797,7 +2051,10 @@ void Controller::activate(C command) {
             p.session.clear_received();p.snapshot.file.reset();p.history.clear();p.current_history.clear();p.f(F::fast_history).selected.clear();p.f(F::fast_files).selected.clear();
             p.refresh_history();p.status_message="Received content cleared from memory.";break;
         case C::fast_save:p.request(command,ui::ServiceKind::save_file,"Save received attachment",received_text(p.selected_file()->filename()));break;
+        case C::fast_suite_spreads:case C::fast_suite_expected:case C::fast_suite_channels:
+            p.begin_suite(command);break;
         case C::fast_cancel: {
+            if(p.suite)p.suite->cancelled=true;
             const auto current=p.session.poll();
             const bool preflighting=p.loopback_preflighting;
             p.stopping_loopback=current.active&&current.loopback_test&&!current.complete;
@@ -1840,6 +2097,11 @@ void Controller::activate(C command) {
 }
 bool Controller::enabled(C command) const {return impl_->enabled(command);}
 std::string Controller::command_label(C command) const {
+    if(const auto scope=suite_scope(command);!scope.empty()) {
+        const auto& mode=impl_->f(F::fast_simulation).selected;
+        const auto action=mode=="simulation"?"Simulate":mode=="loopback"?"Run loopback test":"Transmit";
+        return std::string(action)+" · "+std::string(scope);
+    }
     if(command==C::fast_transmit) {
         if(impl_->f(F::fast_simulation).selected=="loopback")return "Run loopback test";
         const auto action=impl_->f(F::fast_simulation).selected=="simulation"?"Simulate ":"Transmit ";

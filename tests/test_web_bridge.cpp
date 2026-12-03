@@ -139,6 +139,28 @@ void envelopes_and_edits() {
     const auto old=event(bridge,web::EventKind::edit,message,7);bridge.reconnect();bridge.snapshot();
     check(!bridge.accept(old).accepted,"Reconnect accepted old callback");app.close();
 }
+void suite_log_edits_keep_unseen_rows() {
+    using F=ui::Field;
+    Application app({.simulation=true});app.select(F::fast_mode,"fast");
+    app.toggle(F::developer_mode,true);app.select_page(ui::Page::fast_simulation);
+    app.edit(F::fast_suite_log,"é");
+    web::Bridge bridge(app);
+    auto snapshot=bridge.snapshot();const auto editor=id(snapshot,"Test log");
+    check(snapshot.find("\"appendOnlyText\":true")!=std::string::npos,"Web test log did not advertise append-aware edits");
+    auto& state=const_cast<ui::FieldState&>(app.field(F::fast_suite_log));
+    state.text+="\nSuite row\n";
+    auto edit=event(bridge,web::EventKind::edit,editor,1);edit.amount=2;edit.value="draft";
+    check(!bridge.accept(edit).accepted&&state.text=="é\nSuite row\n","Web log edit accepted a base inside UTF-8");
+    edit.sequence=2;edit.amount=99;
+    check(!bridge.accept(edit).accepted&&state.text=="é\nSuite row\n","Web log edit accepted a base beyond the buffer");
+    edit.sequence=3;edit.amount=3;
+    check(bridge.accept(edit).accepted&&state.text=="draft\nSuite row\n","Web log edit dropped a concurrent result");
+    edit.sequence=4;edit.amount=6;edit.value="updated";
+    check(bridge.accept(edit).accepted&&state.text=="updated\nSuite row\n","A second queued web edit dropped a concurrent result");
+    edit.sequence=5;edit.amount=8;edit.value=std::string(ui::fast_suite_log_byte_limit,'a');
+    check(!bridge.accept(edit).accepted&&state.text=="updated\nSuite row\n","Merged web log exceeded the field's byte limit");
+    app.close();
+}
 void robust_long_editor_bounds() {
     using F=ui::Field;
     Application app({.simulation=true});
@@ -381,7 +403,7 @@ void measured_document_geometry() {
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string(argv[1])=="--snapshot") {Application app({});web::Bridge bridge(app);std::cout<<bridge.snapshot(360,640);app.close();return 0;}
-        pixel_runs();bitmap_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();robust_long_editor_bounds();layers_and_services();document_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
+        pixel_runs();bitmap_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();suite_log_edits_keep_unseen_rows();robust_long_editor_bounds();layers_and_services();document_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
         std::cout<<"web bridge envelopes, literal text, declarations, generations, layers and services passed\n";return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

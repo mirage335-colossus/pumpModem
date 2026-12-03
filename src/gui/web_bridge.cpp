@@ -230,6 +230,7 @@ struct Bridge::Impl {
            <<",\"fontSize\":"<<c.font_size<<",\"rowHeight\":"<<c.list_row_height
            <<",\"emptyText\":"<<json_string(c.empty_text)<<",\"geometry\":";
         geometry(out,layout);
+        if(c.appends_text)out<<",\"appendOnlyText\":true";
         out<<",\"options\":";
         if(menu) {
             out<<'[';bool first=true;
@@ -548,10 +549,21 @@ Result Bridge::accept(const Event& e) {
     if(!p.enabled||!p.visible||(c.surface?!layers.enable_overlay:!layers.enable_background))return reject("Web control is unavailable");
     const auto option=[&]{return std::any_of(state.options.begin(),state.options.end(),[&](const auto& v){return v.id==e.value&&v.enabled;});};
     switch(e.kind) {
-    case EventKind::edit:
+    case EventKind::edit: {
         if(c.kind!=ui::Kind::text||c.read_only)return reject("Control does not accept text edits");
-        if(const auto error=ui::edit_error(e.value,c.multiline,c.byte_limit);!error.empty())return {false,error};
-        s.app.edit(c,e.value);break;
+        auto text=e.value;
+        if(c.appends_text&&e.amount!=0) {
+            // The browser edits its displayed buffer while the suite can add
+            // rows in the worker. The unseen suffix is already ordered.
+            if(e.amount<0)return reject("The test log changed. Obtain a fresh snapshot before editing it.");
+            const int base=e.amount-1;
+            if(static_cast<std::size_t>(base)>state.text.size()||ui::text_boundary(state.text,base)!=base)
+                return reject("The test log changed. Obtain a fresh snapshot before editing it.");
+            text.append(std::string_view(state.text).substr(static_cast<std::size_t>(base)));
+        }
+        if(const auto error=ui::edit_error(text,c.multiline,c.byte_limit);!error.empty())return {false,error};
+        s.app.edit(c,std::move(text));break;
+    }
     case EventKind::select:
         if(c.kind!=ui::Kind::choice&&c.kind!=ui::Kind::list)return reject("Control does not select");
         if(!option()&&!std::any_of(state.records.begin(),state.records.end(),[&](const auto& r){return r.id==e.value&&r.enabled;}))

@@ -37,6 +37,7 @@ public:
     std::string bitmap_caption(ui::Bitmap,unsigned width=640) const;
     std::string bitmap_title(ui::Bitmap) const;
 private:
+    void advance_suite();
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

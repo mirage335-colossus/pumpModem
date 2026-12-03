@@ -75,6 +75,25 @@ const replacement=renderer.views.get('1').input;assert.notEqual(input,replacemen
 const after=sent.length;input.value='stale unsafe';input.dispatch('compositionend');assert.equal(sent.length,after,'withdrawn editor callback restored old text');
 assert.equal(validText('\0',10),false);assert.equal(validText('é',1),false);assert.equal(validText('a\nb',10,false),false);
 assert.throws(()=>renderer.apply({...snapshot,version:2}));renderer.destroy();
+{
+    const events=[],r=new Renderer(doc.root,e=>events.push(e));
+    const log={...control,appendOnlyText:true,text:'é'};
+    r.apply({...snapshot,revision:'1',controls:[log]});
+    const edit=r.views.get('1').input;
+    edit.focus();edit.value='draft';edit.dispatch('input');
+    assert.equal(events[0].amount,3,'Log edit base must count UTF-8 bytes');
+    r.apply({...snapshot,revision:'2',controls:[{...log,text:'é\nSuite row\n'}]});
+    edit.value='updated';edit.dispatch('input');
+    assert.equal(events[1].amount,6,'A queued log edit lost its displayed base');
+    edit.setSelectionRange(2,5);edit.scrollTop=17;
+    r.apply({...snapshot,revision:'3',ack:'2',controls:[{...log,text:'updated\nSuite row\n'}]});
+    assert.equal(edit.value,'updated\nSuite row\n');
+    assert.deepEqual([edit.selectionStart,edit.selectionEnd,edit.scrollTop],[2,5,17]);
+    assert.equal(r.apply({...snapshot,revision:'2',ack:'1',controls:[{...log,text:'draft\nSuite row\n'}]}),false);
+    edit.value='latest';edit.dispatch('input');
+    assert.equal(events[2].amount,19,'A stale snapshot reset the merged edit base');
+    r.destroy();
+}
 // A generation change recreates read-only status labels alongside real
 // inputs. Only an input can restore the old focus, selection or scroll.
 {

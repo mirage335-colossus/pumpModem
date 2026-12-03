@@ -234,11 +234,16 @@ struct Editor : theme::RevText {
         const auto& value=content.get();cursor=boundary(value,cursor);
         selectAnchor=boundary(value,selectAnchor);selectEnd=boundary(value,selectEnd);
     }
-    void apply(const std::string& value,std::uint64_t revision=0,std::uint64_t reset_history_revision=0) {
+    void apply(const std::string& value,std::uint64_t revision=0,std::uint64_t reset_history_revision=0,
+               bool keep_append_view=false) {
         // This editor keeps no undo/redo history. Consume the shared request
         // explicitly so future history support has the same invalidation point.
         if(reset_history_revision&&reset_history_revision!=history_revision)history_revision=reset_history_revision;
-        if(content.get()!=value){content=value;clamp_positions();reveal_caret=true;}
+        if(content.get()!=value) {
+            const bool appends=keep_append_view&&value.starts_with(content.get());
+            content=value;clamp_positions();
+            if(!appends)reveal_caret=true;
+        }
         if(revision&&revision!=cursor_end_revision) {
             cursor_end_revision=revision;resetVerticalCursor();
             cursor=selectAnchor=selectEnd=static_cast<int>(value.size());
@@ -1318,8 +1323,11 @@ public:
                 else help_text->content=b.control.help;
             }
             if(b.editor){b.editor->limit=b.control.byte_limit;b.editor->read_only=b.control.read_only;
-                b.editor->scroll_content=b.control.multiline&&(b.control.document_only||b.control.read_only||b.control.follow_tail);
-                b.editor->apply(ui::editor_text(value,view.enabled),value.text_cursor_end_revision,value.text_history_revision);b.editor->editable=view.enabled&&!b.control.read_only;b.editor->setDisabled(!view.enabled);}
+                b.editor->scroll_content=b.control.multiline&&(b.control.document_only||b.control.read_only||
+                    b.control.follow_tail||b.control.scrollable);
+                b.editor->apply(ui::editor_text(value,view.enabled),value.text_cursor_end_revision,
+                    value.text_history_revision,b.control.scrollable);
+                b.editor->editable=view.enabled&&!b.control.read_only;b.editor->setDisabled(!view.enabled);}
             if(b.presentation.update_options(view.options)) {
                 for(auto* menu:{b.choice,b.suggestions,b.menu})if(menu) {
                     menu->params.options.clear();

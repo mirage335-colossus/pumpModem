@@ -44,9 +44,16 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
 Control plot(Bitmap bitmap,const char* label,Slot slot,const char* help) {
     auto c=placed(Kind::bitmap,Field::count,Command::none,label,slot,help);c.bitmap=bitmap;c.font_size=12;return c;
 }
+Control suite(Kind kind,Field field,Command command,const char* label,Slot slot,const char* help="") {
+    auto c=placed(kind,field,command,label,slot,help);
+    c.page=Page::fast_simulation;c.panel=Slot::fast_suite_frame;
+    if(slot==Slot::fast_suite_frame)c.instance=1;
+    c.purpose=kind==Kind::action?ControlPurpose::operation:ControlPurpose::presentation;
+    return c;
 }
-bool owns(Field field) {return field>=Field::fast_profile&&field<=Field::fast_sim_status;}
-bool owns(Command command) {return command>=Command::fast_open_key&&command<=Command::fast_toggle_qr_expanded;}
+}
+bool owns(Field field) {return field>=Field::fast_profile&&field<=Field::fast_suite_log;}
+bool owns(Command command) {return command>=Command::fast_open_key&&command<=Command::fast_suite_channels;}
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
         placed(Kind::action,Field::count,Command::fast_clear_received,"Clear received",Slot::clear),
@@ -137,7 +144,18 @@ const std::vector<Control>& screen() {
             c.page=Page::fast_simulation;c.row=3;c.instance=1;c.purpose=ControlPurpose::operation;
             c.help="Simulation uses the message or file from Console. Live loopback sends the selected source through the audio device at TX volume. Exact verified reception appears in Signals, and the draft is preserved.";return c;}(),
         [] {auto c=placed(Kind::action,Field::count,Command::fast_cancel,"Cancel",Slot::none);
-            c.page=Page::fast_simulation;c.row=3;c.instance=1;c.purpose=ControlPurpose::operation;return c;}()
+            c.page=Page::fast_simulation;c.row=3;c.instance=1;c.purpose=ControlPurpose::operation;return c;}(),
+        suite(Kind::label,Field::count,Command::none,"",Slot::fast_suite_frame),
+        suite(Kind::label,Field::count,Command::none,"Test suite",Slot::fast_suite_title),
+        suite(Kind::label,Field::fast_suite_status,Command::none,"",Slot::fast_suite_status),
+        suite(Kind::action,Field::count,Command::fast_suite_spreads,"All spreads",Slot::fast_suite_spreads,
+            "Run the selected mode for each Doppler / delay choice with the current Expected and channel profile."),
+        suite(Kind::action,Field::count,Command::fast_suite_expected,"All spreads, all Expected profiles",Slot::fast_suite_expected,
+            "Run each Doppler / delay and Expected combination for the current channel profile."),
+        suite(Kind::action,Field::count,Command::fast_suite_channels,"All spreads, all Expected profiles, all channel profiles",Slot::fast_suite_channels,
+            "Run each channel profile and its Doppler / delay and Expected combinations on the selected audio route."),
+        [] {auto c=suite(Kind::text,Field::fast_suite_log,Command::none,"Test log",Slot::fast_suite_log);
+            c.multiline=true;c.tab_navigation=true;c.scrollable=true;c.appends_text=true;c.byte_limit=fast_suite_log_byte_limit;return c;}()
     };
     return controls;
 }

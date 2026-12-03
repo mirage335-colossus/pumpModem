@@ -1643,7 +1643,8 @@ struct Receiver::Impl {
                 if(diagnostic)try{diagnostic({ordinal,*bit,k,values[k],noise,1.,state.clock_error_ppm,0.,true});}catch(...){}
             }
             const auto complete=(cycle_tile-cycle_tile/MovingOfdmSchedule::cadence)*g.moving->payload_bits_per_tile();
-            report_ready_intervals(std::min(complete,g.cycle_bits)/physical_interval_bits,present);
+            const auto ready=std::min<std::uint64_t>(complete,g.cycle_bits);
+            report_ready_intervals(static_cast<std::size_t>(ready/physical_interval_bits),present);
         }
         if(cycle_tile+1==g.blocks){soft_count=0;std::ranges::fill(cycle_soft,0.F);}
     }

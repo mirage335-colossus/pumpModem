@@ -146,6 +146,21 @@ void fast_responsive_geometry() {
         }
         const auto viewport=fast_page_rect(width,height);
         const auto page_bottom=viewport.y+viewport.h;
+        Control ordinary_action{Kind::action};ordinary_action.page=Page::fast_simulation;ordinary_action.row=3;
+        const auto ordinary=control_layout(ordinary_action,{},width,height,{&ordinary_action,1},true,false,viewport).frame;
+        Control suite_frame{Kind::label};suite_frame.slot=suite_frame.panel=Slot::fast_suite_frame;
+        const auto suite=control_layout(suite_frame,{},width,height,{&suite_frame,1},true,false,viewport);
+        const auto suite_title=layout[Slot::fast_suite_title],suite_status=layout[Slot::fast_suite_status];
+        const auto suite_spreads=layout[Slot::fast_suite_spreads],suite_expected=layout[Slot::fast_suite_expected];
+        const auto suite_channels=layout[Slot::fast_suite_channels],suite_log=layout[Slot::fast_suite_log];
+        check(suite.border&&!suite.has_label&&contains(viewport,suite.frame)&&ordinary.y+ordinary.h<suite.frame.y,
+              "Fast test suite must have a separate frame below the ordinary action");
+        for(const auto part:{suite_title,suite_status,suite_spreads,suite_expected,suite_channels,suite_log,suite_log.label_above()})
+            check(contains(suite.frame,part),"Fast test suite control escaped the frame");
+        check(suite_spreads.y==suite_expected.y&&suite_spreads.x+suite_spreads.w<suite_expected.x&&
+              suite_expected.y+suite_expected.h<suite_channels.y&&suite_channels.y+suite_channels.h<suite_log.label_above().y&&
+              suite_spreads.w>=290&&suite_expected.w>=510&&suite_channels.w>=730&&suite_log.h>=148,
+              "Fast test suite buttons must reserve full live-mode labels and leave a usable log viewport");
         const auto detail=layout[Slot::fast_detail];
         check(detail.h>=160&&detail.y+detail.h<=page_bottom&&
               layout[Slot::fast_auth].y+layout[Slot::fast_auth].h<=detail.y,

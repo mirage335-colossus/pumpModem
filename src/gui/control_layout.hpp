@@ -38,6 +38,10 @@ inline ControlLayout control_content_layout(const Control& c,const FieldState& s
     ControlLayout out;out.frame=frame;out.popup_upward=c.open_upward;
     out.widget=out.frame;
     out.has_label=c.kind==Kind::label || (c.kind!=Kind::action&&c.kind!=Kind::toggle&&c.label[0]);
+    if(panel_frame(c)) {
+        out.has_label=false;
+        out.border=true;
+    }
     out.label=c.kind==Kind::label?out.frame:out.frame.label_above(
         c.kind==Kind::bitmap||c.kind==Kind::list?23:label_height);
     if(c.footer_height)out.widget=out.widget.without_footer(c.footer_height);
@@ -111,7 +115,7 @@ inline ControlLayout control_layout(const Control& c,const FieldState& state,int
             return total?static_cast<int>(static_cast<long double>(available)*weight/total):0;
         };
         out.frame={page.x+8+allocate(before),
-                   page.y+24+static_cast<int>(c.row)*56,
+                   page.y+unslotted_top+static_cast<int>(c.row)*unslotted_row_spacing,
                    std::max(0,allocate(c.stretch)-8),c.unslotted_height};
     }
     out.frame.w=std::max(0,out.frame.w);out.frame.h=std::max(0,out.frame.h);

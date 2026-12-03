@@ -742,6 +742,22 @@ void fast_mode_visibility() {
         require(mode_frame.y==app.application.tabs_bounds(window->w(),window->h()).y+
                 app.application.tabs_bounds(window->w(),window->h()).h+24,
             "Fast Simulation Mode must begin directly below its tabs");
+        const auto* suite_log=field_widget.template operator()<NativeEditor>("Test log",true);
+        require(suite_log&&suite_log->visible_r()&&suite_log->active_r(),
+            "Fast Sim / live did not expose the editable suite log");
+        for(const auto mode:{"simulation","loopback","live"}) {
+            app.application.select(ui::Field::fast_simulation,mode);
+            refresh();
+            for(const auto command:{ui::Command::fast_suite_spreads,ui::Command::fast_suite_expected,
+                                    ui::Command::fast_suite_channels}) {
+                const auto label=app.application.command_label(command);
+                const auto* action=find_button(*window,label);
+                require(action&&action->visible_r(),"Fast Sim / live hid a suite action");
+                fl_font(action->labelfont(),action->labelsize());
+                require(fl_width(label.c_str())<=action->w()-12,
+                    "Fast suite action label clips at the native minimum window size");
+            }
+        }
         app.application.toggle(ui::Field::developer_mode,false);refresh();verify_fast_page(ui::Page::console);
         app.application.toggle(ui::Field::developer_mode,true);app.application.select_page(ui::Page::fast_modem);refresh();
         require(symbol_rate->visible_r()&&!text->visible_r(),"Fast modem page did not separate details from message controls");

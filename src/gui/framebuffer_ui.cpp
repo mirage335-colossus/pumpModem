@@ -79,6 +79,7 @@ struct Session::Impl {
         ui::TextSelection selection;
         std::uint64_t cursor_revision=0,history_revision=0;
         int first_line=0,first_column=0;
+        bool manually_scrolled=false;
     };
     struct Item {
         ui::Control control;
@@ -218,6 +219,7 @@ struct Session::Impl {
         if(e.text!=shown){e.text=shown;e.selection=e.selection.clamped(e.text);}
         if(e.cursor_revision!=state.text_cursor_end_revision) {
             e.cursor_revision=state.text_cursor_end_revision;const int end=static_cast<int>(e.text.size());e.selection={end,end,end};
+            e.manually_scrolled=false;
         }
         // No private undo copy survives revocation. Authoritative text is read
         // before every event, including pointer motion during a selection drag.
@@ -230,6 +232,14 @@ struct Session::Impl {
     std::vector<Line> editor_lines(const Editor& e,ui::Rect r,bool multiline) const {
         return lines(e.text,multiline?std::max(1,r.w/cw()):std::max(1,static_cast<int>(e.text.size())+1));
     }
+    void scroll_editor(const Item& item,int amount) {
+        auto& e=editor(item);
+        const auto bounds=editor_content(item.geometry.widget);
+        const int rows=std::max(1,bounds.h/lh());
+        const int maximum=std::max(0,static_cast<int>(editor_lines(e,bounds,true).size())-rows);
+        e.first_line=std::clamp(e.first_line+amount,0,maximum);
+        e.manually_scrolled=true;dirty=true;
+    }
     void render_editor(Editor& e,ui::Rect outer,bool focused,bool enabled,bool multiline,Tone color) {
         fill(outer,false,focused,true,enabled,Fill::canvas);auto r=editor_content(outer,multiline);
         const auto old_clip=paint_clip;paint_clip=old_clip?intersection(r,*old_clip):r;
@@ -237,7 +247,7 @@ struct Session::Impl {
         for(int n=0;n<static_cast<int>(wrapped.size());++n)if(e.selection.cursor>=wrapped[n].begin)caret_line=n;
         const int rows=std::max(1,r.h/lh()),columns=std::max(1,r.w/cw());
         const int caret_column=glyphs(std::string_view(e.text).substr(wrapped[caret_line].begin,e.selection.cursor-wrapped[caret_line].begin));
-        if(focused) {
+        if(focused&&!e.manually_scrolled) {
             if(caret_line<e.first_line)e.first_line=caret_line;
             if(caret_line>=e.first_line+rows)e.first_line=caret_line-rows+1;
             if(!multiline) {
@@ -321,7 +331,10 @@ struct Session::Impl {
         }
         if(!item.menu.empty()) {dropdown(geometry.widget,item.label,focused,item.enabled,Tone::normal,true);paint_clip.reset();return;}
         switch(c.kind) {
-        case ui::Kind::label:if(!geometry.has_label)text(geometry.widget,item.label,tone(state.text_tone),item.enabled);break;
+        case ui::Kind::label:
+            if(geometry.border)fill(geometry.frame,false,focused,true);
+            if(!geometry.has_label)text(geometry.widget,item.label,tone(state.text_tone),item.enabled);
+            break;
         case ui::Kind::action:fill(geometry.widget,false,focused,true,item.enabled);line_text(editor_content(geometry.widget),item.label,Tone::normal,item.enabled,true);break;
         case ui::Kind::toggle: {
             const auto chrome=ui::checkbox_layout(geometry.widget.w,geometry.widget.h);
@@ -781,6 +794,7 @@ struct Session::Impl {
         dirty=true;
     }
     void edit_key(Editor& e,const Event& event,int columns,bool multiline,std::size_t limit,const ui::Control* control,bool read_only=false) {
+        e.manually_scrolled=false;
         if(event.type==Event::Type::text) {if(!read_only)replace(e,event.text,multiline,limit,control);return;}
         if(event.ctrl&&(event.text=="a"||event.text=="A")){e.selection={static_cast<int>(e.text.size()),0,static_cast<int>(e.text.size())};dirty=true;return;}
         int target=e.selection.cursor;bool move=false;
@@ -820,7 +834,7 @@ struct Session::Impl {
         const int column=std::max(0,(event.x-r.x)/cw()+e.first_column);
         const int target=wrapped[row].begin+glyph_offset(wrapped[row].text,column);
         if(!extend)e.selection.anchor=target;
-        e.selection.cursor=e.selection.end=target;dirty=true;
+        e.selection.cursor=e.selection.end=target;e.manually_scrolled=false;dirty=true;
     }
     void record_event(int index,const Event& event) {
         auto& item=items[index];const auto& state=app.control(item.control).state;auto record_identity=identity(item);
@@ -950,6 +964,7 @@ struct Session::Impl {
                     auto& scroll=list_scroll[identity(item)];const auto& state=app.control(c).state;const int row=std::max(1,c.list_row_height);
                     const int maximum=std::max(0,static_cast<int>(state.records.size())*row-item.geometry.widget.h);scroll.capture(scroll.position()-event.wheel*3.0*row,maximum);dirty=true;return;
                 }
+                if(c.kind==ui::Kind::text&&c.scrollable){scroll_editor(item,-event.wheel*3);return;}
                 const auto commands=ui::ControlInteractions::wheel(c,event.wheel);
                 if(commands.dispatch([&](auto command){app.gesture(c,command);})){dirty=true;return;}
             }
@@ -959,6 +974,12 @@ struct Session::Impl {
             dirty=true;return;
         }
         if(event.type==Event::Type::key&&(event.key==Key::page_up||event.key==Key::page_down)) {
+            const int i=find(focus);
+            if(i>=0&&items[i].enabled&&items[i].control.kind==ui::Kind::text&&items[i].control.scrollable) {
+                const auto& item=items[i];
+                const int rows=std::max(1,editor_content(item.geometry.widget).h/lh()-1);
+                scroll_editor(item,(event.key==Key::page_up?-1:1)*rows);return;
+            }
             const int amount=(event.key==Key::page_up?-1:1)*std::max(lh(),viewport.height/2);
             if(document_height>0)document_scroll=std::max(0,document_scroll+amount);else pan_y+=amount;dirty=true;return;
         }

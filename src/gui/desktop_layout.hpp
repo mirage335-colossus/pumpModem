@@ -13,6 +13,7 @@ inline constexpr int legacy_min_width = 880, legacy_min_height = 600;
 inline constexpr int body_growth_width = 1030;
 inline constexpr int margin = 16, field_height = 27, label_height = 16;
 inline constexpr int action_height = 29, compact_action_height = 20;
+inline constexpr int fast_page_top = 86, unslotted_top = 24, unslotted_row_spacing = 56, unslotted_height = 28;
 inline constexpr int transmit_scope_rows = 6, transmit_scope_row_height = 17;
 
 enum class Slot {
@@ -37,6 +38,7 @@ enum class Slot {
     fast_correction, fast_auth, fast_detail, fast_ofdm, fast_history, fast_status, fast_volume, fast_exclusive,
     fast_waveform, fast_waterfall, fast_constellation_plot, fast_airtime, fast_diagnostics, fast_snr, fast_files, fast_use_text, fast_copy_signal, fast_paste_signal, fast_qr, fast_qr_brightness,
     fast_baseband_oscillator, fast_shift_oscillator, fast_spread, fast_selective, fast_margin, fast_shift_hz,
+    fast_suite_frame, fast_suite_title, fast_suite_status, fast_suite_spreads, fast_suite_expected, fast_suite_channels, fast_suite_log,
     legacy_profile, legacy_carrier, legacy_squelch, legacy_transcript, legacy_text, legacy_transmit, legacy_waterfall, legacy_status, legacy_device, legacy_volume, legacy_exclusive, legacy_mono,
     symbol_burst, symbol_burst_random, wrong_key_admission, count
 };
@@ -190,6 +192,22 @@ struct DesktopLayout {
         }
         const int fast_page_bottom=out[Slot::fast_device].label_above().y-4;
         out[Slot::fast_detail]={margin,fast_detail_y,fast_width,std::clamp(fast_page_bottom-fast_detail_y,0,160)};
+        // The suite follows the regular operation controls in row three.
+        constexpr int suite_inset=12, suite_gap=8;
+        constexpr int suite_y=fast_page_top+unslotted_top+3*unslotted_row_spacing+unslotted_height+suite_inset;
+        const int suite_x=margin+suite_inset, suite_width=std::max(0,fast_width-2*suite_inset);
+        const int suite_bottom=fast_page_bottom-8;
+        out[Slot::fast_suite_frame]={margin,suite_y,fast_width,std::max(0,suite_bottom-suite_y)};
+        constexpr int suite_title_width=128, suite_title_y=suite_y+suite_inset;
+        out[Slot::fast_suite_title]={suite_x,suite_title_y,suite_title_width,20};
+        out[Slot::fast_suite_status]={suite_x+suite_title_width,suite_title_y,std::max(0,suite_width-suite_title_width),20};
+        constexpr int suite_actions_y=suite_title_y+28;
+        const int spreads_width=(suite_width-suite_gap)/3;
+        out[Slot::fast_suite_spreads]={suite_x,suite_actions_y,spreads_width,action_height};
+        out[Slot::fast_suite_expected]={suite_x+spreads_width+suite_gap,suite_actions_y,suite_width-spreads_width-suite_gap,action_height};
+        out[Slot::fast_suite_channels]={suite_x,suite_actions_y+action_height+suite_gap,suite_width,action_height};
+        constexpr int suite_log_y=suite_actions_y+2*action_height+2*suite_gap+label_height;
+        out[Slot::fast_suite_log]={suite_x,suite_log_y,suite_width,std::max(0,suite_bottom-suite_inset-suite_log_y)};
         // Keep the waterfall beside the text terminal. Extra height is more
         // valuable for monitoring and transcript history than for the draft.
         out[Slot::legacy_profile]={margin,60,240,field_height};
@@ -420,10 +438,9 @@ struct DesktopLayout {
     }
 };
 inline Rect fast_page_rect(int width,int height) {
-    constexpr int top=86;
     // Keep Console controls inside the actual native page, including the
     // receiver-assumption row, without covering the persistent audio labels.
     const int bottom=DesktopLayout(width,height)[Slot::fast_device].label_above().y-4;
-    return {margin,top,width-2*margin,std::max(0,bottom-top)};
+    return {margin,fast_page_top,width-2*margin,std::max(0,bottom-fast_page_top)};
 }
 }

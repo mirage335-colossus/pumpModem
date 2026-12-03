@@ -68,6 +68,7 @@ struct Session::Impl {
         ui::TextSelection selection;
         std::uint64_t cursor_revision=0,history_revision=0;
         int first_line=0;
+        bool manually_scrolled=false;
     };
     struct Item {
         ui::Control control;
@@ -151,6 +152,7 @@ struct Session::Impl {
         if(e.text!=shown) {e.text=shown;e.selection=e.selection.clamped(e.text);}
         if(e.cursor_revision!=s.text_cursor_end_revision) {
             e.cursor_revision=s.text_cursor_end_revision;e.selection={static_cast<int>(e.text.size()),static_cast<int>(e.text.size()),static_cast<int>(e.text.size())};
+            e.manually_scrolled=false;
         }
         // There is no native undo buffer: revoked bytes cannot be recovered by
         // an adapter undo command or by a stale whole-buffer editor callback.
@@ -226,7 +228,7 @@ struct Session::Impl {
         std::vector<ui::CellLayoutItem> projected;
         for(const auto& group:ui::control_groups(controls)) {
             const auto& c=*group.control;
-            if(c.document_only||(!overlay&&!c.persistent&&c.page!=app.page()))continue;
+            if(ui::panel_frame(c)||c.document_only||(!overlay&&!c.persistent&&c.page!=app.page()))continue;
             const auto state=app.control(c);
             if(group.menu_items.empty()?!state.visible:!app.menu(group.menu_items).visible)continue;
             const auto geometry=app.control_layout(c,logical_width,logical_height,controls);
@@ -269,7 +271,7 @@ struct Session::Impl {
     void render_editor(Editor& e,ui::Rect r,bool focused,bool enabled,Tone color) {
         const auto wrapped=lines(e.text,r.w);int caret_line=0;
         for(int n=0;n<static_cast<int>(wrapped.size());++n)if(e.selection.cursor>=wrapped[n].begin)caret_line=n;
-        if(focused) {
+        if(focused&&!e.manually_scrolled) {
             if(caret_line<e.first_line)e.first_line=caret_line;
             if(caret_line>=e.first_line+r.h)e.first_line=caret_line-r.h+1;
         }
@@ -373,7 +375,7 @@ struct Session::Impl {
         }
         }
     }
-    ui::Rect list_bounds(const Item& item) const {
+    ui::Rect content_bounds(const Item& item) const {
         auto r=item.bounds;r.y-=scroll;
         if(!item.label.empty()) {const int label=std::min(std::max(0,r.h-1),static_cast<int>(lines(item.label,r.w).size()));r.y+=label;r.h-=label;}
         return r;
@@ -381,9 +383,29 @@ struct Session::Impl {
     void scroll_list(const Item& item,int amount) {
         const auto& c=item.control;const auto& records=app.control(c).state.records;
         auto& position=list_positions[ui::document_control_identity(c)];
-        const int maximum=std::max(0,static_cast<int>(records.size())*record_height(c.list_row_height)-list_bounds(item).h);
+        const int maximum=std::max(0,static_cast<int>(records.size())*record_height(c.list_row_height)-content_bounds(item).h);
         position.offset=std::clamp(position.offset+amount,0,maximum);
         position.tail=position.offset==maximum;dirty=true;
+    }
+    void scroll_editor(const Item& item,int amount) {
+        auto& e=editor(item);
+        const auto bounds=content_bounds(item);
+        const auto maximum=std::max(0,static_cast<int>(lines(e.text,bounds.w).size())-bounds.h);
+        e.first_line=std::clamp(e.first_line+amount,0,maximum);
+        e.manually_scrolled=true;dirty=true;
+    }
+    void render_panels() {
+        std::map<ui::Slot,ui::Rect> bounds;
+        for(const auto& item:items) {
+            if(item.control.panel==ui::Slot::none)continue;
+            const auto& b=item.bounds;
+            auto [i,inserted]=bounds.try_emplace(item.control.panel,b);
+            if(inserted)continue;
+            auto& r=i->second;
+            const int x=std::min(r.x,b.x),y=std::min(r.y,b.y);
+            r={x,y,std::max(r.x+r.w,b.x+b.w)-x,std::max(r.y+r.h,b.y+b.h)-y};
+        }
+        for(const auto& [slot,r]:bounds)fill({r.x-1,r.y-scroll-1,r.w+2,r.h+2},Tone::normal,false,false,true);
     }
     void render_popup() {
         if(popup<0||popup>=static_cast<int>(items.size()))return;
@@ -481,6 +503,7 @@ struct Session::Impl {
             }
             if(popup<0){options.clear();popup_identity.reset();}
         }
+        render_panels();
         for(int n=0;n<static_cast<int>(items.size());++n)render_item(n);
         document_clip.reset();
         if(expanded) {
@@ -706,7 +729,10 @@ struct Session::Impl {
             if(event.key==Key::page_up||event.key==Key::page_down) {
                 const int active=focused();
                 if(active>=0&&items[active].control.kind==ui::Kind::list) {
-                    scroll_list(items[active],(event.key==Key::page_up?-1:1)*std::max(1,list_bounds(items[active]).h-1));return;
+                    scroll_list(items[active],(event.key==Key::page_up?-1:1)*std::max(1,content_bounds(items[active]).h-1));return;
+                }
+                if(active>=0&&items[active].control.kind==ui::Kind::text&&items[active].control.scrollable) {
+                    scroll_editor(items[active],(event.key==Key::page_up?-1:1)*std::max(1,content_bounds(items[active]).h-1));return;
                 }
                 const int step=std::max(1,(rows()-header_height-1)/10);
                 scroll=std::max(0,scroll+(event.key==Key::page_up?-1:1)*step);dirty=true;return;
@@ -730,8 +756,12 @@ struct Session::Impl {
                 if(hit->kind==Hit::Kind::item&&y>=header_height&&y<rows()-1){index=hit->index;break;}
             }
             if(event.type==Event::Type::wheel) {
-                if(index>=0&&items[index].control.kind==ui::Kind::list&&contains(list_bounds(items[index]),x,y)) {
+                if(index>=0&&items[index].control.kind==ui::Kind::list&&contains(content_bounds(items[index]),x,y)) {
                     scroll_list(items[index],-event.wheel*3);return;
+                }
+                if(index>=0&&items[index].control.kind==ui::Kind::text&&items[index].control.scrollable&&
+                   contains(content_bounds(items[index]),x,y)) {
+                    scroll_editor(items[index],-event.wheel*3);return;
                 }
                 if(index>=0&&items[index].control.kind==ui::Kind::bitmap) {
                     const auto& c=items[index].control;const auto command=event.wheel>0?c.wheel_up:c.wheel_down;
@@ -748,8 +778,9 @@ struct Session::Impl {
                 auto& e=editor(item);const auto wrapped=lines(e.text,item.bounds.w-(state.options.empty()?0:3));
                 const int line=std::clamp(y-top+e.first_line,0,static_cast<int>(wrapped.size())-1);
                 const int at=wrapped[line].begin+glyph_offset(wrapped[line].text,std::max(0,x-item.bounds.x));e.selection={at,at,at};
+                e.manually_scrolled=false;
             }else if(c.kind==ui::Kind::list) {
-                if(!contains(list_bounds(item),x,y)){dirty=true;return;}
+                if(!contains(content_bounds(item),x,y)){dirty=true;return;}
                 const int row=(y-top+list_positions[ui::document_control_identity(c)].offset)/record_height(c.list_row_height);
                 if(row>=0&&row<static_cast<int>(state.records.size())&&state.records[row].enabled) {
                     const auto id=state.records[row].id;app.select(c,id);if(c.activate_on_select||event.double_click)app.activate_record(c,id);
@@ -760,7 +791,10 @@ struct Session::Impl {
         if(index<0||index>=static_cast<int>(items.size())||!items[index].enabled)return;
         const auto item=items[index];const auto& c=item.control;const auto& state=app.control(c).state;
         if(event.type==Event::Type::key&&event.alt&&(event.key==Key::down||event.key==Key::up)){open_popup(index);return;}
-        if(c.kind==ui::Kind::text) {auto& e=editor(item);edit_key(e,event,item.bounds.w-(state.options.empty()?0:3),c.multiline,c.byte_limit,&c,c.read_only);return;}
+        if(c.kind==ui::Kind::text) {
+            auto& e=editor(item);e.manually_scrolled=false;
+            edit_key(e,event,item.bounds.w-(state.options.empty()?0:3),c.multiline,c.byte_limit,&c,c.read_only);return;
+        }
         if(event.type==Event::Type::text&&!event.paste&&event.text==" "&&!event.ctrl&&!event.alt){activate(index);return;}
         if(event.type!=Event::Type::key)return;
         if(c.kind==ui::Kind::list&&(event.key==Key::left||event.key==Key::right)) {

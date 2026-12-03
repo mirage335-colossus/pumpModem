@@ -18,4 +18,4 @@ add_link_options(-fexceptions -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=262144 -sSTACK_
   -sINCOMING_MODULE_JS_API=wasmBinary,instantiateWasm,print,printErr,onRuntimeInitialized,noInitialRun,locateFile,onAbort
   -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,UTF8ToString,stringToUTF8,lengthBytesUTF8,HEAPU8
   -sNO_EXIT_RUNTIME=1 -sASSERTIONS=1 -sDYNAMIC_EXECUTION=0
-  -sEXPORTED_FUNCTIONS=_malloc,_free,_datapump_web_create,_datapump_web_feed,_datapump_web_tick,_datapump_web_output,_datapump_web_output_size,_datapump_web_consume,_datapump_web_destroy)
+  -sEXPORTED_FUNCTIONS=_malloc,_free,_datapump_web_set_executable_sha256,_datapump_web_create,_datapump_web_feed,_datapump_web_tick,_datapump_web_output,_datapump_web_output_size,_datapump_web_consume,_datapump_web_destroy)

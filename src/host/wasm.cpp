@@ -1,5 +1,6 @@
 #include "runtime.hpp"
 #include "datapump/host/protocol.hpp"
+#include "../gui/executable_checksum.hpp"
 #include <emscripten/emscripten.h>
 #include <cstdio>
 #include <filesystem>
@@ -15,6 +16,10 @@ template<class Function>int checked(Function function) {
 }
 }
 extern "C" {
+EMSCRIPTEN_KEEPALIVE int datapump_web_set_executable_sha256(const char* checksum,unsigned size) {return checked([&]{
+    if(runtime||!checksum||size!=64||!datapump::gui::set_wasm_executable_sha256({checksum,size}))
+        throw std::runtime_error("invalid Wasm executable checksum");
+});}
 EMSCRIPTEN_KEEPALIVE int datapump_web_create() {return checked([]{
     if(runtime)throw std::runtime_error("only one application per Wasm Worker is allowed");
     const std::filesystem::path workspace="/datapump-private";std::filesystem::create_directory(workspace);
