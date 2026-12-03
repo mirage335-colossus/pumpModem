@@ -692,6 +692,11 @@ void fast_mode_visibility() {
                 std::string_view(line_coding->text(1))=="Arbitrary"&&
                 std::string_view(line_coding->text(2))=="None"&&!line_coding->menu()[2].active(),
             "FLTK Line coding did not display Auto, Arbitrary, and disabled None");
+        auto* differential=field_widget.template operator()<NativeChoice>("Differential encoding",true);
+        require(differential&&differential->active_r()&&differential->size()==3&&
+                differential->text(0)&&std::string_view(differential->text(0))=="Auto"&&
+                differential->text(1)&&std::string_view(differential->text(1))=="Force Enabled",
+            "FLTK Differential encoding did not display only Auto and Force Enabled");
         auto* ofdm=field_widget.template operator()<NativeChoice>("OFDM");
         const auto verify_ofdm=[&] {
             const auto& state=app.application.field(ui::Field::fast_ofdm);

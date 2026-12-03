@@ -12,7 +12,15 @@ blocks of at most 16 labels for ordinary QAM and OFDM, or at most 48 for FSK and
 the short bootstrap with frequent pilots. It resolves the constraint in the
 configured label alphabet. Differential encoding uses adjacent pairs with
 bounded state, adapting all label bits for FSK and only the two Gray sign bits
-for QAM. The receive metrics remain soft at this stage.
+for QAM. A common bit inversion in both unmasked observations cancels in the
+relative decision. For 2-FSK, a swap of the two tones complements both labels
+in the pair. The receive metrics remain soft at this stage.
+[JPL on phase ambiguity and differential encoding in coherent PSK](https://descanso.jpl.nasa.gov/monograph/series3/chapter2.pdf#page=6).
+
+Fast keeps differential encoding enabled as a safeguard for unambiguous
+constellation lock during acquisition and reacquisition. Addressed training
+and marker checks establish timing and verify the absolute constellation
+orientation.
 
 Earlier Fast revisions supported three additional codes before the same
 final-symbol constraint. The 8b/10b encoder started each interval at negative

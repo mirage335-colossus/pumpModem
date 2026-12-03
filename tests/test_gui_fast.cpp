@@ -1419,6 +1419,12 @@ void presentation_and_retention() {
         app.select(F::fast_line_code,retired);
         check(line_code.selected=="auto","A retired Fast line-code selection overrode Auto");
     }
+    const auto& differential=app.field(F::fast_differential);
+    check(differential.options.size()==2&&differential.options[0].id=="auto"&&differential.options[0].enabled&&
+        differential.options[1].id=="enabled"&&differential.options[1].enabled&&differential.selected=="auto",
+        "Fast differential encoding did not offer only Auto and Force Enabled");
+    app.select(F::fast_differential,"disabled");
+    check(differential.selected=="auto","A retired Force Disabled selection overrode Fast differential encoding");
     check(!app.field(F::fast_key).enabled&&!app.enabled(C::fast_open_key)&&!app.enabled(C::fast_generate_key),"Plain mode retained active key controls");
     check(app.field(F::fast_source).selected=="text"&&control(F::fast_text).multiline&&control(F::fast_text).byte_limit==fast::text_byte_limit,
           "Fast text composer must be the default and bound UTF-8 input to 32768 bytes");
@@ -1437,6 +1443,10 @@ void presentation_and_retention() {
     check(line_code.selected=="arbitrary","Fast could not select Arbitrary line coding explicitly");
     app.select(F::fast_line_code,"auto");
     check(line_code.selected=="auto","Fast could not restore Auto line coding");
+    app.select(F::fast_differential,"enabled");
+    check(differential.selected=="enabled","Fast could not explicitly enable differential encoding");
+    app.select(F::fast_differential,"auto");
+    check(differential.selected=="auto","Fast could not restore Auto differential encoding");
     app.select(control(F::fast_profile),"ssb");
     app.select(F::fast_sim_spread,"none");
     app.select(F::fast_sim_selective,"off");

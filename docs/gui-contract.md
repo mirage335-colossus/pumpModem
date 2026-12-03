@@ -119,14 +119,16 @@ bit string.
 
 Modem details contains selectors for Pure Ciphertext Keystream, Line Coding,
 Differential Encoding, Timing Marker, Frame Marker, Terminator Marker, and
-Preamble Marker. Pure Ciphertext Keystream is the default. The menu greys out
-Force Disabled, Line Coding None and the discouraged timing and noise endpoint
-choices. The Line Coding choices **Auto** and **Arbitrary** select the same
-Arbitrary line code. The Pure Ciphertext Keystream help describes the final
-DATA mask and fresh synchronization references. Auto and Sync Words are
-available for timing. Both peers must use matching differential encoding and
+Preamble Marker. Pure Ciphertext Keystream is the default, and its **Force
+Disabled** choice is greyed out. Line Coding **None** and the discouraged
+timing and noise endpoint choices are also greyed out. Line Coding **Auto**
+and **Arbitrary** select the same code. Differential Encoding **Auto** and
+**Force Enabled** both enable it as a safeguard for unambiguous constellation
+lock during acquisition and reacquisition. Auto and Sync Words are available
+for timing. Both peers must use matching effective differential encoding and
 marker settings. The Fast encoder rejects unsupported combinations before
 transmission.
+[Differential DATA decisions and lock checks](fast-capacity-codec.md#current-source-protection-and-marker-rules).
 
 Ordinary Live uses the selected audio device and clean application
 PCM. The compact Console row declares Baseband and Shift oscillator bounds,

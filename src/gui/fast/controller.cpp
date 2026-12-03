@@ -204,7 +204,7 @@ struct Controller::Impl {
         f(F::fast_pure_ciphertext).selected="enabled";
         f(F::fast_line_code).options={{"auto","Auto"},{"arbitrary","Arbitrary"},{"none","None",false}};
         f(F::fast_line_code).selected="auto";
-        f(F::fast_differential).options={{"auto","Auto"},{"enabled","Force Enabled"},{"disabled","Force Disabled"}};
+        f(F::fast_differential).options={{"auto","Auto"},{"enabled","Force Enabled"}};
         f(F::fast_differential).selected="auto";
         f(F::fast_timing_marker).options={{"auto","Auto (Default)"},{"sync_words","Sync Words"},
             {"pilot_sync","Pilot and Sync Words (DISCOURAGED)",false},{"sync_discouraged","Sync Words (DISCOURAGED)",false},
@@ -361,9 +361,8 @@ struct Controller::Impl {
     }
     void commit_profile(fast::Profile candidate,bool check_assumptions=true) {
         candidate.line_code=f(F::fast_line_code).selected=="arbitrary"?fast::LineCode::arbitrary:fast::LineCode::automatic;
-        const auto differential=f(F::fast_differential).selected;
-        candidate.differential_encoding=differential=="enabled"?fast::DifferentialEncoding::enabled:
-            differential=="disabled"?fast::DifferentialEncoding::disabled:fast::DifferentialEncoding::automatic;
+        candidate.differential_encoding=f(F::fast_differential).selected=="enabled"?
+            fast::DifferentialEncoding::enabled:fast::DifferentialEncoding::automatic;
         candidate.timing_marker=f(F::fast_timing_marker).selected=="sync_words"?fast::TimingMarker::sync_words:fast::TimingMarker::automatic;
         const bool fsk=candidate.modulation==fast::ModulationFamily::fsk;
         candidate.frame_marker=!fsk&&f(F::fast_frame_marker).selected=="unique"?fast::FrameMarker::unique:fast::FrameMarker::short_word;
