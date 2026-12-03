@@ -4,6 +4,7 @@
 
 namespace datapump::fast::acoustic_ofdm {
 bool enabled(const Profile&);
+std::size_t nonce_wire_bits(const Profile&);
 double stationary_room_delay_limit_ms(const Profile&) noexcept;
 std::uint64_t transmission_samples(const Profile&,std::size_t intervals);
 std::size_t interval_symbols(const Profile&,std::size_t interval=0);

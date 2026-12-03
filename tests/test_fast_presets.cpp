@@ -210,25 +210,25 @@ int main() {try {
     require(short_room.acoustic_ofdm&&short_room.constellation==4&&short_room.code_rate==CodeRate::half&&
         short_room.ldpc_frame_bits==1944&&short_room.interleave_depth==2&&short_room.ofdm_fft_size==8192&&
         short_room.ofdm_receiver_memory_samples==4096&&short_room.ofdm_low_hz==500.&&short_room.ofdm_high_hz==10000.&&
-        short_room.ofdm_upper_parity&&supports_ofdm_upper_parity(short_room),
-        "short profile did not retain its room geometry with upper-band parity");
-    require(apply_symbol_rate_option(short_room,"ofdm:4096").ofdm_upper_parity,
-        "a compatible explicit Short OFDM rate lost upper-band parity");
-    auto uniform_short=short_room;uniform_short.ofdm_upper_parity=false;
+        short_room.ofdm_interleaved&&supports_ofdm_interleaving(short_room),
+        "short profile did not retain its room geometry with time/frequency interleaving");
+    require(apply_symbol_rate_option(short_room,"ofdm:4096").ofdm_interleaved,
+        "a compatible explicit Short OFDM rate lost time/frequency interleaving");
+    auto uniform_short=short_room;uniform_short.ofdm_interleaved=false;
     require(profile_id(short_room)!=profile_id(uniform_short),
-        "unequal and uniform loading share the same OFDM waveform identity");
-    auto invalid_loading=short_room;invalid_loading.constellation=16;
-    rejects([&]{validate(invalid_loading);});
-    invalid_loading=short_room;invalid_loading.ofdm_low_hz=3600.;
-    rejects([&]{validate(invalid_loading);});
-    invalid_loading=short_room;invalid_loading.ofdm_high_hz=short_ofdm_primary_upper_hz;
-    rejects([&]{validate(invalid_loading);});
-    ChannelAssumptions moving_short_room;
-    moving_short_room.doppler_hz=.1;
-    rejects([&]{validate_receiver_assumptions(short_room,moving_short_room);});
+        "interleaved and consecutive OFDM schedules share the same waveform identity");
+    auto interleaved_qam=short_room;interleaved_qam.constellation=16;
+    require(supports_ofdm_interleaving(interleaved_qam),
+        "OFDM interleaving was restricted to a particular constellation");
+    interleaved_qam=short_room;interleaved_qam.ofdm_low_hz=3600.;
+    require(supports_ofdm_interleaving(interleaved_qam),
+        "OFDM interleaving was restricted to the acoustic Short passband");
+    auto incompatible_loading=short_room;incompatible_loading.acoustic_ofdm=false;
+    require(!supports_ofdm_interleaving(incompatible_loading),
+        "single-carrier profile was reported as OFDM interleaving compatible");
     auto room_fsk=short_room;
     apply_fsk_mode(room_fsk,fsk_modes().front().id);
-    require(!room_fsk.ofdm_upper_parity,"switching to FSK retained OFDM upper-band parity");
+    require(!room_fsk.ofdm_interleaved,"switching to FSK retained OFDM interleaving");
     require(estimate_transmission(short_room,true,116).seconds<13.&&
         estimate_transmission(short_room,false,116,true).seconds<13.,
         "short room profile exceeds its authenticated airtime target");

@@ -10,13 +10,13 @@ namespace datapump::fast::detail {
 enum class WaveformDomain : std::uint8_t {opening=1,timing,frame,terminal,data,fill,nonce};
 using WireNonce=std::array<std::uint8_t,16>;
 inline constexpr std::size_t waveform_nonce_bits=480;
-inline constexpr std::size_t moving_waveform_nonce_bits=640;
+inline constexpr std::size_t extended_waveform_nonce_bits=640;
 
 WireNonce new_waveform_nonce();
 std::array<std::uint8_t,waveform_nonce_bits> encode_waveform_nonce(const WireNonce&);
 void encode_waveform_nonce(const WireNonce&,std::span<std::uint8_t> output);
 std::optional<WireNonce> decode_waveform_nonce(std::span<const float>);
-std::optional<WireNonce> decode_parallel_fsk_nonce(std::span<const float>,std::stop_token);
+std::optional<WireNonce> decode_waveform_nonce_gmd(std::span<const float>,std::stop_token);
 
 // Every backend supplies its fixed physical block and label ordinals. A read
 // is repeatable for receiver scoring and can never advance another address.

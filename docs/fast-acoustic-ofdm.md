@@ -17,31 +17,47 @@ waveform settings. Positive-frequency bins run from
 conjugates produce real audio. The mapper sets DC, Nyquist and bins outside
 the band to zero. An active tile always lasts `N / 48000` seconds.
 
-### Unequal loading for Short Auto
+### Uniform loading for Short Auto
 
-The stationary Short Auto preset uses 500 Hz–6.5 kHz for acquisition,
-tracking, verification and the complete codeword. The lower band carries
-two coded bits per DATA tone. The 6.5–10 kHz band carries one optional
-parity bit per DATA tone at half the voltage, with one in four tones
-reserved for independent upper-band probes. Each extra bit checks two
-lower bits separated in frequency. An independently addressed mask
-selects an antipodal pair from the same four QAM points. The OFDM spacing
-and block duration are common to both bands. The loading map is part of
-the peer waveform identity.
+Stationary Speakers / mic · short Auto at 22 dB and above uses the same
+4-QAM constellation, tone power, symbol rate and common codec across its
+500 Hz–10 kHz band. Each DATA carrier carries coded bits from the same
+interleaved RS/LDPC stream. The common symbol rate follows the OFDM
+geometry and its declared-spread limits.
 
-The receiver weights upper parity using nearby probe residuals and skips
-observations whose estimated signal power falls below the residual.
-At fixed total RMS, the upper band costs the lower band about 0.59 dB
-compared with turning those tones off. That estimate follows from
-`10 log10(1 + 0.25 × 3500 / 6000)` using the nominal band widths. A
-controlled upper-band rejection trial verified the full protected source.
-The fixed loading does not assume a minimum speaker response in the upper
-band. [Finite-granularity multicarrier loading](https://doi.org/10.1109/26.380108),
-[Fast Short measured and modeled results](validation.md#fast-short-unequal-subcarrier-loading).
+The fixed Short mapping spreads cycle bit labels over both DATA carriers
+and OFDM tiles. For each tile, carrier positions select approximately even
+steps through the coded cycle. A fixed stride relatively prime to the
+cycle length permutes the selected labels, giving a reversible mapping
+with no label collisions. Unfilled positions use fresh addressed fill.
+Independent training, nonce, pilot, marker and terminal coordinates retain
+their existing schedules. The mapping version is part of waveform identity.
+Codeword positions recovered from the remaining carriers and tiles return
+to the same LDPC and RS decoders, with erasures represented by zero soft
+evidence. This distributes many localized spectral losses across the shared
+code, subject to the finite code redundancy and the receiver's ability to
+acquire and track.
+
+This design follows the fixed, low-cost permutation structure used by
+OFDM standards. IEEE 802.11a permutes coded bits across subcarriers and QAM
+bit positions. Optimized BICM interleavers can further affect performance
+in selective channels, so a deterministic permutation is not a guarantee
+against arbitrary spectral erasure.
+[IEEE 802.11a interleaver](https://pdos.csail.mit.edu/archive/decouto/papers/802.11a.pdf#page=25),
+[BICM-OFDM interleaver optimization](https://doi.org/10.1109/WCNC.2014.6952165).
+
+Measured playback response depends on the device. A study of a particular
+laptop measured useful output well above 8 kHz, with declining response
+through the upper audio band. That supports using the available spectrum
+without assuming that every speaker and room has the same response.
+It does not establish a minimum level for arbitrary speaker/microphone
+systems. [Wöstmann et al., 2022](https://doi.org/10.3758/s13428-022-01859-8).
+The preceding room measurement found substantially lower energy above 4 kHz
+on its specific route. Both observations motivate per-tone channel and
+noise estimation at the receiver.
 
 The 2,048–32,768-sample geometries use a pilot comb with effective stride
-`max(2, min(requested_stride, floor(primary_bins / 258)))`. The primary
-bank contains the whole band in uniform-loading profiles. Alternate pilots
+`max(2, min(requested_stride, floor(active_bins / 258)))`. Alternate pilots
 fit the common gain and timing or independently verify them. A short marker
 uses 128 held-out tones. The Unique setting uses the configured full bank.
 The transmitter masks DATA labels after coding. Unused mapper and label
@@ -55,6 +71,17 @@ carry the fixed masked physical nonce in one tile. The 768-sample geometry
 spreads it over three tiles inside each acquisition bank. The nonce derives
 the subsequent DATA and reference context before the first source label.
 [Fast waveform and encryption](fast-mode.md#nonrepeating-waveform-and-outer-encryption).
+
+Short Auto uses independent pilot residuals to weight nonce decisions by
+frequency. Its RS(80,20) code occupies 320 4-QAM tones in the same nonce
+tile. The longer code occupies tones previously used as fresh fill.
+The bounded erasure search ranks bytes by reliability and checks the
+nonce credential on each candidate. The 60-byte parity budget permits up
+to 60 erased bytes or 30 unknown byte errors. Mixed cases obey
+`2 × unknown errors + erasures ≤ 60`. The search reuses the routine used for
+parallel FSK. Interleaved FFT profiles with insufficient tones for the
+longer code use RS(60,20). The profile binds the selected width.
+[Generalized minimum-distance decoding](https://ocw.mit.edu/courses/6-451-principles-of-digital-communication-ii-spring-2005/98d941477ffc7844265386221faea802_chap6.pdf#page=16).
 
 The transmitted PCM uses one scale with nominal RMS `amplitude / 4.5` for
 unit-mean constellation energy. One symmetric, 193-tap Blackman-windowed sinc
@@ -99,7 +126,7 @@ keystream addressing follow the same rules described above.
 
 The measured-room Auto profiles use 4-QAM and a nominal 4,096-sample receive
 memory. At 48 kHz with no declared spread, the short profile uses 8,192-sample
-blocks, 5.859375 Hz spacing and unequal loading through 10 kHz. The bulk
+blocks, 5.859375 Hz spacing and uniform loading through 10 kHz. The bulk
 profile uses 32,768-sample blocks and 1.46484 Hz spacing.
 [Short room loopback](validation.md#fast-short-unequal-subcarrier-loading).
 A declared Doppler width after margin must be smaller than the spacing, and

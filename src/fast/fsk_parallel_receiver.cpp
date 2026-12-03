@@ -725,7 +725,7 @@ struct Receiver::Impl {
                     weights[(ordinal-training_cells)*group_count+lane]=mask?-value:value;
                 }
             }
-            if(aperture == Aperture::wide)return detail::decode_parallel_fsk_nonce(weights,stop);
+            if(aperture == Aperture::wide)return detail::decode_waveform_nonce_gmd(weights,stop);
             return detail::decode_waveform_nonce(weights);
         };
         if(const auto nonce=decode({}))return nonce;
@@ -817,7 +817,7 @@ struct Receiver::Impl {
                     clock.at(schedule.first_data())-cadence_fit_radius));
                 return true;
             }
-            const auto nonce=detail::decode_parallel_fsk_nonce(single_nonce_weights,stop);
+            const auto nonce=detail::decode_waveform_nonce_gmd(single_nonce_weights,stop);
             if(stop.stop_requested())return false;
             if(!nonce)retry();
             else {

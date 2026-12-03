@@ -11,8 +11,6 @@ inline constexpr std::size_t text_byte_limit=32768;
 inline constexpr std::size_t capacity_pilot_symbols=16;
 inline constexpr std::size_t ssb_capacity_pilot_symbols=capacity_pilot_symbols;
 inline constexpr std::size_t ssb_capacity_marker_symbols=256;
-inline constexpr double short_ofdm_primary_upper_hz=6500.;
-inline constexpr double short_ofdm_upper_voltage=.5;
 enum class Channel { wire, ssb, fm, acoustic, acoustic_short };
 constexpr bool public_audio_transfer_profile(Channel channel) noexcept {
     return channel==Channel::wire || channel==Channel::acoustic;
@@ -71,9 +69,8 @@ struct Profile {
     FrameMarker frame_marker=FrameMarker::short_word;
     EndpointMarker terminator_marker=EndpointMarker::symbols;
     EndpointMarker preamble_marker=EndpointMarker::symbols;
-    // Stationary Short OFDM carries a complete codeword in the primary band.
-    // Upper carriers carry supplementary parity with independent addressing.
-    bool ofdm_upper_parity=false;
+    // Distributes the common OFDM codeword across frequency and time tiles.
+    bool ofdm_interleaved=false;
 };
 struct FskMode {
     std::string_view id;
@@ -101,7 +98,7 @@ bool standard_ssb_capacity_timing(const Profile& profile) noexcept;
 // Standard and tracked QPSK SSB support the short LDPC frame. Device sample
 // rate and output level are local choices, outside wire geometry.
 bool supports_short_ssb_frame(const Profile& profile) noexcept;
-bool supports_ofdm_upper_parity(const Profile&) noexcept;
+bool supports_ofdm_interleaving(const Profile&) noexcept;
 // The small LDPC family shares the short channel's compact acoustic markers.
 inline bool small_ldpc_frame(unsigned bits) {return bits==648||bits==1296||bits==1944;}
 // This current short format carries its first protected source area beside

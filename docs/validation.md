@@ -2696,7 +2696,7 @@ The raw audio and trial executables were removed after the matched replays
 and comparisons. The successor profile and its separate measurements are
 recorded below.
 
-## Fast Short unequal subcarrier loading
+## Historical Fast Short upper-band parity experiment
 
 The 500–8,000 Hz uniform preset from the preceding check remained
 intermittent in the same 48 kHz room route. Four new native probe trials
@@ -2705,16 +2705,13 @@ during acquisition. Same-epoch replay of each recording gave the same
 outcome. Two physical FLTK button trials of that build also passed. The
 user's reported Reed–Solomon failure did not recur in this baseline batch.
 
-The successor Short Auto uses 500 Hz–6.5 kHz for full-rate 4-QAM and
-6.5–10 kHz for optional one-bit parity with half the tone voltage. Total
-transmit RMS is normalized across both bands. The main band gives up
-approximately 0.59 dB relative to leaving the same upper band unused.
-Training and termination are independently addressed, with verification
-anchored to the lower band. Both bands use the same 170.667 ms OFDM tile.
-The schedule is part of the local profile identity. At 22 dB configured
-Expected SNR the steady public estimate is 1.60 kbit/s, compared with
-1.92 kbit/s for the preceding uniform preset.
-[Loading and receive weighting](fast-acoustic-ofdm.md#unequal-loading-for-short-auto).
+An interim successor changed the band to 500 Hz–6.5 kHz for full-rate
+4-QAM and 6.5–10 kHz for optional one-bit parity at half tone voltage.
+Its measured and modeled results below apply only to that asymmetric
+schedule. At fixed total RMS the optional band cost the lower-only version
+approximately 0.59 dB, and the estimated steady public payload was
+1.60 kbit/s. The implementation was subsequently replaced by a common-code
+interleaver across all data carriers.
 
 Four physical native probe trials returned exact bytes at a verified
 terminal after 5.775 seconds of captured PCM in each trial. The messages
@@ -2742,9 +2739,81 @@ All 14 focused CTests passed, including preset admission, OFDM presence
 and continuation, codec and CLI round trips, and GUI live and loopback
 fixtures.
 
-Compact receipts under `local-evidence/fast-short-loading/` keep capture
-hashes and exact-source outcomes for this comparison until a later physical
-qualification supersedes them. The raw PCM was removed after replay.
+These parity-on/off counts did not compare equal bandwidth, power and
+payload under the former uniform mapping. They support the tested
+asymmetric fixture only.
+
+Compact receipts under `local-evidence/fast-short-loading/` retain capture
+hashes and outcomes from this superseded experiment. The raw PCM was removed
+after replay. The current common-code interleaver and its qualification
+results are recorded in
+[Fast Short uniform OFDM interleaving](#fast-short-uniform-ofdm-interleaving).
+
+## Fast Short uniform OFDM interleaving
+
+Short Auto at 22 dB Expected SNR with **Doppler / delay** set to **None**
+uses one power, constellation and symbol rate across its nominal
+500 Hz–10 kHz band. The fixed 8,192-point transform uses 5.859375 Hz
+spacing at 48 kHz. The OFDM mapper disperses the common physical cycle
+across frequencies and blocks before the existing addressed symbol mask.
+Every physical wire position appears once. A clean native coordinate
+test checked all 6,144 wire positions and coverage across tiles. The
+Short Auto steady public payload estimate is 2.40 kbit/s.
+[Uniform loading design](fast-acoustic-ofdm.md#uniform-loading-for-short-auto).
+
+The initial revision with the shorter nonce decoding schedule returned
+exact `fox` in three of four physical probes. The remaining capture
+correlated on both opening blocks, fit clock and channel, and verified
+the held-out opening and timing for the nonce tile. Only nonce decoding
+failed. With the same recording and epoch, the production receiver
+using the existing bounded RS erasure search recovered exact `fox` at
+a verified terminal after 5.120 seconds of PCM. The nonce waveform
+and tile duration were identical in the two replays.
+
+With the 60-byte nonce and extended erasure search, a later GUI capture
+still failed to decode the nonce after verifying the opening and nonce
+timing. It reported no capture discontinuity. Same-epoch replay of that
+PCM reproduced the failure. Short Auto consequently uses the existing
+80-byte nonce code within the same tile. The change increases the
+unknown byte-error bound from 20 to 30 and the known-erasure bound
+from 40 to 60. It occupies 80 additional 4-QAM points that previously
+carried addressed fill. A reconstructed waveform test checks the
+identity, cadence, power and mask at the new coordinates. The older
+captures retain the earlier nonce geometry.
+
+With the 80-byte code, four native FLTK **Run loopback test** trials
+published exact `fox` and resumed monitoring in 5.116–5.266 seconds.
+The system-default acoustic route used 48 kHz, Left mono and 100% app
+gain. The GUI measured approximately 25.3–26.0 dB in the 17.5 kHz
+reference band at the configured 22 dB Expected SNR. A separate physical
+probe completed exact authenticated 64-byte private text after 5.075
+seconds of PCM, with no input clipping or failed LDPC blocks. These
+observations cover one room and equipment setup.
+
+Native modeled tests verified complete authenticated text and terminal
+with loss bands nominally at 500–3,000 Hz, 7,500–10,000 Hz and
+4,000–5,600 Hz. The stationary FIR response applied to the entire
+waveform, including opening and terminal. Its calculated attenuation
+was at least 30.4 dB at each tone 400 Hz inside those band edges. The fixture uses 22 dB
+received reference-band SNR, two echoes at 8 and 24 ms, and +73 ppm
+clock offset. The former contiguous ordering also passed the high-edge
+control at the same bandwidth, nominal power and FEC. Both schedules
+passed the matched one-tile interruption trial. Those comparisons show
+tolerance for the tested losses and establish no performance ranking.
+With two of the three DATA tiles removed from every cycle, the
+interleaved receiver acquired and verified the terminal and withheld
+the uncorrectable source.
+
+All 16 distinct focused checks passed after reruns. The reconstructed
+waveform oracle checks both nonce widths, including the 639/640 active-bin
+boundary. The GUI loopback fixture accepts immediate publication when
+verification finishes during playback drain and checks completion-wait
+progress whenever that phase appears.
+
+Compact receipts under `local-evidence/fast-uniform-ofdm/` record the
+exact-nonce-stage replay, physical outcomes and capture hashes. The raw
+captures were removed after matching their replays and extracting receipts.
+Retain the receipts until a later validation supersedes this comparison.
 
 ## Fast transmitted preamble and spectrum
 

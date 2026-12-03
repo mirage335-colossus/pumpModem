@@ -29,8 +29,7 @@ void append_framing_identity(Bytes& out,const Profile& p) {
     out.push_back(static_cast<std::uint8_t>(detail::resolved_line_code(p)));
     out.push_back(static_cast<std::uint8_t>(detail::use_differential_encoding(p)));
     out.push_back(static_cast<std::uint8_t>(p.frame_marker));
-    const auto nonce_bits=acoustic_ofdm::MovingOfdmSchedule::matches(p)?
-        detail::moving_waveform_nonce_bits:detail::waveform_nonce_bits;
+    const auto nonce_bits=acoustic_ofdm::nonce_wire_bits(p);
     out.push_back(static_cast<std::uint8_t>(nonce_bits>>8));
     out.push_back(static_cast<std::uint8_t>(nonce_bits));
 }
@@ -56,7 +55,7 @@ void apply_fsk_mode(Profile& p,std::string_view id) {
     else if(bank_constellation)p.carrier_hz=fsk::parallel::single_carrier_hz;
     else if(fsk::parallel::uses_bank(p))p.carrier_hz=fsk::active::acoustic_center_hz;
     p.capacity_mode=true;p.acoustic_ofdm=false;p.compact_convolutional=false;
-    p.ofdm_upper_parity=false;
+    p.ofdm_interleaved=false;
     p.modulation=ModulationFamily::fsk;p.fsk_tones=mode.tones;p.fsk_spacing_hz=mode.spacing_hz;
     p.fsk_groups=mode.groups;
     p.fsk_minimum_hardware_rate=0;
@@ -175,14 +174,8 @@ CodeRate parse_code_rate(std::string_view name) {
         if(code_rate_name(r)==name)return r;
     throw Error("Fast code rate must be 1/2, 2/3, 3/4, 7/8, 7/9, 8/9 or 9/10");
 }
-bool supports_ofdm_upper_parity(const Profile& p) noexcept {
-    if(!p.acoustic_ofdm||p.modulation!=ModulationFamily::qam||p.channel!=Channel::acoustic_short||
-       p.constellation!=4||p.sample_rate!=48000||!std::has_single_bit(p.ofdm_fft_size)||
-       !std::isfinite(p.ofdm_low_hz)||!std::isfinite(p.ofdm_high_hz))return false;
-    const auto first=std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate);
-    const auto primary_last=std::floor(short_ofdm_primary_upper_hz*p.ofdm_fft_size/p.sample_rate);
-    const auto last=std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate);
-    return primary_last-first+1>=512&&last-primary_last>=2;
+bool supports_ofdm_interleaving(const Profile& p) noexcept {
+    return p.acoustic_ofdm&&!acoustic_ofdm::MovingOfdmSchedule::matches(p);
 }
 void validate(const Profile& p) {
     (void)channel_name(p.channel);(void)code_rate_value(p.code_rate);
@@ -234,8 +227,8 @@ void validate(const Profile& p) {
     }
     if(ssb_capacity_framing(p)&&p.marker_spacing_intervals!=1)
         throw Error("SSB capacity requires its configured marker every interval");
-    if(p.ofdm_upper_parity&&!supports_ofdm_upper_parity(p))
-        throw Error("Upper-band parity requires stationary Short 4-QAM OFDM with at least 512 primary bins and an upper band");
+    if(p.ofdm_interleaved&&!supports_ofdm_interleaving(p))
+        throw Error("OFDM time/frequency interleaving requires the ordinary OFDM schedule");
     if(p.acoustic_ofdm) {
         if(!p.capacity_mode||(p.channel!=Channel::wire&&p.channel!=Channel::fm&&
            p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short))
@@ -410,11 +403,9 @@ Bytes profile_id(const Profile& p) {
         append(p.sample_rate);append(p.ofdm_fft_size);append(p.ofdm_pilot_stride);
         append(std::bit_cast<std::uint64_t>(p.ofdm_low_hz));
         append(std::bit_cast<std::uint64_t>(p.ofdm_high_hz));
-        if(p.ofdm_upper_parity) {
-            constexpr std::string_view loading="/upper-parity/v1";
+        if(p.ofdm_interleaved) {
+            constexpr std::string_view loading="/time-frequency-interleave/v1";
             out.insert(out.end(),loading.begin(),loading.end());
-            append(std::bit_cast<std::uint64_t>(short_ofdm_primary_upper_hz));
-            append(std::bit_cast<std::uint64_t>(short_ofdm_upper_voltage));
         }
         append_framing_identity(out,p);
         return out;

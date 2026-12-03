@@ -72,7 +72,7 @@ public:
         for (std::size_t tile = 0; tile < nonce_tiles.size(); ++tile) {
             if (relative != nonce_tiles[tile]) continue;
             const auto bit = tile * payload_bits_per_tile() + (bin - first_bin - 1);
-            if (bit < detail::moving_waveform_nonce_bits) return bit;
+            if (bit < detail::extended_waveform_nonce_bits) return bit;
         }
         return {};
     }

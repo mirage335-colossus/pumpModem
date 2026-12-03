@@ -88,7 +88,7 @@ WaveformContext WaveformContext::with_nonce(const WireNonce& nonce) const {
 namespace {
 constexpr auto nonce_credential_bytes=4U;
 constexpr auto nonce_body_bytes=WireNonce{}.size()+nonce_credential_bytes;
-constexpr auto maximum_nonce_wire_bytes=moving_waveform_nonce_bits/8;
+constexpr auto maximum_nonce_wire_bytes=extended_waveform_nonce_bits/8;
 
 std::array<std::uint8_t,nonce_credential_bytes> nonce_credential(const WireNonce& nonce) {
     std::array<std::uint8_t,32> digest{};
@@ -108,7 +108,7 @@ std::array<std::uint8_t,waveform_nonce_bits> encode_waveform_nonce(const WireNon
 }
 
 void encode_waveform_nonce(const WireNonce& nonce,std::span<std::uint8_t> result) {
-    if(result.size()!=waveform_nonce_bits&&result.size()!=moving_waveform_nonce_bits)
+    if(result.size()!=waveform_nonce_bits&&result.size()!=extended_waveform_nonce_bits)
         throw Error("Fast waveform nonce requires its fixed coded width");
     const auto credential=nonce_credential(nonce);
     Bytes body(nonce.begin(),nonce.end());
@@ -118,8 +118,8 @@ void encode_waveform_nonce(const WireNonce& nonce,std::span<std::uint8_t> result
 }
 
 namespace {
-std::optional<WireNonce> decode_nonce(std::span<const float> evidence,bool bank_gmd,std::stop_token stop) {
-    if(evidence.size()!=waveform_nonce_bits&&evidence.size()!=moving_waveform_nonce_bits)return {};
+std::optional<WireNonce> decode_nonce(std::span<const float> evidence,bool extended_gmd,std::stop_token stop) {
+    if(evidence.size()!=waveform_nonce_bits&&evidence.size()!=extended_waveform_nonce_bits)return {};
     const auto nonce_wire_bytes=evidence.size()/8;
     const auto nonce_parity=nonce_wire_bytes-nonce_body_bytes;
     Bytes received(nonce_wire_bytes);
@@ -139,36 +139,44 @@ std::optional<WireNonce> decode_nonce(std::span<const float> evidence,bool bank_
     if(erasures>nonce_parity)return {};
     // Bounded generalized-minimum-distance trials on each fixed short code
     // word. Each candidate must pass its independent nonce checksum.
-    const auto moving=evidence.size()==moving_waveform_nonce_bits;
-    const std::size_t maximum_extra=bank_gmd?40:moving?48:24;
-    const std::size_t step=bank_gmd?2:moving?4:8;
-    const auto search=[&](std::size_t first) -> std::optional<WireNonce> {
-        for(auto extra=first;extra<=maximum_extra&&erasures+extra<=nonce_parity;extra+=step) {
+    const auto long_word=evidence.size()==extended_waveform_nonce_bits;
+    const std::size_t maximum_extra=extended_gmd?nonce_parity:long_word?48:24;
+    const std::size_t step=extended_gmd?2:long_word?4:8;
+    const auto first_extra=extended_gmd&&(nonce_parity-erasures)%2!=0?1:step;
+    const auto trial=[&](std::size_t erasure_count) -> std::optional<WireNonce> {
+        auto candidate=received;
+        try {(void)fec::rs_correct(candidate,nonce_parity,least_confident.first(erasure_count));}
+        catch(const Error&) {return {};}
+        WireNonce nonce{};
+        std::copy_n(candidate.begin(),nonce.size(),nonce.begin());
+        const auto credential=nonce_credential(nonce);
+        if(std::equal(credential.begin(),credential.end(),candidate.begin()+nonce.size()))return nonce;
+        return {};
+    };
+    const auto search=[&]() -> std::optional<WireNonce> {
+        // Align the total erasure count, including zero-evidence bytes, to
+        // the parity budget so a full erasure-budget attempt is reachable.
+        for(auto extra=first_extra;extra<=maximum_extra&&erasures+extra<=nonce_parity;extra+=step) {
             if(stop.stop_requested())return {};
-            auto candidate=received;
-            try {(void)fec::rs_correct(candidate,nonce_parity,least_confident.first(erasures+extra));}
-            catch(const Error&) {continue;}
-            WireNonce nonce{};
-            std::copy_n(candidate.begin(),nonce.size(),nonce.begin());
-            const auto credential=nonce_credential(nonce);
-            if(std::equal(credential.begin(),credential.end(),candidate.begin()+nonce.size()))return nonce;
+            if(const auto nonce=trial(erasures+extra))return nonce;
         }
         return {};
     };
-    if(const auto nonce=search(0))return nonce;
-    if(!bank_gmd||stop.stop_requested())return {};
+    if(stop.stop_requested())return {};
+    if(const auto nonce=trial(erasures))return nonce;
+    if(const auto nonce=search())return nonce;
+    if(!extended_gmd||stop.stop_requested())return {};
 
-    // Sum the per-bit binary log losses to identify bytes with several soft
-    // decisions. The tone log ratios use a scale of four. Exact erasures
-    // still take precedence over the ranking of observed bytes.
-    std::array<double,waveform_nonce_bits/8> log_loss{};
+    // Sum the per-bit log losses using a soft-metric scale of four. Exact
+    // erasures take precedence over the ranking of observed bytes.
+    std::array<double,maximum_nonce_wire_bytes> log_loss{};
     for(std::size_t i=0;i<evidence.size();++i)
         log_loss[i/8]+=std::log1p(std::exp(-std::abs(evidence[i])/4.F));
     std::ranges::stable_sort(least_confident,[&](auto a,auto b){
         if(confidence[a]==0.F||confidence[b]==0.F)return confidence[a]<confidence[b];
         return log_loss[a]>log_loss[b];
     });
-    return search(step);
+    return search();
 }
 }
 
@@ -176,8 +184,7 @@ std::optional<WireNonce> decode_waveform_nonce(std::span<const float> evidence) 
     return decode_nonce(evidence,false,{});
 }
 
-std::optional<WireNonce> decode_parallel_fsk_nonce(std::span<const float> evidence,std::stop_token stop) {
-    if(evidence.size()!=waveform_nonce_bits)return {};
+std::optional<WireNonce> decode_waveform_nonce_gmd(std::span<const float> evidence,std::stop_token stop) {
     return decode_nonce(evidence,true,stop);
 }
 

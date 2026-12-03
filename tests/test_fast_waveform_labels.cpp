@@ -3,6 +3,7 @@
 #include "datapump/stream_codec.hpp"
 #include "fast_ofdm_test_pulse.hpp"
 #include "fast_test_key.hpp"
+#include "../src/fast/acoustic_ofdm.hpp"
 #include "../src/fast/fsk_schedule.hpp"
 #include "../src/fast/line_code.hpp"
 #include "../src/fast/single_carrier_waveform.hpp"
@@ -16,8 +17,10 @@
 #include <cstdint>
 #include <iostream>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -103,6 +106,32 @@ void nonce_word() {
     std::ranges::transform(coded,soft.begin(),[](auto bit) {return bit?4.F:-4.F;});
     for(std::size_t i=0;i<20;++i)soft[i*8]=-soft[i*8];
     require(detail::decode_waveform_nonce(soft)==first_nonce,"Fixed nonce code lost correctable unknown errors");
+    // Thirty-four low-confidence, one-bit errors exceed the ordinary RS
+    // unknown-error limit of twenty bytes. Their weak bit metrics identify
+    // the affected bytes, so bounded GMD can mark a subset as erasures while
+    // leaving enough parity to correct the remaining errors.
+    std::ranges::transform(coded,soft.begin(),[](auto bit) {return bit?4.F:-4.F;});
+    for(std::size_t byte=0;byte<34;++byte) {
+        const auto bit=byte*8;
+        soft[bit]=coded[bit]?-.05F:.05F;
+    }
+    require(!detail::decode_waveform_nonce(soft),
+        "Ordinary waveform nonce decoder exceeded its RS error budget");
+    std::stop_source running;
+    require(detail::decode_waveform_nonce_gmd(soft,running.get_token())==first_nonce,
+        "Soft-confidence GMD did not recover the nonce beyond the ordinary RS error budget");
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    require(!detail::decode_waveform_nonce_gmd(soft,cancelled.get_token()),
+        "Cancelled nonce GMD continued decoding");
+    std::ranges::transform(coded,soft.begin(),[](auto bit) {return bit?4.F:-4.F;});
+    std::fill_n(soft.begin(),8,0.F);
+    for(std::size_t byte=1;byte<40;++byte) {
+        const auto bit=byte*8;
+        soft[bit]=coded[bit]?-.05F:.05F;
+    }
+    require(detail::decode_waveform_nonce_gmd(soft,running.get_token())==first_nonce,
+        "One observed erasure prevented GMD from reaching the full 40-byte erasure budget");
     std::ranges::transform(coded,soft.begin(),[](auto bit) {return bit?4.F:-4.F;});
     std::fill_n(soft.begin(),40*8,0.F);
     require(detail::decode_waveform_nonce(soft)==first_nonce,"Fixed nonce code lost correctable erasures");
@@ -110,8 +139,26 @@ void nonce_word() {
     const auto bad=datapump::fec::rs_encode(datapump::Bytes(20),40);
     for(std::size_t i=0;i<soft.size();++i)soft[i]=(bad[i/8]>>(7-i%8))&1U?4.F:-4.F;
     require(!detail::decode_waveform_nonce(soft),"Invalid nonce credential survived its checksum");
+    require(!detail::decode_waveform_nonce_gmd(soft,running.get_token()),
+        "Extended GMD accepted an invalid nonce credential");
     require(!detail::decode_waveform_nonce(std::span(soft).first(soft.size()-1)),
         "Truncated nonce was treated as complete");
+
+    std::array<std::uint8_t,detail::extended_waveform_nonce_bits> long_word{};
+    std::array<float,long_word.size()> long_soft{};
+    detail::encode_waveform_nonce(first_nonce,long_word);
+    std::ranges::transform(long_word,long_soft.begin(),[](auto bit) {return bit?4.F:-4.F;});
+    for(std::size_t byte=0;byte<30;++byte)long_soft[byte*8]=-long_soft[byte*8];
+    require(detail::decode_waveform_nonce(long_soft)==first_nonce,
+        "Long nonce code lost its 30-byte unknown-error correction budget");
+    std::ranges::transform(long_word,long_soft.begin(),[](auto bit) {return bit?4.F:-4.F;});
+    std::fill_n(long_soft.begin(),8,0.F);
+    for(std::size_t byte=1;byte<60;++byte) {
+        const auto bit=byte*8;
+        long_soft[bit]=long_word[bit]?-.05F:.05F;
+    }
+    require(detail::decode_waveform_nonce_gmd(long_soft,running.get_token())==first_nonce,
+        "Extended GMD did not reach the long code's 60-byte erasure budget");
 }
 
 Interval coded_interval(const Profile& p) {
@@ -212,7 +259,6 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
                               std::size_t intervals) {
     const auto opening_context=detail::transmit_waveform(p,settings);
     const auto context=opening_context.with_nonce(*settings.nonce);
-    const auto nonce_bits=detail::encode_waveform_nonce(*settings.nonce);
     const auto reader=[&bits,intervals,supplied=std::size_t{}](std::span<std::uint8_t> out) mutable {
         if(supplied==intervals)return false;
         ++supplied;
@@ -234,11 +280,45 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     std::vector<std::size_t> data_bins;
     for(auto bin=first;bin<=last;++bin)if((bin-first)%stride)data_bins.push_back(bin);
     const auto bits_per_block=data_bins.size()*width;
+    std::array<std::uint8_t,detail::extended_waveform_nonce_bits> nonce_storage;
+    auto nonce_bits=std::span(nonce_storage).first(p.ofdm_interleaved&&
+        bits_per_block>=detail::extended_waveform_nonce_bits?detail::extended_waveform_nonce_bits:
+        detail::waveform_nonce_bits);
+    detail::encode_waveform_nonce(*settings.nonce,nonce_bits);
     const auto nonce_labels=(nonce_bits.size()+width-1)/width;
     std::vector<std::optional<std::size_t>> nonce_positions(n);
     for(std::size_t label=0;label<nonce_labels;++label)
         nonce_positions[data_bins[label*data_bins.size()/nonce_labels]]=label*width;
     const auto blocks_per_cycle=(cycle_bits+bits_per_block-1)/bits_per_block;
+    const auto wire_labels=(cycle_bits+width-1)/width;
+    const auto interleave_step=[&] {
+        if(!p.ofdm_interleaved)return std::size_t{};
+        auto step=wire_labels*618/1000;
+        while(std::gcd(step,wire_labels)!=1)++step;
+        return step;
+    }();
+    // Build a per-tile slot map independently of the production mapper.
+    // Each tile gets ceil(K/B) logical labels before its stride is applied
+    // modulo K. The quantile placement spreads those labels over the band's
+    // ordered DATA bins and leaves excess bins as fresh fill.
+    std::vector<std::vector<std::size_t>> data_offsets(
+        blocks_per_cycle,std::vector<std::size_t>(data_bins.size(),cycle_bits));
+    for(std::size_t tile=0;tile<blocks_per_cycle;++tile) {
+        if(!interleave_step) {
+            for(std::size_t lane=0;lane<data_bins.size();++lane) {
+                const auto bit=(tile*data_bins.size()+lane)*width;
+                if(bit<cycle_bits)data_offsets[tile][lane]=bit;
+            }
+            continue;
+        }
+        const auto tile_labels=(wire_labels+blocks_per_cycle-1-tile)/blocks_per_cycle;
+        for(std::size_t ordinal=0;ordinal<tile_labels;++ordinal) {
+            const auto past_lane=((ordinal+1)*data_bins.size()+tile_labels-1)/tile_labels;
+            const auto serial=ordinal*blocks_per_cycle+tile;
+            const auto label=(serial*interleave_step)%wire_labels;
+            data_offsets[tile][past_lane-1]=label*width;
+        }
+    }
     const auto cycles=intervals/count;
     const auto tiles=preamble+cycles*(blocks_per_cycle+1);
     const auto scale=2*p.amplitude*n/(4.5*std::sqrt(2.*active));
@@ -249,7 +329,7 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     for(std::size_t ordinal=0;ordinal<tiles;++ordinal) {
         std::ranges::fill(spectrum,Scalar{});
         const auto cycle_position=ordinal<preamble?0:(ordinal-preamble)%(blocks_per_cycle+1);
-        auto offset=cycle_position*bits_per_block;
+        auto lane=std::size_t{};
         for(std::size_t bin=first;bin<=last;++bin) {
             WaveformDomain role=WaveformDomain::opening;
             unsigned logical=0;
@@ -265,9 +345,13 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
             else if(ordinal>=preamble) {
                 if(cycle_position==blocks_per_cycle)role=WaveformDomain::frame;
                 else if((bin-first)%stride==0)role=WaveformDomain::timing;
-                else if(offset>=cycle_bits)role=WaveformDomain::fill;
+                else if(data_offsets[cycle_position][lane]>=cycle_bits) {
+                    role=WaveformDomain::fill;
+                    ++lane;
+                }
                 else {
                     role=WaveformDomain::data;
+                    auto offset=data_offsets[cycle_position][lane++];
                     for(unsigned bit=0;bit<width;++bit,++offset)
                         logical=(logical<<1)|(offset<cycle_bits?bits[offset%bits.size()]:0U);
                 }
@@ -367,11 +451,26 @@ void check_ofdm_receive(const Profile& p,const Interval& expected,std::span<cons
 void ofdm_mapping(bool receive) {
     const auto p=resolve_snr_preset(Channel::acoustic_short,22.).profile;
     require(p.acoustic_ofdm&&p.constellation==4,"Fixture must exercise the short room OFDM profile");
+    require(p.ofdm_interleaved,"Short Auto did not select the time/frequency map");
     const auto bits=coded_interval(p);
     const WaveformSettings first{{},first_epoch,{},first_nonce},second{{},next_epoch,{},next_nonce};
     const auto intervals=2*cycle_intervals(p);
     const auto one=verify_ofdm(p,bits,first,intervals);
     const auto two=verify_ofdm(p,bits,second,intervals);
+    auto legacy=p;
+    legacy.ofdm_interleaved=false;
+    const auto legacy_wave=verify_ofdm(legacy,bits,first,intervals);
+    require(!std::equal(one.begin(),one.end(),legacy_wave.begin()),
+        "Legacy and interleaved OFDM emitted the same DATA mapping");
+    auto narrow=p;
+    const auto first_bin=std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate);
+    narrow.ofdm_high_hz=(first_bin+638.)*p.sample_rate/p.ofdm_fft_size;
+    require(acoustic_ofdm::nonce_wire_bits(narrow)==detail::waveform_nonce_bits,
+        "Interleaved OFDM tried the longer nonce with fewer than 320 DATA tones");
+    (void)verify_ofdm(narrow,bits,first,cycle_intervals(narrow));
+    narrow.ofdm_high_hz=(first_bin+639.)*p.sample_rate/p.ofdm_fft_size;
+    require(acoustic_ofdm::nonce_wire_bits(narrow)==detail::extended_waveform_nonce_bits,
+        "Interleaved OFDM missed the longer nonce with exactly 320 DATA tones");
     const auto split=preamble_symbols(p)*p.ofdm_fft_size;
     require(!std::equal(one.begin(),one.begin()+split,two.begin())&&
         !std::equal(one.begin()+split,one.end(),two.begin()+split),

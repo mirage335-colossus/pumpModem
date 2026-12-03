@@ -606,7 +606,7 @@ private:
         constexpr auto nonce_window = 32;
         constexpr std::array nonce_training{30U,33U,36U,39U,42U};
         if(!receive_window(capture,lock,origin,nonce_window,nonce_training,output))return false;
-        std::array<float, detail::moving_waveform_nonce_bits> soft{};
+        std::array<float, detail::extended_waveform_nonce_bits> soft{};
         for(auto relative : MovingOfdmSchedule::nonce_tiles) {
             const auto& tile=output[relative-nonce_window-Equalizer::output_first_tile];
             const auto ordinal=origin+relative;
