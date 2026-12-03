@@ -873,6 +873,192 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
     return result;
 }
 
+namespace {
+constexpr unsigned baseline_bandwidth_loss_percent=20;
+constexpr double acoustic_noise_margin_db=7.;
+constexpr double acoustic_signal_error_ratio_db=19.6;
+
+struct GenerousMargins {
+    unsigned bandwidth_loss_percent;
+    double reference_noise_to_signal;
+    double residual_error_to_signal;
+};
+
+GenerousMargins generous_margins(Channel channel,double declared,unsigned additional_loss) {
+    const bool acoustic=acoustic_channel(channel);
+    if(!std::isfinite(declared) || (acoustic && additional_loss>=100-baseline_bandwidth_loss_percent))
+        throw Error("Fast Generous requires finite declared SNR and bandwidth loss below 100%");
+    return {
+        baseline_bandwidth_loss_percent+(acoustic?additional_loss:0),
+        std::pow(10.,((acoustic?acoustic_noise_margin_db:0.)-declared)/10.),
+        acoustic?std::pow(10.,-acoustic_signal_error_ratio_db/10.):0.
+    };
+}
+
+struct OfdmBins {
+    std::size_t first,last;
+    double spacing_hz;
+    std::size_t count() const {return last-first+1;}
+};
+
+OfdmBins active_ofdm_bins(const Profile& p) {
+    return {
+        static_cast<std::size_t>(std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate)),
+        static_cast<std::size_t>(std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate)),
+        static_cast<double>(p.sample_rate)/p.ofdm_fft_size
+    };
+}
+
+double surviving_fraction(unsigned loss_percent) {
+    return (100.-loss_percent)/100.;
+}
+
+double surviving_fraction(const GenerousBudget& budget) {
+    if(budget.total_carriers)
+        return static_cast<double>(budget.total_carriers-budget.lost_carriers)/budget.total_carriers;
+    return surviving_fraction(budget.bandwidth_loss_percent);
+}
+
+double generous_qam_target_db(const Profile& p) {
+    const auto marker_floor=(p.acoustic_ofdm||compact_acoustic_framing(p))?6.:13.;
+    return std::max(marker_floor,decoder_snr(p.constellation,p.code_rate,p.channel));
+}
+
+std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& margins) {
+    // These schedules bind their frequencies and symbol timing. The
+    // theoretical search can only change bandwidth in the other schedules.
+    if(p.ofdm_long_delay||acoustic_ofdm::MovingOfdmSchedule::matches(p)||
+       detail::uses_local_qam_tracking(p))
+        return std::nullopt;
+
+    constexpr std::size_t minimum_ofdm_bins=512;
+    auto fraction=surviving_fraction(margins.bandwidth_loss_percent);
+    if(p.acoustic_ofdm)
+        fraction-=1./minimum_ofdm_bins; // bound the round-up of erased bins
+    const auto target=std::pow(10.,(generous_qam_target_db(p)+marker_bin_quantization_margin_db)/10.);
+    // OFDM Es/N0 divides C/N0 by occupied bandwidth. In single-carrier
+    // QAM it divides by the symbol rate, leaving a rolloff factor in Es/N0.
+    const auto energy_factor=p.acoustic_ofdm?1.:1.+p.rolloff;
+    const auto noise_limit=fraction*energy_factor/target-margins.residual_error_to_signal;
+    const auto width=reference_bandwidth(p.channel)*noise_limit/margins.reference_noise_to_signal;
+    if(!(width>0.))
+        return std::nullopt;
+    if(p.acoustic_ofdm) {
+        const auto bins=active_ofdm_bins(p);
+        const auto count=std::floor(width/bins.spacing_hz);
+        if(count<minimum_ofdm_bins||count>=bins.count())
+            return std::nullopt;
+        const auto new_count=static_cast<std::size_t>(count);
+        const auto first=bins.first+(bins.count()-new_count)/2;
+        const auto last=first+new_count-1;
+        p.ofdm_low_hz=std::max(p.ofdm_low_hz,first*bins.spacing_hz);
+        p.ofdm_high_hz=std::min(p.ofdm_high_hz,last*bins.spacing_hz);
+    } else {
+        const auto baud=canonical_frequency(width/energy_factor);
+        if(baud<64.||baud>=p.symbol_rate)
+            return std::nullopt;
+        p.symbol_rate=baud;
+    }
+    return valid(p)?std::optional<Profile>(p):std::nullopt;
+}
+}
+
+GenerousBudget generous_budget(const Profile& p,double declared_snr_db,unsigned additional_loss_percent) {
+    validate(p);
+    const auto margins=generous_margins(p.channel,declared_snr_db,additional_loss_percent);
+    const auto reference=reference_bandwidth(p.channel);
+    auto bandwidth=occupied_bandwidth_hz(p);
+    GenerousBudget budget{declared_snr_db,0.,0.,0.,margins.bandwidth_loss_percent,0,0};
+    if(p.acoustic_ofdm) {
+        const auto bins=active_ofdm_bins(p);
+        budget.total_carriers=bins.count();
+        bandwidth=bins.count()*bins.spacing_hz;
+    } else if(p.modulation==ModulationFamily::fsk&&p.fsk_groups>1) {
+        budget.total_carriers=p.fsk_groups;
+    }
+    if(budget.total_carriers)
+        budget.lost_carriers=std::max<std::size_t>(1,
+            (budget.total_carriers*budget.bandwidth_loss_percent+99)/100);
+
+    const auto fraction=surviving_fraction(budget);
+    if(!(fraction>0.))
+        throw Error("Fast Generous bandwidth allowance leaves no surviving carriers");
+    // Surviving carriers retain their individual signal powers. The
+    // integrated design SNR also charges the power in the erased carriers.
+    const auto noise=margins.reference_noise_to_signal*(bandwidth/reference)+margins.residual_error_to_signal;
+    budget.usable_bandwidth_hz=fraction*bandwidth;
+    budget.design_snr_db=10.*std::log10(budget.usable_bandwidth_hz/(reference*noise));
+    budget.capacity_bps=budget.usable_bandwidth_hz*std::log1p(1./noise)/std::numbers::ln2;
+    if(!std::isfinite(budget.design_snr_db)||!std::isfinite(budget.capacity_bps)||!(budget.capacity_bps>0.))
+        throw Error("Fast Generous requires a positive finite channel budget");
+    return budget;
+}
+
+SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_snr_db,
+                                    unsigned additional_loss_percent,const ChannelAssumptions& assumptions) {
+    if(tested.generous)
+        throw Error("Fast Generous must start from the Tested preset");
+    const auto& base=tested.profile;
+    validate(base);
+    validate(assumptions);
+    const auto margins=generous_margins(base.channel,declared_snr_db,additional_loss_percent);
+    const auto reference=reference_bandwidth(base.channel);
+    const auto tested_rate=source_information_rate(base);
+    auto best_rate=0.;
+    std::optional<SnrPreset> best;
+    std::string reason;
+    const auto consider=[&](const Profile& p) {
+        try {
+            const auto budget=generous_budget(p,declared_snr_db,additional_loss_percent);
+            if(budget.total_carriers&&code_rate_value(p.code_rate)>=surviving_fraction(budget))
+                throw Error("Fast coding rate leaves no reserve for the erased carriers");
+            validate_fast_expected_snr(p,budget.design_snr_db,assumptions);
+            validate_receiver_assumptions(p,assumptions);
+            if(p.modulation==ModulationFamily::qam &&
+               marker_esn0_db(p,budget.design_snr_db+10.*std::log10(reference))<generous_qam_target_db(p))
+                throw Error("Fast design SNR falls below the finite-code QAM estimate");
+            const auto rate=source_information_rate(p);
+            if(rate>=budget.capacity_bps)
+                throw Error("Fast source rate meets or exceeds the surviving-band capacity bound");
+            if(rate>tested_rate)
+                throw Error("Fast source rate exceeds the Tested waveform's source rate");
+            if(rate>best_rate) {
+                best_rate=rate;
+                best=SnrPreset{p,budget.design_snr_db,reference,
+                    "Theoretical reserve for "+std::to_string(budget.bandwidth_loss_percent)+
+                    "% bandwidth loss. Design SNR "+number(budget.design_snr_db,4)+" dB.",budget};
+            }
+            return true;
+        } catch(const Error& error) {
+            reason=error.what();
+            return false;
+        }
+    };
+
+    if(base.modulation==ModulationFamily::fsk) {
+        consider(base);
+    } else {
+        constexpr std::array rates{CodeRate::nine_tenths,CodeRate::eight_ninths,CodeRate::seven_ninths,
+            CodeRate::three_quarters,CodeRate::two_thirds,CodeRate::half};
+        for(auto constellation=base.constellation;constellation>=4;constellation/=4) {
+            for(const auto rate:rates) {
+                if(code_rate_value(rate)>code_rate_value(base.code_rate))continue;
+                auto p=base;
+                p.constellation=constellation;
+                p.code_rate=rate;
+                if(detail::uses_local_qam_tracking(p)!=detail::uses_local_qam_tracking(base))continue;
+                if(!consider(p)) {
+                    if(const auto narrow=narrow_generous_qam(p,margins))consider(*narrow);
+                }
+                if(best&&best_rate==tested_rate)return *best;
+            }
+        }
+    }
+    if(!best)
+        throw Error("Fast Generous settings are unsupported within the Tested waveform: "+reason);
+    return *best;
+}
+
 Profile normalize_ssb_frame_size(Profile p) noexcept {
     if(p.modulation==ModulationFamily::qam&&ssb_capacity_framing(p) && p.ldpc_frame_bits==16200 && !supports_short_ssb_frame(p))
         p.ldpc_frame_bits=64800;

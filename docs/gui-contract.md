@@ -194,14 +194,17 @@ The shared Modulation / QAM selector includes the currently admitted 2-FSK and
 spacing within each pair and 15.625 symbols/s per group. It requires native
 48 kHz capture, a compatible declaration and at least 22 dB for Short
 or 25 dB for Bulk. **Force Disable** excludes both multicarrier waveforms.
-**Expected SNR** shows the single Auto assumption and reference bandwidth
-for the selected channel. Manual waveform edits in Modem details use that
-assumption for admission. Switching channels restores automatic waveform
-selection. Reselecting the Auto entry in the native desktop dropdown also
-restores the preset. Each Fast profile starts with Left mono output and
+**Expected** offers **Manual**, **Auto: Tested** and calculated **Generous**
+choices for the selected channel. Automatic labels show the declared SNR
+and its reference bandwidth. Manual waveform edits in Modem details use the
+reference SNR for admission while **Tested** is selected. Choosing **Manual**
+clears the numeric assumption and keeps the current waveform. Generous choices
+disable manual waveform overrides and appear disabled if the calculation finds
+no admitted waveform. Switching channels or reselecting **Tested** restores the
+channel's automatic reference. Each Fast profile starts with Left mono output and
 100% TX volume and remembers later audio selections for that profile.
 The transmit-side sound card mixer sets hardware headroom separately.
-[Fast SNR defaults](fast-snr-presets.md#reference-bandwidth).
+[Fast Expected profiles](fast-snr-presets.md).
 
 Profile and waveform changes revalidate the retained receiver declarations.
 Invalid receiver declarations keep their fields editable but block new listening,
@@ -283,8 +286,8 @@ frequency resolution or has no comparable payload observation. It measures
 signal-to-noise power, not EVM, and is never measured during physical absence.
 Ordinary Live and software Simulation do not show a calibrated physical SNR;
 Live input level and plots remain available. Automatic waveform selection uses
-the channel's fixed Expected SNR for settings such as the fade-capped acoustic
-symbol rate and coding rate. Both peers must use matching geometry.
+the SNR assumption from **Expected** for settings such as the fade-capped
+acoustic symbol rate and coding rate. Both peers must use matching geometry.
 Display timing never controls receiver decisions or completion.
 
 The TX generation scope keeps the selected frame's two DATA pattern alternatives

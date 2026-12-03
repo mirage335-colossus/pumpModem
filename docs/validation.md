@@ -2892,6 +2892,25 @@ Short and bulk guards and multipath cases. Compact capture and run
 receipts under `local-evidence/fast-acoustic-18khz/` retain provenance
 until a later qualification supersedes these results.
 
+### Expected menu regression check
+
+The **Tested** Short preset selected the 22 dB, 4-QAM OFDM waveform, with
+1,944-bit LDPC frames and a steady payload estimate of 2.40 kbit/s. Two
+native FLTK loopbacks used the system-default Ryzen HD Audio speaker and
+microphone, Left mono, 100% app gain and no injected spread. One acquired
+at an estimated 23.8 dB in 17.5 kHz and reached an uncorrectable
+Reed–Solomon cycle after two unconverged LDPC blocks. The other failed the
+public bootstrap checksum before a comparable SNR estimate was available.
+
+The pre-menu controller and harness from `e001d49d` were linked against
+the same modem and run on the same route with the same waveform settings.
+One attempt received exact `fox` in 5.22 seconds at an estimated 24.5 dB.
+The next reached the same Reed–Solomon failure with two unconverged LDPC
+blocks at 24.4 dB. The comparison reproduced the decoding failure with
+the previous controller. The sample does not establish a reception
+probability. Generous checks covered the budget and configuration, with
+physical reception checks confined to Tested.
+
 ## Fast Acoustic worst spread
 
 This section records the first long-delay waveform. The current waveform

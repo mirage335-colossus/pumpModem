@@ -2,6 +2,7 @@
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <iostream>
@@ -57,8 +58,93 @@ template<class F> void rejects(F f) {
     bool rejected=false;try {f();}catch(const Error&){rejected=true;}
     require(rejected,"invalid preset/rate was accepted");
 }
+void check_generous_presets() {
+    struct Reference {
+        Channel channel;
+        double snr_db, bandwidth_hz;
+        bool acoustic;
+    };
+    constexpr std::array references{
+        Reference{Channel::wire,36.,18000.,false},
+        Reference{Channel::ssb,20.,2400.,false},
+        Reference{Channel::fm,20.,2400.,false},
+        Reference{Channel::acoustic,25.,17500.,true},
+        Reference{Channel::acoustic_short,22.,17500.,true},
+    };
+    const ChannelAssumptions clean;
+    for(const auto& [channel,snr,reference,acoustic]:references) {
+        const auto tested=resolve_snr_preset(channel,default_expected_snr(channel),clean);
+        const auto& p=tested.profile;
+        require(!tested.generous&&tested.expected_snr_db==snr&&tested.reference_bandwidth_hz==reference,
+            "Generous changed the Tested channel declaration");
+        const auto fixed_budget=generous_budget(p,snr,0);
+        require(fixed_budget.declared_snr_db==snr&&fixed_budget.bandwidth_loss_percent==20,
+            "Baseline Generous lost its declared SNR or 20% loss");
+        double modeled_bandwidth=occupied_bandwidth_hz(p);
+        double surviving_fraction=.8;
+        if(p.acoustic_ofdm) {
+            const double spacing=double(p.sample_rate)/p.ofdm_fft_size;
+            const auto bins=std::floor(p.ofdm_high_hz/spacing)-std::ceil(p.ofdm_low_hz/spacing)+1.;
+            const auto lost=std::ceil(.2*bins);
+            require(fixed_budget.total_carriers==bins&&fixed_budget.lost_carriers==lost&&lost>=1.,
+                "Generous did not round the frequency loss up to complete active OFDM carriers");
+            modeled_bandwidth=bins*spacing;
+            surviving_fraction=(bins-lost)/bins;
+        } else {
+            require(fixed_budget.total_carriers==0&&fixed_budget.lost_carriers==0,
+                "Generous rounded single-carrier bandwidth to OFDM bins");
+        }
+        const auto ambient=modeled_bandwidth/reference*std::pow(10.,((acoustic?7.:0.)-snr)/10.);
+        const auto residual=acoustic?std::pow(10.,-19.6/10.):0.;
+        const auto usable=surviving_fraction*modeled_bandwidth;
+        require(std::abs(fixed_budget.usable_bandwidth_hz-usable)<1e-8&&
+            std::abs(fixed_budget.design_snr_db-10.*std::log10(usable/reference/(ambient+residual)))<1e-8&&
+            std::abs(fixed_budget.capacity_bps-usable*std::log2(1.+1./(ambient+residual)))<1e-7,
+            "Generous mixed ambient and residual powers or miscounted the surviving bandwidth");
+
+        auto previous=fixed_budget.capacity_bps;
+        for(const auto [declared,extra]:std::array{std::pair{20.,0U},std::pair{10.,20U},
+            std::pair{0.,40U},std::pair{-10.,40U},std::pair{-20.,40U},std::pair{-30.,40U}}) {
+            const auto budget=generous_budget(p,declared,extra);
+            require(budget.declared_snr_db==declared&&budget.bandwidth_loss_percent==20+(acoustic?extra:0)&&
+                (extra==0?budget.capacity_bps<=previous:budget.capacity_bps<previous),
+                "Generous reference levels or loss increments increased the fixed-geometry capacity");
+            previous=budget.capacity_bps;
+        }
+    }
+
+    for(const auto channel:{Channel::wire,Channel::acoustic_short}) {
+        const auto tested=resolve_snr_preset(channel,default_expected_snr(channel),clean);
+        const auto generous=resolve_generous_snr_preset(tested,tested.expected_snr_db,0,clean);
+        const auto& base=tested.profile;
+        const auto& p=generous.profile;
+        require(generous.generous&&generous.expected_snr_db==generous.generous->design_snr_db&&
+            generous.expected_snr_db<tested.expected_snr_db&&p.channel==channel&&
+            p.modulation==base.modulation&&p.acoustic_ofdm==base.acoustic_ofdm&&
+            p.constellation<=base.constellation&&code_rate_value(p.code_rate)<=code_rate_value(base.code_rate)&&
+            p.ofdm_fft_size==base.ofdm_fft_size&&p.ofdm_receiver_memory_samples==base.ofdm_receiver_memory_samples&&
+            p.ofdm_interleaved==base.ofdm_interleaved&&p.ldpc_frame_bits==base.ldpc_frame_bits&&
+            p.ofdm_low_hz>=base.ofdm_low_hz&&p.ofdm_high_hz<=base.ofdm_high_hz,
+            "Generous escaped the exact Tested waveform family or receiver bounds");
+        validate_fast_expected_snr(p,generous.expected_snr_db,clean);
+        validate_receiver_assumptions(p,clean);
+        const auto& budget=*generous.generous;
+        require(code_rate_value(p.code_rate)<1.-double(budget.lost_carriers)/budget.total_carriers,
+            "Generous left no coding reserve after accounting for lost carriers");
+        rejects([&]{resolve_generous_snr_preset(generous,tested.expected_snr_db,0,clean);});
+    }
+    const auto tested=resolve_snr_preset(Channel::acoustic_short,22.,clean);
+    const auto narrowed=resolve_generous_snr_preset(tested,10.,20,clean);
+    require(narrowed.profile.acoustic_ofdm&&narrowed.profile.ofdm_interleaved&&
+        occupied_bandwidth_hz(narrowed.profile)<occupied_bandwidth_hz(tested.profile),
+        "Generous weak Short declaration did not narrow within Tested OFDM geometry");
+    rejects([&]{resolve_generous_snr_preset(tested,22.,40,clean);});
+    rejects([&]{generous_budget(tested.profile,22.,80);});
+    rejects([&]{generous_budget(tested.profile,std::numeric_limits<double>::quiet_NaN(),0);});
+}
 }
 int main() {try {
+    check_generous_presets();
     for(const auto channel:{Channel::wire,Channel::acoustic,Channel::ssb,Channel::fm}) {
         const auto options=expected_snr_options(channel);
         const auto nominal=channel==Channel::wire?65.:channel==Channel::acoustic?13.:20.;

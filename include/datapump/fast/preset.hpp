@@ -2,11 +2,20 @@
 #include "datapump/fast/channel_assumptions.hpp"
 #include "datapump/fast/profile.hpp"
 #include <concepts>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace datapump::fast {
+struct GenerousBudget {
+    double declared_snr_db;
+    double design_snr_db;
+    double usable_bandwidth_hz;
+    double capacity_bps;
+    unsigned bandwidth_loss_percent;
+    std::size_t lost_carriers,total_carriers;
+};
 // Expected SNR is an assumption over the ORIGINAL channel bandwidth. These
 // presets neither measure the link nor negotiate settings with the other end.
 struct SnrPreset {
@@ -14,6 +23,7 @@ struct SnrPreset {
     double expected_snr_db;
     double reference_bandwidth_hz;
     std::string note;
+    std::optional<GenerousBudget> generous = std::nullopt;
 };
 struct SnrReferenceBand {
     double lower_hz,upper_hz;
@@ -39,6 +49,13 @@ void validate_fast_cn0(const Profile&, double cn0_db_hz);
 SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db);
 SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,const ChannelAssumptions&,
                              OfdmPolicy policy=OfdmPolicy::automatic);
+// Theoretical margin model for the selected waveform. Frequency loss is in
+// percentage points beyond the common 20% loss. Only acoustic paths add loss.
+GenerousBudget generous_budget(const Profile&,double declared_snr_db,unsigned additional_loss_percent);
+// Search within the waveform family and receiver bounds of the Tested preset.
+// The result's expected_snr_db is the conservative design value for admission.
+SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_snr_db,
+                                    unsigned additional_loss_percent,const ChannelAssumptions&);
 // A typed policy can stand alone while an empty braced third argument
 // continues to select the channel assumptions overload.
 template<std::same_as<OfdmPolicy> Policy>

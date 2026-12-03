@@ -337,16 +337,19 @@ void mfd_tuning_and_pages() {
     require(mfd_status(session).find("Robust Mdm")!=std::string::npos,"MFD initial modem selector");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD previous modem");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD modem endpoint wrapped");
-    mfd_choose(session,"TUNE","Exp SNR");
+    mfd_choose(session,"TUNE","Expected");
     const auto& snr=app.field(ui::Field::fast_expected_snr);
-    require(snr.options.size()==1&&snr.options.front().id=="22"&&snr.options.front().enabled&&
-            snr.options.front().label=="Auto: 22 dB SNR · ref 17.5 kHz",
-        "MFD Fast Expected SNR did not expose the Short channel's single Auto choice");
-    bezel(session,5);bezel(session,4);
-    require(snr.selected=="22","MFD Fast Expected SNR stepped beyond the sole Auto choice");
+    require(snr.options.size()==9&&snr.options[0].id=="manual"&&snr.options[0].enabled&&
+            snr.options[1].id=="22"&&snr.options[1].enabled&&snr.selected=="22"&&
+            snr.options[1].label=="Auto: Tested 22dB SNR 17.5kHz bw"&&
+            snr.options[2].label=="Auto: Baseline Generous 22dB SNR 17.5kHz bw",
+        "MFD Fast Expected did not expose the Short channel choices");
+    bezel(session,4);require(snr.selected=="manual","MFD Fast Expected did not step down to Manual");
+    bezel(session,4);require(snr.selected=="manual","MFD Fast Expected wrapped at the Manual endpoint");
+    bezel(session,5);require(snr.selected=="22","MFD Fast Expected did not step up to Tested");
     mfd_choose(session,"TUNE","Fast Mdm");bezel(session,5);bezel(session,5);
     require(app.field(ui::Field::fast_mode).selected=="legacy","MFD next modem");
-    require(!scene_text(session,"Expected SNR"),"stale Fast tuning in Legacy bank");
+    require(!scene_text(session,"Expected"),"stale Fast tuning in Legacy bank");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="robust","MFD return to Robust");
     mfd_choose(session,"TUNE","Rate");require(app.field(ui::Field::bandwidth).text=="2.4 kHz","Robust initial rate");
     bezel(session,4);require(app.field(ui::Field::bandwidth).text=="1.2 kHz","MFD lower rate");
@@ -460,7 +463,7 @@ void mfd_operating_subset() {
     session.resize({1480,1220,{8,18}});
     struct Inventory {const char* modem;std::vector<std::string_view> tune,actions;};
     const Inventory inventories[]{
-        {"fast",{"Fast Mdm","Chan profile","Exp SNR","TX vol","Baseband oscillator","Shift oscillator",
+        {"fast",{"Fast Mdm","Chan profile","Expected","TX vol","Baseband oscillator","Shift oscillator",
             "Doppler / delay","Selective AM","Search margin (x)","Shift frequency"},{"Clear RX","TX text","Cancel"}},
         {"robust",{"Robust Mdm","Rate","Carrier","Shift","Doppler","Target SNR","TX vol"},
             {"Clear RX","Helper","TX","TX noise","Cancel TX"}},

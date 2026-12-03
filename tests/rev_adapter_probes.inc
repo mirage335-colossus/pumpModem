@@ -194,14 +194,25 @@
                             require(text->width<=text->rect.w&&text->height<=text->rect.h,
                                 "Rev Fast profile/SNR/rate/channel value clips at the minimum window size");
                         }
-                        auto* snr_choice=by_field(ui::Field::fast_expected_snr).choice;
+                        auto& snr_binding=by_field(ui::Field::fast_expected_snr);
+                        auto* snr_choice=snr_binding.choice;
                         const auto verify_snr=[&] {
                             const auto& state=application.field(ui::Field::fast_expected_snr);
-                            require(state.options.size()==1&&state.options.front().enabled&&
-                                    state.options.front().id==state.selected&&state.options.front().label.starts_with("Auto: ")&&
-                                    snr_choice->params.options.size()==1&&snr_choice->params.value==state.selected&&
-                                    snr_choice->dropdownText->content.get()==state.options.front().label,
-                                "Rev Expected SNR did not show the channel's single Auto choice");
+                            require(application.control(snr_binding.control).label=="Expected"&&state.options.size()==9&&
+                                    state.options[0].id=="manual"&&state.options[0].enabled&&
+                                    state.options[1].label.starts_with("Auto: Tested ")&&state.options[1].enabled&&
+                                    snr_choice->params.options.size()==state.options.size()&&
+                                    snr_choice->params.value==state.selected,
+                                "Rev Expected did not show a complete channel menu");
+                            for(std::size_t index=0;index<state.options.size();++index) {
+                                const auto& option=state.options[index];
+                                const auto& native=snr_choice->params.options[index];
+                                require(native.value==option.id&&native.name==option.label&&native.disabled==!option.enabled,
+                                    "Rev Expected did not preserve the channel choice label, order or availability");
+                            }
+                            require(state.options[1].id==state.selected&&
+                                    snr_choice->dropdownText->content.get()==state.options[1].label,
+                                "Rev Expected did not select the Tested default");
                         };
                         const auto verify_detail=[&] {
                             auto* text=by_field(ui::Field::fast_detail).label;
@@ -215,9 +226,11 @@
                             require(application.field(ui::Field::fast_symbol_rate).selected=="ofdm:8192",
                                 "Rev Short acoustic fixture did not select manual timing");
                             verify_snr();verify_detail();verify_ofdm();
+                            snr_choice->params.value="22";
                             snr_choice->onChange(click);settle();
                             require(application.field(ui::Field::fast_symbol_rate).selected=="auto",
-                                "Picking the sole Rev Expected SNR choice did not restore Auto timing");
+                                "Picking the Rev Tested choice did not restore Auto timing");
+                            verify_snr();
                         }
                     }
                     application.select(ui::Field::fast_profile,"wire");application.toggle(ui::Field::developer_mode,false);settle();

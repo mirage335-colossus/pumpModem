@@ -46,10 +46,10 @@ std::size_t fsk_catalog_count(const ui::FieldState& field) {
 }
 constexpr auto wide_binary_fsk="2-125spacing_15.625rate-FSK";
 void check_auto_snr(const ui::FieldState& snr,std::string_view id,std::string_view reference) {
-    const auto label="Auto: "+std::string(id)+" dB SNR · ref "+std::string(reference)+" kHz";
-    check(snr.selected==id&&snr.options.size()==1&&snr.options.front().id==id&&
-        snr.options.front().label==label&&snr.options.front().enabled,
-        "Fast Expected SNR did not expose only the channel's Auto default");
+    const auto label="Auto: Tested "+std::string(id)+"dB SNR "+std::string(reference)+"kHz bw";
+    check(snr.selected==id&&snr.options.size()>1&&snr.options[1].id==id&&
+        snr.options[1].label==label&&snr.options[1].enabled,
+        "Fast Expected did not select the channel's Tested default");
 }
 void policy_spread_recovery() {
     using F=ui::Field;using C=ui::Command;
@@ -1098,6 +1098,97 @@ void message_submit_shortcut() {
         "Inactive Fast editor submitted from another modem");
     app.close();
 }
+void expected_profile_controls() {
+    using F=ui::Field;using C=ui::Command;
+    fast_ui::Controller controller([] {return false;});
+    const auto& expected=controller.field(F::fast_expected_snr);
+    check(std::string_view(control(F::fast_expected_snr).label)=="Expected",
+        "Fast Expected dropdown label is incorrect");
+    using MenuRow=std::pair<std::string_view,std::string_view>;
+    constexpr std::array short_menu{
+        MenuRow{"manual","Manual"},
+        MenuRow{"22","Auto: Tested 22dB SNR 17.5kHz bw"},
+        MenuRow{"generous-baseline","Auto: Baseline Generous 22dB SNR 17.5kHz bw"},
+        MenuRow{"generous:20","Auto: Generous -00%bw 20dB SNR 17.5kHz bw"},
+        MenuRow{"generous:10","Auto: Generous -20%bw 10dB SNR 17.5kHz bw"},
+        MenuRow{"generous:0","Auto: Generous -40%bw 0dB SNR 17.5kHz bw"},
+        MenuRow{"generous:-10","Auto: Generous -40%bw -10dB SNR 17.5kHz bw"},
+        MenuRow{"generous:-20","Auto: Generous -40%bw -20dB SNR 17.5kHz bw"},
+        MenuRow{"generous:-30","Auto: Generous -40%bw -30dB SNR 17.5kHz bw"},
+    };
+    check(std::ranges::equal(expected.options,short_menu,[](const ui::Option& option,const MenuRow& row) {
+        return option.id==row.first&&option.label==row.second;
+    }),"Fast short-acoustic Expected menu did not match its specified order and labels");
+    check_auto_snr(expected,"22","17.5");
+    check(!expected.options.back().enabled,
+        "The unsupported low-SNR short-acoustic Generous choice was enabled");
+    controller.select(F::fast_expected_snr,"generous:-30");
+    check_auto_snr(expected,"22","17.5");
+
+    controller.edit(F::fast_text,"Expected profile controls");
+    const auto waveform=[&] {
+        return std::array{controller.field(F::fast_constellation).selected,
+            controller.field(F::fast_coding).selected,controller.field(F::fast_fec).selected,
+            controller.field(F::fast_depth).selected,controller.field(F::fast_rate).text,
+            controller.field(F::fast_airtime).text};
+    };
+    const auto tested_waveform=waveform();
+    const auto tested_diagnostics=controller.field(F::fast_diagnostics).text;
+    controller.select(F::fast_expected_snr,"generous-baseline");
+    const auto& generous_detail=controller.field(F::fast_detail).text;
+    check(expected.selected=="generous-baseline"&&generous_detail.find("Generous")!=std::string::npos&&
+        (generous_detail.find("theoretical")!=std::string::npos||generous_detail.find("Theoretical")!=std::string::npos),
+        "Baseline Generous did not apply or identify its theoretical selection");
+    for(const auto field:{F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,
+        F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,F::fast_frame_marker,
+        F::fast_terminator_marker,F::fast_preamble_marker}) {
+        check(!controller.field(field).enabled,"A waveform override remained enabled during Generous selection");
+    }
+    check(controller.field(F::fast_ofdm).enabled&&controller.field(F::fast_sim_spread).enabled,
+        "Generous selection disabled OFDM policy or spread controls");
+    const auto generous_waveform=waveform();
+    const auto generous_diagnostics=controller.field(F::fast_diagnostics).text;
+    const auto baseline_admission=[&](bool admitted) {
+        return std::ranges::any_of(expected.options,[&](const ui::Option& option) {
+            return option.id=="generous-baseline"&&option.enabled==admitted;
+        });
+    };
+    check(baseline_admission(true)&&controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
+        "The initial Baseline Generous waveform was not admitted");
+    controller.select(F::fast_sim_spread,"acoustic-worst");
+    check(controller.field(F::fast_sim_spread).selected=="acoustic-worst"&&
+        expected.selected=="generous-baseline"&&baseline_admission(false)&&
+        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen)&&
+        controller.field(F::fast_diagnostics).text=="Waveform unavailable",
+        "An unsupported spread left a stale Baseline Generous waveform admitted");
+    controller.select(F::fast_sim_spread,"none");
+    check(controller.field(F::fast_sim_spread).selected=="none"&&
+        expected.selected=="generous-baseline"&&baseline_admission(true)&&
+        controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
+        waveform()==generous_waveform&&controller.field(F::fast_diagnostics).text==generous_diagnostics,
+        "Clearing the spread did not restore the selected Baseline Generous waveform and admission");
+    controller.select(F::fast_expected_snr,"manual");
+    check(expected.selected=="manual"&&controller.field(F::fast_symbol_rate).enabled&&
+        controller.field(F::fast_constellation).enabled&&waveform()==generous_waveform&&
+        controller.field(F::fast_detail).text.find("Manual waveform")!=std::string::npos&&
+        controller.field(F::fast_diagnostics).text.find("Shannon")==std::string::npos,
+        "Manual did not preserve the waveform, restore edits and remove the SNR-based estimate");
+    controller.select(F::fast_expected_snr,"22");
+    check_auto_snr(expected,"22","17.5");
+    check(controller.field(F::fast_symbol_rate).selected=="auto"&&waveform()==tested_waveform&&
+        controller.field(F::fast_diagnostics).text==tested_diagnostics,
+        "Selecting Tested did not restore the short-acoustic geometry and rate estimate");
+
+    controller.select(F::fast_expected_snr,"generous-baseline");
+    controller.select(F::fast_profile,"wire");
+    check_auto_snr(expected,"36","18.0");
+    check(expected.options.size()==short_menu.size()&&
+        expected.options[2].label=="Auto: Baseline Generous 36dB SNR 18.0kHz bw"&&
+        std::ranges::none_of(expected.options,[](const ui::Option& option) {
+            return option.label.find("%bw")!=std::string::npos;
+        }),"Cable Expected retained an acoustic bandwidth allowance in the display");
+    controller.close();
+}
 void snr_and_symbol_rate_controls() {
     using F=ui::Field;using C=ui::Command;
     unsigned acquisitions=0;
@@ -1123,12 +1214,10 @@ void snr_and_symbol_rate_controls() {
         check(detail.find("Auto preset · "+std::string(preset.id)+" dB SNR (assumed)")!=std::string::npos&&
             controller.field(F::fast_symbol_rate).selected=="auto",
             "Channel change left waveform settings from a previous Expected SNR");
-        for(const auto id:{"13","manual"}) {
-            controller.select(F::fast_expected_snr,id);
-            check_auto_snr(controller.field(F::fast_expected_snr),preset.id,preset.reference);
-            check(controller.field(F::fast_detail).text==detail,
-                "A removed Expected SNR choice changed the resolved modem settings");
-        }
+        controller.select(F::fast_expected_snr,"13");
+        check_auto_snr(controller.field(F::fast_expected_snr),preset.id,preset.reference);
+        check(controller.field(F::fast_detail).text==detail,
+            "A removed Expected SNR choice changed the resolved modem settings");
     }
     controller.select(F::fast_profile,"acoustic");
     check(controller.field(F::fast_expected_snr).selected=="25"&&
@@ -2229,6 +2318,6 @@ void robust_native_settings() {
 }
 }
 int main() {
-    try {policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
+    try {policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

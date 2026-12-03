@@ -1,7 +1,7 @@
-# Fast expected-SNR and symbol-rate controls
+# Fast Expected and symbol-rate controls
 
-The **Expected SNR** dropdown shows the selected channel's Auto assumption for
-waveform selection and admission. Fast has capacity formats with coherent
+The **Expected** dropdown selects how Fast uses the channel's reference SNR
+for waveform selection and admission. Fast has capacity formats with coherent
 single-carrier QAM and OFDM receive paths. Classic
 APSK/convolutional operation is retired. Fast bounds every nonzero declared or
 injected spread before waveform generation or source access. Tracked SSB and
@@ -11,9 +11,8 @@ for acoustic profiles. With a spread declaration, Auto considers eligible
 coherent OFDM and tracked QAM before parallel FSK and the single-group
 alternatives. Clean
 QAM candidates also face the exact asymptotic source-rate and marker
-screens below. Auto does not add the former Gaussian-tail SNR surcharge to
-the declared SNR. FSK still checks its fixed timing floor, channel geometry,
-and receiver work budget. These screens
+screens below. **Auto: Tested** uses the declared SNR directly. FSK checks
+its fixed timing floor, channel geometry, and receiver work budget. These screens
 are engineering admission rules, not sensitivity or success-probability
 claims.
 
@@ -41,12 +40,29 @@ time in [missing-terminal cases](fast-mode.md#integrity-physical-completion-and-
 
 No measurement, negotiation or setting change occurs during transmission.
 Configure both peers with matching resolved waveform settings and declarations.
-Developer edits to rate, constellation, LDPC or depth select a manual waveform
-subject to the channel's Expected SNR. Switching profiles applies the new
-channel's assumption and automatic waveform. Reselecting the **Auto** entry
-in the native desktop dropdown also restores automatic waveform selection.
-**Speakers / mic · short** is the initial GUI channel. The app remembers output
-routing for each channel.
+**Speakers / mic · short** is the initial GUI channel. Its **Expected** choices
+appear in this order.
+
+```text
+Manual
+Auto: Tested 22dB SNR 17.5kHz bw
+Auto: Baseline Generous 22dB SNR 17.5kHz bw
+Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+```
+
+Selecting **Manual** retains the current waveform and clears the numeric SNR
+assumption. Receiver geometry and timing checks apply in every mode. Developer
+edits to rate, constellation, LDPC or depth while **Tested** is selected use
+the Tested SNR as an admission bound and produce a manual waveform.
+Reselecting **Tested** restores automatic waveform selection. Switching
+channels selects the new channel's Tested reference. The app remembers output
+routing for each channel. Generous selects its waveform automatically and
+disables manual waveform overrides.
 
 Expected SNR remains a transmitter/receiver configuration assumption, not a
 measurement of a live room or a feedback control. The GUI's separate measured
@@ -59,7 +75,7 @@ physical SNR value.
 
 ## Reference bandwidth
 
-| Channel profile | Expected SNR | Reference bandwidth |
+| Channel profile | Tested and Baseline Generous SNR | Reference bandwidth |
 | --- | ---: | ---: |
 | Audio cable · QAM / LDPC | 36 dB | 18.0 kHz |
 | IC-7100 SSB · 2.4 kHz | 20 dB | 2.4 kHz |
@@ -69,6 +85,61 @@ physical SNR value.
 
 The standalone Fast CLI and native probes accept explicit SNR values for
 reproducing the other operating points and measurements below.
+
+## Generous calculation
+
+Only **Tested** has empirical reception results. Their scope depends on the
+channel, actual waveform and test environment in the validation record.
+Every Generous choice uses the same theoretical calculation starting with the
+corresponding Tested waveform for the current channel, spread and OFDM policy.
+If Tested fails a reception check, improve that waveform and then recalculate
+its Generous derivatives. When Tested works, change the shared automatic
+calculation to improve its extrapolations. The checks for Generous cover the
+budget and configuration logic. [Fast validation record](validation.md).
+
+Both speaker/microphone profiles budget 7 dB of extra ambient noise (`6 + 1` dB)
+and a 19.6 dB signal-to-residual-error ratio (`20.6 − 1` dB). The 20.6 dB
+reference comes from held-out linear prediction on 25 known OFDM training
+blocks in a room capture. It includes distortion, timing error and channel
+variation. The budget adds the residual error power to the padded ambient
+noise power, which may count some ambient noise twice.
+[Room measurement](validation.md#fast-acoustic-room-presets).
+
+Every channel starts with 20% bandwidth loss. Acoustic `-00%bw`, `-20%bw`
+and `-40%bw` add zero, 20 and 40 percentage points, respectively, for total
+allowances of 20%, 40% and 60%. **Baseline Generous** uses the Tested SNR
+and the 20% allowance. Audio cable, SSB and FM use only the 20% allowance
+and their labels omit the extra-bandwidth designation. OFDM rounds the loss
+up to whole active carriers, with a minimum of one. A parallel FSK bank
+rounds up in whole groups. Single-carrier waveforms use a fractional
+effective-bandwidth allowance.
+
+For a candidate occupying bandwidth `B` and reference bandwidth `W`, the
+noise-to-signal ratio is `n = (B/W) × 10^((m − s)/10) + e`. Here `s` is the
+displayed SNR, `m = 7` dB and `e = 10^(−19.6/10)` for acoustic channels,
+and both allowances are zero for direct connections. If `q` is the surviving
+bandwidth fraction, the existing receiver admission checks use the
+reference-band design SNR `10 log10(qB/(Wn))` dB. The surviving-band Gaussian
+capacity screen uses `qB log2(1 + 1/n)` bits/s. These expressions model flat
+ambient noise and equal power across the occupied band. [Parallel-channel
+capacity, Tse and Viswanath §5.3.3](https://web.stanford.edu/~dntse/Chapters_PDF/Fundamentals_Wireless_Communication_chapter5.pdf#page=16).
+
+For example, the clean Short 8,192-sample FFT at 48 kHz has 2,987 active
+carriers. Baseline Generous reserves 598 of those carriers, leaving about
+14.00 kHz of modeled usable bandwidth. At the 22 dB declared reference,
+the calculated admission SNR is 12.74 dB.
+
+The resolver keeps the Tested modulation family and chooses the highest
+admitted source rate at or below the Tested rate. In QAM it can lower the
+constellation order or code rate and narrow the band where the receiver
+supports that change. For multicarrier candidates, nominal code rate must
+fall below the surviving carrier fraction. The placement of lost carriers
+can still affect acquisition, tracking and iterative decoding, so the capacity
+and parity screens give theoretical admission only. A choice stays disabled
+when these checks or the existing receiver limits reject every candidate.
+[LDPC decoding under block fading, Boutros et al.](https://arxiv.org/abs/0710.1182).
+
+## Tested reference waveforms
 
 At the measured acoustic room settings, Auto uses 4-QAM OFDM and small
 half-rate LDPC blocks for short messages. Short Auto with no declared spread
@@ -282,8 +353,8 @@ and channel-tracking requirements. They compare different baud rates and
 cannot be used as a comparison of ideal FSK and QPSK sensitivity.
 A known −6 dB short-acoustic input falls below the FSK floor. The same
 engineering floor applies before source access for known simulated and API
-signal levels. Developer waveform edits keep the channel's Auto SNR as an
-admission bound. Actual live C/N0 requires a measurement.
+signal levels. Developer waveform edits with **Tested** selected keep its
+SNR as an admission bound. Actual live C/N0 requires a measurement.
 
 For coherent QAM/OFDM candidates, the optimistic Gaussian capacity check uses
 the exact asymptotic source-information rate over complete coding cycles,
@@ -470,7 +541,7 @@ bound or the conservative marker screen for QAM/OFDM. Numeric Expected SNR is
 converted using
 its reference bandwidth, and known simulation/explicit GUI declarations are
 rejected before source access below this admission boundary. The GUI keeps the
-channel's configured assumption when a Developer edit sets a manual waveform.
+Tested assumption when a Developer edit sets a manual waveform with **Tested** selected.
 Actual live C/N0 requires a measurement. The 20.5 dB rejection is historical
 evidence specific to a converted-48-kHz/rank-one alternative route
 (`local-evidence/fast-fsk-ordered-auto-hf-check.txt`). Preserve the route-specific

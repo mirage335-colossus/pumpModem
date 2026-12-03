@@ -189,12 +189,25 @@ def check_fast_simulation(process, state):
     for label, value in (("Doppler / delay", "none"), ("Selective AM", "off"),
                          ("Baseband oscillator", "off"), ("Shift oscillator", "off")):
         event(2, control(label)["id"], value)
-    snr = control("Expected SNR")
-    assert snr["selected"] == "22" and len(snr["options"]) == 1, snr
-    choice = snr["options"][0]
-    assert choice["enabled"] and choice["id"] == "22" and choice["label"] == "Auto: 22 dB SNR · ref 17.5 kHz", snr
+    snr = control("Expected")
+    assert [(option["id"], option["label"]) for option in snr["options"]] == [
+        ("manual", "Manual"),
+        ("22", "Auto: Tested 22dB SNR 17.5kHz bw"),
+        ("generous-baseline", "Auto: Baseline Generous 22dB SNR 17.5kHz bw"),
+        ("generous:20", "Auto: Generous -00%bw 20dB SNR 17.5kHz bw"),
+        ("generous:10", "Auto: Generous -20%bw 10dB SNR 17.5kHz bw"),
+        ("generous:0", "Auto: Generous -40%bw 0dB SNR 17.5kHz bw"),
+        ("generous:-10", "Auto: Generous -40%bw -10dB SNR 17.5kHz bw"),
+        ("generous:-20", "Auto: Generous -40%bw -20dB SNR 17.5kHz bw"),
+        ("generous:-30", "Auto: Generous -40%bw -30dB SNR 17.5kHz bw"),
+    ], snr
+    assert snr["selected"] == "22" and snr["options"][0]["enabled"] and snr["options"][1]["enabled"], snr
     state = rejected_simulation_event(process, state, 2, snr["id"], "Unknown or disabled option", "13")
-    assert control("Expected SNR")["selected"] == "22"
+    assert control("Expected")["selected"] == "22"
+    event(2, snr["id"], "manual")
+    assert control("Expected")["selected"] == "manual"
+    event(2, snr["id"], "22")
+    assert control("Expected")["selected"] == "22"
     event(1, control("Message")["id"], "Lab")
     assert control("Simulate text")["enabled"]
     event(4, control("Simulate text")["id"])

@@ -1,8 +1,9 @@
 # Fast acoustic short transfers
 
 Select **Speakers / mic · short** for short messages over speakers and a
-microphone. The initial GUI uses 22 dB Expected SNR, Left mono and 100%
-TX volume. With **Doppler / delay** set to **None**, Auto uses 4-QAM OFDM,
+microphone. The initial GUI selects **Auto: Tested 22dB SNR 17.5kHz bw** in
+**Expected**, Left mono and 100% TX volume. With **Doppler / delay** set to
+**None**, Tested uses 4-QAM OFDM,
 half-rate 1,944-bit LDPC at depth two, FFT 8192 and an 85.33 ms receive
 equalizer span. The uniformly loaded 500 Hz–18 kHz nominal band uses the same
 4-QAM symbol rate and RS/LDPC code on every DATA carrier.
@@ -28,7 +29,9 @@ at 250 symbols/s for bounded spread up to 0.5 Hz Doppler and 1 ms delay.
 Auto uses the coherent mode when its known signal-level floor, clock,
 and phase bounds hold. Its C/N₀ floors are 53.80 and 59.80 dB-Hz,
 equivalent to 11.37 and 17.37 dB in 17.5 kHz. The GUI uses 22 dB for Short
-under both automatic and manual waveform selection.
+while **Tested** is selected, including for Developer waveform edits. Select
+**Manual** in **Expected** to clear the numeric SNR assumption.
+[Expected profiles](fast-snr-presets.md).
 [Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 
 Spread outside the tracked QAM envelope can use 31.25-baud FSK subject

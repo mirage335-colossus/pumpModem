@@ -582,7 +582,7 @@ struct Session::Impl {
     static std::string mfd_label(std::string text) {
         // Display-only abbreviations: these never select or dispatch a binding.
         for(const auto& [word,shortened]:std::initializer_list<std::pair<std::string_view,std::string_view>>{
-            {"Expected","Exp"},{"Transmit","TX"},{"transmit","TX"},{"received","RX"},
+            {"Transmit","TX"},{"transmit","TX"},{"received","RX"},
             {"Channel","Chan"},{"Modem","Mdm"},{"target ",""},{"volume","vol"},
             {"≤16 B","<=16B"},{" (dB-Hz)",""},{" (Hz)",""}}) {
             std::size_t at=0;

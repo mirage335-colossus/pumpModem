@@ -8,6 +8,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/simulation.hpp"
 #include "datapump/tuning.hpp"
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -502,7 +503,7 @@ void fast_mode_visibility() {
         }
     };
     find_attach(*window);choose=fast_attach;
-    auto* expected_snr=field_widget.template operator()<NativeChoice>("Expected SNR");
+    auto* expected_snr=field_widget.template operator()<NativeChoice>("Expected");
     auto* profile=field_widget.template operator()<NativeChoice>("Channel profile");
     auto* symbol_rate=field_widget.template operator()<NativeChoice>("Symbol rate");
     auto* security=field_widget.template operator()<NativeChoice>("Security");
@@ -743,13 +744,13 @@ void fast_mode_visibility() {
         app.application.toggle(ui::Field::developer_mode,false);refresh();verify_fast_page(ui::Page::console);
         app.application.toggle(ui::Field::developer_mode,true);app.application.select_page(ui::Page::fast_modem);refresh();
         require(symbol_rate->visible_r()&&!text->visible_r(),"Fast modem page did not separate details from message controls");
-        struct SnrDefault { const char* channel; const char* id; const char* label; };
-        for(const auto& [channel, id, label]:{
-                SnrDefault{"wire","36","Auto: 36 dB SNR · ref 18.0 kHz"},
-                SnrDefault{"acoustic","25","Auto: 25 dB SNR · ref 17.5 kHz"},
-                SnrDefault{"ssb","20","Auto: 20 dB SNR · ref 2.4 kHz"},
-                SnrDefault{"fm","20","Auto: 20 dB SNR · ref 2.4 kHz"},
-                SnrDefault{"acoustic-short","22","Auto: 22 dB SNR · ref 17.5 kHz"}}) {
+        struct SnrDefault { const char* channel; const char* id; const char* bandwidth; bool acoustic; };
+        for(const auto& [channel, id, bandwidth, acoustic]:{
+                SnrDefault{"wire","36","18.0",false},
+                SnrDefault{"acoustic","25","17.5",true},
+                SnrDefault{"ssb","20","2.4",false},
+                SnrDefault{"fm","20","2.4",false},
+                SnrDefault{"acoustic-short","22","17.5",true}}) {
             app.application.select(ui::Field::fast_profile,channel);refresh();
             verify_ofdm();
             for(const auto item:{std::pair{profile,ui::Field::fast_profile},std::pair{expected_snr,ui::Field::fast_expected_snr},std::pair{symbol_rate,ui::Field::fast_symbol_rate}}) {
@@ -766,10 +767,30 @@ void fast_mode_visibility() {
             }
             const auto verify_snr=[&] {
                 const auto& state=app.application.field(ui::Field::fast_expected_snr);
-                require(state.options.size()==1&&state.options.front().id==id&&state.options.front().enabled&&
-                        state.options.front().label==label&&state.selected==id&&expected_snr->size()==2&&
-                        expected_snr->value()==0&&expected_snr->text(0)&&std::string_view(expected_snr->text(0))==label,
-                    "FLTK Expected SNR did not show the channel's single Auto choice");
+                const std::string suffix=std::string("dB SNR ")+bandwidth+"kHz bw";
+                const std::array<std::string_view,9> ids{"manual",id,"generous-baseline","generous:20",
+                    "generous:10","generous:0","generous:-10","generous:-20","generous:-30"};
+                const std::array<std::string,9> labels{"Manual",std::string("Auto: Tested ")+id+suffix,
+                    std::string("Auto: Baseline Generous ")+id+suffix,
+                    std::string(acoustic?"Auto: Generous -00%bw ":"Auto: Generous ")+"20"+suffix,
+                    std::string(acoustic?"Auto: Generous -20%bw ":"Auto: Generous ")+"10"+suffix,
+                    std::string(acoustic?"Auto: Generous -40%bw ":"Auto: Generous ")+"0"+suffix,
+                    std::string(acoustic?"Auto: Generous -40%bw ":"Auto: Generous ")+"-10"+suffix,
+                    std::string(acoustic?"Auto: Generous -40%bw ":"Auto: Generous ")+"-20"+suffix,
+                    std::string(acoustic?"Auto: Generous -40%bw ":"Auto: Generous ")+"-30"+suffix};
+                require(state.options.size()==ids.size()&&expected_snr->size()==static_cast<int>(ids.size()+1),
+                    "FLTK Expected did not show all channel choices");
+                for(std::size_t index=0;index<ids.size();++index) {
+                    const auto& option=state.options[index];
+                    const auto& native=expected_snr->menu()[index];
+                    require(option.id==ids[index]&&option.label==labels[index]&&native.label()&&
+                            option.label==native.label()&&option.enabled==bool(native.active()),
+                        "FLTK Expected did not preserve the channel choice label, order or availability");
+                }
+                require(state.options[0].enabled&&state.options[1].enabled,
+                    "FLTK Expected disabled Manual or Tested");
+                require(state.selected==id&&expected_snr->value()==1,
+                    "FLTK Expected did not select the channel's Tested default");
             };
             const auto verify_details=[&] {
                 const auto& diagnostics=app.application.field(ui::Field::fast_diagnostics).text;
@@ -802,9 +823,10 @@ void fast_mode_visibility() {
                 require(app.application.field(ui::Field::fast_symbol_rate).selected=="ofdm:8192",
                     "FLTK Short acoustic fixture did not select manual timing");
                 verify_snr();verify_details();verify_ofdm();
-                expected_snr->picked(expected_snr->menu());refresh();
+                expected_snr->picked(expected_snr->menu()+1);refresh();
                 require(app.application.field(ui::Field::fast_symbol_rate).selected=="auto",
-                    "Picking the sole FLTK Expected SNR choice did not restore Auto timing");
+                    "Picking the FLTK Tested choice did not restore Auto timing");
+                verify_snr();
             }
         }
         app.application.select(ui::Field::fast_profile,"wire");
@@ -2142,8 +2164,8 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         application.edit(F::fast_sim_margin,"1");
         const auto& snr=application.field(F::fast_expected_snr);
         const auto selected=std::ranges::find(snr.options,snr.selected,&ui::Option::id);
-        require(selected!=snr.options.end()&&selected->enabled&&selected->label.starts_with("Auto: 22 dB SNR"),
-            "Short acoustic Expected SNR did not resolve to Auto 22 dB");
+        require(selected!=snr.options.end()&&selected->enabled&&selected->label=="Auto: Tested 22dB SNR 17.5kHz bw",
+            "Short acoustic Expected did not resolve to Tested 22 dB");
         require(application.field(F::developer_mode).checked&&!application.field(F::shellcode_mode).checked&&
                 application.field(F::fast_encryption).selected=="amateur_zeros"&&
                 application.field(F::fast_mono).selected=="left"&&

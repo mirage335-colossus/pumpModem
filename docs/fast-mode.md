@@ -254,9 +254,10 @@ fixed-rate setting, but cannot establish practical QAM lock, finite-message
 success or success under fading. It is distinct from the conservative marker
 and FSK engineering floors used by automatic configuration; neither is a
 measured sensitivity threshold. Known simulated C/N0 can be checked against
-those bounds. The GUI uses the channel's default Expected SNR for admission,
-including when a Developer edit selects a manual waveform. Actual live C/N0
-requires a measurement.
+those bounds. The GUI uses the SNR from the selected automatic **Expected**
+profile for admission. Developer edits with **Tested** selected retain its SNR
+as an admission bound. Choosing **Manual** in **Expected** clears the numeric
+assumption. Actual live C/N0 requires a measurement.
 Finite-blocklength AWGN bounds likewise depend on message length and target
 error probability, and do not remove the need to test the actual receiver.
 [Polyanskiy, Poor and Verdú (2010)](https://www.math.chalmers.se/~hegarty/finite_block.pdf).
@@ -306,13 +307,13 @@ Auto permits the qualified acoustic OFDM presets. Force Disable limits
 selection to admitted single-carrier waveforms where available. Modem details shows
 the active waveform family and also offers manual symbol rate, constellation
 and coding controls.
-Channel profile and Expected SNR sit below the diagnostic plots. Expected SNR
-shows a single Auto entry for the selected profile. Audio cable uses 36 dB
-over 18.0 kHz. IC-7100 SSB and FM each use 20 dB over 2.4 kHz. Speakers /
-microphone and Speakers /
-mic · short use 25 dB and 22 dB over 17.5 kHz, respectively. Switching
-profiles applies the selected channel's SNR and waveform. The app remembers
-each profile's playback choices.
+Channel profile and **Expected** sit below the diagnostic plots. Expected
+offers **Manual**, **Auto: Tested** and the calculated **Generous** choices.
+The Tested reference is 36 dB over 18.0 kHz for Audio cable, 20 dB over
+2.4 kHz each for IC-7100 SSB and FM, and 25 dB and 22 dB over 17.5 kHz for
+Speakers / microphone and Speakers / mic · short, respectively. Switching
+channels applies the new Tested reference and automatic waveform. The app
+remembers each channel's playback choices. [Expected profiles](fast-snr-presets.md).
 The six receiver-assumption fields appear together in the compact Console row.
 Their drafts are retained independently for each channel profile.
 
@@ -849,9 +850,9 @@ smaller heights; profile, audio and action controls remain accessible across tab
 ## Channel profiles
 
 The raw API/CLI profiles below include the fixed SSB standard and the high-SNR
-cable, FM and acoustic reference points. The GUI resolves Expected SNR to a
-profile that passes current signal and geometry admission. The CLI applies the
-same checks when passed `--expected-snr`. Expected SNR is an assumption, not a
+cable, FM and acoustic reference points. The GUI resolves automatic **Expected**
+choices to waveforms that pass current signal and geometry admission. The CLI
+applies the same checks when passed `--expected-snr`. Expected SNR is an assumption, not a
 measurement. See [SNR presets](fast-snr-presets.md).
 
 The high-SNR **Audio cable · QAM / LDPC** reference uses **4,194,304-QAM,
@@ -981,21 +982,24 @@ needs about ±320 symbols of support, exceeding the 384-row bound, and was
 rejected. See [current Fast validation](validation.md#fast-live-channel-and-cable-receiver-follow-up--12-november-2026)
 for the evidence and its limits.
 
-**Expected SNR** supplies the selected channel's Auto assumption in its
-reference bandwidth. Preset selection applies the optimistic AWGN information
-bound and the applicable sync or FSK service floor. Both ends need matching
-settings. Every supported profile uses addressed training and recurring timing
-references.
-See [SNR presets](fast-snr-presets.md) for the noise model,
-synchronization limits and qualification status.
+**Expected** supplies the automatic SNR assumption in the channel's reference
+bandwidth. **Tested** uses the channel's established reference.
+**Baseline Generous** adds the built-in margins, and the other Generous
+choices use the same calculation with more conservative inputs. The resolver
+applies a Gaussian capacity screen and the applicable sync or FSK service
+floor. Both ends need matching settings. Every supported profile uses
+addressed training and recurring timing references.
+[Noise model, synchronization limits and test scope](fast-snr-presets.md).
 
-Developer edits to rate, constellation, LDPC or depth select a manual waveform
-under the channel's Expected SNR. The rate menu shows actual symbols/s.
+Developer edits to rate, constellation, LDPC or depth select a manual waveform.
+With **Tested** selected, its SNR remains an admission bound. Choose **Manual**
+in **Expected** to clear that numeric assumption. The rate menu shows actual
+symbols/s.
 For OFDM, it shows the rate **per tone** and the block duration. Rate **Auto** with a
 manual constellation restores timing for that constellation and coding.
-Switching channel profiles applies the complete preset. Reselecting the sole
-**Auto** entry in the native desktop dropdown also restores the current
-preset. The app remembers audio and receiver declarations for each channel.
+Switching channel profiles or reselecting **Tested** restores that channel's
+automatic waveform. The app remembers audio and receiver declarations for each
+channel.
 Controls are frozen during active transfers.
 
 Capacity mode offers square Gray-labelled QAM orders from 4 through 4,194,304
