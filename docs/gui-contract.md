@@ -172,17 +172,15 @@ The shared Modulation / QAM selector includes the currently admitted 2-FSK and
 4-FSK modes. Both acoustic profiles offer the 32-group parallel FSK waveform with 125 Hz
 spacing within each pair and 15.625 symbols/s per group. It requires native
 48 kHz capture, a compatible declaration and at least 22 dB for Short
-or 25 dB for bulk when Expected SNR is set. **Force Disable** excludes both
-multicarrier waveforms.
-The room defaults use 22 dB for short and 25 dB for bulk. Each
-Fast profile starts with Left mono output and 100% TX volume and remembers
-subsequent selections for that profile. The transmit-side sound card mixer
-sets hardware headroom separately. The −6 dB short-acoustic choice is
-below the Fast FSK supported-service floor. Selecting FSK directly from that
-choice switches Expected SNR to Manual and reports the cleared assumption.
-To keep a numeric assumption, select an offered SNR at or above the FSK
-floor, such as +13 dB. Manual does not claim or measure a received signal
-level.
+or 25 dB for Bulk. **Force Disable** excludes both multicarrier waveforms.
+**Expected SNR** shows the single Auto assumption and reference bandwidth
+for the selected channel. Manual waveform edits in Modem details use that
+assumption for admission. Switching channels restores automatic waveform
+selection. Reselecting the Auto entry in the native desktop dropdown also
+restores the preset. Each Fast profile starts with Left mono output and
+100% TX volume and remembers later audio selections for that profile.
+The transmit-side sound card mixer sets hardware headroom separately.
+[Fast SNR defaults](fast-snr-presets.md#reference-bandwidth).
 
 Profile and waveform changes revalidate the retained receiver declarations.
 Invalid receiver declarations keep their fields editable but block new listening,
@@ -263,10 +261,9 @@ ticks. The estimate is omitted when the baseline is unstable, clipped, too quiet
 frequency resolution or has no comparable payload observation. It measures
 signal-to-noise power, not EVM, and is never measured during physical absence.
 Ordinary Live and software Simulation do not show a calibrated physical SNR;
-Live input level and plots remain available. Expected SNR is a fixed local
-preset assumption that selects waveform settings, including the fade-capped
-acoustic symbol rate and coding rate; both peers must use matching updated
-geometry. It is not a measured value or automatic transmit-feedback control.
+Live input level and plots remain available. Automatic waveform selection uses
+the channel's fixed Expected SNR for settings such as the fade-capped acoustic
+symbol rate and coding rate. Both peers must use matching geometry.
 Display timing never controls receiver decisions or completion.
 
 The TX generation scope keeps the selected frame's two DATA pattern alternatives

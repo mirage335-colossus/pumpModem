@@ -194,16 +194,31 @@
                             require(text->width<=text->rect.w&&text->height<=text->rect.h,
                                 "Rev Fast profile/SNR/rate/channel value clips at the minimum window size");
                         }
-                        const auto nominal=application.field(ui::Field::fast_expected_snr).options.at(1).id;
-                        const auto low=application.field(ui::Field::fast_expected_snr).options.back().id;
-                        for(const auto& target:{nominal,low,std::string(channel==std::string_view("acoustic-short")?"-6":"manual"),std::string("manual")}) {
-                            application.select(ui::Field::fast_expected_snr,target);settle();verify_ofdm();
+                        auto* snr_choice=by_field(ui::Field::fast_expected_snr).choice;
+                        const auto verify_snr=[&] {
+                            const auto& state=application.field(ui::Field::fast_expected_snr);
+                            require(state.options.size()==1&&state.options.front().enabled&&
+                                    state.options.front().id==state.selected&&state.options.front().label.starts_with("Auto: ")&&
+                                    snr_choice->params.options.size()==1&&snr_choice->params.value==state.selected&&
+                                    snr_choice->dropdownText->content.get()==state.options.front().label,
+                                "Rev Expected SNR did not show the channel's single Auto choice");
+                        };
+                        const auto verify_detail=[&] {
                             auto* text=by_field(ui::Field::fast_detail).label;
                             require(text,"Rev Fast detail lacks its native label");text->layoutText();
                             require(text->width<=text->rect.w&&text->height<=text->rect.h,
                                 "Rev Fast profile detail clips at the minimum window size");
+                        };
+                        verify_snr();verify_detail();
+                        if(std::string_view(channel)=="acoustic-short") {
+                            application.select(ui::Field::fast_symbol_rate,"ofdm:8192");settle();
+                            require(application.field(ui::Field::fast_symbol_rate).selected=="ofdm:8192",
+                                "Rev Short acoustic fixture did not select manual timing");
+                            verify_snr();verify_detail();verify_ofdm();
+                            snr_choice->onChange(click);settle();
+                            require(application.field(ui::Field::fast_symbol_rate).selected=="auto",
+                                "Picking the sole Rev Expected SNR choice did not restore Auto timing");
                         }
-                        application.select(ui::Field::fast_expected_snr,nominal);settle();
                     }
                     application.select(ui::Field::fast_profile,"wire");application.toggle(ui::Field::developer_mode,false);settle();
                     require(application.page()==ui::Page::console,"Rev hiding details did not return to Console");

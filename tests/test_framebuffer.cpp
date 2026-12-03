@@ -255,6 +255,8 @@ void overlay_focus_policy() {
 void popup_live_options() {
     Application app({});app.toggle(ui::Field::developer_mode,true);
     auto choice=declaration(ui::Field::fast_coding);choice.placement={20,40,0,0,300,30};
+    app.select(choice.field,"two-thirds");
+    require(app.field(choice.field).selected=="two-thirds","popup fixture could not select its starting rate");
     ui::OverlayDefinition overlay;overlay.controls={choice};app.show_overlay(overlay);
     framebuffer::Session session(app,false);session.resize({1200,1048,{6,18}});session.tick();click(session,24,44);
     key(session,surface::Key::down); // three-quarters, initially index one
@@ -335,8 +337,13 @@ void mfd_tuning_and_pages() {
     require(mfd_status(session).find("Robust Mdm")!=std::string::npos,"MFD initial modem selector");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD previous modem");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD modem endpoint wrapped");
-    mfd_choose(session,"TUNE","Exp SNR");const auto snr=app.field(ui::Field::fast_expected_snr).selected;
-    bezel(session,5);require(app.field(ui::Field::fast_expected_snr).selected!=snr,"MFD Fast SNR preset not selected");
+    mfd_choose(session,"TUNE","Exp SNR");
+    const auto& snr=app.field(ui::Field::fast_expected_snr);
+    require(snr.options.size()==1&&snr.options.front().id=="22"&&snr.options.front().enabled&&
+            snr.options.front().label=="Auto: 22 dB SNR · ref 17.5 kHz",
+        "MFD Fast Expected SNR did not expose the Short channel's single Auto choice");
+    bezel(session,5);bezel(session,4);
+    require(snr.selected=="22","MFD Fast Expected SNR stepped beyond the sole Auto choice");
     mfd_choose(session,"TUNE","Fast Mdm");bezel(session,5);bezel(session,5);
     require(app.field(ui::Field::fast_mode).selected=="legacy","MFD next modem");
     require(!scene_text(session,"Expected SNR"),"stale Fast tuning in Legacy bank");
@@ -490,7 +497,10 @@ void mfd_operating_subset() {
     app.select(ui::Field::fast_mode,"robust");session.tick();mfd_choose(session,"TUNE","Target SNR");
     app.edit(ui::Field::snr,"-17");bezel(session,5);
     require(std::stod(app.field(ui::Field::snr).text)==-17,"stale adjustment applied a changed target");
-    app.select(ui::Field::fast_mode,"fast");app.select(ui::Field::fast_device,"");app.edit(ui::Field::fast_text,"guard");session.tick();
+    app.select(ui::Field::fast_mode,"fast");app.select(ui::Field::fast_profile,"acoustic");
+    app.select(ui::Field::fast_device,"");
+    app.toggle(ui::Field::developer_mode,true);app.toggle(ui::Field::shellcode_mode,true);
+    app.edit(ui::Field::fast_text,"guard");session.tick();
     mfd_choose(session,"ACTIONS","TX text");require(app.enabled(ui::Command::fast_transmit),"stale action fixture disabled");
     app.activate(ui::Command::fast_choose_file);const auto requests=app.take_services();
     require(requests.size()==1,"stale action fixture missing service");

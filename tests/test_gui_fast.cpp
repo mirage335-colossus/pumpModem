@@ -16,9 +16,7 @@
 #include <cmath>
 #include <fstream>
 #include <filesystem>
-#include <iomanip>
 #include <iostream>
-#include <sstream>
 #include <thread>
 using namespace datapump;
 using namespace datapump::gui;
@@ -47,21 +45,30 @@ std::size_t fsk_catalog_count(const ui::FieldState& field) {
     });
 }
 constexpr auto wide_binary_fsk="2-125spacing_15.625rate-FSK";
+void check_auto_snr(const ui::FieldState& snr,std::string_view id,std::string_view reference) {
+    const auto label="Auto: "+std::string(id)+" dB SNR · ref "+std::string(reference)+" kHz";
+    check(snr.selected==id&&snr.options.size()==1&&snr.options.front().id==id&&
+        snr.options.front().label==label&&snr.options.front().enabled,
+        "Fast Expected SNR did not expose only the channel's Auto default");
+}
 void policy_spread_recovery() {
-    using F=ui::Field;
-    for(const auto& [channel,snr]:{std::pair{"wire","36"},std::pair{"fm","10"}}) {
+    using F=ui::Field;using C=ui::Command;
+    for(const auto& [channel,snr]:{std::pair{"wire","36"},std::pair{"fm","20"}}) {
         fast_ui::Controller controller([] {return false;});
         controller.select(F::fast_profile,channel);
-        controller.select(F::fast_expected_snr,snr);
+        controller.edit(F::fast_text,"Spread recovery");
+        const bool wire=std::string_view(channel)=="wire";
+        const auto reference=wire?"18.0":"2.4";
         const auto disabled=[&] {
             const auto& options=controller.field(F::fast_ofdm).options;
             const auto it=std::find_if(options.begin(),options.end(),[](const auto& option){return option.id=="disabled";});
             check(it!=options.end(),"Fast OFDM policy omitted Force Disable");
             return it->enabled;
         };
-        check(!disabled(),"Clean failed single-carrier preset was not disabled");
+        check(disabled()!=wire,"Clean single-carrier admission differed from the channel default");
         controller.select(F::fast_sim_spread,"sub9-best");
-        if(std::string_view(channel)=="wire") {
+        check_auto_snr(controller.field(F::fast_expected_snr),snr,reference);
+        if(wire) {
             check(!disabled()&&controller.field(F::fast_status).text.find("stationary propagation")!=std::string::npos,
                 "Unsupported wired spread did not retain its diagnostic and disabled policy");
             controller.select(F::fast_sim_spread,"none");
@@ -76,33 +83,39 @@ void policy_spread_recovery() {
             "Spread declaration failed to resolve FSK");
         controller.select(F::fast_ofdm,"disabled");
         check(controller.field(F::fast_ofdm).selected=="disabled"&&
-              controller.field(F::fast_expected_snr).selected==snr,
+              controller.enabled(C::fast_transmit),
             "Spread FSK did not retain its Expected SNR with Force Disable");
+        check_auto_snr(controller.field(F::fast_expected_snr),snr,reference);
         controller.select(F::fast_sim_spread,"none");
-        check(!disabled(),"Returning to clean declarations re-enabled a failed single-carrier preset");
+        check(disabled()&&controller.enabled(C::fast_transmit)&&
+              controller.field(F::fast_detail).text.find("Single carrier")!=std::string::npos,
+            "Returning to clean declarations did not resolve the FM single-carrier default");
         controller.select(F::fast_ofdm,"auto");
         check(controller.field(F::fast_ofdm).selected=="auto"&&
-              controller.field(F::fast_expected_snr).selected==snr&&
               controller.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos,
             "Returning to OFDM Auto did not recover the clean SNR preset");
-        // FM 0 dB is a blocked clean Auto point, while declarations are still
-        // editable and can independently resolve the same SNR in future.
-        controller.select(F::fast_sim_spread,"sub9-best");
-        controller.select(F::fast_expected_snr,"0");
-        check(controller.field(F::fast_expected_snr).selected=="0",
-            "FM 0 dB could not be retained as an editable spread draft");
-        controller.select(F::fast_sim_spread,"none");
-        const auto& options=controller.field(F::fast_expected_snr).options;
-        const auto zero=std::find_if(options.begin(),options.end(),[](const auto& option){return option.id=="0";});
-        check(controller.field(F::fast_expected_snr).selected=="0"&&zero!=options.end()&&!zero->enabled&&
-              controller.field(F::fast_status).text.find("No qualified complete-receiver")!=std::string::npos,
-            "FM 0 dB clean draft was not retained and blocked");
-        controller.select(F::fast_expected_snr,"3");
-        check(controller.field(F::fast_expected_snr).selected=="3"&&
-              controller.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos,
-            "FM clean preset did not recover at neighboring 3 dB");
+        check_auto_snr(controller.field(F::fast_expected_snr),snr,reference);
         controller.close();
     }
+
+    fast_ui::Controller retained_policy([] {return false;});
+    retained_policy.select(F::fast_profile,"acoustic");
+    retained_policy.edit(F::fast_text,"Retained policy");
+    retained_policy.select(F::fast_ofdm,"disabled");
+    check(retained_policy.field(F::fast_ofdm).selected=="disabled"&&retained_policy.enabled(C::fast_transmit),
+        "The acoustic default did not admit Force Disable for the channel switch");
+    retained_policy.select(F::fast_profile,"wire");
+    check_auto_snr(retained_policy.field(F::fast_expected_snr),"36","18.0");
+    check(retained_policy.field(F::fast_profile).selected=="wire"&&
+          retained_policy.field(F::fast_ofdm).selected=="disabled"&&
+          !retained_policy.enabled(C::fast_listen)&&!retained_policy.enabled(C::fast_transmit),
+        "Switching to cable with Force Disable did not expose a blocked cable draft");
+    retained_policy.select(F::fast_ofdm,"auto");
+    check_auto_snr(retained_policy.field(F::fast_expected_snr),"36","18.0");
+    check(retained_policy.field(F::fast_ofdm).selected=="auto"&&retained_policy.enabled(C::fast_transmit)&&
+          retained_policy.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos,
+        "Returning to OFDM Auto did not recover the blocked cable draft");
+    retained_policy.close();
 }
 void manual_qam_ofdm_policy() {
     using F=ui::Field;using C=ui::Command;
@@ -116,7 +129,8 @@ void manual_qam_ofdm_policy() {
     controller.select(F::fast_constellation,"4");
     const auto& detail=controller.field(F::fast_detail);
     check(controller.field(F::fast_constellation).selected=="4"&&
-          controller.field(F::fast_expected_snr).selected=="manual"&&
+          controller.field(F::fast_expected_snr).selected=="20"&&
+          detail.text.find("Manual waveform")!=std::string::npos&&
           detail.text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
         "Explicit FM 4-QAM did not select an admitted OFDM waveform");
 
@@ -168,7 +182,8 @@ void blocked_manual_qam_ofdm_policy() {
     controller.select(F::fast_sim_spread,"hf-moderate");
     controller.select(F::fast_constellation,"4");
     const auto& detail=controller.field(F::fast_detail);
-    check(controller.field(F::fast_expected_snr).selected=="manual"&&
+    check(controller.field(F::fast_expected_snr).selected=="22"&&
+          detail.text.find("Manual waveform")!=std::string::npos&&
           detail.text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
         "HF Moderate did not retain the explicitly selected moving 4-QAM waveform");
 
@@ -670,11 +685,8 @@ void fast_simulation_controls() {
 void fast_fsk_catalog_ui() {
     using F=ui::Field;
     fast_ui::Controller controller([] {return false;});
-    // Catalog coverage exercises explicit modes with no configured SNR;
-    // numeric Auto assumptions have their own supported-C/N0 admission check.
-    controller.select(F::fast_expected_snr,"manual");
     check(std::string_view(control(F::fast_constellation).label)=="Modulation / QAM"&&
-          std::string_view(control(F::fast_constellation).help).find("two supported FSK modes")!=std::string_view::npos,
+          std::string_view(control(F::fast_constellation).help).find("FSK choices set tone count, spacing and symbol rate")!=std::string_view::npos,
         "Fast UI did not label and explain the shared QAM/FSK selector");
     const std::array expected{
         std::pair{"4-31.25spacing_31.25rate-FSK",4U},
@@ -697,7 +709,8 @@ void fast_fsk_catalog_ui() {
             const auto fixed=std::find_if(rate_options.begin(),rate_options.end(),[](const auto& item){return item.id=="fsk:31.25";});
             check(automatic!=rate_options.end()&&automatic->label.find("31.25")!=std::string::npos&&
                   fixed!=rate_options.end()&&controller.field(F::fast_coding).options.size()==1&&
-                  controller.field(F::fast_depth).options.size()==1,
+                  controller.field(F::fast_depth).options.size()==1&&
+                  controller.field(F::fast_detail).text.find("22 dB expected SNR")!=std::string::npos,
                 "An admitted FSK mode lost its fixed timing and bootstrap coding constraints");
         } else {
             check(controller.field(F::fast_status).text.find("Fast FSK")!=std::string::npos,
@@ -710,18 +723,6 @@ void fast_fsk_catalog_ui() {
         "Fast QAM choice did not switch the selected FSK family back to QAM");
     controller.close();
 
-    fast_ui::Controller low_snr([] {return false;});
-    low_snr.select(F::fast_profile,"ssb");
-    low_snr.select(F::fast_sim_spread,"none");
-    low_snr.select(F::fast_sim_selective,"off");
-    check(std::none_of(low_snr.field(F::fast_expected_snr).options.begin(),low_snr.field(F::fast_expected_snr).options.end(),
-              [](const auto& option){return option.id=="-20";}),
-        "The SSB expected-SNR menu exposed a level below the shared service C/N0 floor");
-    low_snr.select(F::fast_expected_snr,"-20");
-    check(low_snr.field(F::fast_expected_snr).selected!="-20",
-        "An unsupported SSB expected-SNR selection changed the configured target");
-    low_snr.close();
-
     fast_ui::Controller supported_snr([] {return false;});
     supported_snr.select(F::fast_profile,"ssb");
     const auto initial_ssb_detail=supported_snr.field(F::fast_detail).text;
@@ -733,21 +734,12 @@ void fast_fsk_catalog_ui() {
           initial_ssb_detail.find("Steady modem payload: ")!=std::string::npos&&
           initial_ssb_detail.find(" bit/s")!=std::string::npos,
         "Default SSB Auto did not present its supported 175-baud spread QPSK profile and nonzero expected payload rate");
-    supported_snr.select(F::fast_expected_snr,"26");
-    check(supported_snr.field(F::fast_constellation).selected=="16"&&
-          supported_snr.field(F::fast_symbol_rate).selected=="auto"&&
-          supported_snr.field(F::fast_detail).text.find("125.00 symbols/s")!=std::string::npos,
-        "SSB Expected SNR 26 dB did not select the faster tracked constellation");
     supported_snr.select(F::fast_constellation,"4-31.25spacing_31.25rate-FSK");
+    const auto fsk_choice=supported_snr.field(F::fast_constellation).selected;
     supported_snr.select(F::fast_constellation,"16");
-    check(supported_snr.field(F::fast_constellation).selected=="16"&&
-          supported_snr.field(F::fast_expected_snr).selected=="manual"&&
-          supported_snr.field(F::fast_detail).text.find("125.00 symbols/s")!=std::string::npos,
-        "The explicit Common 16-QAM selection inherited the QPSK rate");
-    supported_snr.select(F::fast_symbol_rate,"auto");
-    check(supported_snr.field(F::fast_symbol_rate).selected=="auto"&&
-          supported_snr.field(F::fast_detail).text.find("125.00 symbols/s")!=std::string::npos,
-        "Manual Common 16-QAM Auto timing selected the QPSK rate");
+    check(supported_snr.field(F::fast_constellation).selected==fsk_choice&&
+          supported_snr.field(F::fast_expected_snr).selected=="20",
+        "An explicit Common 16-QAM selection bypassed the 20 dB admission assumption");
     supported_snr.select(F::fast_expected_snr,"20");
     for(const auto& [id,spacing]:{std::pair{"2-62.5spacing_31.25rate-FSK","62.50 Hz"},
             std::pair{"4-31.25spacing_31.25rate-FSK","31.25 Hz"}}) {
@@ -755,9 +747,9 @@ void fast_fsk_catalog_ui() {
         const auto& selected=supported_snr.field(F::fast_constellation).selected;
         const auto& status=supported_snr.field(F::fast_status).text;
         const auto selection_diagnostic="SSB HF Common rejected an explicitly selected, admitted FSK mode; selected="+
-            selected+", expected=manual, status=["+status+"]";
-        check(selected==id&&supported_snr.field(F::fast_expected_snr).selected=="manual"&&
-              supported_snr.field(F::fast_detail).text.find("retained 20 dB expected SNR")!=std::string::npos&&
+            selected+", status=["+status+"]";
+        check(selected==id&&supported_snr.field(F::fast_expected_snr).selected=="20"&&
+              supported_snr.field(F::fast_detail).text.find("20 dB expected SNR")!=std::string::npos&&
               status.find("Fast FSK")==std::string::npos,
             selection_diagnostic.c_str());
         const auto& fsk_detail=supported_snr.field(F::fast_detail).text;
@@ -780,8 +772,8 @@ void fast_fsk_catalog_ui() {
         const auto auto_rate=automatic==supported_snr.field(F::fast_symbol_rate).options.end()?0.:
             std::stod(automatic->label.substr(automatic->label.find("Auto · ")+7));
         check(supported_snr.field(F::fast_constellation).selected=="4"&&
-              supported_snr.field(F::fast_expected_snr).selected=="manual"&&
-              detail.find("retained 20 dB expected SNR")!=std::string::npos&&
+              supported_snr.field(F::fast_expected_snr).selected=="20"&&
+              detail.find("20 dB expected SNR")!=std::string::npos&&
               detail.find("Pre-data training: at least 40 s")!=std::string::npos&&
               std::abs(detail_rate-175.)<0.01&&
               automatic!=supported_snr.field(F::fast_symbol_rate).options.end()&&
@@ -805,138 +797,59 @@ void fast_fsk_catalog_ui() {
     }
     supported_snr.close();
 
-    fast_ui::Controller short_modes([] {return false;});
-    check(short_modes.field(F::fast_expected_snr).selected=="22"&&
-          short_modes.field(F::fast_detail).text.find("Select 13 dB")==std::string::npos,
-        "Short-acoustic details retained stale hardcoded FSK SNR advice");
-    for(const auto id:{"16","20","23","26","30"}) {
-        const auto& options=short_modes.field(F::fast_expected_snr).options;
-        check(std::ranges::any_of(options,[&](const auto& option) {
-            return option.id==id&&option.enabled&&option.label.find("17.5 kHz")!=std::string::npos;
-        }),"Short acoustic omitted an extended Expected SNR choice");
-    }
-    for(const auto& item:expected) {
-        const auto id=item.first;
-        short_modes.select(F::fast_expected_snr,"-6");
-        const auto& options=short_modes.field(F::fast_constellation).options;
-        const auto option=std::find_if(options.begin(),options.end(),[&](const auto& item){return item.id==id;});
-        check(option!=options.end()&&option->enabled&&option->label.find("Switch to Manual SNR")!=std::string::npos,
-              "Short-acoustic FSK did not offer to switch from the below-floor choice");
-        short_modes.select(F::fast_constellation,id);
-        const auto& detail=short_modes.field(F::fast_detail).text;
-        check(short_modes.field(F::fast_constellation).selected==id&&
-              short_modes.field(F::fast_expected_snr).selected=="manual"&&
-              detail.find("no expected-SNR target")!=std::string::npos&&
-              short_modes.field(F::fast_status).text.find("Cleared the -6 dB Expected SNR assumption")!=std::string::npos,
-              "One-step Short-acoustic FSK selection lost its SNR status");
-    }
-    short_modes.select(F::fast_expected_snr,"0");
-    for(const auto id:{"2-62.5spacing_31.25rate-FSK","4-31.25spacing_31.25rate-FSK"}) {
-        short_modes.select(F::fast_constellation,id);
-        check(short_modes.field(F::fast_constellation).selected==id&&
-              short_modes.field(F::fast_expected_snr).selected=="manual"&&
-              short_modes.field(F::fast_detail).text.find("retained 0 dB expected SNR")!=std::string::npos&&
-              short_modes.field(F::fast_detail).text.find("Steady modem payload: 0.00 kbit/s")==std::string::npos&&
-              short_modes.field(F::fast_diagnostics).text.find("bit/s")!=std::string::npos,
-            "Short-acoustic FSK was unavailable at 0 dB or hid its actual rate units");
-    }
-    short_modes.close();
-
     fast_ui::Controller acoustic_tracking([] {return false;});
-    for(const auto channel:{"acoustic-short","acoustic"}) {
-        acoustic_tracking.select(F::fast_profile,channel);
-        acoustic_tracking.select(F::fast_sim_baseband_oscillator,"off");
-        acoustic_tracking.select(F::fast_sim_spread,"hf-midlatitude-moderate");
-        const auto snr=std::string_view(channel)=="acoustic-short"?"20":"25";
-        acoustic_tracking.select(F::fast_expected_snr,snr);
-        const auto check_ofdm=[&](std::string_view fft_id,std::string_view detail) {
-            const auto& rates=acoustic_tracking.field(F::fast_symbol_rate);
-            check(acoustic_tracking.field(F::fast_expected_snr).selected==snr&&
-                  acoustic_tracking.field(F::fast_constellation).selected=="4"&&rates.selected=="auto"&&
-                  std::ranges::any_of(rates.options,[&](const auto& rate) {return rate.id==fft_id&&rate.enabled;})&&
-                  acoustic_tracking.field(F::fast_detail).text.find(detail)!=std::string::npos,
-                "Acoustic spread did not display its adaptive OFDM timing at the selected Expected SNR");
-        };
-        check_ofdm("ofdm:4096","85.3 ms blocks");
-        acoustic_tracking.edit(F::fast_sim_margin,"2");
-        check_ofdm("ofdm:2048","42.7 ms blocks");
-        acoustic_tracking.edit(F::fast_sim_margin,"1");
-        check_ofdm("ofdm:4096","85.3 ms blocks");
-        const auto check_tracked=[&] {
-            const auto& rates=acoustic_tracking.field(F::fast_symbol_rate).options;
-            check(acoustic_tracking.field(F::fast_expected_snr).selected==snr&&
-                  acoustic_tracking.field(F::fast_constellation).selected=="16"&&
-                  std::ranges::any_of(rates,[](const auto& rate) {
-                      return rate.id=="auto"&&rate.label.find("250 symbols/s")!=std::string::npos;
-                  }),"Force Disable did not select 250-symbol/s tracked 16-QAM for the declared acoustic spread");
-        };
-        acoustic_tracking.select(F::fast_ofdm,"disabled");
-        check_tracked();
-        acoustic_tracking.select(F::fast_ofdm,"auto");
-        check_ofdm("ofdm:4096","85.3 ms blocks");
-    }
+    acoustic_tracking.select(F::fast_profile,"acoustic");
+    acoustic_tracking.select(F::fast_sim_baseband_oscillator,"off");
+    acoustic_tracking.select(F::fast_sim_spread,"hf-midlatitude-moderate");
+    const auto check_ofdm=[&](std::string_view fft_id,std::string_view detail) {
+        const auto& rates=acoustic_tracking.field(F::fast_symbol_rate);
+        check(acoustic_tracking.field(F::fast_expected_snr).selected=="25"&&
+              acoustic_tracking.field(F::fast_constellation).selected=="4"&&rates.selected=="auto"&&
+              std::ranges::any_of(rates.options,[&](const auto& rate) {return rate.id==fft_id&&rate.enabled;})&&
+              acoustic_tracking.field(F::fast_detail).text.find(detail)!=std::string::npos,
+            "Acoustic spread did not display its adaptive OFDM timing at the selected Expected SNR");
+    };
+    check_ofdm("ofdm:4096","85.3 ms blocks");
+    acoustic_tracking.edit(F::fast_sim_margin,"2");
+    check_ofdm("ofdm:2048","42.7 ms blocks");
+    acoustic_tracking.edit(F::fast_sim_margin,"1");
+    check_ofdm("ofdm:4096","85.3 ms blocks");
+    acoustic_tracking.select(F::fast_ofdm,"disabled");
+    const auto& rates=acoustic_tracking.field(F::fast_symbol_rate).options;
+    check(acoustic_tracking.field(F::fast_expected_snr).selected=="25"&&
+          acoustic_tracking.field(F::fast_constellation).selected=="16"&&
+          std::ranges::any_of(rates,[](const auto& rate) {
+              return rate.id=="auto"&&rate.label.find("250 symbols/s")!=std::string::npos;
+          }),"Force Disable did not select 250-symbol/s tracked 16-QAM for the declared acoustic spread");
+    acoustic_tracking.select(F::fast_ofdm,"auto");
+    check_ofdm("ofdm:4096","85.3 ms blocks");
     acoustic_tracking.close();
 
-    // SNR remains editable even if the currently selected numeric target or
-    // spread cannot produce a supported waveform. Those drafts remain blocked
-    // until a compatible pair is selected.
-    fast_ui::Controller spread_snr([] {return false;});
-    spread_snr.edit(F::fast_text,"sample");
-    spread_snr.select(F::fast_expected_snr,"-6");
-    spread_snr.select(F::fast_sim_spread,"hf-midlatitude-moderate");
-    const auto available_snr=[&](std::string_view id) {
-        return std::ranges::any_of(spread_snr.field(F::fast_expected_snr).options,[&](const auto& option) {
-            return option.id==id&&option.enabled;
-        });
-    };
-    check(spread_snr.field(F::fast_expected_snr).enabled&&available_snr("-3")&&available_snr("20")&&
-          !spread_snr.enabled(ui::Command::fast_transmit),
-          "A spread declaration disabled editing the retained unsupported Expected SNR");
-    spread_snr.select(F::fast_expected_snr,"-3");
-    check(spread_snr.field(F::fast_expected_snr).selected=="-3"&&!spread_snr.enabled(ui::Command::fast_transmit),
-          "An unsupported SNR draft silently admitted a transmission");
-    spread_snr.select(F::fast_expected_snr,"20");
-    check(spread_snr.field(F::fast_expected_snr).selected=="20"&&spread_snr.enabled(ui::Command::fast_transmit),
-          "Selecting a supported SNR did not recover from an unsupported spread draft");
-    spread_snr.select(F::fast_sim_spread,"hf-worst");
-    check(available_snr("20")&&available_snr("10")&&!spread_snr.enabled(ui::Command::fast_transmit),
-          "A spread outside the receiver geometry made Expected SNR uneditable");
-    spread_snr.select(F::fast_expected_snr,"10");
-    check(spread_snr.field(F::fast_expected_snr).selected=="10"&&!spread_snr.enabled(ui::Command::fast_transmit),
-          "An unsupported spread accepted a new SNR draft as a runnable configuration");
-    spread_snr.select(F::fast_sim_spread,"hf-midlatitude-moderate");
-    check(spread_snr.field(F::fast_expected_snr).selected=="10"&&spread_snr.enabled(ui::Command::fast_transmit),
-          "Repairing spread did not recover the last selected Expected SNR");
-    spread_snr.close();
-
     fast_ui::Controller short_incompatible([] {return false;});
-    short_incompatible.select(F::fast_expected_snr,"-6");
     short_incompatible.select(F::fast_sim_spread,"aurora-worst");
     short_incompatible.select(F::fast_constellation,expected.front().first);
     check(short_incompatible.field(F::fast_constellation).selected!=expected.front().first&&
-          short_incompatible.field(F::fast_expected_snr).selected=="-6",
-          "An incompatible Short-acoustic FSK choice cleared Expected SNR before validating the waveform");
+          short_incompatible.field(F::fast_expected_snr).selected=="22",
+          "An incompatible Short-acoustic FSK choice changed the channel's Expected SNR");
     short_incompatible.close();
 
     fast_ui::Controller short_simulation([] {return false;});
-    short_simulation.select(F::fast_expected_snr,"-6");
     short_simulation.select(F::fast_simulation,"simulation");
     short_simulation.edit(F::fast_sim_path_loss,"200");
     short_simulation.select(F::fast_constellation,expected.front().first);
     short_simulation.edit(F::fast_text,"short");
     check(short_simulation.field(F::fast_constellation).selected==expected.front().first&&
-          short_simulation.field(F::fast_expected_snr).selected=="manual"&&
+          short_simulation.field(F::fast_expected_snr).selected=="22"&&
           short_simulation.field(F::fast_status).text.find("C/N0 floor")!=std::string::npos&&
           !short_simulation.enabled(ui::Command::fast_transmit),
-          "Short-acoustic Manual SNR cleared the synthetic link-budget bound");
+          "The Short-acoustic FSK override bypassed the synthetic link-budget bound");
     short_simulation.close();
 
     fast_ui::Controller short_manual([] {return false;});
-    short_manual.select(F::fast_expected_snr,"manual");
     short_manual.select(F::fast_constellation,"4-31.25spacing_31.25rate-FSK");
     check(short_manual.field(F::fast_constellation).selected=="4-31.25spacing_31.25rate-FSK"&&
-          short_manual.field(F::fast_expected_snr).selected=="manual",
-        "Explicit Manual did not permit short-acoustic FSK with unknown SNR");
+          short_manual.field(F::fast_expected_snr).selected=="22",
+        "Short-acoustic FSK did not retain its Expected SNR");
     const auto short_tone_available=[&](std::string_view mode) {
         return std::ranges::any_of(short_manual.field(F::fast_constellation).options,[&](const auto& option) {
             return option.id==mode&&option.enabled;
@@ -1194,6 +1107,25 @@ void snr_and_symbol_rate_controls() {
         check(c.kind==ui::Kind::choice&&c.persistent==(field==F::fast_expected_snr)&&c.scope==ui::ScreenScope::fast&&c.help[0],
             "SNR/rate dropdown is missing from the shared Fast screen or lacks help");
     }
+    struct DefaultSnr {std::string_view channel;std::string_view id;std::string_view reference;};
+    constexpr std::array snr_defaults{
+        DefaultSnr{"wire","36","18.0"},DefaultSnr{"ssb","20","2.4"},DefaultSnr{"fm","20","2.4"},
+        DefaultSnr{"acoustic","25","17.5"},DefaultSnr{"acoustic-short","22","17.5"}
+    };
+    for(const auto& preset:snr_defaults) {
+        controller.select(F::fast_profile,std::string(preset.channel));
+        check_auto_snr(controller.field(F::fast_expected_snr),preset.id,preset.reference);
+        const auto detail=controller.field(F::fast_detail).text;
+        check(detail.find("Auto preset · "+std::string(preset.id)+" dB SNR (assumed)")!=std::string::npos&&
+            controller.field(F::fast_symbol_rate).selected=="auto",
+            "Channel change left waveform settings from a previous Expected SNR");
+        for(const auto id:{"13","manual"}) {
+            controller.select(F::fast_expected_snr,id);
+            check_auto_snr(controller.field(F::fast_expected_snr),preset.id,preset.reference);
+            check(controller.field(F::fast_detail).text==detail,
+                "A removed Expected SNR choice changed the resolved modem settings");
+        }
+    }
     controller.select(F::fast_profile,"acoustic");
     check(controller.field(F::fast_expected_snr).selected=="25"&&
         controller.field(F::fast_symbol_rate).selected=="auto"&&controller.field(F::fast_mono).selected=="left"&&
@@ -1233,61 +1165,29 @@ void snr_and_symbol_rate_controls() {
         controller.field(F::fast_constellation).selected=="4",
         "A declared stationary room echo did not retain Expected SNR and select long bulk OFDM timing");
     controller.select(F::fast_sim_spread,"none");
-    const auto& choices=controller.field(F::fast_expected_snr).options;
-    for(const auto id:{"13","10","6","3"})
-        check(std::any_of(choices.begin(),choices.end(),[&](const auto& option){return option.id==id;}),
-            "Acoustic expected-SNR dropdown omitted a supported operating target");
-    const auto has_snr=[&](const char* id) {
-        return std::any_of(choices.begin(),choices.end(),[&](const auto& option){return option.id==id;});
-    };
-    check(!has_snr("-20")&&!has_snr("-27"),
-        "Acoustic expected-SNR choices still expose levels below current signal and information-rate admission");
-    const auto check_narrow_preset=[&](const char* snr,const char* depth) {
-        controller.select(F::fast_expected_snr,snr);
-        const auto expected=fast::resolve_snr_preset(fast::Channel::acoustic,std::stod(snr)).profile;
-        check(expected.acoustic_ofdm&&std::to_string(expected.interleave_depth)==depth,
-            "Narrow acoustic preset lost its shorter refresh-cycle depth");
-        const auto& selected_depth=controller.field(F::fast_depth);
-        check(selected_depth.selected==depth&&std::any_of(selected_depth.options.begin(),selected_depth.options.end(),
-            [&](const auto& option){return option.id==selected_depth.selected&&option.enabled;}),
-            "Automatic acoustic depth has no selectable dropdown entry");
-        check(controller.field(F::fast_expected_snr).selected==snr&&
-            controller.field(F::fast_symbol_rate).selected=="auto"&&
-            controller.field(F::fast_constellation).selected==std::to_string(expected.constellation)&&
-            controller.field(F::fast_coding).selected=="three-quarters"&&
-            expected.code_rate==fast::CodeRate::three_quarters,
-            "Narrow acoustic preset did not apply matching QAM, LDPC and automatic timing");
-        const auto& rate=controller.field(F::fast_symbol_rate);
-        check(std::any_of(rate.options.begin(),rate.options.end(),[&](const auto& option){
-            return option.id==fast::symbol_rate_option_id(expected);
-        }),"Automatic acoustic timing has no matching explicit rate option");
-        std::ostringstream band;
-        band<<std::fixed<<std::setprecision(0)<<fast::occupied_lower_hz(expected)<<"–"<<fast::occupied_upper_hz(expected)<<" Hz";
-        check(controller.field(F::fast_detail).text.find(band.str())!=std::string::npos,
-            "Narrow acoustic selection retained a different profile passband");
-    };
-    check_narrow_preset("3","1");
-    if(has_snr("0"))check_narrow_preset("0","1");
-    controller.select(F::fast_expected_snr,"10");
-    const auto p=fast::resolve_snr_preset(fast::Channel::acoustic,10).profile;
-    check(controller.field(F::fast_expected_snr).selected=="10"&&
-        controller.field(F::fast_symbol_rate).selected=="auto"&&
-        controller.field(F::fast_constellation).selected==std::to_string(p.constellation),
-        "Expected-SNR selection did not apply the resolved modem settings");
+    const auto default_acoustic=fast::resolve_snr_preset(fast::Channel::acoustic,25).profile;
+    const auto& selected_depth=controller.field(F::fast_depth);
+    check(selected_depth.selected==std::to_string(default_acoustic.interleave_depth)&&
+        std::ranges::any_of(selected_depth.options,[&](const auto& option) {
+            return option.id==selected_depth.selected&&option.enabled;
+        }),"Automatic acoustic depth has no matching selectable dropdown entry");
     const auto detail=controller.field(F::fast_detail).text;
     check(detail.find("reference bandwidth")!=std::string::npos&&
-        detail.find("Auto preset · 10 dB SNR (assumed)")!=std::string::npos&&
-        detail.find("Auto uses the entered SNR")!=std::string::npos&&
+        detail.find("Auto preset · 25 dB SNR (assumed)")!=std::string::npos&&
         detail.find("not measured throughput or receiver qualification")!=std::string::npos,
         "Automatic preset was presented as measured or negotiated SNR");
-    const auto options=fast::symbol_rate_options(p);
-    const auto current=fast::symbol_rate_option_id(p);
+    const auto options=fast::symbol_rate_options(default_acoustic);
+    const auto current=fast::symbol_rate_option_id(default_acoustic);
+    check(std::ranges::any_of(controller.field(F::fast_symbol_rate).options,[&](const auto& option) {
+        return option.id==current&&option.enabled;
+    }),"Automatic acoustic timing has no matching explicit rate option");
     const auto rate=std::find_if(options.begin(),options.end(),[&](const auto& option){return option.id!="auto"&&option.id!=current;});
     check(rate!=options.end(),"Acoustic symbol-rate dropdown has no alternate timing");
     controller.select(F::fast_symbol_rate,rate->id);
     check(controller.field(F::fast_symbol_rate).selected==rate->id&&
-        controller.field(F::fast_expected_snr).selected=="manual",
-        "Explicit symbol timing retained a misleading automatic SNR selection");
+        controller.field(F::fast_expected_snr).selected=="25"&&
+        controller.field(F::fast_detail).text.find("Manual waveform")!=std::string::npos,
+        "Explicit acoustic timing lost the channel SNR or the manual waveform status");
     controller.select(F::fast_constellation,"64");controller.toggle(F::fast_mono,false);
     controller.select(F::fast_volume,"60");
     check(controller.field(F::fast_symbol_rate).selected==rate->id,
@@ -1297,82 +1197,42 @@ void snr_and_symbol_rate_controls() {
         controller.field(F::fast_symbol_rate).selected=="auto"&&controller.field(F::fast_mono).selected=="left"&&
         controller.field(F::fast_volume).selected=="100",
         "Acoustic overrides leaked into the cable profile");
-    controller.select(F::fast_expected_snr,"40");
     controller.select(F::fast_profile,"acoustic");
-    const auto default_acoustic=fast::resolve_snr_preset(fast::Channel::acoustic,25).profile;
     check(controller.field(F::fast_expected_snr).selected=="25"&&
         controller.field(F::fast_symbol_rate).selected=="auto"&&
         controller.field(F::fast_constellation).selected==std::to_string(default_acoustic.constellation)&&
         controller.field(F::fast_mono).selected=="stereo"&&
         controller.field(F::fast_volume).selected=="60",
         "Changing channel did not reset the SNR/profile preset while preserving output routing");
-    controller.select(F::fast_expected_snr,"26");
-    check(controller.field(F::fast_expected_snr).selected=="26"&&
-          controller.field(F::fast_constellation).selected=="4"&&
-          controller.field(F::fast_coding).selected=="two-thirds",
-        "A small SNR increase dropped the room preset's echo-resilient coding");
-    controller.select(F::fast_expected_snr,"13");
     controller.select(F::fast_fec,"sparse");
-    check(controller.field(F::fast_expected_snr).selected=="13",
-        "The fixed Reed–Solomon display control changed the numeric SNR selection");
+    check_auto_snr(controller.field(F::fast_expected_snr),"25","17.5");
     controller.select(F::fast_constellation,"64");
     controller.select(F::fast_symbol_rate,"auto");
     check(controller.field(F::fast_constellation).selected=="64"&&
-        controller.field(F::fast_expected_snr).selected=="manual"&&
+        controller.field(F::fast_expected_snr).selected=="25"&&
         controller.field(F::fast_symbol_rate).selected=="auto"&&
-        controller.field(F::fast_detail).text.find("retained 13 dB expected SNR")!=std::string::npos&&
-        controller.field(F::fast_diagnostics).text.find("retained 13 dB SNR")!=std::string::npos,
+        controller.field(F::fast_detail).text.find("Manual waveform")!=std::string::npos&&
+        controller.field(F::fast_detail).text.find("25 dB expected SNR")!=std::string::npos,
         "Automatic timing discarded independent manual constellation settings");
-    auto excessive_manual=fast::resolve_snr_preset(fast::Channel::acoustic,13).profile;
+    auto excessive_manual=default_acoustic;
     excessive_manual.constellation=4194304;
     excessive_manual=fast::apply_symbol_rate_option(excessive_manual,"auto");
     bool excessive_rejected=false;
-    try {fast::validate_fast_expected_snr(excessive_manual,13);}catch(const Error&) {excessive_rejected=true;}
+    try {fast::validate_fast_expected_snr(excessive_manual,25);}catch(const Error&) {excessive_rejected=true;}
     const auto excessive_option=std::any_of(controller.field(F::fast_constellation).options.begin(),
         controller.field(F::fast_constellation).options.end(),[](const auto& option){return option.id=="4194304";});
     check(excessive_rejected&&excessive_option,
         "The retained-SNR override fixture is not a supported GUI choice rejected by the common bound");
     controller.select(F::fast_constellation,"4194304");
     check(controller.field(F::fast_constellation).selected=="64"&&
-          controller.field(F::fast_status).text.find("Gaussian AWGN capacity bound")!=std::string::npos,
-        "A second manual modulation override bypassed the retained numeric SNR bound");
-    const auto has_minus_ten=std::any_of(controller.field(F::fast_expected_snr).options.begin(),
-        controller.field(F::fast_expected_snr).options.end(),[](const auto& option){return option.id=="-10";});
-    if(has_minus_ten) {
-        controller.select(F::fast_expected_snr,"-10");
-        const auto narrow=fast::resolve_snr_preset(fast::Channel::acoustic,-10).profile;
-        check(controller.field(F::fast_expected_snr).selected=="-10"&&
-            controller.field(F::fast_constellation).selected==std::to_string(narrow.constellation)&&
-            controller.field(F::fast_symbol_rate).selected=="auto",
-            "Lower-SNR preset did not apply its resolved waveform and clear manual rate override");
-        check(!narrow.acoustic_ofdm&&controller.field(F::fast_detail).text.find("symbols/s")!=std::string::npos,
-            "Narrow single-carrier preset retained an inactive OFDM timing label");
-    } else {
-        controller.select(F::fast_expected_snr,"3");
-        controller.select(F::fast_expected_snr,"-10");
-        check(controller.field(F::fast_expected_snr).selected=="3",
-            "Fast GUI accepted a preset omitted by the SNR and receiver admission checks");
-    }
-    // Manual clears the SNR assumption, but it must preserve the exact
-    // waveform selected by the last accepted numeric preset (−10 dB when
-    // admitted, otherwise the 3 dB preset).
-    const auto narrowed_snr=std::stod(controller.field(F::fast_expected_snr).selected);
-    const auto narrow=fast::resolve_snr_preset(fast::Channel::acoustic,narrowed_snr).profile;
-    controller.select(F::fast_expected_snr,"manual");
-    const auto bandwidth=fast::occupied_bandwidth_hz(narrow);
-    const auto example_snr=fast::default_expected_snr(narrow.channel);
-    const auto reference=fast::expected_snr_reference_band(narrow.channel).bandwidth_hz();
-    const auto in_band_snr=std::pow(10.,example_snr/10.)*reference/bandwidth;
-    const auto example=fast_ui::expected_modem_rate_label(bandwidth*std::log2(1+in_band_snr));
-    check(controller.field(F::fast_symbol_rate).selected==fast::symbol_rate_option_id(narrow)&&
-          controller.field(F::fast_detail).text.find("no expected-SNR target")!=std::string::npos&&
-          controller.field(F::fast_diagnostics).text.find("Shannon–Hartley "+example+" · 25 dB profile example")!=std::string::npos,
-        "Manual narrow waveform lost its operating timing or the stated occupied-band capacity example");
-    controller.select(F::fast_symbol_rate,"auto");
-    const auto narrow_auto=fast::apply_symbol_rate_option(narrow,"auto");
-    check(std::any_of(controller.field(F::fast_symbol_rate).options.begin(),controller.field(F::fast_symbol_rate).options.end(),
-        [&](const auto& option){return option.id==fast::symbol_rate_option_id(narrow_auto);}),
-        "Manual narrow SC Auto timing has no matching explicit dropdown option");
+          !controller.field(F::fast_status).text.empty(),
+        "A second manual modulation override bypassed the channel's Expected SNR bound");
+    controller.select(F::fast_expected_snr,"25");
+    check_auto_snr(controller.field(F::fast_expected_snr),"25","17.5");
+    check(controller.field(F::fast_constellation).selected==std::to_string(default_acoustic.constellation)&&
+        controller.field(F::fast_symbol_rate).selected=="auto"&&
+        controller.field(F::fast_detail).text.find("Auto preset · 25 dB SNR (assumed)")!=std::string::npos,
+        "Selecting the channel's Auto SNR did not restore automatic waveform settings");
     controller.select(F::fast_profile,"acoustic-short");
     const auto short_acoustic=fast::resolve_snr_preset(fast::Channel::acoustic_short,22).profile;
     check(controller.field(F::fast_profile).selected=="acoustic-short"&&
@@ -1391,23 +1251,11 @@ void snr_and_symbol_rate_controls() {
     controller.select(F::fast_coding,"nine-tenths");
     check(controller.field(F::fast_coding).selected==short_coding,
         "Unsupported normal-frame LDPC rate was accepted for short-transfer acoustic");
-    controller.select(F::fast_expected_snr,"-6");
-    const auto short_fsk_modes=fast::fsk_modes(fast::Channel::acoustic_short);
-    const auto& weak_modes=controller.field(F::fast_constellation);
+    controller.select(F::fast_coding,"two-thirds");
     check(controller.field(F::fast_coding).selected=="two-thirds"&&
-        controller.field(F::fast_coding).options.size()==3&&
-        controller.field(F::fast_coding).options[0].label=="LDPC 1/2"&&
-        controller.field(F::fast_depth).options.size()==16&&
-        qam_catalog_count(weak_modes)==1&&fsk_catalog_count(weak_modes)==short_fsk_modes.size()&&
-        std::ranges::any_of(weak_modes.options,[&](const auto& option) {
-            return option.id==short_fsk_modes.back().id&&!option.enabled;
-        }),
-        "Weak short profile did not expose its small LDPC coding geometry");
-    controller.select(F::fast_coding,"half");
-    check(controller.field(F::fast_coding).selected=="half"&&
-        controller.field(F::fast_expected_snr).selected=="manual",
-        "Weak short profile rejected the supported stronger LDPC selection");
-    controller.select(F::fast_mono,"right");controller.select(F::fast_expected_snr,"0");
+        controller.field(F::fast_expected_snr).selected=="22",
+        "Short profile rejected the supported LDPC selection or changed Expected SNR");
+    controller.select(F::fast_mono,"right");
     controller.select(F::fast_profile,"acoustic");
     check(controller.field(F::fast_expected_snr).selected=="25"&&
         controller.field(F::fast_depth).selected==std::to_string(default_acoustic.interleave_depth)&&
@@ -1487,7 +1335,8 @@ void presentation_and_retention() {
           "Fast Modem details omitted the editable OFDM policy");
     app.select(control(F::fast_constellation),"4-31.25spacing_31.25rate-FSK");
     check(app.field(F::fast_constellation).selected=="4-31.25spacing_31.25rate-FSK"&&
-          app.field(F::fast_expected_snr).selected=="manual",
+          app.field(F::fast_expected_snr).selected=="22"&&
+          app.field(F::fast_detail).text.find("Manual waveform")!=std::string::npos,
           "The visible Short-acoustic Modem details selector rejected its direct FSK choice");
     app.select(control(F::fast_ofdm),"disabled");
     check(app.field(F::fast_ofdm).selected=="disabled"&&
@@ -1581,25 +1430,10 @@ void presentation_and_retention() {
     app.select(F::fast_sim_selective,"off");
     check(app.field(F::fast_constellation).selected=="4"&&app.field(F::fast_detail).text.find("LDPC frame: 16200 bits")!=std::string::npos,
           "Explicit clean SSB configuration did not expose its short QPSK frame geometry");
-    check(app.field(F::fast_expected_snr).selected=="20",
-          "SSB relabeling changed the nominal expected-SNR choice");
-    check(std::any_of(app.field(F::fast_expected_snr).options.begin(),app.field(F::fast_expected_snr).options.end(),
-        [](const auto& option){return option.id=="20"&&option.label=="Preset · 20 dB SNR · ref 2.4 kHz";})&&
-          std::any_of(app.field(F::fast_expected_snr).options.begin(),app.field(F::fast_expected_snr).options.end(),
-        [](const auto& option){return option.id=="10"&&option.label=="Preset · 10 dB SNR · ref 2.4 kHz";}),
-          "SSB SNR options did not present the preset labels");
-    for(const auto id:{"23","26","30","33","36","40"}) {
-        const auto& options=app.field(F::fast_expected_snr).options;
-        check(std::any_of(options.begin(),options.end(),[&](const auto& option){
-            return option.id==id&&option.enabled&&option.label=="Preset · "+std::string(id)+" dB SNR · ref 2.4 kHz";
-        }),"SSB omitted an extended 3/6/10 dB Expected SNR menu choice");
-    }
+    check_auto_snr(app.field(F::fast_expected_snr),"20","2.4");
     app.select(F::fast_expected_snr,"40");
-    check(app.field(F::fast_expected_snr).selected=="40"&&
-          app.field(F::fast_detail).text.find("40 dB SNR (assumed)")!=std::string::npos,
-          "SSB's new highest Expected SNR choice did not apply through the shared GUI");
-    app.select(F::fast_expected_snr,"10");
-    check(app.field(F::fast_detail).text.find("Auto preset · 10 dB SNR (assumed)")!=std::string::npos&&
+    check_auto_snr(app.field(F::fast_expected_snr),"20","2.4");
+    check(app.field(F::fast_detail).text.find("Auto preset · 20 dB SNR (assumed)")!=std::string::npos&&
           app.field(F::fast_detail).text.find("Pre-data training")!=std::string::npos&&
           app.field(F::fast_detail).text.find("not measured throughput or receiver qualification")!=std::string::npos,
           "SSB expected SNR did not distinguish its preset from estimated rate and receiver qualification");
@@ -1609,10 +1443,9 @@ void presentation_and_retention() {
     check(std::any_of(app.field(F::fast_coding).options.begin(),app.field(F::fast_coding).options.end(),
         [](const auto& option){return option.id=="eight-ninths";}),
         "Short SSB hid standard-frame rates needed for manual normalization");
-    app.select(F::fast_expected_snr,"manual");
-    app.select(F::fast_constellation,"4096");app.select(F::fast_coding,"eight-ninths");app.select(F::fast_depth,"8");
+    app.select(F::fast_constellation,"64");app.select(F::fast_coding,"eight-ninths");app.select(F::fast_depth,"8");
     check(app.field(F::fast_detail).text.find("LDPC frame: 64800 bits")!=std::string::npos&&
-          app.field(F::fast_constellation).selected=="4096"&&app.field(F::fast_coding).selected=="eight-ninths"&&
+          app.field(F::fast_constellation).selected=="64"&&app.field(F::fast_coding).selected=="eight-ninths"&&
           app.field(F::fast_depth).selected=="8",
           "Manual SSB high-rate choices did not normalize transactionally to the standard frame");
     app.select(F::fast_profile,"wire");
@@ -1674,7 +1507,7 @@ void presentation_and_retention() {
           "Returning to regular mode changed its selected page or exact draft");
     const auto retained_snr=app.field(F::fast_expected_snr).selected,retained_rate=app.field(F::fast_symbol_rate).selected;
     app.edit(control(F::fast_file),"/tmp/stale.bin");app.select(control(F::fast_profile),"wire");app.activate(action(C::fast_choose_file));
-    app.select(F::fast_expected_snr,"10");app.select(F::fast_symbol_rate,"auto");
+    app.select(F::fast_expected_snr,"20");app.select(F::fast_symbol_rate,"auto");
     check(app.field(F::fast_file).text=="/tmp/independent-source.bin"&&app.field(F::fast_profile).selected=="ssb"&&app.take_services().empty(),
           "Hidden fast callbacks changed state or opened native services");
     check(app.field(F::fast_expected_snr).selected==retained_snr&&app.field(F::fast_symbol_rate).selected==retained_rate,
@@ -1694,19 +1527,15 @@ void presentation_and_retention() {
     check(app.field(F::fast_constellation).selected==std::to_string(acoustic.constellation)&&app.field(F::fast_depth).selected==std::to_string(acoustic.interleave_depth)&&
         app.field(F::fast_coding).selected=="two-thirds"&&app.field(F::fast_fec).selected=="sparse",
         "Acoustic room preset defaults were not applied to GUI");
-    // Keep the admitted 16 dB scenario for checking independent manual
-    // modulation and stereo routing edits.
-    app.select(F::fast_expected_snr,"16");
-    check(app.field(F::fast_expected_snr).selected=="16",
-        "The acoustic 16 dB preset needed for manual 64-QAM was not admitted");
     app.select(F::fast_constellation,"64");app.toggle(F::fast_mono,false);
     check(app.field(F::fast_constellation).selected=="64"&&!app.field(F::fast_mono).checked,
         "Admitted acoustic 64-QAM and both-speaker output were not independently selectable");
     app.select(F::fast_profile,"acoustic");
     check(app.field(F::fast_constellation).selected=="64"&&!app.field(F::fast_mono).checked,
         "Reselecting acoustic discarded its retained modulation and output settings");
-    app.select(F::fast_expected_snr,"13");app.toggle(F::fast_mono,true);
-    check(app.field(F::fast_constellation).selected=="16"&&app.field(F::fast_coding).selected=="three-quarters",
+    app.select(F::fast_expected_snr,"25");app.toggle(F::fast_mono,true);
+    check(app.field(F::fast_constellation).selected==std::to_string(acoustic.constellation)&&
+          app.field(F::fast_coding).selected=="two-thirds",
         "Automatic acoustic SNR selection did not restore its modulation and coding defaults");
     app.select(F::fast_coding,"half");
     check(app.field(F::fast_coding).selected=="half","Acoustic LDPC1/2 option missing");
@@ -1726,16 +1555,16 @@ void presentation_and_retention() {
         "Unqualified cable single-carrier Auto choice was not disabled");
     app.select(F::fast_ofdm,"disabled");
     check(app.field(F::fast_ofdm).selected=="auto","Disabled cable policy was accepted");
-    app.select(F::fast_expected_snr,"manual");app.select(F::fast_ofdm,"disabled");
-    check(app.field(F::fast_expected_snr).selected=="manual"&&
+    app.select(F::fast_constellation,"64");app.select(F::fast_ofdm,"disabled");
+    check(app.field(F::fast_expected_snr).selected=="36"&&
+          app.field(F::fast_detail).text.find("Manual waveform")!=std::string::npos&&
           app.field(F::fast_detail).text.find("Single carrier")!=std::string::npos,
-        "Cable Manual SNR could not restore manual single-carrier geometry");
+        "Cable manual waveform could not restore single-carrier geometry at the channel's SNR");
     app.select(F::fast_ofdm,"auto");app.select(F::fast_expected_snr,"36");
     check(app.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos,
         "Cable OFDM Auto did not restore the preset");
-    app.select(F::fast_expected_snr,"manual");
-    app.select(F::fast_constellation,"16384");app.select(F::fast_coding,"nine-tenths");app.select(F::fast_depth,"8");
-    check(app.field(F::fast_constellation).selected=="16384"&&app.field(F::fast_coding).selected=="nine-tenths"&&
+    app.select(F::fast_constellation,"1024");app.select(F::fast_coding,"nine-tenths");app.select(F::fast_depth,"8");
+    check(app.field(F::fast_constellation).selected=="1024"&&app.field(F::fast_coding).selected=="nine-tenths"&&
         app.field(F::fast_depth).selected=="8","Capacity QAM/LDPC choices ignored");
     app.select(F::fast_coding,"half");check(app.field(F::fast_coding).selected=="half","Capacity LDPC1/2 choice ignored");
     check(std::none_of(app.field(F::fast_constellation).options.begin(),app.field(F::fast_constellation).options.end(),
@@ -1755,14 +1584,11 @@ void presentation_and_retention() {
     check(app.field(F::fast_expected_snr).selected=="20"&&
           app.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos,
         "FM OFDM Auto did not restore the preset");
-    app.select(F::fast_expected_snr,"10");
-    check(std::any_of(app.field(F::fast_ofdm).options.begin(),app.field(F::fast_ofdm).options.end(),
-          [](const auto& option){return option.id=="disabled"&&!option.enabled;}),
-        "Failed FM single-carrier Auto choice was not disabled");
-    app.select(F::fast_expected_snr,"manual");app.select(F::fast_ofdm,"disabled");
-    check(app.field(F::fast_expected_snr).selected=="manual"&&
+    app.select(F::fast_constellation,"4");app.select(F::fast_ofdm,"disabled");
+    check(app.field(F::fast_expected_snr).selected=="20"&&
+          app.field(F::fast_detail).text.find("Manual waveform")!=std::string::npos&&
           app.field(F::fast_detail).text.find("Single carrier")!=std::string::npos,
-        "FM Manual SNR could not restore manual single-carrier geometry");
+        "FM manual waveform could not restore single-carrier geometry at the channel's SNR");
     app.select(F::fast_ofdm,"auto");app.select(F::fast_expected_snr,"20");
     app.select(F::fast_depth,"16");check(app.field(F::fast_depth).selected=="16","Fast radio LDPC depth choice ignored");
     check(std::none_of(app.field(F::fast_depth).options.begin(),app.field(F::fast_depth).options.end(),

@@ -957,8 +957,9 @@ void application_loopback() {
     }),"Short acoustic OFDM did not offer its alternate manual timing");
     app.select(F::fast_symbol_rate,manual_rate);
     check_monitor(app.field(F::fast_symbol_rate).selected==manual_rate&&
-          app.field(F::fast_expected_snr).selected=="manual"&&
-          app.field(F::fast_detail).text.find("retained "+valid_snr+" dB expected SNR")!=std::string::npos&&
+          app.field(F::fast_expected_snr).selected==valid_snr&&
+          app.field(F::fast_detail).text.find("Manual waveform ·")!=std::string::npos&&
+          app.field(F::fast_detail).text.find(valid_snr+" dB expected SNR")!=std::string::npos&&
           app.enabled(C::fast_transmit),
           "A valid manual-rate selection did not remain available",waveform_opens);
     app.select_page(ui::Page::console);

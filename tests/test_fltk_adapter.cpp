@@ -604,6 +604,7 @@ void fast_mode_visibility() {
         window->size(size.first,size.second);refresh();
         verify_audio(ui::Field::volume,ui::Field::exclusive);
         selector->picked(selector->menu());refresh();
+        app.application.select(ui::Field::fast_profile,"acoustic-short");refresh();
         require(app.application.field(ui::Field::fast_mode).selected=="fast"&&selector->visible_r()&&selector->active_r()&&choose->visible_r()&&text->visible_r()&&
             transmit->visible_r()&&brightness->visible_r()&&brightness->active_r()&&security->visible_r()&&
             app.application.field(ui::Field::fast_encryption).selected=="amateur_zeros"&&!regular->visible_r(),
@@ -724,7 +725,13 @@ void fast_mode_visibility() {
         app.application.toggle(ui::Field::developer_mode,false);refresh();verify_fast_page(ui::Page::console);
         app.application.toggle(ui::Field::developer_mode,true);app.application.select_page(ui::Page::fast_modem);refresh();
         require(symbol_rate->visible_r()&&!text->visible_r(),"Fast modem page did not separate details from message controls");
-        for(const auto* channel:{"wire","acoustic","ssb","fm","acoustic-short"}) {
+        struct SnrDefault { const char* channel; const char* id; const char* label; };
+        for(const auto& [channel, id, label]:{
+                SnrDefault{"wire","36","Auto: 36 dB SNR · ref 18.0 kHz"},
+                SnrDefault{"acoustic","25","Auto: 25 dB SNR · ref 17.5 kHz"},
+                SnrDefault{"ssb","20","Auto: 20 dB SNR · ref 2.4 kHz"},
+                SnrDefault{"fm","20","Auto: 20 dB SNR · ref 2.4 kHz"},
+                SnrDefault{"acoustic-short","22","Auto: 22 dB SNR · ref 17.5 kHz"}}) {
             app.application.select(ui::Field::fast_profile,channel);refresh();
             verify_ofdm();
             for(const auto item:{std::pair{profile,ui::Field::fast_profile},std::pair{expected_snr,ui::Field::fast_expected_snr},std::pair{symbol_rate,ui::Field::fast_symbol_rate}}) {
@@ -739,10 +746,14 @@ void fast_mode_visibility() {
                             ", available "+std::to_string(widget->w()-28)+" x "+std::to_string(widget->h()));
                 }
             }
-            const auto nominal=app.application.field(ui::Field::fast_expected_snr).options.at(1).id;
-            const auto low=app.application.field(ui::Field::fast_expected_snr).options.back().id;
-            for(const auto& target:{nominal,low,std::string(channel==std::string_view("acoustic-short")?"-6":"manual"),std::string("manual")}) {
-                app.application.select(ui::Field::fast_expected_snr,target);refresh();verify_ofdm();
+            const auto verify_snr=[&] {
+                const auto& state=app.application.field(ui::Field::fast_expected_snr);
+                require(state.options.size()==1&&state.options.front().id==id&&state.options.front().enabled&&
+                        state.options.front().label==label&&state.selected==id&&expected_snr->size()==2&&
+                        expected_snr->value()==0&&expected_snr->text(0)&&std::string_view(expected_snr->text(0))==label,
+                    "FLTK Expected SNR did not show the channel's single Auto choice");
+            };
+            const auto verify_details=[&] {
                 const auto& diagnostics=app.application.field(ui::Field::fast_diagnostics).text;
                 auto* diagnostic_label=find_label(*window,diagnostics,true);
                 require(diagnostic_label,"Fast modem rate and Shannon limit have no native label");
@@ -764,10 +775,19 @@ void fast_mode_visibility() {
                             std::to_string(width)+" x "+std::to_string(height)+", available "+
                             std::to_string(detail->w())+" x "+std::to_string(detail->h())+"; "+value);
                 }
+                app.application.select(ui::Field::fast_simulation,"live");
+                app.application.select(ui::Field::fast_source,"text");refresh();
+            };
+            verify_snr();verify_details();
+            if(std::string_view(channel)=="acoustic-short") {
+                app.application.select(ui::Field::fast_symbol_rate,"ofdm:8192");refresh();
+                require(app.application.field(ui::Field::fast_symbol_rate).selected=="ofdm:8192",
+                    "FLTK Short acoustic fixture did not select manual timing");
+                verify_snr();verify_details();verify_ofdm();
+                expected_snr->picked(expected_snr->menu());refresh();
+                require(app.application.field(ui::Field::fast_symbol_rate).selected=="auto",
+                    "Picking the sole FLTK Expected SNR choice did not restore Auto timing");
             }
-            app.application.select(ui::Field::fast_simulation,"live");
-            app.application.select(ui::Field::fast_source,"text");
-            app.application.select(ui::Field::fast_expected_snr,nominal);refresh();
         }
         app.application.select(ui::Field::fast_profile,"wire");
         app.application.toggle(ui::Field::developer_mode,false);refresh();
@@ -839,11 +859,14 @@ void fast_mode_visibility() {
         shift_oscillator->picked(shift_oscillator->menu()+std::distance(oscillator_options.begin(),gpsdo));refresh();
         const auto before_shift=app.application.field(ui::Field::fast_detail).text;
         shift->value("5800000000");shift->do_callback();refresh();
-        const auto after_shift=app.application.field(ui::Field::fast_detail).text;
         require(app.application.field(ui::Field::fast_sim_shift_hz).text=="5800000000"&&
-            after_shift.substr(0,after_shift.find('\n'))==before_shift.substr(0,before_shift.find('\n')),
-            "Native Shift frequency callback changed the audio waveform");
+            app.application.field(ui::Field::fast_expected_snr).selected=="36"&&
+            !app.application.enabled(ui::Command::fast_transmit),
+            "Native Shift frequency callback did not keep unsupported cable settings blocked at 36 dB");
         shift->value("0");shift->do_callback();refresh();
+        require(app.application.field(ui::Field::fast_detail).text==before_shift&&
+            app.application.enabled(ui::Command::fast_transmit),
+            "Clearing the native Shift did not restore the cable Auto waveform");
         find_button(*window,"Sim / live")->do_callback();refresh();
         simulation->picked(simulation->menu());refresh();
         find_button(*window,"Console")->do_callback();refresh();
@@ -2072,53 +2095,26 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         require(application.bitmap(waterfall).revision>=revision+3,"Live capture did not advance the waterfall");
         std::cout<<"monitor "<<stage<<" revisions="<<application.bitmap(waterfall).revision-revision<<'\n';
     };
-    const auto wire_scenario=scenario=="wire-clean"||scenario=="wire-hf-best"||
-        scenario=="wire-hf-best-shift";
-    const auto weak_acoustic_scenario=scenario=="acoustic-short-minus10"||
-        scenario=="acoustic-short-minus13";
-    const auto scenario_gain=(auto_acoustic_scenario||weak_acoustic_scenario)?std::string_view("100"):gain;
-    const auto shifted_scenario=scenario=="wire-hf-best-shift";
+    const bool wire_scenario=scenario=="wire-clean";
+    const auto scenario_gain=auto_acoustic_scenario?std::string_view("100"):gain;
     const std::string_view expected_profile=wire_scenario?"wire":"acoustic-short";
-    const std::string_view expected_snr=wire_scenario?"25":auto_acoustic_scenario?"22":
-        scenario=="acoustic-short-minus10"?"-10":
-        scenario=="acoustic-short-minus13"?"-13":"-6";
-    const std::string_view expected_baseband=wire_scenario&&!shifted_scenario?"off":"crystal";
-    const std::string_view expected_shift_oscillator=(shifted_scenario||auto_acoustic_scenario)?"ic-7100":"off";
-    const std::string_view expected_shift_hz=shifted_scenario?"30000000":"0";
-    const std::string_view expected_spread=wire_scenario?
-        (scenario=="wire-clean"?"none":"hf-best"):worst_acoustic_scenario?"acoustic-worst":"none";
+    const std::string_view expected_snr=wire_scenario?"36":"22";
+    const std::string_view expected_baseband=wire_scenario?"off":"crystal";
+    const std::string_view expected_shift_oscillator=auto_acoustic_scenario?"ic-7100":"off";
+    const std::string_view expected_spread=worst_acoustic_scenario?"acoustic-worst":"none";
     const std::string_view expected_selective="off";
-    require(scenario=="acoustic-short"||auto_acoustic_scenario||weak_acoustic_scenario||scenario=="wire-clean"||
-            scenario=="wire-hf-best"||scenario=="wire-hf-best-shift",
+    require(scenario=="acoustic-short"||auto_acoustic_scenario||wire_scenario,
             "Unknown physical Fast loopback scenario");
     require(gain=="10"||gain=="30"||gain=="50"||gain=="75"||gain=="100",
             "Physical Fast loopback gain must be 10, 30, 50, 75, or 100 percent");
-    application.select(F::fast_volume,std::string(scenario_gain));
     application.select(F::fast_simulation,"loopback");
-    if(wire_scenario) {
-        application.select(F::fast_profile,"wire");
-        application.select(F::fast_expected_snr,"25");
-        application.select(F::fast_sim_baseband_oscillator,"off");
-        application.select(F::fast_sim_shift_oscillator,"off");
-        application.edit(F::fast_sim_shift_hz,"0");
-        application.select(F::fast_sim_spread,"none");
-        application.select(F::fast_sim_selective,"off");
-        if(scenario=="wire-hf-best"||scenario=="wire-hf-best-shift")
-            application.select(F::fast_sim_spread,"hf-best");
-        if(scenario=="wire-hf-best-shift") {
-            application.select(F::fast_sim_baseband_oscillator,"crystal");
-            application.select(F::fast_sim_shift_oscillator,"ic-7100");
-            application.edit(F::fast_sim_shift_hz,"30000000");
-        }
-    } else {
-        application.select(F::fast_profile,"acoustic-short");
-        application.select(F::fast_expected_snr,std::string(expected_snr));
-        application.select(F::fast_sim_baseband_oscillator,"crystal");
-        application.select(F::fast_sim_shift_oscillator,std::string(expected_shift_oscillator));
-        application.edit(F::fast_sim_shift_hz,"0");
-        application.select(F::fast_sim_spread,std::string(expected_spread));
-        application.select(F::fast_sim_selective,"off");
-    }
+    application.select(F::fast_profile,std::string(expected_profile));
+    application.select(F::fast_volume,std::string(scenario_gain));
+    application.select(F::fast_sim_baseband_oscillator,std::string(expected_baseband));
+    application.select(F::fast_sim_shift_oscillator,std::string(expected_shift_oscillator));
+    application.edit(F::fast_sim_shift_hz,"0");
+    application.select(F::fast_sim_spread,std::string(expected_spread));
+    application.select(F::fast_sim_selective,"off");
     if(auto_acoustic_scenario) {
         application.toggle(F::developer_mode,true);
         application.select(F::fast_source,"text");
@@ -2159,14 +2155,12 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     require(std::string_view(selected_baseband)==expected_baseband,"Scenario baseband oscillator selection did not take effect");
     require(std::string_view(selected_shift)==expected_shift_oscillator,"Scenario shift oscillator selection did not take effect");
     require(std::string_view(selected_selective)==expected_selective,"Scenario selective-amplitude selection did not take effect");
-    require(selected_shift_hz==expected_shift_hz,"Scenario shift frequency selection did not take effect");
+    require(selected_shift_hz=="0","Scenario shift frequency selection did not take effect");
     if(worst_acoustic_scenario) {
         require(application.field(F::fast_constellation).selected=="4"&&
                 application.field(F::fast_detail).text.find(" · OFDM · 4-QAM · ")!=std::string::npos,
             "Acoustic worst Short loopback must use automatic 4-QAM OFDM");
-    } else if(expected_spread!="none")
-        require(application.field(F::fast_constellation).selected.ends_with("-FSK"),
-            "Nonzero spread loopback must resolve to an admitted FSK profile before transmission");
+    }
     std::cout<<"scenario="<<scenario<<" selected_gain="<<selected_volume<<"% profile="
              <<selected_profile<<" expected_snr="<<selected_snr<<" baseband="
              <<selected_baseband<<" shift_oscillator="<<selected_shift<<" spread="
@@ -2212,7 +2206,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         // The long-delay waveform takes about 48 seconds to play. Give the
         // receiver time to observe its 90-second upper fallback if the end
         // marker is faded.
-        },std::chrono::seconds(worst_acoustic_scenario?150:auto_acoustic_scenario?40:weak_acoustic_scenario?75:115),
+        },std::chrono::seconds(worst_acoustic_scenario?150:auto_acoustic_scenario?40:115),
             "Physical loopback did not deliver a Signals row");
         const auto row=application.field(F::fast_history).records.back();
         application.select_page(ui::Page::console);Fl::wait(.15);
@@ -2257,7 +2251,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         wait([&]{auto* label=find_label(*window,row.cells.front().text);return label&&label->visible_r();},
             std::chrono::seconds(3),"Verified Signals row was not rendered in the native browser");
     };
-    if(scenario=="wire-clean") {
+    if(wire_scenario) {
         application.select_page(ui::Page::console);
         wait([&]{return application.enabled(C::fast_transmit);},std::chrono::seconds(8),
             "Cancelled-restart check could not start from the Console");
@@ -2311,12 +2305,6 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         std::cout<<"Native Fast Short Auto loopback checks passed\n";
         return;
     }
-    if(weak_acoustic_scenario) {
-        application.close();wait([&]{return application.finished();},std::chrono::seconds(8),
-            "Native Fast did not release audio on close");
-        std::cout<<"Native Fast weak acoustic loopback check passed\n";
-        return;
-    }
     if(wire_scenario) {
         application.close();wait([&]{return application.finished();},std::chrono::seconds(8),
             "Native Fast did not release audio on close");
@@ -2352,21 +2340,20 @@ void fast_live_acoustic_peer() {
     auto& application=app.application;application.enable_service_completions(true);
     application.select(F::fast_mode,"fast");
     application.select(F::fast_profile,"acoustic-short");
-    application.select(F::fast_expected_snr,"-6");
     application.select(F::fast_simulation,"live");
     application.select(F::fast_sim_baseband_oscillator,"crystal");
     application.select(F::fast_sim_shift_oscillator,"ic-7100");
-    application.edit(F::fast_sim_shift_hz,"30000000");
+    application.edit(F::fast_sim_shift_hz,"0");
     application.select(F::fast_sim_spread,"none");
     application.select(F::fast_sim_selective,"off");
     application.select(F::fast_sim_margin,"1");
     application.select(F::fast_volume,"100");
     require(application.field(F::fast_profile).selected=="acoustic-short"&&
-            application.field(F::fast_expected_snr).selected=="-6"&&
+            application.field(F::fast_expected_snr).selected=="22"&&
             application.field(F::fast_simulation).selected=="live"&&
             application.field(F::fast_sim_baseband_oscillator).selected=="crystal"&&
             application.field(F::fast_sim_shift_oscillator).selected=="ic-7100"&&
-            application.field(F::fast_sim_shift_hz).text=="30000000"&&
+            application.field(F::fast_sim_shift_hz).text=="0"&&
             application.field(F::fast_sim_spread).selected=="none"&&
             application.field(F::fast_sim_selective).selected=="off"&&
             application.field(F::fast_sim_margin).text=="1"&&
@@ -2381,11 +2368,13 @@ void fast_live_acoustic_peer() {
     declarations.baseband_phase_rad_sqrt_s=baseband.phase_noise_degrees_per_sqrt_second*std::numbers::pi/180.;
     declarations.shift_ppm=shift.clock_error_ppm;
     declarations.shift_phase_rad_sqrt_s=shift.phase_noise_degrees_per_sqrt_second*std::numbers::pi/180.;
-    declarations.shift_hz=30000000;declarations.delay_ms=spread.delay_ms;
+    declarations.delay_ms=spread.delay_ms;
     declarations.doppler_hz=spread.doppler_hz;
     declarations.margin=1;
     fast::Settings peer_settings;
-    peer_settings.profile=fast::resolve_snr_preset(fast::Channel::acoustic_short,-6,
+    constexpr auto channel=fast::Channel::acoustic_short;
+    peer_settings.expected_snr_db=fast::default_expected_snr(channel);
+    peer_settings.profile=fast::resolve_snr_preset(channel,*peer_settings.expected_snr_db,
         fast::channel_assumptions(declarations)).profile;
     peer_settings.device=application.field(F::fast_device).selected;
     peer_settings.transmit_gain=1.;peer_settings.mono=true;

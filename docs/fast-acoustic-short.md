@@ -14,7 +14,7 @@ preset with
 `--profile acoustic-short --expected-snr 22`.
 [Physical Short loopback and interleaver controls](validation.md#fast-acoustic-18-khz-band).
 
-The clean −6 dB single-carrier choice uses 4-QAM, rate-2/3 QC LDPC,
+The standalone clean −6 dB single-carrier preset uses 4-QAM, rate-2/3 QC LDPC,
 interleave depth one and 918.030 baud. The first-source format puts the salt and the first source area
 in the same coding cycle. A 60-byte encoded source fits in one public-zero
 interval and requires two intervals with the current 32-byte private MAC or
@@ -27,8 +27,9 @@ Both acoustic profiles can use tracked single-carrier QPSK or 16-QAM
 at 250 symbols/s for bounded spread up to 0.5 Hz Doppler and 1 ms delay.
 Auto uses the coherent mode when its known signal-level floor, clock,
 and phase bounds hold. Its C/N₀ floors are 53.80 and 59.80 dB-Hz,
-equivalent to 11.37 and 17.37 dB in 17.5 kHz. The Expected SNR choices
-extend to +30 dB. [Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
+equivalent to 11.37 and 17.37 dB in 17.5 kHz. The GUI uses 22 dB for Short
+under both automatic and manual waveform selection.
+[Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 
 Spread outside the tracked QAM envelope can use 31.25-baud FSK subject
 to its own delay, Doppler and oscillator bounds. Short OFDM uses receive
@@ -40,11 +41,10 @@ The catalog contains `4-31.25spacing_31.25rate-FSK` and
 `2-62.5spacing_31.25rate-FSK`. Both use 31.25 symbols/s, giving 32 ms per
 symbol, with 31.25 Hz spacing for four tones and 62.5 Hz for two tones. The
 current FSK numeric engineering floor is 40.5 dB-Hz, equivalent to −1.930 dB
-in the 17.5 kHz short-acoustic reference band. The existing 0 dB Expected-SNR
-setting allows either FSK mode. At −6 dB, choosing a mode marked
-**Switch to Manual SNR** clears the numeric assumption. Known simulated
-and API levels still pass the engineering floor before source access. Both
-modes use at least 40 seconds of startup.
+in the 17.5 kHz short-acoustic reference band. A standalone 0 dB SNR input
+passes the signal-level screen for either mode. A known −6 dB input falls
+below it. Admission checks known simulated and API levels before source
+access. Both modes use at least 40 seconds of startup.
 Acoustic 2-FSK and 4-FSK use uninterrupted active training and DATA.
 Addressed timing words on either side of each group let the receiver estimate
 the response of earlier symbols and retain delayed evidence. A final timing
@@ -109,9 +109,9 @@ loopback.
 
 ## Airtime and throughput across SNR settings
 
-In the earlier format at the clean −6 dB choice, 4-QAM ran at 918.030 baud and an interval had
-1,024 DATA symbols. Even ignoring markers, pilots and filter support, three
-seconds of startup, those DATA symbols and six seconds of scored quiet take
+In the earlier format at the clean −6 dB test point, 4-QAM ran at 918.030
+baud and an interval had 1,024 DATA symbols. The three-second startup, those
+DATA symbols and six seconds of scored quiet alone take
 at least 10.115 seconds. Under the preceding format, a 48 kHz native seeded simulation decoded the
 exact authenticated `fox` message (56 encoded XZ bytes) and recorded physical
 completion at input tick 534,955, or 11.145 seconds. Its transmitted budget
@@ -119,14 +119,14 @@ was 12.037 seconds. The declared band was 17.5 kHz with no spread or oscillator
 impairment. Device and CPU service can add elapsed time. See the
 [validation record](validation.md#fast-bounded-startup-and-synchronization--30-november-2026).
 
-The −6 dB preset is a clean channel declaration: Doppler/delay spread and
-selective AM are None. This leaves the modem's clock assumptions, addressed
-training, timing references and acoustic equalization in place. Auto tries the bounded
+The standalone −6 dB example sets Doppler/delay spread and selective AM to
+None. The modem still uses clock assumptions, addressed training, timing
+references and acoustic equalization. Auto tries the bounded
 coherent spread mode before acoustic FSK and rejects conditions without
 an admitted waveform. The estimate uses the selected profile and actual
-compressed source size. Use the GUI estimate or
+compressed source size. Use
 `pump fast-info --profile acoustic-short --expected-snr -6 --estimate-bytes 60`
-for the current source/profile estimate.
+for a current estimate at that SNR.
 
 The legacy clean-channel short OFDM profile also observed the minimum using
 6–16 fixed public training blocks. Any nonzero declared or injected spread

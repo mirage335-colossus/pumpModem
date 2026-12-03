@@ -548,8 +548,7 @@ std::vector<double> expected_snr_options(Channel c,OfdmPolicy policy) {
             (void)resolve_snr_preset(c,expected,policy);
             values.push_back(expected);
         } catch(const Error&) {
-            // Menu values are operating choices only when their resolved
-            // waveform satisfies the same screens as transmit preflight.
+            // Keep only sample points that resolve to an admitted waveform.
         }
     }
     return values;
@@ -561,15 +560,12 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         c==Channel::ssb?default_expected_snr(c):maximum_expected_snr(c);
     const auto band=reference_bandwidth(c);
     const bool force_single_carrier=policy==OfdmPolicy::disabled;
-    SnrPreset result{profile(c),expected,band,
-        "Assumed SNR in the original channel bandwidth; local settings must match at both ends. "
-        "Narrowing assumes unchanged total received signal power and flat noise density. "
-        "All capacity presets use keystream-derived training and sync words."};
+    SnrPreset result{profile(c),expected,band,"Expected SNR uses the channel reference bandwidth."};
     if(c==Channel::fm&&expected==0.)
-        throw Error("No qualified complete-receiver Auto preset exists for FM at 0 dB; choose another SNR or Manual");
+        throw Error("No qualified complete-receiver Auto preset exists for FM at 0 dB");
     if((force_single_carrier||assumptions.shift_hz!=0.||!within_nominal_crystal_envelope(assumptions))&&
        ((c==Channel::wire&&expected==36.)||(c==Channel::fm&&expected==10.)))
-        throw Error("This single-carrier Auto preset is unsupported by complete-receiver tests; choose OFDM Auto or Manual SNR");
+        throw Error("This single-carrier Auto preset is unsupported by complete-receiver tests; use OFDM Auto or select a manual waveform");
     if(c==Channel::wire&&!force_single_carrier&&
        assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
         // The existing OFDM waveform completed matched cable-like trials

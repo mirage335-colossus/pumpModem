@@ -1,8 +1,8 @@
 # Fast expected-SNR and symbol-rate controls
 
-The **Expected SNR** dropdown is a local signal assumption used to select and
-admit a waveform; it is not a measurement or a promise of reception. Fast has
-capacity formats with coherent single-carrier QAM and OFDM receive paths. Classic
+The **Expected SNR** dropdown shows the selected channel's Auto assumption for
+waveform selection and admission. Fast has capacity formats with coherent
+single-carrier QAM and OFDM receive paths. Classic
 APSK/convolutional operation is retired. Fast bounds every nonzero declared or
 injected spread before waveform generation or source access. Tracked SSB and
 acoustic QAM and the FSK receivers have separate geometry screens. The FSK
@@ -41,16 +41,12 @@ time in [missing-terminal cases](fast-mode.md#integrity-physical-completion-and-
 
 No measurement, negotiation or setting change occurs during transmission.
 Configure both peers with matching resolved waveform settings and declarations.
-Manual rate, QAM, LDPC or depth changes make the SNR selector **Manual**.
-Switching channel profiles restores that channel's default assumption and
-waveform settings. Speakers/mic · short is the initial GUI channel; output
-routing selections remain retained.
-
-This **Manual** state after a waveform edit retains the last numeric Expected
-SNR as an admission bound; it stops selecting the waveform but does not clear
-the assumption. To remove that bound, explicitly select **Manual** in the
-Expected SNR dropdown. Once cleared, actual live C/N0 remains unknown unless
-independently measured.
+Developer edits to rate, constellation, LDPC or depth select a manual waveform
+subject to the channel's Expected SNR. Switching profiles applies the new
+channel's assumption and automatic waveform. Reselecting the **Auto** entry
+in the native desktop dropdown also restores automatic waveform selection.
+**Speakers / mic · short** is the initial GUI channel. The app remembers output
+routing for each channel.
 
 Expected SNR remains a transmitter/receiver configuration assumption, not a
 measurement of a live room or a feedback control. The GUI's separate measured
@@ -63,13 +59,16 @@ physical SNR value.
 
 ## Reference bandwidth
 
-| Channel | Default assumption | Available declaration range* | Original reference bandwidth |
-| --- | ---: | ---: | ---: |
-| Audio cable | 36 dB | 65 to 25 dB | 18,000 Hz |
-| Speakers/microphone | 25 dB | 30 to −27 dB | 17,500 Hz |
-| Speakers/mic · short | 22 dB | 30 to −27 dB | 17,500 Hz |
-| IC-7100 SSB | 20 dB | 40 to −20 dB | 2,400 Hz |
-| IC-7100 FM | 20 dB | 20 to −20 dB | 2,400 Hz |
+| Channel profile | Expected SNR | Reference bandwidth |
+| --- | ---: | ---: |
+| Audio cable · QAM / LDPC | 36 dB | 18.0 kHz |
+| IC-7100 SSB · 2.4 kHz | 20 dB | 2.4 kHz |
+| IC-7100 FM · voice band | 20 dB | 2.4 kHz |
+| Speakers / microphone | 25 dB | 17.5 kHz |
+| Speakers / mic · short | 22 dB | 17.5 kHz |
+
+The standalone Fast CLI and native probes accept explicit SNR values for
+reproducing the other operating points and measurements below.
 
 At the measured acoustic room settings, Auto uses 4-QAM OFDM and small
 half-rate LDPC blocks for short messages. Short Auto with no declared spread
@@ -146,9 +145,9 @@ at most 100 ppm clock error and 0.5°/√s phase diffusion after the declared
 margin. **Force Disable** retains eligible single-carrier choices; at 36 dB
 the tested rate-7/9 single-carrier choice did not complete the bounded quiet
 search, and the rate-9/10 choice failed all four DATA frames. Both are excluded
-from Auto. Manual SNR still permits a manual single-carrier
-waveform. No additional SNR allowance is added to the declared
-assumption for this route.
+from Auto. Developer waveform controls can configure a single-carrier
+waveform subject to the 36 dB assumption. The resolver uses the declared
+SNR directly.
 
 The earlier cyclic-prefix OFDM geometry estimated 59.41 kbit/s steady encoded
 payload. The former single-carrier 36 dB preset estimated 125.9 kbit/s and decoded
@@ -167,19 +166,20 @@ increase from noiseless training to noise only in the quiet tail withheld
 completion after 16 seconds; this is a changing-noise availability limitation.
 These modeled checks are not a physical-cable or general reliability claim.
 
-Clean IC-7100 FM Auto uses fixed OFDM geometries with the same oscillator and
-zero-spread / zero-RF-shift admission envelope. At 3 dB it uses 4-QAM, half
-rate and 300–1,300 Hz; at 6 dB, the upper edge becomes 1,800 Hz; at 10, 13
-and 16 dB it uses 300–2,700 Hz. At 20 dB, it uses the full 300–2,700 Hz
-band, 16-QAM and rate-8/9 LDPC. Each uses a 32,768-sample block,
+Clean IC-7100 FM Auto at 20 dB uses the 300–2,700 Hz band, 16-QAM and
+rate-8/9 LDPC. Lower standalone SNR points use 4-QAM, with a half-rate
+300–1,300 Hz choice at 3 dB, a 1,800 Hz upper edge at 6 dB and the full
+300–2,700 Hz band at 10, 13 and 16 dB. All share the oscillator and
+zero-spread / zero-RF-shift admission envelope with 32,768-sample blocks,
 4,096 samples of receiver equalizer memory and one 64,800-bit LDPC frame
 per cycle. The earlier cyclic-prefix geometry estimated steady payloads
 of 369, 731, 1,437 and 4,958 bit/s, respectively.
 These selections use the declared SNR without an additional SNR allowance.
 Force Disable and the lower single-carrier choices retain their own decoder,
-marker and capacity admission rules. The FM 10 dB
-single-carrier Auto choice is disabled because the tested waveform failed all
-four DATA frames; Manual SNR still permits manual single-carrier settings.
+marker and capacity admission rules. The resolver excludes the 10 dB FM
+single-carrier Auto point because the tested waveform failed all four DATA
+frames. Developer waveform controls can configure single-carrier settings
+under the GUI's 20 dB assumption.
 
 Previous-format native flat-noise tests at the declared SNR recovered authenticated sources
 and completed after physical quiet at 3, 6, 10 and 20 dB with the crystal
@@ -192,13 +192,9 @@ at 10 and 20 dB. These bounded simulations are not physical-radio or general
 reliability qualification; FM below 3 dB remains single-carrier.
 The clean FM 0 dB Auto point is unavailable: a tested single-carrier
 candidate decoded its data but did not complete after modeled quiet, and
-the tested OFDM candidate failed admission. This does not establish a
-universal 0 dB limit. Manual SNR remains available for research; declared
-spread is resolved independently against its own receiver bounds.
+the tested OFDM candidate failed admission. The result is specific to the
+tested waveforms and channel declarations.
 
-Menus include admitted endpoints and values at 0, 3 and 6 dB offsets within
-each decade. The clean acoustic menu reaches 30 dB. It omits lower candidates
-when their waveform fails the acquisition or signal-level screen.
 Ordinary Speakers/microphone Auto selects the standard 16-QAM OFDM geometry
 with rate-8/9 LDPC at 20 dB and above if the margin-adjusted audio oscillator
 declaration is at most 100 ppm and 0.5°/√s with no separate RF contribution or
@@ -241,14 +237,14 @@ gain it recovered the exact text with 22 decoded frames. Capture peaks were
 0.044 and 0.063, respectively, with no clipping. An earlier 16-QAM rate-2/3
 candidate at 15% acquired but did not finish. These are separate physical
 runs and do not quantify their true received SNR or failure probabilities.
-Above the default 20 dB assumption, SSB offers 23, 26, 30, 33, 36 and 40 dB.
-The configured oscillator and spread still participate in admission and rate
-selection at these levels. Icom's HF preamp-on specification quotes a typical
-0.15 µV sensitivity at 10 dB S/N in 2.4 kHz. At the same noise level, 40 dB
+Above the GUI's 20 dB assumption, the standalone SSB presets include 23, 26,
+30, 33, 36 and 40 dB. The configured oscillator and spread still participate
+in admission and rate selection at these levels. Icom's HF preamp-on
+specification quotes a typical 0.15 µV sensitivity at 10 dB S/N in 2.4 kHz.
+At the same noise level, 40 dB
 S/N would require a signal 31.6 times larger in voltage, about 4.7 µV.
 Local and atmospheric noise, AGC, RF linearity and receiver filtering can
 change the actual SNR. [Icom IC-7100 specifications](https://www.icomjapan.com/lineup/products/129/).
-*The menu range is a range of assumptions, not an admitted operating envelope.*
 The acoustic defaults are rounded values from the local room measurements.
 They are estimates for the selected acoustic waveform and playback gain.
 Changing rooms, hardware, gain or background noise changes the received SNR.
@@ -263,8 +259,8 @@ With flat noise density and unchanged total signal power, selecting a band
 SNR_selected_dB = SNR_reference_dB + 10 log10(B_reference / B_selected)
 ```
 
-Negative menu values therefore do not imply negative SNR at a narrow QAM
-decision point. A real speaker or radio may have different gain and noise in
+At negative reference SNR, a suitably narrow QAM band can still have positive
+SNR. A real speaker or radio may have different gain and noise in
 the selected band; movement, resonances, fading, distortion and interferers
 can invalidate this white-noise model. The UI displays both bandwidths. A
 numerical value can still be rejected if its resolved profile fails the
@@ -276,22 +272,18 @@ waveform.
 Expected SNR is converted using the original reference bandwidth and flat-noise
 assumption to the declared C/N0. The active FSK numeric engineering floor is
 40.5 dB-Hz, equivalent to +6.698 dB in the 2.4 kHz SSB/FM reference band and
-−1.930 dB in the 17.5 kHz short-acoustic reference band. Thus the existing
-0 dB short-acoustic Expected-SNR value is eligible for either FSK mode.
+−1.930 dB in the 17.5 kHz short-acoustic reference band. A 0 dB
+short-acoustic input to the standalone resolver passes the signal-level
+floor for either single-group FSK mode.
 At 31.25 symbols/s the FSK floor corresponds to 25.55 dB per symbol.
 The tracked 250-symbol/s QPSK floor of 53.80 dB-Hz corresponds to 29.82 dB
 per symbol. These declared floors come from each waveform's synchronization
 and channel-tracking requirements. They compare different baud rates and
 cannot be used as a comparison of ideal FSK and QPSK sensitivity.
-When starting from −6 dB, either FSK choice marked **Switch to
-Manual SNR** clears the local numeric assumption. Known simulated and API
-levels still pass the engineering floor before source access, and actual
-live C/N0 remains unknown unless measured. A
-numeric Expected SNR may remain as a configured
-bound after a waveform edit while the selector says Manual; explicitly
-selecting Manual in the Expected SNR dropdown clears it. Actual live C/N0
-remains unknown unless independently measured, and the software does not infer
-a measurement from the retained assumption.
+A known −6 dB short-acoustic input falls below the FSK floor. The same
+engineering floor applies before source access for known simulated and API
+signal levels. Developer waveform edits keep the channel's Auto SNR as an
+admission bound. Actual live C/N0 requires a measurement.
 
 For coherent QAM/OFDM candidates, the optimistic Gaussian capacity check uses
 the exact asymptotic source-information rate over complete coding cycles,
@@ -311,11 +303,10 @@ physical completion under the declared channel conditions.
 [Square QAM error probabilities](https://link.springer.com/article/10.1186/1687-1499-2012-303).
 
 The Fast GUI reports the theoretical Shannon–Hartley capacity over the chosen
-waveform's occupied bandwidth. Expected SNR remains referenced to the
-original channel band. The calculation carries the same received signal power
-and flat noise density into the selected band. When Manual clears the SNR,
-the displayed example uses the channel's default reference SNR and leaves
-admission in Manual. [Shannon's AWGN capacity result](https://doi.org/10.1002/j.1538-7305.1948.tb01338.x).
+waveform's occupied bandwidth. The calculation carries the channel's Auto
+Expected SNR into the selected band using the same received signal power
+and flat noise density. Manual waveform settings use the same calculation.
+[Shannon's AWGN capacity result](https://doi.org/10.1002/j.1538-7305.1948.tb01338.x).
 
 ## Current diffuse-channel rule
 
@@ -478,12 +469,10 @@ reference bandwidth; it is not the same as the optimistic Gaussian capacity
 bound or the conservative marker screen for QAM/OFDM. Numeric Expected SNR is
 converted using
 its reference bandwidth, and known simulation/explicit GUI declarations are
-rejected before source access below this admission boundary. An unknown live
-C/N0 is never invented; if Manual waveform edits retain a numeric Expected
-SNR, that assumption remains an admission bound until Manual is explicitly
-selected in the Expected SNR dropdown. This is an engineering support boundary,
-not a universal sensitivity guarantee. The recorded 20.5 dB rejection is historical evidence for a
-converted-48-kHz/rank-one alternative route, not today's public gate
+rejected before source access below this admission boundary. The GUI keeps the
+channel's configured assumption when a Developer edit sets a manual waveform.
+Actual live C/N0 requires a measurement. The 20.5 dB rejection is historical
+evidence specific to a converted-48-kHz/rank-one alternative route
 (`local-evidence/fast-fsk-ordered-auto-hf-check.txt`). Preserve the route-specific
 negative result without treating it as current-mode performance.
 Earlier synthetic probes using prior 16-wide geometry recovered exact text
@@ -726,10 +715,12 @@ change outside the fixed short-frame geometry selects the 64,800-bit frame.
 Matching explicit settings preserve the short frame, and the Fast details
 show the resulting frame size and estimated rate.
 
-With an automatic SNR selection, rate **Auto** uses that preset's timing.
+With automatic waveform selection, rate **Auto** uses the preset's timing.
 With manual settings, it restores channel-default timing for the current
-waveform and retains manual coding. Expected-SNR selection always restores
-the entire preset. For reproducible command-line use:
+waveform and retains manual coding. Switching channel profiles applies the
+entire preset. Reselecting **Auto** in the native desktop dropdown also
+restores the current preset. Explicit SNR values support
+reproducible command-line use:
 
 ```
 pump fast-info --profile acoustic --expected-snr -10 --estimate-bytes 100000

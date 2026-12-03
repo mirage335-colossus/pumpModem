@@ -118,10 +118,10 @@ converted 48 kHz supports only 5 ms/J=2. FSK WAV input must match `wireFs`.
 See [Fast mode](fast-mode.md) for the full peer/WAV contract. The FSK numeric
 engineering floor is 40.5 dB-Hz, equivalent to +6.698 dB in the 2.4 kHz SSB/FM
 reference band and −1.930 dB in the 17.5 kHz short-acoustic reference band.
-Neither figure is measured sensitivity or a general performance claim. Numeric Expected SNR uses its reference
-bandwidth, and known simulation/explicit GUI declarations are rejected before
-source access below the conservative screen. Unknown live/manual SNR is not invented. This
-engineering support boundary is not a universal sensitivity guarantee.
+Admission converts known Expected SNR using its reference bandwidth and rejects
+levels below the conservative screen before source access. The GUI's SSB and
+FM profiles each use 20 dB over 2.4 kHz for both automatic and manual
+waveforms. Actual live C/N0 requires a measurement.
 The raw-clock pure check supports 20 ms/J=1 at 44.1, 48 and 96 kHz. Converted
 48 kHz supports only 5 ms/J=2, not 20 ms. The shared-reference Auto calculation
 is a pure geometry result and was not matched to the prior ordered noise-gate

@@ -17,8 +17,8 @@ configured margin before rate checks. QAM requires symbol duration
 `B`. If those QAM conditions cannot both hold, the profile must use FSK or be
 rejected. IC-7100 SSB can use tracked single-carrier QAM for narrow diffuse
 declarations, with half-rate 16,200-bit LDPC and dense timing references. At
-20–25 dB in the 2.4 kHz reference band, Auto selects 250-symbol/s 4-QAM for
-HF Typical and 175-symbol/s 4-QAM for HF Common. From 26 dB, Auto selects
+20–25 dB over 2.4 kHz, the resolver selects 250-symbol/s 4-QAM for HF Typical
+and 175-symbol/s 4-QAM for HF Common. From 26 dB in standalone SNR tests, it selects
 16-QAM at 250 symbols/s for Typical and 125 symbols/s for Common. Common
 QPSK verifies its first marker with held predictions of adjacent-symbol
 interference when a scalar-gain fit is insufficient. Both constellations
@@ -27,7 +27,7 @@ diffuse channel model. [Tracked SSB validation](validation.md#fast-ssb-higher-sn
 Both speaker/microphone profiles share the 250-symbol/s tracker at a 4 kHz
 carrier for bounded 0.5 Hz / 1 ms spread. Their C/N₀ floors are the same
 as for tracked SSB, equivalent to about 11.37 dB for QPSK and 17.37 dB
-for 16-QAM in 17.5 kHz. The acoustic Expected SNR menus extend to +30 dB.
+for 16-QAM in 17.5 kHz. The GUI uses 22 dB for Short and 25 dB for Bulk.
 [Tracked acoustic validation](validation.md#fast-tracked-acoustic-qam-with-mild-spread).
 The receiver also checks normalized delay and Doppler, the fixed carrier and
 the pulse, the relative clock and the RF offset. Acoustic Auto first checks
@@ -188,22 +188,18 @@ uses its dense overlapping receiver filter and a continuous stream.
 Expected SNR is stated over the original channel reference bandwidth, before
 any waveform narrowing. The current FSK numeric engineering floor is 40.5
 dB-Hz, equivalent to +6.698 dB in the 2.4 kHz SSB/FM reference bands and
-−1.930 dB in the 17.5 kHz short-acoustic reference band. Therefore the
-existing 0 dB short-acoustic setting can select either FSK mode, while a
-retained −6 dB setting is below the floor and must reject FSK. Explicitly
-clearing the numeric assumption leaves actual live C/N0 unknown. This floor is
-not a sensitivity or service result. For a flat AWGN reference band of width
+−1.930 dB in the 17.5 kHz short-acoustic reference band. A standalone
+short-acoustic input at 0 dB can pass the floor for either single-group FSK
+mode. A −6 dB input falls below the floor. For a flat AWGN reference band of width
 `W` and net information rate `r`, the ideal Gaussian-input Shannon bound requires
 `SNR ≥ 2^(r/W) − 1`. This optimistic information bound can reject an impossible
 fixed-rate setting, but cannot establish practical QAM lock, finite-message
 success or success under fading. It is distinct from the conservative marker
 and FSK engineering floors used by automatic configuration; neither is a
 measured sensitivity threshold. Known simulated C/N0 can be checked against
-those bounds. Actual live C/N0 remains unknown
-unless measured; a retained Expected SNR is only a configured admission
-assumption, not a measurement. Selecting Manual in the Expected SNR control
-clears that assumption; manual waveform edits alone retain it. No value is
-invented when it is unknown.
+those bounds. The GUI uses the channel's default Expected SNR for admission,
+including when a Developer edit selects a manual waveform. Actual live C/N0
+requires a measurement.
 Finite-blocklength AWGN bounds likewise depend on message length and target
 error probability, and do not remove the need to test the actual receiver.
 [Polyanskiy, Poor and Verdú (2010)](https://www.math.chalmers.se/~hegarty/finite_block.pdf).
@@ -249,14 +245,17 @@ settings launches retain their workflow. Console opens first. Developer mode
 reveals **Sim / live** and **Modem details**. Turning it off from either tab
 returns to Console.
 The **OFDM** control in Modem details offers **Auto** and **Force Disable**.
-Auto permits the qualified acoustic OFDM presets. Force Disable resolves
-an OFDM preset to an admitted single-carrier choice. Modem details shows
+Auto permits the qualified acoustic OFDM presets. Force Disable limits
+selection to admitted single-carrier waveforms where available. Modem details shows
 the active waveform family and also offers manual symbol rate, constellation
 and coding controls.
-Channel profile and Expected SNR sit below the diagnostic plots. The cable
-default is 36 dB. The room presets use 25 dB for Speakers / microphone and
-22 dB for Speakers / mic · short. Switching channel profiles reapplies the
-default SNR and waveform, and retains each profile's playback choices.
+Channel profile and Expected SNR sit below the diagnostic plots. Expected SNR
+shows a single Auto entry for the selected profile. Audio cable uses 36 dB
+over 18.0 kHz. IC-7100 SSB and FM each use 20 dB over 2.4 kHz. Speakers /
+microphone and Speakers /
+mic · short use 25 dB and 22 dB over 17.5 kHz, respectively. Switching
+profiles applies the selected channel's SNR and waveform. The app remembers
+each profile's playback choices.
 The six receiver-assumption fields appear together in the compact Console row.
 Their drafts are retained independently for each channel profile.
 
@@ -431,17 +430,12 @@ behavior is unchanged. Saved channel declarations, including the new SSB
 default, restore through the existing per-profile draft path. The FSK numeric
 engineering floor is 40.5 dB-Hz, equivalent to +6.698 dB in the 2.4 kHz
 SSB/FM reference bands and −1.930 dB in the 17.5 kHz short-acoustic reference
-band. The existing 0 dB short-acoustic setting is above this floor; −6 dB is
-below it, and known FSK requests at that level reject before source access.
-This floor is not measured sensitivity or a general service result.
-Numeric Expected
-SNR is converted using its reference bandwidth, and known simulation or
-explicit known-SNR GUI declarations are rejected before source access when
-below the known-C/N0 admission boundary. This
-known-signal admission boundary is not a practical sensitivity claim. Manual
-waveform edits retain the last numeric Expected SNR as an admission assumption;
-selecting Manual in the Expected SNR control explicitly clears it. Actual live
-C/N0 remains unknown unless measured.
+band. Standalone SNR input of 0 dB in the short-acoustic band is above this
+floor. Input of −6 dB falls below it, and known FSK requests at that level
+reject before source access. Admission converts Expected SNR using its
+reference bandwidth and checks known simulated or configured C/N0 before
+source access. The GUI applies the selected channel's SNR to both Auto and
+manual waveforms. Actual live C/N0 requires a measurement.
 
 Only the two catalog modes above are available as physical/configuration
 choices; the operational work gate can still reject a supported geometry.
@@ -466,8 +460,9 @@ work 121,716 under the reviewed cap and passed one modeled two-interval service
 smoke. These outcomes do not qualify the two current catalog modes. See
 validation for the original fixture and limits. See the [validation record](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026)
 and [compatibility research](../_ref/algorithms-fastModem/fast-fsk-compatibility.md).
-The known-C/N0 admission screen applies to FSK. The short acoustic coherent
-profile retains its −6 dB choice and the [wireless clipboard latency goal](fast-acoustic-short.md).
+The known-C/N0 admission screen applies to FSK. See the short acoustic
+reference for the standalone −6 dB coherent profile and the wireless
+clipboard latency goal. [Short acoustic transfers](fast-acoustic-short.md).
 
 The former coherent quiet search checked geometry before receiver
 construction against a 1,024-cell/depth-24 family budget and a 500,000,000
@@ -702,9 +697,11 @@ uses the actual button with speakers and microphone, checks exact received
 text from Signals, and checks monitoring after each of two consecutive tests.
 The `--fast-live-loopback acoustic-short-worst 100` scenario runs one such
 test with the 35 ms and 0.50 Hz synthetic spread applied before the speakers.
-Other `--fast-live-loopback` scenarios exercise the cable or an explicit SNR
-choice. The unattended `gui_fast_loopback` regression uses simulated audio
-devices with the production modem.
+The `acoustic-short` scenario exercises authenticated text and attachments
+at the same 22 dB Expected SNR. The `wire-clean` scenario exercises a physical
+cable at 36 dB. The `--fast-live-acoustic-peer` check uses the Short default
+in ordinary Live mode. The unattended `gui_fast_loopback` regression uses
+simulated audio devices with the production modem.
 
 The bounded native probe runs the ordered editable manual cases, including
 encryption, exact attachment comparison and scored physical completion:
@@ -927,24 +924,22 @@ needs about ±320 symbols of support, exceeding the 384-row bound, and was
 rejected. See [current Fast validation](validation.md#fast-live-channel-and-cable-receiver-follow-up--12-november-2026)
 for the evidence and its limits.
 
-**Expected SNR** uses the original channel reference bandwidth. Numeric choices
-are screened against the optimistic AWGN information bound and the applicable
-sync or FSK service floor before preset selection. A passing
-screen is not a throughput or reception guarantee. The menu neither measures
-nor negotiates SNR. Both ends need matching settings. Every supported profile
-retains addressed training and recurring timing references. Presets do not adapt a
-transmission to receiver feedback.
+**Expected SNR** supplies the selected channel's Auto assumption in its
+reference bandwidth. Preset selection applies the optimistic AWGN information
+bound and the applicable sync or FSK service floor. Both ends need matching
+settings. Every supported profile uses addressed training and recurring timing
+references.
 See [SNR presets](fast-snr-presets.md) for the noise model,
 synchronization limits and qualification status.
 
-Manual rate/QAM/LDPC/depth changes mark the SNR selector **Manual** while
-retaining the last numeric Expected SNR as an admission bound. Explicitly
-select **Manual** in the Expected SNR control to clear that assumption.
-The rate menu shows actual symbols/s; OFDM values are **per tone** and include
-block duration. Rate **Auto** with a manual constellation restores timing while
-retaining that constellation and coding. Selecting an expected-SNR value
-restores its complete modeled preset. Each channel retains its selections
-when switching away and back; controls are frozen during active transfers.
+Developer edits to rate, constellation, LDPC or depth select a manual waveform
+under the channel's Expected SNR. The rate menu shows actual symbols/s.
+For OFDM, it shows the rate **per tone** and the block duration. Rate **Auto** with a
+manual constellation restores timing for that constellation and coding.
+Switching channel profiles applies the complete preset. Reselecting the sole
+**Auto** entry in the native desktop dropdown also restores the current
+preset. The app remembers audio and receiver declarations for each channel.
+Controls are frozen during active transfers.
 
 Capacity mode offers square Gray-labelled QAM orders from 4 through 4,194,304
 in powers of four, with LDPC rates 1/2, 2/3, 3/4, 7/9, 8/9 and 9/10. This includes

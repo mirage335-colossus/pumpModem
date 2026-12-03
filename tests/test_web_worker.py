@@ -187,9 +187,14 @@ def check_fast_simulation(process, state):
     event(1, control("Noise (dBm/Hz or off)")["id"], "off")
     open_tab("Console")
     for label, value in (("Doppler / delay", "none"), ("Selective AM", "off"),
-                         ("Baseband oscillator", "off"), ("Shift oscillator", "off"),
-                         ("Expected SNR", "13")):
+                         ("Baseband oscillator", "off"), ("Shift oscillator", "off")):
         event(2, control(label)["id"], value)
+    snr = control("Expected SNR")
+    assert snr["selected"] == "22" and len(snr["options"]) == 1, snr
+    choice = snr["options"][0]
+    assert choice["enabled"] and choice["id"] == "22" and choice["label"] == "Auto: 22 dB SNR · ref 17.5 kHz", snr
+    state = rejected_simulation_event(process, state, 2, snr["id"], "Unknown or disabled option", "13")
+    assert control("Expected SNR")["selected"] == "22"
     event(1, control("Message")["id"], "Lab")
     assert control("Simulate text")["enabled"]
     event(4, control("Simulate text")["id"])

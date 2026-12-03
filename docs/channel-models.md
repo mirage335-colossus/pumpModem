@@ -148,12 +148,11 @@ are conservative finite-window engineering conditions; the work cap can
 further restrict admitted cases. They do not predict uncoded BER, coded
 transfer success or sensitivity. The current FSK numeric engineering floor is
 40.5 dB-Hz, equivalent to +6.698 dB in the 2.4 kHz SSB/FM reference bands and
-−1.930 dB in the 17.5 kHz short-acoustic reference band. The short-acoustic
-0 dB value can therefore admit either FSK mode; −6 dB is below the floor and
-known requests reject. This is not measured sensitivity. A manual waveform edit switches the selector to Manual
-but retains the last numeric assumption for admission; explicitly selecting
-Manual in the Expected SNR control clears it. Actual live C/N0 remains unknown
-unless measured. The named SSB QPSK physical proof is scoped to 125/250
+−1.930 dB in the 17.5 kHz short-acoustic reference band. A standalone
+short-acoustic input of 0 dB can pass the FSK floor, and a known −6 dB request
+falls below it. The GUI uses the channel's fixed Auto Expected SNR for admission
+even when the waveform is manually configured. Actual live C/N0 requires a
+measurement. The named SSB QPSK physical proof is scoped to 125/250
 symbols/s under the 20 dB SSB reference condition; lower-level and broader
 diffuse transfers remain in progress. Existing FSK holdouts cover their named
 Gaussian simulation strata, not certification or a broad service claim.
