@@ -67,11 +67,49 @@ Fast Modem needs some new rules.
 
 
 
-## New Rules for Channel profiles
+## New Rules for Channel profiles and Expected profiles
+
+
+'Expected' profile dropdown options shall follow this format.
+
+```
+Manual
+Auto: Tested 22dB SNR 17.5kHz bw
+Auto: Baseline Generous 22dB SNR 17.5kHz bw
+Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+```
+
+Generous includes baked in margins. The 'Tested Generous' Expected profile adds this baked in margin. Subsequent profiles add more margin.
+
+As the name implies, ONLY the 'Tested' profile is actually tested.
+
+As a strict rule, any implementation improvements to get a Generous profile working, must be made by improving the Tested profile, from which the Generous profile strictly may use only the same automatic calculation used by all other Generous profiles. The Generous profiles must strictly follow general principles extrapolating theoretical margins added from the tested profile.
+
+The correct way to improve the implementation is to only tweak the implementation if the Tested profile itself fails, and otherwise strictly only adjust those automatic decision algorithms.
+
+
 
 ### Speakers / microphone and Speakers / microphone (short)
 
 - Nominal frequency bandwidth should 500 Hz to 18 kHz .
+
+
+Baked in Generous margin for Speakers / microphone (short) and Speakers / microphone channel profiles:
+
+- 6dB + 1dB SNR marigin
+- 20.6dB - 1dB Signal-to-Error-Ratio margin
+- 20% Frequency Response Loss margin
+
+Margin for losing part of the frequency bandwidth, is rounded up to the greater multiple of OFDM subcarriers, at least one, if OFDM is not forced disabled.
+
+These margins are baked in to generous at the -00% profile. A -##%bw, or similar, designation, is additional margin on top of that.
+
+Only Speakers / microphone (short) and Speakers / microphone channel profiles will have '-##%bw' and similar additional frequency response loss margin designations, as other Channel profiles (audio cable, IC-7100 SSB, IC-1700 FM) do not use mechanical acoustic speakers and will use something like just a baked in maybe 20% Frequency Response Loss margin which is already expected far beyond anything needed for those.
 
 
 
@@ -489,6 +527,22 @@ Estimate symbol timing and carrier offset incrementally from the known preamble.
 ## Stereo vs Mono
 
 Stereo cannot be relied upon, which is why Left mono is preferred. Sound wavelength is hugely different at frequency, laptop stereo speakers are separated by more than one wavelength and by different numbers of wavelengths across most of the audio spectrum, mechanical rattle causing intermodulation distortion between speakers is also problematic, and there may be other problems. Using stereo instead of mono just to get a little more transmit power and slightly higher throughput is too fragile and not worth it.
+
+
+
+## Fast Modem Magnetic Tape Storage Format
+
+Tape timestamp and temporary cryptoshredding key have been added to Fast Modem transmissions for useful safe (re)writing of 'sneakernet' magnetic audio tapes with pocket magnetic cassette recorders (or more modern equivalents if available).
+
+The one time use temporary key only used for one transmission, replaced with another temporary random key for each transmission, is only used on the inner confidentiality encryption, and is intended to ensure that attempts to erase a recorded transmission from magentic tape succeed.
+
+In the most difficult case, someone might connect a tape recorder to a radio receiver, and carry the tape recorder over to the desktop PC needing the file, etc.
+
+
+This shredding key may itself add less entropy, maybe a mere 112bits, to reduce transmission time, however, it is important that this not reduce the 512bits effective entropy from the keyfile needed by the AES-256 + Serpent cascade cipher, in case of an algebraic break against or other weakness, etc, in AES. Cryptoshredding is a lower stakes case, so less entropy safety margin may be acceptable for that case, but that is not acceptable for the higher stakes case of possible break of confidentiality of all radio transmissions.
+
+
+The shredding key may be transmitted multiple times but should only be transmitted at the beginning.
 
 
 
