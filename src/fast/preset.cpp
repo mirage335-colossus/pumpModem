@@ -87,7 +87,13 @@ double marker_esn0_db(const Profile& p,double cn0_db_hz) {
         // symbol duration is the full transform interval.
         const auto first=std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate);
         const auto last=std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate);
-        const auto active_bins=last-first+1.;
+        auto active_bins=last-first+1.;
+        if(p.ofdm_upper_parity) {
+            // At a fixed total power, only full-power-equivalent bins
+            // count against the per-marker energy in the primary band.
+            const auto primary_last=std::floor(short_ofdm_primary_upper_hz*p.ofdm_fft_size/p.sample_rate);
+            active_bins=primary_last-first+1.+(last-primary_last)*short_ofdm_upper_voltage*short_ofdm_upper_voltage;
+        }
         const auto useful_seconds=static_cast<double>(p.ofdm_fft_size)/p.sample_rate;
         return cn0_db_hz-10.*std::log10(active_bins/useful_seconds);
     }
@@ -586,17 +592,18 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     if(c==Channel::acoustic_short) {
         if(!force_single_carrier&&expected>=short_room_snr_db&&
            assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
-            // The acoustic route has less usable high-frequency energy than
-            // the flat-noise reference suggests. Longer blocks give the
-            // stationary equalizer more training samples for the same memory.
+            // Keep the complete codeword in the stronger lower band.
+            // Weaker upper carriers contribute parity at lower power.
             result.profile.constellation=4;
             result.profile.code_rate=CodeRate::half;
             result.profile.interleave_depth=2;
             result.profile.ldpc_frame_bits=1944;
             result.profile.ofdm_fft_size=8192;
             result.profile.ofdm_receiver_memory_samples=4096;
-            result.profile.ofdm_high_hz=8000.;
-            result.note+=" The Short room preset uses 4-QAM OFDM below 8 kHz with receive-side echo equalization.";
+            result.profile.ofdm_high_hz=10000.;
+            result.profile.ofdm_upper_parity=true;
+            result.note+=" The complete codeword uses carriers through "+number(short_ofdm_primary_upper_hz/1000.,3)+
+                " kHz. Higher carriers add parity at the same block rate.";
         } else {
             result.profile=short_acoustic_preset(std::min(expected,nominal),force_single_carrier);
         }
@@ -884,6 +891,7 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
     std::vector<Profile> choices;
     const auto add=[&](Profile q) {
         q=normalize_ssb_frame_size(q);
+        q.ofdm_upper_parity=q.ofdm_upper_parity&&supports_ofdm_upper_parity(q);
         if(!valid(q))return;
         if(std::none_of(choices.begin(),choices.end(),[&](const auto& old){return symbol_rate_option_id(old)==symbol_rate_option_id(q);}))choices.push_back(q);
     };
@@ -942,6 +950,7 @@ Profile apply_symbol_rate_option(Profile p,std::string_view id) {
         if(p.symbol_rate>maximum_baud(p)*(1+1e-12))throw Error("Symbol rate exceeds the channel bandwidth");
     } else throw Error("Symbol-rate selection does not match the current Fast waveform");
     p=normalize_ssb_frame_size(p);
+    p.ofdm_upper_parity=p.ofdm_upper_parity&&supports_ofdm_upper_parity(p);
     validate(p);return p;
 }
 }

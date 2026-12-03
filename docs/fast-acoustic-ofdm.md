@@ -17,8 +17,31 @@ waveform settings. Positive-frequency bins run from
 conjugates produce real audio. The mapper sets DC, Nyquist and bins outside
 the band to zero. An active tile always lasts `N / 48000` seconds.
 
+### Unequal loading for Short Auto
+
+The stationary Short Auto preset uses 500 Hz–6.5 kHz for acquisition,
+tracking, verification and the complete codeword. The lower band carries
+two coded bits per DATA tone. The 6.5–10 kHz band carries one optional
+parity bit per DATA tone at half the voltage, with one in four tones
+reserved for independent upper-band probes. Each extra bit checks two
+lower bits separated in frequency. An independently addressed mask
+selects an antipodal pair from the same four QAM points. The OFDM spacing
+and block duration are common to both bands. The loading map is part of
+the peer waveform identity.
+
+The receiver weights upper parity using nearby probe residuals and skips
+observations whose estimated signal power falls below the residual.
+At fixed total RMS, the upper band costs the lower band about 0.59 dB
+compared with turning those tones off. That estimate follows from
+`10 log10(1 + 0.25 × 3500 / 6000)` using the nominal band widths. A
+controlled upper-band rejection trial verified the full protected source.
+The fixed loading does not assume a minimum speaker response in the upper
+band. [Finite-granularity multicarrier loading](https://doi.org/10.1109/26.380108),
+[Fast Short measured and modeled results](validation.md#fast-short-unequal-subcarrier-loading).
+
 The 2,048–32,768-sample geometries use a pilot comb with effective stride
-`max(2, min(requested_stride, floor(active_bins / 258)))`. Alternate pilots
+`max(2, min(requested_stride, floor(primary_bins / 258)))`. The primary
+bank contains the whole band in uniform-loading profiles. Alternate pilots
 fit the common gain and timing or independently verify them. A short marker
 uses 128 held-out tones. The Unique setting uses the configured full bank.
 The transmitter masks DATA labels after coding. Unused mapper and label
@@ -76,8 +99,9 @@ keystream addressing follow the same rules described above.
 
 The measured-room Auto profiles use 4-QAM and a nominal 4,096-sample receive
 memory. At 48 kHz with no declared spread, the short profile uses 8,192-sample
-blocks, 5.859375 Hz spacing and the 500–8,000 Hz band. The bulk profile uses
-32,768-sample blocks and 1.46484 Hz spacing. [Short room loopback](validation.md#fast-short-no-spread-acoustic-loopback).
+blocks, 5.859375 Hz spacing and unequal loading through 10 kHz. The bulk
+profile uses 32,768-sample blocks and 1.46484 Hz spacing.
+[Short room loopback](validation.md#fast-short-unequal-subcarrier-loading).
 A declared Doppler width after margin must be smaller than the spacing, and
 the existing QAM geometry screen additionally requires at least five symbols/s
 per hertz of effective Doppler width. Symbol duration must also be at least

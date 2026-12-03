@@ -425,10 +425,12 @@ struct Controller::Impl {
         candidate.terminator_marker=f(F::fast_terminator_marker).selected=="noise"?fast::EndpointMarker::noise:fast::EndpointMarker::symbols;
         candidate.preamble_marker=f(F::fast_preamble_marker).selected=="noise"?fast::EndpointMarker::noise:fast::EndpointMarker::symbols;
         candidate=fast::normalize_ssb_frame_size(std::move(candidate));
-        candidate.extended_training=f(F::fast_sim_selective).selected!="off"||
-            fast::requires_extended_training(settings.receiver_assumptions.value_or(fast::ChannelAssumptions{}));
-        fast::validate(candidate);
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
+        candidate.ofdm_upper_parity=candidate.ofdm_upper_parity&&assumptions.doppler_hz==0.&&
+            fast::supports_ofdm_upper_parity(candidate);
+        candidate.extended_training=f(F::fast_sim_selective).selected!="off"||
+            fast::requires_extended_training(assumptions);
+        fast::validate(candidate);
         if(expected_snr)fast::validate_fast_expected_snr(candidate,*expected_snr,assumptions);
         if(check_assumptions)
             fast::validate_receiver_assumptions(candidate,assumptions);
@@ -1061,6 +1063,7 @@ struct Controller::Impl {
             f(F::fast_detail).text+=" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "+
                 (f(F::fast_encryption).selected=="private"?"Serpent + AES-CBC + HMAC":
                  f(F::fast_encryption).selected=="amateur_auth"?"AMATEUR zeros + Ed25519 authentication":"AMATEUR zeros");
+            if(p.ofdm_upper_parity)f(F::fast_detail).text+=" · upper-band parity";
         } else f(F::fast_detail).text+=" · waveform unavailable";
         if(waveform_ready||p.extended_training)
             f(F::fast_detail).text+="\nPre-data training: at least "+

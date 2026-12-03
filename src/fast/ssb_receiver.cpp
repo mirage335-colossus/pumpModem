@@ -79,6 +79,8 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
     const bool selective=a.selective_slow_depth>0.||a.selective_fast_depth>0.;
     const bool spread=a.delay_ms>0.||a.doppler_hz>0.;
     if(p.modulation==ModulationFamily::qam) {
+        if(p.ofdm_upper_parity&&a.doppler_hz>0.)
+            throw Error("Fast upper-band parity requires a stationary channel; select a waveform for declared Doppler");
         const auto geometry=detail::qam_spread_bounds(a);
         const auto baud=p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate;
         if(baud>geometry.maximum_symbol_rate()||baud<geometry.minimum_symbol_rate()||

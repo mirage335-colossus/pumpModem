@@ -2673,8 +2673,8 @@ to suppress interference between tiles as well as recover weak tones.
 | 4,096 and 6.6 kHz | 4/4, including private text | 1.48 kbit/s |
 | 8,192 and 8 kHz | 4/4, including private text and 75% gain | 1.92 kbit/s |
 
-The selected preset uses the last row. Moving the upper edge to 8 kHz
-removes the weakest upper tones, while the longer block increases the
+The preset selected for that round used the last row. Moving the upper edge to 8 kHz
+removed the weakest upper tones, while the longer block increased the
 stationary impulse fit's usable samples from 8,192 to 20,480 with the
 same 4,096-sample receive memory. The narrowest successful candidate had
 lower steady payload rate and longer short-message latency. At the new
@@ -2692,11 +2692,59 @@ All ten focused CTests passed, including the live GUI fixture, shared GUI
 loopback, complete OFDM presence suite, and the new Short 22 dB modeled
 room regression with signed echoes and a +73 ppm clock offset.
 
-The compact receipts in `local-evidence/fast-short-none/` retain capture
-hashes, trial configurations and exact-source outcomes for the current
-Short Auto qualification. Replace the receipts when a later physical
-qualification supersedes these measurements. The raw audio and trial
-executables were removed after the matched replays and comparisons.
+The raw audio and trial executables were removed after the matched replays
+and comparisons. The successor profile and its separate measurements are
+recorded below.
+
+## Fast Short unequal subcarrier loading
+
+The 500–8,000 Hz uniform preset from the preceding check remained
+intermittent in the same 48 kHz room route. Four new native probe trials
+with the settings above returned two exact `fox` messages and two misses
+during acquisition. Same-epoch replay of each recording gave the same
+outcome. Two physical FLTK button trials of that build also passed. The
+user's reported Reed–Solomon failure did not recur in this baseline batch.
+
+The successor Short Auto uses 500 Hz–6.5 kHz for full-rate 4-QAM and
+6.5–10 kHz for optional one-bit parity with half the tone voltage. Total
+transmit RMS is normalized across both bands. The main band gives up
+approximately 0.59 dB relative to leaving the same upper band unused.
+Training and termination are independently addressed, with verification
+anchored to the lower band. Both bands use the same 170.667 ms OFDM tile.
+The schedule is part of the local profile identity. At 22 dB configured
+Expected SNR the steady public estimate is 1.60 kbit/s, compared with
+1.92 kbit/s for the preceding uniform preset.
+[Loading and receive weighting](fast-acoustic-ofdm.md#unequal-loading-for-short-auto).
+
+Four physical native probe trials returned exact bytes at a verified
+terminal after 5.775 seconds of captured PCM in each trial. The messages
+were three public `fox` transfers and one 65-byte authenticated private
+transfer. The 48 kHz route used the system-default devices, Left mono,
+100% app gain, crystal and IC-7100 clock declarations with zero RF shift,
+and no synthetic fading or noise. No input clipping or failed LDPC frames
+were reported. The largest observed capture backlog was 1,200 samples.
+Two additional native FLTK **Run loopback test** button trials published
+exact `fox` in Signals in 5.83 and 5.88 seconds and resumed monitoring.
+The GUI measured approximately 26.3 and 26.9 dB in the 17.5 kHz reference
+band with Expected SNR left at 22 dB. These observations cover one room
+and equipment setup.
+
+In the modeled 22 dB room fixture, an FIR with over 75 dB rejection across
+the upper parity band left an authenticated message and its terminal
+recoverable at +73 ppm, with two stationary echoes. In a separate matched
+comparison, a 1.5–2.3 kHz DATA notch and seeded noise gave 495 wrong or
+missing wire decisions with the upper parity erased and 97 when available,
+out of 6,144 decisions. The training, upper tracking pilots, terminal
+and lower-band impairment were identical in both arms. Those counts are
+pre-codec wire decisions.
+
+All 14 focused CTests passed, including preset admission, OFDM presence
+and continuation, codec and CLI round trips, and GUI live and loopback
+fixtures.
+
+Compact receipts under `local-evidence/fast-short-loading/` keep capture
+hashes and exact-source outcomes for this comparison until a later physical
+qualification supersedes them. The raw PCM was removed after replay.
 
 ## Fast transmitted preamble and spectrum
 

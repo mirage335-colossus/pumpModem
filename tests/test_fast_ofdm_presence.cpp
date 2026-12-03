@@ -692,13 +692,16 @@ void stationary_room_file() {
         "prefix-free OFDM did not recover the authenticated file with 40 ms stationary spread");
 }
 
-void colored_short_room_text() {
+void colored_short_room_text(bool upper_band_lost=false) {
     // None declares no injected spread, while a real acoustic room still
     // adds echoes and speaker/microphone response. Model those effects on PCM.
     constexpr double expected_snr=22.;
     const ChannelAssumptions assumptions{.baseband_ppm=100.};
     const auto p=resolve_snr_preset(Channel::acoustic_short,expected_snr,assumptions).profile;
     require(p.acoustic_ofdm&&p.constellation==4,"Short room check lost the Auto OFDM profile");
+    if(upper_band_lost)
+        require(p.ofdm_upper_parity&&p.ofdm_high_hz>8000.,
+            "Upper-band loss fixture did not select extended Short Auto OFDM");
     const datapump::Bytes original{'f','o','x'};
     const auto key=fast_test::key(datapump::Bytes(32,0x42));
     const WaveformSettings waveform{key,193375,{},detail::WireNonce{36,21,9,45}};
@@ -709,20 +712,36 @@ void colored_short_room_text() {
     std::vector<float> pcm;
     while(const auto count=tx.read(chunk))pcm.insert(pcm.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(count));
 
-    // A causal low shelf approximates the broad upper-band loss measured
-    // on the room route. Its 0.18 high-frequency gain gives about 15 dB loss.
-    constexpr int filter_radius=48;
-    constexpr double high_band_gain=.18;
-    std::array<double,2*filter_radius+1> response{};
-    const auto cutoff=2.*4000./p.sample_rate;
+    // A causal low shelf approximates the broad loss measured on the room
+    // route. The second fixture places the entire optional band in the
+    // stopband and also loses the top of the primary band in the transition.
+    const int filter_radius=upper_band_lost?128:48;
+    const double high_band_gain=upper_band_lost?0.:.18;
+    const auto cutoff=2.*(upper_band_lost?short_ofdm_primary_upper_hz-750.:4000.)/p.sample_rate;
+    std::vector<double> response(2*filter_radius+1);
     for(int lag=-filter_radius;lag<=filter_radius;++lag) {
         const auto argument=std::numbers::pi*lag;
         const auto lowpass=lag?std::sin(cutoff*argument)/argument:cutoff;
-        response[lag+filter_radius]=lowpass*(.5+.5*std::cos(argument/filter_radius));
+        const auto angle=argument/filter_radius;
+        const auto window=upper_band_lost?.42+.5*std::cos(angle)+.08*std::cos(2*angle):
+            .5+.5*std::cos(angle);
+        response[lag+filter_radius]=lowpass*window;
     }
     const auto dc_gain=std::accumulate(response.begin(),response.end(),0.);
     for(auto& tap:response)tap*=(1.-high_band_gain)/dc_gain;
     response[filter_radius]+=high_band_gain;
+    if(upper_band_lost) {
+        const auto first=static_cast<std::size_t>(short_ofdm_primary_upper_hz*p.ofdm_fft_size/p.sample_rate)+1;
+        const auto last=static_cast<std::size_t>(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate);
+        double maximum=0.;
+        for(auto bin=first;bin<=last;++bin) {
+            double gain=0.;
+            for(int lag=-filter_radius;lag<=filter_radius;++lag)
+                gain+=response[lag+filter_radius]*std::cos(2.*std::numbers::pi*bin*lag/p.ofdm_fft_size);
+            maximum=std::max(maximum,std::abs(gain));
+        }
+        require(maximum<std::pow(10.,-45./20.),"Modeled speaker did not sufficiently suppress upper carriers");
+    }
     std::vector<double> filtered(pcm.size()+response.size()-1);
     for(std::size_t i=0;i<pcm.size();++i)
         for(std::size_t j=0;j<response.size();++j)filtered[i+j]+=pcm[i]*response[j];
@@ -769,6 +788,79 @@ void colored_short_room_text() {
     const auto result=decoder.result();
     require(result&&decoder.snapshot().authenticated&&std::ranges::equal(original,result->bytes()),
         "Short Auto did not recover exact authenticated text through the colored room channel");
+}
+
+void short_upper_parity_recovery() {
+    const auto p=resolve_snr_preset(Channel::acoustic_short,22.).profile;
+    require(p.ofdm_upper_parity,"Short parity recovery fixture lost its mixed carrier map");
+    const auto cycle=cycle_intervals(p);
+    std::mt19937 random(731401);
+    std::vector<std::uint8_t> sent(cycle*physical_interval_bits);
+    for(auto& bit:sent)bit=static_cast<std::uint8_t>(random()&1);
+    std::size_t delivered=0;
+    Transmitter tx(p,[&](std::span<std::uint8_t> out) {
+        if(delivered==sent.size())return false;
+        std::ranges::copy(std::span(sent).subspan(delivered,out.size()),out.begin());
+        delivered+=out.size();
+        return true;
+    },{},fixed_waveform);
+    std::vector<float> pcm(transmission_samples(p,cycle));
+    require(tx.read(pcm)==pcm.size()&&delivered==sent.size(),"Short parity fixture did not emit its fixed cycle");
+
+    // Erase a lower frequency slice on each DATA tile. The paired receiver
+    // loses the optional DATA tones on those same tiles. Both get the
+    // same opening, terminal, tracking pilots, and additive PCM noise.
+    auto with_upper=pcm;
+    auto without_upper=pcm;
+    const auto n=p.ofdm_fft_size;
+    const auto first_data=preamble_symbols(p)*n;
+    const auto terminal=pcm.size()-n;
+    const auto first_upper=static_cast<std::size_t>(short_ofdm_primary_upper_hz*n/p.sample_rate)+1;
+    const auto last_upper=static_cast<std::size_t>(p.ofdm_high_hz*n/p.sample_rate);
+    for(auto start=first_data;start<terminal;start+=n) {
+        std::vector<std::complex<double>> tones(n);
+        std::copy_n(pcm.begin()+start,n,tones.begin());
+        fft(tones,false);
+        for(std::size_t bin=1;bin<n/2;++bin) {
+            const auto hz=static_cast<double>(bin)*p.sample_rate/n;
+            if(hz>=1500.&&hz<2300.)tones[bin]=tones[n-bin]=0.;
+        }
+        auto parity_erased=tones;
+        for(auto bin=first_upper;bin<=last_upper;++bin)
+            if((bin-first_upper)%4!=0)parity_erased[bin]=parity_erased[n-bin]=0.;
+        fft(tones,true);
+        fft(parity_erased,true);
+        for(std::size_t i=0;i<n;++i) {
+            with_upper[start+i]=static_cast<float>(tones[i].real());
+            without_upper[start+i]=static_cast<float>(parity_erased[i].real());
+        }
+    }
+    std::normal_distribution<float> noise(0.,static_cast<float>(reference_noise_sigma(p,22.)));
+    for(std::size_t i=0;i<with_upper.size();++i) {
+        const auto sample=noise(random);
+        with_upper[i]+=sample;
+        without_upper[i]+=sample;
+    }
+    std::vector<float> tail(p.sample_rate/2);
+    for(auto& sample:tail)sample=noise(random);
+
+    const auto hard_errors=[&](const std::vector<float>& samples) {
+        std::vector<float> evidence;
+        Receiver rx(p,[&](std::span<const float> interval) {
+            evidence.insert(evidence.end(),interval.begin(),interval.end());
+        },{},{},{},ReceiverInputModel::unknown,{fixed_waveform.key,fixed_waveform.epoch});
+        rx.push(samples);
+        rx.push(tail);
+        require(rx.progress().acquired&&rx.progress().physical_complete&&evidence.size()==sent.size(),
+            "Short parity comparison did not verify its terminal with every fixed wire coordinate");
+        std::size_t errors=0;
+        for(std::size_t i=0;i<sent.size();++i)errors+=evidence[i]==0.F||((evidence[i]>0.F)!=bool(sent[i]));
+        return errors;
+    };
+    const auto available=hard_errors(with_upper);
+    const auto lost=hard_errors(without_upper);
+    std::cout<<"short_upper_parity_recovery errors_with_upper="<<available<<" errors_without_upper="<<lost<<'\n';
+    require(available*2<lost,"Optional upper parity did not halve wrong or neutral decisions in the spectral-erasure control");
 }
 
 void acoustic_terminal_echo_contract() {
@@ -1038,7 +1130,9 @@ int main(int argc,char** argv) {try {
     run("uncoupled_noise_does_not_enlarge_quiet_limits",uncoupled_noise_does_not_enlarge_quiet_limits);
     run("valid_continuation_after_missing_marker",valid_continuation_after_missing_marker);
     run("stationary_room_file",stationary_room_file);
-    run("colored_short_room_text",colored_short_room_text);
+    run("colored_short_room_text",[]{colored_short_room_text();});
+    run("short_room_without_upper_band",[]{colored_short_room_text(true);});
+    run("short_upper_parity_recovery",short_upper_parity_recovery);
     run("declared_stationary_short",[]{spread_message(short_stationary,417,63);});
     run("declared_stationary_bulk",[]{spread_message(bulk_stationary,82763,8192);});
     run("declared_moving_short",[]{spread_message(slow_moving,1781,63);spread_message(faster_moving,82763,63);});
