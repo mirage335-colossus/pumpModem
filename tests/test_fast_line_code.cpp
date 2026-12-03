@@ -59,6 +59,18 @@ void source_roundtrip(LineCode mode) {
     check(decoder.result()&&std::ranges::equal(decoder.result()->bytes(),source),
         "Fast line code failed after configured FEC, interleaving and public whitening");
 }
+void reject_unsupported(LineCode mode) {
+    auto p=profile(Channel::wire);
+    p.line_code=mode;
+    bool rejected=false;
+    try { (void)profile_id(p); }
+    catch(const Error& e) { rejected=std::string_view(e.what()).find("Arbitrary line coding")!=std::string_view::npos; }
+    check(rejected,"Fast issued a wire identity for an unsupported line code");
+    rejected=false;
+    try { (void)detail::line_input_bits(p); }
+    catch(const Error& e) { rejected=std::string_view(e.what()).find("Arbitrary line coding")!=std::string_view::npos; }
+    check(rejected,"Fast calculated interval geometry for an unsupported line code");
+}
 }
 
 int main() {
@@ -77,11 +89,11 @@ int main() {
         check(profile_id(p)==defaults,"Equivalent Fast framing settings changed the wire identity");
         p.differential_encoding=DifferentialEncoding::disabled;
         check(profile_id(p)!=defaults,"Fast differential encoding must change the wire identity");
-        for(auto code:{LineCode::eight_b_ten_b,LineCode::efm,LineCode::efm_plus}) {
-            p.line_code=code;
-            test(p,true);test(p,false);
-            source_roundtrip(code);
-        }
+        test(p,true);test(p,false);
+        source_roundtrip(LineCode::automatic);
+        source_roundtrip(LineCode::arbitrary);
+        for(const int retired:{2,3,4})reject_unsupported(static_cast<LineCode>(retired));
+        reject_unsupported(LineCode::none);
         p=profile(Channel::wire);p.code_rate=CodeRate::half;
         validate_fast_expected_snr(p,65.);
         bool below_constellation_floor=false;

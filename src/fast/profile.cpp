@@ -188,10 +188,8 @@ void validate(const Profile& p) {
     (void)channel_name(p.channel);(void)code_rate_value(p.code_rate);
     if(!p.capacity_mode||p.robust)throw Error("Fast requires the current capacity format");
     if(p.compact_convolutional)throw Error("Fast requires the current LDPC coding format");
-    switch(detail::resolved_line_code(p)) {
-    case LineCode::arbitrary:case LineCode::efm_plus:case LineCode::efm:case LineCode::eight_b_ten_b:break;
-    default:throw Error("Fast requires a supported line code");
-    }
+    if(detail::resolved_line_code(p)!=LineCode::arbitrary)
+        throw Error("Fast requires Arbitrary line coding");
     if(p.differential_encoding!=DifferentialEncoding::automatic&&
        p.differential_encoding!=DifferentialEncoding::enabled&&p.differential_encoding!=DifferentialEncoding::disabled)
         throw Error("Invalid Fast differential encoding choice");

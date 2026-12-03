@@ -686,6 +686,12 @@ void fast_mode_visibility() {
         capture_fast_layout(*window,"console-text-developer");
         verify_fast_page(ui::Page::fast_modem);
         capture_fast_layout(*window,"modem-details-developer");
+        auto* line_coding=field_widget.template operator()<NativeChoice>("Line coding",true);
+        require(line_coding&&line_coding->active_r()&&line_coding->size()==4&&
+                std::string_view(line_coding->text(0))=="Auto"&&
+                std::string_view(line_coding->text(1))=="Arbitrary"&&
+                std::string_view(line_coding->text(2))=="None"&&!line_coding->menu()[2].active(),
+            "FLTK Line coding did not display Auto, Arbitrary, and disabled None");
         auto* ofdm=field_widget.template operator()<NativeChoice>("OFDM");
         const auto verify_ofdm=[&] {
             const auto& state=app.application.field(ui::Field::fast_ofdm);

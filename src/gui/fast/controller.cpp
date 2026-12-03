@@ -202,7 +202,7 @@ struct Controller::Impl {
         f(F::fast_encryption).selected="amateur_zeros";
         f(F::fast_pure_ciphertext).options={{"enabled","Pure Ciphertext Keystream"},{"disabled","Force Disabled",false}};
         f(F::fast_pure_ciphertext).selected="enabled";
-        f(F::fast_line_code).options={{"auto","Auto"},{"arbitrary","Arbitrary"},{"efm_plus","EFMPlus"},{"efm","EFM"},{"8b10b","8b/10b"},{"none","None",false}};
+        f(F::fast_line_code).options={{"auto","Auto"},{"arbitrary","Arbitrary"},{"none","None",false}};
         f(F::fast_line_code).selected="auto";
         f(F::fast_differential).options={{"auto","Auto"},{"enabled","Force Enabled"},{"disabled","Force Disabled"}};
         f(F::fast_differential).selected="auto";
@@ -360,10 +360,7 @@ struct Controller::Impl {
         return resolved_presets.emplace(key,std::move(preset)).first->second;
     }
     void commit_profile(fast::Profile candidate,bool check_assumptions=true) {
-        const auto line=f(F::fast_line_code).selected;
-        candidate.line_code=line=="arbitrary"?fast::LineCode::arbitrary:line=="efm_plus"?fast::LineCode::efm_plus:
-            line=="efm"?fast::LineCode::efm:line=="8b10b"?fast::LineCode::eight_b_ten_b:
-            line=="none"?fast::LineCode::none:fast::LineCode::automatic;
+        candidate.line_code=f(F::fast_line_code).selected=="arbitrary"?fast::LineCode::arbitrary:fast::LineCode::automatic;
         const auto differential=f(F::fast_differential).selected;
         candidate.differential_encoding=differential=="enabled"?fast::DifferentialEncoding::enabled:
             differential=="disabled"?fast::DifferentialEncoding::disabled:fast::DifferentialEncoding::automatic;

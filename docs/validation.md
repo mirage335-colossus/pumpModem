@@ -3823,13 +3823,22 @@ noise or under a varying channel still requires independent evidence.
 
 The native line-code checks covered the common constraint with differential
 encoding enabled and disabled, ordinary QAM and both FSK alphabets, and
-zero-confidence input. The EFM check covers all 65,536 ordered byte pairs and
-the ECMA-130 merge rule. The EFMPlus table audit covered all 1,024 byte/state
-entries, with zero reverse-key collisions and zero run-limit adjacency
-violations. The official 3rd-edition PDF resolved contradictory web-extracted
-entries. The 8b/10b checks exercise both initial disparities and the run bound.
+zero-confidence input. Before the three alternative codes were retired,
+the EFM check covered all 65,536 ordered byte pairs and the ECMA-130 merge
+rule. The EFMPlus table audit covered all 1,024 byte/state entries, with zero
+reverse-key collisions and zero run-limit adjacency violations. The official
+3rd-edition PDF resolved contradictory web-extracted entries. The 8b/10b
+checks exercised both initial disparities and the run bound.
 [ECMA-130](https://ecma-international.org/publications-and-standards/standards/ecma-130/)
 and [ECMA-267](https://www.ecma-international.org/wp-content/uploads/ECMA-267_3rd_edition_april_2001.pdf).
+
+When the three alternative codes were retired, a native comparison against
+`b1164bd6` matched every profile identity and encoded interval in the fixture.
+It covered the five default channels, three Short FSK modes, both Auto and
+explicit Arbitrary, all three differential settings and 16 patterned
+intervals per configuration. The combined 1,595,178 bytes had SHA-256
+`6a2ee87398008d90726751a26bca149d97520452cb5abf287ed77b2b34804d9c`
+in both builds.
 
 The local Release build passed the public-zero and Ed25519 keyfile checks,
 including a signed acoustic-short WAV attachment received using a separate

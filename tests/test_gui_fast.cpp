@@ -1411,6 +1411,14 @@ void presentation_and_retention() {
     check(!option_enabled(F::fast_pure_ciphertext,"disabled")&&!option_enabled(F::fast_line_code,"none")&&
         !option_enabled(F::fast_timing_marker,"sync_noise")&&!option_enabled(F::fast_terminator_marker,"noise")&&
         modem_tab!=tabs.end()&&modem_tab->visible,"Fast exposed prohibited options or hid Developer controls");
+    const auto& line_code=app.field(F::fast_line_code);
+    check(line_code.options.size()==3&&line_code.options[0].id=="auto"&&line_code.options[0].enabled&&
+        line_code.options[1].id=="arbitrary"&&line_code.options[1].enabled&&line_code.options[2].id=="none"&&
+        line_code.selected=="auto","Fast line coding did not offer just Auto and Arbitrary with None disabled");
+    for(const auto retired:{"8b10b","efm","efm_plus"}) {
+        app.select(F::fast_line_code,retired);
+        check(line_code.selected=="auto","A retired Fast line-code selection overrode Auto");
+    }
     check(!app.field(F::fast_key).enabled&&!app.enabled(C::fast_open_key)&&!app.enabled(C::fast_generate_key),"Plain mode retained active key controls");
     check(app.field(F::fast_source).selected=="text"&&control(F::fast_text).multiline&&control(F::fast_text).byte_limit==fast::text_byte_limit,
           "Fast text composer must be the default and bound UTF-8 input to 32768 bytes");
@@ -1425,6 +1433,10 @@ void presentation_and_retention() {
     app.edit(control(F::binary),"111");app.select(control(F::fec),"rs60");
     app.edit(F::message,"stale");app.dispatch(C::use_text);app.navigate(ui::Page::planner);
     check(app.field(F::binary).text==bits&&app.field(F::fec).selected==fec,"Inactive regular callbacks mutated retained settings");
+    app.select(F::fast_line_code,"arbitrary");
+    check(line_code.selected=="arbitrary","Fast could not select Arbitrary line coding explicitly");
+    app.select(F::fast_line_code,"auto");
+    check(line_code.selected=="auto","Fast could not restore Auto line coding");
     app.select(control(F::fast_profile),"ssb");
     app.select(F::fast_sim_spread,"none");
     app.select(F::fast_sim_selective,"off");

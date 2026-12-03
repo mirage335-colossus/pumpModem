@@ -153,17 +153,20 @@ independently. Private source confidentiality and complete-source authentication
 remain separate. AMATEUR modes use publicly reversible material at both layers.
 [NIST CTR review](https://doi.org/10.6028/NIST.IR.8459).
 
-FEC, interleaving, line coding and differential encoding precede the final
-physical mask. At reception, signed label evidence is unmasked before line
-decoding. Zero evidence remains zero. Regenerated coding-cycle feedback needs
-the same physical mapping before use as a waveform prediction. Since on-air
-DATA can contain any label. Receivers verify the addressed marker on the
+FEC, interleaving, Arbitrary line coding and differential encoding precede the
+final physical mask. The **Auto** and **Arbitrary** choices use the same line
+code. **None** is disabled. At reception, signed label evidence is unmasked
+before line decoding. Zero evidence remains zero. Regenerated coding-cycle
+feedback needs the same physical mapping before use as a waveform prediction.
+On-air DATA can contain any label. Receivers verify the addressed marker on the
 acquired schedule and use independent lock-loss evidence when it is missing.
-No finite marker alone establishes unconditional false-lock or reception
-probability.
-[IBM 8b/10b paper](https://research.ibm.com/publications/transmission-code-for-high-speed-fibre-optic-data-networks),
-[ECMA-267 EFMPlus specification](https://www.ecma-international.org/wp-content/uploads/ECMA-267_3rd_edition_april_2001.pdf),
+False-lock and reception probabilities also require a receiver and channel model.
 [Fast design bounds](../_appraisal/fastModem-bounds.md#binary-constellation-differential-encoding).
+
+Fast retired 8b/10b, EFM and EFMPlus. Results for those codes come from earlier
+revisions. [Historical line-code checks](validation.md#fast-line-coding-and-authenticated-source),
+[IBM 8b/10b paper](https://research.ibm.com/publications/transmission-code-for-high-speed-fibre-optic-data-networks),
+[ECMA-267 EFMPlus specification](https://www.ecma-international.org/wp-content/uploads/ECMA-267_3rd_edition_april_2001.pdf).
 
 The former OFF-aperture FSK receiver used observation-driven interval
 contraction, a common OFF core and separate delay/clock allowances for DATA
@@ -1159,8 +1162,8 @@ profile context `datapump/fast/v7`. Other single-carrier QAM binds
 `datapump/fast/v8`, including the short source-bootstrap geometry. OFDM binds
 `datapump/fast/v9` with the `/ofdm/v4` subdomain. FSK binds
 `datapump/fast/fsk/v7`. All append the current constellation-framing identity.
-Both peers need the same effective line code,
-differential encoding and marker geometry. Public checksum domains remain
+Both peers use Arbitrary line coding and need matching differential encoding
+and marker geometry. Public checksum domains remain
 separate. The cipher layers derive their keys from
 separate Serpent and AES roots. The bootstrap credential and complete-source
 MAC each XOR the HMAC-SHA256 outputs under independently derived lane keys

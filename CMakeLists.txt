@@ -166,7 +166,7 @@ endif()
 add_library(datapump_fft STATIC src/search_fft.cpp)
 target_link_libraries(datapump_fft PRIVATE datapump)
 add_library(datapump_fast STATIC src/fast/profile.cpp src/fast/preset.cpp src/fast/codec.cpp src/fast/compression.cpp src/fast/attachment.cpp
-  src/fast/amateur_key.cpp src/fast/line_code.cpp src/fast/legacy_line_codes.cpp src/fast/efm_plus.cpp src/fast/sync_keystream.cpp
+  src/fast/amateur_key.cpp src/fast/line_code.cpp src/fast/sync_keystream.cpp
   src/fast/modem.cpp src/fast/acoustic_ofdm.cpp src/fast/simulation.cpp src/fast/session.cpp src/fast/file_transfer.cpp src/fast/telemetry.cpp src/fast/ldpc.cpp
   src/fast/fsk_schedule.cpp src/fast/fsk_transmitter.cpp src/fast/fsk_compatibility.cpp src/fast/fsk_receiver.cpp
   src/fast/fsk_parallel_transmitter.cpp src/fast/fsk_parallel_receiver.cpp
@@ -317,7 +317,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   endif()
   add_test(NAME gui_legacy_poll COMMAND test_gui_legacy_poll)
   set_tests_properties(gui_legacy_poll PROPERTIES LABELS "gui")
-  foreach(component codec cycle_feedback amateur_key public_security line_code legacy_line_codes efm_plus marker_symbols waveform_labels compression attachment modem files session transfer telemetry ldpc qam acoustic acoustic_short ofdm_presence radio presets low_rate pilot_presence output_power simulation receive_pcm_queue ssb_inverse ssb_quiet)
+  foreach(component codec cycle_feedback amateur_key public_security line_code marker_symbols waveform_labels compression attachment modem files session transfer telemetry ldpc qam acoustic acoustic_short ofdm_presence radio presets low_rate pilot_presence output_power simulation receive_pcm_queue ssb_inverse ssb_quiet)
     add_executable(test_fast_${component} tests/test_fast_${component}.cpp)
     target_link_libraries(test_fast_${component} PRIVATE datapump_fast datapump)
     add_test(NAME fast_${component} COMMAND test_fast_${component})

@@ -2,22 +2,25 @@
 
 ## Current source protection and marker rules
 
-The selected line code operates on FEC output after interleaving and AES
-masking. `Auto` selects `Arbitrary`, the native final-symbol constraint. Every
-complete DATA block starts with a label, its exact duplicate, and a reflected
-label. This bounds unchanged-symbol runs and reserves a repeat within the DATA
-calendar. The mapper uses blocks of at most 16 labels for ordinary QAM and OFDM,
-or at most 48 for FSK and the short bootstrap with frequent pilots. It resolves
-the constraint in the transmitted label alphabet. Differential encoding uses
-adjacent pairs with bounded state, adapting all label bits for FSK and only the
-two Gray sign bits for QAM. The receive metrics remain soft at this stage.
+**Arbitrary** is Fast Modem's line code. **Auto** selects the same code, and
+**None** is disabled. The line code operates on FEC output after interleaving
+and fixed interval padding. The capacity and physical masks follow line coding
+and differential encoding. Every complete DATA block starts with a label, its
+exact duplicate, and a reflected label. This bounds unchanged-symbol runs and
+reserves a repeat within the DATA calendar before masking. The mapper uses
+blocks of at most 16 labels for ordinary QAM and OFDM, or at most 48 for FSK and
+the short bootstrap with frequent pilots. It resolves the constraint in the
+configured label alphabet. Differential encoding uses adjacent pairs with
+bounded state, adapting all label bits for FSK and only the two Gray sign bits
+for QAM. The receive metrics remain soft at this stage.
 
-The explicit modes add 8b/10b, EFM or EFMPlus before the same final-symbol
-constraint. The 8b/10b encoder starts each interval at negative disparity. EFM
-uses the ECMA-130 byte mapping and merging bits. EFMPlus uses the ECMA-267 main
-state table and a fixed lookahead word per interval. Fast applies neither the
-optical framing format nor the EFMPlus substitution table. Binary run bounds
-alone do not establish the corresponding tone-run bounds after FSK grouping.
+Earlier Fast revisions supported three additional codes before the same
+final-symbol constraint. The 8b/10b encoder started each interval at negative
+disparity. EFM used the ECMA-130 byte mapping and merging bits. EFMPlus used
+only the ECMA-267 main state table and a fixed lookahead word per interval.
+Each implementation used Fast framing. Tone-run bounds after FSK grouping
+require verification in the tone alphabet. Reproduce captures made with the
+retired codes using their matching historical revision.
 [Widmer and Franaszek, 8b/10b](https://research.ibm.com/publications/transmission-code-for-high-speed-fibre-optic-data-networks),
 [ECMA-130 EFM](https://ecma-international.org/publications-and-standards/standards/ecma-130/),
 [ECMA-267 EFMPlus](https://www.ecma-international.org/wp-content/uploads/ECMA-267_3rd_edition_april_2001.pdf).
