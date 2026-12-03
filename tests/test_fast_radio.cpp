@@ -64,9 +64,17 @@ void defaults_and_codec() {
             const auto next=estimate_transmission(p,encrypted,50000000);
             const auto lower_order=estimate_transmission(qpsk,encrypted,50000000);
             if(ssb) {
-                // The 16,200-bit short LDPC mode supplies 7,200 information
-                // bits. Allow for RS, integrity, IV, and the area flag.
-                const auto expected=8.*(encrypted?847:863)*p.symbol_rate/(10.*(1024+1024+64));
+                // Independently derive the source area from the LDPC and RS
+                // widths. Private areas reserve one 16-byte IV and one
+                // 16-byte ciphertext check, then round the CBC body down to
+                // a whole block. The steady estimate uses ten intervals per
+                // cycle with the fixed dense pilots and framed marker.
+                const auto systematic_bytes=(capacity_information_bytes(p)&~std::size_t{1})-
+                    2*capacity_parity_symbols(p);
+                const auto area_bytes=encrypted?
+                    ((systematic_bytes-16-16)/16)*16:systematic_bytes-32;
+                const auto source_slots=area_bytes-1;
+                const auto expected=8.*static_cast<double>(source_slots)*p.symbol_rate/(10.*(1024+1024+64));
                 require(std::abs(next.source_bps-expected)<2.,"Short dense-pilot SSB bulk estimate changed");
             }
             else require(next.source_bps>lower_order.source_bps*packing_ratio*.95,

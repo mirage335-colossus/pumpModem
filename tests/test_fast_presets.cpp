@@ -291,8 +291,8 @@ int main() {try {
         end_silence_samples(weak_short)>=6ULL*weak_short.sample_rate,
         "clean short preset lost its source/tag airtime accounting or scored quiet tail");
     require(source_bytes_per_group(weak_short,false)==94&&capacity_source_bytes_per_cycle(weak_short,false)==93&&
-            source_bytes_per_group(weak_short,true)==64&&capacity_source_bytes_per_cycle(weak_short,true)==63,
-        "first short source cycle no longer carries the 32-byte salt/header beside its source area");
+            source_bytes_per_group(weak_short,true)==112&&capacity_source_bytes_per_cycle(weak_short,true)==111,
+        "short public and private source widths disagree with their bootstrap layouts");
     auto weak_previous=weak_short;weak_previous.code_rate=CodeRate::three_quarters;
     require(estimate_transmission(weak_short,false,60).samples==
             estimate_transmission(weak_previous,false,60).samples&&

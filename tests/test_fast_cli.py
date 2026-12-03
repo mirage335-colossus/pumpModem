@@ -129,6 +129,29 @@ class FastCLI(unittest.TestCase):
         self.run_pump("fast-info", "--mono", "--right-mono", ok=False)
         self.run_pump("fast-info", "--right-mono", "--stereo", ok=False)
 
+    def test_recorded_wav_epoch_override(self):
+        source = self.wave.read_bytes()
+        # The Fast writer puts its optional dpfe chunk between fmt and data.
+        # Remove only that chunk to model a radio/cassette recorder's WAV.
+        self.assertEqual(source[36:40], b"dpfe")
+        plain = bytearray(source[:36] + source[52:])
+        struct.pack_into("<I", plain, 4, len(plain) - 8)
+        recorded = self.directory / "recorded-without-epoch.wav"
+        recorded.write_bytes(plain)
+        expected_epoch = int(self.tx["waveform_epoch"])
+        self.assertGreater(expected_epoch, 2 ** 53)
+        replay = self.run_pump("fast-rx", "--input", recorded, "--epoch", str(expected_epoch),
+                               *self.key_options, *PROFILE, "--json")
+        result = json.loads(replay.stdout)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["waveform_epoch"], str(expected_epoch))
+        self.run_pump("fast-rx", "--input", recorded, "--epoch", str(expected_epoch ^ 1),
+                      *self.key_options, *PROFILE, "--json", ok=False)
+        self.run_pump("fast-rx", "--input", self.wave, "--epoch", str(expected_epoch ^ 1),
+                      *self.key_options, *PROFILE, "--json", ok=False)
+        self.run_pump("fast-rx", "--input", recorded, "--epoch", "0",
+                      *self.key_options, *PROFILE, ok=False)
+
     def test_short_acoustic_profile_is_separate(self):
         # A representative 63-byte text encoded to 116 bytes in the room tests.
         options = (*self.key_options, "--estimate-bytes", "116")
@@ -186,8 +209,8 @@ class FastCLI(unittest.TestCase):
         self.assertTrue(info["snr_preset_unmodified"])
         keyed = json.loads(self.run_pump("fast-info", *args, *self.key_options,
                                         "--estimate-bytes", "60").stdout)
-        self.assertEqual(keyed["source_bytes_per_group"], 64)
-        self.assertEqual(keyed["source_bytes_per_cycle"], 63)
+        self.assertEqual(keyed["source_bytes_per_group"], 112)
+        self.assertEqual(keyed["source_bytes_per_cycle"], 111)
         self.assertEqual(keyed["estimated_intervals"], 2)
         self.assertEqual(keyed["estimated_samples"],
                          expected_single_carrier_samples(keyed, 2, .20, quiet_samples, minimum_training_seconds=3))

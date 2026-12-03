@@ -520,7 +520,9 @@ void fast_mode_visibility() {
     };
     find_fast_editor(*window);
     auto* file=field_widget.template operator()<NativeInput>("Source file");
+    auto* tape_time=field_widget.template operator()<NativeInput>("Tape time (UTC)");
     require(selector&&security&&expected_snr&&profile&&symbol_rate&&text&&file&&choose&&transmit&&brightness&&regular,"Fast fixture lacks native controls");
+    require(tape_time,"Fast Console lacks an editable native tape-time field");
     require(selector->value()==1&&app.application.field(ui::Field::fast_mode).selected=="robust"&&!find_button(*window,"Fast"),
         "Modem selector did not default to Robust Modem or retained the obsolete Fast toggle");
     app.application.toggle(ui::Field::fast_mode,true);
@@ -617,6 +619,11 @@ void fast_mode_visibility() {
         window->size(window->w(),ui::fast_min_height);refresh();
         require(window->h()==ui::fast_min_height,
             "FLTK could not resize a large Fast window down to the supported compact height");
+        require(tape_time->visible_r()&&tape_time->active_r(),"Fast compact Console hid its tape-time editor");
+        tape_time->value("2024-02-29 86399");tape_time->do_callback();refresh();
+        require(app.application.field(ui::Field::fast_epoch).text=="2024-02-29 86399",
+            "Native tape-time edits did not reach Fast Console settings");
+        tape_time->value("");tape_time->do_callback();refresh();
         selector->picked(selector->menu()+1);refresh();
         window->get_size_range(&minimum_width,&minimum_height);
         require(minimum_height==ui::min_height&&window->h()>=ui::min_height,

@@ -389,8 +389,12 @@ void rate_and_spectrum_presentation() {
     const auto payload=fast_ui::expected_modem_bitrate(profile,false);
     check(payload>0&&payload<fast::gross_bitrate(profile)*fast::code_rate_value(profile.code_rate),
         "Displayed expected rate omitted outer parity, integrity or modem framing");
-    check(fast_ui::expected_modem_bitrate(profile,true)<payload,
-        "Encryption overhead did not reduce expected payload bitrate");
+    const auto systematic=(fast::capacity_information_bytes(profile)&~std::size_t{1})-2*fast::capacity_parity_symbols(profile);
+    const auto public_slots=systematic-32-1;
+    const auto private_slots=((systematic-32)/16)*16-1;
+    check(std::abs(fast_ui::expected_modem_bitrate(profile,true)/payload-
+          static_cast<double>(private_slots)/static_cast<double>(public_slots))<1e-12,
+        "Displayed private payload bitrate did not use the fixed ciphertext area and framing");
     for(const auto channel:{fast::Channel::ssb,fast::Channel::fm,fast::Channel::acoustic_short}) {
         const auto snr=fast::default_expected_snr(channel);
         const auto candidate=fast::resolve_snr_preset(channel,snr).profile;
@@ -1401,6 +1405,21 @@ void presentation_and_retention() {
         "Fast must label its four-point QAM choice consistently");
     check(!app.field(F::fast_encryption).checked&&app.field(F::fast_encryption).selected=="amateur_zeros"&&
         app.enabled(C::fast_listen)&&!app.enabled(C::fast_transmit),"Fast defaults must use AMATEUR zeros and require nonempty transmit text");
+    const auto& tape_time_control=control(F::fast_epoch);
+    const auto& tape_time_presentation=app.control(tape_time_control);
+    check(tape_time_presentation.visible&&tape_time_control.kind==ui::Kind::text&&
+          tape_time_control.byte_limit==16&&tape_time_control.label=="Tape time (UTC)",
+          "Fast Console omitted its bounded cassette-time editor");
+    app.edit(F::fast_epoch,"2026-02-29 1");
+    check(!app.enabled(C::fast_listen),
+          "Invalid cassette date remained eligible for receiving");
+    app.edit(F::fast_epoch,"1970-01-01 0");
+    check(!app.enabled(C::fast_listen),"The zero Unix epoch remained eligible for replay");
+    app.edit(F::fast_epoch,"2024-02-29 86399");
+    check(app.enabled(C::fast_listen)&&app.field(F::fast_epoch).text=="2024-02-29 86399",
+          "Valid leap-day and seconds were rejected");
+    app.edit(F::fast_epoch,"");
+    check(app.enabled(C::fast_listen),"Blank cassette time did not restore automatic live acquisition");
     const auto option_enabled=[&](F field,std::string_view id) {
         const auto& options=app.field(field).options;
         const auto found=std::find_if(options.begin(),options.end(),[&](const auto& option){return option.id==id;});

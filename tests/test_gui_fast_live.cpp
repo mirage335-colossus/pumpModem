@@ -505,7 +505,10 @@ void continuous_console() {
     fast_ui::Controller controller([] {return true;});
     controller.select(F::fast_profile,"acoustic-short");
     const auto initial_opens=fixture::capture_opens.load();
-    controller.edit(F::fast_device,"fixture");controller.set_selected(true);controller.poll();
+    controller.edit(F::fast_device,"fixture");
+    const std::string original_tape_time="2024-02-29 86399";
+    controller.edit(F::fast_epoch,original_tape_time);
+    controller.set_selected(true);controller.poll();
     check(controller.active()&&controller.field(F::fast_text).enabled,"Selected Fast mode did not automatically listen with an editable draft");
     const auto empty_qr=render(controller.bitmap(ui::Bitmap::fast_qr));
     const auto& message=console_message;
@@ -570,6 +573,10 @@ void continuous_console() {
     wait([&] {return controller.active()&&fixture::capture_active==1&&fixture::capture_opens>opens_before_tx&&
         controller.field(F::fast_text).enabled&&!controller.enabled(C::fast_cancel);},
         "Simplex transmit did not finish and automatically resume reception");
+    const auto emitted_tape_time=controller.field(F::fast_epoch).text;
+    check(emitted_tape_time!=original_tape_time&&emitted_tape_time.size()>=12&&emitted_tape_time.size()<=16&&
+          emitted_tape_time[4]=='-'&&emitted_tape_time[7]=='-'&&emitted_tape_time[10]==' ',
+          "Live Fast TX did not replace the prior tape time with its own UTC date and seconds");
     check(controller.bitmap_title(ui::Bitmap::fast_waveform)!="Live RX waveform",
         "The restarted capture plotted live audio before the fixture supplied PCM");
     check(controller.field(F::fast_history).records.empty()&&controller.field(F::fast_files).records.empty(),
@@ -594,6 +601,8 @@ void continuous_console() {
     wait([&] {return controller.active()&&fixture::capture_active==1&&fixture::capture_opens>opens_before_rx;},
         "Completed reception did not restart continuous listening");
     check(peer.poll().error.empty(),"Independent Fast console peer could not send its live message");
+    check(controller.field(F::fast_epoch).text==emitted_tape_time,
+          "Automatic live reception lost the most recent transmit tape time");
     controller.select(F::fast_history,pending_id);
     check(controller.enabled(C::fast_copy_signal)&&controller.enabled(C::fast_paste_signal)&&!controller.enabled(C::fast_save),
         "Automatic relistening lost access to completed received content");
@@ -1183,6 +1192,7 @@ void completion_between_polls() {
 }
 int main(int argc,char** argv) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--continuous-console") {continuous_console();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--incomplete-history") {incomplete_history_reason();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--keygen-staging") {generated_key_preserves_capture();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--loopback") {application_loopback();return 0;}

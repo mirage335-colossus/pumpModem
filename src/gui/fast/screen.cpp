@@ -9,7 +9,7 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
     switch(slot) {
     case Slot::fast_profile:case Slot::fast_expected_snr:case Slot::fast_volume:
     case Slot::fast_baseband_oscillator:case Slot::fast_shift_oscillator:case Slot::fast_spread:
-    case Slot::fast_selective:case Slot::fast_margin:case Slot::fast_shift_hz:
+    case Slot::fast_selective:case Slot::fast_margin:case Slot::fast_shift_hz:case Slot::fast_epoch:
         c.purpose=ControlPurpose::operating_parameter;break;
     case Slot::clear:case Slot::fast_transmit:case Slot::fast_cancel:
         c.purpose=ControlPurpose::operation;break;
@@ -84,6 +84,8 @@ const std::vector<Control>& screen() {
         placed(Kind::action,Field::count,Command::fast_use_text,"Use text",Slot::fast_use_text),
         placed(Kind::action,Field::count,Command::fast_transmit,"Transmit text",Slot::fast_transmit),
         placed(Kind::action,Field::count,Command::fast_cancel,"Cancel",Slot::fast_cancel),
+        [] {auto c=placed(Kind::text,Field::fast_epoch,Command::none,"Tape time (UTC)",Slot::fast_epoch,
+            "Format YYYY-MM-DD N (UTC), where N is seconds since midnight. Write the transmit time on the recording label and enter it here when replaying. Blank uses live time.");c.byte_limit=16;return c;}(),
         placed(Kind::action,Field::count,Command::fast_save,"Save selected…",Slot::fast_save),
         placed(Kind::label,Field::fast_progress,Command::none,"",Slot::fast_progress),
         plot(Bitmap::fast_waveform,"Fast waveform",Slot::fast_waveform,"Actual recent PCM at the audio sample rate. The fixed vertical range is −1 to +1; dense samples retain their minimum and maximum. RMS is the recent audio level in dBFS; CLIPPING marks samples reaching full scale."),

@@ -117,6 +117,24 @@ default export limits.
 Public Robust raw-bit copying applies the same limit to the emitted ASCII
 bit string.
 
+Fast exposes the waveform epoch in the editable **Tape time (UTC)** Console field using
+`YYYY-MM-DD N`, where the date is UTC and `N` is the number of seconds after
+midnight. The transmitter displays the selected epoch. For a tape transfer,
+copy that value alongside the recording, such as by writing it on the cassette
+case. Before playing the recording into the receiver, enter the same value and
+start listening. Match the waveform profile, sample rate and private keyfile
+settings at both ends. Clearing the field restores the live receiver's normal
+automatic time search. A new live transmission replaces any entered replay time
+with its own informational epoch and restores automatic receive acquisition.
+The epoch stays local. Fast-generated WAV files retain their epoch in their
+`dpfe` chunk.
+
+Digitized recordings without a `dpfe` chunk can also be decoded with
+`fast-rx --epoch N`, where `N` is the matching unsigned waveform epoch in
+seconds. The GUI and CLI epoch controls help delayed playback find the recorded
+transmission. They do not change private encryption or the received-content
+policy.
+
 Modem details contains selectors for Pure Ciphertext Keystream, Line Coding,
 Differential Encoding, Timing Marker, Frame Marker, Terminator Marker, and
 Preamble Marker. Pure Ciphertext Keystream is the default, and its **Force

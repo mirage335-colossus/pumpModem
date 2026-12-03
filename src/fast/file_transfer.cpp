@@ -164,6 +164,7 @@ Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std
     StreamEncoder codec(profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
     Transmitter modem(profile,[&](auto bits){return codec.next_interval(bits);},{},{s.key,epoch});
     Writer writer(wave,profile.sample_rate,epoch);std::array<float,4096> block{};Snapshot result;result.transmitting=true;result.encrypted=s.key.has_value();result.estimated_seconds=estimate.seconds;
+    result.waveform_epoch=epoch;
     const auto start=std::chrono::steady_clock::now();
     while(!stop.stop_requested()) {
         const auto n=modem.read(block);if(!n)break;writer.write(std::span(block).first(n));
@@ -201,6 +202,11 @@ Snapshot transmit_text_wave(const Settings& s,const std::string& text,const std:
 Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
     check_settings(settings);
     Reader input(wave);
+    const auto epoch_override=settings.receive_epoch;
+    if(epoch_override&&!*epoch_override)throw Error("Fast replay epoch must be nonzero");
+    if(epoch_override&&input.epoch&&*epoch_override!=*input.epoch)
+        throw Error("Fast replay epoch conflicts with the WAV acquisition epoch");
+    const auto replay_epoch=epoch_override?epoch_override:input.epoch;
     // Fast FSK binds the nominal processing rate into the peer identity. Input
     // WAVs must already use that configured rate; a recorded hardware rate
     // cannot silently select a different identity or receiver geometry.
@@ -215,8 +221,9 @@ Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave
     StreamDecoder codec(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
     Receiver modem(s.profile,[&](std::span<const float> bits,bool feedback){
         return codec.push_interval(bits,feedback);},{},{},stop,s.receiver_assumptions,{},
-        ReceiverInputModel::unknown,{s.key,input.epoch});
+        ReceiverInputModel::unknown,{s.key,replay_epoch});
     Snapshot result;result.listening=true;result.encrypted=s.key.has_value();std::array<float,4096> block{};std::uint64_t samples=0;
+    result.waveform_epoch=replay_epoch;
     result.receiver_backend=modem.backend_name();
     while(!stop.stop_requested()) {
         const auto n=input.read(block,audio::output_channels(s.mono,s.channel_mode));if(!n)break;

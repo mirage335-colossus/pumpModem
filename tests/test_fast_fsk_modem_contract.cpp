@@ -218,7 +218,9 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
     const auto wire_per_input=(1.+clock_ppm*1.e-6)*profile.sample_rate/rate;
     Bytes source{'F','S','K'};
     if(long_payload) {
-        source.resize(384);
+        // Keep the original 14 physical intervals and 13 bytes in the final
+        // source area with the separate private opening and 79-byte slots.
+        source.resize(929);
         std::mt19937 source_bytes(0xae13db7U);
         for(auto& byte:source)byte=static_cast<std::uint8_t>(source_bytes());
     }
@@ -487,18 +489,19 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
     check(!completed||(*completed>=echo_closing_end&&*completed<=supplied),
         "Acoustic FSK completion escaped observed native support");
     check(receiver.progress().acquired&&progress.sync_present>0,"Active FSK lacked observed positive synchronization");
+    const auto source_cycles=expected.size()-1; // The authenticated opening carries no source.
     if(clock_holdover||strict_echo||carrier_drift_hz!=0.)
         check(payload_erasures==0&&payload_sign_errors==0,
             "Active FSK lost DATA evidence in the clock and delay fixture");
     if(busy_tail) {
         check(completed&&*completed<waveform_end+rate/2&&progress.active_terminal_margin>4.&&
-              received_intervals==expected.size()&&before_finish.checksum_groups==expected.size()&&
+              received_intervals==expected.size()&&before_finish.checksum_groups==source_cycles&&
               result.complete&&result.authenticated&&file&&std::ranges::equal(file->bytes(),source),
             "Verified terminal did not complete ahead of later legal tones");
         return;
     }
     if(fallback_seconds) {
-        check(received_intervals==expected.size()&&before_finish.checksum_groups==expected.size()&&
+        check(received_intervals==expected.size()&&before_finish.checksum_groups==source_cycles&&
               progress.active_terminal_margin==0.,"Missing-terminal test did not retain DATA without marker evidence");
         if(missing==MissingTerminal::foreign_lock) {
             check(supplied==total&&!completed&&!file&&progress.ledger_ticks<std::uint64_t(rate),
@@ -516,7 +519,7 @@ void run_acoustic_capture(std::size_t index,AcousticPath path,unsigned rate,int 
         return;
     }
     if(suppress_terminal||terminal_overlap||excessive_delay) {
-        check(received_intervals==expected.size()&&before_finish.checksum_groups==expected.size()&&
+        check(received_intervals==expected.size()&&before_finish.checksum_groups==source_cycles&&
               !before_finish.authenticated_groups&&before_finish.failed_cycles==0,
             "Active FSK did not retain all checksummed DATA before the negative terminal check");
         if(terminal_overlap)

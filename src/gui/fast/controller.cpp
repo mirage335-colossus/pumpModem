@@ -20,6 +20,7 @@
 #include "../../fast/fsk_parallel.hpp"
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <iomanip>
@@ -40,6 +41,38 @@ constexpr std::array declaration_numbers{F::fast_sim_margin,F::fast_sim_shift_hz
 constexpr std::array simulation_budget_fields{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise};
 std::string number(double value,int precision=1) {
     std::ostringstream out;out<<std::fixed<<std::setprecision(precision)<<value;return out.str();
+}
+std::optional<std::uint64_t> parse_tape_time(std::string_view text) {
+    if(text.size()<12||text.size()>16||text[4]!='-'||text[7]!='-'||text[10]!=' ')return {};
+    const auto decimal=[](std::string_view value,unsigned& result) {
+        if(value.empty())return false;
+        const auto parsed=std::from_chars(value.data(),value.data()+value.size(),result);
+        return parsed.ec==std::errc{}&&parsed.ptr==value.data()+value.size();
+    };
+    unsigned year=0,month=0,day=0,second_of_day=0;
+    if(!decimal(text.substr(0,4),year)||!decimal(text.substr(5,2),month)||
+       !decimal(text.substr(8,2),day)||!decimal(text.substr(11),second_of_day)||
+       year<1970||second_of_day>=86400)return {};
+    const std::chrono::year_month_day date{std::chrono::year(static_cast<int>(year)),
+        std::chrono::month(month),std::chrono::day(day)};
+    if(!date.ok())return {};
+    const auto seconds=std::chrono::sys_days(date).time_since_epoch()+
+        std::chrono::seconds(second_of_day);
+    if(seconds.count()<=0)return {};
+    return static_cast<std::uint64_t>(seconds.count());
+}
+std::string format_tape_time(std::uint64_t epoch) {
+    constexpr auto end=std::chrono::sys_days(std::chrono::year{10000}/1/1).time_since_epoch();
+    if(!epoch||epoch>=static_cast<std::uint64_t>(std::chrono::seconds(end).count()))return {};
+    const auto point=std::chrono::sys_seconds(std::chrono::seconds(static_cast<std::int64_t>(epoch)));
+    const auto days=std::chrono::floor<std::chrono::days>(point);
+    const std::chrono::year_month_day date(days);
+    const auto year=std::to_string(static_cast<int>(date.year()));
+    const auto month=std::to_string(static_cast<unsigned>(date.month()));
+    const auto day=std::to_string(static_cast<unsigned>(date.day()));
+    const auto second_of_day=std::chrono::duration_cast<std::chrono::seconds>(point-days).count();
+    return year+"-"+(month.size()==1?"0":"")+month+"-"+
+        (day.size()==1?"0":"")+day+" "+std::to_string(second_of_day);
 }
 std::string coding_id(fast::CodeRate r) {
     switch(r) {
@@ -135,6 +168,7 @@ struct Controller::Impl {
     std::string private_key_display,amateur_key_display;
     std::uint64_t revision=0,service_id=0,history_id=0;
     bool closing=false,key_loading=false;
+    bool tape_time_valid=true,show_transmit_tape_time=false;
     C pending_start=C::none;
     std::chrono::steady_clock::time_point acquire_deadline;
     struct Loaded {std::vector<KeyEntry> keys;std::optional<fast::AmateurKey> amateur_key;std::filesystem::path path;std::string error,warning;bool saved=false,generated=false,created=false,amateur=false;std::uint64_t completion_id=0;};
@@ -515,7 +549,7 @@ struct Controller::Impl {
             (f(F::fast_source).selected=="text"||f(F::fast_encryption).selected!="amateur_zeros"||
                 (shellcode_mode&&fast::public_audio_transfer_profile(settings.profile.channel)))&&
             !f(f(F::fast_source).selected=="text"?F::fast_text:F::fast_file).text.empty();
-        case C::fast_listen:return live_audio_mode()&&edit&&key_ready()&&receiver_ready()&&
+        case C::fast_listen:return live_audio_mode()&&edit&&key_ready()&&receiver_ready()&&tape_time_valid&&
             pending_start==C::none&&!session.active();
         case C::fast_open_key:case C::fast_generate_key:return edit&&f(F::fast_encryption).selected!="amateur_zeros";
         default:return false;
@@ -609,6 +643,12 @@ struct Controller::Impl {
     void observe_snapshot(const fast::Snapshot& next) {
         if(plots.update(next.diagnostics,next.active))++revision;
         if(next.revision==snapshot.revision)return;
+        if(show_transmit_tape_time&&next.waveform_epoch) {
+            const auto displayed=format_tape_time(*next.waveform_epoch);
+            if(!displayed.empty())f(F::fast_epoch).text=displayed;
+            tape_time_valid=true;settings.receive_epoch.reset();
+            show_transmit_tape_time=false;
+        }
         const auto& message=next.error.empty()||next.cancelled?next.status:next.error;
         if(next.status!=snapshot.status||next.error!=snapshot.error||next.active!=snapshot.active)
             status_message=message;
@@ -630,6 +670,7 @@ struct Controller::Impl {
         auto effective=settings;effective.device=f(F::fast_device).selected;effective.shellcode_mode=shellcode_mode;
         effective.simulation=include_simulation?std::optional<fast::SimulationSettings>(simulation_settings):std::nullopt;
         if(effective.simulation&&!simulation_validation_error.empty())throw Error(simulation_validation_error);
+        if(f(F::fast_simulation).selected!="live")effective.receive_epoch.reset();
         if(f(F::fast_encryption).selected!="private")effective.key.reset();
         if(f(F::fast_encryption).selected!="amateur_auth")effective.amateur_key.reset();
         return effective;
@@ -843,7 +884,7 @@ struct Controller::Impl {
     }
     void settings_changed() {
         estimate_key.clear();retry_after={};
-        const bool monitor=selected&&live_audio_mode()&&key_ready()&&receiver_ready();
+        const bool monitor=selected&&live_audio_mode()&&key_ready()&&receiver_ready()&&tape_time_valid;
         if(pending_start==C::fast_listen) {
             if(monitor)pending_monitor_settings=effective_settings(false);
             else {pending_start=C::none;pending_monitor_settings.reset();}
@@ -901,6 +942,8 @@ struct Controller::Impl {
             status=snapshot.active&&snapshot.listening&&!snapshot.transmitting?
                 "Pausing reception for transmission…":"Waiting for the audio device…";
         else if(stopping_loopback)status="Stopping loopback test…";
+        else if(mode=="live"&&!snapshot.transmitting&&!tape_time_valid)
+            status="Enter a UTC tape time as YYYY-MM-DD N, with seconds from 0 to 86399, or leave it blank.";
         else if(validation_error.empty()&&mode=="loopback"&&(!snapshot.loopback_test||!snapshot.active)&&
                 !last_loopback_status.empty()&&status!=last_loopback_status) {
             if(!status.empty())status+=" · ";
@@ -965,7 +1008,7 @@ struct Controller::Impl {
             option.enabled=supports_disabled;
             option.label=supports_disabled?"Force Disable":"Force Disable · unsupported at this SNR";
         }
-        for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_ofdm,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,F::fast_frame_marker,F::fast_terminator_marker,F::fast_preamble_marker,F::fast_source,F::fast_text,F::fast_file})f(field).enabled=edit;
+        for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_ofdm,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,F::fast_frame_marker,F::fast_terminator_marker,F::fast_preamble_marker,F::fast_source,F::fast_text,F::fast_file,F::fast_epoch})f(field).enabled=edit;
         f(F::fast_exclusive).enabled=edit&&audio::exclusive_supported();
         const auto mode=f(F::fast_simulation).selected;
         const bool simulated=mode=="simulation";
@@ -1113,6 +1156,7 @@ struct Controller::Impl {
         if(loopback&&!shellcode_mode)loopback->settings.shellcode_mode=false;
         const auto* captured=loopback?&loopback->settings:monitor?&*monitor:nullptr;
         configure_session(captured);plots.reset();current_history.clear();current_transmitting=command==C::fast_transmit;
+        show_transmit_tape_time=false;
         stopping_loopback=false;
         receiving_profile=captured?captured->profile:settings.profile;
         if(command==C::fast_transmit) {
@@ -1125,6 +1169,7 @@ struct Controller::Impl {
             else session.transmit(path_from_text(f(F::fast_file).text));
         }
         else session.listen();
+        show_transmit_tape_time=current_transmitting&&f(F::fast_simulation).selected=="live";
         observe_snapshot(session.poll());
     }
     void request(C command,ui::ServiceKind kind,std::string title,std::string value={}) {
@@ -1369,6 +1414,13 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 }
 void Controller::edit(F field,std::string text) {
     auto& p=*impl_;if(!owns(field)||!p.f(field).enabled||!p.f(field).visible)return;
+    if(field==F::fast_epoch) {
+        p.settings.receive_epoch=parse_tape_time(text);
+        p.tape_time_valid=text.empty()||p.settings.receive_epoch.has_value();
+        p.f(field).text=std::move(text);
+        p.settings_changed();
+        ++p.revision;p.refresh();return;
+    }
     if(field==F::fast_text) {
         if(text.empty()&&p.received_draft) {
             ++p.f(F::fast_text).text_history_revision;p.received_draft=false;

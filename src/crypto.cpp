@@ -206,7 +206,9 @@ Bytes keyfile_auth_input(View prefix,View outer) {
 }
 
 Bytes contextual_info(std::string_view domain,View context,View salt={}) {
-    Bytes info(domain.begin(),domain.end());
+    Bytes info;
+    info.reserve(domain.size()+16+context.size()+salt.size());
+    info.insert(info.end(),domain.begin(),domain.end());
     auto append=[&](View bytes){const auto old=info.size();info.resize(old+8);put_u64(std::span(info).subspan(old,8),bytes.size());info.insert(info.end(),bytes.begin(),bytes.end());};
     append(context);append(salt);return info;
 }
@@ -331,6 +333,7 @@ void flush_file(File& output) {
 struct SecretBytes {
     Bytes bytes;
     explicit SecretBytes(std::size_t count):bytes(count){}
+    explicit SecretBytes(Bytes value):bytes(std::move(value)){}
     SecretBytes(const SecretBytes&)=delete;
     ~SecretBytes(){OPENSSL_cleanse(bytes.data(),bytes.size());}
 };
@@ -771,8 +774,12 @@ Bytes ConfidentialityCbc::encrypt(View input,View iv) {return impl_->crypt(input
 Bytes ConfidentialityCbc::decrypt(View input,View iv) {return impl_->crypt(input,iv,false);}
 std::unique_ptr<ConfidentialityCbc> Crypto::prepare_confidentiality_cbc(View context,View salt) const {
     require(salt.size()==32,"invalid confidentiality CBC salt");
-    const auto sm=cascade_kdf(KeyringAccess::root(*this,true),contextual_info("datapump/cascade/v2/serpent/cbc/",context,salt));
-    const auto am=cascade_kdf(KeyringAccess::root(*this,false),contextual_info("datapump/cascade/v2/aes/cbc/",context,salt));
+    const auto derive=[&](bool serpent,std::string_view domain) {
+        const SecretBytes info(contextual_info(domain,context,salt));
+        return cascade_kdf(KeyringAccess::root(*this,serpent),info.bytes);
+    };
+    const auto sm=derive(true,"datapump/cascade/v2/serpent/cbc/");
+    const auto am=derive(false,"datapump/cascade/v2/aes/cbc/");
     Secret<64> material;std::copy_n(sm.bytes.begin(),32,material.bytes.begin());std::copy_n(am.bytes.begin(),32,material.bytes.begin()+32);
     return std::unique_ptr<ConfidentialityCbc>(new ConfidentialityCbc(material.bytes));
 }

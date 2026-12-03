@@ -65,7 +65,16 @@ Fast authenticates a domain-separated digest over the complete original
 encoded source, transfer salt, profile, source encoding, and source byte count.
 The single private MAC or AMATEUR signature is checked after scored physical
 completion and before XZ decompression, attachment inspection, or file exposure.
-Private bootstrap credentials identify the configured lanes and transfer salt.
+Each private transmission begins with a fresh 128-bit cryptoshredding key in
+its opening capacity cycle. Its keyfile-authenticated credential binds the
+value to the transfer, while the value is an additional input only to that
+transmission's inner Serpent/AES CBC key derivation. The keyfile continues to
+provide separate roots to the Serpent-256 and AES-256 lanes. The nominal lane
+key widths total 512 bits, but this is not a universal claim of 512-bit
+effective cascade security. The opening key is never repeated by later source
+cycles, including through their FEC. Erasing all recoverable opening copies
+therefore makes the remaining recorded ciphertext unusable with the keyfile
+alone.
 Individual source areas carry error checks and confer no trust. By default Fast
 requires authentication for files and limits unauthenticated clipboard output to
 128 original decoded bytes. With Shellcode mode enabled, Audio cable and the
@@ -74,6 +83,25 @@ copying. The receiving profile is fixed when the receiver starts. Public
 attachments also require Shellcode mode at reception, and explicit save and
 clipboard actions check the current mode. Saving always uses a locally chosen
 path and preserves the source quota and scored quiet requirement.
+
+This supports a tape sneakernet workflow. A user can record a radio receiver's
+audio on a pocket cassette recorder, carry the tape to the computer that needs
+the file, digitize it there, and decode it with Fast. A digital recorder or
+another audio medium can be used the same way. For recordings made outside
+Fast's WAV writer, retain the exact transmission epoch reported by the sender
+and supply it with `fast-rx --epoch N`; Fast-generated WAV files carry their
+epoch in the `dpfe` chunk. An approximate wall-clock recording time does not
+identify the original waveform slot.
+
+Cryptoshredding requires erasing the complete opening cycle and every other
+recoverable copy of its key. A duplicate recording, tape remanence, a retained
+key, or recovered plaintext can defeat the intended erasure. Fast has not
+qualified the erasure performance of pocket cassette recorders, magnetic tape,
+or other recording media. Media-erasure effectiveness depends on the medium and
+method, as described in [NIST SP 800-88 Rev. 2](https://csrc.nist.gov/pubs/sp/800/88/r2/final).
+Received content remains untrusted input. Fast does
+not execute attachments, and cryptoshredding does not make a recovered file
+immune to malware.
 Private-key authenticated Robust messages have the same default
 clipboard and file-save policy. In public Robust mode the same 128-byte limit
 applies to exported ASCII raw bits, and saving requires private authentication.

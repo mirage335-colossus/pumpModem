@@ -51,17 +51,19 @@ source flag per fixed coding cycle, shortened GF(65536) Reed–Solomon, and stan
 implementations are retired. Existing captures remain historical evidence and
 require their matching historical revision for reproduction. This document specifies coding geometry;
 actual modem throughput and physical-link reliability require separate tests.
-Current public area checks use the `capacity/v2` domain. The private CBC,
-bootstrap credential, area check, and source MAC use separate `capacity/v3`
-domains. Each peer must use
+Current public area checks use the `capacity/v2` domain. The private CBC and
+bootstrap credential use separate `capacity/v4` domains. The private ciphertext
+area check and complete-source MAC retain their separate `capacity/v3` domains.
+Each peer must use
 the same fixed profile and marker settings. Historical profile contexts are
 kept here to identify prior captures and do not provide compatibility
 fallbacks.
 
 Production text and file APIs place an [XZ stream](fast-xz.md) in these
-source slots and decode it only after physical completion. The current 1,944-bit
-short single-carrier family uses the first-source revision below. Historical
-vectors document their original source context only.
+source slots and decode it only after physical completion. The public formats
+in the current 1,944-bit short single-carrier family use the first-source
+revision below. Private mode uses the separate opening. Historical vectors
+document their original source context only.
 
 All dimensions come from matching local settings. No transmitted length, source
 flag, checksum, or decoded content changes physical framing, allocation, or
@@ -103,24 +105,24 @@ For four LDPC frames:
 
 | LDPC rate | LDPC information bytes | RS parity bytes | RS data bytes | Parity/data | Public source slots | Encrypted source slots |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1/2 | 16,200 | 52 | 16,148 | 0.3220% | 16,115 | 16,095 |
-| 2/3 | 21,600 | 68 | 21,532 | 0.3158% | 21,499 | 21,471 |
-| 3/4 | 24,300 | 76 | 24,224 | 0.3137% | 24,191 | 24,175 |
-| 7/9 | 25,200 | 76 | 25,124 | 0.3025% | 25,091 | 25,071 |
-| 8/9 | 28,800 | 88 | 28,712 | 0.3065% | 28,679 | 28,655 |
-| 9/10 | 29,160 | 88 | 29,072 | 0.3027% | 29,039 | 29,023 |
+| 1/2 | 16,200 | 52 | 16,148 | 0.3220% | 16,115 | 16,111 |
+| 2/3 | 21,600 | 68 | 21,532 | 0.3158% | 21,499 | 21,487 |
+| 3/4 | 24,300 | 76 | 24,224 | 0.3137% | 24,191 | 24,191 |
+| 7/9 | 25,200 | 76 | 25,124 | 0.3025% | 25,091 | 25,087 |
+| 8/9 | 28,800 | 88 | 28,712 | 0.3065% | 28,679 | 28,671 |
+| 9/10 | 29,160 | 88 | 29,072 | 0.3027% | 29,039 | 29,039 |
 
 “Source slots” exclude the one-byte flag. A final cycle uses one additional
-source slot for its mandatory padding delimiter. The encoder emits one bootstrap
-cycle, then `floor((source_bytes + authenticator_bytes) / source_slots) + 1`
-source cycles. An empty public stream
-therefore has two cycles, and an exact source-slot boundary has an additional
-empty final source cycle. This costs negligible overhead on a large file while
-making loss of the final cycle detectable.
-The first-source short family instead carries source in its first cycle and
-uses `floor((source_bytes + authenticator_bytes) / source_slots) + 1` total cycles.
-The authenticator occupies 0, 32 or 64 bytes for public zeros, private Fast,
-or AMATEUR authentication respectively.
+source slot for its mandatory padding delimiter. Private mode emits one
+standalone bootstrap cycle, then
+`floor((source_bytes + 32) / source_slots) + 1` source cycles. Public-zero
+mode emits a standalone bootstrap then
+`floor(source_bytes / source_slots) + 1` source cycles. AMATEUR authentication
+adds its 64-byte signature to the source-cycle count. An empty source still
+gets an empty final source cycle, and a full source-slot boundary needs one
+additional empty final source cycle. This makes loss of the final cycle
+detectable. Public first-source short profiles carry source in their first
+cycle and omit the separate public bootstrap.
 
 Four frames produce 259,200 coded bits. The default cable 22-bit alphabet and
 line code admit 1,782 logical bits per 2,048-bit modem interval. They require
@@ -130,9 +132,23 @@ timing words have their own configured schedule.
 
 ## Source and integrity for separate-bootstrap families
 
-The bootstrap RS data area contains a fresh 32-byte salt, a 32-byte SHA-256 or
-keyed bootstrap tag, and fixed zero fill. It uses the same local coding geometry
-as every other cycle. There is no received bootstrap length.
+Every private profile begins with one standalone bootstrap coding cycle after
+the physical preamble, training and waveform nonce. Its RS data area contains a
+fresh 32-byte transfer salt, a fresh 16-byte cryptoshredding key, a keyfile-
+authenticated bootstrap credential, and fixed zero fill. The credential binds
+the local profile, source encoding, salt and cryptoshredding key. It is 32 bytes
+when the configured systematic area permits. For systematic width `S`, its
+width is `min(32, S - 48)` bytes, with a 28-byte minimum at the 76-byte
+systematic geometry. The key's bytes
+are an additional input to the private CBC derivation only. Both original
+independent keyfile lanes remain inputs to the Serpent and AES derivations.
+Bootstrap redundancy is contained in this one fixed coding cycle. No source
+cycle repeats the key. A failed bootstrap is fatal and cannot be restarted by a
+later cycle.
+
+Public and AMATEUR transmission layouts retain their existing bootstrap or
+first-source forms. The private bootstrap carries no source bytes. There is no
+received bootstrap length.
 
 Public source cycles contain zero-key-stream-encrypted source bytes followed
 by a 32-byte SHA-256 digest. The public deterministic AES stream is derived
@@ -145,12 +161,22 @@ continuity, not authenticity against an attacker.
 Private source cycles contain a random 16-byte outer IV, fixed ciphertext
 produced by Serpent-256-CBC followed by AES-256-CBC, and a 16-byte truncated
 SHA-256 ciphertext check binding the profile, salt, ordinal, IV and ciphertext.
-The format reserves 16 further bytes. Unused bytes and alignment fill are
-canonical zero. The plaintext width is the largest multiple of 16 that fits
-after accounting for the IV, check and reserved bytes. The Serpent IV is
+Remaining bytes and alignment fill are canonical zero. The plaintext width is
+the largest multiple of 16 that fits after accounting for the IV and check. The Serpent IV is
 derived separately from the outer IV. The whole-source MAC covers the original
 encoded source and is encrypted with it. Both peers must select the same
 local security mode and waveform.
+
+For systematic area width `S`, private encrypted source width is
+`floor((S - 32) / 16) * 16` bytes. One byte is used for the source continuation
+or final flag, and the remaining source positions carry data or the final
+padding delimiter. For example, the short single-carrier 1,944-bit 2/3-rate,
+depth-one profile has a 158-byte systematic area, a 112-byte encrypted source
+area and 111 source positions per cycle. This layout frees the old short-format
+salt header and reserved bootstrap credential from every private source cycle.
+The 1,944-bit half-rate FSK profile has a 116-byte systematic area, an 80-byte
+encrypted source area and 79 source positions per cycle. The first cycle is now
+the separate bootstrap described above.
 
 AMATEUR authentication appends one 64-byte Ed25519 signature to the complete
 source stream. The signed value is a domain-separated digest of the encoded
@@ -173,23 +199,21 @@ because the integrity-protected final area ends with exactly that delimiter and
 canonical zero fill. No source length is transmitted. Invalid flags, absent
 padding, an early final flag, or a missing final cycle fail closed.
 
-### First-source short single carrier
+### First-source short single carrier public layout
 
-The current **acoustic-short, capacity, single-carrier, 1,944-bit QC-LDPC**
-family carries the first source area beside the transfer salt. This applies to
-its supported rates and depths, including the dense-pilot waveform. It excludes
-OFDM, the 648/1,296-bit families and compact convolutional coding. Its profile
-context is `datapump/fast/v5/source-bootstrap/v1`, followed by the existing
-locally fixed waveform parameters. Both peers must update together; there is
-no old-format fallback or received format selector.
+The public-zero and AMATEUR-authenticated **acoustic-short, capacity,
+single-carrier, 1,944-bit QC-LDPC** format carries its first source area beside
+the transfer salt. This applies to its supported rates and depths, including the
+dense-pilot waveform. It excludes OFDM, the 648/1,296-bit families and compact
+convolutional coding. Its profile context is
+`datapump/fast/v5/source-bootstrap/v1`, followed by the existing locally fixed
+waveform parameters. Private mode uses the separate bootstrap and source-area
+layout above.
 
 Every fixed coding cycle reserves a 32-byte header. The first header is a fresh
 32-byte salt; later headers must be zero. The remaining fixed body contains a
-public source area and SHA-256, or a 16-byte random IV, fixed Serpent/AES CBC
-ciphertext, and a 16-byte ciphertext check. The first private cycle uses the
-16 reserved bytes for a separate truncated keyed credential check covering
-the salt, profile and encoding. Later cycles require canonical zero in those
-bytes. First and later source widths are identical.
+public source area and SHA-256. Private mode uses the independent bootstrap and
+source-cycle layout above.
 
 The public area check uses `DataPump/fast/short-source/v1/public/group` and appends
 `/source/raw/v1` or `/source/xz/v1`, the complete local profile, salt, an
@@ -199,17 +223,14 @@ checked cycle can supply ordinary cycle-zero receiver feedback. Source
 authentication waits for the complete source and observed quiet.
 
 At rate 2/3 and depth one, 162 information bytes leave 158 systematic bytes
-after outer RS parity. Reserving the header leaves a 126-byte body: keyed mode
-has 64 plaintext bytes, or 63 source positions after its flag; public mode has
+after outer RS parity. Reserving the header leaves a 126-byte public body with
 94 plaintext bytes, or 93 source positions. A final area consumes another
-position for its `0x80` delimiter. One cycle can carry up to 62 private bytes
-including the MAC or 92 public bytes including an optional signature. A 60-byte
-encoded source fits one public-zero cycle and requires two private cycles.
+position for its `0x80` delimiter. A 60-byte encoded source fits one public-zero
+cycle. Private mode starts with the separate bootstrap and has a 112-byte
+encrypted source area, or 111 source positions, as described above.
 
-This convenience costs bulk source capacity in the short family. The private-key
-rate-2/3 depth-one area decreases from 96 to 64 bytes; the rate-1/2 area decreases
-from 64 to 32 bytes. A larger short transfer can require more cycles. These are
-fixed format costs, not measured receiver sensitivity or throughput results.
+The extra private opening cycle and source-area width are fixed format costs,
+not measured receiver sensitivity or throughput results.
 
 The decoder charges and allocates the first source slot before FEC and integrity
 work, just as for later slots. A failed first salt/tag/alignment/FEC check stops
@@ -369,12 +390,13 @@ capture FIFO headroom must be verified at high symbol rates and noisy thresholds
 ## Verification
 
 The [first-source contract test](../tests/test_fast_source_bootstrap_contract.cpp)
-checks the revised short family at rates 1/2, 2/3 and 3/4, depths one and two,
-in public and keyed modes. It covers empty/exact-boundary sources, independent
-public byte layout and SHA-256 input, first-cycle-zero validated feedback,
-physical-end withholding, source-encoding/profile/salt/key rejection, quota
-admission before the first LDPC decode, fatal first corruption, later charged
-holes and integrity-bound ordinals with valid destination FEC/whitening.
+checks the public short family at rates 1/2, 2/3 and 3/4, depths one and two.
+It covers empty/exact-boundary sources, independent public byte layout and
+SHA-256 input, first-cycle-zero validated feedback, physical-end withholding,
+source-encoding/profile rejection, quota admission before the first LDPC
+decode, fatal first corruption, later charged holes and integrity-bound
+ordinals with valid destination FEC/whitening. Private opening and source
+cycle behavior is checked with the general Fast codec suite.
 
 `test_fast_codec` retains its independent v1 wire vectors and tests the new
 format with all six rates, public and keyed sources, empty sources, exact cycle

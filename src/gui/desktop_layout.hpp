@@ -32,7 +32,7 @@ enum class Slot {
     fhss_list, fhss_apply, fhss_list_status,
     fast_profile, fast_expected_snr, fast_symbol_rate, fast_constellation, fast_coding, fast_fec, fast_depth, fast_device, fast_mono, fast_encryption,
     fast_pure_ciphertext, fast_line_code, fast_differential, fast_timing_marker, fast_frame_marker, fast_terminator_marker, fast_preamble_marker,
-    fast_key, fast_open_key, fast_generate_key, fast_text, fast_file, fast_choose_file,
+    fast_key, fast_open_key, fast_generate_key, fast_text, fast_file, fast_epoch, fast_choose_file,
     fast_transmit, fast_cancel, fast_save, fast_progress, fast_rate, fast_tracking,
     fast_correction, fast_auth, fast_detail, fast_ofdm, fast_history, fast_status, fast_volume, fast_exclusive,
     fast_waveform, fast_waterfall, fast_constellation_plot, fast_airtime, fast_diagnostics, fast_snr, fast_files, fast_use_text, fast_copy_signal, fast_paste_signal, fast_qr, fast_qr_brightness,
@@ -107,6 +107,7 @@ struct DesktopLayout {
         out[Slot::fast_use_text]={margin+134,compact_source_y,106,action_height};
         out[Slot::fast_transmit]={margin+250,compact_source_y,144,action_height};
         out[Slot::fast_cancel]={margin+404,compact_source_y,144,action_height};
+        out[Slot::fast_epoch]={margin+562,compact_source_y+9,192,24};
         // Keep the whole security row clear of the received-list headings.
         constexpr int fast_security_width=274,fast_key_action_width=140,fast_key_gap=12;
         const int fast_key_x=margin+fast_security_width+fast_key_gap;

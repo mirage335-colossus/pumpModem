@@ -49,9 +49,12 @@ The audio Shellcode exception retains source quotas and actual scored quiet.
    terminator supplies separate positive evidence at an interval boundary,
    followed by independently scored physical absence.
 2. Before the codec retains any source area, its first complete fixed coding
-   cycle must decode and pass the bootstrap check. Most formats use a 32-byte salt, a full
-   32-byte SHA-256 or keyed credential binding the local profile and salt, and
-   canonical zero fill. Every later fixed cycle must pass a public corruption
+   cycle must decode and pass the bootstrap check. Public modes retain their
+   configured 32-byte salt, public bootstrap checksum, or first-source layout.
+   Private mode uses a standalone opening with a 32-byte salt, 16-byte
+   cryptoshredding key, keyfile-authenticated credential, and canonical zero
+   fill. The credential is at most 32 bytes and at least 28 bytes in the
+   smallest supported systematic geometry. Every later fixed cycle must pass a public corruption
    check binding the profile, transfer salt, local cycle ordinal and complete
    area. Public modes use a 32-byte digest. Private mode uses a 16-byte
    truncated SHA-256 of the ciphertext and IV. After a valid bootstrap, an uncorrectable outer-code result,
@@ -62,14 +65,14 @@ The audio Shellcode exception retains source quotas and actual scored quiet.
    internal processing errors stop decoding. There is no second bootstrap
    attempt, scan through alternate byte offsets or alternate decoded source
    interpretation after a failure.
-   The revised acoustic-short 1,944-bit single-carrier format instead carries
-   its first fixed source area beside the salt in that first cycle. The public
-   digest covers the salt, profile, source encoding, ordinal zero and source
-   area. The private layout has a 16-byte bootstrap credential plus the
-   independent area corruption check. Its first source position is charged
-   before FEC/integrity work; a failed first check is still fatal, and it cannot
-   start another bootstrap. Later fixed headers are canonical zero and later
-   source failures retain charged holes. See the [fixed layout](fast-capacity-codec.md#first-source-short-single-carrier).
+   The public-zero and AMATEUR-authenticated acoustic-short 1,944-bit
+   single-carrier format still carries its first source area beside the salt in
+   that first cycle. The public digest covers the salt, profile, source
+   encoding, ordinal zero and source area. Private mode uses the standalone
+   bootstrap and full source-area layout described in the [capacity codec](fast-capacity-codec.md).
+   A failed bootstrap is fatal and cannot start another bootstrap. Later fixed
+   headers in public first-source mode are canonical zero, and later source
+   failures retain charged holes. See the [public first-source layout](fast-capacity-codec.md#first-source-short-single-carrier-public-layout).
 3. Even integrity-confirmed source areas remain opaque and unavailable as a
    completed file until the DSP observes six seconds of fully scored absence.
    Only then does the codec interpret continuation/final flags and padding.
@@ -144,13 +147,13 @@ attempt gives at most `2^24 + 1 < 2^25` checks for each decoder. The conditional
 accidental-accept bounds are below `2^-231` for public and `2^-103` for private
 mode. These conservative bounds cover all supported families.
 
-For the first-source acoustic-short family, the minimum area is 32 bytes
-(keyed rate 1/2, depth one), allowing at most `2^23` positions. The public
-digest bound is at most `2^-233`. With one additional private bootstrap
-credential check the private bound is below `2^-104`. At rate 2/3 and depth
-one the 64-byte minimum permits `2^22` positions, yielding at most `2^-234`
-public and below `2^-105` private. The historical calculation retains the
-original 256-bit area case and its assumptions.
+For the public first-source acoustic-short family, the minimum area is 52 bytes
+(rate 1/2, depth one), allowing at most `2^23` positions. The public digest
+bound is at most `2^-233`. The corresponding private mode now uses its
+standalone opening and source-area layout. Its finite-area integrity bound is
+covered by the general private bound above, while its opening credential has
+at least 224 bits. The historical calculation retains the original short
+private layout and assumptions.
 [Theoretical short-source integrity](../_ref/algorithms-fastModem/fast-short-source-integrity.md).
 
 For a separately bounded collection of at most `2^32` checks, the model gives

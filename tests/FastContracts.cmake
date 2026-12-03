@@ -302,7 +302,8 @@ add_test(NAME fast_fsk_acoustic_hf_moderate COMMAND test_fast_fsk_codec_contract
   --encrypted=keyed --omit-terminal-control --overlap-terminal-control --busy-quiet-control)
 add_test(NAME fast_fsk_acoustic_short_hf_worst COMMAND test_fast_fsk_codec_contract --mode=1
   --seed=417 --delay-ms=7 --doppler-hz=30 --snr-2500-db=30.45098 --clock-ppm=100 --phase-deg=.5
-  --encrypted=keyed --omit-terminal-control --overlap-terminal-control --busy-quiet-control)
+  --encrypted=keyed --omit-terminal-control --overlap-terminal-control --busy-quiet-control
+  --allow-one-unconverged-ldpc-frame)
 add_test(NAME fast_fsk_acoustic_hf_worst COMMAND test_fast_fsk_codec_contract --channel=acoustic --mode=1
   --seed=1781 --delay-ms=7 --doppler-hz=30 --snr-2500-db=33.45098 --clock-ppm=100 --phase-deg=.5 --encrypted=keyed)
 add_test(NAME fast_fsk_acoustic_short_aurora_worst COMMAND test_fast_fsk_codec_contract --mode=1

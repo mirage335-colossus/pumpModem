@@ -153,6 +153,60 @@ independently. Private source confidentiality and complete-source authentication
 remain separate. AMATEUR modes use publicly reversible material at both layers.
 [NIST CTR review](https://doi.org/10.6028/NIST.IR.8459).
 
+### Private opening key and tape cryptoshredding
+
+Each private transmission also carries a fresh 128-bit cryptoshredding key in
+its first fixed capacity cycle. The physical preamble and the independently
+protected waveform nonce come first. The opening cycle then carries the transfer
+salt, the cryptoshredding key, and a keyfile-authenticated opening credential.
+The existing keyfile-based waveform encryption covers the opening labels. The
+opening cycle contains all FEC and interleaving for the key.
+The key is an additional input to the inner Serpent/AES CBC key derivation for
+that transmission. The keyfile continues to supply the independent Serpent and
+AES roots. The opening credential binds the transmitted key to the keyfile and
+transfer context. Public and AMATEUR modes do not use this private key field.
+The 128-bit field occupies the same fixed opening cycle as a 112-bit field, so
+using 128 bits does not add coded airtime.
+
+This opening creates a cryptographic erasure point for recorded private Fast
+transmissions. A practical workflow can record a radio receiver's audio onto a
+pocket cassette recorder, carry the tape to the computer that needs the file,
+and erase or destroy the recording after decoding. A digital recorder or another
+audio recording device can serve the same transport role. Once every recoverable
+copy of the opening is erased, decrypting the remaining recorded ciphertext
+with the keyfile requires guessing the 128-bit key. Erasure must include the
+complete opening cycle and every copy of it.
+For a conservative erase range, `fast-info --estimate-bytes 0` with the same
+profile and waveform settings estimates a private empty transfer, including
+its opening, an empty authenticated source cycle, terminal and drain. Erase
+from the recording's burst start for at least that interval, with allowance
+for recorder lead-in and analog tails. Erasing or destroying the complete
+recording also removes later source cycles.
+
+For a delayed recording, retain the transmission's exact waveform epoch with
+the recording. Fast-generated WAV files carry it in their `dpfe` chunk. The
+Fast Console's **Tape time (UTC)** field displays the transmitter epoch as
+`YYYY-MM-DD N`, with `N` in decimal seconds after UTC midnight. Write that
+value on the cassette label. Enter it on the receiving computer and wait for
+Fast to start listening before playing the tape into the selected audio input.
+Use the same profile, sample rate and private keyfile
+settings. Clearing the editable epoch restores automatic live search. The epoch
+is local acquisition information and is not transmitted in the waveform. For
+digitized WAV files, `fast-rx --epoch N` accepts the exact unsigned waveform
+epoch in seconds when the recording has no `dpfe` chunk. An approximate
+recording time does not identify the original acquisition slot.
+
+Cryptoshredding depends on removing every recoverable opening copy. It does not
+erase other recordings, recovered plaintext, a retained key, or copies created
+by a recorder or computer. Tape remanence and the erasure performance of a
+particular cassette, recorder, or digital medium have not been qualified here.
+Fast does not claim that pocket cassette media reliably erase recorded data.
+NIST media-sanitization guidance treats effectiveness as dependent on the
+medium and method, so this protocol-level erasure point does not certify a
+physical tape-erasure process. [NIST SP 800-88 Rev. 2](https://csrc.nist.gov/pubs/sp/800/88/r2/final).
+Received files remain subject to the normal authentication, content, quota, and
+save rules. Attachments are treated as inert data and are not executed by Fast.
+
 FEC, interleaving, Arbitrary line coding and differential encoding precede the
 final physical mask. The **Auto** and **Arbitrary** choices use the same line
 code. **None** is disabled. At reception, signed label evidence is unmasked
@@ -1086,7 +1140,7 @@ to 22 unknown 16-bit symbol errors. This outer code repairs sparse LDPC residual
 it cannot recover a wholly lost LDPC frame.
 
 Public mode has a 28,680-byte source area and a SHA-256 corruption check.
-Private mode has a 28,656-byte area encrypted with the Serpent/AES cascade,
+Private mode has a 28,672-byte area encrypted with the Serpent/AES cascade,
 with an IV and truncated ciphertext check outside it. The complete encoded
 source carries one 32-byte private HMAC or one 64-byte AMATEUR signature when
 authentication is selected. Each source area contains the following fields.
@@ -1156,8 +1210,11 @@ and verify its publisher signature separately after saving it. Fast's public
 checksum is not a publisher signature. Received attachments remain inert data;
 the application does not execute them.
 
-Private capacity separates its CBC, bootstrap credential, ciphertext check and
-source MAC under `DataPump/fast/capacity/v3/private/...`. Current SSB binds
+Private capacity uses separate `DataPump/fast/capacity/v4/private/...` domains
+for its CBC and bootstrap credential. The ciphertext check and complete-source
+MAC retain separate `capacity/v3` domains. Every private transfer begins with
+one fixed bootstrap cycle carrying its transfer salt and fresh cryptoshredding
+key. Current SSB binds
 profile context `datapump/fast/v7`. Other single-carrier QAM binds
 `datapump/fast/v8`, including the short source-bootstrap geometry. OFDM binds
 `datapump/fast/v9` with the `/ofdm/v4` subdomain. FSK binds
@@ -1266,6 +1323,11 @@ S16 PCM with an explicit classic-RIFF 4 GiB limit.
   --keyfile keys.bin --key-name Fast --input source.bin --output transfer.wav
 ./build/pump fast-rx --profile wire \
   --keyfile keys.bin --key-name Fast --input transfer.wav --save received.bin --json
+
+# Decode digitized radio or tape audio without a Fast-written dpfe epoch chunk.
+# N is the exact unsigned waveform epoch reported for the transmission.
+./build/pump fast-rx --profile wire --keyfile keys.bin --key-name Fast \
+  --input tape-recording.wav --epoch N --save received.bin
 
 ./build/pump fast-listen --profile wire --keyfile keys.bin --device default \
   --save received.bin

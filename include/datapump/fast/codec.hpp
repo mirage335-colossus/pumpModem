@@ -92,7 +92,7 @@ struct DecodeSnapshot {
 enum class CapacityCycleValidation { bootstrap_credential_verified, checksummed };
 
 struct ValidatedCapacityCycle {
-    // Zero carries the bootstrap (and the first source area in the revised
+    // Zero carries the bootstrap (and the first source area in the public
     // short format). Each timed capacity cycle advances the ordinal,
     // including rejected cycles and cycles that contain erased intervals.
     std::uint64_t wire_ordinal;
@@ -158,14 +158,16 @@ private:
 };
 
 namespace testing {
-// Deterministic wire-vector hooks; production always obtains salt/IV from RAND.
+// Deterministic wire-vector hooks. Production obtains salt/key/IV from RAND.
 Bytes capacity_whitening_mask(const Profile&,std::size_t bits,std::uint64_t cycle,
     const std::optional<Crypto>& key={},std::span<const std::uint8_t> salt={});
 std::size_t capacity_interleave_rotation(const Profile&,std::size_t column);
 Bytes seal_group(const Profile&, const Crypto&, std::span<const std::uint8_t> salt,
+    std::span<const std::uint8_t> shredding_key,
     std::uint64_t ordinal, std::span<const std::uint8_t> iv,
     std::span<const std::uint8_t> plaintext);
 Bytes open_group(const Profile&, const Crypto&, std::span<const std::uint8_t> salt,
+    std::span<const std::uint8_t> shredding_key,
     std::uint64_t ordinal, std::span<const std::uint8_t> systematic);
 }
 }

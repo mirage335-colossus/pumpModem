@@ -7,6 +7,7 @@
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/compression.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/fast/preset.hpp"
 #include "datapump/audio.hpp"
 #include <algorithm>
 #include <atomic>
@@ -181,8 +182,8 @@ void text_audio_roundtrip() {
         s.mono=encrypted; // Explicit local routing overrides stay usable.
         s.transmit_gain=encrypted?1.75:.1;s.exclusive=encrypted&&audio::exclusive_supported();
         if(encrypted)s.key=fast_test::key(Bytes(32,37));
-        // Pass fresh PCM between two ordinary live Session endpoints. A
-        // recording played later has no matching live acquisition epoch.
+        // Pass fresh PCM between two ordinary live Session endpoints using
+        // their automatic clock-based acquisition.
         fixture::link_live_pcm();
         const auto path=std::filesystem::temp_directory_path()/("datapump-fast-session-file-"+
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
@@ -210,6 +211,7 @@ void text_audio_roundtrip() {
         check(sent.source_bytes==text.size()&&sent.encrypted==encrypted,
               "text audio source or encryption selection changed");
         check(sent.estimated_seconds>6.25&&sent.transmit_fraction==1,"TX estimate and terminal progress missing");
+        check(sent.waveform_epoch.value_or(0)>0,"Live TX did not expose its original acquisition epoch");
         check(!sent.authenticated&&!sent.complete,"text TX claimed remote authentication or completion");
         check(fixture::played>played,"text transmission did not produce audio");
         await_cable([&]{return !rx.active();},"text audio RX did not finish");
@@ -258,6 +260,33 @@ void text_audio_roundtrip() {
         try{rx.transmit_text(std::string(fast::text_byte_limit+1,'x'));}catch(const Error&){rejected=true;}
         check(rejected&&!rx.active()&&rx.poll().file==received.file,"oversized text disturbed a completed reception");
     }
+}
+void tape_replay_epoch() {
+    constexpr std::uint64_t recorded_epoch=1767225600;
+    const std::string text="Recorded Fast transmission";
+    fast::Settings settings;
+    settings.device="fixture";
+    settings.key=fast_test::sequence_key();
+    settings.profile=fast::resolve_snr_preset(fast::Channel::acoustic_short,-6).profile;
+    settings.receive_epoch=recorded_epoch;
+    fast::StreamEncoder encoder(settings.profile,settings.key,
+        fast::xz_source(fast::byte_source(Bytes(text.begin(),text.end()))),fast::SourceEncoding::xz);
+    fast::Transmitter transmitter(settings.profile,[&](auto bits){return encoder.next_interval(bits);},
+        {},{settings.key,recorded_epoch});
+    std::vector<float> recording(settings.profile.sample_rate/4);
+    std::array<float,4096> block;
+    while(const auto count=transmitter.read(block))
+        recording.insert(recording.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
+    fixture::reset(std::move(recording));
+    fast::Session receiver;
+    receiver.configure(settings);
+    receiver.listen();
+    await_cable([&]{return !receiver.active();},"Tape replay did not complete under its explicitly entered epoch");
+    const auto result=receiver.poll();
+    if(!result.complete)throw Error("Tape replay failed: "+result.status+" ("+result.error+")");
+    check(result.waveform_epoch==recorded_epoch&&result.physical_complete&&result.authenticated&&result.file&&
+          std::ranges::equal(result.file->bytes(),Bytes(text.begin(),text.end())),
+          "Replay did not recover the authenticated source and selected epoch from PCM");
 }
 void damaged_cycle_continues() {
     fast::Settings s;s.device="fixture";s.profile=fast::capacity_profile(fast::Channel::wire);
@@ -734,9 +763,10 @@ int main(int argc,char** argv) try {
         // A cancelled transmitter consumed its whole-second live epoch.
         const auto now=std::chrono::system_clock::now();
         std::this_thread::sleep_for(std::chrono::floor<std::chrono::seconds>(now)+1s-now);
-        text_audio_roundtrip();damaged_cycle_continues();
+        text_audio_roundtrip();tape_replay_epoch();damaged_cycle_continues();
         cable_test();
-    } else if(argc==2&&std::string_view(argv[1])=="--cable")cable_test();
+    } else if(argc==2&&std::string_view(argv[1])=="--tape-replay")tape_replay_epoch();
+    else if(argc==2&&std::string_view(argv[1])=="--cable")cable_test();
     else if(argc==2&&std::string_view(argv[1])=="--radio-cable-admission")radio_cable_admission();
     else if(argc==2&&std::string_view(argv[1])=="--acoustic-fsk-active-tail")acoustic_fsk_active_tail_session();
     else return 2;

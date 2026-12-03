@@ -51,6 +51,33 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Fast private tape opening and replay
+
+The private opening regression checks the wire, short single-carrier and
+76-byte minimum systematic geometries. It recovers the opening and later
+source with the matching keyfile, checks fresh keys across transmissions,
+and withholds source after the opening is erased or replaced. A re-authenticated
+opening with the original salt and a different shredding key passes the
+opening check and fails to recover the original ciphertext. Mock audio
+replays private PCM under its original epoch, and the Fast Console test
+checks that live TX publishes the actual epoch and restores automatic listening.
+The native FLTK adapter check verifies the editable field at compact window
+height and confirms that typing reaches the shared Fast settings. These are
+software checks. Cassette playback impairments, remanence and
+physical erasure on tape remain unqualified. [Opening regression](../tests/test_fast_source_bootstrap_contract.cpp),
+[audio replay](../tests/test_fast_session.cpp), [Console lifecycle](../tests/test_gui_fast_live.cpp),
+[native adapter](../tests/test_fltk_adapter.cpp).
+
+The updated binary Fast acoustic-short HF Worst fixture (seed 417, 48 kHz,
+7 ms delay spread, 30 Hz diffuse Doppler, 30.45098 dB in 2.5 kHz) reproduced
+one unconverged LDPC frame in the first private source area. The opening
+converged, outer RS corrected zero bytes, and the receiver authenticated the
+exact source after the verified terminal. The prior strict convergence check
+failed. Giving the four canonical trailing zero bytes as decoding priors did
+not change that result in a temporary matched probe. Only this named fixture
+allows one unconverged LDPC frame. Source-area integrity, exact authenticated
+content and terminal controls remain required. [Fixture settings](../tests/FastContracts.cmake).
+
 ## Fast SSB higher SNR and tracked 16-QAM
 
 The IC-7100 SSB menu extends to +40 dB in its original 2.4 kHz reference

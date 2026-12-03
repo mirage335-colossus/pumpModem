@@ -106,8 +106,8 @@ bool supports_ofdm_interleaving(const Profile&) noexcept;
 bool supports_ofdm_long_delay(const Profile&) noexcept;
 // The small LDPC family shares the short channel's compact acoustic markers.
 inline bool small_ldpc_frame(unsigned bits) {return bits==648||bits==1296||bits==1944;}
-// This current short format carries its first protected source area beside
-// the salt in the same locally fixed coding cycle.
+// The public codec uses a combined first source area and salt in this family.
+// The PHY also uses this predicate to select its short framing geometry.
 inline bool source_bootstrap_framing(const Profile& p) noexcept {
     return p.capacity_mode&&!p.acoustic_ofdm&&!p.compact_convolutional&&p.ldpc_frame_bits==1944&&
         (p.modulation==ModulationFamily::fsk||p.channel==Channel::acoustic_short);

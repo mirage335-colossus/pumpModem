@@ -27,7 +27,7 @@ void on_interrupt(int){interrupted=1;}
 const char* help=R"(Fast QAM/LDPC and FSK text and file transfer (separate from regular mode)
   pump fast-info [profile options]
   pump fast-tx (--text TEXT | --input FILE) (--output WAV | --device DEVICE)
-  pump fast-rx --input WAV [--save FILE]
+  pump fast-rx --input WAV [--epoch N] [--save FILE]
   pump fast-listen [--device DEVICE] [--seconds N] [--save FILE]
 
 Matching local settings (no negotiation or received lengths):
@@ -78,7 +78,10 @@ Public zero-key operation is the default. Files require encryption or a signing 
 Text is at most 32768 UTF-8 bytes and uses the same wire format as file bytes.
 WAV output includes the profile's terminal waveform and trailing silence.
 The receiver accepts a verified terminal as soon as it is observed.
-WAV output carries a local acquisition epoch for offline replay.
+Live fast-tx reports its transmission epoch as exact UTC Unix seconds. Save
+that value with a radio or tape recording, then pass it to fast-rx --epoch.
+Fast WAV exports carry a separate random waveform identifier in dpfe metadata,
+which fast-rx reads automatically. JSON reports waveform_epoch as a decimal string.
 EOF/cancellation is not physical end.
 SNR simulation is available only in the fast_regression test executable.
 Output routing is local; peers need not use the same --mono/--right-mono/--stereo setting.
@@ -87,7 +90,7 @@ struct Args {
     std::map<std::string,std::string> values;
     Args(int argc,char** argv) {
         const std::set<std::string> flags{"help","json","stereo","mono","right-mono","encrypt","no-encryption","amateur-zeros"};
-        const std::set<std::string> options{"input","text","output","save","keyfile","amateur-keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","ofdm-fft","ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots","expected-snr","delay-ms","doppler-hz","spread-margin"};
+        const std::set<std::string> options{"input","text","output","save","epoch","keyfile","amateur-keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","ofdm-fft","ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots","expected-snr","delay-ms","doppler-hz","spread-margin"};
         for(int i=2;i<argc;++i) {
             std::string name=argv[i];if(!name.starts_with("--"))throw Error("Expected a fast --option");name.erase(0,2);
             if(values.contains(name))throw Error("Duplicate fast option: "+name);
@@ -212,7 +215,8 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     return s;
 }
 void report(const Snapshot& s,bool json) {
-    if(json)std::cout<<"{\"complete\":"<<(s.complete?"true":"false")<<",\"physical_complete\":"<<(s.physical_complete?"true":"false")
+    if(json) {
+        std::cout<<"{\"complete\":"<<(s.complete?"true":"false")<<",\"physical_complete\":"<<(s.physical_complete?"true":"false")
         <<",\"cancelled\":"<<(s.cancelled?"true":"false")<<",\"source_bytes\":"<<s.source_bytes<<",\"intervals\":"<<s.intervals
         <<",\"encrypted\":"<<(s.encrypted?"true":"false")<<",\"confidential\":"<<(s.encrypted?"true":"false")<<",\"authenticated\":"<<(s.authenticated?"true":"false")
         <<",\"authenticated_groups\":"<<s.authenticated_groups<<",\"checksum_groups\":"<<s.checksum_groups<<",\"corrected_bytes\":"<<s.corrected_bytes<<",\"erased_bytes\":"<<s.erased_bytes
@@ -224,19 +228,23 @@ void report(const Snapshot& s,bool json) {
         <<",\"evm\":"<<s.evm<<",\"goodput_bps\":"<<s.goodput_bps
         <<",\"is_attachment\":"<<(s.complete&&s.file&&s.file->is_attachment()?"true":"false")
         <<",\"filename\":\""<<json_escape(received_text(s.complete&&s.file?s.file->filename():std::string{}))<<"\""
-        <<",\"status\":\""<<json_escape(s.status)<<"\",\"error\":\""<<json_escape(s.error)<<"\"}\n";
-    else {
-        std::cout<<s.status<<"; "<<s.source_bytes<<" source bytes, "<<s.intervals<<" fixed intervals; confidentiality "<<(s.encrypted?"on":"off")
-            <<(s.complete?(s.authenticated?"; authenticated":"; checksum checked"):"")
-            <<(s.failed_cycles?"; "+std::to_string(s.failed_cycles)+" damaged coding cycles":"")
-            <<(s.error.empty()?"":"; "+s.error)<<'\n';
+        <<",\"status\":\""<<json_escape(s.status)<<"\",\"error\":\""<<json_escape(s.error)<<"\"";
+        if(s.waveform_epoch)std::cout<<",\"waveform_epoch\":\""<<*s.waveform_epoch<<"\"";
+        std::cout<<"}\n";
+        return;
     }
+    std::cout<<s.status<<"; "<<s.source_bytes<<" source bytes, "<<s.intervals<<" fixed intervals; confidentiality "<<(s.encrypted?"on":"off")
+        <<(s.waveform_epoch?"; waveform epoch "+std::to_string(*s.waveform_epoch):"")
+        <<(s.complete?(s.authenticated?"; authenticated":"; checksum checked"):"")
+        <<(s.failed_cycles?"; "+std::to_string(s.failed_cycles)+" damaged coding cycles":"")
+        <<(s.error.empty()?"":"; "+s.error)<<'\n';
 }
 }
 int cli_main(int argc,char** argv) {
     Args a(argc,argv);const std::string command=argv[1];
     if(a.has("help")){std::cout<<help;return 0;}
     if(command!="fast-info"&&command!="fast-tx"&&command!="fast-rx"&&command!="fast-listen")throw Error("Unknown fast command");
+    if(a.has("epoch")&&command!="fast-rx")throw Error("--epoch is only available for fast-rx");
     const auto encrypted=encryption_enabled(a);
     if(command!="fast-info"&&a.has("estimate-bytes"))throw Error("--estimate-bytes is only available for fast-info");
     if(command=="fast-tx") {
@@ -331,6 +339,10 @@ int cli_main(int argc,char** argv) {
         }
     } else if(command=="fast-rx") {
         if(!a.has("input")||a.has("device")||a.has("output"))throw Error("fast-rx requires --input WAV; use fast-listen for audio input");
+        if(a.has("epoch")) {
+            s.receive_epoch=a.integer("epoch",0);
+            if(!*s.receive_epoch)throw Error("Fast replay epoch must be nonzero");
+        }
         result=receive_wave(s,a.get("input"));
         if(result.complete&&a.has("save"))result.file->save(a.get("save"));
         report(result,a.has("json"));return result.complete?0:2;

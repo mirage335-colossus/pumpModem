@@ -110,6 +110,10 @@ Bytes code_systematic(const Profile& p,std::span<const std::uint8_t> systematic,
     frame_cycle(p,logical,wire,cycle_ordinal,crypto,salt);
     return wire;
 }
+std::span<const std::uint8_t> shredding_key(std::span<const std::uint8_t> bootstrap) {
+    check(bootstrap.size()>=48,"private bootstrap includes the fixed shredding-key field");
+    return bootstrap.subspan(32,16);
+}
 std::size_t physical_bit_for_logical(const Profile& p,std::size_t logical_bit,std::size_t physical_cycle) {
     check(detail::resolved_line_code(p)==LineCode::arbitrary,
           "logical test-bit mapping requires the default arbitrary line code");
@@ -399,8 +403,9 @@ void capacity_malformed(Channel channel=Channel::wire) {
           !wrong.snapshot().ldpc_iterations&&!wrong.snapshot().ldpc_failed_frames,
           "clean wrong-key bootstrap rejects without entering LDPC recovery or reading another cycle");
     const auto keyedboot=systematic(p,std::span(keyed).first(width),0,crypto);const auto keyedsalt=std::span(keyedboot).first(32);
+    const auto keyedshed=shredding_key(keyedboot);
     Bytes keyedarea(ciphertext_bytes(p));keyedarea[0]=1;keyedarea[1]=0x80;keyedarea.back()=3;
-    group=fast::testing::seal_group(p,crypto,keyedsalt,0,Bytes(16),keyedarea);replacement=code_systematic(p,group,1,0,crypto,keyedsalt);wire=keyed;
+    group=fast::testing::seal_group(p,crypto,keyedsalt,keyedshed,0,Bytes(16),keyedarea);replacement=code_systematic(p,group,1,0,crypto,keyedsalt);wire=keyed;
     std::copy(replacement.begin(),replacement.end(),wire.begin()+static_cast<std::ptrdiff_t>(width));StreamDecoder malformed(p,crypto);feed(malformed,wire);
     check(!malformed.snapshot().failed,"capacity authenticated source syntax waits for physical end");
     malformed.finish(true);check(malformed.snapshot().failed && !malformed.result(),"capacity keyed malformed padding rejected after physical end");
@@ -434,10 +439,11 @@ void continue_after_damaged_cycle() {
         const auto source_cycles=missing+3U;
         check(wire.size()==(source_cycles+1)*width,"gap fixture includes bootstrap, good prefix, holes, later good area, and final");
         const auto boot=systematic(p,std::span(wire).first(width),0,crypto);const auto salt=std::span(boot).first(32);
+        const auto shred=crypto?shredding_key(boot):std::span<const std::uint8_t>{};
         std::vector<Bytes> areas;Bytes damaged=wire;
         for(unsigned ordinal=0;ordinal<source_cycles;++ordinal) {
             auto group=systematic(p,std::span(wire).subspan((ordinal+1)*width,width),ordinal+1,crypto,salt);
-            areas.push_back(crypto?fast::testing::open_group(p,*crypto,salt,ordinal,group):Bytes(group.begin(),group.end()-32));
+            areas.push_back(crypto?fast::testing::open_group(p,*crypto,salt,shred,ordinal,group):Bytes(group.begin(),group.end()-32));
             if(ordinal>=1 && ordinal<=missing) {
                 // Regenerate valid FEC around an invalid full digest/HMAC so
                 // this regression cannot pass merely because FEC repaired it.
@@ -559,9 +565,10 @@ void capacity_acoustic_contracts() {
         check(wire.size()==3*width,"acoustic exact source boundary requires bootstrap, continuation and final cycles");
         const auto boot=systematic(p,std::span(wire).first(width),0,crypto);
         const auto salt=std::span(boot).first(32);
+        const auto shred=crypto?shredding_key(boot):std::span<const std::uint8_t>{};
         const auto body=[&](std::size_t cycle) {
             const auto group=systematic(p,std::span(wire).subspan(cycle*width,width),cycle,crypto,salt);
-            if(crypto)return fast::testing::open_group(p,*crypto,salt,cycle-1,group);
+            if(crypto)return fast::testing::open_group(p,*crypto,salt,shred,cycle-1,group);
             return Bytes(group.begin(),group.end()-32);
         };
         const auto continuation=body(1),final=body(2);
@@ -585,7 +592,7 @@ void capacity_acoustic_contracts() {
         check(received.snapshot().ldpc_frames==3*depth && !received.snapshot().ldpc_failed_frames,
             "acoustic half and three-quarter LDPC depth geometry");
         const auto seal_final=[&](const Bytes& area) {
-            return crypto?fast::testing::seal_group(p,*crypto,salt,1,Bytes(16),area):public_group(p,salt,1,area);
+            return crypto?fast::testing::seal_group(p,*crypto,salt,shred,1,Bytes(16),area):public_group(p,salt,1,area);
         };
         for(unsigned defect=0;defect<4;++defect) {
             auto area=final;
@@ -1079,8 +1086,9 @@ void private_source_authentication(SourceEncoding encoding) {
     check(wire.size()==2*cycle,"private MAC fixture has one data cycle");
     const auto bootstrap=systematic(p,std::span(wire).first(cycle),0,crypto);
     const auto salt=std::span(bootstrap).first(32);
+    const auto shred=shredding_key(bootstrap);
     const auto protected_area=systematic(p,std::span(wire).last(cycle),1,crypto,salt);
-    const auto area=fast::testing::open_group(p,crypto,salt,0,protected_area);
+    const auto area=fast::testing::open_group(p,crypto,salt,shred,0,protected_area);
     check(area[0]==1&&std::ranges::equal(std::span(area).subspan(1,protected_source.size()),protected_source)&&
           area[1+protected_source.size()+private_mac_bytes]==0x80,"private final area contains the encoded source and its fixed MAC trailer");
     StreamDecoder valid(p,crypto,1U<<20,encoding);feed(valid,wire);valid.finish(false);
@@ -1094,7 +1102,7 @@ void private_source_authentication(SourceEncoding encoding) {
     // decompression rather than reaching the XZ parser.
     for(auto changed:{std::size_t{1},1+protected_source.size()}) {
         auto altered=area;altered[changed]^=0x01;
-        const auto rebuilt=fast::testing::seal_group(p,crypto,salt,0,Bytes(16),altered);
+        const auto rebuilt=fast::testing::seal_group(p,crypto,salt,shred,0,Bytes(16),altered);
         const auto replacement=code_systematic(p,rebuilt,1,0,crypto,salt);
         StreamDecoder invalid(p,crypto,1U<<20,encoding);feed(invalid,std::span(wire).first(cycle));feed(invalid,replacement);
         check(!invalid.snapshot().failed&&invalid.snapshot().checksum_groups==1&&

@@ -372,7 +372,8 @@ Bytes profile_id(const Profile& p) {
             for(unsigned tone=0;tone<p.fsk_tones;++tone)
                 out.push_back(static_cast<std::uint8_t>(fsk::tone_to_label(tone)));
         }
-        // Bind the fixed source bootstrap and its authenticated/checksummed group domains.
+        // Preserve the frozen profile identifier used for public framing and
+        // PHY acquisition. The private codec versions its bootstrap separately.
         append_text("DataPump/fast/short-source/v1");
         append_text("DataPump/fast/short-source/v1/first-cycle-salt-prefix-and-group");
         append_text("DataPump/fast/short-source/v1/public/group");

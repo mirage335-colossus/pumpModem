@@ -121,6 +121,12 @@ void fast_responsive_geometry() {
             "Compact Fast Console lists, plots, and status must fit without crossing adjacent sections");
         const auto security=layout[Slot::fast_encryption],key=layout[Slot::fast_key];
         const auto open=layout[Slot::fast_open_key],generate=layout[Slot::fast_generate_key];
+        const auto tape_time=layout[Slot::fast_epoch],composer=layout[Slot::fast_text];
+        const auto cancel=layout[Slot::fast_cancel],qr=layout[Slot::fast_qr];
+        check(tape_time.w>=180&&tape_time.h>=24&&tape_time.x>=cancel.x+cancel.w+10&&
+              tape_time.x+tape_time.w+12<=qr.x&&tape_time.label_above().y>=composer.y+composer.h&&
+              tape_time.y+tape_time.h<security.label_above().y,
+            "Fast Console tape time must fit among the composer, source actions, QR and security row");
         const Control list{Kind::list,Field::fast_history,Command::none,Bitmap::none,Page::console,0,"Signals"};
         const auto history_label=control_content_layout(list,{},history).label;
         check(security.x==margin&&security.w>=270&&key.w>=500&&open.w>=140&&generate.w>=140&&

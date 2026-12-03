@@ -75,6 +75,7 @@ void check_settings(const Settings& s) {
     if(s.key&&s.amateur_key)throw Error("Fast confidentiality keys and AMATEUR authentication keys are separate modes");
     if(s.key&&!s.key->has_private_confidentiality())
         throw Error("Fast file confidentiality requires a private non-AMATEUR keyfile");
+    if(s.receive_epoch&&!*s.receive_epoch)throw Error("Fast replay epoch must be nonzero");
     if(s.expected_snr_db) {
         const auto assumptions=s.receiver_assumptions.value_or(s.simulation?channel_assumptions(*s.simulation):ChannelAssumptions{});
         validate_fast_expected_snr(s.profile,*s.expected_snr_db,assumptions);
@@ -352,7 +353,7 @@ struct Session::Impl {
                         std::optional<NativeReceiverInput> native_input;
                         if(native)native_input=NativeReceiverInput{format.capture_transport};
                         auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,stop,
-                            std::move(native_input),{},capture_clock));
+                            std::move(native_input),s.receive_epoch,capture_clock));
                         auto prepared_queue=std::make_shared<detail::ReceivePcmQueue>(detail::receive_pcm_capacity(input_profile));
                         capture_callback_may_block.store(format.capture_callback_may_block,std::memory_order_release);
                         {
@@ -732,6 +733,8 @@ struct Session::Impl {
             telemetry.record_samples(output.first(count));
             const auto diagnostics=telemetry.publish(false);
             update([&](auto& out) {
+                // Live transmitters choose the epoch on their first PCM read.
+                if(!out.waveform_epoch&&transmitter.waveform_epoch())out.waveform_epoch=transmitter.waveform_epoch();
                 if(diagnostics)out.diagnostics=diagnostics;
                 out.transmit_fraction=std::min(.999,static_cast<double>(generated)/static_cast<double>(estimate.samples));
                 out.source_bytes=source_bytes;out.intervals=encoder.intervals_emitted();
@@ -794,6 +797,7 @@ struct Session::Impl {
                 throw Error("The Fast loopback preflight budget expired before audio handoff");
             const auto revision=current.revision+1;current={};current.revision=revision;
             current.active=true;current.transmitting=tx;current.listening=!tx||cable.has_value();
+            if(!tx)current.waveform_epoch=s.receive_epoch;
             current.encrypted=s.key.has_value();current.simulated=s.simulation.has_value();
             current.loopback_test=cable.has_value();
             if(cable) {
