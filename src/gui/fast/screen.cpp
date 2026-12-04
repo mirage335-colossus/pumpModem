@@ -16,7 +16,7 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
     case Slot::fast_device:case Slot::fast_mono:case Slot::fast_exclusive:
     case Slot::fast_encryption:case Slot::fast_key:case Slot::fast_open_key:case Slot::fast_generate_key:
     case Slot::fast_pure_ciphertext:case Slot::fast_line_code:case Slot::fast_differential:
-    case Slot::fast_timing_marker:case Slot::fast_frame_marker:case Slot::fast_terminator_marker:case Slot::fast_preamble_marker:
+    case Slot::fast_timing_marker:case Slot::fast_terminator_marker:case Slot::fast_preamble_marker:
         c.purpose=ControlPurpose::setup;break;
     case Slot::fast_text:case Slot::fast_file:case Slot::fast_choose_file:case Slot::fast_use_text:
     case Slot::fast_save:case Slot::fast_copy_signal:case Slot::fast_paste_signal:
@@ -28,7 +28,7 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
     case Slot::fast_depth:case Slot::fast_fec:case Slot::fast_progress:case Slot::fast_rate:
     case Slot::fast_tracking:case Slot::fast_correction:case Slot::fast_auth:case Slot::fast_detail:case Slot::fast_ofdm:
     case Slot::fast_pure_ciphertext:case Slot::fast_line_code:case Slot::fast_differential:
-    case Slot::fast_timing_marker:case Slot::fast_frame_marker:case Slot::fast_terminator_marker:case Slot::fast_preamble_marker:
+    case Slot::fast_timing_marker:case Slot::fast_terminator_marker:case Slot::fast_preamble_marker:
         c.page=Page::fast_modem;c.developer_only=true;break;
     case Slot::clear:case Slot::fast_airtime:case Slot::fast_device:case Slot::fast_profile:
     case Slot::fast_expected_snr:case Slot::fast_mono:case Slot::fast_volume:case Slot::fast_exclusive:case Slot::fast_diagnostics:
@@ -82,7 +82,6 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::fast_differential,Command::none,"Differential encoding",Slot::fast_differential,
             "Auto and Force Enabled keep differential encoding active to help resolve constellation-label ambiguity during acquisition and reacquisition."),
         placed(Kind::choice,Field::fast_timing_marker,Command::none,"Timing marker",Slot::fast_timing_marker),
-        placed(Kind::choice,Field::fast_frame_marker,Command::none,"Frame marker",Slot::fast_frame_marker),
         placed(Kind::choice,Field::fast_terminator_marker,Command::none,"Terminator marker",Slot::fast_terminator_marker),
         placed(Kind::choice,Field::fast_preamble_marker,Command::none,"Preamble marker",Slot::fast_preamble_marker),
         [] {auto c=placed(Kind::text,Field::fast_text,Command::none,"Message",Slot::fast_text,"Exact UTF-8 bytes, up to 32,768 bytes. Ctrl+Enter transmits; Enter inserts a newline.");c.multiline=true;c.tab_navigation=true;c.submit=Command::fast_transmit;return c;}(),

@@ -42,7 +42,7 @@ constexpr std::array declaration_numbers{F::fast_sim_margin,F::fast_sim_shift_hz
 constexpr std::array simulation_budget_fields{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise};
 constexpr std::array waveform_fields{F::fast_symbol_rate,F::fast_constellation,F::fast_coding,
     F::fast_fec,F::fast_depth,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,
-    F::fast_frame_marker,F::fast_terminator_marker,F::fast_preamble_marker};
+    F::fast_terminator_marker,F::fast_preamble_marker};
 constexpr std::array suite_draft_fields{F::fast_profile,F::fast_expected_snr,F::fast_sim_spread,
     F::fast_sim_baseband_oscillator,F::fast_sim_shift_oscillator,F::fast_sim_selective,
     F::fast_sim_margin,F::fast_sim_shift_hz,F::fast_mono,F::fast_volume,F::fast_epoch};
@@ -326,8 +326,6 @@ struct Controller::Impl {
             {"noise","Noise (DISCOURAGED)",false},
             {"silence","Silence (DISCOURAGED)",false}};
         f(F::fast_timing_marker).selected="auto";
-        f(F::fast_frame_marker).options={{"unique","Unique"},{"short","Short"}};
-        f(F::fast_frame_marker).selected="short";
         f(F::fast_terminator_marker).options={{"symbols","Symbols"},{"noise","Noise (DISCOURAGED)",false}};
         f(F::fast_terminator_marker).selected="symbols";
         f(F::fast_preamble_marker).options={{"symbols","Symbols"},{"noise","Noise (DISCOURAGED)",false}};
@@ -441,7 +439,8 @@ struct Controller::Impl {
                 }
             }
             f(F::fast_coding).options={{"half","LDPC 1/2 · fixed for FSK"}};
-            f(F::fast_depth).options={{"1","1 LDPC block · fixed for FSK"}};
+            const auto depth=std::to_string(settings.profile.interleave_depth);
+            f(F::fast_depth).options={{depth,depth+" LDPC "+(depth=="1"?"block":"blocks")+" · fixed for FSK"}};
             f(F::fast_fec).options={{"sparse","RS · fixed FSK source-bootstrap"}};
         } else {
             f(F::fast_constellation).options={{"4","4-QAM"},{"16","16-QAM"},{"64","64-QAM"},{"256","256-QAM"},{"1024","1024-QAM"},{"4096","4096-QAM"},{"16384","16384-QAM"},{"65536","65536-QAM"},{"262144","262144-QAM"},{"1048576","1048576-QAM"},{"4194304","4194304-QAM"}};
@@ -508,8 +507,6 @@ struct Controller::Impl {
         candidate.differential_encoding=f(F::fast_differential).selected=="enabled"?
             fast::DifferentialEncoding::enabled:fast::DifferentialEncoding::automatic;
         candidate.timing_marker=f(F::fast_timing_marker).selected=="sync_words"?fast::TimingMarker::sync_words:fast::TimingMarker::automatic;
-        const bool fsk=candidate.modulation==fast::ModulationFamily::fsk;
-        candidate.frame_marker=!fsk&&f(F::fast_frame_marker).selected=="unique"?fast::FrameMarker::unique:fast::FrameMarker::short_word;
         candidate.terminator_marker=f(F::fast_terminator_marker).selected=="noise"?fast::EndpointMarker::noise:fast::EndpointMarker::symbols;
         candidate.preamble_marker=f(F::fast_preamble_marker).selected=="noise"?fast::EndpointMarker::noise:fast::EndpointMarker::symbols;
         candidate=fast::normalize_ssb_frame_size(std::move(candidate));
@@ -531,10 +528,6 @@ struct Controller::Impl {
         validate_expected(candidate,snr,assumptions);
         if(check_assumptions)
             fast::validate_receiver_assumptions(candidate,assumptions);
-        if(candidate.modulation==fast::ModulationFamily::fsk) {
-            if(f(F::fast_frame_marker).selected!="short")generous_presets.clear();
-            f(F::fast_frame_marker).selected="short";
-        }
         settings.profile=std::move(candidate);
     }
     void commit_profile(fast::Profile candidate,bool check_assumptions=true) {
@@ -640,14 +633,10 @@ struct Controller::Impl {
         const bool acoustic=channel==fast::Channel::acoustic;
         const bool acoustic_short=channel==fast::Channel::acoustic_short;
         auto& spread_choices=f(F::fast_sim_spread).options;
-        std::erase_if(spread_choices,[](const auto& option){return option.id==tuning::fast_room_echo.id||
-            option.id==tuning::fast_acoustic_worst_spread.id;});
+        std::erase_if(spread_choices,[](const auto& option){return option.id==tuning::fast_acoustic_worst_spread.id;});
         if(acoustic||acoustic_short) {
             spread_choices.insert(spread_choices.begin()+1,
                 {std::string(tuning::fast_acoustic_worst_spread.id),std::string(tuning::fast_acoustic_worst_spread.name)});
-            if(acoustic)
-                spread_choices.insert(spread_choices.begin()+2,
-                    {std::string(tuning::fast_room_echo.id),std::string(tuning::fast_room_echo.name)});
         }
         const DeclarationDraft initial{{"crystal",radio||acoustic_short?"ic-7100":"crystal",
             std::string(radio?tuning::fast_hf_common_spread.id:"none"),"off"},{"1","0"}};
@@ -1260,7 +1249,7 @@ struct Controller::Impl {
         entry<<"Line coding: "<<(profile.line_code==fast::LineCode::none?"None":"Arbitrary")
             <<" · Differential: "<<(profile.differential_encoding==fast::DifferentialEncoding::disabled?"Disabled":"Enabled")
             <<" · Keystream: "<<option_label(F::fast_pure_ciphertext)
-            <<" · Timing: Sync words · Frame marker: "<<(profile.frame_marker==fast::FrameMarker::unique?"Unique":"Short")
+            <<" · Timing: Sync words · Frame marker: Short"
             <<" · Preamble: "<<option_label(F::fast_preamble_marker)
             <<" · Terminator: "<<option_label(F::fast_terminator_marker)<<'\n';
         entry<<"Baseband: "<<option_label(F::fast_sim_baseband_oscillator)<<" · Shift oscillator: "
@@ -1419,7 +1408,7 @@ struct Controller::Impl {
             option.enabled=supports_disabled;
             option.label=supports_disabled?"Force Disable":"Force Disable · unsupported at this SNR";
         }
-        for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_ofdm,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,F::fast_frame_marker,F::fast_terminator_marker,F::fast_preamble_marker,F::fast_source,F::fast_text,F::fast_file,F::fast_epoch})f(field).enabled=edit;
+        for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_ofdm,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,F::fast_terminator_marker,F::fast_preamble_marker,F::fast_source,F::fast_text,F::fast_file,F::fast_epoch})f(field).enabled=edit;
         if(expected_budget)for(const auto field:waveform_fields)f(field).enabled=false;
         f(F::fast_exclusive).enabled=edit&&audio::exclusive_supported();
         const auto mode=f(F::fast_simulation).selected;
@@ -1439,7 +1428,6 @@ struct Controller::Impl {
         f(F::fast_file).visible=!f(F::fast_text).visible;
         update_qr();
         const auto& p=settings.profile;
-        f(F::fast_frame_marker).options.front().enabled=p.modulation!=fast::ModulationFamily::fsk;
         // A rejected draft leaves the last valid profile in settings for UI
         // editing. Only an admitted draft has a prospective waveform and rate.
         const bool waveform_ready=receiver_ready();
@@ -2024,7 +2012,7 @@ void Controller::select(F field,std::string id) {
             p.f(field).selected=std::move(id);p.settings_changed();++p.revision;p.refresh();return;
         }
         if(field==F::fast_line_code||field==F::fast_differential||field==F::fast_timing_marker||
-           field==F::fast_frame_marker||field==F::fast_terminator_marker||field==F::fast_preamble_marker) {
+           field==F::fast_terminator_marker||field==F::fast_preamble_marker) {
             auto candidate=p.manual_qam_profile(p.settings.profile,p.ofdm_policy());
             auto previous=std::exchange(p.f(field).selected,std::move(id));
             try {p.commit_profile(std::move(candidate));}

@@ -17,40 +17,34 @@ constexpr std::uint64_t epoch=0x2671;
 constexpr detail::WireNonce nonce{0x97,0x12,0xaf};
 const WaveformSettings waveform{std::nullopt,epoch,{},nonce};
 void geometry_and_identity() {
-    auto p=capacity_profile(Channel::ssb);
-    check(p.frame_marker==FrameMarker::short_word,"SSB capacity preset lost the short marker default");
-    const auto short_identity=profile_id(p);
-    for(const auto marker:{FrameMarker::short_word,FrameMarker::unique}) {
-        p.frame_marker=marker;
-        const std::size_t count=marker==FrameMarker::short_word?64:256;
-        const detail::SingleCarrierSchedule schedule(p);
-        const detail::WaveformContext context(p,waveform,epoch);
-        check(schedule.marker_span==count&&schedule.marker_cadence==1&&schedule.training_count==2048,
-              "SSB public marker or preamble geometry changed");
-        for(std::size_t ordinal:{0U,1U,3U,17U}) {
-            check(schedule.marker_symbols(ordinal)==count,"SSB interval omitted its selected public marker");
-            for(std::size_t k=0;k<count;++k) {
-                const auto slot=schedule.position(ordinal,k,&context);
-                const auto label=context.label(detail::WaveformDomain::frame,ordinal,k,schedule.bits_per_symbol);
-                check(slot.kind==detail::SingleCarrierSchedule::Kind::marker&&
-                      slot.known_value==detail::square_qam_point(p.constellation,label),
-                      "SSB marker differs from its addressed AES reference");
-            }
-            const auto data=schedule.position(ordinal,count);
-            const auto pilot=schedule.position(ordinal,count+schedule.pilot_stride);
-            check(data.kind==detail::SingleCarrierSchedule::Kind::data&&data.bit_offset==0&&
-                  pilot.kind==detail::SingleCarrierSchedule::Kind::pilot&&schedule.pilot_count==16,
-                  "SSB marker changed the first payload or fine pilot coordinates");
+    const auto p=capacity_profile(Channel::ssb);
+    const detail::SingleCarrierSchedule schedule(p);
+    const detail::WaveformContext context(p,waveform,epoch);
+    check(schedule.marker_span==64&&schedule.marker_cadence==1&&schedule.training_count==2048,
+          "SSB public marker or preamble geometry changed");
+    for(std::size_t ordinal:{0U,1U,3U,17U}) {
+        check(schedule.marker_symbols(ordinal)==64,"SSB interval omitted its fixed short marker");
+        for(std::size_t k=0;k<64;++k) {
+            const auto slot=schedule.position(ordinal,k,&context);
+            const auto label=context.label(detail::WaveformDomain::frame,ordinal,k,schedule.bits_per_symbol);
+            check(slot.kind==detail::SingleCarrierSchedule::Kind::marker&&
+                  slot.known_value==detail::square_qam_point(p.constellation,label),
+                  "SSB marker differs from its addressed AES reference");
         }
-        check(schedule.total_interval_symbols(5)==5*schedule.interval_symbols(0),
-              "SSB marker cadence and sample-count geometry disagree");
+        const auto data=schedule.position(ordinal,64);
+        const auto pilot=schedule.position(ordinal,64+schedule.pilot_stride);
+        check(data.kind==detail::SingleCarrierSchedule::Kind::data&&data.bit_offset==0&&
+              pilot.kind==detail::SingleCarrierSchedule::Kind::pilot&&schedule.pilot_count==16,
+              "SSB marker changed the first payload or fine pilot coordinates");
     }
+    check(schedule.total_interval_symbols(5)==5*schedule.interval_symbols(0),
+          "SSB marker cadence and sample-count geometry disagree");
     auto invalid=p;invalid.marker_spacing_intervals=4;
     bool rejected=false;
     try {validate(invalid);}catch(const std::exception&) {rejected=true;}
     check(rejected,"Manual SSB marker cadence silently bypassed the fixed public geometry");
     const auto id=profile_id(p);
-    check(std::string(id.begin(),id.begin()+16)=="datapump/fast/v7"&&id!=short_identity,
+    check(std::string(id.begin(),id.begin()+16)=="datapump/fast/v7"&&id[id.size()-3]==1,
           "SSB marker wire revision or selected length is not integrity-bound");
 
     auto acoustic=capacity_profile(Channel::acoustic_short);
@@ -64,7 +58,10 @@ void geometry_and_identity() {
           "SSB marker revision changed FM geometry");
 }
 void transmitted_public_support() {
-    auto p=capacity_profile(Channel::ssb);p.frame_marker=FrameMarker::unique;
+    auto p=capacity_profile(Channel::ssb);
+    p.rolloff=.5;
+    p.symbol_rate=1600.;
+    p.ldpc_frame_bits=64800;
     const detail::SingleCarrierSchedule schedule(p);
     const auto actual=detail::WaveformContext(p,waveform,epoch).with_nonce(nonce);
     std::size_t sent=0;
@@ -79,11 +76,11 @@ void transmitted_public_support() {
     check(waveform.size()==transmission_samples(p,2),"SSB transmitted sample count omitted recurring public support");
     const auto radius=detail::single_carrier_pulse_radius(p);
     const auto sps=p.sample_rate/p.symbol_rate;
-    // The middle marker sample depends only on public marker symbols. Its
-    // complete finite pulse support lies beyond the original 64-symbol word.
+    // The shorter pulse keeps the middle sample's support inside the
+    // 64-symbol marker, so adjacent nonce or DATA symbols cannot enter it.
     for(std::size_t ordinal:{0U,1U}) {
         const auto before=preamble_symbols(p)+schedule.total_interval_symbols(ordinal);
-        const auto tick=static_cast<std::size_t>(std::llround((before+radius+128)*sps));
+        const auto tick=static_cast<std::size_t>(std::llround((before+radius+schedule.marker_span/2)*sps));
         std::complex<double> reference{};
         for(std::size_t k=0;k<schedule.marker_span;++k) {
             const auto coordinate=double(tick)/sps-before-radius-k;
@@ -92,11 +89,11 @@ void transmitted_public_support() {
         }
         reference*=p.amplitude*std::polar(1.,2*std::numbers::pi*p.carrier_hz*tick/p.sample_rate);
         check(std::abs(std::complex<double>(waveform[tick])-reference)<2e-6,
-              "Transmitted SSB marker omitted its independent extended public symbols");
+              "Transmitted SSB marker differs from its addressed short word");
     }
 }
 void coherent_marker_end_phase() {
-    auto p=capacity_profile(Channel::ssb);p.sample_rate=44100;p.ldpc_frame_bits=64800;p.frame_marker=FrameMarker::unique;
+    auto p=capacity_profile(Channel::ssb);p.sample_rate=44100;p.ldpc_frame_bits=64800;
     using Bits=std::array<std::uint8_t,physical_interval_bits>;
     std::array<Bits,3> expected{};
     std::mt19937 random(0x2671);
@@ -109,7 +106,7 @@ void coherent_marker_end_phase() {
     Receiver rx(p,[&](std::span<const float> soft) {
         check(received<expected.size(),"SSB coherent marker manufactured an interval");
         for(std::size_t i=0;i<soft.size();++i)check(soft[i]!=0.F&&(soft[i]>0)==bool(expected[received][i]),
-              "SSB first-64 carrier estimate was not projected to the full marker end");
+              "SSB coherent short frame marker did not preserve its payload");
         ++received;
     },{},{},{},ReceiverInputModel::unknown,waveform);
     check(rx.backend_name()=="standard-ssb","Fallback marker fixture did not exercise coherent reception");

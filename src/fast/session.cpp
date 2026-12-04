@@ -2,6 +2,7 @@
 #include "cable_loopback.hpp"
 #include "datapump/execution.hpp"
 #include "receive_pcm_queue.hpp"
+#include "playback_buffer.hpp"
 #include "session_state.hpp"
 #include "fsk_compatibility.hpp"
 #include "fsk_receiver.hpp"
@@ -266,7 +267,7 @@ struct Session::Impl {
             out.receiver_backend=receiver.backend_name();
             if(simulation) {
                 out.simulation=*simulation;
-                if(estimated_samples)
+                if(estimated_samples&&!out.loopback_test)
                     out.transmit_fraction=std::min(.999,static_cast<double>(simulation->output_samples)/estimated_samples);
             }
         });
@@ -588,6 +589,7 @@ struct Session::Impl {
                 case detail::CablePhase::closing:out.loopback_stage="Closing audio";break;
                 }
                 out.transmitted_samples=progress.transmitted_samples;
+                out.transmit_fraction=std::min(.999,static_cast<double>(progress.transmitted_samples)/estimate.samples);
                 out.captured_samples=progress.captured_samples;
                 if(progress.capture_sample_rate)out.capture_sample_rate=progress.capture_sample_rate;
             });
@@ -670,9 +672,10 @@ struct Session::Impl {
             out.simulation=channel.report();
             record_decode_metrics(out,decoded);
             out.capture_queue_capacity_samples=transport.capacity_samples;
-            out.capture_queue_workspace_bytes=transport.workspace_bytes;
+            out.capture_queue_workspace_bytes=transport.workspace_bytes-transport.playback_workspace_bytes;
             out.peak_capture_backlog_samples=transport.peak_samples;
             out.transmitted_samples=transport.transmitted_samples;
+            out.transmit_fraction=std::min(.999,static_cast<double>(transport.transmitted_samples)/estimate.samples);
             out.captured_samples=transport.captured_samples;
             out.capture_sample_rate=transport.capture_sample_rate;
             out.physical_complete=physical;
@@ -708,7 +711,6 @@ struct Session::Impl {
     void send(std::stop_token stop,const Settings& s,PreparedXzSource input,bool text,std::uint64_t stream_id) {
         const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value());
         const auto source_bytes=input.source_bytes;
-        std::uint64_t generated=0;
         update([&](auto& out){out.estimated_seconds=estimate.seconds;});
         Telemetry telemetry(s.profile,!s.simulation,stream_id);
         StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
@@ -722,10 +724,27 @@ struct Session::Impl {
             simulate(stop,s,transmitter,telemetry,estimate);
             return;
         }
-        // The playback producer is bounded; unlike capture it can wait for the
-        // fixed coding work. XZ bytes are prepared in bounded RAM before audio opens;
-        // no full waveform or bit-vector is retained.
+        // XZ bytes are prepared in bounded RAM before audio opens. The deep
+        // acoustic profile also keeps a short PCM reserve ahead of the device.
         auto silence=end_silence_samples(s.profile);
+        struct Produced {
+            std::size_t samples=0,intervals=0;
+            std::uint64_t epoch=0;
+            std::shared_ptr<const Diagnostics> diagnostics;
+        };
+        using Buffer=detail::PlaybackBuffer<Produced>;
+        const auto produce=[&](std::span<float> output) {
+            if(stop.stop_requested())return Produced{};
+            auto count=transmitter.read(output);
+            if(!count&&silence) {
+                count=static_cast<std::size_t>(std::min<std::uint64_t>(output.size(),silence));
+                std::fill_n(output.begin(),count,0);silence-=count;
+            }
+            telemetry.record_samples(output.first(count));
+            return Produced{count,encoder.intervals_emitted(),transmitter.waveform_epoch(),telemetry.publish(false)};
+        };
+        auto buffer=detail::needs_playback_buffer(s.profile)?std::make_unique<Buffer>(stop,produce):nullptr;
+        std::uint64_t posted=0;
         audio::Options audio_options;
         audio_options.transmit_gain=s.transmit_gain;
         audio_options.exclusive=s.exclusive;
@@ -733,23 +752,26 @@ struct Session::Impl {
             audio_options.minimum_hardware_rate=fsk_audio_rate_floor(s.profile);
         audio::playback(s.profile.sample_rate,s.device,[&](std::span<float> output) {
             if(stop.stop_requested())return std::size_t{0};
-            auto count=transmitter.read(output);
-            if(!count&&silence) {
-                count=static_cast<std::size_t>(std::min<std::uint64_t>(output.size(),silence));
-                std::fill_n(output.begin(),count,0);silence-=count;
-            }
-            generated+=count;
-            telemetry.record_samples(output.first(count));
-            const auto diagnostics=telemetry.publish(false);
+            const auto next=[&] {
+                if(buffer)return buffer->read(output);
+                auto block=produce(output);
+                return Buffer::Read{block.samples,std::move(block)};
+            }();
+            if(stop.stop_requested())return std::size_t{0};
+            posted+=next.samples;
             update([&](auto& out) {
                 // Live transmitters choose the epoch on their first PCM read.
-                if(!out.waveform_epoch&&transmitter.waveform_epoch())out.waveform_epoch=transmitter.waveform_epoch();
-                if(diagnostics)out.diagnostics=diagnostics;
-                out.transmit_fraction=std::min(.999,static_cast<double>(generated)/static_cast<double>(estimate.samples));
-                out.source_bytes=source_bytes;out.intervals=encoder.intervals_emitted();
+                if(next.delivered) {
+                    const auto& block=*next.delivered;
+                    if(!out.waveform_epoch&&block.epoch)out.waveform_epoch=block.epoch;
+                    if(block.diagnostics)out.diagnostics=block.diagnostics;
+                    out.intervals=block.intervals;
+                }
+                out.transmit_fraction=std::min(.999,static_cast<double>(posted)/static_cast<double>(estimate.samples));
+                out.source_bytes=source_bytes;
                 out.status=std::string("Transmitting fast ")+(s.key?"confidential ":s.amateur_key?"authenticated ":"public-zero ")+(text?"text":"file");
             });
-            return count;
+            return next.samples;
         },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),std::move(audio_options));
         update([&](auto& out) {
             out.status=stop.stop_requested()?"Transmission cancelled":"Transmission sent with a termination marker";

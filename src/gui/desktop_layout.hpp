@@ -32,7 +32,7 @@ enum class Slot {
     device, mono, live_duplex, volume, exclusive, bandwidth, carrier, rf_shift, doppler, snr, fec, dsp_workspace, diagnostics, status,
     fhss_list, fhss_apply, fhss_list_status,
     fast_profile, fast_expected_snr, fast_symbol_rate, fast_constellation, fast_coding, fast_fec, fast_depth, fast_device, fast_mono, fast_encryption,
-    fast_pure_ciphertext, fast_line_code, fast_differential, fast_timing_marker, fast_frame_marker, fast_terminator_marker, fast_preamble_marker,
+    fast_pure_ciphertext, fast_line_code, fast_differential, fast_timing_marker, fast_terminator_marker, fast_preamble_marker,
     fast_key, fast_open_key, fast_generate_key, fast_text, fast_file, fast_epoch, fast_choose_file,
     fast_transmit, fast_cancel, fast_save, fast_progress, fast_rate, fast_tracking,
     fast_correction, fast_auth, fast_detail, fast_ofdm, fast_history, fast_status, fast_volume, fast_exclusive,
@@ -169,9 +169,8 @@ struct DesktopLayout {
         out[Slot::fast_line_code]={margin+fast_wide_column+fast_gap,218,fast_wide_column,field_height};
         out[Slot::fast_differential]={margin+2*(fast_wide_column+fast_gap),218,fast_width-2*(fast_wide_column+fast_gap),field_height};
         out[Slot::fast_timing_marker]={margin,262,fast_wide_column,field_height};
-        out[Slot::fast_frame_marker]={margin+fast_wide_column+fast_gap,262,fast_wide_column,field_height};
-        out[Slot::fast_terminator_marker]={margin+2*(fast_wide_column+fast_gap),262,fast_width-2*(fast_wide_column+fast_gap),field_height};
-        out[Slot::fast_preamble_marker]={margin,306,fast_wide_column,field_height};
+        out[Slot::fast_terminator_marker]={margin+fast_wide_column+fast_gap,262,fast_wide_column,field_height};
+        out[Slot::fast_preamble_marker]={margin+2*(fast_wide_column+fast_gap),262,fast_width-2*(fast_wide_column+fast_gap),field_height};
         int fast_detail_y;
         if(compact_fast_page) {
             const int metric_width=(fast_width-fast_gap)/2;

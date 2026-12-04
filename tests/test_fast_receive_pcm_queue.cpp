@@ -1,11 +1,13 @@
 #include "fast/receive_pcm_queue.hpp"
 #include "fast/fsk_schedule.hpp"
+#include "fast/playback_buffer.hpp"
 #include "fast/session_state.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 using namespace datapump::fast;
@@ -13,6 +15,94 @@ using namespace datapump::fast::detail;
 
 void require(bool condition,const char* message) {
     if(!condition)throw std::runtime_error(message);
+}
+
+void check_playback_continuity() {
+    using namespace std::chrono_literals;
+    struct Produced { std::size_t samples=0,end_sample=0; };
+    auto profile=capacity_profile(Channel::acoustic);
+    require(!needs_playback_buffer(profile),"Playback staging changed the ordinary acoustic geometry");
+    profile.interleave_depth=16;
+    require(needs_playback_buffer(profile),"Deep stationary Bulk waveform skipped PCM staging");
+
+    for(const bool starve:{false,true}) {
+        std::stop_source stop;
+        datapump::execution::Mutex mutex;
+        datapump::execution::StopCondition condition;
+        const auto caller=datapump::execution::current_context();
+        constexpr std::size_t reserve=2400*8;
+        const auto length=starve?reserve:2400*2+17;
+        std::size_t generated=0,posted=0,block_end=0;
+        bool blocked=false;
+        PlaybackBuffer<Produced> buffer(stop.get_token(),[&](std::span<float> output) {
+            require(datapump::execution::current_context()!=caller,"PCM generated on the playback callback");
+            if(starve&&generated==length) {
+                std::unique_lock lock(mutex);
+                blocked=true;
+                condition.notify_all();
+                condition.wait(lock,stop.get_token(),[]{return false;});
+            }
+            const auto count=std::min(length-generated,output.size());
+            for(auto& sample:output.first(count))sample=static_cast<float>(++generated);
+            return Produced{count,generated};
+        });
+        struct Cancel {
+            std::stop_source& stop;
+            ~Cancel() {stop.request_stop();}
+        } cancel{stop};
+
+        std::array<float,1001> output{};
+        require(!buffer.read({}).samples&&generated==0,"Empty pull started the PCM source");
+        while(posted<length) {
+            const auto next=buffer.read(output);
+            require(next.samples,"Playback staging dropped prepared samples");
+            for(const auto sample:std::span(output).first(next.samples))
+                require(sample==static_cast<float>(++posted),"Playback staging altered PCM order or inserted silence");
+            if(next.delivered) {
+                block_end+=next.delivered->samples;
+                require(next.delivered->end_sample==block_end&&block_end==posted,
+                    "Playback metadata preceded its posted samples");
+            }
+            if(starve&&posted==2400) {
+                std::unique_lock lock(mutex);
+                require(condition.wait_for(lock,2s,[&]{return blocked;}),"Stalled PCM source never reached the refill");
+            }
+        }
+        require(block_end==length,"PCM staging omitted final block metadata");
+        if(starve) {
+            bool failed=false;
+            try {(void)buffer.read(output);}catch(const datapump::Error&){failed=true;}
+            require(failed,"Stalled PCM source reported EOF or inserted silence");
+            stop.request_stop();
+            const auto next=buffer.read(output);
+            require(!next.samples&&!next.delivered,"Cancelled playback submitted stale PCM");
+        } else {
+            const auto end=buffer.read(output);
+            require(!end.samples&&end.delivered&&end.delivered->end_sample==length&&
+                !buffer.read(output).delivered,"Playback staging changed or repeated EOF metadata");
+        }
+    }
+
+    PlaybackBuffer<Produced> failed({},[](std::span<float>) -> Produced {
+        throw datapump::Error("fixture waveform generation failed");
+    });
+    std::array<float,1> output{};
+    bool reported=false;
+    try {(void)failed.read(output);}
+    catch(const datapump::Error& error) {reported=std::string_view(error.what())=="fixture waveform generation failed";}
+    require(reported,"Playback staging suppressed a waveform-generation fault");
+
+    std::stop_source stop;
+    PlaybackBuffer<Produced> cancelled(stop.get_token(),[](std::span<float> pcm) {
+        std::ranges::fill(pcm,.25f);
+        return Produced{pcm.size()};
+    });
+    require(cancelled.read(output).samples==1&&output.front()==.25f,"PCM cancellation fixture did not prime");
+    stop.request_stop();
+    output.front()=-1.f;
+    const auto after_stop=cancelled.read(output);
+    require(!after_stop.samples&&!after_stop.delivered&&output.front()==-1.f,
+        "Playback staging released already queued PCM after cancellation");
 }
 
 void check_profile_caps() {
@@ -189,6 +279,7 @@ void check_faults_and_stop() {
 
 int main() {
     try {
+        check_playback_continuity();
         check_profile_caps();
         check_capture_clock_reanchors();
         check_wire_coding_burst();

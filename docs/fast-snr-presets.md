@@ -112,11 +112,11 @@ as the coverage check for Bulk. This compares Baseline at each profile's
 Tested reference and the numbered choices at their displayed SNR. For
 an admitted choice, Bulk selects a native waveform when it passes the same
 physical and receiver-budget checks and offers at least the shared waveform's
-steady source rate. Otherwise it uses Short's qualified coding and receiver
-with Bulk's preamble minimum. Bulk retains its own menu, 17.5 kHz reference
-and audio security policy. Bulk computes its own budget for the
-stationary **Room echo** declaration, which has no Short counterpart.
-[Bulk acoustic suite and long payloads](validation.md#bulk-acoustic-suite-and-long-payloads).
+steady source rate. Otherwise it uses Short's qualified receiver and coding
+with Bulk's preamble minimum and longer interleaving where needed for fades.
+Both acoustic profiles offer the same spread menu and reference bandwidth.
+Explicit numerical stationary-delay declarations remain available on the CLI.
+[Bulk acoustic suite and interruption recovery](validation.md#bulk-acoustic-interruption-recovery).
 
 Both speaker/microphone profiles budget 7 dB of extra ambient noise (`6 + 1` dB)
 and a 19.6 dB signal-to-residual-error ratio (`20.6 − 1` dB). The 20.6 dB
@@ -390,22 +390,22 @@ uses an 8,192-sample FFT with uniform 4-QAM loading from 500 Hz to 18 kHz
 and small half-rate LDPC blocks.
 Its common LDPC/RS codeword uses two independently masked observations per
 label on separated carriers and tiles. Bulk uses the same nominal band
-with 4-QAM OFDM, rate 2/3 and depth four. Every active block occupies one
+with 4-QAM OFDM, rate 1/2 and depth sixteen. Every active block occupies one
 FFT interval. The 4,096-sample equalizer memory is a local receiver setting.
-The optional Bulk **Room echo 0Hz 20ms** declaration uses dense tracked OFDM
-with 8,192-sample tiles and an admitted 42 ms delay span when the clock and
-phase bounds fit. It retains the 40-second acquisition floor and uses
-multiple distinct nonce observations. Short's clean default uses a
+**Acoustic worst 0.5Hz 35ms** uses dense tracked OFDM with 8,192-sample
+tiles, an admitted 42 ms delay span and multiple distinct nonce
+observations. Short's clean default uses a
 three-second acquisition floor plus its nonce block. Dense OFDM also serves
 the slow-changing Bulk declarations within the tracked delay and Doppler
 bounds. Bulk Auto shares Short's 32-pair FSK waveform for HF Common, EME
 Focused, HF Moderate and Aurora Best, where the shorter moving QAM receiver
-lacks the measured room-delay reserve. HF Worst and Aurora Worst use 32-group parallel FSK on both
-acoustic profiles at their default Expected SNR of 22 dB for Short and
-25 dB for Bulk. The sustained
-capacity is about 36.2 source bits/s in AMATEUR zeros and 22.0 bits/s
-with encryption, with 125 Hz spacing within each pair and 15.625
-symbols/s per group. It requires native 48 kHz capture.
+lacks the measured room-delay reserve. HF Worst and Aurora Worst use the
+same 32-pair constellation at their default Expected SNR of 22 dB for Short
+and 25 dB for Bulk. Short estimates 36.2 bit/s in AMATEUR zeros and
+22.0 bit/s with encryption. Bulk's four-frame interleave estimates
+73.7 bit/s in AMATEUR zeros by spreading burst loss and amortizing framing.
+Both use 125 Hz spacing within each pair, 15.625 symbols/s per group, and
+native 48 kHz capture.
 An explicit choice of the 125 Hz binary constellation retains that tone
 spacing and symbol rate under **Force Disable**. The policy resolves one
 group with a 4 kHz center and its own fixed timing schedule. Returning to

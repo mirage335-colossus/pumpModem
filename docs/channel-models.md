@@ -58,9 +58,9 @@ laws; their delay or timing values do not directly qualify the Fast receiver.
 
 For Fast configuration, use D for maximum differential-delay support and
 B = 2σ for diffuse Doppler width; these values alone do not specify an
-arbitrary power-delay profile or Doppler spectrum. The bulk acoustic
-**Room echo 0Hz 20ms** choice declares time-invariant delay support and uses
-the OFDM room geometry with receiver overlap equalization. The current
+arbitrary power-delay profile or Doppler spectrum. The numeric CLI supports
+time-invariant delay declarations with receiver overlap equalization. The
+acoustic GUI offers **Acoustic worst 0.5Hz 35ms** for long room echoes. The
 transmitter emits one FFT interval per block. Nonzero Doppler retains diffuse
 semantics. Shorter blocks and per-block channel fitting cover the bounded
 moving acoustic configurations. Individual propagation trials do not establish

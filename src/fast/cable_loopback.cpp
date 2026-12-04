@@ -2,6 +2,7 @@
 #include "completion.hpp"
 #include "datapump/resampler.hpp"
 #include "fsk_parallel.hpp"
+#include "playback_buffer.hpp"
 #include "receive_pcm_queue.hpp"
 #include "../audio_rates.hpp"
 #include <algorithm>
@@ -251,6 +252,7 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
         return result;
     }
     capture_deadline=std::min(options.deadline,Clock::now()+options.capture_start_timeout);
+    std::size_t playback_workspace=0;
     execution::Task playback;
     const auto start_playback=[&] {
         phase.store(CablePhase::opening_playback);
@@ -259,6 +261,19 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
             std::stop_callback stop_audio(task_stop,[&]{audio_stop.request_stop();});
             std::uint64_t posted=0;
             try {
+                using Buffer=PlaybackBuffer<CableProduced>;
+                std::uint64_t generated=0;
+                const auto produce=[&](std::span<float> pcm) {
+                    const auto remaining=options.audio_limit_samples-generated;
+                    const auto output=pcm.first(static_cast<std::size_t>(std::min<std::uint64_t>(pcm.size(),remaining)));
+                    if(output.empty())return CableProduced{};
+                    const auto block=callbacks.produce(output);
+                    if(block.samples>output.size())throw Error("Fast cable test source exceeded its PCM block");
+                    generated+=block.samples;
+                    return block;
+                };
+                auto buffer=needs_playback_buffer(options.profile)?std::make_unique<Buffer>(audio_token,produce):nullptr;
+                if(buffer)playback_workspace=sizeof(Buffer);
                 audio::Options audio_options;
                 audio_options.transmit_gain=options.gain;
                 audio_options.exclusive=options.exclusive;
@@ -276,10 +291,14 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
                     const auto output=pcm.first(static_cast<std::size_t>(std::min<std::uint64_t>(pcm.size(),remaining)));
                     std::size_t count=0;
                     if(!source_finished.load()) {
-                        const auto block=callbacks.produce(output);
-                        if(block.samples>output.size())throw Error("Fast cable test source exceeded its PCM block");
-                        count=block.samples;
-                        if(block.quiet_started) {
+                        const auto next=[&] {
+                            if(buffer)return buffer->read(output);
+                            auto block=produce(output);
+                            return Buffer::Read{block.samples,std::move(block)};
+                        }();
+                        if(audio_token.stop_requested())return std::size_t{0};
+                        count=next.samples;
+                        if(next.delivered&&next.delivered->quiet_started) {
                             quiet_started.store(true);phase.store(CablePhase::waiting_completion);
                         }
                         if(!count) {
@@ -384,6 +403,8 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
     const auto captured=receive_queue->status();
     result.peak_samples=captured.peak_samples;
     result.pending_samples=captured.queued_samples;
+    result.playback_workspace_bytes=playback_workspace;
+    result.workspace_bytes+=result.playback_workspace_bytes;
     result.transmitted_samples=transmitted.load();result.captured_samples=captured_samples.load();
     result.capture_sample_rate=capture_rate.load();
     if(captured.overflow)result.error="capture FIFO overflow; sample time was lost";

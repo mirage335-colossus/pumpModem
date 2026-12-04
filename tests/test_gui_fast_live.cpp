@@ -3,6 +3,7 @@
 #include "bitmap.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/audio_entropy.hpp"
+#include "datapump/fast/codec.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/session.hpp"
 #include "datapump/resampler.hpp"
@@ -435,14 +436,15 @@ void unsynchronized_audio(fast_ui::Controller& controller) {
     check(render(controller.bitmap(ui::Bitmap::fast_constellation))!=empty,
           "Cancelling capture discarded the observed input I/Q");
 }
-void run_transfer(fast_ui::Controller& controller,bool receive,const std::function<void()>& after_launch={}) {
+void run_transfer(fast_ui::Controller& controller,bool receive,const std::function<void()>& after_launch={},
+                  std::chrono::seconds timeout=60s) {
     std::array<Bytes,3> empty;
     std::array<bool,3> changed{};
     controller.activate(receive?ui::Command::fast_listen:ui::Command::fast_transmit);
     check(controller.active(),"GUI did not start Fast audio");
     for(std::size_t i=0;i<ids.size();++i)empty[i]=render(controller.bitmap(ids[i]));
     if(after_launch)after_launch();
-    const auto deadline=std::chrono::steady_clock::now()+60s;
+    const auto deadline=std::chrono::steady_clock::now()+timeout;
     std::array<std::uint64_t,3> revisions{};
     std::array<BitmapSource,3> retained;
     std::array<Bytes,3> retained_pixels;
@@ -465,7 +467,10 @@ void run_transfer(fast_ui::Controller& controller,bool receive,const std::functi
             }
             captured=true;
         }
-        if(std::chrono::steady_clock::now()>deadline)throw Error("GUI Fast sampled transfer stalled");
+        if(std::chrono::steady_clock::now()>deadline)
+            throw Error("GUI Fast "+controller.field(ui::Field::fast_profile).selected+
+                (receive?" receive":" transmit")+" exceeded the fixture deadline: "+
+                controller.field(ui::Field::fast_status).text);
         std::this_thread::sleep_for(5ms);
     }
     controller.poll();
@@ -1127,10 +1132,15 @@ void application_loopback() {
     app.select(F::fast_profile,"acoustic");
     check(app.enabled(C::fast_transmit),"Full acoustic Shellcode session did not admit a public attachment");
     app.select_page(ui::Page::fast_simulation);app.select(F::fast_simulation,"loopback");app.select_page(ui::Page::console);
+    const auto bulk=fast::resolve_snr_preset(fast::Channel::acoustic,fast::default_expected_snr(fast::Channel::acoustic)).profile;
+    // The filename envelope and encoded fixture fit within 512 bytes.
+    const auto bulk_airtime=fast::estimate_transmission(bulk,false,512).seconds;
+    const auto bulk_budget=std::max(60s,std::chrono::ceil<std::chrono::seconds>(
+        std::chrono::duration<double>(bulk_airtime))+12s);
     app.activate(C::fast_transmit);
     wait([&]{return app.field(F::fast_files).records.size()==1&&
                     app.field(F::fast_sim_status).text.find("Loopback test passed")!=std::string::npos;},
-         "Application did not publish the completed public audio loopback attachment");
+         "Application did not publish the completed public audio loopback attachment",bulk_budget);
     check(app.enabled(C::fast_save)&&!app.enabled(C::fast_copy_signal),
           "Application attachment did not use the Files/Save actions");
     const auto destination=std::filesystem::temp_directory_path()/
@@ -1300,16 +1310,22 @@ int main(int argc,char** argv) {
             unsynchronized_audio(controller);
             run_transfer(controller,false);
             const auto channel=fast::parse_channel(profile);
+            std::chrono::seconds receive_budget;
             {
                 std::lock_guard lock(fixture::mutex);
                 check(fixture::last_channels==audio::ChannelMode::left_mono,
                     "GUI session did not pass the Left mono default to playback");
                 check(!fixture::transmitted.empty(),"Live Fast TX produced no PCM");
+                // The peer sends the same file with the same profile at audio pace.
+                // Allow the emitted airtime plus fixture scheduling overhead.
+                const auto airtime=std::chrono::duration<double>(
+                    static_cast<double>(fixture::transmitted.size())/fast::profile(channel).sample_rate);
+                receive_budget=std::max(60s,std::chrono::ceil<std::chrono::seconds>(airtime)+8s);
             }
             LiveAudioLink link;
             fast::Session peer;
             configure_live_peer(peer,channel,signer);
-            run_transfer(controller,true,[&] {peer.transmit(input_path);});
+            run_transfer(controller,true,[&] {peer.transmit(input_path);},receive_budget);
             check(peer.poll().error.empty(),"Independent Live attachment peer failed to transmit");
             if(!controller.enabled(ui::Command::fast_save))
                 throw Error(std::string("Fast GUI ")+profile+" did not complete reception: "+

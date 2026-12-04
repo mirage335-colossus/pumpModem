@@ -37,11 +37,10 @@ void check_preamble_duration(const Profile& p) {
     const auto nonce_labels=(physical_nonce_bits+bps-1)/bps;
     const auto nonce_pilots=((nonce_labels+p.pilot_spacing_symbols-1)/p.pilot_spacing_symbols)*
         capacity_pilot_symbols;
-    const auto marker=p.frame_marker==FrameMarker::unique?ssb_capacity_marker_symbols:sync_symbols;
     const std::size_t fit_symbols=p.symbol_rate==31.25?1024:2048;
     const auto training=std::max(fit_symbols,static_cast<std::size_t>(
         std::ceil(required*p.symbol_rate/sync_symbols))*sync_symbols);
-    require(preamble_symbols(p)==training+marker+nonce_labels+nonce_pilots,
+    require(preamble_symbols(p)==training+sync_symbols+nonce_labels+nonce_pilots,
         "single-carrier preamble differs from fixed training, opening marker and nonce schedule");
 }
 void check_single_carrier_training(const Profile& p) {
@@ -51,8 +50,7 @@ void check_single_carrier_training(const Profile& p) {
     const auto bits=std::countr_zero(p.constellation);
     const auto data=(physical_interval_bits+bits-1)/bits;
     const auto groups=(data+p.pilot_spacing_symbols-1)/p.pilot_spacing_symbols;
-    const auto marker=p.frame_marker==FrameMarker::unique?ssb_capacity_marker_symbols:sync_symbols;
-    require(preamble_symbols(p)>0 && interval_symbols(p)==marker+data+groups*capacity_pilot_symbols,
+    require(preamble_symbols(p)>0 && interval_symbols(p)==sync_symbols+data+groups*capacity_pilot_symbols,
         "Capacity preset dropped common single-carrier training or tracking");
     check_preamble_duration(p);
 }
@@ -183,9 +181,6 @@ void check_generous_presets() {
     rejects([&]{validate_receiver_assumptions(narrow,selective);});
     auto unsupported_timing=narrow;
     unsupported_timing.symbol_rate=31.;
-    rejects([&]{validate(unsupported_timing);});
-    unsupported_timing=narrow;
-    unsupported_timing.frame_marker=FrameMarker::unique;
     rejects([&]{validate(unsupported_timing);});
     for(const auto declared:{-20.,-30.})
         rejects([&]{resolve_generous_snr_preset(tested,declared,40,clean);});
@@ -318,7 +313,7 @@ void check_generous_fsk_presets() {
             const auto& p=selected.profile;
             require(p.channel==Channel::ssb&&p.modulation==ModulationFamily::fsk&&
                 !p.acoustic_ofdm&&p.fsk_groups==1&&p.fsk_tones==4&&
-                p.fsk_spacing_hz==31.25&&p.symbol_rate==31.25&&p.frame_marker==FrameMarker::short_word,
+                p.fsk_spacing_hz==31.25&&p.symbol_rate==31.25,
                 "Lower SSB Generous did not choose the admitted single-group 4-FSK geometry");
             require(selected.generous&&selected.generous->declared_snr_db==10.&&
                 selected.generous->bandwidth_loss_percent==20&&selected.generous->total_carriers==0&&
@@ -434,6 +429,7 @@ void check_generous_fsk_presets() {
 }
 
 void check_acoustic_generous_coverage() {
+    rejects([] { (void)tuning::parse_fast_spread_preset("room-echo"); });
     constexpr std::array numbered{
         std::pair{20.,0U},std::pair{10.,20U},std::pair{0.,40U},std::pair{-10.,40U},
         std::pair{-20.,40U},std::pair{-30.,40U}};
@@ -1217,11 +1213,16 @@ int main() {try {
     const auto eme_ofdm=spread_acoustic_ofdm_profile(Channel::acoustic_short,22.,eme);
     require(eme_ofdm&&eme_ofdm->ofdm_fft_size==768&&eme_ofdm->constellation==4,
         "The explicit Short EME Focused QAM profile disappeared");
+    auto bulk_bank_reference=eme_short.profile;
+    bulk_bank_reference.channel=Channel::acoustic;
+    bulk_bank_reference.short_acoustic_waveform=true;
+    bulk_bank_reference.interleave_depth=4;
     const auto bulk_eme=resolve_snr_preset(Channel::acoustic,25.,eme).profile;
-    require(bulk_eme.channel==Channel::acoustic&&profile_id(bulk_eme)==profile_id(eme_short.profile),
-        "Bulk EME Focused did not use the shared room-qualified bank");
+    require(bulk_eme.channel==Channel::acoustic&&profile_id(bulk_eme)==profile_id(bulk_bank_reference),
+        "Bulk EME Focused did not use the shared room-qualified bank with longer interleaving");
     for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
         const auto expected=default_expected_snr(channel);
+        const auto& bank_reference=channel==Channel::acoustic?bulk_bank_reference:eme_short.profile;
         auto aurora=wider_ssb;
         aurora.doppler_hz=10.;
         const auto best=resolve_snr_preset(channel,expected,aurora).profile;
@@ -1230,7 +1231,7 @@ int main() {try {
             best_qam->ofdm_low_hz==500.&&best_qam->ofdm_high_hz==18000.&&
             static_cast<double>(best_qam->sample_rate)/best_qam->ofdm_fft_size==62.5,
             "Aurora Best lost the explicit 62.5 Hz 4-QAM geometry");
-        require(best.channel==channel&&profile_id(best)==profile_id(eme_short.profile),
+        require(best.channel==channel&&profile_id(best)==profile_id(bank_reference),
             "Aurora Best Auto did not apply the common acoustic room qualification");
         const auto disabled=resolve_snr_preset(channel,expected,aurora,OfdmPolicy::disabled).profile;
         require(!disabled.acoustic_ofdm&&disabled.modulation==ModulationFamily::fsk&&disabled.fsk_tones==2,
@@ -1256,7 +1257,7 @@ int main() {try {
             moderate_qam->ofdm_low_hz==500.&&moderate_qam->ofdm_high_hz==18000.,
             "Acoustic HF Moderate lost the explicit OFDM receiver support at 1.20x spread margin");
         require(preset.expected_snr_db==expected&&
-            profile_id(preset.profile)==profile_id(eme_short.profile),
+            profile_id(preset.profile)==profile_id(bank_reference),
             "Acoustic HF Moderate Auto did not apply the common room delay reserve at the declared SNR");
         moderate.margin=1.21;
         rejects([&]{validate_receiver_assumptions(*moderate_qam,moderate);});
@@ -1393,7 +1394,12 @@ int main() {try {
     }
     for(const auto snr:acoustic) {
         const auto p=resolve_snr_preset(Channel::acoustic,snr).profile;
-        if(p.acoustic_ofdm)
+        if(snr>=25.) {
+            const auto cycle=total_interval_symbols(p,cycle_intervals(p))+1;
+            require(p.acoustic_ofdm&&p.ofdm_fft_size==32768&&p.interleave_depth==16&&
+                p.code_rate==CodeRate::half&&cycle*p.ofdm_fft_size<=40ULL*p.sample_rate,
+                "Clean Bulk did not retain the qualified burst interleave and refresh spacing");
+        } else if(p.acoustic_ofdm)
             require(p.interleave_depth==1||total_interval_symbols(p,cycle_intervals(p))+1<=nominal_refresh,
                 "narrow OFDM interleave depth leaves excessively stale channel estimation");
     }

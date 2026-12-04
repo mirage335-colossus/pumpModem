@@ -1,5 +1,6 @@
 #include "resource_test_margin.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/fast/preset.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -7,6 +8,7 @@
 #include <iostream>
 #include <random>
 #include <stdexcept>
+#include <string_view>
 
 using namespace datapump::fast;
 namespace {
@@ -72,6 +74,69 @@ void sampled(Profile p, unsigned drain_divisor=2) {
         tx.workspace_bytes()==tx_workspace,"low-rate workspace accounting changed at EOF");
 }
 
+void bulk_compact_marker_gap() {
+    constexpr std::size_t intervals=3;
+    const ChannelAssumptions assumptions;
+    const auto tested=resolve_snr_preset(Channel::acoustic,25.,assumptions);
+    const auto p=resolve_generous_snr_preset(tested,-10.,40,assumptions).profile;
+    require(p.channel==Channel::acoustic&&uses_short_acoustic_waveform(p)&&!p.acoustic_ofdm&&
+        p.modulation==ModulationFamily::qam&&p.symbol_rate==31.25,
+        "Bulk Generous -10 dB did not select its compact 4-QAM receiver");
+
+    std::array<std::array<std::uint8_t,physical_interval_bits>,intervals> sent;
+    std::mt19937 random(61802);
+    for(auto& interval:sent)for(auto& bit:interval)bit=static_cast<std::uint8_t>(random()&1);
+    std::size_t written=0;
+    Transmitter tx(p,[&](std::span<std::uint8_t> out) {
+        if(written==sent.size())return false;
+        std::ranges::copy(sent[written++],out.begin());
+        return true;
+    },{},waveform);
+
+    std::array<std::size_t,intervals> erased{};
+    std::size_t received=0;
+    Receiver rx(p,[&](std::span<const float> soft) {
+        require(received<sent.size()&&soft.size()==physical_interval_bits,
+            "Bulk compact recovery invented an interval or changed its geometry");
+        for(std::size_t bit=0;bit<soft.size();++bit) {
+            if(soft[bit]==0.F)++erased[received];
+            else require((soft[bit]>0.F)==bool(sent[received][bit]),
+                "Bulk compact recovery changed a usable DATA bit");
+        }
+        ++received;
+    },{},{},{},ReceiverInputModel::unknown,WaveformSettings{std::nullopt,61802});
+
+    const auto samples_per_symbol=static_cast<std::size_t>(p.sample_rate/p.symbol_rate);
+    const auto gap_first=(preamble_symbols(p)+total_interval_symbols(p,1)+pulse_tail_symbols(p)/2)*
+        samples_per_symbol+p.sample_rate/8;
+    const auto gap_past=gap_first+3*p.sample_rate;
+    std::array<float,4093> block{};
+    constexpr std::size_t preroll=137;
+    rx.push(std::span(block).first(preroll));
+    std::size_t at=0;
+    while(!tx.finished()) {
+        const auto count=tx.read(block);
+        const auto first=std::max(at,gap_first),past=std::min(at+count,gap_past);
+        if(first<past)std::ranges::fill(std::span(block).subspan(first-at,past-first),0.F);
+        rx.push(std::span(block).first(count));
+        at+=count;
+        if(at<=gap_past)require(!rx.progress().physical_complete,
+            "The three-second compact marker gap completed reception");
+    }
+    require(at==transmission_samples(p,intervals)&&at>gap_past,
+        "Bulk compact fixture lost the complete public transmit calendar");
+    rx.push(std::vector<float>(p.sample_rate));
+    rx.finish();
+    const auto terminal=rx.physical_completion_input_tick();
+    require(rx.progress().acquired&&terminal&&*terminal>=preroll+at-p.sample_rate&&
+        received==intervals&&erased[0]==0&&erased[2]==0,
+        "Bulk compact receiver lost the pre-gap or post-gap calendar or the terminal");
+    require(erased[1]>0&&erased[1]<physical_interval_bits/4,
+        "Bulk compact receiver failed to recover DATA in the interval with the missed marker");
+    std::cout<<"bulk compact gap_samples="<<gap_past-gap_first<<" erased_bits="<<erased[1]
+        <<" received_intervals="<<received<<" terminal="<<*terminal<<'\n';
+}
+
 void minimum_baud_bounds() {
     auto p=capacity_profile(Channel::ssb);
     p.ldpc_frame_bits=64800;
@@ -96,7 +161,12 @@ void minimum_baud_bounds() {
     require(rejected,"low-rate receiver accepted PCM after EOF");
 }
 }
-int main() {try {
+int main(int argc,char** argv) {try {
+    if(argc==2&&std::string_view(argv[1])=="--bulk-marker-gap") {
+        bulk_compact_marker_gap();
+        return 0;
+    }
+    require(argc==1,"Unknown low-rate Fast fixture");
     minimum_baud_bounds();
     Profile p;
     // Both the historical 100-baud boundary and manually selected 500
@@ -108,10 +178,10 @@ int main() {try {
     p.symbol_rate=500;sampled(p);
     // The narrow-baseband interpolation must also retain the precision of
     // the dense cable constellation when it is manually slowed down.
-    // A short terminal must be verified before the receiver would have
-    // enough samples for the scheduled 256-symbol DATA frame marker.
+    // The fixed short frame marker remains in use at the manual rate.
     p=capacity_profile(Channel::wire);p.symbol_rate=500;
-    p.frame_marker=FrameMarker::unique;p.marker_spacing_intervals=1;
+    p.marker_spacing_intervals=1;
     sampled(p,10);
+    bulk_compact_marker_gap();
     std::cout<<"Fast low-rate sampled tests passed\n";
 }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}}

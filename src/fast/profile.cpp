@@ -28,7 +28,7 @@ void append_framing_identity(Bytes& out,const Profile& p) {
     out.insert(out.end(),domain.begin(),domain.end());
     out.push_back(static_cast<std::uint8_t>(detail::resolved_line_code(p)));
     out.push_back(static_cast<std::uint8_t>(detail::use_differential_encoding(p)));
-    out.push_back(static_cast<std::uint8_t>(p.frame_marker));
+    out.push_back(1); // Existing wire identifier for the fixed short frame marker.
     const auto nonce_bits=acoustic_ofdm::nonce_wire_bits(p);
     out.push_back(static_cast<std::uint8_t>(nonce_bits>>8));
     out.push_back(static_cast<std::uint8_t>(nonce_bits));
@@ -198,8 +198,6 @@ void validate(const Profile& p) {
         throw Error("Invalid Fast differential encoding choice");
     if(p.timing_marker!=TimingMarker::automatic&&p.timing_marker!=TimingMarker::sync_words)
         throw Error("Fast timing requires constellation sync words");
-    if(p.frame_marker!=FrameMarker::unique&&p.frame_marker!=FrameMarker::short_word)
-        throw Error("Invalid Fast frame marker choice");
     if(p.preamble_marker!=EndpointMarker::symbols||p.terminator_marker!=EndpointMarker::symbols)
         throw Error("Fast preamble and terminator require constellation symbols");
     const bool fsk=p.modulation==ModulationFamily::fsk;
@@ -208,8 +206,6 @@ void validate(const Profile& p) {
     if(!fsk::parallel::valid_observations(p))
         throw Error("Fast FSK diversity requires the qualified Short parallel bank schedule");
     if(fsk) {
-        if(p.frame_marker!=FrameMarker::short_word)
-            throw Error("Fast FSK supports only its fixed short sync word");
         if(p.fsk_minimum_hardware_rate!=0&&
            (p.fsk_minimum_hardware_rate<64||p.fsk_minimum_hardware_rate>120000000))
             throw Error("Fast FSK local hardware-rate hint must be zero or 64..120000000 Hz");
@@ -231,9 +227,10 @@ void validate(const Profile& p) {
         } else if((p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
                   p.carrier_hz!=fsk::active::acoustic_center_hz)
             throw Error("Fast acoustic FSK requires its nominal 4000 Hz carrier");
+        const auto max_depth=p.channel==Channel::acoustic&&fsk::parallel::matches(p)?4U:1U;
         if(!p.capacity_mode||p.acoustic_ofdm||p.compact_convolutional||p.robust||p.constellation!=4||
-           p.ldpc_frame_bits!=1944||p.code_rate!=CodeRate::half||p.interleave_depth!=1)
-            throw Error("Fast FSK requires its fixed 1944-bit half-rate LDPC source-bootstrap format");
+           p.ldpc_frame_bits!=1944||p.code_rate!=CodeRate::half||p.interleave_depth>max_depth)
+            throw Error("Fast FSK requires its 1944-bit half-rate LDPC source-bootstrap format and an admitted depth");
     }
     if(ssb_capacity_framing(p)&&p.marker_spacing_intervals!=1)
         throw Error("SSB capacity requires its configured marker every interval");
@@ -436,7 +433,7 @@ Bytes profile_id(const Profile& p) {
     append(std::bit_cast<std::uint64_t>(p.carrier_hz));
     append(std::bit_cast<std::uint64_t>(p.rolloff));
     append(p.marker_spacing_intervals);
-    append(p.frame_marker==FrameMarker::unique?ssb_capacity_marker_symbols:64);
+    append(sync_symbols);
     append(p.pilot_spacing_symbols);
     append(capacity_pilot_symbols);
     append_framing_identity(out,p);

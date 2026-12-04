@@ -4032,23 +4032,27 @@ until those cases are resolved.
 
 ## Bulk acoustic suite and long payloads
 
-The shared acoustic menu has 13 spread declarations and nine Expected
+This section records the earlier December 3–4 qualification, before the
+Room Echo menu and Unique marker were retired. The
+[current 117-case results](#bulk-acoustic-interruption-recovery)
+cover the revised waveform and interruption tests.
+
+The shared acoustic menu had 13 spread declarations and nine Expected
 choices per spread. The completed Short sweep admitted 71 combinations,
-including 45 Generous choices, and rejected 46. Bulk retains the same
-eligibility for all 117 combinations. The four enabled cases for its
-additional stationary Room Echo declaration are Manual, Tested 25 dB,
+including 45 Generous choices, and rejected 46. That Bulk build matched
+the shared eligibility and included an additional stationary Room Echo
+declaration. Its four enabled cases were Manual, Tested 25 dB,
 Baseline Generous and Generous 20 dB.
 
 In the native baseline, only 13 of the 45 Generous choices admitted by
 Short resolved to Bulk waveforms. Native Bulk HF Common and HF Typical
-also missed acquisition in separate speaker/microphone checks. Bulk now
-chooses the qualified shared acoustic receiver and coding when a faster
-native candidate lacks receiver coverage. The receiver and transmitter
-preserve the shared cadence and independently masked symbols. Bulk applies
-its own training minimum before DATA and binds that duration in its waveform
-identity.
-Clean Bulk 4-QAM retains the larger LDPC blocks and whole-band geometry
-that delivered a private 16 KiB payload over the room route in 42.125 s.
+also missed acquisition in separate speaker/microphone checks. The revised
+build used the qualified shared acoustic receiver and coding when a faster
+native candidate lacked receiver coverage. The receiver and transmitter
+preserved the shared cadence and independently masked symbols. Bulk used
+its own training minimum before DATA and bound that duration in its
+waveform identity. Clean Bulk 4-QAM used larger LDPC blocks and whole-band
+geometry to deliver a private 16 KiB payload over the room route in 42.125 s.
 
 For slow, spread-limited paths, the dense OFDM tracking comb has 11.72 Hz
 pilot spacing. The corresponding 85.33 ms unambiguous delay aperture is
@@ -4176,6 +4180,206 @@ The three failures are the same ordinary 4-FSK missing-terminal fixtures
 already reproduced on the earlier baseline, outside the Bulk suite's
 waveforms. The revised CLI, OFDM presence, preset, admission and GUI
 checks passed.
+
+## Bulk acoustic interruption recovery
+
+The acoustic GUI now offers the same 13 declared spreads in both profiles.
+The previous Bulk-only Room Echo menu entry is retired. Numerical
+stationary-delay declarations remain available. Fast uses its existing
+Short frame marker across the active transmit paths.
+
+For the clean 32,768-point Bulk waveform, a matched software test cut
+three seconds of signal and kept the same PCM timeline. With four
+rate-2/3 LDPC frames, the receiver preserved all interval positions and
+verified the terminal, then failed all four LDPC frames of the affected
+cycle. There were 89,600 neutral wire bits, about 30% of the cycle. With
+eight frames, the same loss used about 15% of the wire positions and the
+receiver recovered the exact authenticated payload. Additional paired
+checks used a gap across the refresh tile and through bootstrap. The
+current native regressions cover 200,000-byte transfers across a refresh,
+through a six-tile DATA interruption with band loss, and after an echo
+change.
+[Bulk burst budget](fast-acoustic-ofdm.md#bulk-burst-protection).
+
+In the compact 31.25-symbol/s 4-QAM branch, a missing frame marker
+previously erased a whole timed interval. The receiver now verifies two
+adjacent addressed pilots at the predicted positions and can resume
+inside that interval. The regression preserves all three interval
+positions through the three-second gap and checks every usable bit.
+A separate Bulk HF Moderate test erases two timing groups of its
+32-pair bank and receives the exact authenticated 250-byte payload
+with depth four. The reference noise is specified over 17.5 kHz.
+
+On the clean native software channel, 1,300,000 authenticated bytes
+completed in 633.00 s at 16.43 kbit/s. The three seconds of muted signal
+straddled an addressed refresh and all 256 LDPC frames converged.
+The matched three-tap acoustic overlay also passed, with 4 ms and
+12 ms echoes and a gap in DATA or across refresh on separate runs.
+The 16-ray Acoustic Worst holdout, 0.5 Hz and 35 ms, recovered an exact
+122,000-byte authenticated payload in 1,160.87 s with the gap starting at
+612.38 s. All 32 LDPC frames converged. The earlier 126,000-byte trial
+reached its diagnostic wall limit with the full gap applied and zero
+LDPC failures among the 27 frames decoded so far. Its estimated airtime
+was also above the diagnostic 1,200-second audio limit.
+
+A physical Left-mono loopback at 100% application gain with the Acoustic
+Worst test channel recovered 66,000 authenticated bytes in 671.43 s
+(786 bit/s), including all 144,000 muted source samples. All 18 LDPC
+frames converged and the verified terminal completed the transfer.
+The native run combined the real speaker/microphone path with the selected
+software spread; the 16-ray run above supplies the separate diffuse holdout.
+[Acoustic Worst live receipt](../local-evidence/bulk-interruption-2026-12-04/acoustic-worst-long-live.json).
+
+An initial clean room trial preserved all 9,280 interval positions and
+verified its terminal after 633.33 s. With the full three-second gap
+applied, six coding cycles and 45 of 256 LDPC frames failed, so the receiver
+withheld the payload. The receipt has aggregate decoder counts. It cannot
+identify which cycles failed around the gap or distinguish subsequent
+tracking errors from unrelated room effects.
+
+The revised receiver completed the physical timing of a second clean
+1,300,000-byte trial in 633.30 s. In the same 600-second microphone
+recording, both receivers decoded every complete cycle except the one
+at the interruption. The remaining failure contained a missed refresh,
+three missing DATA tiles and 67,200 neutral wire positions (11.31% of the
+coding cycle). The receiver independently verified the next DATA marker.
+All eight LDPC frames of that cycle failed, and both adjoining cycles
+decoded. The terminal was verified live and the file was withheld.
+[Physical trial](../local-evidence/bulk-interruption-2026-12-04/clean-long-refresh-live.json).
+
+The next room trial used sixteen rate-2/3 frames. One cycle failed at
+the commanded gap, and the transfer later reached its 700 s input limit
+without verifying the terminal. The retained recording shows a separate
+3,072-sample origin step about 60 seconds after the three-second gap.
+The 32-bin spacing of the tracking comb makes its delay fit ambiguous
+every 1,024 samples. After the step the fitted gain remained plausible,
+while almost every independent verification sign was inverted. A fixed
+3,072-sample correction recovered the following cycle on the same PCM.
+It left the earlier burst-erasure cycle failed.
+[Depth-16 room trial](../local-evidence/bulk-interruption-2026-12-04/depth16-clean-long-live.json).
+
+The new current-marker alignment fits only the scheduled refresh or
+terminal, using a separate verification bank across pilot-comb residues.
+On the same PCM it increased the delivered interval count from 5,779
+to 9,089, with the original interrupted coding cycle still failed.
+Separate native fixtures recovered authenticated sources after forward,
+backward and even-alias sample-origin steps near a refresh or terminal.
+They also rejected a terminal from another nonce. In a mid-cycle step control, later
+cycles and the terminal recovered but the intervening cycle still
+exceeded the code budget.
+[Before](../local-evidence/bulk-interruption-2026-12-04/depth16-origin-replay-before.json) ·
+[After](../local-evidence/bulk-interruption-2026-12-04/depth16-origin-replay-after.json).
+
+The measured output generation peak was 31.6 ms at the coding-cycle
+refill corresponding to the room recording's sample step. The device
+reported no discontinuity. The deep Bulk sender now stages 400 ms of
+PCM off the audio callback. Direct and staged delivery produced identical
+samples in a 260,000-byte native comparison. The largest midstream
+callback took 16.3 ms directly and 0.061 ms with staging in the local
+4× paced software test.
+[Playback staging receipt](../local-evidence/bulk-interruption-2026-12-04/playback-staging-pcm.log).
+
+Adjacent valid LDPC frames averaged about 6.49% hard-sign errors, mostly
+at low confidence. Their empirical bit information was 0.746 with the
+receiver's LLR scale and 0.758 with the best of the tested rescalings.
+Applying the measured erasure fraction uniformly to those figures gives
+0.662–0.672 bits per coded bit around the 2/3 code rate. These values
+explain the small reserve in this capture. The number is an empirical
+soft-information diagnostic with a finite sample and finite scale grid.
+In the failed cycle, raising the iteration limit from 50 to 100 and
+adjusting confidence did not recover any of its eight frames.
+[Captured soft-information results](../local-evidence/bulk-interruption-2026-12-04/depth8-gap-soft-information.log) ·
+[Information-rate calculation and limitations](https://arxiv.org/abs/1709.10393).
+
+At rate 2/3, the sixteen-frame geometry reduces the conservative
+six-tile erasure charge from 22.63% to 11.33% of a cycle. In the matched
+200,000-byte simulation at 11.17 dB over 17.5 kHz, with 4 and 12 ms taps
+and a 20% upper-band notch, depth eight failed eight frames. Depth sixteen
+recovered the exact authenticated source with all 64 frames converged.
+At 26% band loss with the same unfavorable gap phase, rate 2/3 failed at
+both depths. Rate 1/2 recovered that separate stress fixture.
+
+The half-rate variant also passed with 30% upper-band loss. An
+experimental normal-length DVB-S2 rate 3/5 graph passed the 26% case
+and failed at 30%, where a receive call exceeded the four-second capture
+FIFO reserve in the concurrent-load trial. Auto uses the half-rate graph
+for this geometry. Rate 2/3 remains a manual choice.
+[DVB-S2 rates and AWGN reference](https://www.etsi.org/deliver/etsi_en/302300_302399/30230701/01.04.01_60/en_30230701v010401p.pdf#page=36).
+
+An independent twenty-minute run used 2,600,000 authenticated bytes,
+seed 843 and the same modeled 20% notch, echo and noise. A three-second
+gap at 612.871 s left 89,600 neutral bits in one coding cycle. All 512 LDPC
+frames decoded, all 18,528 timed intervals were preserved, and the
+receiver verified exact source bytes and the terminal at 1,200.97 s.
+The largest receiver push took 0.504 s on a Ryzen 5 PRO 5650U.
+[Twenty-minute model receipt](../local-evidence/bulk-interruption-2026-12-04/depth16-20min-bandloss-model.log).
+
+At half rate, the twenty-minute native model delivered 1,980,000 exact
+authenticated bytes in 1,200.95 s. That run used the 26% notch, 11.17 dB
+reference noise, 4 and 12 ms echo taps and the six-tile interruption
+starting at 59.91 s. All 512 LDPC frames converged. The largest receiver
+push took 0.346 s and the summed receiver time was 24.02 s on the Ryzen
+5 PRO 5650U.
+[Half-rate modeled receipt](../local-evidence/bulk-interruption-2026-12-04/depth16-half-20min-bandloss-model.log).
+
+The final clean half-rate waveform also passed the physical room test
+with Left mono and 100% application gain. It recovered 1,000,000 exact
+authenticated bytes in 648.35 s, or 12.34 kbit/s end to end. From
+326.233 s the diagnostic muted exactly 144,000 source samples. The
+receiver preserved all 9,843 intervals, all 272 LDPC frames converged,
+and the terminal completed the transfer. Capture peaked at 15,600 of
+192,000 queued samples, receiver push time peaked at 0.323 s, and no
+captured samples clipped.
+[Final clean live gap receipt](../local-evidence/bulk-interruption-2026-12-04/final-clean-gap-live.json).
+
+In a controlled simulation, a mid-transfer change to 4 ms and 12 ms echo
+gains preserved the interval positions and terminal, but left the
+stationary receiver's initial echo model too inaccurate for DATA. A
+receiver-only update from the existing verified refresh tile recovered
+the exact authenticated source. The 200,000-byte case improved from
+32 failed LDPC frames out of 48 to zero. An independent 134,000-byte case
+improved from 24 out of 40 to zero. A separate no-change 14.75 dB gap
+control stayed byte-exact. A stronger echo change with the gap can still
+obscure the refresh and prevent this update.
+The isolated refit took 78–123 ms on a Ryzen 5 PRO 5650U across five
+observations of the 19.11-second refresh cadence.
+[Verified-refresh equalizer](fast-acoustic-ofdm.md#bulk-burst-protection).
+
+The headless FLTK and native modeled matrices agree with all 117
+Short combinations. The native model recovered exact text in all 71
+enabled cases, including 45 Generous cases. All 46 excluded cases were
+rejected before transmission. These simulations use the configured
+diffuse paths, noise, and frequency-loss budget per enabled case.
+[Matrix and reconciliation](../local-evidence/bulk-interruption-2026-12-04/matrix-reconciliation.json).
+
+The full native GUI room sweep completed 117 rows, with 63 exact
+deliveries, eight initial misses and 46 admission skips. It used Left
+mono and 100% application gain. The clean Manual, Tested, Baseline and
+Generous 20 dB cases used the interim sixteen-frame rate-2/3 waveform
+and missed acquisition. The other four misses used Sub9 Best Baseline,
+HF Common Generous 20 dB, HF Worst Tested and Aurora Best Tested.
+All four recovered exact `fox` in their same-seed, same-epoch software
+replays and their physical repeats on the rebuilt modem.
+[Initial physical sweep](../local-evidence/bulk-interruption-2026-12-04/live-loopback.log).
+
+On the final half-rate build, all four clean settings delivered exact
+`fox` on their physical repeats. The completion times were 95.45–95.52 s.
+The GUI reported 23.5–24.7 dB of received SNR over the 17.5 kHz reference
+band for those trials. Together the sweep and eight repeats gave one
+exact physical result for every enabled final waveform, including all
+45 enabled Generous combinations. The sweep and final model agree on
+the waveform identities for the 63 cases qualified in the initial
+sweep. These are coverage trials over the measured room path with the
+selected simulated effects.
+[Final repeats](../local-evidence/bulk-interruption-2026-12-04/final-live-retests/attempt-1.tsv) ·
+[Qualified live matrix](../local-evidence/bulk-interruption-2026-12-04/qualified-live-matrix.tsv).
+
+The final `./build.sh test fast` run passed 170 of 173 checks, including
+the OFDM origin-step fixtures, exact PCM mapping, playback staging,
+native GUI workflow and both acoustic profiles' expected choices. The
+three ordinary 4-FSK missing-terminal failures match the earlier
+baseline.
+[Fast test receipt](../local-evidence/bulk-interruption-2026-12-04/fast-acceptance.log).
 
 ## Fast Acoustic worst spread
 

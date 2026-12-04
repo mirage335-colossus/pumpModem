@@ -435,6 +435,15 @@ bool short_moving_ofdm_lacks_room_reserve(const Profile& p,const ChannelAssumpti
 Profile bulk_with_short_waveform(Profile p) {
     p.channel=Channel::acoustic;
     p.short_acoustic_waveform=true;
+    // The parallel bank interleaves the intervals across the LDPC frames.
+    // A three-second gap can cover two of its short timing groups. The
+    // diversity bank already spreads each coded label across observations.
+    if(fsk::parallel::matches(p)&&p.fsk_observations==1)
+        p.interleave_depth=4;
+    // A missed short marker can erase an entire compact QAM interval.
+    // Four frames distribute that erasure while preserving the tone clock.
+    if(p.modulation==ModulationFamily::qam&&!p.acoustic_ofdm&&source_bootstrap_framing(p))
+        p.interleave_depth=std::max(4U,p.interleave_depth);
     return p;
 }
 std::optional<Profile> strong_clean_ssb_profile(double expected,const ChannelAssumptions& assumptions) {
@@ -695,7 +704,12 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     if(c==Channel::acoustic&&expected>=bulk_room_snr_db&&!force_single_carrier&&
        assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
         result.profile=bulk_room_profile();
-        result.note+=" The room preset uses 4-QAM OFDM with receive-side echo equalization.";
+        // Three seconds can intersect up to six 32,768-sample DATA tiles.
+        // Sixteen frames keep their share of wire positions below 12%. The
+        // half-rate code also reserves parity for frequency-selective loss.
+        result.profile.interleave_depth=16;
+        result.profile.code_rate=CodeRate::half;
+        result.note+=" The room preset uses half-rate 4-QAM OFDM with receive-side echo equalization.";
         validate_fast_expected_snr(result.profile,expected);
         return result;
     }
@@ -1273,7 +1287,6 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         p.line_code=base.line_code;
         p.differential_encoding=base.differential_encoding;
         p.timing_marker=base.timing_marker;
-        p.frame_marker=p.modulation==ModulationFamily::fsk?FrameMarker::short_word:base.frame_marker;
         p.terminator_marker=base.terminator_marker;
         p.preamble_marker=base.preamble_marker;
         p.extended_training=base.extended_training||p.extended_training;
@@ -1370,8 +1383,10 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         // Two independently masked observations cover additional band loss
         // that exceeded the single-observation Bulk LDPC margin.
         if(waveform_channel(geometry)==Channel::acoustic&&additional_loss_percent>0&&
-           dense_stationary_acoustic_comb(geometry,assumptions))
+           dense_stationary_acoustic_comb(geometry,assumptions)) {
             geometry.ofdm_interleaved=true;
+            geometry.interleave_depth=4;
+        }
         search_qam(geometry);
     }
 
@@ -1437,7 +1452,7 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
 SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_snr_db,
                                     unsigned additional_loss_percent,const ChannelAssumptions& assumptions,
                                     OfdmPolicy policy,bool baseline) {
-    // The Bulk-only stationary Room echo declaration has its own reference.
+    // Explicit stationary delay has its own numerical reference.
     if(tested.profile.channel!=Channel::acoustic||
        (assumptions.doppler_hz==0.&&assumptions.delay_ms>0.))
         return resolve_generous_channel_preset(tested,declared_snr_db,additional_loss_percent,assumptions,policy);
@@ -1457,7 +1472,6 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
     p.line_code=base.line_code;
     p.differential_encoding=base.differential_encoding;
     p.timing_marker=base.timing_marker;
-    if(p.modulation!=ModulationFamily::fsk)p.frame_marker=base.frame_marker;
     p.terminator_marker=base.terminator_marker;
     p.preamble_marker=base.preamble_marker;
     p.extended_training=base.extended_training||p.extended_training;
@@ -1468,6 +1482,7 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
     auto shared=resolve_generous_channel_preset(shared_reference,common_snr,additional_loss_percent,assumptions,policy);
     if(common_snr!=declared_snr_db)
         shared=resolve_generous_channel_preset(shared_reference,declared_snr_db,additional_loss_percent,assumptions,policy);
+    shared.profile=bulk_with_short_waveform(shared.profile);
     if(!base.short_acoustic_waveform) {
         try {
             auto native=resolve_generous_channel_preset(tested,declared_snr_db,additional_loss_percent,assumptions,policy);
@@ -1477,7 +1492,6 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
             // The shared acoustic waveform already passed the margin checks.
         }
     }
-    shared.profile=bulk_with_short_waveform(shared.profile);
     validate_receiver_assumptions(shared.profile,assumptions);
     validate_fast_expected_snr(shared.profile,shared.expected_snr_db,assumptions);
     return shared;

@@ -576,6 +576,18 @@ void ofdm_mapping(bool receive) {
     const auto long_intervals=cycle_intervals(long_delay);
     const auto long_pcm=verify_ofdm(long_delay,long_bits,first,long_intervals);
     if(receive)check_ofdm_receive(long_delay,long_bits,long_pcm,first,long_intervals);
+
+    const WaveformSettings private_waveform{fast_test::sequence_key(),first_epoch,{},first_nonce};
+    const auto bulk=resolve_snr_preset(Channel::acoustic,25.).profile;
+    require(!uses_short_acoustic_waveform(bulk)&&bulk.acoustic_ofdm&&bulk.ofdm_fft_size==32768,
+        "Fixture must exercise native full-band Bulk OFDM");
+    (void)verify_ofdm(bulk,coded_interval(bulk),private_waveform,2*cycle_intervals(bulk));
+    const auto bulk_long_delay=resolve_snr_preset(Channel::acoustic,25.,spread).profile;
+    require(!uses_short_acoustic_waveform(bulk_long_delay)&&bulk_long_delay.ofdm_long_delay&&
+        bulk_long_delay.ofdm_fft_size==8192,"Fixture must exercise native long-delay Bulk OFDM");
+    (void)verify_ofdm(bulk_long_delay,coded_interval(bulk_long_delay),private_waveform,
+        2*cycle_intervals(bulk_long_delay));
+
     Transmitter empty(p,[](std::span<std::uint8_t>){return false;},{},first);
     std::array<float,1> no_source{};
     require(empty.read(no_source)==0&&empty.samples_generated()==0&&empty.finished(),

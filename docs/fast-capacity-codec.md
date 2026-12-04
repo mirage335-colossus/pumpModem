@@ -70,15 +70,10 @@ flag, checksum, or decoded content changes physical framing, allocation, or
 completion. The only completion event remains six seconds of scored physical
 absence. EOF and cancellation do not complete a file.
 
-SSB capacity uses profile context `datapump/fast/v7`, binding its selected
-64- or 256-symbol marker at every physical interval and its sixteen-symbol
-fine pilot words. Its marker cadence is explicitly one;
-incompatible manual cadences are rejected. The acquisition fit retains its
-independent first-64-symbol verification aperture, while the remaining
-addressed marker supports continuing channel refresh and separately held-out
-observations. This changes the SSB wire format and requires matching peer
-settings. It adds no received header or format negotiation. Other profiles use
-their selected frame marker settings.
+SSB capacity uses profile context `datapump/fast/v7`, binding its fixed
+64-symbol frame marker at every physical interval and its sixteen-symbol
+fine pilot words. Both peers use the same configured cadence and waveform.
+Tracking and verification use separate observations of the addressed marker.
 
 ## 64,800-bit cycle geometry
 

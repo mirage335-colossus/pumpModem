@@ -178,9 +178,9 @@ Auto considers the earlier geometries from 20 dB Expected SNR for Short and
 768-sample geometry starts at 22 dB for Short and 25 dB for Bulk. A declared spread
 selects at least 40 seconds of pre-data training. The timing and memory choices
 are made before transmission and both peers need to select the same waveform.
-The Bulk **Room echo 0Hz 20ms** declaration uses the dense long-delay
-geometry with a 42 ms admitted span after margin. Its room tests and
-the older stationary 32,768-sample comparison are recorded separately.
+The acoustic GUI includes **Acoustic worst 0.5Hz 35ms** for the dense
+long-delay geometry. The CLI can still specify stationary delay in
+milliseconds. The earlier Room Echo tests record their original settings.
 [Bulk room verification](validation.md#bulk-acoustic-suite-and-long-payloads).
 
 Published work on sliding-window equalization and independent overlap
@@ -332,6 +332,60 @@ coding dimensions, and transport EOF cannot trigger it.
 Parallel FSK groups have a separate 31.25 Hz tone grid determined by the
 existing 32 ms FSK symbols. Their possible packing and power tradeoffs are
 recorded in the [parallel FSK appraisal](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md#parallel-copies-of-the-fast-tone-alphabets).
+
+## Bulk burst protection
+
+Clean Bulk Auto uses sixteen interleaved half-rate LDPC frames per coding cycle.
+A 32,768-sample tile at 48 kHz occupies 682.67 ms. A contiguous three-second
+gap can touch six DATA tiles, including the two partially covered edges.
+Charging all six at 22,400 wire bits each uses 11.33% of the wire
+positions. The same calculation gives 22.63% at depth eight and 45.26%
+at depth four. Acoustic frequency loss consumes part of the coding
+reserve even when the clock stays aligned. The sixteen-frame cycle
+includes the refresh tile and lasts 36.86 seconds. The estimated steady
+private payload rate is 14.01 kbit/s at half rate. Manual rate 2/3 raises
+that estimate to 18.68 kbit/s on this geometry and requires stronger
+evidence through the room response and the gap.
+[Finite LDPC burst erasures](https://arxiv.org/abs/0810.1197) ·
+[Burst and random erasures in streaming codes](https://arxiv.org/abs/2405.06621).
+
+The deep stationary waveform has a 400 ms native PCM playback reserve.
+The source task fills fixed blocks before the device needs them. This
+keeps a coding-cycle refill off the playback callback and preserves the
+sample order and waveform throughout the reserve. Playback reports a
+source stall if the reserve runs out.
+
+The stationary Bulk receiver can update its echo model from a verified
+refresh tile when current DATA decisions are too uncertain to train the
+equalizer. It fits the earlier supported samples of that tile and adopts
+the update only when the held samples have at least 10% lower prediction
+error. A missed refresh makes no change to the echo model. The update uses
+the current predicted tile position and the existing ciphertext symbols.
+
+At a scheduled refresh or terminal, the deep stationary receiver can
+also correct a shifted sample origin. It fits the current addressed
+tile on bins outside the held verification set, then verifies the
+proposed offset on held bins spanning different pilot-comb residues.
+The search is bounded to the existing receiver aperture. It updates
+the origin without changing the fitted clock rate, coding positions or
+waveform epoch. A sample-time jump early in a coding cycle can still
+leave more missing evidence than the code can repair before the next
+refresh.
+
+The dense long-delay and narrower stationary waveforms use their existing
+independently masked observations to carry evidence across the gap. Bulk's
+single-observation 32-pair FSK and compact single-carrier 4-QAM use four
+interleaved frames. Compact QAM can restore a missed on-calendar marker
+using two adjacent verified pilots. Their forward receivers preserve the
+nonce, clock and original coding positions across the interruption.
+
+The interruption fixture removes received signal by muting a bounded span
+before propagation, while source sample time, oscillator, delayed paths
+and ambient noise keep advancing. An audio-driver discontinuity with an
+unknown number of missing samples is a separate timebase event. Receiver
+completion still uses the verified terminal or the existing physical
+loss-of-lock rule, and source delivery still requires complete decoding
+and the configured integrity check.
 
 ## Duration and physical completion
 

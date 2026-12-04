@@ -11,7 +11,6 @@ inline constexpr std::size_t long_delay_data_observations=4;
 inline constexpr std::size_t text_byte_limit=32768;
 inline constexpr std::size_t capacity_pilot_symbols=16;
 inline constexpr std::size_t ssb_capacity_pilot_symbols=capacity_pilot_symbols;
-inline constexpr std::size_t ssb_capacity_marker_symbols=256;
 enum class Channel { wire, ssb, fm, acoustic, acoustic_short };
 constexpr bool public_audio_transfer_profile(Channel channel) noexcept {
     return channel==Channel::wire || channel==Channel::acoustic;
@@ -22,7 +21,6 @@ enum class ModulationFamily { qam, fsk };
 enum class LineCode { automatic=0, arbitrary=1, none=5 };
 enum class DifferentialEncoding { automatic, enabled, disabled };
 enum class TimingMarker { automatic, sync_words };
-enum class FrameMarker { unique, short_word };
 enum class EndpointMarker { symbols, noise };
 // Public lower bound for native-device FSK filtering. Local profile hints may
 // raise this requirement but can never relax the fixed operating minimum.
@@ -70,7 +68,6 @@ struct Profile {
     LineCode line_code=LineCode::automatic;
     DifferentialEncoding differential_encoding=DifferentialEncoding::automatic;
     TimingMarker timing_marker=TimingMarker::automatic;
-    FrameMarker frame_marker=FrameMarker::short_word;
     EndpointMarker terminator_marker=EndpointMarker::symbols;
     EndpointMarker preamble_marker=EndpointMarker::symbols;
     // Sends each common OFDM codeword label on independently masked coordinates.

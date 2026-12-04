@@ -310,7 +310,7 @@ int main(){try{
     noisy_startup_gain_without_spread();bad_training();missing_block();
     auto short_marker=config();short_marker.channel=Channel::acoustic_short;short_marker.ofdm_fft_size=2048;
     short_marker.ofdm_receiver_memory_samples=256;short_marker.ofdm_training_blocks=6;short_marker.ldpc_frame_bits=16200;
-    short_marker.interleave_depth=1;short_marker.frame_marker=FrameMarker::unique;
+    short_marker.interleave_depth=1;
     raw_case(0,0,short_marker);
     auto sparse=config();sparse.ofdm_fft_size=16384;sparse.ofdm_pilot_stride=16;sparse.constellation=64;
     reject_diffuse_echo(sparse,3360);raw_case(.0001,100,sparse);

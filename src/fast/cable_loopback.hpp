@@ -63,6 +63,7 @@ enum class CableEnd { receiver, receiver_failure, capture_eof, capture_timeout, 
 struct CableResult {
     CableEnd end=CableEnd::cancelled;
     std::size_t capacity_samples=0,peak_samples=0,pending_samples=0,workspace_bytes=0;
+    std::size_t playback_workspace_bytes=0;
     std::uint64_t consumed_samples=0;
     std::uint64_t transmitted_samples=0,captured_samples=0;
     std::uint32_t capture_sample_rate=0;

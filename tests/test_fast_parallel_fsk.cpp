@@ -247,7 +247,7 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
 
 enum class Case {
     complete, truncated_payload, fallback, omitted_terminal, busy_lane, quiet_retry, busy_until_timeout, early_eof, continued,
-    foreign_signal, weak_foreign_holdover, late_foreign_signal, wrong_key
+    foreign_signal, weak_foreign_holdover, late_foreign_signal, wrong_key, bulk_timing_gap
 };
 
 std::string_view case_name(Case test) {
@@ -265,6 +265,7 @@ std::string_view case_name(Case test) {
     case Case::weak_foreign_holdover: return "weak_foreign_holdover";
     case Case::late_foreign_signal: return "late_foreign_signal";
     case Case::wrong_key: return "wrong_key";
+    case Case::bulk_timing_gap: return "bulk_timing_gap";
     }
     return {};
 }
@@ -276,10 +277,13 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
     const WaveformSettings receiving{key, waveform_epoch};
     StreamDecoder decoder(profile, key, 1U << 20, SourceEncoding::raw);
     std::size_t verified = 0;
+    std::size_t erased_bits = 0;
+    const auto expected_cycles = expected_intervals / cycle_intervals(profile);
     std::size_t preamble_points = 0;
     bool unsliced_preamble = false, saw_preamble_before_acquisition = false;
     Receiver receiver(profile, ValidatedIntervalSink([&](std::span<const float> interval, bool) {
         require(interval.size() == physical_interval_bits, "parallel FSK reported variable codec geometry");
+        if(test == Case::bulk_timing_gap)erased_bits += std::ranges::count(interval, 0.F);
         auto result = decoder.push_interval_with_feedback(interval);
         if (result) ++verified;
         return result;
@@ -343,8 +347,9 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
     const auto payload = decoder.snapshot();
     std::cout << "case=" << case_name(test) << " clock_ppm=" << capture.clock_ppm
         << " delay_ms=" << capture.delay_ms << " doppler_hz=" << capture.doppler_hz
-        << " acquired=" << progress.acquired << " verified_intervals=" << verified
+        << " acquired=" << progress.acquired << " verified_cycles=" << verified
         << " received_intervals=" << progress.intervals
+        << " erased_bits=" << erased_bits
         << " ldpc_failed=" << payload.ldpc_failed_frames
         << " consumed=" << consumed << " offered=" << observed.size()
         << " quiet_start=" << capture.quiet_start << " completion=" << completion.value_or(0)
@@ -363,7 +368,7 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         require(!progress.acquired && !verified && !progress.intervals,
             "parallel FSK acquired an unrelated waveform address");
     } else if (test == Case::continued) {
-        require(progress.acquired && verified >= expected_intervals &&
+        require(progress.acquired && verified >= expected_cycles &&
             progress.intervals > expected_intervals && progress.last_present_signal &&
             progress.last_present_signal->first > continuation_start,
             "parallel FSK did not resume addressed DATA beyond the missed marker");
@@ -371,9 +376,12 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
             require(resumed_at && *resumed_at < *continuation_deadline,
                 "parallel FSK missed the first continuing cadence with biased tones");
     } else {
-        require(progress.acquired && verified == expected_intervals && !payload.ldpc_failed_frames,
-            "parallel FSK did not verify all native LDPC intervals through actual 48 kHz PCM");
+        require(progress.acquired && verified == expected_cycles && !payload.ldpc_failed_frames,
+            "parallel FSK did not verify all native coding cycles through actual 48 kHz PCM");
     }
+    if(test == Case::bulk_timing_gap)
+        require(progress.intervals == expected_intervals && erased_bits >= 2*bank::group_count*bank::data_cells,
+            "Bulk parallel FSK did not retain both erased timing groups at their original DATA positions");
     if (test == Case::busy_lane)
         require(busy_samples == 0, "parallel FSK needed the post-terminal interference samples");
     if (test == Case::quiet_retry)
@@ -385,7 +393,8 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         "parallel FSK EOF changed the actual physical completion");
     decoder.finish(progress.physical_complete);
     const auto result = decoder.result();
-    const bool marker = test == Case::complete || test == Case::truncated_payload || test == Case::busy_lane;
+    const bool marker = test == Case::complete || test == Case::truncated_payload || test == Case::busy_lane ||
+        test == Case::bulk_timing_gap;
     const bool timeout = test == Case::fallback || test == Case::quiet_retry || test == Case::busy_until_timeout;
     if (marker || timeout) {
         require(progress.physical_complete && completion && *completion <= consumed,
@@ -711,6 +720,40 @@ void diversity_physical_completion() {
     check_diversity_noise(profile,key);
 }
 
+void bulk_bank_timing_gap() {
+    SimulationSettings effects;
+    effects.seed = 929;
+    effects.delay_ms = 6.;
+    effects.doppler_hz = 10.;
+    effects.baseband_ppm = 100.;
+    effects.spread_evolution = SpreadEvolution::gaussian;
+    const auto received_power = 30. + 10. * std::log10(effects.transmit_watts) - effects.path_loss_db;
+    effects.noise_dbm_hz = received_power - expected_snr - 10. * std::log10(reference_bandwidth);
+    const auto profile = resolve_snr_preset(Channel::acoustic, 25., channel_assumptions(effects)).profile;
+    require(profile.channel == Channel::acoustic && bank::matches(profile) &&
+        profile.fsk_observations == 1 && profile.interleave_depth == 4,
+        "Bulk Tested HF moderate did not select its one-observation FSK bank with four-frame interleaving");
+    const auto assumptions = receiver_assumptions_for_effects(profile, effects);
+    const std::optional<Crypto> key = fast_test::sequence_key();
+    Bytes source(250);
+    std::mt19937_64 random(419);
+    for(auto& byte : source)byte = static_cast<std::uint8_t>(random());
+    auto burst = transmit(profile, key, *effects.seed, source);
+
+    // Damage two adjacent timing words in the first DATA cycle, after the
+    // private bootstrap. The transmitter clock and source length stay fixed.
+    const bank::Schedule schedule(profile);
+    const auto data_first = bank::leading_samples + bank::cell_samples *
+        (schedule.first_data() + cycle_intervals(profile) * schedule.interval_size());
+    const auto gap_first = data_first + 14 * bank::cell_samples;
+    constexpr auto gap_length = 3 * bank::audio_rate;
+    require(gap_first + gap_length < burst.pcm.size() - schedule.marker_size() * bank::cell_samples,
+        "Bulk parallel FSK fixture lost the DATA after its three-second timing gap");
+    std::ranges::fill(std::span(burst.pcm).subspan(gap_first, gap_length), std::complex<float>{});
+    const auto capture = simulate(profile, effects, burst, false);
+    check_receive(profile, assumptions, key, burst.intervals, capture, Case::bulk_timing_gap, source);
+}
+
 void scenarios() {
     auto profile = capacity_profile(Channel::acoustic_short);
     apply_fsk_mode(profile, bank::mode_id);
@@ -899,7 +942,10 @@ void scenarios() {
 int main(int argc, char* argv[]) {
     try {
         if (argc == 1) {
+            bulk_bank_timing_gap();
             scenarios();
+        } else if(argc==2&&std::string_view(argv[1])=="--bulk-timing-gap") {
+            bulk_bank_timing_gap();
         } else if(argc==2&&std::string_view(argv[1])=="--diversity-physical") {
             diversity_physical_completion();
         } else {

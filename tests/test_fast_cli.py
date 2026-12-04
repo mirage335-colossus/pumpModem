@@ -275,8 +275,12 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(spread["expected_snr_db"], 25)
         self.assertTrue(spread["snr_preset_unmodified"])
         self.assertEqual(spread["waveform"], "ofdm")
+        self.assertEqual((clean["ofdm_fft_size"], clean["ldpc_blocks_per_cycle"]), (32768, 16))
+        self.assertEqual(clean["code_rate"], "1/2")
+        self.assertEqual(spread["ofdm_fft_size"], 8192)
+        self.assertTrue(spread["ofdm_long_delay"])
         self.assertEqual(spread["symbol_rate"], spread["sample_rate"] / spread["ofdm_fft_size"])
-        self.assertGreaterEqual(spread["estimated_seconds"] - clean["estimated_seconds"], 19)
+        self.assertGreater(spread["estimated_seconds"], clean["estimated_seconds"])
 
         for delay_ms, doppler_hz, waveform in ((0.5, 0.25, "ofdm"), (1, 0.5, "parallel-fsk")):
             with self.subTest(doppler_hz=doppler_hz):

@@ -980,6 +980,206 @@ void valid_continuation_after_missing_marker() {
         "an addressed continuation failed to bridge the interrupted schedule");
 }
 
+enum class BulkRoomCase { boundary_gap, changed_response, spectral_loss_gap };
+
+void bulk_origin_step(int displacement,bool at_terminal,bool wrong_terminal=false) {
+    SimulationSettings effects;
+    effects.baseband_ppm=100.;
+    effects.seed=1901U+static_cast<unsigned>(std::abs(displacement));
+    const auto assumptions=channel_assumptions(effects);
+    const auto p=resolve_snr_preset(Channel::acoustic,25.,assumptions).profile;
+    require(p.ofdm_fft_size==32768&&p.interleave_depth==16&&p.code_rate==CodeRate::half,
+        "Bulk origin-step fixture lost the deep half-rate Auto profile");
+    effects.noise_dbm_hz=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db-
+        25.-10.*std::log10(expected_snr_reference_band(p.channel).bandwidth_hz());
+    const auto key=fast_test::key(datapump::Bytes(32,0x37));
+    const WaveformSettings sending{key,196031,{},detail::WireNonce{7,49,28,5,61}};
+    auto receiving=sending;receiving.nonce.reset();
+    std::mt19937 random(1901);
+    datapump::Bytes original(32768);
+    for(auto& byte:original)byte=static_cast<std::uint8_t>(random());
+    auto encoder=testing::deterministic_encoder(p,key,byte_source(original),1901);
+    Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);},{},sending);
+    const auto plan=estimate_transmission(p,true,original.size());
+    const auto intervals=cycle_intervals(p);
+    const auto cycle=transmission_samples(p,2*intervals)-transmission_samples(p,intervals);
+    const auto frame=at_terminal?transmission_samples(p,plan.intervals)-p.ofdm_fft_size:
+        preamble_symbols(p)*p.ofdm_fft_size+cycle-p.ofdm_fft_size;
+    // Keep this control close to a known frame: a mid-cycle origin jump can
+    // wait until the next refresh and exceed the separate FEC outage budget.
+    const auto change=frame-p.ofdm_fft_size/4;
+    auto foreign=sending;foreign.nonce=detail::WireNonce{7,49,28,5,62};
+    auto foreign_left=plan.intervals;
+    Transmitter other(p,[&](std::span<std::uint8_t> bits) {
+        if(!foreign_left)return false;
+        --foreign_left;std::ranges::fill(bits,0);return true;
+    },{},foreign);
+    std::uint64_t emitted=0;
+    SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> out) {
+        const auto count=tx.read_analytic(out);
+        if(wrong_terminal) {
+            std::vector<std::complex<float>> foreign_pcm(out.size());
+            require(other.read_analytic(foreign_pcm)==count,"wrong-terminal fixture lost its common schedule");
+            const auto begin=static_cast<std::size_t>(std::min<std::uint64_t>(count,frame>emitted?frame-emitted:0));
+            std::ranges::copy(std::span(foreign_pcm).subspan(begin,count-begin),out.begin()+static_cast<std::ptrdiff_t>(begin));
+        }
+        emitted+=count;return count;
+    });
+    StreamDecoder decoder(p,key);
+    Receiver rx(p,[&](std::span<const float> bits,bool feedback){return decoder.push_interval(bits,feedback);},
+        {},{},{},assumptions,{},ReceiverInputModel::unknown,receiving);
+    std::array<float,1200> pcm{};
+    std::uint64_t input=0;
+    std::size_t discarded=0;
+    bool changed=false;
+    while(const auto count=channel.read(pcm)) {
+        auto samples=std::span<const float>(pcm).first(count);
+        if(!changed&&input+count>change) {
+            const auto prefix=static_cast<std::size_t>(change-input);
+            rx.push(samples.first(prefix));samples=samples.subspan(prefix);
+            changed=true;
+            if(displacement>0)rx.push(std::vector<float>(static_cast<std::size_t>(displacement)));
+            else discarded=static_cast<std::size_t>(-displacement);
+        }
+        const auto skip=std::min(discarded,samples.size());
+        discarded-=skip;
+        rx.push(samples.subspan(skip));
+        input+=count;
+        if(rx.progress().physical_complete)break;
+        if(wrong_terminal&&input>frame+2*p.ofdm_fft_size)break;
+    }
+    if(wrong_terminal) {
+        require(changed&&!rx.progress().physical_complete&&!decoder.result(),
+            "a foreign-nonce terminal passed wide alignment or released a provisional source");
+        rx.finish();decoder.finish(false);
+        require(!decoder.result(),"EOF accepted a foreign-nonce terminal");
+        return;
+    }
+    require(changed&&discarded==0&&rx.progress().physical_complete&&rx.progress().intervals==plan.intervals,
+        "Bulk origin step lost its fixed DATA schedule or physical terminal");
+    require(!decoder.result(),"Bulk origin step exposed a provisional source");
+    rx.finish();decoder.finish(rx.progress().physical_complete);
+    const auto result=decoder.result();
+    require(result&&result->authenticated()&&std::ranges::equal(result->bytes(),original)&&
+        decoder.snapshot().failed_cycles==0,"Bulk origin step failed its exact authenticated source");
+}
+
+void bulk_room_transfer(BulkRoomCase scenario) {
+    constexpr double tested_snr=25.;
+    constexpr unsigned stress_loss_percent=26;
+    const bool changed_response=scenario==BulkRoomCase::changed_response;
+    const bool spectral_loss=scenario==BulkRoomCase::spectral_loss_gap;
+    const unsigned seed=spectral_loss?841:changed_response?772:771;
+    SimulationSettings effects;
+    effects.baseband_ppm=100.;
+    effects.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+    effects.seed=seed;
+    const auto declaration=channel_assumptions(effects);
+    const auto p=resolve_snr_preset(Channel::acoustic,tested_snr,declaration).profile;
+    require(p.acoustic_ofdm&&p.ofdm_fft_size==32768&&p.interleave_depth==16&&p.code_rate==CodeRate::half,
+        "Bulk interruption fixture lost the half-rate Auto coding cycle");
+    const auto reference=expected_snr_reference_band(Channel::acoustic).bandwidth_hz();
+    // Keep the Generous 20 dB noise budget while widening the notch from 20% to 26%.
+    const auto budget=generous_budget(p,20.,0);
+    const auto lost_carriers=(budget.total_carriers*stress_loss_percent+99)/100;
+    const auto surviving=1.-static_cast<double>(lost_carriers)/budget.total_carriers;
+    effects.noise_dbm_hz=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db-
+        (spectral_loss?budget.design_snr_db:tested_snr)-10.*std::log10(reference);
+    if(spectral_loss)*effects.noise_dbm_hz+=10.*std::log10(surviving);
+
+    const auto key=fast_test::key(datapump::Bytes(32,0x37));
+    const WaveformSettings sending{key,193373U+3U*seed,{},detail::WireNonce{41,17,32,61,6}};
+    auto receiving=sending;
+    receiving.nonce.reset();
+    std::mt19937 random(seed+11);
+    datapump::Bytes original(200000);
+    for(auto& byte:original)byte=static_cast<std::uint8_t>(random());
+    auto encoder=testing::deterministic_encoder(p,key,byte_source(original),seed+1023);
+    Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);},{},sending);
+    const auto plan=estimate_transmission(p,true,original.size());
+    const auto intervals=cycle_intervals(p);
+    const auto cycle_samples=transmission_samples(p,2*intervals)-transmission_samples(p,intervals);
+    const auto refresh=preamble_symbols(p)*p.ofdm_fft_size+2*cycle_samples-p.ofdm_fft_size;
+    const auto first_source_tile=preamble_symbols(p)*p.ofdm_fft_size+cycle_samples;
+    // A start late in the third tile intersects six DATA tiles without
+    // losing a refresh. The boundary control separately covers both cycles.
+    const auto loss_start=spectral_loss?first_source_tile+(276ULL*p.ofdm_fft_size+50)/100:
+        refresh-9*p.ofdm_fft_size/8;
+    const auto loss_samples=changed_response?0ULL:3ULL*p.sample_rate;
+    const auto loss_end=loss_start+loss_samples;
+    require(loss_end<transmission_samples(p,plan.intervals)-cycle_samples,
+        "Bulk interruption fixture lacks valid DATA after the gap");
+
+    const auto low=occupied_lower_hz(p),high=occupied_upper_hz(p);
+    // Match the maintained upper-band Blackman notch. The reference pulse
+    // includes 100 Hz on either side, so remove that expansion for this channel.
+    auto notch=fast_test::ofdm_reference_pulse(p.sample_rate,low+surviving*(high-low)+100.,
+        .45*p.sample_rate-100.);
+    std::ranges::transform(notch,notch.begin(),[](double coefficient){return -coefficient;});
+    notch[notch.size()/2]+=1.;
+    std::array<std::complex<float>,2*notch.size()> history{};
+    std::size_t cursor=0,tail=spectral_loss?notch.size()-1:0;
+    std::uint64_t emitted=0,muted=0;
+    SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> output) {
+        auto count=tx.read_analytic(output);
+        const auto start=std::max<std::uint64_t>(emitted,loss_start);
+        const auto end=std::min<std::uint64_t>(emitted+count,loss_end);
+        if(start<end) {
+            std::ranges::fill(output.subspan(start-emitted,end-start),std::complex<float>{});
+            muted+=end-start;
+        }
+        emitted+=count;
+        if(spectral_loss) {
+            if(!count) {
+                count=std::min(tail,output.size());
+                std::ranges::fill(output.first(count),std::complex<float>{});
+                tail-=count;
+            }
+            for(auto& sample:output.first(count)) {
+                history[cursor+notch.size()]=history[cursor]=sample;
+                sample={};
+                for(std::size_t i=0;i<notch.size();++i)
+                    sample+=static_cast<float>(notch[i])*history[cursor+1+i];
+                if(++cursor==notch.size())cursor=0;
+            }
+        }
+        return count;
+    });
+    StreamDecoder decoder(p,key);
+    Receiver rx(p,[&](std::span<const float> bits,bool feedback){return decoder.push_interval(bits,feedback);},
+        {},{},{},declaration,{},ReceiverInputModel::unknown,receiving);
+    std::array<float,1200> pcm{};
+    std::array<float,577> echo{};
+    std::size_t echo_position=0;
+    std::uint64_t received=0;
+    const auto response_change=refresh-13*p.ofdm_fft_size;
+    while(const auto count=channel.read(pcm)) {
+        if(changed_response||spectral_loss)for(auto& sample:std::span(pcm).first(count)) {
+            echo[echo_position]=sample;
+            const auto gain=changed_response?(received>=response_change?1.25:.3):1.;
+            const auto early=changed_response?.65:.45;
+            const auto late=changed_response?.38:.22;
+            sample=static_cast<float>(sample+gain*(early*echo[(echo_position+577-192)%577]-
+                late*echo[(echo_position+1)%577]));
+            echo_position=(echo_position+1)%577;
+            ++received;
+        }
+        rx.push(std::span<const float>(pcm).first(count));
+        if(rx.progress().physical_complete)break;
+    }
+    const auto terminal=rx.physical_completion_input_tick();
+    const auto quiet=channel.report().quiet_start_sample;
+    require(muted==loss_samples&&rx.progress().acquired&&(changed_response||rx.progress().erased_intervals>0)&&
+        rx.progress().intervals==plan.intervals&&rx.progress().physical_complete&&terminal&&quiet&&
+        *terminal<=*quiet+p.sample_rate,"Bulk interruption displaced the fixed DATA schedule or terminal");
+    require(!decoder.result(),"Bulk exposed a source before committing physical completion");
+    rx.finish();
+    decoder.finish(rx.progress().physical_complete);
+    const auto result=decoder.result();
+    require(result&&result->authenticated()&&std::ranges::equal(result->bytes(),original)&&
+        decoder.snapshot().failed_cycles==0,"Bulk did not recover the interrupted or changed acoustic path");
+}
+
 struct SpreadCase {
     Channel channel;
     double expected_snr;
@@ -1357,6 +1557,13 @@ int main(int argc,char** argv) {try {
     run("acoustic_terminal_echo_contract",acoustic_terminal_echo_contract);
     run("uncoupled_noise_does_not_enlarge_quiet_limits",uncoupled_noise_does_not_enlarge_quiet_limits);
     run("valid_continuation_after_missing_marker",valid_continuation_after_missing_marker);
+    run("bulk_origin_forward_alias",[]{bulk_origin_step(3072,false);});
+    run("bulk_origin_backward_fraction",[]{bulk_origin_step(-1417,false);});
+    run("bulk_terminal_even_alias",[]{bulk_origin_step(2048,true);});
+    run("bulk_wrong_terminal_domain",[]{bulk_origin_step(2048,true,true);});
+    run("bulk_data_boundary_gap",[]{bulk_room_transfer(BulkRoomCase::boundary_gap);});
+    run("bulk_changed_room_response",[]{bulk_room_transfer(BulkRoomCase::changed_response);});
+    run("bulk_spectral_loss_gap",[]{bulk_room_transfer(BulkRoomCase::spectral_loss_gap);});
     run("stationary_room_file",stationary_room_file);
     run("colored_short_room_text",[]{colored_short_room_text();});
     run("short_low_edge_interleaved",[]{colored_short_room_text(500.,5000.);});

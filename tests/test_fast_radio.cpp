@@ -49,10 +49,8 @@ void defaults_and_codec() {
         }
         const auto id=profile_id(p);
         const std::string_view domain(reinterpret_cast<const char*>(id.data()),16);
-        auto unique=p;unique.frame_marker=FrameMarker::unique;
-        require(domain==(ssb?"datapump/fast/v7":"datapump/fast/v8") && profile_id(unique)!=id &&
-                fast::detail::SingleCarrierSchedule(unique).marker_symbols(0)==ssb_capacity_marker_symbols,
-                "radio wire identity omitted its selected marker geometry");
+        require(domain==(ssb?"datapump/fast/v7":"datapump/fast/v8")&&id[id.size()-3]==1,
+                "radio wire identity changed the fixed short marker format");
         const auto parity=2*capacity_parity_symbols(p);
         const auto data=capacity_information_bytes(p)-parity;
         require(double(parity)/data>=.003&&double(parity)/data<(ssb?.0045:.0033),

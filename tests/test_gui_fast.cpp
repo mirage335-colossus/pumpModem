@@ -1403,7 +1403,7 @@ void expected_profile_controls() {
         (generous_detail.find("theoretical")!=std::string::npos||generous_detail.find("Theoretical")!=std::string::npos),
         "Baseline Generous did not apply or identify its theoretical selection");
     for(const auto field:{F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,
-        F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,F::fast_frame_marker,
+        F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,
         F::fast_terminator_marker,F::fast_preamble_marker}) {
         check(!controller.field(field).enabled,"A waveform override remained enabled during Generous selection");
     }
@@ -1700,8 +1700,8 @@ void snr_and_symbol_rate_controls() {
     const auto& acoustic_spreads=controller.field(F::fast_sim_spread).options;
     check(acoustic_spreads.size()>2&&acoustic_spreads[0].id=="none"&&
         acoustic_spreads[1].id=="acoustic-worst"&&acoustic_spreads[1].label=="Acoustic worst 0.5Hz 35ms"&&
-        acoustic_spreads[2].id=="room-echo",
-        "Fast acoustic declared spread must follow None and precede the other Fast-only acoustic choice");
+        std::ranges::none_of(acoustic_spreads,[](const auto& option){return option.id=="room-echo";}),
+        "Fast acoustic spread menu did not retire Room Echo and keep Acoustic Worst after None");
     controller.select(F::fast_profile,"acoustic-short");
     check(controller.field(F::fast_sim_spread).options.size()>1&&
         controller.field(F::fast_sim_spread).options[1].id=="acoustic-worst",
@@ -1721,15 +1721,6 @@ void snr_and_symbol_rate_controls() {
     check(controller.field(F::fast_detail).text.find("OFDM · 4-QAM")!=std::string::npos&&
         controller.field(F::fast_detail).text.find("waveform unavailable")==std::string::npos,
         "Fast bulk-acoustic worst spread did not select a usable 4-QAM OFDM waveform");
-    controller.select(F::fast_sim_spread,"room-echo");
-    const auto& room_detail=controller.field(F::fast_detail).text;
-    check(controller.field(F::fast_sim_spread).selected=="room-echo"&&
-        controller.field(F::fast_expected_snr).selected=="25"&&
-        room_detail.find(" · OFDM · ")!=std::string::npos&&
-        room_detail.find("85.3 ms equalizer memory · 170.7 ms blocks")!=std::string::npos&&
-        room_detail.find("Pre-data training: at least 40 s")!=std::string::npos&&
-        controller.field(F::fast_constellation).selected=="4",
-        "A declared stationary room echo did not retain Expected SNR and select long bulk OFDM timing");
     controller.select(F::fast_sim_spread,"none");
     const auto default_acoustic=fast::resolve_snr_preset(fast::Channel::acoustic,25).profile;
     const auto& selected_depth=controller.field(F::fast_depth);
@@ -2128,7 +2119,7 @@ void presentation_and_retention() {
         app.field(F::fast_detail).text.find("symbols/s")==std::string::npos,
         "OFDM detail used inactive single-carrier symbol-rate fields");
     check(app.field(F::fast_constellation).selected==std::to_string(acoustic.constellation)&&app.field(F::fast_depth).selected==std::to_string(acoustic.interleave_depth)&&
-        app.field(F::fast_coding).selected=="two-thirds"&&app.field(F::fast_fec).selected=="sparse",
+        app.field(F::fast_coding).selected=="half"&&app.field(F::fast_fec).selected=="sparse",
         "Acoustic room preset defaults were not applied to GUI");
     app.select(F::fast_constellation,"64");app.toggle(F::fast_mono,false);
     check(app.field(F::fast_constellation).selected=="64"&&!app.field(F::fast_mono).checked,
@@ -2138,12 +2129,12 @@ void presentation_and_retention() {
         "Reselecting acoustic discarded its retained modulation and output settings");
     app.select(F::fast_expected_snr,"25");app.toggle(F::fast_mono,true);
     check(app.field(F::fast_constellation).selected==std::to_string(acoustic.constellation)&&
-          app.field(F::fast_coding).selected=="two-thirds",
+          app.field(F::fast_coding).selected=="half",
         "Automatic acoustic SNR selection did not restore its modulation and coding defaults");
-    app.select(F::fast_coding,"half");
-    check(app.field(F::fast_coding).selected=="half","Acoustic LDPC1/2 option missing");
     app.select(F::fast_coding,"two-thirds");
     check(app.field(F::fast_coding).selected=="two-thirds","Acoustic LDPC2/3 option missing");
+    app.select(F::fast_coding,"half");
+    check(app.field(F::fast_coding).selected=="half","Acoustic LDPC1/2 option missing");
     app.select(F::fast_profile,"wire");
     check(app.field(F::fast_mono).selected=="left","Cable profile did not retain left mono routing");
     app.toggle(F::fast_mono,true);check(app.field(F::fast_mono).checked,"Explicit cable left-mono override ignored");

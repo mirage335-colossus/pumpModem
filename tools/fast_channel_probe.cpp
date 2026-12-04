@@ -8,6 +8,7 @@
 #include "datapump/fast/simulation.hpp"
 #include "datapump/tuning.hpp"
 #include "fast/cable_loopback.hpp"
+#include "fast/fsk_parallel.hpp"
 #include "fast/receive_pcm_queue.hpp"
 #include "fast/ssb_receiver.hpp"
 #include "fast/fsk_receiver.hpp"
@@ -53,13 +54,20 @@ using namespace datapump::fast;
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr auto source_quota = 1ULL << 20;
+constexpr unsigned standard_fixture_bytes = 512 * 1024, gap_fixture_bytes = 2 * 1024 * 1024;
 constexpr auto decoder_quota = 256ULL * 1024 * 1024;
 constexpr auto large_estimate_bytes = 50'000'000ULL;
 constexpr std::string_view filename = "fast-test.bin";
 constexpr std::size_t block_samples = 4096;
 // Legacy probe captures retain the compact Short transfer and its receive tail.
 constexpr std::size_t retained_capture_samples = 105*48000;
+constexpr double standard_audio_seconds = 600, standard_wall_seconds = 900;
+constexpr double gap_audio_seconds = 1200, gap_wall_seconds = 1500;
 constexpr unsigned acoustic_matrix_quiet_seconds = 92;
+
+struct TxGap {
+    double start_seconds, duration_seconds;
+};
 
 struct AcousticExpectation {
     std::string id;
@@ -82,6 +90,7 @@ struct Options {
     std::string text;
     std::uint64_t seed = 417;
     std::optional<std::uint64_t> waveform_epoch;
+    std::optional<TxGap> tx_gap;
     unsigned source_bytes = 384;
     double max_audio_seconds = 75, max_wall_seconds = 90, tx_gain = 1;
     bool encryption = true, live = false, profile_override = false, tx_gain_specified = false;
@@ -242,6 +251,9 @@ void usage() {
         "   --assume-spread ID --assume-selective-depth D --assume-shift-hz Hz --assume-margin N]\n"
         "  [--assume-selective-slow-depth D --assume-selective-fast-depth D]\n"
         "  [--seed N] [--source-bytes N] [--text UTF8] [--max-audio-seconds S] [--max-wall-seconds S]\n"
+        "  [--tx-gap-at S --tx-gap-seconds S] Mute an interior DATA span from the first TX sample\n"
+        "                                     Simulation and live loopback only, up to 1200 audio/1500 wall seconds\n"
+        "                                     These paired flags allow up to 2 MiB of generated attachment data\n"
         "  [--acoustic-expected ID]          Resolve an acoustic GUI Expected choice for simulation, live or replay\n"
         "                                     IDs: manual, 22 (Short) or 25 (Bulk), generous-baseline,\n"
         "                                     generous:20/10/0/-10/-20/-30\n"
@@ -309,6 +321,7 @@ Options parse(int argc, char** argv) {
     Options o;
     Channel channel = Channel::ssb;
     std::optional<double> expected_snr, symbol_rate, rolloff;
+    std::optional<double> gap_at, gap_duration;
     std::optional<unsigned> constellation, depth, pilot_spacing, marker_spacing, ldpc_bits;
     std::optional<std::string> code_rate, fsk_mode;
     std::string assume_base = "off", assume_shift = "off", assume_spread = "none";
@@ -377,6 +390,8 @@ Options parse(int argc, char** argv) {
         }
         else if (option == "--max-audio-seconds") o.max_audio_seconds = number(value(), "audio limit");
         else if (option == "--max-wall-seconds") o.max_wall_seconds = number(value(), "wall limit");
+        else if (option == "--tx-gap-at") gap_at = number(value(), "TX gap start");
+        else if (option == "--tx-gap-seconds") gap_duration = number(value(), "TX gap duration");
         else if (option == "--bootstrap-gate") o.bootstrap_gate = true;
         else if (option == "--bootstrap-only") o.bootstrap_only = true;
         else if (option == "--profile-override") o.profile_override = true;
@@ -428,8 +443,6 @@ Options parse(int argc, char** argv) {
             throw Error("Acoustic many-ray and explicit frequency-loss fixtures are only available in offline simulation");
         if(manual_noise&&(o.live||!o.replay_capture.empty()||o.acoustic_frequency_loss))
             throw Error("An acoustic noise override requires offline simulation without the calibrated frequency-loss fixture");
-        if(!expectation->short_option&&channel==Channel::acoustic_short&&o.spread==tuning::fast_room_echo.id)
-            throw Error("The Room echo Expected choice requires the acoustic channel");
         expectation->channel=channel;
         auto& a=declared();
         assume_base=o.base_oscillator;
@@ -499,10 +512,22 @@ Options parse(int argc, char** argv) {
         validate_fast_expected_snr(o.profile,*o.acoustic_expectation->expected_snr_db,*o.assumptions);
     o.profile.extended_training |= o.channel.selective_slow_depth>0.||o.channel.selective_fast_depth>0.||
         (o.assumptions&&requires_extended_training(*o.assumptions));
-    if (o.max_audio_seconds < .05 || o.max_audio_seconds > 600 ||
-        o.max_wall_seconds < .05 || o.max_wall_seconds > 900 ||
-        !o.source_bytes || o.source_bytes > 512 * 1024)
-        throw Error("audio and wall bounds must be 0.05..600 and 0.05..900 seconds; source must be 1..524288 bytes");
+    if (gap_at.has_value() != gap_duration.has_value())
+        throw Error("use --tx-gap-at and --tx-gap-seconds together");
+    if(gap_at) {
+        if(!o.replay_capture.empty() || o.bootstrap_only)
+            throw Error("a TX gap requires a transmitting probe beyond bootstrap");
+        if(*gap_at<0. || *gap_duration<=0. || *gap_at>=o.max_audio_seconds ||
+           *gap_duration>o.max_audio_seconds-*gap_at)
+            throw Error("TX gap start and positive duration must fit the selected audio limit");
+        o.tx_gap=TxGap{*gap_at,*gap_duration};
+    }
+    if (o.max_audio_seconds < .05 || o.max_audio_seconds > (o.tx_gap?gap_audio_seconds:standard_audio_seconds) ||
+        o.max_wall_seconds < .05 || o.max_wall_seconds > (o.tx_gap?gap_wall_seconds:standard_wall_seconds) ||
+        !o.source_bytes || o.source_bytes > (o.tx_gap?gap_fixture_bytes:standard_fixture_bytes))
+        throw Error(o.tx_gap?
+            "TX gap probe bounds must be 0.05..1200 audio and 0.05..1500 wall seconds; source must be 1..2097152 bytes":
+            "audio and wall bounds must be 0.05..600 and 0.05..900 seconds; source must be 1..524288 bytes");
     if (o.live) {
         if (o.capture_device.empty() || o.playback_device.empty())
             throw Error("live requires explicit capture and playback devices");
@@ -560,6 +585,56 @@ Options parse(int argc, char** argv) {
     return o;
 }
 
+struct TxGapSamples {
+    std::uint64_t first, end;
+    std::uint64_t next = 0, muted = 0;
+
+    static std::optional<TxGapSamples> for_transfer(const Options& options,std::size_t intervals) {
+        if(!options.tx_gap)return {};
+        const auto& p=options.profile;
+        const auto& request=*options.tx_gap;
+        const auto tick=[&](double seconds) {
+            return static_cast<std::uint64_t>(std::round(seconds*p.sample_rate));
+        };
+        const auto first=tick(request.start_seconds);
+        const auto end=first+tick(request.duration_seconds);
+        if(end>static_cast<std::uint64_t>(options.max_audio_seconds*p.sample_rate))
+            throw Error("Rounded TX gap exceeds the selected audio sample limit");
+        const auto preamble=preamble_symbols(p);
+        auto data_end=simulation_source_data_end_sample(p,intervals);
+        std::uint64_t data_start;
+        if(p.acoustic_ofdm) {
+            data_start=preamble*p.ofdm_fft_size;
+        } else if(p.modulation==ModulationFamily::fsk) {
+            namespace bank=fsk::parallel;
+            data_start=bank::uses_bank(p)?bank::leading_samples+preamble*bank::cell_samples:
+                fsk::symbol_tick(p.sample_rate,preamble);
+        } else {
+            // Clear the preamble's pulse support and stop at the first
+            // terminal symbol, before its overlap with the last DATA pulse.
+            data_start=transmission_samples(p,0);
+            data_end=static_cast<std::uint64_t>(std::floor(
+                (preamble+total_interval_symbols(p,intervals))*p.sample_rate/p.symbol_rate));
+        }
+        if(first>=end||first<data_start||end>data_end)
+            throw Error("TX gap must lie entirely in DATA, between source samples "+
+                std::to_string(data_start)+" and "+std::to_string(data_end));
+        return TxGapSamples{first,end};
+    }
+
+    void apply(std::span<std::complex<float>> samples) {
+        const auto begin=std::max(first,next);
+        const auto stop=std::min(end,next+samples.size());
+        if(begin<stop) {
+            std::ranges::fill(samples.subspan(begin-next,stop-begin),std::complex<float>{});
+            muted+=stop-begin;
+        }
+        next+=samples.size();
+    }
+
+    bool fully_applied() const {return muted==end-first;}
+};
+
 struct Probe {
     struct PrefixComparison {
         std::size_t hard_sign_errors = 0, neutral = 0, nonfinite = 0;
@@ -577,6 +652,7 @@ struct Probe {
     const std::size_t encoded_bytes;
     const std::string encoded_hash;
     const TransmitEstimate estimate;
+    std::optional<TxGapSamples> tx_gap;
     const WaveformSettings waveform;
     StreamEncoder encoder;
     Transmitter tx;
@@ -608,6 +684,7 @@ struct Probe {
           std::stop_source& stop)
         : options(o), source(input), encoded_bytes(xz.encoded.size()), encoded_hash(digest(xz.encoded)),
           estimate(estimate_transmission(o.profile, o.encryption, encoded_bytes)),
+          tx_gap(TxGapSamples::for_transfer(o,estimate.intervals)),
           waveform(diagnostic_waveform(o,key)),
           encoder(datapump::fast::testing::deterministic_encoder(o.profile, key, byte_source(std::move(xz.encoded)),
               o.seed ^ 0x4267e23dba723f99ULL, SourceEncoding::xz)),
@@ -621,8 +698,13 @@ struct Probe {
               std::in_place,o.profile,o.channel,o.acoustic_expectation->budget,o.acoustic_many_ray,o.acoustic_frequency_loss,
               transmission_samples(o.profile,estimate.intervals)):std::nullopt),
           channel(o.profile, acoustic_channel?acoustic_channel->settings():o.channel, [&](std::span<std::complex<float>> out) {
-              if(!acoustic_channel)return tx.read_analytic(out);
-              return acoustic_channel->read(out,[&](auto samples) {return tx.read_analytic(samples);});
+              const auto emit=[&](auto samples) {
+                  const auto count=tx.read_analytic(samples);
+                  if(tx_gap)tx_gap->apply(samples.first(count));
+                  return count;
+              };
+              if(!acoustic_channel)return emit(out);
+              return acoustic_channel->read(out,emit);
           },
               (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation,
               o.replay_capture.empty()?
@@ -987,7 +1069,8 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
     if(!o.retain_capture.empty() && std::filesystem::exists(o.retain_capture))
         throw Error("retained Fast capture output already exists");
     const auto capture_limit=o.acoustic_expectation&&o.acoustic_expectation->channel==Channel::acoustic?
-        static_cast<std::size_t>(limit):retained_capture_samples;
+        std::min(static_cast<std::size_t>(limit),static_cast<std::size_t>(standard_audio_seconds*o.profile.sample_rate)):
+        retained_capture_samples;
     std::vector<float> retained_pcm(o.retain_capture.empty()?0:capture_limit);
     if(!retained_pcm.empty()) {
         run.retained_capture.emplace();
@@ -1099,11 +1182,13 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     const auto d = probe.decoder.snapshot();
     const auto result = probe.decoder.result();
     const auto exact = probe.exact();
-    const bool success = physical && d.complete && exact && (!o.encryption || d.authenticated);
+    const bool gap_applied=!probe.tx_gap||probe.tx_gap->fully_applied();
+    const bool success = physical && d.complete && exact && gap_applied && (!o.encryption || d.authenticated);
     const bool bootstrap_success=o.bootstrap_only && run.end_reason=="bootstrap_verified" &&
         probe.bootstrap_passed() && !probe.digital.nonfinite && !probe.captured.nonfinite;
     std::string status(end_reason);
-    if (success) status = "complete";
+    if(!gap_applied)status="tx_gap_not_observed";
+    else if (success) status = "complete";
     else if(run.end_reason=="bootstrap_verified" && !bootstrap_success)status="bootstrap_invalid_samples";
     else if (physical) status = d.complete && !exact ? "payload_mismatch" : "decode_failed";
     else if (end_reason == "simulated_channel_eof")
@@ -1138,6 +1223,11 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"source_samples\":" << cr.source_samples << ",\"output_samples\":" << cr.output_samples
         << ",\"quiet_start_sample\":";
     if(o.replay_capture.empty())optional_json(cr.quiet_start_sample);else std::cout << "null";
+    if(const auto& gap=probe.tx_gap) {
+        std::cout << ",\"tx_gap\":{\"first_source_sample\":" << gap->first
+            << ",\"requested_samples\":" << gap->end-gap->first << ",\"muted_samples\":" << gap->muted
+            << ",\"fully_applied\":" << gap->fully_applied() << '}';
+    }
     std::cout << ",\"physical_completion_input_tick\":";
     const auto completion_tick=probe.completion_tick();
     optional_json(completion_tick);
@@ -1384,7 +1474,7 @@ int main(int argc, char** argv) try {
     const auto deadline = start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(options.max_wall_seconds));
     std::stop_source receiver_stop;
     const auto prepared=options.text_specified ? prepare_xz_source(byte_source(source),source_quota) :
-        prepare_xz_attachment(byte_source(source),filename,source_quota);
+        prepare_xz_attachment(byte_source(source),filename,options.tx_gap?gap_fixture_bytes:source_quota);
     Probe probe(options, source, key, prepared,
                 receiver_stop);
     std::jthread watchdog;

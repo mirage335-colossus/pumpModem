@@ -232,8 +232,8 @@ capacity. The
 [component and continuation investigation](../_ref/algorithms-fastModem/fast-marker-null-screen.md)
 preserves its failure and current limits. The
 acoustic-short comparison in that revision used a 192-symbol marker and
-sixteen pilots per 32 payload symbols. Current Fast defaults to the short
-64-symbol AES-derived marker and permits the 256-symbol unique QAM choice.
+sixteen pilots per 32 payload symbols. Current Fast single-carrier QAM uses
+the fixed 64-symbol AES-derived frame marker.
 [Fast mode](fast-mode.md).
 
 ### Initial receiver baseline
@@ -782,7 +782,7 @@ must be measured before widening this preset. [Icom specifications](https://www.
 
 These are modeled bulk-airtime estimates for a 50,000,000-byte source with
 bootstrap, final fill, markers, pilots and coding; they are not observed
-throughput. With the current v6 256-symbol marker every interval, the SSB
+throughput. With the former v6 256-symbol marker every interval, the SSB
 QPSK default's finite 50 MB estimates are **817.201 bit/s public** and
 **802.056 bit/s keyed**. The earlier 64-symbol/every-four-interval format
 estimated 912.222 bit/s public and 895.317 bit/s keyed. The recurring public

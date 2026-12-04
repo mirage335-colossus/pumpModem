@@ -594,9 +594,6 @@ void ssb_common_first_marker() {
     effects.path_loss_db=30.-*effects.noise_dbm_hz-20.-10.*std::log10(2400.);
     const auto assumptions=channel_assumptions(effects);
     auto p=resolve_snr_preset(Channel::ssb,20.,assumptions).profile;
-    // This counterexample uses four timing pieces and twelve independent
-    // verification pieces in the supported extended marker.
-    p.frame_marker=FrameMarker::unique;
     require(p.symbol_rate==175.&&p.constellation==4U,"HF Common marker fixture lost its tracked geometry");
     const fast::detail::SingleCarrierSchedule schedule(p);
     const auto training=preamble_symbols(p);
@@ -608,11 +605,10 @@ void ssb_common_first_marker() {
     const fast::detail::WireNonce nonce{0x82,0x15,0x91};
     const WaveformSettings waveform{key,821591,{},nonce};
     const auto data_context=fast::detail::WaveformContext(p,waveform,*waveform.epoch).with_nonce(nonce);
-    std::array<std::complex<double>,ssb_capacity_marker_symbols> delta{};
-    for(std::size_t i=0;i<delta.size();++i) {
-        // Retain the four 16-symbol timing pieces and replace the independent
-        // 12 verification pieces with a different legal QPSK sequence.
-        if((i/capacity_pilot_symbols)%4==0)continue;
+    std::array<std::complex<double>,sync_symbols> delta{};
+    // Retain the timing half of the marker and replace its two independent
+    // verification words with a different legal QPSK sequence.
+    for(std::size_t i=delta.size()/2;i<delta.size();++i) {
         std::uint32_t random=static_cast<std::uint32_t>(i)^0x231821U;
         random*=0x85ebca6bU;
         random^=random>>16;

@@ -17,8 +17,8 @@ inline bool supports_slow_compact_qam(const Profile& p) noexcept {
     return uses_short_acoustic_waveform(p) && source_bootstrap_framing(p) &&
         p.modulation==ModulationFamily::qam && p.constellation==4 && p.sample_rate==48000 &&
         p.carrier_hz==1800. && p.rolloff==.20 &&
-        p.code_rate==CodeRate::half && p.interleave_depth==1 &&
-        p.frame_marker==FrameMarker::short_word && p.marker_spacing_intervals==1 &&
+        p.code_rate==CodeRate::half && (p.interleave_depth==1||(p.channel==Channel::acoustic&&p.interleave_depth==4)) &&
+        p.marker_spacing_intervals==1 &&
         p.pilot_spacing_symbols==32;
 }
 
@@ -27,8 +27,9 @@ inline bool uses_narrow_acoustic_tracking(const Profile& p) noexcept {
         p.modulation==ModulationFamily::qam && !p.acoustic_ofdm &&
         p.constellation==4 && p.sample_rate==48000 &&
         p.carrier_hz==1500. && p.symbol_rate==125. && p.rolloff==.10 &&
-        p.code_rate==CodeRate::half && p.ldpc_frame_bits==1944 && p.interleave_depth==1 &&
-        p.frame_marker==FrameMarker::short_word && p.marker_spacing_intervals==1 &&
+        p.code_rate==CodeRate::half && p.ldpc_frame_bits==1944 &&
+        (p.interleave_depth==1||(p.channel==Channel::acoustic&&p.interleave_depth==4)) &&
+        p.marker_spacing_intervals==1 &&
         p.pilot_spacing_symbols==16;
 }
 
@@ -69,7 +70,7 @@ public:
     const std::size_t pilot_stride;
     const std::size_t pilot_count; // Known symbols after each payload group.
     const std::size_t marker_cadence;
-    const std::size_t marker_span;
+    static constexpr std::size_t marker_span=sync_symbols;
     const std::size_t training_count;
 
     std::size_t marker_symbols(std::size_t interval_ordinal) const;
