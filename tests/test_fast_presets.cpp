@@ -37,14 +37,15 @@ void check_preamble_duration(const Profile& p) {
     const auto nonce_pilots=((nonce_labels+p.pilot_spacing_symbols-1)/p.pilot_spacing_symbols)*
         capacity_pilot_symbols;
     const auto marker=p.frame_marker==FrameMarker::unique?ssb_capacity_marker_symbols:sync_symbols;
-    const auto training=std::max<std::size_t>(2048,static_cast<std::size_t>(
+    const std::size_t fit_symbols=p.symbol_rate==31.25?1024:2048;
+    const auto training=std::max(fit_symbols,static_cast<std::size_t>(
         std::ceil(required*p.symbol_rate/sync_symbols))*sync_symbols);
     require(preamble_symbols(p)==training+marker+nonce_labels+nonce_pilots,
         "single-carrier preamble differs from fixed training, opening marker and nonce schedule");
 }
 void check_single_carrier_training(const Profile& p) {
     if(p.acoustic_ofdm)return;
-    require(p.modulation==ModulationFamily::fsk||p.symbol_rate>=64.,
+    require(p.modulation==ModulationFamily::fsk||p.symbol_rate>=64.||p.symbol_rate==31.25,
         "single-carrier QAM fell below its supported baud floor");
     const auto bits=std::countr_zero(p.constellation);
     const auto data=(physical_interval_bits+bits-1)/bits;
@@ -158,7 +159,35 @@ void check_generous_presets() {
         "Single-carrier Generous omitted the loss allowance or exceeded its capacity estimate");
     validate_fast_expected_snr(carrier,lower.expected_snr_db,clean);
     validate_receiver_assumptions(carrier,clean);
-    rejects([&]{resolve_generous_snr_preset(tested,-10.,40,clean);});
+    const auto slow=resolve_generous_snr_preset(tested,-10.,40,clean);
+    const auto& narrow=slow.profile;
+    require(narrow.modulation==ModulationFamily::qam&&!narrow.acoustic_ofdm&&
+        narrow.constellation==4&&narrow.code_rate==CodeRate::half&&source_bootstrap_framing(narrow)&&
+        narrow.symbol_rate==31.25&&occupied_bandwidth_hz(narrow)==37.5&&
+        narrow.interleave_depth==1&&narrow.symbol_rate<carrier.symbol_rate,
+        "The -10 dB Generous Short profile did not narrow to the slow stationary 4-QAM waveform");
+    require(slow.generous&&slow.generous->bandwidth_loss_percent==60&&
+        slow.generous->declared_snr_db==-10.&&
+        estimate_transmission(narrow,false,1000000).source_bps<slow.generous->capacity_bps,
+        "The slow stationary 4-QAM waveform omitted the fixed Generous budget");
+    check_single_carrier_training(narrow);
+    validate_fast_expected_snr(narrow,slow.expected_snr_db,clean);
+    validate_receiver_assumptions(narrow,clean);
+    auto diffuse=clean;
+    diffuse.delay_ms=1.;
+    diffuse.doppler_hz=.5;
+    rejects([&]{validate_receiver_assumptions(narrow,diffuse);});
+    auto selective=clean;
+    selective.selective_slow_depth=.1;
+    rejects([&]{validate_receiver_assumptions(narrow,selective);});
+    auto unsupported_timing=narrow;
+    unsupported_timing.symbol_rate=31.;
+    rejects([&]{validate(unsupported_timing);});
+    unsupported_timing=narrow;
+    unsupported_timing.frame_marker=FrameMarker::unique;
+    rejects([&]{validate(unsupported_timing);});
+    for(const auto declared:{-20.,-30.})
+        rejects([&]{resolve_generous_snr_preset(tested,declared,40,clean);});
 
     auto long_delay=clean;
     long_delay.delay_ms=35.;
@@ -343,7 +372,7 @@ void check_generous_fsk_presets() {
     shallow.delay_ms=3.;
     shallow.doppler_hz=10.;
     const auto shallow_tested=resolve_snr_preset(Channel::acoustic_short,22.,shallow);
-    const auto weak_pair=resolve_generous_snr_preset(shallow_tested,10.,20,shallow);
+    const auto weak_pair=resolve_generous_snr_preset(shallow_tested,10.,20,shallow,OfdmPolicy::disabled);
     require(weak_pair.profile.modulation==ModulationFamily::fsk&&weak_pair.profile.fsk_groups==1&&
         weak_pair.profile.fsk_spacing_hz==125., "Shallow diffuse G10 lost the admitted single pair");
     validate_fast_expected_snr(wide_pair,wide_budget.design_snr_db,shallow);
@@ -370,7 +399,30 @@ void check_generous_fsk_presets() {
                     estimate_transmission(wide_pair,false,1024).seconds/10.,
                 "Aurora Generous bank lost its measured group reserve or airtime benefit");
         }
-        rejects([&]{resolve_generous_snr_preset(bank,10.,20,aurora,policy);});
+        if(policy==OfdmPolicy::disabled) {
+            rejects([&]{resolve_generous_snr_preset(bank,10.,20,aurora,policy);});
+        } else {
+            const auto result=resolve_generous_snr_preset(bank,10.,20,aurora,policy);
+            const auto& p=result.profile;
+            require(p.fsk_groups==32&&p.fsk_observations==8&&p.fsk_spacing_hz==bank.profile.fsk_spacing_hz&&
+                p.symbol_rate==bank.profile.symbol_rate&&result.generous&&result.generous->lost_carriers==13&&
+                profile_id(p)!=profile_id(bank.profile),
+                "Aurora Generous did not resolve the low-budget parallel FSK schedule");
+            validate_fast_expected_snr(p,result.expected_snr_db,aurora);
+            validate_receiver_assumptions(p,aurora);
+            require(estimate_transmission(p,false,1024).seconds<
+                estimate_transmission(wide_pair,false,1024).seconds,
+                "Aurora FSK diversity lost the parallel bank's throughput benefit");
+            auto invalid=p;
+            invalid.fsk_observations=2;
+            rejects([&]{validate(invalid);});
+            invalid=p;
+            invalid.channel=Channel::acoustic;
+            rejects([&]{validate(invalid);});
+            apply_fsk_mode(invalid,"2-125spacing_15.625rate-FSK");
+            require(invalid.fsk_observations==1,
+                "Manual Fast FSK did not reset the automatic diversity schedule");
+        }
         rejects([&]{resolve_generous_snr_preset(bank,0.,40,aurora,policy);});
     }
     rejects([&]{validate_fast_expected_snr(wide_pair,wide_budget.design_snr_db,aurora);});

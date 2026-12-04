@@ -1448,6 +1448,8 @@ struct Controller::Impl {
             if(p.ofdm_long_delay)f(F::fast_detail).text+=" · "+std::to_string(fast::long_delay_data_observations)+
                 " observations per coded label";
             else if(p.ofdm_interleaved)f(F::fast_detail).text+=" · two observations per coded label";
+            else if(p.fsk_observations>1)f(F::fast_detail).text+=" · "+std::to_string(p.fsk_observations)+
+                " observations per coded label";
         } else f(F::fast_detail).text+=" · waveform unavailable";
         if(waveform_ready||p.extended_training)
             f(F::fast_detail).text+="\nPre-data training: at least "+

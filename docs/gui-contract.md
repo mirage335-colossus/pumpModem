@@ -127,7 +127,8 @@ The **OFDM** choice in Modem details offers **Auto** and **Force Disable**.
 The constellation dropdown lists the FSK tone count, tone spacing and symbol
 rate. For acoustic **2-FSK · 125.00 Hz spacing · 15.625 symbols/s**, Auto can
 use 32 groups and Force Disable uses one group. Modem details shows the
-resolved waveform. Policy changes refresh waveform availability immediately
+resolved waveform and the observation count when Short Generous uses
+parallel FSK diversity. Policy changes refresh waveform availability immediately
 and retain an explicit constellation choice. Both peers must resolve the same
 waveform. The policy persists while switching Fast channel profiles.
 

@@ -3378,9 +3378,10 @@ floor leave a long-delay OFDM band of about 695 Hz in the noise budget.
 The same loss allowance requires about 15 kHz to retain 128 held tones
 on the available comb. At Aurora Worst the margined Doppler and delay
 would require at least 330 and at most 37.9 symbols/s respectively for
-QAM. Its parallel FSK receiver can reserve seven of 32 missing pairs,
-while the Generous 10 dB profile needs thirteen. These limits keep the
-corresponding options disabled.
+QAM. The one-observation parallel FSK receiver can reserve seven of 32
+missing pairs, while the Generous 10 dB profile needs thirteen. The
+[later diversity comparison](#complete-short-suite-and-generous-holdouts)
+records the schedule added for this loss budget.
 
 The Aurora Worst throughput comparison kept the 32 pairs, 125 Hz tone
 separation, 15.625 symbols/s, and 2,048 coded bits per physical interval.
@@ -3866,6 +3867,168 @@ SHA-256 values. Keep the corresponding capture to compare changes against
 this room failure mechanism until a representative matched-room regression
 supersedes it. The synthetic held-word erasure fixture covers the state
 transition in isolation.
+
+### Complete Short suite and Generous holdouts
+
+The native opt-in probe clicks the actual **all spreads, all expected
+profiles** button on **Sim / live**. It streams the suite log and requires
+one ordered result per menu combination. A failed attempted row makes
+the probe fail.
+
+```sh
+xvfb-run -a build/dev/test_fltk_adapter --fast-short-live-suite 9000 > suite.log
+```
+
+The December 3 room sweep completed in 84 minutes on the default
+ALC257/PipeWire route with Left mono and 100% application gain. It visited
+all 13 spreads and nine Expected options. All 71 attempted cases
+recovered the exact three-byte `fox` and reported physical completion.
+All 212 LDPC frames converged. The other 46 cases matched the independent
+admission rejections. The entire suite ran on the FLTK test executable
+with SHA-256 `f41635c2227011bf43eb10fb8fc5b9cdfc9bc668ced64c7a2ed3b3ab2448163c`.
+
+| Newly admitted Short case | Expected | Resolved waveform | Live elapsed |
+| --- | ---: | --- | ---: |
+| None | −10 dB | Single-carrier 4-QAM, 31.25 symbols/s | 153.64 s |
+| HF Moderate | 10 dB | 32-pair FSK, eight observations | 143.06 s |
+| HF Worst | 10 dB | 32-pair FSK, eight observations | 143.02 s |
+| Aurora Worst | 10 dB | 32-pair FSK, eight observations | 143.04 s |
+
+The [live suite log](../local-evidence/short-suite-qualification-2026-12-03/live-loopback.log)
+records each result and its settings. The [ordered cross-check](../local-evidence/short-suite-qualification-2026-12-03/matrix.tsv)
+matches each menu row and disposition to the native model. Keep this
+receipt until a same-scope physical run replaces it.
+
+In the native software baseline at `bad45722`, all 67 admitted rows
+recovered exact `fox` at physical completion in their respective
+sample streams. The other 50 rows were rejected in setup. This used the
+eight- or sixteen-ray Short fixture where applicable and the existing
+calibrated loss and noise model for Generous rows. Each spread used one
+fixed seed from `20262001` through `20262013` in dropdown order. An
+independent sample of the earlier HF Common G10 propagation seed still
+missed acquisition on that baseline.
+
+With the revised compact QAM receiver, all 68 admitted rows in the same
+native software matrix recovered exact text with physical completion.
+After adding the parallel FSK diversity schedule, 71 passed and 46 were
+rejected in setup. All 67 waveform identities admitted at the starting
+revision matched the final selections. The four new rows were None
+G−10 and HF Moderate, HF Worst and Aurora Worst G10. The None G0 and
+G−10 model draws needed the physical loss-of-lock fallback, with 79.90
+and 78.11 seconds of observed
+post-transmission input respectively. Their stronger room conditions
+verified the terminal near the end of playback.
+
+The revised compact Short receiver can keep a one-strong-word opening
+provisional when both disjoint held words offer support. This case requires
+two of the first three addressed nonce pilots and seven across the nonce
+before its unchanged credential can establish lock. Earlier rejection
+returns the scanner to incoming PCM. The new path recovered exact `fox`
+with zero failed LDPC blocks on the formerly failing eight-ray HF Common
+G10 draw at seed `2080634592246987897`. Seed `20261206` and the retained
+room recording also passed. The established preamble uses the same
+on-air geometry, including distinct masks for its symbols.
+
+With the usual held-word checks satisfied, the receiver can also use
+the bounded nonce erasure decoder when a pilot fade has already produced
+missing observations and the ordinary nonce decoder fails. This recovered
+the eight-ray HF Best G0 draw at seed `20261222`. It recovered neither a
+different draw at seed `20261221` whose opening was undetectable nor an
+unverified nonce. This retry only scores already collected nonce evidence.
+
+Compact Short QAM now also uses the existing bounded final-padding retry
+after a capacity Reed–Solomon failure. When its public format places the
+salt in the first source area, this retry needs already verified preceding
+areas and uses the canonical zero prefix only on a later, final area. The
+native paired test rejects with the old decoder and recovers exact text
+with the revised decoder. Its missing-opening, wrong-signer, missing
+physical completion and completely erased final controls withhold output.
+This is a codec discriminator for the reported final-area failure, whose
+original physical samples are unavailable.
+
+The same Generous energy calculation now admits the 31.25-symbol/s
+stationary compact receiver for None G−10. At its 1.8 kHz carrier the
+37.5 Hz occupied band collects less flat noise. The 60% power allowance,
+7 dB SNR allowance and 19.6 dB residual-error term give an equivalent
+21.03 dB-Hz or about 6.08 dB per symbol. The native model recovered
+three-byte AMATEUR zeros text at seed `125` in 153.260 s and a private
+64-byte payload at seed `124` in 255.661 s, with exact bytes, verified
+physical completion and all LDPC frames converged. The loss model reduces
+received power relative to noise. A notch centered on the whole narrow
+band can still erase it. The previous G0 receiver geometry also recovered
+the private control, and −20 and −30 dB remain outside the rate budget.
+
+For wide spread at 10 dB the 32-pair bank would have to reserve 13
+unusable groups. At the enlarged Aurora Worst spread, an independent
+eight-ray model decoded with 13 missing groups at 11 dB after the loss.
+The Generous 10 dB budget gives 0.58 dB after that loss, about 5.28 dB
+per surviving pair in the receiver's decision band. A trial with two
+independently masked observations on different pairs confirmed the
+opening checks and failed nonce recovery in both the enlarged Aurora
+case and an independent HF Moderate draw. Eight observations recovered
+both in later comparisons. With 13 erased pairs, the 15-pair stride
+leaves four to six observations per logical lane for a contiguous notch.
+For arbitrary fixed whole-pair erasures, each lost run of length `r`
+along that permutation can fully erase `max(0, r − 7)` logical lanes.
+A 13-pair run therefore erases six lanes, or up to 12 nonce bytes.
+
+The new wire identity exposed one missed clustered-mask opening after a
+delayed energy rise. The diversity receiver retains one second on either
+side of the proposed onset within the active preamble. Its clock
+hypothesis must pass 22 disjoint held cells, with up to 79 errors in
+396 received-only selected signs. At a fixed wrong address with
+independent fair labels, `2⁻ⁿ Σ(j≤k) C(n,j)` gives a lower-tail
+probability below 2⁻¹¹⁴. The two independent 18-cell phase folds each
+score up to 64 wrong signs out of 324, with a tail below 2⁻⁹⁵.
+These are fixed-hypothesis bounds.
+The old shallow single-pair alternative is retained when its own budget
+passes. On the same EME Focused modeled capture the alternate diversity
+schedule still missed acquisition. Its initial diffuse fade delayed the
+first rise above the adaptive background by more than the phase guard.
+
+Three native diversity fixtures recovered private three-byte payloads
+with 13 of 32 pairs removed and 0.55 dB after loss over 17.5 kHz, or
+5.244 dB per surviving pair. Two used the padded Aurora Worst spread
+of 66 Hz and 13.2 ms, with one using the six-erased-lane mask above.
+The other used the padded 12 Hz, 7.2 ms HF Moderate spread. Each verified
+the terminal and converged both LDPC frames. Wrong keys withheld output.
+An additional unequal eight-ray Aurora fixture with seven lost pairs,
+the same per-pair SNR and a 161-byte private payload verified all four
+LDPC intervals and the terminal at 232.8 seconds. This exercises the
+soft accumulator's reset over several intervals.
+At the same fixed geometry, a missing terminal finished after observed
+45-second loss of lock or the 90-second mostly unlocked rule. Captures
+with valid coded bytes ending before either event withheld the payload.
+A physically lockable foreign waveform blocked absence completion.
+
+A separate GUI room test selected the diversity bank for Aurora Worst
+G10 and recovered exact `fox` at the terminal in about 143 seconds at
+100% app gain and Left mono. Its measured SNR estimate was 25.9 dB over
+17.5 kHz. The modeled trials deliberately use lower SNR and remove tone
+pairs to exercise the configured allowances.
+
+For Sub9 Worst G0, a compact QAM trial examined a symbol duration around
+four times the padded 6 ms differential delay. It kept the same noise
+and loss budget and tracked with the existing forward servo. The
+41.664-symbol/s trial decoded three separate payload draws, including
+the 64-byte private case. Two other coded draws failed acquisition.
+A slightly faster 49.997-symbol/s comparison also missed one opening.
+This points to fade and timing sensitivity below the current compact
+receiver's qualified range. The implemented selector continues to
+reject this combination.
+
+The 14 focused preset, waveform, receive and GUI checks passed.
+`./build.sh test fast` passed 170 of 173 tests. Its three failures in
+ordinary 4-FSK missing-terminal fixtures reproduced at the same reported
+completion time in an independent build of `bad45722`. The ambiguous,
+foreign-lock and intermittent-pilot cases reached the rolling 90-second
+rule about 45.42 seconds after DATA. An instrumented baseline counted
+48.40 to 50.30 seconds without confirmed lock in that rolling interval. The
+absent-signal control reached the continuous 45-second rule and passed.
+These cases use the ordinary 31.25-symbol/s Short receiver at 44.1 kHz,
+outside the waveforms selected in this suite.
+Keep the [baseline check receipt](../local-evidence/short-suite-qualification-2026-12-03/checks.txt)
+until those cases are resolved.
 
 ## Fast Acoustic worst spread
 

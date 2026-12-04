@@ -33,10 +33,12 @@ With that timing word included, the first source symbol starts at 64.448 or
 85.568 seconds, respectively.
 Single-carrier acquisition fits a bounded recent training suffix. OFDM uses
 independent training tiles. The 768-sample geometry spreads the nonce over
-three tiles per acquisition bank, and other OFDM geometries use one nonce
-tile. Single-carrier QAM is limited
-to at least 64 symbols/s so its 2,048-symbol coherent fit stays within 32 seconds. Loss of
-lock leaves missed positions as erasures when synchronization returns. A
+three tiles per acquisition bank. Long-delay OFDM uses six nonce tiles,
+and the remaining OFDM geometries use one.
+Single-carrier QAM normally uses at least 64 symbols/s, which keeps the
+2,048-symbol coherent fit within 32 seconds. The stationary compact Short
+option uses 1,024 symbols at 31.25 symbols/s. Loss of lock leaves missed
+positions as erasures when synchronization returns. A
 verified terminal ends reception immediately. Fast uses observed lock-loss
 time in [missing-terminal cases](fast-mode.md#integrity-physical-completion-and-bounded-storage).
 
@@ -155,9 +157,14 @@ For Short with **Doppler / delay** set to **None**, the 10 dB Generous choice
 uses OFDM. The 0 dB choice selects single-carrier 4-QAM at about 318 symbols/s
 in 382 Hz, with half-rate 1,944-bit LDPC. It budgets 60% bandwidth loss. A
 public message with 60 encoded source bytes takes an estimated 26.32 seconds
-including the trailing reserve. The −10 dB choice would require about
-32 symbols/s under the same calculation, below the receiver's 64-symbol/s
-minimum. These are configuration estimates.
+including the trailing reserve. The same calculation at −10 dB budgets
+about 32 symbols/s, which admits the stationary compact 4-QAM waveform at
+31.25 symbols/s and 37.5 Hz occupied bandwidth. Its 1,024-symbol coherent
+fit takes 32.768 seconds. This keeps the fitting window close to the
+32-second bound of the 2,048-symbol fit used at 64 symbols/s and above.
+The existing spread and selective-fading admission checks still apply.
+The −20 and −30 dB choices do not budget enough energy for this geometry.
+[Native low-SNR checks](validation.md#complete-short-suite-and-generous-holdouts).
 
 For multicarrier candidates the nominal code rate must fall below the surviving
 carrier fraction. The placement of lost carriers can still affect acquisition,
@@ -181,6 +188,44 @@ At 0 dB and 60% loss the same power calculation would require a band below
 700 Hz to reach the 2.8 dB marker screen. Holding 128 tones from the marker
 comb after that loss requires about 15 kHz.
 [Short low-SNR validation](validation.md#acoustic-worst-at-10-db-generous).
+
+The rounded budget for the 5.859 Hz long-delay grid allows at most 118
+active tones at 0 dB, ten at −10 dB, and zero at −20 or −30 dB. The current
+geometry needs at least 512 active tones. A narrower geometry would also
+need enough observations across time and frequency for timing, the nonce
+and physical completion. [Reproducible marker budget](../_appraisal/algorithms-fastModem/fast_short_long_delay_marker_budget.cpp).
+
+The nominal code-rate screen gives no guarantee for a specific placement
+of missing carriers. In a native mapping and codec check, a contiguous
+60% hole left every long-delay coded label with a surviving observation
+and the decoder recovered exact bytes. A constructed dispersed 20% mask
+erased 2,460 of 3,072 label positions and failed Reed–Solomon. The fixed
+DATA comb lets that mask concentrate on a subset of carriers. These
+erasure-only results confirm that accounting for the number of coded
+observations can improve a contiguous-hole estimate, while dispersed
+loss needs a separate diversity check. [LDPC diversity under block fading](https://arxiv.org/abs/0710.1182).
+
+In a separate erasure-only calculation, rotating the frequency roles
+through four bin residues over the 17 existing DATA tiles recovered the
+same encoded source on that dispersed mask. A mask retargeted to the
+rotation erased 446 of 3,072 labels and still decoded. This comparison
+gave the decoder ideal observations on all surviving tones. In the
+existing waveform a 373-tone periodic mask can erase the entire
+independent DATA marker comb, just 12.5% of the 2,987 active bins.
+Changing DATA interleaving alone would leave that marker loss. An
+on-air rotation would also need matching acquisition, channel
+estimation, nonce, and marker checks.
+
+With a Doppler width of two RMS deviations, `πBT` is the RMS angular
+rate times the observation length. At the padded Acoustic Worst delay
+of 42 ms and width of 0.6 Hz it is 0.079 at one delay spread. At the
+padded Aurora Worst delay of 13.2 ms and width of 66 Hz it is 2.74.
+The latter leaves little separation between an observation that spans
+the echoes and one short enough to treat the channel as static. The
+flat-noise Shannon estimate also assumes the receiver can estimate the
+channel. A common Doppler resampler cannot cancel the independent
+diffuse components in this model. [OFDM with unknown diffuse fading](https://arxiv.org/abs/1107.0639) ·
+[Common-motion acoustic resampling model](https://doi.org/10.3390/jmse12081271).
 
 For the slow-spread Short OFDM family, the rate ceiling can rise to 3/4
 when the declared delay, multiplied by the user's search margin and the
@@ -207,7 +252,7 @@ still cause acquisition or decoding failure.
 
 Short **HF Common** uses the faster 32-pair bank in Tested, Baseline
 Generous and the 20 dB choice with OFDM Auto, at about 36.2 bit/s. The
-40% bandwidth loss at 10 dB excludes the bank and compact 4-QAM fits
+40% bandwidth loss at 10 dB excludes the one-observation bank and compact 4-QAM fits
 at about 24.1 bit/s. The padded gain-interpolation budget puts that
 same carrier below the 6 dB marker threshold at 0 dB. Longer modeled
 transfers showed failures at that level even though some short examples
@@ -283,6 +328,20 @@ surviving power across surviving groups. Baseline and 20 dB Generous use
 the same receiver checks and correspond to 11.99 and 10.61 dB after the
 group loss. [Short Aurora holdouts](validation.md#aurora-worst-parallel-fsk-with-missing-tone-groups).
 
+When none of the ordinary candidates meet the Short Generous margin
+budget, OFDM Auto can use the bank with eight independently masked
+observations per coded label. Longer marker folds retain 18 strong group
+decisions per cell. Reserving 13 missing groups still leaves one other
+group for a transient fade. The selector applies the qualified 5.24 dB
+floor to each surviving pair's uncombined SNR in 312.5 Hz.
+A contiguous 13-pair notch leaves four to six observations per
+logical lane. A fixed dispersed mask can completely erase at most six
+logical lanes, or at most 12 of the 60 nonce bytes. The native models
+include that dispersed placement and the 40 nonce parity bytes still
+have room for other errors. HF Moderate, HF Worst and Aurora Worst use
+this schedule at 10 dB Generous, at about 9.06 bit/s.
+[Short diversity validation](validation.md#complete-short-suite-and-generous-holdouts).
+
 With OFDM Force Disable, those choices select one 125 Hz pair at 15.625
 symbols/s. The two tones carry equal
 mean power. If `q` is the surviving fraction, the weaker tone may retain
@@ -293,8 +352,10 @@ average loss, so the weaker tone can retain just 20%. This gives −10.08 dB
 of design SNR in 17.5 kHz, about 7.40 dB in the 312.5 Hz decision band.
 The single-pair fallback thus fits at 10 dB for **Aurora Best** and
 **EME Focused** under the shallow-delay check and gives about 2.08 bit/s.
-Aurora Worst still needs the 12 dB floor. The bank also fails this loss
-allowance because it would need to reserve thirteen missing groups.
+OFDM Auto also retains this single pair when it passes the margin check.
+The diverse bank's EME Focused model trial missed acquisition. At Aurora
+Worst the single pair still needs the 12 dB floor, and an automatic
+receiver can use the diverse bank instead.
 At 50% loss or more, the budget permits complete loss of a tone. A notch
 covering the entire pair can prevent reception regardless of nominal SNR.
 [Short rate and sensitivity calibration](validation.md#short-expected-throughput-and-sensitivity-calibration).

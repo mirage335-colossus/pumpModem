@@ -382,6 +382,13 @@ add_test(NAME fast_parallel_fsk COMMAND test_fast_parallel_fsk)
 add_test(NAME fast_parallel_fsk_aurora_notch COMMAND test_fast_parallel_fsk --aurora nominal 11.9888)
 add_test(NAME fast_parallel_fsk_aurora_holdout COMMAND test_fast_parallel_fsk --aurora holdout 10.608139)
 set_tests_properties(fast_parallel_fsk fast_parallel_fsk_aurora_notch fast_parallel_fsk_aurora_holdout PROPERTIES TIMEOUT 90)
+foreach(geometry IN ITEMS severe moderate clustered)
+  add_test(NAME fast_parallel_fsk_diversity_${geometry}
+    COMMAND test_fast_parallel_fsk --diversity ${geometry} 0.55)
+  set_tests_properties(fast_parallel_fsk_diversity_${geometry} PROPERTIES TIMEOUT 120)
+endforeach()
+add_test(NAME fast_parallel_fsk_diversity_physical COMMAND test_fast_parallel_fsk --diversity-physical)
+set_tests_properties(fast_parallel_fsk_diversity_physical PROPERTIES TIMEOUT 120)
 
 add_executable(test_fast_single_fsk tests/test_fast_single_fsk.cpp)
 target_include_directories(test_fast_single_fsk PRIVATE src)

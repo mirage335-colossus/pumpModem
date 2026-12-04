@@ -8,6 +8,7 @@
 #include "datapump/stream_codec.hpp"
 #include "datapump/received_text.hpp"
 #include "line_code.hpp"
+#include "single_carrier_waveform.hpp"
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -460,7 +461,7 @@ Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapsho
 }
 
 std::vector<std::pair<double,std::size_t>> rank_xz_final_padding(const Profile& profile,
-    std::span<const float> soft,std::size_t width,std::uint64_t ordinal,bool signed_mode) {
+    std::span<const float> soft,std::size_t width,std::size_t body_offset,std::uint64_t ordinal,bool signed_mode) {
     const auto frame_bits=ldpc::data_bits(profile.code_rate,profile.ldpc_frame_bits)&~std::size_t{7};
     const auto& rotations=capacity_rotations(profile);
     std::vector<double> zero_gain(width),delimiter_bonus(width);
@@ -468,8 +469,9 @@ std::vector<std::pair<double,std::size_t>> rank_xz_final_padding(const Profile& 
         for(std::size_t column=0;column<profile.ldpc_frame_bits;++column) {
             const auto bit=ldpc::interleave_index(column,profile.ldpc_frame_bits);
             if(bit>=frame_bits)continue;
-            const auto byte=(frame*frame_bits+bit)/8;
-            if(byte>=width)continue;
+            const auto systematic_byte=(frame*frame_bits+bit)/8;
+            if(systematic_byte<body_offset||systematic_byte-body_offset>=width)continue;
+            const auto byte=systematic_byte-body_offset;
             const auto position=column*profile.interleave_depth+(frame+rotations[column])%profile.interleave_depth;
             // Line decoding normally preserves this invariant from ingest.
             // Guard ranking independently so its comparator never sees NaN.
@@ -810,8 +812,10 @@ struct StreamDecoder::Impl {
             profile.ldpc_frame_bits<=1944&&profile.interleave_depth<=2;
         const auto before_bootstrap=separate_bootstrap&&(profile.ofdm_long_delay||short_known_fill)&&
             systematic_bytes(profile)>prefix_bytes?std::optional{stats}:std::nullopt;
-        const bool allow_final_retry=short_known_fill&&!source_bootstrap_framing(profile)&&
+        const bool allow_final_retry=(short_known_fill||detail::uses_narrow_acoustic_tracking(profile))&&
             !crypto&&source_encoding==SourceEncoding::xz;
+        // The first combined area contains the real salt. Only a later
+        // area's reserved zero prefix is available as a decoding prior.
         const auto before_final=!bootstrap&&!stats.failed&&allow_final_retry?std::optional{stats}:std::nullopt;
         try {
             try {
@@ -907,25 +911,32 @@ struct StreamDecoder::Impl {
         auto candidate=std::move(*failed_final);
         failed_final.reset();
         const auto width=source_bytes_per_group(profile,false);
-        const auto ranks=rank_xz_final_padding(profile,candidate.soft,width,candidate.ordinal,amateur_key.has_value());
+        const std::size_t body_offset=source_bootstrap_framing(profile)?transfer_salt_bytes:0;
+        const auto ranks=rank_xz_final_padding(profile,candidate.soft,width,body_offset,
+            candidate.ordinal,amateur_key.has_value());
         for(const auto& [gain,delimiter]:ranks) {
-            std::vector<int> known_area(width,-1);
-            known_area[0]=1;
+            std::vector<int> known_area(width+body_offset,-1);
+            std::fill_n(known_area.begin(),body_offset,0);
+            auto known_body=std::span(known_area).subspan(body_offset);
+            known_body[0]=1;
             if(!candidate.ordinal&&delimiter>12) {
                 // The selected XZ source format requires CRC32. Its fixed
                 // stream header is known under the public stream mask.
                 Bytes header{0xfd,0x37,0x7a,0x58,0x5a,0,0,1,0x69,0x22,0xde,0x36};
                 xor_public_cipher(*public_stream_key,0,header);
-                std::copy(header.begin(),header.end(),known_area.begin()+1);
+                std::copy(header.begin(),header.end(),known_body.begin()+1);
             }
-            known_area[delimiter]=0x80;
-            std::fill(known_area.begin()+static_cast<std::ptrdiff_t>(delimiter+1),known_area.end(),0);
+            known_body[delimiter]=0x80;
+            std::fill(known_body.begin()+static_cast<std::ptrdiff_t>(delimiter+1),known_body.end(),0);
             auto retry=candidate.before_decode;
             retry.ldpc_iterations=stats.ldpc_iterations;
             try {
                 const auto systematic=capacity_decode(profile,candidate.soft,retry,0,known_area);
-                auto area=public_open(profile,salt,candidate.ordinal,systematic,source_encoding,amateur_key.has_value());
                 stats.ldpc_iterations=retry.ldpc_iterations;
+                const auto bytes=std::span(systematic);
+                if(std::ranges::any_of(bytes.first(body_offset),[](auto byte){return byte!=0;}))continue;
+                auto area=public_open(profile,salt,candidate.ordinal,bytes.subspan(body_offset),
+                    source_encoding,amateur_key.has_value());
                 const bool canonical=area[0]==1&&area[delimiter]==0x80&&
                     std::ranges::all_of(std::span(area).subspan(delimiter+1),[](auto byte){return byte==0;});
                 if(canonical)std::copy(area.begin(),area.end(),plain.end()-static_cast<std::ptrdiff_t>(width));

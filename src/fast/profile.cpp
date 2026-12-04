@@ -58,7 +58,7 @@ void apply_fsk_mode(Profile& p,std::string_view id) {
     p.ofdm_interleaved=false;
     p.ofdm_long_delay=false;
     p.modulation=ModulationFamily::fsk;p.fsk_tones=mode.tones;p.fsk_spacing_hz=mode.spacing_hz;
-    p.fsk_groups=mode.groups;
+    p.fsk_groups=mode.groups;p.fsk_observations=1;
     p.fsk_minimum_hardware_rate=0;
     p.constellation=4;p.code_rate=CodeRate::half;p.ldpc_frame_bits=1944;p.interleave_depth=1;
     p.symbol_rate=mode.symbol_rate;p.robust=false;
@@ -203,6 +203,8 @@ void validate(const Profile& p) {
     const bool fsk=p.modulation==ModulationFamily::fsk;
     const bool bank=fsk::parallel::uses_bank(p);
     if(p.modulation!=ModulationFamily::qam&&!fsk)throw Error("Unknown Fast modulation family");
+    if(!fsk::parallel::valid_observations(p))
+        throw Error("Fast FSK diversity requires the qualified Short parallel bank schedule");
     if(fsk) {
         if(p.frame_marker!=FrameMarker::short_word)
             throw Error("Fast FSK supports only its fixed short sync word");
@@ -297,10 +299,11 @@ void validate(const Profile& p) {
     // 44.1 kHz. Keep peer baud fixed when only the local device rate changes.
     if(!std::isfinite(p.symbol_rate)||p.symbol_rate<1.||p.symbol_rate>p.sample_rate/2.49)
         throw Error("Invalid fast symbol rate");
-    // The coherent fit observes 2048 known symbols. Limit this window to
-    // 32 seconds even at the slowest supported single-carrier QAM setting.
-    if(!fsk&&!p.acoustic_ofdm&&p.symbol_rate<64.)
-        throw Error("Fast coherent single-carrier rate must be at least 64 symbols/s for bounded synchronization");
+    // Bound the 2048-symbol fit to 32 seconds. The stationary compact
+    // receiver uses a separate 1024-symbol fit at 31.25 symbols/s.
+    if(!fsk&&!p.acoustic_ofdm&&p.symbol_rate<64.&&
+       !(p.symbol_rate==detail::slow_compact_qam_baud&&detail::supports_slow_compact_qam(p)))
+        throw Error("Fast coherent single-carrier rates below 64 symbols/s require stationary compact 4-QAM at 31.25 symbols/s");
     if(!std::isfinite(p.rolloff)||p.rolloff<.02||p.rolloff>.5)
         throw Error("Fast RRC rolloff is outside the selected format's range");
     const auto half=fsk?(p.fsk_tones-1)*p.fsk_spacing_hz/2:p.symbol_rate*(1+p.rolloff)/2;
@@ -323,7 +326,9 @@ Bytes profile_id(const Profile& p) {
         const bool bank=fsk::parallel::uses_bank(p);
         const fsk::parallel::Schedule schedule(p);
         if(bank) {
-            const std::string_view identity=schedule.single?"datapump/fast/fsk/single-125/v1":"datapump/fast/fsk/parallel/v2";
+            std::string_view identity="datapump/fast/fsk/parallel/v2";
+            if(schedule.single)identity="datapump/fast/fsk/single-125/v1";
+            else if(p.fsk_observations>1)identity="datapump/fast/fsk/parallel/v3";
             out.assign(identity.begin(),identity.end());
         }
         // Bind the public native-audio floor and nominal logical processing
@@ -351,6 +356,7 @@ Bytes profile_id(const Profile& p) {
             append(schedule.marker_size());
             append_text("DataPump/Fast/ParallelFSK/addressed-absolute-cell-and-group/v1");
             append_text("DataPump/Fast/ParallelFSK/continuous-phase-with-burst-edge-tapers/v1");
+            if(p.fsk_observations>1)append(p.fsk_observations);
             append(std::bit_cast<std::uint64_t>(fsk::parallel::edge_ramp_seconds));
             for(unsigned group=0;group<schedule.groups();++group)
                 for(unsigned label=0;label<p.fsk_tones;++label)

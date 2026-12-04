@@ -1281,6 +1281,7 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"modulation\":" << json_string(p.modulation==ModulationFamily::fsk?"fsk":"qam")
         << ",\"fsk_tones\":" << p.fsk_tones << ",\"fsk_groups\":" << p.fsk_groups
         << ",\"fsk_spacing_hz\":" << p.fsk_spacing_hz
+        << ",\"fsk_observations\":" << p.fsk_observations
         << ",\"code_rate\":" << json_string(code_rate_name(p.code_rate)) << ",\"interleave_depth\":" << p.interleave_depth
         << ",\"marker_spacing_intervals\":" << p.marker_spacing_intervals << ",\"pilot_spacing_symbols\":" << p.pilot_spacing_symbols << '}'
         << ",\"channel\":{\"transmit_watts\":" << c.transmit_watts << ",\"path_loss_db\":" << c.path_loss_db

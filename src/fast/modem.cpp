@@ -36,10 +36,14 @@ std::size_t marker_fit_length(const Profile& p) {
     return p.frame_marker==FrameMarker::unique?sync_symbols:sync_symbols-capacity_pilot_symbols;
 }
 std::size_t marker_size(const Profile& p,std::size_t index) { return index%p.marker_spacing_intervals==0 ? marker_length(p) : 0; }
-constexpr std::size_t coherent_training_symbols=2048;
+constexpr std::size_t maximum_coherent_training_symbols=2048;
+std::size_t coherent_training_symbols(const Profile& p) {
+    return p.symbol_rate==detail::slow_compact_qam_baud&&detail::supports_slow_compact_qam(p)?
+        1024:maximum_coherent_training_symbols;
+}
 std::size_t emitted_training_symbols(const Profile& p) {
     const auto words=std::ceil(minimum_preamble_seconds(p)*p.symbol_rate/sync_symbols);
-    return std::max(coherent_training_symbols, static_cast<std::size_t>(words)*sync_symbols);
+    return std::max(coherent_training_symbols(p), static_cast<std::size_t>(words)*sync_symbols);
 }
 constexpr unsigned table_resolution = 2048;
 constexpr std::size_t endpoint_symbols=64;
@@ -126,7 +130,7 @@ SingleCarrierSchedule::SingleCarrierSchedule(const Profile& p,std::optional<Wave
     pilot_stride(spacing(p)),pilot_count(pilot_length(p)),
     marker_cadence(p.marker_spacing_intervals),
     marker_span(marker_length(p)),
-    training_count(coherent_training_symbols),waveform_(std::move(waveform)) {
+    training_count(coherent_training_symbols(p)),waveform_(std::move(waveform)) {
     if(p.acoustic_ofdm)throw std::invalid_argument("single-carrier schedule requires a single-carrier profile");
 }
 std::size_t SingleCarrierSchedule::marker_symbols(std::size_t ordinal) const {
@@ -541,7 +545,7 @@ struct Receiver::Impl {
     std::size_t candidate_index=0,best_candidate=0;
     std::uint64_t next_epoch_refresh=0;
     std::array<Complex,ssb_capacity_marker_symbols> frame_word{};
-    std::array<Complex,coherent_training_symbols> training_word{};
+    std::array<Complex,maximum_coherent_training_symbols> training_word{};
     std::array<Complex,capacity_pilot_symbols> pilot_word{};
     std::optional<std::uint64_t> training_epoch;
     double pilot_reference_energy=0;
@@ -559,7 +563,25 @@ struct Receiver::Impl {
         bool usable() const {return quality>.55 && std::norm(gain)>1e-12;}
     };
     PilotChannel previous_channel;
-    std::optional<unsigned> provisional_nonce_pilots;
+    enum class ProvisionalOpening { both_prefix_words, single_prefix_with_holdouts };
+    struct NoncePilotEvidence {
+        ProvisionalOpening opening;
+        unsigned observed=0,verified=0;
+        static constexpr unsigned early_words=3;
+        static constexpr unsigned early_verified=2;
+        unsigned minimum() const {
+            return opening==ProvisionalOpening::both_prefix_words?5:7;
+        }
+        bool observe(bool usable) {
+            ++observed;
+            verified+=usable;
+            // A one-word proposal may pause the scanner for at most three
+            // pilot groups before independently demonstrating nearby signal.
+            return opening==ProvisionalOpening::both_prefix_words || observed>early_words ||
+                verified+(early_words-observed)>=early_verified;
+        }
+    };
+    std::optional<NoncePilotEvidence> provisional_nonce_pilots;
     std::optional<WireDecisionFeedback> wire_feedback;
     std::stop_token coherent_stop;
     WirePrediction wire_pilot_prediction;
@@ -729,7 +751,7 @@ struct Receiver::Impl {
         taps.resize(2*half+1);raw.resize(taps.size());
         for(std::size_t k=0;k<taps.size();++k)
             taps[k]=root_raised_cosine((static_cast<double>(k)-static_cast<double>(half))/sps,p.rolloff)/sps;
-        filtered.resize(static_cast<std::size_t>(std::ceil((marker_length(p)+32+coherent_training_symbols)*sps))+64);
+        filtered.resize(static_cast<std::size_t>(std::ceil((marker_length(p)+32+schedule.training_count)*sps))+64);
     }
     const detail::WaveformContext& waveform() const {
         return transfer_waveform?*transfer_waveform:candidates[candidate_index].context;
@@ -761,8 +783,8 @@ struct Receiver::Impl {
     void prepare_training() {
         const auto epoch=waveform().epoch();
         if(training_epoch==epoch)return;
-        const auto first=emitted_training_symbols(config)-training_word.size();
-        for(std::size_t k=0;k<training_word.size();++k)
+        const auto first=emitted_training_symbols(config)-schedule.training_count;
+        for(std::size_t k=0;k<schedule.training_count;++k)
             training_word[k]=schedule.training_symbol(first+k,waveform());
         training_epoch=epoch;
     }
@@ -785,18 +807,37 @@ struct Receiver::Impl {
             frame_word[k]=reference(detail::WaveformDomain::frame,interval_index,k);
         next_time+=static_cast<double>(marker_length(config)-1)*clock_period;
     }
-    void complete_nonce() {
-        unmask_data(detail::WaveformDomain::nonce,detail::waveform_nonce_bits);
-        constexpr unsigned minimum_forward_pilots=5;
-        const auto tentative=std::exchange(provisional_nonce_pilots,std::nullopt);
-        const bool forward_verified=!tentative||*tentative>=minimum_forward_pilots;
-        const auto nonce=forward_verified?detail::decode_waveform_nonce(std::span(soft).first(detail::waveform_nonce_bits)):
-            std::nullopt;
+    void clear_nonce_observations() {
+        provisional_nonce_pilots.reset();
         position=0;
         soft.fill(0);
         capacity_interval_present=false;
         marker_good=false;
+    }
+    void reject_nonce() {
+        clear_nonce_observations();
+        locked=state.acquired=false;
+        wire_feedback.reset();
+        clock_period=sps;
+        equalizer.fill(0);
+        equalizer[equalizer_size/2]=1.;
+        previous_channel={};
+    }
+    void complete_nonce() {
+        const auto tentative=provisional_nonce_pilots.has_value();
+        if(tentative&&provisional_nonce_pilots->verified<provisional_nonce_pilots->minimum())
+            return reject_nonce();
+        unmask_data(detail::WaveformDomain::nonce,detail::waveform_nonce_bits);
+        const auto evidence=std::span(soft).first(detail::waveform_nonce_bits);
+        auto nonce=detail::decode_waveform_nonce(evidence);
+        if(!nonce&&!tentative&&detail::uses_narrow_acoustic_tracking(config)&&
+           std::ranges::any_of(evidence,[](float value){return value==0.F;})) {
+            // After ordinary held-word admission, allow the bounded nonce
+            // decoder to rank additional erasures in the same observations.
+            nonce=detail::decode_waveform_nonce_gmd(evidence,coherent_stop);
+        }
         if(nonce) {
+            clear_nonce_observations();
             if(tentative)state.acquired=true;
             transfer_waveform.emplace(waveform().with_nonce(*nonce));
             // The chosen transfer context is sufficient for all later
@@ -810,12 +851,7 @@ struct Receiver::Impl {
             completion.arm(sample * low_rate_factor);
             return;
         }
-        locked=state.acquired=false;
-        wire_feedback.reset();
-        clock_period=sps;
-        equalizer.fill(0);
-        equalizer[equalizer_size/2]=1.;
-        previous_channel={};
+        reject_nonce();
     }
     std::uint64_t input_samples() const noexcept {return low_rate_factor==1?sample:input_sample;}
     double raw_filter_delay() const noexcept {
@@ -996,7 +1032,7 @@ struct Receiver::Impl {
     }
     struct CapacityFit {double quality=0,phase=0,frequency=0;};
     CapacityFit capacity_training_fit(double end,double period,bool preamble_only=false) const {
-        const auto training_count=coherent_training_symbols;
+        const auto training_count=schedule.training_count;
         const auto count=training_count+(preamble_only?0:marker_fit_length(config))-16;
         constexpr std::size_t short_lag=32;
         std::vector<Complex> despread(count);
@@ -1043,7 +1079,7 @@ struct Receiver::Impl {
         auto period=clock_period;
         double time_radius=.3*sps,period_radius=.001*sps;
         const auto fit_marker_count=preamble_only?0:marker_fit_length(config);
-        const double center_age=(coherent_training_symbols+fit_marker_count-1)*.5+
+        const double center_age=(schedule.training_count+fit_marker_count-1)*.5+
             marker_length(config)-fit_marker_count;
         for(unsigned pass=0;pass<4;++pass) {
             for(unsigned dimension=0;dimension<2;++dimension) {
@@ -1081,7 +1117,7 @@ struct Receiver::Impl {
         // reliably bootstrap a 128x128 constellation through channel tilt.
         constexpr std::size_t n=21;
         constexpr std::size_t guard=8;
-        const auto training=compact_acoustic_framing(config)&&initial?coherent_training_symbols:0;
+        const auto training=compact_acoustic_framing(config)&&initial?schedule.training_count:0;
         const auto fitting_count=training+marker_fit_length(config);
         const auto expected=[&](std::size_t k) {return k<training?
             training_word[k]:
@@ -1196,7 +1232,7 @@ struct Receiver::Impl {
             // Shrink a noisy startup clock fit toward the local rate;
             // independently checked markers track it onward.
             const auto regularized=sps+.25*(clock_period-sps);
-            fitted+=((coherent_training_symbols+marker_fit_length(config)-1)*.5+
+            fitted+=((schedule.training_count+marker_fit_length(config)-1)*.5+
                 marker_length(config)-marker_fit_length(config))*(regularized-clock_period);
             clock_period=regularized;
         }
@@ -1253,7 +1289,7 @@ struct Receiver::Impl {
     std::size_t wire_fit_workspace() const {
         if(!wire_feedback_eligible())return 0;
         constexpr auto width=WireDecisionFeedback::width;
-        const auto training_scratch=(coherent_training_symbols+sync_symbols-16)*sizeof(Complex);
+        const auto training_scratch=(schedule.training_count+sync_symbols-16)*sizeof(Complex);
         const auto matrix_scratch=width*width*sizeof(Complex)+sizeof(detail::HermitianBand);
         // The long carrier-fit vector is released before the normal matrix
         // is built. Charge the largest temporary and fixed input/filter
@@ -1593,15 +1629,22 @@ struct Receiver::Impl {
         }
         return marker_length(config)==sync_symbols?strongest:.5*(strongest+next);
     }
-    bool verify_compact_opening_prefix(double end,double quality) const {
-        if(!detail::uses_narrow_acoustic_tracking(config)||quality<=.85)return false;
-        // Reuse the fitted opening time. Both current prefix words must
-        // support a tentative servo when the independent held words fade.
-        for(std::size_t start=0;start<sync_symbols/2;start+=capacity_pilot_symbols) {
+    std::optional<NoncePilotEvidence> compact_opening_evidence(double end,double quality,unsigned held_support) const {
+        if(!detail::uses_narrow_acoustic_tracking(config)||quality<=.85)return {};
+        // Reuse the already fitted opening time and the two disjoint
+        // holdouts. Even one faded fitting word can leave three useful
+        // observations. The weaker holdouts authorize a proposal only.
+        std::array<double,2> fitting{};
+        for(std::size_t i=0;i<fitting.size();++i) {
+            const auto start=i*capacity_pilot_symbols;
             const auto first=end-(sync_symbols-1-start)*clock_period;
-            if(local_channel(first,[&](auto k){return marker_point(start+k);}).quality<=.75)return false;
+            fitting[i]=local_channel(first,[&](auto k){return marker_point(start+k);}).quality;
         }
-        return true;
+        if(std::min(fitting[0],fitting[1])>.75)
+            return NoncePilotEvidence{ProvisionalOpening::both_prefix_words};
+        if(quality>.92&&held_support==2)
+            return NoncePilotEvidence{ProvisionalOpening::single_prefix_with_holdouts};
+        return {};
     }
     void accept_local_marker(double end,bool initial) {
         double best=end,quality=local_marker_quality(end,false);
@@ -1612,7 +1655,7 @@ struct Receiver::Impl {
             if(candidate>quality){quality=candidate;best=time;}
         }
         PilotChannel edge;
-        unsigned verified=0;
+        unsigned verified=0,held_support=0;
         constexpr auto count=capacity_pilot_symbols;
         const auto first_held=marker_length(config)==sync_symbols?sync_symbols/2:sync_symbols;
         // Verify only on the portion of the marker excluded from timing.
@@ -1621,6 +1664,7 @@ struct Receiver::Impl {
             const auto first=best-(marker_length(config)-1-start)*clock_period;
             const auto scored=local_channel(first,[&](auto k){return marker_point(start+k);});
             if(scored.usable())++verified;
+            held_support+=initial&&scored.quality>.45&&std::norm(scored.gain)>1e-12;
             edge=scored;
         }
         if(interval_index==0&&verified<6&&config.channel==Channel::ssb&&config.symbol_rate==175.&&config.constellation==4) {
@@ -1637,8 +1681,8 @@ struct Receiver::Impl {
         const auto required_verified=marker_length(config)==sync_symbols?2U:6U;
         const bool present=quality>.6 && verified>=required_verified;
         if(!present&&initial) {
-            if(!verify_compact_opening_prefix(best,quality))return;
-            provisional_nonce_pilots=0;
+            provisional_nonce_pilots=compact_opening_evidence(best,quality,held_support);
+            if(!provisional_nonce_pilots)return;
         }
         if(present||provisional_nonce_pilots) {
             if(!initial)clock_period=std::clamp(clock_period+.03*(best-end)/interval_symbols(config,interval_index),
@@ -1654,7 +1698,7 @@ struct Receiver::Impl {
         position=marker_length(config);
         soft.fill(0);
     }
-    void complete_local_group(std::size_t start,std::size_t available) {
+    bool complete_local_group(std::size_t start,std::size_t available) {
         const auto count=pilot_length(config);
         const auto first=next_time-(count-1)*clock_period;
         const auto known_pilot=[&](std::size_t index) {return pilot_word[index];};
@@ -1662,7 +1706,10 @@ struct Receiver::Impl {
         // Verify the next known pilot before it can influence timing. This
         // forward evidence and the nonce credential must both agree before
         // a tentative clock is reported as an acquired signal.
-        if(provisional_nonce_pilots&&current.usable())++*provisional_nonce_pilots;
+        if(provisional_nonce_pilots&&!provisional_nonce_pilots->observe(current.usable())) {
+            reject_nonce();
+            return false;
+        }
         const bool acquiring_nonce=!transfer_waveform;
         double adjustment=0.,quality=current.quality;
         for(const auto step:{-.28,-.14,.14,.28}) {
@@ -1726,6 +1773,7 @@ struct Receiver::Impl {
             next_time+=.16*adjustment;
         }
         previous_channel=current;
+        return true;
     }
     Complex equalized(double time,std::array<Complex,21>& input) const {
         Complex value=0;
@@ -1836,9 +1884,7 @@ struct Receiver::Impl {
             }
         } else if(local_tracking) {
             const auto index=within-available;
-            if(index+1==pilot_length(config)) {
-                complete_local_group(start,available);
-            }
+            if(index+1==pilot_length(config)&&!complete_local_group(start,available))return;
         } else {
             const auto index=within-available;
             if(index==0) {

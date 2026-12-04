@@ -51,7 +51,8 @@ struct TransmittedBurst {
 TransmittedBurst transmit(const Profile& profile, const std::optional<Crypto>& key, std::uint64_t seed,
     std::span<const std::uint8_t> source) {
     const auto estimate = estimate_transmission(profile, true, source.size());
-    const auto cells = bank::first_data_cell + estimate.intervals * bank::interval_cells + bank::terminal_cells;
+    const bank::Schedule schedule(profile);
+    const auto cells = schedule.first_data() + estimate.intervals * schedule.interval_size() + schedule.marker_size();
     const auto expected_samples = bank::leading_samples + cells * bank::cell_samples;
     require(estimate.samples == expected_samples + end_silence_samples(profile) &&
         transmission_samples(profile, estimate.intervals) == expected_samples,
@@ -193,7 +194,7 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
     const TransmittedBurst& burst, bool omit_terminal, double intact_snr = expected_snr,
     PathModel path_model = PathModel::native) {
     const auto waveform = std::span(burst.pcm);
-    const auto terminal_start = waveform.size() - bank::terminal_cells * bank::cell_samples;
+    const auto terminal_start = waveform.size() - bank::Schedule(profile).marker_size() * bank::cell_samples;
     auto modeled = effects;
     std::optional<DiffusePath> path;
     if (path_model != PathModel::native) {
@@ -225,8 +226,8 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
     ModeledCapture capture;
     std::array<float, 4079> block;
     while (const auto count = channel.read(block)) {
-        require(capture.pcm.size() + count <= 180 * bank::audio_rate,
-            "parallel FSK simulator exceeded its local 180-second fixture bound");
+        require(capture.pcm.size() + count <= (profile.fsk_observations==1?180U:240U) * bank::audio_rate,
+            "parallel FSK simulator exceeded its local public-geometry fixture bound");
         capture.pcm.insert(capture.pcm.end(), block.begin(), block.begin() + count);
     }
     const auto& report = channel.report();
@@ -436,11 +437,11 @@ void check_coding_layout(const Profile& profile) {
                 bytes[bit / 8] = true;
             }
         }
-        require(std::ranges::count(bytes, true) <= 2,
+        require(std::ranges::count(bytes, true) <= 2 * schedule.observations,
             "parallel FSK nonce mapped one missing group across more than two codeword bytes");
     }
-    require(fills == schedule.groups() * schedule.nonce_size() - observations.size() &&
-        std::ranges::all_of(observations, [](unsigned count) { return count == 1; }),
+    require(fills == schedule.groups() * schedule.nonce_size() - schedule.observations * observations.size() &&
+        std::ranges::all_of(observations, [&](unsigned count) { return count == schedule.observations; }),
         "parallel FSK nonce did not map all codeword bits to independent coordinates");
 
     std::array<unsigned, physical_interval_bits> data_positions{};
@@ -454,32 +455,72 @@ void check_coding_layout(const Profile& profile) {
             ++data_positions[second];
         }
     }
-    require(std::ranges::all_of(data_positions, [](unsigned count) { return count == 1; }),
+    require(std::ranges::all_of(data_positions, [&](unsigned count) { return count == schedule.observations; }),
         "parallel FSK did not map every DATA bit to an independent physical coordinate");
 }
 
-void diffuse_aurora(std::string_view variant, double snr) {
+void check_diversity_loss_geometry(const Profile& profile) {
+    const bank::Schedule schedule(profile);
+    require(schedule.diverse()&&schedule.observations==8&&schedule.nonce_size()==128&&
+        schedule.marker_size()==48&&schedule.data_size()==128,
+        "parallel FSK diversity changed its public observation calendar");
+    const auto counts=[&](const std::array<bool,bank::group_count>& missing) {
+        std::array<unsigned,bank::group_count> received{};
+        for(unsigned copy=0;copy<schedule.observations;++copy)
+            for(unsigned physical=0;physical<bank::group_count;++physical)
+                received[(physical+bank::diversity_lane_step*copy)%bank::group_count]+=!missing[physical];
+        require(std::accumulate(received.begin(),received.end(),0U)==
+            schedule.observations*(bank::group_count-13),
+            "parallel FSK diversity counted erased observations as combining gain");
+        return received;
+    };
+    std::array<bool,bank::group_count> missing{};
+    for(unsigned i=0;i<13;++i)missing[i]=true;
+    const auto contiguous=counts(missing);
+    require(std::ranges::count(contiguous,4U)==14&&std::ranges::count(contiguous,5U)==12&&
+        std::ranges::count(contiguous,6U)==6,
+        "parallel FSK contiguous loss no longer has its four-observation minimum");
+    missing.fill(false);
+    for(unsigned i=0;i<13;++i)missing[bank::diversity_lane_step*i%bank::group_count]=true;
+    const auto worst=counts(missing);
+    require(std::ranges::count(worst,0U)==6,
+        "parallel FSK correlated loss no longer has six completely erased logical lanes");
+    // Eight consecutive positions in a 32-cycle are completely lost only
+    // inside a missing run of length at least eight. Thirteen missing
+    // physical pairs can form at most 13-8+1=6 such logical lanes. These
+    // erase at most 12 RS bytes, leaving 28 of the 40 parity bytes for noise.
+    require(2*std::ranges::count(worst,0U)<=12,
+        "parallel FSK nonce exceeded its finite-code erasure reserve");
+}
+
+void diffuse_aurora(std::string_view variant, double snr, bool diverse=false) {
     constexpr std::array central_groups{12U, 13U, 14U, 15U, 16U, 17U, 18U};
     constexpr std::array dispersed_groups{2U, 6U, 10U, 17U, 22U, 25U, 30U};
     // A spread across one parity stresses neighboring differential labels.
     constexpr std::array odd_groups{1U, 3U, 5U, 7U, 9U, 11U, 13U};
     constexpr std::array severe_groups{1U, 3U, 5U, 7U, 9U, 11U, 13U, 15U, 17U, 19U, 23U, 27U, 31U};
     const bool holdout = variant == "holdout";
-    const bool eight_paths = variant == "wide" || variant == "severe" || holdout;
+    const bool moderate = variant == "moderate";
+    const bool clustered = variant == "clustered";
+    constexpr std::array clustered_groups{0U,15U,30U,13U,28U,11U,26U,9U,24U,7U,22U,5U,20U};
+    const bool eight_paths = variant == "wide" || variant == "severe" || holdout || moderate || clustered;
     std::span<const unsigned> groups;
     if (variant == "nominal") groups = central_groups;
     else if (variant == "wide") groups = dispersed_groups;
     else if (holdout) groups = odd_groups;
-    else if (variant == "severe") groups = severe_groups;
+    else if (variant == "severe" || moderate) groups = severe_groups;
+    else if (clustered) groups = clustered_groups;
     else require(variant == "clean", "unknown parallel FSK Aurora fixture");
 
     auto profile = capacity_profile(Channel::acoustic_short);
     apply_fsk_mode(profile, bank::mode_id);
+    if(diverse)profile.fsk_observations=bank::diversity_observations;
     check_coding_layout(profile);
+    if(diverse)check_diversity_loss_geometry(profile);
     SimulationSettings effects;
-    effects.seed = holdout ? 20261207 : variant == "severe" ? 20261205 : eight_paths ? 20261204 : 20261203;
-    effects.delay_ms = eight_paths ? bank::max_delay_ms : 11.;
-    effects.doppler_hz = eight_paths ? bank::max_doppler_hz : 55.;
+    effects.seed = moderate ? 20261211 : clustered ? 20261217 : holdout ? 20261207 : variant == "severe" ? 20261205 : eight_paths ? 20261204 : 20261203;
+    effects.delay_ms = moderate ? 7.2 : eight_paths ? bank::max_delay_ms : 11.;
+    effects.doppler_hz = moderate ? 12. : eight_paths ? bank::max_doppler_hz : 55.;
     effects.baseband_ppm = 100.;
     effects.baseband_phase_rad_sqrt_s = .5 * std::numbers::pi / 180.;
     effects.spread_evolution = SpreadEvolution::gaussian;
@@ -497,9 +538,9 @@ void diffuse_aurora(std::string_view variant, double snr) {
     }
     auto burst = transmit(profile, key, *effects.seed, source);
     if (!groups.empty()) remove_tone_groups(burst, groups);
-    const auto path_model = holdout ? PathModel::unequal_eight : eight_paths ? PathModel::equal_eight : PathModel::native;
+    const auto path_model = (holdout || clustered) ? PathModel::unequal_eight : eight_paths ? PathModel::equal_eight : PathModel::native;
     const auto capture = simulate(profile, effects, burst, false, intact_snr, path_model);
-    std::cout << "aurora=" << variant << " taps=" << (eight_paths ? 8 : 2) << " seed=" << *effects.seed
+    std::cout << "observations=" << profile.fsk_observations << " aurora=" << variant << " taps=" << (eight_paths ? 8 : 2) << " seed=" << *effects.seed
         << " lost_groups=" << groups.size() << " snr_after_loss=" << snr << " snr_intact=" << intact_snr
         << " source_bytes=" << source.size() << std::endl;
     check_receive(profile, assumptions, key, burst.intervals, capture, Case::complete, source);
@@ -524,8 +565,9 @@ void bias_tone_labels(ModeledCapture& capture, std::size_t transmit_first, std::
 
 void check_foreign_signal(const Profile& profile, const std::optional<Crypto>& key,
     const TransmittedBurst& burst) {
+    const bank::Schedule schedule(profile);
     const std::optional<Crypto> foreign_key = fast_test::sequence_key(19);
-    const std::vector<std::uint8_t> foreign_source(9 * capacity_source_bytes_per_cycle(profile, true), 'b');
+    const std::vector<std::uint8_t> foreign_source((schedule.diverse()?2U:9U) * capacity_source_bytes_per_cycle(profile, true), 'b');
     const auto foreign_burst = transmit(profile, foreign_key, 417, foreign_source);
     SimulationSettings effects;
     effects.seed = 1781;
@@ -538,14 +580,14 @@ void check_foreign_signal(const Profile& profile, const std::optional<Crypto>& k
     constexpr auto overlap = 7 * bank::audio_rate;
     constexpr auto sustained = degraded_samples + 10 * bank::audio_rate;
     // Put genuinely lockable DATA across the clear channel's fallback tick.
-    const auto insert_at = first.quiet_start - bank::terminal_cells * bank::cell_samples +
+    const auto insert_at = first.quiet_start - schedule.marker_size() * bank::cell_samples +
         fallback_samples - overlap / 2;
     const auto sustained_start = first.quiet_start + bank::audio_rate / 4;
     const auto end = insert_at + overlap;
     const auto foreign_data = static_cast<std::size_t>(std::ceil(
-        (preroll_samples + bank::leading_samples + bank::first_data_cell * bank::cell_samples) /
+        (preroll_samples + bank::leading_samples + schedule.first_data() * bank::cell_samples) /
         (1. + foreign.clock_ppm * 1.e-6)));
-    require(foreign_data + sustained < foreign.quiet_start - bank::terminal_cells * bank::cell_samples,
+    require(foreign_data + sustained < foreign.quiet_start - schedule.marker_size() * bank::cell_samples,
         "parallel FSK foreign excerpt must exceed 90 seconds and end before its terminal");
 
     // Render signal and noise separately to give the foreign excerpt identical
@@ -599,6 +641,74 @@ void check_foreign_signal(const Profile& profile, const std::optional<Crypto>& k
     // The second receiver acquires at full amplitude and authenticates
     // the same one-eighth-amplitude DATA used in the mixed capture.
     check_overlap(1.F, .125F, Case::weak_foreign_holdover, insert_at, overlap);
+}
+
+void check_diversity_noise(const Profile& profile,const std::optional<Crypto>& key) {
+    const WaveformSettings receiving{key,waveform_epoch};
+    Receiver receiver(profile,IntervalSink([](std::span<const float>) {
+        throw Error("parallel FSK noise emitted an addressed DATA interval");
+    }),{}, {}, {}, ReceiverInputModel::unknown,receiving);
+    std::mt19937 random(20261219);
+    std::normal_distribution<float> noise(0.F,.001F);
+    std::array<float,1973> block;
+    std::uint64_t observed=0;
+    constexpr auto duration=128*bank::audio_rate;
+    const auto started=std::chrono::steady_clock::now();
+    while(observed<duration) {
+        const auto count=std::min<std::uint64_t>(block.size(),duration-observed);
+        for(unsigned i=0;i<count;++i) {
+            // Repeated 6dB ambient steps exercise the lower onset proposer
+            // and retry path without any addressed opening or history scan.
+            const auto gain=((observed+i)/(2*bank::audio_rate))%2?2.F:1.F;
+            block[i]=gain*noise(random);
+        }
+        require(receiver.consume(std::span(block).first(count))==count,
+            "parallel FSK noise filled the bounded capture or stopped consuming");
+        observed+=count;
+    }
+    const auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
+    require(!receiver.progress().acquired&&!receiver.progress().intervals&&
+        !receiver.progress().physical_complete&&receiver.progress().failure.empty(),
+        "parallel FSK mistook changing ambient noise for an addressed transmission");
+    require(receiver.workspace_bytes()<4U*1024*1024,
+        "parallel FSK diversity exceeded its explicit four-MiB fixture workspace bound");
+    std::cout<<"case=noise observed_seconds=128 receiver_seconds="<<elapsed
+        <<" workspace_bytes="<<receiver.workspace_bytes()<<std::endl;
+}
+
+void diversity_physical_completion() {
+    auto profile=capacity_profile(Channel::acoustic_short);
+    apply_fsk_mode(profile,bank::mode_id);
+    profile.fsk_observations=bank::diversity_observations;
+    check_coding_layout(profile);
+    check_diversity_loss_geometry(profile);
+    SimulationSettings effects;
+    effects.seed=1781;
+    effects.delay_ms=bank::max_delay_ms;
+    effects.doppler_hz=bank::max_doppler_hz;
+    effects.baseband_ppm=bank::max_clock_ppm;
+    effects.spread_evolution=SpreadEvolution::gaussian;
+    const auto received_power=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db;
+    effects.noise_dbm_hz=received_power-expected_snr-10.*std::log10(reference_bandwidth);
+    const auto assumptions=receiver_assumptions_for_effects(profile,effects);
+    const std::optional<Crypto> key=fast_test::sequence_key();
+    const auto burst=transmit(profile,key,*effects.seed,plaintext);
+    const auto complete=simulate(profile,effects,burst,false);
+    check_receive(profile,assumptions,key,burst.intervals,complete,Case::complete);
+    check_receive(profile,assumptions,key,burst.intervals,complete,Case::early_eof);
+    auto omitted=simulate(profile,effects,burst,true);
+    check_receive(profile,assumptions,key,burst.intervals,omitted,Case::omitted_terminal);
+    const auto existing=omitted.pcm.size();
+    double noise_power=0.;
+    for(auto value:std::span(omitted.pcm).last(bank::audio_rate))noise_power+=double(value)*value;
+    std::mt19937 random(25);
+    std::normal_distribution<float> noise(0.F,std::sqrt(noise_power/bank::audio_rate));
+    omitted.pcm.resize(omitted.quiet_start+degraded_samples+bank::audio_rate);
+    std::ranges::generate(std::span(omitted.pcm).subspan(existing),[&]{return noise(random);});
+    check_receive(profile,assumptions,key,burst.intervals,omitted,Case::fallback);
+    check_receive(profile,assumptions,key,burst.intervals,omitted,Case::busy_until_timeout);
+    check_foreign_signal(profile,key,burst);
+    check_diversity_noise(profile,key);
 }
 
 void scenarios() {
@@ -790,12 +900,16 @@ int main(int argc, char* argv[]) {
     try {
         if (argc == 1) {
             scenarios();
+        } else if(argc==2&&std::string_view(argv[1])=="--diversity-physical") {
+            diversity_physical_completion();
         } else {
-            require((argc == 3 || argc == 4) && std::string_view(argv[1]) == "--aurora",
-                "use --aurora clean|nominal|wide|holdout|severe [SNR after carrier loss]");
-            const auto snr = argc == 4 ? std::stod(argv[3]) : 12.;
+            require((argc == 3 || argc == 4) &&
+                (std::string_view(argv[1]) == "--aurora"||std::string_view(argv[1]) == "--diversity"),
+                "use --aurora|--diversity clean|nominal|wide|holdout|severe|moderate|clustered [SNR after carrier loss]");
+            const bool diverse=std::string_view(argv[1]) == "--diversity";
+            const auto snr = argc == 4 ? std::stod(argv[3]) : diverse?.55:12.;
             require(std::isfinite(snr), "parallel FSK fixture needs a finite SNR");
-            diffuse_aurora(argv[2], snr);
+            diffuse_aurora(argv[2], snr, diverse);
         }
         return 0;
     } catch (const std::exception& error) {

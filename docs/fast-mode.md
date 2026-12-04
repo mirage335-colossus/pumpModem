@@ -94,9 +94,22 @@ verifies it. The ordinary observation handles a failed phase check. The
 coarse timing servo and terminal detector use the original marker timing.
 [EME Focused and Aurora Best DATA checks](validation.md#short-parallel-fsk-nonce-recovery).
 
-Both geometries use the fixed native interval codec. A verified terminal
-ends either reception immediately. After
-a missed marker, the receiver continues observing its fixed cadence and
+Short Generous can also select the v3 parallel schedule with eight
+observations per coded label. It uses the same tone pairs, 64 ms cells
+and fixed interval codec. A stride of 15 pairs rotates each observation
+of a logical lane through different frequencies. Every observation uses
+its own absolute cell and pair keystream address. The receiver removes
+each mask and sums soft values into one protected nonce or DATA position.
+The 48-cell markers allow two disjoint 18-cell checks and 12 intervening
+calibration cells. The opening can fit within a two-second phase window
+around a detected onset and uses 22 later held cells before nonce
+recovery. These checks operate on the current preamble and fixed DATA
+cadences. The v2 and v3 schedules have distinct waveform identities.
+[Short diversity validation](validation.md#complete-short-suite-and-generous-holdouts).
+
+These schedules use the fixed native interval codec. A verified terminal
+ends reception immediately. After a missed marker, the receiver continues
+observing its fixed cadence and
 scores physical activity against background measured at startup. A verified
 continuing cadence restores tracking. Plausible activity can also come from
 a different-nonce transmission or a steady legal tone. The same 45- and

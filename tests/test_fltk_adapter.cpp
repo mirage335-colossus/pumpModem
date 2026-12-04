@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iomanip>
 #include <numbers>
+#include <sstream>
 #include <FL/Fl_Image_Surface.H>
 #include <FL/Fl_Tooltip.H>
 #ifdef __linux__
@@ -2174,12 +2175,84 @@ void inspect_short_expected(Application& application,std::string_view spread_id)
         }
     }
 }
+void run_short_live_suite(NativeApp& app,NativeWindow& window,unsigned timeout_seconds) {
+    using F=ui::Field;using C=ui::Command;
+    auto& application=app.application;
+    const auto expected_cases=application.field(F::fast_sim_spread).options.size()*
+        application.field(F::fast_expected_snr).options.size();
+    application.select_page(ui::Page::fast_simulation);
+    Fl_Button* button=nullptr;
+    const auto startup_deadline=Clock::now()+std::chrono::seconds(8);
+    while(!button&&!application.closing()&&Clock::now()<startup_deadline) {
+        Fl::wait(.01);
+        if(!application.enabled(C::fast_suite_expected))continue;
+        auto* candidate=find_button(window,application.command_label(C::fast_suite_expected));
+        if(candidate&&candidate->visible_r()&&candidate->active_r())button=candidate;
+    }
+    require(button,"Native Short all-spreads/all-Expected button did not become available");
+
+    const auto log=[&]() -> const std::string& {return application.field(F::fast_suite_log).text;};
+    const auto status=[&]() -> const std::string& {return application.field(F::fast_suite_status).text;};
+    std::size_t printed=0;
+    const auto flush_log=[&] {
+        const std::string_view text=log();
+        require(printed<=text.size(),"Native Short suite log was truncated during the run");
+        if(printed<text.size()) {std::cout<<text.substr(printed)<<std::flush;printed=text.size();}
+    };
+    const auto ended=[&] {return status().starts_with("Suite finished")||status().starts_with("Suite cancelled")||
+        status().starts_with("Suite stopped");};
+    button->do_callback();
+    require(log().find("Suite started")!=std::string::npos,"Native Short suite button did not start the run");
+    const auto deadline=Clock::now()+std::chrono::seconds(timeout_seconds);
+    while(!ended()&&!application.closing()&&Clock::now()<deadline) {
+        flush_log();
+        Fl::wait(.02);
+    }
+    const bool completed=status().starts_with("Suite finished");
+    if(!ended()&&application.enabled(C::fast_cancel)) {
+        application.activate(C::fast_cancel);
+        const auto cancellation_deadline=Clock::now()+std::chrono::seconds(15);
+        while(!ended()&&!application.closing()&&Clock::now()<cancellation_deadline) {
+            flush_log();
+            Fl::wait(.02);
+        }
+    }
+    flush_log();
+    application.close();
+    const auto closing_deadline=Clock::now()+std::chrono::seconds(15);
+    while(!application.finished()&&Clock::now()<closing_deadline)Fl::wait(.02);
+    require(application.finished(),"Native Short suite did not release audio on close");
+    require(app.run()==0,"Native Short suite application closed with an error");
+    require(completed,"Native Short suite did not finish within its wall limit or was cancelled");
+
+    std::size_t cases=0,passed=0,failed=0,skipped=0;
+    bool pending=false;
+    std::istringstream lines(log());
+    std::string line;
+    while(std::getline(lines,line)) {
+        if(line.starts_with("Case ")) {
+            require(!pending&&line.starts_with("Case "+std::to_string(++cases)+" · "),
+                "Native Short suite log lost or duplicated a case");
+            pending=true;
+        } else if(line.starts_with("COMPLETE · ")||line.starts_with("FAILED · ")||line.starts_with("SKIPPED · ")) {
+            require(pending,"Native Short suite logged an unexpected result");
+            pending=false;
+            if(line.starts_with("COMPLETE"))++passed;
+            else if(line.starts_with("FAILED"))++failed;
+            else ++skipped;
+        }
+    }
+    require(!pending&&cases==expected_cases&&passed+failed+skipped==cases,
+        "Native Short suite did not log an outcome for every spread and Expected combination");
+    require(!failed&&passed>0,"Native Short suite did not pass every attempted case");
+}
 // Explicit opt-in physical cable check. Never part of unattended CTest: this
 // exercises native callbacks, the shared Application and the real audio route.
 void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_view gain="30",
                         std::string_view requested_expected={},bool inspect_expected=false,
-                        std::string_view short_spread={},unsigned timeout_seconds=0) {
+                        std::string_view short_spread={},unsigned timeout_seconds=0,bool suite=false) {
     using F=ui::Field;using C=ui::Command;
+    auto& report=suite?std::cerr:std::cout;
     const bool acoustic_worst=scenario=="acoustic-short-worst";
     const bool aurora_worst=scenario=="acoustic-short-aurora-worst";
     const bool worst_spread=acoustic_worst||aurora_worst;
@@ -2196,7 +2269,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     require(window,"Physical Fast check has no native window");
     auto& application=app.application;
     application.enable_service_completions(true);
-    if(inspect_expected)application.select(F::fast_mode,"fast");
+    if(inspect_expected||suite)application.select(F::fast_mode,"fast");
     const auto wait=[&](auto predicate,std::chrono::seconds timeout,const char* failure) {
         const auto deadline=Clock::now()+timeout;
         while(!predicate()) {
@@ -2216,7 +2289,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         const auto until=Clock::now()+std::chrono::milliseconds(700);
         while(Clock::now()<until)Fl::wait(.01);
         require(application.bitmap(waterfall).revision>=revision+3,"Live capture did not advance the waterfall");
-        std::cout<<"monitor "<<stage<<" revisions="<<application.bitmap(waterfall).revision-revision<<'\n';
+        report<<"monitor "<<stage<<" revisions="<<application.bitmap(waterfall).revision-revision<<'\n';
     };
     const bool wire_scenario=scenario=="wire-clean";
     const auto scenario_gain=auto_acoustic_scenario?std::string_view("100"):gain;
@@ -2263,8 +2336,8 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         if(!requested_expected.empty())application.select(F::fast_expected_snr,std::string(requested_expected));
         const auto actual=std::ranges::find(snr.options,snr.selected,&ui::Option::id);
         require(actual!=snr.options.end(),"Short acoustic Expected has no current entry");
-        std::cout<<"short_auto_snr="<<actual->label<<" device=default routing=left security=amateur_zeros margin=1\n"
-                 <<"short_auto_profile="<<application.field(F::fast_detail).text<<'\n';
+        report<<"short_auto_snr="<<actual->label<<" device=default routing=left security=amateur_zeros margin=1\n"
+              <<"short_auto_profile="<<application.field(F::fast_detail).text<<'\n';
     }
     application.edit(F::fast_text,"fox");
     const auto& selected_profile=application.field(F::fast_profile).selected;
@@ -2302,12 +2375,16 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                 application.field(F::fast_detail).text.find(" · OFDM · 4-QAM · ")!=std::string::npos,
             "Acoustic worst Short loopback must use automatic 4-QAM OFDM");
     }
-    std::cout<<"scenario="<<scenario<<" selected_gain="<<selected_volume<<"% profile="
-             <<selected_profile<<" expected_snr="<<selected_snr<<" baseband="
-             <<selected_baseband<<" shift_oscillator="<<selected_shift<<" spread="
-             <<selected_spread<<" selective_am="<<selected_selective<<" shift_hz="
-             <<selected_shift_hz<<"\n";
+    report<<"scenario="<<scenario<<" selected_gain="<<selected_volume<<"% profile="
+          <<selected_profile<<" expected_snr="<<selected_snr<<" baseband="
+          <<selected_baseband<<" shift_oscillator="<<selected_shift<<" spread="
+          <<selected_spread<<" selective_am="<<selected_selective<<" shift_hz="
+          <<selected_shift_hz<<"\n";
     monitor("before");
+    if(suite) {
+        run_short_live_suite(app,*window,timeout_seconds);
+        return;
+    }
     const auto run=[&](bool attachment,std::size_t expected_records) {
         application.select_page(ui::Page::console);
         wait([&]{return application.enabled(C::fast_transmit);},std::chrono::seconds(8),"Loopback action stayed disabled");
@@ -2664,6 +2741,13 @@ void fast_live_acoustic_peer() {
 }
 int main(int argc,char** argv) {
     try {
+        if((argc==2||argc==3)&&std::string_view(argv[1])=="--fast-short-live-suite") {
+            const auto timeout=argc==3?std::stoi(argv[2]):7200;
+            require(timeout>0,"Short suite wall limit must be positive");
+            theme::apply_palette();
+            fast_live_loopback("acoustic-short-auto","100",{},false,{},static_cast<unsigned>(timeout),true);
+            return 0;
+        }
         if((argc==2||argc==3)&&std::string_view(argv[1])=="--fast-short-expected-matrix") {
             theme::apply_palette();
             fast_live_loopback("acoustic-short-auto","100",{},true,argc==3?std::string_view(argv[2]):std::string_view{});

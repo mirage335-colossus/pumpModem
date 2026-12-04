@@ -17,6 +17,7 @@
 #include <random>
 #include <stdexcept>
 #include <string_view>
+#include <type_traits>
 
 using namespace datapump::fast;
 namespace {
@@ -33,7 +34,8 @@ std::vector<Bits> data(std::size_t count) {
     for(auto& span:values)for(auto& bit:span)bit=static_cast<std::uint8_t>(generator()&1);
     return values;
 }
-std::vector<float> transmit(Profile p,const std::vector<Bits>& input,std::size_t chunk,
+template<typename Sample=float>
+std::vector<Sample> transmit(Profile p,const std::vector<Bits>& input,std::size_t chunk,
                             const WaveformSettings& settings=waveform) {
     std::size_t index=0;
     Transmitter tx(p,[&](std::span<std::uint8_t> out) {
@@ -42,9 +44,12 @@ std::vector<float> transmit(Profile p,const std::vector<Bits>& input,std::size_t
         std::copy(input[index].begin(),input[index].end(),out.begin());++index;return true;
     },{},settings);
     const auto workspace=tx.workspace_bytes();
-    std::vector<float> result,block(chunk);
+    std::vector<Sample> result,block(chunk);
     while(!tx.finished()) {
-        const auto count=tx.read(block);
+        const auto count=[&] {
+            if constexpr(std::is_same_v<Sample,float>)return tx.read(block);
+            else return tx.read_analytic(block);
+        }();
         result.insert(result.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
         require(tx.workspace_bytes()==workspace,"TX workspace grows with file");
     }
@@ -546,11 +551,14 @@ void short_forward_opening() {
     ChannelAssumptions assumptions;
     assumptions.delay_ms=2.;
     assumptions.doppler_hz=1.;
-    const auto tested=resolve_snr_preset(Channel::acoustic_short,22.,assumptions);
-    const auto p=resolve_generous_snr_preset(tested,10.,20,assumptions).profile;
-    require(detail::uses_narrow_acoustic_tracking(p),"The opening fixture needs the compact Short tracker");
+    const auto selected=spread_qpsk_profile(Channel::acoustic_short,assumptions);
+    require(selected&&detail::uses_narrow_acoustic_tracking(*selected),
+        "The opening fixture needs the compact Short tracker");
+    const auto p=*selected;
     const auto input=data(2);
-    auto pcm=transmit(p,input,513);
+    const auto analytic=transmit<std::complex<float>>(p,input,513);
+    std::vector<float> pcm(analytic.size());
+    std::ranges::transform(analytic,pcm.begin(),[](auto z){return z.real();});
     const auto samples_per_symbol=static_cast<std::size_t>(p.sample_rate/p.symbol_rate);
     const detail::SingleCarrierSchedule schedule(p);
     // The causal pulse's center lags its logical symbol coordinate.
@@ -563,7 +571,7 @@ void short_forward_opening() {
         sync_symbols/2*samples_per_symbol,0.F);
     pcm.resize(pcm.size()+p.sample_rate/4,0.F);
     const auto pending_tick=std::midpoint(nonce_start,nonce_end);
-    const auto receive_opening=[&](const WaveformSettings& settings,bool expect_message) {
+    const auto receive_opening=[&](const WaveformSettings& settings,bool expect_message,bool tentative) {
         std::vector<Bits> received;
         Receiver rx(p,[&](std::span<const float> soft,bool) -> std::optional<ValidatedCapacityCycle> {
             auto& bits=received.emplace_back();
@@ -574,10 +582,12 @@ void short_forward_opening() {
             for(auto offset=first;offset<past;offset+=397)
                 rx.push(std::span(pcm).subspan(offset,std::min<std::size_t>(397,past-offset)));
         };
-        submit(0,pending_tick);
-        require(!rx.progress().acquired&&!rx.progress().last_present_signal&&received.empty(),
-            "The tentative Short opening was reported before its forward pilot and nonce checks");
-        submit(pending_tick,pcm.size());
+        if(tentative) {
+            submit(0,pending_tick);
+            require(!rx.progress().acquired&&!rx.progress().last_present_signal&&received.empty(),
+                "The tentative Short opening was reported before its forward pilot and nonce checks");
+        }
+        submit(tentative?pending_tick:0,pcm.size());
         rx.finish();
         if(expect_message) {
             require(rx.progress().acquired&&rx.progress().physical_complete&&received==input,
@@ -585,12 +595,38 @@ void short_forward_opening() {
         } else require(!rx.progress().acquired&&!rx.progress().physical_complete&&received.empty(),
             "An unverified Short opening admitted DATA or completed");
     };
-    receive_opening(waveform,true);
+    receive_opening(waveform,true,true);
+
+    // Fade the second fitting word and add alternating phase error to the
+    // independent holdouts, leaving weaker but still useful evidence.
+    const auto erased_fitting=opening_start+sync_symbols/4*samples_per_symbol;
+    const auto held_start=opening_start+sync_symbols/2*samples_per_symbol;
+    std::fill(pcm.begin()+erased_fitting,pcm.begin()+held_start,0.F);
+    for(auto start=held_start;start<nonce_start;start+=samples_per_symbol) {
+        const auto parity=((start-held_start)/samples_per_symbol)%2;
+        const auto rotation=std::polar(1.F,parity?.97F:-.97F);
+        for(auto i=start;i<start+samples_per_symbol;++i)pcm[i]=(analytic[i]*rotation).real();
+    }
+    receive_opening(waveform,true,true);
     auto wrong_epoch=waveform;
     ++*wrong_epoch.epoch;
-    receive_opening(wrong_epoch,false);
+    receive_opening(wrong_epoch,false,true);
     std::fill(pcm.begin()+nonce_start,pcm.begin()+nonce_end,0.F);
-    receive_opening(waveform,false);
+    receive_opening(waveform,false,true);
+
+    // Supply an ordinary intact opening after the tentative pilot deadline
+    // and before the rejected candidate's nominal nonce would finish.
+    const auto next_opening=nonce_start+3*(p.pilot_spacing_symbols+capacity_pilot_symbols)*samples_per_symbol;
+    const auto context=opening_start-4*samples_per_symbol;
+    pcm.resize(next_opening+analytic.size()-context+p.sample_rate/4,0.F);
+    std::ranges::transform(std::span(analytic).subspan(context),pcm.begin()+next_opening,
+        [](auto z){return z.real();});
+    receive_opening(waveform,true,false);
+
+    std::mt19937 rng(0x4ca2);
+    pcm.resize(5*p.sample_rate);
+    for(auto& value:pcm)value=.12F*(static_cast<int>(rng()&65535)-32768)/32768.F;
+    receive_opening(waveform,false,false);
 }
 
 int main(int argc,char** argv) {try {

@@ -1577,13 +1577,17 @@ void generous_fsk_controls() {
             detail.find("125.00 Hz tone spacing · 15.6250 symbols/s")!=std::string::npos&&
             detail.find("32 parallel groups")==std::string::npos&&
             controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
-            "Short shallow spread at 10 dB did not select the admitted single wide FSK pair");
+            "Short shallow spread at 10 dB did not retain the admitted single wide FSK pair");
     }
     for(const auto spread:{"hf-moderate","hf-worst","aurora-worst"}) {
         controller.select(F::fast_sim_spread,spread);
-        check(expected.selected=="generous:10"&&expected_admission("generous:10",false)&&
-            !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
-            "Short stronger spread admitted the 10 dB setting despite the weaker tone's loss budget");
+        check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&
+            constellation.selected==wide_binary_fsk&&
+            detail.find("125.00 Hz tone spacing · 15.6250 symbols/s")!=std::string::npos&&
+            detail.find("32 parallel groups")!=std::string::npos&&
+            detail.find("8 observations per coded label")!=std::string::npos&&
+            controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen),
+            "Short spread at 10 dB did not select the admitted diverse wide FSK bank");
     }
     controller.select(F::fast_expected_snr,"generous:20");
     const auto wide_pair=[&](bool bank) {

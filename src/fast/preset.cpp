@@ -121,7 +121,12 @@ void validate_wide_fsk_cn0(const Profile& p,double cn0_db_hz,const ChannelAssump
         // aperture (7.4 dB in its ten-bin decision band), the signed sum
         // of correlated bin energies leaves room for the held-word error
         // allowance in the qualified short-delay geometry.
-        const double minimum_per_pair_db=p.fsk_groups==1?(shallow_single?7.4:12.):14.;
+        // The diversity schedule has longer independently checked marker
+        // folds and combines data observations after removing each mask.
+        // Use the measured per-pair aperture floor for this schedule,
+        // without crediting copies that can fall on missing pairs.
+        const double minimum_per_pair_db=p.fsk_observations>1?5.24:
+            p.fsk_groups==1?(shallow_single?7.4:12.):14.;
         const auto minimum=minimum_per_pair_db+10.*std::log10(p.fsk_groups*receiver::decision_bandwidth_hz);
         if(!meets_cn0_floor(cn0_db_hz,minimum))
             throw Error("Fast Short 125 Hz FSK is below its per-pair tone observation floor ("+
@@ -1158,9 +1163,17 @@ std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& marg
         p.ofdm_low_hz=std::max(p.ofdm_low_hz,first*bins.spacing_hz);
         p.ofdm_high_hz=std::min(p.ofdm_high_hz,last*bins.spacing_hz);
     } else {
-        const auto baud=canonical_frequency(width/energy_factor);
-        if(baud<64.||baud>=p.symbol_rate)
+        auto baud=canonical_frequency(width/energy_factor);
+        if(baud>=p.symbol_rate)
             return std::nullopt;
+        if(baud<64.) {
+            // Use the qualified narrow timing only when the same energy
+            // budget can support it. Diffuse and selective channels still
+            // pass through the ordinary receiver-assumption validation.
+            if(baud<detail::slow_compact_qam_baud||!detail::supports_slow_compact_qam(p))
+                return std::nullopt;
+            baud=detail::slow_compact_qam_baud;
+        }
         p.symbol_rate=baud;
     }
     return valid(p)?std::optional<Profile>(p):std::nullopt;
@@ -1259,7 +1272,9 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
                 admission_snr-=10.*std::log10(surviving_fraction(budget));
             }
             if(p.channel==Channel::acoustic_short&&fsk::parallel::matches(p)) {
-                if(budget.lost_carriers>fsk::parallel::short_bank_max_missing_groups)
+                const auto missing_limit=p.fsk_observations>1?fsk::parallel::diverse_short_bank_max_missing_groups:
+                    fsk::parallel::short_bank_max_missing_groups;
+                if(budget.lost_carriers>missing_limit)
                     throw Error("Fast parallel FSK cannot reserve the requested lost groups");
                 // The surviving pairs retain their individual power. Undo
                 // the aggregate loss before the full-bank validator divides
@@ -1354,16 +1369,22 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
         // have separate schedules. Compare their framed source rates.
         if(base.modulation==ModulationFamily::fsk&&(allow_multicarrier||base.fsk_groups==1))
             consider(base);
-        const auto consider_fsk=[&](std::string_view id) {
+        const auto consider_fsk=[&](std::string_view id,unsigned observations=1) {
             auto candidate=profile(base.channel);
             apply_fsk_mode(candidate,id);
             apply_reference_framing(candidate);
+            candidate.fsk_observations=observations;
             consider(candidate);
         };
         if(allow_multicarrier&&fsk::parallel::supports_channel(base.channel))
             consider_fsk(fsk::parallel::mode_id);
         for(const auto& mode:fsk_modes(base.channel))
             consider_fsk(mode.id);
+        // Keep an already qualified waveform when its modeled margins fit.
+        // The diversity schedule fills the gap when all ordinary choices
+        // fail their spread, SNR, or bandwidth-loss checks.
+        if(!best&&allow_multicarrier&&base.channel==Channel::acoustic_short)
+            consider_fsk(fsk::parallel::mode_id,fsk::parallel::diversity_observations);
     }
     if(!best) {
         const auto& multicarrier_reason=reference_reason.empty()?bank_reason:reference_reason;

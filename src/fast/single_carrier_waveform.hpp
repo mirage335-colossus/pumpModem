@@ -9,6 +9,19 @@
 
 namespace datapump::fast::detail {
 
+inline constexpr double slow_compact_qam_baud=31.25;
+
+// The long symbols in this stationary receiver geometry trade airtime
+// for energy per symbol while keeping the fitting window bounded.
+inline bool supports_slow_compact_qam(const Profile& p) noexcept {
+    return p.channel==Channel::acoustic_short && source_bootstrap_framing(p) &&
+        p.modulation==ModulationFamily::qam && p.constellation==4 && p.sample_rate==48000 &&
+        p.carrier_hz==1800. && p.rolloff==.20 &&
+        p.code_rate==CodeRate::half && p.interleave_depth==1 &&
+        p.frame_marker==FrameMarker::short_word && p.marker_spacing_intervals==1 &&
+        p.pilot_spacing_symbols==32;
+}
+
 inline bool uses_narrow_acoustic_tracking(const Profile& p) noexcept {
     return p.channel==Channel::acoustic_short && p.capacity_mode &&
         p.modulation==ModulationFamily::qam && !p.acoustic_ofdm &&

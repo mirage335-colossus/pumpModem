@@ -48,7 +48,7 @@ struct Transmitter::Impl {
         schedule(profile),opening(std::move(context)),nonce(opening.transmit_nonce()),protected_waveform(opening.with_nonce(nonce)),
         nonce_bits(detail::encode_waveform_nonce(nonce)),source(std::move(reader)),observer(std::move(callback)) {
         if(!source)throw Error("Missing Fast parallel FSK source");
-        if(!uses_bank(profile)||profile.sample_rate!=audio_rate||
+        if(!uses_bank(profile)||!valid_observations(profile)||profile.sample_rate!=audio_rate||
            profile.carrier_hz!=(schedule.single?single_carrier_hz:carrier_hz)||
            !std::isfinite(profile.amplitude)||profile.amplitude<=0.||profile.amplitude>1.)
             throw Error("Invalid Fast parallel FSK transmit geometry");

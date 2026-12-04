@@ -122,7 +122,7 @@ std::size_t physical_bit_for_logical(const Profile& p,std::size_t logical_bit,st
     const auto logical_interval=logical_bit/interval_width;
     logical_bit%=interval_width;
     const auto labels=physical_interval_bits/width;
-    const auto block=p.modulation==ModulationFamily::fsk?48U:16U;
+    const auto block=detail::line_label_block_length(p);
     for(std::size_t first=0;first<labels;first+=block) {
         const auto count=std::min<std::size_t>(block,labels-first);
         if(count<3)break;
@@ -955,16 +955,16 @@ void short_bootstrap_fill_recovery(bool long_delay) {
           !invalid.snapshot().ldpc_iterations && !invalid.result(),
         "a clean FEC word with noncanonical bootstrap fill is rejected without a recovery retry");
 }
-void short_public_final_padding_recovery(bool long_delay) {
-    auto profile=short_fill_profile(long_delay);
+void short_public_final_padding_recovery(Profile profile) {
     // Make each injected metric address an independent systematic bit.
     profile.differential_encoding=DifferentialEncoding::disabled;
     const auto cycle_bits=cycle_intervals(profile)*physical_interval_bits;
     const auto width=source_bytes_per_group(profile,false);
+    // Compact Short places its fixed zero header before later source areas.
+    const bool combined=source_bootstrap_framing(profile);
+    const std::size_t body_offset=combined?32:0;
     const auto info_bits=ldpc::data_bits(profile.code_rate,profile.ldpc_frame_bits);
     const auto label_width=modulation_bits_per_symbol(profile);
-    check(cycle_intervals(profile)>1,"final-padding fixture uses multiple physical intervals per coding cycle");
-
     const auto exercise=[&](const Bytes& source,const std::optional<AmateurKey>& credential,std::size_t source_areas) {
         const auto encoded=prepare_xz_source(byte_source(source)).encoded;
         const auto packed_bytes=encoded.size()+(credential?AmateurKey::signature_bytes:0);
@@ -974,7 +974,8 @@ void short_public_final_padding_recovery(bool long_delay) {
         Bytes wire;
         std::array<std::uint8_t,physical_interval_bits> interval{};
         while(encoder.next_interval(interval))wire.insert(wire.end(),interval.begin(),interval.end());
-        check(wire.size()==(source_areas+1)*cycle_bits&&delimiter+32<width,
+        const auto final_cycle=source_areas-static_cast<std::size_t>(combined);
+        check(wire.size()==(final_cycle+1)*cycle_bits&&delimiter+32<width,
               "final-padding fixture fills the expected source cycles and leaves a known tail");
         if(source_areas>1)check((delimiter-1)%4!=0,
               "multi-area final padding is aligned only after accounting for preceding encoded bytes");
@@ -986,10 +987,12 @@ void short_public_final_padding_recovery(bool long_delay) {
             for(std::size_t column=0;column<profile.ldpc_frame_bits;++column) {
                 const auto bit=ldpc::interleave_index(column,profile.ldpc_frame_bits);
                 const auto byte=block*(info_bits/8)+bit/8;
-                const bool weak_pad=bit%8==0&&byte>delimiter&&byte<width&&byte%7==0;
-                if(bit<info_bits&&!weak_pad)continue;
+                const bool weak_header=byte<body_offset;
+                const bool weak_tail=byte>body_offset+delimiter&&byte<body_offset+width;
+                const bool weak_fill=bit%8==0&&(weak_header||weak_tail)&&byte%7==0;
+                if(bit<info_bits&&!weak_fill)continue;
                 const auto slot=(block+fast::testing::capacity_interleave_rotation(profile,column))%profile.interleave_depth;
-                const auto position=physical_bit_for_logical(profile,column*profile.interleave_depth+slot,source_areas);
+                const auto position=physical_bit_for_logical(profile,column*profile.interleave_depth+slot,final_cycle);
                 const auto scale=bit>=info_bits?0.F:-.07F;
                 weight[position]=scale;
                 if((position%physical_interval_bits)/label_width%detail::line_label_block_length(profile)==0) {
@@ -1020,11 +1023,11 @@ void short_public_final_padding_recovery(bool long_delay) {
         recovered.finish(true);
         check(recovered.result()&&std::ranges::equal(recovered.result()->bytes(),source)&&
               recovered.result()->authenticated()==credential.has_value()&&recovered.snapshot().failed_cycles==0&&
-              recovered.snapshot().ldpc_frames==(source_areas+1)*profile.interleave_depth&&
+              recovered.snapshot().ldpc_frames==(final_cycle+1)*profile.interleave_depth&&
               recovered.snapshot().checksum_groups==source_areas,
               "physical completion recovers the exact checksummed source and preserves signature and counters");
 
-        if(credential&&source_areas==1) {
+        if(credential&&(combined||source_areas==1)) {
             StreamDecoder wrong(profile,std::nullopt,quota,SourceEncoding::xz,AmateurKey::generate());
             feed_damage(wrong);wrong.finish(true);
             check(!wrong.result()&&wrong.snapshot().status=="Fast AMATEUR signature verification failed",
@@ -1032,8 +1035,11 @@ void short_public_final_padding_recovery(bool long_delay) {
         }else if(!credential) {
             StreamDecoder interior(profile,std::nullopt,quota,SourceEncoding::xz);
             feed_damage(interior);feed(interior,std::span(wire).first(physical_interval_bits));interior.finish(true);
-            check(!interior.result()&&interior.snapshot().failed_cycles==1,
-                  "an observed partial subsequent cycle prevents recovery of the earlier area as final");
+            const auto later=interior.snapshot();
+            const bool retained_failure=combined?later.coding_cycles==source_areas+1&&later.failed_cycles>=1:
+                later.failed_cycles==1;
+            check(!interior.result()&&retained_failure,
+                  "later observed DATA prevents recovery of the earlier area as final");
 
             StreamDecoder erased(profile,std::nullopt,quota,SourceEncoding::xz);
             feed(erased,std::span(wire).first(cycle_bits));
@@ -1041,19 +1047,50 @@ void short_public_final_padding_recovery(bool long_delay) {
             for(std::size_t i=0;i<cycle_intervals(profile);++i)erased.push_interval(no_evidence);
             erased.finish(true);
             check(erased.snapshot().physical_end&&erased.snapshot().coding_cycles==2&&
-                  erased.snapshot().failed_cycles==1&&!erased.snapshot().checksum_groups&&!erased.result(),
+                  erased.snapshot().failed_cycles==1&&erased.snapshot().checksum_groups==static_cast<unsigned>(combined)&&
+                  !erased.result(),
                   "a valid bootstrap and physical end cannot recover a completely erased source cycle");
+
+            if(combined) {
+                const auto opening=systematic(profile,std::span(wire).first(cycle_bits));
+                const auto salt=std::span(opening).first(body_offset);
+                auto bad_final=systematic(profile,std::span(wire).last(cycle_bits),final_cycle,{},salt);
+                bad_final[0]=1;
+                const auto recoded=code_systematic(profile,bad_final,final_cycle,0,{},salt);
+                StreamDecoder bad_header(profile,std::nullopt,quota,SourceEncoding::xz);
+                feed(bad_header,std::span(wire).first(final_cycle*cycle_bits));
+                feed(bad_header,recoded);bad_header.finish(true);
+                check(!bad_header.result()&&bad_header.snapshot().status=="Noncanonical Fast source header fill",
+                    "later Short reserved zeros remain canonical even when the FEC and source tag agree");
+
+                StreamDecoder missing_opening(profile,std::nullopt,quota,SourceEncoding::xz);
+                for(std::size_t i=0;i<cycle_intervals(profile);++i)missing_opening.push_interval(no_evidence);
+                missing_opening.finish(true);
+                check(!missing_opening.result()&&missing_opening.snapshot().decoding_stopped,
+                    "the initial compact Short area still needs its original salt and checksum");
+            }
         }
     };
 
     const std::optional<AmateurKey> signer=AmateurKey::generate();
     const Bytes short_text{'f','o','x'};
-    exercise(short_text,{},1);
-    exercise(short_text,signer,1);
-    Bytes multi_area(180);
-    std::mt19937 random(179);
-    std::ranges::generate(multi_area,[&] {return static_cast<std::uint8_t>(random());});
-    exercise(multi_area,signer,2);
+    exercise(short_text,{},combined?2:1);
+    exercise(short_text,signer,combined?3:1);
+    if(!combined) {
+        Bytes multi_area(180);
+        std::mt19937 random(179);
+        std::ranges::generate(multi_area,[&] {return static_cast<std::uint8_t>(random());});
+        exercise(multi_area,signer,2);
+    }
+}
+void compact_short_final_padding_recovery() {
+    const ChannelAssumptions assumptions{.baseband_ppm=100.,.delay_ms=2.,.doppler_hz=1.};
+    const auto tested=resolve_snr_preset(Channel::acoustic_short,22.,assumptions);
+    const auto profile=resolve_generous_snr_preset(tested,10.,20,assumptions).profile;
+    check(source_bootstrap_framing(profile)&&profile.modulation==ModulationFamily::qam&&
+          profile.symbol_rate==125.&&profile.constellation==4&&source_bytes_per_group(profile,false)==52,
+        "final-padding fixture uses the compact Short QAM preset");
+    short_public_final_padding_recovery(profile);
 }
 void streamed(std::size_t total,bool encrypted=true) {
     auto p=capacity_profile();p.interleave_depth=4;const auto crypto=encrypted?std::optional<Crypto>(key()):std::nullopt;std::size_t generated=0,max_request=0;
@@ -1129,8 +1166,12 @@ int main(int argc,char** argv) {
             return 0;
         }
         if(argc>1 && std::string_view(argv[1])=="--final-padding") {
-            for(const bool long_delay:{false,true})short_public_final_padding_recovery(long_delay);
+            for(const bool long_delay:{false,true})short_public_final_padding_recovery(short_fill_profile(long_delay));
+            compact_short_final_padding_recovery();
             return 0;
+        }
+        if(argc>1 && std::string_view(argv[1])=="--compact-final-padding") {
+            compact_short_final_padding_recovery();return 0;
         }
         if(argc>1 && std::string_view(argv[1])=="--parallel") {capacity_parallel_decode();return 0;}
         if(argc>1 && std::string_view(argv[1])=="--continuation") {
@@ -1139,8 +1180,9 @@ int main(int argc,char** argv) {
         capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);small_ldpc_contracts();capacity_alignment_fill_recovery();
         for(const bool long_delay:{false,true}) {
             short_bootstrap_fill_recovery(long_delay);
-            short_public_final_padding_recovery(long_delay);
+            short_public_final_padding_recovery(short_fill_profile(long_delay));
         }
+        compact_short_final_padding_recovery();
         continue_after_damaged_cycle();capacity_acoustic_contracts();capacity_ofdm_context();capacity_parallel_decode();
         streamed(1024);streamed(1024,false);
         private_source_authentication(SourceEncoding::raw);private_source_authentication(SourceEncoding::xz);

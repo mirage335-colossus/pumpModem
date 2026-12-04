@@ -40,6 +40,13 @@ inline constexpr unsigned marker_error_divisor=16;
 inline constexpr auto opening_checked_cells=fit_cells.size()-1;
 inline constexpr auto opening_allowed_errors=opening_checked_cells*group_count/marker_error_divisor;
 inline constexpr unsigned short_bank_retained_lanes=24;
+// The low-budget bank sends fresh outer-masked observations, rotating the
+// logical lane by 15 each time. This permutation spans all 32 physical pairs.
+inline constexpr unsigned diversity_observations=8;
+inline constexpr unsigned diversity_lane_step=15;
+inline constexpr unsigned diverse_short_bank_retained_lanes=18;
+inline constexpr unsigned diverse_short_bank_max_missing_groups=
+    group_count-diverse_short_bank_retained_lanes-1;
 // Preserve one additional observation slot for a temporary fade.
 inline constexpr unsigned short_bank_max_missing_groups=group_count-short_bank_retained_lanes-1;
 inline constexpr std::array<unsigned,6> held_cells{160,161,320,321,480,481};
@@ -49,6 +56,9 @@ inline constexpr auto cadence_cells=timing_cells+data_cells;
 inline constexpr auto cadences_per_interval=4U;
 inline constexpr auto interval_cells=cadences_per_interval*cadence_cells;
 inline constexpr auto terminal_cells=timing_cells;
+inline constexpr unsigned diverse_timing_cells=48;
+inline constexpr unsigned diverse_nonce_cells=diversity_observations*nonce_cells;
+inline constexpr unsigned diverse_data_cells=diversity_observations*data_cells;
 inline constexpr unsigned single_late_timing_cell=512;
 inline constexpr unsigned single_nonce_cells=detail::waveform_nonce_bits;
 inline constexpr unsigned single_marker_cells=128;
@@ -88,6 +98,10 @@ inline bool matches_single(const Profile& profile) noexcept {
     return has_bank_constellation(profile)&&profile.fsk_groups==1;
 }
 inline bool uses_bank(const Profile& profile) noexcept {return matches(profile)||matches_single(profile);}
+inline bool valid_observations(const Profile& profile) noexcept {
+    return profile.fsk_observations==1||(profile.fsk_observations==diversity_observations&&
+        profile.channel==Channel::acoustic_short&&matches(profile));
+}
 constexpr int center_bin(unsigned group) noexcept {
     return carrier_bin+static_cast<int>(group)*center_bin_step-
         static_cast<int>((group_count-1)*center_bin_step/2);
@@ -96,14 +110,19 @@ constexpr int tone_bin(unsigned group,unsigned label) noexcept {
     return center_bin(group)+(label?2:-2);
 }
 struct Schedule {
-    explicit Schedule(const Profile& p) noexcept : single(matches_single(p)) {}
+    explicit Schedule(const Profile& p) noexcept : single(matches_single(p)), observations(p.fsk_observations) {}
     const bool single;
+    const unsigned observations;
+    bool diverse() const noexcept {return observations==diversity_observations;}
     unsigned groups() const noexcept {return single?1U:group_count;}
-    unsigned nonce_size() const noexcept {return single?single_nonce_cells:nonce_cells;}
+    unsigned nonce_size() const noexcept {return single?single_nonce_cells:observations*nonce_cells;}
     unsigned nonce_bit(unsigned offset,unsigned lane) const noexcept {
         if(single)return offset;
-        // Keep each Reed–Solomon byte on one lane so losing an entire
-        // tone pair erases at most two bytes. Every eighth lane uses its
+        lane=(lane+diversity_lane_step*(offset/nonce_cells))%group_count;
+        offset%=nonce_cells;
+        // Within each observation keep each Reed–Solomon byte on one
+        // logical lane. Rotate copies across physical lanes before the
+        // outer mask. Every eighth logical lane uses its
         // second eight cells for independently masked fill.
         const auto byte=offset/nonce_bits_per_byte;
         if(byte==1&&lane%nonce_lanes_per_block==nonce_lanes_per_block-1)return detail::waveform_nonce_bits;
@@ -111,10 +130,11 @@ struct Schedule {
         return index*nonce_bits_per_byte+offset%nonce_bits_per_byte;
     }
     unsigned first_data() const noexcept {return training_cells+nonce_size();}
-    unsigned marker_size() const noexcept {return single?single_marker_cells:timing_cells;}
-    unsigned data_size() const noexcept {return single?single_data_cells:data_cells;}
+    unsigned marker_size() const noexcept {return single?single_marker_cells:diverse()?diverse_timing_cells:timing_cells;}
+    unsigned data_size() const noexcept {return single?single_data_cells:observations*data_cells;}
     std::size_t data_bit(std::size_t data_cell,unsigned lane) const noexcept {
         if(single)return data_cell;
+        lane=(lane+diversity_lane_step*(data_cell/(physical_interval_bits/group_count)))%group_count;
         // The line code compares even positions with the preceding odd
         // positions. Keep both labels on one lane in successive cells.
         const auto slot=(data_cell/2)*2*group_count+2*lane+data_cell%2;
