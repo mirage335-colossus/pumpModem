@@ -16,9 +16,8 @@
 namespace datapump::fast::detail {
 
 inline bool needs_playback_buffer(const Profile& profile) noexcept {
-    return profile.channel==Channel::acoustic && profile.sample_rate==48000 &&
-        profile.acoustic_ofdm && profile.ofdm_fft_size==32768 &&
-        !profile.ofdm_long_delay && !profile.ofdm_interleaved && profile.interleave_depth==16;
+    // Bulk acoustic playback may refill from any of its QAM or FSK schedules.
+    return profile.channel==Channel::acoustic;
 }
 
 // A producer owns modulation, encoding and generation telemetry. The audio
@@ -39,7 +38,8 @@ public:
         if(first)producer_=execution::Task([this](std::stop_token stop){produce(stop);});
         std::unique_lock lock(mutex_);
         // The first request precedes device submission. Keep epoch selection
-        // there and prime 400 ms to absorb measured coding-cycle refill bursts.
+        // there and prime 19,200 samples (400 ms at the preset rate of 48 kHz)
+        // to absorb coding-cycle refill bursts.
         if(first)ready_.wait(lock,stop_,[&]{return queued_==blocks_.size()||ended_;});
         if(stop_.stop_requested())return {};
         if(failure_)std::rethrow_exception(failure_);

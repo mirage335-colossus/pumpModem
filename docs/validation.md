@@ -4381,6 +4381,141 @@ three ordinary 4-FSK missing-terminal failures match the earlier
 baseline.
 [Fast test receipt](../local-evidence/bulk-interruption-2026-12-04/fast-acceptance.log).
 
+## Bulk acoustic receiver coverage
+
+The December 4 follow-up retains all Short-admitted settings in the
+same 117-row Bulk menu. PCM staging now covers every Bulk geometry. Five
+stationary OFDM settings use the current-tile origin correction, including
+the narrow four-frame profile. All 30 dense OFDM settings use adjacent
+addressed timing observations to sustain physical lock at lower SNR. The
+six narrow dense settings inherited from Short select longer interleaving
+from the physical gap bound. Seven of the nine compact QAM settings use
+the improved 125-baud opening. All 27 FSK settings use the bounded energy
+onset check in the existing 125 Hz family.
+
+- The previous receiver lost the narrow stationary waveform after sample
+  origin jumps of +3,072 and −1,417 ticks. The new receiver recovered 32 KiB
+  of authenticated content through both jumps and verified the terminal.
+  The different-nonce terminal stayed rejected. The fixture uses 25 dB
+  reference SNR to isolate timebase correction.
+- A deterministic weak dense fixture reached the old 90-second loss-of-lock
+  fallback at 131.2 s with active DATA still present. The corrected receiver
+  delivered the scheduled interval positions and verified the original
+  strict terminal at 139.2 s. A 5,500-byte Acoustic Worst Generous 10 dB
+  fixture with 16 diffuse paths and 40% carrier loss recovered without gaps
+  at +99.28 and −99.34 ppm after the physical-lock fix. At depth two, a
+  three-second mute still lost two LDPC frames. The calculated depth eight
+  recovered both exact authenticated payloads with zero LDPC failures in
+  156.07 s including acquisition. The 22,000-byte trials also recovered
+  through a three-second mute at both clock offsets in about 400 s. A
+  60,000-byte transfer at −99.34 ppm with the full mute recovered all
+  bytes in 987.65 s with zero failed LDPC frames, a verified terminal
+  and 486 bit/s including acquisition. All six revised interleaver
+  settings also passed live room loopback.
+  The estimate for long private sources rose from 309 to 517 bit/s.
+  The corresponding public-mode estimate rose from 331 to 519 bit/s.
+  The three-byte software-channel fixture takes about 70 s, up from about
+  51 s, because each transfer pads to whole coding cycles. Clean wideband
+  Bulk still estimates approximately 14.01 kbit/s.
+- HF Common Generous 10 dB missed acquisition before the compact QAM
+  change. The new receiver recovered 250 authenticated bytes with a
+  three-second gap in the matched Bulk run and passed the matching Short
+  run and a separate Bulk seed. Foreign preamble and nonce splices stayed
+  rejected. Two additional Sub9 Moderate Generous 0 dB seeds still show
+  limits of the narrow carrier. One lost the nonce in a 6.37 dB flat fade
+  and the other reached the terminal with failed LDPC frames. The first
+  seed passed without added noise. Slow flat fading has an outage risk
+  that mean SNR alone cannot express. [Tse and Viswanath](https://web.stanford.edu/~dntse/papers/main.pdf#page=218).
+- A received transient 850 ms before the FSK opening blocked the original
+  receiver. The new receiver recovered the authenticated 250-byte transfer
+  through that transient and a later three-second mute. Eight-observation
+  parallel FSK and the single-pair mode also recovered their short payloads
+  through three-second mutes in separate eight-path trials. In a 120-second
+  modeled capture with a transient every three seconds, the wider opening
+  check took 0.95 seconds of wall processing and retained the same fixed
+  receiver workspace. A baseline HF Worst room miss also recurred and
+  passed on the revised build. Missing ADC samples from the failed room
+  run preclude identifying its trigger.
+
+HF Common Baseline Generous repeated its payload failure after obtaining
+timing lock and observing the terminal. The retained microphone PCM
+reproduced three failed LDPC blocks on identical replay despite all 16 DATA
+timing groups verifying. Eight tone pairs accounted for 628 of 692 neutral
+soft decisions and 314 of 731 wrong signs. The failures clustered in parts
+of the middle audio band. A 70% gain control failed all four blocks.
+Exact-tone spectral projection reduced the first failure to two blocks.
+Changes to timing, lane scaling and an energy likelihood also left
+incomplete decoding. The tested likelihood varies with the assumed
+channel and energy estimates. [Guillén i Fàbregas and Grant](https://www.upf.edu/documents/221459052/223029041/paper_fsk_final.pdf#page=3).
+
+On the same room route and propagation seed, the supported compact
+125-baud 4-QAM waveform recovered exact text with zero failed LDPC blocks.
+For Bulk Generous, the common selector now keeps an eligible compact QAM
+fallback when its declared spread and SNR admit it alongside the FSK bank.
+HF Common Baseline Generous and Generous 20 dB select this geometry. The
+estimated sustained rate for those two settings is 49.1 bit/s, down from
+73.7 bit/s. The Tested and Manual FSK settings keep their existing waveform.
+
+The six longer dense interleavers and the two compact fallback selections
+change eight automatic transmitter identities. Those settings require the
+same updated geometry at both ends.
+The exact PCM reconstruction covers the added geometry across a
+refresh and terminal. Every opening, nonce, timing, DATA observation and fill
+symbol, including frame and terminal markers, uses the existing addressed
+outer keystream. The coding changes leave
+the scheduled acquisition and physical completion logic in use. The dense
+model still has a separate physical timebase limit. Added or removed 1,024
+input samples at a scheduled refresh passed the native Tested fixture.
+The corresponding 3,072-sample jumps exceeded its recovery range.
+
+The final native model delivered exact `fox` with physical completion in
+all 71 enabled cases. Short and Bulk admission agreed on the same 46
+disabled cases. The full FLTK **Live loopback test** sweep visited all 117
+settings in order with Left mono and 100% application gain. Its first pass
+had 62 exact deliveries, nine misses and 46 admission skips. Seven of the
+misses occurred before acquisition. The two HF Common Generous bank cases
+reached their terminal with three failed LDPC frames each. Native replays
+with the recorded seeds and waveform epochs used replacement nonces and
+recovered exact text. These replays omit the measured microphone input
+from the failed attempts. Eight of the nine misses passed individual room
+repeats on the sweep build. The final selector changed the two HF Common
+Generous waveform identities described above. Both passed fresh GUI
+loopbacks on the final build. Baseline Generous took 159.5 s, consistent
+with the missing-terminal fallback, and Generous 20 dB took 114.3 s. The
+remaining 69 enabled configurations have matching sweep and final waveform
+identities. The combined receipts show one exact physical delivery on
+each of the 71 enabled final settings.
+[Native matrix](../local-evidence/bulk-broad-2026-12-04/final-model-matrix/reconciliation.json) ·
+[Live sweep](../local-evidence/bulk-broad-2026-12-04/live-loopback.log) ·
+[Final configuration coverage](../local-evidence/bulk-broad-2026-12-04/qualified-live-matrix.tsv).
+
+Before the compact fallback selection change, the Fast group passed 169 of
+173 checks on its first run. The wire
+WAV empty-text check passed on its isolated repeat. The three ordinary
+4-FSK missing-terminal checks reproduce the prior failures and are outside
+the current acoustic Auto selections. At 48 kHz and an imposed −75 ppm,
+diagnostic repeats still observed fallback about 45.4 s after the missing
+terminal. The 90-second monitor had counted some partial apertures during
+earlier DATA. The foreign-signal fixture established physical lock again
+before the mixed history triggered fallback.
+[Fast group](../local-evidence/bulk-broad-2026-12-04/fast-acceptance.log) ·
+[WAV repeat](../local-evidence/bulk-broad-2026-12-04/fast-files-repeat.log) ·
+[Final selector and GUI checks](../local-evidence/bulk-broad-2026-12-04/final-focused.log) ·
+[Isolated GUI loopback rerun](../local-evidence/bulk-broad-2026-12-04/final-focused-loopback-repeat.log).
+
+The compact receipts are retained in
+[`bulk-broad-2026-12-04`](../local-evidence/bulk-broad-2026-12-04/) and
+[`bulk-fsk-acquisition-2026-12-04`](../local-evidence/bulk-fsk-acquisition-2026-12-04/)
+until a later matched qualification supersedes them. They cover the recorded
+channel realizations and do not estimate a population reliability percentage.
+The single 100% gain [failing microphone capture](../local-evidence/bulk-broad-2026-12-04/case66-microphone.f32le)
+is retained to compare future FSK DATA demappers on the identical room input.
+The final probe reproduces the failure with the Manual setting, whose waveform
+identity matches the prior Baseline Generous FSK capture. The replay uses
+waveform epoch `1796419381` and the `ft8-disturbed` spread.
+[Same-waveform replay](../local-evidence/bulk-broad-2026-12-04/diagnosis/case66-final-manual-replay.json).
+Remove it once qualified receiver evidence resolves that failure mechanism.
+
 ## Fast Acoustic worst spread
 
 This section records the first long-delay waveform. The current waveform

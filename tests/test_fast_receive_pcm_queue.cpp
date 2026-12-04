@@ -1,9 +1,11 @@
 #include "fast/receive_pcm_queue.hpp"
+#include "fast/fsk_parallel.hpp"
 #include "fast/fsk_schedule.hpp"
 #include "fast/playback_buffer.hpp"
 #include "fast/session_state.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -17,14 +19,59 @@ void require(bool condition,const char* message) {
     if(!condition)throw std::runtime_error(message);
 }
 
+void check_playback_profiles() {
+    const auto stages=[](const Profile& profile,const char* message) {
+        validate(profile);
+        require(needs_playback_buffer(profile),message);
+    };
+    auto ofdm=capacity_profile(Channel::acoustic);
+    stages(ofdm,"Ordinary Bulk OFDM skipped PCM staging");
+    ofdm.interleave_depth=16;
+    stages(ofdm,"Deep stationary Bulk OFDM skipped PCM staging");
+    ofdm.constellation=4;
+    ofdm.ofdm_fft_size=8192;
+    ofdm.ofdm_pilot_stride=2;
+    ofdm.ofdm_long_delay=true;
+    ofdm.ofdm_interleaved=true;
+    stages(ofdm,"Dense-tracking Bulk OFDM skipped PCM staging");
+
+    auto compact=capacity_profile(Channel::acoustic_short);
+    compact.channel=Channel::acoustic;
+    compact.short_acoustic_waveform=true;
+    compact.acoustic_ofdm=false;
+    compact.ofdm_training_blocks=16;
+    compact.constellation=4;
+    compact.code_rate=CodeRate::half;
+    compact.ldpc_frame_bits=1944;
+    compact.interleave_depth=4;
+    compact.symbol_rate=31.25;
+    compact.carrier_hz=1800.;
+    stages(compact,"Compact Bulk QAM skipped PCM staging");
+
+    auto tones=capacity_profile(Channel::acoustic);
+    for(const auto& mode:fsk_modes()) {
+        apply_fsk_mode(tones,mode.id);
+        for(const auto rate:{44100U,48000U,192000U}) {
+            tones.sample_rate=rate;
+            stages(tones,"Bulk single-group FSK skipped PCM staging");
+        }
+    }
+    tones.sample_rate=48000;
+    apply_fsk_mode(tones,fsk::parallel::constellation_id);
+    stages(tones,"Bulk 125 Hz single-pair FSK skipped PCM staging");
+    apply_fsk_mode(tones,fsk::parallel::mode_id);
+    stages(tones,"Bulk parallel FSK skipped PCM staging");
+    tones.short_acoustic_waveform=true;
+    tones.fsk_observations=fsk::parallel::diversity_observations;
+    stages(tones,"Bulk diversity FSK skipped PCM staging");
+
+    for(const auto channel:{Channel::acoustic_short,Channel::wire,Channel::fm,Channel::ssb})
+        require(!needs_playback_buffer(capacity_profile(channel)),"Bulk PCM staging changed another channel's playback path");
+}
+
 void check_playback_continuity() {
     using namespace std::chrono_literals;
     struct Produced { std::size_t samples=0,end_sample=0; };
-    auto profile=capacity_profile(Channel::acoustic);
-    require(!needs_playback_buffer(profile),"Playback staging changed the ordinary acoustic geometry");
-    profile.interleave_depth=16;
-    require(needs_playback_buffer(profile),"Deep stationary Bulk waveform skipped PCM staging");
-
     for(const bool starve:{false,true}) {
         std::stop_source stop;
         datapump::execution::Mutex mutex;
@@ -33,8 +80,10 @@ void check_playback_continuity() {
         constexpr std::size_t reserve=2400*8;
         const auto length=starve?reserve:2400*2+17;
         std::size_t generated=0,posted=0,block_end=0;
+        std::atomic<bool> started=false;
         bool blocked=false;
         PlaybackBuffer<Produced> buffer(stop.get_token(),[&](std::span<float> output) {
+            started=true;
             require(datapump::execution::current_context()!=caller,"PCM generated on the playback callback");
             if(starve&&generated==length) {
                 std::unique_lock lock(mutex);
@@ -52,7 +101,7 @@ void check_playback_continuity() {
         } cancel{stop};
 
         std::array<float,1001> output{};
-        require(!buffer.read({}).samples&&generated==0,"Empty pull started the PCM source");
+        require(!buffer.read({}).samples&&!started.load(),"Empty pull started the PCM source");
         while(posted<length) {
             const auto next=buffer.read(output);
             require(next.samples,"Playback staging dropped prepared samples");
@@ -279,6 +328,7 @@ void check_faults_and_stop() {
 
 int main() {
     try {
+        check_playback_profiles();
         check_playback_continuity();
         check_profile_caps();
         check_capture_clock_reanchors();

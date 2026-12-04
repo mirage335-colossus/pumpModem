@@ -114,9 +114,15 @@ an admitted choice, Bulk selects a native waveform when it passes the same
 physical and receiver-budget checks and offers at least the shared waveform's
 steady source rate. Otherwise it uses Short's qualified receiver and coding
 with Bulk's preamble minimum and longer interleaving where needed for fades.
+For inherited dense OFDM, the interleaver calculation spaces independently
+masked DATA observations around the three-second Bulk interruption budget.
+When the shared Bulk fallback admits compact tracked 4-QAM and the parallel
+FSK bank, it keeps the compact carrier within its spread and SNR bounds.
+This limits reliance on many usable tone pairs across the acoustic band.
 Both acoustic profiles offer the same spread menu and reference bandwidth.
 Explicit numerical stationary-delay declarations remain available on the CLI.
-[Bulk acoustic suite and interruption recovery](validation.md#bulk-acoustic-interruption-recovery).
+[Bulk acoustic receiver coverage](validation.md#bulk-acoustic-receiver-coverage) ·
+[Bulk acoustic interruption recovery](validation.md#bulk-acoustic-interruption-recovery).
 
 Both speaker/microphone profiles budget 7 dB of extra ambient noise (`6 + 1` dB)
 and a 19.6 dB signal-to-residual-error ratio (`20.6 − 1` dB). The 20.6 dB

@@ -56,7 +56,7 @@ noise estimation at the receiver.
 The ordinary 2,048–32,768-sample geometries use a pilot comb with effective stride
 `max(2, min(requested_stride, floor(active_bins / 258)))`. Alternate pilots
 fit the common gain and timing or independently verify them. A short marker
-uses 128 held-out tones. The Unique setting uses the configured full bank.
+uses 128 held-out tones.
 The transmitter masks DATA labels after coding. Unused mapper and label
 positions carry fresh addressed fill. Training, timing, refresh and
 termination use the full configured QAM alphabet.
@@ -349,11 +349,12 @@ evidence through the room response and the gap.
 [Finite LDPC burst erasures](https://arxiv.org/abs/0810.1197) ·
 [Burst and random erasures in streaming codes](https://arxiv.org/abs/2405.06621).
 
-The deep stationary waveform has a 400 ms native PCM playback reserve.
-The source task fills fixed blocks before the device needs them. This
-keeps a coding-cycle refill off the playback callback and preserves the
-sample order and waveform throughout the reserve. Playback reports a
-source stall if the reserve runs out.
+Bulk acoustic playback has a 19,200-sample native PCM reserve, equivalent
+to 400 ms at the preset rate of 48 kHz. The same reserve serves OFDM,
+compact single-carrier QAM, and FSK. The source task fills fixed blocks
+before the device needs them. This keeps a coding-cycle refill off the
+playback callback and preserves the sample order and waveform throughout
+the reserve. Playback reports a source stall if the reserve runs out.
 
 The stationary Bulk receiver can update its echo model from a verified
 refresh tile when current DATA decisions are too uncertain to train the
@@ -362,8 +363,9 @@ the update only when the held samples have at least 10% lower prediction
 error. A missed refresh makes no change to the echo model. The update uses
 the current predicted tile position and the existing ciphertext symbols.
 
-At a scheduled refresh or terminal, the deep stationary receiver can
-also correct a shifted sample origin. It fits the current addressed
+At a scheduled refresh or terminal, the stationary 32,768-point Bulk
+receiver can also correct a shifted sample origin at any interleaver
+depth. It fits the current addressed
 tile on bins outside the held verification set, then verifies the
 proposed offset on held bins spanning different pilot-comb residues.
 The search is bounded to the existing receiver aperture. It updates
@@ -378,6 +380,42 @@ single-observation 32-pair FSK and compact single-carrier 4-QAM use four
 interleaved frames. Compact QAM can restore a missed on-calendar marker
 using two adjacent verified pilots. Their forward receivers preserve the
 nonce, clock and original coding positions across the interruption.
+
+The narrow dense OFDM waveforms inherited from Short increase Bulk's
+interleaver depth from two to eight in the current presets. The calculation
+uses the shortest separation of the four DATA observations, rounded down
+to whole tiles. It requires that separation to cover three seconds, one
+tile of boundary overlap and the receiver's echo aperture. At 48 kHz the
+bound is `3 s + 170.67 ms + 85.33 ms = 3.256 s` and the selected separation
+is at least 20 tiles, or 3.413 s. The acoustic
+FFT, carrier allocation and expected-signal margins are the same as in
+Short. Longer cycles reduce refresh and coding overhead per source byte.
+
+Two adjacent addressed timing observations can maintain physical lock
+when each has enough held-out evidence for soft decoding. The receiver
+credits the current tile only. The stronger individual-tile checks still
+govern timing and channel updates and verify a terminal. Timing and channel
+estimation are coupled in OFDM, particularly when sample-origin errors
+induce phase slopes across the subcarriers. The cited timing analysis
+assumes a cyclic prefix. [Mostofi and Cox](https://web.ece.ucsb.edu/~ymostofi/papers/ToWC-05-900_final.pdf).
+
+Compact 125-baud QAM can use independent known preamble words when a
+localized fade damages part of the opening marker. The prior words are
+read at the already fitted timing from the bounded preamble buffer, with
+forward pilot and nonce verification required before exposing acquisition.
+Whole-packet maximum-likelihood synchronization can improve short BPSK
+and OOK acquisition in Gaussian noise. Its estimator needs observations
+through the end of the packet. Fast opens the stream during its preamble
+and then uses its scheduled servo. [Pfletschinger, 2026](https://link.springer.com/article/10.1186/s13638-026-02629-2).
+
+For the 125 Hz FSK family, an energy rise proposes a live opening with
+one second of timing uncertainty on either side. The bounded search fits
+only preamble ordinal zero and still requires the independent addressed
+preamble and nonce checks. The wider aperture can accommodate a transient
+just before a real opening or a delayed energy rise on a fading path.
+The energy gate proposes timing and the addressed symbols verify it, as
+in other two-stage preamble detectors. Fast's aperture follows its own live
+buffer and timing requirements. [Chacko et al.](https://arxiv.org/html/1611.05787).
 
 The interruption fixture removes received signal by muting a bounded span
 before propagation, while source sample time, oscillator, delayed paths

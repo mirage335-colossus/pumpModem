@@ -473,6 +473,7 @@ struct Receiver::Impl {
     std::vector<std::size_t> signature,terminal_candidates,terminal_signature,alignment_signature;
     std::vector<std::size_t> marker_tones,noise_tones;
     bool eof=false,pending=false,locked=false,nonce_pending=true,refresh=false,cycle_has_evidence=false;
+    bool preceding_timing_evidence=false;
     double nonce_timing_evidence=0.;
     double candidate=0,next_window=0,period=1,raw_noise=0,quiet_band_energy=0;
     bool matched_transmit_pulse=false;
@@ -781,11 +782,13 @@ struct Receiver::Impl {
         });
         order.resize(count);return order;
     }
-    bool frame_alignment_enabled() const {
-        return p.channel==Channel::acoustic&&g.n==32768&&p.interleave_depth==16&&!track_channel;
+    bool stationary_bulk_equalizer() const {
+        // Origin repair and impulse refresh both use the persistent channel
+        // estimate. Coding depth only changes the time between refreshes.
+        return p.channel==Channel::acoustic&&g.n==32768&&!track_channel;
     }
     void select_alignment_signature() {
-        if(!frame_alignment_enabled())return;
+        if(!stationary_bulk_equalizer())return;
         const auto pitch=g.track[1]-g.track[0];
         std::vector<std::vector<std::size_t>> residues(pitch);
         for(auto k:g.active)if(const auto residue=(k-g.first)%pitch)
@@ -840,7 +843,7 @@ struct Receiver::Impl {
     }
     std::optional<BlockFit> fit_frame_alignment(const std::vector<C>& observed,WaveformDomain domain,
             std::uint64_t ordinal,const BlockFit& narrow,bool narrow_verified) const {
-        if(!frame_alignment_enabled()||alignment_signature.empty()||stop_token.stop_requested())return {};
+        if(!stationary_bulk_equalizer()||alignment_signature.empty()||stop_token.stop_requested())return {};
         std::vector<unsigned char> excluded(g.n);
         for(auto k:g.verify)excluded[k]=1;
         for(auto k:alignment_signature)excluded[k]=1;
@@ -1151,7 +1154,7 @@ struct Receiver::Impl {
         // Fit only the current, independently verified refresh. A changing
         // response can invalidate the DATA decisions used by track_echo.
         const auto fit_count=3*g.n/4;
-        if(p.channel!=Channel::acoustic||g.n!=32768||track_channel||impulse.empty()||
+        if(!stationary_bulk_equalizer()||impulse.empty()||
            g.memory>=fit_count||stop_token.stop_requested())return;
         constexpr auto boundary_halo=transmit_pulse_radius+16;
         const auto held_past=g.n-boundary_halo;
@@ -1515,7 +1518,7 @@ struct Receiver::Impl {
         // For 256 independent random signs, at most 64 errors has
         // Hoeffding bound exp(-32). Short stationary tiles can contribute
         // that weaker coding evidence once their nonce fixes the schedule.
-        // Clock, echo tracking and physical lock still use the strong gate.
+        // Clock and echo tracking still use the strong gate.
         const bool short_stationary_body=!p.ofdm_long_delay&&uses_short_acoustic_waveform(p)&&
             g.interleaved()&&!nonce_pending&&signature.size()>=signature_tones;
         const bool weak_evidence=!present&&!refresh&&(p.ofdm_long_delay||short_stationary_body)&&
@@ -1558,10 +1561,15 @@ struct Receiver::Impl {
                 return;
             }
         }
-        // An independent held-out signature confirms lock. A different
-        // waveform (or unresolved interference) can still occupy these bins.
+        // A strict signature still confirms this tile on its own. Two
+        // adjacent addressed timing observations can establish presence at
+        // lower SNR. They use different AES addresses and held-out signs.
+        // Only the current tile receives credit, and clock and equalizer
+        // updates still require the strict signature.
+        const bool corroborated=weak_evidence&&preceding_timing_evidence;
+        preceding_timing_evidence=present||weak_evidence;
         const auto past=observed_tick(next_window+g.n*period);
-        if(present) {
+        if(present||corroborated) {
             if(grid_lock)grid_lock->reset();
             if(observe_completion(past,true,false))return;
         } else {

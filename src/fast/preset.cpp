@@ -435,6 +435,16 @@ bool short_moving_ofdm_lacks_room_reserve(const Profile& p,const ChannelAssumpti
 Profile bulk_with_short_waveform(Profile p) {
     p.channel=Channel::acoustic;
     p.short_acoustic_waveform=true;
+    if(p.ofdm_long_delay) {
+        // A gap may touch both tile edges and continue through the echo
+        // aperture. Space the four masked observations beyond that span.
+        const auto burst_span=3ULL*p.sample_rate+p.ofdm_fft_size+p.ofdm_receiver_memory_samples;
+        while(p.interleave_depth<16) {
+            const auto tiles=total_interval_symbols(p,cycle_intervals(p));
+            if((tiles/long_delay_data_observations)*p.ofdm_fft_size>=burst_span)break;
+            ++p.interleave_depth;
+        }
+    }
     // The parallel bank interleaves the intervals across the LDPC frames.
     // A three-second gap can cover two of its short timing groups. The
     // diversity bank already spreads each coded label across observations.
@@ -1267,7 +1277,7 @@ GenerousBudget generous_budget(const Profile& p,double declared_snr_db,unsigned 
 
 static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double declared_snr_db,
                                     unsigned additional_loss_percent,const ChannelAssumptions& assumptions,
-                                    OfdmPolicy policy) {
+                                    OfdmPolicy policy,bool for_bulk=false) {
     if(tested.generous)
         throw Error("Fast Generous must start from the Tested preset");
     const auto& base=tested.profile;
@@ -1416,8 +1426,11 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             search_qam(*single_carrier);
         }
     }
+    // A qualified compact carrier can avoid the spectral loss across the
+    // wide FSK bank. Its usual spread and SNR checks still apply.
+    const bool prefer_compact_qam=for_bulk&&best&&detail::uses_narrow_acoustic_tracking(best->profile);
     if(!best||(base.channel==Channel::acoustic_short&&base.modulation==ModulationFamily::fsk&&
-               allow_multicarrier&&best_rate<tested_rate)) {
+               allow_multicarrier&&best_rate<tested_rate&&!prefer_compact_qam)) {
         // The 125 Hz pair and the parallel bank share a constellation and
         // have separate schedules. Compare their framed source rates.
         if(base.modulation==ModulationFamily::fsk&&(allow_multicarrier||base.fsk_groups==1))
@@ -1479,9 +1492,9 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
     // Corresponding menu entries share acoustic eligibility. For Baseline,
     // compare each profile at its own Tested reference.
     const auto common_snr=baseline?short_reference.expected_snr_db:declared_snr_db;
-    auto shared=resolve_generous_channel_preset(shared_reference,common_snr,additional_loss_percent,assumptions,policy);
+    auto shared=resolve_generous_channel_preset(shared_reference,common_snr,additional_loss_percent,assumptions,policy,true);
     if(common_snr!=declared_snr_db)
-        shared=resolve_generous_channel_preset(shared_reference,declared_snr_db,additional_loss_percent,assumptions,policy);
+        shared=resolve_generous_channel_preset(shared_reference,declared_snr_db,additional_loss_percent,assumptions,policy,true);
     shared.profile=bulk_with_short_waveform(shared.profile);
     if(!base.short_acoustic_waveform) {
         try {

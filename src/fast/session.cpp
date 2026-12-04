@@ -724,8 +724,8 @@ struct Session::Impl {
             simulate(stop,s,transmitter,telemetry,estimate);
             return;
         }
-        // XZ bytes are prepared in bounded RAM before audio opens. The deep
-        // acoustic profile also keeps a short PCM reserve ahead of the device.
+        // XZ bytes are prepared in bounded RAM before audio opens. Bulk acoustic
+        // playback also keeps a short PCM reserve ahead of the device.
         auto silence=end_silence_samples(s.profile);
         struct Produced {
             std::size_t samples=0,intervals=0;

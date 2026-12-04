@@ -981,15 +981,20 @@ void valid_continuation_after_missing_marker() {
 }
 
 enum class BulkRoomCase { boundary_gap, changed_response, spectral_loss_gap };
+enum class BulkOriginProfile { tested, generous_10 };
 
-void bulk_origin_step(int displacement,bool at_terminal,bool wrong_terminal=false) {
+void bulk_origin_step(int displacement,bool at_terminal,bool wrong_terminal=false,
+                      BulkOriginProfile variant=BulkOriginProfile::tested) {
     SimulationSettings effects;
     effects.baseband_ppm=100.;
     effects.seed=1901U+static_cast<unsigned>(std::abs(displacement));
     const auto assumptions=channel_assumptions(effects);
-    const auto p=resolve_snr_preset(Channel::acoustic,25.,assumptions).profile;
-    require(p.ofdm_fft_size==32768&&p.interleave_depth==16&&p.code_rate==CodeRate::half,
-        "Bulk origin-step fixture lost the deep half-rate Auto profile");
+    const auto tested=resolve_snr_preset(Channel::acoustic,25.,assumptions);
+    const auto generous=variant==BulkOriginProfile::generous_10;
+    const auto p=generous?resolve_generous_snr_preset(tested,10.,20,assumptions).profile:tested.profile;
+    require(p.channel==Channel::acoustic&&p.ofdm_fft_size==32768&&
+        p.interleave_depth==(generous?4:16)&&p.code_rate==CodeRate::half&&p.ofdm_interleaved==generous,
+        "Bulk origin-step fixture lost its native stationary Auto geometry");
     effects.noise_dbm_hz=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db-
         25.-10.*std::log10(expected_snr_reference_band(p.channel).bandwidth_hz());
     const auto key=fast_test::key(datapump::Bytes(32,0x37));
@@ -1402,7 +1407,7 @@ void acoustic_worst_weak_tiles() {
         "Useful weak DATA tiles did not recover the exact source");
 }
 
-void acoustic_worst_weak_tile_interval_order() {
+void acoustic_worst_weak_tile_interval_order(bool sustained=false) {
     const auto declaration=channel_assumptions(spread_effects(short_long_echo,82211));
     const auto p=resolved_spread_profile(short_long_echo,declaration);
     const auto intervals=cycle_intervals(p);
@@ -1411,9 +1416,10 @@ void acoustic_worst_weak_tile_interval_order() {
     auto receiving=sending;
     receiving.nonce.reset();
     std::mt19937 random(82211);
+    const auto cycles=sustained?32U:2U;
     std::size_t sent=0;
     Transmitter tx(p,[&](std::span<std::uint8_t> bits) {
-        if(sent==2*intervals)return false;
+        if(sent==cycles*intervals)return false;
         ++sent;
         for(auto& bit:bits)bit=static_cast<std::uint8_t>(random()&1U);
         return true;
@@ -1423,15 +1429,17 @@ void acoustic_worst_weak_tile_interval_order() {
     while(const auto count=tx.read(chunk))
         pcm.insert(pcm.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(count));
 
-    // Erase all first-cycle DATA, the intervening refresh and the terminal.
-    require(sent==2*intervals&&pcm.size()==acoustic_ofdm::transmission_samples(p,sent),
-        "Weak-only ordering fixture did not generate two complete cycles");
+    // Erase the first DATA cycle and its refresh. For the sustained check,
+    // each later refresh is also erased so the DATA timings carry continuity.
+    require(sent==cycles*intervals&&pcm.size()==acoustic_ofdm::transmission_samples(p,sent),
+        "Weak-only fixture did not generate its complete cycles");
     const auto data_start=acoustic_ofdm::preamble_symbols(p)*n;
     const auto terminal_start=pcm.size()-n;
-    const auto second_start=data_start+((terminal_start-data_start)/(2*n)+1)*n;
+    const auto cycle_samples=(terminal_start+n-data_start)/cycles;
+    const auto second_start=data_start+cycle_samples;
     std::fill(pcm.begin()+data_start,pcm.begin()+second_start,0.F);
     pcm.resize(terminal_start+4*n);
-    std::fill(pcm.begin()+terminal_start,pcm.end(),0.F);
+    if(!sustained)std::fill(pcm.begin()+terminal_start,pcm.end(),0.F);
 
     // Disturb two fifths of the held-out marker tones in each remaining
     // tile. The small signs disagree while leaving the fit, noise and DATA
@@ -1443,12 +1451,28 @@ void acoustic_worst_weak_tile_interval_order() {
     const transform::DoublePlan fft(n);
     std::vector<std::complex<double>> spectrum(n);
     for(auto start=second_start;start<terminal_start;start+=n) {
+        if((start-data_start+n)%cycle_samples==0) {
+            std::fill_n(pcm.begin()+start,n,0.F);
+            continue;
+        }
         std::copy_n(pcm.begin()+start,n,spectrum.begin());
         transform::fft(spectrum,false,fft);
         for(auto k=first_verify+4;k<=last_bin;k+=8) {
             if(random()>=2ULL*std::mt19937::max()/5)continue;
             spectrum[k].real(-.3*spectrum[k].real());
             spectrum[n-k]=std::conj(spectrum[k]);
+        }
+        if(sustained) {
+            // Vary the per-tile phase slope enough to suppress adjacent
+            // raw-grid correlation while staying inside the channel fit.
+            const auto shift=(start/n)%2?173:-173;
+            const auto step=std::polar(1.,-2.*std::numbers::pi*shift/n);
+            auto phase=step;
+            for(std::size_t k=1;k<n/2;++k) {
+                spectrum[k]*=phase;
+                spectrum[n-k]=std::conj(spectrum[k]);
+                phase*=step;
+            }
         }
         transform::fft(spectrum,true,fft);
         for(std::size_t i=0;i<n;++i)pcm[start+i]=static_cast<float>(spectrum[i].real());
@@ -1463,11 +1487,19 @@ void acoustic_worst_weak_tile_interval_order() {
         rx.push(std::span(pcm).subspan(i,std::min(chunk.size(),pcm.size()-i)));
     rx.finish();
     const auto report=rx.progress();
-    require(report.acquired&&!report.last_present_signal&&!report.physical_complete&&
-        !rx.physical_completion_input_tick(),"Weak-only DATA incorrectly confirmed physical lock or completion");
-    require(nonzero.size()==2*intervals&&report.erased_intervals==intervals&&
+    const auto completion=rx.physical_completion_input_tick();
+    require(report.acquired,"Weak-only DATA fixture missed training");
+    if(sustained) {
+        require(terminal_start-data_start>90*p.sample_rate&&report.physical_complete&&
+            completion&&*completion>=terminal_start&&*completion<=pcm.size(),
+            "Sustained weak DATA was abandoned before its verified terminal");
+    } else {
+        require(!report.last_present_signal&&!report.physical_complete&&!completion,
+            "Weak-only DATA incorrectly produced strong lock telemetry or completed the transfer");
+    }
+    require(nonzero.size()==cycles*intervals&&report.erased_intervals==intervals&&
         std::ranges::all_of(std::span(nonzero).first(intervals),[](auto count){return count==0;})&&
-        std::ranges::all_of(std::span(nonzero).last(intervals),[](auto count){return count>0;}),
+        std::ranges::all_of(std::span(nonzero).subspan(intervals),[](auto count){return count>0;}),
         "An earlier erased cycle was not reported before the weak-only DATA cycle");
 }
 
@@ -1561,6 +1593,9 @@ int main(int argc,char** argv) {try {
     run("bulk_origin_backward_fraction",[]{bulk_origin_step(-1417,false);});
     run("bulk_terminal_even_alias",[]{bulk_origin_step(2048,true);});
     run("bulk_wrong_terminal_domain",[]{bulk_origin_step(2048,true,true);});
+    run("bulk_generous_origin_forward",[]{bulk_origin_step(3072,false,false,BulkOriginProfile::generous_10);});
+    run("bulk_generous_origin_backward",[]{bulk_origin_step(-1417,false,false,BulkOriginProfile::generous_10);});
+    run("bulk_generous_wrong_terminal",[]{bulk_origin_step(2048,true,true,BulkOriginProfile::generous_10);});
     run("bulk_data_boundary_gap",[]{bulk_room_transfer(BulkRoomCase::boundary_gap);});
     run("bulk_changed_room_response",[]{bulk_room_transfer(BulkRoomCase::changed_response);});
     run("bulk_spectral_loss_gap",[]{bulk_room_transfer(BulkRoomCase::spectral_loss_gap);});
@@ -1595,7 +1630,8 @@ int main(int argc,char** argv) {try {
     run("acoustic_worst_opening_pair_outage",[]{spread_message(short_long_echo,417,63,false,PreambleLoss::opening_pair);});
     run("acoustic_worst_nonce_outage",[]{spread_message(short_long_echo,417,63,false,PreambleLoss::first_three_nonce_tiles);});
     run("acoustic_worst_weak_tiles",acoustic_worst_weak_tiles);
-    run("acoustic_worst_weak_tile_interval_order",acoustic_worst_weak_tile_interval_order);
+    run("acoustic_worst_weak_tile_interval_order",[]{acoustic_worst_weak_tile_interval_order();});
+    run("acoustic_worst_sustained_weak_timing",[]{acoustic_worst_weak_tile_interval_order(true);});
     run("acoustic_worst_missing_terminal",[]{spread_message(short_long_echo,417,63,true);});
     run("declared_spread_missing_terminal",[]{spread_message(slow_moving,417,63,true);});
     run("declared_wider_spread_missing_terminal",[]{spread_message(short_wider_moving,417,63,true);});

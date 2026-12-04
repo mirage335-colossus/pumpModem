@@ -308,8 +308,9 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     }
     if(p.ofdm_long_delay) {
         const auto training_samples=static_cast<std::size_t>(minimum_preamble_seconds(p))*p.sample_rate;
+        const auto data_tones=acoustic_ofdm::matches_narrow_long_delay_band(p)?448U:747U;
         require(nonce_start==std::max<std::size_t>(p.ofdm_training_blocks,(training_samples+n-1)/n)&&
-            data_bins.size()==747&&nonce_bits.size()==detail::extended_waveform_nonce_bits,
+            data_bins.size()==data_tones&&nonce_bits.size()==detail::extended_waveform_nonce_bits,
             "Long-delay geometry lost its six-tile extended nonce or even-bin tracking lattice");
     }
     const auto wire_labels=(cycle_bits+width-1)/width;
@@ -582,11 +583,17 @@ void ofdm_mapping(bool receive) {
     require(!uses_short_acoustic_waveform(bulk)&&bulk.acoustic_ofdm&&bulk.ofdm_fft_size==32768,
         "Fixture must exercise native full-band Bulk OFDM");
     (void)verify_ofdm(bulk,coded_interval(bulk),private_waveform,2*cycle_intervals(bulk));
-    const auto bulk_long_delay=resolve_snr_preset(Channel::acoustic,25.,spread).profile;
+    const auto bulk_spread=resolve_snr_preset(Channel::acoustic,25.,spread);
+    const auto& bulk_long_delay=bulk_spread.profile;
     require(!uses_short_acoustic_waveform(bulk_long_delay)&&bulk_long_delay.ofdm_long_delay&&
         bulk_long_delay.ofdm_fft_size==8192,"Fixture must exercise native long-delay Bulk OFDM");
     (void)verify_ofdm(bulk_long_delay,coded_interval(bulk_long_delay),private_waveform,
         2*cycle_intervals(bulk_long_delay));
+    const auto narrow_bulk=resolve_generous_snr_preset(bulk_spread,10.,20,spread).profile;
+    require(uses_short_acoustic_waveform(narrow_bulk)&&narrow_bulk.ofdm_long_delay&&
+        narrow_bulk.interleave_depth>2,"Fixture must exercise the longer narrow Bulk interleaver");
+    (void)verify_ofdm(narrow_bulk,coded_interval(narrow_bulk),private_waveform,
+        2*cycle_intervals(narrow_bulk));
 
     Transmitter empty(p,[](std::span<std::uint8_t>){return false;},{},first);
     std::array<float,1> no_source{};

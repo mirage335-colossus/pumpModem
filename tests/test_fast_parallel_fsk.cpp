@@ -750,7 +750,27 @@ void bulk_bank_timing_gap() {
     require(gap_first + gap_length < burst.pcm.size() - schedule.marker_size() * bank::cell_samples,
         "Bulk parallel FSK fixture lost the DATA after its three-second timing gap");
     std::ranges::fill(std::span(burst.pcm).subspan(gap_first, gap_length), std::complex<float>{});
-    const auto capture = simulate(profile, effects, burst, false);
+    auto capture = simulate(profile, effects, burst, false);
+    check_receive(profile, assumptions, key, burst.intervals, capture, Case::bulk_timing_gap, source);
+
+    // With ambient noise already measured, a short broadband transient can
+    // trigger the energy gate well before the real addressed opening.
+    const auto noise = std::span(capture.pcm).first(bank::leading_samples);
+    const auto ambient_rms = std::sqrt(std::inner_product(noise.begin(), noise.end(), noise.begin(), 0.) / noise.size());
+    constexpr auto extra_preroll = bank::audio_rate;
+    constexpr auto transient_lead = 850 * bank::audio_rate / 1000;
+    constexpr auto transient_samples = 45 * bank::audio_rate / 1000;
+    constexpr auto transient_first = extra_preroll + preroll_samples + bank::leading_samples - transient_lead;
+    capture.pcm.insert(capture.pcm.begin(), extra_preroll, 0.F);
+    capture.quiet_start += extra_preroll;
+    std::mt19937 ambient_random(29);
+    std::normal_distribution<float> ambient(0.F, ambient_rms);
+    std::ranges::generate(std::span(capture.pcm).first(extra_preroll), [&] {return ambient(ambient_random);});
+    std::normal_distribution<float> impulse(0.F, 4. * ambient_rms);
+    for (std::size_t i = 0; i < transient_samples; ++i) {
+        const auto envelope = .5 - .5 * std::cos(2. * std::numbers::pi * i / transient_samples);
+        capture.pcm[transient_first+i] += static_cast<float>(envelope * impulse(ambient_random));
+    }
     check_receive(profile, assumptions, key, burst.intervals, capture, Case::bulk_timing_gap, source);
 }
 

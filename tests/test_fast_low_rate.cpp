@@ -9,6 +9,7 @@
 #include <random>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 using namespace datapump::fast;
 namespace {
@@ -137,6 +138,86 @@ void bulk_compact_marker_gap() {
         <<" received_intervals="<<received<<" terminal="<<*terminal<<'\n';
 }
 
+enum class OpeningEvidence { matching, foreign_preamble, foreign_nonce };
+
+void compact_opening_word_loss(OpeningEvidence evidence) {
+    ChannelAssumptions assumptions;
+    assumptions.doppler_hz=1.;
+    assumptions.delay_ms=2.;
+    const auto tested=resolve_snr_preset(Channel::acoustic,25.,assumptions);
+    const auto p=resolve_generous_snr_preset(tested,10.,20,assumptions).profile;
+    require(p.channel==Channel::acoustic&&uses_short_acoustic_waveform(p)&&!p.acoustic_ofdm&&
+        p.modulation==ModulationFamily::qam&&p.constellation==4&&p.symbol_rate==125.&&p.pilot_spacing_symbols==16,
+        "Acoustic opening fixture needs the tracked 125-baud receiver");
+
+    std::array<std::uint8_t,physical_interval_bits> sent;
+    std::mt19937 random(27413);
+    for(auto& bit:sent)bit=static_cast<std::uint8_t>(random()&1);
+    bool sent_data=false;
+    Transmitter tx(p,[&](std::span<std::uint8_t> out) {
+        if(std::exchange(sent_data,true))return false;
+        std::ranges::copy(sent,out.begin());
+        return true;
+    },{},waveform);
+    std::size_t delivered=0;
+    Receiver rx(p,[&](std::span<const float> soft) {
+        ++delivered;
+        require(soft.size()==sent.size(),"Opening recovery changed the fixed interval width");
+        for(std::size_t k=0;k<soft.size();++k)
+            require(soft[k]!=0.F&&(soft[k]>0.F)==bool(sent[k]),"Opening recovery changed a DATA symbol");
+    },{},{},{},ReceiverInputModel::unknown,WaveformSettings{std::nullopt,61802});
+
+    const auto marker=static_cast<std::size_t>(
+        std::ceil(minimum_preamble_seconds(p)*p.symbol_rate/sync_symbols))*sync_symbols;
+    const auto samples_per_symbol=static_cast<std::size_t>(p.sample_rate/p.symbol_rate);
+    const auto centered=(marker+pulse_tail_symbols(p)/2)*samples_per_symbol-samples_per_symbol/2;
+    // One fitting word and one held word remain. The independent preamble
+    // enables the tentative opening, then the addressed nonce must verify.
+    const auto erase_first=centered+capacity_pilot_symbols*samples_per_symbol;
+    const auto erase_past=centered+3*capacity_pilot_symbols*samples_per_symbol;
+    const auto preamble_first=centered-4*capacity_pilot_symbols*samples_per_symbol;
+    const auto nonce_first=centered+sync_symbols*samples_per_symbol;
+    const auto nonce_past=centered+(preamble_symbols(p)-marker)*samples_per_symbol;
+    const auto foreign_range=evidence==OpeningEvidence::foreign_preamble?
+        std::pair{preamble_first,centered}:std::pair{nonce_first,nonce_past};
+    auto foreign_waveform=waveform;
+    foreign_waveform.epoch=61803;
+    Transmitter foreign(p,[](std::span<std::uint8_t>){return false;},{},foreign_waveform);
+    std::array<float,4093> foreign_pcm{};
+    std::array<float,4093> block{};
+    rx.push(std::span(block).first(137));
+    std::size_t at=0;
+    while(!tx.finished()) {
+        const auto count=tx.read(block);
+        if(evidence!=OpeningEvidence::matching&&at<foreign_range.second) {
+            const auto available=foreign.read(foreign_pcm);
+            const auto first=std::max(at,foreign_range.first),past=std::min(at+count,foreign_range.second);
+            if(first<past) {
+                require(past-at<=available,"Foreign opening fixture ran out of PCM");
+                std::ranges::copy(std::span(foreign_pcm).subspan(first-at,past-first),block.begin()+(first-at));
+            }
+        }
+        const auto first=std::max(at,erase_first),past=std::min(at+count,erase_past);
+        if(first<past)std::ranges::fill(std::span(block).subspan(first-at,past-first),0.F);
+        rx.push(std::span(block).first(count));
+        at+=count;
+    }
+    rx.push(std::vector<float>(p.sample_rate));
+    if(evidence==OpeningEvidence::matching) {
+        require(delivered==1&&rx.physical_completion_input_tick(),
+            "The receiver failed to verify the nonce and terminal after losing two opening words");
+    } else {
+        require(!delivered&&!rx.progress().acquired&&!rx.physical_completion_input_tick(),
+            "The acoustic receiver accepted foreign preamble or nonce evidence");
+    }
+}
+
+void check_compact_opening_word_loss() {
+    compact_opening_word_loss(OpeningEvidence::matching);
+    compact_opening_word_loss(OpeningEvidence::foreign_preamble);
+    compact_opening_word_loss(OpeningEvidence::foreign_nonce);
+}
+
 void minimum_baud_bounds() {
     auto p=capacity_profile(Channel::ssb);
     p.ldpc_frame_bits=64800;
@@ -166,6 +247,10 @@ int main(int argc,char** argv) {try {
         bulk_compact_marker_gap();
         return 0;
     }
+    if(argc==2&&std::string_view(argv[1])=="--compact-opening-word-loss") {
+        check_compact_opening_word_loss();
+        return 0;
+    }
     require(argc==1,"Unknown low-rate Fast fixture");
     minimum_baud_bounds();
     Profile p;
@@ -183,5 +268,6 @@ int main(int argc,char** argv) {try {
     p.marker_spacing_intervals=1;
     sampled(p,10);
     bulk_compact_marker_gap();
+    check_compact_opening_word_loss();
     std::cout<<"Fast low-rate sampled tests passed\n";
 }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}}

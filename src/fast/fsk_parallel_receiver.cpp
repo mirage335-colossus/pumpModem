@@ -28,8 +28,7 @@ constexpr unsigned first_bin = center_bin(0) - bins_per_side;
 constexpr unsigned minimum_reference_windows = 4, reference_windows = 8;
 constexpr auto coarse_step = audio_rate * 4 / 1000;
 constexpr auto fine_step = audio_rate / 1000;
-constexpr auto early_span = audio_rate / 2;
-constexpr auto mild_early_span = audio_rate;
+constexpr auto onset_search_radius = audio_rate;
 constexpr auto clock_fit_radius = audio_rate * 32 / 1000;
 constexpr auto cadence_fit_radius = audio_rate * 18 / 1000;
 constexpr auto quiet_stride = observation_samples / 2;
@@ -106,7 +105,8 @@ static_assert(std::ranges::none_of(fit_cells, [](unsigned relative) {
 static_assert(nonce_phase_first > held_cells.back());
 static_assert(nonce_phase_first+2*nonce_phase_fold_cells == nonce_reference_cells.front());
 static_assert(nonce_reference_cells.front() < late_timing_cell+fit_cells.front());
-static_assert(mild_early_span+(fit_cells.back()+1)*cell_samples < pcm_limit);
+static_assert(2*onset_search_radius+(fit_cells.back()+1)*cell_samples < pcm_limit);
+static_assert(2*onset_search_radius+(single_opening_cells+1)*cell_samples < single_pcm_limit);
 static_assert((first_data_cell-nonce_phase_first+1)*cell_samples+2*wide_late_lookback < pcm_limit);
 static_assert(cadence_cells*cell_samples+2*(cadence_fit_radius+wide_nonce_edges)+observation_samples<pcm_limit);
 static_assert((training_cells+diverse_nonce_cells-diverse_nonce_phase_first+1)*cell_samples+
@@ -695,7 +695,7 @@ struct Receiver::Impl {
 
     bool idle() {
         if(!available(idle_scan, observation_samples)) {
-            discard(subtract(idle_scan,schedule.diverse()?audio_rate:4*observation_samples));
+            discard(subtract(idle_scan,onset_search_radius));
             return false;
         }
         const auto spectrum = powers(idle_scan);
@@ -704,20 +704,16 @@ struct Receiver::Impl {
         // moves the timing calendar without the addressed label checks.
         if(noise.ready() && power > (schedule.diverse()?1.5:4.) * std::max(noise.band_power, 1.e-12)) {
             noise.freeze();
-            opening_first = std::max(pcm_first, subtract(idle_scan,schedule.diverse()?audio_rate:4*observation_samples));
-            // A transient can lead real acoustic playback by more than
-            // half a second. Keep the mild-spread initial search bounded
-            // to one second and still require the independent opening fit.
-            // A diffuse fade may postpone onset, while a transient may lead
-            // playback. Retain one second on either side of this live onset;
-            // the diverse phase search is at most two seconds, at ordinal 0.
-            opening_last = schedule.diverse()?idle_scan+audio_rate:
-                opening_first + (mild_spread||schedule.single ? mild_early_span : early_span);
+            // A transient may precede the addressed opening, and a diffuse
+            // fade may delay the energy rise. Search one second to either
+            // side of the live onset at preamble ordinal zero.
+            opening_first = std::max(pcm_first, subtract(idle_scan,onset_search_radius));
+            opening_last = idle_scan + onset_search_radius;
             phase = State::opening;
         } else {
             noise.observe(spectrum);
             idle_scan += observation_samples;
-            discard(subtract(idle_scan,schedule.diverse()?audio_rate:4*observation_samples));
+            discard(subtract(idle_scan,onset_search_radius));
         }
         return true;
     }
@@ -836,8 +832,8 @@ struct Receiver::Impl {
             });
             // Original opening + held tails are 2^-(79.894+68.830).
             // Diverse opening + 22 held cells give 2^-(38.533+114.426).
-            // The extra evidence pays the at-most-fourfold phase-window
-            // expansion as well as preserving the old joint address bound.
+            // Widening the narrow opening aperture to two seconds adds
+            // at most a factor of four in tested phase offsets.
             // Its aggregate check already bounds false addresses; a separate
             // good-cell minimum would reject valid frequency/time diversity.
             if(!primary&&!additional)retry();

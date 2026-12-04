@@ -1638,6 +1638,23 @@ struct Receiver::Impl {
             return NoncePilotEvidence{ProvisionalOpening::both_prefix_words};
         if(quality>.92&&held_support==2)
             return NoncePilotEvidence{ProvisionalOpening::single_prefix_with_holdouts};
+        // One faded marker word can hide the opening even at a good mean
+        // SNR. Verify the same timing against disjoint keyed preamble words.
+        // These samples do not fit timing or advance the calendar.
+        constexpr std::size_t preamble_words=4;
+        constexpr unsigned required_words=2;
+        if(!held_support||schedule.training_count<preamble_words*capacity_pilot_symbols||
+           coherent_stop.stop_requested())return {};
+        unsigned verified=0;
+        for(std::size_t word=1;word<=preamble_words;++word) {
+            const auto symbols=word*capacity_pilot_symbols;
+            const auto first=end-(sync_symbols+symbols-1)*clock_period;
+            const auto start=schedule.training_count-symbols;
+            const auto fit=local_channel(first,[&](auto k){return training_word[start+k];});
+            if(fit.usable()&&fit.quality>.75)++verified;
+            if(verified==required_words)
+                return NoncePilotEvidence{ProvisionalOpening::single_prefix_with_holdouts};
+        }
         return {};
     }
     void accept_local_marker(double end,bool initial) {

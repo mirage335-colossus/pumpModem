@@ -433,7 +433,7 @@ void check_acoustic_generous_coverage() {
     constexpr std::array numbered{
         std::pair{20.,0U},std::pair{10.,20U},std::pair{0.,40U},std::pair{-10.,40U},
         std::pair{-20.,40U},std::pair{-30.,40U}};
-    std::size_t admitted=0,compared=0;
+    std::size_t admitted=0,compared=0,extended_dense=0;
     const auto check_spread=[&](tuning::SpreadPreset spread) {
         ChannelAssumptions assumptions;
         assumptions.delay_ms=spread.delay_ms;
@@ -461,8 +461,29 @@ void check_acoustic_generous_coverage() {
                 "Bulk Generous changed its channel or declared margin");
             validate_fast_expected_snr(bulk_result->profile,bulk_result->expected_snr_db,assumptions);
             validate_receiver_assumptions(bulk_result->profile,assumptions);
+            const auto& p=bulk_result->profile;
+            if(spread.id=="ft8-disturbed"&&(baseline||bulk_snr==20.||bulk_snr==10.)) {
+                require(p.modulation==ModulationFamily::qam&&!p.acoustic_ofdm&&p.constellation==4&&
+                    p.symbol_rate==125.&&p.interleave_depth==4,
+                    "Bulk mild-spread Generous lost the qualified compact QAM fallback");
+            }
+            if(p.ofdm_long_delay&&uses_short_acoustic_waveform(p)) {
+                const auto spacing=[](const Profile& profile) {
+                    const auto tiles=total_interval_symbols(profile,cycle_intervals(profile));
+                    return (tiles/long_delay_data_observations)*profile.ofdm_fft_size;
+                };
+                const auto burst_span=3ULL*p.sample_rate+p.ofdm_fft_size+p.ofdm_receiver_memory_samples;
+                require(p.interleave_depth>short_result->profile.interleave_depth&&spacing(p)>=burst_span,
+                    "Bulk dense observations overlap the same three-second interruption");
+                auto shallower=p;
+                --shallower.interleave_depth;
+                require(spacing(shallower)<burst_span,"Bulk dense interleave depth exceeds the required reserve");
+                require(estimate_transmission(p,false,50000000).source_bps>=
+                    estimate_transmission(short_result->profile,false,50000000).source_bps,
+                    "Bulk dense interleaving lowered the sustained payload rate");
+                ++extended_dense;
+            }
             if(spread.id=="none"&&bulk_snr==10.) {
-                const auto& p=bulk_result->profile;
                 require(!uses_short_acoustic_waveform(p)&&p.ldpc_frame_bits==64800&&p.ofdm_interleaved&&
                     estimate_transmission(p,false,50000000).source_bps>
                         2.*estimate_transmission(short_result->profile,false,50000000).source_bps,
@@ -476,6 +497,7 @@ void check_acoustic_generous_coverage() {
     check_spread(tuning::fast_acoustic_worst_spread);
     check_spread(tuning::fast_hf_common_spread);
     require(compared==91&&admitted>=45,"Common acoustic Generous coverage regressed below the live-qualified matrix");
+    require(extended_dense>=6,"Bulk dense burst coverage regressed below the current set");
 }
 }
 int main() {try {
