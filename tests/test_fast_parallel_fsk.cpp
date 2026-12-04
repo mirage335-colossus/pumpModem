@@ -774,6 +774,14 @@ void scenarios() {
     check_receive(profile, moderate, key, transient_burst.intervals, nonce_capture, Case::early_eof);
     check_receive(profile, moderate, std::optional<Crypto>(fast_test::sequence_key(19)),
         transient_burst.intervals, nonce_capture, Case::wrong_key);
+
+    // Fully losing one of the six initial held observations gives 24
+    // erasures by itself. Use the extra forward opening observations to
+    // qualify this capture before its independently impaired nonce.
+    const auto erased_held = bank::held_cells.front();
+    std::ranges::fill(std::span(nonce_capture.pcm).subspan(nonce_sample(erased_held),
+        nonce_sample(erased_held+1)-nonce_sample(erased_held)),0.F);
+    check_receive(profile, moderate, key, transient_burst.intervals, nonce_capture, Case::complete);
 }
 
 } // namespace

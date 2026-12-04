@@ -1,6 +1,7 @@
 #include "fast_test_key.hpp"
 #include "fast_ofdm_test_pulse.hpp"
 #include "datapump/fast/codec.hpp"
+#include "datapump/fast/compression.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/simulation.hpp"
@@ -17,6 +18,7 @@
 #include <iostream>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <span>
 #include <stdexcept>
@@ -695,9 +697,15 @@ void stationary_room_file() {
         "prefix-free OFDM did not recover the authenticated file with 40 ms stationary spread");
 }
 
+struct ShortRoomCycleFade {
+    unsigned seed;
+    std::size_t cycle;
+    double gain;
+};
+
 bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool interleaved=true,
                              bool one_data_tile_fade=false,bool require_exact=true,
-                             bool over_budget_data_loss=false) {
+                             bool over_budget_data_loss=false, std::optional<ShortRoomCycleFade> fade={}) {
     // None declares no injected spread, while a real acoustic room still
     // adds echoes and speaker/microphone response. Model those effects on PCM.
     constexpr double expected_snr=22.;
@@ -708,16 +716,19 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
     require(p.ofdm_high_hz==18000.&&p.ofdm_low_hz==500.,
         "Short room check lost its nominal 500–18,000 Hz passband");
     const datapump::Bytes original{'f','o','x'};
-    const auto key=fast_test::key(datapump::Bytes(32,0x42));
+    const auto key=fade?std::optional<datapump::Crypto>{}:std::optional{fast_test::key(datapump::Bytes(32,0x42))};
+    const auto encoding=fade?SourceEncoding::xz:SourceEncoding::raw;
+    auto source=fade?prepare_xz_source(byte_source(original)).encoded:original;
     const WaveformSettings waveform{key,193375,{},detail::WireNonce{36,21,9,45}};
-    std::mt19937 random(947315);
-    auto encoder=testing::deterministic_encoder(p,key,byte_source(original),947315);
+    const auto seed=fade?fade->seed:947315U;
+    std::mt19937 random(seed);
+    auto encoder=testing::deterministic_encoder(p,key,byte_source(std::move(source)),seed,encoding);
     Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);},{},waveform);
     std::array<float,4096> chunk{};
     std::vector<float> pcm;
     while(const auto count=tx.read(chunk))pcm.insert(pcm.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(count));
 
-    if(one_data_tile_fade||over_budget_data_loss) {
+    if(one_data_tile_fade||over_budget_data_loss||fade) {
         const auto n=p.ofdm_fft_size;
         const auto preamble=preamble_symbols(p);
         const auto cycle_tiles=acoustic_ofdm::transmission_samples(p,cycle_intervals(p))/n-preamble;
@@ -726,6 +737,17 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
         if(one_data_tile_fade) {
             const auto last_data=preamble+cycle_tiles-2;
             std::fill_n(pcm.begin()+static_cast<std::ptrdiff_t>(last_data*n),n,0.F);
+        } else if(fade) {
+            // Soften one fixed cycle without disturbing its timing refresh
+            // tile or terminal. A short taper avoids an injected edge pulse.
+            const auto start=(preamble+cycle_tiles*fade->cycle)*n;
+            const auto past=start+(cycle_tiles-1)*n;
+            const auto taper=n/32;
+            require(past<=pcm.size(),"Short fade fixture exceeds the available DATA tiles");
+            for(auto i=start;i<past;++i) {
+                const auto weight=std::clamp(static_cast<double>(std::min(i-start,past-i))/taper,0.,1.);
+                pcm[i]*=std::lerp(1.,fade->gain,weight);
+            }
         } else {
             for(auto tile=preamble;tile+cycle_tiles<=pcm.size()/n;tile+=cycle_tiles)
                 std::fill_n(pcm.begin()+static_cast<std::ptrdiff_t>(tile*n),(cycle_tiles-1)*n,0.F);
@@ -735,6 +757,7 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
     // A symmetric windowed FIR models a stationary band rejection. The
     // selected response applies to opening, DATA and termination alike.
     const int filter_radius=loss_high_hz>loss_low_hz?192:48;
+    const auto rejection_gain=fade?.1:.03;
     std::vector<double> response(2*filter_radius+1);
     for(int lag=-filter_radius;lag<=filter_radius;++lag) {
         const auto argument=std::numbers::pi*lag;
@@ -748,7 +771,7 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
             const auto lowpass=lag?std::sin(low*argument)/argument:low;
             bandpass=(highpass-lowpass)*window;
         }
-        response[lag+filter_radius]=(lag==0?1.:0.)-.97*bandpass;
+        response[lag+filter_radius]=(lag==0?1.:0.)-(1.-rejection_gain)*bandpass;
     }
     if(loss_high_hz>loss_low_hz) {
         double maximum=0.;
@@ -762,8 +785,8 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
             maximum=std::max(maximum,std::abs(gain));
             ++core_bins;
         }
-        require(core_bins&&maximum<.04,
-            "Modeled room band rejection did not attenuate every core bin by at least 27.9 dB");
+        require(core_bins&&maximum<rejection_gain+.01,
+            "Modeled room band rejection did not meet its specified core attenuation");
     }
     std::vector<double> filtered(pcm.size()+response.size()-1);
     for(std::size_t i=0;i<pcm.size();++i)
@@ -789,7 +812,7 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
     const auto bandwidth=expected_snr_reference_band(p.channel).bandwidth_hz();
     const auto sigma=std::sqrt(power*p.sample_rate/(2*bandwidth*std::pow(10.,expected_snr/10)));
     std::normal_distribution<double> noise(0.,sigma);
-    StreamDecoder decoder(p,key);
+    StreamDecoder decoder(p,key,1U<<20,encoding);
     Receiver rx(p,[&](std::span<const float> bits,bool)->std::optional<ValidatedCapacityCycle>{
         decoder.push_interval(bits);
         return {};
@@ -807,9 +830,12 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
     const bool acquired=rx.progress().acquired;
     const bool terminal=rx.progress().physical_complete&&completion&&
         *completion>=terminal_start&&*completion<=room.size();
+    require(!decoder.result(),"Stationary acoustic source was published before physical completion confirmation");
     decoder.finish(terminal);
     const auto result=decoder.result();
-    const bool exact=result&&decoder.snapshot().authenticated&&std::ranges::equal(original,result->bytes());
+    const bool exact=result&&decoder.snapshot().authenticated==key.has_value()&&
+        std::ranges::equal(original,result->bytes());
+    if(fade)require(acquired&&terminal,"Short cycle fade must retain acquisition and the verified terminal");
     if(over_budget_data_loss) {
         require(acquired,"Over-budget DATA erasure control lost acquisition despite intact opening");
         require(terminal,"Over-budget DATA erasure control did not verify the intact terminal");
@@ -818,11 +844,20 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
     if(require_exact) {
         require(acquired,"Short Auto did not acquire through the selected room response");
         require(terminal,"Short Auto did not verify the terminal promptly through the selected room response");
-        require(exact,"Short Auto did not recover exact authenticated text through the selected room spectral loss");
-    } else std::cout<<(over_budget_data_loss?"over_budget_data_loss_arm":"single_tile_fade_arm")
+        require(exact,"Short Auto did not recover exact text through the selected room spectral loss");
+    } else std::cout<<(fade?"short_cycle_fade_arm":over_budget_data_loss?"over_budget_data_loss_arm":"single_tile_fade_arm")
         <<" interleaved="<<interleaved<<" acquired="<<acquired<<" terminal="<<terminal
         <<" exact="<<exact<<'\n';
     return exact;
+}
+
+void short_weak_cycle_tiles() {
+    const auto exact=[](ShortRoomCycleFade fade) {
+        return colored_short_room_text(4000.,18000.,true,false,false,false,fade);
+    };
+    require(exact({947316,1,.44}),"Short weak source cycle did not recover after verified terminal");
+    require(exact({947317,0,.39}),"Short weak bootstrap holdout did not recover the exact source");
+    require(!exact({947316,1,.34}),"Short severe cycle fade produced an unverified source");
 }
 
 void short_interleaver_coordinates() {
@@ -1333,6 +1368,7 @@ int main(int argc,char** argv) {try {
         const auto exact=colored_short_room_text(0.,0.,true,false,false,true);
         require(!exact,"Short OFDM published a source after every DATA tile was erased");
     });
+    run("short_weak_cycle_tiles",short_weak_cycle_tiles);
     run("short_interleaver_coordinates",short_interleaver_coordinates);
     run("declared_stationary_short",[]{spread_message(short_stationary,417,63);});
     run("declared_stationary_bulk",[]{spread_message(bulk_stationary,82763,8192);});

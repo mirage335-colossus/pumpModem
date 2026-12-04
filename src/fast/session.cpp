@@ -230,6 +230,15 @@ struct Session::Impl {
         if(auto diagnostics=capture_display.publish())
             update([&](auto& out){out.diagnostics=std::move(diagnostics);});
     }
+    static void record_decode_metrics(Snapshot& out,const DecodeSnapshot& coding) {
+        out.intervals=coding.intervals;out.authenticated_groups=coding.authenticated_groups;
+        out.checksum_groups=coding.checksum_groups;
+        out.corrected_bytes=coding.corrected_bytes;out.erased_bytes=coding.erased_bytes;
+        out.ldpc_frames=coding.ldpc_frames;out.ldpc_failed_frames=coding.ldpc_failed_frames;
+        out.ldpc_iterations=coding.ldpc_iterations;out.ldpc_changed_bits=coding.ldpc_changed_bits;
+        out.decoding_stopped=coding.decoding_stopped;out.coding_cycles=coding.coding_cycles;
+        out.failed_cycles=coding.failed_cycles;out.verified_bytes=coding.verified_bytes;
+    }
     void observe_receive(const Settings& s,std::span<const float> samples, const Receiver& receiver,
                          const StreamDecoder& decoder, Telemetry& telemetry,
                          const SimulationReport* simulation = nullptr, std::uint64_t estimated_samples = 0,
@@ -243,16 +252,11 @@ struct Session::Impl {
         }
         update([&](auto& out) {
             if(diagnostics)out.diagnostics=diagnostics;
-            out.intervals=coding.intervals;out.authenticated_groups=coding.authenticated_groups;
-            out.checksum_groups=coding.checksum_groups;
-            out.corrected_bytes=coding.corrected_bytes;out.erased_bytes=coding.erased_bytes;
-            out.ldpc_frames=coding.ldpc_frames;out.ldpc_failed_frames=coding.ldpc_failed_frames;
-            out.ldpc_iterations=coding.ldpc_iterations;out.ldpc_changed_bits=coding.ldpc_changed_bits;
+            out.receiver_acquired=out.receiver_acquired||dsp.acquired;
             if(!out.decoding_stopped&&coding.decoding_stopped&&coding.coding_cycles==1)
                 if(const auto* fsk=detail::ReceiverDiagnostics::fsk(receiver))
                     out.timing_diagnostic=first_cycle_timing_diagnostic(*fsk,s,capture_display!=nullptr);
-            out.decoding_stopped=coding.decoding_stopped;out.coding_cycles=coding.coding_cycles;
-            out.failed_cycles=coding.failed_cycles;out.verified_bytes=coding.verified_bytes;
+            record_decode_metrics(out,coding);
             out.evm=dsp.evm;out.carrier_error_hz=dsp.carrier_error_hz;out.clock_error_ppm=dsp.clock_error_ppm;
             auto status=coding.decoding_stopped?"File decoding stopped: "+coding.status:
                 coding.failed_cycles?"Receiving fast stream with missing data; continuing decoding":
@@ -279,9 +283,7 @@ struct Session::Impl {
             out.receiver_backend=receiver.backend_name();
             out.physical_completion_input_tick=end?receiver.physical_completion_input_tick():std::nullopt;
             out.encrypted=result.encrypted;out.authenticated=result.authenticated;
-            out.authenticated_groups=result.authenticated_groups;out.checksum_groups=result.checksum_groups;
-            out.decoding_stopped=result.decoding_stopped;out.coding_cycles=result.coding_cycles;
-            out.failed_cycles=result.failed_cycles;out.verified_bytes=result.verified_bytes;
+            record_decode_metrics(out,result);
             out.file=decoder.result();out.status=result.status;
             if(result.decoding_stopped&&!out.timing_diagnostic.empty())
                 out.status+=". "+out.timing_diagnostic;
@@ -439,6 +441,10 @@ struct Session::Impl {
         SimulationChannel channel(s.profile,*s.simulation,[&](std::span<std::complex<float>> output) {
             return stop.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
         },ChannelPurpose::receiver_simulation,data_end);
+        update([&](auto& out) {
+            out.waveform_epoch=transmitter.waveform_epoch();
+            out.simulation=channel.report();
+        });
         std::array<float,1024> block{};
         bool early_completion=false;
         bool reserved_observation=false;
@@ -558,6 +564,8 @@ struct Session::Impl {
         update([&](auto& out) {
             out.estimated_seconds=estimate.seconds;
             out.loopback_stage="Opening audio input";
+            out.waveform_epoch=epoch;
+            out.simulation=published;
         });
         detail::CableOptions options{s.profile,s.device,s.device,audio::output_channels(s.mono,s.channel_mode),
             s.transmit_gain,detail::cable_upper_hz(s.profile,published),s.exclusive,audio_limit,deadline};
@@ -660,6 +668,7 @@ struct Session::Impl {
             const bool physical=end&&publish&&!timed_out;
             const bool complete=passed&&physical;
             out.simulation=channel.report();
+            record_decode_metrics(out,decoded);
             out.capture_queue_capacity_samples=transport.capacity_samples;
             out.capture_queue_workspace_bytes=transport.workspace_bytes;
             out.peak_capture_backlog_samples=transport.peak_samples;

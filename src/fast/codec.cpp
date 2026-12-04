@@ -803,10 +803,14 @@ struct StreamDecoder::Impl {
         SecretBytes storage;
         auto& systematic=storage.bytes;
         const auto prefix_bytes=separate_bootstrap?bootstrap_prefix_bytes(profile,crypto.has_value()):0;
-        const auto before_bootstrap=separate_bootstrap&&profile.ofdm_long_delay&&
+        // Short interleaved OFDM uses the same fixed-capacity format in
+        // both room and long-delay waveforms. Reuse the known-fill retries
+        // within the existing Short frame and interleave work limits.
+        const bool short_known_fill=profile.channel==Channel::acoustic_short&&profile.ofdm_interleaved&&
+            profile.ldpc_frame_bits<=1944&&profile.interleave_depth<=2;
+        const auto before_bootstrap=separate_bootstrap&&(profile.ofdm_long_delay||short_known_fill)&&
             systematic_bytes(profile)>prefix_bytes?std::optional{stats}:std::nullopt;
-        const bool allow_final_retry=profile.channel==Channel::acoustic_short&&profile.ofdm_long_delay&&
-            profile.ldpc_frame_bits<=1944&&profile.interleave_depth<=2&&!source_bootstrap_framing(profile)&&
+        const bool allow_final_retry=short_known_fill&&!source_bootstrap_framing(profile)&&
             !crypto&&source_encoding==SourceEncoding::xz;
         const auto before_final=!bootstrap&&!stats.failed&&allow_final_retry?std::optional{stats}:std::nullopt;
         try {

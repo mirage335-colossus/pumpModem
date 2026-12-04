@@ -57,6 +57,8 @@ struct Settings {
 struct Snapshot {
     bool active=false,transmitting=false,listening=false;
     bool physical_complete=false,complete=false,cancelled=false;
+    // Latched for this transfer even if the latest receiver frame lost lock.
+    bool receiver_acquired=false;
     bool encrypted=false,authenticated=false,simulated=false;
     bool loopback_test=false;
     std::string loopback_stage;
@@ -72,7 +74,7 @@ struct Snapshot {
     std::size_t capture_queue_capacity_samples=0,peak_capture_backlog_samples=0,capture_queue_workspace_bytes=0;
     double estimated_seconds=0,transmit_fraction=0;
     double elapsed_seconds=0,goodput_bps=0,evm=0,carrier_error_hz=0,clock_error_ppm=0;
-    // Selected acquisition epoch, including the live TX value for tape replay.
+    // Public waveform acquisition epoch, including the live TX value for tape replay.
     std::optional<std::uint64_t> waveform_epoch;
     std::string_view receiver_backend;
     std::optional<std::uint64_t> physical_completion_input_tick;

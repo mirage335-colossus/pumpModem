@@ -116,7 +116,10 @@ Use the editable **Test log** to review or annotate the effective settings,
 results, and executable SHA-256. It keeps the results even as older Signals
 rows leave the signal browser. The ordinary receive restrictions govern
 which content the log can include. Live audio records transmission results.
-Simulation and live loopback record reception results. Each suite uses the
+Simulation and live loopback record reception results, public waveform epoch,
+channel seed, acquisition and physical completion, and decoder counts. Live
+loopback also records sample counts and peak receiver backlog. Replaying the
+same physical test requires its captured PCM. Each suite uses the
 selected source and audio device. Changing a channel profile does not switch
 the physical audio connection.
 

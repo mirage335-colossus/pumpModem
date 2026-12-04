@@ -1397,10 +1397,14 @@ struct Receiver::Impl {
         const auto marker=measure_marker(y,domain,block,signature,fit);
         const bool present=gain_is_present(fit)&&marker.confirms(scaled_marker_errors(signature.size(),continuity_errors));
         // For 256 independent random signs, at most 64 errors has
-        // Hoeffding bound exp(-32). Use this gate for coding evidence on
-        // the established schedule, without confirming physical lock.
-        const bool soft_evidence=present||(p.ofdm_long_delay&&!refresh&&
-            marker.confirms(scaled_marker_errors(signature.size(),soft_evidence_errors)));
+        // Hoeffding bound exp(-32). Short stationary tiles can contribute
+        // that weaker coding evidence once their nonce fixes the schedule.
+        // Clock, echo tracking and physical lock still use the strong gate.
+        const bool short_stationary_body=!p.ofdm_long_delay&&p.channel==Channel::acoustic_short&&
+            g.interleaved()&&!nonce_pending&&signature.size()>=signature_tones;
+        const bool weak_evidence=!present&&!refresh&&(p.ofdm_long_delay||short_stationary_body)&&
+            marker.confirms(scaled_marker_errors(signature.size(),soft_evidence_errors));
+        const bool soft_evidence=present||weak_evidence;
         if(nonce_pending) {
             // Compare a 1/4 sign-error alternative with fair signs on the
             // held-out bank. With six independently addressed tiles, dropping
@@ -1445,7 +1449,9 @@ struct Receiver::Impl {
         }
         const auto& noise_bins=track_channel||g.interleaved()?g.verify:g.track;
         const auto pilot_variance=pilot_residuals(y,noise_bins,domain,fit);
-        const auto llr_limit=p.ofdm_long_delay?long_delay_llr_limit:24.;
+        // Use the existing weak-observation confidence cap. Strong stationary
+        // tiles retain their full weight when their timing is verified.
+        const auto llr_limit=p.ofdm_long_delay||weak_evidence?long_delay_llr_limit:24.;
         double error=0;std::size_t count=0;
         std::array<double,22> metrics{};
         for(std::size_t lane=0;lane<g.data.size();++lane) {

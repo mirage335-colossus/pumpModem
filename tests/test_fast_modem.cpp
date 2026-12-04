@@ -12,6 +12,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -541,7 +542,62 @@ void acoustic_terminal_with_echo() {
             "An equalized terminal was vetoed by later interference");
 }
 
+void short_forward_opening() {
+    ChannelAssumptions assumptions;
+    assumptions.delay_ms=2.;
+    assumptions.doppler_hz=1.;
+    const auto tested=resolve_snr_preset(Channel::acoustic_short,22.,assumptions);
+    const auto p=resolve_generous_snr_preset(tested,10.,20,assumptions).profile;
+    require(detail::uses_narrow_acoustic_tracking(p),"The opening fixture needs the compact Short tracker");
+    const auto input=data(2);
+    auto pcm=transmit(p,input,513);
+    const auto samples_per_symbol=static_cast<std::size_t>(p.sample_rate/p.symbol_rate);
+    const detail::SingleCarrierSchedule schedule(p);
+    // The causal pulse's center lags its logical symbol coordinate.
+    const auto nonce_end=(preamble_symbols(p)+pulse_tail_symbols(p)/2)*samples_per_symbol;
+    const auto opening_start=nonce_end-schedule.interval_symbols(0,detail::waveform_nonce_bits)*samples_per_symbol;
+    const auto nonce_start=opening_start+sync_symbols*samples_per_symbol;
+    // Erase only the two independent held opening words. Both fitting
+    // words, the subsequent addressed pilots and the nonce remain intact.
+    std::fill_n(pcm.begin()+opening_start+sync_symbols/2*samples_per_symbol,
+        sync_symbols/2*samples_per_symbol,0.F);
+    pcm.resize(pcm.size()+p.sample_rate/4,0.F);
+    const auto pending_tick=std::midpoint(nonce_start,nonce_end);
+    const auto receive_opening=[&](const WaveformSettings& settings,bool expect_message) {
+        std::vector<Bits> received;
+        Receiver rx(p,[&](std::span<const float> soft,bool) -> std::optional<ValidatedCapacityCycle> {
+            auto& bits=received.emplace_back();
+            std::ranges::transform(soft,bits.begin(),[](float bit){return bit>0.F;});
+            return std::nullopt;
+        },{},{},{},assumptions,{},ReceiverInputModel::unknown,settings);
+        const auto submit=[&](std::size_t first,std::size_t past) {
+            for(auto offset=first;offset<past;offset+=397)
+                rx.push(std::span(pcm).subspan(offset,std::min<std::size_t>(397,past-offset)));
+        };
+        submit(0,pending_tick);
+        require(!rx.progress().acquired&&!rx.progress().last_present_signal&&received.empty(),
+            "The tentative Short opening was reported before its forward pilot and nonce checks");
+        submit(pending_tick,pcm.size());
+        rx.finish();
+        if(expect_message) {
+            require(rx.progress().acquired&&rx.progress().physical_complete&&received==input,
+                "Short receiver lost the exact DATA and terminal after erased opening holdouts");
+        } else require(!rx.progress().acquired&&!rx.progress().physical_complete&&received.empty(),
+            "An unverified Short opening admitted DATA or completed");
+    };
+    receive_opening(waveform,true);
+    auto wrong_epoch=waveform;
+    ++*wrong_epoch.epoch;
+    receive_opening(wrong_epoch,false);
+    std::fill(pcm.begin()+nonce_start,pcm.begin()+nonce_end,0.F);
+    receive_opening(waveform,false);
+}
+
 int main(int argc,char** argv) {try {
+    if(argc==2&&std::string_view(argv[1])=="--short-opening") {
+        short_forward_opening();
+        return 0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--terminal") {
         terminal_marker_controls();
         acoustic_terminal_with_echo();
@@ -554,6 +610,7 @@ int main(int argc,char** argv) {try {
     }
     terminal_marker_controls();
     acoustic_terminal_with_echo();
+    short_forward_opening();
     // Independent numerical filter and wire mapping vectors, not a shared
     // encoder/decoder round-trip assertion.
     require(std::abs(root_raised_cosine(0,.2)-1.0546479089470325)<1e-12,"RRC origin vector");

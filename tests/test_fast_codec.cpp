@@ -883,11 +883,20 @@ void capacity_alignment_fill_recovery() {
     check(reconstructed||rejected,
         "alternate alignment either reconstructs exact checksummed source under fixed zero or is rejected while later cycles decode");
 }
-void long_delay_bootstrap_fill_recovery() {
+Profile short_fill_profile(bool long_delay) {
     ChannelAssumptions spread;
-    spread.delay_ms=35.;spread.doppler_hz=.5;
-    const auto profile=resolve_snr_preset(Channel::acoustic_short,22.,spread).profile;
-    check(profile.ofdm_long_delay,"known-fill fixture uses the long-delay Short profile");
+    if(long_delay) {
+        spread.delay_ms=35.;
+        spread.doppler_hz=.5;
+    }
+    auto profile=resolve_snr_preset(Channel::acoustic_short,22.,spread).profile;
+    check(profile.ofdm_interleaved&&profile.ofdm_long_delay==long_delay&&
+          profile.interleave_depth==2&&profile.ldpc_frame_bits==1944,
+          "known-fill fixture uses a supported interleaved Short profile");
+    return profile;
+}
+void short_bootstrap_fill_recovery(bool long_delay) {
+    const auto profile=short_fill_profile(long_delay);
     const Bytes source{'f','o','x'};
     const auto make_wire=[&](const Profile& p) {
         auto encoder=fast::testing::deterministic_encoder(p,std::nullopt,byte_source(source),
@@ -920,6 +929,7 @@ void long_delay_bootstrap_fill_recovery() {
 
     auto without_retry=profile;
     without_retry.ofdm_long_delay=false;
+    without_retry.ofdm_interleaved=false;
     StreamDecoder control(without_retry,std::nullopt);
     feed(control,corrupt_fill(without_retry,make_wire(without_retry)));
     check(control.snapshot().decoding_stopped && !control.result(),
@@ -945,18 +955,15 @@ void long_delay_bootstrap_fill_recovery() {
           !invalid.snapshot().ldpc_iterations && !invalid.result(),
         "a clean FEC word with noncanonical bootstrap fill is rejected without a recovery retry");
 }
-void long_delay_public_final_padding_recovery() {
-    ChannelAssumptions spread;
-    spread.delay_ms=35.;spread.doppler_hz=.5;
-    auto profile=resolve_snr_preset(Channel::acoustic_short,22.,spread).profile;
+void short_public_final_padding_recovery(bool long_delay) {
+    auto profile=short_fill_profile(long_delay);
     // Make each injected metric address an independent systematic bit.
     profile.differential_encoding=DifferentialEncoding::disabled;
     const auto cycle_bits=cycle_intervals(profile)*physical_interval_bits;
     const auto width=source_bytes_per_group(profile,false);
     const auto info_bits=ldpc::data_bits(profile.code_rate,profile.ldpc_frame_bits);
     const auto label_width=modulation_bits_per_symbol(profile);
-    check(profile.ofdm_long_delay&&profile.interleave_depth==2&&cycle_intervals(profile)>1,
-          "final-padding fixture uses the default long-delay Short coding geometry");
+    check(cycle_intervals(profile)>1,"final-padding fixture uses multiple physical intervals per coding cycle");
 
     const auto exercise=[&](const Bytes& source,const std::optional<AmateurKey>& credential,std::size_t source_areas) {
         const auto encoded=prepare_xz_source(byte_source(source)).encoded;
@@ -1118,16 +1125,23 @@ void private_source_authentication(SourceEncoding encoding) {
 int main(int argc,char** argv) {
     try {
         if(argc>1 && std::string_view(argv[1])=="--bootstrap-fill") {
-            long_delay_bootstrap_fill_recovery();return 0;
+            for(const bool long_delay:{false,true})short_bootstrap_fill_recovery(long_delay);
+            return 0;
         }
         if(argc>1 && std::string_view(argv[1])=="--final-padding") {
-            long_delay_public_final_padding_recovery();return 0;
+            for(const bool long_delay:{false,true})short_public_final_padding_recovery(long_delay);
+            return 0;
         }
         if(argc>1 && std::string_view(argv[1])=="--parallel") {capacity_parallel_decode();return 0;}
         if(argc>1 && std::string_view(argv[1])=="--continuation") {
             continue_after_damaged_cycle();std::cout<<"fast damaged-cycle continuation tests passed\n";return 0;
         }
-        capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);small_ldpc_contracts();capacity_alignment_fill_recovery();long_delay_bootstrap_fill_recovery();long_delay_public_final_padding_recovery();continue_after_damaged_cycle();capacity_acoustic_contracts();capacity_ofdm_context();capacity_parallel_decode();
+        capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);small_ldpc_contracts();capacity_alignment_fill_recovery();
+        for(const bool long_delay:{false,true}) {
+            short_bootstrap_fill_recovery(long_delay);
+            short_public_final_padding_recovery(long_delay);
+        }
+        continue_after_damaged_cycle();capacity_acoustic_contracts();capacity_ofdm_context();capacity_parallel_decode();
         streamed(1024);streamed(1024,false);
         private_source_authentication(SourceEncoding::raw);private_source_authentication(SourceEncoding::xz);
         std::cout<<"fast fixed-cadence crypto/FEC/source tests passed\n";

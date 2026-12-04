@@ -1278,6 +1278,26 @@ struct Controller::Impl {
             if(snapshot.simulation)result+=" · Channel seed: "+std::to_string(snapshot.simulation->seed);
             if(const auto snr=loopback_signal_snr(snapshot))
                 result+=" · Received SNR: "+number(snr->db)+" dB over "+number(snr->reference_bandwidth_hz,0)+" Hz";
+            if(receive_test) {
+                result+=std::string("\nReceiver: ")+(snapshot.receiver_acquired?"acquired":"never acquired")+
+                    " · Physical completion: "+(snapshot.physical_complete?"yes":"no")+
+                    " · LDPC failed: "+std::to_string(snapshot.ldpc_failed_frames)+"/"+std::to_string(snapshot.ldpc_frames)+
+                    " · Coding cycles failed: "+std::to_string(snapshot.failed_cycles)+"/"+std::to_string(snapshot.coding_cycles);
+                if(snapshot.receiver_acquired&&std::isfinite(snapshot.clock_error_ppm))
+                    result+=" · RX clock estimate: "+number(snapshot.clock_error_ppm,2)+" ppm";
+                if(snapshot.intervals&&receiving_profile.modulation==fast::ModulationFamily::qam&&std::isfinite(snapshot.evm))
+                    result+=" · Last QAM EVM: "+number(100*snapshot.evm,2)+"%";
+                if(snapshot.physical_completion_input_tick)
+                    result+=" · Completion RX sample: "+std::to_string(*snapshot.physical_completion_input_tick);
+                if(snapshot.loopback_test&&snapshot.capture_sample_rate) {
+                    result+="\nLoopback audio: TX "+std::to_string(snapshot.transmitted_samples)+
+                        " samples · RX "+std::to_string(snapshot.captured_samples)+" samples at "+
+                        std::to_string(snapshot.capture_sample_rate)+" Hz";
+                    if(snapshot.capture_queue_capacity_samples)
+                        result+=" · Peak RX backlog: "+std::to_string(snapshot.peak_capture_backlog_samples)+"/"+
+                            std::to_string(snapshot.capture_queue_capacity_samples)+" samples";
+                }
+            }
             const auto signal=std::ranges::find(history,current_history,&HistoryEntry::id);
             if(signal!=history.end())result+="\nSignals: "+suite_continuation(signal_label(signal->snapshot,true));
         }

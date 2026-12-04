@@ -638,6 +638,9 @@ void fast_suite_controls() {
     check(rows.size()==1&&!rows.front().cells.empty()&&rows.front().cells.front().text.find("SIMULATED")!=std::string::npos&&
           rows.front().cells.front().text.ends_with("fox")&&log().find(rows.front().cells.front().text)!=std::string::npos,
           "The suite did not log the ordinary simulated Signals result");
+    check(log().find("Waveform epoch: ")!=std::string::npos&&log().find("Channel seed: ")!=std::string::npos&&
+          log().find("Receiver: acquired · Physical completion: yes · LDPC failed: ")!=std::string::npos,
+          "The simulated suite did not report the replay epoch and receiver outcome");
     check(simulation.field(F::fast_sim_spread).selected=="none"&&simulation.field(F::fast_expected_snr).selected==expected&&
           simulation.field(F::fast_profile).selected=="wire"&&simulation.field(F::fast_detail).text==waveform&&
           simulation.field(F::fast_text).text=="fox"&&audio_requests==0&&!simulation.enabled(C::fast_cancel),
@@ -725,6 +728,7 @@ void fast_suite_controls() {
     const auto& failed_log=cancelled.field(F::fast_suite_log).text;
     check(failed_log.find("Loopback test incomplete")!=std::string::npos&&
           failed_log.find("Timed out waiting for the audio device")!=std::string::npos&&
+          failed_log.find("Waveform epoch: ")==std::string::npos&&failed_log.find("Receiver: ")==std::string::npos&&
           cancelled.field(F::fast_history).records.empty()&&!cancelled.enabled(C::fast_cancel),
           "The suite lost the ordinary loopback error or fabricated a received record");
     cancelled.close();

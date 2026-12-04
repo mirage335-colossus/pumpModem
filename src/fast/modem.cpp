@@ -559,6 +559,7 @@ struct Receiver::Impl {
         bool usable() const {return quality>.55 && std::norm(gain)>1e-12;}
     };
     PilotChannel previous_channel;
+    std::optional<unsigned> provisional_nonce_pilots;
     std::optional<WireDecisionFeedback> wire_feedback;
     std::stop_token coherent_stop;
     WirePrediction wire_pilot_prediction;
@@ -786,12 +787,17 @@ struct Receiver::Impl {
     }
     void complete_nonce() {
         unmask_data(detail::WaveformDomain::nonce,detail::waveform_nonce_bits);
-        const auto nonce=detail::decode_waveform_nonce(std::span(soft).first(detail::waveform_nonce_bits));
+        constexpr unsigned minimum_forward_pilots=5;
+        const auto tentative=std::exchange(provisional_nonce_pilots,std::nullopt);
+        const bool forward_verified=!tentative||*tentative>=minimum_forward_pilots;
+        const auto nonce=forward_verified?detail::decode_waveform_nonce(std::span(soft).first(detail::waveform_nonce_bits)):
+            std::nullopt;
         position=0;
         soft.fill(0);
         capacity_interval_present=false;
         marker_good=false;
         if(nonce) {
+            if(tentative)state.acquired=true;
             transfer_waveform.emplace(waveform().with_nonce(*nonce));
             // The chosen transfer context is sufficient for all later
             // ordinals. Recovery stays on the current timing calendar.
@@ -1587,6 +1593,16 @@ struct Receiver::Impl {
         }
         return marker_length(config)==sync_symbols?strongest:.5*(strongest+next);
     }
+    bool verify_compact_opening_prefix(double end,double quality) const {
+        if(!detail::uses_narrow_acoustic_tracking(config)||quality<=.85)return false;
+        // Reuse the fitted opening time. Both current prefix words must
+        // support a tentative servo when the independent held words fade.
+        for(std::size_t start=0;start<sync_symbols/2;start+=capacity_pilot_symbols) {
+            const auto first=end-(sync_symbols-1-start)*clock_period;
+            if(local_channel(first,[&](auto k){return marker_point(start+k);}).quality<=.75)return false;
+        }
+        return true;
+    }
     void accept_local_marker(double end,bool initial) {
         double best=end,quality=local_marker_quality(end,false);
         const auto radius=(initial?.7:.48)*clock_period;
@@ -1620,17 +1636,21 @@ struct Receiver::Impl {
         }
         const auto required_verified=marker_length(config)==sync_symbols?2U:6U;
         const bool present=quality>.6 && verified>=required_verified;
-        if(!present&&initial)return;
-        if(present) {
+        if(!present&&initial) {
+            if(!verify_compact_opening_prefix(best,quality))return;
+            provisional_nonce_pilots=0;
+        }
+        if(present||provisional_nonce_pilots) {
             if(!initial)clock_period=std::clamp(clock_period+.03*(best-end)/interval_symbols(config,interval_index),
                 sps*.9997,sps*1.0003);
             previous_channel=edge;
         } else previous_channel={};
         marker_present=capacity_interval_present=present;
         marker_good=present;
-        locked=state.acquired=true;
+        locked=true;
+        state.acquired=!provisional_nonce_pilots;
         state.clock_error_ppm=(clock_period/sps-1)*1e6;
-        next_time=(present?best:end)+clock_period;
+        next_time=((present||provisional_nonce_pilots)?best:end)+clock_period;
         position=marker_length(config);
         soft.fill(0);
     }
@@ -1639,6 +1659,10 @@ struct Receiver::Impl {
         const auto first=next_time-(count-1)*clock_period;
         const auto known_pilot=[&](std::size_t index) {return pilot_word[index];};
         auto current=local_channel(first,known_pilot);
+        // Verify the next known pilot before it can influence timing. This
+        // forward evidence and the nonce credential must both agree before
+        // a tentative clock is reported as an acquired signal.
+        if(provisional_nonce_pilots&&current.usable())++*provisional_nonce_pilots;
         const bool acquiring_nonce=!transfer_waveform;
         double adjustment=0.,quality=current.quality;
         for(const auto step:{-.28,-.14,.14,.28}) {
@@ -1650,7 +1674,7 @@ struct Receiver::Impl {
             if(acquiring_nonce)current=trial;
         }
         if(current.usable()) {
-            observe_present_group(available+count);
+            if(!provisional_nonce_pilots)observe_present_group(available+count);
             if(previous_channel.usable()) {
                 // Two adjacent, independently verified pilot words can
                 // restore local tracking at the existing ordinal after a

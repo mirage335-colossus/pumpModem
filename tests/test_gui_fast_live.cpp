@@ -812,6 +812,10 @@ void application_suite_loopback() {
           log.find("Signals: "+rows.front().cells.front().text)!=std::string::npos&&
           fixture::capture_opens>previous_opens&&!fixture::capture_overlap&&fixture::playback_gain==.3,
           "The suite changed the normal Signals record, audio ownership or gain");
+    check(log.find("Waveform epoch: ")!=std::string::npos&&log.find("Channel seed: ")!=std::string::npos&&
+          log.find("Receiver: acquired · Physical completion: yes · LDPC failed: ")!=std::string::npos&&
+          log.find("Loopback audio: TX ")!=std::string::npos&&log.find("Peak RX backlog: ")!=std::string::npos,
+          "The loopback suite did not report the replay epoch and audio/receiver outcome");
     check(app.enabled(C::fast_cancel),"Live suite became uncancellable after its first completed case");
     app.activate(C::fast_cancel);
     wait([&] {return log.find("Suite cancelled")!=std::string::npos&&fixture::capture_active==1;},

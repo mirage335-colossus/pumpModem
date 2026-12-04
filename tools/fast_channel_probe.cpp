@@ -57,7 +57,9 @@ constexpr auto decoder_quota = 256ULL * 1024 * 1024;
 constexpr auto large_estimate_bytes = 50'000'000ULL;
 constexpr std::string_view filename = "fast-test.bin";
 constexpr std::size_t block_samples = 4096;
-constexpr std::size_t retained_capture_samples = 75*48000;
+// An opt-in capture must cover the 80 s compact Short transfer and its
+// nominal receive tail at 48 kHz for same-recording diagnosis.
+constexpr std::size_t retained_capture_samples = 105*48000;
 constexpr unsigned short_matrix_quiet_seconds = 92;
 
 struct ShortExpectation {
@@ -239,8 +241,9 @@ void usage() {
         "   --assume-spread ID --assume-selective-depth D --assume-shift-hz Hz --assume-margin N]\n"
         "  [--assume-selective-slow-depth D --assume-selective-fast-depth D]\n"
         "  [--seed N] [--source-bytes N] [--text UTF8] [--max-audio-seconds S] [--max-wall-seconds S]\n"
-        "  [--short-expected ID]             Resolve a Short GUI Expected choice against --spread\n"
+        "  [--short-expected ID]             Resolve a Short GUI Expected choice for simulation, live or replay\n"
         "                                     IDs: manual, 22, generous-baseline, generous:20/10/0/-10/-20/-30\n"
+        "                                     Offline noise override uses the same selected waveform\n"
         "  [--short-many-ray]                Use 8 or 16 diffuse Gaussian paths in Short matrix tests\n"
         "  [--short-frequency-loss]          Apply explicit Generous carrier loss where supported\n"
         "  [--bootstrap-gate]                Continue the short SSB trial only after a verified bootstrap\n"
@@ -408,9 +411,13 @@ Options parse(int argc, char** argv) {
     const bool has_override = expected_snr || constellation || code_rate || depth ||
         symbol_rate || pilot_spacing || marker_spacing || rolloff || ldpc_bits || fsk_mode;
     if(o.short_expectation) {
-        if(channel!=Channel::acoustic_short || o.assumptions || has_override || manual_noise || o.bootstrap_gate ||
-           o.live || !o.replay_capture.empty() || o.channel.selective_slow_depth!=0. || o.channel.selective_fast_depth!=0.)
-            throw Error("--short-expected requires an offline Short probe with matching injected and declared spread");
+        if(channel!=Channel::acoustic_short || o.assumptions || has_override || o.bootstrap_gate ||
+           o.channel.selective_slow_depth!=0. || o.channel.selective_fast_depth!=0.)
+            throw Error("--short-expected requires a Short probe with matching injected and declared spread");
+        if((o.live||!o.replay_capture.empty())&&(o.short_many_ray||o.short_frequency_loss))
+            throw Error("Short many-ray and explicit frequency-loss fixtures are only available in offline simulation");
+        if(manual_noise&&(o.live||!o.replay_capture.empty()||o.short_frequency_loss))
+            throw Error("A Short noise override requires offline simulation without the calibrated frequency-loss fixture");
         auto& a=declared();
         assume_base=o.base_oscillator;
         assume_shift=o.shift_oscillator;
@@ -452,12 +459,14 @@ Options parse(int argc, char** argv) {
     if(o.short_expectation) {
         const auto resolved=resolve_short_expectation(*o.short_expectation,*o.assumptions);
         o.profile=resolved.profile;
-        // The carrier-loss fixture accounts for the removed power in its
-        // own noise calibration. Keep the admission level for noise-only runs.
-        const auto noise_snr=o.short_frequency_loss&&resolved.generous?
-            resolved.generous->design_snr_db:resolved.expected_snr_db;
-        o.channel.noise_dbm_hz=30.+10.*std::log10(o.channel.transmit_watts)-o.channel.path_loss_db-
-            noise_snr-10.*std::log10(resolved.reference_bandwidth_hz);
+        if(o.live||!o.replay_capture.empty())o.channel.noise_dbm_hz.reset();
+        else if(!manual_noise) {
+            // The carrier-loss fixture calibrates its own pre-loss noise.
+            const auto noise_snr=o.short_frequency_loss&&resolved.generous?
+                resolved.generous->design_snr_db:resolved.expected_snr_db;
+            o.channel.noise_dbm_hz=30.+10.*std::log10(o.channel.transmit_watts)-o.channel.path_loss_db-
+                noise_snr-10.*std::log10(resolved.reference_bandwidth_hz);
+        }
     } else o.profile = fsk_mode ? datapump::fast::profile(channel) :
         (o.assumptions?resolve_snr_preset(channel,snr,*o.assumptions):resolve_snr_preset(channel,snr)).profile;
     if(fsk_mode)apply_fsk_mode(o.profile,*fsk_mode);

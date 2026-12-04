@@ -46,9 +46,11 @@ constexpr unsigned short_error_divisor = 8;
 constexpr auto samples_per_ms = audio_rate / 1000;
 constexpr auto wide_window_offset = 8*samples_per_ms;
 constexpr std::array<int,5> nonce_phase_ms{0,-2,2,-4,4};
+constexpr std::array<int,9> expanded_nonce_phase_ms{0,-2,2,-4,4,-6,6,-8,8};
 constexpr auto nonce_phase_radius_ms = 4;
 constexpr auto nonce_phase_radius = nonce_phase_radius_ms*samples_per_ms;
 constexpr auto wide_nonce_edges = wide_window_offset + nonce_phase_radius;
+static_assert(expanded_nonce_phase_ms.back()*samples_per_ms<=wide_nonce_edges);
 constexpr auto wide_late_lookback = clock_fit_radius + wide_nonce_edges + samples_per_ms;
 constexpr unsigned nonce_phase_first = 600, nonce_phase_fold_cells = 8;
 constexpr unsigned single_opening_cells=96;
@@ -73,6 +75,10 @@ constexpr double core_spread_reserve = 1.2;
 // the unused halves of the cell before charging the declared delay spread.
 constexpr double core_delay_ms =
     (cell_samples-observation_samples)/(2*samples_per_ms) - nonce_phase_radius_ms - 2;
+// Additional addressed opening observations interleave the existing six.
+// They are scored forward, before any local late-clock or nonce search.
+constexpr std::array<unsigned,12> short_held_cells{80,81,160,161,240,241,320,321,400,401,480,481};
+static_assert(short_held_cells.back()==held_cells.back());
 constexpr std::array<unsigned,16> payload_reference_cells{
     0,1,2,3,4,5,6,7,20,21,22,23,24,25,26,27};
 constexpr std::array<unsigned,12> adaptive_reference_cells{8,9,10,11,12,13,14,15,16,17,18,19};
@@ -115,6 +121,15 @@ double body_look_bound(const ChannelAssumptions& assumptions) noexcept {
     const auto doppler=core_spread_reserve*assumptions.doppler_hz*assumptions.margin;
     const auto correlation_allowance=wide_window_offset*wide_doppler_hz/std::max(wide_doppler_hz,doppler);
     return std::max(0.,std::min(delay_allowance,correlation_allowance));
+}
+
+unsigned expanded_nonce_phase_limit_ms(const ChannelAssumptions& assumptions) noexcept {
+    const auto delay=core_spread_reserve*assumptions.delay_ms*assumptions.margin;
+    // A centered 32 ms Hann leaves 16 ms on each side of a 64 ms
+    // cell. Reserve the declared padded delay and 2 ms of timing error.
+    constexpr auto maximum=expanded_nonce_phase_ms.back();
+    constexpr auto available=core_delay_ms+nonce_phase_radius_ms;
+    return static_cast<unsigned>(std::clamp(available-delay,0.,double(maximum)));
 }
 
 double bank_tone_contrast(const NoiseBins& bins) {
@@ -386,6 +401,7 @@ struct Receiver::Impl {
     const bool mild_spread;
     const bool short_bank;
     const bool core_nonce;
+    const unsigned expanded_nonce_phase_ms_limit;
     const double body_look;
     IntervalSink sink;
     SymbolObserver symbols, preamble_observer;
@@ -408,6 +424,7 @@ struct Receiver::Impl {
         -max_clock_ppm, -.5*max_clock_ppm, 0., .5*max_clock_ppm, max_clock_ppm};
     struct BankHeldScore {unsigned errors=0, good_cells=0;};
     std::array<BankHeldScore,bank_held_clock_ppm.size()> bank_held_scores{};
+    std::array<BankHeldScore,bank_held_clock_ppm.size()> short_held_scores{};
     unsigned single_nonce_next=0;
     std::array<float,detail::waveform_nonce_bits> single_nonce_weights{};
     std::optional<double> pending_timing;
@@ -435,6 +452,7 @@ struct Receiver::Impl {
          mild_spread(!schedule.single&&supports_mild_spread_recovery(assumptions)),
          short_bank(!schedule.single&&profile.channel==Channel::acoustic_short),
          core_nonce(short_bank&&supports_core_nonce(assumptions)),
+         expanded_nonce_phase_ms_limit(core_nonce?expanded_nonce_phase_limit_ms(assumptions):0),
          body_look(short_bank&&mild_spread?wide_window_offset:core_nonce?body_look_bound(assumptions):0.),
          sink(std::move(intervals)), symbols(std::move(observer)), preamble_observer(std::move(preamble)),
          settings(std::move(waveform)), stop(token) {
@@ -466,7 +484,10 @@ struct Receiver::Impl {
         return window_at(opening_tick+late_reference_first()*cell_samples-lookback);
     }
     unsigned nonce_edges() const noexcept {
-        return mild_spread ? wide_nonce_edges : core_nonce ? nonce_phase_radius : 0;
+        return mild_spread ? wide_nonce_edges : expanded_nonce_phase_ms_limit*samples_per_ms;
+    }
+    std::span<const unsigned> bank_held_cells() const noexcept {
+        return short_bank?std::span<const unsigned>(short_held_cells):std::span<const unsigned>(held_cells);
     }
     bool ready(double clock_tick) const noexcept {
         return available(window_at(clock_tick), observation_samples);
@@ -703,9 +724,10 @@ struct Receiver::Impl {
             if(preamble_observer)publish_preamble(observe(opening_tick,true));
             next_held = held_errors = 0;
             bank_held_scores.fill({});
+            short_held_scores.fill({});
             phase = State::held;
             discard(window_at(schedule.single?opening_tick+single_held_start*cell_samples:
-                bank_held_tick(held_cells.front(),bank_held_clock_ppm.front())));
+                bank_held_tick(bank_held_cells().front(),bank_held_clock_ppm.front())));
         }
         return true;
     }
@@ -732,30 +754,43 @@ struct Receiver::Impl {
             }
             return true;
         }
-        const auto ordinal = held_cells[next_held];
+        const auto cells=bank_held_cells();
+        const auto ordinal = cells[next_held];
         if(!ready(bank_held_tick(ordinal,bank_held_clock_ppm.back()))) {
             discard(window_at(bank_held_tick(ordinal,bank_held_clock_ppm.front())));
             return false;
         }
         const auto labels=expected(*opening,Domain::opening,ordinal);
+        const auto primary=std::ranges::find(held_cells,ordinal)!=held_cells.end();
         for(std::size_t i=0;i<bank_held_scores.size();++i) {
             const auto scores=observe(bank_held_tick(ordinal,bank_held_clock_ppm[i]),short_bank);
             if(bank_held_clock_ppm[i]==0.)publish_preamble(scores);
             const auto bad=short_bank?strongest_errors(scores,labels):errors(scores,labels);
-            auto& score=bank_held_scores[i];
-            score.errors+=bad;
-            score.good_cells+=bad<=4;
+            if(primary) {
+                bank_held_scores[i].errors+=bad;
+                bank_held_scores[i].good_cells+=bad<=4;
+            }
+            if(short_bank) {
+                short_held_scores[i].errors+=bad;
+                short_held_scores[i].good_cells+=bad<=4;
+            }
         }
         // A single clock hypothesis must account for all six held cells.
         // For Short, 18/144 gives a wrong-label tail below 2^-68
         // for each clock hypothesis.
         const unsigned allowed_errors = short_bank?held_cells.size()*short_bank_retained_lanes/short_error_divisor:
             mild_spread?20:16;
-        if(++next_held != held_cells.size()) {
-            discard(window_at(bank_held_tick(held_cells[next_held],bank_held_clock_ppm.front())));
+        if(++next_held != cells.size()) {
+            discard(window_at(bank_held_tick(cells[next_held],bank_held_clock_ppm.front())));
         } else if(std::ranges::none_of(bank_held_scores,[&](const auto& score) {
             return score.errors<=allowed_errors&&score.good_cells>=5;
-        })) {
+        }) && (!short_bank||std::ranges::none_of(short_held_scores,[](const auto& score) {
+            // The added test preserves the 1/8 error fraction and requires
+            // ten good cells. Under independent wrong-address signs its
+            // 36/288 tail is below 2^-135 per clock hypothesis.
+            return score.errors<=short_held_cells.size()*short_bank_retained_lanes/short_error_divisor&&
+                score.good_cells>=10;
+        }))) {
             retry();
         } else {
             phase = State::late;
@@ -789,7 +824,8 @@ struct Receiver::Impl {
         return true;
     }
 
-    std::optional<detail::WireNonce> decode_nonce(const Clock& timing, Aperture aperture) const {
+    std::optional<detail::WireNonce> decode_nonce(const Clock& timing, Aperture aperture,
+                                                  bool extended=false) const {
         if(!ready(timing.at(training_cells),aperture) || !ready(timing.at(first_data_cell-1),aperture))
             return {};
         std::array<Scores,nonce_cells> observations{};
@@ -812,7 +848,7 @@ struct Receiver::Impl {
                     weights[bit]=mask?-value:value;
                 }
             }
-            if(aperture != Aperture::narrow)return detail::decode_waveform_nonce_gmd(weights,stop);
+            if(aperture != Aperture::narrow||extended)return detail::decode_waveform_nonce_gmd(weights,stop);
             return detail::decode_waveform_nonce(weights);
         };
         if(const auto nonce=decode(false))return nonce;
@@ -857,10 +893,12 @@ struct Receiver::Impl {
         return result;
     }
 
-    NonceRecovery recover_nonce(Clock& selected,Aperture aperture) const {
-        std::array<NoncePhase,nonce_phase_ms.size()> ranked{};
+    NonceRecovery recover_nonce(Clock& selected,Aperture aperture,bool expanded=false) const {
+        std::array<NoncePhase,expanded_nonce_phase_ms.size()> ranked{};
         unsigned qualified=0;
-        for(const auto offset_ms:nonce_phase_ms) {
+        const auto phases=expanded?std::span<const int>(expanded_nonce_phase_ms):std::span<const int>(nonce_phase_ms);
+        for(const auto offset_ms:phases) {
+            if(expanded&&unsigned(std::abs(offset_ms))>expanded_nonce_phase_ms_limit)continue;
             auto timing=clock;
             timing.tick+=offset_ms*double(samples_per_ms);
             if(const auto candidate=measure_nonce_phase(timing,aperture))ranked[qualified++]=*candidate;
@@ -874,7 +912,9 @@ struct Receiver::Impl {
         std::optional<detail::WireNonce> nonce;
         for(const auto& candidate:candidates) {
             if(stop.stop_requested())return {};
-            const auto decoded=decode_nonce(candidate.timing,aperture);
+            // Independently verified tone-core phase may still benefit
+            // from the energy in the full set of bins for nonce decoding.
+            const auto decoded=decode_nonce(candidate.timing,expanded?Aperture::narrow:aperture,expanded);
             if(!decoded)continue;
             if(nonce && *nonce!=*decoded)return {std::nullopt,true};
             if(!nonce) {
@@ -938,8 +978,12 @@ struct Receiver::Impl {
             nonce=recovered.nonce;
             conflicting=recovered.conflicting;
         }
-        if(!nonce && !conflicting && core_nonce && !stop.stop_requested())
-            nonce=recover_nonce(selected,Aperture::tone_core).nonce;
+        if(!nonce && !conflicting && core_nonce && !stop.stop_requested()) {
+            const auto core=recover_nonce(selected,Aperture::tone_core);
+            nonce=core.nonce;
+            if(!nonce&&!core.conflicting)
+                nonce=recover_nonce(selected,Aperture::tone_core,true).nonce;
+        }
         if(stop.stop_requested())return false;
         if(!nonce) {
             retry();
@@ -1369,7 +1413,7 @@ std::size_t Receiver::workspace_bytes() const noexcept {
     constexpr auto calibration_scratch=sizeof(std::array<LaneEvidence<terminal_fold_cells>, group_count>)+
         2*sizeof(std::array<Labels, terminal_fold_cells>)+3*sizeof(Corrections)+
         sizeof(std::array<Scores, nonce_cells>)+sizeof(std::array<float, detail::waveform_nonce_bits>)+
-        sizeof(std::array<NoncePhase,nonce_phase_ms.size()>);
+        sizeof(std::array<NoncePhase,expanded_nonce_phase_ms.size()>);
     // The fixed-width RS decoder reserves its 255 by 256 solver and
     // polynomial scratch on each call. Trials are sequential.
     constexpr auto nonce_scratch=72U*1024;

@@ -3740,6 +3740,133 @@ half-rate control is recorded by receipt. The compact HF Common recording
 is the input for the lock-reporting regression replay. Retire these
 recordings when equivalent reproducible fixtures replace the comparisons.
 
+### User-run Short physical suite reconciliation
+
+The 117-row live loopback log dated December 3 matches the admission and
+rate matrix above. The logged executable SHA-256
+`1caf56b0362f1182eba028e40baa75097e69530ec07e00ec42f1dce6eecfdda2`
+matched the native GUI binary before the follow-up build. The source was
+public three-byte `fox`, with Left mono, 100% app gain and the declared
+Gaussian spread. The suite attempted 67 cases. It delivered exact text in
+62, failed five and reported 50 unavailable. This is one ordered sweep
+over different configurations and channel draws. The measured SNR is the
+room estimate over 17.5 kHz. The Generous labels select waveforms without
+injecting their declared noise and frequency-response loss in physical
+loopback. The separate native model trials exercise those allowances.
+
+| Failed cell | Stage | Corresponding evidence |
+|---|---|---|
+| None Tested | Capacity Reed–Solomon after six intervals | Manual passed on the same 2.40 kbit/s waveform and reported 21.9 dB. Earlier GUI runs reproduced the same failure. |
+| HF Common Tested | Capacity Reed–Solomon after two intervals | Manual, Baseline and G20 passed on the same 32-pair bank. The logged propagation seed passed a separate two-ray software replay with a newly generated addressed waveform. |
+| HF Common G10 | Acquisition, zero intervals | The same 125-baud 4-QAM had previously passed in the room and in many-ray tests. A fresh GUI run also missed. The logged seed reproduced the miss in both noise-free two-ray and eight-ray G10 noise/loss model trials with deterministic generated epochs. |
+| Aurora Best Baseline | Acquisition, zero intervals | The other three bank cells completed. A retained earlier room capture independently reproduced the acquisition miss. |
+| EME Focused G20 | Acquisition, zero intervals | The other three bank cells completed. A prior G20 room run completed with the same selection. |
+
+The other nine spreads delivered exact text on all their selectable rows.
+Acoustic Worst succeeded through G10 at 331.4 bit/s and Aurora Worst
+through G20 at 36.2 bit/s. Aurora Best and EME Focused G10 completed at
+2.08 bit/s, taking about 474 seconds each. Most other spread cases use
+the shared 40-second preamble. The weak single pair trades throughput
+for sensitivity when G10 would require the bank to reserve 13 erased
+pairs against its seven-pair qualification. At G0 a single pair cannot
+guarantee both tones survive the 60% loss allowance. For the existing
+multicarrier options the same allowance leaves at most 40% of carriers
+with at least a half-rate code. These limits explain why exact reception
+in a stronger room does not enable the 50 skipped combinations. Full
+diffuse fading, carrier loss and low room response can still compound.
+[Finite-code outage and diversity under block fading](https://arxiv.org/abs/0710.1182) ·
+[Limits of narrowband ionospheric models](https://its.ntia.gov/publications/download/98-348_ocr.pdf#page=12).
+
+The follow-up None Tested room trial on the original receiver passed in
+5.15 s at 24.5 dB measured over 17.5 kHz. With the stationary Short
+receiver changes it passed in 5.18 s, at a 23.3 dB estimate. Both had four
+converged LDPC frames and no observed input clipping. The follow-up HF
+Common Tested bank passed in 67.02 s with two converged LDPC frames and
+a 34.3 dB room estimate. These trials sampled new transmissions. The
+original suite did not retain PCM for a matched physical replay.
+
+The stationary Short repair has a controlled before/after comparison.
+An 18 kHz, two-observation 4-QAM signal used 22 dB reference noise, +73 ppm,
+8/24 ms reflections, 20 dB attenuation across the 4–18 kHz stopband, and
+0.44 amplitude on the non-refresh final-cycle tiles. The original receiver
+verified the terminal and reported the suite's Reed–Solomon error after two
+failed LDPC frames. With the same PCM the updated receiver recovered exact
+`fox`. It accepts independently checked weak DATA tiles after nonce
+acquisition with bounded soft weight. Strict markers still drive clock and
+echo updates, presence, and completion. The existing bounded canonical-fill
+LDPC retries now also cover the stationary interleaved Short format. Both
+changes mattered in this comparison. A different noise seed with a weakened
+bootstrap also passed. The severe-fade, complete-DATA-erasure, foreign-signal,
+noise and physical-EOF controls retained their results. This reproduces and
+repairs one mechanism for the observed error. The mechanism in the original
+room failure remains unknown.
+
+The retained Aurora Best Baseline capture from the earlier comparison
+failed the original six-cell opening check. The new Short bank receiver
+keeps that check and also scores 12 preassigned opening cells as they
+arrive. Its alternate check requires at most 36 errors among 288 retained
+labels and at least ten good cells. Under independent fair wrong-address
+labels, the 36/288 lower tail is below 2⁻¹³⁵ per clock hypothesis. When the
+usual nonce checks fail, two independent tone-core folds can authorize
+the existing full-bin and erasure-decoder combination. The phase offset
+fits inside the 16 ms half-guard of a centered Hann observation after
+the padded delay and 2 ms uncertainty, with a maximum of 8 ms. These
+choices are receiver-side and stay within the active preamble. The same
+retained capture then recovered `fox`, with both LDPC frames converged
+and a verified terminal at input sample 3,210,592. An earlier positive
+capture retained its original completion tick. Wrong epoch and input
+truncated before the terminal withheld the source. The diffuse Aurora
+Worst notch and enlarged eight-ray holdout also passed. A new Aurora Best
+Baseline GUI room trial passed in 67.02 s at 29.0 dB measured over 17.5 kHz,
+with both LDPC frames converged. The EME Focused G20 GUI repeat passed in
+67.01 s at 27.1 dB with both frames converged. The per-hypothesis tail does
+not measure whole-receiver false acquisition probability.
+[Generalized minimum-distance decoding](https://ieeexplore.ieee.org/abstract/document/1053873).
+
+The original HF Common G10 receiver also missed a matched-seed room
+probe, with no input discontinuity or clipping. Its captured opening
+passed the timing fit and only one of the two required held words.
+The receiver can now keep the fitted Short QAM timing provisionally
+when the peak fitting score exceeds 0.85, both fitting words exceed
+0.75, and the original held check fails.
+The first several addressed nonce pilots are scored at their predicted
+times as they arrive. Five independently usable pilot words and the
+verified nonce are required before the provisional receiver publishes
+acquisition. The subsequent frame schedule and physical completion gates
+are the same as for the ordinary path. The correct-epoch replay of that
+75-second recording reached acquisition and one good LDPC frame. The
+recording ends before the terminal and withheld the source. The two-ray
+noise-free reproduction recovered `fox` at the terminal. In two more
+physical runs with the same propagation seed, the updated receiver
+acquired and verified the terminal in both. One had a failed final LDPC
+frame and withheld the source. The other recovered exact `fox` in 80.86 s
+with both frames converged and no clipping or input discontinuity. On
+that same full capture the old QAM receiver did not acquire. Replaying
+with the revised receiver recovered the same bytes and verified a terminal
+at input sample 3,861,872. The two replays used the recorded epoch. An
+eight-ray G10 stress draw with the same propagation seed still misses
+because one fitting word is weak. The independent G10 stress control with
+seed `20261206` passes. These results support an acquisition improvement
+while leaving an important deep-fade limit at the same configuration.
+
+The maintained probe can now use `--short-expected` for the same live
+waveform or for replay with a recorded `--waveform-epoch`. The noise-free
+software reproduction is available with the same selected waveform.
+
+```sh
+build/dev/fast_channel_probe --channel acoustic-short --spread ft8-disturbed \
+  --short-expected generous:10 --base-oscillator crystal --shift-oscillator ic-7100 \
+  --seed 2080634592246987897 --encryption no --text fox --noise-dbm-hz off \
+  --max-audio-seconds 110 --max-wall-seconds 60
+```
+
+The [full-capture replay receipt](../local-evidence/fast-short-room-replay-2026-12-03/comparison.json)
+records the room settings, waveform epoch `1796347806`, and PCM and probe
+SHA-256 values. Keep the corresponding capture to compare changes against
+this room failure mechanism until a representative matched-room regression
+supersedes it. The synthetic held-word erasure fixture covers the state
+transition in isolation.
+
 ## Fast Acoustic worst spread
 
 This section records the first long-delay waveform. The current waveform
