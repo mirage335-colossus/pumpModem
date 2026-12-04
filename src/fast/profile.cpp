@@ -187,6 +187,8 @@ bool supports_ofdm_long_delay(const Profile& p) noexcept {
 }
 void validate(const Profile& p) {
     (void)channel_name(p.channel);(void)code_rate_value(p.code_rate);
+    if(p.short_acoustic_waveform&&p.channel!=Channel::acoustic)
+        throw Error("Fast Short waveform reuse requires the Bulk acoustic channel");
     if(!p.capacity_mode||p.robust)throw Error("Fast requires the current capacity format");
     if(p.compact_convolutional)throw Error("Fast requires the current LDPC coding format");
     if(detail::resolved_line_code(p)!=LineCode::arbitrary)
@@ -264,12 +266,12 @@ void validate(const Profile& p) {
            std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate)+1<512)
             throw Error("Acoustic OFDM requires at least 512 active frequency bins");
     }
-    if(p.ofdm_training_blocks!=16 && (p.channel!=Channel::acoustic_short||
+    if(p.ofdm_training_blocks!=16 && (!uses_short_acoustic_waveform(p)||
        !p.acoustic_ofdm||p.ofdm_training_blocks<6||p.ofdm_training_blocks>16))
         throw Error("Short acoustic OFDM training must use 6..16 blocks");
     if(p.ldpc_frame_bits!=64800) {
         const bool short_ssb=p.ldpc_frame_bits==16200 && supports_short_ssb_frame(p);
-        const bool short_acoustic=p.channel==Channel::acoustic_short && p.capacity_mode &&
+        const bool short_acoustic=uses_short_acoustic_waveform(p) && p.capacity_mode &&
             (p.ldpc_frame_bits==16200 || small_ldpc_frame(p.ldpc_frame_bits));
         const bool short_fsk=fsk&&source_bootstrap_framing(p)&&p.ldpc_frame_bits==1944;
         if(!short_ssb && !short_acoustic && !short_fsk && !detail::uses_local_qam_tracking(p))
@@ -336,7 +338,7 @@ Bytes profile_id(const Profile& p) {
         // clocks remain local. Local floor hints cannot relax the baseline.
         append(bank?fsk::parallel::audio_rate:fsk_public_minimum_hardware_rate);
         append(p.sample_rate);
-        append(static_cast<unsigned>(p.channel));append(p.fsk_tones);
+        append(static_cast<unsigned>(waveform_channel(p)));append(p.fsk_tones);
         append(std::bit_cast<std::uint64_t>(p.fsk_spacing_hz));
         append(std::bit_cast<std::uint64_t>(p.symbol_rate));
         append(std::bit_cast<std::uint64_t>(p.carrier_hz));
@@ -405,7 +407,7 @@ Bytes profile_id(const Profile& p) {
         out.insert(out.end(),context.begin(),context.end());
     }
     const auto append=[&](std::uint64_t n) {for(int i=7;i>=0;--i)out.push_back(static_cast<std::uint8_t>(n>>(i*8)));};
-    append(static_cast<unsigned>(p.channel));append(p.constellation);
+    append(static_cast<unsigned>(waveform_channel(p)));append(p.constellation);
     append(static_cast<unsigned>(p.code_rate));append(0);append(p.interleave_depth);
     append(minimum_preamble_seconds(p));
     if(p.ldpc_frame_bits!=64800||p.ofdm_training_blocks!=16) {

@@ -53,7 +53,7 @@ double ofdm_spread_delay_limit_ms(const Profile& p,double doppler_hz) {
         const auto room=acoustic_ofdm::stationary_room_delay_limit_ms(p);
         if(room>0.)return room;
     }
-    const bool short_profile=p.channel==Channel::acoustic_short;
+    const bool short_profile=uses_short_acoustic_waveform(p);
     if((p.channel!=Channel::acoustic&&!short_profile)||p.constellation!=4||
        p.ofdm_low_hz!=500.||p.ofdm_high_hz!=18000.||
        p.ldpc_frame_bits!=(short_profile?1944U:64800U)||

@@ -100,7 +100,7 @@ inline bool matches_single(const Profile& profile) noexcept {
 inline bool uses_bank(const Profile& profile) noexcept {return matches(profile)||matches_single(profile);}
 inline bool valid_observations(const Profile& profile) noexcept {
     return profile.fsk_observations==1||(profile.fsk_observations==diversity_observations&&
-        profile.channel==Channel::acoustic_short&&matches(profile));
+        uses_short_acoustic_waveform(profile)&&matches(profile));
 }
 constexpr int center_bin(unsigned group) noexcept {
     return carrier_bin+static_cast<int>(group)*center_bin_step-

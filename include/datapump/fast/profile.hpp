@@ -77,7 +77,15 @@ struct Profile {
     bool ofdm_interleaved=false;
     // Uses the dense tracking-tone layout for slow, long acoustic paths.
     bool ofdm_long_delay=false;
+    // Bulk can select a qualified Short waveform without changing channel policy.
+    bool short_acoustic_waveform=false;
 };
+inline constexpr Channel waveform_channel(const Profile& p) noexcept {
+    return p.channel==Channel::acoustic&&p.short_acoustic_waveform?Channel::acoustic_short:p.channel;
+}
+inline constexpr bool uses_short_acoustic_waveform(const Profile& p) noexcept {
+    return waveform_channel(p)==Channel::acoustic_short;
+}
 struct FskMode {
     std::string_view id;
     unsigned tones;
@@ -112,11 +120,11 @@ inline bool small_ldpc_frame(unsigned bits) {return bits==648||bits==1296||bits=
 // The PHY also uses this predicate to select its short framing geometry.
 inline bool source_bootstrap_framing(const Profile& p) noexcept {
     return p.capacity_mode&&!p.acoustic_ofdm&&!p.compact_convolutional&&p.ldpc_frame_bits==1944&&
-        (p.modulation==ModulationFamily::fsk||p.channel==Channel::acoustic_short);
+        (p.modulation==ModulationFamily::fsk||uses_short_acoustic_waveform(p));
 }
 inline bool compact_acoustic_framing(const Profile& p) {
     return p.modulation==ModulationFamily::qam&&
-        (p.compact_convolutional||(p.channel==Channel::acoustic_short&&p.capacity_mode&&small_ldpc_frame(p.ldpc_frame_bits)));
+        (p.compact_convolutional||(uses_short_acoustic_waveform(p)&&p.capacity_mode&&small_ldpc_frame(p.ldpc_frame_bits)));
 }
 void validate(const Profile& profile);
 std::string_view channel_name(Channel channel);

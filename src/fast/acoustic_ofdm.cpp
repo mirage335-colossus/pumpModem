@@ -182,7 +182,7 @@ double stationary_room_delay_limit_ms(const Profile& p) noexcept {
     // Keep the complete-waveform stationary echo envelope tied to the
     // exercised bulk room geometry. Half the receiver channel support
     // covers either side of a strongest arrival.
-    return p.channel==Channel::acoustic&&p.acoustic_ofdm&&p.ofdm_fft_size==32768&&
+    return waveform_channel(p)==Channel::acoustic&&p.acoustic_ofdm&&p.ofdm_fft_size==32768&&
         p.ofdm_receiver_memory_samples==4096&&p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.&&
         p.ofdm_pilot_stride==16&&p.constellation==4&&p.ldpc_frame_bits==64800&&
         p.interleave_depth==4&&(p.code_rate==CodeRate::two_thirds||p.code_rate==CodeRate::three_quarters)?40.:0.;
@@ -1400,7 +1400,7 @@ struct Receiver::Impl {
         // Hoeffding bound exp(-32). Short stationary tiles can contribute
         // that weaker coding evidence once their nonce fixes the schedule.
         // Clock, echo tracking and physical lock still use the strong gate.
-        const bool short_stationary_body=!p.ofdm_long_delay&&p.channel==Channel::acoustic_short&&
+        const bool short_stationary_body=!p.ofdm_long_delay&&uses_short_acoustic_waveform(p)&&
             g.interleaved()&&!nonce_pending&&signature.size()>=signature_tones;
         const bool weak_evidence=!present&&!refresh&&(p.ofdm_long_delay||short_stationary_body)&&
             marker.confirms(scaled_marker_errors(signature.size(),soft_evidence_errors));

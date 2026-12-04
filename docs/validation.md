@@ -4030,6 +4030,153 @@ outside the waveforms selected in this suite.
 Keep the [baseline check receipt](../local-evidence/short-suite-qualification-2026-12-03/checks.txt)
 until those cases are resolved.
 
+## Bulk acoustic suite and long payloads
+
+The shared acoustic menu has 13 spread declarations and nine Expected
+choices per spread. The completed Short sweep admitted 71 combinations,
+including 45 Generous choices, and rejected 46. Bulk retains the same
+eligibility for all 117 combinations. The four enabled cases for its
+additional stationary Room Echo declaration are Manual, Tested 25 dB,
+Baseline Generous and Generous 20 dB.
+
+In the native baseline, only 13 of the 45 Generous choices admitted by
+Short resolved to Bulk waveforms. Native Bulk HF Common and HF Typical
+also missed acquisition in separate speaker/microphone checks. Bulk now
+chooses the qualified shared acoustic receiver and coding when a faster
+native candidate lacks receiver coverage. The receiver and transmitter
+preserve the shared cadence and independently masked symbols. Bulk applies
+its own training minimum before DATA and binds that duration in its waveform
+identity.
+Clean Bulk 4-QAM retains the larger LDPC blocks and whole-band geometry
+that delivered a private 16 KiB payload over the room route in 42.125 s.
+
+For slow, spread-limited paths, the dense OFDM tracking comb has 11.72 Hz
+pilot spacing. The corresponding 85.33 ms unambiguous delay aperture is
+centered by the receiver. The admitted span is 42 ms and admitted Doppler
+width is at most 0.6 Hz after search margin. The symbol tone spacing is
+5.859 Hz. Its bounded receiver overlap handles adjacent blocks while
+transmission retains distinct masked labels in all blocks. Up to rate-3/4
+LDPC is used through 6 ms padded delay, with half-rate coding beyond that.
+The receiver uses the same four masked observations over frequency and
+time for every data label. Dense tracking is consistent with measured
+indoor acoustic responses that have delayed clusters and uneven spectra.
+The chosen code rate and observation count are specific to the Fast
+waveform and its validation.
+[Indoor acoustic channel measurements](https://doi.org/10.1002/ett.4215) ·
+[Prefix-free OFDM and linear equalization](https://wides.usc.edu/Updated_pdf/Efficient%20OFDM%20transmission%20without%20cyclic%20prefix%20over%20frequency-selective%20channels.pdf).
+
+A recorded failure from the original Room Echo configuration matched
+its configured waveform and epoch on replay. Opening and nonce marker
+checks passed with one and three sign errors per 256 held labels. Both
+the ordinary decoder and its bounded erasure comparison failed to recover
+the nonce. A second room trial acquired that waveform and failed data
+Reed–Solomon recovery. The dense configuration recovered exact GUI text
+with a verified terminal in 111.72 s, no clipping, and both LDPC blocks
+converged. The 21.8 dB room reading for that trial is an estimate over the
+17.5 kHz reference. The controlled room trial applies the configured spread
+as a loopback effect while the speaker and microphone provide the room
+response.
+
+In the native diffuse, noise and loss matrix, all 75 admitted cases
+returned exact `fox` with physical completion and all 51 other cases were
+rejected in setup. The model uses the same acoustic allowances as Short,
+with up to 16 diffuse rays, a 7 dB ambient noise allowance, the 19.6 dB
+residual-error term, and frequency loss rounded to the relevant tones or
+groups. Narrow single carriers use the noise-equivalent loss budget.
+This exercises the declared signal level and allowances in software. The
+room suite exercises the physical route and the configured waveform at the
+room's available SNR.
+
+The December 3–4 full room sweep clicked the native FLTK **all spreads,
+all expected profiles** button with Left mono at 100% application gain.
+It visited all 126 rows and skipped exactly the 51 model rejections. The
+first sweep recovered exact `fox` with physical completion in 70 of the
+75 attempted rows, including all Manual and Tested cases. The five setup
+choices that missed remained enabled. HF Best Baseline lost one LDPC block
+after acquiring. HF Typical 20 dB missed its final coding cycle and
+reported physical completion 45 seconds after the usual terminal time.
+HF Moderate Baseline, HF Worst
+Baseline and Aurora Best 20 dB failed before confirmed acquisition.
+The last three used the same 32-pair waveform as neighboring successful
+choices. Software using the recorded opening epochs and propagation seeds
+completed those five cases with exact content and physical completion.
+The microphone samples and live nonces from the five misses were unavailable.
+At the original HF Worst seed and with seven lost pairs, both the current
+one-observation bank and experimental two-, four- and eight-observation
+schedules recovered exact text. The added diversity reduced hard errors
+and lowered the estimated steady rate from 36.22 to 19.92, 14.23 and
+9.06 bit/s respectively. These alternate schedules also changed opening
+and guard settings. At the same loss budget Baseline has more calculated
+SNR than the 20 dB Generous choice, which shared the waveform and passed
+during the live sweep.
+
+All five missed combinations passed in individual GUI repeats with the
+same frozen executable, SHA-256
+`af6f646e60603f66429d144ad72e2a73529bbb5df213b4969aedb3011297f5c8`.
+HF Worst Baseline needed multiple attempts. It also passed a separate
+GUI capture at 30.5 dB over 17.5 kHz, whose replay verified nonce, all
+DATA markers and the same terminal sample. Across the sweep and repeats,
+all 75 enabled combinations have an exact physical delivery, including
+all 45 common Generous cases previously qualified by Short. The first
+sweep remains a 70-of-75 result. This coverage uses one successful delivery
+per combination as its acceptance check.
+[Live log](../local-evidence/bulk-suite-qualification-2026-12-03/live-loopback.log) ·
+[Case-by-case cross-check](../local-evidence/bulk-suite-qualification-2026-12-03/matrix.tsv).
+
+The final preamble correction restored Bulk's 20-second minimum before
+DATA on the shared clean waveforms. The native rerun kept all 126 admission
+and decoding outcomes. Only None Generous 0 and −10 dB changed waveform
+identity. Both passed the actual GUI on the final executable, SHA-256
+`4a212f0eb5e5cea57f29a31e0cca7bd19c449b0f57ca93af025cf4b898a07074`,
+in 32.44 and 153.79 seconds respectively. The other 73 enabled identities
+matched the frozen full sweep. All five focused final CTest checks passed.
+[Preamble rechecks](../local-evidence/bulk-suite-qualification-2026-12-03/retests/) ·
+[Final test log](../local-evidence/bulk-suite-qualification-2026-12-03/preamble-tests.log).
+
+Paired native software trials exercised larger private payloads. All listed
+transfers recovered the exact bytes and physically completed, including
+training and termination in the reported goodput.
+
+| Declaration and Expected | Private payload | Bulk goodput | Short goodput |
+| --- | ---: | ---: | ---: |
+| None, Generous 10 dB | 64 KiB | 2.025 kbit/s | 1.105 kbit/s |
+| Sub9 Worst, Tested | 16 KiB | 722.8 bit/s | 641.9 bit/s |
+| Acoustic Worst, Tested | 16 KiB | 521.6 bit/s | 420.5 bit/s |
+
+For None at 10 dB the initial one-observation Bulk comb acquired after
+lowering its band edge and increasing held-marker density, then failed
+LDPC with 40% bandwidth loss in both matched trials. Two independent
+masked observations using that band also completed both 2 KiB controls.
+The 64 KiB comparison used seed `25215` with the upper-band loss fixture.
+For the lower-rate shared waveform, Aurora Worst Generous 10 dB carried
+an exact 161-byte private payload at seed `25214` under the padded diffuse
+and tone-loss model. Reception took 277.75 s with all LDPC blocks converged.
+
+The frozen native Bulk Acoustic Worst waveform delivered an exact
+authenticated 16 KiB over the room route in 251.575 s, for 521.0 bit/s
+including startup. All six LDPC frames converged. The microphone capture had
+zero clips and the modeled playback had one clipped sample.
+A clean-channel 128 KiB physical trial acquired and verified its terminal
+but lost the four bootstrap LDPC frames. The earlier clean 16 KiB
+physical success used the same waveform identity. Replay found increased
+DATA error across much of the band from the first coded block. Neither
+additional training-fit iterations nor the stricter inverse regularization
+recovered that capture in bounded comparisons. The first bootstrap cycle
+failed before the increased payload size could affect tracking.
+The fresh clean 128 KiB repeat delivered exact authenticated bytes in
+103.55 s, or 10.13 kbit/s including startup, with all 32 LDPC frames
+converged and no clipping. The [failed capture receipt](../local-evidence/bulk-suite-qualification-2026-12-03/throughput/clean-128k-failed.json)
+and its PCM remain available for investigating the broadband bootstrap
+weakness until a representative physical regression supersedes them.
+The [long-payload receipts](../local-evidence/bulk-suite-qualification-2026-12-03/throughput/)
+record both outcomes.
+
+`./build.sh test fast` passed 170 of 173 tests on the updated implementation.
+The three failures are the same ordinary 4-FSK missing-terminal fixtures
+already reproduced on the earlier baseline, outside the Bulk suite's
+waveforms. The revised CLI, OFDM presence, preset, admission and GUI
+checks passed.
+
 ## Fast Acoustic worst spread
 
 This section records the first long-delay waveform. The current waveform

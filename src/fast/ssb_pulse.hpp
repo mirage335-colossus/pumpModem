@@ -17,7 +17,7 @@ namespace datapump::fast::detail {
 // The bounded narrow acoustic fit uses the continuous RRC approximation for
 // the existing oversampled, cubic-interpolated transmit pulse.
 inline bool supports_narrow_acoustic_fit(const Profile& p) noexcept {
-    return p.channel == Channel::acoustic_short && p.sample_rate == 48000 &&
+    return uses_short_acoustic_waveform(p) && p.sample_rate == 48000 &&
         p.capacity_mode && !p.acoustic_ofdm && compact_acoustic_framing(p) &&
         p.constellation == 4 && p.symbol_rate >= 180. && p.symbol_rate < 800. &&
         p.rolloff >= .10 && p.pilot_spacing_symbols <= 64;

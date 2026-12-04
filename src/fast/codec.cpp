@@ -808,7 +808,7 @@ struct StreamDecoder::Impl {
         // Short interleaved OFDM uses the same fixed-capacity format in
         // both room and long-delay waveforms. Reuse the known-fill retries
         // within the existing Short frame and interleave work limits.
-        const bool short_known_fill=profile.channel==Channel::acoustic_short&&profile.ofdm_interleaved&&
+        const bool short_known_fill=uses_short_acoustic_waveform(profile)&&profile.ofdm_interleaved&&
             profile.ldpc_frame_bits<=1944&&profile.interleave_depth<=2;
         const auto before_bootstrap=separate_bootstrap&&(profile.ofdm_long_delay||short_known_fill)&&
             systematic_bytes(profile)>prefix_bytes?std::optional{stats}:std::nullopt;

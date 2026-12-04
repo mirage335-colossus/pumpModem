@@ -145,7 +145,7 @@ margin. The oscillator and sampled-band checks also apply.
 | Short or bulk, moving | 2 ms | 1 Hz | 2,048 | 23.44 Hz | 256 |
 | Short, moving, dense pilots | 3 ms | 1.5 Hz | 4,096 | 11.72 Hz | 512 |
 | Short or bulk, HF Moderate | 7.5 ms | 12 Hz | 768 | 62.5 Hz | 360 |
-| Short or bulk, Acoustic worst | 42 ms | 0.60 Hz | 8,192 | 5.86 Hz | 4,096 |
+| Short or Bulk, dense long-delay pilots | 42 ms | 0.60 Hz | 8,192 | 5.86 Hz | 4,096 |
 
 Moving Short at 3 ms and 1.5 Hz uses the stride-2 pilot comb and interleaves eight LDPC
 codewords. Auto checks the two preceding moving configurations first. This
@@ -165,12 +165,12 @@ Dense fits use earlier training tiles to give clock calibration a longer
 baseline across the same transmitted preamble.
 [HF Moderate validation](validation.md#fast-hf-moderate-on-speakers-and-microphone).
 
-The table lists supported OFDM geometries. At the Short room SNR, Auto uses
-lower-band tracked 4-QAM for HF Typical and HF Common. At EME Focused,
-HF Moderate and Aurora Best it uses parallel FSK because the 768-sample
-receiver fits up to 7.5 ms of path spread and the reported room energy spans
-20 ms. The 768-sample choice is available explicitly and is used by Bulk
-Auto for these declarations at its higher SNR floor.
+The table lists supported OFDM geometries. With the Tested reference and
+OFDM Auto, both acoustic profiles use dense long-delay OFDM for HF Typical
+and parallel FSK for HF Common, EME Focused, HF Moderate and Aurora Best.
+The 768-sample QAM receiver fits up to 7.5 ms of path spread and the
+measured room energy spans 20 ms. The 768-sample choice remains available
+explicitly for compatible declarations.
 [Room and model outcomes](validation.md#fast-short-acoustic-hf-typical-and-hf-moderate-retest).
 
 Auto considers the earlier geometries from 20 dB Expected SNR for Short and
@@ -178,9 +178,10 @@ Auto considers the earlier geometries from 20 dB Expected SNR for Short and
 768-sample geometry starts at 22 dB for Short and 25 dB for Bulk. A declared spread
 selects at least 40 seconds of pre-data training. The timing and memory choices
 are made before transmission and both peers need to select the same waveform.
-The bulk **Room echo 0Hz 20ms** declaration can still use 40 ms of stationary
-delay after margin. Earlier 85.33 ms copied guards, rates and room
-success counts describe the preceding waveform. [Room baseline and experiments](validation.md#fast-acoustic-room-presets).
+The Bulk **Room echo 0Hz 20ms** declaration uses the dense long-delay
+geometry with a 42 ms admitted span after margin. Its room tests and
+the older stationary 32,768-sample comparison are recorded separately.
+[Bulk room verification](validation.md#bulk-acoustic-suite-and-long-payloads).
 
 Published work on sliding-window equalization and independent overlap
 support motivates the receive technique and its holdouts. Static path

@@ -16,7 +16,7 @@ namespace datapump::fast::probe {
 
 // Test-only source-side effects. The canonical simulation still provides
 // oscillator, sample clock, receiver AWGN, and its observed quiet interval.
-class ShortMatrixChannel {
+class AcousticMatrixChannel {
     using Sample = std::complex<float>;
     using Complex = std::complex<double>;
     using Source = SimulationChannel::Source;
@@ -222,7 +222,7 @@ class ShortMatrixChannel {
     };
 
 public:
-    ShortMatrixChannel(const Profile& profile, const SimulationSettings& full_settings,
+    AcousticMatrixChannel(const Profile& profile, const SimulationSettings& full_settings,
                        const std::optional<GenerousBudget>& budget, bool many_ray, bool frequency_loss,
                        std::uint64_t source_samples = 0)
         : settings_(full_settings) {

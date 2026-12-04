@@ -278,18 +278,26 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(spread["symbol_rate"], spread["sample_rate"] / spread["ofdm_fft_size"])
         self.assertGreaterEqual(spread["estimated_seconds"] - clean["estimated_seconds"], 19)
 
-        for delay_ms, doppler_hz, fft_size in ((0.5, 0.25, 4096), (1, 0.5, 2048)):
+        for delay_ms, doppler_hz, waveform in ((0.5, 0.25, "ofdm"), (1, 0.5, "parallel-fsk")):
             with self.subTest(doppler_hz=doppler_hz):
                 moving = json.loads(self.run_pump("fast-info", "--profile", "acoustic",
                                                  "--expected-snr", "26", "--delay-ms", str(delay_ms),
                                                  "--doppler-hz", str(doppler_hz), "--spread-margin", "2").stdout)
                 self.assertEqual(moving["receiver_assumptions"],
                                  {"delay_ms": delay_ms, "doppler_hz": doppler_hz, "margin": 2})
+                self.assertEqual(moving["profile"], "acoustic")
                 self.assertEqual(moving["expected_snr_db"], 26)
                 self.assertTrue(moving["snr_preset_unmodified"])
-                self.assertEqual(moving["waveform"], "ofdm")
-                self.assertEqual(moving["ofdm_fft_size"], fft_size)
-                self.assertEqual(moving["symbol_rate"], moving["sample_rate"] / fft_size)
+                self.assertEqual(moving["waveform"], waveform)
+                if waveform == "ofdm":
+                    self.assertTrue(moving["ofdm_long_delay"])
+                    self.assertEqual(moving["ofdm_fft_size"], 8192)
+                    self.assertEqual(moving["symbol_rate"], moving["sample_rate"] / 8192)
+                else:
+                    self.assertEqual(moving["fsk_tones"], 2)
+                    self.assertEqual(moving["fsk_groups"], 32)
+                    self.assertEqual(moving["fsk_spacing_hz"], 125)
+                    self.assertEqual(moving["symbol_rate"], 15.625)
 
         radio = json.loads(self.run_pump("fast-info", "--profile", "ssb", "--delay-ms", "1",
                                           "--doppler-hz", "0.5", "--expected-snr", "20").stdout)

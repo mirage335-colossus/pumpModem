@@ -469,7 +469,7 @@ struct Receiver::Impl {
          WaveformSettings waveform, std::stop_token token)
         :profile(std::move(p)), schedule(profile),
          mild_spread(!schedule.single&&supports_mild_spread_recovery(assumptions)),
-         short_bank(!schedule.single&&profile.channel==Channel::acoustic_short),
+         short_bank(!schedule.single&&uses_short_acoustic_waveform(profile)),
          core_nonce(short_bank&&supports_core_nonce(assumptions)),
          expanded_nonce_phase_ms_limit(core_nonce?expanded_nonce_phase_limit_ms(assumptions):0),
          body_look(short_bank&&mild_spread?wide_window_offset:core_nonce?body_look_bound(assumptions):0.),

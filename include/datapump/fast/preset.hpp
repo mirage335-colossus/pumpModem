@@ -56,9 +56,10 @@ GenerousBudget generous_budget(const Profile&,double declared_snr_db,unsigned ad
 // restrict selection to a single carrier or tone group when OFDM is disabled.
 // The result's expected_snr_db is the value for receiver admission. A bank
 // uses the equivalent full-bank level to preserve the surviving pairs' SNR.
+// Baseline uses each acoustic profile's own Tested reference when comparing eligibility.
 SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_snr_db,
                                     unsigned additional_loss_percent,const ChannelAssumptions&,
-                                    OfdmPolicy policy=OfdmPolicy::automatic);
+                                    OfdmPolicy policy=OfdmPolicy::automatic,bool baseline=false);
 // A typed policy can stand alone while an empty braced third argument
 // continues to select the channel assumptions overload.
 template<std::same_as<OfdmPolicy> Policy>

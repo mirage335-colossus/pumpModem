@@ -651,7 +651,7 @@ void stationary_room_file() {
     assumptions.delay_ms=20.;
     assumptions.margin=2.;
     const auto p=resolve_snr_preset(Channel::acoustic,25.,assumptions).profile;
-    require(p.acoustic_ofdm&&p.constellation==4&&p.code_rate==CodeRate::two_thirds&&p.extended_training,
+    require(p.acoustic_ofdm&&p.ofdm_long_delay&&p.constellation==4&&p.code_rate==CodeRate::half&&p.extended_training,
         "room-spread check lost its actual OFDM preset");
     std::mt19937 random(947311);
     datapump::Bytes original(16384);
@@ -990,13 +990,15 @@ struct SpreadCase {
     CodeRate rate;
     unsigned interleave_depth=2;
     unsigned pilot_stride=4;
+    bool explicit_ofdm=false;
 };
 
 constexpr SpreadCase short_stationary{Channel::acoustic_short,20.,4.,0.,2048,512,CodeRate::half};
 constexpr SpreadCase bulk_stationary{Channel::acoustic,25.,12.,0.,8192,2048,CodeRate::two_thirds};
 constexpr SpreadCase slow_moving{Channel::acoustic_short,20.,1.,.5,4096,256,CodeRate::half};
 constexpr SpreadCase faster_moving{Channel::acoustic_short,20.,2.,1.,2048,256,CodeRate::half};
-constexpr SpreadCase bulk_moving{Channel::acoustic,25.,2.,1.,2048,256,CodeRate::half};
+constexpr SpreadCase bulk_moving{Channel::acoustic,25.,2.,1.,2048,256,CodeRate::half,2,4,true};
+constexpr SpreadCase bulk_slow_moving{Channel::acoustic,25.,2.,.5,8192,4096,CodeRate::three_quarters,1,2};
 constexpr SpreadCase short_wider_moving{Channel::acoustic_short,20.,3.,1.5,4096,512,CodeRate::half,8,2};
 constexpr SpreadCase short_long_echo{Channel::acoustic_short,22.,35.,.5,8192,4096,CodeRate::half,2,2};
 constexpr SpreadCase bulk_long_echo{Channel::acoustic,25.,35.,.5,8192,4096,CodeRate::half,1,2};
@@ -1018,7 +1020,10 @@ SimulationSettings spread_effects(const SpreadCase& link,unsigned seed) {
 }
 
 Profile resolved_spread_profile(const SpreadCase& link,const ChannelAssumptions& declaration) {
-    const auto p=resolve_snr_preset(link.channel,link.expected_snr,declaration).profile;
+    const auto explicit_profile=link.explicit_ofdm?
+        spread_acoustic_ofdm_profile(link.channel,link.expected_snr,declaration):std::nullopt;
+    require(!link.explicit_ofdm||explicit_profile.has_value(),"declared spread lost its explicit OFDM profile");
+    const auto p=explicit_profile?*explicit_profile:resolve_snr_preset(link.channel,link.expected_snr,declaration).profile;
     require(p.channel==link.channel&&p.acoustic_ofdm&&p.extended_training&&p.constellation==4&&
         p.code_rate==link.rate&&p.interleave_depth==link.interleave_depth&&p.ofdm_pilot_stride==link.pilot_stride&&
         p.ofdm_fft_size==link.fft_size&&
@@ -1373,7 +1378,8 @@ int main(int argc,char** argv) {try {
     run("declared_stationary_short",[]{spread_message(short_stationary,417,63);});
     run("declared_stationary_bulk",[]{spread_message(bulk_stationary,82763,8192);});
     run("declared_moving_short",[]{spread_message(slow_moving,1781,63);spread_message(faster_moving,82763,63);});
-    run("declared_moving_bulk",[]{spread_message(bulk_moving,417,8192);});
+    run("explicit_moving_bulk",[]{spread_message(bulk_moving,417,8192);});
+    run("declared_slow_moving_bulk",[]{spread_message(bulk_slow_moving,417,8192);});
     run("declared_wider_moving_short",[]{spread_message(short_wider_moving,417,63);});
     run("acoustic_worst_short",[]{spread_message(short_long_echo,417,63);});
     run("acoustic_worst_bulk",[]{spread_message(bulk_long_echo,82763,8192);});

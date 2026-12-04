@@ -370,10 +370,22 @@ struct Controller::Impl {
     fast::OfdmPolicy ofdm_policy() const {
         return f(F::fast_ofdm).selected=="disabled"?fast::OfdmPolicy::disabled:fast::OfdmPolicy::automatic;
     }
-    fast::Profile fsk_constellation_profile(std::string_view id,fast::OfdmPolicy policy) const {
-        const auto channel=settings.profile.channel;
+    fast::Profile fsk_constellation_profile(std::string_view id,fast::OfdmPolicy policy,
+                                           bool keep_active=true) const {
+        const auto& active=settings.profile;
+        const auto channel=active.channel;
         const auto expected=settings.expected_snr_db;
-        auto candidate=fast::profile(channel);
+        auto candidate=fast::profile(fast::waveform_channel(active));
+        candidate.channel=channel;
+        candidate.short_acoustic_waveform=active.short_acoustic_waveform;
+        if(keep_active&&active.modulation==fast::ModulationFamily::fsk&&
+           (policy==fast::OfdmPolicy::automatic||active.fsk_groups==1)) {
+            const auto modes=fast::fsk_modes(channel);
+            const auto selected=std::ranges::find(modes,id,&fast::FskMode::id);
+            if(selected!=modes.end()&&selected->tones==active.fsk_tones&&
+               selected->spacing_hz==active.fsk_spacing_hz&&selected->symbol_rate==active.symbol_rate)
+                return active;
+        }
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
         if(id==fast::fsk::parallel::constellation_id&&policy==fast::OfdmPolicy::automatic) {
             auto bank=candidate;
@@ -439,7 +451,7 @@ struct Controller::Impl {
             if(fast::small_ldpc_frame(settings.profile.ldpc_frame_bits)&&!settings.profile.acoustic_ofdm)
                 f(F::fast_constellation).options={{"4","4-QAM"}};
             f(F::fast_depth).options={{"1","1 LDPC block"},{"2","2 LDPC blocks"},{"4","4 LDPC blocks"},{"8","8 LDPC blocks"},{"16","16 LDPC blocks"}};
-            if(settings.profile.channel==fast::Channel::acoustic_short) {
+            if(fast::uses_short_acoustic_waveform(settings.profile)) {
                 f(F::fast_depth).options.clear();
                 for(unsigned depth=1;depth<=16;++depth)
                     f(F::fast_depth).options.push_back({std::to_string(depth),std::to_string(depth)+" LDPC block"+(depth==1?"":"s")});
@@ -546,7 +558,8 @@ struct Controller::Impl {
             tested.profile=configured_profile(std::move(tested.profile));
             const auto snr=row==generous_choices.end()?tested.expected_snr_db:static_cast<double>(row->snr_db);
             const auto loss=row==generous_choices.end()?0U:row->additional_loss;
-            resolution.preset=fast::resolve_generous_snr_preset(tested,snr,loss,*settings.receiver_assumptions,policy);
+            resolution.preset=fast::resolve_generous_snr_preset(tested,snr,loss,*settings.receiver_assumptions,policy,
+                id==generous_baseline);
         }catch(const Error& error) {
             resolution.error=error.what();
         }
@@ -2058,7 +2071,7 @@ void Controller::select(F field,std::string id) {
                 try {
                     auto candidate=p.manual_ofdm_profile?p.manual_qam_profile(*p.manual_ofdm_profile,policy):
                         previous.modulation==fast::ModulationFamily::fsk?
-                            p.fsk_constellation_profile(p.f(F::fast_constellation).selected,policy):previous;
+                            p.fsk_constellation_profile(p.f(F::fast_constellation).selected,policy,false):previous;
                     p.commit_profile(std::move(candidate));
                     p.preset_error.clear();
                     if(policy==fast::OfdmPolicy::automatic)p.manual_ofdm_profile.reset();

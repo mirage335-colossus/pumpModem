@@ -2127,15 +2127,18 @@ void clipboard() {
 #endif
 }
 }
-void inspect_short_expected(Application& application,std::string_view spread_id) {
+void inspect_acoustic_expected(Application& application,fast::Channel channel,std::string_view spread_id) {
     using F=ui::Field;using C=ui::Command;
-    struct ExpectedRow {const char* id;double snr;unsigned extra_loss;};
-    constexpr std::array rows{
-        ExpectedRow{"manual",0.,0},ExpectedRow{"22",22.,0},ExpectedRow{"generous-baseline",22.,0},
+    const auto tested_snr=fast::default_expected_snr(channel);
+    const auto tested_id=std::to_string(static_cast<int>(tested_snr));
+    struct ExpectedRow {std::string_view id;double snr;unsigned extra_loss;};
+    const std::array rows{
+        ExpectedRow{"manual",0.,0},ExpectedRow{tested_id,tested_snr,0},
+        ExpectedRow{"generous-baseline",tested_snr,0},
         ExpectedRow{"generous:20",20.,0},ExpectedRow{"generous:10",10.,20},ExpectedRow{"generous:0",0.,40},
         ExpectedRow{"generous:-10",-10.,40},ExpectedRow{"generous:-20",-20.,40},ExpectedRow{"generous:-30",-30.,40}};
     const auto& expected=application.field(F::fast_expected_snr);
-    require(expected.options.size()==rows.size(),"Short Expected menu has an unexpected number of entries");
+    require(expected.options.size()==rows.size(),"Acoustic Expected menu has an unexpected number of entries");
     const auto spread=tuning::parse_fast_spread_preset(spread_id);
     const auto baseband=tuning::parse_oscillator_preset(application.field(F::fast_sim_baseband_oscillator).selected);
     const auto shift=tuning::parse_oscillator_preset(application.field(F::fast_sim_shift_oscillator).selected);
@@ -2146,40 +2149,53 @@ void inspect_short_expected(Application& application,std::string_view spread_id)
     effects.shift_phase_rad_sqrt_s=shift.phase_noise_degrees_per_sqrt_second*std::numbers::pi/180.;
     effects.delay_ms=spread.delay_ms;effects.doppler_hz=spread.doppler_hz;
     const auto assumptions=fast::channel_assumptions(effects);
-    auto tested=fast::resolve_snr_preset(fast::Channel::acoustic_short,22.,assumptions);
-    tested.profile.extended_training=fast::requires_extended_training(assumptions);
     for(std::size_t i=0;i<rows.size();++i) {
-        application.select(F::fast_expected_snr,"22");
+        application.select(F::fast_expected_snr,tested_id);
+        const bool tested_ready=expected.selected==tested_id&&application.enabled(C::fast_transmit);
         const auto& row=rows[i];
         const auto option=expected.options[i];
-        require(option.id==row.id,"Unexpected Short Expected entry or order");
-        application.select(F::fast_expected_snr,row.id);
-        const bool admitted=expected.selected==row.id&&application.enabled(C::fast_transmit);
+        require(option.id==row.id,"Unexpected acoustic Expected entry or order");
+        const bool manual=row.id=="manual";
+        if(!manual||tested_ready)application.select(F::fast_expected_snr,option.id);
+        const bool admitted=(!manual||tested_ready)&&expected.selected==row.id&&application.enabled(C::fast_transmit);
         std::cout<<"expected_matrix spread="<<spread_id<<" id="<<row.id<<" label="<<std::quoted(option.label)
                  <<" admitted="<<admitted<<" selected="<<expected.selected;
         if(admitted) {
             const std::string_view detail=application.field(F::fast_detail).text;
             std::cout<<" waveform="<<std::quoted(detail.substr(0,detail.find('\n')))
                      <<" estimate="<<std::quoted(application.field(F::fast_diagnostics).text)<<'\n';
-            require(option.enabled,"A disabled Short Expected option was admitted");
-            if(std::string_view(row.id)=="manual")
+            require(option.enabled,"A disabled acoustic Expected option was admitted");
+            if(manual)
                 require(detail.find("Expected SNR unspecified")!=std::string_view::npos,
                     "Manual did not clear the Tested SNR assumption");
         } else {
-            require(!option.enabled&&expected.selected=="22","An enabled Short Expected option was not admitted");
+            require(!option.enabled||((manual||row.id==tested_id)&&!tested_ready),
+                "An enabled acoustic Expected option was not admitted");
             std::string reason;
-            try {(void)fast::resolve_generous_snr_preset(tested,row.snr,row.extra_loss,assumptions);}
+            try {
+                auto tested=fast::resolve_snr_preset(channel,tested_snr,assumptions);
+                tested.profile.extended_training=fast::requires_extended_training(assumptions);
+                if(!manual&&row.id!=tested_id)
+                    (void)fast::resolve_generous_snr_preset(tested,row.snr,row.extra_loss,assumptions,
+                        fast::OfdmPolicy::automatic,row.id=="generous-baseline");
+            }
             catch(const Error& error) {reason=error.what();}
             std::cout<<" reason="<<std::quoted(reason)<<'\n';
-            require(!reason.empty(),"Production resolver disagrees with the disabled Expected entry");
+            require(!reason.empty(),"Production resolver disagrees with the unavailable Expected entry");
         }
     }
 }
-void run_short_live_suite(NativeApp& app,NativeWindow& window,unsigned timeout_seconds) {
+void run_acoustic_live_suite(NativeApp& app,NativeWindow& window,unsigned timeout_seconds) {
     using F=ui::Field;using C=ui::Command;
     auto& application=app.application;
-    const auto expected_cases=application.field(F::fast_sim_spread).options.size()*
-        application.field(F::fast_expected_snr).options.size();
+    const auto& profile_field=application.field(F::fast_profile);
+    const auto profile=std::ranges::find(profile_field.options,profile_field.selected,&ui::Option::id);
+    require(profile!=profile_field.options.end(),"Native acoustic suite has no selected channel profile");
+    std::vector<std::string> case_titles;
+    for(const auto& spread:application.field(F::fast_sim_spread).options)
+        for(const auto& expected:application.field(F::fast_expected_snr).options)
+            case_titles.push_back("Case "+std::to_string(case_titles.size()+1)+" · "+profile->label+
+                " · "+spread.label+" · "+expected.label);
     application.select_page(ui::Page::fast_simulation);
     Fl_Button* button=nullptr;
     const auto startup_deadline=Clock::now()+std::chrono::seconds(8);
@@ -2189,20 +2205,20 @@ void run_short_live_suite(NativeApp& app,NativeWindow& window,unsigned timeout_s
         auto* candidate=find_button(window,application.command_label(C::fast_suite_expected));
         if(candidate&&candidate->visible_r()&&candidate->active_r())button=candidate;
     }
-    require(button,"Native Short all-spreads/all-Expected button did not become available");
+    require(button,"Native acoustic all-spreads/all-Expected button did not become available");
 
     const auto log=[&]() -> const std::string& {return application.field(F::fast_suite_log).text;};
     const auto status=[&]() -> const std::string& {return application.field(F::fast_suite_status).text;};
     std::size_t printed=0;
     const auto flush_log=[&] {
         const std::string_view text=log();
-        require(printed<=text.size(),"Native Short suite log was truncated during the run");
+        require(printed<=text.size(),"Native acoustic suite log was truncated during the run");
         if(printed<text.size()) {std::cout<<text.substr(printed)<<std::flush;printed=text.size();}
     };
     const auto ended=[&] {return status().starts_with("Suite finished")||status().starts_with("Suite cancelled")||
         status().starts_with("Suite stopped");};
     button->do_callback();
-    require(log().find("Suite started")!=std::string::npos,"Native Short suite button did not start the run");
+    require(log().find("Suite started")!=std::string::npos,"Native acoustic suite button did not start the run");
     const auto deadline=Clock::now()+std::chrono::seconds(timeout_seconds);
     while(!ended()&&!application.closing()&&Clock::now()<deadline) {
         flush_log();
@@ -2221,9 +2237,9 @@ void run_short_live_suite(NativeApp& app,NativeWindow& window,unsigned timeout_s
     application.close();
     const auto closing_deadline=Clock::now()+std::chrono::seconds(15);
     while(!application.finished()&&Clock::now()<closing_deadline)Fl::wait(.02);
-    require(application.finished(),"Native Short suite did not release audio on close");
-    require(app.run()==0,"Native Short suite application closed with an error");
-    require(completed,"Native Short suite did not finish within its wall limit or was cancelled");
+    require(application.finished(),"Native acoustic suite did not release audio on close");
+    require(app.run()==0,"Native acoustic suite application closed with an error");
+    require(completed,"Native acoustic suite did not finish within its wall limit or was cancelled");
 
     std::size_t cases=0,passed=0,failed=0,skipped=0;
     bool pending=false;
@@ -2231,35 +2247,37 @@ void run_short_live_suite(NativeApp& app,NativeWindow& window,unsigned timeout_s
     std::string line;
     while(std::getline(lines,line)) {
         if(line.starts_with("Case ")) {
-            require(!pending&&line.starts_with("Case "+std::to_string(++cases)+" · "),
-                "Native Short suite log lost or duplicated a case");
+            require(!pending&&cases<case_titles.size()&&line==case_titles[cases],
+                "Native acoustic suite logged an unexpected channel, spread, or Expected case");
+            ++cases;
             pending=true;
         } else if(line.starts_with("COMPLETE · ")||line.starts_with("FAILED · ")||line.starts_with("SKIPPED · ")) {
-            require(pending,"Native Short suite logged an unexpected result");
+            require(pending,"Native acoustic suite logged an unexpected result");
             pending=false;
             if(line.starts_with("COMPLETE"))++passed;
             else if(line.starts_with("FAILED"))++failed;
             else ++skipped;
         }
     }
-    require(!pending&&cases==expected_cases&&passed+failed+skipped==cases,
-        "Native Short suite did not log an outcome for every spread and Expected combination");
-    require(!failed&&passed>0,"Native Short suite did not pass every attempted case");
+    require(!pending&&cases==case_titles.size()&&passed+failed+skipped==cases,
+        "Native acoustic suite did not log an outcome for every spread and Expected combination");
+    require(!failed&&passed>0,"Native acoustic suite did not pass every attempted case");
 }
 // Explicit opt-in physical cable check. Never part of unattended CTest: this
 // exercises native callbacks, the shared Application and the real audio route.
 void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_view gain="30",
                         std::string_view requested_expected={},bool inspect_expected=false,
-                        std::string_view short_spread={},unsigned timeout_seconds=0,bool suite=false) {
+                        std::string_view requested_spread={},unsigned timeout_seconds=0,bool suite=false) {
     using F=ui::Field;using C=ui::Command;
     auto& report=suite?std::cerr:std::cout;
     const bool acoustic_worst=scenario=="acoustic-short-worst";
     const bool aurora_worst=scenario=="acoustic-short-aurora-worst";
     const bool worst_spread=acoustic_worst||aurora_worst;
-    const bool matrix_case=!short_spread.empty();
-    const bool auto_acoustic_scenario=scenario=="acoustic-short-auto"||worst_spread||matrix_case;
+    const bool matrix_case=!requested_spread.empty();
+    const bool bulk_scenario=scenario=="acoustic-bulk-auto";
+    const bool auto_acoustic_scenario=scenario=="acoustic-short-auto"||bulk_scenario||worst_spread||matrix_case;
     require(requested_expected.empty()||worst_spread||matrix_case,
-        "An Expected matrix case requires a Short automatic scenario");
+        "An Expected matrix case requires an automatic acoustic scenario");
     const auto temporary=std::filesystem::temp_directory_path()/
         ("datapump-fast-browser-"+std::to_string(Clock::now().time_since_epoch().count()));
     std::filesystem::create_directory(temporary);
@@ -2292,12 +2310,15 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         report<<"monitor "<<stage<<" revisions="<<application.bitmap(waterfall).revision-revision<<'\n';
     };
     const bool wire_scenario=scenario=="wire-clean";
+    const auto channel=wire_scenario?fast::Channel::wire:
+        bulk_scenario?fast::Channel::acoustic:fast::Channel::acoustic_short;
     const auto scenario_gain=auto_acoustic_scenario?std::string_view("100"):gain;
-    const std::string_view expected_profile=wire_scenario?"wire":"acoustic-short";
-    const std::string_view expected_snr=requested_expected.empty()?(wire_scenario?"36":"22"):requested_expected;
+    const auto expected_profile=fast::channel_name(channel);
+    const auto tested_id=std::to_string(static_cast<int>(fast::default_expected_snr(channel)));
+    const std::string_view expected_snr=requested_expected.empty()?std::string_view(tested_id):requested_expected;
     const std::string_view expected_baseband=wire_scenario?"off":"crystal";
-    const std::string_view expected_shift_oscillator=auto_acoustic_scenario?"ic-7100":"off";
-    const std::string_view expected_spread=matrix_case?short_spread:
+    const std::string_view expected_shift_oscillator=bulk_scenario?"crystal":auto_acoustic_scenario?"ic-7100":"off";
+    const std::string_view expected_spread=matrix_case?requested_spread:
         acoustic_worst?"acoustic-worst":aurora_worst?"aurora-worst":"none";
     const std::string_view expected_selective="off";
     require(scenario=="acoustic-short"||auto_acoustic_scenario||wire_scenario,
@@ -2319,11 +2340,12 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         application.select(F::fast_mono,"left");
         application.select(F::fast_device,"default");
         application.edit(F::fast_sim_margin,"1");
-        application.select(F::fast_expected_snr,"22");
+        application.select(F::fast_expected_snr,tested_id);
         const auto& snr=application.field(F::fast_expected_snr);
         const auto selected=std::ranges::find(snr.options,snr.selected,&ui::Option::id);
-        require(selected!=snr.options.end()&&selected->enabled&&selected->label=="Auto: Tested 22dB SNR 17.5kHz bw",
-            "Short acoustic Expected did not resolve to Tested 22 dB");
+        require(selected!=snr.options.end()&&selected->id==tested_id&&selected->enabled&&
+            selected->label=="Auto: Tested "+tested_id+"dB SNR 17.5kHz bw",
+            "Acoustic Expected did not select the channel's Tested reference");
         require(application.field(F::developer_mode).checked&&!application.field(F::shellcode_mode).checked&&
                 application.field(F::fast_encryption).selected=="amateur_zeros"&&
                 application.field(F::fast_mono).selected=="left"&&
@@ -2332,12 +2354,13 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                 application.field(F::fast_symbol_rate).selected=="auto"&&
                 application.field(F::fast_ofdm).selected=="auto"&&
                 !application.field(F::fast_exclusive).checked,
-            "Short acoustic scenario did not retain its automatic waveform and public left-mono settings");
+            "Acoustic scenario did not retain its automatic waveform and public left-mono settings");
         if(!requested_expected.empty())application.select(F::fast_expected_snr,std::string(requested_expected));
         const auto actual=std::ranges::find(snr.options,snr.selected,&ui::Option::id);
-        require(actual!=snr.options.end(),"Short acoustic Expected has no current entry");
-        report<<"short_auto_snr="<<actual->label<<" device=default routing=left security=amateur_zeros margin=1\n"
-              <<"short_auto_profile="<<application.field(F::fast_detail).text<<'\n';
+        require(actual!=snr.options.end(),"Acoustic Expected has no current entry");
+        const auto prefix=bulk_scenario?"bulk":"short";
+        report<<prefix<<"_auto_snr="<<actual->label<<" device=default routing=left security=amateur_zeros margin=1\n"
+              <<prefix<<"_auto_profile="<<application.field(F::fast_detail).text<<'\n';
     }
     application.edit(F::fast_text,"fox");
     const auto& selected_profile=application.field(F::fast_profile).selected;
@@ -2361,11 +2384,11 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         const auto spreads=application.field(F::fast_sim_spread).options;
         for(const auto& option:spreads) {
             if((matrix_case||worst_spread)&&option.id!=expected_spread)continue;
-            application.select(F::fast_expected_snr,"22");
+            application.select(F::fast_expected_snr,tested_id);
             application.select(F::fast_sim_spread,option.id);
-            require(application.field(F::fast_sim_spread).selected==option.id,"Short spread option did not select");
+            require(application.field(F::fast_sim_spread).selected==option.id,"Acoustic spread option did not select");
             std::cout<<"spread_matrix id="<<option.id<<" label="<<std::quoted(option.label)<<'\n';
-            inspect_short_expected(application,option.id);
+            inspect_acoustic_expected(application,channel,option.id);
         }
         application.close();
         return;
@@ -2382,7 +2405,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
           <<selected_shift_hz<<"\n";
     monitor("before");
     if(suite) {
-        run_short_live_suite(app,*window,timeout_seconds);
+        run_acoustic_live_suite(app,*window,timeout_seconds);
         return;
     }
     const auto run=[&](bool attachment,std::size_t expected_records) {
@@ -2548,7 +2571,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                 }),"Short acoustic loopback did not publish a verified public result");
         application.close();wait([&]{return application.finished();},std::chrono::seconds(8),
             "Native Fast did not release audio on close");
-        std::cout<<"Native Fast Short Auto loopback checks passed\n";
+        std::cout<<"Native Fast "<<(bulk_scenario?"Bulk":"Short")<<" Auto loopback checks passed\n";
         return;
     }
     if(wire_scenario) {
@@ -2741,23 +2764,28 @@ void fast_live_acoustic_peer() {
 }
 int main(int argc,char** argv) {
     try {
-        if((argc==2||argc==3)&&std::string_view(argv[1])=="--fast-short-live-suite") {
-            const auto timeout=argc==3?std::stoi(argv[2]):7200;
-            require(timeout>0,"Short suite wall limit must be positive");
+        const std::string_view command=argc>1?argv[1]:"";
+        if((argc==2||argc==3)&&(command=="--fast-short-live-suite"||command=="--fast-bulk-live-suite")) {
+            const bool bulk=command=="--fast-bulk-live-suite";
+            const auto timeout=argc==3?std::stoi(argv[2]):bulk?10800:7200;
+            require(timeout>0,"Acoustic suite wall limit must be positive");
             theme::apply_palette();
-            fast_live_loopback("acoustic-short-auto","100",{},false,{},static_cast<unsigned>(timeout),true);
+            fast_live_loopback(bulk?"acoustic-bulk-auto":"acoustic-short-auto","100",{},false,{},
+                static_cast<unsigned>(timeout),true);
             return 0;
         }
-        if((argc==2||argc==3)&&std::string_view(argv[1])=="--fast-short-expected-matrix") {
+        if((argc==2||argc==3)&&(command=="--fast-short-expected-matrix"||command=="--fast-bulk-expected-matrix")) {
+            const auto scenario=command=="--fast-bulk-expected-matrix"?"acoustic-bulk-auto":"acoustic-short-auto";
             theme::apply_palette();
-            fast_live_loopback("acoustic-short-auto","100",{},true,argc==3?std::string_view(argv[2]):std::string_view{});
+            fast_live_loopback(scenario,"100",{},true,argc==3?std::string_view(argv[2]):std::string_view{});
             return 0;
         }
-        if((argc==4||argc==5)&&std::string_view(argv[1])=="--fast-short-live") {
+        if((argc==4||argc==5)&&(command=="--fast-short-live"||command=="--fast-bulk-live")) {
+            const auto scenario=command=="--fast-bulk-live"?"acoustic-bulk-auto":"acoustic-short-auto";
             const auto timeout=argc==5?std::stoi(argv[4]):1305;
-            require(timeout>0,"Short matrix wall limit must be positive");
+            require(timeout>0,"Acoustic matrix wall limit must be positive");
             theme::apply_palette();
-            fast_live_loopback("acoustic-short-auto","100",argv[3],false,argv[2],static_cast<unsigned>(timeout));
+            fast_live_loopback(scenario,"100",argv[3],false,argv[2],static_cast<unsigned>(timeout));
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--fast-short-worst-expected") {

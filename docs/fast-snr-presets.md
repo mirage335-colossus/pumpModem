@@ -93,7 +93,8 @@ reproducing the other operating points and measurements below.
 ## Generous calculation
 
 **Tested** records a favorable reference for the channel and its waveform. For
-Short that reference is 22 dB across 17.5 kHz. The Generous labels declare a
+the two speaker/microphone profiles the references are 22 dB for Short and
+25 dB for Bulk, both across 17.5 kHz. The Generous labels declare a
 channel SNR in the same band before applying the margins. Each waveform has
 its own receiver requirements. Every Generous choice uses the same calculation
 starting with the corresponding Tested waveform for the current channel,
@@ -105,6 +106,17 @@ its Generous derivatives. When Tested works, change the shared automatic
 calculation to improve its extrapolations. Added-noise and frequency-loss
 simulations check those extrapolations and constrain receiver admission.
 [Short worst-spread validation](validation.md#short-generous-admission-under-noise-and-frequency-loss).
+
+The common acoustic spread declarations use Short's Generous admission
+as the coverage check for Bulk. This compares Baseline at each profile's
+Tested reference and the numbered choices at their displayed SNR. For
+an admitted choice, Bulk selects a native waveform when it passes the same
+physical and receiver-budget checks and offers at least the shared waveform's
+steady source rate. Otherwise it uses Short's qualified coding and receiver
+with Bulk's preamble minimum. Bulk retains its own menu, 17.5 kHz reference
+and audio security policy. Bulk computes its own budget for the
+stationary **Room echo** declaration, which has no Short counterpart.
+[Bulk acoustic suite and long payloads](validation.md#bulk-acoustic-suite-and-long-payloads).
 
 Both speaker/microphone profiles budget 7 dB of extra ambient noise (`6 + 1` dB)
 and a 19.6 dB signal-to-residual-error ratio (`20.6 − 1` dB). The 20.6 dB
@@ -379,14 +391,16 @@ and small half-rate LDPC blocks.
 Its common LDPC/RS codeword uses two independently masked observations per
 label on separated carriers and tiles. Bulk uses the same nominal band
 with 4-QAM OFDM, rate 2/3 and depth four. Every active block occupies one
-FFT interval. The 4,096-sample equalizer memory is a local receiver setting. The optional
-bulk **Room echo 0Hz 20ms** declaration selects up to 40 ms of stationary
-delay after margin when the clock and phase assumptions fit. It retains the
-40-second acquisition floor and then sends the nonce block. The short default
-retains its three-second acquisition floor plus the nonce block. Nonzero
-Doppler can select progressively wider OFDM tone spacing. Bulk HF Moderate
-uses 62.5 Hz spacing with separately verified joint equalization of adjacent
-blocks. HF Worst and Aurora Worst use 32-group parallel FSK on both
+FFT interval. The 4,096-sample equalizer memory is a local receiver setting.
+The optional Bulk **Room echo 0Hz 20ms** declaration uses dense tracked OFDM
+with 8,192-sample tiles and an admitted 42 ms delay span when the clock and
+phase bounds fit. It retains the 40-second acquisition floor and uses
+multiple distinct nonce observations. Short's clean default uses a
+three-second acquisition floor plus its nonce block. Dense OFDM also serves
+the slow-changing Bulk declarations within the tracked delay and Doppler
+bounds. Bulk Auto shares Short's 32-pair FSK waveform for HF Common, EME
+Focused, HF Moderate and Aurora Best, where the shorter moving QAM receiver
+lacks the measured room-delay reserve. HF Worst and Aurora Worst use 32-group parallel FSK on both
 acoustic profiles at their default Expected SNR of 22 dB for Short and
 25 dB for Bulk. The sustained
 capacity is about 36.2 source bits/s in AMATEUR zeros and 22.0 bits/s

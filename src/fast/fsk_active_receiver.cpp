@@ -40,7 +40,7 @@ bool uses_local_tone_apertures(Channel channel,const ChannelAssumptions& assumpt
 }
 
 bool uses_diffuse_tone_covariance(const Profile& profile,const ChannelAssumptions& assumptions) noexcept {
-    return profile.channel==Channel::acoustic_short&&profile.fsk_tones==2&&
+    return uses_short_acoustic_waveform(profile)&&profile.fsk_tones==2&&
         assumptions.doppler_hz*assumptions.margin>maximum_acoustic_binary_doppler_hz;
 }
 

@@ -1,6 +1,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/tuning.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -431,10 +432,60 @@ void check_generous_fsk_presets() {
         "The ordinary FSK timing floor preempted the lower-SNR Short wide pair");
     rejects([&]{validate_fast_expected_snr(wide_pair,-6.,aurora);});
 }
+
+void check_acoustic_generous_coverage() {
+    constexpr std::array numbered{
+        std::pair{20.,0U},std::pair{10.,20U},std::pair{0.,40U},std::pair{-10.,40U},
+        std::pair{-20.,40U},std::pair{-30.,40U}};
+    std::size_t admitted=0,compared=0;
+    const auto check_spread=[&](tuning::SpreadPreset spread) {
+        ChannelAssumptions assumptions;
+        assumptions.delay_ms=spread.delay_ms;
+        assumptions.doppler_hz=spread.doppler_hz;
+        assumptions.baseband_ppm=100.;
+        assumptions.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+        const auto short_tested=resolve_snr_preset(Channel::acoustic_short,22.,assumptions);
+        const auto bulk_tested=resolve_snr_preset(Channel::acoustic,25.,assumptions);
+        require(bulk_tested.profile.channel==Channel::acoustic&&bulk_tested.expected_snr_db==25.,
+            "Bulk changed its logical profile or Tested reference");
+        const auto resolve=[&](const SnrPreset& tested,double snr,unsigned loss,bool baseline)->std::optional<SnrPreset> {
+            try {return resolve_generous_snr_preset(tested,snr,loss,assumptions,OfdmPolicy::automatic,baseline);}
+            catch(const Error&) {return {};}
+        };
+        const auto compare=[&](double short_snr,double bulk_snr,unsigned loss,bool baseline) {
+            const auto short_result=resolve(short_tested,short_snr,loss,baseline);
+            const auto bulk_result=resolve(bulk_tested,bulk_snr,loss,baseline);
+            require(bool(short_result)==bool(bulk_result),"Bulk and Short Generous disagree on acoustic eligibility");
+            ++compared;
+            if(!bulk_result)return;
+            ++admitted;
+            require(bulk_result->profile.channel==Channel::acoustic&&
+                bulk_result->generous->declared_snr_db==bulk_snr&&
+                bulk_result->generous->bandwidth_loss_percent==20+loss,
+                "Bulk Generous changed its channel or declared margin");
+            validate_fast_expected_snr(bulk_result->profile,bulk_result->expected_snr_db,assumptions);
+            validate_receiver_assumptions(bulk_result->profile,assumptions);
+            if(spread.id=="none"&&bulk_snr==10.) {
+                const auto& p=bulk_result->profile;
+                require(!uses_short_acoustic_waveform(p)&&p.ldpc_frame_bits==64800&&p.ofdm_interleaved&&
+                    estimate_transmission(p,false,50000000).source_bps>
+                        2.*estimate_transmission(short_result->profile,false,50000000).source_bps,
+                    "Clean Bulk G10 lost its qualified high-throughput diversity geometry");
+            }
+        };
+        compare(short_tested.expected_snr_db,bulk_tested.expected_snr_db,0,true);
+        for(const auto& [snr,loss]:numbered)compare(snr,snr,loss,false);
+    };
+    for(const auto& spread:tuning::spread_presets())check_spread(tuning::parse_fast_spread_preset(spread.id));
+    check_spread(tuning::fast_acoustic_worst_spread);
+    check_spread(tuning::fast_hf_common_spread);
+    require(compared==91&&admitted>=45,"Common acoustic Generous coverage regressed below the live-qualified matrix");
+}
 }
 int main() {try {
     check_generous_presets();
     check_generous_fsk_presets();
+    check_acoustic_generous_coverage();
     for(const auto channel:{Channel::wire,Channel::acoustic,Channel::ssb,Channel::fm}) {
         const auto options=expected_snr_options(channel);
         const auto nominal=channel==Channel::wire?65.:channel==Channel::acoustic?13.:20.;
@@ -1004,17 +1055,20 @@ int main() {try {
     ChannelAssumptions room_echo;
     room_echo.delay_ms=20.;room_echo.margin=2.;room_echo.baseband_ppm=50.;
     const auto room_bulk=resolve_snr_preset(Channel::acoustic,25.,room_echo).profile;
-    require(room_bulk.acoustic_ofdm&&room_bulk.constellation==4&&room_bulk.ofdm_receiver_memory_samples==4096&&
-        room_bulk.ofdm_fft_size==32768&&room_bulk.interleave_depth==4&&room_bulk.ofdm_low_hz==500.&&
+    require(room_bulk.acoustic_ofdm&&room_bulk.ofdm_long_delay&&room_bulk.constellation==4&&
+        room_bulk.ofdm_receiver_memory_samples==4096&&room_bulk.ofdm_fft_size==8192&&
+        room_bulk.interleave_depth==1&&room_bulk.code_rate==CodeRate::half&&room_bulk.ofdm_low_hz==500.&&
         room_bulk.ofdm_high_hz==18000.&&minimum_preamble_seconds(room_bulk)==40,
         "stationary room echo did not select the qualified bulk OFDM geometry and training");
-    require(receiver_assumption_bounds(room_bulk,room_echo).admitted.delay_ms==40.,
+    require(receiver_assumption_bounds(room_bulk,room_echo).admitted.delay_ms==42.,
         "stationary room echo admission omitted its effective delay bound");
     require(profile_id(room_bulk)!=profile_id(resolve_snr_preset(Channel::acoustic,25.).profile),
         "Different addressed preamble durations share the same OFDM waveform identity");
-    room_echo.delay_ms=20.01;
+    room_echo.delay_ms=21.01;
     rejects([&]{validate_receiver_assumptions(room_bulk,room_echo);});
-    room_echo.delay_ms=20.;room_echo.doppler_hz=.1;
+    room_echo.delay_ms=20.;room_echo.doppler_hz=.3;
+    validate_receiver_assumptions(room_bulk,room_echo);
+    room_echo.doppler_hz=.31;
     rejects([&]{validate_receiver_assumptions(room_bulk,room_echo);});
 
     ChannelAssumptions compact_echo;
@@ -1102,8 +1156,9 @@ int main() {try {
     require(!forced.profile.acoustic_ofdm&&forced.expected_snr_db==20.&&
         minimum_preamble_seconds(forced.profile)==40,
         "Force Disable lost the retained SNR or selected OFDM for the declared spread");
-    for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
-        const auto expected=channel==Channel::acoustic_short?20.:25.;
+    {
+        constexpr auto channel=Channel::acoustic_short;
+        constexpr auto expected=20.;
         ChannelAssumptions moving;
         moving.delay_ms=.5;moving.doppler_hz=.25;moving.margin=2.;moving.baseband_ppm=50.;
         const auto slow=resolve_snr_preset(channel,expected,moving);
@@ -1145,9 +1200,9 @@ int main() {try {
         typical_single.profile.symbol_rate==125.&&typical_single.profile.carrier_hz==1500.&&
         typical_single.expected_snr_db==22.,
         "Short HF Typical lost the demonstrated lower-band 4-QAM waveform with OFDM disabled");
-    const auto bulk_moving=resolve_snr_preset(Channel::acoustic,25.,wider_ssb).profile;
-    require(bulk_moving.acoustic_ofdm&&bulk_moving.ofdm_fft_size==768&&bulk_moving.constellation==4,
-        "Bulk Auto did not select the prefix-free 4-QAM geometry for larger spread");
+    const auto bulk_moving=spread_acoustic_ofdm_profile(Channel::acoustic,25.,wider_ssb);
+    require(bulk_moving&&bulk_moving->ofdm_fft_size==768&&bulk_moving->constellation==4,
+        "Bulk lost its explicit moving OFDM geometry");
     auto eme=wider_ssb;
     eme.delay_ms=.5;eme.doppler_hz=6.;
     const auto eme_short=resolve_snr_preset(Channel::acoustic_short,22.,eme);
@@ -1162,21 +1217,21 @@ int main() {try {
     const auto eme_ofdm=spread_acoustic_ofdm_profile(Channel::acoustic_short,22.,eme);
     require(eme_ofdm&&eme_ofdm->ofdm_fft_size==768&&eme_ofdm->constellation==4,
         "The explicit Short EME Focused QAM profile disappeared");
-    require(resolve_snr_preset(Channel::acoustic,25.,eme).profile.acoustic_ofdm,
-        "A Short acoustic qualification changed the Bulk EME preset");
+    const auto bulk_eme=resolve_snr_preset(Channel::acoustic,25.,eme).profile;
+    require(bulk_eme.channel==Channel::acoustic&&profile_id(bulk_eme)==profile_id(eme_short.profile),
+        "Bulk EME Focused did not use the shared room-qualified bank");
     for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
         const auto expected=default_expected_snr(channel);
         auto aurora=wider_ssb;
         aurora.doppler_hz=10.;
         const auto best=resolve_snr_preset(channel,expected,aurora).profile;
-        const bool short_room=channel==Channel::acoustic_short;
         const auto best_qam=spread_acoustic_ofdm_profile(channel,expected,aurora);
         require(best_qam&&best_qam->acoustic_ofdm&&best_qam->constellation==4&&
             best_qam->ofdm_low_hz==500.&&best_qam->ofdm_high_hz==18000.&&
             static_cast<double>(best_qam->sample_rate)/best_qam->ofdm_fft_size==62.5,
             "Aurora Best lost the explicit 62.5 Hz 4-QAM geometry");
-        require(profile_id(best)==profile_id(short_room?eme_short.profile:*best_qam),
-            "Aurora Best Auto did not apply the Short acoustic room qualification");
+        require(best.channel==channel&&profile_id(best)==profile_id(eme_short.profile),
+            "Aurora Best Auto did not apply the common acoustic room qualification");
         const auto disabled=resolve_snr_preset(channel,expected,aurora,OfdmPolicy::disabled).profile;
         require(!disabled.acoustic_ofdm&&disabled.modulation==ModulationFamily::fsk&&disabled.fsk_tones==2,
             "Force Disable did not select the admitted Aurora Best non-OFDM fallback");
@@ -1201,8 +1256,8 @@ int main() {try {
             moderate_qam->ofdm_low_hz==500.&&moderate_qam->ofdm_high_hz==18000.,
             "Acoustic HF Moderate lost the explicit OFDM receiver support at 1.20x spread margin");
         require(preset.expected_snr_db==expected&&
-            profile_id(preset.profile)==profile_id(short_room?eme_short.profile:*moderate_qam),
-            "Acoustic HF Moderate Auto did not apply the Short room delay reserve at the declared SNR");
+            profile_id(preset.profile)==profile_id(eme_short.profile),
+            "Acoustic HF Moderate Auto did not apply the common room delay reserve at the declared SNR");
         moderate.margin=1.21;
         rejects([&]{validate_receiver_assumptions(*moderate_qam,moderate);});
     }

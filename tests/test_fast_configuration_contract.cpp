@@ -194,6 +194,43 @@ void known_fsk_noise_rejects_before_source() {
               << " generated_samples=0\n";
 }
 
+void bulk_short_waveform_reuse_preserves_framing_and_policy() {
+    using ReuseCase = std::pair<ChannelAssumptions, double>;
+    const std::array cases{
+        ReuseCase{ChannelAssumptions{}, 10.},
+        ReuseCase{ChannelAssumptions{}, 0.},
+        ReuseCase{ChannelAssumptions{}, -10.},
+        ReuseCase{ChannelAssumptions{.delay_ms = 35., .doppler_hz = .5}, 10.},
+        ReuseCase{ChannelAssumptions{.delay_ms = 2., .doppler_hz = 1.}, 10.},
+        ReuseCase{ChannelAssumptions{.delay_ms = .5, .doppler_hz = 6.}, 10.},
+        ReuseCase{ChannelAssumptions{.delay_ms = 11., .doppler_hz = 55.}, 10.}
+    };
+    for (const auto& [assumptions, snr] : cases) {
+        const auto tested = resolve_snr_preset(Channel::acoustic_short, 22., assumptions);
+        const auto reference = resolve_generous_snr_preset(tested, snr, snr <= 0. ? 40 : 20, assumptions).profile;
+        auto reused = reference;
+        reused.channel = Channel::acoustic;
+        reused.short_acoustic_waveform = true;
+        validate(reused);
+        validate_receiver_assumptions(reused, assumptions);
+        const auto short_minimum = minimum_preamble_seconds(reference);
+        const auto bulk_minimum = minimum_preamble_seconds(reused);
+        require(bulk_minimum == std::max(20U, short_minimum),
+            "Bulk reused the Short preamble minimum");
+        const auto baud = reused.acoustic_ofdm ? double(reused.sample_rate) / reused.ofdm_fft_size : reused.symbol_rate;
+        require(preamble_symbols(reused) / baud >= bulk_minimum,
+            "Bulk preamble ends before its minimum duration");
+        require((profile_id(reused) == profile_id(reference)) == (bulk_minimum == short_minimum),
+            "Bulk reuse did not bind the unchanged or adjusted preamble in the addressed waveform identity");
+        require(public_audio_transfer_profile(reused.channel) &&
+                !public_audio_transfer_profile(reference.channel),
+            "Short waveform reuse changed the local Bulk audio transfer policy");
+        reused.channel = Channel::acoustic_short;
+        rejects_with([&] { validate(reused); }, "waveform reuse requires",
+            "The Short waveform reuse flag was accepted on its native profile");
+    }
+}
+
 void public_entry_points_reject_before_io(std::span<const RejectionCase> qam_effects,
     std::span<const RejectionCase> fsk_effects, std::string_view stratum) {
     constexpr std::array channels{Channel::wire, Channel::ssb, Channel::fm,
@@ -641,14 +678,10 @@ void acoustic_fsk_receiver_admission() {
             require(moving_qam&&moving_qam->acoustic_ofdm&&moving_qam->constellation==4&&
                 moving_qam->ofdm_fft_size==768&&preferred.expected_snr_db==expected,
                 "Acoustic HF Moderate lost the explicit 62.5-symbol/s 4-QAM geometry");
-            if(channel==Channel::acoustic_short) {
-                require(preferred.profile.modulation==ModulationFamily::fsk&&
-                    preferred.profile.symbol_rate==15.625&&preferred.profile.fsk_spacing_hz==125.,
-                    "Acoustic Short HF Moderate Auto did not select the room-qualified bank");
-            } else {
-                require(profile_id(preferred.profile)==profile_id(*moving_qam),
-                    "Acoustic Bulk HF Moderate Auto lost its moving QAM geometry");
-            }
+            require(uses_short_acoustic_waveform(preferred.profile)&&
+                preferred.profile.modulation==ModulationFamily::fsk&&
+                preferred.profile.symbol_rate==15.625&&preferred.profile.fsk_spacing_hz==125.,
+                "Acoustic HF Moderate Auto did not select the room-qualified bank");
             auto worst=moderate;
             worst.delay_ms=7.;
             worst.doppler_hz=30.;
@@ -729,6 +762,7 @@ void run_admission_only() {
     fsk_geometry_catalog_band_boundary_and_receipts();
     acoustic_fsk_receiver_admission();
     known_fsk_noise_rejects_before_source();
+    bulk_short_waveform_reuse_preserves_framing_and_policy();
 }
 } // namespace
 

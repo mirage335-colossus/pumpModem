@@ -311,8 +311,8 @@ void acoustic_hf_moderate() {
         check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
               snr.selected==item.snr&&choice!=snr.options.end()&&choice->enabled&&
               choice->label.find("unsupported")==std::string::npos&&
-              controller.field(F::fast_constellation).selected==(short_profile?parallel:"4")&&
-              controller.field(F::fast_detail).text.find(short_profile?"32 parallel groups":"16.0 ms blocks")!=std::string::npos,
+              controller.field(F::fast_constellation).selected==parallel&&
+              controller.field(F::fast_detail).text.find("32 parallel groups")!=std::string::npos,
             diagnostic.c_str());
         check(controller.field(F::fast_airtime).text.starts_with("Transmit ≈ ")&&
               controller.field(F::fast_airtime).text!=clean_airtime&&
@@ -348,6 +348,13 @@ void acoustic_hf_moderate() {
               controller.field(F::fast_detail).text.find("Steady modem payload:")==std::string::npos,
             "A rejected acoustic declaration displayed estimates for the previously admitted waveform");
         controller.edit(F::fast_sim_margin,"1");
+        controller.select(F::fast_expected_snr,"generous:10");
+        const auto& selected_constellation=controller.field(F::fast_constellation);
+        const auto active_option=std::ranges::find(selected_constellation.options,selected_constellation.selected,&ui::Option::id);
+        check(controller.enabled(C::fast_transmit)&&selected_constellation.selected==parallel&&
+              active_option!=selected_constellation.options.end()&&active_option->enabled,
+            "Acoustic Aurora Worst Generous disabled its active FSK alphabet in the constellation menu");
+        controller.select(F::fast_expected_snr,item.snr);
         controller.select(F::fast_sim_spread,"none");
         check(controller.enabled(C::fast_transmit)&&acquisitions==0&&
               controller.field(F::fast_expected_snr).selected==item.snr&&
@@ -356,8 +363,8 @@ void acoustic_hf_moderate() {
             "Clearing a rejected acoustic declaration did not restore the original OFDM metrics");
         controller.select(F::fast_sim_spread,"aurora-best");
         check(controller.enabled(C::fast_transmit)&&
-              controller.field(F::fast_constellation).selected==(short_profile?parallel:"4"),
-            "Acoustic Aurora Best did not apply the Short acoustic room qualification");
+              controller.field(F::fast_constellation).selected==parallel,
+            "Acoustic Aurora Best did not select the room-qualified FSK bank");
         controller.select(F::fast_constellation,std::string(parallel));
         check(controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
               controller.field(F::fast_constellation).selected==parallel,
@@ -1066,11 +1073,14 @@ void fast_fsk_catalog_ui() {
               acoustic_tracking.field(F::fast_detail).text.find(detail)!=std::string::npos,
             "Acoustic spread did not display its adaptive OFDM timing at the selected Expected SNR");
     };
-    check_ofdm("ofdm:4096","85.3 ms blocks");
+    check_ofdm("ofdm:8192","170.7 ms blocks");
     acoustic_tracking.edit(F::fast_sim_margin,"2");
-    check_ofdm("ofdm:2048","42.7 ms blocks");
+    check(acoustic_tracking.field(F::fast_expected_snr).selected=="25"&&
+          acoustic_tracking.field(F::fast_constellation).selected==wide_binary_fsk&&
+          acoustic_tracking.field(F::fast_detail).text.find("32 parallel groups")!=std::string::npos,
+        "Acoustic spread outside the long-delay QAM bound did not select the qualified bank");
     acoustic_tracking.edit(F::fast_sim_margin,"1");
-    check_ofdm("ofdm:4096","85.3 ms blocks");
+    check_ofdm("ofdm:8192","170.7 ms blocks");
     acoustic_tracking.select(F::fast_ofdm,"disabled");
     const auto& rates=acoustic_tracking.field(F::fast_symbol_rate).options;
     check(acoustic_tracking.field(F::fast_expected_snr).selected=="25"&&
@@ -1079,7 +1089,7 @@ void fast_fsk_catalog_ui() {
               return rate.id=="auto"&&rate.label.find("250 symbols/s")!=std::string::npos;
           }),"Force Disable did not select 250-symbol/s tracked 16-QAM for the declared acoustic spread");
     acoustic_tracking.select(F::fast_ofdm,"auto");
-    check_ofdm("ofdm:4096","85.3 ms blocks");
+    check_ofdm("ofdm:8192","170.7 ms blocks");
     acoustic_tracking.close();
 
     fast_ui::Controller short_incompatible([] {return false;});
@@ -1716,7 +1726,7 @@ void snr_and_symbol_rate_controls() {
     check(controller.field(F::fast_sim_spread).selected=="room-echo"&&
         controller.field(F::fast_expected_snr).selected=="25"&&
         room_detail.find(" · OFDM · ")!=std::string::npos&&
-        room_detail.find("85.3 ms equalizer memory · 682.7 ms blocks")!=std::string::npos&&
+        room_detail.find("85.3 ms equalizer memory · 170.7 ms blocks")!=std::string::npos&&
         room_detail.find("Pre-data training: at least 40 s")!=std::string::npos&&
         controller.field(F::fast_constellation).selected=="4",
         "A declared stationary room echo did not retain Expected SNR and select long bulk OFDM timing");
