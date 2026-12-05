@@ -65,10 +65,9 @@ in the current 1,944-bit short single-carrier family use the first-source
 revision below. Private mode uses the separate opening. Historical vectors
 document their original source context only.
 
-All dimensions come from matching local settings. No transmitted length, source
-flag, checksum, or decoded content changes physical framing, allocation, or
-completion. The only completion event remains six seconds of scored physical
-absence. EOF and cancellation do not complete a file.
+Matching local settings fix physical framing and allocation. A verified terminal
+or the receiver's scored [lock-loss timeout](fast-mode.md#integrity-physical-completion-and-bounded-storage)
+establishes physical completion before the codec can publish a file.
 
 SSB capacity uses profile context `datapump/fast/v7`, binding its fixed
 64-symbol frame marker at every physical interval and its sixteen-symbol
@@ -96,7 +95,7 @@ start at alpha^0. Let `N` be the available RS symbols. The parity count is
 Rounding is necessary because each parity symbol is two bytes. The source area
 is the systematic prefix of this shortened RS word.
 
-For four LDPC frames:
+The four-frame, single-cycle layout has these capacities.
 
 | LDPC rate | LDPC information bytes | RS parity bytes | RS data bytes | Parity/data | Public source slots | Encrypted source slots |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -119,6 +118,10 @@ additional empty final source cycle. This makes loss of the final cycle
 detectable. Public first-source short profiles carry source in their first
 cycle and omit the separate public bootstrap.
 
+The [cross-cycle layout](#audio-cable-cross-cycle-erasure-protection) reserves a
+further 32 bytes in each cycle and adds the scheduled repair cycles to these
+source-cycle totals.
+
 Four frames produce 259,200 coded bits. The default cable 22-bit alphabet and
 line code admit 1,782 logical bits per 2,048-bit modem interval. They require
 146 intervals with 972 fixed logical padding bits per cycle. These padding
@@ -137,9 +140,10 @@ width is `min(32, S - 48)` bytes, with a 28-byte minimum at the 76-byte
 systematic geometry. The key's bytes
 are an additional input to the private CBC derivation only. Both original
 independent keyfile lanes remain inputs to the Serpent and AES derivations.
-Bootstrap redundancy is contained in this one fixed coding cycle. No source
-cycle repeats the key. A failed bootstrap is fatal and cannot be restarted by a
-later cycle.
+The bootstrap uses its fixed inner coding cycle. Cable profiles with
+[cross-cycle protection](#audio-cable-cross-cycle-erasure-protection) also cover
+that cycle with the first group's parity. Bootstrap verification must succeed
+before the decoder can process later groups.
 
 Public and AMATEUR transmission layouts retain their existing bootstrap or
 first-source forms. The private bootstrap carries no source bytes. There is no
@@ -187,7 +191,7 @@ The first plaintext byte is a flag:
   fixed plaintext width.
 
 Only the last source cycle may have flag 1. Earlier cycles must have flag 0. The
-receiver checks flags and interprets final padding only after physical absence.
+receiver checks flags and interprets final padding after physical completion.
 It strips the final nonzero padding delimiter, preserving arbitrary source bytes,
 including trailing zeros and bytes equal to `0x80`. The delimiter is unambiguous
 because the integrity-protected final area ends with exactly that delimiter and
@@ -215,7 +219,7 @@ The public area check uses `DataPump/fast/short-source/v1/public/group` and appe
 eight-byte big-endian source ordinal starting at zero, and the complete source
 area. Local source and physical-cycle ordinals both start at zero. The first
 checked cycle can supply ordinary cycle-zero receiver feedback. Source
-authentication waits for the complete source and observed quiet.
+authentication waits for the complete source and physical completion.
 
 At rate 2/3 and depth one, 162 information bytes leave 158 systematic bytes
 after outer RS parity. Reserving the header leaves a 126-byte public body with
@@ -278,11 +282,12 @@ Earlier undeployed v2 captures require their matching old implementation; curren
 captures use this balanced wire revision.
 
 After FEC interleaving and fixed interval padding, the cycle passes through
-line coding and differential encoding, then AES-256-CTR. Cycle zero uses an
-internal public bootstrap domain. Its on-air constellation labels also carry
-the PHY's independent nonce-derived mask. The bootstrap or short source-area
-tag binds the configured profile and security mode. Later codec cycles derive
-a distinct AES key from the configured root, profile, mode and fresh bootstrap
+line coding and differential encoding, then AES-256-CTR. The opening cycle
+uses an internal public bootstrap domain. For cross-cycle protection that
+domain covers the first group. All on-air constellation labels also carry the
+PHY's independent nonce-derived mask. The bootstrap or short source-area tag
+binds the configured profile and security mode. Subsequent cycles derive a
+distinct AES key from the configured root, profile, mode and fresh bootstrap
 salt. The counter uses the physical cycle ordinal in its high 64 bits and the
 AES block index in its low 64 bits. The receiver reverses the codec mask on
 the physical soft positions before line decoding and FEC. This layer
@@ -291,6 +296,42 @@ AES/Serpent CBC cascade. The public modes randomize the source bytes and any
 signature with their separate, public salt-derived AES/Serpent stream. The
 historical SplitMix64 masks describe earlier captures.
 [NIST SP 800-38A, counter mode](https://csrc.nist.gov/pubs/sp/800/38/a/final).
+
+## Audio Cable cross-cycle erasure protection
+
+High-rate automatic cable profiles add a systematic packet erasure code across
+ordinary capacity cycles. A full group sends a locally configured number of
+source cycles, followed by its repair cycles. Each repair cycle contains a
+Cauchy-matrix combination of the group's source areas over GF(2¹⁶). The inner
+cycle still uses the usual shortened RS code and interleaved LDPC frames. With
+`P` repair cycles, losing up to `P` cycles in the group leaves enough independent
+rows to reconstruct its missing source areas. Burst losses and isolated bad
+cycles spend the same budget. [Systematic packet erasure coding, RFC 5510](https://www.rfc-editor.org/rfc/rfc5510.html#section-8.2.1).
+
+Each protected cycle reserves 32 systematic bytes for a SHA-256 digest binding
+its contents, physical cycle ordinal and source or repair role. The receiver
+uses those checks to classify unusable cycles as erasures and collects surviving
+rows at their original positions. Repaired source areas still pass their usual
+checks. A shortened last group carries the configured number of repair cycles.
+At physical finish, consistent verified repair roles identify the locally
+bounded shortened layout. If every repair role is absent, only the already
+verified data prefix is eligible. Source flags, final padding and the whole-source
+MAC or signature remain the publication checks for authenticated sources.
+
+The codec covers every row of the first group with its bootstrap mask so the
+receiver can repair the bootstrap before learning the salt. Later groups use the
+salt-derived transfer mask. Every systematic and repair cycle passes through
+the same line code, differential encoding, capacity mask and independent PHY
+mask at its own physical ordinal. Repair sends parity in fresh addressed
+constellation labels. The profile binds the local group dimensions and packet
+coding version, so both peers use the matching waveform.
+
+The format bounds an active group to at most 32 source cycles and four repair
+cycles. A full group can release its verified source areas as soon as its last
+cycle is available. The terminal or scored timeout still governs file delivery.
+Protected reception assumes that preamble acquisition established a timed DATA
+calendar. An interruption that prevents acquisition or removes the receiver's
+sample-count reference falls outside the packet erasure model. [Automatic cable budget](fast-snr-presets.md#audio-cable).
 
 ## Recovery limits and resource bounds
 
@@ -308,10 +349,10 @@ also tested for mixed known erasures and unknown errors. Every corrected cycle
 must pass its area corruption check before its opaque source area is retained.
 
 Diagnostics count LDPC frames, nonconverged frames, total iterations, and changes
-to non-erased systematic hard decisions. These changes are not proof of correct
-recovery until integrity succeeds. RS changed bytes are recorded separately.
-A single unrecoverable cycle prevents whole-file completion, but does not stop
-the decoder from verifying and retaining later cycles after a valid bootstrap.
+to non-erased systematic hard decisions. RS changed bytes and cross-cycle repairs
+are recorded separately. Each code's output must pass the applicable integrity
+checks. An unrecoverable source cycle prevents whole-file completion. After a
+valid bootstrap, the decoder can still verify and retain later cycles.
 The failed cycle occupies an explicit invalid source-area slot; later good
 areas retain their original positions. Physical cycle numbering advances even
 when correction or integrity fails, so later AES counter and area check
@@ -319,37 +360,41 @@ ordinals remain correct. This requires the modem to preserve fixed timed
 positions; it does not recover an unknown cycle index or reacquire a lost
 bootstrap.
 
-This continuation behavior changes no transmitted bits. There is no selective
-retransmission protocol or parity spanning different coding cycles. Later good
-areas do not repair the missing bytes, and any hole prevents a complete file
-from being offered. Bootstrap corruption remains fatal because later areas
-cannot be checked without a verified transfer context. Local quota exhaustion,
-nonfinite soft evidence, resource failures and internal processing errors also
-stop decoding; these are not treated as recoverable channel corruption.
+Continuation preserves the original positions for integrity checks and local
+diagnostics. For Audio Cable cross-cycle protection, the scheduled parity can
+fill holes within its own group. Any remaining hole prevents a complete file
+from being offered. An unrecoverable bootstrap stops decoding because later
+areas need its verified context. Local quota exhaustion, nonfinite soft evidence,
+resource failures and internal processing errors also stop decoding.
 
 `DecodeSnapshot.failed` records an incomplete or invalid transfer. It can remain
 true while subsequent coding cycles are processed. `decoding_stopped` records a
-fatal stop. `coding_cycles` counts complete fixed cycles presented for decoding,
-including the bootstrap and a cycle rejected immediately by the local quota;
-`failed_cycles` counts cycles rejected for FEC, alignment-fill or group-integrity
-corruption. It does not count quota/internal failures or post-end source-syntax
-rejections. These states do not substitute for observed physical absence.
+fatal stop. `coding_cycles` counts systematic cycles presented for source
+processing, including the bootstrap and a cycle rejected immediately by the
+local quota. Protected parity cycles contribute to the LDPC diagnostics.
+`repaired_burst_cycles` counts reconstructed systematic cycles and
+`failed_cycles` counts source cycles lost to FEC or integrity failures after
+the configured repairs. Quota, internal and post-end syntax failures have their
+own diagnostics. Completion still comes from the physical receiver.
 
 The receiver retains at most its configured source-area quota, capped at
-256 MiB, entirely in RAM. Before decoding a source cycle, it checks the complete
-locally fixed area width against the remaining quota and allocates that slot.
+256 MiB, entirely in RAM. Before accepting a source area it checks the locally
+fixed width against the remaining quota and allocates that slot. The per-cycle
+layout does this before FEC. The cross-cycle layout can first decode and stage
+one group of fixed-size rows in bounded scratch while its parity arrives.
 Rejected areas remain zero-filled holes with explicit validity metadata; their
 full width still consumes the quota. Thus a stream of bad cycles cannot obtain
 unbounded decoding or integrity attempts by avoiding successful retention.
-For the 64,800-bit LDPC family, the smallest supported area is 3,984 bytes, so
-the 256 MiB quota admits at most 67,378 source positions plus one bootstrap
-integrity check. Compact QC-LDPC profiles have smaller fixed areas; across
+The 64,800-bit LDPC family's limit follows from the locally configured source
+width returned by `source_bytes_per_group`. Protected cycles reserve the
+extra digest before calculating that width. Compact QC-LDPC profiles have
+smaller fixed areas. Across
 current capacity formats the minimum is 16 bytes, giving at most `2^24`
 source positions plus one separate bootstrap check where that format uses one.
 The revised first-source family charges its bootstrap-bearing area as a source
 position and has no extra bootstrap check. Its minimum area is 32 bytes, so
-at most `2^23` checks fit. The next source cycle stops before decoding or
-checking its digest. See the
+at most `2^23` checks fit. When the quota is exhausted the decoder stops source
+processing. See the
 [conditional integrity bound](fast-capacity-integrity.md) for the arithmetic
 and probability-model limits.
 
@@ -368,13 +413,16 @@ reception ends, retaining progress counts without a partial-file handle.
 Each source-reader request is at most 16 KiB. Coding scratch depends on at most
 16 local frames, not source size or received metadata. At maximum depth, retained
 LLRs use about 4 MiB, while one LDPC decode owns under 3 MiB of additional scratch.
-Acoustic OFDM decodes up to four frames concurrently, limited by the configured
-depth and reported hardware concurrency. Thus its LDPC scratch remains below
-12 MiB, in addition to per-worker LLR buffers and bounded frame outputs. The
+Acoustic OFDM and cross-cycle protected cable decode up to four frames
+concurrently, limited by the configured depth and reported hardware concurrency.
+Their LDPC scratch remains below 12 MiB, plus per-worker LLR buffers and bounded
+frame outputs. The
 caller acts as one worker and joins the others before processing outer RS.
 Frame outputs, diagnostics and exceptions are aggregated in input order;
-parallel scheduling changes no codeword or acceptance rule. Single-carrier
-cable decoding retains the sequential path and one decoder's scratch lifetime.
+parallel scheduling preserves the codewords and acceptance checks. Single-carrier
+cable without cross-cycle protection uses one decoder's scratch lifetime.
+The protected receiver stages at most one group's verified rows, with at most
+four residual and four solution rows during repair.
 Graphs, field tables, and interleave schedules are immutable shared data. Each
 used frame/depth/constellation tuple retains one frame-length byte schedule.
 The finite five-frame-family, 16-depth, 11-order cache is bounded below 15 MiB;
@@ -405,6 +453,10 @@ within the same cycle in both public and keyed modes. Additional cases cover
 a fully erased cycle, quota exhaustion by holes, fatal bootstrap/nonfinite
 failures, and the absence of a complete result despite continued successful
 decoding.
+The focused `test_fast_codec --wire-burst-repair` case checks recovery of the
+erased bootstrap and source rows, shortened final groups, and an unobserved
+repair suffix. It also checks withholding at transport EOF and when too few
+verified rows remain.
 Acoustic channel tests cover rates 1/2, 2/3 and 3/4 at depths one and four in both
 integrity modes: independent continuation/final byte layout, mandatory final
 cycles, deferred padding interpretation, incomplete-file integrity failure, and

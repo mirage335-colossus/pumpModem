@@ -1662,7 +1662,7 @@ struct Receiver::Impl {
         soft.fill(0);
     }
     template<class Known>
-    PilotChannel local_channel(double first,Known known,bool coarse=false) const {
+    PilotChannel local_channel(double first,Known known,bool coarse=false,double phase_slope=0.) const {
         Complex fitted=0.,checked=0.;
         double energy=0.,fit_reference=0.,check_reference=0.;
         constexpr auto count=capacity_pilot_symbols;
@@ -1670,7 +1670,8 @@ struct Receiver::Impl {
         // interleaved halves before using their combined channel estimate.
         for(std::size_t k=2;k<count-2;++k) {
             const auto time=first+k*clock_period;
-            const auto z=coarse?at_cubic(time):at(time);
+            auto z=coarse?at_cubic(time):at(time);
+            if(phase_slope!=0.)z*=std::polar(1.,phase_slope*((count-1)*.5-k));
             const auto reference=known(k);
             (k%2?checked:fitted)+=z*std::conj(reference);
             (k%2?check_reference:fit_reference)+=std::norm(reference);
@@ -1830,7 +1831,10 @@ struct Receiver::Impl {
         const auto count=pilot_length(config);
         const auto first=next_time-(count-1)*clock_period;
         const auto known_pilot=[&](std::size_t index) {return pilot_word[index];};
-        auto current=local_channel(first,known_pilot);
+        // Refer each pilot fit to its center. At the slowest wire rate the
+        // time between pilot centers can span more than half a carrier turn.
+        const auto phase_slope=detail::uses_slowest_wire_qam(config)?frequency:0.;
+        auto current=local_channel(first,known_pilot,false,phase_slope);
         // Verify the next known pilot before it can influence timing. This
         // forward evidence and the nonce credential must both agree before
         // a tentative clock is reported as an acquired signal.
@@ -1842,7 +1846,7 @@ struct Receiver::Impl {
         double adjustment=0.,quality=current.quality;
         for(const auto step:{-.28,-.14,.14,.28}) {
             if(!acquiring_nonce&&std::abs(step)>.14)continue;
-            const auto trial=local_channel(first+step*clock_period,known_pilot);
+            const auto trial=local_channel(first+step*clock_period,known_pilot,false,phase_slope);
             if(trial.quality<=quality)continue;
             quality=trial.quality;
             adjustment=step*clock_period;
@@ -1859,12 +1863,16 @@ struct Receiver::Impl {
                 if(!acquiring_nonce)state.acquired=data_anchor_initialized=true;
                 const auto nv=current.residual+previous_channel.residual;
                 const auto scale=4.*std::numbers::sqrt2/nv;
+                const auto phase_span=phase_slope*(available+count);
+                const auto previous_gain=phase_span==0.?previous_channel.gain:
+                    previous_channel.gain*std::polar(1.,phase_span);
                 double squared_error=0.;
                 std::size_t observed=0;
                 std::array<double,22> metrics;
                 for(std::size_t index=0;index<available;++index) {
                     const auto fraction=(index+.5*(count+1.))/(available+count);
-                    const auto h=previous_channel.gain*(1.-fraction)+current.gain*fraction;
+                    auto h=previous_gain*(1.-fraction)+current.gain*fraction;
+                    if(phase_span!=0.)h*=std::polar(1.,phase_span*(fraction-1.));
                     // The fixed nonce is still part of acquisition. Use
                     // the current pilot's fractional timing fit to sample
                     // its adjoining symbols from the receiver's local ring.

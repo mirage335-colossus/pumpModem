@@ -235,6 +235,17 @@ void single_carrier_mapping() {
         check_single_carrier_mapping(p,bits,{key,next_epoch,{},next_nonce},two);
         require(one!=two,"Equal single-carrier sources emitted the same DATA in different epochs");
     }
+
+    const auto protected_wire=resolve_snr_preset(Channel::wire,62.).profile;
+    StreamEncoder encoder(protected_wire,std::nullopt,byte_source(datapump::Bytes{7,19,23}));
+    std::array<std::uint8_t,physical_interval_bits> parity{};
+    std::size_t intervals=0;
+    while(encoder.next_interval(parity))++intervals;
+    require(intervals==(2+protected_wire.burst_parity_cycles)*cycle_intervals(protected_wire)&&
+            protected_wire.burst_parity_cycles,"Wire waveform test fixture did not produce a repair interval");
+    std::vector<unsigned> labels;
+    check_single_carrier_mapping(protected_wire,parity,
+        {fast_test::sequence_key(),first_epoch,{},first_nonce},labels);
 }
 
 double out_of_band_fraction(std::span<const std::complex<float>> signal,double rate,double low,double high) {

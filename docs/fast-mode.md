@@ -211,7 +211,8 @@ its first fixed capacity cycle. The physical preamble and the independently
 protected waveform nonce come first. The opening cycle then carries the transfer
 salt, the cryptoshredding key, and a keyfile-authenticated opening credential.
 The existing keyfile-based waveform encryption covers the opening labels. The
-opening cycle contains all FEC and interleaving for the key.
+opening cycle carries its own FEC and interleaving. Protected Audio Cable
+profiles also include the opening in the first cross-cycle parity group.
 The key is an additional input to the inner Serpent/AES CBC key derivation for
 that transmission. The keyfile continues to supply the independent Serpent and
 AES roots. The opening credential binds the transmitted key to the keyfile and
@@ -225,14 +226,22 @@ pocket cassette recorder, carry the tape to the computer that needs the file,
 and erase or destroy the recording after decoding. A digital recorder or another
 audio recording device can serve the same transport role. Once every recoverable
 copy of the opening is erased, decrypting the remaining recorded ciphertext
-with the keyfile requires guessing the 128-bit key. Erasure must include the
-complete opening cycle and every copy of it.
-For a conservative erase range, `fast-info --estimate-bytes 0` with the same
-profile and waveform settings estimates a private empty transfer, including
-its opening, an empty authenticated source cycle, terminal and drain. Erase
-from the recording's burst start for at least that interval, with allowance
-for recorder lead-in and analog tails. Erasing or destroying the complete
-recording also removes later source cycles.
+with the keyfile requires guessing the 128-bit key. With single-cycle
+protection, erasure must include the complete opening cycle and every copy.
+`fast-info --estimate-bytes 0` with the same private profile and waveform
+settings estimates a conservative range for that opening, including an empty
+authenticated source cycle, terminal and drain.
+
+With Audio Cable cross-cycle protection, erase the complete first configured
+group or the entire recording. Later parity rows in the first group can
+reconstruct the opening key. The conservative waveform range includes the
+preamble, the waveform nonce and `(burst_data_cycles + burst_parity_cycles) ×
+cycle_intervals` scheduled DATA intervals. An empty-transfer estimate can use
+a shortened first group and therefore applies only to the single-cycle opening
+workflow above. In both cases, start at the beginning of the recorded burst and
+allow for recorder lead-in and analog tails. The waveform range identifies the
+samples that carry recoverable key information. Effective erasure still depends
+on the recording medium and the sanitization method. [Protected group format](fast-capacity-codec.md#audio-cable-cross-cycle-erasure-protection).
 
 For a delayed recording, retain the transmission's exact waveform epoch with
 the recording. Fast-generated WAV files carry it in their `dpfe` chunk. The

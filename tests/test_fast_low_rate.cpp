@@ -235,7 +235,8 @@ void check_compact_opening_word_loss() {
     }
 }
 
-void cable_compact_sensitivity(double declared_snr,double baud,std::uint64_t seed,bool foreign_nonce=false) {
+void cable_compact_sensitivity(double declared_snr,double baud,std::uint64_t seed,bool foreign_nonce=false,
+                               bool marker_gap=false) {
     SimulationSettings model;
     model.baseband_ppm=100.;
     model.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
@@ -279,8 +280,23 @@ void cable_compact_sensitivity(double declared_snr,double baud,std::uint64_t see
     Receiver rx(p,[&](std::span<const float> soft,bool feedback){return decoder.push_interval(soft,feedback);},
         {},{},{},assumptions,{},ReceiverInputModel::unknown,fixture);
     const auto intervals=estimate_transmission(p,true,source.size()).intervals;
+    // Cover the held part of the marker after the first physical interval.
+    // The adjacent pilots after the gap must restore the existing DATA fit.
+    const auto held_symbol=preamble_symbols(p)+total_interval_symbols(p,1)+pulse_tail_symbols(p)/2+
+        sync_symbols-capacity_pilot_symbols;
+    const auto first_missing=marker_gap?
+        static_cast<std::uint64_t>(std::llround(held_symbol*p.sample_rate/p.symbol_rate))-2ULL*p.sample_rate:0;
+    const auto past_missing=marker_gap?first_missing+3ULL*p.sample_rate:0;
+    std::uint64_t muted=0;
     SimulationChannel channel(p,model,[&](std::span<std::complex<float>> samples){
         const auto count=tx.read_analytic(samples);
+        const auto first_mute=std::max<std::uint64_t>(first_missing,source_at);
+        const auto past_mute=std::min<std::uint64_t>(past_missing,source_at+count);
+        if(first_mute<past_mute) {
+            auto gap=samples.subspan(first_mute-source_at,past_mute-first_mute);
+            std::ranges::fill(gap,std::complex<float>{});
+            muted+=gap.size();
+        }
         if(foreign&&source_at<nonce_past) {
             foreign_samples.resize(count);
             const auto available=foreign->read_analytic(foreign_samples);
@@ -304,6 +320,7 @@ void cable_compact_sensitivity(double declared_snr,double baud,std::uint64_t see
     }
     const auto terminal=rx.physical_completion_input_tick();
     const auto data_end=simulation_completion_guard_sample(p,channel.report());
+    require(muted==past_missing-first_missing,"Compact cable fixture must apply the entire timed gap");
     if(foreign_nonce) {
         decoder.finish(false);
         require(!rx.progress().acquired&&!terminal&&rx.progress().intervals==0&&!decoder.result(),
@@ -460,6 +477,7 @@ void check_cable_slowest_sensitivity() {
     cable_compact_sensitivity(-20.,baud,12467);
     cable_compact_sensitivity(-20.,baud,7558);
     cable_compact_sensitivity(-20.,baud,12467,true);
+    cable_compact_sensitivity(-20.,baud,7558,false,true);
     cable_compact_foreign_data(-20.,baud);
 }
 

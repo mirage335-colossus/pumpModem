@@ -1158,6 +1158,105 @@ void private_source_authentication(SourceEncoding encoding) {
               "whole-source MAC catches altered payload or tag before publishing any received source");
     }
 }
+void wire_burst_repair(bool signing=false) {
+    auto p=capacity_profile(Channel::wire);
+    p.interleave_depth=1;
+    p.burst_data_cycles=3;
+    p.burst_parity_cycles=2;
+    const auto crypto=signing?std::nullopt:std::optional<Crypto>(key());
+    const auto signer=signing?std::optional{AmateurKey::generate()}:std::nullopt;
+    const auto area=capacity_source_bytes_per_cycle(p,crypto.has_value());
+    Bytes source(2*area+19);
+    std::mt19937 random(6124);
+    std::ranges::generate(source,[&] {return static_cast<std::uint8_t>(random());});
+    auto encoder=signing?StreamEncoder(p,crypto,byte_source(source),SourceEncoding::raw,signer):
+        fast::testing::deterministic_encoder(p,crypto,byte_source(source),6124,SourceEncoding::raw);
+    std::array<std::uint8_t,physical_interval_bits> bits{};
+    Bytes wire;
+    while(encoder.next_interval(bits))wire.insert(wire.end(),bits.begin(),bits.end());
+
+    const auto intervals=cycle_intervals(p);
+    const auto width=intervals*physical_interval_bits;
+    // Three data rows including the bootstrap fill the first generation.
+    // The final source row forms a shortened generation with two parity rows.
+    check(wire.size()==8*width&&encoder.source_bytes()==source.size()&&
+          estimate_transmission(p,crypto.has_value(),source.size(),signing).intervals==8*intervals,
+        "wire repair estimate and shortened generation agree with the emitted cadence");
+    const auto feed_cycles=[&](StreamDecoder& decoder,std::span<const std::size_t> absent,std::size_t rows=8) {
+        const std::array<float,physical_interval_bits> erased{};
+        for(std::size_t row=0;row<rows;++row) {
+            if(std::ranges::find(absent,row)!=absent.end()) {
+                for(std::size_t step=0;step<intervals;++step)decoder.push_interval(erased);
+            } else {
+                feed(decoder,std::span(wire).subspan(row*width,width));
+            }
+        }
+        check(decoder.snapshot().intervals==rows*intervals,"wire repair retains all timed erasure positions");
+    };
+
+    constexpr auto quota=256ULL*1024*1024;
+    StreamDecoder repaired(p,crypto,quota,SourceEncoding::raw,signer);
+    feed_cycles(repaired,std::array<std::size_t,4>{0,2,5,6});
+    repaired.finish(false);
+    const auto pending=repaired.snapshot();
+    check(!pending.physical_end&&!pending.complete&&!pending.authenticated&&!repaired.result(),
+        "wire repair cannot publish a source at transport EOF");
+    repaired.finish(true);
+    const auto complete=repaired.snapshot();
+    const auto recovered=repaired.result();
+    check(complete.physical_end&&complete.complete&&recovered&&recovered->authenticated()&&
+          std::ranges::equal(recovered->bytes(),source),
+        "wire repair reconstructs the erased bootstrap and source including a shortened final generation");
+    check(complete.repaired_burst_cycles==3,"wire repair counts recovered source rows only");
+
+    StreamDecoder trailing_loss(p,crypto,quota,SourceEncoding::raw,signer);
+    feed_cycles(trailing_loss,std::array<std::size_t,1>{5},7);
+    trailing_loss.finish(false);
+    check(!trailing_loss.result(),"wire repair waits for observed physical end after a lost trailing row");
+    trailing_loss.finish(true);
+    check(trailing_loss.result()&&trailing_loss.result()->authenticated()&&
+          std::ranges::equal(trailing_loss.result()->bytes(),source)&&
+          trailing_loss.snapshot().repaired_burst_cycles==1,
+        "a checked repair role can recover a final data row with an unobserved suffix");
+
+    StreamDecoder unrecoverable(p,crypto,quota,SourceEncoding::raw,signer);
+    feed_cycles(unrecoverable,std::array<std::size_t,3>{5,6,7});
+    unrecoverable.finish(true);
+    const auto failed=unrecoverable.snapshot();
+    check(failed.physical_end&&!failed.complete&&!failed.authenticated&&!unrecoverable.result(),
+        "wire repair withholds the source when the final generation exceeds its erasure budget");
+
+    if(signing) {
+        StreamDecoder wrong_key(p,std::nullopt,quota,SourceEncoding::raw,AmateurKey::generate());
+        feed_cycles(wrong_key,std::array<std::size_t,2>{0,2});
+        wrong_key.finish(true);
+        check(wrong_key.snapshot().physical_end&&!wrong_key.result(),
+            "wire repair cannot bypass AMATEUR source signature verification");
+    }
+}
+
+void wire_burst_public_text() {
+    auto p=capacity_profile(Channel::wire);
+    p.interleave_depth=1;
+    p.burst_data_cycles=3;
+    p.burst_parity_cycles=2;
+    const Bytes text(192,'x');
+    StreamEncoder encoder(p,std::nullopt,byte_source(text));
+    StreamDecoder receiver(p,std::nullopt);
+    const std::array<float,physical_interval_bits> erased{};
+    std::array<std::uint8_t,physical_interval_bits> bits{};
+    const auto absent=2*cycle_intervals(p);
+    std::size_t interval=0;
+    while(encoder.next_interval(bits)) {
+        if(interval++<absent)receiver.push_interval(erased);
+        else feed(receiver,bits);
+    }
+    receiver.finish(true);
+    const auto result=receiver.result();
+    check(result&&std::ranges::equal(result->bytes(),text)&&!result->authenticated()&&
+          !result->clipboard_allowed()&&!result->save_allowed()&&receiver.snapshot().repaired_burst_cycles==2,
+        "wire repair keeps public AMATEUR text unauthenticated and preserves its export limit");
+}
 }
 int main(int argc,char** argv) {
     try {
@@ -1177,6 +1276,10 @@ int main(int argc,char** argv) {
         if(argc>1 && std::string_view(argv[1])=="--continuation") {
             continue_after_damaged_cycle();std::cout<<"fast damaged-cycle continuation tests passed\n";return 0;
         }
+        if(argc>1 && std::string_view(argv[1])=="--wire-burst-repair") {
+            wire_burst_repair();wire_burst_repair(true);wire_burst_public_text();
+            std::cout<<"fast wire burst repair tests passed\n";return 0;
+        }
         capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);small_ldpc_contracts();capacity_alignment_fill_recovery();
         for(const bool long_delay:{false,true}) {
             short_bootstrap_fill_recovery(long_delay);
@@ -1186,6 +1289,9 @@ int main(int argc,char** argv) {
         continue_after_damaged_cycle();capacity_acoustic_contracts();capacity_ofdm_context();capacity_parallel_decode();
         streamed(1024);streamed(1024,false);
         private_source_authentication(SourceEncoding::raw);private_source_authentication(SourceEncoding::xz);
+        wire_burst_repair();
+        wire_burst_repair(true);
+        wire_burst_public_text();
         std::cout<<"fast fixed-cadence crypto/FEC/source tests passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

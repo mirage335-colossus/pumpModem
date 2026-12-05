@@ -9,6 +9,7 @@
 #include "datapump/received_text.hpp"
 #include "line_code.hpp"
 #include "single_carrier_waveform.hpp"
+#include "burst_erasure.hpp"
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -39,6 +40,7 @@ constexpr std::size_t transfer_salt_bytes=32;
 constexpr std::size_t shredding_key_bytes=16;
 constexpr std::size_t bootstrap_tag_bytes=32;
 constexpr std::size_t minimum_private_bootstrap_tag_bytes=28;
+constexpr std::size_t burst_row_digest_bytes=32;
 struct SecretBytes {
     Bytes bytes;
     explicit SecretBytes(Bytes value={}):bytes(std::move(value)) {}
@@ -118,7 +120,22 @@ std::size_t capacity_info_bytes(const Profile& p) {
     return p.interleave_depth*(ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8);
 }
 std::size_t capacity_data_bytes(const Profile& p) {return (capacity_info_bytes(p)&~std::size_t{1})-2*capacity_parity_symbols(p);}
-std::size_t systematic_bytes(const Profile& p) {return capacity_data_bytes(p);}
+std::size_t systematic_bytes(const Profile& p) {
+    return capacity_data_bytes(p)-(p.burst_parity_cycles?burst_row_digest_bytes:0);
+}
+
+Bytes burst_row_digest(std::span<const std::uint8_t> area,std::uint64_t wire_ordinal,unsigned role) {
+    SecretBytes transcript(label("DataPump/fast/capacity/burst-row/v1"));
+    ordinal_bytes(transcript.bytes,wire_ordinal);
+    transcript.bytes.push_back(static_cast<std::uint8_t>(role));
+    append(transcript.bytes,area);
+    return checksum(transcript.bytes);
+}
+
+void cleanse_rows(std::vector<Bytes>& rows) {
+    for(auto& row:rows)OPENSSL_cleanse(row.data(),row.size());
+    rows.clear();
+}
 struct CapacityAlignmentPrior {
     std::size_t first_bit=0;
     std::array<bool,8> informative{},hard{};
@@ -389,7 +406,7 @@ Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapsho
             if(changed_from_received(received,alignment,bit,bool((result.bytes[bit/8]>>(7-bit%8))&1U)))++changed_bits;
         return std::pair{std::move(result),changed_bits};
     };
-    const auto workers=p.acoustic_ofdm?
+    const auto workers=(p.acoustic_ofdm||p.burst_parity_cycles)?
         std::min({4U,p.interleave_depth,std::max(1U,execution::concurrency())}):1U;
     if(workers==1) {
         // Preserve the cable decoder's sequential path and scratch lifetime.
@@ -593,7 +610,9 @@ TransmitEstimate estimate_transmission(const Profile& p,bool encrypted,std::uint
     if(payload_bytes>xz_size_bound(attachment::source_limit(256ULL*1024*1024)))throw Error("Fast encoded source exceeds local memory budget");
     bytes+=encrypted?private_source_mac_bytes:amateur_signed?AmateurKey::signature_bytes:0;
     const auto cycles=(combined_source_bootstrap(p,encrypted)?1:2)+bytes/capacity_source_bytes_per_cycle(p,encrypted);
-    TransmitEstimate out;out.intervals=cycles*cycle_intervals(p);
+    const auto parity=p.burst_parity_cycles?
+        (1+(cycles-1)/p.burst_data_cycles)*p.burst_parity_cycles:0;
+    TransmitEstimate out;out.intervals=(cycles+parity)*cycle_intervals(p);
     out.samples=transmission_samples(p,out.intervals)+end_silence_samples(p);
     out.seconds=static_cast<double>(out.samples)/p.sample_rate;
     out.source_bps=8.0*static_cast<double>(payload_bytes)/out.seconds;
@@ -604,6 +623,10 @@ struct StreamEncoder::Impl {
     Profile profile;std::optional<Crypto> crypto;std::optional<AmateurKey> amateur_key;std::optional<Crypto> public_stream_key;SourceReader reader;std::function<Bytes(std::size_t)> random;Bytes salt;std::unique_ptr<ConfidentialityCbc> cipher;Bytes wire;
     OuterCipher bootstrap_cipher,transfer_cipher;
     std::size_t offset=0;std::uint64_t source_count=0,intervals=0,ordinal=0;
+    std::vector<Bytes> burst_source,burst_repair;
+    std::uint64_t burst_wire_ordinal=0;
+    unsigned burst_repair_offset=0;
+    bool first_burst_group=true;
     bool bootstrap=true,source_end=false,final_cycle=false;SourceEncoding source_encoding;
     DigestContext source_digest{nullptr,EVP_MD_CTX_free};Bytes authentication;std::size_t authentication_offset=0;
     std::array<std::uint8_t,16384> input{};std::size_t input_pos=0,input_size=0;
@@ -624,7 +647,11 @@ struct StreamEncoder::Impl {
         if(crypto||amateur_key)source_digest=new_source_digest();
         (void)capacity_rotations(p);
     }
-    ~Impl() {if(crypto&&!ordinal)OPENSSL_cleanse(wire.data(),wire.size());}
+    ~Impl() {
+        if(crypto&&!ordinal)OPENSSL_cleanse(wire.data(),wire.size());
+        cleanse_rows(burst_source);
+        cleanse_rows(burst_repair);
+    }
     bool next_source_byte(std::uint8_t& byte) {
         if(input_pos==input_size && !source_end) {
             input_size=reader(input);input_pos=0;
@@ -660,9 +687,7 @@ struct StreamEncoder::Impl {
         if(source_count==std::numeric_limits<std::uint64_t>::max())throw Error("Fast source counter exhausted");
         byte=input[input_pos++];++source_count;return true;
     }
-    void next_capacity_cycle() {
-        SecretBytes storage;
-        auto& systematic=storage.bytes;
+    std::uint64_t source_cycle(Bytes& systematic) {
         std::uint64_t wire_ordinal=0;
         const bool combined=combined_source_bootstrap(profile,crypto.has_value());
         if(bootstrap&&!combined) {
@@ -692,12 +717,51 @@ struct StreamEncoder::Impl {
             } else systematic=std::move(protected_area);
             ++ordinal;OPENSSL_cleanse(area.data(),area.size());
         }
-        wire=encode_capacity_wire(profile,systematic,wire_ordinal,wire_ordinal?transfer_cipher:bootstrap_cipher);
         if(final_cycle)cipher.reset();
-        offset=0;
+        return wire_ordinal;
     }
-    void next_cycle() {
-        next_capacity_cycle();
+    void emit_burst_row(const Bytes& row,unsigned role) {
+        if(burst_wire_ordinal==std::numeric_limits<std::uint64_t>::max())throw Error("Fast cycle counter exhausted");
+        SecretBytes tagged;
+        tagged.bytes.reserve(row.size()+burst_row_digest_bytes);
+        append(tagged.bytes,row);
+        append(tagged.bytes,burst_row_digest(row,burst_wire_ordinal,role));
+        // Any rows in the first group may be needed to repair the bootstrap.
+        // Only later groups use the recovered salt for the capacity mask.
+        wire=encode_capacity_wire(profile,tagged.bytes,burst_wire_ordinal++,
+            first_burst_group?bootstrap_cipher:transfer_cipher);
+    }
+    bool next_burst_cycle() {
+        if(burst_repair.empty()&&(final_cycle||burst_source.size()==profile.burst_data_cycles)) {
+            if(burst_source.empty())return false;
+            burst_repair=detail::burst_parity(burst_source,profile.burst_parity_cycles);
+            cleanse_rows(burst_source);
+            burst_repair_offset=0;
+        }
+        if(burst_repair.empty()) {
+            auto& row=burst_source.emplace_back();
+            (void)source_cycle(row);
+            emit_burst_row(row,0);
+        } else {
+            emit_burst_row(burst_repair[burst_repair_offset],burst_repair_offset+1);
+            if(++burst_repair_offset==burst_repair.size()) {
+                cleanse_rows(burst_repair);
+                first_burst_group=false;
+            }
+        }
+        return true;
+    }
+    bool next_cycle() {
+        if(profile.burst_parity_cycles) {
+            if(!next_burst_cycle())return false;
+        } else {
+            if(final_cycle)return false;
+            SecretBytes storage;
+            const auto index=source_cycle(storage.bytes);
+            wire=encode_capacity_wire(profile,storage.bytes,index,index?transfer_cipher:bootstrap_cipher);
+        }
+        offset=0;
+        return true;
     }
 };
 StreamEncoder::StreamEncoder(Profile p,const std::optional<Crypto>& c,SourceReader r,SourceEncoding encoding,
@@ -711,10 +775,7 @@ StreamEncoder::StreamEncoder(StreamEncoder&&) noexcept=default;
 StreamEncoder& StreamEncoder::operator=(StreamEncoder&&) noexcept=default;
 bool StreamEncoder::next_interval(std::span<std::uint8_t> bits) {
     if(bits.size()!=physical_interval_bits)throw Error("Fast interval must have exactly 2048 positions");
-    if(impl_->offset==impl_->wire.size()) {
-        if(impl_->final_cycle)return false;
-        impl_->next_cycle();
-    }
+    if(impl_->offset==impl_->wire.size()&&!impl_->next_cycle())return false;
     std::copy_n(impl_->wire.begin()+static_cast<std::ptrdiff_t>(impl_->offset),bits.size(),bits.begin());
     impl_->offset+=bits.size();
     if(impl_->crypto&&!impl_->ordinal&&impl_->offset==impl_->wire.size())
@@ -735,6 +796,9 @@ struct StreamDecoder::Impl {
     OuterCipher bootstrap_cipher;
     std::optional<OuterCipher> transfer_cipher;
     const std::size_t logical_width,logical_cycle;
+    std::vector<std::optional<Bytes>> burst_rows;
+    std::array<unsigned,detail::max_burst_data_cycles+detail::max_burst_parity_cycles> burst_roles{};
+    std::uint64_t burst_wire_ordinal=0;
     const bool public_attachments;
     bool bootstrap_received=false;SourceEncoding source_encoding;
     std::optional<FailedFinalCandidate> failed_final;
@@ -755,9 +819,10 @@ struct StreamDecoder::Impl {
             quota=std::min<std::uint64_t>(quota,areas*width);
         }
         soft.reserve(logical_cycle);
+        burst_rows.reserve(p.burst_data_cycles+p.burst_parity_cycles);
         stats.encrypted=has_confidential_key(crypto);
     }
-    ~Impl() {clear_soft();}
+    ~Impl() {clear_soft();clear_burst_rows();}
     void clear_soft() {
         if(crypto&&stats.coding_cycles<=1)OPENSSL_cleanse(soft.data(),soft.size()*sizeof(float));
         soft.clear();
@@ -765,14 +830,22 @@ struct StreamDecoder::Impl {
     void fail(const std::string& why) {
         cipher.reset();stats.failed=true;stats.decoding_stopped=true;stats.status=why;
     }
-    std::optional<ValidatedCapacityCycle> cycle(bool want_feedback) {
+    void clear_burst_rows() {
+        for(auto& row:burst_rows)if(row)OPENSSL_cleanse(row->data(),row->size());
+        burst_rows.clear();
+    }
+    const OuterCipher& capacity_mask(std::uint64_t index) const {
+        const auto first_group=profile.burst_data_cycles+profile.burst_parity_cycles;
+        if(index<(first_group?first_group:1))return bootstrap_cipher;
+        if(!transfer_cipher)throw Error("Fast outer cipher bootstrap is missing");
+        return *transfer_cipher;
+    }
+    std::optional<ValidatedCapacityCycle> cycle(bool want_feedback,std::optional<Bytes>* repaired=nullptr) {
         // A rejected interior cycle must keep its hole. Only the most recent
         // complete coding cycle can turn out to be the physically final area.
         failed_final.reset();
         if(stats.coding_cycles==std::numeric_limits<std::uint64_t>::max())throw Error("Fast cycle counter exhausted");
-        const auto physical_cycle=stats.coding_cycles++;
-        if(physical_cycle&&!transfer_cipher)throw Error("Fast outer cipher bootstrap is missing");
-        const auto& mask_key=physical_cycle?*transfer_cipher:bootstrap_cipher;
+        const auto source_cycle=stats.coding_cycles++;
         const bool bootstrap=!bootstrap_received;
         const bool combined=combined_source_bootstrap(profile,crypto.has_value());
         const bool separate_bootstrap=bootstrap&&!combined;
@@ -818,21 +891,26 @@ struct StreamDecoder::Impl {
         // area's reserved zero prefix is available as a decoding prior.
         const auto before_final=!bootstrap&&!stats.failed&&allow_final_retry?std::optional{stats}:std::nullopt;
         try {
-            try {
-                systematic=capacity_decode(profile,soft,stats);
-            }catch(const CorruptCycle& first_error) {
-                if(!before_bootstrap)throw;
-                // Retry only a failed fixed FEC word. A decodable malformed
-                // bootstrap still reaches the unchanged canonical fill check.
-                auto retry=*before_bootstrap;
-                retry.ldpc_iterations=stats.ldpc_iterations;
+            if(repaired) {
+                if(!*repaired)throw CorruptCycle("Unrecoverable Fast burst coding cycle");
+                systematic=std::move(**repaired);
+            } else {
                 try {
-                    systematic=capacity_decode(profile,soft,retry,prefix_bytes);
-                }catch(const CorruptCycle&) {
-                    stats.ldpc_iterations=retry.ldpc_iterations;
-                    throw CorruptCycle(first_error.what());
+                    systematic=capacity_decode(profile,soft,stats);
+                }catch(const CorruptCycle& first_error) {
+                    if(!before_bootstrap)throw;
+                    // Retry only a failed fixed FEC word. A decodable malformed
+                    // bootstrap still reaches the unchanged canonical fill check.
+                    auto retry=*before_bootstrap;
+                    retry.ldpc_iterations=stats.ldpc_iterations;
+                    try {
+                        systematic=capacity_decode(profile,soft,retry,prefix_bytes);
+                    }catch(const CorruptCycle&) {
+                        stats.ldpc_iterations=retry.ldpc_iterations;
+                        throw CorruptCycle(first_error.what());
+                    }
+                    stats=std::move(retry);
                 }
-                stats=std::move(retry);
             }
         }catch(const CorruptCycle& error) {
             if(before_final&&dynamic_cast<const CorruptOuterRs*>(&error))
@@ -894,14 +972,77 @@ struct StreamDecoder::Impl {
             transfer_cipher.emplace(profile,crypto,amateur_key.has_value(),salt);
         if(!want_feedback || rejected)return std::nullopt;
         try {
-            return ValidatedCapacityCycle{physical_cycle,
+            return ValidatedCapacityCycle{source_cycle,
                 crypto&&bootstrap?CapacityCycleValidation::bootstrap_credential_verified:CapacityCycleValidation::checksummed,
-                encode_capacity_wire(profile,systematic,physical_cycle,mask_key)};
+                encode_capacity_wire(profile,systematic,source_cycle,capacity_mask(source_cycle))};
         }catch(const std::bad_alloc&) {
             // Decoding and integrity checks have already succeeded. Optional
             // channel evidence can be dropped if its allocation fails.
             return std::nullopt;
         }
+    }
+    void accept_burst_group(bool full) {
+        const auto parity=profile.burst_parity_cycles;
+        const auto maximum=profile.burst_data_cycles;
+        std::optional<unsigned> data_count=full?std::optional{maximum}:std::nullopt;
+        unsigned last_data=0;
+        for(unsigned slot=0;slot<burst_rows.size();++slot) {
+            if(!burst_rows[slot])continue;
+            const auto role=burst_roles[slot];
+            if(!role) {
+                last_data=slot+1;
+                continue;
+            }
+            if(slot<role)throw Error("Fast burst repair role precedes source data");
+            const auto implied=slot+1-role;
+            if(implied>maximum||(data_count&&*data_count!=implied))
+                throw Error("Inconsistent Fast burst repair role");
+            data_count=implied;
+        }
+        // A shortened final group has the same local parity limit. Surviving
+        // parity roles locate its end even if a trailing parity row was lost.
+        // With no parity, only the already verified data prefix can count.
+        const auto count=data_count.value_or(last_data);
+        if(!count||last_data>count||count>maximum||burst_rows.size()>count+parity)
+            throw Error("Incomplete or inconsistent Fast burst coding group");
+        burst_rows.resize(count+parity);
+        const auto sources=std::span(burst_rows).first(count);
+        const auto missing=std::ranges::count_if(sources,[](const auto& row){return !row;});
+        if(detail::repair_burst(burst_rows,count,systematic_bytes(profile)))
+            stats.repaired_burst_cycles+=missing;
+        for(auto& row:sources) {
+            (void)cycle(false,&row);
+            if(stats.decoding_stopped)break;
+        }
+        clear_burst_rows();
+    }
+    void accept_burst_cycle() {
+        if(burst_wire_ordinal==std::numeric_limits<std::uint64_t>::max())throw Error("Fast cycle counter exhausted");
+        const auto index=burst_wire_ordinal++;
+        const auto slot=burst_rows.size();
+        auto& row=burst_rows.emplace_back();
+        if(std::ranges::all_of(soft,[](float llr){return llr==0.F;})) {
+            // No LDPC work can recover an entirely absent word.
+            stats.ldpc_frames+=profile.interleave_depth;
+            stats.ldpc_failed_frames+=profile.interleave_depth;
+        } else {
+            try {
+                SecretBytes tagged(capacity_decode(profile,soft,stats));
+                const auto bits=std::span<const std::uint8_t>(tagged.bytes);
+                const auto body=bits.first(systematic_bytes(profile));
+                for(unsigned role=0;role<=profile.burst_parity_cycles;++role) {
+                    if(!same(bits.last(burst_row_digest_bytes),burst_row_digest(body,index,role)))continue;
+                    burst_roles[slot]=role;
+                    row.emplace(body.begin(),body.end());
+                    break;
+                }
+            }catch(const CorruptCycle&) {
+                // The erasure code can recover a rejected row at its original position.
+            }
+        }
+        clear_soft();
+        if(burst_rows.size()==profile.burst_data_cycles+profile.burst_parity_cycles)
+            accept_burst_group(true);
     }
     void recover_final_area() {
         if(!failed_final||stats.decoding_stopped||stats.failed_cycles!=1||!soft.empty()||
@@ -1022,9 +1163,8 @@ std::optional<ValidatedCapacityCycle> StreamDecoder::ingest_interval(std::span<c
             throw Error("Non-finite fast soft evidence");
         const auto offset=impl_->soft.size();
         if(!offset) {
-            const auto cycle=impl_->stats.coding_cycles;
-            if(cycle&&!impl_->transfer_cipher)throw Error("Fast outer cipher bootstrap is missing");
-            const auto& key=cycle?*impl_->transfer_cipher:impl_->bootstrap_cipher;
+            const auto cycle=impl_->profile.burst_parity_cycles?impl_->burst_wire_ordinal:impl_->stats.coding_cycles;
+            const auto& key=impl_->capacity_mask(cycle);
             impl_->cycle_mask=key.mask((impl_->logical_cycle/impl_->logical_width)*physical_interval_bits/8,cycle);
         }
         const auto start=(offset/impl_->logical_width)*physical_interval_bits/8;
@@ -1035,8 +1175,13 @@ std::optional<ValidatedCapacityCycle> StreamDecoder::ingest_interval(std::span<c
         }
         impl_->soft.resize(offset+impl_->logical_width);
         detail::decode_line_interval(impl_->profile,unmasked,std::span(impl_->soft).subspan(offset));
-        if(impl_->soft.size()==impl_->logical_cycle)
+        if(impl_->soft.size()==impl_->logical_cycle) {
+            if(impl_->profile.burst_parity_cycles) {
+                impl_->accept_burst_cycle();
+                return std::nullopt;
+            }
             return impl_->cycle(want_feedback);
+        }
     }catch(const std::exception& error) {impl_->clear_soft();impl_->fail(error.what());}
     return std::nullopt;
 }
@@ -1047,9 +1192,13 @@ void StreamDecoder::finish(bool physical_end) {
         return;
     }
     impl_->stats.physical_end=true;
-    impl_->cipher.reset();
     bool private_source_verified=false;
     try {
+        if(impl_->profile.burst_parity_cycles&&!impl_->stats.decoding_stopped) {
+            impl_->clear_soft();
+            if(!impl_->burst_rows.empty())impl_->accept_burst_group(false);
+        }
+        impl_->cipher.reset();
         if(impl_->stats.failed) {
             impl_->recover_final_area();
             if(impl_->stats.failed)return;

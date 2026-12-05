@@ -29,7 +29,9 @@ inline double expected_modem_bitrate(const fast::Profile& p,bool encrypted) {
     const auto cycles=period/intervals;
     const double bytes=fast::capacity_source_bytes_per_cycle(p,encrypted);
     const auto samples=fast::transmission_samples(p,period*2)-fast::transmission_samples(p,period);
-    return samples?bytes*8.*cycles*p.sample_rate/samples:0.;
+    const double repair_rate=p.burst_parity_cycles?
+        double(p.burst_data_cycles)/(p.burst_data_cycles+p.burst_parity_cycles):1.;
+    return samples?repair_rate*bytes*8.*cycles*p.sample_rate/samples:0.;
 }
 inline std::string expected_modem_rate_label(double bits_per_second) {
     std::ostringstream out;

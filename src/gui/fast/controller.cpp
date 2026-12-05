@@ -1380,6 +1380,9 @@ struct Controller::Impl {
         auto& detail=f(F::fast_detail).text;
         detail+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+
             " bits · Steady modem payload: "+payload+" · excludes startup, quiet and compression";
+        if(p.burst_parity_cycles)
+            detail+="\nBurst repair · "+std::to_string(p.burst_data_cycles)+" source cycles + "+
+                std::to_string(p.burst_parity_cycles)+" parity cycles";
         if(expected_budget) {
             const auto& budget=*expected_budget;
             detail+="\nGenerous theoretical estimate · "+number(budget.declared_snr_db,0)+" dB declared · "+

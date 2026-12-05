@@ -76,6 +76,10 @@ struct Profile {
     bool ofdm_long_delay=false;
     // Bulk can select a qualified Short waveform without changing channel policy.
     bool short_acoustic_waveform=false;
+    // Locally configured dimensions of cross-cycle erasure protection.
+    // A value of zero in both fields selects the ordinary capacity schedule.
+    unsigned burst_data_cycles=0;
+    unsigned burst_parity_cycles=0;
 };
 inline constexpr Channel waveform_channel(const Profile& p) noexcept {
     return p.channel==Channel::acoustic&&p.short_acoustic_waveform?Channel::acoustic_short:p.channel;

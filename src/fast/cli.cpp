@@ -295,6 +295,8 @@ int cli_main(int argc,char** argv) {
             std::cout<<",\"source_bytes_per_cycle\":"<<capacity_source_bytes_per_cycle(p,encrypted);
             std::cout<<",\"ldpc_blocks_per_cycle\":"<<p.interleave_depth;
             std::cout<<",\"rs_parity_bytes\":"<<parity<<",\"rs_parity_data_ratio\":"<<static_cast<double>(parity)/((info&~std::size_t{1})-parity);
+            if(p.burst_parity_cycles)
+                std::cout<<",\"burst_data_cycles\":"<<p.burst_data_cycles<<",\"burst_parity_cycles\":"<<p.burst_parity_cycles;
             if(!p.acoustic_ofdm)std::cout<<",\"marker_spacing_intervals\":"<<p.marker_spacing_intervals<<",\"pilot_spacing_symbols\":"<<p.pilot_spacing_symbols;
         }
         std::cout<<",\"waveform\":\""<<(parallel_fsk?"parallel-fsk":p.modulation==ModulationFamily::fsk?"fsk":

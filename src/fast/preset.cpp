@@ -3,6 +3,7 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/session.hpp"
 #include "acoustic_ofdm.hpp"
+#include "burst_erasure.hpp"
 #include "fsk_active_receiver.hpp"
 #include "fsk_active_startup.hpp"
 #include "fsk_compatibility.hpp"
@@ -80,7 +81,12 @@ bool meets_cn0_floor(double cn0,double minimum) {
 bool meets_tracked_qam_floor(unsigned constellation,double cn0) {
     return meets_cn0_floor(cn0,tracked_qam_minimum_cn0(constellation));
 }
-double source_information_rate(const Profile& p) {
+double source_information_rate(Profile p) {
+    // Each physical row must meet its own decoder's information-rate bound.
+    // Later repair rows reserve a burst, but do not lower the rate of the
+    // inner code that sees ordinary noise and frequency-selective losses.
+    p.burst_data_cycles=0;
+    p.burst_parity_cycles=0;
     const auto coding_cycle=cycle_intervals(p);
     const auto cadence=p.acoustic_ofdm?coding_cycle:
         std::lcm(coding_cycle,static_cast<std::size_t>(p.marker_spacing_intervals));
@@ -88,6 +94,44 @@ double source_information_rate(const Profile& p) {
     if(!samples)throw Error("Fast coding cycle has zero duration");
     const auto cycles=cadence/coding_cycle;
     return 8.*capacity_source_bytes_per_cycle(p,false)*cycles*p.sample_rate/samples;
+}
+double delivered_source_rate(const Profile& p) {
+    return p.burst_parity_cycles?estimate_transmission(p,false,50'000'000).source_bps:source_information_rate(p);
+}
+double minimum_wire_cycle_seconds(const Profile& p) {
+    const auto intervals=cycle_intervals(p);
+    if(p.acoustic_ofdm)
+        return double(transmission_samples(p,2*intervals)-transmission_samples(p,intervals))/p.sample_rate;
+    // Markers use the absolute interval ordinal. A cycle with a partial
+    // marker period may have one fewer marker than the first cycle.
+    const detail::SingleCarrierSchedule schedule(p);
+    const auto payload=schedule.interval_symbols(0)-schedule.marker_symbols(0);
+    return (intervals*payload+(intervals/schedule.marker_cadence)*schedule.marker_symbols(0))/p.symbol_rate;
+}
+Profile wire_burst_profile(Profile p) {
+    p.burst_data_cycles=0;
+    p.burst_parity_cycles=0;
+    if(p.channel!=Channel::wire||!p.capacity_mode||p.modulation!=ModulationFamily::qam||p.ldpc_frame_bits!=64800)return p;
+    constexpr double outage_seconds=4.5; // Three seconds plus recovery at scheduled markers.
+    constexpr double target_data_seconds=42.;
+    constexpr double inner_protection_seconds=60.;
+    auto seconds=minimum_wire_cycle_seconds(p);
+    while(seconds<outage_seconds/(detail::max_burst_parity_cycles-1)&&p.interleave_depth<16) {
+        ++p.interleave_depth;
+        seconds=minimum_wire_cycle_seconds(p);
+    }
+    // At slow rates the existing inner interleaver spreads the interruption
+    // across a small fraction of the codeword. Extra cycles would add minutes.
+    if(seconds>=inner_protection_seconds)return p;
+    // A burst that lands between area boundaries can damage each partly
+    // overlapping area, including the last one during tracking recovery.
+    const auto parity=static_cast<unsigned>(std::ceil(outage_seconds/seconds))+1;
+    if(parity>detail::max_burst_parity_cycles)
+        throw Error("The Fast cable cycle is too short for the configured interruption reserve");
+    p.burst_data_cycles=std::min(detail::max_burst_data_cycles,
+        static_cast<unsigned>(std::ceil(target_data_seconds/seconds)));
+    p.burst_parity_cycles=parity;
+    return p;
 }
 double marker_esn0_db(const Profile& p,double cn0_db_hz) {
     if(p.acoustic_ofdm) {
@@ -1028,6 +1072,11 @@ static SnrPreset resolve_channel_snr_preset(Channel c,double expected,const Chan
         (assumptions.shared_reference?assumptions.baseband_ppm:assumptions.shift_ppm)>0.;
     const auto effective_policy=shifted_rf&&c==Channel::acoustic_short?OfdmPolicy::disabled:policy;
     auto result=resolve_snr_preset_impl(c,expected,effective_policy,assumptions);
+    if(c==Channel::wire&&expected>=tested_wire_snr_db) {
+        result.profile=wire_burst_profile(std::move(result.profile));
+        if(result.profile.burst_parity_cycles)
+            result.note+=" Cross-cycle erasure protection reserves recovery for a three-second interruption during data transmission.";
+    }
     validate_waveform_assumptions(result.profile,assumptions);
     return result;
 }
@@ -1219,7 +1268,26 @@ void validate_short_fsk_tone_contrast(const Profile& p,const GenerousMargins& ma
 }
 
 double generous_qam_target_db(const Profile& p) {
-    return std::max(qam_marker_esn0_floor(p),decoder_snr(p.constellation,p.code_rate,p.channel));
+    auto tracking_floor=qam_marker_esn0_floor(p);
+    auto decoder_floor=decoder_snr(p.constellation,p.code_rate,p.channel);
+    if(p.channel==Channel::wire&&!p.acoustic_ofdm&&!uses_compact_wire_qam(p)) {
+        // The coherent receiver needs usable decisions to retain pilot and
+        // equalizer lock before any cycle can benefit from error correction.
+        // For square QAM, the large-constellation two-axis lower bound on
+        // correct decisions is (1 - erfc(sqrt(1.5 Es/N0/(M-1))))^2. Requiring
+        // 90% correct gives an erfc argument of about 1.38. The ordinary
+        // cable holdout lost acquisition at 64-QAM below this floor, while
+        // 16-QAM could acquire at the same noise density and symbol rate.
+        constexpr auto axis_distance=1.38;
+        const auto tracking_snr=10.*std::log10((p.constellation-1)*axis_distance*axis_distance/1.5);
+        tracking_floor=std::max(tracking_floor,tracking_snr);
+        // The ordinary single-carrier receiver's equalized metrics need
+        // additional margin over scalar decoder capacity. In the 16-QAM
+        // cable control, 3 dB above the estimate lost most 8/9-rate frames,
+        // and about 5 dB still lost an inner frame at rate 3/4.
+        decoder_floor+=6.;
+    }
+    return std::max(tracking_floor,decoder_floor);
 }
 
 double generous_qam_target_db(const Profile& p,double surviving_carriers) {
@@ -1403,6 +1471,7 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
     const auto margins=generous_margins(base.channel,declared_snr_db,additional_loss_percent);
     const auto reference=reference_bandwidth(base.channel);
     const auto tested_rate=source_information_rate(base);
+    const auto tested_delivered_rate=delivered_source_rate(base);
     const bool allow_multicarrier=policy==OfdmPolicy::automatic;
     auto best_rate=0.;
     std::optional<SnrPreset> best;
@@ -1418,8 +1487,9 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         p.preamble_marker=base.preamble_marker;
         p.extended_training=base.extended_training||p.extended_training;
     };
-    const auto consider=[&](const Profile& p) {
+    const auto consider=[&](Profile p) {
         try {
+            if(base.burst_parity_cycles)p=wire_burst_profile(std::move(p));
             const auto budget=generous_budget(p,declared_snr_db,additional_loss_percent);
             if(budget.total_carriers&&code_rate_value(p.code_rate)>=surviving_fraction(budget))
                 throw Error("Fast coding rate leaves no reserve for the erased carriers");
@@ -1461,11 +1531,11 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             if(p.modulation==ModulationFamily::qam &&
                marker_esn0_db(p,admission_snr+10.*std::log10(reference))<
                    generous_qam_target_db(p,wire_ofdm?surviving_fraction(budget):1.))
-                throw Error("Fast design SNR falls below the finite-code QAM estimate");
+                throw Error("Fast design SNR falls below the QAM tracking or finite-code estimate");
             const auto rate=source_information_rate(p);
             if(rate>=budget.capacity_bps)
                 throw Error("Fast source rate meets or exceeds the surviving-band capacity bound");
-            if(rate>tested_rate)
+            if(rate>tested_rate||delivered_source_rate(p)>tested_delivered_rate)
                 throw Error("Fast source rate exceeds the Tested waveform's source rate");
             if(!p.acoustic_ofdm&&
                estimate_transmission(p,false,0).seconds>=max_loopback_audio_seconds)
@@ -1473,6 +1543,10 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             if(p.modulation==ModulationFamily::fsk&&!fsk::parallel::uses_bank(p)&&!fsk::uses_active_training(p))
                 detail::validate_fsk_minimum_reference_work(p,assumptions);
             validate_receiver_assumptions(p,assumptions);
+            // Select the waveform by independently decodable row throughput.
+            // Erasure-group overhead affects delivered rate and airtime. It
+            // does not promote a different inner modem at a cost in ordinary
+            // row failures, which could consume the interruption reserve.
             if(rate>best_rate) {
                 best_rate=rate;
                 best=SnrPreset{p,admission_snr,reference,

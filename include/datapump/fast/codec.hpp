@@ -84,6 +84,7 @@ struct DecodeSnapshot {
     // Coding cycles include bootstrap. Spool bytes include fixed holes;
     // verified bytes count only retained integrity-checked opaque source areas.
     std::uint64_t coding_cycles = 0, failed_cycles = 0, verified_bytes = 0;
+    std::uint64_t repaired_burst_cycles = 0;
     // LDPC changes are diagnostics until whole-cycle integrity succeeds.
     std::uint64_t ldpc_frames = 0, ldpc_failed_frames = 0, ldpc_iterations = 0, ldpc_changed_bits = 0;
     std::string status = "Waiting for fast stream";

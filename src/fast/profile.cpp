@@ -1,5 +1,6 @@
 #include "datapump/fast/profile.hpp"
 #include "acoustic_ofdm.hpp"
+#include "burst_erasure.hpp"
 #include "fsk_parallel.hpp"
 #include "fsk_schedule.hpp"
 #include "line_code.hpp"
@@ -38,6 +39,12 @@ void append_framing_identity(Bytes& out,const Profile& p) {
         out.insert(out.end(),schedule.begin(),schedule.end());
         out.push_back(static_cast<std::uint8_t>(observations));
     }
+    if(p.burst_parity_cycles) {
+        constexpr std::string_view schedule="/cross-cycle-erasure/v1";
+        out.insert(out.end(),schedule.begin(),schedule.end());
+        out.push_back(static_cast<std::uint8_t>(p.burst_data_cycles));
+        out.push_back(static_cast<std::uint8_t>(p.burst_parity_cycles));
+    }
 }
 }
 
@@ -63,6 +70,8 @@ void apply_fsk_mode(Profile& p,std::string_view id) {
     p.capacity_mode=true;p.acoustic_ofdm=false;p.compact_convolutional=false;
     p.ofdm_interleaved=false;
     p.ofdm_long_delay=false;
+    p.burst_data_cycles=0;
+    p.burst_parity_cycles=0;
     p.modulation=ModulationFamily::fsk;p.fsk_tones=mode.tones;p.fsk_spacing_hz=mode.spacing_hz;
     p.fsk_groups=mode.groups;p.fsk_observations=1;
     p.fsk_minimum_hardware_rate=0;
@@ -289,6 +298,11 @@ void validate(const Profile& p) {
        p.code_rate!=CodeRate::eight_ninths&&p.code_rate!=CodeRate::nine_tenths)
         throw Error("Fast capacity LDPC rate must be 1/2, 2/3, 3/4, 7/9, 8/9 or 9/10");
     if(!p.interleave_depth||p.interleave_depth>16)throw Error("Fast LDPC interleave depth must be 1..16");
+    if((p.burst_data_cycles||p.burst_parity_cycles)&&
+       (p.channel!=Channel::wire||!p.capacity_mode||p.modulation!=ModulationFamily::qam||p.ldpc_frame_bits!=64800||
+        !p.burst_data_cycles||p.burst_data_cycles>detail::max_burst_data_cycles||
+        !p.burst_parity_cycles||p.burst_parity_cycles>detail::max_burst_parity_cycles))
+        throw Error("Fast cross-cycle erasure protection requires cable QAM with full LDPC frames and 1..32 data and 1..4 parity cycles");
     if(small_ldpc_frame(p.ldpc_frame_bits)) {
         if(!p.acoustic_ofdm&&!fsk&&p.constellation!=4)throw Error("Small LDPC single carrier requires 4-QAM");
         const auto k=p.code_rate==CodeRate::half?p.ldpc_frame_bits/2:

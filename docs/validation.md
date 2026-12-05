@@ -802,10 +802,11 @@ reference and 0.12% final decision-directed EVM.
 [Selected binary hashes](../local-evidence/fast-cable-62/requalified-65536-build.sha256).
 
 A modeled three-second full interruption starting at 31 s limited the
-65,536-QAM cable geometry. At 62 dB and −98.169 ppm clock offset it
+earlier per-cycle-only 65,536-QAM cable geometry. At 62 dB and −98.169 ppm clock offset it
 recognized physical completion, but 16 of 88 LDPC frames and two coding
 cycles failed. The receiver withheld the 524,288-byte source.
-[Three-second gap receipt](../local-evidence/fast-cable-62/wire-tested-three-sec-gap.json).
+[Three-second gap receipt](../local-evidence/fast-cable-62/wire-tested-three-sec-gap.json) ·
+[Cross-cycle follow-up](#three-second-audio-cable-interruptions).
 
 At 62 dB and both clock extremes, 262,144- and 1,048,576-QAM single-carrier
 waveforms passed 150,000-byte modeled screening transfers. At 60 dB, the
@@ -1102,6 +1103,204 @@ The separate non-short Speakers / microphone suite recorded 71 successful
 live cases and 46 unsupported rows on executable `204187be…`. Its record
 identifies the acoustic waveforms and source used for those checks. It
 predates this cable change. [Acoustic suite receipt](../_appraisal/results-fastModem/2026-12-05-13_28_CDT/log.txt).
+
+### Three-second Audio Cable interruptions
+
+The earlier per-cycle-only receiver preserved all 3,190 expected intervals
+and verified physical completion after a 31–34 s mute in Tested. Cycles 4 and
+5 nevertheless had 142 and 230 wholly erased intervals out of 290 each. All
+16 LDPC frames in the two cycles failed, and the receiver withheld the 512 KiB
+attachment. Baseline Generous with a centered 1% OFDM notch also preserved
+physical completion and lost two cycles at +99.003 ppm, with 89 and 135 wholly
+erased intervals out of 292 each. The Tested clean control recovered the exact
+authenticated file. Adding three seconds of 0.4 RMS broadband PCM to the
+transmitted samples reproduced the two-cycle loss on the earlier Tested and
+notched Baseline waveforms. [Matched timing and erasure traces](../local-evidence/fast-cable-burst-baseline/) ·
+[Clean, muted and additive controls](../local-evidence/fast-cable-gap-fixture/).
+
+An existing-code comparison at −98.169 ppm recovered the exact authenticated
+512 KiB file with the same 31–34 s mute and all 160 LDPC frames converged.
+The comparison used 65,536-QAM at 8,000 symbols/s, half-rate LDPC and depth 16.
+Its estimated sustained rate was 47.97 kbit/s versus 186.09 kbit/s from the
+earlier Tested waveform, a reduction of roughly 74%. It delivered 32.97 kbit/s
+including startup. A second existing-code trial at 4,000 symbols/s, rate 7/9
+and depth 16 also recovered the file at 37.32 kbit/s estimated steady rate.
+The loss traces favored protecting intact cycles across time while retaining
+the faster inner waveform. [Existing-code comparison receipts](../local-evidence/fast-cable-3s/interleave-baseline/README.md) ·
+[Cross-cycle format](fast-capacity-codec.md#audio-cable-cross-cycle-erasure-protection).
+
+An integrated offline Tested run kept 65,536-QAM and rate 8/9. It recovered
+the exact authenticated 2 MiB source at 62 dB and −98.169 ppm after a 47–50 s
+mute, with physical completion. Sixteen of 376 LDPC frames failed. Cross-cycle
+repair left zero failed source cycles. The transfer used 134.37 s of samples,
+delivering 124.86 kbit/s including acquisition, repair and termination. The
+50 MB estimate was 159.55 kbit/s. Replay took 20.28 s of receiver work and
+modeled 1.57 s of peak real-time backlog. [Integrated Tested replay](../local-evidence/fast-cable-3s/integration/tested-2m-offline-mute.json).
+
+The integrated native probe also recovered the exact authenticated 2 MiB source
+through the physical cable at +99.003 ppm, with the same 47–50 s transmit mute
+and a verified terminal. Tested used 18 systematic cycles and three repair
+cycles per full group. The receiver repaired two source cycles despite 16
+unconverged LDPC frames out of 376. Wall time was 136.38 s, or 123.02 kbit/s end
+to end. Captured duration was 134.93 s. The worst physical capture queue was
+182,576 of 240,000 samples, about 3.80 of the configured 5 s at 48 kHz. Capture
+reported zero clipped samples. This test injected the mute into the generated
+signal before playback through the connected cable. [Live Tested receipt](../local-evidence/fast-cable-3s/integration/tested-2m-live-mute.json) ·
+[Executable hashes](../local-evidence/fast-cable-3s/integration/exact-build.sha256).
+
+The repeat with up to four LDPC workers used the same payload hash, clock
+offset, waveform and mute placement. It again recovered the exact authenticated
+2 MiB after repairing two source cycles, with a verified terminal, 16
+unconverged inner frames and zero capture clips. Wall time was 135.94 s,
+or 123.42 kbit/s end to end. The observed peak capture queue fell to 45,600
+samples (0.95 s) and measured receiver work fell from 33.31 s to 27.66 s.
+The longest single receive call fell from 2.656 s to 0.970 s. The comparison
+includes host scheduling and concurrent test activity, so these figures apply
+to the named runs on the connected cable.
+[Four-worker live Tested receipt](../local-evidence/fast-cable-3s/integration/tested-2m-live-parallel.json) ·
+[Four-worker executable hashes](../local-evidence/fast-cable-3s/integration/protected-build.sha256).
+
+Baseline Generous recovered an exact authenticated 512 KiB file in the same
+physical route at −98.169 ppm with a 52–55 s mute and a verified terminal.
+Its rate-7/9 4096-QAM OFDM waveform used 11 systematic cycles and three repair
+cycles per full group, and the receiver repaired two source cycles despite
+16 unconverged LDPC frames out of 144. Wall time was 95.72 s, or 43.82 kbit/s
+end to end. The peak capture backlog was 36,000 samples and capture reported
+zero clipping. The separate modeled Baseline case applies the SNR and carrier
+loss margins explicitly. [Live Baseline Generous receipt](../local-evidence/fast-cable-3s/integration/baseline-512k-live-mute.json).
+
+An integrated +99.003 ppm offline run put the additive burst at 21.1 s in
+the opening capacity cycles, after the receiver acquired at 20.05 s. It
+repaired two cycles and delivered all 256,000 authenticated bytes with
+physical completion. This exercises the codec bootstrap repair within the
+already-acquired PHY calendar. [Opening capacity-cycle burst](../local-evidence/fast-cable-3s/integration/tested-offline-bootstrap-noise.json).
+
+A −98.169 ppm offline Tested run placed a separate additive burst at
+130.95–133.95 s in the final repair tail of a 2 MiB transfer. It reported
+16 unconverged LDPC frames and 254 clipped samples in the modeled input.
+The receiver still obtained the exact authenticated file at physical
+completion, with all source cycles available and zero source repairs needed.
+[Final repair-tail burst](../local-evidence/fast-cable-3s/integration/tested-2m-offline-tail-noise.json).
+
+In a longer modeled Tested transfer at 62 dB and +99.003 ppm, a three-second
+0.4 RMS additive burst began at 191.2 s. The receiver repaired two source
+cycles, with 16 of 720 LDPC frames unconverged and 245 clipped modeled
+samples. It verified the terminal and recovered the exact authenticated 4 MiB
+file in 238.92 s of input, delivering 140.44 kbit/s including acquisition and
+repair. [Late interruption receipt](../local-evidence/fast-cable-3s/integration/tested-4m-late-noise.json).
+
+The compact −20 dB waveform had a different failure. With the three-second
+mute starting at 161.9 s, the receiver preserved all three intervals but
+decoded one frame incorrectly after a missed DATA marker. The existing
+direct phase interpolation between adjacent held pilot centers took the
+wrong path when the carrier rotated more than half a turn between them.
+Referencing the pilot fits to a common phase with the tracked carrier slope
+reduced wrong signs in the affected interval from 1,008 to 24 at −98.169 ppm.
+The same receiver change delivered the exact authenticated source at both
+−98.169 and +99.003 ppm with all three LDPC frames converged. A native
+fixture also reproduced the missed-marker failure with the old receiver and
+passed with the phase-aware interpolation. The focused compact suite checked
+foreign-nonce rejection and retained the later quiet decision when a second,
+independently lockable transmission was present. [Original and corrected −20 dB receipts](../local-evidence/fast-cable-burst-baseline/) ·
+[Focused compact controls](../local-evidence/fast-cable-burst-baseline/raw-20-all-phase.log).
+
+The final integrated native matrix applied a full three-second interruption after
+acquisition for every enabled Generous choice. Each received the exact
+authenticated source and verified physical completion, with zero failed source
+cycles. The OFDM tests also erased the configured 1% or 2% carrier budget in a
+centered notch. For compact single carrier, the bandwidth-loss allowance
+entered the noise budget. The two seeds used clock offsets of +99.003 and
+−98.169 ppm. Additive trials overlaid 0.4 RMS broadband PCM before clock
+conversion. The highest four rows used attachments of 384,000–524,288 bytes,
+10 dB used 96,000 bytes, and the three slowest rows used authenticated text.
+The −30 dB case failed waveform admission before transmission.
+
+| Expected | QAM and LDPC | Source + repair cycles per full group | Interruption | Recovered cycles | Estimated 50 MB rate |
+| --- | --- | ---: | --- | ---: | ---: |
+| Baseline Generous | 4096-QAM OFDM, 7/9 | 11 + 3 | Additive at 52 s | 2 | 76.42 kbit/s |
+| Generous 50 dB | 4096-QAM OFDM, 7/9 | 11 + 3 | Mute at 51.6 s | 2 | 76.42 kbit/s |
+| Generous 40 dB | 4096-QAM OFDM, 7/9 | 11 + 3 | Additive at 52.6 s | 2 | 76.42 kbit/s |
+| Generous 20 dB | 64-QAM OFDM, 3/4 | 7 + 2 | Mute at 53.5 s | 2 | 43.89 kbit/s |
+| Generous 10 dB | 4-QAM OFDM, 7/9 | 3 + 2 | Additive at 60 s | 1 | 12.13 kbit/s |
+| Generous 0 dB | 4-QAM OFDM, 1/2 | Inner only | Mute at 90.8 s | 0 | 446 bit/s |
+| Generous −10 dB | 125-baud 4-QAM, 1/2 | Inner only | Additive at 61.45 s | 0 | 37.4 bit/s |
+| Generous −20 dB | 15.625-baud 4-QAM, 1/2 | Inner only | Mute at 161.9 s | 0 | 6.17 bit/s |
+
+The matrix qualifies the named outage locations and modeled impairments. It
+assumes acquisition before the impairment and a capture timeline that
+preserves the sample count. The number of verified rows bounds repair. Group
+overlap with a separate failed cycle spends
+the same budget as the interruption. [Final matrix summary](../local-evidence/fast-cable-3s/matrix-final/summary.log) ·
+[Final matrix commands, executable hash and receipts](../local-evidence/fast-cable-3s/matrix-final/).
+
+During selection, rate-1/2 16-QAM OFDM gave a 13.22 kbit/s estimate and
+passed the +99.003 ppm matrix case. An opposite-clock holdout exposed a
+weaker margin. With its reserved notch
+and a −98.169 ppm clock, the undisturbed transfer already needed one of
+the two repair cycles. An otherwise matched holdout with a 57.8–60.8 s mute
+verified the terminal and left three source cycles unrecoverable. This
+motivated retaining the independently qualified 4-QAM geometry for that
+setting. With three source and two repair cycles per group, rate-7/9 4-QAM
+OFDM recovered the exact authenticated 96,000-byte source with one repaired
+cycle at each clock extreme. The negative-offset test used a three-second
+mute starting at 59.3 s, and the positive-offset test overlaid a three-second
+broadband burst at 60 s. Both used the 116-carrier notch. The estimated rate
+was 12.13 kbit/s. The 20 dB selection retained its waveform and 43.89 kbit/s
+estimate, and a separate +99.003 ppm additive holdout repaired one source
+cycle. [Initial matrix commands and receipts](../local-evidence/fast-cable-3s/matrix/) ·
+[Initial 16-QAM clean holdout](../local-evidence/fast-cable-3s/preset-holdout/generous10-negative-notch-clean-control.json) ·
+[Initial 16-QAM interrupted holdout](../local-evidence/fast-cable-3s/preset-holdout/generous10-negative-notch-mute.json) ·
+[Selected 10 dB negative-clock holdout](../local-evidence/fast-cable-3s/preset-holdout/ranked-g10-negative-notch-mute.json) ·
+[Selected 10 dB positive-clock holdout](../local-evidence/fast-cable-3s/preset-holdout/ranked-g10-positive-notch-noise.json) ·
+[20 dB positive-clock holdout](../local-evidence/fast-cable-3s/preset-holdout/ranked-g20-positive-notch-noise.json).
+
+A separate 20 dB **Force Disable** holdout uses the single-carrier path. The
+initial 64-QAM candidate failed acquisition at the modeled noise level. Rate-8/9
+16-QAM acquired, but failed 32 inner frames in the clean control. The selected
+rate-3/4 16-QAM waveform with five source cycles and two repair cycles recovered
+exact authenticated sources in both a clean 96,000-byte control and an additive
+burst during a 384,000-byte transfer, both at +99.003 ppm. It repaired one
+source cycle in the interrupted run and delivered 22.41 kbit/s over the
+modeled input duration. Its 50 MB estimate is 30.58 kbit/s.
+[Initial 64-QAM acquisition failure](../local-evidence/fast-cable-3s/preset-holdout/generous20-sc-positive-noise.json) ·
+[Initial 16-QAM code-rate control](../local-evidence/fast-cable-3s/preset-holdout/sc-floor-g20-positive-clean.json) ·
+[Selected clean control](../local-evidence/fast-cable-3s/preset-holdout/sc-margin-g20-positive-clean.json) ·
+[Selected interrupted control](../local-evidence/fast-cable-3s/preset-holdout/sc-margin-g20-positive-noise.json).
+
+Nine focused CTest groups passed on the first protected build, covering the
+codec, the compact slow receiver, waveform labels, GUI, admission and presets,
+marker and line coding, and completion. The separate dense-QAM terminal
+fixture verified the terminal at the first 19 samples of its tail and held
+completion through 93 s of independently lockable DATA at +99 ppm. These
+checks exercised the configured waveform calendar and masks after adding
+repair cycles. [Focused CTest receipt](../local-evidence/fast-cable-3s/integration/core-ctest.log) ·
+[Dense terminal and independent-clock control](../local-evidence/fast-cable-3s/integration/tested-clocked-terminal.log).
+
+The later protected build passed all 11 focused CTest groups. Its waveform
+label fixture obtained an actual repair interval from the encoder and
+checked that its on-air points used the valid post-line-code and keystream
+mapping with fresh addresses. The focused codec check also recovered a
+shortened final group with an unobserved repair suffix. Seven targeted OFDM
+cases passed, including Bulk acoustic notch with a DATA dropout and the
+stationary wire origin, nonce, and terminal controls.
+[Protected build CTests](../local-evidence/fast-cable-3s/integration/protected-ctest.log) ·
+[Shortened repair suffix check](../local-evidence/fast-cable-3s/integration/protected-tail-unit.log) ·
+[Wire and acoustic OFDM controls](../local-evidence/fast-cable-3s/integration/protected-ofdm-controls.log).
+
+The final protected codec fixture repaired erased bootstrap and source rows
+with a private key and with an AMATEUR signature. It withheld an otherwise
+recoverable source at transport EOF and withheld the signed source when
+the verification key was wrong. In the public-zero case, two repaired
+rows delivered exact 192-byte text and preserved its unauthenticated
+clipboard and save restrictions. A native waveform check also recovered
+public `fox` from the three-second opening DATA mute with physical
+completion. [Security-branch codec test](../local-evidence/fast-cable-3s/integration/security-branch-unit.log) ·
+[Public waveform receipt](../local-evidence/fast-cable-3s/integration/tested-public-amateur-opening-mute.json).
+
+Keep these receipts while they establish the three-second interruption scope
+and the current waveform-selection comparison. When matching evidence
+supersedes them, retain the measured outcomes and limits here and remove
+redundant generated outputs.
 
 ## Fast wire and FM completion checks at declared SNR
 

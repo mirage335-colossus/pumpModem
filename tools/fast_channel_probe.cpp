@@ -69,6 +69,7 @@ constexpr double extended_audio_seconds = 1200, extended_wall_seconds = 1500;
 
 struct TxGap {
     double start_seconds, duration_seconds;
+    double noise_rms;
 };
 
 struct ExpectedChoice {
@@ -257,6 +258,8 @@ void usage() {
         "  [--tx-gap-at S --tx-gap-seconds S] Mute an interior DATA span from the first TX sample\n"
         "                                     Simulation and live loopback only, up to 1200 audio/1500 wall seconds\n"
         "                                     These paired flags allow up to 2 MiB of generated attachment data\n"
+        "  [--tx-gap-noise-rms RMS]         For an offline wire gap, add bounded white PCM instead of muting\n"
+        "                                     RMS is in normalized PCM units (0 < RMS <= 1/sqrt(3))\n"
         "  [--acoustic-expected ID]          Resolve an acoustic GUI Expected choice for simulation, live or replay\n"
         "                                     IDs: manual, 22 (Short) or 25 (Bulk), generous-baseline,\n"
         "                                     generous:20/10/0/-10/-20/-30\n"
@@ -339,7 +342,7 @@ Options parse(int argc, char** argv) {
     Options o;
     Channel channel = Channel::ssb;
     std::optional<double> expected_snr, symbol_rate, rolloff;
-    std::optional<double> gap_at, gap_duration;
+    std::optional<double> gap_at, gap_duration, gap_noise_rms;
     std::optional<unsigned> constellation, depth, pilot_spacing, marker_spacing, ldpc_bits;
     std::optional<std::string> code_rate, fsk_mode;
     std::string assume_base = "off", assume_shift = "off", assume_spread = "none";
@@ -413,6 +416,7 @@ Options parse(int argc, char** argv) {
         else if (option == "--max-wall-seconds") o.max_wall_seconds = number(value(), "wall limit");
         else if (option == "--tx-gap-at") gap_at = number(value(), "TX gap start");
         else if (option == "--tx-gap-seconds") gap_duration = number(value(), "TX gap duration");
+        else if (option == "--tx-gap-noise-rms") gap_noise_rms = number(value(), "TX gap noise RMS");
         else if (option == "--bootstrap-gate") o.bootstrap_gate = true;
         else if (option == "--bootstrap-only") o.bootstrap_only = true;
         else if (option == "--profile-override") o.profile_override = true;
@@ -559,13 +563,19 @@ Options parse(int argc, char** argv) {
         (o.assumptions&&requires_extended_training(*o.assumptions));
     if (gap_at.has_value() != gap_duration.has_value())
         throw Error("use --tx-gap-at and --tx-gap-seconds together");
+    if(gap_noise_rms) {
+        if(!gap_at||channel!=Channel::wire||o.live||!o.replay_capture.empty())
+            throw Error("--tx-gap-noise-rms requires a paired TX gap in offline wire simulation");
+        if(*gap_noise_rms<=0.||*gap_noise_rms>1./std::numbers::sqrt3)
+            throw Error("TX gap noise RMS must be positive and at most 1/sqrt(3) in normalized PCM units");
+    }
     if(gap_at) {
         if(!o.replay_capture.empty() || o.bootstrap_only)
             throw Error("a TX gap requires a transmitting probe beyond bootstrap");
         if(*gap_at<0. || *gap_duration<=0. || *gap_at>=o.max_audio_seconds ||
            *gap_duration>o.max_audio_seconds-*gap_at)
             throw Error("TX gap start and positive duration must fit the selected audio limit");
-        o.tx_gap=TxGap{*gap_at,*gap_duration};
+        o.tx_gap=TxGap{*gap_at,*gap_duration,gap_noise_rms.value_or(0.)};
     }
     const auto extended_limits=channel==Channel::wire||o.tx_gap.has_value();
     const auto fixture_limit=channel==Channel::wire?wire_fixture_bytes:o.tx_gap?gap_fixture_bytes:standard_fixture_bytes;
@@ -635,7 +645,10 @@ Options parse(int argc, char** argv) {
 
 struct TxGapSamples {
     std::uint64_t first, end;
-    std::uint64_t next = 0, muted = 0;
+    std::uint64_t noise_seed;
+    double noise_rms;
+    std::uint64_t next = 0, affected = 0;
+    double noise_energy = 0.;
 
     static std::optional<TxGapSamples> for_transfer(const Options& options,std::size_t intervals) {
         if(!options.tx_gap)return {};
@@ -667,20 +680,33 @@ struct TxGapSamples {
         if(first>=end||first<data_start||end>data_end)
             throw Error("TX gap must lie entirely in DATA, between source samples "+
                 std::to_string(data_start)+" and "+std::to_string(data_end));
-        return TxGapSamples{first,end};
+        return TxGapSamples{first,end,splitmix(options.seed^0x31f9817f9f470a63ULL),request.noise_rms};
     }
 
     void apply(std::span<std::complex<float>> samples) {
         const auto begin=std::max(first,next);
         const auto stop=std::min(end,next+samples.size());
         if(begin<stop) {
-            std::ranges::fill(samples.subspan(begin-next,stop-begin),std::complex<float>{});
-            muted+=stop-begin;
+            auto span=samples.subspan(begin-next,stop-begin);
+            if(noise_rms>0.) {
+                // A sample-indexed uniform draw keeps the bounded white burst
+                // identical across different channel request block sizes.
+                const auto peak=std::numbers::sqrt3*noise_rms;
+                for(std::size_t i=0;i<span.size();++i) {
+                    const auto draw=static_cast<double>(splitmix(noise_seed+begin+i)>>11);
+                    const auto noise=static_cast<float>(peak*((draw+.5)*0x1p-52-1.));
+                    span[i]+=noise;
+                    noise_energy+=static_cast<double>(noise)*noise;
+                }
+            } else {
+                std::ranges::fill(span,std::complex<float>{});
+            }
+            affected+=span.size();
         }
         next+=samples.size();
     }
 
-    bool fully_applied() const {return muted==end-first;}
+    bool fully_applied() const {return affected==end-first;}
 };
 
 // Ideal carrier erasure fixture. Transform each complete analytic OFDM tile
@@ -814,12 +840,15 @@ struct Probe {
               }
               const auto emit=[&](auto samples) {
                   const auto count=tx.read_analytic(samples);
-                  if(tx_gap)tx_gap->apply(samples.first(count));
+                  if(tx_gap&&tx_gap->noise_rms==0.)tx_gap->apply(samples.first(count));
                   return count;
               };
               if(acoustic_channel)return acoustic_channel->read(out,emit);
-              if(wire_carrier_loss)return wire_carrier_loss->read(out,emit);
-              return emit(out);
+              const auto count=wire_carrier_loss?wire_carrier_loss->read(out,emit):emit(out);
+              // An interfering PCM source is added downstream of the modeled
+              // carrier erasure. The original mute affects the waveform itself.
+              if(tx_gap&&tx_gap->noise_rms>0.)tx_gap->apply(out.first(count));
+              return count;
           },
               (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation,
               o.replay_capture.empty()?
@@ -1341,9 +1370,16 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"quiet_start_sample\":";
     if(o.replay_capture.empty())optional_json(cr.quiet_start_sample);else std::cout << "null";
     if(const auto& gap=probe.tx_gap) {
-        std::cout << ",\"tx_gap\":{\"first_source_sample\":" << gap->first
-            << ",\"requested_samples\":" << gap->end-gap->first << ",\"muted_samples\":" << gap->muted
-            << ",\"fully_applied\":" << gap->fully_applied() << '}';
+        const auto adds_noise=gap->noise_rms>0.;
+        std::cout << ",\"tx_gap\":{\"effect\":" << json_string(adds_noise?"additive_white_pcm":"mute")
+            << ",\"first_source_sample\":" << gap->first << ",\"requested_samples\":" << gap->end-gap->first
+            << ",\"affected_samples\":" << gap->affected << ",\"muted_samples\":" << (adds_noise?0:gap->affected)
+            << ",\"fully_applied\":" << gap->fully_applied();
+        if(adds_noise) {
+            std::cout << ",\"requested_noise_rms\":" << gap->noise_rms << ",\"observed_noise_rms\":";
+            optional_json(gap->affected?std::optional{std::sqrt(gap->noise_energy/gap->affected)}:std::nullopt);
+        }
+        std::cout << '}';
     }
     std::cout << ",\"physical_completion_input_tick\":";
     const auto completion_tick=probe.completion_tick();
@@ -1391,7 +1427,8 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     std::cout << ",\"receiver_acquired_carrier_error_hz\":";
     optional_json(progress.acquired?std::optional{progress.carrier_error_hz}:std::nullopt);
     std::cout << ",\"intervals\":" << d.intervals << ",\"verified_bytes\":" << d.verified_bytes
-        << ",\"failed_cycles\":" << d.failed_cycles << ",\"ldpc_frames\":" << d.ldpc_frames
+        << ",\"failed_cycles\":" << d.failed_cycles << ",\"repaired_burst_cycles\":" << d.repaired_burst_cycles
+        << ",\"ldpc_frames\":" << d.ldpc_frames
         << ",\"ldpc_failed_frames\":" << d.ldpc_failed_frames << ",\"ldpc_iterations\":" << d.ldpc_iterations
         << ",\"dsp_workspace_bytes\":" << (probe.channel.workspace_bytes() + probe.tx.workspace_bytes() +
             probe.receiver.workspace_bytes()+(probe.wire_carrier_loss?probe.wire_carrier_loss->workspace_bytes():0))
@@ -1507,6 +1544,7 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"fsk_spacing_hz\":" << p.fsk_spacing_hz
         << ",\"fsk_observations\":" << p.fsk_observations
         << ",\"code_rate\":" << json_string(code_rate_name(p.code_rate)) << ",\"interleave_depth\":" << p.interleave_depth
+        << ",\"burst_data_cycles\":" << p.burst_data_cycles << ",\"burst_parity_cycles\":" << p.burst_parity_cycles
         << ",\"marker_spacing_intervals\":" << p.marker_spacing_intervals << ",\"pilot_spacing_symbols\":" << p.pilot_spacing_symbols << '}'
         << ",\"channel\":{\"transmit_watts\":" << c.transmit_watts << ",\"path_loss_db\":" << c.path_loss_db
         << ",\"noise_dbm_hz\":";

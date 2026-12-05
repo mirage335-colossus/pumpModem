@@ -1545,6 +1545,8 @@ void expected_profile_controls() {
     controller.select(F::fast_expected_snr,"generous-baseline");
     controller.select(F::fast_profile,"wire");
     check_auto_snr(expected,"62","18.0");
+    check(generous_detail.find("Burst repair · 18 source cycles + 3 parity cycles")!=std::string::npos,
+        "The Tested Audio Cable detail did not report its cross-cycle repair geometry");
     constexpr std::array cable_menu{
         MenuRow{"manual","Manual"},MenuRow{"62","Auto: Tested 62dB SNR 18.0kHz bw"},
         MenuRow{"generous-baseline","Auto: Baseline Generous 62dB SNR 18.0kHz bw"},
@@ -1562,7 +1564,8 @@ void expected_profile_controls() {
     controller.select(F::fast_expected_snr,"generous-baseline");
     check(expected.selected=="generous-baseline"&&controller.enabled(C::fast_transmit)&&
         generous_detail.find("Generous theoretical estimate · 62 dB declared")!=std::string::npos&&
-        generous_detail.find("1% bandwidth loss")!=std::string::npos,
+        generous_detail.find("1% bandwidth loss")!=std::string::npos&&
+        generous_detail.find("Burst repair · 11 source cycles + 3 parity cycles")!=std::string::npos,
         "Cable Baseline Generous did not apply its modeled reserve at the new reference");
     for(const auto snr:{"50","40"}) {
         const auto id=std::string("generous:")+snr;

@@ -486,10 +486,13 @@ receive equalization also affect the modem's usable margin.
 The Tested waveform uses 65,536-QAM single carrier at 17,647.06 symbols/s
 with rate-8/9 LDPC and eight 64,800-bit frames per cycle. It occupies
 300–18,300 Hz with 2% root-raised-cosine rolloff. The 0.126 waveform amplitude
-reproduces the matched receive power at 100% application volume. The probe
-estimates 186.1 kbit/s for a long encrypted source. The selected setting
-delivered an authenticated 2 MiB attachment at 147.69 kbit/s end to end in
-the native GUI. [Cable validation](validation.md#fast-audio-cable-62-db-reference).
+reproduces the matched receive power at 100% application volume. Tested uses
+18 source cycles and three repair cycles per full group. Its 50 MB estimate
+is 159.55 kbit/s. The four-worker native cable receiver recovered the exact
+authenticated 2 MiB file with a three-second mute at 47 s and delivered 123.42 kbit/s
+including acquisition, repair and final delivery. The earlier per-cycle-only
+build reached 147.69 kbit/s in an undisturbed native GUI transfer, while its
+three-second outage lost two coding cycles. [Cable interruption validation](validation.md#three-second-audio-cable-interruptions).
 
 Audio cable permits only the **None** delay/Doppler declaration. This
 applies to Automatic and Manual modes, the controller suite and the native
@@ -538,6 +541,41 @@ power with a notch. A wider result keeps the regular coding-rate calculation.
 The selector halves the interleave depth only as needed to keep one
 coding cycle within 90 seconds, down to a single frame. Wideband candidates
 can use the Tested depth for higher sustained throughput.
+
+Tested and the wideband Generous choices derived from it use the same
+[cross-cycle erasure code](fast-capacity-codec.md#audio-cable-cross-cycle-erasure-protection).
+The automatic calculation gives a three-second interruption an additional
+1.5 seconds for tracking recovery. For minimum cycle duration `T`, the
+largest number of cycles this 4.5-second interval can touch is bounded by
+`ceil(4.5 / T) + 1`, including both partially affected edges. This determines
+the repair count. The selector targets 42 seconds of systematic cycles per full
+group, rounding up to whole cycles within the 32-source-cycle limit. In a full
+group, `N` source cycles and `P` repair cycles keep `N / (N + P)` of the
+cycle rate for source, with a further 32-byte per-cycle digest cost. Automatic
+ranking follows the independently decodable row rate after channel admission,
+so row selection budgets for ordinary noise before allocating any repair
+cycles. The final airtime estimate includes the repair overhead and must fit
+within the Tested rate. More than `P` missing cycles in a group can still
+interrupt a transfer. The GUI shows the configured source and parity counts in **Burst
+repair**, and native `fast-info` reports them with the other fixed dimensions.
+[Coding delay and erasure bounds](https://arxiv.org/abs/1801.04241) ·
+[Simultaneous burst and isolated losses](https://arxiv.org/abs/2405.06621).
+
+For ordinary cable single carrier, the Generous calculation also budgets for
+the equalizer and timing servo. It requires an ideal square-QAM symbol decision
+rate of about 90% under Gaussian noise, using the two-axis bound with an `erfc`
+argument of 1.38, and adds 6 dB to the finite-decoder estimate. The 20 dB
+**Force Disable** case uses rate-3/4 16-QAM and a five-source, two-repair group.
+It passed both clean and interrupted modeled holdouts at +99.003 ppm.
+[Single-carrier holdouts](validation.md#three-second-audio-cable-interruptions).
+
+Full-size cycles at least 60 seconds long use their existing inner interleaver,
+where the outage occupies a much smaller share of the cycle. The compact
+single-carrier choices also use their existing inner code. At the slowest
+cable setting, the receiver refers the held pilot fits to a common phase using
+its tracked carrier slope before interpolating between them. This preserves
+usable phase when a missed marker leaves adjacent pilot centers more than half
+a carrier turn apart. [Interruption validation](validation.md#three-second-audio-cable-interruptions).
 
 When the wideband candidates lack symbol energy, the resolver considers
 the compact, half-rate 4-QAM receiver at 125, 31.25 and 15.625 symbols/s. These
