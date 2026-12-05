@@ -833,11 +833,12 @@ struct Receiver::Impl {
 
         bool confirms(unsigned limit) const {return errors<=limit&&signal>1e-16&&residual<signal;}
     };
-    MarkerEvidence measure_marker(const std::vector<C>& observed,WaveformDomain domain,std::uint64_t ordinal,
-                                  std::span<const std::size_t> bins,const BlockFit& fit) const {
+    template<class Reference>
+    MarkerEvidence measure_marker(const std::vector<C>& observed,std::span<const std::size_t> bins,
+                                  const BlockFit& fit,const Reference& reference) const {
         MarkerEvidence evidence;
         for(auto k:bins) {
-            const auto symbol=known(domain,ordinal,k);
+            const auto symbol=reference(k);
             const auto h=block_response(fit,k);
             const auto expected=h*symbol;
             const auto normalized=std::norm(expected)>1e-30?observed[k]/h:C{};
@@ -848,20 +849,43 @@ struct Receiver::Impl {
         }
         return evidence;
     }
+    MarkerEvidence measure_marker(const std::vector<C>& observed,WaveformDomain domain,std::uint64_t ordinal,
+                                  std::span<const std::size_t> bins,const BlockFit& fit) const {
+        return measure_marker(observed,bins,fit,[&](auto k){return known(domain,ordinal,k);});
+    }
     bool verify(const std::vector<C>& observed,WaveformDomain domain,std::uint64_t ordinal,
                 std::span<const std::size_t> bins,const BlockFit& fit,unsigned max_errors=signature_errors) const {
         return measure_marker(observed,domain,ordinal,bins,fit).confirms(max_errors);
     }
-    std::optional<BlockFit> fit_frame_alignment(const std::vector<C>& observed,WaveformDomain domain,
+    std::optional<BlockFit> fit_known_tile_alignment(const std::vector<C>& observed,WaveformDomain domain,
             std::uint64_t ordinal,const BlockFit& narrow,bool narrow_verified) const {
         if(!stationary_bulk_equalizer()||alignment_signature.empty()||stop_token.stop_requested())return {};
         std::vector<unsigned char> excluded(g.n);
         for(auto k:g.verify)excluded[k]=1;
         for(auto k:alignment_signature)excluded[k]=1;
+        const bool opening_tile=domain==WaveformDomain::opening;
+        const bool nonce_tile=domain==WaveformDomain::nonce;
+        std::vector<std::size_t> nonce_hold;
+        std::span<const std::size_t> held=alignment_signature;
+        if(nonce_tile) {
+            // Only the known timing and fill coordinates can fit or verify
+            // this nonce tile. Its coded nonce stays entirely independent.
+            for(std::size_t i=0;i<g.nonce_labels();++i)
+                excluded[g.nonce_bin(i,0,1)]=2;
+            for(auto k:alignment_signature)if(excluded[k]==1)nonce_hold.push_back(k);
+            if(nonce_hold.size()<signature_tones/2)return {};
+            held=nonce_hold;
+        }
+        const auto reference=[&](auto k) {
+            if(!nonce_tile)return known(domain,ordinal,k);
+            const bool data_bin=std::binary_search(g.data.begin(),g.data.end(),k);
+            const auto bank=data_bin?WaveformDomain::fill:WaveformDomain::timing;
+            return known(bank,ordinal,k);
+        };
         std::vector<C> cross(g.n);
         double previous_power=0.;
         for(auto k:g.active)if(!excluded[k]) {
-            const auto expected=channel[k]*known(domain,ordinal,k);
+            const auto expected=channel[k]*reference(k);
             const auto weight=1./std::max(variance[k],1e-20);
             cross[k]=observed[k]*std::conj(expected)*weight;
             previous_power+=std::norm(expected)*weight;
@@ -886,13 +910,17 @@ struct Receiver::Impl {
         const auto curvature=left-2.*center+right;
         auto delay=static_cast<double>(best);
         if(curvature< -1e-20)delay+=step*std::clamp(.5*(left-right)/curvature,-1.,1.);
-        if(std::abs(delay)>radius||stop_token.stop_requested()||(narrow_verified&&std::abs(delay)<=24.))return {};
+        const auto minimum_shift=opening_tile?6.:
+            ((nonce_tile||narrow_verified)?24.:0.);
+        if(std::abs(delay)>radius||stop_token.stop_requested()||
+            (minimum_shift>0.&&std::abs(delay)<=minimum_shift))return {};
         BlockFit fit;
         fit.delay=delay;fit.gain=previous_power>1e-30?score(delay)/previous_power:C{};
-        const auto proof=measure_marker(observed,domain,ordinal,alignment_signature,fit);
-        if(!gain_is_present(fit)||!proof.confirms(scaled_marker_errors(alignment_signature.size(),continuity_errors)))return {};
+        const auto proof=measure_marker(observed,held,fit,reference);
+        const auto errors=opening_tile?signature_errors:continuity_errors;
+        if(!gain_is_present(fit)||!proof.confirms(scaled_marker_errors(held.size(),errors)))return {};
         if(narrow_verified) {
-            const auto before=measure_marker(observed,domain,ordinal,alignment_signature,narrow);
+            const auto before=measure_marker(observed,held,narrow,reference);
             if(before.signal<=0.||proof.residual/proof.signal>=.9*before.residual/before.signal)return {};
         }
         return fit;
@@ -1537,15 +1565,32 @@ struct Receiver::Impl {
         }
         const auto [delay,correlation]=delay_fit(cross,calibration,6.);
         const auto common=normalization>1e-30?correlation/normalization:C{};
-        const BlockFit opening_fit{common,delay,{},{},0.};
-        observe_opening_symbols(verification,opening_fit);
-        if(std::abs(common)<=.1||std::abs(common)>=10||
-            !verify(verification,WaveformDomain::opening,block-1,check,opening_fit,
-                scaled_marker_errors(check.size(),signature_errors)))return reject_opening();
-        calibrate_quiet(verification_start,common,delay);
+        BlockFit opening_fit{common,delay,{},{},0.};
         select_tracking_signatures();
+        double correction=0.;
+        if(!gain_is_present(opening_fit)||
+            !verify(verification,WaveformDomain::opening,block-1,check,opening_fit,
+                scaled_marker_errors(check.size(),signature_errors))) {
+            const auto aligned=fit_known_tile_alignment(verification,WaveformDomain::opening,block-1,opening_fit,false);
+            if(!aligned) {
+                observe_opening_symbols(verification,opening_fit);
+                return reject_opening();
+            }
+            opening_fit=*aligned;
+            // Correct a sample-origin step without adapting the clock rate.
+            correction=aligned->delay;
+        }
+        observe_opening_symbols(verification,opening_fit);
+        const auto corrected_start=verification_start+correction*period;
+        // The initial lookahead may not contain the entire shifted tile.
+        // In that case keep the original observed aperture and model the
+        // phase ramp. The quiet estimate remains capped by measured noise.
+        const bool shifted_available=correction!=0.&&received>=corrected_start+g.n*period+18;
+        calibrate_quiet(shifted_available?corrected_start:verification_start,opening_fit.gain,
+            shifted_available?0.:opening_fit.delay);
         locked=true;
-        next_window=candidate+p.ofdm_training_blocks*g.n*period+delay*.8;
+        next_window=candidate+p.ofdm_training_blocks*g.n*period+
+            (correction==0.?opening_fit.delay*.8:correction*period);
         state.clock_error_ppm=(period-1)*1e6;state.symbols=block;
     }
     std::vector<double> pilot_residuals(std::span<const C> observed,std::span<const std::size_t> bins,
@@ -1569,9 +1614,8 @@ struct Receiver::Impl {
     }
     void acquire_nonce(const std::vector<C>& observed,bool present,double timing_evidence,
                        bool soft_evidence,const BlockFit& fit) {
-        if(!present&&nonce_tiles(p)==1)return reject_opening();
         auto soft=std::span(nonce_soft).first(g.nonce_bits);
-        if(soft_evidence) {
+        const auto demap=[&](const BlockFit& fit) {
             const auto llr_limit=p.ofdm_long_delay?long_delay_llr_limit:24.;
             std::array<double,22> metrics{};
             const auto residuals=g.interleaved()?pilot_residuals(observed,g.verify,WaveformDomain::timing,fit):
@@ -1592,22 +1636,40 @@ struct Receiver::Impl {
                     soft[offset]+=static_cast<float>(std::clamp(sign*metrics[j]*power/noise,-llr_limit,llr_limit));
                 }
             }
+        };
+        std::optional<detail::WireNonce> nonce;
+        const bool stationary=stationary_bulk_equalizer();
+        if(stationary) {
+            if(present) {
+                demap(fit);
+                nonce=detail::decode_waveform_nonce_gmd(soft,stop_token);
+            }
+            if(nonce)track_clock(fit);
+            else {
+                const auto aligned=fit_known_tile_alignment(observed,WaveformDomain::nonce,block,fit,present);
+                if(!aligned||!verify(observed,WaveformDomain::timing,block,signature,*aligned,
+                    scaled_marker_errors(signature.size(),continuity_errors)))return reject_opening();
+                std::ranges::fill(soft,0.F);
+                demap(*aligned);
+                nonce=detail::decode_waveform_nonce_gmd(soft,stop_token);
+                if(nonce)next_window+=aligned->delay*period;
+            }
+        } else {
+            if(!present&&nonce_tiles(p)==1)return reject_opening();
+            if(soft_evidence)demap(fit);
+            if(present) {
+                nonce_timing_evidence=nonce_timing_threshold;
+                track_clock(fit);
+            } else nonce_timing_evidence+=timing_evidence;
         }
-        if(present) {
-            nonce_timing_evidence=nonce_timing_threshold;
-            track_clock(fit);
-        } else nonce_timing_evidence+=timing_evidence;
         next_window+=g.n*period;
         ++block;
         ++state.symbols;
         if(block!=acoustic_ofdm::preamble_symbols(p))return;
-        if(nonce_timing_evidence<nonce_timing_threshold)return reject_opening();
-        // Each admitted tile contributes evidence under its own physical
-        // mask. Use the full parity budget after independent timing verifies
-        // the nonce tile. Even a stationary acoustic path can erase a broad
-        // group of nonce carriers while the held timing tones remain strong.
-        const auto nonce=g.interleaved()||stationary_bulk_equalizer()?
-            detail::decode_waveform_nonce_gmd(soft,stop_token):detail::decode_waveform_nonce(soft);
+        if(!stationary) {
+            if(nonce_timing_evidence<nonce_timing_threshold)return reject_opening();
+            nonce=g.interleaved()?detail::decode_waveform_nonce_gmd(soft,stop_token):detail::decode_waveform_nonce(soft);
+        }
         if(!nonce)return reject_opening();
         context=context->with_nonce(*nonce);
         for(auto& bank:opening_references)bank.clear();
@@ -1652,7 +1714,7 @@ struct Receiver::Impl {
         if(refresh) {
             // Only this scheduled known tile participates: no alternate
             // epoch, ordinal, or historical observation is reconsidered.
-            if(auto aligned=fit_frame_alignment(y,WaveformDomain::frame,block,fit,present)) {
+            if(auto aligned=fit_known_tile_alignment(y,WaveformDomain::frame,block,fit,present)) {
                 next_window+=aligned->delay;
                 fit=std::move(*aligned);
                 present=true;alignment_step=true;
@@ -1682,7 +1744,7 @@ struct Receiver::Impl {
                 end_signature,terminal,scaled_marker_errors(end_signature.size(),continuity_errors));
             // A terminal can itself be the first tile after an input-origin
             // step. Its separate mixed-residue bank confirms the wide fit.
-            const auto aligned=fit_frame_alignment(terminal_y,WaveformDomain::terminal,block,terminal,narrow_terminal);
+            const auto aligned=fit_known_tile_alignment(terminal_y,WaveformDomain::terminal,block,terminal,narrow_terminal);
             if(narrow_terminal||aligned) {
                 ++state.symbols;
                 complete_at_terminal(observed_tick(next_window+(g.n+overlap_lookahead())*period+18));

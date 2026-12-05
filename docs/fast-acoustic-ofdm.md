@@ -316,6 +316,17 @@ decoding the nonce. After the nonce tile passes its timing gate, the receiver
 uses bounded generalized minimum-distance decoding of its RS(60,20) word.
 The word length, checksum and transmitted symbols are the same.
 
+Stationary Bulk can also correct a sample-origin step at the last held
+opening tile or at the nonce tile. It uses the same bounded offset fit as
+the frame marker, with a range of up to 4,096 FFT samples in either direction.
+Each fit uses the current tile and reserves separate tones for verification.
+For a nonce retry, only the addressed timing and fill tones participate in
+alignment. The original timing checks and nonce checksum authorize the
+new origin before DATA starts at the fitted clock rate. This lets the
+receiver distinguish delays that produce the same phase on its regular
+timing comb. The preamble and on-air format keep their existing schedules.
+[Mostofi and Cox, sensitivity of OFDM channel estimation to timing](https://web.ece.ucsb.edu/~ymostofi/papers/ToWC-05-900_final.pdf).
+
 The fixed preamble carries the RS(80,20) physical nonce on six independently
 masked tiles. The mapping rotates by one sixth of the DATA-tone bank per
 tile, so each coded label is observed across the band over about 0.85 seconds.

@@ -1038,7 +1038,7 @@ void valid_continuation_after_missing_marker() {
 
 enum class BulkRoomCase { boundary_gap, changed_response, spectral_loss_gap };
 enum class BulkOriginProfile { tested, generous_10 };
-enum class BulkOriginSite { frame, terminal, late_data };
+enum class BulkOriginSite { held_opening, nonce, frame, terminal, late_data };
 
 void bulk_opening_pair_outage() {
     constexpr auto seed=14285391914690680144ULL;
@@ -1119,11 +1119,20 @@ void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=f
     const auto cycle=transmission_samples(p,2*intervals)-transmission_samples(p,intervals);
     const auto frame=site==BulkOriginSite::terminal?transmission_samples(p,plan.intervals)-p.ofdm_fft_size:
         preamble_symbols(p)*p.ofdm_fft_size+cycle-p.ofdm_fft_size;
-    // A late DATA step tests the current timing tile, well before the next
-    // refresh. The other controls step near a scheduled frame or terminal.
-    const auto change=site==BulkOriginSite::late_data?
-        (preamble_symbols(p)+8)*p.ofdm_fft_size+cycle+p.ofdm_fft_size/4:
-        frame-p.ofdm_fft_size/4;
+    // Move the held opening or nonce after the earlier channel/clock fit.
+    // Move the late DATA tile well before the next known frame marker.
+    const auto change=[&] {
+        switch(site) {
+        case BulkOriginSite::held_opening:
+            return static_cast<std::uint64_t>(preamble_symbols(p)-2)*p.ofdm_fft_size;
+        case BulkOriginSite::nonce:
+            return static_cast<std::uint64_t>(preamble_symbols(p)-1)*p.ofdm_fft_size;
+        case BulkOriginSite::late_data:
+            return static_cast<std::uint64_t>((preamble_symbols(p)+8)*p.ofdm_fft_size+cycle+p.ofdm_fft_size/4);
+        default:
+            return static_cast<std::uint64_t>(frame-p.ofdm_fft_size/4);
+        }
+    }();
     auto foreign=sending;foreign.nonce=detail::WireNonce{7,49,28,5,62};
     auto foreign_left=plan.intervals;
     Transmitter other(p,[&](std::span<std::uint8_t> bits) {
@@ -1708,6 +1717,14 @@ int main(int argc,char** argv) {try {
     run("uncoupled_noise_does_not_enlarge_quiet_limits",uncoupled_noise_does_not_enlarge_quiet_limits);
     run("valid_continuation_after_missing_marker",valid_continuation_after_missing_marker);
     run("bulk_opening_pair_outage",bulk_opening_pair_outage);
+    run("bulk_held_opening_origin_step",[]{
+        bulk_origin_step(48,BulkOriginSite::held_opening);
+        bulk_origin_step(-1200,BulkOriginSite::held_opening);
+    });
+    run("bulk_nonce_origin_step",[]{
+        bulk_origin_step(1200,BulkOriginSite::nonce);
+        bulk_origin_step(-2048,BulkOriginSite::nonce);
+    });
     run("bulk_data_origin_plus1200",[]{bulk_origin_step(1200,BulkOriginSite::late_data);});
     run("bulk_data_origin_minus1200",[]{bulk_origin_step(-1200,BulkOriginSite::late_data);});
     run("bulk_data_origin_even_alias",[]{bulk_origin_step(2048,BulkOriginSite::late_data);});

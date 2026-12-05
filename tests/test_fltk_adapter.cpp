@@ -2274,7 +2274,8 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     const bool aurora_worst=scenario=="acoustic-short-aurora-worst";
     const bool worst_spread=acoustic_worst||aurora_worst;
     const bool matrix_case=!requested_spread.empty();
-    const bool bulk_scenario=scenario=="acoustic-bulk-auto";
+    const bool bulk_tape_time=scenario=="acoustic-bulk-tape-time";
+    const bool bulk_scenario=scenario=="acoustic-bulk-auto"||bulk_tape_time;
     const bool auto_acoustic_scenario=scenario=="acoustic-short-auto"||bulk_scenario||worst_spread||matrix_case;
     require(requested_expected.empty()||worst_spread||matrix_case,
         "An Expected matrix case requires an automatic acoustic scenario");
@@ -2317,7 +2318,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     const auto tested_id=std::to_string(static_cast<int>(fast::default_expected_snr(channel)));
     const std::string_view expected_snr=requested_expected.empty()?std::string_view(tested_id):requested_expected;
     const std::string_view expected_baseband=wire_scenario?"off":"crystal";
-    const std::string_view expected_shift_oscillator=auto_acoustic_scenario?"ic-7100":"off";
+    const std::string_view expected_shift_oscillator=bulk_tape_time?"crystal":auto_acoustic_scenario?"ic-7100":"off";
     const std::string_view expected_spread=matrix_case?requested_spread:
         acoustic_worst?"acoustic-worst":aurora_worst?"aurora-worst":"none";
     const std::string_view expected_selective="off";
@@ -2363,6 +2364,12 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
               <<prefix<<"_auto_profile="<<application.field(F::fast_detail).text<<'\n';
     }
     application.edit(F::fast_text,"fox");
+    constexpr auto tape_time="2026-12-05 26679";
+    if(bulk_tape_time) {
+        application.edit(F::fast_epoch,tape_time);
+        require(application.field(F::fast_epoch).text==tape_time,"Tape time did not reach the Fast Console");
+        report<<"tape_time="<<std::quoted(application.field(F::fast_epoch).text)<<'\n';
+    }
     const auto& selected_profile=application.field(F::fast_profile).selected;
     const auto& selected_snr=application.field(F::fast_expected_snr).selected;
     const auto& selected_volume=application.field(F::fast_volume).selected;
@@ -2569,6 +2576,8 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         require(std::ranges::all_of(rows,[](const auto& row) {
                     return row.cells.front().text.starts_with("LOOPBACK TEST · checksum verified, unauthenticated");
                 }),"Short acoustic loopback did not publish a verified public result");
+        if(bulk_tape_time)
+            require(application.field(F::fast_epoch).text==tape_time,"Loopback changed the Console tape time");
         application.close();wait([&]{return application.finished();},std::chrono::seconds(8),
             "Native Fast did not release audio on close");
         std::cout<<"Native Fast "<<(bulk_scenario?"Bulk":"Short")<<" Auto loopback checks passed\n";
@@ -2786,6 +2795,13 @@ int main(int argc,char** argv) {
             require(timeout>0,"Acoustic matrix wall limit must be positive");
             theme::apply_palette();
             fast_live_loopback(scenario,"100",argv[3],false,argv[2],static_cast<unsigned>(timeout));
+            return 0;
+        }
+        if((argc==2||argc==3)&&command=="--fast-bulk-tape-time-loopback") {
+            const auto timeout=argc==3?std::stoi(argv[2]):180;
+            require(timeout>0,"Acoustic tape-time loopback wall limit must be positive");
+            theme::apply_palette();
+            fast_live_loopback("acoustic-bulk-tape-time","100","25",false,"none",static_cast<unsigned>(timeout));
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--fast-short-worst-expected") {

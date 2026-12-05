@@ -4710,6 +4710,51 @@ comparisons. Their hashes record provenance, and the retained native fixtures
 reproduce the opening and timing mechanisms from source.
 [Microphone input hashes](../local-evidence/bulk-user-suite-2026-12-04/microphone-inputs.sha256).
 
+### Standalone clean Bulk loopback and preamble sample alignment
+
+The follow-up screenshot reported no acquisition with Speakers / microphone,
+Tested 25 dB, no declared spread, both free-running crystal presets and zero
+shift. Three fresh native captures at those settings recovered exact `fox`
+with zero failed LDPC frames. The baseline FLTK Console test also passed at
+about 26.5 dB in the 17.5 kHz reference band, with Left mono, 100% gain and
+the screenshot's Tape time value. The field stayed populated. The loopback
+gives its transmitter and receiver the same fresh epoch. The failed run's
+microphone samples were unavailable, so its trigger remains undetermined.
+[Baseline Console receipt](../local-evidence/bulk-standalone-2026-12-05/gui-baseline.log).
+
+A controlled replay inserted 48 or 1,200 samples or removed 1,200 samples
+at the last held opening tile or at the nonce tile of a successful room
+recording. All six baseline replays failed acquisition. The revised receiver
+reuses the existing bounded frame offset fit at these two scheduled positions.
+For a nonce retry, it fits known timing and fill tones, checks independent
+tones and verifies the original nonce checksum before committing the shift.
+The transmitter uses the same waveform identity and schedule. The synthetic
+regression also exercises a 2,048-sample offset that aliases on the timing
+comb. These controls exercise unreported shifts in the delivered sample
+origin. The audio transport still reports a driver-signaled gap as incomplete.
+
+All six matched replays recovered exact `fox` with zero failed LDPC frames
+on the final build. The physical completion tick moved by precisely the
+injected sample count, and the untouched microphone capture decoded exactly.
+Native clean Bulk replay also delivered exact text for Manual, Tested,
+Baseline Generous, Generous 20 dB and Generous 10 dB. The final FLTK Console
+run with the reported settings and populated Tape time delivered in 95.57 s
+at about 27.1 dB measured across the reference band. A clean Short physical
+control delivered in 5.21 s. The four focused native test groups passed,
+covering OFDM presence and completion, waveform labels, profile resolution
+and GUI loopback with simulated devices.
+[Matched replays and modeled settings](../local-evidence/bulk-standalone-2026-12-05/predata-origin-reconciliation.json) ·
+[Final Console receipt](../local-evidence/bulk-standalone-2026-12-05/gui-final.log) ·
+[Short control](../local-evidence/bulk-standalone-2026-12-05/gui-short-control.log) ·
+[Focused native tests](../local-evidence/bulk-standalone-2026-12-05/focused-native.log) ·
+[Build hashes](../local-evidence/bulk-standalone-2026-12-05/final-binaries.sha256).
+
+The retained source regressions recreate the sample-origin steps.
+Keep the small receipts and capture hashes until a matched run supersedes
+them. The temporary microphone buffers and scratch builds served this
+comparison.
+[Capture hashes](../local-evidence/bulk-standalone-2026-12-05/captured-inputs.sha256).
+
 ## Fast Acoustic worst spread
 
 This section records the first long-delay waveform. The current waveform
