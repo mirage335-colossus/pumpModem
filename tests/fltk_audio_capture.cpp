@@ -33,7 +33,10 @@ struct Recording {
     Recording(const char* directory,unsigned index) {
         char name[32];std::snprintf(name,sizeof(name),"/capture-%02u.f32",index);
         path=std::string(directory)+name;
-        pcm.resize(75*48000);
+        // The two-observation Bulk acoustic fixture can take almost three
+        // minutes. Keep a bounded capture long enough to include its terminal
+        // and ordinary receive tail in matched receiver replays.
+        pcm.resize(220*48000);
     }
     void append(std::span<const float> samples) noexcept {
         const auto count=std::min(samples.size(),pcm.size()-used);

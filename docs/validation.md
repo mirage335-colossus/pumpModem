@@ -4755,6 +4755,170 @@ them. The temporary microphone buffers and scratch builds served this
 comparison.
 [Capture hashes](../local-evidence/bulk-standalone-2026-12-05/captured-inputs.sha256).
 
+### Shared acoustic receiver audit — 5 December 2026
+
+Another screenshot reported that the no-spread Tested Bulk loopback did not
+acquire. A fresh baseline FLTK Console run with the visible settings, Left
+mono and 100% transmit volume delivered exact `fox` in 95.5 s, with about
+24.3 dB measured SNR over 17.5 kHz. The original failed capture, its binary
+identity and any unshown overrides are unavailable; this successful run does
+not identify or reproduce its cause. The baseline and subsequent build
+identities are recorded with the receipts below.
+
+The cross-profile audit found three reusable receiver corrections. Stationary
+interleaved 4-QAM OFDM now uses the bounded opening and nonce origin alignment
+for either acoustic profile; the 8,192-point short waveform also uses the
+existing bounded DATA origin fit and, when the entire shifted aperture is
+observed and an independent timing word verifies, recovers the current tile.
+Otherwise it leaves the tile as erasures. A controlled 22 dB fixture recovered
+authenticated 1 KiB with ±48 and ±500 sample origin steps in Short DATA and
+±500 steps when the short waveform is used by Bulk; it also checks opening,
+nonce and foreign-terminal controls. Moving OFDM retains its separate channel
+tracker; these results do not qualify that tracker for the same perturbations.
+
+The compact 125-baud QAM receiver now checks the same twelve fixed-time
+preamble words in Short as in Bulk. Matched Short fixtures with faded opening
+words recover the source, while foreign preamble and nonce evidence is
+rejected. FSK onset continuation after a rejected transient now applies to
+single-pair and eight-observation receivers as well as the existing bank. The
+native 10 Hz / 6 ms Gaussian-evolution fixture recovered exact authenticated
+content and physical completion both with and without a leading transient for
+each of those two geometries. This limited modeled channel is not a fully
+diffuse-spread or general reliability qualification. Bulk with OFDM forced
+disabled can also select the already-admitted compact tracked QAM waveform
+when its own automatic candidate would fall back to FSK or be unavailable;
+the receiver and SNR assumptions must still validate, and an admitted native
+QAM candidate remains preferred.
+
+The waveform-label regression independently projects sampled opening, nonce,
+timing, fill, DATA and terminal cells for moving OFDM and the 32-group FSK
+bank with one or eight observations against their expected protected labels. This is
+representative coverage, not proof that every transmitted sample is compliant.
+At the start of this audit, the parallel FSK transmitter emitted 250 ms of
+zero-valued audio before its protected symbols. An experimental removal could
+decode when the waveform began at sample zero, but its contaminated initial
+noise estimate failed foreign-signal and timeout completion controls. That
+experiment is not a qualified replacement; it must not justify treating a
+physically lockable different-key signal as quiet. A further scratch design
+using 300 ms of observed ambient pre-roll failed when another waveform
+contaminated the baseline. A 400 ms comparison rejected a transient but
+accepted a persistent interfering waveform as the baseline and completed
+prematurely. A scratch inactive-branch estimator using the first 160 verified
+preamble cells repaired a stationary poisoned reference, but diffuse spread
+required a separate threshold. With an independent foreign signal at 0.25
+amplitude overlapping the first ten seconds, it missed a later independently
+decodable foreign onset and completed prematurely. None of those candidates
+was integrated.
+
+The subsequent FSK change removes the transmitter lead, retains its historical
+profile-ID field, and requires actual pre-opening receiver observations. A
+downward-only tail reference uses 64 disjoint windows and a finite-window bound
+under stationary complex-Gaussian FFT-noise assumptions; the tone-hold test
+does not use the potentially contaminated initial noise mean. The native
+reference-recovery regression includes 55 Hz/11 ms Gaussian spread, AR(1)
+colored noise, a different-key FSK waveform overlapping the first ten seconds
+of the opening, an independent exact foreign decode, a late foreign onset,
+and more than 90 seconds of matching foreign DATA. The cold-start regression
+checks that no acquired or completed transfer is reported when the capture
+begins at the opening. The ordinary-bank, diversity and single-pair checks
+exercise terminal and 45/90-second completion. These are selected modeled
+conditions, not a universal confidence guarantee. One stationary cross-geometry
+control placed a single pair on a bank tone group and independently decoded the
+same foreign DATA; other constellations remain unqualified. The old and new
+transmitters' selected opening, nonce, timing, DATA and terminal cells for all
+three geometries had the same SHA-256,
+`5a799c64648f5ff0518aaabb3f6df0b014fcc5fe942fb809ff188d01c0a99afe`.
+An integrated physical Short loopback using Aurora Worst and Generous 10 dB
+delivered exact `fox` in 142.958 seconds with zero failed LDPC frames out of
+two. This one test combines the local speaker/microphone path with the
+selected simulated spread; it does not qualify every channel, noise process
+or physically lockable constellation.
+
+The first integrated physical retest ran while computational checks were also
+active. It acquired but ended at 63.0 s with capture FIFO overflow and lost
+sample time; it is not a receiver or communication pass. A second run without
+those checks acquired and reported no FIFO overflow, but stopped progressing
+after 655 intervals and ended with an uncorrectable Reed–Solomon cycle at
+96.6 s. Its measured SNR was about 24.6 dB, and no capture clipping was
+reported. A further native live probe acquired and physically completed, but
+all 16 first-cycle LDPC frames failed and no source was recovered. Its complete
+48 kHz microphone capture and waveform epoch are retained for matched replay.
+On the recorded probe input, both the receiver at the start of this audit and
+the revised receiver acquired and physically completed, with the same 16
+failed LDPC frames and an uncorrectable cycle. A subsequent stationary OFDM
+receiver correction weights soft decisions using nearby verification-tone
+residuals instead of treating the full-band training residual as a white
+noise floor; its matched replay recovered exact text and all 32 LDPC frames.
+The scaling assumes independent complex-Gaussian residuals; verification
+selection, correlated interference and noise invalidate a universal 95%
+claim. Narrow interference between verification tones remains a qualification
+concern. The correction is limited to stationary 4-QAM DATA; interleaved
+nonce demapping and higher constellations retain their earlier floors. A later GUI
+Bulk run failed before acquisition, so the screenshot failure remains
+unresolved; contention is not established as its cause. A subsequent GUI
+suite run reproduced the acquisition miss and retained the entire input and
+actual waveform epoch with no reported discontinuity. The corresponding Short
+live control passed. Instrumented replay of a second failed opening found 23
+incorrect RS nonce bytes, beyond the old 20-unknown-byte correction limit.
+The revised stationary acoustic 4-QAM format uses the longer RS(80,20) nonce
+and multiple independently masked observations within the existing tile when
+the geometry permits. Native projection and foreign-terminal tests exercise
+the changed nonce and held alignment tones. Its waveform identity changed;
+previous physical suite receipts are not exact-build qualification.
+
+The one-observation Bulk Tested waveform's retained microphone capture also
+showed a strong frequency-selective DATA quality difference: matched test-bit
+comparison found about 5.8% hard errors in a passing capture and 13–14% in a
+failed capture, despite comparable full-band SNR. Clean Bulk Tested now uses
+two time/frequency observations, which the common calculation carries to
+Baseline Generous and Generous 20 dB. The selector crosswalk preserved
+Short/Bulk availability in 208 profile/spread/Expected combinations; it did
+not test all combinations live. The 50 MB estimate fell from 13.97 to about
+7.05 kbit/s. A modeled three-second mute plus 26% notch recovered 200,000
+authenticated bytes with a verified terminal, as did a separate cycle-boundary
+mute. When diversity preserves partial evidence in every interval, the gap
+need not produce a fully erased interval.
+
+Four physical Bulk runs of the new diverse geometry passed exactly and
+verified the terminal; one integrated GUI run acquired and physically
+completed but failed one of two coding cycles. One fully recorded passing
+run produced 1.50% and 1.51% combined hard errors in its two cycles; disabling
+refresh during its replay did not change that result. The failed run was not
+recorded, so this does not identify its cause. These are individual trials,
+not a 90% reliability measurement, and the Bulk live failure remains open.
+The integrated Short physical control passed. The bounded acoustic capture
+queue now allows nine seconds at depth 16 to absorb finite decode stalls;
+overflow still reports incomplete reception. This does not establish
+complete-receiver sustained service.
+
+The test-only GUI recorder is bounded to 220 seconds per 48 kHz stream, so
+it can retain the complete approximately 168-second Bulk diagnostic. Ten
+focused OFDM cases and five other focused CTest groups passed after the
+review changes. These checks do not replace the full spread/Expected suite.
+
+Complete-receiver
+CPU capacity and all spread/SNR combinations are not qualified by the
+targeted checks above. Preserve these receipts and the unresolved startup
+experiment until a replacement has passed matching physical-completion and
+live tests; then distill the conclusions and remove redundant captures.
+[Baseline live](../local-evidence/acoustic-audit-2026-12-05/baseline-live.log) ·
+[Concurrent-load failure](../local-evidence/acoustic-audit-2026-12-05/bulk-live.log) ·
+[Isolated failure](../local-evidence/acoustic-audit-2026-12-05/bulk-live-isolated.log) ·
+[Recorded native probe](../local-evidence/acoustic-audit-2026-12-05/bulk-probe-live.json) ·
+[Final Bulk live](../local-evidence/acoustic-audit-2026-12-05/bulk-live-final.log) ·
+[Final Short live](../local-evidence/acoustic-audit-2026-12-05/short-live-final.log) ·
+[Recorded GUI acquisition failure](../local-evidence/acoustic-audit-2026-12-05/gui-capture-01.log) ·
+[Diverse Bulk physical pass](../local-evidence/acoustic-audit-2026-12-05/gui-diverse-diag220.log) ·
+[Additional diverse Bulk pass](../local-evidence/acoustic-audit-2026-12-05/gui-diverse-diag220b.log) ·
+[Diverse Bulk physical failure](../local-evidence/acoustic-audit-2026-12-05/integrated-bulk-live.log) ·
+[Integrated Short control](../local-evidence/acoustic-audit-2026-12-05/integrated-short-live.log) ·
+[Focused OFDM cases](../local-evidence/acoustic-audit-2026-12-05/final-ofdm-focused.log) ·
+[Focused CTest groups](../local-evidence/acoustic-audit-2026-12-05/final-post-review-ctest.log) ·
+[Final FSK physical loopback](../local-evidence/acoustic-audit-2026-12-05/fsk-final-live.log) ·
+[FSK transient cases](../local-evidence/acoustic-audit-2026-12-05/fsk-onset.log) ·
+[Baseline identities](../local-evidence/acoustic-audit-2026-12-05/baseline.sha256) ·
+[Integrated identities](../local-evidence/acoustic-audit-2026-12-05/integrated.sha256).
+
 ## Fast Acoustic worst spread
 
 This section records the first long-delay waveform. The current waveform

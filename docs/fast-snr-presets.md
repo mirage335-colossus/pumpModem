@@ -121,6 +121,14 @@ FSK bank, it keeps the compact carrier within its spread and SNR bounds.
 This limits reliance on many usable tone pairs across the acoustic band.
 Both acoustic profiles offer the same spread menu and reference bandwidth.
 Explicit numerical stationary-delay declarations remain available on the CLI.
+For no declared spread, Bulk Tested uses the two-observation stationary
+4-QAM waveform. Its Baseline Generous and Generous 20 dB choices inherit
+that waveform through the same calculation; Generous 10 dB already selected
+two observations. The first three choices estimate about 7.05 kbit/s for a
+50 MB source, versus 13.97 kbit/s with the earlier one-observation geometry.
+This reserves more evidence across frequency and time, not a proven success
+probability for every room. The Short/Bulk availability crosswalk did not
+change. Updated acoustic nonce formats require matching endpoint builds.
 [Bulk acoustic receiver coverage](validation.md#bulk-acoustic-receiver-coverage) ·
 [Bulk acoustic interruption recovery](validation.md#bulk-acoustic-interruption-recovery).
 
@@ -408,6 +416,8 @@ prefers compact tracked 4-QAM if the shared selector would choose the
 parallel FSK bank and the compact receiver meets the declared spread and
 SNR checks. HF Common meets these checks and uses a 125-baud carrier
 centered at 1.5 kHz. Its estimated sustained public rate is 49.1 bit/s.
+With OFDM forced disabled, Bulk also uses this compact receiver when its
+spread and SNR checks admit it and its native fallback would use FSK.
 EME Focused, HF Moderate and Aurora Best still use Short's parallel FSK
 bank geometry. HF Worst and Aurora Worst use the
 same 32-pair constellation at their default Expected SNR of 22 dB for Short

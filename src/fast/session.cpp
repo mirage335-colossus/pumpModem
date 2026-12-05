@@ -438,9 +438,18 @@ struct Session::Impl {
                   Telemetry& telemetry, const TransmitEstimate& estimate) {
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
         auto receiver=make_receiver(s,decoder,telemetry,stop,{},transmitter.waveform_epoch());
-        const auto data_end=simulation_source_data_end_sample(s.profile,estimate.intervals);
+        const auto preroll=fsk::parallel::uses_bank(s.profile)?detail::cable_capture_preroll(s.profile.sample_rate):0U;
+        auto preroll_remaining=preroll;
+        const auto data_end=simulation_source_data_end_sample(s.profile,estimate.intervals)+preroll;
         SimulationChannel channel(s.profile,*s.simulation,[&](std::span<std::complex<float>> output) {
-            return stop.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
+            if(stop.stop_requested())return std::size_t{0};
+            if(preroll_remaining) {
+                const auto count=std::min<std::size_t>(output.size(),preroll_remaining);
+                std::ranges::fill(output.first(count),std::complex<float>{});
+                preroll_remaining-=static_cast<std::uint32_t>(count);
+                return count;
+            }
+            return transmitter.read_analytic(output);
         },ChannelPurpose::receiver_simulation,data_end);
         update([&](auto& out) {
             out.waveform_epoch=transmitter.waveform_epoch();
@@ -455,7 +464,7 @@ struct Session::Impl {
             if(!count||stop.stop_requested())break;
             const auto samples=std::span<const float>(block).first(count);
             const auto consumed=receiver.consume(samples);
-            observe_receive(s,samples.first(consumed),receiver,decoder,telemetry,&channel.report(),estimate.samples);
+            observe_receive(s,samples.first(consumed),receiver,decoder,telemetry,&channel.report(),estimate.samples+preroll);
             if(!receiver.progress().failure.empty())break;
             if(receiver.progress().physical_complete) {
                 // The receiver decides completion. The known local source

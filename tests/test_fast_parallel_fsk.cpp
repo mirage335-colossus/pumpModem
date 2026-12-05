@@ -34,7 +34,7 @@ namespace bank = datapump::fast::fsk::parallel;
 
 constexpr std::array<std::uint8_t, 3> plaintext{'f','o','x'};
 constexpr std::uint64_t waveform_epoch = 4148214;
-constexpr std::size_t preroll_samples = bank::audio_rate / 12 + 47;
+constexpr std::size_t preroll_samples = 2 * bank::audio_rate / 5;
 constexpr auto fallback_samples = detail::completion_unlock_seconds * bank::audio_rate;
 constexpr auto degraded_samples = detail::completion_degraded_seconds * bank::audio_rate;
 constexpr double expected_snr = 22.;
@@ -193,7 +193,7 @@ enum class PathModel { native, equal_eight, unequal_eight };
 
 ModeledCapture simulate(const Profile& profile, const SimulationSettings& effects,
     const TransmittedBurst& burst, bool omit_terminal, double intact_snr = expected_snr,
-    PathModel path_model = PathModel::native) {
+    PathModel path_model = PathModel::native, std::size_t observed_preroll = preroll_samples) {
     const auto waveform = std::span(burst.pcm);
     const auto terminal_start = waveform.size() - bank::Schedule(profile).marker_size() * bank::cell_samples;
     auto modeled = effects;
@@ -205,16 +205,16 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
         modeled.delay_ms = modeled.doppler_hz = 0.;
         modeled.spread_evolution = SpreadEvolution::fixed;
     }
-    const auto source_size = preroll_samples + waveform.size() + (path ? path->tail() : 0);
+    const auto source_size = observed_preroll + waveform.size() + (path ? path->tail() : 0);
     std::size_t position = 0;
     SimulationChannel channel(profile, modeled, [&](std::span<std::complex<float>> output) {
         const auto count = std::min(output.size(), source_size - position);
         auto block = output.first(count);
         std::ranges::fill(block, std::complex<float>{});
-        if (position < preroll_samples) {
-            block = block.first(std::min(block.size(), preroll_samples - position));
+        if (position < observed_preroll) {
+            block = block.first(std::min(block.size(), observed_preroll - position));
         } else {
-            const auto start = position - preroll_samples;
+            const auto start = position - observed_preroll;
             const auto past = omit_terminal ? terminal_start : waveform.size();
             if (start < past)
                 std::ranges::copy(waveform.subspan(start, std::min(count, past - start)), block.begin());
@@ -227,7 +227,7 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
     ModeledCapture capture;
     std::array<float, 4079> block;
     while (const auto count = channel.read(block)) {
-        require(capture.pcm.size() + count <= (profile.fsk_observations==1?180U:240U) * bank::audio_rate,
+        require(capture.pcm.size() + count <= (profile.fsk_groups==1?1200U:profile.fsk_observations==1?180U:240U) * bank::audio_rate,
             "parallel FSK simulator exceeded its local public-geometry fixture bound");
         capture.pcm.insert(capture.pcm.end(), block.begin(), block.begin() + count);
     }
@@ -248,7 +248,7 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
 
 enum class Case {
     complete, truncated_payload, fallback, omitted_terminal, busy_lane, quiet_retry, busy_until_timeout, early_eof, continued,
-    foreign_signal, weak_foreign_holdover, late_foreign_signal, wrong_key, bulk_timing_gap
+    foreign_signal, weak_foreign_holdover, late_foreign_signal, wrong_key, cold_start, bulk_timing_gap
 };
 
 std::string_view case_name(Case test) {
@@ -266,6 +266,7 @@ std::string_view case_name(Case test) {
     case Case::weak_foreign_holdover: return "weak_foreign_holdover";
     case Case::late_foreign_signal: return "late_foreign_signal";
     case Case::wrong_key: return "wrong_key";
+    case Case::cold_start: return "cold_start";
     case Case::bulk_timing_gap: return "bulk_timing_gap";
     }
     return {};
@@ -308,7 +309,8 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
     const auto busy_length = test == Case::busy_until_timeout ? observed.size() - busy_start : 4 * bank::cell_samples;
     const bool inject_tone = test == Case::busy_lane || test == Case::quiet_retry || test == Case::busy_until_timeout;
     constexpr std::size_t ramp = bank::audio_rate / 500;
-    constexpr double omega = 2. * std::numbers::pi * bank::tone_bin(14, 1) *
+    const double omega = 2. * std::numbers::pi * (bank::Schedule(profile).single ?
+        bank::single_carrier_bin+2 : bank::tone_bin(14, 1)) *
         bank::bin_hz / bank::audio_rate;
     const auto tone_amplitude = profile.amplitude / (2 * std::sqrt(bank::group_count));
     std::array<float, 1973> mixed;
@@ -358,14 +360,14 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         << " receiver_seconds=" << decode_time
         << " last_data=" << (progress.last_present_signal ? progress.last_present_signal->past_last : 0)
         << " failure=" << progress.failure << std::endl;
-    if (test != Case::wrong_key)
-        require(saw_preamble_before_acquisition && unsliced_preamble,
+    if (test != Case::wrong_key && test != Case::cold_start)
+        require(saw_preamble_before_acquisition && (unsliced_preamble || bank::Schedule(profile).single),
             "parallel FSK did not expose unsliced tone scores during preamble acquisition");
     require(!decoder.result() && !payload.physical_end,
         "parallel FSK exposed authenticated content before independent physical completion");
     require(consumed == observed.size() || progress.physical_complete,
         "parallel FSK stopped consuming an actual PCM prefix without physical completion");
-    if (test == Case::wrong_key) {
+    if (test == Case::wrong_key || test == Case::cold_start) {
         require(!progress.acquired && !verified && !progress.intervals,
             "parallel FSK acquired an unrelated waveform address");
     } else if (test == Case::continued) {
@@ -657,18 +659,31 @@ void bias_tone_labels(ModeledCapture& capture, std::size_t transmit_first, std::
 }
 
 void check_foreign_signal(const Profile& profile, const std::optional<Crypto>& key,
-    const TransmittedBurst& burst) {
+    const TransmittedBurst& burst, bool stress_reference = false) {
     const bank::Schedule schedule(profile);
     const std::optional<Crypto> foreign_key = fast_test::sequence_key(19);
-    const std::vector<std::uint8_t> foreign_source((schedule.diverse()?2U:9U) * capacity_source_bytes_per_cycle(profile, true), 'b');
+    const std::vector<std::uint8_t> foreign_source((schedule.diverse()||schedule.single?2U:9U) * capacity_source_bytes_per_cycle(profile, true), 'b');
     const auto foreign_burst = transmit(profile, foreign_key, 417, foreign_source);
     SimulationSettings effects;
     effects.seed = 1781;
     effects.baseband_ppm = 100.;
+    if(stress_reference) {
+        effects.delay_ms = 11.;
+        effects.doppler_hz = 55.;
+        effects.spread_evolution = SpreadEvolution::gaussian;
+    }
     effects.noise_dbm_hz.reset();
     const auto assumptions = receiver_assumptions_for_effects(profile, effects);
-    const auto first = simulate(profile, effects, burst, true);
+    auto first = simulate(profile, effects, burst, true);
     const auto foreign = simulate(profile, effects, foreign_burst, false);
+    if(stress_reference) {
+        // The reference and the first ten seconds of the opening contain a
+        // different keyed signal. It is distinct from the later, matched
+        // physically lockable signal in the tail below.
+        const auto end=preroll_samples+10*bank::audio_rate;
+        for(std::size_t i=0;i<end;++i)
+            first.pcm[i]+=.25F*foreign.pcm[preroll_samples+i];
+    }
 
     constexpr auto overlap = 7 * bank::audio_rate;
     constexpr auto sustained = degraded_samples + 10 * bank::audio_rate;
@@ -691,7 +706,12 @@ void check_foreign_signal(const Profile& profile, const std::optional<Crypto>& k
     std::mt19937_64 ambient(982435);
     std::normal_distribution<float> noise(0.F, std::sqrt(noise_power));
     std::vector<float> ambient_pcm(std::max(foreign.pcm.size(), sustained_start + sustained));
-    std::ranges::generate(ambient_pcm, [&] { return noise(ambient); });
+    float previous=0.F;
+    std::ranges::generate(ambient_pcm, [&] {
+        if(!stress_reference)return noise(ambient);
+        previous=.85F*previous+std::sqrt(1.F-.85F*.85F)*noise(ambient);
+        return previous;
+    });
     ModeledCapture mixed{ambient_pcm, first.quiet_start, first.clock_ppm, first.delay_ms, first.doppler_hz};
     for (std::size_t i = 0; i < first.pcm.size(); ++i)
         mixed.pcm[i] += first.pcm[i];
@@ -763,22 +783,24 @@ void check_diversity_noise(const Profile& profile,const std::optional<Crypto>& k
     require(!receiver.progress().acquired&&!receiver.progress().intervals&&
         !receiver.progress().physical_complete&&receiver.progress().failure.empty(),
         "parallel FSK mistook changing ambient noise for an addressed transmission");
-    require(receiver.workspace_bytes()<4U*1024*1024,
-        "parallel FSK diversity exceeded its explicit four-MiB fixture workspace bound");
+    const auto single_pcm_bytes=bank::Schedule(profile).single ?
+        (bank::single_marker_cells+bank::single_data_cells+3)*bank::cell_samples*sizeof(float) : 0U;
+    require(receiver.workspace_bytes()<4U*1024*1024+single_pcm_bytes,
+        "parallel FSK exceeded its bounded geometry-specific fixture workspace");
     std::cout<<"case=noise observed_seconds=128 receiver_seconds="<<elapsed
         <<" workspace_bytes="<<receiver.workspace_bytes()<<std::endl;
 }
 
-void diversity_physical_completion() {
+void diversity_physical_completion(unsigned mode=2) {
     auto profile=capacity_profile(Channel::acoustic_short);
     apply_fsk_mode(profile,bank::mode_id);
-    profile.fsk_observations=bank::diversity_observations;
-    check_coding_layout(profile);
-    check_diversity_loss_geometry(profile);
+    if(mode==2)profile.fsk_observations=bank::diversity_observations;
+    if(mode==0) {profile.fsk_groups=1;profile.carrier_hz=bank::single_carrier_hz;}
+    if(mode==2) {check_coding_layout(profile);check_diversity_loss_geometry(profile);}
     SimulationSettings effects;
     effects.seed=1781;
-    effects.delay_ms=bank::max_delay_ms;
-    effects.doppler_hz=bank::max_doppler_hz;
+    effects.delay_ms=mode==0?6.:bank::max_delay_ms;
+    effects.doppler_hz=mode==0?10.:bank::max_doppler_hz;
     effects.baseband_ppm=bank::max_clock_ppm;
     effects.spread_evolution=SpreadEvolution::gaussian;
     const auto received_power=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db;
@@ -802,6 +824,15 @@ void diversity_physical_completion() {
     check_receive(profile,assumptions,key,burst.intervals,omitted,Case::busy_until_timeout);
     check_foreign_signal(profile,key,burst);
     check_diversity_noise(profile,key);
+}
+
+void reference_recovery() {
+    auto profile=capacity_profile(Channel::acoustic_short);
+    apply_fsk_mode(profile,bank::mode_id);
+    profile.fsk_observations=bank::diversity_observations;
+    const std::optional<Crypto> key=fast_test::sequence_key();
+    const auto burst=transmit(profile,key,1781,plaintext);
+    check_foreign_signal(profile,key,burst,true);
 }
 
 void bulk_bank_timing_gap() {
@@ -841,7 +872,7 @@ void bulk_bank_timing_gap() {
     // trigger the energy gate well before the real addressed opening. The
     // second offset puts the opening after the first search aperture but
     // before the last observations needed to rule out that candidate.
-    const auto noise = std::span(capture.pcm).first(bank::leading_samples);
+    const auto noise = std::span(capture.pcm).first(preroll_samples);
     const auto ambient_rms = std::sqrt(std::inner_product(noise.begin(), noise.end(), noise.begin(), 0.) / noise.size());
     constexpr auto transient_samples = 45 * bank::audio_rate / 1000;
     constexpr std::array transient_offsets{std::pair{1U, 850U}, std::pair{3U, 1400U}};
@@ -861,6 +892,80 @@ void bulk_bank_timing_gap() {
             with_transient.pcm[transient_first+i] += static_cast<float>(envelope * impulse(ambient_random));
         }
         check_receive(profile, assumptions, key, burst.intervals, with_transient, Case::bulk_timing_gap, source);
+    }
+}
+
+void onset_acoustic_transient(bool single) {
+    SimulationSettings effects;
+    effects.seed = 929;
+    effects.delay_ms = 6.;
+    effects.doppler_hz = 10.;
+    effects.baseband_ppm = 100.;
+    effects.spread_evolution = SpreadEvolution::gaussian;
+    const auto received_power = 30. + 10. * std::log10(effects.transmit_watts) - effects.path_loss_db;
+    effects.noise_dbm_hz = received_power - expected_snr - 10. * std::log10(reference_bandwidth);
+    auto profile = capacity_profile(Channel::acoustic_short);
+    apply_fsk_mode(profile, bank::mode_id);
+    if(single) {
+        profile.fsk_groups=1;
+        profile.carrier_hz=bank::single_carrier_hz;
+    } else profile.fsk_observations=bank::diversity_observations;
+    const auto assumptions = receiver_assumptions_for_effects(profile, effects);
+    const std::optional<Crypto> key = fast_test::sequence_key();
+    Bytes source(3);
+    std::mt19937_64 random(419);
+    for(auto& byte : source)byte = static_cast<std::uint8_t>(random());
+    auto burst = transmit(profile, key, *effects.seed, source);
+
+    const auto capture = simulate(profile, effects, burst, false);
+    check_receive(profile, assumptions, key, burst.intervals, capture, Case::complete, source);
+
+    // With ambient noise already measured, a short broadband transient can
+    // trigger the energy gate well before the real addressed opening. The
+    // onset puts the opening after the first search aperture but
+    // before the last observations needed to rule out that candidate.
+    const auto noise = std::span(capture.pcm).first(preroll_samples);
+    const auto ambient_rms = std::sqrt(std::inner_product(noise.begin(), noise.end(), noise.begin(), 0.) / noise.size());
+    constexpr auto transient_samples = 45 * bank::audio_rate / 1000;
+    constexpr std::array transient_offsets{std::pair{3U, 1400U}};
+    for(const auto& [preroll_seconds, transient_lead_ms] : transient_offsets) {
+        auto with_transient = capture;
+        const auto extra_preroll = preroll_seconds * bank::audio_rate;
+        const auto transient_lead = transient_lead_ms * bank::audio_rate / 1000;
+        const auto transient_first = extra_preroll + preroll_samples + bank::leading_samples - transient_lead;
+        with_transient.pcm.insert(with_transient.pcm.begin(), extra_preroll, 0.F);
+        with_transient.quiet_start += extra_preroll;
+        std::mt19937 ambient_random(29);
+        std::normal_distribution<float> ambient(0.F, ambient_rms);
+        std::ranges::generate(std::span(with_transient.pcm).first(extra_preroll), [&] {return ambient(ambient_random);});
+        std::normal_distribution<float> impulse(0.F, (single?40.:4.) * ambient_rms);
+        for (std::size_t i = 0; i < transient_samples; ++i) {
+            const auto envelope = .5 - .5 * std::cos(2. * std::numbers::pi * i / transient_samples);
+            with_transient.pcm[transient_first+i] += static_cast<float>(envelope * impulse(ambient_random));
+        }
+        check_receive(profile, assumptions, key, burst.intervals, with_transient, Case::complete, source);
+    }
+}
+
+void cold_start_fails_closed() {
+    SimulationSettings effects;
+    effects.seed=929;
+    effects.delay_ms=6.;
+    effects.doppler_hz=10.;
+    effects.baseband_ppm=100.;
+    effects.spread_evolution=SpreadEvolution::gaussian;
+    const auto received_power=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db;
+    effects.noise_dbm_hz=received_power-expected_snr-10.*std::log10(reference_bandwidth);
+    const std::optional<Crypto> key=fast_test::sequence_key();
+    for(unsigned mode=0;mode<3;++mode) {
+        auto profile=capacity_profile(Channel::acoustic_short);
+        apply_fsk_mode(profile,bank::mode_id);
+        if(mode==0) {profile.fsk_groups=1;profile.carrier_hz=bank::single_carrier_hz;}
+        if(mode==2)profile.fsk_observations=bank::diversity_observations;
+        const auto assumptions=receiver_assumptions_for_effects(profile,effects);
+        const auto burst=transmit(profile,key,*effects.seed,plaintext);
+        const auto capture=simulate(profile,effects,burst,false,expected_snr,PathModel::native,0);
+        check_receive(profile,assumptions,key,burst.intervals,capture,Case::cold_start);
     }
 }
 
@@ -1054,12 +1159,23 @@ int main(int argc, char* argv[]) {
         if (argc == 1) {
             bulk_bank_timing_gap();
             scenarios();
+        } else if(argc==2&&std::string_view(argv[1])=="--acoustic-onset-transient") {
+            onset_acoustic_transient(false);
+            onset_acoustic_transient(true);
         } else if(argc==2&&std::string_view(argv[1])=="--bulk-timing-gap") {
             bulk_bank_timing_gap();
         } else if(argc==2&&std::string_view(argv[1])=="--bulk-nonce") {
             bulk_nonce_through_loss();
         } else if(argc==2&&std::string_view(argv[1])=="--diversity-physical") {
             diversity_physical_completion();
+        } else if(argc==2&&std::string_view(argv[1])=="--single-physical") {
+            diversity_physical_completion(0);
+        } else if(argc==2&&std::string_view(argv[1])=="--bank-physical") {
+            diversity_physical_completion(1);
+        } else if(argc==2&&std::string_view(argv[1])=="--reference-recovery") {
+            reference_recovery();
+        } else if(argc==2&&std::string_view(argv[1])=="--cold-start") {
+            cold_start_fails_closed();
         } else {
             require((argc == 3 || argc == 4) &&
                 (std::string_view(argv[1]) == "--aurora"||std::string_view(argv[1]) == "--diversity"),

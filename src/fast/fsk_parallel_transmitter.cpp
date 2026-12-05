@@ -81,7 +81,7 @@ struct Transmitter::Impl {
 
     bool prepare() {
         if(done)return false;
-        if(cell>=(std::numeric_limits<std::uint64_t>::max()-leading_samples)/cell_samples)
+        if(cell>=std::numeric_limits<std::uint64_t>::max()/cell_samples)
             throw Error("Fast parallel FSK sample count overflow");
         const auto data_position=cell>=schedule.first_data()?(cell-schedule.first_data())%schedule.interval_size():0;
         const bool new_interval=cell>schedule.first_data()&&data_position==0;
@@ -149,13 +149,6 @@ struct Transmitter::Impl {
         std::size_t count=0;
         while(count<out.size()) {
             if(offset==cell_samples&&!prepare())break;
-            if(samples<leading_samples) {
-                const auto lead=std::min(out.size()-count,static_cast<std::size_t>(leading_samples-samples));
-                std::ranges::fill(out.subspan(count,lead),Sample{});
-                count+=lead;
-                samples+=lead;
-                continue;
-            }
             const auto value=next();
             if constexpr(std::is_same_v<Sample,float>)out[count]=static_cast<float>(value.real());
             else out[count]=static_cast<std::complex<float>>(value);

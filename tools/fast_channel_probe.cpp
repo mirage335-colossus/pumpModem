@@ -657,6 +657,8 @@ struct Probe {
     StreamEncoder encoder;
     Transmitter tx;
     std::optional<datapump::fast::probe::AcousticMatrixChannel> acoustic_channel;
+    const std::uint64_t modeled_preroll;
+    std::uint64_t modeled_preroll_remaining;
     SimulationChannel channel;
     StreamDecoder decoder;
     Receiver receiver;
@@ -697,7 +699,18 @@ struct Probe {
           acoustic_channel(o.acoustic_expectation?std::optional<datapump::fast::probe::AcousticMatrixChannel>(
               std::in_place,o.profile,o.channel,o.acoustic_expectation->budget,o.acoustic_many_ray,o.acoustic_frequency_loss,
               transmission_samples(o.profile,estimate.intervals)):std::nullopt),
+          modeled_preroll(!o.live&&o.replay_capture.empty()&&fsk::parallel::uses_bank(o.profile)?
+              datapump::fast::detail::cable_capture_preroll(o.profile.sample_rate):0),
+          modeled_preroll_remaining(modeled_preroll),
           channel(o.profile, acoustic_channel?acoustic_channel->settings():o.channel, [&](std::span<std::complex<float>> out) {
+              // Model observed ambient before the physical waveform. The
+              // live path already observes capture before starting playback.
+              if(modeled_preroll_remaining) {
+                  const auto count=static_cast<std::size_t>(std::min<std::uint64_t>(out.size(),modeled_preroll_remaining));
+                  std::ranges::fill(out.first(count),std::complex<float>{});
+                  modeled_preroll_remaining-=count;
+                  return count;
+              }
               const auto emit=[&](auto samples) {
                   const auto count=tx.read_analytic(samples);
                   if(tx_gap)tx_gap->apply(samples.first(count));
@@ -708,13 +721,13 @@ struct Probe {
           },
               (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation,
               o.replay_capture.empty()?
-                std::optional{simulation_source_data_end_sample(o.profile,estimate.intervals)}:std::nullopt),
+                std::optional{simulation_source_data_end_sample(o.profile,estimate.intervals)+modeled_preroll}:std::nullopt),
           decoder(o.profile, key, decoder_quota, SourceEncoding::xz),
           receiver(make_receiver(o,stop.get_token())),intervals_per_cycle(o.profile.capacity_mode?cycle_intervals(o.profile):0),
           // Allow public pilot lookahead and, for cable, the actual capture
           // preroll. This is a probe budget only, outside the receiver.
           bootstrap_limit_samples(o.bootstrap_gate?transmission_samples(o.profile,intervals_per_cycle)+
-              o.profile.sample_rate/(o.live?2:4):0),
+              o.profile.sample_rate/(o.live?2:4)+modeled_preroll:0),
           receiver_stop(stop) {
         if(o.acoustic_expectation)
             channel.reserve_quiet_observation(std::uint64_t{acoustic_matrix_quiet_seconds}*o.profile.sample_rate);

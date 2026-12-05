@@ -140,13 +140,18 @@ void bulk_compact_marker_gap() {
 
 enum class OpeningEvidence { matching, foreign_preamble, foreign_nonce };
 
-void compact_opening_word_loss(OpeningEvidence evidence,bool fade_recent_preamble=false) {
+void compact_opening_word_loss(Channel channel,OpeningEvidence evidence,bool fade_recent_preamble=false) {
     ChannelAssumptions assumptions;
     assumptions.doppler_hz=1.;
     assumptions.delay_ms=2.;
     const auto tested=resolve_snr_preset(Channel::acoustic,25.,assumptions);
-    const auto p=resolve_generous_snr_preset(tested,10.,20,assumptions).profile;
-    require(p.channel==Channel::acoustic&&uses_short_acoustic_waveform(p)&&!p.acoustic_ofdm&&
+    auto p=resolve_generous_snr_preset(tested,10.,20,assumptions).profile;
+    if(channel==Channel::acoustic_short) {
+        p.channel=channel;
+        p.short_acoustic_waveform=false;
+        p.interleave_depth=1;
+    }
+    require(p.channel==channel&&uses_short_acoustic_waveform(p)&&!p.acoustic_ofdm&&
         p.modulation==ModulationFamily::qam&&p.constellation==4&&p.symbol_rate==125.&&p.pilot_spacing_symbols==16,
         "Acoustic opening fixture needs the tracked 125-baud receiver");
 
@@ -218,10 +223,12 @@ void compact_opening_word_loss(OpeningEvidence evidence,bool fade_recent_preambl
 }
 
 void check_compact_opening_word_loss() {
-    compact_opening_word_loss(OpeningEvidence::matching);
-    compact_opening_word_loss(OpeningEvidence::matching,true);
-    compact_opening_word_loss(OpeningEvidence::foreign_preamble);
-    compact_opening_word_loss(OpeningEvidence::foreign_nonce);
+    for(const auto channel:{Channel::acoustic,Channel::acoustic_short}) {
+        compact_opening_word_loss(channel,OpeningEvidence::matching);
+        compact_opening_word_loss(channel,OpeningEvidence::matching,true);
+        compact_opening_word_loss(channel,OpeningEvidence::foreign_preamble);
+        compact_opening_word_loss(channel,OpeningEvidence::foreign_nonce);
+    }
 }
 
 void minimum_baud_bounds() {

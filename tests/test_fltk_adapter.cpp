@@ -2185,7 +2185,7 @@ void inspect_acoustic_expected(Application& application,fast::Channel channel,st
         }
     }
 }
-void run_acoustic_live_suite(NativeApp& app,NativeWindow& window,unsigned timeout_seconds) {
+void run_acoustic_live_suite(NativeApp& app,NativeWindow& window,unsigned timeout_seconds,bool first_only=false) {
     using F=ui::Field;using C=ui::Command;
     auto& application=app.application;
     const auto& profile_field=application.field(F::fast_profile);
@@ -2201,8 +2201,9 @@ void run_acoustic_live_suite(NativeApp& app,NativeWindow& window,unsigned timeou
     const auto startup_deadline=Clock::now()+std::chrono::seconds(8);
     while(!button&&!application.closing()&&Clock::now()<startup_deadline) {
         Fl::wait(.01);
-        if(!application.enabled(C::fast_suite_expected))continue;
-        auto* candidate=find_button(window,application.command_label(C::fast_suite_expected));
+        const auto command=first_only?C::fast_suite_spreads:C::fast_suite_expected;
+        if(!application.enabled(command))continue;
+        auto* candidate=find_button(window,application.command_label(command));
         if(candidate&&candidate->visible_r()&&candidate->active_r())button=candidate;
     }
     require(button,"Native acoustic all-spreads/all-Expected button did not become available");
@@ -2220,11 +2221,16 @@ void run_acoustic_live_suite(NativeApp& app,NativeWindow& window,unsigned timeou
     button->do_callback();
     require(log().find("Suite started")!=std::string::npos,"Native acoustic suite button did not start the run");
     const auto deadline=Clock::now()+std::chrono::seconds(timeout_seconds);
-    while(!ended()&&!application.closing()&&Clock::now()<deadline) {
+    const auto first_result=[&] {
+        return log().find("\nCOMPLETE · ")!=std::string::npos||log().find("\nFAILED · ")!=std::string::npos;
+    };
+    while(!ended()&&!(first_only&&first_result())&&!application.closing()&&Clock::now()<deadline) {
         flush_log();
         Fl::wait(.02);
     }
     const bool completed=status().starts_with("Suite finished");
+    const bool first_completed=first_result();
+    const bool first_passed=log().find("\nCOMPLETE · ")!=std::string::npos;
     if(!ended()&&application.enabled(C::fast_cancel)) {
         application.activate(C::fast_cancel);
         const auto cancellation_deadline=Clock::now()+std::chrono::seconds(15);
@@ -2239,6 +2245,13 @@ void run_acoustic_live_suite(NativeApp& app,NativeWindow& window,unsigned timeou
     while(!application.finished()&&Clock::now()<closing_deadline)Fl::wait(.02);
     require(application.finished(),"Native acoustic suite did not release audio on close");
     require(app.run()==0,"Native acoustic suite application closed with an error");
+    if(first_only) {
+        require(first_completed,"Native acoustic first suite case did not finish within its wall limit");
+        require(log().find(" · Waveform epoch: ")!=std::string::npos,
+            "Native acoustic first suite case did not report its waveform epoch");
+        require(first_passed,"Native acoustic first suite case did not pass; see retained capture and suite log");
+        return;
+    }
     require(completed,"Native acoustic suite did not finish within its wall limit or was cancelled");
 
     std::size_t cases=0,passed=0,failed=0,skipped=0;
@@ -2267,7 +2280,8 @@ void run_acoustic_live_suite(NativeApp& app,NativeWindow& window,unsigned timeou
 // exercises native callbacks, the shared Application and the real audio route.
 void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_view gain="30",
                         std::string_view requested_expected={},bool inspect_expected=false,
-                        std::string_view requested_spread={},unsigned timeout_seconds=0,bool suite=false) {
+                        std::string_view requested_spread={},unsigned timeout_seconds=0,bool suite=false,
+                        bool suite_first_only=false) {
     using F=ui::Field;using C=ui::Command;
     auto& report=suite?std::cerr:std::cout;
     const bool acoustic_worst=scenario=="acoustic-short-worst";
@@ -2412,7 +2426,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
           <<selected_shift_hz<<"\n";
     monitor("before");
     if(suite) {
-        run_acoustic_live_suite(app,*window,timeout_seconds);
+        run_acoustic_live_suite(app,*window,timeout_seconds,suite_first_only);
         return;
     }
     const auto run=[&](bool attachment,std::size_t expected_records) {
@@ -2774,6 +2788,14 @@ void fast_live_acoustic_peer() {
 int main(int argc,char** argv) {
     try {
         const std::string_view command=argc>1?argv[1]:"";
+        if((argc==2||argc==3)&&command=="--fast-bulk-tape-time-first-suite") {
+            const auto timeout=argc==3?std::stoi(argv[2]):180;
+            require(timeout>0,"Acoustic first suite case wall limit must be positive");
+            theme::apply_palette();
+            fast_live_loopback("acoustic-bulk-tape-time","100","25",false,"none",
+                static_cast<unsigned>(timeout),true,true);
+            return 0;
+        }
         if((argc==2||argc==3)&&(command=="--fast-short-live-suite"||command=="--fast-bulk-live-suite")) {
             const bool bulk=command=="--fast-bulk-live-suite";
             const auto timeout=argc==3?std::stoi(argv[2]):bulk?10800:7200;

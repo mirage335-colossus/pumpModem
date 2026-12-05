@@ -4,6 +4,7 @@
 #include "../src/fast/session_state.hpp"
 #include "../src/fast/telemetry.hpp"
 #include "../src/fast/fsk_schedule.hpp"
+#include "../src/fast/fsk_parallel.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/compression.hpp"
 #include "datapump/fast/modem.hpp"
@@ -757,6 +758,44 @@ void acoustic_fsk_active_tail_session() {
                  <<" completed after the terminal at capture tick "<<*complete.physical_completion_input_tick<<'\n';
     }
 }
+
+void parallel_fsk_simulation_preroll() {
+    namespace bank=fast::fsk::parallel;
+    for(unsigned mode=0;mode<3;++mode) {
+        fast::Settings settings;
+        settings.device="fixture";
+        settings.profile=fast::capacity_profile(fast::Channel::acoustic_short);
+        fast::apply_fsk_mode(settings.profile,bank::mode_id);
+        if(mode==0) {settings.profile.fsk_groups=1;settings.profile.carrier_hz=bank::single_carrier_hz;}
+        if(mode==2)settings.profile.fsk_observations=bank::diversity_observations;
+        settings.key=fast_test::key(Bytes(32,0x73));
+        fast::SimulationSettings effects;
+        effects.noise_dbm_hz=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db-
+            22.-10.*std::log10(17500.);
+        effects.seed=7401;
+        settings.simulation=effects;
+        fixture::reset();
+        fast::Session session;
+        session.configure(settings);
+        session.transmit_text("fox");
+        const auto deadline=std::chrono::steady_clock::now()+150s;
+        while(session.active()) {
+            if(std::chrono::steady_clock::now()>deadline)throw Error("Parallel FSK simulation did not finish");
+            std::this_thread::sleep_for(10ms);
+        }
+        const auto result=session.poll();
+        if(!result.complete)throw Error("Parallel FSK simulation failed: "+result.status+" ("+result.error+")");
+        const auto preroll=fast::detail::cable_capture_preroll(settings.profile.sample_rate);
+        const auto data_end=fast::simulation_source_data_end_sample(settings.profile,result.intervals)+preroll;
+        check(result.simulated&&result.physical_complete&&result.authenticated&&result.file&&
+              std::ranges::equal(result.file->bytes(),Bytes{'f','o','x'})&&result.simulation&&
+              result.simulation->noise_variance>0.&&
+              result.simulation->data_end_sample&&*result.simulation->data_end_sample==data_end&&
+              result.simulation->source_samples>=data_end&&result.physical_completion_input_tick&&
+              *result.physical_completion_input_tick>=data_end,
+              "Parallel FSK simulation lost its observed preroll or source DATA guard");
+    }
+}
 int main(int argc,char** argv) try {
     if(argc==1) {
         fast_cancel();
@@ -769,6 +808,7 @@ int main(int argc,char** argv) try {
     else if(argc==2&&std::string_view(argv[1])=="--cable")cable_test();
     else if(argc==2&&std::string_view(argv[1])=="--radio-cable-admission")radio_cable_admission();
     else if(argc==2&&std::string_view(argv[1])=="--acoustic-fsk-active-tail")acoustic_fsk_active_tail_session();
+    else if(argc==2&&std::string_view(argv[1])=="--parallel-fsk-preroll")parallel_fsk_simulation_preroll();
     else return 2;
     std::cout<<"Fast Session checks passed\n";
     return 0;

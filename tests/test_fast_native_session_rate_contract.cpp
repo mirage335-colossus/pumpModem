@@ -344,7 +344,7 @@ void session_nonce_failure() {
 }
 void controls() {
     using namespace fast::detail;
-    check(cable_capture_preroll(44101)==11026,"Capture preroll must round up in actual-rate frames");
+    check(cable_capture_preroll(44101)==17641,"Capture preroll must round up in actual-rate frames");
     check(cable_rescale_samples_floor(1,48000,44100)==0&&
           cable_rescale_samples_ceil(1,48000,44100)==1,"Capture quota and support rounding were conflated");
     check(cable_rescale_samples_floor(48001,48000,96000)==96002&&

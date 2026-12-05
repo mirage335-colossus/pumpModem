@@ -28,7 +28,19 @@ std::size_t receive_pcm_capacity(const Profile& profile) {
     // Coherent quiet scoring can prepare a new bounded workspace while live
     // PCM keeps arriving. Keep the existing reserve on these SC routes.
     if(ssb_capacity_framing(profile)||compact_acoustic_framing(profile))return 8*rate;
-    if(profile.acoustic_ofdm)return 4*rate;
+    if(profile.acoustic_ofdm) {
+        // A full LDPC cycle is decoded synchronously while capture continues.
+        // Use the same bounded per-frame burst allowance as the wire path,
+        // keeping the existing four-second minimum for shorter cycles.
+        if(profile.capacity_mode && !profile.compact_convolutional &&
+           profile.ldpc_frame_bits==ldpc::coded_bits) {
+            const auto frames=profile.interleave_depth;
+            if(!frames || frames>16)
+                throw std::invalid_argument("Fast acoustic capture requires 1..16 local LDPC frames");
+            return std::max(4*rate,rate+(rate*frames+1)/2);
+        }
+        return 4*rate;
+    }
     if(profile.channel==Channel::wire && profile.capacity_mode &&
        !profile.compact_convolutional && profile.ldpc_frame_bits==ldpc::coded_bits) {
         const auto frames=profile.interleave_depth;

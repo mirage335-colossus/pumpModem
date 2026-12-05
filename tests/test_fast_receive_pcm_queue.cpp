@@ -166,8 +166,21 @@ void check_profile_caps() {
     require(receive_pcm_capacity(dense)==8*dense.sample_rate,"Qualified high-rate SSB lost its modeled capture budget");
     dense.sample_rate=44100;
     require(receive_pcm_capacity(dense)==8*dense.sample_rate,"SSB backlog reserve changed with sample rate");
-    const auto ofdm=capacity_profile(Channel::acoustic);
-    require(receive_pcm_capacity(ofdm)==4*ofdm.sample_rate,"OFDM capture queue changed its existing limit");
+    auto ofdm=capacity_profile(Channel::acoustic);
+    ofdm.interleave_depth=2;
+    require(receive_pcm_capacity(ofdm)==4*ofdm.sample_rate,"OFDM capture lost its minimum reserve");
+    ofdm.interleave_depth=16;
+    require(receive_pcm_capacity(ofdm)==9*ofdm.sample_rate,"Deep OFDM capture lost its coding burst reserve");
+    ofdm.sample_rate=48001;
+    ofdm.interleave_depth=7;
+    require(receive_pcm_capacity(ofdm)==216005,"OFDM capture rounded an odd frame reserve down");
+    for(const unsigned depth:{0U,17U}) {
+        ofdm.interleave_depth=depth;
+        bool rejected=false;
+        try { (void)receive_pcm_capacity(ofdm); }
+        catch(const std::invalid_argument&) { rejected=true; }
+        require(rejected,"OFDM capture accepted an invalid local coding depth");
+    }
     auto acoustic_fsk=capacity_profile(Channel::acoustic_short);
     for(const auto& mode:fsk_modes()) {
         apply_fsk_mode(acoustic_fsk,mode.id);
@@ -279,6 +292,54 @@ void check_wire_coding_burst() {
         "Wire capture did not drain the continuous burst and wrapped tail");
 }
 
+void check_acoustic_coding_burst() {
+    for(const auto channel:{Channel::acoustic,Channel::acoustic_short}) {
+        auto profile=capacity_profile(Channel::acoustic);
+        profile.channel=channel;
+        profile.interleave_depth=16;
+        const auto rate=static_cast<std::size_t>(profile.sample_rate);
+        ReceivePcmQueue queue(receive_pcm_capacity(profile));
+        std::array<float,1200> block{};
+        std::size_t written=0,read=0;
+        const auto capture=[&](std::size_t count) {
+            while(count) {
+                auto input=std::span(block).first(std::min(count,block.size()));
+                for(auto& sample:input)sample=static_cast<float>(written++);
+                require(queue.push(input),"Acoustic capture dropped samples during a coding burst");
+                count-=input.size();
+            }
+        };
+        const auto consume=[&](std::size_t count) {
+            while(count) {
+                auto output=std::span(block).first(std::min(count,block.size()));
+                require(queue.pop(output)==output.size(),"Acoustic capture lost a coding-burst block");
+                for(const auto sample:output)
+                    require(sample==static_cast<float>(read++),"Acoustic coding burst changed PCM order");
+                count-=output.size();
+            }
+        };
+        // An eight-second blocked cycle exceeds the previous four-second
+        // FIFO. Then drain and refill across the ring boundary.
+        capture(8*rate);
+        consume(6*rate);
+        capture(5*rate);
+        queue.close();
+        consume(7*rate);
+        require(read==written && !queue.status().overflow && queue.status().peak_samples==8*rate,
+            "Acoustic capture failed to drain its bounded coding burst");
+        require(queue.workspace_bytes()>=sizeof(queue)+queue.capacity()*sizeof(float),
+            "Acoustic capture did not account for its PCM reserve");
+
+        ReceivePcmQueue excess(receive_pcm_capacity(profile));
+        for(std::size_t count=0;count<9*rate;count+=block.size()) {
+            const auto part=std::min(block.size(),9*rate-count);
+            require(excess.push(std::span(block).first(part)),"Acoustic capture rejected its bounded extent");
+        }
+        require(!excess.push(std::span(block).first(1))&&excess.status().overflow&&excess.status().closed,
+            "Acoustic capture did not explicitly fail after its bounded extent");
+    }
+}
+
 void check_wrap_and_close() {
     ReceivePcmQueue queue(5);
     const std::array first{1.F,2.F,3.F,4.F};
@@ -333,6 +394,7 @@ int main() {
         check_profile_caps();
         check_capture_clock_reanchors();
         check_wire_coding_burst();
+        check_acoustic_coding_burst();
         check_wrap_and_close();
         check_faults_and_stop();
         return 0;

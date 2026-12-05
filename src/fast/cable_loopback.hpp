@@ -10,7 +10,8 @@
 namespace datapump::fast::detail {
 
 inline std::uint32_t cable_capture_preroll(std::uint32_t rate) noexcept {
-    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(rate)+3)/4);
+    // Capture actual ambient before playback; this interval is not waveform.
+    return static_cast<std::uint32_t>((2*static_cast<std::uint64_t>(rate)+4)/5);
 }
 std::uint64_t cable_completion_grace_samples(const Profile&) noexcept;
 

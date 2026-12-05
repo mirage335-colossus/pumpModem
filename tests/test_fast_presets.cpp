@@ -449,6 +449,17 @@ void check_acoustic_generous_coverage() {
             require(uses_short_acoustic_waveform(p)&&p.modulation==ModulationFamily::qam&&
                 !p.acoustic_ofdm&&p.constellation==4&&p.symbol_rate==125.&&p.interleave_depth==4,
                 "Bulk HF Common Tested lost the qualified compact 4-QAM fallback");
+            const auto forced=resolve_snr_preset(Channel::acoustic,25.,assumptions,OfdmPolicy::disabled);
+            require(profile_id(forced.profile)==profile_id(p)&&forced.expected_snr_db==25.&&
+                forced.profile.channel==Channel::acoustic&&!forced.profile.acoustic_ofdm,
+                "Bulk HF Common Force Disable lost the qualified compact waveform");
+            validate_receiver_assumptions(forced.profile,assumptions);
+            validate_fast_expected_snr(forced.profile,forced.expected_snr_db,assumptions);
+            for(const auto& [snr,loss]:std::array{std::pair{20.,0U},std::pair{10.,20U}}) {
+                const auto selected=resolve_generous_snr_preset(forced,snr,loss,assumptions,OfdmPolicy::disabled);
+                require(profile_id(selected.profile)==profile_id(forced.profile),
+                    "Bulk HF Common Force Disable Generous lost the Tested compact waveform");
+            }
         }
         const auto resolve=[&](const SnrPreset& tested,double snr,unsigned loss,bool baseline)->std::optional<SnrPreset> {
             try {return resolve_generous_snr_preset(tested,snr,loss,assumptions,OfdmPolicy::automatic,baseline);}
@@ -1424,8 +1435,8 @@ int main() {try {
         if(snr>=25.) {
             const auto cycle=total_interval_symbols(p,cycle_intervals(p))+1;
             require(p.acoustic_ofdm&&p.ofdm_fft_size==32768&&p.interleave_depth==16&&
-                p.code_rate==CodeRate::half&&cycle*p.ofdm_fft_size<=40ULL*p.sample_rate,
-                "Clean Bulk did not retain the qualified burst interleave and refresh spacing");
+                p.code_rate==CodeRate::half&&p.ofdm_interleaved&&cycle*p.ofdm_fft_size<=80ULL*p.sample_rate,
+                "Clean Bulk did not retain its diverse coding cycle and refresh spacing");
         } else if(p.acoustic_ofdm)
             require(p.interleave_depth==1||total_interval_symbols(p,cycle_intervals(p))+1<=nominal_refresh,
                 "narrow OFDM interleave depth leaves excessively stale channel estimation");

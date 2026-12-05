@@ -5,6 +5,8 @@
 #include "fast_test_key.hpp"
 #include "../src/fast/acoustic_ofdm.hpp"
 #include "../src/fast/fsk_schedule.hpp"
+#include "../src/fast/fsk_parallel.hpp"
+#include "../src/fast/moving_ofdm_schedule.hpp"
 #include "../src/fast/line_code.hpp"
 #include "../src/fast/single_carrier_waveform.hpp"
 #include "../src/fast/sync_keystream.hpp"
@@ -17,6 +19,7 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <numeric>
 #include <optional>
@@ -287,11 +290,19 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     for(auto bin=first;bin<=last;++bin)if(is_data_bin(bin))data_bins.push_back(bin);
     const auto bits_per_block=data_bins.size()*width;
     std::array<std::uint8_t,detail::extended_waveform_nonce_bits> nonce_storage;
-    auto nonce_bits=std::span(nonce_storage).first(p.ofdm_interleaved&&
-        bits_per_block>=detail::extended_waveform_nonce_bits?detail::extended_waveform_nonce_bits:
-        detail::waveform_nonce_bits);
+    const bool acoustic_4qam=(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
+        !p.ofdm_long_delay&&p.constellation==4;
+    const auto minimum_data=active/2;
+    const auto long_nonce_labels=(detail::extended_waveform_nonce_bits+width-1)/width;
+    const bool extended_nonce=p.ofdm_interleaved?
+        minimum_data*width>=detail::extended_waveform_nonce_bits:
+        acoustic_4qam&&minimum_data>=long_nonce_labels+2*acoustic_ofdm::short_marker_tones;
+    auto nonce_bits=std::span(nonce_storage).first(extended_nonce?
+        detail::extended_waveform_nonce_bits:detail::waveform_nonce_bits);
     detail::encode_waveform_nonce(*settings.nonce,nonce_bits);
     const auto nonce_labels=(nonce_bits.size()+width-1)/width;
+    const auto nonce_observations=acoustic_4qam&&extended_nonce?
+        std::max<std::size_t>(1,std::min<std::size_t>(8,data_bins.size()/(2*nonce_labels))):1;
     const std::size_t nonce_tiles=p.ofdm_long_delay?6:1;
     const auto nonce_start=preamble-nonce_tiles;
     std::vector<std::vector<std::optional<std::size_t>>> nonce_positions(
@@ -303,8 +314,11 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         const auto rotation=tile*nonce_bins.size()/nonce_tiles;
         std::rotate(nonce_bins.begin(),nonce_bins.begin()+rotation,nonce_bins.end());
         auto& positions=nonce_positions[tile];
-        for(std::size_t label=0;label<nonce_labels;++label)
-            positions[nonce_bins[label*nonce_bins.size()/nonce_labels]]=label*width;
+        for(std::size_t observation=0;observation<nonce_labels*nonce_observations;++observation) {
+            const auto bin=nonce_bins[observation*nonce_bins.size()/(nonce_labels*nonce_observations)];
+            require(!positions[bin],"OFDM nonce observations reused a physical bin");
+            positions[bin]=(observation%nonce_labels)*width;
+        }
     }
     if(p.ofdm_long_delay) {
         const auto training_samples=static_cast<std::size_t>(minimum_preamble_seconds(p))*p.sample_rate;
@@ -388,7 +402,7 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         for(std::size_t label=0;label<wire_labels;++label)
             require(observation_tiles[label].size()==2&&observation_tiles[label][0]!=observation_tiles[label][1],
                 "Interleaved OFDM did not place both observations of each DATA label on distinct tiles");
-        if(p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.) {
+        if(uses_short_acoustic_waveform(p)&&p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.) {
             require(data_bins.size()==2715&&wire_labels==3072&&blocks_per_cycle==3,
                 "Full-band Short geometry lost its expected three-tile duplicate-observation schedule");
             auto minimum_separation=std::numeric_limits<double>::infinity();
@@ -532,6 +546,208 @@ void check_ofdm_receive(const Profile& p,const Interval& expected,std::span<cons
     require(!must_reject(no_nonce,{settings.key,settings.epoch}),"Receiver acquired without a valid transmitted nonce");
 }
 
+// Project selected cells into both FSK tones. This checks the actual analytic
+// output, not the transmitter's symbol observer, including each physical role.
+void parallel_fsk_mapping(Channel channel,unsigned observations) {
+    namespace bank=datapump::fast::fsk::parallel;
+    static_assert(bank::leading_samples==0);
+    static_assert(bank::identity_leading_samples==bank::audio_rate/4);
+    auto p=capacity_profile(channel);
+    apply_fsk_mode(p,bank::mode_id);
+    if(channel==Channel::acoustic)p.short_acoustic_waveform=true;
+    p.fsk_observations=observations;
+    const bank::Schedule schedule(p);
+    const auto bits=coded_interval(p);
+    const WaveformSettings settings{fast_test::sequence_key(),first_epoch,{},first_nonce};
+    const auto opening=detail::transmit_waveform(p,settings);
+    const auto protected_context=opening.with_nonce(first_nonce);
+    const auto nonce=detail::encode_waveform_nonce(first_nonce);
+    auto reader=[&bits,supplied=false](std::span<std::uint8_t> out) mutable {
+        if(supplied)return false;
+        supplied=true;
+        std::ranges::copy(bits,out.begin());
+        return true;
+    };
+    Transmitter tx(p,reader,{},settings),pcm_tx(p,reader,{},settings);
+    const auto end=schedule.first_data()+schedule.interval_size();
+    const auto total=bank::leading_samples+(end+schedule.marker_size())*bank::cell_samples;
+    std::vector<std::complex<float>> signal(total);
+    std::vector<float> pcm(total);
+    for(std::size_t at=0;at<total;) {
+        const auto n=tx.read_analytic(std::span(signal).subspan(at,std::min<std::size_t>(4093,total-at)));
+        require(n>0,"Parallel FSK stopped before its terminal");
+        at+=n;
+    }
+    for(std::size_t at=0;at<total;) {
+        const auto n=pcm_tx.read(std::span(pcm).subspan(at,std::min<std::size_t>(4093,total-at)));
+        require(n>0,"Parallel FSK PCM stopped before its terminal");
+        at+=n;
+    }
+    std::array<std::complex<float>,1> extra{};
+    require(tx.read_analytic(extra)==0&&tx.finished(),"Parallel FSK emitted after the terminal");
+    const std::array<std::size_t,11> cells{0,bank::training_cells-1,bank::training_cells,
+        bank::training_cells+schedule.nonce_size()-1,schedule.first_data(),
+        schedule.first_data()+schedule.marker_size()-1,schedule.first_data()+schedule.marker_size(),
+        schedule.first_data()+schedule.cadence_size()-1,schedule.first_data()+schedule.cadence_size(),
+        end,end+schedule.marker_size()-1};
+    for(const auto cell:cells) {
+        WaveformDomain domain=WaveformDomain::timing;
+        const auto offset=cell>=schedule.first_data()?cell-schedule.first_data():0;
+        if(cell>=end)domain=WaveformDomain::terminal;
+        else if(cell<bank::training_cells)domain=WaveformDomain::opening;
+        else if(cell<schedule.first_data())domain=WaveformDomain::nonce;
+        else if(offset%schedule.cadence_size()>=schedule.marker_size())domain=WaveformDomain::data;
+        const auto& context=cell<schedule.first_data()?opening:protected_context;
+        for(unsigned lane=0;lane<schedule.groups();++lane) {
+            unsigned expected=context.label(domain,cell,lane,1);
+            if(domain==WaveformDomain::nonce) {
+                auto within=cell-bank::training_cells;
+                const auto logical_lane=(lane+15*(within/16))%32;
+                within%=16;
+                const auto byte=within/8;
+                const auto bit=byte==1&&logical_lane%8==7?nonce.size():
+                    (2*logical_lane-logical_lane/8+byte)*8+within%8;
+                if(bit<nonce.size())expected^=nonce[bit];
+            } else if(domain==WaveformDomain::data) {
+                const auto slot=offset/schedule.cadence_size()*schedule.data_size()+
+                    offset%schedule.cadence_size()-schedule.marker_size();
+                const auto logical_lane=(lane+15*(slot/(physical_interval_bits/32)))%32;
+                const auto bit=((slot/2)*64+2*logical_lane+slot%2+1)%physical_interval_bits;
+                expected^=bits[bit];
+            }
+            std::array<Scalar,2> projection{};
+            for(unsigned label=0;label<2;++label) {
+                const auto step=std::polar(1.,-2.*std::numbers::pi*schedule.tone(lane,label)/bank::observation_samples);
+                Scalar phase{1.,0.};
+                const auto start=bank::leading_samples+cell*bank::cell_samples+bank::observation_samples/2;
+                for(std::size_t i=0;i<bank::observation_samples;++i) {
+                    require(std::abs(pcm[start+i]-signal[start+i].real())<1.e-7F,
+                        "Parallel FSK analytic and PCM outputs differ");
+                    projection[label]+=static_cast<Scalar>(signal[start+i])*phase;
+                    phase*=step;
+                }
+            }
+            require(std::abs(projection[expected])>1.&&
+                std::abs(projection[expected^1])<1.e-5*std::abs(projection[expected]),
+                "Parallel FSK emitted a tone other than its addressed ciphertext label");
+        }
+    }
+}
+
+void moving_ofdm_mapping(Channel channel) {
+    using Schedule=acoustic_ofdm::MovingOfdmSchedule;
+    auto p=capacity_profile(channel);
+    p.constellation=4;
+    p.code_rate=CodeRate::half;
+    p.interleave_depth=channel==Channel::acoustic_short?4:1;
+    if(channel==Channel::acoustic_short)p.ldpc_frame_bits=1944;
+    p.ofdm_fft_size=Schedule::samples_per_tile;
+    p.ofdm_receiver_memory_samples=Schedule::delay_support;
+    p.ofdm_pilot_stride=2;
+    p.ofdm_low_hz=500.;
+    p.ofdm_high_hz=18000.;
+    const auto count=cycle_intervals(p),cycle_bits=count*physical_interval_bits;
+    const Schedule schedule(minimum_preamble_seconds(p),cycle_bits);
+    const auto preamble=schedule.preamble_tiles(),cycle=schedule.cycle_tiles();
+    const auto total=preamble+cycle+Schedule::terminal_tiles;
+    const auto bits=coded_interval(p);
+    const WaveformSettings settings{fast_test::sequence_key(),first_epoch,{},first_nonce};
+    const auto opening=detail::transmit_waveform(p,settings);
+    const auto protected_context=opening.with_nonce(first_nonce);
+    std::array<std::uint8_t,detail::extended_waveform_nonce_bits> nonce{};
+    detail::encode_waveform_nonce(first_nonce,nonce);
+    auto reader=[&bits,count,supplied=std::size_t{}](std::span<std::uint8_t> out) mutable {
+        if(supplied==count)return false;
+        ++supplied;
+        std::ranges::copy(bits,out.begin());
+        return true;
+    };
+    Transmitter tx(p,reader,{},settings),pcm_tx(p,reader,{},settings);
+    std::vector<std::complex<float>> signal(total*Schedule::samples_per_tile);
+    std::vector<float> pcm(signal.size());
+    for(std::size_t at=0;at<signal.size();) {
+        const auto n=tx.read_analytic(std::span(signal).subspan(at,std::min<std::size_t>(4093,signal.size()-at)));
+        require(n>0,"Moving OFDM stopped before its terminal");
+        at+=n;
+    }
+    for(std::size_t at=0;at<pcm.size();) {
+        const auto n=pcm_tx.read(std::span(pcm).subspan(at,std::min<std::size_t>(4093,pcm.size()-at)));
+        require(n>0,"Moving OFDM PCM stopped before its terminal");
+        at+=n;
+    }
+    std::array<std::complex<float>,1> extra{};
+    require(tx.read_analytic(extra)==0&&tx.finished(),"Moving OFDM emitted after the terminal");
+    std::vector<std::size_t> tiles{0,preamble-1,preamble,preamble+1,preamble+2,
+        preamble+cycle-1,preamble+cycle,total-1};
+    for(std::size_t bank=0;bank<3;++bank)
+        for(const auto t:Schedule::nonce_tiles)tiles.push_back(schedule.bootstrap_origin(bank)+t);
+    std::map<std::size_t,std::vector<std::complex<float>>> raw;
+    const auto synthesize=[&](std::size_t tile) {
+        if(tile>=total||raw.contains(tile))return;
+        std::vector<std::complex<float>> samples(Schedule::samples_per_tile);
+        const auto scale=2*p.amplitude/(4.5*std::sqrt(2.*281.));
+        for(std::size_t bin=8;bin<=288;++bin) {
+            const bool payload=(bin-8)%2!=0;
+            WaveformDomain role=WaveformDomain::opening;
+            unsigned plain=0;
+            if(tile>=preamble+cycle)role=WaveformDomain::terminal;
+            else if(tile>=preamble) {
+                const auto position=tile-preamble;
+                if(position%3==0)role=WaveformDomain::frame;
+                else if(!payload)role=WaveformDomain::timing;
+                else {
+                    const auto bit=(position-position/3-1)*280+(bin-9);
+                    if(bit>=cycle_bits)role=WaveformDomain::fill;
+                    else {
+                        role=WaveformDomain::data;
+                        plain=(bits[bit%physical_interval_bits]<<1)|bits[(bit+1)%physical_interval_bits];
+                    }
+                }
+            } else if(payload&&tile>=schedule.bootstrap_origin(0)) {
+                const auto rel=(tile-schedule.bootstrap_origin(0))%48;
+                for(std::size_t t=0;t<3;++t)if(rel==Schedule::nonce_tiles[t]) {
+                    const auto bit=t*280+bin-9;
+                    if(bit<nonce.size()) {
+                        role=WaveformDomain::nonce;
+                        plain=(nonce[bit]<<1)|nonce[bit+1];
+                    }
+                }
+            }
+            const auto& context=tile<preamble?opening:protected_context;
+            const auto label=plain^context.label(role,tile,bin,2);
+            auto phase=Scalar{1.,0.};
+            const auto step=std::polar(1.,2.*std::numbers::pi*bin/Schedule::samples_per_tile);
+            const auto point=scale*detail::square_qam_point(4,label);
+            for(auto& sample:samples) {
+                sample+=static_cast<std::complex<float>>(point*phase);
+                phase*=step;
+            }
+        }
+        raw.emplace(tile,std::move(samples));
+    };
+    for(const auto tile:tiles) {
+        if(tile)synthesize(tile-1);
+        synthesize(tile);
+        synthesize(tile+1);
+    }
+    const auto pulse=fast_test::ofdm_reference_pulse(p.sample_rate,p.ofdm_low_hz,p.ofdm_high_hz);
+    for(const auto tile:tiles)for(const auto offset:{1U,96U,350U,670U,767U}) {
+        const auto at=static_cast<std::ptrdiff_t>(tile*Schedule::samples_per_tile+offset);
+        Scalar expected{};
+        for(std::ptrdiff_t j=-fast_test::ofdm_reference_radius;j<=fast_test::ofdm_reference_radius;++j) {
+            const auto index=at+j;
+            if(index<0||index>=static_cast<std::ptrdiff_t>(signal.size()))continue;
+            const auto t=static_cast<std::size_t>(index)/Schedule::samples_per_tile;
+            const auto i=static_cast<std::size_t>(index)%Schedule::samples_per_tile;
+            expected+=static_cast<Scalar>(raw.at(t)[i])*pulse[j+fast_test::ofdm_reference_radius];
+        }
+        require(std::abs(expected-static_cast<Scalar>(signal[at]))<2.e-6,
+            "Moving OFDM PCM differs from independently synthesized masked constellation symbols");
+        require(std::abs(expected.real()-pcm[at])<2.e-6,
+            "Moving OFDM real PCM differs from independently synthesized masked constellation symbols");
+    }
+}
+
 void ofdm_mapping(bool receive) {
     const auto p=resolve_snr_preset(Channel::acoustic_short,22.).profile;
     require(p.acoustic_ofdm&&p.constellation==4&&p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.,
@@ -605,12 +821,19 @@ void ofdm_mapping(bool receive) {
 int main(int argc,char** argv) {
     try {
         const std::string_view mode=argc==2?argv[1]:"all";
-        require(argc<=2&&(mode=="all"||mode=="contexts"||mode=="mapping"),"Unknown waveform check mode");
+        require(argc<=2&&(mode=="all"||mode=="contexts"||mode=="mapping"||mode=="acoustic-projection"),"Unknown waveform check mode");
         address_separation();
         nonce_word();
-        if(mode!="contexts") {
+        if(mode!="contexts"&&mode!="acoustic-projection") {
             single_carrier_mapping();
             ofdm_mapping(mode=="all");
+        }
+        if(mode!="contexts") {
+            moving_ofdm_mapping(Channel::acoustic_short);
+            moving_ofdm_mapping(Channel::acoustic);
+            parallel_fsk_mapping(Channel::acoustic_short,1);
+            parallel_fsk_mapping(Channel::acoustic_short,8);
+            parallel_fsk_mapping(Channel::acoustic,1);
         }
     } catch(const std::exception& error) {
         std::cerr<<error.what()<<'\n';

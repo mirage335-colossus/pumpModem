@@ -37,10 +37,10 @@ int main() {
         "A one-second RX endpoint did not map exactly to the 44.1 kHz clock");
     check(cable_rescale_samples_ceil(11025,44100,96000)==24000,
         "A quarter-second preroll did not scale to the 96 kHz capture clock");
-    check(cable_capture_preroll(44100)==11025&&cable_capture_preroll(96000)==24000,
-        "Cable preroll is not one quarter second in actual capture samples");
-    check(cable_capture_preroll(48001)==12001,
-        "Fractional capture-rate preroll rounded below one quarter second");
+    check(cable_capture_preroll(44100)==17640&&cable_capture_preroll(96000)==38400,
+        "Cable preroll is not 400 ms in actual capture samples");
+    check(cable_capture_preroll(48001)==19201,
+        "Fractional capture-rate preroll rounded below 400 ms");
     rejects([]{(void)cable_rescale_samples_ceil(1,0,48000);},
         "A zero TX sample rate was accepted");
     rejects([]{(void)cable_rescale_samples_ceil(1,44100,192001);},

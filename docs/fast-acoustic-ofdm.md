@@ -70,15 +70,23 @@ spreads it over three tiles inside each acquisition bank. The nonce derives
 the subsequent DATA and reference context before the first source label.
 [Fast waveform and encryption](fast-mode.md#nonrepeating-waveform-and-outer-encryption).
 
-Short Auto uses independent pilot residuals to weight nonce decisions by
-frequency. Its RS(80,20) code occupies 320 4-QAM tones in the same nonce
-tile. The longer code occupies tones previously used as fresh fill.
+Eligible stationary acoustic 4-QAM profiles use the RS(80,20) physical nonce
+in one tile. Its 320 coded labels are distributed across the DATA-tone bank
+with up to eight observations, depending on the available bins; the default
+Bulk geometry has eight. Each observation is masked at its own physical
+nonce-domain address. At least half the DATA bins remain as known fill for
+independent alignment verification. The receiver combines the soft evidence
+before decoding. Interleaved profiles use pilot residuals to weight nonce
+decisions by frequency. The longer code occupies tones previously used as
+fresh fill.
 The bounded erasure search ranks bytes by reliability and checks the
 nonce credential on each candidate. The 60-byte parity budget permits up
 to 60 erased bytes or 30 unknown byte errors. Mixed cases obey
 `2 × unknown errors + erasures ≤ 60`. The search reuses the routine used for
-parallel FSK. Interleaved FFT profiles with insufficient tones for the
-longer code use RS(60,20). The profile binds the selected width.
+parallel FSK. Eligible profiles with insufficient tones for the longer code
+use RS(60,20). The waveform identity binds the selected width and, for the
+diverse format, the observation count and schedule version. Both endpoints
+must use matching updated builds.
 [Generalized minimum-distance decoding](https://ocw.mit.edu/courses/6-451-principles-of-digital-communication-ii-spring-2005/98d941477ffc7844265386221faea802_chap6.pdf#page=16).
 
 The transmitted PCM uses one scale with nominal RMS `amplitude / 4.5` for
@@ -106,7 +114,14 @@ The receiver forms a regularized inverse from the fitted response and
 retains the center of each overlapped receive window. The spectrum reflects
 the combined channel and receive filter. Calibrated per-tone noise and the
 residuals of nearby timing observations limit soft confidence in deep
-spectral nulls. No additional transmitted equalization segments are needed.
+spectral nulls. Stationary acoustic 4-QAM DATA uses nearby held verification
+tone residuals in place of a single full-band training-residual floor. Their
+variance factors assume independent complex-Gaussian residuals; correlated
+interference, marker selection and non-Gaussian noise do not have a universal
+95% guarantee. A narrow interferer between held tones, particularly one
+starting after the opening, can remain underrepresented. Nonce and other
+constellation decisions retain their existing variance policy. No additional
+transmitted equalization segments are needed.
 After acquisition, sufficiently reliable ciphertext decisions can update the
 linear response. The receiver estimates from two verified DATA tiles and
 checks the improvement on a disjoint third tile before accepting an update.
@@ -313,11 +328,12 @@ by using every other half-tile step. Both scans reuse the input transform.
 After either pair, the receiver estimates clock drift from the remaining
 training tiles and keeps the last tile independent for verification before
 decoding the nonce. After the nonce tile passes its timing gate, the receiver
-uses bounded generalized minimum-distance decoding of its RS(60,20) word.
-The word length, checksum and transmitted symbols are the same.
+uses bounded generalized minimum-distance decoding of the selected RS nonce
+word and checks its credential before accepting it.
 
-Stationary Bulk can also correct a sample-origin step at the last held
-opening tile or at the nonce tile. It uses the same bounded offset fit as
+Stationary Bulk and applicable Short 4-QAM can also correct a sample-origin
+step at the last held opening tile or at the nonce tile. They use the same
+bounded offset fit as
 the frame marker, with a range of up to 4,096 FFT samples in either direction.
 Each fit uses the current tile and reserves separate tones for verification.
 For a nonce retry, only the addressed timing and fill tones participate in
@@ -326,6 +342,13 @@ new origin before DATA starts at the fitted clock rate. This lets the
 receiver distinguish delays that produce the same phase on its regular
 timing comb. The preamble and on-air format keep their existing schedules.
 [Mostofi and Cox, sensitivity of OFDM channel estimation to timing](https://web.ece.ucsb.edu/~ymostofi/papers/ToWC-05-900_final.pdf).
+
+The stationary interleaved 8,192-point 4-QAM receiver also checks for
+sample-origin changes during DATA. When a correction verifies, it re-reads
+the current tile only when the entire shifted aperture is captured and
+independent timing symbols confirm it. Otherwise it leaves that tile as
+erasures. This path adds 1,024 samples of DATA read-ahead and retention at
+48 kHz. It applies to both acoustic profiles using this waveform.
 
 The fixed preamble carries the RS(80,20) physical nonce on six independently
 masked tiles. The mapping rotates by one sixth of the DATA-tone bank per
@@ -368,11 +391,15 @@ gap can touch six DATA tiles, including the two partially covered edges.
 Charging all six at 22,400 wire bits each uses 11.33% of the wire
 positions. The same calculation gives 22.63% at depth eight and 45.26%
 at depth four. Acoustic frequency loss consumes part of the coding
-reserve even when the clock stays aligned. The sixteen-frame cycle
-includes the refresh tile and lasts 36.86 seconds. The estimated steady
-private payload rate is 14.01 kbit/s at half rate. Manual rate 2/3 raises
-that estimate to 18.68 kbit/s on this geometry and requires stronger
-evidence through the room response and the gap.
+reserve even when the clock stays aligned. Clean Bulk Tested now uses two
+independently masked DATA observations, permuted across frequency and time,
+in the same common code stream. The 16-frame cycle has 106 DATA tiles and a
+refresh tile, about 73.05 seconds. The GUI estimates 7.07 kbit/s steady
+payload at half rate; a 50 MB source estimate is about 7.05 kbit/s. The
+observations' shortest temporal separation is about 25.9 seconds, so a single
+three-second gap cannot cover both at the same coded position. These bounds
+do not guarantee correction of frequency loss, changing channels or multiple
+interruptions.
 [Finite LDPC burst erasures](https://arxiv.org/abs/0810.1197) ·
 [Burst and random erasures in streaming codes](https://arxiv.org/abs/2405.06621).
 
@@ -382,6 +409,10 @@ compact single-carrier QAM, and FSK. The source task fills fixed blocks
 before the device needs them. This keeps a coding-cycle refill off the
 playback callback and preserves the sample order and waveform throughout
 the reserve. Playback reports a source stall if the reserve runs out.
+Full-frame acoustic OFDM capture also has a bounded decoder-burst reserve:
+at depth 16 it retains up to nine seconds of incoming PCM. Overflow is still
+reported as incomplete reception. This absorbs a finite stall; it does not
+establish that the complete receiver can sustain an incoming stream.
 
 The stationary Bulk receiver can update its echo model from a verified
 refresh tile when current DATA decisions are too uncertain to train the
@@ -443,10 +474,9 @@ Compact 125-baud QAM can use independent known preamble words when a
 localized fade damages part of the opening marker. The prior words are
 read at the already fitted timing from the bounded preamble buffer, with
 forward pilot and nonce verification required before exposing acquisition.
-Bulk checks up to twelve 16-symbol words, about 1.54 seconds of input, and
-requires two strong independent words when it uses this additional evidence.
-Short checks the four closest words. Both use the same marker and
-nonce thresholds.
+Both acoustic profiles check up to twelve 16-symbol words, about 1.54 seconds
+of input, and require two strong independent words when using this additional
+evidence. Both use the same marker and nonce thresholds.
 Whole-packet maximum-likelihood synchronization can improve short BPSK
 and OOK acquisition in Gaussian noise. Its estimator needs observations
 through the end of the packet. Fast opens the stream during its preamble
@@ -457,10 +487,18 @@ one second of timing uncertainty on either side. The bounded search fits
 only preamble ordinal zero and still requires the independent addressed
 preamble and nonce checks. The wider aperture can accommodate a transient
 just before a real opening or a delayed energy rise on a fading path.
-If the one-observation bank rejects an opening, it advances to the first
+If the bank or single-pair receiver rejects an opening, it advances to the first
 untested start. This preserves arrivals that occurred while the receiver
 waited for the end of the preceding candidate's fit. The ambient update
 uses unaddressed power measurements ending before the new start.
+The parallel FSK transmitter starts with protected constellation symbols;
+it no longer inserts the former 250 ms zero-valued lead. The receiver
+requires five observed 32 ms windows ending at least one 64 ms cell before
+its fitted opening as a noise reference. When capture starts too late to supply
+those observations, it does not declare acquisition. Its downward-only tail reference
+uses a finite-window bound for stationary complex-Gaussian FFT noise; other
+noise processes and physically lockable signals from different constellation
+families are not generally qualified by that model.
 The energy gate proposes timing and the addressed symbols verify it, as
 in other two-stage preamble detectors. Fast's aperture follows its own live
 buffer and timing requirements. [Chacko et al.](https://arxiv.org/html/1611.05787).

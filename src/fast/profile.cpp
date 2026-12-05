@@ -32,6 +32,12 @@ void append_framing_identity(Bytes& out,const Profile& p) {
     const auto nonce_bits=acoustic_ofdm::nonce_wire_bits(p);
     out.push_back(static_cast<std::uint8_t>(nonce_bits>>8));
     out.push_back(static_cast<std::uint8_t>(nonce_bits));
+    const auto observations=p.acoustic_ofdm?acoustic_ofdm::nonce_observation_count(p):1;
+    if(observations>1) {
+        constexpr std::string_view schedule="/ofdm-nonce-frequency-observations/v1";
+        out.insert(out.end(),schedule.begin(),schedule.end());
+        out.push_back(static_cast<std::uint8_t>(observations));
+    }
 }
 }
 
@@ -347,7 +353,7 @@ Bytes profile_id(const Profile& p) {
             append(schedule.single?0U:fsk::parallel::center_bin_step);
             append(fsk::parallel::observation_samples);
             append(fsk::parallel::cell_samples);
-            append(fsk::parallel::leading_samples);
+            append(fsk::parallel::identity_leading_samples);
             append(fsk::parallel::training_cells);
             append(schedule.nonce_size());
             append(schedule.interval_cadences());

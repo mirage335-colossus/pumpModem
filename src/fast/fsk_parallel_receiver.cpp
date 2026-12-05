@@ -434,6 +434,9 @@ struct Receiver::Impl {
     std::vector<float> pcm;
     std::uint64_t pcm_first = 0, submitted_past = 0, idle_scan = 0;
     ReferenceNoise noise;
+    NoiseBins tail_sum{};
+    unsigned tail_count=0;
+    double tail_band_max=0.;
     ModemProgress state;
     State phase = State::idle;
     std::optional<Waveform> opening, stream;
@@ -754,23 +757,24 @@ struct Receiver::Impl {
         return true;
     }
 
-    void tighten_quiet_reference(const Fit& fit) {
-        // An earlier transient can bias the onset noise reference. If the
-        // confirmed opening leaves room for an independent estimate, use
-        // eight actual windows ending one whole cell before its earliest fit.
-        constexpr auto reference_span = reference_windows*observation_samples;
-        constexpr auto guard = cell_samples;
-        if(fit.first < idle_scan || fit.first-idle_scan < reference_span+guard)return;
-        const auto first = fit.first-guard-reference_span;
-        if(!available(first,reference_span))return;
+    bool qualify_quiet_reference(const Fit& fit) {
+        // Do not learn the opening itself as ambient when capture starts on
+        // a signal. Keep a full cell between the measured reference and the
+        // earliest fit to cover the admitted FSK differential-delay bound.
+        constexpr auto windows=5U;
+        constexpr auto reference_span=windows*observation_samples;
+        constexpr auto guard=cell_samples;
+        if(fit.first < reference_span+guard)return false;
+        const auto first=fit.first-guard-reference_span;
+        if(!available(first,reference_span))return false;
         ReferenceNoise recent;
-        for(unsigned window=0;window<reference_windows;++window) {
-            if(stop.stop_requested())return;
+        for(unsigned window=0;window<windows;++window) {
+            if(stop.stop_requested())return false;
             recent.observe(powers(first+window*observation_samples));
         }
         recent.freeze();
-        for(unsigned bin=0;bin<noise.upper.size();++bin)
-            noise.upper[bin] = std::min(noise.upper[bin],recent.upper[bin]);
+        noise=std::move(recent);
+        return true;
     }
 
     bool find_opening() {
@@ -791,26 +795,25 @@ struct Receiver::Impl {
             found = fit;
         }
         if(!found) {
-            if(schedule.single||schedule.diverse()) {
-                retry();
-            } else {
-                // Waiting for the full fit observes samples beyond the last
-                // candidate start. Preserve those untested starts so an
-                // earlier transient cannot hide a new onset.
-                idle_scan=opening_last+1;
-                // Update the ambient reference before the untested starts.
-                // This avoids rescanning a sustained change in noise level.
-                constexpr auto reference_span=reference_windows*observation_samples;
-                const auto reference_first=idle_scan-reference_span;
-                if(available(reference_first,reference_span)) {
-                    for(auto tick=reference_first;tick<idle_scan;tick+=observation_samples)
-                        noise.observe(powers(tick));
-                }
-                discard(idle_scan);
-                phase=State::idle;
+            // Waiting for the full fit observes samples beyond the last
+            // candidate start. Preserve those untested starts so an earlier
+            // transient cannot hide the next onset for any bank geometry.
+            idle_scan=opening_last+1;
+            // Update the ambient reference before the untested starts.
+            // This avoids rescanning a sustained change in noise level.
+            constexpr auto reference_span=reference_windows*observation_samples;
+            const auto reference_first=idle_scan-reference_span;
+            if(available(reference_first,reference_span)) {
+                for(auto tick=reference_first;tick<idle_scan;tick+=observation_samples)
+                    noise.observe(powers(tick));
             }
+            discard(idle_scan);
+            phase=State::idle;
         } else {
-            if(mild_spread)tighten_quiet_reference(*found);
+            if(!qualify_quiet_reference(*found)) {
+                retry();
+                return true;
+            }
             if(stop.stop_requested())return false;
             opening_tick = found->midpoint();
             if(preamble_observer)publish_preamble(observe(opening_tick,true));
@@ -1337,6 +1340,37 @@ struct Receiver::Impl {
         tone_hold={};
         bank_tone_windows=bank_sustained_windows=0;
         single_band_count=single_band_next=single_band_above=0;
+        tail_sum.fill(0.); tail_count=0; tail_band_max=0.;
+    }
+
+    void lower_tail_reference(const NoiseBins& bins) {
+        if(!disjoint_window)return;
+        constexpr unsigned windows=64;
+        for(unsigned i=0;i<bins.size();++i)tail_sum[i]+=bins[i];
+        if(schedule.single)tail_band_max=std::max(tail_band_max,single_band_power(bins));
+        if(++tail_count<windows)return;
+        NoiseBins mean{};
+        for(unsigned i=0;i<mean.size();++i)mean[i]=tail_sum[i]/windows;
+        // Bound the bins, updates and observed quiet apertures over a 90 s
+        // horizon under stationary complex-Gaussian FFT noise. These bounds
+        // do not establish universal confidence for other noise processes.
+        constexpr double updates=1.+static_cast<double>(detail::completion_degraded_seconds)*audio_rate/
+            (windows*observation_samples);
+        const auto target=std::log(.01/(updates*mean.size()))/windows;
+        double lo=0.,hi=1.;
+        for(unsigned i=0;i<32;++i) {
+            const auto mid=std::midpoint(lo,hi);
+            if(std::log(mid)+1.-mid<target)lo=mid;else hi=mid;
+        }
+        constexpr double compared=static_cast<double>(detail::completion_degraded_seconds)*audio_rate/quiet_stride;
+        const auto multiplier=std::log(compared*mean.size()/1.e-4)/lo;
+        for(unsigned i=0;i<noise.mean.size();++i) {
+            noise.mean[i]=std::min(noise.mean[i],mean[i]);
+            noise.upper[i]=std::min(noise.upper[i],multiplier*std::max(mean[i],1.e-16*window_energy));
+        }
+        if(schedule.single)single_band_reference=std::min(single_band_reference,tail_band_max);
+        else bank_tone_reference=std::min(bank_tone_reference,bank_tone_contrast(mean));
+        tail_sum.fill(0.);tail_count=0;tail_band_max=0.;
     }
 
     bool single_band_activity(const NoiseBins& bins) {
@@ -1380,12 +1414,17 @@ struct Receiver::Impl {
         auto& first=*absence_window;
         while(available(first,observation_samples) && !stop.stop_requested()) {
             const auto bins=powers(first);
+            lower_tail_reference(bins);
             const auto count=schedule.groups()*center_bin_step;
             bool peak=false;
             for(unsigned i=0;i<count;++i)peak|=bins[i]>noise.upper[i];
             const bool band=schedule.single?single_band_activity(bins):bank_band_activity(bins);
             using Lock=detail::CompletionWatch::Lock;
-            const bool held=tone_hold.observe(bins,noise.mean,schedule.groups());
+            // A contaminated reference must not suppress physically held
+            // tone decisions; the detector still requires tone contrast and
+            // sustained transitions before it confirms lock.
+            static const NoiseBins no_noise{};
+            const bool held=tone_hold.observe(bins,no_noise,schedule.groups());
             const auto evidence=held?Lock::locked:peak||band?Lock::possible:Lock::unlocked;
             if(completion_watch.observe(first+observation_samples,evidence)) {
                 finish(first+observation_samples);

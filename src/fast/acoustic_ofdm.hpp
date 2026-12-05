@@ -13,6 +13,7 @@ inline bool matches_narrow_long_delay_band(const Profile& p) noexcept {
 }
 bool enabled(const Profile&);
 std::size_t nonce_wire_bits(const Profile&);
+std::size_t nonce_observation_count(const Profile&);
 double stationary_room_delay_limit_ms(const Profile&) noexcept;
 std::uint64_t transmission_samples(const Profile&,std::size_t intervals);
 std::size_t interval_symbols(const Profile&,std::size_t interval=0);

@@ -427,7 +427,7 @@ void rejected_acquisition(const Fixture& f,bool lose_first_pair=false) {
 void bulk_nonce_fade(bool exceeds_parity=false) {
     Fixture fixture(23.,resolve_snr_preset(Channel::acoustic,25.).profile);
     const auto& p=fixture.profile;
-    require(p.acoustic_ofdm&&!p.ofdm_interleaved&&p.ofdm_fft_size==32768&&p.constellation==4,
+    require(p.acoustic_ofdm&&p.ofdm_interleaved&&p.ofdm_fft_size==32768&&p.constellation==4,
         "Bulk nonce fade fixture lost the stationary Tested geometry");
     const auto n=p.ofdm_fft_size;
     const auto nonce_at=(preamble_symbols(p)-1)*n;
@@ -440,13 +440,15 @@ void bulk_nonce_fade(bool exceeds_parity=false) {
     auto pcm=std::span(fixture.pcm).subspan(nonce_at,n);
     std::vector<std::complex<double>> bins(pcm.begin(),pcm.end());
     fft(bins,false);
-    constexpr auto labels=detail::waveform_nonce_bits/2;
-    // Leave the pilot comb and opening intact. Thirty-four nonce bytes receive
-    // weak, reversed QAM observations. The full RS(60,20) erasure budget can
-    // use those reliabilities beyond the legacy 24-additional-erasure ceiling.
+    constexpr auto labels=detail::extended_waveform_nonce_bits/2;
+    const auto observations=acoustic_ofdm::nonce_observation_count(p);
+    require(observations==8,"Bulk nonce fade fixture lost its frequency observations");
+    // Leave the pilot comb and opening intact. Fifty-four nonce bytes receive
+    // weak, reversed QAM observations on every independently masked copy.
+    // The extended RS(80,20) erasure budget can recover their fixed positions.
     const auto first_faded_label=exceeds_parity?0U:26U*4U;
-    for(auto label=first_faded_label;label<labels;++label) {
-        const auto bin=data[label*data.size()/labels];
+    for(std::size_t copy=0;copy<observations;++copy)for(auto label=first_faded_label;label<labels;++label) {
+        const auto bin=data[(copy*labels+label)*data.size()/(labels*observations)];
         bins[bin]*=-.025;
         bins[n-bin]=std::conj(bins[bin]);
     }
@@ -761,7 +763,8 @@ struct ShortRoomCycleFade {
 
 bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool interleaved=true,
                              bool one_data_tile_fade=false,bool require_exact=true,
-                             bool over_budget_data_loss=false, std::optional<ShortRoomCycleFade> fade={}) {
+                             bool over_budget_data_loss=false, std::optional<ShortRoomCycleFade> fade={},
+                             double colored_noise_gain=0.) {
     // None declares no injected spread, while a real acoustic room still
     // adds echoes and speaker/microphone response. Model those effects on PCM.
     constexpr double expected_snr=22.;
@@ -868,6 +871,7 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
     const auto bandwidth=expected_snr_reference_band(p.channel).bandwidth_hz();
     const auto sigma=std::sqrt(power*p.sample_rate/(2*bandwidth*std::pow(10.,expected_snr/10)));
     std::normal_distribution<double> noise(0.,sigma);
+    double colored_state=0.;
     StreamDecoder decoder(p,key,1U<<20,encoding);
     Receiver rx(p,[&](std::span<const float> bits,bool)->std::optional<ValidatedCapacityCycle>{
         decoder.push_interval(bits);
@@ -876,7 +880,12 @@ bool colored_short_room_text(double loss_low_hz=0.,double loss_high_hz=0.,bool i
     const auto terminal_start=static_cast<std::size_t>((pcm.size()-p.ofdm_fft_size)*period+first_arrival);
     for(std::size_t at=0;at<room.size()&&!rx.progress().physical_complete;) {
         const auto count=std::min(chunk.size(),room.size()-at);
-        for(std::size_t i=0;i<count;++i)chunk[i]=static_cast<float>(room[at+i]+noise(random));
+        for(std::size_t i=0;i<count;++i) {
+            const auto white=noise(random);
+            colored_state=.9*colored_state+.1*white;
+            const auto disturbance=colored_noise_gain>0.?.1*white+colored_noise_gain*colored_state:white;
+            chunk[i]=static_cast<float>(room[at+i]+disturbance);
+        }
         rx.push(std::span<const float>(chunk).first(count));
         at+=count;
         if(at<terminal_start)
@@ -1037,7 +1046,10 @@ void valid_continuation_after_missing_marker() {
 }
 
 enum class BulkRoomCase { boundary_gap, changed_response, spectral_loss_gap };
-enum class BulkOriginProfile { tested, generous_10 };
+enum class BulkOriginProfile {
+    tested, tested_interleaved, generous_10, short_tested, bulk_short_tested,
+    short_uninterleaved_tested, narrow_nonce_boundary
+};
 enum class BulkOriginSite { held_opening, nonce, frame, terminal, late_data };
 
 void bulk_opening_pair_outage() {
@@ -1093,24 +1105,43 @@ void bulk_opening_pair_outage() {
 }
 
 void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=false,
-                      BulkOriginProfile variant=BulkOriginProfile::tested) {
+                      BulkOriginProfile variant=BulkOriginProfile::tested,double outside_noise_gain=0.) {
     SimulationSettings effects;
     effects.baseband_ppm=100.;
     effects.seed=1901U+static_cast<unsigned>(std::abs(displacement));
     const auto assumptions=channel_assumptions(effects);
     const auto tested=resolve_snr_preset(Channel::acoustic,25.,assumptions);
     const auto generous=variant==BulkOriginProfile::generous_10;
-    const auto p=generous?resolve_generous_snr_preset(tested,10.,20,assumptions).profile:tested.profile;
-    require(p.channel==Channel::acoustic&&p.ofdm_fft_size==32768&&
-        p.interleave_depth==(generous?4:16)&&p.code_rate==CodeRate::half&&p.ofdm_interleaved==generous,
-        "Bulk origin-step fixture lost its native stationary Auto geometry");
+    const bool short_geometry=variant==BulkOriginProfile::short_tested||variant==BulkOriginProfile::bulk_short_tested||
+        variant==BulkOriginProfile::short_uninterleaved_tested;
+    auto p=short_geometry?
+        resolve_snr_preset(Channel::acoustic_short,22.,assumptions).profile:
+        generous?resolve_generous_snr_preset(tested,10.,20,assumptions).profile:tested.profile;
+    if(variant==BulkOriginProfile::bulk_short_tested) {
+        p.channel=Channel::acoustic;
+        p.short_acoustic_waveform=true;
+    }
+    if(variant==BulkOriginProfile::short_uninterleaved_tested)p.ofdm_interleaved=false;
+    if(variant==BulkOriginProfile::tested)p.ofdm_interleaved=false;
+    if(variant==BulkOriginProfile::narrow_nonce_boundary) {
+        const auto first=static_cast<std::size_t>(std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate));
+        p.ofdm_interleaved=false;
+        p.ofdm_pilot_stride=19;
+        p.ofdm_high_hz=static_cast<double>(first+5404)*p.sample_rate/p.ofdm_fft_size;
+    }
+    require((short_geometry&&p.ofdm_fft_size==8192)||
+        (p.channel==Channel::acoustic&&p.ofdm_fft_size==32768&&
+         p.interleave_depth==(generous?4:16)&&p.code_rate==CodeRate::half&&
+         p.ofdm_interleaved==(generous||variant==BulkOriginProfile::tested_interleaved)),
+        "Acoustic origin-step fixture lost its stationary Auto geometry");
     effects.noise_dbm_hz=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db-
-        25.-10.*std::log10(expected_snr_reference_band(p.channel).bandwidth_hz());
+        (short_geometry?22.:25.)-
+        10.*std::log10(expected_snr_reference_band(p.channel).bandwidth_hz());
     const auto key=fast_test::key(datapump::Bytes(32,0x37));
     const WaveformSettings sending{key,196031,{},detail::WireNonce{7,49,28,5,61}};
     auto receiving=sending;receiving.nonce.reset();
     std::mt19937 random(1901);
-    datapump::Bytes original(32768);
+    datapump::Bytes original(short_geometry||variant==BulkOriginProfile::narrow_nonce_boundary?1024:32768);
     for(auto& byte:original)byte=static_cast<std::uint8_t>(random());
     auto encoder=testing::deterministic_encoder(p,key,byte_source(original),1901);
     Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);},{},sending);
@@ -1157,7 +1188,15 @@ void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=f
     std::uint64_t input=0;
     std::size_t discarded=0;
     bool changed=false;
+    std::mt19937 noise_random(761207);
+    std::normal_distribution<double> noise(0.,reference_noise_sigma(p,25.));
+    double colored_noise=0.;
     while(const auto count=channel.read(pcm)) {
+        if(outside_noise_gain>0.)for(std::size_t i=0;i<count;++i) {
+            colored_noise=.9*colored_noise+.1*noise(noise_random);
+            pcm[i]+=static_cast<float>(outside_noise_gain*colored_noise*
+                std::cos(2.*std::numbers::pi*22000.*(input+i)/p.sample_rate));
+        }
         auto samples=std::span<const float>(pcm).first(count);
         if(!changed&&input+count>change) {
             const auto prefix=static_cast<std::size_t>(change-input);
@@ -1174,7 +1213,11 @@ void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=f
         if(wrong_terminal&&input>frame+2*p.ofdm_fft_size)break;
     }
     if(wrong_terminal) {
-        require(changed&&!rx.progress().physical_complete&&!decoder.result(),
+        // A long interleaved cycle may still be buffered when the terminal
+        // is replaced; require real prior DATA rather than an acquisition failure.
+        require(changed&&rx.progress().acquired&&rx.progress().intervals>plan.intervals/2&&
+            (!short_geometry||rx.progress().intervals==plan.intervals)&&
+            !rx.progress().physical_complete&&!decoder.result(),
             "a foreign-nonce terminal passed wide alignment or released a provisional source");
         rx.finish();decoder.finish(false);
         require(!decoder.result(),"EOF accepted a foreign-nonce terminal");
@@ -1294,7 +1337,8 @@ void bulk_room_transfer(BulkRoomCase scenario) {
     }
     const auto terminal=rx.physical_completion_input_tick();
     const auto quiet=channel.report().quiet_start_sample;
-    require(muted==loss_samples&&rx.progress().acquired&&(changed_response||rx.progress().erased_intervals>0)&&
+    require(muted==loss_samples&&rx.progress().acquired&&
+        (changed_response||p.ofdm_interleaved||rx.progress().erased_intervals>0)&&
         rx.progress().intervals==plan.intervals&&rx.progress().physical_complete&&terminal&&quiet&&
         *terminal<=*quiet+p.sample_rate,"Bulk interruption displaced the fixed DATA schedule or terminal");
     require(!decoder.result(),"Bulk exposed a source before committing physical completion");
@@ -1717,13 +1761,45 @@ int main(int argc,char** argv) {try {
     run("uncoupled_noise_does_not_enlarge_quiet_limits",uncoupled_noise_does_not_enlarge_quiet_limits);
     run("valid_continuation_after_missing_marker",valid_continuation_after_missing_marker);
     run("bulk_opening_pair_outage",bulk_opening_pair_outage);
+    run("short_held_opening_origin_step",[]{
+        bulk_origin_step(48,BulkOriginSite::held_opening,false,BulkOriginProfile::short_tested);
+        bulk_origin_step(-500,BulkOriginSite::held_opening,false,BulkOriginProfile::short_tested);
+    });
+    run("short_nonce_origin_step",[]{
+        bulk_origin_step(-48,BulkOriginSite::nonce,false,BulkOriginProfile::short_tested);
+        bulk_origin_step(500,BulkOriginSite::nonce,false,BulkOriginProfile::short_tested);
+    });
+    run("short_uninterleaved_nonce_origin_step",[]{
+        bulk_origin_step(-48,BulkOriginSite::nonce,false,BulkOriginProfile::short_uninterleaved_tested);
+        bulk_origin_step(500,BulkOriginSite::nonce,false,BulkOriginProfile::short_uninterleaved_tested);
+    });
+    run("short_data_origin_step",[]{
+        for(const int displacement:{48,-48,500,-500})
+            bulk_origin_step(displacement,BulkOriginSite::late_data,false,BulkOriginProfile::short_tested);
+    });
+    run("bulk_short_data_origin_step",[]{
+        for(const int displacement:{500,-500})
+            bulk_origin_step(displacement,BulkOriginSite::late_data,false,BulkOriginProfile::bulk_short_tested);
+    });
+    run("short_origin_foreign_terminal",[]{
+        bulk_origin_step(500,BulkOriginSite::terminal,true,BulkOriginProfile::short_tested);
+    });
     run("bulk_held_opening_origin_step",[]{
         bulk_origin_step(48,BulkOriginSite::held_opening);
         bulk_origin_step(-1200,BulkOriginSite::held_opening);
     });
+    run("bulk_outside_noise",[]{bulk_origin_step(0,BulkOriginSite::frame,false,BulkOriginProfile::tested,80.);});
     run("bulk_nonce_origin_step",[]{
         bulk_origin_step(1200,BulkOriginSite::nonce);
         bulk_origin_step(-2048,BulkOriginSite::nonce);
+    });
+    run("bulk_interleaved_nonce_origin_step",[]{
+        bulk_origin_step(1200,BulkOriginSite::nonce,false,BulkOriginProfile::tested_interleaved);
+        bulk_origin_step(-2048,BulkOriginSite::nonce,false,BulkOriginProfile::tested_interleaved);
+    });
+    run("narrow_nonce_boundary_origin_step",[]{
+        bulk_origin_step(1200,BulkOriginSite::nonce,false,BulkOriginProfile::narrow_nonce_boundary);
+        bulk_origin_step(-2048,BulkOriginSite::nonce,false,BulkOriginProfile::narrow_nonce_boundary);
     });
     run("bulk_data_origin_plus1200",[]{bulk_origin_step(1200,BulkOriginSite::late_data);});
     run("bulk_data_origin_minus1200",[]{bulk_origin_step(-1200,BulkOriginSite::late_data);});
@@ -1735,6 +1811,9 @@ int main(int argc,char** argv) {try {
     run("bulk_origin_backward_fraction",[]{bulk_origin_step(-1417,BulkOriginSite::frame);});
     run("bulk_terminal_even_alias",[]{bulk_origin_step(2048,BulkOriginSite::terminal);});
     run("bulk_wrong_terminal_domain",[]{bulk_origin_step(2048,BulkOriginSite::terminal,true);});
+    run("bulk_interleaved_wrong_terminal_domain",[]{
+        bulk_origin_step(2048,BulkOriginSite::terminal,true,BulkOriginProfile::tested_interleaved);
+    });
     run("bulk_generous_origin_forward",[]{bulk_origin_step(3072,BulkOriginSite::frame,false,BulkOriginProfile::generous_10);});
     run("bulk_generous_origin_backward",[]{bulk_origin_step(-1417,BulkOriginSite::frame,false,BulkOriginProfile::generous_10);});
     run("bulk_generous_wrong_terminal",[]{bulk_origin_step(2048,BulkOriginSite::terminal,true,BulkOriginProfile::generous_10);});
@@ -1743,6 +1822,7 @@ int main(int argc,char** argv) {try {
     run("bulk_spectral_loss_gap",[]{bulk_room_transfer(BulkRoomCase::spectral_loss_gap);});
     run("stationary_room_file",stationary_room_file);
     run("colored_short_room_text",[]{colored_short_room_text();});
+    run("short_colored_noise",[]{colored_short_room_text(0.,0.,true,false,true,false,{},20.);});
     run("short_low_edge_interleaved",[]{colored_short_room_text(500.,5000.);});
     run("short_high_edge_interleaved",[]{colored_short_room_text(13500.,18000.);});
     run("short_interior_notch_interleaved",[]{colored_short_room_text(4000.,5600.);});

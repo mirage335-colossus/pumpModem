@@ -19,7 +19,10 @@ inline constexpr std::uint32_t audio_rate=48000;
 inline constexpr unsigned group_count=32;
 inline constexpr auto observation_samples=1536U;
 inline constexpr auto cell_samples=2*observation_samples;
-inline constexpr auto leading_samples=audio_rate/4;
+inline constexpr auto leading_samples=0U;
+// The old value is retained only in the public keystream domain identifier.
+// Removing the transport lead does not change any active waveform label.
+inline constexpr auto identity_leading_samples=audio_rate/4;
 inline constexpr double edge_ramp_seconds=.0004;
 inline constexpr double bin_hz=31.25;
 inline constexpr double rate=15.625;

@@ -719,6 +719,10 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         // half-rate code also reserves parity for frequency-selective loss.
         result.profile.interleave_depth=16;
         result.profile.code_rate=CodeRate::half;
+        // Spread every coded label across independently masked frequencies
+        // and time tiles. The common Generous calculation inherits this
+        // tested acoustic geometry and can still choose a narrower waveform.
+        result.profile.ofdm_interleaved=true;
         result.note+=" The room preset uses half-rate 4-QAM OFDM with receive-side echo equalization.";
         validate_fast_expected_snr(result.profile,expected);
         return result;
@@ -994,6 +998,26 @@ static SnrPreset resolve_channel_snr_preset(Channel c,double expected,const Chan
 }
 
 SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions& assumptions,OfdmPolicy policy) {
+    if(c==Channel::acoustic&&assumptions.doppler_hz>0.&&policy==OfdmPolicy::disabled) {
+        try {
+            auto shared=resolve_channel_snr_preset(Channel::acoustic_short,expected,assumptions,policy);
+            if(detail::uses_narrow_acoustic_tracking(shared.profile)) {
+                auto compact=bulk_with_short_waveform(shared.profile);
+                validate_receiver_assumptions(compact,assumptions);
+                validate_fast_expected_snr(compact,expected,assumptions);
+                try {
+                    auto native=resolve_channel_snr_preset(c,expected,assumptions,policy);
+                    if(native.profile.modulation==ModulationFamily::qam)return native;
+                } catch(const Error&) {
+                    // The validated shared waveform remains available.
+                }
+                return {compact,expected,reference_bandwidth(c),
+                    "Bulk uses room-qualified compact tracked 4-QAM with OFDM disabled."};
+            }
+        } catch(const Error&) {
+            // Keep the original single-carrier resolver when reuse is not admitted.
+        }
+    }
     if(c!=Channel::acoustic||expected<bulk_room_snr_db||assumptions.doppler_hz==0.||policy==OfdmPolicy::disabled)
         return resolve_channel_snr_preset(c,expected,assumptions,policy);
     std::optional<SnrPreset> native;

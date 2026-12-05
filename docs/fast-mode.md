@@ -69,6 +69,13 @@ sixteen cells (1.024 seconds). Each Reed–Solomon byte stays on one tone pair
 for eight cells, with up to two bytes per pair. Seven missing pairs therefore
 consume at most 14 of the nonce word's 40 parity bytes. Every eighth pair
 uses its second byte position for independently addressed ciphertext fill.
+The FSK waveform starts with its addressed opening symbols and has no silent
+transmitter lead. Live loopback captures 400 ms of actual input before starting
+playback. The receiver requires five observed 32 ms reference windows ending
+one full 64 ms cell before the earliest opening fit; a capture starting too
+late to supply them cannot acquire that opening. The legacy lead value remains
+in the profile's keystream identity, so removing the lead does not change its
+active symbol addresses. Older transmitters can still supply their own lead.
 Each differential DATA pair uses two successive cells of the same tone pair.
 Losing that tone pair therefore erases the associated positions without
 spreading the erasure through differential decoding to a neighboring pair.
@@ -1311,6 +1318,20 @@ real observations are available. The 45- and 90-second settings are
 operating policy. The [held-out confidence experiments](validation.md#fast-held-out-lock-confidence)
 and [missing-terminal research](validation.md#fast-missing-terminal-fallback-qualification)
 record the measurement limits of a general statistical confidence claim.
+
+For 125 Hz FSK, the receiver can lower its activity thresholds after lock loss
+using batches of 64 disjoint observed 32 ms windows; it never raises them from
+the tail. This lets a quieter tail reduce a reference contaminated before or
+during the opening. The finite-window adjustment accounts for the bins and
+updates over a 90-second horizon under stationary complex-Gaussian FFT-noise
+assumptions. The tone-hold test uses tone contrast and transitions without
+requiring a signal to exceed the initial noise mean. These are operating
+assumptions and tested controls, not a universal 95% absence guarantee for
+arbitrary colored, nonstationary or structured interference. The physical-lock
+controls cover the same 125 Hz FSK geometry with a different key. One
+stationary white-noise control also places a single FSK pair on a bank's tone
+pair. They do not qualify other constellations or tone placements; such a signal
+may remain unconfirmed by the 90-second policy.
 
 An uncorrectable source cycle leaves a hole at its fixed position; the decoder
 continues FEC and integrity checks on later cycles. Locally counted cycle and

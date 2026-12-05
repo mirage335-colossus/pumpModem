@@ -449,6 +449,12 @@ The receiver is asking the channel to stay coherent for much longer than a symbo
 
 
 
+## Single User Non-Shared Spectrum Assumption
+
+Interference by Fast Modem transmissions other than self-interference from echo, spread, etc, will be rare to nonexistent. If the consequence is a failure in which the receiver does not remain occupied for more than approximately 90seconds after the correct-key intended transmission has ended, then that is inconsequential.
+
+
+
 ## OFDM
 
 `OFDM with declared spread stays disabled`
