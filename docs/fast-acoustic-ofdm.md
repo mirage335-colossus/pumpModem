@@ -167,7 +167,8 @@ baseline across the same transmitted preamble.
 
 The table lists supported OFDM geometries. With the Tested reference and
 OFDM Auto, both acoustic profiles use dense long-delay OFDM for HF Typical
-and parallel FSK for HF Common, EME Focused, HF Moderate and Aurora Best.
+and parallel FSK for EME Focused, HF Moderate and Aurora Best. At HF Common,
+Short uses parallel FSK and Bulk uses compact tracked 125-baud 4-QAM.
 The 768-sample QAM receiver fits up to 7.5 ms of path spread and the
 measured room energy spans 20 ms. The 768-sample choice remains available
 explicitly for compatible declarations.
@@ -297,8 +298,23 @@ The receiver searches a second pair of adjacent opening tiles in the same
 rolling FFT window when the first pair does not correlate. With the second
 pair it estimates timing and delay center from those tiles, then verifies
 independent later tiles before trying the nonce. This gives a brief early
-fade another chance within the existing preamble. Both pairs use the
+fade another chance within the existing preamble. The first two pairs use the
 same timing and marker thresholds.
+
+On Bulk's 16-tile long-delay training schedule, a third pair begins at
+an offset of eight tiles. The receiver checks it once per input tile using
+the same adjacent-pair test, leaving at least three later held tiles for
+channel verification. The additional pair covers an early fade through
+both original pairs within the existing preamble.
+
+Stationary Bulk OFDM also checks the second independently masked pair if
+the first pair is unavailable. Its fallback scans each input offset once
+by using every other half-tile step. Both scans reuse the input transform.
+After either pair, the receiver estimates clock drift from the remaining
+training tiles and keeps the last tile independent for verification before
+decoding the nonce. After the nonce tile passes its timing gate, the receiver
+uses bounded generalized minimum-distance decoding of its RS(60,20) word.
+The word length, checksum and transmitted symbols are the same.
 
 The fixed preamble carries the RS(80,20) physical nonce on six independently
 masked tiles. The mapping rotates by one sixth of the DATA-tone bank per
@@ -399,10 +415,27 @@ estimation are coupled in OFDM, particularly when sample-origin errors
 induce phase slopes across the subcarriers. The cited timing analysis
 assumes a cyclic prefix. [Mostofi and Cox](https://web.ece.ucsb.edu/~ymostofi/papers/ToWC-05-900_final.pdf).
 
+In stationary 32,768-point Bulk 4-QAM, the DATA timing servo can also
+correct a sudden shift of the input sample origin on the current tile.
+The regular tracking comb measures delay modulo the FFT length divided by
+its bin spacing. A separate timing comb verifies the current tile. Two sets
+of strong received tones off those combs must agree on the best fit to legal
+4-QAM points and distinguish it from the next candidate. The allowed range
+ends below 4,096 samples on each side. Two origins 8,192 samples apart
+would rotate every point by legal quarter turns and could be indistinguishable
+on this tile. The receiver erases the affected tile and advances from the
+corrected origin at the existing clock rate. Every timing trial uses the
+current DATA tile.
+[Pu et al., blind constellation identifiability](https://arxiv.org/html/2604.26200#S5.SS1.SSS3).
+
 Compact 125-baud QAM can use independent known preamble words when a
 localized fade damages part of the opening marker. The prior words are
 read at the already fitted timing from the bounded preamble buffer, with
 forward pilot and nonce verification required before exposing acquisition.
+Bulk checks up to twelve 16-symbol words, about 1.54 seconds of input, and
+requires two strong independent words when it uses this additional evidence.
+Short checks the four closest words. Both use the same marker and
+nonce thresholds.
 Whole-packet maximum-likelihood synchronization can improve short BPSK
 and OOK acquisition in Gaussian noise. Its estimator needs observations
 through the end of the packet. Fast opens the stream during its preamble
@@ -413,9 +446,34 @@ one second of timing uncertainty on either side. The bounded search fits
 only preamble ordinal zero and still requires the independent addressed
 preamble and nonce checks. The wider aperture can accommodate a transient
 just before a real opening or a delayed energy rise on a fading path.
+If the one-observation bank rejects an opening, it advances to the first
+untested start. This preserves arrivals that occurred while the receiver
+waited for the end of the preceding candidate's fit. The ambient update
+uses unaddressed power measurements ending before the new start.
 The energy gate proposes timing and the addressed symbols verify it, as
 in other two-stage preamble detectors. Fast's aperture follows its own live
 buffer and timing requirements. [Chacko et al.](https://arxiv.org/html/1611.05787).
+
+For Bulk's Short-derived 32-pair FSK waveform with one DATA observation, the
+protected nonce has two observations. The second is one 16-cell group later
+and rotates the coded-bit mapping by 15 physical pairs, or 5.156 kHz along
+the bank grid before wrapping. Each cell and pair uses its own mask. The
+receiver combines the soft observations within a five-second buffer before
+checking the fixed RS(60,20) nonce. A contiguous loss of up to seven pairs
+cannot erase both observations of one nonce byte. An arbitrary set of seven
+pairs can erase both on at most six logical pairs, or twelve bytes. This
+erasure bound concerns missing pairs and leaves 28 Reed–Solomon parity units
+to correct other erasures and errors. The change adds 1.024 seconds before
+DATA and leaves the DATA, tracking and terminal cadence unchanged. Both
+stations need the updated waveform identity for this bank.
+
+The one-observation acoustic bank estimates DATA score confidence from the
+middle twelve known timing cells, separate from the cells used to fit the
+DATA tone-pair corrections. A bounded logistic-loss fit can reduce excessive
+confidence produced by tone interference. It preserves the received label
+signs and requires no feedback from decoded DATA. The same tone timing,
+ciphertext addresses and LDPC code apply across all groups.
+[Szczecinski, mismatched decoder metrics](https://arxiv.org/abs/1111.7265).
 
 The interruption fixture removes received signal by muting a bounded span
 before propagation, while source sample time, oscillator, delayed paths

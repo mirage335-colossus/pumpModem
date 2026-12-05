@@ -328,6 +328,7 @@ Bytes profile_id(const Profile& p) {
             std::string_view identity="datapump/fast/fsk/parallel/v2";
             if(schedule.single)identity="datapump/fast/fsk/single-125/v1";
             else if(p.fsk_observations>1)identity="datapump/fast/fsk/parallel/v3";
+            else if(schedule.nonce_diversity)identity="datapump/fast/fsk/parallel/v4";
             out.assign(identity.begin(),identity.end());
         }
         // Bind the public native-audio floor and nominal logical processing

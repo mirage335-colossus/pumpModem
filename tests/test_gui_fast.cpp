@@ -1076,9 +1076,11 @@ void fast_fsk_catalog_ui() {
     check_ofdm("ofdm:8192","170.7 ms blocks");
     acoustic_tracking.edit(F::fast_sim_margin,"2");
     check(acoustic_tracking.field(F::fast_expected_snr).selected=="25"&&
-          acoustic_tracking.field(F::fast_constellation).selected==wide_binary_fsk&&
-          acoustic_tracking.field(F::fast_detail).text.find("32 parallel groups")!=std::string::npos,
-        "Acoustic spread outside the long-delay QAM bound did not select the qualified bank");
+          acoustic_tracking.field(F::fast_constellation).selected=="4"&&
+          acoustic_tracking.field(F::fast_symbol_rate).selected=="auto"&&
+          acoustic_tracking.field(F::fast_detail).text.find(
+              "Single carrier · 4-QAM · 125.00 symbols/s · 1500 Hz carrier")!=std::string::npos,
+        "Bulk acoustic HF Common spread did not select the qualified compact tracked 4-QAM");
     acoustic_tracking.edit(F::fast_sim_margin,"1");
     check_ofdm("ofdm:8192","170.7 ms blocks");
     acoustic_tracking.select(F::fast_ofdm,"disabled");
@@ -1090,6 +1092,11 @@ void fast_fsk_catalog_ui() {
           }),"Force Disable did not select 250-symbol/s tracked 16-QAM for the declared acoustic spread");
     acoustic_tracking.select(F::fast_ofdm,"auto");
     check_ofdm("ofdm:8192","170.7 ms blocks");
+    acoustic_tracking.select(F::fast_sim_spread,"hf-moderate");
+    check(acoustic_tracking.field(F::fast_expected_snr).selected=="25"&&
+          acoustic_tracking.field(F::fast_constellation).selected==wide_binary_fsk&&
+          acoustic_tracking.field(F::fast_detail).text.find("32 parallel groups")!=std::string::npos,
+        "Bulk acoustic HF Moderate spread did not select the qualified FSK bank");
     acoustic_tracking.close();
 
     fast_ui::Controller short_incompatible([] {return false;});

@@ -140,7 +140,7 @@ void bulk_compact_marker_gap() {
 
 enum class OpeningEvidence { matching, foreign_preamble, foreign_nonce };
 
-void compact_opening_word_loss(OpeningEvidence evidence) {
+void compact_opening_word_loss(OpeningEvidence evidence,bool fade_recent_preamble=false) {
     ChannelAssumptions assumptions;
     assumptions.doppler_hz=1.;
     assumptions.delay_ms=2.;
@@ -175,7 +175,8 @@ void compact_opening_word_loss(OpeningEvidence evidence) {
     // enables the tentative opening, then the addressed nonce must verify.
     const auto erase_first=centered+capacity_pilot_symbols*samples_per_symbol;
     const auto erase_past=centered+3*capacity_pilot_symbols*samples_per_symbol;
-    const auto preamble_first=centered-4*capacity_pilot_symbols*samples_per_symbol;
+    const auto preamble_first=centered-12*capacity_pilot_symbols*samples_per_symbol;
+    const auto recent_preamble_first=centered-6*capacity_pilot_symbols*samples_per_symbol;
     const auto nonce_first=centered+sync_symbols*samples_per_symbol;
     const auto nonce_past=centered+(preamble_symbols(p)-marker)*samples_per_symbol;
     const auto foreign_range=evidence==OpeningEvidence::foreign_preamble?
@@ -199,6 +200,10 @@ void compact_opening_word_loss(OpeningEvidence evidence) {
         }
         const auto first=std::max(at,erase_first),past=std::min(at+count,erase_past);
         if(first<past)std::ranges::fill(std::span(block).subspan(first-at,past-first),0.F);
+        if(fade_recent_preamble) {
+            const auto fade_first=std::max(at,recent_preamble_first),fade_past=std::min(at+count,centered);
+            if(fade_first<fade_past)std::ranges::fill(std::span(block).subspan(fade_first-at,fade_past-fade_first),0.F);
+        }
         rx.push(std::span(block).first(count));
         at+=count;
     }
@@ -214,6 +219,7 @@ void compact_opening_word_loss(OpeningEvidence evidence) {
 
 void check_compact_opening_word_loss() {
     compact_opening_word_loss(OpeningEvidence::matching);
+    compact_opening_word_loss(OpeningEvidence::matching,true);
     compact_opening_word_loss(OpeningEvidence::foreign_preamble);
     compact_opening_word_loss(OpeningEvidence::foreign_nonce);
 }

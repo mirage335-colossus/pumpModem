@@ -444,6 +444,12 @@ void check_acoustic_generous_coverage() {
         const auto bulk_tested=resolve_snr_preset(Channel::acoustic,25.,assumptions);
         require(bulk_tested.profile.channel==Channel::acoustic&&bulk_tested.expected_snr_db==25.,
             "Bulk changed its logical profile or Tested reference");
+        if(spread.id=="ft8-disturbed") {
+            const auto& p=bulk_tested.profile;
+            require(uses_short_acoustic_waveform(p)&&p.modulation==ModulationFamily::qam&&
+                !p.acoustic_ofdm&&p.constellation==4&&p.symbol_rate==125.&&p.interleave_depth==4,
+                "Bulk HF Common Tested lost the qualified compact 4-QAM fallback");
+        }
         const auto resolve=[&](const SnrPreset& tested,double snr,unsigned loss,bool baseline)->std::optional<SnrPreset> {
             try {return resolve_generous_snr_preset(tested,snr,loss,assumptions,OfdmPolicy::automatic,baseline);}
             catch(const Error&) {return {};}
@@ -463,9 +469,8 @@ void check_acoustic_generous_coverage() {
             validate_receiver_assumptions(bulk_result->profile,assumptions);
             const auto& p=bulk_result->profile;
             if(spread.id=="ft8-disturbed"&&(baseline||bulk_snr==20.||bulk_snr==10.)) {
-                require(p.modulation==ModulationFamily::qam&&!p.acoustic_ofdm&&p.constellation==4&&
-                    p.symbol_rate==125.&&p.interleave_depth==4,
-                    "Bulk mild-spread Generous lost the qualified compact QAM fallback");
+                require(profile_id(p)==profile_id(bulk_tested.profile),
+                    "Bulk HF Common Generous changed the qualified compact 4-QAM waveform");
             }
             if(p.ofdm_long_delay&&uses_short_acoustic_waveform(p)) {
                 const auto spacing=[](const Profile& profile) {

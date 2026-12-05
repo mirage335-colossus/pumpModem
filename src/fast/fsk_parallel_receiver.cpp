@@ -35,6 +35,7 @@ constexpr auto quiet_stride = observation_samples / 2;
 constexpr unsigned bank_tone_activity_windows = 1 + cell_samples / observation_samples;
 constexpr unsigned bank_sustained_tone_windows = 4 * cell_samples / observation_samples;
 constexpr auto pcm_limit = 4 * audio_rate;
+constexpr auto nonce_diversity_pcm_limit = 5 * audio_rate;
 constexpr auto diverse_pcm_limit = 16 * audio_rate;
 constexpr auto single_pcm_limit = (single_marker_cells+single_data_cells+3)*cell_samples;
 constexpr unsigned single_background_windows = 2*single_marker_cells;
@@ -108,6 +109,8 @@ static_assert(nonce_reference_cells.front() < late_timing_cell+fit_cells.front()
 static_assert(2*onset_search_radius+(fit_cells.back()+1)*cell_samples < pcm_limit);
 static_assert(2*onset_search_radius+(single_opening_cells+1)*cell_samples < single_pcm_limit);
 static_assert((first_data_cell-nonce_phase_first+1)*cell_samples+2*wide_late_lookback < pcm_limit);
+static_assert((training_cells+bulk_nonce_observations*nonce_cells-nonce_phase_first+1)*cell_samples+
+    2*wide_late_lookback<nonce_diversity_pcm_limit);
 static_assert(cadence_cells*cell_samples+2*(cadence_fit_radius+wide_nonce_edges)+observation_samples<pcm_limit);
 static_assert((training_cells+diverse_nonce_cells-diverse_nonce_phase_first+1)*cell_samples+
     2*wide_late_lookback<diverse_pcm_limit);
@@ -492,7 +495,11 @@ struct Receiver::Impl {
     std::uint64_t group_cell(std::uint64_t ordinal) const noexcept {
         return schedule.first_data() + ordinal * schedule.cadence_size();
     }
-    std::size_t capture_limit() const noexcept {return schedule.single?single_pcm_limit:schedule.diverse()?diverse_pcm_limit:pcm_limit;}
+    std::size_t capture_limit() const noexcept {
+        if(schedule.single)return single_pcm_limit;
+        if(schedule.diverse())return diverse_pcm_limit;
+        return schedule.nonce_diversity?nonce_diversity_pcm_limit:pcm_limit;
+    }
     unsigned retained_lanes() const noexcept {
         return schedule.diverse()?diverse_short_bank_retained_lanes:short_bank_retained_lanes;
     }
@@ -618,6 +625,35 @@ struct Receiver::Impl {
         if(schedule.diverse())return learn_lanes(*stream,Domain::timing,timing,slot,
             diverse_payload_reference_cells,aperture,true);
         return learn_lanes(*stream,Domain::timing,timing,slot,payload_reference_cells,aperture,short_bank);
+    }
+    float payload_score_scale(const Clock& timing,std::uint64_t slot,
+        const Corrections& corrections,Aperture aperture) const {
+        // Tone interference and fading can overstate the power contrast's
+        // log odds. Calibrate with timing cells outside the lane fit.
+        std::array<double,adaptive_reference_cells.size()*group_count> margins{};
+        std::size_t count=0;
+        for(const auto offset:adaptive_reference_cells) {
+            const auto ordinal=slot+offset;
+            const auto at=timing.at(ordinal);
+            if(!ready(at,aperture)||stop.stop_requested())return 1.F;
+            const auto observed=observe(at,true,aperture);
+            const auto labels=expected(*stream,Domain::timing,ordinal);
+            for(unsigned lane=0;lane<group_count;++lane) {
+                const auto value=corrections[lane].apply(observed[lane]);
+                margins[count++]=labels[lane]?value:-value;
+            }
+        }
+        // Minimize the convex binary log loss for the known labels. The
+        // bracket can attenuate overconfident metrics and preserves signs.
+        double lower=0.,upper=1.;
+        for(unsigned i=0;i<10;++i) {
+            const auto trial=std::midpoint(lower,upper);
+            double improvement=0.;
+            for(const auto margin:margins)improvement+=margin/(1.+std::exp(trial*margin));
+            if(improvement>0.)lower=trial;
+            else upper=trial;
+        }
+        return static_cast<float>(std::midpoint(lower,upper));
     }
     unsigned bank_errors(double at,const Labels& wanted) const {
         const auto observed=observe(at,short_bank);
@@ -755,7 +791,24 @@ struct Receiver::Impl {
             found = fit;
         }
         if(!found) {
-            retry();
+            if(schedule.single||schedule.diverse()) {
+                retry();
+            } else {
+                // Waiting for the full fit observes samples beyond the last
+                // candidate start. Preserve those untested starts so an
+                // earlier transient cannot hide a new onset.
+                idle_scan=opening_last+1;
+                // Update the ambient reference before the untested starts.
+                // This avoids rescanning a sustained change in noise level.
+                constexpr auto reference_span=reference_windows*observation_samples;
+                const auto reference_first=idle_scan-reference_span;
+                if(available(reference_first,reference_span)) {
+                    for(auto tick=reference_first;tick<idle_scan;tick+=observation_samples)
+                        noise.observe(powers(tick));
+                }
+                discard(idle_scan);
+                phase=State::idle;
+            }
         } else {
             if(mild_spread)tighten_quiet_reference(*found);
             if(stop.stop_requested())return false;
@@ -891,11 +944,12 @@ struct Receiver::Impl {
                     const auto mask=opening->label(Domain::nonce,ordinal,lane,1);
                     auto value=observations[ordinal-training_cells][lane];
                     if(correct)value=(*calibration)[lane].apply(value);
-                    if(schedule.diverse())weights[bit]+=mask?-value:value;
+                    if(schedule.nonce_observations()>1)weights[bit]+=mask?-value:value;
                     else weights[bit]=mask?-value:value;
                 }
             }
-            if(schedule.diverse()||aperture != Aperture::narrow||extended)return detail::decode_waveform_nonce_gmd(weights,stop);
+            if(schedule.nonce_observations()>1||aperture != Aperture::narrow||extended)
+                return detail::decode_waveform_nonce_gmd(weights,stop);
             return detail::decode_waveform_nonce(weights);
         };
         if(const auto nonce=decode(false))return nonce;
@@ -1219,13 +1273,14 @@ struct Receiver::Impl {
             const auto timing=wide.value_or(nominal);
             const auto corrections=schedule.single?Corrections{}:
                 learn_payload_lanes(timing,slot,aperture).value_or(Corrections{});
+            const auto scale=short_bank&&!schedule.diverse()?payload_score_scale(timing,slot,corrections,aperture):1.F;
             for(unsigned k = 0; k < schedule.data_size(); ++k) {
                 if(stop.stop_requested())return;
                 const auto physical=slot+schedule.marker_size()+k;
                 const auto observed=observe(timing.at(physical),true,aperture);
                 for(unsigned lane = 0; lane < schedule.groups(); ++lane) {
                     const auto mask = stream->label(Domain::data,physical,lane,1);
-                    const auto value=corrections[lane].apply(observed[lane]);
+                    const auto value=scale*corrections[lane].apply(observed[lane]);
                     if(schedule.diverse())soft[schedule.data_bit(first+k,lane)]+=mask?-value:value;
                     else soft[schedule.data_bit(first+k,lane)]=mask?-value:value;
                     if(symbols&&value!=0.F) {

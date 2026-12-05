@@ -466,7 +466,7 @@ struct Receiver::Impl {
     std::vector<C> channel,equalizer,moving_reference;
     std::vector<double> variance,impulse,decision_input;
     std::vector<C> decision_waveform;
-    std::array<std::vector<OpeningReference>,2> opening_references;
+    std::array<std::vector<OpeningReference>,3> opening_references;
     std::size_t opening_pair_offset=0;
     std::size_t opening_window() const {return 3*g.n+32;}
     std::size_t overlap_lookahead() const {return g.radius+(p.ofdm_long_delay?g.memory/2:0);}
@@ -655,9 +655,20 @@ struct Receiver::Impl {
             }
         };
         try_pair(opening_references[0],0);
-        // Long-delay training has room for one more pair and independent
-        // confirmation tiles. Reuse the current input FFT for that attempt.
-        if(!pending&&p.ofdm_long_delay&&p.ofdm_training_blocks>=6)try_pair(opening_references[1],2);
+        // Long-delay and stationary bulk training have independent later
+        // opening tiles. The stationary fallback uses every other half-tile
+        // window, still covering each sample offset once. Both scans reuse
+        // the current input FFT.
+        const auto scan_once_per_tile=(start/(g.n/2))%2==0;
+        const auto scan_stationary_fallback=stationary_bulk_equalizer()&&scan_once_per_tile;
+        if(!pending&&p.ofdm_training_blocks>=6&&(p.ofdm_long_delay||scan_stationary_fallback))
+            try_pair(opening_references[1],2);
+        // Bulk's 16-tile long-delay opening has room for a later pair
+        // after a fade over the first two. Its own input window uses the
+        // same thresholds, and the final three tiles remain independent.
+        if(!pending&&p.channel==Channel::acoustic&&p.ofdm_long_delay&&
+           p.ofdm_training_blocks==16&&scan_once_per_tile)
+            try_pair(opening_references[2],8);
         next_search+=g.n/2;
     }
     // Known training/pilot coordinates select this timing correction. Held-out
@@ -886,6 +897,105 @@ struct Receiver::Impl {
         }
         return fit;
     }
+    std::array<double,2> stationary_data_phase_error(const std::vector<C>& observed,const BlockFit& fit) const {
+        constexpr auto inv_sqrt2=std::numbers::sqrt2/2;
+        // The trained signature spans mixed pilot-lattice residues. Split its
+        // off-comb tones so both folds must independently favor one origin.
+        std::array<double,2> error{},weight_sum{};
+        std::array<unsigned,2> counts{};
+        for(std::size_t i=0;i<alignment_signature.size();++i) {
+            const auto k=alignment_signature[i];
+            if(std::binary_search(g.verify.begin(),g.verify.end(),k))continue;
+            const auto h=block_response(fit,k);
+            const auto predicted_power=std::norm(h);
+            const auto noise=std::max(variance[k],1e-20);
+            const auto weight=std::min(16.,predicted_power/noise);
+            const auto received_power=std::norm(observed[k]);
+            if(weight<4.||received_power<std::max(4.*noise,.125*predicted_power))continue;
+            const auto point=observed[k]*std::conj(h);
+            const auto fold=i%2;
+            error[fold]+=weight*(1.-(std::abs(point.real())+std::abs(point.imag()))*inv_sqrt2/std::abs(point));
+            weight_sum[fold]+=weight;
+            ++counts[fold];
+        }
+        for(std::size_t i=0;i<error.size();++i)
+            error[i]=counts[i]>=16?error[i]/weight_sum[i]:1.;
+        return error;
+    }
+
+    std::optional<BlockFit> fit_stationary_data_origin(const std::vector<C>& observed,const BlockFit& narrow,
+                                                     bool narrow_verified) const {
+        if(!stationary_bulk_equalizer()||p.constellation!=4||alignment_signature.empty()||
+           stop_token.stop_requested())return {};
+        const auto before=narrow_verified?stationary_data_phase_error(observed,narrow):std::array{1.,1.};
+        // Mean deficit of a unit phasor with uniform angle against its
+        // nearest legal 4-QAM direction. A correction must improve on both
+        // the narrow fit and the phase error of an unaligned constellation.
+        constexpr auto random_phase_error=1.-2.*std::numbers::sqrt2/pi;
+        if(std::ranges::min(before)<.45*random_phase_error)return {};
+        const auto pitch=g.track[1]-g.track[0];
+        const auto ambiguity=static_cast<double>(g.n)/pitch;
+        // The tracking comb measures delay modulo its period. Sample a
+        // full sweep at no more than one sample per step, including when
+        // the comb pitch does not divide the waveform transform size.
+        const auto sweep_size=std::bit_ceil((g.n+pitch-1)/pitch);
+        std::vector<C> cross(sweep_size);
+        double measured_power=0.,model_power=0.;
+        for(const auto k:g.track) {
+            const auto expected=channel[k]*known(WaveformDomain::timing,block,k);
+            const auto weight=1./std::max(variance[k],1e-20);
+            cross[(k-g.track[0])/pitch]=observed[k]*std::conj(expected)*weight;
+            measured_power+=std::norm(observed[k])*weight;
+            model_power+=std::norm(expected)*weight;
+        }
+        if(model_power<=0.||measured_power<.025*model_power)return {};
+        auto matched=cross;
+        transform::fft(matched,true,fft_plan);
+        const auto best=static_cast<std::size_t>(
+            std::ranges::max_element(matched,{},[](C v){return std::norm(v);})-matched.begin());
+        const auto left=std::abs(matched[(best+sweep_size-1)%sweep_size]);
+        const auto middle=std::abs(matched[best]);
+        const auto right=std::abs(matched[(best+1)%sweep_size]);
+        const auto curvature=left-2.*middle+right;
+        const auto fraction=curvature<0.?std::clamp(.5*(left-right)/curvature,-.5,.5):0.;
+        const auto mod_delay=(static_cast<double>(best)+fraction)*ambiguity/sweep_size;
+        C normalized_gain=0.;
+        for(std::size_t i=0;i<g.track.size();++i)
+            normalized_gain+=cross[i]*std::polar(1.,2*pi*i*mod_delay/ambiguity);
+        normalized_gain/=model_power;
+        // Origins an N/4 apart rotate each DATA tone by legal quarter
+        // turns. Keep the aperture below that ambiguity, leaving one sample
+        // at each end for the fractional peak fit.
+        const auto radius=std::min(static_cast<double>(g.memory),g.n/8.-1.);
+        std::array<std::optional<BlockFit>,2> result;
+        std::array best_error{std::min(.65*random_phase_error,.75*before[0]),
+                             std::min(.65*random_phase_error,.75*before[1])};
+        std::array alternate{std::numeric_limits<double>::infinity(),std::numeric_limits<double>::infinity()};
+        for(auto origin=mod_delay-ambiguity*std::floor((mod_delay+radius)/ambiguity);
+            origin<=radius;origin+=ambiguity) {
+            if(stop_token.stop_requested())return {};
+            if(std::abs(origin)<=24.)continue;
+            BlockFit fit;
+            fit.delay=origin;
+            fit.gain=normalized_gain*std::polar(1.,2*pi*g.track.front()*origin/g.n);
+            if(!gain_is_present(fit))continue;
+            const auto proof=measure_marker(observed,WaveformDomain::timing,block,signature,fit);
+            if(!proof.confirms(scaled_marker_errors(signature.size(),continuity_errors)))continue;
+            const auto error=stationary_data_phase_error(observed,fit);
+            for(std::size_t fold=0;fold<result.size();++fold) {
+                if(error[fold]<best_error[fold]) {
+                    if(result[fold])alternate[fold]=best_error[fold];
+                    result[fold]=fit;
+                    best_error[fold]=error[fold];
+                } else alternate[fold]=std::min(alternate[fold],error[fold]);
+            }
+        }
+        if(!result[0]||!result[1]||result[0]->delay!=result[1]->delay||
+           alternate[0]-best_error[0]<.05*random_phase_error||
+           alternate[1]-best_error[1]<.05*random_phase_error)return {};
+        return result[0];
+    }
+
     double occupied_energy(std::span<const C> observed) const {
         double active_energy=0;
         for(auto k:g.active)active_energy+=std::norm(observed[k]);
@@ -1255,7 +1365,10 @@ struct Receiver::Impl {
         for(auto k:tones)anchor[k]/=known(WaveformDomain::opening,first_ordinal,k);
         std::vector<C> cross(g.n);
         double xx=0,xy=0;
-        const auto clock_tiles=opening_pair_offset?2U:p.ofdm_training_blocks-1U;
+        // Stationary channels can fit the full remaining training span after
+        // either opening pair. The final verification tile stays independent.
+        const auto clock_tiles=p.ofdm_long_delay&&opening_pair_offset?2U:
+            p.ofdm_training_blocks-opening_pair_offset-1U;
         for(std::size_t i=1;i<clock_tiles;++i) {
             auto current=spectrum(strongest_arrival+i*g.n,1.,false);
             for(auto k:tones)
@@ -1490,9 +1603,11 @@ struct Receiver::Impl {
         if(block!=acoustic_ofdm::preamble_symbols(p))return;
         if(nonce_timing_evidence<nonce_timing_threshold)return reject_opening();
         // Each admitted tile contributes evidence under its own physical
-        // mask. An absent timing word leaves those observations erased.
-        const auto nonce=g.interleaved()?detail::decode_waveform_nonce_gmd(soft,stop_token):
-            detail::decode_waveform_nonce(soft);
+        // mask. Use the full parity budget after independent timing verifies
+        // the nonce tile. Even a stationary acoustic path can erase a broad
+        // group of nonce carriers while the held timing tones remain strong.
+        const auto nonce=g.interleaved()||stationary_bulk_equalizer()?
+            detail::decode_waveform_nonce_gmd(soft,stop_token):detail::decode_waveform_nonce(soft);
         if(!nonce)return reject_opening();
         context=context->with_nonce(*nonce);
         for(auto& bank:opening_references)bank.clear();
@@ -1523,7 +1638,7 @@ struct Receiver::Impl {
             g.interleaved()&&!nonce_pending&&signature.size()>=signature_tones;
         const bool weak_evidence=!present&&!refresh&&(p.ofdm_long_delay||short_stationary_body)&&
             marker.confirms(scaled_marker_errors(signature.size(),soft_evidence_errors));
-        const bool soft_evidence=present||weak_evidence;
+        bool soft_evidence=present||weak_evidence;
         if(nonce_pending) {
             // Compare a 1/4 sign-error alternative with fair signs on the
             // held-out bank. With six independently addressed tiles, dropping
@@ -1541,6 +1656,19 @@ struct Receiver::Impl {
                 next_window+=aligned->delay;
                 fit=std::move(*aligned);
                 present=true;alignment_step=true;
+            }
+        }
+        if(!refresh) {
+            if(auto aligned=fit_stationary_data_origin(y,fit,present)) {
+                // This captured aperture can straddle the origin step.
+                // Keep its coding positions as erasures and use the new
+                // origin for the next tile at the existing clock rate.
+                next_window+=aligned->delay;
+                fit=std::move(*aligned);
+                present=true;
+                soft_evidence=false;
+                alignment_step=true;
+                clear_decision_history();
             }
         }
         if(refresh&&!present) {
@@ -1603,7 +1731,7 @@ struct Receiver::Impl {
             const auto norm=std::norm(h);
             C value=norm>1e-30?y[k]/h:C{};
             observe(input_observer,y[k]);
-            if(present)observe(observer,value);
+            if(present&&!alignment_step)observe(observer,value);
             // Per-bin channel equalization and its noise variance.
             // Deep fades receive small LLRs instead of amplified confidence.
             // Estimate residual in RECEIVED-bin units before dividing by H.
@@ -1632,14 +1760,16 @@ struct Receiver::Impl {
             if(end>start)
                 state.last_present_signal=ReceivedSignalRange{static_cast<std::uint64_t>(std::ceil(start)),
                     static_cast<std::uint64_t>(std::floor(end))};
-            state.evm=std::sqrt(error/std::max<std::size_t>(count,1));
-            if(track_channel) {
-                if(!p.ofdm_long_delay)select_tracking_signatures(fit.response);
+            if(!alignment_step) {
+                state.evm=std::sqrt(error/std::max<std::size_t>(count,1));
+                if(track_channel) {
+                    if(!p.ofdm_long_delay)select_tracking_signatures(fit.response);
+                }
+                else if(state.evm<.45*std::sqrt(6./(p.constellation-1)))track_echo(y,fit.delay,fit.gain);
+                else clear_decision_history();
+                // Track relative ADC/DAC clock motion using independent pilots.
+                track_clock(fit);
             }
-            else if(state.evm<.45*std::sqrt(6./(p.constellation-1)))track_echo(y,fit.delay,fit.gain);
-            else clear_decision_history();
-            // Track slow relative ADC/DAC clock motion using independent pilots.
-            track_clock(fit);
         } else clear_decision_history();
         ++block;++block_in_cycle;next_window+=g.n*period;
         if(g.interleaved()) {

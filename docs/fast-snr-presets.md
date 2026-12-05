@@ -403,9 +403,13 @@ tiles, an admitted 42 ms delay span and multiple distinct nonce
 observations. Short's clean default uses a
 three-second acquisition floor plus its nonce block. Dense OFDM also serves
 the slow-changing Bulk declarations within the tracked delay and Doppler
-bounds. Bulk Auto shares Short's 32-pair FSK waveform for HF Common, EME
-Focused, HF Moderate and Aurora Best, where the shorter moving QAM receiver
-lacks the measured room-delay reserve. HF Worst and Aurora Worst use the
+bounds. Where native OFDM lacks the room-delay reserve, Bulk Tested
+prefers compact tracked 4-QAM if the shared selector would choose the
+parallel FSK bank and the compact receiver meets the declared spread and
+SNR checks. HF Common meets these checks and uses a 125-baud carrier
+centered at 1.5 kHz. Its estimated sustained public rate is 49.1 bit/s.
+EME Focused, HF Moderate and Aurora Best still use Short's parallel FSK
+bank geometry. HF Worst and Aurora Worst use the
 same 32-pair constellation at their default Expected SNR of 22 dB for Short
 and 25 dB for Bulk. Short estimates 36.2 bit/s in AMATEUR zeros and
 22.0 bit/s with encryption. Bulk's four-frame interleave estimates

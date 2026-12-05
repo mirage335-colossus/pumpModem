@@ -33,6 +33,7 @@ inline constexpr auto training_cells=640U;
 inline constexpr unsigned nonce_bits_per_byte=8;
 inline constexpr unsigned nonce_lanes_per_block=8;
 inline constexpr unsigned nonce_cells=2*nonce_bits_per_byte;
+inline constexpr unsigned bulk_nonce_observations=2;
 inline constexpr auto first_data_cell=training_cells+nonce_cells;
 inline constexpr auto late_timing_cell=624U;
 inline constexpr std::array<unsigned,8> fit_cells{2,3,5,7,8,9,11,13};
@@ -110,12 +111,15 @@ constexpr int tone_bin(unsigned group,unsigned label) noexcept {
     return center_bin(group)+(label?2:-2);
 }
 struct Schedule {
-    explicit Schedule(const Profile& p) noexcept : single(matches_single(p)), observations(p.fsk_observations) {}
+    explicit Schedule(const Profile& p) noexcept : single(matches_single(p)), observations(p.fsk_observations),
+        nonce_diversity(p.channel==Channel::acoustic && p.short_acoustic_waveform && matches(p) && observations==1) {}
     const bool single;
     const unsigned observations;
+    const bool nonce_diversity;
     bool diverse() const noexcept {return observations==diversity_observations;}
     unsigned groups() const noexcept {return single?1U:group_count;}
-    unsigned nonce_size() const noexcept {return single?single_nonce_cells:observations*nonce_cells;}
+    unsigned nonce_observations() const noexcept {return nonce_diversity?bulk_nonce_observations:observations;}
+    unsigned nonce_size() const noexcept {return single?single_nonce_cells:nonce_observations()*nonce_cells;}
     unsigned nonce_bit(unsigned offset,unsigned lane) const noexcept {
         if(single)return offset;
         lane=(lane+diversity_lane_step*(offset/nonce_cells))%group_count;

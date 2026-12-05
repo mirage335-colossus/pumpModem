@@ -2317,7 +2317,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     const auto tested_id=std::to_string(static_cast<int>(fast::default_expected_snr(channel)));
     const std::string_view expected_snr=requested_expected.empty()?std::string_view(tested_id):requested_expected;
     const std::string_view expected_baseband=wire_scenario?"off":"crystal";
-    const std::string_view expected_shift_oscillator=bulk_scenario?"crystal":auto_acoustic_scenario?"ic-7100":"off";
+    const std::string_view expected_shift_oscillator=auto_acoustic_scenario?"ic-7100":"off";
     const std::string_view expected_spread=matrix_case?requested_spread:
         acoustic_worst?"acoustic-worst":aurora_worst?"aurora-worst":"none";
     const std::string_view expected_selective="off";

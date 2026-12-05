@@ -1641,7 +1641,9 @@ struct Receiver::Impl {
         // One faded marker word can hide the opening even at a good mean
         // SNR. Verify the same timing against disjoint keyed preamble words.
         // These samples do not fit timing or advance the calendar.
-        constexpr std::size_t preamble_words=4;
+        // Bulk checks a fixed 1.536 seconds of the compact preamble to
+        // verify words outside the fade that covered the opening.
+        const std::size_t preamble_words=config.channel==Channel::acoustic?12:4;
         constexpr unsigned required_words=2;
         if(!held_support||schedule.training_count<preamble_words*capacity_pilot_symbols||
            coherent_stop.stop_requested())return {};

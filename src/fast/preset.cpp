@@ -1012,6 +1012,19 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
     }
     try {
         auto shared=resolve_channel_snr_preset(Channel::acoustic_short,expected,assumptions,policy);
+        if(fsk::parallel::matches(shared.profile)) {
+            if(const auto narrow=narrow_acoustic_spread_qam(Channel::acoustic_short,assumptions)) {
+                auto compact=bulk_with_short_waveform(*narrow);
+                try {
+                    validate_receiver_assumptions(compact,assumptions);
+                    validate_fast_expected_snr(compact,expected,assumptions);
+                    return {compact,expected,reference_bandwidth(c),
+                        "Bulk uses room-qualified compact tracked 4-QAM for this spread."};
+                } catch(const Error&) {
+                    // Keep the admitted bank if the Bulk adaptation fails validation.
+                }
+            }
+        }
         shared.profile=bulk_with_short_waveform(shared.profile);
         shared.note+=" Bulk uses the acoustic waveform qualified for this spread.";
         return shared;

@@ -66,7 +66,8 @@ struct Fixture {
     std::vector<std::uint8_t> bits;
     std::vector<float> pcm;
     double noise_sigma;
-    explicit Fixture(double reference_snr):profile(fixture_profile(reference_snr)) {
+    explicit Fixture(double reference_snr):Fixture(reference_snr,fixture_profile(reference_snr)) {}
+    Fixture(double reference_snr,Profile geometry):profile(geometry) {
         bits.resize(cycle_intervals(profile)*physical_interval_bits);
         std::mt19937 random(947311);
         for(auto& bit:bits)bit=static_cast<std::uint8_t>(random()&1);
@@ -387,7 +388,7 @@ void prefix_free_ciphertext_tiles() {
         "OFDM receiver accepted a transfer from an unconfigured epoch");
 }
 
-void rejected_acquisition(const Fixture& f) {
+void rejected_acquisition(const Fixture& f,bool lose_first_pair=false) {
     const auto& p=f.profile;
     const auto size=p.ofdm_fft_size;
     const auto length=f.block_samples();
@@ -397,6 +398,10 @@ void rejected_acquisition(const Fixture& f) {
     // active tones in that final block. Earlier fitting blocks remain pristine;
     // refitting the channel to this corrupted verification would hide the fault.
     const auto start=(preamble_symbols(p)-2)*length;
+    if(lose_first_pair) {
+        const auto first=(preamble_symbols(p)-1-p.ofdm_training_blocks)*length;
+        std::ranges::fill(std::span(pcm).subspan(first,2*length),0.F);
+    }
     std::vector<std::complex<double>> bins(size);
     for(std::size_t i=0;i<size;++i)bins[i]=pcm[start+i];
     fft(bins,false);
@@ -417,6 +422,57 @@ void rejected_acquisition(const Fixture& f) {
     require(!rx.progress().acquired&&!rx.progress().physical_complete&&!intervals,
         "corrupted independent OFDM acquisition marker was fitted away or admitted");
     std::cout<<"corrupted_acquisition_marker rejected=1\n";
+}
+
+void bulk_nonce_fade(bool exceeds_parity=false) {
+    Fixture fixture(23.,resolve_snr_preset(Channel::acoustic,25.).profile);
+    const auto& p=fixture.profile;
+    require(p.acoustic_ofdm&&!p.ofdm_interleaved&&p.ofdm_fft_size==32768&&p.constellation==4,
+        "Bulk nonce fade fixture lost the stationary Tested geometry");
+    const auto n=p.ofdm_fft_size;
+    const auto nonce_at=(preamble_symbols(p)-1)*n;
+    const auto first=static_cast<std::size_t>(std::ceil(p.ofdm_low_hz*n/p.sample_rate));
+    const auto last=static_cast<std::size_t>(std::floor(p.ofdm_high_hz*n/p.sample_rate));
+    const auto stride=std::max<std::size_t>(2,std::min<std::size_t>(p.ofdm_pilot_stride,
+        (last-first+1)/(2*acoustic_ofdm::short_marker_tones+2)));
+    std::vector<std::size_t> data;
+    for(auto bin=first;bin<=last;++bin)if((bin-first)%stride)data.push_back(bin);
+    auto pcm=std::span(fixture.pcm).subspan(nonce_at,n);
+    std::vector<std::complex<double>> bins(pcm.begin(),pcm.end());
+    fft(bins,false);
+    constexpr auto labels=detail::waveform_nonce_bits/2;
+    // Leave the pilot comb and opening intact. Thirty-four nonce bytes receive
+    // weak, reversed QAM observations. The full RS(60,20) erasure budget can
+    // use those reliabilities beyond the legacy 24-additional-erasure ceiling.
+    const auto first_faded_label=exceeds_parity?0U:26U*4U;
+    for(auto label=first_faded_label;label<labels;++label) {
+        const auto bin=data[label*data.size()/labels];
+        bins[bin]*=-.025;
+        bins[n-bin]=std::conj(bins[bin]);
+    }
+    fft(bins,true);
+    for(std::size_t i=0;i<n;++i)pcm[i]=static_cast<float>(bins[i].real());
+    std::mt19937 random(719143);
+    std::normal_distribution<double> noise(0.,fixture.noise_sigma);
+    for(auto& sample:fixture.pcm)sample+=static_cast<float>(noise(random));
+    auto receiving=fixed_waveform;
+    receiving.nonce.reset();
+    std::size_t compared=0,sign_errors=0;
+    Receiver rx(p,[&](std::span<const float> soft) {
+        require(soft.size()<=fixture.bits.size()-compared,"Bulk nonce fade added wire intervals");
+        for(const auto value:soft)sign_errors+=(value>0.F)!=(fixture.bits[compared++]!=0U);
+    },{},{},{},ReceiverInputModel::unknown,receiving);
+    if(exceeds_parity) {
+        rx.push(std::span(fixture.pcm).first(nonce_at+3*n));
+        rx.finish();
+        require(!rx.progress().acquired&&!rx.progress().physical_complete&&compared==0,
+            "Bulk OFDM accepted an uncorrectable nonce");
+        return;
+    }
+    rx.push(fixture.pcm);
+    rx.push(std::vector<float>(p.sample_rate));
+    require(rx.progress().acquired&&rx.progress().physical_complete&&compared==fixture.bits.size()&&sign_errors==0,
+        "Bulk OFDM did not recover its coded nonce after a selective frequency fade");
 }
 
 void current_preset_keyed_file_no_spread(double reference_snr,unsigned expected_depth) {
@@ -982,8 +1038,61 @@ void valid_continuation_after_missing_marker() {
 
 enum class BulkRoomCase { boundary_gap, changed_response, spectral_loss_gap };
 enum class BulkOriginProfile { tested, generous_10 };
+enum class BulkOriginSite { frame, terminal, late_data };
 
-void bulk_origin_step(int displacement,bool at_terminal,bool wrong_terminal=false,
+void bulk_opening_pair_outage() {
+    constexpr auto seed=14285391914690680144ULL;
+    SimulationSettings effects;
+    effects.seed=seed;
+    effects.baseband_ppm=100.;
+    effects.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+    effects.shift_ppm=1.;
+    effects.shift_phase_rad_sqrt_s=.05*std::numbers::pi/180.;
+    const auto assumptions=channel_assumptions(effects);
+    const auto p=resolve_snr_preset(Channel::acoustic,25.,assumptions).profile;
+    require(p.acoustic_ofdm&&!p.ofdm_long_delay&&p.ofdm_fft_size==32768&&
+        p.interleave_depth==16&&p.code_rate==CodeRate::half,"Bulk outage fixture lost the clean Tested geometry");
+    effects.noise_dbm_hz=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db-
+        23.-10.*std::log10(expected_snr_reference_band(p.channel).bandwidth_hz());
+    const datapump::Bytes original{'f','o','x'};
+    const WaveformSettings sending{std::nullopt,18323326929975298664ULL,{},detail::WireNonce{7,49,28,5,61}};
+    auto receiving=sending;
+    receiving.nonce.reset();
+    auto encoder=testing::deterministic_encoder(p,std::nullopt,byte_source(original),seed,SourceEncoding::raw);
+    Transmitter tx(p,[&](auto bits){return encoder.next_interval(bits);},{},sending);
+    const auto loss_first=(preamble_symbols(p)-1-p.ofdm_training_blocks)*p.ofdm_fft_size;
+    const auto loss_count=2ULL*p.ofdm_fft_size;
+    std::uint64_t emitted=0,muted=0;
+    SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> output) {
+        const auto count=tx.read_analytic(output);
+        const auto start=std::max<std::uint64_t>(emitted,loss_first);
+        const auto end=std::min<std::uint64_t>(emitted+count,loss_first+loss_count);
+        if(start<end) {
+            std::ranges::fill(output.subspan(start-emitted,end-start),std::complex<float>{});
+            muted+=end-start;
+        }
+        emitted+=count;
+        return count;
+    });
+    StreamDecoder decoder(p,std::nullopt);
+    Receiver rx(p,[&](auto bits,bool feedback){return decoder.push_interval(bits,feedback);},
+        {},{},{},assumptions,{},ReceiverInputModel::unknown,receiving);
+    std::array<float,1200> pcm{};
+    while(const auto count=channel.read(pcm)) {
+        rx.push(std::span<const float>(pcm).first(count));
+        if(rx.progress().physical_complete)break;
+    }
+    require(muted==loss_count&&rx.progress().acquired&&rx.progress().physical_complete,
+        "Bulk OFDM lost an otherwise valid transmission after the first opening pair was erased");
+    require(!decoder.result(),"Bulk opening outage exposed a provisional source");
+    rx.finish();
+    decoder.finish(rx.progress().physical_complete);
+    const auto result=decoder.result();
+    require(result&&std::ranges::equal(result->bytes(),original)&&decoder.snapshot().failed_cycles==0,
+        "Bulk OFDM did not recover the exact source after the opening outage");
+}
+
+void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=false,
                       BulkOriginProfile variant=BulkOriginProfile::tested) {
     SimulationSettings effects;
     effects.baseband_ppm=100.;
@@ -1008,11 +1117,13 @@ void bulk_origin_step(int displacement,bool at_terminal,bool wrong_terminal=fals
     const auto plan=estimate_transmission(p,true,original.size());
     const auto intervals=cycle_intervals(p);
     const auto cycle=transmission_samples(p,2*intervals)-transmission_samples(p,intervals);
-    const auto frame=at_terminal?transmission_samples(p,plan.intervals)-p.ofdm_fft_size:
+    const auto frame=site==BulkOriginSite::terminal?transmission_samples(p,plan.intervals)-p.ofdm_fft_size:
         preamble_symbols(p)*p.ofdm_fft_size+cycle-p.ofdm_fft_size;
-    // Keep this control close to a known frame: a mid-cycle origin jump can
-    // wait until the next refresh and exceed the separate FEC outage budget.
-    const auto change=frame-p.ofdm_fft_size/4;
+    // A late DATA step tests the current timing tile, well before the next
+    // refresh. The other controls step near a scheduled frame or terminal.
+    const auto change=site==BulkOriginSite::late_data?
+        (preamble_symbols(p)+8)*p.ofdm_fft_size+cycle+p.ofdm_fft_size/4:
+        frame-p.ofdm_fft_size/4;
     auto foreign=sending;foreign.nonce=detail::WireNonce{7,49,28,5,62};
     auto foreign_left=plan.intervals;
     Transmitter other(p,[&](std::span<std::uint8_t> bits) {
@@ -1237,7 +1348,7 @@ Profile resolved_spread_profile(const SpreadCase& link,const ChannelAssumptions&
     return p;
 }
 
-enum class PreambleLoss { none, opening_pair, first_three_nonce_tiles };
+enum class PreambleLoss { none, opening_pair, both_early_pairs, first_three_nonce_tiles };
 
 void spread_message(const SpreadCase& link,unsigned seed,std::size_t bytes,bool omit_terminal=false,
                     PreambleLoss loss=PreambleLoss::none) {
@@ -1257,10 +1368,14 @@ void spread_message(const SpreadCase& link,unsigned seed,std::size_t bytes,bool 
     const auto complete_samples=transmission_samples(p,plan.intervals);
     const auto source_limit=omit_terminal?complete_samples-p.ofdm_fft_size:complete_samples;
     require(loss==PreambleLoss::none||p.ofdm_long_delay,"invalid long-delay preamble outage fixture");
+    require(loss!=PreambleLoss::both_early_pairs||
+        (p.channel==Channel::acoustic&&p.ofdm_training_blocks==16),"invalid Bulk opening outage fixture");
     const auto nonce_start=acoustic_ofdm::preamble_symbols(p)-6;
     const auto block_size=p.ofdm_fft_size;
-    const auto loss_start=loss==PreambleLoss::opening_pair?(nonce_start-p.ofdm_training_blocks)*block_size:nonce_start*block_size;
-    const auto lost_tiles=loss==PreambleLoss::opening_pair?2:loss==PreambleLoss::first_three_nonce_tiles?3:0;
+    const auto lost_opening=loss==PreambleLoss::opening_pair||loss==PreambleLoss::both_early_pairs;
+    const auto loss_start=(lost_opening?nonce_start-p.ofdm_training_blocks:nonce_start)*block_size;
+    const auto lost_tiles=loss==PreambleLoss::both_early_pairs?4:loss==PreambleLoss::opening_pair?2:
+        loss==PreambleLoss::first_three_nonce_tiles?3:0;
     const auto loss_end=loss_start+lost_tiles*block_size;
     std::uint64_t emitted=0;
     SimulationChannel channel(p,effects,[&](std::span<std::complex<float>> out) {
@@ -1582,6 +1697,9 @@ int main(int argc,char** argv) {try {
     run("muted_block_positions",[]{const Fixture three(3);muted_block_positions(three);});
     run("terminal_commits_final_erasures",[]{const Fixture three(3);terminal_commits_final_erasures(three);});
     run("corrupted_acquisition",[]{const Fixture three(3);rejected_acquisition(three);});
+    run("corrupted_fallback_acquisition",[]{const Fixture three(3);rejected_acquisition(three,true);});
+    run("bulk_nonce_fade",[]{bulk_nonce_fade();});
+    run("bulk_nonce_over_budget",[]{bulk_nonce_fade(true);});
     run("noise_only",[]{const Fixture zero(0);noise_only(zero);});
     run("preamble_duration_contract",preamble_duration_contract);
     run("prefix_free_ciphertext_tiles",prefix_free_ciphertext_tiles);
@@ -1589,13 +1707,20 @@ int main(int argc,char** argv) {try {
     run("acoustic_terminal_echo_contract",acoustic_terminal_echo_contract);
     run("uncoupled_noise_does_not_enlarge_quiet_limits",uncoupled_noise_does_not_enlarge_quiet_limits);
     run("valid_continuation_after_missing_marker",valid_continuation_after_missing_marker);
-    run("bulk_origin_forward_alias",[]{bulk_origin_step(3072,false);});
-    run("bulk_origin_backward_fraction",[]{bulk_origin_step(-1417,false);});
-    run("bulk_terminal_even_alias",[]{bulk_origin_step(2048,true);});
-    run("bulk_wrong_terminal_domain",[]{bulk_origin_step(2048,true,true);});
-    run("bulk_generous_origin_forward",[]{bulk_origin_step(3072,false,false,BulkOriginProfile::generous_10);});
-    run("bulk_generous_origin_backward",[]{bulk_origin_step(-1417,false,false,BulkOriginProfile::generous_10);});
-    run("bulk_generous_wrong_terminal",[]{bulk_origin_step(2048,true,true,BulkOriginProfile::generous_10);});
+    run("bulk_opening_pair_outage",bulk_opening_pair_outage);
+    run("bulk_data_origin_plus1200",[]{bulk_origin_step(1200,BulkOriginSite::late_data);});
+    run("bulk_data_origin_minus1200",[]{bulk_origin_step(-1200,BulkOriginSite::late_data);});
+    run("bulk_data_origin_even_alias",[]{bulk_origin_step(2048,BulkOriginSite::late_data);});
+    run("bulk_generous_data_origin",[] {
+        bulk_origin_step(1200,BulkOriginSite::late_data,false,BulkOriginProfile::generous_10);
+    });
+    run("bulk_origin_forward_alias",[]{bulk_origin_step(3072,BulkOriginSite::frame);});
+    run("bulk_origin_backward_fraction",[]{bulk_origin_step(-1417,BulkOriginSite::frame);});
+    run("bulk_terminal_even_alias",[]{bulk_origin_step(2048,BulkOriginSite::terminal);});
+    run("bulk_wrong_terminal_domain",[]{bulk_origin_step(2048,BulkOriginSite::terminal,true);});
+    run("bulk_generous_origin_forward",[]{bulk_origin_step(3072,BulkOriginSite::frame,false,BulkOriginProfile::generous_10);});
+    run("bulk_generous_origin_backward",[]{bulk_origin_step(-1417,BulkOriginSite::frame,false,BulkOriginProfile::generous_10);});
+    run("bulk_generous_wrong_terminal",[]{bulk_origin_step(2048,BulkOriginSite::terminal,true,BulkOriginProfile::generous_10);});
     run("bulk_data_boundary_gap",[]{bulk_room_transfer(BulkRoomCase::boundary_gap);});
     run("bulk_changed_room_response",[]{bulk_room_transfer(BulkRoomCase::changed_response);});
     run("bulk_spectral_loss_gap",[]{bulk_room_transfer(BulkRoomCase::spectral_loss_gap);});
@@ -1627,6 +1752,9 @@ int main(int argc,char** argv) {try {
     run("acoustic_worst_bulk",[]{spread_message(bulk_long_echo,82763,8192);});
     run("acoustic_worst_short_margin",[]{spread_message(short_long_echo_margin,1781,63);});
     run("acoustic_worst_bulk_margin",[]{spread_message(bulk_long_echo_margin,417,2048);});
+    run("acoustic_worst_bulk_early_pairs_outage",[]{
+        spread_message(bulk_long_echo,417,63,false,PreambleLoss::both_early_pairs);
+    });
     run("acoustic_worst_opening_pair_outage",[]{spread_message(short_long_echo,417,63,false,PreambleLoss::opening_pair);});
     run("acoustic_worst_nonce_outage",[]{spread_message(short_long_echo,417,63,false,PreambleLoss::first_three_nonce_tiles);});
     run("acoustic_worst_weak_tiles",acoustic_worst_weak_tiles);

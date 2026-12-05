@@ -4516,6 +4516,200 @@ waveform epoch `1796419381` and the `ft8-disturbed` spread.
 [Same-waveform replay](../local-evidence/bulk-broad-2026-12-04/diagnosis/case66-final-manual-replay.json).
 Remove it once qualified receiver evidence resolves that failure mechanism.
 
+### Bulk follow-up to the reported GUI sweep
+
+A separate run of `d0308be4bd66c57125f5aef132801c11dfb929d2b79470a56c8e7fdfdf48e455`
+covered all 117 menu choices with `fox`, AMATEUR zeros, 100% application gain
+and Left mono. The suite reported 60 exact deliveries, 11 failures and 46
+skips. One clean OFDM row and seven parallel FSK rows failed acquisition.
+Two HF Common rows and one EME Focused row verified the terminal but lost
+between one and four LDPC frames. Low RX queue occupancy in those rows makes
+sample backlog an unlikely cause of these failures.
+
+New native microphone captures used the reported propagation seeds with
+fresh waveform epochs. HF Common Tested failed two LDPC frames after a
+verified terminal. HF Moderate Tested failed to acquire. Replay of the
+HF Moderate samples passed the addressed opening, independent held checks
+and clock fit, then failed the Reed–Solomon nonce check. Seven alternate
+bounded nonce apertures on the same PCM also failed. EME Focused Manual
+recovered exactly in its new capture and provides a passing DATA control.
+
+On the recaptured clean Bulk failure, both the opening and the nonce timing
+passed the held-out checks with zero sign errors. The 60-byte nonce needed
+30 ranked erasures, beyond the original four trials at 0, 8, 16 and 24.
+With the existing finer generalized minimum-distance decoder, the same
+microphone samples yielded exact `fox`, all 1,158 intervals and zero failed
+LDPC frames. The search stays inside the nonce's 40 parity bytes and can
+perform at most 41 fixed-size RS trials after timing is established.
+[Baseline replay](../local-evidence/bulk-user-suite-2026-12-04/case001-stationary-nonce-baseline-replay.json) ·
+[Updated replay](../local-evidence/bulk-user-suite-2026-12-04/case001-stationary-nonce-integrated-replay.json).
+
+For stationary Bulk OFDM, a native comparison blanked the first addressed
+pair of a clean preamble. The prior receiver missed acquisition at 23 dB.
+The new receiver used the second pair and recovered the exact source and
+terminal. Controls with the wrong epoch, wrong private key, corrupt final
+held tile and ambient input produced no delivery. The added search reuses
+the input FFT and leaves the transmitter unchanged. In three 30-second
+ambient runs per variant, median CPU time rose from 0.214 to 0.253 seconds
+with one epoch and from 0.319 to 0.445 seconds with three rolling epochs.
+
+An independent native FSK fixture inserted an early broadband transient.
+The prior receiver waited for the transient's fit and discarded the true
+preamble start, which was outside the original timing search. Advancing
+from the first untested onset recovered the exact authenticated 250-byte
+source and its terminal through a later three-second DATA mute.
+
+The revised Bulk bank recovered exact text and its terminal on fresh
+HF Moderate Tested and Aurora Best Tested room captures with the reported
+propagation seeds. Each had zero LDPC failures. In the native HF Moderate
+control, eight diffuse paths, seven removed tone pairs and eight muted cells
+in the first nonce observation still allowed exact delivery. The same
+samples yielded no acquisition under a wrong key. The waveform check
+projects each new nonce cell onto the selected legal tone and checks its
+absolute-cell and pair mask against the nonce mapping. A matched 64-second
+impulse control changed receiver time from 1.23 to 1.30 seconds and peak
+workspace from 1.04 to 1.23 MB, with no false acquisition. The maximum push
+rose from 64.7 to 67.2 ms in that control.
+[HF Moderate room receipt](../local-evidence/bulk-user-suite-2026-12-04/nonce-room-074.json) ·
+[Aurora Best room receipt](../local-evidence/bulk-user-suite-2026-12-04/nonce-room-092.json) ·
+[Native controls](../local-evidence/bulk-user-suite-2026-12-04/bank-startup/).
+
+Calibrating DATA score magnitudes from twelve held timing cells recovered
+the new legacy HF Common capture with zero of four failed LDPC frames,
+down from two, and reduced summed decoder iterations from 119 to 50.
+All 8,192 received signs and erasure positions and the terminal tick
+agreed with the original receiver. The older HF Common bank capture still
+failed. The fresh EME Focused and Aurora Best room holdouts remained exact.
+[Matched DATA replays](../local-evidence/bulk-user-suite-2026-12-04/fsk-data-replays.tsv).
+
+Bulk Tested now selects the compact tracked 125-baud 4-QAM fallback when
+the shared selector would use the parallel FSK bank and the compact
+waveform meets the receiver and SNR checks. In HF Common this carries the
+previously qualified Generous geometry over to Tested and to Manual in
+the suite. The compact occupied bandwidth is 137.5 Hz, and its padded
+tracking limits remain 2.4 ms of delay and 1.2 Hz of Doppler. For equal
+received total power, its 8 ms symbol has four times the energy of one of
+32 bank pairs observed for 64 ms. This comparison omits spectral notches
+and detector losses. The compact estimate is 49.1 bit/s, compared with
+73.7 bit/s for the failing bank configuration. Wider spreads keep the
+parallel fallback where the compact receiver exceeds its limits.
+[Tse and Viswanath, delay and frequency coherence](https://web.stanford.edu/~dntse/papers/main.pdf#page=40).
+
+Five authenticated native transfers recovered through a three-second mute
+inside DATA. These are end-to-end source rates including startup and coding.
+The stationary QAM and Aurora fixtures used Tested, and the Acoustic Worst
+fixture used Generous 10 dB with modeled carrier loss.
+
+| Spread | Bytes | Sampled time | Source goodput | Failed LDPC frames |
+| --- | ---: | ---: | ---: | ---: |
+| None | 120,000 | 131.93 s | 7.28 kbit/s | 0 |
+| Acoustic Worst | 22,000 | 399.70 s | 440 bit/s | 0 |
+| Acoustic Worst | 60,000 | 987.65 s | 486 bit/s | 0 |
+| HF Common | 1,024 | 316.69 s | 25.87 bit/s | 0 |
+| Aurora Worst | 1,200 | 225.26 s | 42.62 bit/s | 0 |
+
+[Clean](../local-evidence/bulk-user-suite-2026-12-04/clean-120k-gap.json) ·
+[Acoustic Worst, 22,000 bytes](../local-evidence/bulk-user-suite-2026-12-04/acoustic-worst-22k-gap.json) ·
+[Acoustic Worst, 60,000 bytes](../local-evidence/bulk-user-suite-2026-12-04/acoustic-worst-60k-gap.json) ·
+[HF Common](../local-evidence/bulk-user-suite-2026-12-04/compact-1k-gap.json) ·
+[Aurora Worst](../local-evidence/bulk-user-suite-2026-12-04/aurora-1k-gap.json).
+
+The first clean Manual run of the follow-up room sweep acquired and
+verified the terminal but lost one full LDPC cycle. Its flat-noise model
+with the same seed, epoch and 24.4 dB reference SNR passed. In a separate
+controlled comparison, inserting or removing 1,200 samples, or inserting
+2,048 samples, inside the second DATA cycle of a retained room recording
+reproduced the 16-of-32 LDPC failure pattern. The current-tile servo
+recovered exact bytes and the terminal in all three controls. Muting
+three seconds and applying a two-tile 480–6,300 Hz notch at unchanged
+origin produced no timing correction and still delivered exactly.
+Both 4,096-sample boundary controls reached the terminal without an
+ambiguous DATA correction. Three alternating nominal replays on each
+receiver had the same reported 24,975,832-byte workspace and median
+receiver processing times of 3.128 and 2.927 seconds for 95.37 seconds
+of input. The measured variation leaves no detectable nominal cost in
+this comparison. The room suite did not retain the failed Manual PCM,
+so the controlled shifts establish a failure mechanism without identifying
+the cause of that room failure.
+[Origin controls](../local-evidence/bulk-user-suite-2026-12-04/stationary-origin-replay.tsv) ·
+[Service comparison](../local-evidence/bulk-user-suite-2026-12-04/stationary-origin-service.tsv).
+
+The follow-up Acoustic Worst Tested room miss also passed in the matched
+two-ray and 16-ray models. A calculated cascade of the 35 ms diffuse
+declared spread, a 20 ms fit of the room and a 3 ms secondary echo made
+both original opening pairs fail at 25 dB, with upper-band roll-off applied.
+The third pair in the same Bulk preamble passed its independent check and
+recovered the exact text and terminal with zero LDPC failures. A separate
+regression erased only the first four analyzed tiles and recovered exact
+authenticated bytes with the third pair. This qualification covers the
+recorded model and room conditions. The advertised 42 ms padded spread
+limit remains the selection limit.
+
+The follow-up HF Common Tested loopback selected compact 4-QAM and missed
+acquisition. The exact filtered two-ray model reproduced the miss with and
+without added noise. The eight-ray model passed. The failing trace found
+the correct opening at about 41.98 seconds, but only one held marker word
+and too few of the four nearest preamble words supported it. Checking up
+to twelve fixed-time preamble words let words seven and eight support the
+same timing. The source and terminal verified with zero LDPC failures at
+25 dB and with added noise off. Under independent white complex noise on
+each 12-symbol interior, the ideal per-word tail above a score of 0.75 is
+`(1 − 0.75)^11 / 2`. The union bound for two of twelve words is
+`9.4 × 10⁻¹³` per fitted timing hypothesis, before the independent nonce
+pilot and credential checks. Real room input and colored interference do
+not have that ideal noise distribution. The fixture tests an early fade,
+a foreign preamble over the full retained span and a foreign nonce.
+[Two-ray baseline](../local-evidence/bulk-user-suite-2026-12-04/case065-compact-baseline-replay.json) ·
+[Two-ray updated receiver](../local-evidence/bulk-user-suite-2026-12-04/case065-compact-final-replay.json) ·
+[Eight-ray baseline holdout](../local-evidence/bulk-user-suite-2026-12-04/case065-compact-baseline-many-ray.json).
+
+Both GUI menus admitted 71 of the same 117 choices and disabled the same
+46. The modeled matrix recovered exact text with physical completion in
+all 71 enabled choices. Reruns of the 35 OFDM cases and nine compact cases
+affected by later receiver changes matched their waveform identities and
+completed exactly. The Fast CTest group passed 171 of 174 checks on the
+build with both OFDM repairs, including the updated CLI and GUI selector
+checks and the new OFDM and FSK regressions. After the compact repair,
+all six focused Fast checks passed. The three broad failures are the
+previously recorded ordinary 4-FSK
+missing-terminal cases for ambiguous evidence, foreign lock and
+intermittent pilots.
+[GUI admission](../local-evidence/bulk-user-suite-2026-12-04/gui-availability.json) ·
+[Modeled coverage](../local-evidence/bulk-user-suite-2026-12-04/modeled-coverage.json) ·
+[Fast group](../local-evidence/bulk-user-suite-2026-12-04/fast-group-servo-final.log) ·
+[Focused checks](../local-evidence/bulk-user-suite-2026-12-04/compact-final-focused.log).
+
+The FLTK **Live loopback test** suite exercised all 117 entries with the
+system-default speakers and microphone, Left mono, 100% application gain,
+crystal baseband, the IC-7100 shift oscillator and zero frequency shift.
+It delivered exact `fox` in 68 of 71 attempted cases and skipped all 46
+Short-disabled cases. The earlier seven FSK acquisition misses and the
+EME Focused DATA miss all passed in this sweep. The three remaining
+first-pass misses were clean Manual, Acoustic Worst Tested and HF Common
+Tested. The sweep used the receiver before the three follow-up repairs
+for these cases described above.
+[Raw FLTK suite log](../local-evidence/bulk-user-suite-2026-12-04/final-live-suite.log) ·
+[Sweep reconciliation](../local-evidence/bulk-user-suite-2026-12-04/final-live-reconciliation.json).
+
+Fresh FLTK loopbacks on the rebuilt receiver delivered exact `fox` for each
+of the three missed settings and verified physical completion. Those
+captures measured approximately 24.3 dB for clean Manual, 19.6 dB for
+Acoustic Worst Tested and 32.1 dB for HF Common Tested, over 17.5 kHz.
+The same final build also passed the four neighboring clean OFDM settings,
+for seven exact deliveries in seven targeted retests.
+Each of the 71 enabled settings therefore has one exact physically
+complete delivery from the sweep or the retest. The model, live suite
+and retests record individual channel realizations and room conditions.
+[Live coverage by setting](../local-evidence/bulk-user-suite-2026-12-04/qualified-live-coverage.json) ·
+[Final room retests](../local-evidence/bulk-user-suite-2026-12-04/final-room-retests/summary.json) ·
+[Final build hashes](../local-evidence/bulk-user-suite-2026-12-04/acoustic-final-binaries.sha256).
+
+Keep the small qualification receipts until a matched run supersedes these
+measurements. The temporary microphone buffers served the matched receive
+comparisons. Their hashes record provenance, and the retained native fixtures
+reproduce the opening and timing mechanisms from source.
+[Microphone input hashes](../local-evidence/bulk-user-suite-2026-12-04/microphone-inputs.sha256).
+
 ## Fast Acoustic worst spread
 
 This section records the first long-delay waveform. The current waveform

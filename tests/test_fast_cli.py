@@ -282,13 +282,17 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(spread["symbol_rate"], spread["sample_rate"] / spread["ofdm_fft_size"])
         self.assertGreater(spread["estimated_seconds"], clean["estimated_seconds"])
 
-        for delay_ms, doppler_hz, waveform in ((0.5, 0.25, "ofdm"), (1, 0.5, "parallel-fsk")):
-            with self.subTest(doppler_hz=doppler_hz):
+        moving_cases = ((0.5, 0.25, 2, "ofdm"),
+                        (1, 0.5, 2, "single-carrier"),
+                        (6, 10, 1, "parallel-fsk"))
+        for delay_ms, doppler_hz, margin, waveform in moving_cases:
+            with self.subTest(delay_ms=delay_ms, doppler_hz=doppler_hz, margin=margin):
                 moving = json.loads(self.run_pump("fast-info", "--profile", "acoustic",
                                                  "--expected-snr", "26", "--delay-ms", str(delay_ms),
-                                                 "--doppler-hz", str(doppler_hz), "--spread-margin", "2").stdout)
+                                                 "--doppler-hz", str(doppler_hz),
+                                                 "--spread-margin", str(margin)).stdout)
                 self.assertEqual(moving["receiver_assumptions"],
-                                 {"delay_ms": delay_ms, "doppler_hz": doppler_hz, "margin": 2})
+                                 {"delay_ms": delay_ms, "doppler_hz": doppler_hz, "margin": margin})
                 self.assertEqual(moving["profile"], "acoustic")
                 self.assertEqual(moving["expected_snr_db"], 26)
                 self.assertTrue(moving["snr_preset_unmodified"])
@@ -297,6 +301,12 @@ class FastCLI(unittest.TestCase):
                     self.assertTrue(moving["ofdm_long_delay"])
                     self.assertEqual(moving["ofdm_fft_size"], 8192)
                     self.assertEqual(moving["symbol_rate"], moving["sample_rate"] / 8192)
+                elif waveform == "single-carrier":
+                    self.assertEqual(moving["constellation"], 4)
+                    self.assertEqual(moving["carrier_hz"], 1500)
+                    self.assertEqual(moving["symbol_rate"], 125)
+                    self.assertEqual(moving["code_rate"], "1/2")
+                    self.assertEqual(moving["ldpc_blocks_per_cycle"], 4)
                 else:
                     self.assertEqual(moving["fsk_tones"], 2)
                     self.assertEqual(moving["fsk_groups"], 32)

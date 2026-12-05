@@ -23,6 +23,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -446,11 +447,11 @@ void check_coding_layout(const Profile& profile) {
                 bytes[bit / 8] = true;
             }
         }
-        require(std::ranges::count(bytes, true) <= 2 * schedule.observations,
-            "parallel FSK nonce mapped one missing group across more than two codeword bytes");
+        require(std::ranges::count(bytes, true) <= 2 * schedule.nonce_observations(),
+            "parallel FSK nonce mapped one missing group across more than two codeword bytes per observation");
     }
-    require(fills == schedule.groups() * schedule.nonce_size() - schedule.observations * observations.size() &&
-        std::ranges::all_of(observations, [&](unsigned count) { return count == schedule.observations; }),
+    require(fills == schedule.groups() * schedule.nonce_size() - schedule.nonce_observations() * observations.size() &&
+        std::ranges::all_of(observations, [&](unsigned count) { return count == schedule.nonce_observations(); }),
         "parallel FSK nonce did not map all codeword bits to independent coordinates");
 
     std::array<unsigned, physical_interval_bits> data_positions{};
@@ -500,6 +501,89 @@ void check_diversity_loss_geometry(const Profile& profile) {
     // erase at most 12 RS bytes, leaving 28 of the 40 parity bytes for noise.
     require(2*std::ranges::count(worst,0U)<=12,
         "parallel FSK nonce exceeded its finite-code erasure reserve");
+}
+
+void bulk_nonce_through_loss() {
+    SimulationSettings effects;
+    effects.seed=929;
+    effects.delay_ms=6.;
+    effects.doppler_hz=10.;
+    effects.baseband_ppm=100.;
+    effects.spread_evolution=SpreadEvolution::gaussian;
+    const auto received_power=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db;
+    effects.noise_dbm_hz=received_power-expected_snr-10.*std::log10(reference_bandwidth);
+    const auto profile=resolve_snr_preset(Channel::acoustic,25.,channel_assumptions(effects)).profile;
+    const bank::Schedule schedule(profile);
+    auto short_profile=profile;
+    short_profile.channel=Channel::acoustic_short;
+    short_profile.short_acoustic_waveform=false;
+    short_profile.interleave_depth=1;
+    const bank::Schedule short_schedule(short_profile);
+    auto native_profile=profile;
+    native_profile.short_acoustic_waveform=false;
+    apply_fsk_mode(native_profile,bank::mode_id);
+    native_profile.interleave_depth=profile.interleave_depth;
+    const bank::Schedule native_schedule(native_profile);
+    constexpr std::string_view bulk_identity="datapump/fast/fsk/parallel/v4";
+    constexpr std::string_view native_identity="datapump/fast/fsk/parallel/v2";
+    require(schedule.nonce_diversity&&schedule.nonce_size()==2*bank::nonce_cells&&short_schedule.nonce_size()==bank::nonce_cells&&
+        native_schedule.nonce_size()==bank::nonce_cells&&
+        schedule.interval_size()==short_schedule.interval_size()&&schedule.marker_size()==short_schedule.marker_size()&&
+        std::ranges::equal(bulk_identity,std::span<const std::uint8_t>(profile_id(profile)).first(bulk_identity.size()))&&
+        std::ranges::equal(native_identity,std::span<const std::uint8_t>(profile_id(native_profile)).first(native_identity.size()))&&
+        transmission_samples(profile,1)-transmission_samples(short_profile,1)==bank::nonce_cells*bank::cell_samples&&
+        transmission_samples(profile,1)-transmission_samples(native_profile,1)==bank::nonce_cells*bank::cell_samples,
+        "Bulk nonce diversity must have its own opening identity without adding DATA or terminal cells");
+    check_coding_layout(profile);
+
+    // Seven losses along the 15-step rotation form its longest erased run.
+    // With two observations only its six adjacent pairs are lost twice.
+    constexpr std::array missing{6U,21U,4U,19U,2U,17U,0U};
+    std::array<bool,detail::waveform_nonce_bits> seen{};
+    for(unsigned cell=0;cell<schedule.nonce_size();++cell)for(unsigned lane=0;lane<schedule.groups();++lane) {
+        const auto bit=schedule.nonce_bit(cell,lane);
+        if(bit<seen.size()&&std::ranges::find(missing,lane)==missing.end())seen[bit]=true;
+    }
+    unsigned lost_bytes=0;
+    for(std::size_t bit=0;bit<seen.size();bit+=bank::nonce_bits_per_byte)
+        lost_bytes+=!seen[bit];
+    require(lost_bytes==12,"Bulk nonce fixture did not erase the worst-case 12 of 60 RS bytes");
+
+    const std::optional<Crypto> key=fast_test::sequence_key();
+    auto burst=transmit(profile,key,*effects.seed,plaintext);
+    WaveformSettings settings{key,waveform_epoch};
+    settings.nonce.emplace();
+    std::mt19937_64 generator(*effects.seed ^ 0x46534b4e4f4e4345ULL);
+    for(auto& byte:*settings.nonce)byte=static_cast<std::uint8_t>(generator());
+    const auto opening=detail::transmit_waveform(profile,settings);
+    const auto codeword=detail::encode_waveform_nonce(*settings.nonce);
+    const auto nonce_start=bank::leading_samples+bank::training_cells*bank::cell_samples;
+    for(unsigned lane=0;lane<schedule.groups();++lane) {
+        using Complex=std::complex<double>;
+        std::array<std::array<Complex,bank::observation_samples>,2> tones{};
+        for(unsigned label=0;label<2;++label)for(unsigned i=0;i<bank::observation_samples;++i)
+            tones[label][i]=std::polar(1.,-2.*std::numbers::pi*schedule.tone(lane,label)*i/bank::observation_samples);
+        for(unsigned cell=0;cell<schedule.nonce_size();++cell) {
+            const auto bit=schedule.nonce_bit(cell,lane);
+            auto label=opening.label(detail::WaveformDomain::nonce,bank::training_cells+cell,lane,1);
+            if(bit<codeword.size())label^=codeword[bit];
+            std::array<Complex,2> tones_received{};
+            const auto first=nonce_start+cell*bank::cell_samples;
+            for(unsigned i=0;i<bank::observation_samples;++i)for(unsigned j=0;j<2;++j)
+                tones_received[j]+=static_cast<Complex>(burst.pcm[first+i])*tones[j][i];
+            require(std::norm(tones_received[label])>1.&&
+                std::norm(tones_received[1U-label])<1.e-6*std::norm(tones_received[label]),
+                "Bulk nonce carrier did not transmit its separately masked legal tone");
+        }
+    }
+
+    remove_tone_groups(burst,missing);
+    std::ranges::fill(std::span(burst.pcm).subspan(nonce_start,8*bank::cell_samples),std::complex<float>{});
+    const auto capture=simulate(profile,effects,burst,false,expected_snr,PathModel::unequal_eight);
+    const auto assumptions=receiver_assumptions_for_effects(profile,effects);
+    check_receive(profile,assumptions,key,burst.intervals,capture,Case::complete);
+    check_receive(profile,assumptions,std::optional<Crypto>(fast_test::sequence_key(19)),
+        burst.intervals,capture,Case::wrong_key);
 }
 
 void diffuse_aurora(std::string_view variant, double snr, bool diverse=false) {
@@ -750,28 +834,34 @@ void bulk_bank_timing_gap() {
     require(gap_first + gap_length < burst.pcm.size() - schedule.marker_size() * bank::cell_samples,
         "Bulk parallel FSK fixture lost the DATA after its three-second timing gap");
     std::ranges::fill(std::span(burst.pcm).subspan(gap_first, gap_length), std::complex<float>{});
-    auto capture = simulate(profile, effects, burst, false);
+    const auto capture = simulate(profile, effects, burst, false);
     check_receive(profile, assumptions, key, burst.intervals, capture, Case::bulk_timing_gap, source);
 
     // With ambient noise already measured, a short broadband transient can
-    // trigger the energy gate well before the real addressed opening.
+    // trigger the energy gate well before the real addressed opening. The
+    // second offset puts the opening after the first search aperture but
+    // before the last observations needed to rule out that candidate.
     const auto noise = std::span(capture.pcm).first(bank::leading_samples);
     const auto ambient_rms = std::sqrt(std::inner_product(noise.begin(), noise.end(), noise.begin(), 0.) / noise.size());
-    constexpr auto extra_preroll = bank::audio_rate;
-    constexpr auto transient_lead = 850 * bank::audio_rate / 1000;
     constexpr auto transient_samples = 45 * bank::audio_rate / 1000;
-    constexpr auto transient_first = extra_preroll + preroll_samples + bank::leading_samples - transient_lead;
-    capture.pcm.insert(capture.pcm.begin(), extra_preroll, 0.F);
-    capture.quiet_start += extra_preroll;
-    std::mt19937 ambient_random(29);
-    std::normal_distribution<float> ambient(0.F, ambient_rms);
-    std::ranges::generate(std::span(capture.pcm).first(extra_preroll), [&] {return ambient(ambient_random);});
-    std::normal_distribution<float> impulse(0.F, 4. * ambient_rms);
-    for (std::size_t i = 0; i < transient_samples; ++i) {
-        const auto envelope = .5 - .5 * std::cos(2. * std::numbers::pi * i / transient_samples);
-        capture.pcm[transient_first+i] += static_cast<float>(envelope * impulse(ambient_random));
+    constexpr std::array transient_offsets{std::pair{1U, 850U}, std::pair{3U, 1400U}};
+    for(const auto& [preroll_seconds, transient_lead_ms] : transient_offsets) {
+        auto with_transient = capture;
+        const auto extra_preroll = preroll_seconds * bank::audio_rate;
+        const auto transient_lead = transient_lead_ms * bank::audio_rate / 1000;
+        const auto transient_first = extra_preroll + preroll_samples + bank::leading_samples - transient_lead;
+        with_transient.pcm.insert(with_transient.pcm.begin(), extra_preroll, 0.F);
+        with_transient.quiet_start += extra_preroll;
+        std::mt19937 ambient_random(29);
+        std::normal_distribution<float> ambient(0.F, ambient_rms);
+        std::ranges::generate(std::span(with_transient.pcm).first(extra_preroll), [&] {return ambient(ambient_random);});
+        std::normal_distribution<float> impulse(0.F, 4. * ambient_rms);
+        for (std::size_t i = 0; i < transient_samples; ++i) {
+            const auto envelope = .5 - .5 * std::cos(2. * std::numbers::pi * i / transient_samples);
+            with_transient.pcm[transient_first+i] += static_cast<float>(envelope * impulse(ambient_random));
+        }
+        check_receive(profile, assumptions, key, burst.intervals, with_transient, Case::bulk_timing_gap, source);
     }
-    check_receive(profile, assumptions, key, burst.intervals, capture, Case::bulk_timing_gap, source);
 }
 
 void scenarios() {
@@ -966,6 +1056,8 @@ int main(int argc, char* argv[]) {
             scenarios();
         } else if(argc==2&&std::string_view(argv[1])=="--bulk-timing-gap") {
             bulk_bank_timing_gap();
+        } else if(argc==2&&std::string_view(argv[1])=="--bulk-nonce") {
+            bulk_nonce_through_loss();
         } else if(argc==2&&std::string_view(argv[1])=="--diversity-physical") {
             diversity_physical_completion();
         } else {

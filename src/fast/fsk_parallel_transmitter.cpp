@@ -107,6 +107,8 @@ struct Transmitter::Impl {
         for(unsigned group=0;group<schedule.groups();++group) {
             auto label=waveform.label(domain,cell,group,1);
             if(domain==Domain::nonce) {
+                // Each observation is masked at its own absolute cell and
+                // group, including the rotated Reed–Solomon observations.
                 const auto index=schedule.nonce_bit(cell-training_cells,group);
                 if(index<nonce_bits.size())label^=nonce_bits[index];
             } else if(domain==Domain::data) {
