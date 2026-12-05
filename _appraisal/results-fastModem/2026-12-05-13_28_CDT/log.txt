@@ -1,0 +1,1065 @@
+
+Suite started · all spreads, all expected profiles · Live loopback test
+Executable SHA-256: 204187be41a24c139b6aa44b374f0f24672dc8117ab65735444680d6fdac6e2a
+
+Case 1 · Speakers / microphone · None 0Hz 0ms · Manual
+Next: acoustic · OFDM · 4-QAM · 501–18000 Hz · 85.3 ms equalizer memory · 682.7 ms blocks · 48000 Hz audio · AMATEUR zeros · two observations per coded label
+Steady est. 7.07 kbit/s · Manual waveform · BW 17499 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 64800 bits · Interleave: 16 LDPC blocks · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 168.06 s · Intervals: 1158 · Waveform epoch: 13857894403861113602 · Channel seed: 6270046370664281857 · Received SNR: 24.5 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/32 · Coding cycles failed: 0/2 · RX clock estimate: 25.35 ppm · Last QAM EVM: 802.48% · Completion RX sample: 8058615
+Loopback audio: TX 8044800 samples · RX 8059200 samples at 48000 Hz · Peak RX backlog: 12000/432000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 2 · Speakers / microphone · None 0Hz 0ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 501–18000 Hz · 85.3 ms equalizer memory · 682.7 ms blocks · 48000 Hz audio · AMATEUR zeros · two observations per coded label
+Steady est. 7.07 kbit/s · Shannon–Hartley 145.41 kbit/s · BW 17499 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 64800 bits · Interleave: 16 LDPC blocks · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 167.97 s · Intervals: 1158 · Waveform epoch: 16113352491454427051 · Channel seed: 5598671192041441916 · Received SNR: 24.7 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/32 · Coding cycles failed: 0/2 · RX clock estimate: 60.52 ppm · Last QAM EVM: 9138.24% · Completion RX sample: 8058898
+Loopback audio: TX 8044800 samples · RX 8059200 samples at 48000 Hz · Peak RX backlog: 12000/432000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 3 · Speakers / microphone · None 0Hz 0ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 501–18000 Hz · 85.3 ms equalizer memory · 682.7 ms blocks · 48000 Hz audio · AMATEUR zeros · two observations per coded label
+Steady est. 7.07 kbit/s · Shannon–Hartley 73.62 kbit/s · BW 17499 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 64800 bits · Interleave: 16 LDPC blocks · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 167.98 s · Intervals: 1158 · Waveform epoch: 10295375490664660889 · Channel seed: 7103604404790834651 · Received SNR: 25.1 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/32 · Coding cycles failed: 0/2 · RX clock estimate: 29.49 ppm · Last QAM EVM: 444.86% · Completion RX sample: 8058648
+Loopback audio: TX 8044800 samples · RX 8059200 samples at 48000 Hz · Peak RX backlog: 12000/432000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 4 · Speakers / microphone · None 0Hz 0ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 501–18000 Hz · 85.3 ms equalizer memory · 682.7 ms blocks · 48000 Hz audio · AMATEUR zeros · two observations per coded label
+Steady est. 7.07 kbit/s · Shannon–Hartley 57.66 kbit/s · BW 17499 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 64800 bits · Interleave: 16 LDPC blocks · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 168.09 s · Intervals: 1158 · Waveform epoch: 10048394506836000926 · Channel seed: 9311302571112133603 · Received SNR: 24.4 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/32 · Coding cycles failed: 0/2 · RX clock estimate: -17.38 ppm · Last QAM EVM: 282.51% · Completion RX sample: 8058272
+Loopback audio: TX 8044800 samples · RX 8059200 samples at 48000 Hz · Peak RX backlog: 12000/432000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 5 · Speakers / microphone · None 0Hz 0ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 501–8769 Hz · 85.3 ms equalizer memory · 682.7 ms blocks · 48000 Hz audio · AMATEUR zeros · two observations per coded label
+Steady est. 3.26 kbit/s · Shannon–Hartley 11.57 kbit/s · BW 8268 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 64800 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 101.08 s · Intervals: 290 · Waveform epoch: 10830751877167139773 · Channel seed: 14666774353633894419 · Received SNR: 27.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/8 · Coding cycles failed: 0/2 · RX clock estimate: 62.96 ppm · Last QAM EVM: 136.10% · Completion RX sample: 4847451
+Loopback audio: TX 4833600 samples · RX 4848000 samples at 48000 Hz · Peak RX backlog: 9600/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 6 · Speakers / microphone · None 0Hz 0ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+Next: acoustic · Single carrier · 4-QAM · 318.12 symbols/s · 1800 Hz carrier · 48000 Hz audio · AMATEUR zeros
+Steady est. 165.0 bit/s · Shannon–Hartley 491.6 bit/s · BW 382 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 42.61 s · Intervals: 4 · Waveform epoch: 15716552474969239310 · Channel seed: 190690160296095131 · Received SNR: 28.4 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 37.22 ppm · Last QAM EVM: 45.44% · Completion RX sample: 2039864
+Loopback audio: TX 2025600 samples · RX 2040000 samples at 48000 Hz · Peak RX backlog: 2400/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 7 · Speakers / microphone · None 0Hz 0ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+Next: acoustic · Single carrier · 4-QAM · 31.25 symbols/s · 1800 Hz carrier · 48000 Hz audio · AMATEUR zeros
+Steady est. 16.2 bit/s · Shannon–Hartley 48.6 bit/s · BW 38 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 256.33 s · Intervals: 4 · Waveform epoch: 9897505006457551968 · Channel seed: 10315341766915868340
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 13.37 ppm · Last QAM EVM: 11.53% · Completion RX sample: 12294528
+Loopback audio: TX 12280800 samples · RX 12295200 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 8 · Speakers / microphone · None 0Hz 0ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 9 · Speakers / microphone · None 0Hz 0ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 10 · Speakers / microphone · Acoustic worst 0.5Hz 35ms · Manual
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 914.9 bit/s · Manual waveform · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.92 s · Intervals: 74 · Waveform epoch: 11276034460662716014 · Channel seed: 1351550255681933807 · Received SNR: 28.1 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 65.42 ppm · Last QAM EVM: 471.27% · Completion RX sample: 5366493
+Loopback audio: TX 5352000 samples · RX 5367600 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 11 · Speakers / microphone · Acoustic worst 0.5Hz 35ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 914.9 bit/s · Shannon–Hartley 145.39 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.90 s · Intervals: 74 · Waveform epoch: 12445072432982677143 · Channel seed: 747406281845702312 · Received SNR: 26.4 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 77.34 ppm · Last QAM EVM: 1110.29% · Completion RX sample: 5365524
+Loopback audio: TX 5352000 samples · RX 5366400 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 12 · Speakers / microphone · Acoustic worst 0.5Hz 35ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 914.9 bit/s · Shannon–Hartley 73.62 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.90 s · Intervals: 74 · Waveform epoch: 12298879303949989241 · Channel seed: 15284187931107921983 · Received SNR: 25.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 14.50 ppm · Last QAM EVM: 882.95% · Completion RX sample: 5365203
+Loopback audio: TX 5352000 samples · RX 5366400 samples at 48000 Hz · Peak RX backlog: 3600/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 13 · Speakers / microphone · Acoustic worst 0.5Hz 35ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 914.9 bit/s · Shannon–Hartley 57.65 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.90 s · Intervals: 74 · Waveform epoch: 11286366523009430885 · Channel seed: 13503904329766452194 · Received SNR: 27.0 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 18.95 ppm · Last QAM EVM: 540.94% · Completion RX sample: 5365247
+Loopback audio: TX 5352000 samples · RX 5366400 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 14 · Speakers / microphone · Acoustic worst 0.5Hz 35ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–10998 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 519.5 bit/s · Shannon–Hartley 13.06 kbit/s · BW 10494 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 8 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 70.64 s · Intervals: 18 · Waveform epoch: 10067545434973523160 · Channel seed: 15934729436746212517 · Received SNR: 31.2 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/16 · Coding cycles failed: 0/2 · RX clock estimate: -87.69 ppm · Last QAM EVM: 469.98% · Completion RX sample: 3382371
+Loopback audio: TX 3369600 samples · RX 3382800 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 15 · Speakers / microphone · Acoustic worst 0.5Hz 35ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 16 · Speakers / microphone · Acoustic worst 0.5Hz 35ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 17 · Speakers / microphone · Acoustic worst 0.5Hz 35ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 18 · Speakers / microphone · Acoustic worst 0.5Hz 35ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 19 · Speakers / microphone · Sub9 best 0.001Hz 0.005ms · Manual
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Manual waveform · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.87 s · Intervals: 74 · Waveform epoch: 10218266959407857105 · Channel seed: 7569929149561646314 · Received SNR: 15.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -68.81 ppm · Last QAM EVM: 556.03% · Completion RX sample: 5364917
+Loopback audio: TX 5349600 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 1200/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 20 · Speakers / microphone · Sub9 best 0.001Hz 0.005ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 145.39 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.90 s · Intervals: 74 · Waveform epoch: 12618610328557731388 · Channel seed: 1257571573327080115 · Received SNR: 25.1 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 15.79 ppm · Last QAM EVM: 408.67% · Completion RX sample: 5364353
+Loopback audio: TX 5352000 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 21 · Speakers / microphone · Sub9 best 0.001Hz 0.005ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 73.62 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.88 s · Intervals: 74 · Waveform epoch: 9344019533750564292 · Channel seed: 3880255892667811681 · Received SNR: 13.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -0.48 ppm · Last QAM EVM: 4053.07% · Completion RX sample: 5364259
+Loopback audio: TX 5352000 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 22 · Speakers / microphone · Sub9 best 0.001Hz 0.005ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 57.65 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.91 s · Intervals: 74 · Waveform epoch: 17947557144108836131 · Channel seed: 8721130525294409631 · Received SNR: 18.7 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -6.18 ppm · Last QAM EVM: 795.02% · Completion RX sample: 5364235
+Loopback audio: TX 5352000 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 23 · Speakers / microphone · Sub9 best 0.001Hz 0.005ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–10998 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 519.5 bit/s · Shannon–Hartley 13.06 kbit/s · BW 10494 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 8 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 70.61 s · Intervals: 18 · Waveform epoch: 11509466807766201513 · Channel seed: 11586756268728130335 · Received SNR: 23.4 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/16 · Coding cycles failed: 0/2 · RX clock estimate: 4.88 ppm · Last QAM EVM: 113.16% · Completion RX sample: 3381815
+Loopback audio: TX 3369600 samples · RX 3382800 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 24 · Speakers / microphone · Sub9 best 0.001Hz 0.005ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+Next: acoustic · Single carrier · 4-QAM · 125.00 symbols/s · 1500 Hz carrier · 48000 Hz audio · AMATEUR zeros
+Steady est. 49.1 bit/s · Shannon–Hartley 241.1 bit/s · BW 138 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 114.56 s · Intervals: 4 · Waveform epoch: 13727336533884615299 · Channel seed: 4217866623990641712 · Received SNR: 34.1 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 3.41 ppm · Last QAM EVM: 30.99% · Completion RX sample: 5491488
+Loopback audio: TX 5476800 samples · RX 5492400 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 25 · Speakers / microphone · Sub9 best 0.001Hz 0.005ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform is below the current public marker-acquisition SNR screen. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 26 · Speakers / microphone · Sub9 best 0.001Hz 0.005ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 27 · Speakers / microphone · Sub9 best 0.001Hz 0.005ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 28 · Speakers / microphone · Sub9 moderate 0.005Hz 0.05ms · Manual
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Manual waveform · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.86 s · Intervals: 74 · Waveform epoch: 11274604774517496289 · Channel seed: 7925043114912747300 · Received SNR: 29.7 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -4.36 ppm · Last QAM EVM: 472.31% · Completion RX sample: 5364238
+Loopback audio: TX 5352000 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 29 · Speakers / microphone · Sub9 moderate 0.005Hz 0.05ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 145.39 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.86 s · Intervals: 74 · Waveform epoch: 12360914182090822164 · Channel seed: 9871751555983414521 · Received SNR: 21.9 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 3.79 ppm · Last QAM EVM: 609.93% · Completion RX sample: 5364291
+Loopback audio: TX 5352000 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 30 · Speakers / microphone · Sub9 moderate 0.005Hz 0.05ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 73.62 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.86 s · Intervals: 74 · Waveform epoch: 10781213592656802472 · Channel seed: 17392352672865663436 · Received SNR: 25.0 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -59.57 ppm · Last QAM EVM: 389.95% · Completion RX sample: 5363946
+Loopback audio: TX 5349600 samples · RX 5364000 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 31 · Speakers / microphone · Sub9 moderate 0.005Hz 0.05ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 57.65 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.88 s · Intervals: 74 · Waveform epoch: 10616288026213853858 · Channel seed: 3083430589256183301 · Received SNR: 22.1 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -18.61 ppm · Last QAM EVM: 589.31% · Completion RX sample: 5364163
+Loopback audio: TX 5352000 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 32 · Speakers / microphone · Sub9 moderate 0.005Hz 0.05ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–10998 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 519.5 bit/s · Shannon–Hartley 13.06 kbit/s · BW 10494 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 8 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 70.56 s · Intervals: 18 · Waveform epoch: 10862181152742871653 · Channel seed: 8786488305797407628 · Received SNR: 22.3 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/16 · Coding cycles failed: 0/2 · RX clock estimate: -11.70 ppm · Last QAM EVM: 253.47% · Completion RX sample: 3382792
+Loopback audio: TX 3367200 samples · RX 3382800 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 33 · Speakers / microphone · Sub9 moderate 0.005Hz 0.05ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+Next: acoustic · Single carrier · 4-QAM · 125.00 symbols/s · 1500 Hz carrier · 48000 Hz audio · AMATEUR zeros
+Steady est. 49.1 bit/s · Shannon–Hartley 241.1 bit/s · BW 138 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 114.58 s · Intervals: 4 · Waveform epoch: 12943129933810991252 · Channel seed: 932811800073843142 · Received SNR: 24.1 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -1.70 ppm · Last QAM EVM: 32.99% · Completion RX sample: 5491328
+Loopback audio: TX 5476800 samples · RX 5492400 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 34 · Speakers / microphone · Sub9 moderate 0.005Hz 0.05ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform is below the current public marker-acquisition SNR screen. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 35 · Speakers / microphone · Sub9 moderate 0.005Hz 0.05ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 36 · Speakers / microphone · Sub9 moderate 0.005Hz 0.05ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 37 · Speakers / microphone · Sub9 worst 0.05Hz 5ms · Manual
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Manual waveform · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.86 s · Intervals: 74 · Waveform epoch: 15341317919912219855 · Channel seed: 14936127471924869361 · Received SNR: 23.7 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -48.34 ppm · Last QAM EVM: 1225.81% · Completion RX sample: 5365168
+Loopback audio: TX 5349600 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 38 · Speakers / microphone · Sub9 worst 0.05Hz 5ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 145.39 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.91 s · Intervals: 74 · Waveform epoch: 12247506760118039249 · Channel seed: 11787448348899880820 · Received SNR: 25.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -8.03 ppm · Last QAM EVM: 573.89% · Completion RX sample: 5364339
+Loopback audio: TX 5352000 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 39 · Speakers / microphone · Sub9 worst 0.05Hz 5ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 73.62 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.95 s · Intervals: 74 · Waveform epoch: 13711146076456449172 · Channel seed: 4999051303988368386 · Received SNR: 21.7 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -9.58 ppm · Last QAM EVM: 444.36% · Completion RX sample: 5364356
+Loopback audio: TX 5352000 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 40 · Speakers / microphone · Sub9 worst 0.05Hz 5ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 57.65 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.89 s · Intervals: 74 · Waveform epoch: 18125202687114338388 · Channel seed: 6396013085250499445 · Received SNR: 24.3 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 9.59 ppm · Last QAM EVM: 1631.93% · Completion RX sample: 5364553
+Loopback audio: TX 5352000 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 41 · Speakers / microphone · Sub9 worst 0.05Hz 5ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–10998 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 519.5 bit/s · Shannon–Hartley 13.06 kbit/s · BW 10494 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 8 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 70.59 s · Intervals: 18 · Waveform epoch: 9372248622513545115 · Channel seed: 4901089554303474021 · Received SNR: 24.7 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/16 · Coding cycles failed: 0/2 · RX clock estimate: -0.09 ppm · Last QAM EVM: 910.60% · Completion RX sample: 3382041
+Loopback audio: TX 3369600 samples · RX 3382800 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 42 · Speakers / microphone · Sub9 worst 0.05Hz 5ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 43 · Speakers / microphone · Sub9 worst 0.05Hz 5ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 44 · Speakers / microphone · Sub9 worst 0.05Hz 5ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 45 · Speakers / microphone · Sub9 worst 0.05Hz 5ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 46 · Speakers / microphone · HF best 0.1Hz 0.5ms · Manual
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Manual waveform · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.85 s · Intervals: 74 · Waveform epoch: 17668750588454586342 · Channel seed: 17679890926191920605 · Received SNR: 26.8 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 12.84 ppm · Last QAM EVM: 1323.34% · Completion RX sample: 5364363
+Loopback audio: TX 5352000 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 47 · Speakers / microphone · HF best 0.1Hz 0.5ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 145.39 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.92 s · Intervals: 74 · Waveform epoch: 13470012238342548153 · Channel seed: 16481079951315702442 · Received SNR: 25.0 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -0.94 ppm · Last QAM EVM: 485.71% · Completion RX sample: 5364284
+Loopback audio: TX 5349600 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 48 · Speakers / microphone · HF best 0.1Hz 0.5ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 73.62 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.90 s · Intervals: 74 · Waveform epoch: 16338448884012599870 · Channel seed: 14268330872113945133 · Received SNR: 26.5 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 11.90 ppm · Last QAM EVM: 443.13% · Completion RX sample: 5364779
+Loopback audio: TX 5349600 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 49 · Speakers / microphone · HF best 0.1Hz 0.5ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 57.65 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.86 s · Intervals: 74 · Waveform epoch: 13594785587773916776 · Channel seed: 4378229552775611343 · Received SNR: 14.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -21.91 ppm · Last QAM EVM: 17382.59% · Completion RX sample: 5364596
+Loopback audio: TX 5349600 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 50 · Speakers / microphone · HF best 0.1Hz 0.5ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–10998 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 519.5 bit/s · Shannon–Hartley 13.06 kbit/s · BW 10494 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 8 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 70.56 s · Intervals: 18 · Waveform epoch: 17558839532311073651 · Channel seed: 18404285259398133274 · Received SNR: 19.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/16 · Coding cycles failed: 0/2 · RX clock estimate: 88.37 ppm · Last QAM EVM: 221.68% · Completion RX sample: 3382522
+Loopback audio: TX 3367200 samples · RX 3382800 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 51 · Speakers / microphone · HF best 0.1Hz 0.5ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+Next: acoustic · Single carrier · 4-QAM · 125.00 symbols/s · 1500 Hz carrier · 48000 Hz audio · AMATEUR zeros
+Steady est. 49.1 bit/s · Shannon–Hartley 241.1 bit/s · BW 138 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 114.53 s · Intervals: 4 · Waveform epoch: 17006315618537995646 · Channel seed: 4056327077780950262 · Received SNR: 32.4 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 3.41 ppm · Last QAM EVM: 32.97% · Completion RX sample: 5492088
+Loopback audio: TX 5476800 samples · RX 5492400 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 52 · Speakers / microphone · HF best 0.1Hz 0.5ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform is below the current public marker-acquisition SNR screen. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 53 · Speakers / microphone · HF best 0.1Hz 0.5ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 54 · Speakers / microphone · HF best 0.1Hz 0.5ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 55 · Speakers / microphone · HF typical 0.5Hz 1ms · Manual
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Manual waveform · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.86 s · Intervals: 74 · Waveform epoch: 11750304366876961601 · Channel seed: 11304555862305274767 · Received SNR: 21.9 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -76.64 ppm · Last QAM EVM: 4733.86% · Completion RX sample: 5364332
+Loopback audio: TX 5349600 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 56 · Speakers / microphone · HF typical 0.5Hz 1ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 145.39 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.87 s · Intervals: 74 · Waveform epoch: 14058984300220274980 · Channel seed: 7755347346756196574 · Received SNR: 22.0 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 1.36 ppm · Last QAM EVM: 991.72% · Completion RX sample: 5364742
+Loopback audio: TX 5349600 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 1200/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 57 · Speakers / microphone · HF typical 0.5Hz 1ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 73.62 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.85 s · Intervals: 74 · Waveform epoch: 17385412005351612846 · Channel seed: 7930836296057449583 · Received SNR: 24.9 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 63.80 ppm · Last QAM EVM: 535.28% · Completion RX sample: 5364896
+Loopback audio: TX 5349600 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 2400/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 58 · Speakers / microphone · HF typical 0.5Hz 1ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–18000 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 1.38 kbit/s · Shannon–Hartley 57.65 kbit/s · BW 17496 Hz
+OFDM: Auto · Inner code: LDPC 3/4 · LDPC/frame: 64800 bits · Interleave: 1 LDPC block · Reed–Solomon: RS · approximately 0.3%
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 111.89 s · Intervals: 74 · Waveform epoch: 13778404333714956837 · Channel seed: 10643561303700283721 · Received SNR: 20.7 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 53.43 ppm · Last QAM EVM: 1906.51% · Completion RX sample: 5365024
+Loopback audio: TX 5349600 samples · RX 5365200 samples at 48000 Hz · Peak RX backlog: 1200/192000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 59 · Speakers / microphone · HF typical 0.5Hz 1ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · OFDM · 4-QAM · 504–10998 Hz · 85.3 ms equalizer memory · 170.7 ms blocks · 48000 Hz audio · AMATEUR zeros · 4 observations per coded label
+Steady est. 519.5 bit/s · Shannon–Hartley 13.06 kbit/s · BW 10494 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 8 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 70.57 s · Intervals: 18 · Waveform epoch: 11052867770103338754 · Channel seed: 18270099580198699584 · Received SNR: 23.8 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/16 · Coding cycles failed: 0/2 · RX clock estimate: -25.34 ppm · Last QAM EVM: 279.78% · Completion RX sample: 3382143
+Loopback audio: TX 3367200 samples · RX 3382800 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 60 · Speakers / microphone · HF typical 0.5Hz 1ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+Next: acoustic · Single carrier · 4-QAM · 125.00 symbols/s · 1500 Hz carrier · 48000 Hz audio · AMATEUR zeros
+Steady est. 49.1 bit/s · Shannon–Hartley 241.1 bit/s · BW 138 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 114.53 s · Intervals: 4 · Waveform epoch: 14286765002623733601 · Channel seed: 18301430218225600897 · Received SNR: 31.5 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -0.00 ppm · Last QAM EVM: 42.13% · Completion RX sample: 5491832
+Loopback audio: TX 5476800 samples · RX 5492400 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 61 · Speakers / microphone · HF typical 0.5Hz 1ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform is below the current public marker-acquisition SNR screen. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 62 · Speakers / microphone · HF typical 0.5Hz 1ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 63 · Speakers / microphone · HF typical 0.5Hz 1ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 64 · Speakers / microphone · HF common 1Hz 2ms · Manual
+Next: acoustic · Single carrier · 4-QAM · 125.00 symbols/s · 1500 Hz carrier · 48000 Hz audio · AMATEUR zeros
+Steady est. 49.1 bit/s · Manual waveform · BW 138 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 114.51 s · Intervals: 4 · Waveform epoch: 17108300892656233734 · Channel seed: 13905277435043278387 · Received SNR: 33.4 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -5.11 ppm · Last QAM EVM: 87.55% · Completion RX sample: 5491840
+Loopback audio: TX 5476800 samples · RX 5492400 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 65 · Speakers / microphone · HF common 1Hz 2ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · Single carrier · 4-QAM · 125.00 symbols/s · 1500 Hz carrier · 48000 Hz audio · AMATEUR zeros
+Steady est. 49.1 bit/s · Shannon–Hartley 2.10 kbit/s · BW 138 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 114.51 s · Intervals: 4 · Waveform epoch: 17809443174465682344 · Channel seed: 8299049779849525069 · Received SNR: 34.4 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -1.70 ppm · Last QAM EVM: 42.42% · Completion RX sample: 5491928
+Loopback audio: TX 5476800 samples · RX 5492400 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 66 · Speakers / microphone · HF common 1Hz 2ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · Single carrier · 4-QAM · 125.00 symbols/s · 1500 Hz carrier · 48000 Hz audio · AMATEUR zeros
+Steady est. 49.1 bit/s · Shannon–Hartley 716.2 bit/s · BW 138 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 114.52 s · Intervals: 4 · Waveform epoch: 9898319465460458439 · Channel seed: 5692884743237642022 · Received SNR: 27.5 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -1.70 ppm · Last QAM EVM: 45.45% · Completion RX sample: 5492104
+Loopback audio: TX 5476800 samples · RX 5492400 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 67 · Speakers / microphone · HF common 1Hz 2ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · Single carrier · 4-QAM · 125.00 symbols/s · 1500 Hz carrier · 48000 Hz audio · AMATEUR zeros
+Steady est. 49.1 bit/s · Shannon–Hartley 712.4 bit/s · BW 138 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 114.53 s · Intervals: 4 · Waveform epoch: 14087078537516348941 · Channel seed: 3818533616003460644 · Received SNR: 26.8 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 0.00 ppm · Last QAM EVM: 59.89% · Completion RX sample: 5492040
+Loopback audio: TX 5476800 samples · RX 5492400 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 68 · Speakers / microphone · HF common 1Hz 2ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · Single carrier · 4-QAM · 125.00 symbols/s · 1500 Hz carrier · 48000 Hz audio · AMATEUR zeros
+Steady est. 49.1 bit/s · Shannon–Hartley 502.4 bit/s · BW 138 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · Reed–Solomon: RS · 4 parity bytes
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 114.56 s · Intervals: 4 · Waveform epoch: 9837126073130486563 · Channel seed: 9307273348961305786 · Received SNR: 30.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -1.70 ppm · Last QAM EVM: 49.33% · Completion RX sample: 5491704
+Loopback audio: TX 5476800 samples · RX 5492400 samples at 48000 Hz · Peak RX backlog: 1200/384000 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 69 · Speakers / microphone · HF common 1Hz 2ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform is below the current public marker-acquisition SNR screen. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 70 · Speakers / microphone · HF common 1Hz 2ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform is below the current public marker-acquisition SNR screen. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 71 · Speakers / microphone · HF common 1Hz 2ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 72 · Speakers / microphone · HF common 1Hz 2ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers. Single-carrier fallbacks_ Tracked 4-QAM_ Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound. FSK_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 73 · Speakers / microphone · HF moderate 10Hz 6ms · Manual
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Manual waveform · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.43 s · Intervals: 4 · Waveform epoch: 13657049572064919067 · Channel seed: 12625374971586339720 · Received SNR: 26.8 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 22.52 ppm · Completion RX sample: 4336128
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 74 · Speakers / microphone · HF moderate 10Hz 6ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 97.10 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.44 s · Intervals: 4 · Waveform epoch: 15307535946620765715 · Channel seed: 7873470879021317380 · Received SNR: 27.7 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 112.41 ppm · Completion RX sample: 4336003
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 75 · Speakers / microphone · HF moderate 10Hz 6ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 47.35 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.42 s · Intervals: 4 · Waveform epoch: 14867817892823643496 · Channel seed: 5997864171272741575 · Received SNR: 25.0 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 25.16 ppm · Completion RX sample: 4336080
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 76 · Speakers / microphone · HF moderate 10Hz 6ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 39.07 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.44 s · Intervals: 4 · Waveform epoch: 17744479732357433720 · Channel seed: 9881544624865213055 · Received SNR: 27.2 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -65.16 ppm · Completion RX sample: 4336425
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 77 · Speakers / microphone · HF moderate 10Hz 6ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros · 8 observations per coded label
+Steady est. 9.06 bit/s · Shannon–Hartley 13.09 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 1 LDPC block · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 142.94 s · Intervals: 2 · Waveform epoch: 15445420253362957479 · Channel seed: 6118585399721894907 · Received SNR: 27.3 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 0.00 ppm · Completion RX sample: 6855984
+Loopback audio: TX 6842400 samples · RX 6856800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 78 · Speakers / microphone · HF moderate 10Hz 6ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 79 · Speakers / microphone · HF moderate 10Hz 6ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 80 · Speakers / microphone · HF moderate 10Hz 6ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 81 · Speakers / microphone · HF moderate 10Hz 6ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 82 · Speakers / microphone · HF worst 30Hz 7ms · Manual
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Manual waveform · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.44 s · Intervals: 4 · Waveform epoch: 15026202495910942702 · Channel seed: 7650178123932321808 · Received SNR: 29.0 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -25.13 ppm · Completion RX sample: 4336284
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 83 · Speakers / microphone · HF worst 30Hz 7ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 97.10 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.44 s · Intervals: 4 · Waveform epoch: 16626950266793731630 · Channel seed: 9631077727658411241 · Received SNR: 29.9 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -89.20 ppm · Completion RX sample: 4336710
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 84 · Speakers / microphone · HF worst 30Hz 7ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 47.35 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.43 s · Intervals: 4 · Waveform epoch: 14186356119638557158 · Channel seed: 12663760692275630087 · Received SNR: 30.5 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -50.36 ppm · Completion RX sample: 4336440
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 85 · Speakers / microphone · HF worst 30Hz 7ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 39.07 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.48 s · Intervals: 4 · Waveform epoch: 15427799665593301102 · Channel seed: 11519761162213907177 · Received SNR: 28.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 50.37 ppm · Completion RX sample: 4336080
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 86 · Speakers / microphone · HF worst 30Hz 7ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros · 8 observations per coded label
+Steady est. 9.06 bit/s · Shannon–Hartley 13.09 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 1 LDPC block · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 142.92 s · Intervals: 2 · Waveform epoch: 9594135404931171251 · Channel seed: 1200912735253445948 · Received SNR: 29.9 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 0.00 ppm · Completion RX sample: 6856248
+Loopback audio: TX 6842400 samples · RX 6856800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 87 · Speakers / microphone · HF worst 30Hz 7ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 88 · Speakers / microphone · HF worst 30Hz 7ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 89 · Speakers / microphone · HF worst 30Hz 7ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 90 · Speakers / microphone · HF worst 30Hz 7ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 91 · Speakers / microphone · Aurora best 10Hz 3ms · Manual
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Manual waveform · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.43 s · Intervals: 4 · Waveform epoch: 17277087730080427205 · Channel seed: 13429445375198970366 · Received SNR: 31.3 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 73.56 ppm · Completion RX sample: 4335983
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 92 · Speakers / microphone · Aurora best 10Hz 3ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 97.10 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.43 s · Intervals: 4 · Waveform epoch: 11438243735922216805 · Channel seed: 17382610878837896204 · Received SNR: 29.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 33.21 ppm · Completion RX sample: 4336012
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 93 · Speakers / microphone · Aurora best 10Hz 3ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 47.35 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.44 s · Intervals: 4 · Waveform epoch: 11422743841586455600 · Channel seed: 17958160156794765973 · Received SNR: 27.4 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -14.80 ppm · Completion RX sample: 4336121
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 94 · Speakers / microphone · Aurora best 10Hz 3ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 39.07 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.43 s · Intervals: 4 · Waveform epoch: 10544290092580653742 · Channel seed: 3569968263042062086 · Received SNR: 23.5 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -44.39 ppm · Completion RX sample: 4336338
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 95 · Speakers / microphone · Aurora best 10Hz 3ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 2.08 bit/s · Shannon–Hartley 459.3 bit/s · BW 125 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 1 LDPC block · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 522.35 s · Intervals: 2 · Waveform epoch: 12545241300651120393 · Channel seed: 15014549791993995747 · Received SNR: 23.0 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 69.99 ppm · Completion RX sample: 25068948
+Loopback audio: TX 25053626 samples · RX 25069200 samples at 48000 Hz · Peak RX backlog: 8400/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 96 · Speakers / microphone · Aurora best 10Hz 3ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 97 · Speakers / microphone · Aurora best 10Hz 3ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 98 · Speakers / microphone · Aurora best 10Hz 3ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 99 · Speakers / microphone · Aurora best 10Hz 3ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 100 · Speakers / microphone · Aurora worst 55Hz 11ms · Manual
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Manual waveform · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.43 s · Intervals: 4 · Waveform epoch: 16329226580131604537 · Channel seed: 2593489268685814201 · Received SNR: 27.8 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 50.37 ppm · Completion RX sample: 4336248
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 101 · Speakers / microphone · Aurora worst 55Hz 11ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 97.10 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.43 s · Intervals: 4 · Waveform epoch: 14016415042310115799 · Channel seed: 5450870819057534243 · Received SNR: 26.7 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 22.52 ppm · Completion RX sample: 4336416
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 102 · Speakers / microphone · Aurora worst 55Hz 11ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 47.35 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.44 s · Intervals: 4 · Waveform epoch: 10063653820519433278 · Channel seed: 5505187709326997183 · Received SNR: 28.2 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 25.13 ppm · Completion RX sample: 4336428
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 103 · Speakers / microphone · Aurora worst 55Hz 11ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 39.07 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.42 s · Intervals: 4 · Waveform epoch: 16821942172432094868 · Channel seed: 11741815553435679365 · Received SNR: 28.5 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 37.31 ppm · Completion RX sample: 4336303
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 104 · Speakers / microphone · Aurora worst 55Hz 11ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros · 8 observations per coded label
+Steady est. 9.06 bit/s · Shannon–Hartley 13.09 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 1 LDPC block · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 142.93 s · Intervals: 2 · Waveform epoch: 17378872043010415296 · Channel seed: 3837390948266012021 · Received SNR: 27.5 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: 0.00 ppm · Completion RX sample: 6856104
+Loopback audio: TX 6842400 samples · RX 6856800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 105 · Speakers / microphone · Aurora worst 55Hz 11ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 106 · Speakers / microphone · Aurora worst 55Hz 11ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 107 · Speakers / microphone · Aurora worst 55Hz 11ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 108 · Speakers / microphone · Aurora worst 55Hz 11ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 109 · Speakers / microphone · EME focused 6Hz 0.5ms · Manual
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Manual waveform · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.42 s · Intervals: 4 · Waveform epoch: 15185993142233009260 · Channel seed: 3498040066812085924 · Received SNR: 31.1 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -12.39 ppm · Completion RX sample: 4336044
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 110 · Speakers / microphone · EME focused 6Hz 0.5ms · Auto: Tested 25dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 97.10 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.42 s · Intervals: 4 · Waveform epoch: 15339695080005107208 · Channel seed: 15022134040529432208 · Received SNR: 28.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: 0.10 ppm · Completion RX sample: 4336239
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 111 · Speakers / microphone · EME focused 6Hz 0.5ms · Auto: Baseline Generous 25dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 47.35 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.43 s · Intervals: 4 · Waveform epoch: 16696549787779399983 · Channel seed: 8664357051064979046 · Received SNR: 27.6 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -12.68 ppm · Completion RX sample: 4336086
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 112 · Speakers / microphone · EME focused 6Hz 0.5ms · Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 32 parallel groups · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 73.7 bit/s · Shannon–Hartley 39.07 kbit/s · BW 10781 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 4 LDPC blocks · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 90.43 s · Intervals: 4 · Waveform epoch: 18430629102856095315 · Channel seed: 11688955430063305960 · Received SNR: 18.0 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/4 · Coding cycles failed: 0/1 · RX clock estimate: -52.11 ppm · Completion RX sample: 4336306
+Loopback audio: TX 4320000 samples · RX 4336800 samples at 48000 Hz · Peak RX backlog: 1200/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 113 · Speakers / microphone · EME focused 6Hz 0.5ms · Auto: Generous -20%bw 10dB SNR 17.5kHz bw
+Next: acoustic · 2-FSK · 125.00 Hz tone spacing · 15.6250 symbols/s · 48000 Hz audio · AMATEUR zeros
+Steady est. 2.08 bit/s · Shannon–Hartley 459.3 bit/s · BW 125 Hz
+OFDM: Auto · Inner code: LDPC 1/2 · fixed for FSK · LDPC/frame: 1944 bits · Interleave: 1 LDPC block · fixed for FSK · Reed–Solomon: RS · fixed FSK source-bootstrap
+Line coding: Arbitrary · Differential: Enabled · Keystream: Pure Ciphertext Keystream · Timing: Sync words · Frame marker: Short · Preamble: Symbols · Terminator: Symbols
+Baseband: Free-running crystal · Shift oscillator: Free-running crystal · Selective AM: None · Search margin: 1 · Shift: 0 Hz
+Source: Text · Security: AMATEUR zeros · Device: System default · Routing: Left mono · Volume: 100% · Exclusive: no
+COMPLETE · Loopback test passed __ exact selected text received _3 bytes_
+Elapsed: 473.66 s · Intervals: 2 · Waveform epoch: 14497091445783421636 · Channel seed: 5117756041703520067 · Received SNR: 26.7 dB over 17500 Hz
+Receiver: acquired · Physical completion: yes · LDPC failed: 0/2 · Coding cycles failed: 0/2 · RX clock estimate: -30.52 ppm · Completion RX sample: 22731645
+Loopback audio: TX 22716000 samples · RX 22732800 samples at 48000 Hz · Peak RX backlog: 8400/318336 samples
+Signals: LOOPBACK TEST · checksum verified, unauthenticated · 3 bytes · fox
+
+Case 114 · Speakers / microphone · EME focused 6Hz 0.5ms · Auto: Generous -40%bw 0dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 115 · Speakers / microphone · EME focused 6Hz 0.5ms · Auto: Generous -40%bw -10dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 116 · Speakers / microphone · EME focused 6Hz 0.5ms · Auto: Generous -40%bw -20dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+
+Case 117 · Speakers / microphone · EME focused 6Hz 0.5ms · Auto: Generous -40%bw -30dB SNR 17.5kHz bw
+SKIPPED · No supported Fast Generous waveform fits the Tested reference_ Fast coding rate leaves no reserve for the erased carriers
+Suite finished · 71 attempted · 71 succeeded · 0 failed · 46 skipped
