@@ -824,6 +824,38 @@ result separates successful screening from sustained-transfer qualification.
 [Larger single-carrier comparison receipts](../local-evidence/fast-cable-62/higher-orbits/) ·
 [262,144-QAM 2 MiB GUI receipt](../local-evidence/fast-cable-62/wire-262144-final-2m.log).
 
+### Live output-volume comparison
+
+On December 5, 2026, the Realtek ALC257 headphone-to-microphone cable was
+tested at 95%, 90%, 90%, and 95% output with the microphone fixed at 15%
+and hardware capture gain at +10.5 dB. The PipeWire mixer reported −1.34 dB
+at 95% and −2.75 dB at 90%. The original 90% output was restored.
+
+The native tests used source `05cbcb19`, 48 kHz S16 audio, Left mono, and
+the Tested 65,536-QAM waveform at amplitude 0.126. Each run sent the same
+512 raw payload intervals with a fresh live epoch and nonce. The cable
+probe used live epoch and nonce initialization from the current channel
+probe to resolve its legacy fixed-nonce setup failure. All runs recovered
+1,048,576 raw bits exactly and observed physical completion, with no
+clipping or reported audio errors.
+
+| Output | SNR in 300–18,300 Hz | Known signal to error | RMS EVM |
+| --- | ---: | ---: | ---: |
+| 95% | 63.65 dB | 59.95 dB | 0.101% |
+| 90% | 62.05 dB | 58.58 dB | 0.118% |
+
+SNR fell 1.60 dB using 50 ms Hann spectra from 0.5–0.9 seconds of idle
+capture and 22–24 seconds of payload. The signal-to-error ratio fell
+1.36 dB using the full payload's I/Q against the transmitted constellation
+points reconstructed from the known bits, epoch, and verified nonce. The
+calculations pool powers from two runs per setting. SNR ranged from 63.63
+to 63.66 dB at 95% and from 62.02 to 62.08 dB at 90%. The signal-to-error
+ratios ranged from 59.91 to 59.99 dB and from 58.52 to 58.64 dB, respectively.
+A separate 997 Hz desktop float test measured 80.08 dB and 78.68 dB SNR
+across 20–20,000 Hz, a 1.40 dB drop. The native comparisons measure this
+connected route and short raw waveform. The 51 dB Generous design budget
+below remains a separate preset parameter based on its earlier OFDM trial.
+
 ### Cable-specific noise, residual and bandwidth allowances
 
 The revised Expected choices preserve the 18 kHz reference and apply 4 dB

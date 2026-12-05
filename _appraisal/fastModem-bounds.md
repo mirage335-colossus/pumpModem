@@ -131,7 +131,7 @@ Auto: Generous -01%bw -30dB SNR 17.5kHz bw
 Baked in Generous margin (included in baseline, before any additional -##%bw):
 
 - 3dB + 1dB SNR marigin
-- Additional 1dB Signal-to-Error-Ratio margin
+- 50dB and 1dB additional (ie. 51dB) Signal-to-Error-Ratio margin
 - 1% Frequency Response Loss margin
 
 
@@ -152,7 +152,7 @@ Auto: Generous -05%bw -30dB SNR 2.4kHz bw
 Baked in Generous margin (included in baseline, before any additional -##%bw):
 
 - 3dB + 1dB SNR marigin
-- Additional 1dB Signal-to-Error-Ratio margin
+- 50dB and 1dB additional (ie. 51dB) Signal-to-Error-Ratio margin
 - 5% Frequency Response Loss margin
 
 
@@ -175,7 +175,7 @@ Auto: Generous -01%bw -30dB SNR 2.4kHz bw
 Baked in Generous margin (included in baseline, before any additional -##%bw):
 
 - 3dB + 1dB SNR marigin
-- Additional 1dB Signal-to-Error-Ratio margin
+- 50dB and 1dB additional (ie. 51dB) Signal-to-Error-Ratio margin
 - 0.1% Frequency Response Loss margin
 
 
