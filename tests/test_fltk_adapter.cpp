@@ -4,6 +4,7 @@
 #include "overlay_fixture.hpp"
 #include "fixture_keyfile.hpp"
 #include "fast/screen.hpp"
+#include "datapump/fast/amateur_key.hpp"
 #include "datapump/fast/session.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/simulation.hpp"
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <iomanip>
 #include <numbers>
+#include <random>
 #include <sstream>
 #include <FL/Fl_Image_Surface.H>
 #include <FL/Fl_Tooltip.H>
@@ -773,7 +775,7 @@ void fast_mode_visibility() {
         require(symbol_rate->visible_r()&&!text->visible_r(),"Fast modem page did not separate details from message controls");
         struct SnrDefault { const char* channel; const char* id; const char* bandwidth; bool acoustic; };
         for(const auto& [channel, id, bandwidth, acoustic]:{
-                SnrDefault{"wire","36","18.0",false},
+                SnrDefault{"wire","62","18.0",false},
                 SnrDefault{"acoustic","25","17.5",true},
                 SnrDefault{"ssb","20","2.4",false},
                 SnrDefault{"fm","20","2.4",false},
@@ -795,16 +797,22 @@ void fast_mode_visibility() {
             const auto verify_snr=[&] {
                 const auto& state=app.application.field(ui::Field::fast_expected_snr);
                 const std::string suffix=std::string("dB SNR ")+bandwidth+"kHz bw";
-                const std::array<std::string_view,9> ids{"manual",id,"generous-baseline","generous:20",
-                    "generous:10","generous:0","generous:-10","generous:-20","generous:-30"};
-                const std::array<std::string,9> labels{"Manual",std::string("Auto: Tested ")+id+suffix,
-                    std::string("Auto: Baseline Generous ")+id+suffix,
-                    std::string(acoustic?"Auto: Generous -00%bw ":"Auto: Generous ")+"20"+suffix,
-                    std::string(acoustic?"Auto: Generous -20%bw ":"Auto: Generous ")+"10"+suffix,
-                    std::string(acoustic?"Auto: Generous -40%bw ":"Auto: Generous ")+"0"+suffix,
-                    std::string(acoustic?"Auto: Generous -40%bw ":"Auto: Generous ")+"-10"+suffix,
-                    std::string(acoustic?"Auto: Generous -40%bw ":"Auto: Generous ")+"-20"+suffix,
-                    std::string(acoustic?"Auto: Generous -40%bw ":"Auto: Generous ")+"-30"+suffix};
+                const bool wire=std::string_view(channel)=="wire";
+                std::vector<std::string> ids{"manual",id,"generous-baseline"};
+                std::vector<std::string> labels{"Manual",std::string("Auto: Tested ")+id+suffix,
+                    std::string("Auto: Baseline Generous ")+id+suffix};
+                const auto generous=[&](std::string_view snr,std::string_view loss) {
+                    ids.push_back("generous:"+std::string(snr));
+                    labels.push_back("Auto: Generous "+std::string(loss)+std::string(snr)+suffix);
+                };
+                if(wire) {
+                    generous("50","-00%bw ");
+                    generous("40","-00%bw ");
+                }
+                generous("20",wire||acoustic?"-00%bw ":"");
+                generous("10",wire?"-00%bw ":acoustic?"-20%bw ":"");
+                for(const auto snr:{"0","-10","-20","-30"})
+                    generous(snr,wire?"-01%bw ":acoustic?"-40%bw ":"");
                 require(state.options.size()==ids.size()&&expected_snr->size()==static_cast<int>(ids.size()+1),
                     "FLTK Expected did not show all channel choices");
                 for(std::size_t index=0;index<ids.size();++index) {
@@ -924,12 +932,15 @@ void fast_mode_visibility() {
         const auto gpsdo=std::find_if(oscillator_options.begin(),oscillator_options.end(),[](const auto& option){return option.id=="gpsdo-ocxo";});
         require(shift_oscillator&&gpsdo!=oscillator_options.end(),"Native testing page omitted its GPSDO oscillator preset");
         shift_oscillator->picked(shift_oscillator->menu()+std::distance(oscillator_options.begin(),gpsdo));refresh();
+        const auto crystal=std::ranges::find(oscillator_options,std::string_view("crystal"),&ui::Option::id);
+        require(crystal!=oscillator_options.end(),"Native testing page omitted its crystal oscillator preset");
+        shift_oscillator->picked(shift_oscillator->menu()+std::distance(oscillator_options.begin(),crystal));refresh();
         const auto before_shift=app.application.field(ui::Field::fast_detail).text;
         shift->value("5800000000");shift->do_callback();refresh();
         require(app.application.field(ui::Field::fast_sim_shift_hz).text=="5800000000"&&
-            app.application.field(ui::Field::fast_expected_snr).selected=="36"&&
+            app.application.field(ui::Field::fast_expected_snr).selected=="62"&&
             !app.application.enabled(ui::Command::fast_transmit),
-            "Native Shift frequency callback did not keep unsupported cable settings blocked at 36 dB");
+            "Native Shift frequency callback did not keep unsupported cable settings blocked at 62 dB");
         shift->value("0");shift->do_callback();refresh();
         require(app.application.field(ui::Field::fast_detail).text==before_shift&&
             app.application.enabled(ui::Command::fast_transmit),
@@ -2281,18 +2292,21 @@ void run_acoustic_live_suite(NativeApp& app,NativeWindow& window,unsigned timeou
 void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_view gain="30",
                         std::string_view requested_expected={},bool inspect_expected=false,
                         std::string_view requested_spread={},unsigned timeout_seconds=0,bool suite=false,
-                        bool suite_first_only=false) {
+                        bool suite_first_only=false,std::size_t wire_file_size=0) {
     using F=ui::Field;using C=ui::Command;
     auto& report=suite?std::cerr:std::cout;
     const bool acoustic_worst=scenario=="acoustic-short-worst";
     const bool aurora_worst=scenario=="acoustic-short-aurora-worst";
     const bool worst_spread=acoustic_worst||aurora_worst;
     const bool matrix_case=!requested_spread.empty();
+    const bool wire_scenario=scenario=="wire-clean";
+    const bool wire_expected=wire_scenario&&!requested_expected.empty();
     const bool bulk_tape_time=scenario=="acoustic-bulk-tape-time";
     const bool bulk_scenario=scenario=="acoustic-bulk-auto"||bulk_tape_time;
     const bool auto_acoustic_scenario=scenario=="acoustic-short-auto"||bulk_scenario||worst_spread||matrix_case;
-    require(requested_expected.empty()||worst_spread||matrix_case,
-        "An Expected matrix case requires an automatic acoustic scenario");
+    require(requested_expected.empty()||worst_spread||matrix_case||wire_scenario,
+        "An Expected choice requires an automatic channel scenario");
+    require(!wire_file_size||wire_expected,"A generated wire attachment requires an explicit Expected choice");
     const auto temporary=std::filesystem::temp_directory_path()/
         ("datapump-fast-browser-"+std::to_string(Clock::now().time_since_epoch().count()));
     std::filesystem::create_directory(temporary);
@@ -2302,7 +2316,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     require(window,"Physical Fast check has no native window");
     auto& application=app.application;
     application.enable_service_completions(true);
-    if(inspect_expected||suite)application.select(F::fast_mode,"fast");
+    if(inspect_expected||suite||wire_expected)application.select(F::fast_mode,"fast");
     const auto wait=[&](auto predicate,std::chrono::seconds timeout,const char* failure) {
         const auto deadline=Clock::now()+timeout;
         while(!predicate()) {
@@ -2324,7 +2338,6 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         require(application.bitmap(waterfall).revision>=revision+3,"Live capture did not advance the waterfall");
         report<<"monitor "<<stage<<" revisions="<<application.bitmap(waterfall).revision-revision<<'\n';
     };
-    const bool wire_scenario=scenario=="wire-clean";
     const auto channel=wire_scenario?fast::Channel::wire:
         bulk_scenario?fast::Channel::acoustic:fast::Channel::acoustic_short;
     const auto scenario_gain=auto_acoustic_scenario?std::string_view("100"):gain;
@@ -2348,6 +2361,11 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     application.edit(F::fast_sim_shift_hz,"0");
     application.select(F::fast_sim_spread,std::string(expected_spread));
     application.select(F::fast_sim_selective,"off");
+    if(wire_expected) {
+        application.toggle(F::developer_mode,true);
+        application.select(F::fast_expected_snr,std::string(requested_expected));
+        report<<"wire_auto_profile="<<application.field(F::fast_detail).text<<'\n';
+    }
     if(auto_acoustic_scenario) {
         application.toggle(F::developer_mode,true);
         application.select(F::fast_source,"text");
@@ -2429,6 +2447,28 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         run_acoustic_live_suite(app,*window,timeout_seconds,suite_first_only);
         return;
     }
+    std::string attachment_bytes("f\0x",3);
+    if(wire_file_size) {
+        std::mt19937 engine(1309);
+        attachment_bytes.resize(wire_file_size);
+        std::ranges::generate(attachment_bytes,[&]{return static_cast<char>(engine()&0xff);});
+        const auto source=temporary/"cable-fixture.bin";
+        std::ofstream output(source,std::ios::binary);
+        output.write(attachment_bytes.data(),static_cast<std::streamsize>(attachment_bytes.size()));
+        output.close();
+        require(static_cast<bool>(output),"Cable fixture could not write its generated attachment");
+        application.select(F::fast_source,"file");
+        application.edit(F::fast_file,source.string());
+        const auto key=temporary/"cable-test.signer";
+        fast::AmateurKey::generate().save_signing(key);
+        application.select(F::fast_encryption,"amateur_auth");
+        application.activate(C::fast_open_key);
+        const auto requests=application.take_services();
+        require(requests.size()==1,"Cable fixture could not open its signing key");
+        application.complete_service({requests.front().id,false,key.string(),{}});
+        wait([&]{return application.enabled(C::fast_transmit);},std::chrono::seconds(15),
+            "Cable test signing key did not load");
+    }
     const auto run=[&](bool attachment,std::size_t expected_records) {
         application.select_page(ui::Page::console);
         wait([&]{return application.enabled(C::fast_transmit);},std::chrono::seconds(8),"Loopback action stayed disabled");
@@ -2453,7 +2493,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
             output<<prefix<<"_fast_snr="<<(active_snr.empty()?"unavailable":active_snr)<<'\n'
                   <<prefix<<"_fast_correction="<<active_correction<<'\n'
                   <<prefix<<"_fast_tracking="<<active_tracking<<'\n';
-            if(matrix_case)
+            if(matrix_case||wire_expected)
                 output<<prefix<<"_fast_lock_observed="<<saw_lock<<'\n'
                       <<prefix<<"_fast_capture_clipping_observed="<<saw_clipping<<'\n'
                       <<prefix<<"_fast_progress="<<active_progress<<'\n';
@@ -2471,7 +2511,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                     active_correction=application.field(F::fast_correction).text;
                     const auto& tracking=application.field(F::fast_tracking).text;
                     if(!tracking.empty())active_tracking=tracking;
-                    if(matrix_case) {
+                    if(matrix_case||wire_expected) {
                         saw_lock|=tracking.starts_with("RX EVM")||tracking.find("Modem synchronized")!=std::string::npos;
                         saw_clipping|=tracking.find("CLIPPING")!=std::string::npos;
                         active_progress=application.field(F::fast_progress).text;
@@ -2499,9 +2539,12 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         },std::chrono::seconds(timeout_seconds?timeout_seconds:aurora_worst&&expected_snr.starts_with("generous")?600:
             worst_spread?180:auto_acoustic_scenario?40:115),
             "Physical loopback did not deliver a Signals row");
+        const auto elapsed=std::chrono::duration<double>(Clock::now()-began).count();
         const auto row=application.field(F::fast_history).records.back();
         application.select_page(ui::Page::console);Fl::wait(.15);
-        require(row.cells.front().text.find("3 bytes")!=std::string::npos,"Signals row lost received byte count");
+        const auto expected_bytes=attachment?attachment_bytes.size():std::size_t{3};
+        require(row.cells.front().text.find(std::to_string(expected_bytes)+" bytes")!=std::string::npos,
+            "Signals row lost received byte count");
         require(application.field(F::fast_text).text=="fox","Loopback changed the Console text draft");
         require(changes>20,"Native waterfall failed to progress during loopback");
         if(!attachment) {
@@ -2525,11 +2568,15 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                 return false;
             },std::chrono::seconds(8),"Attachment save did not finish");
             std::ifstream input(saved,std::ios::binary);const std::string bytes{std::istreambuf_iterator<char>(input),{}};
-            require(bytes==std::string("f\0x",3),"Saved attachment differs from received binary bytes");
+            require(bytes==attachment_bytes,"Saved attachment differs from original binary bytes");
+            if(wire_file_size)
+                require(row.cells.front().text.find("LOOPBACK TEST · authenticated")!=std::string::npos,
+                    "Cable attachment loopback did not verify authentication");
         }
-        std::cout<<"received "<<row.cells.front().text<<" elapsed="<<std::chrono::duration<double>(Clock::now()-began).count()
+        std::cout<<"received "<<row.cells.front().text<<" elapsed="<<elapsed
                  <<" waterfall_changes="<<changes<<'\n';
-        if(!wire_scenario) {
+        if(wire_file_size)std::cout<<"attachment_goodput_bps="<<8.*attachment_bytes.size()/elapsed<<'\n';
+        if(!wire_scenario||wire_expected) {
             diagnostics(std::cout,"active");
             std::cout<<"fast_sim_status_after="<<application.field(F::fast_sim_status).text<<'\n';
         }
@@ -2541,7 +2588,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         wait([&]{auto* label=find_label(*window,row.cells.front().text);return label&&label->visible_r();},
             std::chrono::seconds(3),"Verified Signals row was not rendered in the native browser");
     };
-    if(wire_scenario) {
+    if(wire_scenario&&!wire_expected) {
         application.select_page(ui::Page::console);
         wait([&]{return application.enabled(C::fast_transmit);},std::chrono::seconds(8),
             "Cancelled-restart check could not start from the Console");
@@ -2577,7 +2624,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         std::cout<<"cancelled wire-clean loopback; restarting capture\n";
         monitor("after-cancel");
     }
-    run(false,1);
+    run(wire_file_size!=0,1);
     if(auto_acoustic_scenario) {
         if(!worst_spread&&!matrix_case) {
             const auto first_id=application.field(F::fast_history).records.front().id;
@@ -2817,6 +2864,24 @@ int main(int argc,char** argv) {
             require(timeout>0,"Acoustic matrix wall limit must be positive");
             theme::apply_palette();
             fast_live_loopback(scenario,"100",argv[3],false,argv[2],static_cast<unsigned>(timeout));
+            return 0;
+        }
+        if((argc==5||argc==6)&&command=="--fast-wire-live") {
+            const auto timeout=std::stoul(argv[4]);
+            const auto file_size=argc==6?std::stoull(argv[5]):0;
+            require(timeout>0&&timeout<=1500,"Cable loopback wall limit must be within 1–1500 seconds");
+            require(file_size<=8*1024*1024,"Cable test attachment exceeds 8 MiB");
+            theme::apply_palette();
+            fast_live_loopback("wire-clean",argv[3],argv[2],false,{},static_cast<unsigned>(timeout),
+                false,false,static_cast<std::size_t>(file_size));
+            return 0;
+        }
+        if((argc==2||argc==3)&&command=="--fast-wire-live-suite") {
+            const auto timeout=argc==3?std::stoul(argv[2]):1200;
+            require(timeout>0&&timeout<=1500,"Cable suite wall limit must be within 1–1500 seconds");
+            const auto tested=std::to_string(static_cast<int>(fast::default_expected_snr(fast::Channel::wire)));
+            theme::apply_palette();
+            fast_live_loopback("wire-clean","100",tested,false,{},static_cast<unsigned>(timeout),true);
             return 0;
         }
         if((argc==2||argc==3)&&command=="--fast-bulk-tape-time-loopback") {

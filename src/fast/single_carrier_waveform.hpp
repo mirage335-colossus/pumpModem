@@ -2,6 +2,8 @@
 
 #include "datapump/fast/profile.hpp"
 #include "sync_keystream.hpp"
+#include <algorithm>
+#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <optional>
@@ -10,11 +12,33 @@
 namespace datapump::fast::detail {
 
 inline constexpr double slow_compact_qam_baud=31.25;
+inline constexpr std::size_t slowest_wire_qam_training_symbols=448;
+inline constexpr std::size_t qam_activity_minimum_symbols=32;
+inline constexpr std::size_t qam_eye_observation_windows=16;
+
+inline bool uses_slowest_wire_qam(const Profile& p) noexcept {
+    return p.symbol_rate==slowest_wire_qam_baud&&uses_compact_wire_qam(p);
+}
+
+inline bool uses_wire_qam_eye(const Profile& p) noexcept {
+    if(uses_compact_wire_qam(p))return p.symbol_rate==125.||uses_slowest_wire_qam(p);
+    return p.channel==Channel::wire&&p.modulation==ModulationFamily::qam&&p.capacity_mode&&
+        !p.acoustic_ofdm&&p.constellation>=16;
+}
+
+inline std::size_t qam_activity_window_symbols(const Profile& p) noexcept {
+    // At least one 32-symbol subwindow, quantized to whole subwindows.
+    const auto blocks=static_cast<std::size_t>(std::ceil(p.symbol_rate*.125/qam_activity_minimum_symbols));
+    const auto symbols=std::max(std::size_t{1},blocks)*qam_activity_minimum_symbols;
+    // With eight windows between the two centers, 128 symbols keeps a
+    // relative 200 ppm clock error below a quarter-symbol phase shift.
+    return uses_wire_qam_eye(p)&&p.constellation>4?std::min(symbols,std::size_t{128}):symbols;
+}
 
 // The long symbols in this stationary receiver geometry trade airtime
 // for energy per symbol while keeping the fitting window bounded.
 inline bool supports_slow_compact_qam(const Profile& p) noexcept {
-    return uses_short_acoustic_waveform(p) && source_bootstrap_framing(p) &&
+    return (uses_short_acoustic_waveform(p)||uses_compact_wire_qam(p)) && source_bootstrap_framing(p) &&
         p.modulation==ModulationFamily::qam && p.constellation==4 && p.sample_rate==48000 &&
         p.carrier_hz==1800. && p.rolloff==.20 &&
         p.code_rate==CodeRate::half && (p.interleave_depth==1||(p.channel==Channel::acoustic&&p.interleave_depth==4)) &&
@@ -23,6 +47,7 @@ inline bool supports_slow_compact_qam(const Profile& p) noexcept {
 }
 
 inline bool uses_narrow_acoustic_tracking(const Profile& p) noexcept {
+    if(uses_compact_wire_qam(p))return p.symbol_rate==125.;
     return uses_short_acoustic_waveform(p) && p.capacity_mode &&
         p.modulation==ModulationFamily::qam && !p.acoustic_ofdm &&
         p.constellation==4 && p.sample_rate==48000 &&

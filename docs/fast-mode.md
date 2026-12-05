@@ -354,19 +354,21 @@ settings launches retain their workflow. Console opens first. Developer mode
 reveals **Sim / live** and **Modem details**. Turning it off from either tab
 returns to Console.
 The **OFDM** control in Modem details offers **Auto** and **Force Disable**.
-Auto permits the qualified acoustic OFDM presets. Force Disable limits
+Auto permits the qualified OFDM presets. Force Disable limits
 selection to admitted single-carrier waveforms where available. Modem details shows
 the active waveform family and also offers manual symbol rate, constellation
 and coding controls.
 Channel profile and **Expected** sit below the diagnostic plots. Expected
 offers **Manual**, **Auto: Tested** and the calculated **Generous** choices.
-The Tested reference is 36 dB over 18.0 kHz for Audio cable, 20 dB over
+The Tested reference is 62 dB over 18.0 kHz for Audio cable, 20 dB over
 2.4 kHz each for IC-7100 SSB and FM, and 25 dB and 22 dB over 17.5 kHz for
 Speakers / microphone and Speakers / mic · short, respectively. Switching
 channels applies the new Tested reference and automatic waveform. The app
 remembers each channel's playback choices. [Expected profiles](fast-snr-presets.md).
 The six receiver-assumption fields appear together in the compact Console row.
-Their drafts are retained independently for each channel profile.
+Their drafts are retained independently for each channel profile. Audio cable
+offers only **None 0 Hz 0 ms** for Doppler / delay. This also bounds Manual
+operation and suite enumeration.
 
 In ordinary **Live audio**, enter a Message or Attach file, then transmit. Use
 text restores the retained draft. Sending pauses listening and resumes it
@@ -813,7 +815,11 @@ The `--fast-live-loopback acoustic-short-worst 100` scenario runs one such
 test with the 35 ms and 0.50 Hz synthetic spread applied before the speakers.
 The `acoustic-short` scenario exercises authenticated text and attachments
 at the same 22 dB Expected SNR. The `wire-clean` scenario exercises a physical
-cable at 36 dB. The `--fast-live-acoustic-peer` check uses the Short default
+cable at its Tested setting. `--fast-wire-live 62 100 350 2097152` exercises
+the Console loopback with a 2 MiB authenticated attachment at 100% transmit
+volume. `--fast-wire-live-suite` exercises the available Expected choices
+with the default cable device and spread None. The suite uses the physical
+path's available SNR. The `--fast-live-acoustic-peer` check uses the Short default
 in ordinary Live mode. The unattended `gui_fast_loopback` regression uses
 simulated audio devices with the production modem.
 
@@ -911,7 +917,20 @@ choices to waveforms that pass current signal and geometry admission. The CLI
 applies the same checks when passed `--expected-snr`. Expected SNR is an assumption, not a
 measurement. See [SNR presets](fast-snr-presets.md).
 
-The high-SNR **Audio cable · QAM / LDPC** reference uses **4,194,304-QAM,
+Audio cable **Auto: Tested 62 dB SNR 18.0 kHz bw** selects 65,536-QAM
+single carrier with rate-8/9 LDPC and eight 64,800-bit frames per coding
+cycle at the qualified oscillator settings. It occupies the 300 Hz to
+18.3 kHz cable band and uses the transmit amplitude calibrated on the
+matched-power cable transfer. The long-source encrypted airtime estimate
+is approximately 186 kbit/s. The GUI estimates 188.78 kbit/s for public
+modem payload. **Baseline Generous** declares the same 62 dB
+reference and can choose stationary cable OFDM to reserve carrier loss. It
+budgets 4 dB of extra ambient noise, a 51 dB signal-to-residual-error ratio
+and 1% frequency-response loss. The numbered Generous choices share that
+base allowance and may add another percentage point of bandwidth loss.
+[Cable Expected profiles](fast-snr-presets.md#audio-cable).
+
+The raw single-carrier cable reference uses **4,194,304-QAM,
 LDPC 8/9, four LDPC frames per coding cycle, approximately 0.3% outer RS,
 and one full marker every 16 intervals**. It sends 17,647.0588 symbols/s with
 2% root-raised-cosine rolloff, occupying an ideal 18 kHz band from 300 to
@@ -1072,12 +1091,13 @@ Former Classic APSK presets and measurements are historical. They do not
 represent current profile defaults or accepted operation.
 
 Dense QAM requires low residual distortion, accurate timing and a linear audio
-path. A high sine-wave SNR does not establish those properties by itself.
+path. Decode performance also depends on the signal's error during reception.
 The [physical SNR study](cable-snr-live-study.md) measured about 79 dB on one
 input and 81.5 dB with both inputs averaged, under its stated tone conditions.
-Those figures are separate from modem decoding margin. Receiver EVM is
-decision-directed tracking information; it must not be relabelled as an
-independent SNR measurement.
+Subsequent Left mono OFDM and single-carrier modem captures measured 62.2–62.3 dB
+relative to pre-playback noise over 300 Hz to 18.3 kHz. These measurements compare
+quiet and active PCM powers. Receiver EVM observes decision-directed error.
+[Cable transfer validation](validation.md#fast-audio-cable-62-db-reference).
 
 Avoid software and ADC clipping. The tested cable used zero microphone boost;
 actual gain settings depend on the connected hardware. Output defaults to left
@@ -1318,6 +1338,35 @@ real observations are available. The 45- and 90-second settings are
 operating policy. The [held-out confidence experiments](validation.md#fast-held-out-lock-confidence)
 and [missing-terminal research](validation.md#fast-missing-terminal-fallback-qualification)
 record the measurement limits of a general statistical confidence claim.
+
+The compact 125- and 15.625-baud and dense single-carrier cable QAM receivers
+also check the radial eye from forward matched-filter samples. Amplitude
+fluctuates less near the symbol center than between symbols. Uniform dense
+square QAM approaches a normalized fourth moment of 1.4 at the centers.
+An ideal sinc mixture at the midpoint gives approximately 1.8, while
+circular Gaussian noise gives 2 at every phase. The receiver selects the
+lowest normalized fourth moment among four phases in one group of recent
+samples, then checks the same phase in a separate group. It also requires
+opposite-phase contrast and low adjacent squared-phase correlation to
+distinguish a modulated signal from Gaussian noise and persistent tones.
+This supplements physical-presence evidence without opening a new
+acquisition search or accepting framing.
+Joint second- and fourth-order timing research analyzes asymptotic estimates
+on linear modulation. This bounded receiver decision and its timeout need
+their own tests. [Wang, Serpedin and Ciblat, section IV](https://perso.telecom-paristech.fr/ciblat/docs_recherche/articles/ieee_tcom2.pdf#page=4) ·
+[Cable presence checks](validation.md#cable-specific-noise-residual-and-bandwidth-allowances).
+
+For the slowest cable waveform, the receiver estimates phase slope from
+adjacent despread parts of the opening marker, then checks the proposed timing
+against the separate preamble. A shared audio clock produces the fractional
+sampling offset and carrier offset in this stationary, zero-shift geometry.
+At 1,800 Hz, 100 ppm moves the carrier by 0.18 Hz. The 32-symbol lag at
+15.625 symbols/s resolves offsets up to 0.244 Hz in either direction. The
+receiver uses the measured offset to initialize the symbol clock and then
+checks its servo against addressed pilots in the raw matched-filter
+samples. The capture reserve accounts for the time needed to renew a full
+eye observation. It leaves the physical lock-loss policy in control of when
+the receiver ends.
 
 For 125 Hz FSK, the receiver can lower its activity thresholds after lock loss
 using batches of 64 disjoint observed 32 ms windows; it never raises them from

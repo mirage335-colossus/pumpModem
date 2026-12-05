@@ -14,6 +14,7 @@
 #include "fast/fsk_receiver.hpp"
 #include "fast/fsk_schedule.hpp"
 #include "fast_short_matrix_channel.hpp"
+#include "search_fft.hpp"
 
 #include <algorithm>
 #include <array>
@@ -53,8 +54,10 @@ using namespace datapump::fast;
 
 namespace {
 using Clock = std::chrono::steady_clock;
+namespace fft=datapump::modem::detail::search_fft;
 constexpr auto source_quota = 1ULL << 20;
 constexpr unsigned standard_fixture_bytes = 512 * 1024, gap_fixture_bytes = 2 * 1024 * 1024;
+constexpr unsigned wire_fixture_bytes = 5 * 1024 * 1024;
 constexpr auto decoder_quota = 256ULL * 1024 * 1024;
 constexpr auto large_estimate_bytes = 50'000'000ULL;
 constexpr std::string_view filename = "fast-test.bin";
@@ -62,14 +65,13 @@ constexpr std::size_t block_samples = 4096;
 // Legacy probe captures retain the compact Short transfer and its receive tail.
 constexpr std::size_t retained_capture_samples = 105*48000;
 constexpr double standard_audio_seconds = 600, standard_wall_seconds = 900;
-constexpr double gap_audio_seconds = 1200, gap_wall_seconds = 1500;
-constexpr unsigned acoustic_matrix_quiet_seconds = 92;
+constexpr double extended_audio_seconds = 1200, extended_wall_seconds = 1500;
 
 struct TxGap {
     double start_seconds, duration_seconds;
 };
 
-struct AcousticExpectation {
+struct ExpectedChoice {
     std::string id;
     Channel channel = Channel::acoustic_short;
     bool short_option = false;
@@ -82,7 +84,8 @@ struct Options {
     Profile profile = capacity_profile(Channel::ssb);
     SimulationSettings channel;
     std::optional<ChannelAssumptions> assumptions;
-    std::optional<AcousticExpectation> acoustic_expectation;
+    std::optional<ExpectedChoice> expected;
+    OfdmPolicy ofdm_policy=OfdmPolicy::automatic;
     std::string base_oscillator = "crystal", shift_oscillator = "ic-7100", spread = "hf-worst";
     std::string capture_device, playback_device;
     std::filesystem::path retain_capture;
@@ -97,7 +100,7 @@ struct Options {
     bool text_specified = false, source_bytes_specified = false;
     bool bootstrap_gate = false, bootstrap_only = false;
     bool replay_paced = false;
-    bool acoustic_many_ray = false, acoustic_frequency_loss = false;
+    bool acoustic_many_ray = false, acoustic_frequency_loss = false, wire_frequency_loss = false;
 };
 
 struct Metrics {
@@ -258,9 +261,15 @@ void usage() {
         "                                     IDs: manual, 22 (Short) or 25 (Bulk), generous-baseline,\n"
         "                                     generous:20/10/0/-10/-20/-30\n"
         "                                     Offline noise override uses the same selected waveform\n"
+        "  [--wire-expected ID]              Resolve a wire GUI Expected choice with spread None\n"
+        "                                     IDs: manual, Tested SNR number, generous-baseline,\n"
+        "                                     generous:50/40/20/10/0/-10/-20/-30\n"
+        "  [--wire-frequency-loss]          In offline wire Generous tests, erase the reserved contiguous OFDM bins\n"
+        "                                     Wire fixtures support 5 MiB and 1200 audio/1500 wall seconds\n"
         "  [--acoustic-many-ray]            Use 8 or 16 diffuse Gaussian paths in acoustic matrix tests\n"
         "  [--acoustic-frequency-loss]      Apply explicit Generous carrier loss where supported\n"
         "  --short-expected ID, --short-many-ray and --short-frequency-loss retain Short probe compatibility\n"
+        "  [--ofdm-disabled]                Resolve Auto and Expected choices with OFDM forced off\n"
         "  [--bootstrap-gate]                Continue the short SSB trial only after a verified bootstrap\n"
         "  [--bootstrap-only]                Stop an offline gated trial at the first coding cycle\n"
         "  [--profile-override [--expected-snr dB] [--fsk-mode ID] [--constellation N] [--code-rate R] [--depth N]\n"
@@ -288,30 +297,39 @@ T integer(std::string_view value, const char* name) {
     return result;
 }
 
-SnrPreset resolve_acoustic_expectation(AcousticExpectation& expected,const ChannelAssumptions& assumptions) {
+SnrPreset resolve_expected_choice(ExpectedChoice& expected,const ChannelAssumptions& assumptions,
+                                  OfdmPolicy policy) {
     const auto channel=expected.channel;
     const auto reference=default_expected_snr(channel);
-    auto tested=resolve_snr_preset(channel,reference,assumptions);
+    const auto tested_id=std::to_string(std::lround(reference));
+    auto tested=[&] {
+        try {return resolve_snr_preset(channel,reference,assumptions,policy);}
+        catch(const Error&) {
+            if(policy==OfdmPolicy::automatic||expected.id=="manual"||expected.id==tested_id)throw;
+            return resolve_snr_preset(channel,reference,assumptions,OfdmPolicy::automatic);
+        }
+    }();
     tested.profile.extended_training|=requires_extended_training(assumptions);
     expected.declared_snr_db=reference;
     if(expected.id=="manual")return tested;
-    if(expected.id==std::to_string(std::lround(reference))) {
+    if(expected.id==tested_id) {
         expected.expected_snr_db=reference;
         return tested;
     }
     unsigned additional_loss=0;
     if(expected.id!="generous-baseline") {
         if(!std::string_view(expected.id).starts_with("generous:"))
-            throw Error("Unknown acoustic GUI Expected choice");
+            throw Error("Unknown Fast GUI Expected choice");
         constexpr std::array allowed{20,10,0,-10,-20,-30};
-        const auto declared=integer<int>(std::string_view(expected.id).substr(9),"acoustic Expected SNR");
-        if(std::ranges::find(allowed,declared)==allowed.end())
-            throw Error("Unknown acoustic GUI Generous SNR");
+        const auto declared=integer<int>(std::string_view(expected.id).substr(9),"Expected SNR");
+        const bool wire=channel==Channel::wire;
+        if(std::ranges::find(allowed,declared)==allowed.end()&&!(wire&&(declared==50||declared==40)))
+            throw Error("Unknown Fast GUI Generous SNR");
         expected.declared_snr_db=declared;
-        additional_loss=declared<=0?40:declared==10?20:0;
+        additional_loss=wire?(declared<=0?1U:0U):(declared<=0?40U:declared==10?20U:0U);
     }
     auto resolved=resolve_generous_snr_preset(tested,expected.declared_snr_db,additional_loss,
-        assumptions,OfdmPolicy::automatic,expected.id=="generous-baseline");
+        assumptions,policy,expected.id=="generous-baseline");
     expected.expected_snr_db=resolved.expected_snr_db;
     expected.budget=resolved.generous;
     return resolved;
@@ -325,7 +343,7 @@ Options parse(int argc, char** argv) {
     std::optional<unsigned> constellation, depth, pilot_spacing, marker_spacing, ldpc_bits;
     std::optional<std::string> code_rate, fsk_mode;
     std::string assume_base = "off", assume_shift = "off", assume_spread = "none";
-    bool manual_noise=false;
+    bool manual_noise=false, spread_specified=false, wire_expected=false;
     const auto declared = [&]() -> ChannelAssumptions& {
         if(!o.assumptions)o.assumptions.emplace();
         return *o.assumptions;
@@ -346,7 +364,10 @@ Options parse(int argc, char** argv) {
         else if (option == "--path-loss-db") o.channel.path_loss_db = number(value(), "path loss");
         else if (option == "--base-oscillator") o.base_oscillator = value();
         else if (option == "--shift-oscillator") o.shift_oscillator = value();
-        else if (option == "--spread") o.spread = value();
+        else if (option == "--spread") {
+            o.spread = value();
+            spread_specified = true;
+        }
         else if (option == "--spread-evolution") {
             const auto law=value();
             if(law=="fixed")o.channel.spread_evolution=SpreadEvolution::fixed;
@@ -395,13 +416,17 @@ Options parse(int argc, char** argv) {
         else if (option == "--bootstrap-gate") o.bootstrap_gate = true;
         else if (option == "--bootstrap-only") o.bootstrap_only = true;
         else if (option == "--profile-override") o.profile_override = true;
-        else if (option == "--acoustic-expected" || option == "--short-expected") {
-            auto& expectation=o.acoustic_expectation.emplace();
+        else if (option == "--ofdm-disabled") o.ofdm_policy=OfdmPolicy::disabled;
+        else if (option == "--acoustic-expected" || option == "--short-expected" || option == "--wire-expected") {
+            if(o.expected)throw Error("Only one Fast GUI Expected choice may be specified");
+            auto& expectation=o.expected.emplace();
             expectation.id=value();
             expectation.short_option=option=="--short-expected";
+            wire_expected=option=="--wire-expected";
         }
         else if (option == "--acoustic-many-ray" || option == "--short-many-ray") o.acoustic_many_ray=true;
         else if (option == "--acoustic-frequency-loss" || option == "--short-frequency-loss") o.acoustic_frequency_loss=true;
+        else if (option == "--wire-frequency-loss") o.wire_frequency_loss=true;
         else if (option == "--fsk-mode") fsk_mode = value();
         else if (option == "--expected-snr") expected_snr = number(value(), "expected SNR");
         else if (option == "--constellation") constellation = integer<unsigned>(value(), "constellation");
@@ -433,16 +458,25 @@ Options parse(int argc, char** argv) {
     }
     const bool has_override = expected_snr || constellation || code_rate || depth ||
         symbol_rate || pilot_spacing || marker_spacing || rolloff || ldpc_bits || fsk_mode;
-    if(auto& expectation=o.acoustic_expectation) {
+    if(channel==Channel::wire&&!spread_specified)o.spread="none";
+    if(auto& expectation=o.expected) {
         if(expectation->short_option&&channel!=Channel::acoustic_short)
             throw Error("--short-expected requires the acoustic-short channel");
-        if((channel!=Channel::acoustic_short&&channel!=Channel::acoustic) || o.assumptions || has_override || o.bootstrap_gate ||
+        const auto matching_channel=wire_expected?channel==Channel::wire:
+            (channel==Channel::acoustic_short||channel==Channel::acoustic);
+        if(!matching_channel||o.assumptions||has_override||o.bootstrap_gate||
            o.channel.selective_slow_depth!=0. || o.channel.selective_fast_depth!=0.)
-            throw Error("An acoustic Expected choice requires an acoustic probe with matching injected and declared spread");
-        if((o.live||!o.replay_capture.empty())&&(o.acoustic_many_ray||o.acoustic_frequency_loss))
-            throw Error("Acoustic many-ray and explicit frequency-loss fixtures are only available in offline simulation");
-        if(manual_noise&&(o.live||!o.replay_capture.empty()||o.acoustic_frequency_loss))
-            throw Error("An acoustic noise override requires offline simulation without the calibrated frequency-loss fixture");
+            throw Error("A Fast GUI Expected choice requires its matching channel and injected and declared assumptions");
+        if(wire_expected&&(o.acoustic_many_ray||o.acoustic_frequency_loss||
+                           tuning::parse_fast_spread_preset(o.spread).id!="none"))
+            throw Error("A wire Expected choice requires spread None and wire-only test effects");
+        if(!wire_expected&&o.wire_frequency_loss)
+            throw Error("--wire-frequency-loss requires --wire-expected");
+        const auto frequency_loss=o.acoustic_frequency_loss||o.wire_frequency_loss;
+        if((o.live||!o.replay_capture.empty())&&(o.acoustic_many_ray||frequency_loss))
+            throw Error("Many-ray and explicit frequency-loss fixtures are only available in offline simulation");
+        if(manual_noise&&(o.live||!o.replay_capture.empty()||frequency_loss))
+            throw Error("An Expected noise override requires offline simulation without the calibrated frequency-loss fixture");
         expectation->channel=channel;
         auto& a=declared();
         assume_base=o.base_oscillator;
@@ -450,8 +484,8 @@ Options parse(int argc, char** argv) {
         assume_spread=o.spread;
         a.margin=o.channel.margin;
         a.shift_hz=o.channel.shift_hz;
-    } else if(o.acoustic_many_ray||o.acoustic_frequency_loss)
-        throw Error("Acoustic matrix effects require --acoustic-expected or --short-expected");
+    } else if(o.acoustic_many_ray||o.acoustic_frequency_loss||o.wire_frequency_loss)
+        throw Error("Matrix effects require a matching Fast GUI Expected choice");
     if(o.text_specified && o.source_bytes_specified)
         throw Error("--text and --source-bytes are mutually exclusive");
     if(o.text_specified && (o.text.empty() || o.text.size()>512*1024 || !valid_utf8(o.text)))
@@ -482,19 +516,30 @@ Options parse(int argc, char** argv) {
         a->doppler_hz=spread.doppler_hz;
     }
     const auto snr = expected_snr.value_or(default_expected_snr(channel));
-    if(o.acoustic_expectation) {
-        const auto resolved=resolve_acoustic_expectation(*o.acoustic_expectation,*o.assumptions);
+    if(o.expected) {
+        const auto resolved=resolve_expected_choice(*o.expected,*o.assumptions,o.ofdm_policy);
         o.profile=resolved.profile;
+        if(o.wire_frequency_loss&&(!resolved.generous||!o.profile.acoustic_ofdm))
+            throw Error("Wire frequency loss requires a Generous OFDM choice");
         if(o.live||!o.replay_capture.empty())o.channel.noise_dbm_hz.reset();
         else if(!manual_noise) {
-            // The carrier-loss fixture calibrates its own pre-loss noise.
-            const auto noise_snr=o.acoustic_frequency_loss&&resolved.generous?
-                resolved.generous->design_snr_db:resolved.expected_snr_db;
+            auto noise_snr=resolved.expected_snr_db;
+            if(resolved.generous&&(wire_expected||o.acoustic_frequency_loss))
+                noise_snr=resolved.generous->design_snr_db;
+            if(o.wire_frequency_loss) {
+                // Design SNR includes the rounded carrier loss. Undo that
+                // term here because the fixture erases these bins directly.
+                // The padded wire reference AWGN remains in the simulation.
+                const auto& budget=*resolved.generous;
+                const auto surviving=static_cast<double>(budget.total_carriers-budget.lost_carriers)/
+                    budget.total_carriers;
+                noise_snr-=10.*std::log10(surviving);
+            }
             o.channel.noise_dbm_hz=30.+10.*std::log10(o.channel.transmit_watts)-o.channel.path_loss_db-
                 noise_snr-10.*std::log10(resolved.reference_bandwidth_hz);
         }
     } else o.profile = fsk_mode ? datapump::fast::profile(channel) :
-        (o.assumptions?resolve_snr_preset(channel,snr,*o.assumptions):resolve_snr_preset(channel,snr)).profile;
+        resolve_snr_preset(channel,snr,o.assumptions.value_or(ChannelAssumptions{}),o.ofdm_policy).profile;
     if(fsk_mode)apply_fsk_mode(o.profile,*fsk_mode);
     if (constellation) o.profile.constellation = *constellation;
     if (code_rate) o.profile.code_rate = parse_code_rate(*code_rate);
@@ -507,9 +552,9 @@ Options parse(int argc, char** argv) {
     else o.profile=normalize_ssb_frame_size(o.profile);
     o.profile.ofdm_interleaved=o.profile.ofdm_interleaved&&supports_ofdm_interleaving(o.profile);
     o.profile.ofdm_long_delay=o.profile.ofdm_long_delay&&supports_ofdm_long_delay(o.profile);
-    if(!o.acoustic_expectation)validate_fast_expected_snr(o.profile,snr,o.assumptions.value_or(ChannelAssumptions{}));
-    else if(o.acoustic_expectation->expected_snr_db)
-        validate_fast_expected_snr(o.profile,*o.acoustic_expectation->expected_snr_db,*o.assumptions);
+    if(!o.expected)validate_fast_expected_snr(o.profile,snr,o.assumptions.value_or(ChannelAssumptions{}));
+    else if(o.expected->expected_snr_db)
+        validate_fast_expected_snr(o.profile,*o.expected->expected_snr_db,*o.assumptions);
     o.profile.extended_training |= o.channel.selective_slow_depth>0.||o.channel.selective_fast_depth>0.||
         (o.assumptions&&requires_extended_training(*o.assumptions));
     if (gap_at.has_value() != gap_duration.has_value())
@@ -522,10 +567,13 @@ Options parse(int argc, char** argv) {
             throw Error("TX gap start and positive duration must fit the selected audio limit");
         o.tx_gap=TxGap{*gap_at,*gap_duration};
     }
-    if (o.max_audio_seconds < .05 || o.max_audio_seconds > (o.tx_gap?gap_audio_seconds:standard_audio_seconds) ||
-        o.max_wall_seconds < .05 || o.max_wall_seconds > (o.tx_gap?gap_wall_seconds:standard_wall_seconds) ||
-        !o.source_bytes || o.source_bytes > (o.tx_gap?gap_fixture_bytes:standard_fixture_bytes))
-        throw Error(o.tx_gap?
+    const auto extended_limits=channel==Channel::wire||o.tx_gap.has_value();
+    const auto fixture_limit=channel==Channel::wire?wire_fixture_bytes:o.tx_gap?gap_fixture_bytes:standard_fixture_bytes;
+    if (o.max_audio_seconds < .05 || o.max_audio_seconds > (extended_limits?extended_audio_seconds:standard_audio_seconds) ||
+        o.max_wall_seconds < .05 || o.max_wall_seconds > (extended_limits?extended_wall_seconds:standard_wall_seconds) ||
+        !o.source_bytes || o.source_bytes > fixture_limit)
+        throw Error(channel==Channel::wire?
+            "wire probe bounds must be 0.05..1200 audio and 0.05..1500 wall seconds; source must be 1..5242880 bytes":o.tx_gap?
             "TX gap probe bounds must be 0.05..1200 audio and 0.05..1500 wall seconds; source must be 1..2097152 bytes":
             "audio and wall bounds must be 0.05..600 and 0.05..900 seconds; source must be 1..524288 bytes");
     if (o.live) {
@@ -563,7 +611,7 @@ Options parse(int argc, char** argv) {
     o.spread = spread.id;
     o.channel.doppler_hz = spread.doppler_hz;
     o.channel.delay_ms = spread.delay_ms;
-    if(o.acoustic_expectation&&spread.doppler_hz>0.)o.channel.spread_evolution=SpreadEvolution::gaussian;
+    if(o.expected&&spread.doppler_hz>0.)o.channel.spread_evolution=SpreadEvolution::gaussian;
     o.channel.seed = o.seed;
     o.profile.extended_training |= requires_extended_training(channel_assumptions(o.channel))||
         (o.assumptions&&requires_extended_training(*o.assumptions));
@@ -577,7 +625,7 @@ Options parse(int argc, char** argv) {
     auto declaration_effects=o.channel;
     // The actual finite-noise channel validates again with the per-carrier
     // pre-loss noise density when it is constructed below.
-    if(o.acoustic_frequency_loss)declaration_effects.noise_dbm_hz.reset();
+    if(o.acoustic_frequency_loss||o.wire_frequency_loss)declaration_effects.noise_dbm_hz.reset();
     o.assumptions=receiver_assumptions_for_effects(o.profile,declaration_effects,o.assumptions,
         (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation);
     if(o.bootstrap_gate && (o.profile.ldpc_frame_bits!=16200 || !ssb_capacity_framing(o.profile)))
@@ -635,6 +683,55 @@ struct TxGapSamples {
     bool fully_applied() const {return muted==end-first;}
 };
 
+// Ideal carrier erasure fixture. Transform each complete analytic OFDM tile
+// on the transmitter's grid, then send it through the canonical clock and
+// AWGN model. A causal hardware filter would also have transition and edge
+// responses; this fixture isolates the exact declared carrier-loss budget.
+class WireCarrierLoss {
+    using Sample = std::complex<float>;
+public:
+    WireCarrierLoss(const Profile& profile,const GenerousBudget& budget)
+        : plan_(profile.ofdm_fft_size),tile_(profile.ofdm_fft_size),offset_(tile_.size()),
+          count_(budget.lost_carriers) {
+        const auto first_active=static_cast<std::size_t>(
+            std::ceil(profile.ofdm_low_hz*profile.ofdm_fft_size/profile.sample_rate));
+        if(!count_||count_>=budget.total_carriers||first_active+budget.total_carriers>tile_.size()/2)
+            throw Error("Invalid wire OFDM carrier-loss fixture");
+        first_=first_active+(budget.total_carriers-count_)/2;
+    }
+
+    template<class Emit>
+    std::size_t read(std::span<Sample> output,Emit&& emit) {
+        if(offset_==tile_.size()) {
+            const auto count=emit(std::span(tile_));
+            if(!count)return 0;
+            if(count!=tile_.size())throw Error("Incomplete OFDM tile during wire carrier loss");
+            fft::fft(tile_,false,plan_);
+            const auto bins=std::span(tile_);
+            std::ranges::fill(bins.subspan(first_,count_),Sample{});
+            // Preserve the erasure after the simulator projects the analytic
+            // waveform to real audio, including any residual mirror leakage.
+            std::ranges::fill(bins.subspan(tile_.size()-first_-count_+1,count_),Sample{});
+            fft::fft(tile_,true,plan_);
+            offset_=0;
+        }
+        const auto count=std::min(output.size(),tile_.size()-offset_);
+        std::ranges::copy(std::span(tile_).subspan(offset_,count),output.begin());
+        offset_+=count;
+        return count;
+    }
+
+    std::size_t first_bin() const {return first_;}
+    std::size_t workspace_bytes() const {
+        return tile_.capacity()*sizeof(Sample)+plan_.working_bytes();
+    }
+
+private:
+    fft::FloatPlan plan_;
+    std::vector<Sample> tile_;
+    std::size_t offset_,count_,first_=0;
+};
+
 struct Probe {
     struct PrefixComparison {
         std::size_t hard_sign_errors = 0, neutral = 0, nonfinite = 0;
@@ -657,6 +754,7 @@ struct Probe {
     StreamEncoder encoder;
     Transmitter tx;
     std::optional<datapump::fast::probe::AcousticMatrixChannel> acoustic_channel;
+    std::optional<WireCarrierLoss> wire_carrier_loss;
     const std::uint64_t modeled_preroll;
     std::uint64_t modeled_preroll_remaining;
     SimulationChannel channel;
@@ -696,9 +794,12 @@ struct Probe {
                   std::ranges::copy(bits,transmitted_prefix[prefix_sent++].begin());
               return true;
           },{},waveform),
-          acoustic_channel(o.acoustic_expectation?std::optional<datapump::fast::probe::AcousticMatrixChannel>(
-              std::in_place,o.profile,o.channel,o.acoustic_expectation->budget,o.acoustic_many_ray,o.acoustic_frequency_loss,
+          acoustic_channel(o.expected&&o.profile.channel!=Channel::wire?
+              std::optional<datapump::fast::probe::AcousticMatrixChannel>(
+              std::in_place,o.profile,o.channel,o.expected->budget,o.acoustic_many_ray,o.acoustic_frequency_loss,
               transmission_samples(o.profile,estimate.intervals)):std::nullopt),
+          wire_carrier_loss(o.wire_frequency_loss?std::optional<WireCarrierLoss>(std::in_place,o.profile,
+              *o.expected->budget):std::nullopt),
           modeled_preroll(!o.live&&o.replay_capture.empty()&&fsk::parallel::uses_bank(o.profile)?
               datapump::fast::detail::cable_capture_preroll(o.profile.sample_rate):0),
           modeled_preroll_remaining(modeled_preroll),
@@ -716,8 +817,9 @@ struct Probe {
                   if(tx_gap)tx_gap->apply(samples.first(count));
                   return count;
               };
-              if(!acoustic_channel)return emit(out);
-              return acoustic_channel->read(out,emit);
+              if(acoustic_channel)return acoustic_channel->read(out,emit);
+              if(wire_carrier_loss)return wire_carrier_loss->read(out,emit);
+              return emit(out);
           },
               (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation,
               o.replay_capture.empty()?
@@ -729,8 +831,8 @@ struct Probe {
           bootstrap_limit_samples(o.bootstrap_gate?transmission_samples(o.profile,intervals_per_cycle)+
               o.profile.sample_rate/(o.live?2:4)+modeled_preroll:0),
           receiver_stop(stop) {
-        if(o.acoustic_expectation)
-            channel.reserve_quiet_observation(std::uint64_t{acoustic_matrix_quiet_seconds}*o.profile.sample_rate);
+        if(o.expected)
+            channel.reserve_quiet_observation(detail::cable_completion_grace_samples(o.profile));
         record_memory("receiver_ready");
     }
 
@@ -1081,9 +1183,11 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
     Run run;
     if(!o.retain_capture.empty() && std::filesystem::exists(o.retain_capture))
         throw Error("retained Fast capture output already exists");
-    const auto capture_limit=o.acoustic_expectation&&o.acoustic_expectation->channel==Channel::acoustic?
-        std::min(static_cast<std::size_t>(limit),static_cast<std::size_t>(standard_audio_seconds*o.profile.sample_rate)):
-        retained_capture_samples;
+    auto capture_limit=retained_capture_samples;
+    if(o.profile.channel==Channel::wire)capture_limit=static_cast<std::size_t>(limit);
+    else if(o.expected&&o.expected->channel==Channel::acoustic)
+        capture_limit=std::min(static_cast<std::size_t>(limit),
+            static_cast<std::size_t>(standard_audio_seconds*o.profile.sample_rate));
     std::vector<float> retained_pcm(o.retain_capture.empty()?0:capture_limit);
     if(!retained_pcm.empty()) {
         run.retained_capture.emplace();
@@ -1290,7 +1394,7 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"failed_cycles\":" << d.failed_cycles << ",\"ldpc_frames\":" << d.ldpc_frames
         << ",\"ldpc_failed_frames\":" << d.ldpc_failed_frames << ",\"ldpc_iterations\":" << d.ldpc_iterations
         << ",\"dsp_workspace_bytes\":" << (probe.channel.workspace_bytes() + probe.tx.workspace_bytes() +
-            probe.receiver.workspace_bytes())
+            probe.receiver.workspace_bytes()+(probe.wire_carrier_loss?probe.wire_carrier_loss->workspace_bytes():0))
         << ",\"probe_pcm_workspace_bytes\":" << (run.fifo_bytes + block_samples*sizeof(float) +
             (run.retained_capture?run.retained_capture->workspace_bytes:0))
         << ",\"decoder_memory_quota_bytes\":" << decoder_quota << ",\"peak_decoder_spool_bytes\":" << probe.peak_spool_bytes
@@ -1444,9 +1548,10 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         write_bounds(bounds.admitted);
         std::cout << '}';
     } else std::cout << "null";
-    if(o.acoustic_expectation) {
-        const auto& choice=*o.acoustic_expectation;
-        std::cout << (choice.short_option?",\"short_expectation\":{":",\"acoustic_expectation\":{")
+    if(o.expected) {
+        const auto& choice=*o.expected;
+        std::cout << (choice.channel==Channel::wire?",\"wire_expectation\":{":
+            choice.short_option?",\"short_expectation\":{":",\"acoustic_expectation\":{")
             << "\"id\":" << json_string(choice.id);
         if(!choice.short_option)
             std::cout << ",\"requested_channel\":" << json_string(channel_name(choice.channel));
@@ -1458,15 +1563,21 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
             << ",\"bandwidth_loss_percent\":" << choice.budget->bandwidth_loss_percent
             << ",\"lost_carriers\":" << choice.budget->lost_carriers
             << ",\"total_carriers\":" << choice.budget->total_carriers;
-        std::cout << ",\"path_count\":" << probe.acoustic_channel->path_count()
-            << ",\"loss_model\":" << json_string(probe.acoustic_channel->loss_model())
-            << ",\"reserved_quiet_seconds\":" << acoustic_matrix_quiet_seconds
+        const auto loss_model=probe.acoustic_channel?probe.acoustic_channel->loss_model():
+            probe.wire_carrier_loss?"centered-ofdm-bin-erasure":choice.budget?"noise-equivalent-loss-budget":"none";
+        if(probe.wire_carrier_loss)
+            std::cout << ",\"first_erased_bin\":" << probe.wire_carrier_loss->first_bin();
+        std::cout << ",\"path_count\":" << (probe.acoustic_channel?probe.acoustic_channel->path_count():1)
+            << ",\"loss_model\":" << json_string(loss_model)
+            << ",\"reserved_quiet_seconds\":" <<
+                double(detail::cable_completion_grace_samples(p))/p.sample_rate
             << ",\"preloss_reference_snr_db\":";
         const auto reference=expected_snr_reference_band(p.channel).bandwidth_hz();
         optional_json(cr.cn0_db_hz?std::optional{*cr.cn0_db_hz-10.*std::log10(reference)}:std::nullopt);
         std::cout << '}';
     }
     std::cout << ",\"max_audio_seconds\":" << o.max_audio_seconds << ",\"max_wall_seconds\":" << o.max_wall_seconds
+        << ",\"ofdm_policy\":" << json_string(o.ofdm_policy==OfdmPolicy::disabled?"disabled":"auto")
         << ",\"capture_device\":" << json_string(o.capture_device) << ",\"playback_device\":" << json_string(o.playback_device)
         << ",\"tx_gain\":" << o.tx_gain << ",\"capture_format\":";
     write_audio_format(run.capture_format);
@@ -1486,9 +1597,10 @@ int main(int argc, char** argv) try {
     const auto key = test_key(options);
     const auto deadline = start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(options.max_wall_seconds));
     std::stop_source receiver_stop;
-    const auto prepared=options.text_specified ? prepare_xz_source(byte_source(source),source_quota) :
-        prepare_xz_attachment(byte_source(source),filename,options.tx_gap?gap_fixture_bytes:source_quota);
-    Probe probe(options, source, key, prepared,
+    auto prepared=options.text_specified ? prepare_xz_source(byte_source(source),source_quota) :
+        prepare_xz_attachment(byte_source(source),filename,
+            options.profile.channel==Channel::wire?wire_fixture_bytes:options.tx_gap?gap_fixture_bytes:source_quota);
+    Probe probe(options, source, key, std::move(prepared),
                 receiver_stop);
     std::jthread watchdog;
     if (!options.live && (options.profile.modulation==ModulationFamily::fsk ||

@@ -7,6 +7,7 @@ add_executable(test_fast_configuration_contract
 target_link_libraries(test_fast_configuration_contract PRIVATE datapump_fast datapump)
 target_include_directories(test_fast_configuration_contract PRIVATE src)
 add_test(NAME fast_configuration_admission COMMAND test_fast_configuration_contract --admission-only)
+add_test(NAME fast_cable_slowest_sensitivity COMMAND test_fast_low_rate --cable-slowest-sensitivity)
 add_executable(test_fast_acoustic_moving_ofdm tests/test_fast_acoustic_moving_ofdm.cpp)
 target_include_directories(test_fast_acoustic_moving_ofdm PRIVATE src)
 target_link_libraries(test_fast_acoustic_moving_ofdm PRIVATE datapump_fast datapump)

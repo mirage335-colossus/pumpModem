@@ -1,11 +1,15 @@
 #include "resource_test_margin.hpp"
+#include "../src/fast/cable_loopback.hpp"
+#include "../src/fast/single_carrier_waveform.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
+#include "datapump/fast/simulation.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <numbers>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -231,6 +235,234 @@ void check_compact_opening_word_loss() {
     }
 }
 
+void cable_compact_sensitivity(double declared_snr,double baud,std::uint64_t seed,bool foreign_nonce=false) {
+    SimulationSettings model;
+    model.baseband_ppm=100.;
+    model.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+    model.seed=seed;
+    const auto assumptions=channel_assumptions(model);
+    const auto tested=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),assumptions);
+    const auto generous=resolve_generous_snr_preset(tested,declared_snr,1,assumptions);
+    const auto& p=generous.profile;
+    require(uses_compact_wire_qam(p)&&p.symbol_rate==baud&&generous.generous&&
+        generous.generous->bandwidth_loss_percent==2,
+        "Low-SNR cable Expected did not select its compact geometry and loss budget");
+    // Single-carrier applies the common loss allowance as a power penalty.
+    // This is a stationary AWGN check at the calculated C/N0.
+    model.noise_dbm_hz=30.+10.*std::log10(model.transmit_watts)-model.path_loss_db-
+        generous.expected_snr_db-10.*std::log10(generous.reference_bandwidth_hz);
+    std::array<std::uint8_t,64> serpent{},aes{};
+    serpent.fill(0x4e);
+    aes.fill(0x9c);
+    const std::optional key{datapump::Crypto::from_independent_roots(serpent,aes)};
+    const datapump::Bytes source{0x66,0x6f,0x78};
+    auto fixture=waveform;
+    fixture.key=key;
+    auto encoder=testing::deterministic_encoder(p,key,byte_source(source),seed,SourceEncoding::raw);
+    Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);},{},fixture);
+    std::optional<Transmitter> foreign;
+    std::vector<std::complex<float>> foreign_samples;
+    std::uint64_t source_at=0,nonce_first=0,nonce_past=0;
+    if(foreign_nonce) {
+        require(baud==31.25||detail::uses_slowest_wire_qam(p),
+            "The foreign nonce fixture requires a fixed compact opening");
+        auto other=fixture;
+        other.epoch=*fixture.epoch+1;
+        foreign.emplace(p,[](std::span<std::uint8_t>){return false;},SymbolObserver{},other);
+        const auto samples_per_symbol=static_cast<std::uint64_t>(p.sample_rate/baud);
+        const auto filter_center=pulse_tail_symbols(p)/2;
+        const auto training=detail::uses_slowest_wire_qam(p)?detail::slowest_wire_qam_training_symbols:1024;
+        nonce_first=(training+sync_symbols+filter_center)*samples_per_symbol;
+        nonce_past=(preamble_symbols(p)+filter_center)*samples_per_symbol;
+    }
+    StreamDecoder decoder(p,key);
+    Receiver rx(p,[&](std::span<const float> soft,bool feedback){return decoder.push_interval(soft,feedback);},
+        {},{},{},assumptions,{},ReceiverInputModel::unknown,fixture);
+    const auto intervals=estimate_transmission(p,true,source.size()).intervals;
+    SimulationChannel channel(p,model,[&](std::span<std::complex<float>> samples){
+        const auto count=tx.read_analytic(samples);
+        if(foreign&&source_at<nonce_past) {
+            foreign_samples.resize(count);
+            const auto available=foreign->read_analytic(foreign_samples);
+            const auto first=std::max(source_at,nonce_first);
+            const auto past=std::min(source_at+count,nonce_past);
+            if(first<past) {
+                require(past-source_at<=available,"The foreign nonce waveform ended before its fixed aperture");
+                std::ranges::copy(std::span(foreign_samples).subspan(first-source_at,past-first),
+                    samples.begin()+(first-source_at));
+            }
+        }
+        source_at+=count;
+        return count;
+    },ChannelPurpose::receiver_simulation,simulation_source_data_end_sample(p,intervals));
+    channel.reserve_quiet_observation(detail::cable_completion_grace_samples(p));
+    std::array<float,4093> pcm{};
+    while(!rx.progress().physical_complete) {
+        const auto count=channel.read(pcm);
+        if(!count)break;
+        rx.push(std::span(pcm).first(count));
+    }
+    const auto terminal=rx.physical_completion_input_tick();
+    const auto data_end=simulation_completion_guard_sample(p,channel.report());
+    if(foreign_nonce) {
+        decoder.finish(false);
+        require(!rx.progress().acquired&&!terminal&&rx.progress().intervals==0&&!decoder.result(),
+            "Compact cable receiver admitted foreign nonce observations after the matching opening");
+        return;
+    }
+    if(!rx.progress().acquired||!terminal||!data_end||*terminal<*data_end||rx.progress().intervals!=intervals) {
+        std::cerr<<"Cable "<<declared_snr<<" dB: acquired="<<rx.progress().acquired
+            <<" completion="<<terminal.value_or(0)<<" data_end="<<data_end.value_or(0)
+            <<" intervals="<<rx.progress().intervals<<'/'<<intervals<<'\n';
+        throw std::runtime_error("Low-SNR cable transmission did not preserve the timed DATA and terminal");
+    }
+    decoder.finish(true);
+    const auto received=decoder.result();
+    require(received&&received->authenticated()&&std::ranges::equal(received->bytes(),source),
+        "Low-SNR cable transmission did not deliver exact authenticated bytes");
+}
+
+void cable_compact_foreign_data(double expected_snr,double baud) {
+    SimulationSettings model;
+    model.baseband_ppm=100.;
+    model.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
+    model.seed=12467;
+    const auto assumptions=channel_assumptions(model);
+    const auto tested=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),assumptions);
+    const auto generous=resolve_generous_snr_preset(tested,expected_snr,1,assumptions);
+    const auto& p=generous.profile;
+    require(detail::uses_wire_qam_eye(p)&&p.symbol_rate==baud,
+        "Unexpected cable sensitivity geometry");
+    model.noise_dbm_hz=30.+10.*std::log10(model.transmit_watts)-model.path_loss_db-
+        generous.expected_snr_db-10.*std::log10(generous.reference_bandwidth_hz);
+    std::array<std::uint8_t,64> serpent{},aes{};
+    serpent.fill(0x4e);
+    aes.fill(0x9c);
+    const std::optional key{datapump::Crypto::from_independent_roots(serpent,aes)};
+    serpent.fill(0x85);
+    aes.fill(0x6a);
+    const std::optional other_key{datapump::Crypto::from_independent_roots(serpent,aes)};
+    const datapump::Bytes text_first{0x66,0x6f,0x78},text_second{0x63,0x61,0x74};
+    auto first=waveform,second=waveform;
+    first.key=key;
+    second.key=other_key;
+    second.epoch=*first.epoch+1;
+    second.nonce=std::array<std::uint8_t,16>{0xc,0xa,0x7};
+    auto first_encoder=testing::deterministic_encoder(p,key,byte_source(text_first),12467,SourceEncoding::raw);
+    auto second_encoder=testing::deterministic_encoder(p,other_key,byte_source(text_second),7558,SourceEncoding::raw);
+    Transmitter first_tx(p,[&](std::span<std::uint8_t> out){return first_encoder.next_interval(out);},{},first);
+    std::size_t second_transmitted_intervals=0;
+    Transmitter second_tx(p,[&](std::span<std::uint8_t> out){
+        if(!second_encoder.next_interval(out))return false;
+        ++second_transmitted_intervals;
+        return true;
+    },{},second);
+    StreamDecoder first_decoder(p,key),second_decoder(p,other_key);
+    Receiver first_rx(p,[&](std::span<const float> soft,bool feedback){return first_decoder.push_interval(soft,feedback);},
+        {},{},{},assumptions,{},ReceiverInputModel::unknown,first);
+    Receiver second_rx(p,[&](std::span<const float> soft,bool feedback){return second_decoder.push_interval(soft,feedback);},
+        {},{},{},assumptions,{},ReceiverInputModel::unknown,second);
+    const auto intervals=estimate_transmission(p,true,text_first.size()).intervals;
+    const auto data_tail=simulation_source_data_end_sample(p,intervals);
+    const auto baud_ticks=static_cast<std::size_t>(p.sample_rate/p.symbol_rate);
+    SimulationChannel first_channel(p,model,[&](std::span<std::complex<float>> out){
+        return first_tx.read_analytic(out);
+    },ChannelPurpose::receiver_simulation,data_tail);
+    auto next_model=model;
+    next_model.seed=7558;
+    SimulationChannel second_channel(p,next_model,[&](std::span<std::complex<float>> out){
+        return second_tx.read_analytic(out);
+    },ChannelPurpose::receiver_simulation,data_tail);
+    const auto completion_grace=detail::cable_completion_grace_samples(p);
+    second_channel.reserve_quiet_observation(completion_grace);
+    std::array<float,4093> pcm{};
+    // Stop the original during DATA so its terminal is definitely absent.
+    const auto cut=(preamble_symbols(p)+total_interval_symbols(p,1)+pulse_tail_symbols(p)/2)*baud_ticks;
+    auto prefix=static_cast<std::uint64_t>(cut/(1.+first_channel.report().sample_clock_error_ppm*1.e-6));
+    std::vector<float> original;
+    original.reserve(prefix);
+    while(prefix&&!first_rx.progress().physical_complete) {
+        const auto pumped=first_channel.read(std::span(pcm).first(std::min<std::uint64_t>(pcm.size(),prefix)));
+        if(!pumped)break;
+        first_rx.push(std::span(pcm).first(pumped));
+        original.insert(original.end(),pcm.begin(),pcm.begin()+pumped);
+        prefix-=pumped;
+    }
+    require(!prefix&&first_rx.progress().acquired&&!first_rx.progress().physical_complete,
+        "Original stream did not remain open through the cut before its terminal");
+    std::uint64_t received=0,first_completion=0;
+    // The independent receiver witnesses the same foreign PCM with its key.
+    while(const auto pumped=second_channel.read(pcm)) {
+        received+=pumped;
+        const auto block=std::span(pcm).first(pumped);
+        if(!second_rx.progress().physical_complete)second_rx.push(block);
+        if(!first_rx.progress().physical_complete) {
+            first_rx.push(block);
+            if(first_rx.progress().physical_complete)first_completion=received;
+        }
+        if(first_completion&&second_rx.progress().physical_complete)break;
+    }
+    const auto second_active_end=simulation_completion_guard_sample(p,second_channel.report());
+    require(second_active_end.has_value()&&second_transmitted_intervals==intervals,
+        "Foreign transmitter diverged from the independently known source DATA extent");
+    second_decoder.finish(second_rx.progress().physical_complete);
+    const auto decoded=second_decoder.result();
+    std::cout<<"foreign active_end="<<double(*second_active_end)/p.sample_rate
+        <<" original_completion="<<double(first_completion)/p.sample_rate
+        <<" independent_intervals="<<second_rx.progress().intervals<<'\n';
+    require(decoded&&decoded->authenticated()&&std::ranges::equal(decoded->bytes(),text_second),
+        "Independent receiver failed to lock and deliver exact foreign source bytes");
+    enum class Background { silence, colored_noise, tone_pair };
+    for(const auto background:{Background::silence,Background::colored_noise,Background::tone_pair}) {
+        Receiver rx(p,[](std::span<const float>,bool)->std::optional<ValidatedCapacityCycle>{return {};},
+            {},{},{},assumptions,{},ReceiverInputModel::unknown,first);
+        rx.push(original);
+        std::mt19937_64 rng(391601);
+        std::normal_distribution<double> gaussian;
+        std::complex<double> filtered{};
+        const auto narrow=std::exp(-std::numbers::pi*p.symbol_rate/p.sample_rate);
+        const auto noise_gain=std::sqrt(1.-narrow*narrow)*p.amplitude;
+        const auto omega=2*std::numbers::pi*p.carrier_hz/p.sample_rate;
+        const auto beat=std::numbers::pi*p.symbol_rate/p.sample_rate;
+        std::size_t seen=0;
+        while(!rx.progress().physical_complete&&seen<completion_grace) {
+            for(std::size_t i=0;i<pcm.size();++i) {
+                const auto t=static_cast<double>(seen+i);
+                if(background==Background::silence)pcm[i]=0.;
+                else if(background==Background::colored_noise) {
+                    filtered=narrow*filtered+noise_gain*std::complex<double>{gaussian(rng),gaussian(rng)};
+                    pcm[i]=static_cast<float>(std::real(filtered*std::polar(1.,omega*t)));
+                } else pcm[i]=static_cast<float>(p.amplitude*(std::cos((omega-beat)*t)+std::cos((omega+beat)*t)));
+            }
+            seen+=rx.consume(pcm);
+        }
+        const auto seconds=double(seen)/p.sample_rate;
+        std::cout<<"compact cable "<<baud<<" baud background="<<static_cast<int>(background)
+            <<" complete="<<rx.progress().physical_complete<<" seconds="<<seconds<<'\n';
+        if(background==Background::silence)require(rx.progress().physical_complete&&seconds>=45.&&seconds<=52.,
+            "Zero-input control failed the observed 45 second timeout");
+        else require(rx.progress().physical_complete&&seconds>=65.&&seen<=completion_grace,
+            "Stationary non-lockable control failed the observed 90 second timeout");
+    }
+    require(first_completion>=*second_active_end,
+        "Original receiver failed to hold through independently lockable foreign DATA and then complete");
+}
+
+void check_cable_compact_sensitivity() {
+    cable_compact_sensitivity(-10.,125.,7558);
+    cable_compact_sensitivity(-17.,31.25,12467);
+    cable_compact_sensitivity(-17.,31.25,12467,true);
+    cable_compact_foreign_data(-10.,125.);
+}
+
+void check_cable_slowest_sensitivity() {
+    const auto baud=detail::slowest_wire_qam_baud;
+    cable_compact_sensitivity(-20.,baud,12467);
+    cable_compact_sensitivity(-20.,baud,7558);
+    cable_compact_sensitivity(-20.,baud,12467,true);
+    cable_compact_foreign_data(-20.,baud);
+}
+
 void minimum_baud_bounds() {
     auto p=capacity_profile(Channel::ssb);
     p.ldpc_frame_bits=64800;
@@ -264,6 +496,14 @@ int main(int argc,char** argv) {try {
         check_compact_opening_word_loss();
         return 0;
     }
+    if(argc==2&&std::string_view(argv[1])=="--cable-compact-sensitivity") {
+        check_cable_compact_sensitivity();
+        return 0;
+    }
+    if(argc==2&&std::string_view(argv[1])=="--cable-slowest-sensitivity") {
+        check_cable_slowest_sensitivity();
+        return 0;
+    }
     require(argc==1,"Unknown low-rate Fast fixture");
     minimum_baud_bounds();
     Profile p;
@@ -282,5 +522,6 @@ int main(int argc,char** argv) {try {
     sampled(p,10);
     bulk_compact_marker_gap();
     check_compact_opening_word_loss();
+    check_cable_compact_sensitivity();
     std::cout<<"Fast low-rate sampled tests passed\n";
 }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}}

@@ -38,6 +38,7 @@ set(_aliases
   "fast_quiet_continuation_echo_rejected=test_fast_quiet_continuation_contract"
   "fast_quiet_continuation_wide_declaration=test_fast_quiet_continuation_contract"
   "fast_configuration_admission=test_fast_configuration_contract"
+  "fast_cable_slowest_sensitivity=test_fast_low_rate"
   "fast_parallel_fsk_bulk_nonce=test_fast_parallel_fsk"
   "fast_parallel_fsk_acoustic_onset=test_fast_parallel_fsk"
   "fast_parallel_fsk_aurora_notch=test_fast_parallel_fsk"

@@ -277,8 +277,8 @@ void validate(const Profile& p) {
         const bool short_acoustic=uses_short_acoustic_waveform(p) && p.capacity_mode &&
             (p.ldpc_frame_bits==16200 || small_ldpc_frame(p.ldpc_frame_bits));
         const bool short_fsk=fsk&&source_bootstrap_framing(p)&&p.ldpc_frame_bits==1944;
-        if(!short_ssb && !short_acoustic && !short_fsk && !detail::uses_local_qam_tracking(p))
-            throw Error("Short LDPC frames require acoustic-short capacity, FSK source-bootstrap, or fixed 16200-bit local QAM geometry");
+        if(!short_ssb&&!short_acoustic&&!short_fsk&&!uses_compact_wire_qam(p)&&!detail::uses_local_qam_tracking(p))
+            throw Error("Short LDPC frames require compact QAM, acoustic-short capacity, FSK source-bootstrap, or fixed 16200-bit local QAM geometry");
     }
     if(p.ldpc_frame_bits!=64800&&p.code_rate!=CodeRate::half&&
        p.code_rate!=CodeRate::two_thirds&&p.code_rate!=CodeRate::three_quarters)
@@ -307,8 +307,9 @@ void validate(const Profile& p) {
     // Bound the 2048-symbol fit to 32 seconds. The stationary compact
     // receiver uses a separate 1024-symbol fit at 31.25 symbols/s.
     if(!fsk&&!p.acoustic_ofdm&&p.symbol_rate<64.&&
-       !(p.symbol_rate==detail::slow_compact_qam_baud&&detail::supports_slow_compact_qam(p)))
-        throw Error("Fast coherent single-carrier rates below 64 symbols/s require stationary compact 4-QAM at 31.25 symbols/s");
+       !(p.symbol_rate==detail::slow_compact_qam_baud&&detail::supports_slow_compact_qam(p))&&
+       !detail::uses_slowest_wire_qam(p))
+        throw Error("Fast coherent single-carrier rates below 64 symbols/s require a supported stationary compact 4-QAM geometry");
     if(!std::isfinite(p.rolloff)||p.rolloff<.02||p.rolloff>.5)
         throw Error("Fast RRC rolloff is outside the selected format's range");
     const auto half=fsk?(p.fsk_tones-1)*p.fsk_spacing_hz/2:p.symbol_rate*(1+p.rolloff)/2;
@@ -424,6 +425,10 @@ Bytes profile_id(const Profile& p) {
         append(p.sample_rate);append(p.ofdm_fft_size);append(p.ofdm_pilot_stride);
         append(std::bit_cast<std::uint64_t>(p.ofdm_low_hz));
         append(std::bit_cast<std::uint64_t>(p.ofdm_high_hz));
+        if(p.channel==Channel::wire) {
+            constexpr std::string_view verification="/staggered-held-timing/v1";
+            out.insert(out.end(),verification.begin(),verification.end());
+        }
         if(p.ofdm_interleaved) {
             constexpr std::string_view loading="/time-frequency-diversity/v1";
             out.insert(out.end(),loading.begin(),loading.end());

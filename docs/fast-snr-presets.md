@@ -81,7 +81,7 @@ physical SNR value.
 
 | Channel profile | Tested and Baseline Generous SNR | Reference bandwidth |
 | --- | ---: | ---: |
-| Audio cable · QAM / LDPC | 36 dB | 18.0 kHz |
+| Audio cable · QAM / LDPC | 62 dB | 18.0 kHz |
 | IC-7100 SSB · 2.4 kHz | 20 dB | 2.4 kHz |
 | IC-7100 FM · voice band | 20 dB | 2.4 kHz |
 | Speakers / microphone | 25 dB | 17.5 kHz |
@@ -140,19 +140,21 @@ variation. The budget adds the residual error power to the padded ambient
 noise power, which may count some ambient noise twice.
 [Room measurement](validation.md#fast-acoustic-room-presets).
 
-Every channel starts with 20% bandwidth loss. Acoustic `-00%bw`, `-20%bw`
-and `-40%bw` add zero, 20 and 40 percentage points, respectively, for total
-allowances of 20%, 40% and 60%. **Baseline Generous** uses the Tested SNR
-and the 20% allowance. Audio cable, SSB and FM use only the 20% allowance
-and their labels omit the extra-bandwidth designation. OFDM rounds the loss
-up to whole active carriers, with a minimum of one. A parallel FSK bank
-rounds up in whole groups. Single-carrier waveforms use a fractional
-effective-bandwidth allowance.
+Acoustic, SSB and FM start with 20% bandwidth loss. Acoustic `-00%bw`,
+`-20%bw` and `-40%bw` add zero, 20 and 40 percentage points, respectively,
+for total allowances of 20%, 40% and 60%. The radio labels omit the
+extra-bandwidth designation. Audio cable starts at 1%, and its `-00%bw`
+and `-01%bw` labels correspond to total allowances of 1% and 2%.
+**Baseline Generous** uses the Tested SNR and the selected channel's base
+allowance. OFDM rounds the loss up to whole active carriers, with a minimum
+of one. A parallel FSK bank rounds up in whole groups. Single-carrier
+waveforms use a fractional effective-bandwidth allowance.
 
 For a candidate occupying bandwidth `B` and reference bandwidth `W`, the
 noise-to-signal ratio is `n = (B/W) × 10^((m − s)/10) + e`. Here `s` is the
-displayed SNR, `m = 7` dB and `e = 10^(−19.6/10)` for acoustic channels,
-and both allowances are zero for direct connections. With `q` as the surviving
+displayed SNR. Acoustic channels use `m = 7` dB and `e = 10^(−19.6/10)`.
+Audio cable uses `m = 4` dB and `e = 10^(−51/10)`. SSB and FM use zero for both
+allowances. With `q` as the surviving
 bandwidth fraction, the occupied-band design SNR is `10 log10(qB/(Wn))` dB.
 Short FSK uses the timing or tone-contrast calculation below for receiver
 admission.
@@ -474,19 +476,88 @@ QAM OFDM. Increasing Expected SNR leaves the timing interval empty.
 Modem details displays this conflict when Auto selects the FSK fallback.
 [Aurora live checks and parallel FSK appraisal](validation.md#fast-aurora-live-loopback-and-parallel-fsk).
 
-Across its admitted 25–65 dB SNR range, clean Audio cable Auto selects 64-QAM OFDM,
-rate-8/9 LDPC and eight 64,800-bit frames per coding cycle. The geometry uses
-32,768 samples per block and 4,096 samples of receiver equalizer memory.
-It has a cable-specific profile identity, so both peers must use the same
-cable preset. Selection is
-limited to zero declared delay, Doppler, selective fading and RF shift, with
-at most 100 ppm clock error and 0.5°/√s phase diffusion after the declared
-margin. **Force Disable** retains eligible single-carrier choices; at 36 dB
-the tested rate-7/9 single-carrier choice did not complete the bounded quiet
-search, and the rate-9/10 choice failed all four DATA frames. Both are excluded
-from Auto. Developer waveform controls can configure a single-carrier
-waveform subject to the 36 dB assumption. The resolver uses the declared
-SNR directly.
+### Audio cable
+
+**Auto: Tested** uses 62 dB over 18 kHz. The cable measured approximately
+62.2–62.3 dB on the current Left mono route using occupied-band signal power
+and pre-playback noise. ADC and DAC distortion, residual clock error and
+receive equalization also affect the modem's usable margin.
+
+The Tested waveform uses 65,536-QAM single carrier at 17,647.06 symbols/s
+with rate-8/9 LDPC and eight 64,800-bit frames per cycle. It occupies
+300–18,300 Hz with 2% root-raised-cosine rolloff. The 0.126 waveform amplitude
+reproduces the matched receive power at 100% application volume. The probe
+estimates 186.1 kbit/s for a long encrypted source. The selected setting
+delivered an authenticated 2 MiB attachment at 147.69 kbit/s end to end in
+the native GUI. [Cable validation](validation.md#fast-audio-cable-62-db-reference).
+
+Audio cable permits only the **None** delay/Doppler declaration. This
+applies to Automatic and Manual modes, the controller suite and the native
+receiver. The selected Tested waveform and stationary cable OFDM require
+zero configured shift, at most 100 ppm of clock error and 0.5°/√s phase
+diffusion after margin. **Force Disable** retains the qualified single carrier
+at the Tested setting. Automatic single-carrier selection outside that
+operating point limits the search to 4096-QAM at rate 8/9 or lower. Manual
+controls allow other admitted geometries.
+
+Cable **Baseline Generous** uses the 62 dB reference, 4 dB of extra ambient
+noise (`3 + 1` dB), a 51 dB signal-to-residual-error ratio and 1%
+frequency-response loss. The residual budget subtracts a 1 dB margin from
+the roughly 52 dB equivalent of 0.25% decision-directed EVM in the earlier
+4096-QAM OFDM 2 MiB transfer. This estimates aggregate error on the measured
+route. The model adds equivalent error power to the ambient power, which
+can count some ambient noise twice and approximates cable distortion.
+Decision errors can bias this EVM estimate, especially at lower SNR or
+with dense constellations. The idle PCM analysis supplies the independent
+reference here. [Mahmoud and Arslan, EVM and SNR in nondata-aided receivers](https://doi.org/10.1109/TWC.2009.080862).
+
+The 50, 40, 20 and 10 dB choices show `-00%bw` and keep the 1% allowance.
+The 0, −10, −20 and −30 dB choices show `-01%bw` and budget 2% total.
+All retain the cable's 18.0 kHz SNR reference, even when the modem selects
+a narrower occupied band.
+
+Generous can select a stationary OFDM waveform up to 4096-QAM, with 32,768
+samples per block and 4,096 samples of receiver equalizer memory. The pilot
+geometry and protected nonce are part of its cable waveform identity. Both
+peers need matching updated builds. For OFDM candidates, the resolver
+charges the code rate `R` to the surviving fraction `q`. It requires `R/q` to stay
+at or below the Tested rate and evaluates the payload density per surviving
+tone. The SNR budget also adds `10 log10((1−R)/(q−R))` dB as the fraction
+of parity left to cover errors on the surviving tones decreases. That term
+is an engineering allowance for lost parity. Actual decoding under selective
+loss also depends on receiver fit and the distribution of LDPC evidence.
+For explicit calculations above 2% loss, cable Generous OFDM uses a
+1024-QAM ceiling. At 20% loss, a 4096-QAM 2/3 candidate failed one modeled
+clock-extreme notch holdout while 1024-QAM 2/3 recovered it.
+[Bit-metric decoding analysis](https://arxiv.org/abs/0805.1327).
+
+When the cable OFDM calculation must narrow below half the original band
+to concentrate energy, it uses half-rate 4-QAM and targets at least 8.25 dB
+per surviving tone. The floor is calibrated against decoding at low signal
+power with a notch. A wider result keeps the regular coding-rate calculation.
+The selector halves the interleave depth only as needed to keep one
+coding cycle within 90 seconds, down to a single frame. Wideband candidates
+can use the Tested depth for higher sustained throughput.
+
+When the wideband candidates lack symbol energy, the resolver considers
+the compact, half-rate 4-QAM receiver at 125, 31.25 and 15.625 symbols/s. These
+geometries reuse the acoustic compact receiver with the cable's waveform
+identity. Single-carrier admission applies the bandwidth allowance as a power
+budget. A short, deep spectral notch is a separate condition, and its
+position relative to the pulse and carrier matters. At −20 dB, the margin
+leaves about 18.46 dB-Hz of effective carrier-to-noise density. Meeting the
+6 dB marker floor requires at most 17.6 symbols/s, so Auto selects
+15.625 symbols/s. This choice trades several minutes of transfer time for
+weak-signal text reception. The GUI reports 3.98 bit/s of steady public
+payload. The preamble-based carrier fit improves symbol timing at that rate
+and the loopback reserves enough capture for one
+additional physical-presence observation. At −30 dB, the effective density
+falls to about 8.46 dB-Hz and the same floor allows only about 1.76 symbols/s.
+At that symbol rate, retaining the compact schedule would put even a short
+text transfer beyond the live-loopback time budget.
+[Weak-signal cable checks](validation.md#cable-specific-noise-residual-and-bandwidth-allowances).
+
+#### Earlier cable operating points
 
 The earlier cyclic-prefix OFDM geometry estimated 59.41 kbit/s steady encoded
 payload. The former single-carrier 36 dB preset estimated 125.9 kbit/s and decoded
@@ -504,6 +575,8 @@ Continuing DATA and omitted-terminal controls withheld completion. An abrupt
 increase from noiseless training to noise only in the quiet tail withheld
 completion after 16 seconds; this is a changing-noise availability limitation.
 These modeled checks are not a physical-cable or general reliability claim.
+
+### IC-7100 FM
 
 Clean IC-7100 FM Auto at 20 dB uses the 300–2,700 Hz band, 16-QAM and
 rate-8/9 LDPC. Lower standalone SNR points use 4-QAM, with a half-rate
@@ -533,6 +606,8 @@ The clean FM 0 dB Auto point is unavailable: a tested single-carrier
 candidate decoded its data but did not complete after modeled quiet, and
 the tested OFDM candidate failed admission. The result is specific to the
 tested waveforms and channel declarations.
+
+### Speakers / microphone
 
 Ordinary Speakers/microphone Auto selects the standard 16-QAM OFDM geometry
 with rate-8/9 LDPC at 20 dB and above if the margin-adjusted audio oscillator

@@ -42,6 +42,12 @@ constexpr double nominal_acoustic_snr_db=13.;
 constexpr double strong_acoustic_snr_db=20.;
 constexpr double short_room_snr_db=22.;
 constexpr double bulk_room_snr_db=25.;
+constexpr double tested_wire_snr_db=62.;
+constexpr unsigned tested_wire_qam_order=65536;
+constexpr unsigned tested_wire_ofdm_order=4096;
+// 4096-QAM survived the flat cable but lost a cycle in a 20% notch
+// holdout. The 1024-point constellation passed the same impaired input model.
+constexpr unsigned wire_qam_order_with_carrier_loss=1024;
 constexpr double acoustic_spread_reserve=1.2;
 bool acoustic_channel(Channel c) {return c==Channel::acoustic||c==Channel::acoustic_short;}
 double maximum_expected_snr(Channel c) {
@@ -596,7 +602,7 @@ Profile short_acoustic_preset(double expected,bool require_single_carrier) {
 }
 double default_expected_snr(Channel c) {
     switch(c) {
-    case Channel::wire:return 36;
+    case Channel::wire:return tested_wire_snr_db;
     case Channel::acoustic:return bulk_room_snr_db;
     case Channel::acoustic_short:return short_room_snr_db;
     case Channel::ssb:case Channel::fm:return 20;
@@ -652,6 +658,19 @@ std::vector<double> expected_snr_options(Channel c,OfdmPolicy policy) {
     return values;
 }
 namespace {
+Profile wire_ofdm_profile(bool full_reference_band) {
+    auto p=profile(Channel::acoustic);
+    p.channel=Channel::wire;
+    p.constellation=full_reference_band?tested_wire_ofdm_order:64;
+    p.code_rate=CodeRate::eight_ninths;
+    if(full_reference_band) {
+        const auto edges=expected_snr_reference_band(p.channel);
+        p.ofdm_low_hz=edges.lower_hz;
+        p.ofdm_high_hz=edges.upper_hz;
+    }
+    return p;
+}
+
 SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
                                  const ChannelAssumptions& assumptions) {
     const auto nominal=acoustic_channel(c)?nominal_acoustic_snr_db:
@@ -664,16 +683,26 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     if((force_single_carrier||assumptions.shift_hz!=0.||!within_nominal_crystal_envelope(assumptions))&&
        ((c==Channel::wire&&expected==36.)||(c==Channel::fm&&expected==10.)))
         throw Error("This single-carrier Auto preset is unsupported by complete-receiver tests; use OFDM Auto or select a manual waveform");
+    if(c==Channel::wire&&expected>=tested_wire_snr_db&&
+       assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
+        // The matched-power 2 MiB cable trial qualified this order, rate and
+        // depth with an injected 99 ppm offset and bounded live backlog.
+        result.profile.constellation=tested_wire_qam_order;
+        result.profile.code_rate=CodeRate::eight_ninths;
+        result.profile.interleave_depth=8;
+        result.profile.symbol_rate=canonical_frequency(result.profile.symbol_rate);
+        result.profile.amplitude=.126;
+        result.note+=" The 62 dB cable reference uses single-carrier QAM and rate-8/9 LDPC.";
+        validate_fast_expected_snr(result.profile,expected);
+        return result;
+    }
     if(c==Channel::wire&&!force_single_carrier&&
        assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
         // The existing OFDM waveform completed matched cable-like trials
         // where the coherent receiver exhausted its quiet-search budget.
         // Its selected cable identity remains part of the integrity context.
-        result.profile=profile(Channel::acoustic);
-        result.profile.channel=Channel::wire;
-        result.profile.constellation=64;
-        result.profile.code_rate=CodeRate::eight_ninths;
-        result.note+=" The clean cable Auto profile uses 64-QAM OFDM and rate-8/9 LDPC.";
+        result.profile=wire_ofdm_profile(false);
+        result.note+=" The clean cable Auto profile uses stationary OFDM and rate-8/9 LDPC.";
         validate_fast_expected_snr(result.profile,expected);
         return result;
     }
@@ -744,7 +773,8 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         return result;
     }
     // The nominal point uses each channel's standard waveform.
-    if((expected==nominal || ((c==Channel::ssb||acoustic_channel(c)) && expected>nominal)) &&
+    if(c!=Channel::wire&&
+       (expected==nominal || ((c==Channel::ssb||acoustic_channel(c)) && expected>nominal)) &&
        (!force_single_carrier || !result.profile.acoustic_ofdm)) {
         validate_fast_expected_snr(result.profile,expected);
         return result;
@@ -757,9 +787,12 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     double best=-1;
     constexpr std::array rates{CodeRate::half,CodeRate::two_thirds,CodeRate::three_quarters,
         CodeRate::seven_ninths,CodeRate::eight_ninths,CodeRate::nine_tenths};
+    const auto max_order=c==Channel::wire?tested_wire_ofdm_order:default_profile.constellation;
     for(const bool ofdm:{true,false}) {
         if(ofdm&&(force_single_carrier||c!=Channel::acoustic))continue;
-        for(unsigned order=4;order<=default_profile.constellation;order*=4)for(auto rate:rates) {
+        for(unsigned order=4;order<=max_order;order*=4)for(auto rate:rates) {
+            // A higher automatic rate has no matching complete cable test.
+            if(c==Channel::wire&&rate==CodeRate::nine_tenths)continue;
             // Low-SNR acoustic training using 16-QAM failed acquisition in
             // matched native trials. Keep the measured four-point family.
             if(c==Channel::acoustic&&expected<nominal&&order>4)continue;
@@ -877,6 +910,8 @@ std::optional<Profile> spread_acoustic_ofdm_profile(Channel c,double expected,
 
 static SnrPreset resolve_channel_snr_preset(Channel c,double expected,const ChannelAssumptions& assumptions,OfdmPolicy policy) {
     validate(assumptions);
+    if(c==Channel::wire&&(assumptions.delay_ms>0.||assumptions.doppler_hz>0.))
+        throw Error("Audio cable requires Doppler / delay spread None");
     validate_expected_snr_range(c,expected);
     const bool reserve_for_fades=assumptions.delay_ms>0.||assumptions.doppler_hz>0.||
         assumptions.selective_slow_depth>0.||assumptions.selective_fast_depth>0.;
@@ -1060,6 +1095,11 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
 
 namespace {
 constexpr unsigned baseline_bandwidth_loss_percent=20;
+constexpr unsigned wire_baseline_bandwidth_loss_percent=1;
+constexpr double wire_noise_margin_db=4.;
+// The native 2 MiB cable run reported 0.25% decision-directed EVM,
+// about 52 dB signal-to-error. Budget the additional dB separately.
+constexpr double wire_signal_error_ratio_db=51.;
 constexpr double acoustic_noise_margin_db=7.;
 constexpr double acoustic_signal_error_ratio_db=19.6;
 
@@ -1071,12 +1111,17 @@ struct GenerousMargins {
 
 GenerousMargins generous_margins(Channel channel,double declared,unsigned additional_loss) {
     const bool acoustic=acoustic_channel(channel);
-    if(!std::isfinite(declared) || (acoustic && additional_loss>=100-baseline_bandwidth_loss_percent))
+    const bool wire=channel==Channel::wire;
+    const auto baseline_loss=wire?wire_baseline_bandwidth_loss_percent:baseline_bandwidth_loss_percent;
+    const auto extra_loss=acoustic||wire?additional_loss:0U;
+    if(!std::isfinite(declared)||extra_loss>=100-baseline_loss)
         throw Error("Fast Generous requires finite declared SNR and bandwidth loss below 100%");
+    const auto noise_margin=wire?wire_noise_margin_db:acoustic?acoustic_noise_margin_db:0.;
     return {
-        baseline_bandwidth_loss_percent+(acoustic?additional_loss:0),
-        std::pow(10.,((acoustic?acoustic_noise_margin_db:0.)-declared)/10.),
-        acoustic?std::pow(10.,-acoustic_signal_error_ratio_db/10.):0.
+        baseline_loss+extra_loss,
+        std::pow(10.,(noise_margin-declared)/10.),
+        acoustic?std::pow(10.,-acoustic_signal_error_ratio_db/10.):
+            wire?std::pow(10.,-wire_signal_error_ratio_db/10.):0.
     };
 }
 
@@ -1177,6 +1222,20 @@ double generous_qam_target_db(const Profile& p) {
     return std::max(qam_marker_esn0_floor(p),decoder_snr(p.constellation,p.code_rate,p.channel));
 }
 
+double generous_qam_target_db(const Profile& p,double surviving_carriers) {
+    if(p.channel!=Channel::wire||!p.acoustic_ofdm)return generous_qam_target_db(p);
+    // Lost tones contribute no bit evidence. Charge the information rate
+    // to the surviving tones before applying the finite-decoder allowance.
+    const auto bits=std::log2(p.constellation)*code_rate_value(p.code_rate)/surviving_carriers;
+    const auto decoder_floor=10.*std::log10(std::exp2(bits)-1.)+2.5;
+    const auto rate=code_rate_value(p.code_rate);
+    if(rate>=surviving_carriers)return std::numeric_limits<double>::infinity();
+    // As erased carriers consume parity, reserve symbol quality in proportion
+    // to the reduction in parity left for errors on the surviving carriers.
+    const auto parity_reserve=10.*std::log10((1.-rate)/(surviving_carriers-rate));
+    return std::max(generous_qam_target_db(p)+parity_reserve,decoder_floor);
+}
+
 bool fit_stationary_acoustic_comb(Profile& p,std::size_t max_bins,unsigned loss_percent) {
     const auto bits_per_label=std::countr_zero(p.constellation);
     const auto coded_bits=cycle_intervals(p)*physical_interval_bits;
@@ -1230,12 +1289,23 @@ std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& marg
     auto fraction=dense_comb?1.:surviving_fraction(margins.bandwidth_loss_percent);
     if(p.acoustic_ofdm&&!dense_comb)
         fraction-=1./minimum_ofdm_bins; // bound the round-up of erased bins
-    const auto target=std::pow(10.,(generous_qam_target_db(p)+marker_bin_quantization_margin_db)/10.);
+    const bool wire_ofdm=p.channel==Channel::wire&&p.acoustic_ofdm;
+    const auto decoder_target=generous_qam_target_db(p,wire_ofdm?fraction:1.);
     // OFDM Es/N0 divides C/N0 by occupied bandwidth. In single-carrier
     // QAM it divides by the symbol rate, leaving a rolloff factor in Es/N0.
     const auto energy_factor=p.acoustic_ofdm?1.:1.+p.rolloff;
-    const auto noise_limit=fraction*energy_factor/target-margins.residual_error_to_signal;
-    const auto width=reference_bandwidth(p.channel)*noise_limit/margins.reference_noise_to_signal;
+    const auto width_for_target=[&](double target_db) {
+        const auto target=std::pow(10.,(target_db+marker_bin_quantization_margin_db)/10.);
+        const auto noise_limit=(wire_ofdm?1.:fraction)*energy_factor/target-margins.residual_error_to_signal;
+        return reference_bandwidth(p.channel)*noise_limit/margins.reference_noise_to_signal;
+    };
+    auto width=width_for_target(decoder_target);
+    if(wire_ofdm&&width<.5*occupied_bandwidth_hz(p)) {
+        // Severe narrowing leaves fewer independent frequency observations
+        // per tile. Keep the measured half-rate 4-QAM decoding reserve.
+        if(p.constellation!=4||p.code_rate!=CodeRate::half)return std::nullopt;
+        width=width_for_target(std::max(8.25,decoder_target));
+    }
     if(!(width>0.))
         return std::nullopt;
     if(p.acoustic_ofdm) {
@@ -1253,6 +1323,14 @@ std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& marg
         const auto last=first+new_count-1;
         p.ofdm_low_hz=std::max(p.ofdm_low_hz,first*bins.spacing_hz);
         p.ofdm_high_hz=std::min(p.ofdm_high_hz,last*bins.spacing_hz);
+        if(wire_ofdm) {
+            // Keep refreshes within a physical observation horizon when the
+            // narrower band would otherwise stretch a full cycle for minutes.
+            const auto tile_seconds=double(p.ofdm_fft_size)/p.sample_rate;
+            while(p.interleave_depth>1&&valid(p)&&
+                  total_interval_symbols(p,cycle_intervals(p))*tile_seconds>90.)
+                p.interleave_depth/=2;
+        }
     } else {
         auto baud=canonical_frequency(width/energy_factor);
         if(baud>=p.symbol_rate)
@@ -1320,6 +1398,8 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
     const auto& base=tested.profile;
     validate(base);
     validate(assumptions);
+    if(base.channel==Channel::wire&&(assumptions.delay_ms>0.||assumptions.doppler_hz>0.))
+        throw Error("Audio cable requires Doppler / delay spread None");
     const auto margins=generous_margins(base.channel,declared_snr_db,additional_loss_percent);
     const auto reference=reference_bandwidth(base.channel);
     const auto tested_rate=source_information_rate(base);
@@ -1343,6 +1423,9 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             const auto budget=generous_budget(p,declared_snr_db,additional_loss_percent);
             if(budget.total_carriers&&code_rate_value(p.code_rate)>=surviving_fraction(budget))
                 throw Error("Fast coding rate leaves no reserve for the erased carriers");
+            const bool wire_ofdm=p.channel==Channel::wire&&p.acoustic_ofdm;
+            if(wire_ofdm&&code_rate_value(p.code_rate)>surviving_fraction(budget)*code_rate_value(base.code_rate))
+                throw Error("Fast cable coding rate after carrier loss exceeds the Tested code rate");
             if(p.ofdm_long_delay&&acoustic_channel(p.channel)) {
                 // A contiguous missing band can remove at most one marker
                 // per comb stride, rounded up to the next whole marker.
@@ -1353,6 +1436,7 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
                     throw Error("Fast long-delay OFDM has too few held marker tones after the modeled band loss");
             }
             auto admission_snr=budget.design_snr_db;
+            if(wire_ofdm)admission_snr-=10.*std::log10(surviving_fraction(budget));
             if(dense_stationary_acoustic_comb(p,assumptions)) {
                 const auto stride=short_stationary_pilot_stride(p,budget.total_carriers);
                 if(!retains_short_stationary_markers(budget.total_carriers,budget.lost_carriers,stride))
@@ -1375,7 +1459,8 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             if(uses_short_fsk_timing_budget(p))
                 validate_short_fsk_tone_contrast(p,margins,surviving_fraction(budget),reference);
             if(p.modulation==ModulationFamily::qam &&
-               marker_esn0_db(p,admission_snr+10.*std::log10(reference))<generous_qam_target_db(p))
+               marker_esn0_db(p,admission_snr+10.*std::log10(reference))<
+                   generous_qam_target_db(p,wire_ofdm?surviving_fraction(budget):1.))
                 throw Error("Fast design SNR falls below the finite-code QAM estimate");
             const auto rate=source_information_rate(p);
             if(rate>=budget.capacity_bps)
@@ -1411,7 +1496,10 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         constexpr std::array rates{CodeRate::nine_tenths,CodeRate::eight_ninths,CodeRate::seven_ninths,
             CodeRate::three_quarters,CodeRate::two_thirds,CodeRate::half};
         const auto max_code_rate=std::min(code_rate_value(base.code_rate),code_rate_value(geometry.code_rate));
-        for(auto constellation=std::min(base.constellation,geometry.constellation);constellation>=4;constellation/=4) {
+        auto max_order=std::min(base.constellation,geometry.constellation);
+        if(geometry.channel==Channel::wire&&geometry.acoustic_ofdm&&margins.bandwidth_loss_percent>2)
+            max_order=std::min(max_order,wire_qam_order_with_carrier_loss);
+        for(auto constellation=max_order;constellation>=4;constellation/=4) {
             for(const auto rate:rates) {
                 if(code_rate_value(rate)>max_code_rate)continue;
                 auto p=geometry;
@@ -1425,7 +1513,16 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             }
         }
     };
-    if(base.modulation==ModulationFamily::qam&&(allow_multicarrier||!base.acoustic_ofdm)) {
+    if(base.channel==Channel::wire&&base.modulation==ModulationFamily::qam&&
+       !base.acoustic_ofdm&&allow_multicarrier) {
+        // Keep the Tested constellation/rate and throughput ceilings while
+        // letting the cable's stationary per-tone receiver model carrier loss.
+        auto wide=wire_ofdm_profile(true);
+        apply_reference_framing(wide);
+        search_qam(wide);
+    }
+    if(base.modulation==ModulationFamily::qam&&(allow_multicarrier||!base.acoustic_ofdm)&&
+       !(base.channel==Channel::wire&&!base.acoustic_ofdm&&best)) {
         auto geometry=base;
         // Two independently masked observations cover additional band loss
         // that exceeded the single-observation Bulk LDPC margin.
@@ -1442,6 +1539,30 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             apply_reference_framing(*narrow);
             search_qam(*narrow);
         }
+    }
+    if(!best&&base.channel==Channel::wire) {
+        // Use the same fixed compact receiver geometries as the acoustic
+        // paths when the wideband choices cannot meet the symbol energy floor.
+        auto compact=profile(Channel::wire);
+        compact.constellation=4;
+        compact.code_rate=CodeRate::half;
+        compact.ldpc_frame_bits=1944;
+        compact.interleave_depth=1;
+        compact.marker_spacing_intervals=1;
+        compact.amplitude=base.acoustic_ofdm?base.amplitude*std::sqrt(2.)/4.5:base.amplitude;
+        apply_reference_framing(compact);
+        compact.symbol_rate=125.;
+        compact.carrier_hz=1500.;
+        compact.rolloff=.10;
+        compact.pilot_spacing_symbols=16;
+        consider(compact);
+        compact.symbol_rate=detail::slow_compact_qam_baud;
+        compact.carrier_hz=1800.;
+        compact.rolloff=.20;
+        compact.pilot_spacing_symbols=32;
+        consider(compact);
+        compact.symbol_rate=detail::slowest_wire_qam_baud;
+        consider(compact);
     }
     if(!best&&base.acoustic_ofdm) {
         // Keep OFDM when it fits. Otherwise start from the channel's

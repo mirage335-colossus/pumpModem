@@ -280,7 +280,10 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(spread["ofdm_fft_size"], 8192)
         self.assertTrue(spread["ofdm_long_delay"])
         self.assertEqual(spread["symbol_rate"], spread["sample_rate"] / spread["ofdm_fft_size"])
-        self.assertGreater(spread["estimated_seconds"], clean["estimated_seconds"])
+        # The long-delay preset needs more training but uses fewer LDPC
+        # blocks per cycle, so the total duration of a short file can shrink.
+        self.assertGreaterEqual(clean["estimated_seconds"], 20)
+        self.assertGreaterEqual(spread["estimated_seconds"], 40)
 
         moving_cases = ((0.5, 0.25, 2, "ofdm"),
                         (1, 0.5, 2, "single-carrier"),
@@ -318,6 +321,12 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(radio["receiver_assumptions"], {"delay_ms": 1, "doppler_hz": 0.5, "margin": 1})
         self.assertEqual(radio["waveform"], "single-carrier")
         self.assertTrue(radio["snr_preset_unmodified"])
+
+        wire = json.loads(self.run_pump("fast-info", "--profile", "wire", "--expected-snr", "62").stdout)
+        self.assertEqual(wire["snr_reference_bandwidth_hz"], 18000)
+        for spread_option in ("--delay-ms", "--doppler-hz"):
+            self.run_pump("fast-info", "--profile", "wire", "--expected-snr", "62",
+                          spread_option, "1", ok=False)
 
         wave = self.directory / "declared-spread.wav"
         destination = self.directory / "declared-spread.txt"

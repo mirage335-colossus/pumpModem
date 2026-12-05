@@ -113,6 +113,73 @@ Only Speakers / microphone (short) and Speakers / microphone channel profiles wi
 
 
 
+### Audio cable (QAM / LDPC)
+
+For Audio cable, something closer to this may be more appropriate.
+
+Auto: Tested 62dB SNR 17.5kHz bw
+Auto: Baseline Generous 62dB SNR 17.5kHz bw
+Auto: Generous -00%bw 50dB SNR 17.5kHz bw
+Auto: Generous -00%bw 40dB SNR 17.5kHz bw
+Auto: Generous -00%bw 20dB SNR 17.5kHz bw
+Auto: Generous -00%bw 10dB SNR 17.5kHz bw
+Auto: Generous -01%bw 0dB SNR 17.5kHz bw
+Auto: Generous -01%bw -10dB SNR 17.5kHz bw
+Auto: Generous -01%bw -20dB SNR 17.5kHz bw
+Auto: Generous -01%bw -30dB SNR 17.5kHz bw
+
+Baked in Generous margin (included in baseline, before any additional -##%bw):
+
+- 3dB + 1dB SNR marigin
+- Additional 1dB Signal-to-Error-Ratio margin
+- 1% Frequency Response Loss margin
+
+
+
+# IC-7100 SSB (2.4 kHz)
+
+For SSB, something closer to this may be more appropriate.
+
+Auto: Tested 62dB SNR 2.4kHz bw
+Auto: Baseline Generous 62dB SNR 2.4kHz bw
+Auto: Generous -00%bw 20dB SNR 2.4kHz bw
+Auto: Generous -00%bw 10dB SNR 2.4kHz bw
+Auto: Generous -05%bw 0dB SNR 2.4kHz bw
+Auto: Generous -05%bw -10dB SNR 2.4kHz bw
+Auto: Generous -05%bw -20dB SNR 2.4kHz bw
+Auto: Generous -05%bw -30dB SNR 2.4kHz bw
+
+Baked in Generous margin (included in baseline, before any additional -##%bw):
+
+- 3dB + 1dB SNR marigin
+- Additional 1dB Signal-to-Error-Ratio margin
+- 5% Frequency Response Loss margin
+
+
+
+# IC-7100 FM (voice band)
+
+For FM, something closer to this may be more appropriate.
+
+Auto: Tested 62dB SNR 2.4kHz bw
+Auto: Baseline Generous 62dB SNR 2.4kHz bw
+Auto: Generous -00%bw 40dB SNR 2.4kHz bw
+Auto: Generous -00%bw 30dB SNR 2.4kHz bw
+Auto: Generous -00%bw 20dB SNR 2.4kHz bw
+Auto: Generous -00%bw 10dB SNR 2.4kHz bw
+Auto: Generous -01%bw 0dB SNR 2.4kHz bw
+Auto: Generous -01%bw -10dB SNR 2.4kHz bw
+Auto: Generous -01%bw -20dB SNR 2.4kHz bw
+Auto: Generous -01%bw -30dB SNR 2.4kHz bw
+
+Baked in Generous margin (included in baseline, before any additional -##%bw):
+
+- 3dB + 1dB SNR marigin
+- Additional 1dB Signal-to-Error-Ratio margin
+- 0.1% Frequency Response Loss margin
+
+
+
 # Advice
 
 ## Testing Generalization for Spread, 90% Reliability Generally, etc

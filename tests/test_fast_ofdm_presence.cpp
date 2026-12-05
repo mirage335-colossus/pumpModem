@@ -43,6 +43,19 @@ Profile fixture_profile(double reference_snr) {
     return p;
 }
 
+Profile wire_ofdm_fixture() {
+    // The Tested wire preset may select a single carrier. Exercise the
+    // full-band OFDM receiver independently of automatic dispatch.
+    auto p=profile(Channel::acoustic);
+    p.channel=Channel::wire;
+    p.constellation=4096;
+    p.code_rate=CodeRate::seven_ninths;
+    const auto band=expected_snr_reference_band(p.channel);
+    p.ofdm_low_hz=band.lower_hz;
+    p.ofdm_high_hz=band.upper_hz;
+    return p;
+}
+
 void reject_diffuse_echo(double reference_snr) {
     const auto p=fixture_profile(reference_snr);
     ChannelAssumptions effects;
@@ -407,7 +420,8 @@ void rejected_acquisition(const Fixture& f,bool lose_first_pair=false) {
     fft(bins,false);
     const auto first=static_cast<std::size_t>(std::ceil(p.ofdm_low_hz*size/p.sample_rate));
     const auto last=static_cast<std::size_t>(std::floor(p.ofdm_high_hz*size/p.sample_rate));
-    for(auto k=first;k<=last;k+=4) {
+    const auto stride=p.channel==Channel::wire?1U:4U;
+    for(auto k=first;k<=last;k+=stride) {
         bins[k]={-bins[k].real(),bins[k].imag()};bins[size-k]=std::conj(bins[k]);
     }
     fft(bins,true);
@@ -1048,7 +1062,7 @@ void valid_continuation_after_missing_marker() {
 enum class BulkRoomCase { boundary_gap, changed_response, spectral_loss_gap };
 enum class BulkOriginProfile {
     tested, tested_interleaved, generous_10, short_tested, bulk_short_tested,
-    short_uninterleaved_tested, narrow_nonce_boundary
+    short_uninterleaved_tested, narrow_nonce_boundary, wire
 };
 enum class BulkOriginSite { held_opening, nonce, frame, terminal, late_data };
 
@@ -1112,9 +1126,10 @@ void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=f
     const auto assumptions=channel_assumptions(effects);
     const auto tested=resolve_snr_preset(Channel::acoustic,25.,assumptions);
     const auto generous=variant==BulkOriginProfile::generous_10;
+    const auto wire=variant==BulkOriginProfile::wire;
     const bool short_geometry=variant==BulkOriginProfile::short_tested||variant==BulkOriginProfile::bulk_short_tested||
         variant==BulkOriginProfile::short_uninterleaved_tested;
-    auto p=short_geometry?
+    auto p=wire?wire_ofdm_fixture():short_geometry?
         resolve_snr_preset(Channel::acoustic_short,22.,assumptions).profile:
         generous?resolve_generous_snr_preset(tested,10.,20,assumptions).profile:tested.profile;
     if(variant==BulkOriginProfile::bulk_short_tested) {
@@ -1129,13 +1144,15 @@ void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=f
         p.ofdm_pilot_stride=19;
         p.ofdm_high_hz=static_cast<double>(first+5404)*p.sample_rate/p.ofdm_fft_size;
     }
-    require((short_geometry&&p.ofdm_fft_size==8192)||
+    if(wire)require(p.channel==Channel::wire&&p.acoustic_ofdm&&p.ofdm_fft_size==32768,
+        "Cable origin-step fixture lost its stationary OFDM geometry");
+    require(wire||(short_geometry&&p.ofdm_fft_size==8192)||
         (p.channel==Channel::acoustic&&p.ofdm_fft_size==32768&&
          p.interleave_depth==(generous?4:16)&&p.code_rate==CodeRate::half&&
          p.ofdm_interleaved==(generous||variant==BulkOriginProfile::tested_interleaved)),
         "Acoustic origin-step fixture lost its stationary Auto geometry");
     effects.noise_dbm_hz=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db-
-        (short_geometry?22.:25.)-
+        (wire?62.:short_geometry?22.:25.)-
         10.*std::log10(expected_snr_reference_band(p.channel).bandwidth_hz());
     const auto key=fast_test::key(datapump::Bytes(32,0x37));
     const WaveformSettings sending{key,196031,{},detail::WireNonce{7,49,28,5,61}};
@@ -1159,6 +1176,7 @@ void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=f
         case BulkOriginSite::nonce:
             return static_cast<std::uint64_t>(preamble_symbols(p)-1)*p.ofdm_fft_size;
         case BulkOriginSite::late_data:
+            if(wire)return static_cast<std::uint64_t>((preamble_symbols(p)+3)*p.ofdm_fft_size+cycle);
             return static_cast<std::uint64_t>((preamble_symbols(p)+8)*p.ofdm_fft_size+cycle+p.ofdm_fft_size/4);
         default:
             return static_cast<std::uint64_t>(frame-p.ofdm_fft_size/4);
@@ -1751,6 +1769,10 @@ int main(int argc,char** argv) {try {
     run("terminal_commits_final_erasures",[]{const Fixture three(3);terminal_commits_final_erasures(three);});
     run("corrupted_acquisition",[]{const Fixture three(3);rejected_acquisition(three);});
     run("corrupted_fallback_acquisition",[]{const Fixture three(3);rejected_acquisition(three,true);});
+    run("wire_corrupted_acquisition",[]{
+        const Fixture wire(62.,wire_ofdm_fixture());
+        rejected_acquisition(wire);
+    });
     run("bulk_nonce_fade",[]{bulk_nonce_fade();});
     run("bulk_nonce_over_budget",[]{bulk_nonce_fade(true);});
     run("noise_only",[]{const Fixture zero(0);noise_only(zero);});
@@ -1796,6 +1818,17 @@ int main(int argc,char** argv) {try {
     run("bulk_interleaved_nonce_origin_step",[]{
         bulk_origin_step(1200,BulkOriginSite::nonce,false,BulkOriginProfile::tested_interleaved);
         bulk_origin_step(-2048,BulkOriginSite::nonce,false,BulkOriginProfile::tested_interleaved);
+    });
+    run("wire_nonce_origin_step",[]{
+        bulk_origin_step(500,BulkOriginSite::nonce,false,BulkOriginProfile::wire);
+    });
+    run("wire_data_origin_alias",[]{
+        // A full fitting-comb period is indistinguishable there. The
+        // staggered held markers must repair it during the DATA cycle.
+        bulk_origin_step(1024,BulkOriginSite::late_data,false,BulkOriginProfile::wire);
+    });
+    run("wire_origin_foreign_terminal",[]{
+        bulk_origin_step(500,BulkOriginSite::terminal,true,BulkOriginProfile::wire);
     });
     run("narrow_nonce_boundary_origin_step",[]{
         bulk_origin_step(1200,BulkOriginSite::nonce,false,BulkOriginProfile::narrow_nonce_boundary);
@@ -1862,6 +1895,15 @@ int main(int argc,char** argv) {try {
     run("declared_wider_spread_missing_terminal",[]{spread_message(short_wider_moving,417,63,true);});
     run("declared_spread_continuation",spread_continuation_after_missing_marker);
     run("wire_terminal_completion_contract",[]{preset_terminal_contract(Channel::wire,36);});
+    run("wire_narrow_terminal_completion_contract",[]{
+        auto p=wire_ofdm_fixture();
+        p.constellation=4;
+        p.code_rate=CodeRate::half;
+        p.interleave_depth=1;
+        p.ofdm_low_hz=7950.;
+        p.ofdm_high_hz=10650.;
+        terminal_completion_contract(p,reference_noise_sigma(p,0.));
+    });
     run("fm3_terminal_completion_contract",[]{preset_terminal_contract(Channel::fm,3);});
     run("fm20_terminal_completion_contract",[]{preset_terminal_contract(Channel::fm,20);});
     run("current_auto3_keyed_file_no_spread",[]{current_preset_keyed_file_no_spread(3,1);});

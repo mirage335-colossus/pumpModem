@@ -65,7 +65,7 @@ void check_generous_presets() {
         bool acoustic;
     };
     constexpr std::array references{
-        Reference{Channel::wire,36.,18000.,false},
+        Reference{Channel::wire,62.,18000.,false},
         Reference{Channel::ssb,20.,2400.,false},
         Reference{Channel::fm,20.,2400.,false},
         Reference{Channel::acoustic,25.,17500.,true},
@@ -75,17 +75,20 @@ void check_generous_presets() {
     for(const auto& [channel,snr,reference,acoustic]:references) {
         const auto tested=resolve_snr_preset(channel,default_expected_snr(channel),clean);
         const auto& p=tested.profile;
+        const bool wire=channel==Channel::wire;
+        const auto loss_percent=wire?1U:20U;
+        const double survivor=1.-loss_percent/100.;
         require(!tested.generous&&tested.expected_snr_db==snr&&tested.reference_bandwidth_hz==reference,
             "Generous changed the Tested channel declaration");
         const auto fixed_budget=generous_budget(p,snr,0);
-        require(fixed_budget.declared_snr_db==snr&&fixed_budget.bandwidth_loss_percent==20,
-            "Baseline Generous lost its declared SNR or 20% loss");
+        require(fixed_budget.declared_snr_db==snr&&fixed_budget.bandwidth_loss_percent==loss_percent,
+            "Baseline Generous lost its declared SNR or bandwidth allowance");
         double modeled_bandwidth=occupied_bandwidth_hz(p);
-        double surviving_fraction=.8;
+        double surviving_fraction=survivor;
         if(p.acoustic_ofdm) {
             const double spacing=double(p.sample_rate)/p.ofdm_fft_size;
             const auto bins=std::floor(p.ofdm_high_hz/spacing)-std::ceil(p.ofdm_low_hz/spacing)+1.;
-            const auto lost=std::ceil(.2*bins);
+            const auto lost=std::ceil(loss_percent*bins/100.);
             require(fixed_budget.total_carriers==bins&&fixed_budget.lost_carriers==lost&&lost>=1.,
                 "Generous did not round the frequency loss up to complete active OFDM carriers");
             modeled_bandwidth=bins*spacing;
@@ -94,8 +97,9 @@ void check_generous_presets() {
             require(fixed_budget.total_carriers==0&&fixed_budget.lost_carriers==0,
                 "Generous rounded single-carrier bandwidth to OFDM bins");
         }
-        const auto ambient=modeled_bandwidth/reference*std::pow(10.,((acoustic?7.:0.)-snr)/10.);
-        const auto residual=acoustic?std::pow(10.,-19.6/10.):0.;
+        const auto noise_margin=wire?4.:acoustic?7.:0.;
+        const auto ambient=modeled_bandwidth/reference*std::pow(10.,(noise_margin-snr)/10.);
+        const auto residual=acoustic?std::pow(10.,-19.6/10.):wire?std::pow(10.,-51./10.):0.;
         const auto usable=surviving_fraction*modeled_bandwidth;
         require(std::abs(fixed_budget.usable_bandwidth_hz-usable)<1e-8&&
             std::abs(fixed_budget.design_snr_db-10.*std::log10(usable/reference/(ambient+residual)))<1e-8&&
@@ -105,8 +109,10 @@ void check_generous_presets() {
         auto previous=fixed_budget.capacity_bps;
         for(const auto [declared,extra]:std::array{std::pair{20.,0U},std::pair{10.,20U},
             std::pair{0.,40U},std::pair{-10.,40U},std::pair{-20.,40U},std::pair{-30.,40U}}) {
-            const auto budget=generous_budget(p,declared,extra);
-            require(budget.declared_snr_db==declared&&budget.bandwidth_loss_percent==20+(acoustic?extra:0)&&
+            const auto extra_loss=wire?unsigned(declared<=0.):extra;
+            const auto budget=generous_budget(p,declared,extra_loss);
+            require(budget.declared_snr_db==declared&&
+                budget.bandwidth_loss_percent==loss_percent+((wire||acoustic)?extra_loss:0)&&
                 (extra==0?budget.capacity_bps<=previous:budget.capacity_bps<previous),
                 "Generous reference levels or loss increments increased the fixed-geometry capacity");
             previous=budget.capacity_bps;
@@ -118,18 +124,23 @@ void check_generous_presets() {
         const auto generous=resolve_generous_snr_preset(tested,tested.expected_snr_db,0,clean);
         const auto& base=tested.profile;
         const auto& p=generous.profile;
-        require(generous.generous&&generous.expected_snr_db<tested.expected_snr_db&&p.channel==channel&&
-            p.modulation==base.modulation&&p.acoustic_ofdm==base.acoustic_ofdm&&
-            p.constellation<=base.constellation&&code_rate_value(p.code_rate)<=code_rate_value(base.code_rate)&&
+        const auto band=expected_snr_reference_band(channel);
+        const bool same_ofdm_family=p.acoustic_ofdm==base.acoustic_ofdm&&
             p.ofdm_fft_size==base.ofdm_fft_size&&p.ofdm_receiver_memory_samples==base.ofdm_receiver_memory_samples&&
-            p.ofdm_interleaved==base.ofdm_interleaved&&p.ldpc_frame_bits==base.ldpc_frame_bits&&
-            p.ofdm_low_hz>=base.ofdm_low_hz&&p.ofdm_high_hz<=base.ofdm_high_hz,
+            p.ofdm_interleaved==base.ofdm_interleaved&&p.ofdm_low_hz>=base.ofdm_low_hz&&p.ofdm_high_hz<=base.ofdm_high_hz;
+        const bool wire_ofdm=channel==Channel::wire&&p.acoustic_ofdm&&p.constellation<=4096&&
+            p.ofdm_low_hz>=band.lower_hz&&p.ofdm_high_hz<=band.upper_hz;
+        require(generous.generous&&generous.expected_snr_db<=tested.expected_snr_db+1e-9&&p.channel==channel&&
+            p.modulation==base.modulation&&(same_ofdm_family||wire_ofdm)&&
+            p.constellation<=base.constellation&&code_rate_value(p.code_rate)<=code_rate_value(base.code_rate)&&
+            p.ldpc_frame_bits==base.ldpc_frame_bits,
             "Generous escaped the exact Tested waveform family or receiver bounds");
         validate_fast_expected_snr(p,generous.expected_snr_db,clean);
         validate_receiver_assumptions(p,clean);
         const auto& budget=*generous.generous;
         const auto surviving=1.-double(budget.lost_carriers)/budget.total_carriers;
-        const auto marker_reserve=channel==Channel::acoustic_short?-10.*std::log10(surviving):0.;
+        const auto marker_reserve=channel==Channel::acoustic_short||channel==Channel::wire?
+            -10.*std::log10(surviving):0.;
         require(std::abs(generous.expected_snr_db-budget.design_snr_db-marker_reserve)<1e-8,
             "Generous did not preserve the signal level of surviving Short OFDM tones");
         require(code_rate_value(p.code_rate)<surviving,
@@ -340,10 +351,14 @@ void check_generous_fsk_presets() {
     require(cable_auto.profile.modulation==ModulationFamily::qam&&cable_auto.profile.acoustic_ofdm,
         "FSK displaced the already admitted lower Expected cable OFDM waveform");
     const auto cable_single=resolve_generous_snr_preset(cable,0.,0,clean,OfdmPolicy::disabled);
-    require(cable_single.profile.modulation==ModulationFamily::fsk&&
-        cable_single.profile.fsk_groups==1&&!cable_single.profile.acoustic_ofdm,
+    require(!cable_single.profile.acoustic_ofdm&&uses_compact_wire_qam(cable_single.profile),
         "The Tested OFDM reference overrode Force Disable in Generous");
-    rejects([&]{resolve_generous_snr_preset(cable,-10.,0,clean,OfdmPolicy::disabled);});
+    for(const auto [snr,baud]:{std::pair{-10.,125.},std::pair{-17.,31.25},std::pair{-20.,15.625}}) {
+        const auto compact=resolve_generous_snr_preset(cable,snr,1,clean,OfdmPolicy::disabled);
+        require(uses_compact_wire_qam(compact.profile)&&compact.profile.symbol_rate==baud,
+            "Weak cable choice did not fit the available compact QAM geometry");
+    }
+    rejects([&]{resolve_generous_snr_preset(cable,-30.,1,clean,OfdmPolicy::disabled);});
 
     auto aurora=clean;
     aurora.delay_ms=11.;
@@ -525,7 +540,7 @@ int main() {try {
         const auto nominal=channel==Channel::wire?65.:channel==Channel::acoustic?13.:20.;
         const auto top=channel==Channel::ssb?40.:channel==Channel::acoustic?30.:nominal;
         const auto bottom=nominal-40.;
-        require(default_expected_snr(channel)==(channel==Channel::wire?36.:channel==Channel::acoustic?25.:20.),
+        require(default_expected_snr(channel)==(channel==Channel::wire?62.:channel==Channel::acoustic?25.:20.),
             "Default expected SNR changed");
         require(std::find(options.begin(),options.end(),default_expected_snr(channel))!=options.end(),
             "Default expected SNR missing from options");
@@ -820,25 +835,36 @@ int main() {try {
     require(std::ranges::find(wire_single_options,36.)==wire_single_options.end(),
         "Unqualified cable single-carrier 36 dB remains an Auto option");
     for(const auto snr:expected_snr_options(Channel::wire)) {
-        require(profile_id(resolve_snr_preset(Channel::wire,snr,clean).profile)==profile_id(clean_wire),
-            "Clean cable SNR choice lost its fixed OFDM geometry");
+        const auto selected=resolve_snr_preset(Channel::wire,snr,clean).profile;
+        require(snr>=62.?(!selected.acoustic_ofdm&&selected.constellation==65536):
+                          (selected.acoustic_ofdm&&selected.constellation==64),
+            "Clean cable SNR choice lost its qualified constellation");
     }
     for(const auto snr:expected_snr_options(Channel::wire,OfdmPolicy::disabled)) {
-        require(!resolve_snr_preset(Channel::wire,snr,clean,OfdmPolicy::disabled).profile.acoustic_ofdm,
-            "Cable Force Disable selected OFDM");
+        const auto selected=resolve_snr_preset(Channel::wire,snr,clean,OfdmPolicy::disabled).profile;
+        require(!selected.acoustic_ofdm&&selected.constellation<=(snr>=62.?65536U:4096U)&&
+                code_rate_value(selected.code_rate)<=code_rate_value(CodeRate::eight_ninths),
+            "Cable Force Disable escaped the qualified single-carrier range");
     }
     auto wire_wider_clock=clean;wire_wider_clock.baseband_ppm=101.;
     rejects([&]{resolve_snr_preset(Channel::wire,36.,wire_wider_clock);});
     auto wire_rf=clean;wire_rf.shift_hz=1.;
     rejects([&]{resolve_snr_preset(Channel::wire,36.,wire_rf);});
+    const auto new_wire=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),clean);
+    require(!new_wire.profile.acoustic_ofdm&&new_wire.profile.constellation==65536&&
+            new_wire.profile.interleave_depth==8&&new_wire.profile.amplitude==.126&&
+            std::abs(occupied_bandwidth_hz(new_wire.profile)-18000.)<1e-6,
+        "Tested cable lost the measured single-carrier geometry or 18 kHz passband");
     auto wire_fade=clean;wire_fade.delay_ms=.5;
-    bool diffuse_selected_ofdm=false;
-    try {
-        diffuse_selected_ofdm=resolve_snr_preset(Channel::wire,36.,wire_fade).profile.acoustic_ofdm;
-    } catch(const Error&) {
-        // The independent FSK admission may decline this declaration.
+    auto wire_doppler=clean;wire_doppler.doppler_hz=.5;
+    auto wire_fsk=profile(Channel::wire);
+    apply_fsk_mode(wire_fsk,"4-31.25spacing_31.25rate-FSK");
+    for(const auto& spread:{wire_fade,wire_doppler}) {
+        rejects([&]{resolve_snr_preset(Channel::wire,62.,spread);});
+        rejects([&]{resolve_generous_snr_preset(new_wire,20.,0,spread);});
+        rejects([&]{validate_receiver_assumptions(new_wire.profile,spread);});
+        rejects([&]{validate_receiver_assumptions(wire_fsk,spread);});
     }
-    require(!diffuse_selected_ofdm,"Diffuse cable declaration selected OFDM");
     const auto clean_fm=resolve_snr_preset(Channel::fm,10.,clean).profile;
     rejects([&]{resolve_snr_preset(Channel::fm,0.,clean,OfdmPolicy::automatic);});
     rejects([&]{resolve_snr_preset(Channel::fm,0.,clean,OfdmPolicy::disabled);});

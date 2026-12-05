@@ -2,6 +2,7 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/simulation.hpp"
+#include "datapump/resampler.hpp"
 #include "../src/fast/filter_history.hpp"
 #include "../src/fast/single_carrier_waveform.hpp"
 #include <algorithm>
@@ -340,7 +341,7 @@ void wire_impairments() {
     bool rejected=false;
     try { validate_waveform_assumptions(profile,channel_assumptions(settings)); }
     catch(const datapump::Error& error) {
-        rejected=std::string_view(error.what()).find("spread limits")!=std::string_view::npos;
+        rejected=std::string_view(error.what()).find("spread None")!=std::string_view::npos;
     }
     require(rejected,"Wire QAM accepted diffuse delay/Doppler spread");
     settings.delay_ms=settings.doppler_hz=0;
@@ -371,13 +372,30 @@ void wire_impairments() {
              <<" workspace="<<reject.workspace_bytes()<<'\n';
     wire_feedback_nonrepeating_opening();
 }
+std::vector<float> offset_sample_clock(std::span<const float> input,std::uint32_t rate,double correction) {
+    datapump::audio::Resampler converter(rate,rate,true);
+    converter.initialize_timing(.2,correction);
+    std::vector<float> output;
+    output.reserve(input.size());
+    std::array<float,4093> block{};
+    while(!converter.finished()) {
+        const auto progress=converter.process(input,block,true);
+        require(progress.consumed||progress.produced||converter.finished(),"Clock converter stalled");
+        input=input.subspan(progress.consumed);
+        output.insert(output.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(progress.produced));
+    }
+    return output;
 }
-void terminal_marker_controls() {
-    const auto p=profile(Channel::ssb);
-    const auto input=data(1);
+}
+
+void terminal_marker_controls(bool dense_wire=false) {
+    const auto p=dense_wire?resolve_snr_preset(Channel::wire,62.).profile:profile(Channel::ssb);
+    if(dense_wire)require(!p.acoustic_ofdm&&p.constellation==65'536,
+        "Tested cable must exercise dense single-carrier 65,536-QAM");
+    const auto input=data(dense_wire?32:1);
     const auto complete_wave=transmit(p,input,257);
     const auto terminal_start=static_cast<std::size_t>(std::floor(
-        (preamble_symbols(p)+total_interval_symbols(p,1))*p.sample_rate/p.symbol_rate));
+        (preamble_symbols(p)+total_interval_symbols(p,input.size()))*p.sample_rate/p.symbol_rate));
     require(terminal_start<complete_wave.size(),"Fixture did not locate the independent QAM terminal");
     const auto prefix=std::span(complete_wave).first(terminal_start);
     const auto drain=std::vector<float>(p.sample_rate/4);
@@ -440,60 +458,79 @@ void terminal_marker_controls() {
     const WaveformSettings unrelated{std::nullopt,0x7126,{},
         std::array<std::uint8_t,16>{0xca,0xdd,0x31,0x8f}};
     constexpr unsigned foreign_seconds=93;
-    const auto intervals=static_cast<std::size_t>(
-        std::ceil(foreign_seconds*p.symbol_rate/double(interval_symbols(p))))+2;
+    const auto foreign_clock=dense_wire?99.e-6:0.;
+    const auto data_symbols=std::min(interval_symbols(p,0),interval_symbols(p,1));
+    const auto source_seconds=foreign_seconds*(1.+foreign_clock);
+    const auto intervals=static_cast<std::size_t>(std::ceil(source_seconds*p.symbol_rate/double(data_symbols)))+2;
     const auto foreign_bits=data(intervals);
-    const auto other=transmit(p,foreign_bits,257,unrelated);
-    const auto other_data=static_cast<std::size_t>(std::ceil(preamble_symbols(p)*p.sample_rate/p.symbol_rate));
+    auto other=transmit(p,foreign_bits,257,unrelated);
+    if(dense_wire)other=offset_sample_clock(other,p.sample_rate,foreign_clock);
+    const auto other_data=static_cast<std::size_t>(std::ceil(
+        preamble_symbols(p)*p.sample_rate/p.symbol_rate/(1.+foreign_clock)));
     const auto last=other_data+foreign_seconds*p.sample_rate;
-    // Remove the upper excess-band edge, where the timing-power witness
-    // gets its evidence. Use the same filtered and noisy PCM for the
-    // addressed lock witness and the foreign-DATA continuation test.
-    constexpr int half_filter=256;
-    require(last+half_filter<other.size(),"Foreign waveform did not cover the lock test");
-    const auto cutoff=2440./p.sample_rate;
-    std::array<double,half_filter+1> kernel{};
-    kernel[0]=2*cutoff;
-    for(int j=1;j<=half_filter;++j)
-        kernel[j]=std::sin(2*std::numbers::pi*cutoff*j)/(std::numbers::pi*j)*
-            (.5+.5*std::cos(std::numbers::pi*j/half_filter));
-    std::vector<float> filtered(last);
-    for(std::size_t i=half_filter;i<last;++i) {
-        double value=kernel[0]*other[i];
+    require(last<other.size(),"Foreign waveform did not cover the lock test");
+    std::vector<float> foreign_pcm(last);
+    if(dense_wire) {
+        // About 22 dB below the original signal, while still independently lockable.
+        std::ranges::transform(std::span(other).first(last),foreign_pcm.begin(),[](float value){return .075F*value;});
+    } else {
+        // Remove the upper excess-band edge of the SSB waveform, which
+        // supplies evidence to the square-law timing witness.
+        constexpr int half_filter=256;
+        require(last+half_filter<other.size(),"Foreign waveform lacked the filter halo");
+        const auto cutoff=2440./p.sample_rate;
+        std::array<double,half_filter+1> kernel{};
+        kernel[0]=2*cutoff;
         for(int j=1;j<=half_filter;++j)
-            value+=kernel[j]*(other[i-j]+other[i+j]);
-        filtered[i]=.25F*static_cast<float>(value);
+            kernel[j]=std::sin(2*std::numbers::pi*cutoff*j)/(std::numbers::pi*j)*
+                (.5+.5*std::cos(std::numbers::pi*j/half_filter));
+        for(std::size_t i=half_filter;i<last;++i) {
+            double value=kernel[0]*other[i];
+            for(int j=1;j<=half_filter;++j)
+                value+=kernel[j]*(other[i-j]+other[i+j]);
+            foreign_pcm[i]=.25F*static_cast<float>(value);
+        }
     }
     const auto data_tick=[&](std::size_t count) {
         return static_cast<std::size_t>(std::floor(
             (preamble_symbols(p)+total_interval_symbols(p,count))*p.sample_rate/p.symbol_rate));
     };
     double power=0.;
-    for(auto sample:std::span(filtered).subspan(data_tick(0),data_tick(2)-data_tick(0)))power+=double(sample)*sample;
+    for(auto sample:std::span(foreign_pcm).subspan(data_tick(0),data_tick(2)-data_tick(0)))power+=double(sample)*sample;
     power/=data_tick(2)-data_tick(0);
-    const auto sigma=std::sqrt(power*p.sample_rate/(2.*occupied_bandwidth_hz(p)*std::pow(10.,28./10)));
+    const auto snr_db=dense_wire?62.:28.;
+    const auto sigma=std::sqrt(power*p.sample_rate/(2.*occupied_bandwidth_hz(p)*std::pow(10.,snr_db/10)));
     std::mt19937 foreign_random(774882);
     std::normal_distribution<float> foreign_noise(0.,static_cast<float>(sigma));
-    for(auto& sample:filtered)sample+=foreign_noise(foreign_random);
+    for(auto& sample:foreign_pcm)sample+=foreign_noise(foreign_random);
 
-    std::size_t known_intervals=0;
+    std::size_t known_intervals=0,bit_errors=0;
     Receiver witness(p,[&](std::span<const float> soft) {
         const auto& expected=foreign_bits.at(known_intervals++);
         for(std::size_t bit=0;bit<soft.size();++bit)
-            require(soft[bit]!=0&&(soft[bit]>0)==bool(expected[bit]),"Low-pass foreign witness changed a decoded bit");
+            bit_errors+=soft[bit]==0||(soft[bit]>0)!=bool(expected[bit]);
     },{},{},{},ReceiverInputModel::unknown,unrelated);
-    witness.push(std::span(filtered).first(data_tick(3)));
-    require(known_intervals>=2,"The low-pass waveform did not establish independent receiver lock");
+    witness.push(std::span(foreign_pcm).first(static_cast<std::size_t>(data_tick(dense_wire?32:3)/(1.+foreign_clock))));
+    require(witness.progress().acquired&&known_intervals>=2,
+            "Foreign waveform did not establish independent receiver lock");
+    const auto witnessed_bits=known_intervals*physical_interval_bits;
+    if(dense_wire)require(bit_errors*1000<witnessed_bits,"Dense foreign witness exceeded 0.1% raw bit errors");
+    else require(bit_errors==0,"Foreign witness changed a decoded bit");
 
     auto foreign=fixture_receiver(p,[](std::span<const float>){});
     foreign.push(prefix);
-    feed(foreign,foreign_seconds*p.sample_rate,[&](std::uint64_t i){return filtered[other_data+i];});
-    require(foreign.progress().acquired&&!foreign.progress().physical_complete,
-            "Physically lockable low-pass QAM with a different epoch and nonce was scored as absence");
-    std::cout<<"QAM terminal control immediate_tail_samples="<<(*immediate>complete_wave.size()?*immediate-complete_wave.size():0)
+    const auto observed=feed(foreign,std::uint64_t(foreign_seconds)*p.sample_rate,
+        [&](std::uint64_t i){return foreign_pcm[other_data+i];});
+    require(observed==std::uint64_t(foreign_seconds)*p.sample_rate&&
+            foreign.progress().acquired&&!foreign.progress().physical_complete,
+            "Physically lockable QAM with a different epoch and nonce was scored as absence");
+    std::cout<<(dense_wire?"Dense wire":"SSB")<<" QAM terminal control immediate_tail_samples="
+             <<(*immediate>complete_wave.size()?*immediate-complete_wave.size():0)
              <<" fallback_seconds="<<double(*fallback-prefix.size())/p.sample_rate
              <<" degraded_seconds="<<double(*degraded-prefix.size())/p.sample_rate
-             <<" foreign_seconds="<<foreign_seconds<<'\n';
+             <<" foreign_seconds="<<foreign_seconds
+             <<" foreign_clock_ppm="<<foreign_clock*1.e6
+             <<" foreign_witness_bit_errors="<<bit_errors<<'/'<<witnessed_bits<<'\n';
 }
 
 void acoustic_terminal_with_echo() {
@@ -640,11 +677,16 @@ int main(int argc,char** argv) {try {
         std::cout<<"fast QAM terminal controls passed\n";
         return 0;
     }
+    if(argc==2&&std::string_view(argv[1])=="--cable-tested-terminal") {
+        terminal_marker_controls(true);
+        return 0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--wire-impairments") {
         wire_impairments();
         return 0;
     }
     terminal_marker_controls();
+    terminal_marker_controls(true);
     acoustic_terminal_with_echo();
     short_forward_opening();
     // Independent numerical filter and wire mapping vectors, not a shared

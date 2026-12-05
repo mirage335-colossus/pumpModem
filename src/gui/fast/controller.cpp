@@ -29,6 +29,7 @@
 #include <mutex>
 #include <optional>
 #include <numbers>
+#include <span>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -50,10 +51,19 @@ constexpr std::size_t suite_result_room=8192;
 constexpr std::array suite_scopes{C::fast_suite_spreads,C::fast_suite_expected,C::fast_suite_channels};
 constexpr std::string_view generous_baseline="generous-baseline";
 struct GenerousChoice { std::string_view id; int snr_db; unsigned additional_loss; };
-constexpr std::array generous_choices{
+constexpr std::array generic_generous_choices{
     GenerousChoice{"generous:20",20,0}, GenerousChoice{"generous:10",10,20},
     GenerousChoice{"generous:0",0,40}, GenerousChoice{"generous:-10",-10,40},
     GenerousChoice{"generous:-20",-20,40}, GenerousChoice{"generous:-30",-30,40}};
+constexpr std::array wire_generous_choices{
+    GenerousChoice{"generous:50",50,0}, GenerousChoice{"generous:40",40,0},
+    GenerousChoice{"generous:20",20,0}, GenerousChoice{"generous:10",10,0},
+    GenerousChoice{"generous:0",0,1}, GenerousChoice{"generous:-10",-10,1},
+    GenerousChoice{"generous:-20",-20,1}, GenerousChoice{"generous:-30",-30,1}};
+std::span<const GenerousChoice> generous_choices(fast::Channel channel) {
+    if(channel==fast::Channel::wire)return wire_generous_choices;
+    return generic_generous_choices;
+}
 std::string number(double value,int precision=1) {
     std::ostringstream out;out<<std::fixed<<std::setprecision(precision)<<value;return out.str();
 }
@@ -293,12 +303,6 @@ struct Controller::Impl {
             {"off","Off · no oscillator error"});
         f(F::fast_sim_shift_oscillator).options.insert(f(F::fast_sim_shift_oscillator).options.begin(),
             {"baseband-clock","Same Baseband reference"});
-        for(const auto& preset:tuning::spread_presets()) {
-            f(F::fast_sim_spread).options.push_back({std::string(preset.id),std::string(preset.name)});
-            if(preset.id=="hf-midlatitude-moderate")
-                f(F::fast_sim_spread).options.push_back({std::string(tuning::fast_hf_common_spread.id),
-                    std::string(tuning::fast_hf_common_spread.name)});
-        }
         f(F::fast_sim_selective).options.push_back({"off","None"});
         for(const auto* kind:{"slow","fast","each"}) for(const auto depth:{1,5,10,25,65}) {
             const std::string prefix=kind;
@@ -535,8 +539,9 @@ struct Controller::Impl {
     }
     const fast::SnrPreset& resolved_expected(fast::Channel channel,fast::OfdmPolicy policy,
                                             const std::string& id) {
-        const auto row=std::ranges::find(generous_choices,std::string_view(id),&GenerousChoice::id);
-        if(id!=generous_baseline&&row==generous_choices.end())return resolved_preset(channel,policy);
+        const auto choices=generous_choices(channel);
+        const auto row=std::ranges::find(choices,std::string_view(id),&GenerousChoice::id);
+        if(id!=generous_baseline&&row==choices.end())return resolved_preset(channel,policy);
         const auto [found,inserted]=generous_presets.try_emplace({id,policy});
         auto& resolution=found->second;
         if(inserted)try {
@@ -549,8 +554,8 @@ struct Controller::Impl {
                 }
             }();
             tested.profile=configured_profile(std::move(tested.profile));
-            const auto snr=row==generous_choices.end()?tested.expected_snr_db:static_cast<double>(row->snr_db);
-            const auto loss=row==generous_choices.end()?0U:row->additional_loss;
+            const auto snr=row==choices.end()?tested.expected_snr_db:static_cast<double>(row->snr_db);
+            const auto loss=row==choices.end()?0U:row->additional_loss;
             resolution.preset=fast::resolve_generous_snr_preset(tested,snr,loss,*settings.receiver_assumptions,policy,
                 id==generous_baseline);
         }catch(const Error& error) {
@@ -568,7 +573,8 @@ struct Controller::Impl {
     }
     void sync_expected_options() {
         const auto channel=settings.profile.channel;
-        const bool acoustic=channel==fast::Channel::acoustic||channel==fast::Channel::acoustic_short;
+        const bool shows_loss=channel==fast::Channel::wire||
+            channel==fast::Channel::acoustic||channel==fast::Channel::acoustic_short;
         const auto reference=number(fast::expected_snr_reference_band(channel).bandwidth_hz()/1000.);
         const auto tested=number(fast::default_expected_snr(channel),0);
         const auto label=[&](const std::string& name,const std::string& snr) {
@@ -583,10 +589,13 @@ struct Controller::Impl {
             field.options.push_back({std::move(id),std::move(text),admitted});
         };
         add(std::string(generous_baseline),label("Baseline Generous",tested));
-        for(const auto& choice:generous_choices) {
+        for(const auto& choice:generous_choices(channel)) {
             std::string name="Generous";
-            if(acoustic)
-                name+=" -"+(choice.additional_loss==0?std::string("00"):std::to_string(choice.additional_loss))+"%bw";
+            if(shows_loss) {
+                name+=" -";
+                if(choice.additional_loss<10)name+='0';
+                name+=std::to_string(choice.additional_loss)+"%bw";
+            }
             add(std::string(choice.id),label(name,std::to_string(choice.snr_db)));
         }
     }
@@ -630,19 +639,26 @@ struct Controller::Impl {
         }
         const auto retained=declarations.find(channel);
         const bool radio=channel==fast::Channel::ssb;
-        const bool acoustic=channel==fast::Channel::acoustic;
+        const bool wired=channel==fast::Channel::wire;
+        const bool acoustic=channel==fast::Channel::acoustic||channel==fast::Channel::acoustic_short;
         const bool acoustic_short=channel==fast::Channel::acoustic_short;
-        auto& spread_choices=f(F::fast_sim_spread).options;
-        std::erase_if(spread_choices,[](const auto& option){return option.id==tuning::fast_acoustic_worst_spread.id;});
-        if(acoustic||acoustic_short) {
-            spread_choices.insert(spread_choices.begin()+1,
-                {std::string(tuning::fast_acoustic_worst_spread.id),std::string(tuning::fast_acoustic_worst_spread.name)});
+        auto& spread=f(F::fast_sim_spread);
+        spread.options.clear();
+        const auto add_spread=[&](const tuning::SpreadPreset& preset) {
+            spread.options.push_back({std::string(preset.id),std::string(preset.name)});
+        };
+        for(const auto& preset:tuning::spread_presets()) {
+            if(wired&&preset.id!="none")continue;
+            add_spread(preset);
+            if(acoustic&&preset.id=="none")add_spread(tuning::fast_acoustic_worst_spread);
+            if(preset.id=="hf-midlatitude-moderate")add_spread(tuning::fast_hf_common_spread);
         }
         const DeclarationDraft initial{{"crystal",radio||acoustic_short?"ic-7100":"crystal",
             std::string(radio?tuning::fast_hf_common_spread.id:"none"),"off"},{"1","0"}};
         const auto& draft=retained==declarations.end()?initial:retained->second;
         for(std::size_t i=0;i<declaration_choices.size();++i)
             f(declaration_choices[i]).selected=draft.choices[i];
+        if(wired)spread.selected="none";
         for(std::size_t i=0;i<declaration_numbers.size();++i)
             f(declaration_numbers[i]).text=draft.numbers[i];
         selected_channel=channel;
@@ -1441,7 +1457,7 @@ struct Controller::Impl {
                     number(1000.*p.ofdm_receiver_memory_samples/p.sample_rate)+" ms equalizer memory · "+
                     number(1000.*p.ofdm_fft_size/p.sample_rate)+" ms blocks":
                 "Single carrier · "+std::to_string(p.constellation)+"-QAM · "+
-                    number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<1000?2:0)+
+                    number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<64?3:p.symbol_rate<1000?2:0)+
                     " symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
             f(F::fast_detail).text+=" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "+
                 (f(F::fast_encryption).selected=="private"?"Serpent + AES-CBC + HMAC":

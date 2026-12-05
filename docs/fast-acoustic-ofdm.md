@@ -1,4 +1,4 @@
-# Fast acoustic OFDM
+# Fast acoustic and cable OFDM
 
 Fast uses continuous OFDM blocks with one legal point from the selected QAM
 constellation on every active subcarrier. The transmitter emits each transform
@@ -70,10 +70,12 @@ spreads it over three tiles inside each acquisition bank. The nonce derives
 the subsequent DATA and reference context before the first source label.
 [Fast waveform and encryption](fast-mode.md#nonrepeating-waveform-and-outer-encryption).
 
-Eligible stationary acoustic 4-QAM profiles use the RS(80,20) physical nonce
-in one tile. Its 320 coded labels are distributed across the DATA-tone bank
-with up to eight observations, depending on the available bins; the default
-Bulk geometry has eight. Each observation is masked at its own physical
+Eligible stationary acoustic 4-QAM and cable QAM profiles use the RS(80,20)
+physical nonce in one tile. The 640 coded bits consume 320 labels at 4-QAM
+or 54 labels at 4096-QAM. Those labels are distributed across the DATA-tone
+bank with up to eight observations, depending on the available bins. The
+full-band Bulk acoustic and cable OFDM geometries each have eight. Each
+observation is masked at its own physical
 nonce-domain address. At least half the DATA bins remain as known fill for
 independent alignment verification. The receiver combines the soft evidence
 before decoding. Interleaved profiles use pilot residuals to weight nonce
@@ -469,6 +471,32 @@ on this tile. The receiver erases the affected tile and advances from the
 corrected origin at the existing clock rate. Every timing trial uses the
 current DATA tile.
 [Pu et al., blind constellation identifiability](https://arxiv.org/html/2604.26200#S5.SS1.SSS3).
+
+Stationary cable OFDM keeps a regularly spaced fitting comb and staggers the
+independent verification tones. The stagger breaks timing aliases of the
+fitting comb at the same DATA-bin count. The cable servo verifies a
+proposed DATA origin against both halves of the addressed verification word.
+A candidate must be unique, and shifted samples must be in the current
+buffer. The cable receiver also applies bounded alignment and independent
+verification to its opening and nonce. It accepts new decoding evidence after
+the fit verifies. The new verification layout and nonce schedule change
+the cable OFDM waveform identity. [Cable waveform checks](validation.md#fast-audio-cable-62-db-reference).
+
+For an `N`-sample transform, shifting the origin by `N/P` samples rotates
+each bin by `2πk/P`, up to the sign convention. A fitting comb with spacing
+`P` sees one common rotation, indistinguishable from the fitted channel
+phase. In the full cable band `N = 32768` and `P = 32`, so the former alias
+was 1,024 samples. Staggered verification across residues exposes that
+rotation. This argument concerns the known tones used by the receiver.
+Whole-waveform ambiguity also depends on which symbols are observable and
+on the assumed Doppler model. [Wu et al., OFDM ambiguity analysis (2026 preprint)](https://arxiv.org/abs/2609.16691).
+
+The cable overlap inverse limits gain around deep channel nulls while keeping
+the measured noise estimate for soft decisions and completion. When the final
+opening tile alone falls short of strict verification, a fixed earlier opening
+tile can corroborate it. The two tiles use separate addressed verification
+symbols outside the clock fit. They verify one proposed timing geometry before
+the receiver checks the physical nonce.
 
 Compact 125-baud QAM can use independent known preamble words when a
 localized fade damages part of the opening marker. The prior words are

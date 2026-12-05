@@ -4,6 +4,7 @@
 #include "fsk_parallel.hpp"
 #include "playback_buffer.hpp"
 #include "receive_pcm_queue.hpp"
+#include "single_carrier_waveform.hpp"
 #include "../audio_rates.hpp"
 #include <algorithm>
 #include <array>
@@ -19,8 +20,13 @@ namespace datapump::fast::detail {
 std::uint64_t cable_completion_grace_samples(const Profile& profile) noexcept {
     // Allow the loss policy to observe the full interval on actual capture
     // after playback, with headroom for receiver scoring windows.
-    const auto seconds=completion_degraded_seconds+2;
-    return std::uint64_t(seconds)*profile.sample_rate;
+    const auto base=std::uint64_t(completion_degraded_seconds+2)*profile.sample_rate;
+    if(!uses_wire_qam_eye(profile))return base;
+    // A fresh eye classification can require replacing the previous
+    // observation window. Reserve capture for it as well as the scored tail.
+    const auto eye_symbols=qam_eye_observation_windows*qam_activity_window_symbols(profile);
+    const auto eye=std::ceil(double(eye_symbols)*profile.sample_rate/profile.symbol_rate);
+    return base+static_cast<std::uint64_t>(eye);
 }
 
 double cable_upper_hz(const Profile& profile,const SimulationReport& channel) {

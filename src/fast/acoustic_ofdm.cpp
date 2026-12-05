@@ -11,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <numeric>
@@ -43,6 +44,11 @@ unsigned scaled_marker_errors(std::size_t bins,unsigned reference) {
 Profile checked(Profile p) {
     validate(p);if(!p.acoustic_ofdm)throw Error("Acoustic OFDM engine requires its matching profile");return p;
 }
+bool diversified_stationary_nonce(const Profile& p) {
+    return p.acoustic_ofdm&&p.modulation==ModulationFamily::qam&&!p.ofdm_long_delay&&
+        (p.channel==Channel::wire||((p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
+                                    p.constellation==4));
+}
 C qam(unsigned order,unsigned label) {
     const unsigned axis=std::countr_zero(order)/2,side=1u<<axis;
     unsigned i=label>>axis,q=label&(side-1);
@@ -70,15 +76,14 @@ double interpolation_weight(double coordinate) {
 struct Geometry {
     std::size_t n,memory,radius,first,last,bps,cycle_bits,cycle_intervals,blocks;
     std::size_t wire_labels=0,interleave_step=0,long_delay_group_width=0,nonce_bits;
-    bool acoustic_nonce_diversity=false;
+    bool stationary_nonce_diversity=false;
     std::vector<std::size_t> data,track,verify,active;
     std::optional<MovingOfdmSchedule> moving;
     explicit Geometry(const Profile& p):n(p.ofdm_fft_size),memory(p.ofdm_receiver_memory_samples),radius(2*memory),
         first(static_cast<std::size_t>(std::ceil(p.ofdm_low_hz*n/p.sample_rate))),
         last(static_cast<std::size_t>(std::floor(p.ofdm_high_hz*n/p.sample_rate))),
         bps(std::countr_zero(p.constellation)),cycle_bits(0),cycle_intervals(fast::cycle_intervals(p)),blocks(0),
-        nonce_bits(nonce_wire_bits(p)),acoustic_nonce_diversity(
-            (p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&!p.ofdm_long_delay&&p.constellation==4) {
+        nonce_bits(nonce_wire_bits(p)),stationary_nonce_diversity(diversified_stationary_nonce(p)) {
         cycle_bits=cycle_intervals*physical_interval_bits;
         if(MovingOfdmSchedule::matches(p)) {
             moving.emplace(minimum_preamble_seconds(p),cycle_bits);
@@ -100,6 +105,16 @@ struct Geometry {
                 // independent lock verification and payload.
                 if(k%2==0)track.push_back(k);
                 else (k%4==1?verify:data).push_back(k);
+            } else if(p.channel==Channel::wire) {
+                const auto pair=(k-first)/(2*stride);
+                const auto offset=(k-first)%(2*stride);
+                const auto held=first+(2*pair+1)*stride;
+                // Keep the uniformly spaced fitting comb. Move each held
+                // tone within its half-cell so comb-period aliases disagree
+                // on known symbols, without reducing the number of DATA bins.
+                if(offset==0)track.push_back(k);
+                else if(held<=last&&k==held+std::min(pair%stride,last-held))verify.push_back(k);
+                else data.push_back(k);
             } else if((k-first)%stride==0) {
                 (((k-first)/stride)%2?verify:track).push_back(k);
             } else data.push_back(k);
@@ -150,7 +165,7 @@ struct Geometry {
     // Each observation has its own bin-addressed mask. Reserve at least half
     // the DATA bins for independent fill used by wide timing verification.
     std::size_t nonce_observations() const {
-        return !moving&&acoustic_nonce_diversity&&nonce_bits==detail::extended_waveform_nonce_bits&&!long_delay_group_width?
+        return !moving&&stationary_nonce_diversity&&nonce_bits==detail::extended_waveform_nonce_bits&&!long_delay_group_width?
             std::max<std::size_t>(1,std::min<std::size_t>(8,data.size()/(2*nonce_labels()))):1;
     }
     std::size_t nonce_bin(std::size_t label,std::size_t tile,std::size_t tiles) const {
@@ -178,8 +193,7 @@ bool enabled(const Profile& p){return p.acoustic_ofdm;}
 std::size_t nonce_wire_bits(const Profile& p) {
     if(MovingOfdmSchedule::matches(p))return detail::extended_waveform_nonce_bits;
     if(!p.acoustic_ofdm||p.modulation!=ModulationFamily::qam||
-       (!p.ofdm_interleaved&&(p.ofdm_long_delay||p.constellation!=4||
-        (p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short))))return detail::waveform_nonce_bits;
+       (!p.ofdm_interleaved&&!diversified_stationary_nonce(p)))return detail::waveform_nonce_bits;
     const auto first=std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate);
     const auto last=std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate);
     // At least half of the active bins (rounded down) carry DATA because
@@ -191,8 +205,7 @@ std::size_t nonce_wire_bits(const Profile& p) {
         detail::extended_waveform_nonce_bits:detail::waveform_nonce_bits;
 }
 std::size_t nonce_observation_count(const Profile& p) {
-    if(!p.acoustic_ofdm||p.modulation!=ModulationFamily::qam||
-       (p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short)||p.ofdm_long_delay||p.constellation!=4||
+    if(!diversified_stationary_nonce(p)||
        nonce_wire_bits(p)!=detail::extended_waveform_nonce_bits||MovingOfdmSchedule::matches(p))return 1;
     return Geometry(p).nonce_observations();
 }
@@ -519,7 +532,7 @@ struct Receiver::Impl {
             for(std::size_t i=0;i<g.verify.size();++i)
                 (i%2?marker_tones:noise_tones).push_back(g.verify[i]);
         }
-        if(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short) {
+        if(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short||p.channel==Channel::wire) {
             terminal_candidates.reserve(g.active.size()-g.track.size());
             for(const auto bin:g.active)
                 if(!std::binary_search(g.track.begin(),g.track.end(),bin)&&
@@ -678,7 +691,7 @@ struct Receiver::Impl {
         // window, still covering each sample offset once. Both scans reuse
         // the current input FFT.
         const auto scan_once_per_tile=(start/(g.n/2))%2==0;
-        const auto scan_stationary_fallback=stationary_bulk_equalizer()&&scan_once_per_tile;
+        const auto scan_stationary_fallback=(stationary_bulk_equalizer()||stationary_wire_alignment())&&scan_once_per_tile;
         if(!pending&&p.ofdm_training_blocks>=6&&(p.ofdm_long_delay||scan_stationary_fallback))
             try_pair(opening_references[1],2);
         // Bulk's 16-tile long-delay opening has room for a later pair
@@ -816,19 +829,26 @@ struct Receiver::Impl {
         // estimate. Coding depth only changes the time between refreshes.
         return p.channel==Channel::acoustic&&g.n==32768&&!track_channel;
     }
-    bool stationary_acoustic_alignment() const {
-        // Both acoustic profiles keep the same fitted channel and variance
-        // when the channel is stationary. Moving OFDM has its own tracker.
-        return stationary_bulk_equalizer()||
+    bool stationary_wire_alignment() const {
+        return p.channel==Channel::wire&&!track_channel;
+    }
+    bool stationary_alignment() const {
+        // Only receivers with a persistent channel fit can compare the
+        // present tile against a held tone at a corrected origin.
+        return stationary_bulk_equalizer()||stationary_wire_alignment()||
             ((p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&!track_channel&&
              p.constellation==4&&(g.interleaved()||uses_short_acoustic_waveform(p)));
     }
     bool stationary_short_data_alignment() const {
-        return stationary_acoustic_alignment()&&uses_short_acoustic_waveform(p)&&
+        return stationary_alignment()&&uses_short_acoustic_waveform(p)&&
             g.n==8192&&p.constellation==4&&g.interleaved();
     }
+    std::size_t repaired_data_lookahead() const {
+        if(stationary_wire_alignment())return std::min(g.memory,g.n/8);
+        return stationary_short_data_alignment()?g.n/8:0;
+    }
     void select_alignment_signature() {
-        if(!stationary_acoustic_alignment())return;
+        if(!stationary_alignment())return;
         const auto pitch=g.track[1]-g.track[0];
         std::vector<std::vector<std::size_t>> residues(pitch);
         std::vector<unsigned char> nonce_bins(g.n);
@@ -868,7 +888,27 @@ struct Receiver::Impl {
         }
     }
     void select_tracking_signatures(std::span<const C> response={}) {
-        signature=strongest(p.ofdm_long_delay?marker_tones:g.verify,response);
+        if(stationary_wire_alignment()) {
+            const auto pitch=g.track[1]-g.track[0];
+            std::vector<std::vector<std::size_t>> strata(pitch/2);
+            for(const auto k:g.verify)strata[(k-g.first)%pitch-pitch/2].push_back(k);
+            for(auto& bins:strata)std::ranges::sort(bins,[&](auto a,auto b) {
+                const auto left=std::norm(channel[a])/variance[a],right=std::norm(channel[b])/variance[b];
+                return left!=right?left>right:a<b;
+            });
+            signature.clear();
+            // Round-robin leaves both halves of the held marker spread
+            // over the fitting-comb residues even after a spectral notch.
+            // Geometry has already checked the required independent-tone
+            // count. Bound the traversal separately to avoid relying on a
+            // successful insertion to stop the loop.
+            for(std::size_t row=0;row<g.verify.size()&&signature.size()<signature_tones;++row) {
+                for(const auto& bins:strata) {
+                    if(row<bins.size())signature.push_back(bins[row]);
+                    if(signature.size()==signature_tones)break;
+                }
+            }
+        } else signature=strongest(p.ofdm_long_delay?marker_tones:g.verify,response);
         // Terminal blocks carry a known symbol even on DATA tones. Select
         // the strongest held-out tones before observing a terminal, leaving
         // every timing and gain fit pilot outside the verification bank.
@@ -907,7 +947,7 @@ struct Receiver::Impl {
     }
     std::optional<BlockFit> fit_known_tile_alignment(const std::vector<C>& observed,WaveformDomain domain,
             std::uint64_t ordinal,const BlockFit& narrow,bool narrow_verified) const {
-        if(!stationary_acoustic_alignment()||alignment_signature.empty()||stop_token.stop_requested())return {};
+        if(!stationary_alignment()||alignment_signature.empty()||stop_token.stop_requested())return {};
         std::vector<unsigned char> excluded(g.n);
         for(auto k:g.verify)excluded[k]=1;
         for(auto k:alignment_signature)excluded[k]=1;
@@ -1001,9 +1041,10 @@ struct Receiver::Impl {
 
     std::optional<BlockFit> fit_stationary_data_origin(const std::vector<C>& observed,const BlockFit& narrow,
                                                      bool narrow_verified) const {
-        if(!(stationary_bulk_equalizer()||stationary_short_data_alignment())||
-           p.constellation!=4||alignment_signature.empty()||
-           stop_token.stop_requested())return {};
+        const bool wire=stationary_wire_alignment();
+        if(stop_token.stop_requested()||(wire&&narrow_verified))return {};
+        if(!wire&&(!(stationary_bulk_equalizer()||stationary_short_data_alignment())||
+           p.constellation!=4||alignment_signature.empty()))return {};
         const auto before=narrow_verified?stationary_data_phase_error(observed,narrow):std::array{1.,1.};
         // Mean deficit of a unit phasor with uniform angle against its
         // nearest legal 4-QAM direction. A correction must improve on both
@@ -1040,11 +1081,12 @@ struct Receiver::Impl {
         for(std::size_t i=0;i<g.track.size();++i)
             normalized_gain+=cross[i]*std::polar(1.,2*pi*i*mod_delay/ambiguity);
         normalized_gain/=model_power;
-        // Origins an N/4 apart rotate each DATA tone by legal quarter
-        // turns. Keep the aperture below that ambiguity, leaving one sample
-        // at each end for the fractional peak fit.
+        // For acoustic 4-QAM, origins an N/4 apart rotate DATA by legal
+        // quarter turns. Keep the bounded input aperture within that
+        // ambiguity and leave one sample at each end for the peak fit.
         const auto radius=std::min(static_cast<double>(g.memory),g.n/8.-1.);
         std::array<std::optional<BlockFit>,2> result;
+        std::optional<BlockFit> wire_result;
         std::array best_error{std::min(.65*random_phase_error,.75*before[0]),
                              std::min(.65*random_phase_error,.75*before[1])};
         std::array alternate{std::numeric_limits<double>::infinity(),std::numeric_limits<double>::infinity()};
@@ -1056,6 +1098,21 @@ struct Receiver::Impl {
             fit.delay=origin;
             fit.gain=normalized_gain*std::polar(1.,2*pi*g.track.front()*origin/g.n);
             if(!gain_is_present(fit))continue;
+            if(wire) {
+                // Known held tones span several fitting-comb residues.
+                // Require both halves independently, then accept only a
+                // unique supported alias. No DATA decisions fit this origin.
+                const auto held=std::span(signature);
+                const auto split=held.size()/2;
+                const auto verify_half=[&](std::span<const std::size_t> half) {
+                    return verify(observed,WaveformDomain::timing,block,half,fit,
+                        scaled_marker_errors(half.size(),continuity_errors));
+                };
+                if(!verify_half(held.first(split))||!verify_half(held.subspan(split)))continue;
+                if(wire_result)return {};
+                wire_result=fit;
+                continue;
+            }
             const auto proof=measure_marker(observed,WaveformDomain::timing,block,signature,fit);
             if(!proof.confirms(scaled_marker_errors(signature.size(),continuity_errors)))continue;
             const auto error=stationary_data_phase_error(observed,fit);
@@ -1067,6 +1124,7 @@ struct Receiver::Impl {
                 } else alternate[fold]=std::min(alternate[fold],error[fold]);
             }
         }
+        if(wire)return wire_result;
         if(!result[0]||!result[1]||result[0]->delay!=result[1]->delay||
            alternate[0]-best_error[0]<.05*random_phase_error||
            alternate[1]-best_error[1]<.05*random_phase_error)return {};
@@ -1143,10 +1201,11 @@ struct Receiver::Impl {
         }
     }
     void regularize_overlap_inverse(double inverse_floor) {
-        if(matched_transmit_pulse) {
-            // The transmit pulse deliberately suppresses frequencies with no
-            // desired bins. Their near-null reciprocals ring after overlap
-            // truncation. Bound the inverse without changing measured noise.
+        if(matched_transmit_pulse||stationary_wire_alignment()) {
+            // A transmit skirt or a cable filter can leave near-nulls in
+            // the fitted response. Their reciprocals ring after truncating
+            // the overlap inverse. Bound that gain without changing the
+            // measured noise used for confidence and terminal decisions.
             double peak=0.;
             for(const auto tone:equalizer)peak=std::max(peak,std::norm(tone));
             inverse_floor=std::max(inverse_floor,.001*peak);
@@ -1341,7 +1400,7 @@ struct Receiver::Impl {
         // Fit only the current, independently verified refresh. A changing
         // response can invalidate the DATA decisions used by track_echo.
         const auto fit_count=3*g.n/4;
-        if(!stationary_bulk_equalizer()||impulse.empty()||
+        if((!stationary_bulk_equalizer()&&!stationary_wire_alignment())||impulse.empty()||
            g.memory>=fit_count||stop_token.stop_requested())return;
         constexpr auto boundary_halo=transmit_pulse_radius+16;
         const auto held_past=g.n-boundary_halo;
@@ -1437,7 +1496,12 @@ struct Receiver::Impl {
     bool fit_clock() {
         const auto first_ordinal=block-p.ofdm_training_blocks+opening_pair_offset;
         const auto strongest_arrival=candidate+.5*g.memory+opening_pair_offset*g.n;
-        const auto& tones=p.ofdm_long_delay?g.track:g.active;
+        std::vector<std::size_t> wire_clock_tones;
+        if(stationary_wire_alignment()) {
+            wire_clock_tones.reserve(g.active.size()-g.verify.size());
+            std::ranges::set_difference(g.active,g.verify,std::back_inserter(wire_clock_tones));
+        }
+        const auto& tones=p.ofdm_long_delay?g.track:stationary_wire_alignment()?wire_clock_tones:g.active;
         auto anchor=spectrum(strongest_arrival,1.,false);
         for(auto k:tones)anchor[k]/=known(WaveformDomain::opening,first_ordinal,k);
         std::vector<C> cross(g.n);
@@ -1550,6 +1614,27 @@ struct Receiver::Impl {
         };
         return energy(middle+shift)>=.97*energy(middle)?shift:0.;
     }
+    std::optional<BlockFit> corroborated_wire_opening(const std::vector<C>& last,double last_start) const {
+        if(!stationary_wire_alignment()||stop_token.stop_requested())return {};
+        // The narrow fit excluded the held tones on both observations.
+        // The earlier one also precedes the three impulse-fitting tiles.
+        // Their independent keystream coordinates corroborate one fixed
+        // acquisition geometry. Neither tile supplies nonce data.
+        constexpr std::size_t separation=4;
+        const auto earlier_start=last_start-separation*g.n*period;
+        if(earlier_start-g.radius*period<this->first+16)return {};
+        const auto verifies=[&](const std::vector<C>& observed,std::uint64_t ordinal,const BlockFit& fit) {
+            return gain_is_present(fit)&&verify(observed,WaveformDomain::opening,ordinal,signature,fit,
+                scaled_marker_errors(signature.size(),continuity_errors));
+        };
+        const auto last_fit=fit_block(last,WaveformDomain::opening,block-1);
+        if(!verifies(last,block-1,last_fit))return {};
+        const auto prior=spectrum(earlier_start,period);
+        const auto ordinal=block-1-separation;
+        const auto prior_fit=fit_block(prior,WaveformDomain::opening,ordinal);
+        if(!verifies(prior,ordinal,prior_fit))return {};
+        return last_fit;
+    }
     void acquire() {
         pending=false;
         if(track_channel) {
@@ -1620,14 +1705,18 @@ struct Receiver::Impl {
         if(!gain_is_present(opening_fit)||
             !verify(verification,WaveformDomain::opening,block-1,check,opening_fit,
                 scaled_marker_errors(check.size(),signature_errors))) {
-            const auto aligned=fit_known_tile_alignment(verification,WaveformDomain::opening,block-1,opening_fit,false);
-            if(!aligned) {
-                observe_opening_symbols(verification,opening_fit);
-                return reject_opening();
+            if(const auto corroborated=corroborated_wire_opening(verification,verification_start)) {
+                opening_fit=*corroborated;
+            } else {
+                const auto aligned=fit_known_tile_alignment(verification,WaveformDomain::opening,block-1,opening_fit,false);
+                if(!aligned) {
+                    observe_opening_symbols(verification,opening_fit);
+                    return reject_opening();
+                }
+                opening_fit=*aligned;
+                // Correct a sample-origin step without adapting the clock rate.
+                correction=aligned->delay;
             }
-            opening_fit=*aligned;
-            // Correct a sample-origin step without adapting the clock rate.
-            correction=aligned->delay;
         }
         observe_opening_symbols(verification,opening_fit);
         const auto corrected_start=verification_start+correction*period;
@@ -1676,10 +1765,10 @@ struct Receiver::Impl {
     void acquire_nonce(const std::vector<C>& observed,bool present,double timing_evidence,
                        bool soft_evidence,const BlockFit& fit) {
         auto soft=std::span(nonce_soft).first(g.nonce_bits);
-        const auto demap=[&](const BlockFit& fit) {
+        const auto demap=[&](const std::vector<C>& spectrum,const BlockFit& fit) {
             const auto llr_limit=p.ofdm_long_delay?long_delay_llr_limit:24.;
             std::array<double,22> metrics{};
-            const auto residuals=g.interleaved()?pilot_residuals(observed,g.verify,WaveformDomain::timing,fit):
+            const auto residuals=g.interleaved()?pilot_residuals(spectrum,g.verify,WaveformDomain::timing,fit):
                 std::vector<double>{};
             for(std::size_t i=0;i<g.nonce_labels()*g.nonce_observations();++i) {
                 auto offset=(i%g.nonce_labels())*g.bps;
@@ -1691,7 +1780,7 @@ struct Receiver::Impl {
                 const auto mask=context->label(WaveformDomain::nonce,block,k,g.bps);
                 std::fill(metrics.begin(),metrics.end(),0.);
                 if(power>1e-20)
-                    square_qam_soft_demodulate(p.constellation,observed[k]/h,std::span(metrics).first(g.bps));
+                    square_qam_soft_demodulate(p.constellation,spectrum[k]/h,std::span(metrics).first(g.bps));
                 for(std::size_t j=0;j<g.bps&&offset<soft.size();++j,++offset) {
                     const auto sign=(mask>>(g.bps-1-j))&1U?-1.:1.;
                     soft[offset]+=static_cast<float>(std::clamp(sign*metrics[j]*power/noise,-llr_limit,llr_limit));
@@ -1699,10 +1788,10 @@ struct Receiver::Impl {
             }
         };
         std::optional<detail::WireNonce> nonce;
-        const bool stationary=stationary_acoustic_alignment();
+        const bool stationary=stationary_alignment();
         if(stationary) {
             if(present) {
-                demap(fit);
+                demap(observed,fit);
                 nonce=detail::decode_waveform_nonce_gmd(soft,stop_token);
             }
             if(nonce)track_clock(fit);
@@ -1711,13 +1800,25 @@ struct Receiver::Impl {
                 if(!aligned||!verify(observed,WaveformDomain::timing,block,signature,*aligned,
                     scaled_marker_errors(signature.size(),continuity_errors)))return reject_opening();
                 std::ranges::fill(soft,0.F);
-                demap(*aligned);
+                if(stationary_wire_alignment()) {
+                    // Dense QAM cannot rely on a phase correction of an
+                    // aperture spanning a sample insertion or deletion.
+                    // Re-read just this scheduled tile at the proposed origin.
+                    const auto shifted=next_window+aligned->delay*period;
+                    if(shifted-g.radius*period<this->first+16||
+                       received<shifted+(g.n+g.radius)*period+18)return reject_opening();
+                    const auto revised=spectrum(shifted,period);
+                    const auto revised_fit=fit_block(revised,WaveformDomain::timing,block);
+                    if(!gain_is_present(revised_fit)||!verify(revised,WaveformDomain::timing,block,signature,revised_fit,
+                        scaled_marker_errors(signature.size(),continuity_errors)))return reject_opening();
+                    demap(revised,revised_fit);
+                } else demap(observed,*aligned);
                 nonce=detail::decode_waveform_nonce_gmd(soft,stop_token);
                 if(nonce)next_window+=aligned->delay*period;
             }
         } else {
             if(!present&&nonce_tiles(p)==1)return reject_opening();
-            if(soft_evidence)demap(fit);
+            if(soft_evidence)demap(observed,fit);
             if(present) {
                 nonce_timing_evidence=nonce_timing_threshold;
                 track_clock(fit);
@@ -1776,7 +1877,7 @@ struct Receiver::Impl {
             // Only this scheduled known tile participates: no alternate
             // epoch, ordinal, or historical observation is reconsidered.
             if(auto aligned=fit_known_tile_alignment(y,WaveformDomain::frame,block,fit,present)) {
-                next_window+=aligned->delay;
+                next_window+=aligned->delay*period;
                 fit=std::move(*aligned);
                 present=true;alignment_step=true;
             }
@@ -1790,10 +1891,9 @@ struct Receiver::Impl {
                 fit=std::move(*aligned);
                 present=true;
                 soft_evidence=false;
-                // The short interleaver has few blocks per cycle. Preserve
-                // the current tile's evidence if its corrected aperture is
-                // fully observed and its independent timing word verifies.
-                if(stationary_short_data_alignment()&&
+                // Preserve this tile when the corrected aperture is fully
+                // observed and its independent timing word verifies again.
+                if(repaired_data_lookahead()&&
                    first+(fit.delay-g.radius)*period>=this->first+16&&
                    received>=first+(fit.delay+g.n+g.radius)*period+18) {
                     auto revised=spectrum(first+fit.delay*period,period);
@@ -2150,7 +2250,7 @@ struct Receiver::Impl {
         for(;;) {
             if(state.physical_complete)break;
             if(locked) {
-                const auto extra=stationary_short_data_alignment()&&!nonce_pending&&!refresh?g.n/8:0;
+                const auto extra=!refresh&&(!nonce_pending||stationary_wire_alignment())?repaired_data_lookahead():0;
                 if(received<next_window+(g.n+overlap_lookahead()+extra)*period+18)break;
                 process_block();
             } else if(pending) {
@@ -2162,8 +2262,8 @@ struct Receiver::Impl {
                 search();
             }
         }
-        const auto extra=stationary_short_data_alignment()?g.n/8:0;
-        const auto history=grid_lock?std::max(g.radius+extra,g.n):g.radius;
+        const auto extra=repaired_data_lookahead();
+        const auto history=grid_lock?std::max(g.radius+extra,g.n):g.radius+extra;
         const auto keep=locked?std::max(0.,next_window-history*1.001-32):pending?std::max(0.,candidate-g.radius-32):
             std::max(0.,static_cast<double>(next_search-opening_window())-g.memory);
         discard_audio(static_cast<std::uint64_t>(std::min<double>(received,keep)));

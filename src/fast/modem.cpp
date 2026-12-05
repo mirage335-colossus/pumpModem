@@ -32,7 +32,9 @@ std::size_t pilot_length(const Profile&) { return capacity_pilot_symbols; }
 constexpr std::size_t frame_fit_symbols=sync_symbols-capacity_pilot_symbols;
 std::size_t marker_size(const Profile& p,std::size_t index) { return index%p.marker_spacing_intervals==0 ? sync_symbols : 0; }
 constexpr std::size_t maximum_coherent_training_symbols=2048;
+constexpr std::size_t compact_carrier_lag=32;
 std::size_t coherent_training_symbols(const Profile& p) {
+    if(detail::uses_slowest_wire_qam(p))return detail::slowest_wire_qam_training_symbols;
     return p.symbol_rate==detail::slow_compact_qam_baud&&detail::supports_slow_compact_qam(p)?
         1024:maximum_coherent_training_symbols;
 }
@@ -594,7 +596,7 @@ struct Receiver::Impl {
     detail::CompletionWatch completion;
     using Lock = detail::CompletionWatch::Lock;
     struct ActivityObservation {
-        static constexpr std::size_t shape_span = 32;
+        static constexpr std::size_t shape_span=detail::qam_activity_minimum_symbols;
         struct Window {
             Complex clock{};
             double variation = 0.;
@@ -602,9 +604,25 @@ struct Receiver::Impl {
             std::array<double, 4> fourth{}, second{};
         };
 
+        struct RadialWindow {
+            std::array<double,4> power{}, fourth{};
+            std::array<Complex,4> phase_correlation{};
+            RadialWindow& operator+=(const RadialWindow& other) {
+                for(std::size_t i=0;i<4;++i) {
+                    power[i]+=other.power[i];
+                    fourth[i]+=other.fourth[i];
+                    phase_correlation[i]+=other.phase_correlation[i];
+                }
+                return *this;
+            }
+        };
         double reference_power, next_phase_tick, phase_step;
         std::size_t window_symbols;
-        bool qpsk;
+        bool qpsk,radial_eye;
+        std::array<RadialWindow,detail::qam_eye_observation_windows> radial_history{};
+        RadialWindow radial;
+        std::array<Complex,4> previous_square{};
+        std::size_t radial_position=0,radial_count=0;
         std::array<Window, 8> clock_history{};
         std::size_t history_position = 0;
         Window window;
@@ -614,16 +632,26 @@ struct Receiver::Impl {
         bool verified = false;
         Complex previous{};
 
-        ActivityObservation(double power, std::uint64_t tick, double step, std::size_t symbols, bool qpsk)
+        ActivityObservation(double power, std::uint64_t tick, double step, std::size_t symbols,
+                            bool qpsk, bool radial_eye)
             : reference_power(power), next_phase_tick(tick), phase_step(step),
-            window_symbols((symbols + shape_span - 1) / shape_span * shape_span), qpsk(qpsk) {}
+            window_symbols(symbols),
+            qpsk(qpsk), radial_eye(radial_eye) {}
 
         void observe_phase(Complex value) {
             const auto power = std::norm(value);
-            if (qpsk && power > 1e-30) {
+            if ((qpsk||radial_eye) && power > 1e-30) {
                 const auto square = value * value / power;
-                shape_second[phase_index] += square;
-                shape_fourth[phase_index] += square * square;
+                if(qpsk) {
+                    shape_second[phase_index]+=square;
+                    shape_fourth[phase_index]+=square*square;
+                }
+                if(radial_eye) {
+                    radial.power[phase_index]+=power;
+                    radial.fourth[phase_index]+=power*power;
+                    radial.phase_correlation[phase_index]+=square*std::conj(previous_square[phase_index]);
+                    previous_square[phase_index]=square;
+                }
             }
             // Square-law timing evidence uses the symbol-rate Fourier component
             // of matched-filter power. Opposite quarter-period samples cancel
@@ -655,6 +683,52 @@ struct Receiver::Impl {
             }
         }
 
+        bool recognizes_radial_eye() const {
+            if(!radial_eye||radial_count<radial_history.size())return false;
+            // In square QAM, samples near the symbol centers have less variation
+            // in magnitude than samples between symbols. This eye evidence
+            // survives unknown carrier phase and does not need a key or data
+            // decisions. Select the phase in one window, then check it on
+            // disjoint observations using the same three criteria.
+            const auto half=radial_history.size()/2;
+            const auto points=static_cast<double>(half*window_symbols);
+            const auto adjacent_pairs=points-half;
+            std::array<RadialWindow,2> windows{};
+            for(std::size_t i=0;i<radial_history.size();++i)
+                windows[i/half]+=radial_history[(radial_position+i)%radial_history.size()];
+            const auto moment=[&](std::size_t which,std::size_t phase) {
+                const auto& w=windows[which];
+                return points*w.fourth[phase]/(w.power[phase]*w.power[phase]+1.e-30);
+            };
+            if(!qpsk) {
+                // Use a continuous timing-phase estimate across each half.
+                // A separately clocked signal can move its eye between the
+                // held observations without losing the radial contrast.
+                std::array<Complex,2> contrast{};
+                for(std::size_t part=0;part<contrast.size();++part) {
+                    const std::array moments{moment(part,0),moment(part,1),moment(part,2),moment(part,3)};
+                    const auto best=std::ranges::min_element(moments);
+                    const auto phase=static_cast<std::size_t>(best-moments.begin());
+                    contrast[part]={moments[2]-moments[0],moments[3]-moments[1]};
+                    if(*best>1.8||std::norm(contrast[part])<.12*.12||
+                       std::abs(windows[part].phase_correlation[phase])>.35*adjacent_pairs)return false;
+                }
+                return std::real(contrast[0]*std::conj(contrast[1]))>0.;
+            }
+            std::size_t selected=0;
+            for(std::size_t i=1;i<4;++i)if(moment(0,i)<moment(0,selected))selected=i;
+            const auto opposite=(selected+2)%4;
+            for(std::size_t i=0;i<2;++i) {
+                const auto best=moment(i,selected);
+                // Stationary Gaussian noise has a normalized fourth moment
+                // of 2. Tone pairs can vary with sampling phase, but preserve
+                // adjacent squared-phase coherence at the same phase.
+                if(best>1.8||moment(i,opposite)-best<.12||
+                   std::abs(windows[i].phase_correlation[selected])>.35*adjacent_pairs)return false;
+            }
+            return true;
+        }
+
         std::optional<Lock> observe(Complex value, std::uint64_t tick, double clock_period) {
             const auto start = std::exchange(previous, value);
             while (next_phase_tick <= double(tick) && observed < 4 * window_symbols) {
@@ -668,6 +742,12 @@ struct Receiver::Impl {
             history_position = (history_position + 1) % clock_history.size();
             window = {};
             observed = 0;
+            if(radial_eye) {
+                radial_history[radial_position]=std::exchange(radial,{});
+                previous_square={};
+                radial_position=(radial_position+1)%radial_history.size();
+                radial_count=std::min(radial_count+1,radial_history.size());
+            }
             if (std::exchange(verified, false)) {
                 reference_power = .98 * reference_power + .02 * power_mean;
                 phase_step = clock_period * .25;
@@ -690,6 +770,7 @@ struct Receiver::Impl {
                 if (has_shape(fitted) && has_shape(held)) return Lock::locked;
             }
 
+            if(recognizes_radial_eye())return Lock::locked;
             // Both halves must show a consistently phased timing component.
             // Signal level alone can make a window ambiguous, but cannot
             // confirm lock or reset a prolonged lock-loss episode.
@@ -718,7 +799,7 @@ struct Receiver::Impl {
     double next_time=0,clock_period=0,phase=0,frequency=0,gain=1;
     double next_input_time=0;
     double noise_variance=.001;
-    double best_quality=0,best_time=0,candidate_until=0;
+    double best_quality=0,best_time=0,best_opening_frequency=0,candidate_until=0;
     double next_wire_fit=0;
     std::size_t position=0, interval_index=0;
     double marker_end=0;
@@ -839,9 +920,9 @@ struct Receiver::Impl {
             std::vector<OpeningCandidate>().swap(candidates);
             prepare_frame();
             const auto reference_power = local_tracking ? std::norm(previous_channel.gain) : gain * gain;
-            const auto window_symbols = static_cast<std::size_t>(std::max(32., std::ceil(config.symbol_rate * .125)));
+            const auto window_symbols=detail::qam_activity_window_symbols(config);
             activity.emplace(std::max(1e-15, reference_power), sample, clock_period * .25, window_symbols,
-                config.constellation == 4);
+                config.constellation==4,detail::uses_wire_qam_eye(config));
             completion.arm(sample * low_rate_factor);
             return;
         }
@@ -905,25 +986,48 @@ struct Receiver::Impl {
             }
             if(received_energy<=count*1e-12)return;
         }
+        // The compact cable fallback uses the same independently checked
+        // opening as compact acoustic QAM, with the same symbol-energy floor.
         const auto threshold=local_tracking?.65:wire_feedback_eligible()?.32:
-            (config.channel==Channel::acoustic||config.channel==Channel::acoustic_short)?.55:.72;
+            (config.channel==Channel::acoustic||config.channel==Channel::acoustic_short||
+             uses_compact_wire_qam(config))?.55:.72;
         for(candidate_index=0;candidate_index<candidates.size();++candidate_index) {
-            double quality;
+            double quality,proposal_frequency=0.;
             if(local_tracking)quality=local_marker_quality(end,true);
-            else {
+            else if(detail::uses_slowest_wire_qam(config)) {
+                // At 15.625 baud the permitted clock error can rotate a
+                // 48-symbol marker enough to obscure its correlation. Estimate
+                // the slope from adjacent, separately despread 16-symbol words.
+                constexpr std::size_t group=16;
+                std::array<Complex,frame_fit_symbols/group> parts{};
+                for(std::size_t k=0;k<count;++k)
+                    parts[k/group]+=observed[k]*std::conj(candidates[candidate_index].frame[k]);
+                Complex cross{};
+                for(std::size_t k=1;k<parts.size();++k)cross+=parts[k]*std::conj(parts[k-1]);
+                proposal_frequency=std::arg(cross)/group;
+                if(std::abs(proposal_frequency)>=pi/compact_carrier_lag)continue;
+                Complex sum{},rotation=1.;
+                const auto step=std::polar(1.,-proposal_frequency);
+                for(std::size_t k=0;k<count;++k) {
+                    sum+=observed[k]*std::conj(candidates[candidate_index].frame[k])*rotation;
+                    rotation*=step;
+                }
+                quality=std::norm(sum)/(candidates[candidate_index].fitting_energy*received_energy);
+            } else {
                 Complex sum{};
                 const auto& entry=candidates[candidate_index];
                 for(std::size_t k=0;k<count;++k)sum+=observed[k]*std::conj(entry.frame[k]);
                 quality=std::norm(sum)/(entry.fitting_energy*received_energy);
             }
             if(quality>threshold&&quality>best_quality) {
-                best_quality=quality;best_time=end;best_candidate=candidate_index;
+                best_quality=quality;best_time=end;best_candidate=candidate_index;best_opening_frequency=proposal_frequency;
                 if(!candidate_until)candidate_until=end+sps;
             }
         }
     }
     bool equalize_acoustic_terminator() const {
-        return !local_tracking&&(config.channel==Channel::acoustic||config.channel==Channel::acoustic_short);
+        return !local_tracking&&(config.channel==Channel::acoustic||config.channel==Channel::acoustic_short||
+            uses_compact_wire_qam(config));
     }
     bool verify_terminal(double first) const {
         std::array<Complex,endpoint_symbols> word{};
@@ -1028,7 +1132,7 @@ struct Receiver::Impl {
     CapacityFit capacity_training_fit(double end,double period,bool preamble_only=false) const {
         const auto training_count=schedule.training_count;
         const auto count=training_count+(preamble_only?0:frame_fit_symbols)-16;
-        constexpr std::size_t short_lag=32;
+        constexpr auto short_lag=compact_carrier_lag;
         std::vector<Complex> despread(count);
         Complex first=0,last=0,short_cross=0;
         double energy=0,reference_energy=0;
@@ -1188,7 +1292,8 @@ struct Receiver::Impl {
         // quarters provide independent phase-invariant evidence; they never
         // authorize framing, refine timing, or search for a new boundary.
         constexpr std::size_t part_symbols=sync_symbols/4;
-        const auto threshold=(config.channel==Channel::acoustic||config.channel==Channel::acoustic_short)?.55:.72;
+        const auto threshold=(config.channel==Channel::acoustic||config.channel==Channel::acoustic_short||
+            uses_compact_wire_qam(config))?.55:.72;
         unsigned present_parts=0;
         double coherent_energy=0,total_energy=0;
         for(std::size_t begin=0;begin<sync_symbols;begin+=capacity_pilot_symbols) {
@@ -1216,26 +1321,35 @@ struct Receiver::Impl {
         const auto old_frequency=frequency,old_noise=noise_variance;
         const auto old_equalizer=equalizer;
         const auto radius=(marker_good?.18:.5)*clock_period;
-        auto fitted=refine(end,initial?.8:radius);
-        const auto trained=initial&&capacity_training_fit(fitted,clock_period).quality>.55;
+        const bool slow_wire=detail::uses_slowest_wire_qam(config);
+        const auto fit_slope=slow_wire?(initial?best_opening_frequency:frequency):0.;
+        auto fitted=refine(end,initial?.8:radius,fit_slope);
+        const auto trained=initial&&capacity_training_fit(fitted,clock_period,slow_wire).quality>.55;
+        // The slow marker proposal must agree with the separate preamble.
+        if(slow_wire&&initial&&!trained)return;
         if(trained) {
-            const auto [clock_end,period]=fit_initial_capacity_clock(fitted);
+            const auto [clock_end,period]=fit_initial_capacity_clock(fitted,slow_wire);
             fitted=clock_end;
             clock_period=period;
-            // The compact coherent path can acquire near its noise floor.
-            // Shrink a noisy startup clock fit toward the local rate;
-            // independently checked markers track it onward.
-            const auto regularized=sps+.25*(clock_period-sps);
-            fitted+=((schedule.training_count+frame_fit_symbols-1)*.5+
-                sync_symbols-frame_fit_symbols)*(regularized-clock_period);
+            // Both the nominal station oscillator and fractional symbol rate
+            // follow the same audio clock on the stationary, unshifted cable.
+            // The preamble's 32-symbol phase lag covers ±0.244 Hz, beyond
+            // the ±0.180 Hz clock-induced carrier offset admitted here.
+            const auto carrier_clock=slow_wire?
+                capacity_training_fit(fitted,clock_period,true).frequency*config.symbol_rate/(2*pi):0.;
+            const auto regularized=slow_wire?sps*config.carrier_hz/(config.carrier_hz+carrier_clock):
+                sps+.25*(clock_period-sps);
+            const auto fit_marker_count=slow_wire?0:frame_fit_symbols;
+            fitted+=((schedule.training_count+fit_marker_count-1)*.5+
+                sync_symbols-fit_marker_count)*(regularized-clock_period);
             clock_period=regularized;
         }
-        const auto fit=correlation(fitted);
+        const auto training=trained?capacity_training_fit(fitted,clock_period,slow_wire):CapacityFit{};
+        const auto fit=correlation(fitted,slow_wire&&trained?training.frequency:fit_slope);
         bool present=fit.quality>.55&&fit.energy>1e-12&&(initial||fit.energy>gain*gain*.06);
         if(present) {
             gain=std::abs(fit.gain);
             if(trained) {
-                const auto training=capacity_training_fit(fitted,clock_period);
                 phase=training.phase;frequency=training.frequency;
             } else {
                 frequency=initial?0.:old_frequency;
@@ -1852,6 +1966,21 @@ struct Receiver::Impl {
             range->past_last=end;
         else range=ReceivedSignalRange{begin,end};
     }
+    double raw_pilot_coherence() const {
+        // Check the fixed addressed pilot at the existing servo timing and
+        // slope. Matched-filter samples are independent of the equalizer's
+        // ongoing adaptation, so that adaptation cannot manufacture proof.
+        Complex sum{},rotation=1.;
+        const auto step=std::polar(1.,frequency);
+        double energy=0.;
+        for(std::size_t k=capacity_pilot_symbols;k-->0;) {
+            const auto point=at(next_time-(capacity_pilot_symbols-1-k)*clock_period);
+            sum+=point*std::conj(pilot_word[k])*rotation;
+            energy+=std::norm(point);
+            rotation*=step;
+        }
+        return std::norm(sum)/(pilot_reference_energy*energy+1.e-30);
+    }
     void process_symbol() {
         ++state.symbols;
         std::array<Complex,21> input{};
@@ -1923,7 +2052,9 @@ struct Receiver::Impl {
                 // data symbol. A mere energy or nearest-QAM test would
                 // let unrelated tones/noise manufacture presence.
                 const auto prediction_error=(pilot_energy+expected_pilot_energy-2*std::abs(pilot_correlation))/expected_pilot_energy;
-                const bool capacity_group_present=!incoherent&&prediction_error<=(compact_acoustic_framing(config)?.8:.3)&&
+                const bool slow_wire=detail::uses_slowest_wire_qam(config);
+                const bool capacity_group_present=slow_wire?raw_pilot_coherence()>.65:
+                    !incoherent&&prediction_error<=(compact_acoustic_framing(config)?.8:.3)&&
                     (!compact_acoustic_framing(config)||pilot_disagreements<=2);
                 if(capacity_group_present) {
                     capacity_interval_present=true;
@@ -1952,7 +2083,9 @@ struct Receiver::Impl {
                     complete_capacity_group(start,available,correction);
                     if(capacity_group_present)observe_present_group(available+pilot_length(config));
                     phase+=.8*correction;
-                    frequency=std::clamp(frequency+(compact_acoustic_framing(config)?.03:.15)*correction/static_cast<double>(available+pilot_length(config)),-.06,.06);
+                    const auto frequency_bound=slow_wire?pi/compact_carrier_lag:.06;
+                    frequency=std::clamp(frequency+(compact_acoustic_framing(config)?.03:.15)*correction/
+                        static_cast<double>(available+pilot_length(config)),-frequency_bound,frequency_bound);
                     group_phase_anchor=.2*correction;
                     if(wire_feedback)
                         noise_variance=std::clamp(.8*noise_variance+.2*pilot_error/expected_pilot_energy,1e-9,.3);

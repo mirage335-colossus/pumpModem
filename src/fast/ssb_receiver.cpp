@@ -41,6 +41,11 @@ bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
     return delay<=.001*(1.+100.*.5e-6)&&doppler<=.5/(1.-100.*.5e-6);
 }
 
+void validate_wire_spread(const Profile& p,const ChannelAssumptions& a) {
+    if(p.channel==Channel::wire&&(a.delay_ms>0.||a.doppler_hz>0.))
+        throw Error("Audio cable requires Doppler / delay spread None");
+}
+
 double ofdm_spread_delay_limit_ms(const Profile& p,double doppler_hz) {
     if(!p.acoustic_ofdm)return 0.;
     if(p.ofdm_long_delay)
@@ -80,6 +85,7 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
     const Profile& p,const ChannelAssumptions& a) {
     validate(p);
     validate(a);
+    validate_wire_spread(p,a);
     const bool selective=a.selective_slow_depth>0.||a.selective_fast_depth>0.;
     const bool spread=a.delay_ms>0.||a.doppler_hz>0.;
     if(p.modulation==ModulationFamily::qam) {
@@ -146,7 +152,7 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
     const auto frequency_reserve=tracked_wire?.1:0.;
     const auto maximum_rf=tracked_wire?30.01:0.;
     if(geometry.clock_ppm>clock_limit||geometry.rf_offset>maximum_rf)return {};
-    if(detail::uses_local_qam_tracking(p)) {
+    if(detail::uses_local_qam_tracking(p)||uses_compact_wire_qam(p)) {
         constexpr auto local_clock_limit=100./(1.-100.*.5e-6);
         if(geometry.clock_ppm>local_clock_limit)return {};
         return ChannelBounds{local_clock_limit,geometry.center*local_clock_limit*1e-6,geometry.requested.delay_ms};
@@ -156,6 +162,7 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
 } // namespace
 
 void validate_waveform_assumptions(const Profile& p,const ChannelAssumptions& a) {
+    validate_wire_spread(p,a);
     if(fsk::parallel::uses_bank(p)) (void)parallel_receiver_assumptions(p,a);
     else if(fsk::uses_active_training(p)) (void)fsk::active::active_receiver_bounds(p,a);
     else (void)checked_waveform_assumptions(p,a);
@@ -168,6 +175,7 @@ std::optional<ChannelBounds> detail::coherent_receiver_bounds(const Profile& p,c
 }
 
 ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const ChannelAssumptions& a) {
+    validate_wire_spread(p,a);
     if(fsk::parallel::uses_bank(p))return parallel_receiver_assumptions(p,a);
     if(fsk::uses_active_training(p)) {
         const auto bounds=fsk::active::active_receiver_bounds(p,a);

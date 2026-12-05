@@ -281,27 +281,37 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     // The addressed pilot grid keeps room for 128 held-out and 128 fitting
     // tones. Smaller OFDM profiles consequently use denser spacing.
     const auto stride=std::max<std::size_t>(2,std::min<std::size_t>(p.ofdm_pilot_stride,active/258));
+    std::vector<bool> wire_timing(n);
+    if(p.channel==Channel::wire) {
+        std::size_t pair=0;
+        for(auto track=first;track<=last;track+=2*stride,++pair) {
+            wire_timing[track]=true;
+            if(track+stride<=last)
+                wire_timing[std::min(track+stride+pair%stride,last)]=true;
+        }
+    }
     const auto is_data_bin=[&](std::size_t bin) {
         // Long-delay tracking occupies the even bins, with independent
         // verification on the odd bins that are 1 modulo 4.
-        return p.ofdm_long_delay?bin%4==3:(bin-first)%stride!=0;
+        if(p.ofdm_long_delay)return bin%4==3;
+        return p.channel==Channel::wire?!wire_timing[bin]:(bin-first)%stride!=0;
     };
     std::vector<std::size_t> data_bins;
     for(auto bin=first;bin<=last;++bin)if(is_data_bin(bin))data_bins.push_back(bin);
     const auto bits_per_block=data_bins.size()*width;
     std::array<std::uint8_t,detail::extended_waveform_nonce_bits> nonce_storage;
-    const bool acoustic_4qam=(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
-        !p.ofdm_long_delay&&p.constellation==4;
+    const bool stationary_diversity=!p.ofdm_long_delay&&(p.channel==Channel::wire||
+        ((p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&p.constellation==4));
     const auto minimum_data=active/2;
     const auto long_nonce_labels=(detail::extended_waveform_nonce_bits+width-1)/width;
     const bool extended_nonce=p.ofdm_interleaved?
         minimum_data*width>=detail::extended_waveform_nonce_bits:
-        acoustic_4qam&&minimum_data>=long_nonce_labels+2*acoustic_ofdm::short_marker_tones;
+        stationary_diversity&&minimum_data>=long_nonce_labels+2*acoustic_ofdm::short_marker_tones;
     auto nonce_bits=std::span(nonce_storage).first(extended_nonce?
         detail::extended_waveform_nonce_bits:detail::waveform_nonce_bits);
     detail::encode_waveform_nonce(*settings.nonce,nonce_bits);
     const auto nonce_labels=(nonce_bits.size()+width-1)/width;
-    const auto nonce_observations=acoustic_4qam&&extended_nonce?
+    const auto nonce_observations=stationary_diversity&&extended_nonce?
         std::max<std::size_t>(1,std::min<std::size_t>(8,data_bins.size()/(2*nonce_labels))):1;
     const std::size_t nonce_tiles=p.ofdm_long_delay?6:1;
     const auto nonce_start=preamble-nonce_tiles;
@@ -795,6 +805,18 @@ void ofdm_mapping(bool receive) {
     if(receive)check_ofdm_receive(long_delay,long_bits,long_pcm,first,long_intervals);
 
     const WaveformSettings private_waveform{fast_test::sequence_key(),first_epoch,{},first_nonce};
+    // Pin the cable OFDM air format separately from the Tested selection.
+    // A dense alphabet also tests the padded last nonce label.
+    auto wire=profile(Channel::acoustic);
+    wire.channel=Channel::wire;
+    wire.constellation=4096;
+    wire.code_rate=CodeRate::seven_ninths;
+    const auto wire_band=expected_snr_reference_band(wire.channel);
+    wire.ofdm_low_hz=wire_band.lower_hz;
+    wire.ofdm_high_hz=wire_band.upper_hz;
+    const auto wire_intervals=cycle_intervals(wire);
+    require(acoustic_ofdm::nonce_observation_count(wire)==8,"Wire lost its protected nonce diversity");
+    (void)verify_ofdm(wire,coded_interval(wire),private_waveform,wire_intervals);
     const auto bulk=resolve_snr_preset(Channel::acoustic,25.).profile;
     require(!uses_short_acoustic_waveform(bulk)&&bulk.acoustic_ofdm&&bulk.ofdm_fft_size==32768,
         "Fixture must exercise native full-band Bulk OFDM");

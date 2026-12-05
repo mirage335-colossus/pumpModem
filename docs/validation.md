@@ -722,6 +722,355 @@ passed all 125 tests, including the paced Session, active acoustic FSK
 Session, native GUI Live and GUI loopback. The CLI, GUI and standalone
 Fast probe all rebuilt from the same source.
 
+## Fast Audio Cable 62 dB reference
+
+The 48 kHz native left-mono cable capture measured about 62.3 dB across
+300–18,300 Hz. The calculation integrates one-sided 50 ms Hann spectra.
+The 0.4 s of pre-playback audio measured approximately −87.5 dBFS, and four
+active windows spanning 1–46 s measured approximately −25.2 dBFS. This is
+signal power relative to idle noise on the connected route. Assessing
+waveform-dependent distortion requires an active residual measurement.
+
+Two physical screening trials sent 250,000 authenticated bytes each using
+the previous 17.5 kHz wire OFDM geometry, eight 64,800-bit frames per cycle,
+and rate-8/9 LDPC. Both 1024-QAM and 4096-QAM delivered exact bytes after
+physical completion, with 48 of 48 LDPC frames decoded in each trial. Their
+end-to-end goodputs were 39.64 and 43.15 kbit/s, respectively, including
+startup and completion. The 4096-QAM trial applied a modeled −98.169 ppm
+clock offset before playback through the real cable. Peak capture backlog
+was 10,800 samples (225 ms) in both trials. Two separate modeled 524,288-byte
+4096-QAM transfers at 62 dB and offsets of +99.003 and −98.169 ppm passed
+88 of 88 LDPC frames each, with exact authentication and physical completion.
+A 16,384-QAM modeled screen recovered its source but required salvage for
+seven of 24 LDPC frames in one seed, and a 65,536-QAM trial failed the first
+eight-frame bootstrap cycle. These results bound the high-throughput OFDM
+candidate on this route at 4096-QAM.
+
+At 62 dB, a 4096-QAM single-carrier rate-8/9 candidate also delivered
+150,000 exact authenticated bytes in each modeled clock-extreme trial,
+with all 32 LDPC frames decoded in each. The 4,194,304-QAM single-carrier
+candidate physically completed at +99.003 ppm but failed the first eight
+LDPC frames and withheld the source. These offline checks exercise the
+Force Disable receiver family separately from the physical OFDM trials.
+A physical Force Disable probe subsequently delivered 250,000 authenticated
+bytes exactly at 4096-QAM and rate-8/9 LDPC through the same cable with a
+modeled −98.169 ppm clock offset. All 48 LDPC frames passed, peak capture
+backlog was 1,200 samples, and no capture sample clipped. Its 39.50 s of
+captured input gave 50.63 kbit/s of file goodput. Wall time was 40.03 s.
+[Physical single-carrier receipt](../local-evidence/fast-cable-62/sc-4096-live.json).
+
+The full-band 4096-QAM OFDM candidate then delivered an exact authenticated
+2 MiB file through the native FLTK Console loopback. The GUI reported 177.966 s
+from test activation to received-file publication, or 94.27 kbit/s end to end.
+All 304 LDPC frames converged. Reed–Solomon reported zero corrected bytes and
+erasures, and capture reported no clipping. The GUI estimated 62.0 dB over its
+18 kHz reference, and final decision-directed EVM was 0.25%. The receiver
+verified physical completion before the attachment was saved and compared
+byte for byte. This run used the default cable device, Left mono, 100%
+application volume, zero shift and no simulated clock, Doppler or delay
+effects. The GUI's waveform estimate was 112.09 kbit/s of sustained modem
+payload before startup, quiet and compression.
+[Native file receipt](../local-evidence/fast-cable-62/wire-62-2m.log) ·
+[Tested binary hashes](../local-evidence/fast-cable-62/live-build.sha256).
+
+The single-carrier comparison also recovered 150,000 authenticated bytes
+at both clock extremes with 16,384 and 65,536-QAM, each using rate-8/9 LDPC
+and depth eight. A separate physical 65,536-QAM probe sent 2 MiB through
+the same cable at 0.42 application transmit gain, chosen to match the OFDM
+test's receive power. With a modeled +99.003 ppm clock offset, it recovered
+the exact authenticated file and completed physically. All 304 LDPC frames
+passed. Capture peaked at 2,400 samples of backlog with zero clipping and
+0.0552 RMS. Goodput was 148.52 kbit/s over 112.96 seconds of input, or
+147.28 kbit/s over 113.91 seconds of probe wall time. This run used the
+native channel probe with an explicit waveform override. Later candidates
+set their waveform amplitude to 0.126 to match that transmit gain at 100%
+application volume.
+An independent 50 ms Hann analysis of the retained capture gave 62.19 dB
+across 300–18,300 Hz. The first 0.35 s measured −87.34 dBFS and the mean
+of four two-second active windows starting at 3, 20, 60 and 95 s measured
+−25.14 dBFS.
+[Physical 65,536-QAM receipt](../local-evidence/fast-cable-62/sc-65536-equal-power.json) ·
+[Modeled single-carrier receipts](../local-evidence/fast-wire-expected/).
+
+The selected **Tested** profile then delivered an exact authenticated 2 MiB
+attachment through the native FLTK Console at 100% application volume.
+Publication took 113.594 s, or 147.69 kbit/s end to end. All 304 LDPC frames
+converged, Reed–Solomon reported zero corrections and erasures, and capture
+reported no clipping. The GUI measured 62.0 dB SNR across the 18 kHz
+reference and 0.12% final decision-directed EVM.
+[Selected Tested-profile live receipt](../local-evidence/fast-cable-62/wire-65536-final-2m.log) ·
+[Selected binary hashes](../local-evidence/fast-cable-62/requalified-65536-build.sha256).
+
+A modeled three-second full interruption starting at 31 s limited the
+65,536-QAM cable geometry. At 62 dB and −98.169 ppm clock offset it
+recognized physical completion, but 16 of 88 LDPC frames and two coding
+cycles failed. The receiver withheld the 524,288-byte source.
+[Three-second gap receipt](../local-evidence/fast-cable-62/wire-tested-three-sec-gap.json).
+
+At 62 dB and both clock extremes, 262,144- and 1,048,576-QAM single-carrier
+waveforms passed 150,000-byte modeled screening transfers. At 60 dB, the
+262,144-QAM variant recovered both 250,000-byte modeled attachments with
+zero frame failures. The 1,048,576-QAM variant lost seven and two LDPC
+frames in those trials and withheld both attachments. A matched-power
+500,000-byte live attempt at 1,048,576-QAM and +99.003 ppm failed 16 of the
+first 32 LDPC frames, reached a large capture backlog and withheld the file.
+The separately matched 262,144-QAM live comparison recovered all 500,000
+authenticated bytes and all 80 frames at +99.003 ppm in 42.89 seconds of
+input, or 93.26 kbit/s, with no clipping. The probe took 43.56 seconds wall
+time and peak capture backlog was 15,600 samples. The subsequent 2 MiB
+FLTK transfer on 262,144-QAM failed with an uncorrectable Reed–Solomon
+cycle, eight unconverged LDPC frames and no verified source. The second
+result separates successful screening from sustained-transfer qualification.
+[Larger single-carrier comparison receipts](../local-evidence/fast-cable-62/higher-orbits/) ·
+[262,144-QAM 2 MiB GUI receipt](../local-evidence/fast-cable-62/wire-262144-final-2m.log).
+
+### Cable-specific noise, residual and bandwidth allowances
+
+The revised Expected choices preserve the 18 kHz reference and apply 4 dB
+of extra noise to all Generous options. The first five use 1% lost bandwidth.
+The 0 dB and negative choices use 2%. The cable residual budget adds a
+1 dB margin to the roughly 52 dB signal-to-error ratio inferred from the
+earlier 4096-QAM OFDM transfer's 0.25% decision-directed EVM, for an
+estimated ratio of 51 dB. The offline fixture combines the equivalent residual
+and ambient powers. It exercises a noise surrogate for the residual. The actual
+receiver error depends on power, frequency and hardware.
+
+The native probe tested matched seeds 7558 and 12467, with clock offsets
+of −98.169 and +99.003 ppm. The OFDM fixture added the margin-adjusted
+noise and removed a centered block of active bins, rounded up. The compact
+probe applied the 2% allowance as equivalent white noise. Each trial
+in the table recovered the authenticated source, completed physically and
+had zero LDPC failures. The sustained column uses a common 50 MB encrypted
+airtime estimate for geometry comparison. The physical cable suite and its
+available SNR are a separate measurement.
+
+| Expected | QAM and LDPC | Active bins lost | Estimated sustained rate | Exact payload per trial | Sampled input per trial |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Baseline Generous 62 dB | 4096-QAM OFDM, 7/9 | 123 of 12,288 | 97.28 kbit/s | 96,000 bytes | 33.62 s |
+| Generous 50 dB | 4096-QAM OFDM, 7/9 | 123 of 12,288 | 97.28 kbit/s | 96,000 bytes | 33.62 s |
+| Generous 40 dB | 4096-QAM OFDM, 7/9 | 123 of 12,288 | 97.28 kbit/s | 96,000 bytes | 33.62 s |
+| Generous 20 dB | 64-QAM OFDM, 2/3 | 123 of 12,288 | 50.16 kbit/s | 96,000 bytes | 48.64 s |
+| Generous 10 dB | 4-QAM OFDM, 7/9 | 116 of 11,599 | 20.24 kbit/s | 96,000 bytes | 80.73 s |
+| Generous 0 dB | 4-QAM OFDM, 1/2 | 15 of 730 | 446.24 bit/s | 3 bytes | 164.69 s |
+| Generous −10 dB | 125-baud 4-QAM, 1/2 | equivalent noise | 37.40 bit/s | 3 bytes | 97.02–97.04 s |
+| Generous −20 dB | 15.625-baud 4-QAM, 1/2 | equivalent noise | 6.17 bit/s | 3 bytes | 372.01–466.46 s |
+
+Before the narrower-band calculation, 4-QAM OFDM at rate 7/9 and 1,104
+active bins acquired in both 0 dB trials but lost all eight first-cycle
+LDPC frames and withheld the source. An interim half-rate narrow-band rule
+recovered both 0 dB trials, and reduced the 10 dB estimate to 8.38 kbit/s.
+Restricting that rule to candidates that narrow below half the original
+band preserved the observed margin at 0 dB and restored 20.24 kbit/s at
+10 dB. The selector reduces depth where narrowing lengthens a coding cycle
+beyond the receiver observation horizon. [Margin receipts](../local-evidence/fast-cable-62/final-ser/) ·
+[Moderate-bandwidth controls](../local-evidence/fast-cable-62/moderate/) ·
+[Earlier narrow-band screens](../local-evidence/fast-cable-62/revised/).
+
+The 125-baud compact 4-QAM waveform originally expired while a second,
+physically lockable Fast transmission occupied the line. Its two recent
+observation groups now compare the radial eye at four sampling phases and
+check adjacent squared-phase correlation. In the updated control, the
+first transfer remained pending through the second source's DATA and
+completed 91.27 s after that source ended. Genuine quiet controls completed
+in 45.89, 73.79 and 73.79 seconds. These are bounded observations on the
+tested waveforms. [Compact presence receipts](../local-evidence/fast-cable-62/compact-125-minus10-radial-controls.log).
+
+The dense single-carrier cable receiver also previously ended reception
+during 93 seconds of independently lockable foreign DATA. The same
+split-observation radial-eye check restores physical presence without
+requiring the first source's key. The initial 65,536-QAM regression's
+independent receiver recovered all 27 checked raw intervals. The original
+receiver then recognized the addressed terminal with 19 samples of tail,
+timed out on the noise-free missing-terminal control after 45.06 s, and
+ended on a steady-tone control after 90.11 s. The ideal calculation for `m` evenly
+spaced levels per QAM axis gives normalized fourth moment
+`(7m²−13)/(5(m²−1))` at symbol centers. Independent symbols combined at
+an ideal sinc midpoint reduce the fourth cumulant to one third of its
+center value, giving approximately 1.8 at high `m`. Finite filtering,
+clock error and noise alter that contrast.
+[Dense cable terminal regression](../local-evidence/fast-cable-62/cable-terminal-maintained.log).
+
+With the foreign 262,144-QAM voltage at 7.5% of the prior signal, the former
+minimum-power gate caused completion after 45.09 s despite independent
+receiver lock and only 33 raw bit errors in 53,248 decisions. The radial
+check now uses its normalized statistics directly. The same PCM then held
+the original transfer open through all 47 s of the observation and genuine
+quiet still completed in 45.09 s. A second qualified seed held all 47 s with
+13 raw errors in 53,248 decisions. A third seed exceeded the predeclared
+0.1% witness error limit and was outside that comparison. A later extension
+retained this seed as a stress case. The independent receiver acquired and
+recorded 127 errors in 53,248 decisions, and the original receiver stayed
+pending for all 93 observed seconds of foreign DATA.
+[Near/far control](../local-evidence/fast-cable-62/cable-terminal-nearfar.log) ·
+[Independent holdouts](../local-evidence/fast-cable-62/cable-terminal-nearfar-holdout.log) ·
+[93-second stress extension](../local-evidence/fast-cable-62/cable-terminal-nearfar-22937-extension.log).
+
+The maintained 262,144-QAM regression also kept reception pending for 93 s
+of attenuated, independently lockable foreign DATA. In its separate ending
+controls, the receiver used 19 tail samples after the addressed terminal,
+45.09 s for noise-free loss of lock, and 90.13 s for a steady tone.
+[262,144-QAM terminal regression](../local-evidence/fast-cable-62/cable-terminal-maintained-262k.log).
+
+At 65,536-QAM, the same 7.5%-voltage control with +99 ppm on the foreign
+source distinguished the former 45.06 s false end from an uninterrupted
+93 s pending reception after the repair. The independent receiver had one
+raw bit error in 55,296 decisions. The holdouts covered both assignments of
+−99 and +99 ppm to the original and foreign sources. Each stayed pending
+for 93 s and its independent receiver made no errors in 55,296 raw decisions.
+[Clocked baseline](../local-evidence/fast-cable-62/cable-terminal-clocked-base.log) ·
+[Clocked radial controls](../local-evidence/fast-cable-62/cable-terminal-clocked-eye.log) ·
+[Reverse clock holdout](../local-evidence/fast-cable-62/cable-terminal-clocked-eye-reverse.log).
+
+At −20 dB, a forced compact 15.625-baud 4-QAM probe initially reported
+physical completion before the expected signal end at both offsets, with
+no verified source. The repaired opening estimates clock error from the
+preamble phase slope, confirms with the independent opening, and follows
+addressed pilots from the raw matched-filter output. Both modeled clock
+extremes then recovered exact authenticated text. The same radial evidence
+kept a pending reception open through independently lockable DATA and
+permitted completion 99.87 s after that signal ended. Separate missing-terminal
+controls completed after 49.64, 98.79 and 96.74 s of observed background.
+The 92-second capture reserve was too short in this case. Adding one full
+eye observation to the reserve gives the receiver time to classify new
+evidence without changing the 45- and 90-second loss policy. The tests bound
+the selected weak-signal geometry and specified backgrounds.
+[Negative clock receipt](../local-evidence/fast-cable-62/compact-production-20-7558.json) ·
+[Positive clock receipt](../local-evidence/fast-cable-62/compact-production-20-12467.json) ·
+[Compact presence and timeout receipts](../local-evidence/fast-cable-62/compact-production-cable-slowest-sensitivity.log).
+
+### Live suite on the connected cable
+
+On the preceding native FLTK suite executable `e4050113…`, all nine attempted selections
+passed through the 48 kHz Left mono cable at 100% application volume and
+spread None. Each returned the exact three-byte `fox` text with a verified
+public checksum and physical completion. All 116 LDPC frames passed. The
+GUI measured 61.6–62.4 dB over the 18 kHz reference when it reported SNR.
+The 0 dB and −10 dB choices completed in 165.23 and 80.72 s, respectively.
+The suite skipped −20 and −30 dB at receiver admission on that build. The
+selected Generous configurations ran at the cable's available SNR. The
+matched native trials above tested the simulated noise and frequency loss.
+[Current-margin live suite receipt](../local-evidence/fast-cable-62/final-wire-live-suite.log).
+
+After enabling the slower geometry, a separate FLTK live run of the −20 dB
+selection received the same checksum-verified `fox` text exactly in
+270.25 s. Both LDPC frames passed, Reed–Solomon reported zero corrections
+and erasures, and capture reported no clipping. The GUI had no independent
+SNR measurement for this narrow-band waveform. That run used the receiver
+build before the final dense-carrier clocked checks. The matching −10 dB
+live check passed again in 80.79 s on the requalified 65,536-QAM build, with
+two of two LDPC frames, no clipping and 61.8 dB reported cable SNR.
+[Live −20 dB receipt](../local-evidence/fast-cable-62/wire-live-minus20.log) ·
+[Live −10 dB receipt](../local-evidence/fast-cable-62/wire-live-minus10-final.log).
+
+### Earlier 20% carrier-loss stress and live selection
+
+The earlier cable selector used the 20% loss allowance shared with other
+channels, with no extra cable noise or residual margin. The evidence here
+records the earlier stress cases and their actual waveforms.
+
+For the first Generous designs, a centered loss of 20% of the active OFDM
+carriers prevented acquisition at Baseline and 0 dB. The 20 and 10 dB choices
+acquired and verified the terminal, but each failed all eight LDPC frames in
+its first coding cycle. A separate causal Blackman-windowed 513-tap notch
+with the same nominal width produced the same failure classes. This
+motivated qualifying independent timing and frequency-response evidence
+as well as calculating finite-code margin on the surviving carriers.
+In a subsequent centered causal-notch comparison at +99.003 and −98.169 ppm,
+full-band 4096-QAM with rate-2/3 LDPC lost all eight first-cycle frames at
+the negative offset. The 1024-QAM rate-2/3 candidate at that same offset
+delivered all 524,288 authenticated bytes with 112 of 112 frames decoded and
+physical completion. This is the basis for the 1024-QAM ceiling when the
+Generous OFDM search budgets more than 2% loss. The shared selection also
+limits the rate per surviving carrier and budgets extra symbol quality from
+the ratio of total parity to remaining parity.
+
+The resulting automatic OFDM profiles recovered each authenticated source
+and physically completed at both +99.003 and −98.169 ppm with the declared
+AWGN and exact centered loss of 20% of their own active bins. The offline
+fixture rounds the erased carrier count up. No LDPC frame failed in these
+eight transfers. The rate column uses the probe's 50 MB encrypted airtime
+estimate as a common geometry comparison.
+
+| Expected | Selected QAM and LDPC | Nominal occupied band | Estimated sustained rate | Exact payload per trial | Sampled input per trial |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Baseline Generous 62 dB | 1024-QAM, 2/3 | 18.0 kHz | 71.55 kbit/s | 96,000 bytes | 40.45 s |
+| Generous 20 dB | 64-QAM, 2/3 | 18.0 kHz | 50.16 kbit/s | 96,000 bytes | 48.64 s |
+| Generous 10 dB | 16-QAM, 1/2 | 18.0 kHz | 26.92 kbit/s | 96,000 bytes | 59.56 s |
+| Generous 0 dB | 4-QAM, 1/2 | 2.69 kHz | 1.99 kbit/s | 3 bytes | 280.75 s |
+
+For compact cable QAM, 125 baud at −10 dB recovered authenticated text at
+−98.169 ppm through both flat-noise validation with the 20% power allowance
+and a separate centered cable notch stimulus. The 31.25-baud waveform at
+−20 dB recovered authenticated text after the opening timing repair at both
+clock extremes in the flat-noise model. A causal notch occupying 20% of the
+31.25-baud signal's own band still prevented acquisition. These are low-rate
+availability checks, and the latter result limits the −20 dB claim to the
+noise-adjusted channel model. The long-source encrypted estimates are
+37.4 bit/s at −10 dB and 12.3 bit/s at −20 dB, while the GUI's public
+steady payload estimates are 24.1 and 7.97 bit/s. The source areas have
+different integrity overheads. The compact reception checks used text.
+[Cable physical screens](../local-evidence/fast-cable-62/) ·
+[Clock and notch replay receipts](../local-evidence/cable-62-scout/) ·
+[Single-carrier comparison](../local-evidence/fast-wire-expected/).
+
+The FLTK **All spreads, all expected profiles** physical suite for the
+earlier 20% budget passed all eight selectable Audio Cable cases with spread
+None. Manual,
+Tested, Baseline Generous, and the 20, 10, 0, −10 and −20 dB Generous cases
+each recovered the exact three-byte `fox` text with a verified public
+checksum and physical completion. All 100 LDPC frames passed. The suite
+skipped −30 dB on receiver admission, so that case did not transmit. The
+actual cable measured 61.8–62.3 dB wherever the GUI reported its SNR.
+The Generous labels selected the waveforms in this live check. The separate
+modeled checks above supplied the lower SNR and frequency-response loss.
+[Earlier live suite receipt](../local-evidence/fast-cable-62/wire-live-suite.log) ·
+[Earlier live suite binary hashes](../local-evidence/fast-cable-62/final-build.sha256).
+
+The focused native test group passed `fast_presets`, `fast_waveform_labels`,
+`fast_low_rate` and `gui_fast`. The label check projects the cable's legal
+constellation points and independent mask addresses alongside the existing
+acoustic waveform cases. Seven further OFDM controls passed, including the
+500-sample nonce-origin step, a DATA step of the 1,024-sample fitting-comb
+period, a foreign terminal and corruption of the opening candidate.
+[CTest receipt](../local-evidence/fast-cable-62/final-ctest.log) ·
+[OFDM controls](../local-evidence/fast-cable-62/ofdm-controls.log).
+
+The 262,144-QAM evaluation build passed 13 focused CTests before Tested
+returned to 65,536-QAM. On the later clock-qualified build ten of eleven
+CTest groups passed, including preset and waveform admission, security,
+GUI, and compact sensitivity. One acoustic long-delay WAV case in
+`fast_cli` decoded both LDPC frames but did not verify physical completion
+before the WAV ended. A matched replay of that failure class used epoch
+`16028384846233498127` and WAV SHA-256 `928804ab…`. The current receiver
+and a CLI linked against unchanged HEAD `abdf9304` copies of
+`acoustic_ofdm.cpp`, `profile.cpp` and `preset.cpp` each delivered the same
+74 intervals, two converged LDPC frames and 4,000 verified bytes but did
+not reach physical completion. A matched passing Acoustic Worst control
+also passed both versions. An earlier no-acquisition epoch failed in
+both versions. These are pre-existing acoustic behaviors. Seven independent
+OFDM controls passed, as did the focused independently clocked dense
+terminal and the −10 dB compact presence and quiet controls.
+[Earlier 13-group run](../local-evidence/fast-cable-62/final-wire-ctest.log) ·
+[Clock-qualified build hashes](../local-evidence/fast-cable-62/clock-qualified-build.sha256) ·
+[Clock-qualified CTests](../local-evidence/fast-cable-62/clock-qualified-ctest.log) ·
+[Acoustic matched replay hashes](../local-evidence/fast-cable-62/acoustic-cli-replay.sha256) ·
+[Current acoustic failure](../local-evidence/fast-cable-62/acoustic-cli-pump-13.json) ·
+[Previous-component acoustic failure](../local-evidence/fast-cable-62/acoustic-cli-pump-head-ofdm-13.json) ·
+[OFDM controls](../local-evidence/fast-cable-62/final-wire-ofdm-controls.log) ·
+[Dense terminal](../local-evidence/fast-cable-62/clock-qualified-dense.log) ·
+[Compact presence](../local-evidence/fast-cable-62/clock-qualified-compact.log).
+
+Keep the selected receipts and the 1024- and 65,536-QAM captures used for the
+independent SNR calculations until a measured result supersedes them. The
+intermediate waveform and notch failures explain the selector and receiver changes.
+Temporary builds, duplicate captures and redundant experiment outputs can
+be retired once their findings and command provenance are retained here.
+
+The separate non-short Speakers / microphone suite recorded 71 successful
+live cases and 46 unsupported rows on executable `204187be…`. Its record
+identifies the acoustic waveforms and source used for those checks. It
+predates this cable change. [Acoustic suite receipt](../_appraisal/results-fastModem/2026-12-05-13_28_CDT/log.txt).
+
 ## Fast wire and FM completion checks at declared SNR
 
 At 36 dB in 18 kHz, a seeded audio-cable 4096-QAM rate-7/9 trial decoded
