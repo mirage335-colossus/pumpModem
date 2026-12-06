@@ -311,6 +311,12 @@ std::uint64_t end_silence_samples(const Profile& p) {
     validate(p);
     if(p.modulation==ModulationFamily::fsk)return fsk::end_silence_samples(p);
     if(!p.acoustic_ofdm)return detail::coherent_quiet_tail_samples(p);
+    if(uses_fast_acoustic_opening(p)) {
+        // Three tiles cover the receiver's centered overlap read-ahead,
+        // delayed paths and audio-block drain after the keyed terminal.
+        // Missing-terminal completion still observes incoming PCM separately.
+        return 3ULL*p.ofdm_fft_size;
+    }
     const auto block=static_cast<double>(p.ofdm_fft_size);
     // Preserve the nominal WAV and playback reserve for OFDM receive overlap
     // and channel drain. The receiver does not wait for this reserve to end.

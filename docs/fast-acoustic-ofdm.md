@@ -193,9 +193,10 @@ explicitly for compatible declarations.
 
 Auto considers the earlier geometries from 20 dB Expected SNR for Short and
 25 dB for Bulk in the original 17.5 kHz acoustic reference band. The
-768-sample geometry starts at 22 dB for Short and 25 dB for Bulk. A declared spread
-selects at least 40 seconds of pre-data training. The timing and memory choices
-are made before transmission and both peers need to select the same waveform.
+768-sample geometry starts at 22 dB for Short and 25 dB for Bulk. The ordinary
+spread schedules use at least 40 seconds before DATA. The compact Short
+long-delay geometry below meets a three-second pre-DATA floor. Both peers
+select the timing and memory geometry before transmission.
 The acoustic GUI includes **Acoustic worst 0.5Hz 35ms** for the dense
 long-delay geometry. The CLI can still specify stationary delay in
 milliseconds. The earlier Room Echo tests record their original settings.
@@ -262,6 +263,25 @@ The fixed 8,192-sample transform at 48 kHz gives 170.667 ms tiles and
 tone under `5B ≤ R ≤ 1/(2D)`. The selected rate is 5.859375 symbols/s per
 tone, with spacing 9.77 times the effective Doppler width.
 
+The fast Short long-delay waveform sends 12 training tiles and six keyed
+nonce tiles before DATA, for 3.072 seconds of initialization. Its coarse
+timing scan can nominate an independent pair at tiles 0, 2 or 6 of the
+training sequence. The last tiles verify the fitted channel on held tones.
+The nonce tiles have their own held timing references and continue to
+exercise the servo before DATA. Bulk uses its longer settling policy for
+sustained transfers.
+
+The short schedule is available from 35 ms of declared, search-margined delay
+within the existing long-delay aperture. Milder spread presets keep their
+qualified waveforms. The compact cycle uses the existing 48-label Arbitrary line-code layout.
+It fits two 1,944-bit LDPC frames into two 2,048-bit physical intervals and
+keeps four independently masked observations of each coded label. The
+17.5 kHz waveform uses 12 DATA tiles per cycle. A Generous profile retains
+the extended opening, denser 16-label anchors and wider time separation
+when rounding the declared contiguous frequency loss to the four observation
+groups can consume at least half of them. The 10 dB Generous choice combines
+this reserve with its narrower band. [Short latency validation](validation.md#fast-acoustic-worst-short-message-latency).
+
 At the Tested reference, Short Auto gives the larger aperture priority for
 slow, delayed paths within its Doppler bound. For example,
 Sub9 Worst has a 5 ms declaration and 0.05 Hz Doppler width. Its previous
@@ -280,6 +300,18 @@ matched tone response over the Doppler spectrum and bounding
 equalizer handle separate interference from adjacent tiles. A deep fade
 can still erase particular observations. [Robertson and Kaiser, Doppler
 interference model](https://elib.dlr.de/22625/1/ETT.pdf).
+
+The rolling coarse scan uses `min(0.012, 24/K)` as the squared-correlation
+floor for acoustic long-delay 4-QAM with `K` active bins. This gives about
+0.00804 in the full band and retains 0.012 in the narrower acoustic band.
+Conditioned on a fixed captured window, the `2K` independent keyed
+quadratures give a one-lag wrong-reference tail bounded by `2 exp(-K r²)`
+in the reference model at squared correlation `r²`. An adjacent,
+independently addressed tile corroborates the lag. Held opening symbols
+and the protected nonce still verify lock. The floor improves acquisition
+when energy is distributed among many weak paths, without extending the
+lookup interval or adding FFTs. The one-lag bound is a nomination design
+criterion, separate from complete-receiver false-lock qualification.
 
 The receiver fits the channel on even-numbered bins, spaced 11.71875 Hz.
 This comb gives an 85.333 ms unaliased delay aperture. The receiver starts
@@ -571,7 +603,10 @@ or the terminal after the last cycle. The 768-sample geometry emits
 includes the nonce banks, its coding cycles include the fitting tiles, and
 its terminal consists of three banks. With no source interval, the emitted
 length is zero. The source airtime estimator includes the actual encoded
-source geometry and transmitted trailing silence. A 2,048-bit interval enters
+source geometry and transmitted trailing silence. The fast Short long-delay
+waveform reserves three tiles of silent drain after the terminal. The 512 ms
+reserve covers the receiver's 213 ms overlap lookahead, the delayed path,
+and audio-block alignment. A 2,048-bit interval enters
 the codec at its fixed local positions. Verified continuation commits the
 erasures it spans. A verified terminal can establish the last positions;
 timeout alone cannot establish trailing erasures. The receiver retains bounded

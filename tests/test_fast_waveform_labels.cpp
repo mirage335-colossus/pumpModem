@@ -389,9 +389,11 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     }
     if(p.ofdm_long_delay) {
         const auto training_samples=static_cast<std::size_t>(minimum_preamble_seconds(p))*p.sample_rate;
+        const auto minimum_tiles=(training_samples+n-1)/n;
+        const auto minimum_training=uses_fast_acoustic_opening(p)?minimum_tiles-nonce_tiles:minimum_tiles;
         const auto data_tones=shorter_ssb?(p.ofdm_pilot_stride==4?204U:102U):
             (split_nonce?205U:(acoustic_ofdm::matches_narrow_long_delay_band(p)?448U:747U));
-        require(nonce_start==std::max<std::size_t>(p.ofdm_training_blocks,(training_samples+n-1)/n)&&
+        require(nonce_start==std::max<std::size_t>(p.ofdm_training_blocks,minimum_training)&&
             data_bins.size()==data_tones&&nonce_bits.size()==detail::extended_waveform_nonce_bits,
             "Long-delay geometry lost its extended nonce or pilot lattice");
     }
@@ -871,6 +873,8 @@ void ofdm_mapping(bool receive) {
     require(long_delay.ofdm_long_delay,"Fixture must exercise the long-delay acoustic OFDM lattice");
     const auto long_bits=coded_interval(long_delay);
     const auto long_intervals=cycle_intervals(long_delay);
+    require(detail::line_input_bits(long_delay)==1960&&long_intervals==2,
+        "Short long-delay OFDM lost its two-interval coding cycle");
     const auto long_pcm=verify_ofdm(long_delay,long_bits,first,long_intervals);
     if(receive)check_ofdm_receive(long_delay,long_bits,long_pcm,first,long_intervals);
     const auto ssb=resolve_snr_preset(Channel::ssb,default_expected_snr(Channel::ssb),spread).profile;

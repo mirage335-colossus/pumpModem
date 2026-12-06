@@ -6270,6 +6270,78 @@ live tests; then distill the conclusions and remove redundant captures.
 [Baseline identities](../local-evidence/acoustic-audit-2026-12-05/baseline.sha256) ·
 [Integrated identities](../local-evidence/acoustic-audit-2026-12-05/integrated.sha256).
 
+## Fast Acoustic worst short-message latency
+
+The Short Tested 22 dB preset was measured with the 122-byte fox and Lorem
+ipsum message, 168 bytes after the production XZ encoder. The previous
+waveform completed after 47.46 seconds in AMATEUR zeros and 50.53 seconds
+with private authentication in the matching 16-ray channel. The transmitter
+now sends 3.072 seconds before DATA and uses two physical intervals per
+coding cycle. The full-band waveform emits 7.51 seconds in AMATEUR zeros
+or 9.73 seconds with private encryption or an AMATEUR signature. The transmit
+estimate includes another 512 ms of silent drain. The sender and receiver
+must both select the current waveform.
+
+The built-in speakers and microphone recovered the exact text and verified
+the terminal in 8.19 seconds from capture start in the Tested AMATEUR zeros
+case. This count includes the loopback's 400 ms capture lead. The corresponding
+private run completed in 10.41 seconds from capture start. Both used Left
+mono, 100% application gain, and the 35 ms / 0.5 Hz synthetic Gaussian
+overlay in addition to the room response. Both had zero clipped capture
+samples. The default-mode probe estimate was 8.02 seconds of transmit PCM.
+
+Tested nominal and 1.20× model checks used 35 ms / 0.50 Hz and 42 ms /
+0.60 Hz respectively, with crystals modeled at up to 100 ppm relative clock
+error before the search margin. Nine equal-mean-power Gaussian path trials
+through 512 paths recovered the exact message at a verified terminal. The
+model completed in 7.698–7.704 seconds in AMATEUR zeros and 9.916–9.921
+seconds in private mode. The original receiver failed the paired 512-path
+trial. At 640 paths and 42 ms / 0.60 Hz, the ordinary 0.012 squared peak
+floor missed acquisition. A matched-input experiment with a 0.008 floor
+recovered the exact private message. The shared acoustic long-delay
+receiver now scales that coarse floor with the number of active 4-QAM
+carriers. Its computed 0.00804 floor recovered that draw at 9.920 seconds
+with no failed LDPC frames. It passed a fresh 256-path holdout at 42 ms /
+0.60 Hz in 7.702 seconds. Mismatched epoch and waveform-free AWGN each
+gave zero acquisitions through 13 seconds. A separate 640-path draw at
+40.25 ms / 0.575 Hz still missed acquisition. These results retain the
+observed limit of individual matched peaks in very diffuse paths.
+[Delay and Doppler model](channel-models.md#sampled-channel-models) ·
+[Prefix-free OFDM interference analysis](https://arxiv.org/abs/2012.04527).
+
+An early compact 10 dB Generous candidate verified the terminal in the
+16-ray model with a 40% upper-band notch and then failed the capacity RS
+cycle. Changing only the cycle spacing recovered that draw, but another
+draw missed the opening. The selector retains the established opening and
+cycle spacing when the modeled band loss can remove at least two of four
+observations. Manual, Tested, Baseline Generous, 20 dB, and 10 dB remain
+admitted on Short and Bulk. For the 0 dB and lower declarations the acoustic
+loss reserve rounds to 60%. The current half-rate OFDM and long-delay FSK
+options do not meet the selector's combined coding, timing and delay checks.
+The restored 10 dB Short choice completed with the noisier 40% notch model
+and on the real speaker/microphone path in 51.70 seconds from capture start.
+
+The longer acoustic preset keeps its existing 40-second settling and file
+transfer geometry. Both of its distinct Acoustic worst waveforms completed
+live in 111.76 and 70.53 seconds from capture start. Resolver comparison with
+`539624b5` covered 394 named selections and 42 Manual selections across
+valid spreads. Admission stayed at 248 supported named selections. Only
+four resolved waveform identities changed, all for Short Acoustic worst.
+Those resolver results complement the earlier scope-specific transfer
+matrices and the current acoustic payload tests.
+
+The waveform oracle verifies the distinct keyed masks,
+line-code cycle, and terminal. Exact-message tests require physical
+completion before the ten-second bound in all three security modes. They
+also check that feeding EOF cannot authorize a message. The 14 focused
+CTest checks and 12 targeted OFDM presence cases passed. The three already
+recorded no-spread stress failures also reproduced on the baseline and
+current build. They use numerical Bulk 0/3 dB or a 20 dB notch across
+80% of the Short band plus a deep bootstrap-cycle fade.
+[Acoustic OFDM schedules](fast-acoustic-ofdm.md#acoustic-worst-long-delay-geometry) ·
+[Compact receipts](../local-evidence/acoustic-short-latency/final/receipts.tsv) ·
+[Admission comparison](../local-evidence/acoustic-short-latency/final/admission-comparison.txt).
+
 ## Fast Acoustic worst spread
 
 This section records the first long-delay waveform. The current waveform

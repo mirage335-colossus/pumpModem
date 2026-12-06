@@ -200,7 +200,12 @@ std::uint64_t checked_product(std::uint64_t a,std::uint64_t b) {
 std::size_t additional_training_blocks(const Profile& p) {
     const auto length=static_cast<std::uint64_t>(p.ofdm_fft_size);
     const auto required_samples=static_cast<std::uint64_t>(minimum_preamble_seconds(p))*p.sample_rate;
-    const auto required_blocks=(required_samples+length-1)/length;
+    auto required_blocks=(required_samples+length-1)/length;
+    if(uses_fast_acoustic_opening(p)) {
+        // Independently verified nonce tiles also exercise the timing servo
+        // and settle the hardware before the first data tile.
+        required_blocks-=nonce_tiles(p);
+    }
     return required_blocks>p.ofdm_training_blocks?
         static_cast<std::size_t>(required_blocks-p.ofdm_training_blocks):0;
 }
@@ -648,12 +653,12 @@ struct Receiver::Impl {
         return out;
     }
     bool adjacent_opening(const WaveformContext& waveform,std::uint64_t ordinal,
-                          std::size_t offset,double initial_score) const {
+                          std::size_t offset,double initial_score,double peak_floor) const {
         // Narrow SSB can produce accidental coarse pairs during the masked
         // settling signal. Verify each adjacent address in the same rolling
         // window before reserving the remaining preamble for this candidate.
         const auto radius=static_cast<int>(std::ceil(g.n*.0003))+2;
-        const auto required=std::max(.012,std::min(.08,.25*initial_score));
+        const auto required=std::max(peak_floor,std::min(.08,.25*initial_score));
         for(std::size_t tile=1;tile<=opening_confirmation_tiles();++tile) {
             const auto reference=opening(waveform,ordinal+tile);
             const auto reference_energy=std::transform_reduce(reference.begin(),reference.end(),0.,std::plus<>(),
@@ -693,11 +698,20 @@ struct Receiver::Impl {
         // and the current input window locate a bounded set of wall-clock epochs.
         const auto first_ordinal=first_nonce_tile(p)-p.ofdm_training_blocks;
         std::vector<C> correlation(2*g.n);
+        constexpr double ordinary_peak_floor=.012;
+        // Conditioned on an arbitrary captured window, the independent
+        // keyed 4-QAM quadratures bound the matched-peak tail at a fixed
+        // lag by 2 exp(-active_bins * squared_correlation). A dense long
+        // room path can have a weak strongest tap. Let a full band lower
+        // the one-lag floor while preserving exponent 24, then require an
+        // independently addressed adjacent match and the usual held proof.
+        const auto peak_floor=p.ofdm_long_delay&&p.constellation==4&&!radio_audio_channel(p.channel)?
+            std::min(ordinary_peak_floor,24./g.active.size()):ordinary_peak_floor;
         const auto try_pair=[&](std::vector<OpeningReference>& bank,std::size_t pair_offset) {
             const auto ordinal=first_ordinal+pair_offset;
             const auto historical=(received-start-g.n/2+ordinal*g.n)/static_cast<double>(p.sample_rate);
             prepare_opening_references(bank,ordinal,historical);
-            double best=.012;
+            double best=peak_floor;
             for(const auto& reference:bank) {
                 for(std::size_t i=0;i<work.size();++i)correlation[i]=work[i]*std::conj(reference.spectrum[i]);
                 transform::fft(correlation,true,fft_plan);
@@ -709,7 +723,7 @@ struct Receiver::Impl {
                     const auto score=std::norm(correlation[i])/(reference.energy*power+1e-30);
                     if(score>highest) {highest=score;offset=i;}
                 }
-                if(highest>best&&adjacent_opening(reference.context,ordinal,start+offset-first,highest)) {
+                if(highest>best&&adjacent_opening(reference.context,ordinal,start+offset-first,highest,peak_floor)) {
                     best=highest;
                     double correction=0.;
                     if(offset>0&&offset+1<g.n) {
@@ -736,12 +750,12 @@ struct Receiver::Impl {
         const auto scan_stationary_fallback=(stationary_bulk_equalizer()||stationary_wire_alignment())&&scan_once_per_tile;
         if(!pending&&p.ofdm_training_blocks>=6&&(p.ofdm_long_delay||scan_stationary_fallback))
             try_pair(opening_references[1],2);
-        // A 16-tile long-delay opening has room for a later pair
-        // after a fade over the first two. Its own input window uses the
-        // same thresholds, and the final three tiles remain independent.
-        if(!pending&&(p.channel==Channel::acoustic||radio_audio_channel(p.channel))&&p.ofdm_long_delay&&
-           p.ofdm_training_blocks==16&&scan_once_per_tile)
-            try_pair(opening_references[2],8);
+        // A late independent pair covers a fade over both earlier pairs.
+        // Keep three subsequent tiles available for verification.
+        if(!pending&&p.ofdm_long_delay&&p.ofdm_training_blocks>=12&&scan_once_per_tile) {
+            const auto late_pair=p.ofdm_training_blocks>=16?8U:6U;
+            try_pair(opening_references[2],late_pair);
+        }
         next_search+=g.n/2;
     }
     // Known training/pilot coordinates select this timing correction. Held-out

@@ -44,9 +44,11 @@ constexpr double doppler_hz = 10.;
 enum class Paths { direct, two, four, weak, late, room, eight, sixteen };
 enum class Reception { complete, no_terminal, early_eof, busy_quiet, wrong_key, wrong_epoch,
     continued, single_terminal_bank, timeout, foreign, occupied_noise, guards };
+enum class Security { private_encryption, amateur_zeros, amateur_signature };
 constexpr std::array path_names{"direct", "two", "four", "weak", "late", "room", "eight", "sixteen"};
 constexpr std::array reception_names{"complete", "no-terminal", "early-eof", "busy-quiet",
     "wrong-key", "wrong-epoch", "continued", "single-terminal-bank", "timeout", "foreign", "occupied-noise", "guards"};
+constexpr std::array security_names{"private", "amateur-zeros", "amateur-signature"};
 
 struct Options {
     bool short_profile = true;
@@ -60,6 +62,7 @@ struct Options {
     std::optional<unsigned> depth;
     std::optional<std::size_t> bytes;
     bool random_nonce = false;
+    bool example_message = false;
 };
 
 void require(bool condition, std::string_view message) {
@@ -87,6 +90,7 @@ Options options(int argc, char** argv) {
             result.paths = Paths::sixteen;
         } else if (argument == "--centered-notch") result.centered_notch = true;
         else if (argument == "--random-nonce") result.random_nonce = true;
+        else if (argument == "--example-message") result.example_message = true;
         else {
             require(i + 1 < argc, "missing test option value");
             const std::string_view value = argv[++i];
@@ -115,12 +119,13 @@ Options options(int argc, char** argv) {
     require(result.short_profile || !result.depth, "the depth override applies only to acoustic Short");
     require(!result.centered_notch || result.acoustic_worst_weak, "the centered notch needs the weak Acoustic worst fixture");
     if (result.acoustic_worst) {
-        const bool negative = result.acoustic_worst_weak &&
-            (result.reception == Reception::wrong_key || result.reception == Reception::wrong_epoch);
+        const bool negative = result.reception == Reception::wrong_key || result.reception == Reception::wrong_epoch;
         require(result.short_profile && result.paths == Paths::sixteen && !result.depth &&
             (result.reception == Reception::complete || negative),
             "the Acoustic worst fixture uses the Short Auto profile and a sixteen-ray transfer");
     }
+    require(!result.example_message || (result.acoustic_worst && !result.acoustic_worst_weak && !result.bytes),
+        "the latency fixture uses the Acoustic worst Tested profile and the fixed example message");
     return result;
 }
 
@@ -293,7 +298,7 @@ private:
     std::size_t cursor_ = 0;
 };
 
-void transfer(const Options& option, Reception test) {
+void transfer(const Options& option, Reception test, Security security = Security::private_encryption) {
     constexpr std::uint64_t epoch = 1745780025;
     const auto start = std::chrono::steady_clock::now();
     const auto channel_profile = option.short_profile ? Channel::acoustic_short : Channel::acoustic;
@@ -345,17 +350,21 @@ void transfer(const Options& option, Reception test) {
     validate_receiver_assumptions(profile, declaration);
     const auto rate = static_cast<std::uint64_t>(profile.sample_rate);
     const auto preamble_samples = preamble_symbols(profile) * profile.ofdm_fft_size;
-    const auto minimum_preamble = 40 * rate;
-    const auto preamble_rounding = option.acoustic_worst ? 7 * profile.ofdm_fft_size : rate / 10;
+    const auto minimum_preamble = (uses_fast_acoustic_opening(profile) ? 3 : 40) * rate;
+    const auto preamble_rounding = option.acoustic_worst ?
+        (uses_fast_acoustic_opening(profile) ? 1 : 7) * profile.ofdm_fft_size : rate / 10;
     require(preamble_samples >= minimum_preamble && preamble_samples < minimum_preamble + preamble_rounding,
-        "moving OFDM preamble missed the configured spread's 40-second minimum airtime");
+        "moving OFDM preamble missed the configured minimum airtime");
     const auto terminal_samples = (option.acoustic_worst ? 1 : Schedule::terminal_tiles) * profile.ofdm_fft_size;
 
     // Bulk exercises the attachment envelope. Short exercises text. Both
-    // use production XZ interpretation and whole-source authentication.
+    // use production XZ interpretation and the selected security mode.
+    constexpr std::string_view message = "the quick brown fox jumps over the lazy dog Lorem ipsum dolor sit amet, "
+        "consectetur adipiscing elit, sed do eiusmod tempor";
     std::mt19937_64 fixture_random(option.seed ^ 0x71616d5f7061796cULL);
     Bytes original(option.bytes.value_or(option.short_profile ? 53 : 1800));
-    for (auto& byte : original) byte = static_cast<std::uint8_t>(fixture_random());
+    if (option.example_message) original.assign(message.begin(), message.end());
+    else for (auto& byte : original) byte = static_cast<std::uint8_t>(fixture_random());
     constexpr std::string_view filename = "moving-ofdm-fixture.bin";
     const auto prepare = [&](const Bytes& bytes) {
         return option.short_profile ? prepare_xz_source(byte_source(bytes), source_quota) :
@@ -364,7 +373,8 @@ void transfer(const Options& option, Reception test) {
     auto source = prepare(original);
     require(source.source_bytes == original.size(), "source fixture changed the original byte count");
 
-    const std::optional key{fast_test::sequence_key(9)};
+    const auto key = security == Security::private_encryption ? std::optional{fast_test::sequence_key(9)} : std::nullopt;
+    const auto signer = security == Security::amateur_signature ? std::optional{AmateurKey::generate()} : std::nullopt;
     WaveformSettings sending{key, epoch};
     if (!option.random_nonce) {
         sending.nonce.emplace();
@@ -382,7 +392,7 @@ void transfer(const Options& option, Reception test) {
             byte = static_cast<std::uint8_t>(fixture_random());
         source = prepare(longer);
     }
-    const auto estimate = estimate_transmission(profile, true, source.encoded.size());
+    const auto estimate = estimate_transmission(profile, key.has_value(), source.encoded.size(), signer.has_value());
     const auto waveform_samples = transmission_samples(profile, estimate.intervals);
     require(estimate.intervals > 0 && waveform_samples + end_silence_samples(profile) == estimate.samples,
         "moving OFDM estimate disagrees with its complete wire geometry");
@@ -394,8 +404,8 @@ void transfer(const Options& option, Reception test) {
     const auto receive_samples = cut_terminal ? waveform_samples - terminal_samples + keep_terminal : waveform_samples;
     if (interruption_start) require(receive_samples > interruption_start + rate / 2,
         "continuation fixture has no later fully addressed DATA region");
-    auto encoder = testing::deterministic_encoder(profile, key, byte_source(std::move(source.encoded)),
-        option.seed, SourceEncoding::xz);
+    auto encoder = signer ? StreamEncoder(profile, key, byte_source(std::move(source.encoded)), SourceEncoding::xz, signer) :
+        testing::deterministic_encoder(profile, key, byte_source(std::move(source.encoded)), option.seed, SourceEncoding::xz);
     Transmitter transmitter(profile, [&](std::span<std::uint8_t> out) { return encoder.next_interval(out); },
         {}, sending);
 
@@ -458,9 +468,9 @@ void transfer(const Options& option, Reception test) {
         simulation.reserve_quiet_observation((test == Reception::timeout ? 47 : 3) * rate);
 
     auto capture_clock = std::make_shared<std::atomic<double>>();
-    WaveformSettings receiving{test == Reception::wrong_key ? fast_test::sequence_key(10) : *key,
+    WaveformSettings receiving{test == Reception::wrong_key ? std::optional{fast_test::sequence_key(10)} : key,
         std::nullopt, capture_clock};
-    StreamDecoder decoder(profile, receiving.key, source_quota, SourceEncoding::xz);
+    StreamDecoder decoder(profile, receiving.key, source_quota, SourceEncoding::xz, signer);
     Receiver* receiver_for_diagnostics = nullptr;
     bool saw_preamble_before_lock = false;
     std::size_t preamble_points = 0;
@@ -509,7 +519,7 @@ void transfer(const Options& option, Reception test) {
     require(channel.cn0_db_hz &&
         std::abs(*channel.cn0_db_hz - 10. * std::log10(17500.) - modeled_snr) < 1e-9,
         "test simulation did not apply its specified reference-band SNR");
-    require(!decoder.result(), "receiver published private data before physical completion was committed");
+    require(!decoder.result(), "receiver published data before physical completion was committed");
     receiver.finish();
     require(receiver.progress().physical_complete == progress.physical_complete &&
         receiver.physical_completion_input_tick() == completion,
@@ -527,6 +537,7 @@ void transfer(const Options& option, Reception test) {
             << " injected_B_Hz=" << declaration.doppler_hz * declaration.margin;
     }
     std::cout << " case=" << reception_names[static_cast<unsigned>(test)]
+        << " security=" << security_names[static_cast<unsigned>(security)]
         << " lead_ms=" << option.lead_ms << " depth=" << profile.interleave_depth
         << " actual_clock_ppm=" << channel.sample_clock_error_ppm
         << " expected_snr=" << expected_snr << " preamble=" << static_cast<double>(preamble_samples) / rate
@@ -560,8 +571,11 @@ void transfer(const Options& option, Reception test) {
                 *completion <= *channel.quiet_start_sample + 46 * rate,
                 "missing moving OFDM marker did not complete near 45 seconds of observed unlock");
         }
-        require(exact && status.encrypted && status.authenticated && result->authenticated(),
-            "moving OFDM did not recover the exact authenticated private payload");
+        const bool authenticated = key.has_value() || signer.has_value();
+        require(exact && status.encrypted == key.has_value() && status.authenticated == authenticated &&
+            result->authenticated() == authenticated, "moving OFDM did not recover the exact payload under the selected security mode");
+        if (option.example_message) require(received <= lead_samples + 10 * rate,
+            "the Acoustic worst example message took more than ten seconds of input from transmission start");
         require(result->is_attachment() == !option.short_profile &&
             (option.short_profile || result->filename() == filename),
             "moving OFDM changed the decoded attachment metadata");
@@ -702,6 +716,9 @@ int main(int argc, char** argv) try {
     } else if (option.reception == Reception::guards) {
         for (const auto test : {Reception::complete, Reception::no_terminal, Reception::early_eof,
                  Reception::busy_quiet, Reception::wrong_key, Reception::wrong_epoch}) transfer(option, test);
+    } else if (option.example_message) {
+        for (const auto security : {Security::private_encryption, Security::amateur_zeros, Security::amateur_signature})
+            transfer(option, option.reception, security);
     } else transfer(option, option.reception);
     return 0;
 } catch (const std::exception& error) {

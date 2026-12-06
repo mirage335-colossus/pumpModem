@@ -33,6 +33,10 @@ void append_framing_identity(Bytes& out,const Profile& p) {
     const auto nonce_bits=acoustic_ofdm::nonce_wire_bits(p);
     out.push_back(static_cast<std::uint8_t>(nonce_bits>>8));
     out.push_back(static_cast<std::uint8_t>(nonce_bits));
+    if(uses_fast_acoustic_opening(p)) {
+        constexpr std::string_view schedule="/compact-acoustic-cycle/v1";
+        out.insert(out.end(),schedule.begin(),schedule.end());
+    }
     const auto observations=p.acoustic_ofdm?acoustic_ofdm::nonce_observation_count(p):1;
     if(observations>1) {
         constexpr std::string_view schedule="/ofdm-nonce-frequency-observations/v1";
@@ -118,6 +122,7 @@ bool supports_short_ssb_frame(const Profile& p) noexcept {
 }
 
 unsigned minimum_preamble_seconds(const Profile& p) noexcept {
+    if(uses_fast_acoustic_opening(p))return 3;
     if(p.modulation==ModulationFamily::fsk||p.extended_training||detail::uses_local_qam_tracking(p)||
        acoustic_ofdm::MovingOfdmSchedule::matches(p))return 40;
     return p.channel==Channel::acoustic_short?3:20;

@@ -24,7 +24,7 @@ add_test(NAME fast_acoustic_moving_ofdm_eight_ray
 add_test(NAME fast_acoustic_moving_ofdm_sixteen_ray
   COMMAND test_fast_acoustic_moving_ofdm --short --paths sixteen --seed 1781 --lead-ms 739)
 add_test(NAME fast_acoustic_worst_sixteen_ray
-  COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst --paths sixteen --seed 1781 --lead-ms 739 --bytes 63)
+  COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst --paths sixteen --seed 1781 --lead-ms 739 --example-message)
 add_test(NAME fast_acoustic_worst_weak
   COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst-weak --seed 1781 --lead-ms 739 --bytes 63)
 add_test(NAME fast_acoustic_worst_weak_holdout

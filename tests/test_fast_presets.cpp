@@ -1388,6 +1388,11 @@ int main() {try {
             long_delay.interleave_depth==(short_profile?2U:1U)&&long_delay.code_rate==CodeRate::half&&
             long_delay.extended_training,
             "Acoustic worst did not select its long-delay acoustic OFDM geometry");
+        require(uses_fast_acoustic_opening(long_delay)==short_profile&&
+            minimum_preamble_seconds(long_delay)==(short_profile?3U:40U)&&
+            long_delay.ofdm_training_blocks==(short_profile?12U:16U)&&
+            preamble_symbols(long_delay)==(short_profile?18U:241U),
+            "Acoustic worst changed the Short or Bulk opening schedule");
         auto wider=acoustic_worst;wider.margin=1.2;
         const auto bounds=receiver_assumption_bounds(long_delay,wider);
         require(bounds.requested.delay_ms==42.&&bounds.admitted.delay_ms==42.&&

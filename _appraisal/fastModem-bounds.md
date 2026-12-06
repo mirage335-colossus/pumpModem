@@ -30,7 +30,7 @@ Fast Modem needs some new rules.
 - In all cases other than the short-message variant of the Speakers / mic channel profile, at least 20seconds is transmitted before data.
 
 - In all cases in which the dropdown for expected spread, etc (eg. frequency selective amplitude modulation) is set to anything other than none, 0, etc - if deleterious conditions are expected - then:
-  - At least 40seconds must be transmitted before data.
+  - At least 40seconds must be transmitted before data. The compact long-delay OFDM opening on Speakers / mic (short) is the exception for the requested approximately 10-second Acoustic worst message. It transmits at least 3 seconds before DATA, including the independently verified encrypted nonce tiles. Both acoustic profiles retain the full declared delay and Doppler checks.
   - Only QAM constellation meeting these rules or FSK constellations meeting these rules may be used.
   - QAM rate must be at least 2x slower than the delay spread.
   - QAM rate must be 5x faster than the doppler spread.

@@ -1455,7 +1455,8 @@ void spread_message(const SpreadCase& link,unsigned seed,std::size_t bytes,bool 
     const auto source_limit=omit_terminal?complete_samples-p.ofdm_fft_size:complete_samples;
     require(loss==PreambleLoss::none||p.ofdm_long_delay,"invalid long-delay preamble outage fixture");
     require(loss!=PreambleLoss::both_early_pairs||
-        (p.channel==Channel::acoustic&&p.ofdm_training_blocks==16),"invalid Bulk opening outage fixture");
+        uses_fast_acoustic_opening(p)||(p.channel==Channel::acoustic&&p.ofdm_training_blocks==16),
+        "invalid late-pair opening outage fixture");
     const auto nonce_start=acoustic_ofdm::preamble_symbols(p)-6;
     const auto block_size=p.ofdm_fft_size;
     const auto lost_opening=loss==PreambleLoss::opening_pair||loss==PreambleLoss::both_early_pairs;
@@ -1617,7 +1618,9 @@ void acoustic_worst_weak_tile_interval_order(bool sustained=false) {
     auto receiving=sending;
     receiving.nonce.reset();
     std::mt19937 random(82211);
-    const auto cycles=sustained?32U:2U;
+    const auto preamble_samples=acoustic_ofdm::preamble_symbols(p)*n;
+    const auto cycle_samples=acoustic_ofdm::transmission_samples(p,intervals)-preamble_samples;
+    const auto cycles=sustained?90ULL*p.sample_rate/cycle_samples+2:2U;
     std::size_t sent=0;
     Transmitter tx(p,[&](std::span<std::uint8_t> bits) {
         if(sent==cycles*intervals)return false;
@@ -1634,9 +1637,8 @@ void acoustic_worst_weak_tile_interval_order(bool sustained=false) {
     // each later refresh is also erased so the DATA timings carry continuity.
     require(sent==cycles*intervals&&pcm.size()==acoustic_ofdm::transmission_samples(p,sent),
         "Weak-only fixture did not generate its complete cycles");
-    const auto data_start=acoustic_ofdm::preamble_symbols(p)*n;
+    const auto data_start=preamble_samples;
     const auto terminal_start=pcm.size()-n;
-    const auto cycle_samples=(terminal_start+n-data_start)/cycles;
     const auto second_start=data_start+cycle_samples;
     std::fill(pcm.begin()+data_start,pcm.begin()+second_start,0.F);
     pcm.resize(terminal_start+4*n);
@@ -1905,6 +1907,9 @@ int main(int argc,char** argv) {try {
         spread_message(bulk_long_echo,417,63,false,PreambleLoss::both_early_pairs);
     });
     run("acoustic_worst_opening_pair_outage",[]{spread_message(short_long_echo,417,63,false,PreambleLoss::opening_pair);});
+    run("acoustic_worst_short_early_pairs_outage",[]{
+        spread_message(short_long_echo,417,63,false,PreambleLoss::both_early_pairs);
+    });
     run("acoustic_worst_nonce_outage",[]{spread_message(short_long_echo,417,63,false,PreambleLoss::first_three_nonce_tiles);});
     run("acoustic_worst_weak_tiles",acoustic_worst_weak_tiles);
     run("acoustic_worst_weak_tile_interval_order",[]{acoustic_worst_weak_tile_interval_order();});

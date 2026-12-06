@@ -89,9 +89,11 @@ bool use_differential_encoding(const Profile& p) noexcept {
     return p.differential_encoding!=DifferentialEncoding::disabled;
 }
 std::size_t line_label_block_length(const Profile& p) noexcept {
-    // Keep the small 1944-bit bootstrap inside one interval when timing
-    // words already give a frequent independent repeat/transition anchor.
-    if(p.modulation==ModulationFamily::fsk||(source_bootstrap_framing(p)&&p.pilot_spacing_symbols<=32))return 48;
+    // These waveforms supply independent timing observations. The longer
+    // line blocks fit 1944 coded bits in one 2048-bit interval while
+    // differential comparisons still reset after each pair of labels.
+    if(uses_fast_acoustic_opening(p)||p.modulation==ModulationFamily::fsk||
+       (source_bootstrap_framing(p)&&p.pilot_spacing_symbols<=32))return 48;
     return 16;
 }
 std::size_t line_input_bits(const Profile& p) {

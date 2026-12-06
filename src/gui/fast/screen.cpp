@@ -137,7 +137,7 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::fast_sim_spread,Command::none,"Doppler / delay",Slot::fast_spread,
             "Sets the expected Doppler width and differential delay. IC-7100 FM offers None for line of sight and HF best for short-range multipath. Auto assumes diffuse fading for nonzero spread. Simulation and explicit loopback apply the selected spread."),
         placed(Kind::choice,Field::fast_sim_selective,Command::none,"Selective AM",Slot::fast_selective,
-            "Applies independent frequency-selective amplitude variation in Simulation and explicit loopback. Slow uses 0.1Hz, Fast uses 1Hz, and Each applies both. Selecting an effect uses at least 40 seconds of public training before data. Select None for Live audio."),
+            "Applies frequency-selective amplitude variation in Simulation and explicit loopback. Slow uses 0.1 Hz, Fast uses 1 Hz, and Each applies both. Pre-data settling follows the selected waveform. Select None for Live audio."),
         placed(Kind::text,Field::fast_sim_margin,Command::none,"Search margin (x)",Slot::fast_margin,
             "The default is 1×. On IC-7100 profiles this scales the RF tuning allowance. For other profiles it scales the audio receiver bounds."),
         placed(Kind::text,Field::fast_sim_shift_hz,Command::none,"Shift frequency (Hz)",Slot::fast_shift_hz,

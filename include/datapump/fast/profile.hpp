@@ -90,6 +90,13 @@ inline constexpr Channel waveform_channel(const Profile& p) noexcept {
 inline constexpr bool uses_short_acoustic_waveform(const Profile& p) noexcept {
     return waveform_channel(p)==Channel::acoustic_short;
 }
+inline constexpr unsigned fast_acoustic_training_blocks=12;
+inline constexpr bool uses_fast_acoustic_opening(const Profile& p) noexcept {
+    return p.channel==Channel::acoustic_short&&p.modulation==ModulationFamily::qam&&
+        p.acoustic_ofdm&&p.ofdm_long_delay&&p.ofdm_interleaved&&p.ldpc_frame_bits==1944&&
+        p.constellation==4&&p.ofdm_fft_size==8192&&p.ofdm_pilot_stride==2&&
+        p.ofdm_training_blocks==fast_acoustic_training_blocks;
+}
 struct FskMode {
     std::string_view id;
     unsigned tones;

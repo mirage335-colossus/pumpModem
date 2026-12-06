@@ -54,6 +54,7 @@ constexpr unsigned tested_wire_ofdm_order=4096;
 constexpr unsigned wire_qam_order_with_carrier_loss=1024;
 constexpr unsigned ssb_qam_order_with_carrier_loss=1024;
 constexpr double acoustic_spread_reserve=1.2;
+constexpr double fast_acoustic_opening_delay_ms=35.;
 struct SsbOfdmChoice {
     unsigned observations;
     unsigned pilot_stride=2;
@@ -430,10 +431,11 @@ Profile bulk_room_profile() {
     p.interleave_depth=4;
     return p;
 }
-Profile narrow_short_long_delay(Profile profile) {
-    profile.ofdm_low_hz=acoustic_ofdm::short_long_delay_low_hz;
-    profile.ofdm_high_hz=acoustic_ofdm::short_long_delay_high_hz;
-    return profile;
+Profile narrow_short_long_delay(Profile p) {
+    if(uses_fast_acoustic_opening(p))p.ofdm_training_blocks=profile(p.channel).ofdm_training_blocks;
+    p.ofdm_low_hz=acoustic_ofdm::short_long_delay_low_hz;
+    p.ofdm_high_hz=acoustic_ofdm::short_long_delay_high_hz;
+    return p;
 }
 
 Profile fast_radio_tracked_profile(double baud,Channel channel=Channel::ssb) {
@@ -505,6 +507,11 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
         long_delay.interleave_depth=short_profile?2:1;
         long_delay.ofdm_interleaved=true;
         long_delay.ofdm_long_delay=true;
+        // The faster opening and cycle were qualified for the long room
+        // delay declaration. Keep the established schedules at milder spreads.
+        if(short_profile&&assumptions.delay_ms*assumptions.margin>=fast_acoustic_opening_delay_ms) {
+            long_delay.ofdm_training_blocks=fast_acoustic_training_blocks;
+        }
         // Room measurements qualified denser coding through a 5 ms
         // injected path. The aperture and the half-rate code remain
         // available at longer delays.
@@ -1815,6 +1822,14 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             const auto budget=generous_budget(p,declared_snr_db,additional_loss_percent);
             if(budget.total_carriers&&code_rate_value(p.code_rate)>=surviving_fraction(budget))
                 throw Error("Fast coding rate leaves no reserve for the erased carriers");
+            if(uses_fast_acoustic_opening(p)) {
+                const auto observations=acoustic_ofdm::long_delay_observation_count(p);
+                const auto lost=(observations*budget.lost_carriers+budget.total_carriers-1)/budget.total_carriers;
+                // With only half the frequency observations left, keep the
+                // qualified extended training, wider time separation and
+                // denser soft line-code anchors.
+                if(2*lost>=observations)p.ofdm_training_blocks=profile(p.channel).ofdm_training_blocks;
+            }
             const bool cabled_ofdm=uses_stationary_cabled_ofdm(p);
             if(cabled_ofdm&&code_rate_value(p.code_rate)>surviving_fraction(budget)*code_rate_value(base.code_rate))
                 throw Error("Fast OFDM coding rate after carrier loss exceeds the Tested code rate");

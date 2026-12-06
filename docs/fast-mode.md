@@ -516,8 +516,10 @@ on the active occupied-band center and spaced by
 `max(occupied_bandwidth_hz/3, 10Hz)`. Their phases are independently seeded,
 and Each enables both diagnostics. The effect runs before oscillator and noise
 processing, with its delayed tail drained. Manual Simulation and explicit
-loopback tests inject the effect and use at least 40 seconds of pre-data
-training. The control remains independent of the Doppler/delay declaration.
+loopback tests inject the effect. Ordinary spread waveforms use 40 seconds
+of settling. The compact Short long-delay waveform uses its three-second
+pre-DATA schedule. The control remains independent of the Doppler/delay
+declaration.
 A nonzero Live audio declaration is currently unsupported and blocks a new
 transfer. Diagnostic success leaves practical selective-AM service unqualified.
 
