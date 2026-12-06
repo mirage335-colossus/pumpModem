@@ -660,16 +660,21 @@ bandwidth and symbol rate for sensitivity at lower Expected settings.
 For shallow diffuse paths, Auto can use prefix-free 4-QAM OFDM with an
 8,192-point transform and 5.859 Hz tone spacing. The receiver fits the
 channel over overlapping samples and interleaves the code across time
-and frequency. A single coded observation is eligible when the
-rectangular-window leakage bound `(π²/3)(σ/spacing)²` is at most 1%,
-with `σ` equal to half the Doppler width after the declared margin.
-It also needs enough held marker tones, carrier-loss reserve, and a
-9.31 dB mean symbol-energy budget for the 90% correct-decision bound in
-ideal Rayleigh fading. At larger Doppler within this receiver's range,
-Auto can use two separately masked observations. Shallow paths with
-faster Doppler can favor 500- or 750-baud single-carrier 4-QAM if the
-pilot interpolation, delay and symbol-energy bounds also pass.
-[Diffuse SSB validation](validation.md#fast-ssb-throughput-under-diffuse-spread).
+and frequency. The four-bin fitting comb doubles the DATA tones from
+102 to 204 while keeping the held marker bank. Its signed response
+aperture is 1,024 samples on either side of the FFT origin.
+
+The single-observation calculation charges the rectangular-window
+leakage bound `(π²/3)(σ/spacing)²` against symbol energy and adds it to the
+noise budget. Here `σ` is half the declared Doppler width after margin.
+Auto checks the resulting budget, the held marker count, carrier loss,
+and a Rayleigh square-QAM decision bound. For 16- and 64-QAM it also
+budgets pilot fitting error based on the mean reciprocal power of a
+unit-energy constellation point. These higher orders use two interleaved
+half-rate LDPC frames per row. Shallow paths with faster Doppler can
+favor 500-, 750-, or 900-baud single-carrier 4-QAM when the pilot
+interpolation, delay and symbol-energy bounds also pass.
+[Diffuse SSB validation](validation.md#fast-ssb-higher-throughput-under-spread).
 
 With **Acoustic worst**, the 16,384-point transform gives 2.93 Hz tone
 spacing. Independently masked 4-QAM observations spread coded evidence
@@ -684,7 +689,9 @@ cross-cycle code. Coding-cycle duration and the scheduled post-interruption
 marker opportunities determine the number of repair rows. The stationary
 Tested OFDM choice has 30 DATA rows and two repair rows with 64,800-bit
 LDPC frames at depth two. The shallow-spread single-observation OFDM
-choice also sends repair rows. Slow tracked 4-QAM rows that span at
+choice also sends repair rows. At 64-QAM the schedule reserves a third
+row to cover fading in addition to the modeled three-second outage.
+Slow tracked 4-QAM rows that span at
 least 60 seconds cover a three-second interruption inside the inner
 code. The receiver uses the timed
 positions of missing rows to reconstruct them after tracking returns.

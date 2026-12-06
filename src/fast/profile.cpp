@@ -205,12 +205,19 @@ bool supports_ofdm_interleaving(const Profile& p) noexcept {
 }
 bool supports_ofdm_long_delay(const Profile& p) noexcept {
     const bool full_band=p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.;
-    if(p.modulation!=ModulationFamily::qam||p.constellation!=4||!p.acoustic_ofdm||
-       p.sample_rate!=48000||p.ofdm_pilot_stride!=2)return false;
-    if(acoustic_ofdm::short_ssb_long_delay(p))
-        return p.ofdm_receiver_memory_samples==1024&&p.ofdm_low_hz==300.&&p.ofdm_high_hz==2700.&&
-            p.code_rate==CodeRate::half&&p.ldpc_frame_bits==16200&&p.interleave_depth==1;
-    if(!p.ofdm_interleaved||p.ofdm_receiver_memory_samples!=4096)return false;
+    if(p.modulation!=ModulationFamily::qam||!p.acoustic_ofdm||
+       p.sample_rate!=48000)return false;
+    if(acoustic_ofdm::short_ssb_long_delay(p)) {
+        const bool wider_data=p.ofdm_pilot_stride==4&&!p.ofdm_interleaved;
+        const bool qpsk=p.constellation==4&&p.interleave_depth==1&&p.code_rate==CodeRate::half&&
+            (p.ofdm_pilot_stride==2||wider_data);
+        const bool higher_order=(p.constellation==16||p.constellation==64)&&p.interleave_depth==2&&
+            wider_data&&p.code_rate==CodeRate::half;
+        return (qpsk||higher_order)&&p.ofdm_receiver_memory_samples==1024&&p.ofdm_low_hz==300.&&
+            p.ofdm_high_hz==2700.&&p.ldpc_frame_bits==16200;
+    }
+    if(p.constellation!=4||p.ofdm_pilot_stride!=2||!p.ofdm_interleaved||p.ofdm_receiver_memory_samples!=4096)
+        return false;
     if(p.channel==Channel::ssb)
         return p.ofdm_fft_size==16384&&p.ofdm_low_hz==300.&&p.ofdm_high_hz==2700.&&
             p.code_rate==CodeRate::half&&(p.ldpc_frame_bits==16200||p.ldpc_frame_bits==64800);

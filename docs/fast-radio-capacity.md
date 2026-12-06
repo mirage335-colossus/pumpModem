@@ -7,7 +7,7 @@ per-tone equalization for a strong stationary path, local coherent tracking
 for mild spread, dense OFDM for long slow spread, or a noncoherent FSK servo
 when the coherent paths exceed their delay, Doppler or signal bounds. The
 receiver resolves physical geometry before source access and continues on the
-configured timing schedule after a loss of lock. See [SSB qualification](validation.md#fast-ssb-sustained-throughput-and-fixed-passband-tests)
+configured timing schedule after a loss of lock. See [SSB qualification](validation.md#fast-ssb-higher-throughput-under-spread)
 for current simulation and audio checks.
 
 Every nonzero expected or injected delay/Doppler spread is diffuse. The
@@ -21,8 +21,10 @@ depend on the physical radio setup.
 
 The shallow-spread SSB OFDM geometry uses a prefix-free 8,192-point FFT,
 5.859 Hz tone spacing and 1,024 samples of receive equalizer memory. The
-selector checks that the spacing is at least five times the declared
-diffuse Doppler width and keeps the qualified delay and tracking limits.
+four-bin fitting comb leaves 204 DATA tones and retains the original
+held-marker bank. The selector checks that the spacing is at least five
+times the declared diffuse Doppler width, then charges the calculated
+leakage to the incoming symbol-energy budget.
 For faster spread with short differential delay, the tracked 4-QAM
 receiver can use shorter pilot intervals. Its admission separately screens
 opening signal energy, interpolation error and frequency-dependent error

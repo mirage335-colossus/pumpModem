@@ -27,11 +27,11 @@ bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
     // general rate rule. Keep both the absolute and normalized limits.
     if(detail::uses_fast_ssb_qam_tracking(p)) {
         const auto pilot_interval=(p.pilot_spacing_symbols+capacity_pilot_symbols)/p.symbol_rate;
-        const auto delay_symbols=p.symbol_rate==750.?.4125*(1.+100.*.5e-6):.26;
+        const auto delay_limit=p.symbol_rate==500.?.26/p.symbol_rate:.00055*(1.+100.*.5e-6);
         // B is twice the RMS Doppler. Bound the RMS phase across the
         // interpolation interval and the delay of each contributing ray.
-        // The 750-baud holdout passed 0.55 ms and 6.6 Hz with filter ripple.
-        return doppler*std::numbers::pi*pilot_interval<=.9&&delay*p.symbol_rate<=delay_symbols;
+        // The 750- and 900-baud holdouts passed 0.55 ms and 6.6 Hz with filter ripple.
+        return doppler*std::numbers::pi*pilot_interval<=.9&&delay<=delay_limit;
     }
     if(detail::uses_narrow_acoustic_tracking(p)) {
         // The compact acoustic format passed HF Common with 1.2 times the

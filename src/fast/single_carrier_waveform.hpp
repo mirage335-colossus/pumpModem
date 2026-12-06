@@ -60,7 +60,8 @@ inline bool uses_narrow_acoustic_tracking(const Profile& p) noexcept {
 
 inline bool uses_fast_ssb_qam_tracking(const Profile& p) noexcept {
     const bool pilot_geometry=(p.symbol_rate==500.&&p.pilot_spacing_symbols==32)||
-        (p.symbol_rate==750.&&p.pilot_spacing_symbols==16);
+        (p.symbol_rate==750.&&p.pilot_spacing_symbols==16)||
+        (p.symbol_rate==900.&&p.pilot_spacing_symbols==23);
     return p.channel==Channel::ssb&&p.capacity_mode&&p.modulation==ModulationFamily::qam&&
         !p.acoustic_ofdm&&p.sample_rate==48000&&p.carrier_hz==1500.&&p.rolloff==.10&&
         p.constellation==4&&p.code_rate==CodeRate::half&&p.ldpc_frame_bits==16200&&

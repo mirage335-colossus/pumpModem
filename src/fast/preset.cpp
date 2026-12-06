@@ -53,6 +53,13 @@ constexpr unsigned tested_wire_ofdm_order=4096;
 constexpr unsigned wire_qam_order_with_carrier_loss=1024;
 constexpr unsigned ssb_qam_order_with_carrier_loss=1024;
 constexpr double acoustic_spread_reserve=1.2;
+struct SsbOfdmChoice {
+    unsigned observations;
+    unsigned pilot_stride=2;
+    unsigned constellation=4;
+};
+constexpr std::array ssb_short_ofdm_choices{
+    SsbOfdmChoice{1,4,64},SsbOfdmChoice{1,4,16},SsbOfdmChoice{1,4},SsbOfdmChoice{1},SsbOfdmChoice{2}};
 bool acoustic_channel(Channel c) {return c==Channel::acoustic||c==Channel::acoustic_short;}
 double maximum_expected_snr(Channel c) {
     switch(c) {
@@ -150,7 +157,10 @@ Profile burst_protected_profile(Profile p) {
     if((wire||slow_tracked_ssb)&&seconds>=inner_protection_seconds)return p;
     // A burst that lands between area boundaries can damage each partly
     // overlapping area, including the last one during tracking recovery.
-    const auto parity=static_cast<unsigned>(std::ceil(outage_seconds/seconds))+1;
+    // Reserve one more row for ordinary fade errors on the qualified
+    // 64-QAM diffuse waveform. A long notched holdout lost three rows.
+    const auto fade_reserve=single_observation_ssb&&p.constellation==64?1U:0U;
+    const auto parity=static_cast<unsigned>(std::ceil(outage_seconds/seconds))+1+fade_reserve;
     if(parity>detail::max_burst_parity_cycles)
         throw Error("The Fast coding cycle is too short for the configured interruption reserve");
     // Amortize repair for sustained SSB when the inner rows already arrive
@@ -174,8 +184,36 @@ double marker_esn0_db(const Profile& p,double cn0_db_hz) {
     }
     return cn0_db_hz-10.*std::log10(p.symbol_rate);
 }
+double qam_design_esn0_db(const Profile& p,double cn0_db_hz,const ChannelAssumptions& assumptions) {
+    const auto esn0=marker_esn0_db(p,cn0_db_hz);
+    if(!acoustic_ofdm::short_ssb_long_delay(p)||p.ofdm_interleaved)return esn0;
+    // Rectangular-window leakage is bounded by (pi*sigma/spacing)^2/3,
+    // where the diffuse model defines the Doppler width as 2 sigma.
+    // Split unit symbol power into retained energy and interference.
+    const auto spacing=double(p.sample_rate)/p.ofdm_fft_size;
+    const auto offset=std::numbers::pi*.5*assumptions.doppler_hz*assumptions.margin/spacing;
+    const auto leakage=offset*offset/3.;
+    if(leakage>=1.)return -std::numeric_limits<double>::infinity();
+    return 10.*std::log10((1.-leakage)/(std::pow(10.,-esn0/10.)+leakage));
+}
 double qam_marker_esn0_floor(const Profile& p) {
-    if(detail::uses_fast_ssb_qam_tracking(p))return 20.5;
+    if(detail::uses_fast_ssb_qam_tracking(p))return p.symbol_rate==900.?20.:20.5;
+    if(acoustic_ofdm::short_ssb_long_delay(p)&&!p.ofdm_interleaved) {
+        // The Rayleigh average of the square-QAM AWGN symbol-error union
+        // bound is 2*(1-1/sqrt(M))*(1-sqrt(Es/(Es+2*(M-1)*N0/3))).
+        const auto side=static_cast<unsigned>(std::sqrt(p.constellation));
+        const auto correct=1.-.1/(2.*(1.-1./side));
+        const auto minimum=2.*(p.constellation-1)*correct*correct/(3.*(1.-correct*correct));
+        if(p.constellation==4)return 10.*std::log10(minimum);
+        // The nonconstant-amplitude pilot fit divides by each addressed
+        // constellation point. Budget its noise separately from the DATA
+        // observation using the mean reciprocal unit-energy pilot power.
+        auto pilot_noise=0.;
+        for(unsigned i=1;i<side;i+=2)
+            for(unsigned q=1;q<side;q+=2)pilot_noise+=1./(i*i+q*q);
+        pilot_noise*=8.*(p.constellation-1)/(3.*p.constellation);
+        return 10.*std::log10(minimum*(1.+pilot_noise));
+    }
     if(p.ofdm_long_delay&&acoustic_ofdm::matches_narrow_long_delay_band(p)) {
         // Two independent held tiles authorize the long-delay opening.
         // At 2.8 dB, ideal QPSK has about 8.4% sign errors. Each held
@@ -258,7 +296,7 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz,const ChannelAssum
         throw Error("Fast waveform information rate reaches or exceeds its optimistic Gaussian AWGN capacity bound");
 
     const auto marker_floor=qam_marker_esn0_floor(p);
-    auto marker_esn0=marker_esn0_db(p,cn0_db_hz);
+    auto marker_esn0=qam_design_esn0_db(p,cn0_db_hz,assumptions);
     if(narrow_tracking||fast_ssb_tracking) {
         // For a unit-power diffuse channel with RMS angular Doppler w,
         // the RMS increment over dt is bounded by w*dt. Linear interpolation
@@ -388,33 +426,26 @@ Profile fast_ssb_tracked_profile(double baud) {
     auto p=profile(Channel::ssb);
     p.extended_training=true;
     p.symbol_rate=baud;
-    p.pilot_spacing_symbols=baud==500.?32:16;
+    p.pilot_spacing_symbols=baud==900.?23:baud==750.?16:32;
     return p;
 }
 
 std::optional<Profile> ssb_long_delay_profile(double expected,const ChannelAssumptions& assumptions,
-                                              unsigned observations=long_delay_data_observations) {
+                                              SsbOfdmChoice choice={long_delay_data_observations}) {
     auto p=profile(Channel::ssb);
     p.acoustic_ofdm=true;
     p.extended_training=true;
     p.ofdm_long_delay=true;
-    p.ofdm_interleaved=observations>1;
-    p.ofdm_fft_size=observations<long_delay_data_observations?8192:16384;
-    p.ofdm_receiver_memory_samples=observations<long_delay_data_observations?1024:4096;
-    p.ofdm_pilot_stride=2;
+    p.ofdm_interleaved=choice.observations>1;
+    p.ofdm_fft_size=choice.observations<long_delay_data_observations?8192:16384;
+    p.ofdm_receiver_memory_samples=choice.observations<long_delay_data_observations?1024:4096;
+    p.ofdm_pilot_stride=choice.pilot_stride;
+    p.constellation=choice.constellation;
+    p.interleave_depth=choice.constellation>4?2:1;
     const auto band=expected_snr_reference_band(p.channel);
     p.ofdm_low_hz=band.lower_hz;
     p.ofdm_high_hz=band.upper_hz;
     p.amplitude=.4;
-    if(observations==1) {
-        // For a rectangular FFT, the small-offset mean leakage is
-        // (pi^2/3)*(sigma/spacing)^2. Keep it below 1% of symbol power
-        // for a single observation. The diffuse model declares 2 sigma.
-        const auto spacing=double(p.sample_rate)/p.ofdm_fft_size;
-        const auto rms_offset=0.5*assumptions.doppler_hz*assumptions.margin;
-        const auto relative_offset=std::numbers::pi*rms_offset/spacing;
-        if(relative_offset*relative_offset/3.>0.01)return {};
-    }
     try {
         validate_receiver_assumptions(p,assumptions);
         validate_fast_expected_snr(p,expected,assumptions);
@@ -1241,7 +1272,7 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
         result.profile=burst_protected_profile(std::move(result.profile));
         const bool spread=assumptions.delay_ms>0.||assumptions.doppler_hz>0.;
         if(spread) {
-            for(const auto baud:{750.,500.}) {
+            for(const auto baud:{900.,750.,500.}) {
                 auto tracked=burst_protected_profile(fast_ssb_tracked_profile(baud));
                 try {
                     validate_receiver_assumptions(tracked,assumptions);
@@ -1256,8 +1287,8 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
             }
         }
         if(policy==OfdmPolicy::automatic&&spread) {
-            for(const auto observations:{1U,2U}) {
-                if(auto ofdm=ssb_long_delay_profile(expected,assumptions,observations)) {
+            for(const auto choice:ssb_short_ofdm_choices) {
+                if(auto ofdm=ssb_long_delay_profile(expected,assumptions,choice)) {
                     auto protected_profile=burst_protected_profile(std::move(*ofdm));
                     if(delivered_source_rate(protected_profile)>delivered_source_rate(result.profile)) {
                         result.profile=std::move(protected_profile);
@@ -1499,14 +1530,6 @@ double generous_qam_target_db(const Profile& p) {
         // cable control, 3 dB above the estimate lost most 8/9-rate frames,
         // and about 5 dB still lost an inner frame at rate 3/4.
         decoder_floor+=6.;
-    }
-    if(acoustic_ofdm::short_ssb_long_delay(p)&&!p.ofdm_interleaved) {
-        // For coherent 4-QAM with a unit-mean Rayleigh power gain, the
-        // two-axis union bound on symbol error is 1-sqrt(Es/(Es+2N0)).
-        // Reserve 90% correct mean decisions before the half-rate code.
-        constexpr double correct=.90;
-        const auto fading_floor=10.*std::log10(2.*correct*correct/(1.-correct*correct));
-        decoder_floor=std::max(decoder_floor,fading_floor);
     }
     return std::max(tracking_floor,decoder_floor);
 }
@@ -1768,7 +1791,7 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             if(uses_short_fsk_timing_budget(p))
                 validate_short_fsk_tone_contrast(p,margins,surviving_fraction(budget),reference);
             if(p.modulation==ModulationFamily::qam &&
-               marker_esn0_db(p,admission_snr+10.*std::log10(reference))<
+               qam_design_esn0_db(p,admission_snr+10.*std::log10(reference),assumptions)<
                    generous_qam_target_db(p,cabled_ofdm?surviving_fraction(budget):1.))
                 throw Error("Fast design SNR falls below the QAM tracking or finite-code estimate");
             const auto rate=source_information_rate(p);
@@ -1848,15 +1871,15 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         search_qam(wide);
     }
     if(ssb_spread&&allow_multicarrier&&(!base.acoustic_ofdm||acoustic_ofdm::short_ssb_long_delay(base))) {
-        for(const auto observations:{1U,2U}) {
-            if(auto ofdm=ssb_long_delay_profile(tested.expected_snr_db,assumptions,observations)) {
+        for(const auto choice:ssb_short_ofdm_choices) {
+            if(auto ofdm=ssb_long_delay_profile(tested.expected_snr_db,assumptions,choice)) {
                 apply_reference_framing(*ofdm);
-                search_qam(*ofdm);
+                consider(*ofdm);
             }
         }
     }
     if(ssb_spread) {
-        for(const auto baud:{750.,500.}) {
+        for(const auto baud:{900.,750.,500.}) {
             auto tracked=fast_ssb_tracked_profile(baud);
             apply_reference_framing(tracked);
             search_qam(tracked);

@@ -355,8 +355,8 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   set_tests_properties(fast_ssb_narrow_ofdm_acquisition PROPERTIES LABELS fast TIMEOUT 60)
   add_test(NAME fast_ssb_narrow_ofdm_clock_drift COMMAND fast_channel_probe
     --channel ssb --ssb-expected generous:20 --spread ft8-disturbed --ssb-many-ray
-    --ssb-filter tight --margin 1.12 --seed 60631 --source-bytes 20000
-    --tx-gap-at 354.2 --tx-gap-seconds 3 --max-audio-seconds 1000 --max-wall-seconds 280)
+    --ssb-filter tight --margin 1.12 --seed 60631 --source-bytes 65536
+    --tx-gap-at 425.3 --tx-gap-seconds 3 --max-audio-seconds 1100 --max-wall-seconds 280)
   set_tests_properties(fast_ssb_narrow_ofdm_clock_drift PROPERTIES LABELS fast TIMEOUT 300)
   add_executable(acoustic_known_symbols EXCLUDE_FROM_ALL tools/acoustic_known_symbols.cpp)
   target_link_libraries(acoustic_known_symbols PRIVATE datapump_fast datapump)

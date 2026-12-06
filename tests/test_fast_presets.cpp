@@ -282,6 +282,13 @@ void check_ssb_expected_geometry() {
     const auto shallow_reference=resolve_snr_preset(channel,expected,shallow);
     require(uses_compact_cabled_qam(resolve_generous_snr_preset(shallow_reference,0.,5,shallow).profile),
         "SSB compact QAM lost its qualified low-SNR shallow-spread opening");
+    for(const auto db:{30.,40.,50.}) {
+        const auto high=resolve_generous_snr_preset(shallow_reference,db,0,shallow).profile;
+        require(high.acoustic_ofdm&&high.ofdm_pilot_stride==4&&high.constellation==(db==30.?16U:64U)&&
+            high.interleave_depth==2&&high.burst_parity_cycles==(db==30.?2U:3U)&&
+            high.code_rate==CodeRate::half,
+            "HF Best SSB lost its qualified QAM order or interruption reserve");
+    }
     shallow.delay_ms=1.;
     shallow.doppler_hz=.5;
     const auto typical_reference=resolve_snr_preset(channel,expected,shallow);
@@ -294,12 +301,11 @@ void check_ssb_expected_geometry() {
         mild.doppler_hz=spread.doppler_hz;
         const auto tested=resolve_snr_preset(channel,expected,mild);
         const auto generous=resolve_generous_snr_preset(tested,20.,0,mild);
-        const auto single_observation=spread.doppler_hz<1.;
         require(generous.profile.acoustic_ofdm&&generous.profile.ofdm_fft_size==8192&&
-            generous.profile.ofdm_interleaved!=single_observation&&
-            generous.profile.burst_parity_cycles==(single_observation?2U:0U)&&
+            generous.profile.ofdm_pilot_stride==4&&
+            !generous.profile.ofdm_interleaved&&generous.profile.burst_parity_cycles==2&&
             generous.generous&&generous.generous->lost_carriers==21&&
-            estimate_transmission(generous.profile,true,100000).source_bps>180.,
+            estimate_transmission(generous.profile,true,100000).source_bps>600.,
             "SSB mild-spread Generous lost its faster OFDM and carrier-loss reserve");
     }
     const auto typical_single=resolve_snr_preset(channel,expected,shallow,OfdmPolicy::disabled);
@@ -312,8 +318,8 @@ void check_ssb_expected_geometry() {
     eme.doppler_hz=6.;
     const auto eme_reference=resolve_snr_preset(channel,expected,eme);
     const auto eme_g20=resolve_generous_snr_preset(eme_reference,20.,0,eme).profile;
-    require(!eme_g20.acoustic_ofdm&&eme_g20.constellation==4&&eme_g20.symbol_rate==750.&&
-        eme_g20.burst_parity_cycles==2&&
+    require(!eme_g20.acoustic_ofdm&&eme_g20.constellation==4&&eme_g20.symbol_rate==900.&&
+        eme_g20.pilot_spacing_symbols==23&&eme_g20.burst_data_cycles==12&&eme_g20.burst_parity_cycles==2&&
         profile_id(apply_symbol_rate_option(eme_g20,"auto"))==profile_id(eme_g20),
         "SSB focused EME did not retain its qualified tracked waveform and repair reserve");
     eme.margin=1.2;

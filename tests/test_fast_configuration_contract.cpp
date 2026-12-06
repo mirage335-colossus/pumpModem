@@ -508,7 +508,7 @@ void auto_spread_preset_uses_supported_waveforms() {
             } else {
                 require(selected.modulation==ModulationFamily::qam&&selected.acoustic_ofdm&&
                     selected.ofdm_fft_size==8192&&selected.ofdm_long_delay&&
-                    selected.constellation==4&&selected.extended_training,
+                    selected.ofdm_pilot_stride==4&&selected.constellation==64&&selected.extended_training,
                     "SSB Auto lost the mild-spread prefix-free QAM waveform");
                 const auto single=resolve_snr_preset(item.channel,expected_snr,assumptions,OfdmPolicy::disabled).profile;
                 require(single.modulation==ModulationFamily::qam&&!single.acoustic_ofdm&&single.extended_training,

@@ -950,3 +950,38 @@ timing pieces and use other legal symbols in the twelve verifiers. Both
 direct and diffuse controls failed verification, while the former missed
 marker authenticated at its first public ordinal. The later multi-minute
 cohort is recorded in [current SSB validation](../../docs/validation.md#faster-common-qpsk-at-20-db).
+
+## Narrow OFDM pilot spacing and fixed filter conditioning
+
+If `σ` is the RMS Doppler and `Δf` the carrier spacing, the mean
+rectangular-window leakage is bounded by `e = (π σ/Δf)²/3`. For a
+single offset, `sinc²(u)` equals `E[cos(2πu(X−Y))]` for independent
+uniform `X,Y` on `[0,1]`. Applying `1−cos(x) ≤ x²/2` and then averaging
+over the Doppler distribution gives the bound. The input mean symbol
+SNR `g` yields the screening ratio `(1−e)/(1/g+e)`. This ratio uses an
+additive interference model. Fixed filter truncation and imperfect
+pilot estimates require separate qualification. [Li and Cimini](https://doi.org/10.1109/26.911445) ·
+[Doubly selective QAM OFDM analysis](https://arxiv.org/abs/2401.15376).
+
+Four-bin pilot spacing leaves an unaliased response of ±1,024 samples
+in the 8,192-sample transform. In the modeled 21-carrier causal notch
+at a `0.65` relative band position, the omitted filter tail after that
+aperture has in-band aggregate power 33.37 dB below the full response.
+The worst retained tone with `|H| > 0.1` can have a tail-to-response power
+ratio as high as −9.10 dB. A two-bin pilot comb extends the aperture
+to ±2,048 samples, giving −47.08 dB aggregate and −21.64 dB worst tone
+for the same ideal filter. The narrowband sum uses bins 52–460 at 48 kHz.
+These figures isolate a fixed Blackman-windowed test notch and omit
+random path motion and noise. They show why a mean SNR alone can hide
+errors at the shoulders of a narrow null. The calculation is reproducible
+with a C++20 compiler. [Notch tail calculation](../../_appraisal/algorithms-fastModem/fast_ssb_ofdm_notch_tail.cpp).
+
+For addressed variable-amplitude pilots, a division by a unit-energy
+symbol `s` multiplies noise variance by `1/|s|²`. Uniform square 4-, 16-,
+64- and 256-QAM have mean reciprocal powers approximately 1.00, 1.89,
+2.69 and 3.44. The admission calculation for higher orders budgets this
+pilot noise alongside the DATA observation. The native decoder also needs
+an empirical code-rate limit. The long 64-QAM tests at rates 2/3 and 3/4
+failed despite the optimistic averaged information budget. The waveform
+and finite code must tolerate the distribution of errors over individual
+rows and fades. [Updated validation](../../docs/validation.md#fast-ssb-higher-throughput-under-spread).

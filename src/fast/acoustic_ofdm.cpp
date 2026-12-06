@@ -107,10 +107,10 @@ struct Geometry {
         for(auto k=first;k<=last;++k) {
             active.push_back(k);
             if(p.ofdm_long_delay) {
-                // Track on the even-bin comb. Its unaliased delay aperture
-                // is half a block. Alternate the remaining tones between
-                // independent lock verification and payload.
-                if(k%2==0)track.push_back(k);
+                // The pilot comb has an unaliased delay span of N/stride.
+                // Keep the independent held tones in the same positions
+                // when more of the lattice becomes available for payload.
+                if(k%p.ofdm_pilot_stride==0)track.push_back(k);
                 else (k%4==1?verify:data).push_back(k);
             } else if(staggered_stationary_comb(p)) {
                 const auto pair=(k-first)/(2*stride);
@@ -522,10 +522,15 @@ struct Receiver::Impl {
     std::size_t opening_confirmation_tiles() const {return short_ssb_long_delay(p)?2:1;}
     std::size_t opening_window() const {return (2+opening_confirmation_tiles())*g.n+32;}
     std::size_t overlap_lookahead() const {return g.radius+(p.ofdm_long_delay?g.memory/2:0);}
+    bool tracks_ssb_origin() const {
+        return short_ssb_long_delay(p)&&p.constellation>4&&p.ofdm_pilot_stride==4&&!nonce_pending;
+    }
     std::vector<std::size_t> signature,terminal_candidates,terminal_signature,alignment_signature;
     std::vector<std::size_t> marker_tones,noise_tones;
     bool eof=false,pending=false,locked=false,nonce_pending=true,refresh=false,cycle_has_evidence=false;
     bool preceding_timing_evidence=false;
+    std::optional<std::pair<std::uint64_t,double>> pending_origin_shift;
+    double alias_support=0.;
     double nonce_timing_evidence=0.;
     double candidate=0,next_window=0,period=1,raw_noise=0,quiet_band_energy=0;
     bool matched_transmit_pulse=false;
@@ -808,15 +813,16 @@ struct Receiver::Impl {
         fit.response.resize(g.n);
         if(p.ofdm_long_delay) {
             // The FFT window is anchored near the strongest opening path.
-            // Recover the signed delay interval of the two-bin comb and
+            // Recover the signed delay interval of the pilot comb and
             // remove its periodic copy before interpolating.
             for(std::size_t i=0;i<g.track.size();++i) {
                 const auto bin=g.track[i];
-                fit.response[bin]=2.*pilots[i];
+                fit.response[bin]=double(p.ofdm_pilot_stride)*pilots[i];
                 fit.response[g.n-bin]=std::conj(fit.response[bin]);
             }
+            const auto aperture=g.n/(2*p.ofdm_pilot_stride);
             transform::fft(fit.response,true,fft_plan);
-            std::fill(fit.response.begin()+g.n/4,fit.response.begin()+3*g.n/4,C{});
+            std::fill(fit.response.begin()+aperture,fit.response.end()-aperture,C{});
             transform::fft(fit.response,false,fft_plan);
             return fit;
         }
@@ -850,16 +856,29 @@ struct Receiver::Impl {
         // the 2.4 ms (115.2 samples) admitted path extent. Leave this range
         // to the phase servo. At the combined 300 ppm opening and 120 ppm
         // clock bounds, the 200-tile loop settles within about 820 samples
-        // of the window center, inside the signed 2048-sample aperture.
+        // of the window center, inside even the narrower ±1024-sample aperture.
         constexpr double center_gain=.005;
         const auto center_step_limit=.00045*g.n;
         const auto excess_delay=std::max(0.,std::abs(fit.delay_center)-g.memory/8.);
         const auto center_step=short_ssb_long_delay(p)?
             std::copysign(std::min(center_gain*excess_delay,center_step_limit),fit.delay_center):0.;
-        const auto correction=.8*fit.delay+center_step;
+        // An audio input can change sample position abruptly at a stable
+        // clock rate. Require two consecutive held-marker confirmations
+        // outside twice the admitted path extent, with fitted positions
+        // agreeing within one path extent. Higher-order symbols need the
+        // corrected aperture for reliable amplitude decisions.
+        double origin_shift=0.;
+        if(tracks_ssb_origin()&&std::abs(fit.delay_center)>g.memory/4.) {
+            if(pending_origin_shift&&pending_origin_shift->first+1==block&&
+               std::abs(fit.delay_center-pending_origin_shift->second)<=g.memory/8.) {
+                origin_shift=fit.delay_center;
+                pending_origin_shift.reset();
+            } else pending_origin_shift=std::pair{block,fit.delay_center};
+        } else pending_origin_shift.reset();
+        const auto correction=origin_shift!=0.?origin_shift:.8*fit.delay+center_step;
         next_window+=correction;
-        period=std::clamp(period+.03*fit.delay/g.n,.999,1.001);
-        state.clock_error_ppm=(period-1+center_step/g.n)*1e6;
+        if(origin_shift==0.)period=std::clamp(period+.03*fit.delay/g.n,.999,1.001);
+        state.clock_error_ppm=(period-1+(origin_shift==0.?center_step/g.n:0.))*1e6;
         if(track_channel) {
             moving_reference=fit.clock_response.empty()?fit.response:fit.clock_response;
             for(auto k:g.track)moving_reference[k]*=std::polar(1.,2*pi*k*correction/g.n);
@@ -1292,7 +1311,9 @@ struct Receiver::Impl {
         const auto noise=moving_bin_noise(observed,fit,domain,ordinal);
         auto taps=fit.response;
         transform::fft(taps,true,fft_plan);
-        const auto tap_noise=8.*g.track.size()*noise/(g.n*g.n);
+        const auto stride=p.ofdm_pilot_stride;
+        const auto aperture=g.n/(2*stride);
+        const auto tap_noise=2.*stride*stride*g.track.size()*noise/(g.n*g.n);
         const auto tap=[&](std::size_t index,std::size_t lag) {
             // An FFT window sees only N−|lag| samples of this block on
             // a delayed path. Correct that pilot bias after noise shrinkage.
@@ -1301,14 +1322,14 @@ struct Receiver::Impl {
             return taps[index]*(weight/(1.-double(lag)/g.n));
         };
         equalizer.assign(equalizer_size,{});
-        for(std::size_t lag=0;lag<g.n/4;++lag)equalizer[lag]=tap(lag,lag);
-        for(std::size_t lag=1;lag<=g.n/4;++lag)
+        for(std::size_t lag=0;lag<aperture;++lag)equalizer[lag]=tap(lag,lag);
+        for(std::size_t lag=1;lag<=aperture;++lag)
             equalizer[equalizer_size-lag]=tap(g.n-lag,lag);
         if(short_ssb_long_delay(p)) {
             // Use the noise-shrunk taps before inverting the response.
             // The signed interval excludes the comb's shared endpoint.
             double energy=std::norm(equalizer[0]),moment=0.;
-            for(std::size_t lag=1;lag<g.n/4;++lag) {
+            for(std::size_t lag=1;lag<aperture;++lag) {
                 const auto later=std::norm(equalizer[lag]);
                 const auto earlier=std::norm(equalizer[equalizer_size-lag]);
                 energy+=later+earlier;
@@ -1904,8 +1925,52 @@ struct Receiver::Impl {
         state.acquired=true;
         completion.arm(observed_tick(next_window));
     }
+    bool align_ssb_comb_origin(double first,WaveformDomain domain,std::vector<C>& observed,BlockFit& fit) {
+        // A shift by N/4 aliases on the fitting comb. It rotates the held
+        // tones (1 mod 4) by a quarter turn. Screen those independently
+        // addressed tones before fitting a displaced current aperture.
+        for(const auto direction:{1,-1}) {
+            const auto displacement=fit.delay_center+direction*double(g.n)/p.ofdm_pilot_stride;
+            if(std::abs(displacement)>g.radius)continue;
+            const auto start=first+displacement*period;
+            if(start-g.radius*period<this->first+16)continue;
+            const auto alias=measure_marker(observed,signature,fit,[&](auto k) {
+                return known(domain,block,k)*C{0.,-double(direction)};
+            });
+            // The rotated evidence only proposes a fit. A window crossing
+            // the step can lose signs that the displaced fit restores.
+            if(!alias.confirms(scaled_marker_errors(signature.size(),soft_evidence_errors)))continue;
+            const auto support=start+(g.n+g.radius)*period+18;
+            if(received<support) {
+                alias_support=support;
+                return false;
+            }
+            auto saved_equalizer=equalizer;
+            auto saved_variance=variance;
+            auto revised=spectrum(start,period,false);
+            auto fitted=fit_block(revised,domain,block);
+            equalize_long_delay(start,domain,block,revised,fitted);
+            auto held=strongest(marker_tones,fitted.response);
+            const auto proof=measure_marker(revised,domain,block,held,fitted);
+            if(proof.confirms(scaled_marker_errors(held.size(),continuity_errors))&&
+               proof.residual*alias.signal<.9*alias.residual*proof.signal) {
+                next_window+=displacement*period;
+                moving_reference=fitted.clock_response;
+                pending_origin_shift.reset();
+                signature=std::move(held);
+                observed=std::move(revised);
+                fit=std::move(fitted);
+                return true;
+            }
+            equalizer=std::move(saved_equalizer);
+            variance=std::move(saved_variance);
+            break;
+        }
+        return false;
+    }
     void process_block() {
         if(block==std::numeric_limits<std::uint64_t>::max())throw Error("Acoustic OFDM block counter exhausted");
+        alias_support=0.;
         const auto first=next_window+(track_channel?.5*g.memory*period:0.);
         auto y=spectrum(first,period,!track_channel);
         const auto domain=refresh?WaveformDomain::frame:WaveformDomain::timing;
@@ -1918,7 +1983,9 @@ struct Receiver::Impl {
         }
         const auto marker=measure_marker(y,domain,block,signature,fit);
         bool present=gain_is_present(fit)&&marker.confirms(scaled_marker_errors(signature.size(),continuity_errors));
-        bool alignment_step=false;
+        bool alignment_step=!present&&tracks_ssb_origin()&&align_ssb_comb_origin(first,domain,y,fit);
+        if(alias_support>received)return;
+        if(alignment_step)present=true;
         // At most one quarter wrong among the smallest bank of 128 random
         // signs has Hoeffding bound exp(-16). Short stationary tiles contribute
         // that weaker coding evidence once their nonce fixes the schedule.
@@ -2316,7 +2383,7 @@ struct Receiver::Impl {
             if(state.physical_complete)break;
             if(locked) {
                 const auto extra=!refresh&&(!nonce_pending||stationary_wire_alignment())?repaired_data_lookahead():0;
-                if(received<next_window+(g.n+overlap_lookahead()+extra)*period+18)break;
+                if(received<next_window+(g.n+overlap_lookahead()+extra)*period+18||received<alias_support)break;
                 process_block();
             } else if(pending) {
                 const auto center_allowance=p.ofdm_long_delay?g.n/8:0;
@@ -2328,7 +2395,8 @@ struct Receiver::Impl {
             }
         }
         const auto extra=repaired_data_lookahead();
-        const auto history=grid_lock?std::max(g.radius+extra,g.n):g.radius+extra;
+        const auto history=std::max(grid_lock?std::max(g.radius+extra,g.n):g.radius+extra,
+            tracks_ssb_origin()?2*g.radius:0);
         const auto keep=locked?std::max(0.,next_window-history*1.001-32):pending?std::max(0.,candidate-g.radius-32):
             std::max(0.,static_cast<double>(next_search-opening_window())-g.memory);
         discard_audio(static_cast<std::uint64_t>(std::min<double>(received,keep)));

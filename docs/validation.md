@@ -499,6 +499,119 @@ repair rows in those slow geometries. Faster tracked geometries retain
 cross-cycle repair derived from the full three-second outage and the
 local marker cadence. Both peers derive the schedule from the profile.
 
+## Fast SSB higher throughput under spread
+
+The four-bin fitting comb increases the 8,192-point waveform from 102
+to 204 DATA tones and keeps the same 102 raw held/noise tones. The
+receiver uses a narrower signed channel-fit aperture of ±1,024 samples.
+The current-tile clock servo and independent held checks still gate
+updates. The selector charges a bound on within-tile Doppler leakage
+against the usable symbol energy and retains the independent marker
+and carrier-loss budgets. Higher-order pilot fitting includes a separate
+noise allowance for the inverse power of variable-amplitude pilots.
+[Leakage and notch calculation](../_ref/algorithms-fastModem/fast-ssb-gaussian-observability.md#narrow-ofdm-pilot-spacing-and-fixed-filter-conditioning).
+
+| Spread | Generous reference | Selected waveform | Estimated sustained source rate |
+| --- | ---: | --- | ---: |
+| HF Best, HF Typical and HF Common | 20 dB | Single-observation 4-QAM OFDM | 699 bit/s |
+| HF Best | 30 dB | Single-observation 16-QAM OFDM | 1,545 bit/s |
+| HF Best | 40 and 50 dB | Single-observation 64-QAM OFDM | 2,242 bit/s |
+| EME Focused | 20 dB | 900-baud single-carrier 4-QAM | 284 bit/s |
+
+The Generous 20 dB 64–96 KiB native holdouts recovered exact
+authenticated bytes at 644–658 bit/s including acquisition. They used
+eight diffuse Gaussian rays, 15% excess spread, fixed tight or ripple
+filters, approximately ±99 ppm clock differences, and late three-second
+mutes or additive interference. The causal-notch controls removed 21
+tones. The 96 KiB HF Common mute needed one outer repair row. All held
+trials detected the terminal. A separate analog-cable HF Best transfer
+recovered 2,200 authenticated bytes with the full three-second mute in
+96.0 sampled seconds, with zero failed LDPC frames.
+
+With higher Expected SNR, brief traces overestimated the performance
+of the denser candidates. In long, independently faded true-notch
+tests, 64-QAM at 30 dB failed 26 constituent LDPC frames and 256-QAM
+at 40 and 50 dB failed 180 and 77. At 50 dB, 64-QAM at rates 2/3 and
+3/4 failed after physical terminal detection. The rate-2/3 16-QAM
+candidate at 30 dB and the rate-3/4 16-QAM candidate at 40 and 50 dB
+also had unrecoverable long holdouts. The automatic diffuse choices
+use half-rate coding and interleave two LDPC frames per higher-order
+row.
+
+With two repair rows, the 192 KiB 50 dB holdout lost three rows despite
+finding the terminal. An additional repair row amortized across 32 DATA
+rows recovered all three in the matched final replay. It delivered the
+exact authenticated file at 2,076 bit/s over 757.50 seconds. The final
+40 dB 160 KiB replay also repaired three rows and delivered 2,069 bit/s
+over 633.60 seconds. The 30 dB 96 KiB replay delivered 1,342 bit/s over
+585.81 seconds with zero failed LDPC frames. These files each include a
+full three-second additive interruption after seven minutes, a continuous
+21-tone notch, fixed filter shoulders and 15% extra diffuse spread.
+An independent 512 KiB 50 dB transfer used the opposite clock sign,
+filter ripple, and the same notch width at another frequency position.
+It repaired two rows and delivered 2,174 bit/s over 1,929.22 seconds,
+including the interference burst at 915.3 seconds.
+
+On the ALC257 analog cable, earlier 64-QAM trials failed with and
+without a three-second mute. A retained trace showed the fitted channel
+position shift by about 660 samples in one tile, 19 seconds after
+the muted span. The later tiles kept enough held signs to maintain the
+calendar while their amplitude error increased. The receiver now moves
+the next FFT window when two consecutive independently verified tiles
+agree on a large displacement. It preserves the oscillator rate and
+symbol ordinal. Both failing captures replayed to the exact authenticated
+16 KiB file and a verified terminal. The interrupted capture used one
+repair row and the uninterrupted capture had zero failed LDPC frames.
+
+Another cable recording kept arriving at ordinary input power while
+the fitted position wrapped around the four-bin comb. The 2,048-sample
+comb alias rotates the held tones by a quarter turn. The receiver first
+screens the two rotated marker hypotheses. It fits at most one displaced
+current aperture and uses that offset only when the ordinary held-marker
+check passes with lower normalized residual. The measured candidate
+shift was +1,437 samples. The displaced fit reduced normalized residual
+power from 0.497 to 0.012. The replay recovered the exact 16 KiB file
+with one repaired row. The fresh interrupted cable run also recovered
+16 KiB in 121.55 seconds with one repair row. These tests exercise the
+analog audio route with injected HF effects.
+The final build recovered both signs of 660- and 1,548-sample steps
+in the native regression, and replayed all four retained cable captures
+to exact authenticated data and verified terminals. The captures retain
+the actual device behavior for comparison with the deterministic steps.
+[Timing regression](../tests/test_fast_ofdm_presence.cpp).
+
+EME Focused uses the existing local QAM tracker with 23 DATA symbols
+between 16-symbol pilots. The span is 43.33 ms at 900 baud. At 6.6 Hz
+diffuse width the pilot-to-pilot RMS phase is 0.8985 rad, and 0.55 ms
+delay occupies 0.495 symbols. Two 20,500-byte holdouts, one through
+excess spread and filter ripple and one at approximately +99 ppm,
+recovered exact authenticated data after late three-second interference
+or mute. Their finite goodput was approximately 240 bit/s with zero
+failed LDPC frames.
+
+The final 900-baud receiver also recovered 20,500 bytes at −95.54 ppm
+with tight shoulders and a late three-second mute. The excess-spread
+test used a separately declared near-stationary sample clock. Combining
+the 1.1 search margin with the default 100 ppm declaration asks for
+110 ppm, outside the tracked single-carrier clock envelope, and selects
+FSK. That combination is outside the 900-baud evidence.
+
+A shared-schedule 4-FSK bank with eight equal-power groups has a
+500 bit/s raw ceiling at the existing 31.25-baud constellation. The
+established marker cadence and half-rate payload fraction reduce that
+estimate to about 103 bit/s. The earlier independent-lane experiment
+reached about 56 bit/s. At Generous −10 dB, a separate 15.625-baud
+4-QAM Sub9 experiment either failed source verification or missed the
+opening despite passing an ideal coherent-gain screen. These results
+support the current selector's modulation and admission limits.
+
+The final native matrix has 121 exact authenticated transfers and 48
+selector rejections before PCM. All 48 changed configurations passed a
+three-byte, eight-ray, fixed nominal filter check. The final timing change
+affected 21 of those configurations, which all passed again on probe
+`17e436a0`. Its results and the matched prior receipts cover all 169
+spread and Expected combinations. [Acceptance matrix](../local-evidence/ssb-hf-margin-rerun.JTdJ9C/acceptance-17e436a0.tsv).
+
 ## Fast SSB higher SNR and tracked 16-QAM
 
 The IC-7100 SSB menu extends to +40 dB in its original 2.4 kHz reference

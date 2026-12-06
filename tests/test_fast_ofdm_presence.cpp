@@ -1062,7 +1062,7 @@ void valid_continuation_after_missing_marker() {
 enum class BulkRoomCase { boundary_gap, changed_response, spectral_loss_gap };
 enum class BulkOriginProfile {
     tested, tested_interleaved, generous_10, short_tested, bulk_short_tested,
-    short_uninterleaved_tested, narrow_nonce_boundary, wire
+    short_uninterleaved_tested, narrow_nonce_boundary, wire, ssb_high
 };
 enum class BulkOriginSite { held_opening, nonce, frame, terminal, late_data };
 
@@ -1123,6 +1123,12 @@ void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=f
     SimulationSettings effects;
     effects.baseband_ppm=100.;
     effects.seed=1901U+static_cast<unsigned>(std::abs(displacement));
+    const auto ssb=variant==BulkOriginProfile::ssb_high;
+    if(ssb) {
+        effects.delay_ms=.5;
+        effects.doppler_hz=.1;
+        effects.spread_evolution=SpreadEvolution::gaussian;
+    }
     const auto assumptions=channel_assumptions(effects);
     const auto tested=resolve_snr_preset(Channel::acoustic,25.,assumptions);
     const auto generous=variant==BulkOriginProfile::generous_10;
@@ -1132,6 +1138,12 @@ void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=f
     auto p=wire?wire_ofdm_fixture():short_geometry?
         resolve_snr_preset(Channel::acoustic_short,22.,assumptions).profile:
         generous?resolve_generous_snr_preset(tested,10.,20,assumptions).profile:tested.profile;
+    if(ssb) {
+        const auto reference=resolve_snr_preset(Channel::ssb,62.,assumptions);
+        p=resolve_generous_snr_preset(reference,40.,0,assumptions).profile;
+        require(p.constellation==64&&p.ofdm_long_delay&&p.ofdm_pilot_stride==4,
+            "SSB origin-step fixture lost its high-order OFDM geometry");
+    }
     if(variant==BulkOriginProfile::bulk_short_tested) {
         p.channel=Channel::acoustic;
         p.short_acoustic_waveform=true;
@@ -1146,19 +1158,20 @@ void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=f
     }
     if(wire)require(p.channel==Channel::wire&&p.acoustic_ofdm&&p.ofdm_fft_size==32768,
         "Cable origin-step fixture lost its stationary OFDM geometry");
-    require(wire||(short_geometry&&p.ofdm_fft_size==8192)||
+    require(wire||ssb||(short_geometry&&p.ofdm_fft_size==8192)||
         (p.channel==Channel::acoustic&&p.ofdm_fft_size==32768&&
          p.interleave_depth==(generous?4:16)&&p.code_rate==CodeRate::half&&
          p.ofdm_interleaved==(generous||variant==BulkOriginProfile::tested_interleaved)),
         "Acoustic origin-step fixture lost its stationary Auto geometry");
     effects.noise_dbm_hz=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db-
-        (wire?62.:short_geometry?22.:25.)-
+        (wire?62.:ssb?36.:short_geometry?22.:25.)-
         10.*std::log10(expected_snr_reference_band(p.channel).bandwidth_hz());
     const auto key=fast_test::key(datapump::Bytes(32,0x37));
     const WaveformSettings sending{key,196031,{},detail::WireNonce{7,49,28,5,61}};
     auto receiving=sending;receiving.nonce.reset();
     std::mt19937 random(1901);
-    datapump::Bytes original(short_geometry||variant==BulkOriginProfile::narrow_nonce_boundary?1024:32768);
+    datapump::Bytes original(short_geometry||variant==BulkOriginProfile::narrow_nonce_boundary?1024:
+        ssb?16384:32768);
     for(auto& byte:original)byte=static_cast<std::uint8_t>(random());
     auto encoder=testing::deterministic_encoder(p,key,byte_source(original),1901);
     Transmitter tx(p,[&](std::span<std::uint8_t> bits){return encoder.next_interval(bits);},{},sending);
@@ -1246,6 +1259,8 @@ void bulk_origin_step(int displacement,BulkOriginSite site,bool wrong_terminal=f
     require(!decoder.result(),"Bulk origin step exposed a provisional source");
     rx.finish();decoder.finish(rx.progress().physical_complete);
     const auto result=decoder.result();
+    if(ssb)std::cout<<"SSB origin step "<<displacement<<" samples, decoded "
+        <<(result?result->bytes().size():0)<<" bytes, failed frames "<<decoder.snapshot().ldpc_failed_frames<<'\n';
     require(result&&result->authenticated()&&std::ranges::equal(result->bytes(),original)&&
         decoder.snapshot().failed_cycles==0,"Bulk origin step failed its exact authenticated source");
 }
@@ -1837,6 +1852,10 @@ int main(int argc,char** argv) {try {
     run("bulk_data_origin_plus1200",[]{bulk_origin_step(1200,BulkOriginSite::late_data);});
     run("bulk_data_origin_minus1200",[]{bulk_origin_step(-1200,BulkOriginSite::late_data);});
     run("bulk_data_origin_even_alias",[]{bulk_origin_step(2048,BulkOriginSite::late_data);});
+    run("ssb_ofdm_data_origin_step",[]{
+        for(const auto displacement:{660,-660,1548,-1548})
+            bulk_origin_step(displacement,BulkOriginSite::late_data,false,BulkOriginProfile::ssb_high);
+    });
     run("bulk_generous_data_origin",[] {
         bulk_origin_step(1200,BulkOriginSite::late_data,false,BulkOriginProfile::generous_10);
     });

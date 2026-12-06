@@ -303,9 +303,9 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         }
     }
     const auto is_data_bin=[&](std::size_t bin) {
-        // Long-delay tracking occupies the even bins, with independent
-        // verification on the odd bins that are 1 modulo 4.
-        if(p.ofdm_long_delay)return bin%4==3;
+        // Long-delay verification stays on bins that are 1 modulo 4
+        // even when the fitting comb leaves more of the lattice for DATA.
+        if(p.ofdm_long_delay)return bin%p.ofdm_pilot_stride!=0&&bin%4!=1;
         return staggered_comb?!stationary_timing[bin]:(bin-first)%stride!=0;
     };
     std::vector<std::size_t> data_bins;
@@ -349,11 +349,11 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     }
     if(p.ofdm_long_delay) {
         const auto training_samples=static_cast<std::size_t>(minimum_preamble_seconds(p))*p.sample_rate;
-        const auto data_tones=shorter_ssb?102U:
+        const auto data_tones=shorter_ssb?(p.ofdm_pilot_stride==4?204U:102U):
             (split_nonce?205U:(acoustic_ofdm::matches_narrow_long_delay_band(p)?448U:747U));
         require(nonce_start==std::max<std::size_t>(p.ofdm_training_blocks,(training_samples+n-1)/n)&&
             data_bins.size()==data_tones&&nonce_bits.size()==detail::extended_waveform_nonce_bits,
-            "Long-delay geometry lost its extended nonce or even-bin tracking lattice");
+            "Long-delay geometry lost its extended nonce or pilot lattice");
     }
     const auto wire_labels=(cycle_bits+width-1)/width;
     const std::size_t long_observations=shorter_ssb?(p.ofdm_interleaved?2:1):4;
@@ -847,6 +847,14 @@ void ofdm_mapping(bool receive) {
         "Both short SSB OFDM schedules used the same profile identity");
     (void)verify_ofdm(single_observation_ssb,coded_interval(single_observation_ssb),first,
         cycle_intervals(single_observation_ssb));
+    auto wider_data_ssb=single_observation_ssb;
+    wider_data_ssb.ofdm_pilot_stride=4;
+    require(profile_id(wider_data_ssb)!=profile_id(single_observation_ssb),
+        "The different SSB OFDM pilot grids used the same profile identity");
+    (void)verify_ofdm(wider_data_ssb,coded_interval(wider_data_ssb),first,cycle_intervals(wider_data_ssb));
+    wider_data_ssb.constellation=64;
+    wider_data_ssb.interleave_depth=2;
+    (void)verify_ofdm(wider_data_ssb,coded_interval(wider_data_ssb),first,cycle_intervals(wider_data_ssb));
 
     const WaveformSettings private_waveform{fast_test::sequence_key(),first_epoch,{},first_nonce};
     auto ssb_stationary=profile(Channel::ssb);
