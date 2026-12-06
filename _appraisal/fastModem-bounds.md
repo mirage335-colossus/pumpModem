@@ -178,7 +178,7 @@ Baked in Generous margin (included in baseline, before any additional -##%bw):
 
 - 3dB + 1dB SNR marigin
 - 50dB and 1dB additional (ie. 51dB) Signal-to-Error-Ratio margin
-- 1% Frequency Response Loss margin
+- 0% Frequency Response Loss margin
 
 
 

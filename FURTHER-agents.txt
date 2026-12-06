@@ -33,7 +33,7 @@ Please carefully ensure this does not otherwise more seriously, unnecessarily, i
 Higher Throughput Audio Cable
 =======================================
 
-Audio cable Channel profile... SNR 40... improving the bitrate throughput by a factor of a few... near the Shannon limit... if possible to do reasonably reliably, could be very useful, as transferring large files (ie. tens of megabytes) will be quite common and important.
+Audio cable Channel profile... SNR 50dB... improving the bitrate throughput by a factor of a few... near the Shannon limit... if possible to do reasonably reliably, could be very useful, as transferring large files (ie. tens of megabytes) will be quite common and important.
 
 
 
