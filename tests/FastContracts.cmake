@@ -296,14 +296,14 @@ add_test(NAME fast_fsk_radio_diffuse_4 COMMAND test_fast_fsk_codec_contract --ch
   --seed=122075 --delay-ms=1 --doppler-hz=.5 --snr-2500-db=21.8227123 --encrypted=keyed)
 add_test(NAME fast_fsk_radio_diffuse_2 COMMAND test_fast_fsk_codec_contract --channel=ssb --mode=1
   --seed=382687 --delay-ms=1 --doppler-hz=.5 --snr-2500-db=21.8227123 --encrypted=keyed --omit-terminal-control)
-add_test(NAME fast_fsk_fm_diffuse_2 COMMAND test_fast_fsk_codec_contract --channel=fm --mode=1
-  --seed=382687 --delay-ms=2 --doppler-hz=1 --snr-2500-db=21.8227123 --encrypted=keyed)
+add_test(NAME fast_fsk_fm_hf_best COMMAND test_fast_fsk_codec_contract --channel=fm --mode=1
+  --seed=382687 --delay-ms=.5 --doppler-hz=.1 --snr-2500-db=21.8227123 --encrypted=keyed)
 add_test(NAME fast_fsk_ssb_hf_moderate COMMAND test_fast_fsk_codec_contract --channel=ssb --mode=1
   --seed=417 --delay-ms=6 --doppler-hz=10 --snr-2500-db=19.8227123 --clock-ppm=100 --phase-deg=.5
   --encrypted=keyed --omit-terminal-control --overlap-terminal-control)
-add_test(NAME fast_fsk_fm_hf_moderate COMMAND test_fast_fsk_codec_contract --channel=fm --mode=1
-  --seed=13104524732062708118 --delay-ms=6 --doppler-hz=10 --snr-2500-db=25.8227123 --clock-ppm=100 --phase-deg=.5
-  --encrypted=keyed --omit-terminal-control --overlap-terminal-control)
+add_test(NAME fast_fsk_fm_hf_best_clocked COMMAND test_fast_fsk_codec_contract --channel=fm --mode=1
+  --seed=13104524732062708118 --delay-ms=.5 --doppler-hz=.1 --snr-2500-db=25.8227123 --clock-ppm=100 --phase-deg=.5
+  --encrypted=keyed --omit-terminal-control)
 add_test(NAME fast_fsk_acoustic_short_hf_moderate COMMAND test_fast_fsk_codec_contract --mode=1
   --seed=417 --delay-ms=6 --doppler-hz=10 --snr-2500-db=30.4509804 --clock-ppm=100 --phase-deg=.5
   --encrypted=keyed --omit-terminal-control --overlap-terminal-control --busy-quiet-control)
@@ -335,8 +335,8 @@ add_test(NAME fast_fsk_acoustic_short_diffuse_faded_binary COMMAND test_fast_fsk
   --sample-rate=48000 --seed=5889667201797297500 --delay-ms=2 --doppler-hz=1 --clock-ppm=450 --phase-deg=.5
   --snr-2500-db=8.4509804 --encrypted=keyed --omit-terminal-control)
 set_tests_properties(fast_fsk_codec_contract fast_fsk_binary_codec_contract
-  fast_fsk_radio_diffuse_4 fast_fsk_radio_diffuse_2 fast_fsk_fm_diffuse_2
-  fast_fsk_ssb_hf_moderate fast_fsk_fm_hf_moderate fast_fsk_acoustic_short_hf_moderate fast_fsk_acoustic_hf_moderate
+  fast_fsk_radio_diffuse_4 fast_fsk_radio_diffuse_2 fast_fsk_fm_hf_best
+  fast_fsk_ssb_hf_moderate fast_fsk_fm_hf_best_clocked fast_fsk_acoustic_short_hf_moderate fast_fsk_acoustic_hf_moderate
   fast_fsk_acoustic_short_hf_worst fast_fsk_acoustic_hf_worst fast_fsk_acoustic_short_aurora_worst
   fast_fsk_acoustic_short_diffuse_4 fast_fsk_acoustic_diffuse_2
   fast_fsk_acoustic_short_diffuse_zero_db_4 fast_fsk_acoustic_short_diffuse_zero_db_2

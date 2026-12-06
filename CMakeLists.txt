@@ -358,6 +358,17 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     --ssb-filter tight --margin 1.12 --seed 60631 --source-bytes 65536
     --tx-gap-at 425.3 --tx-gap-seconds 3 --max-audio-seconds 1100 --max-wall-seconds 280)
   set_tests_properties(fast_ssb_narrow_ofdm_clock_drift PROPERTIES LABELS fast TIMEOUT 300)
+  add_test(NAME fast_fm_direct_radio COMMAND fast_channel_probe
+    --channel fm --fm-expected 62 --spread none --fm-link direct --fm-rf-cn-db 55 --fm-keyup-ms 300
+    --seed 12467 --source-bytes 1200 --max-audio-seconds 120 --max-wall-seconds 30)
+  add_test(NAME fast_fm_voice_repeater COMMAND fast_channel_probe
+    --channel fm --fm-expected 62 --spread hf-best --fm-link repeater --fm-rf-cn-db 55 --fm-keyup-ms 350
+    --seed 12467 --source-bytes 1200 --max-audio-seconds 120 --max-wall-seconds 30)
+  set_tests_properties(fast_fm_direct_radio fast_fm_voice_repeater PROPERTIES LABELS fast TIMEOUT 45)
+  add_test(NAME fast_fm_diffuse_acquisition COMMAND fast_channel_probe
+    --channel fm --fm-expected generous:0 --spread hf-best --seed 1781 --text fox
+    --max-audio-seconds 250 --max-wall-seconds 45)
+  set_tests_properties(fast_fm_diffuse_acquisition PROPERTIES LABELS fast TIMEOUT 60)
   add_executable(acoustic_known_symbols EXCLUDE_FROM_ALL tools/acoustic_known_symbols.cpp)
   target_link_libraries(acoustic_known_symbols PRIVATE datapump_fast datapump)
   add_executable(fast_short_ldpc_compare EXCLUDE_FROM_ALL tools/fast_short_ldpc_compare.cpp)

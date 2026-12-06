@@ -111,7 +111,7 @@ bool standard_ssb_capacity_timing(const Profile& p) noexcept {
 }
 
 bool supports_short_ssb_frame(const Profile& p) noexcept {
-    return (p.channel==Channel::ssb&&(detail::uses_local_qam_tracking(p)||
+    return (radio_audio_channel(p.channel)&&(detail::uses_local_qam_tracking(p)||
             (p.ofdm_long_delay&&supports_ofdm_long_delay(p)))) ||
         (p.modulation==ModulationFamily::qam && p.constellation==4 && p.code_rate==CodeRate::half &&
             p.interleave_depth==1 && standard_ssb_capacity_timing(p));
@@ -207,14 +207,17 @@ bool supports_ofdm_long_delay(const Profile& p) noexcept {
     const bool full_band=p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.;
     if(p.modulation!=ModulationFamily::qam||!p.acoustic_ofdm||
        p.sample_rate!=48000)return false;
-    if(acoustic_ofdm::short_ssb_long_delay(p)) {
+    if(acoustic_ofdm::short_radio_long_delay(p)) {
         const bool wider_data=p.ofdm_pilot_stride==4&&!p.ofdm_interleaved;
         const bool qpsk=p.constellation==4&&p.interleave_depth==1&&p.code_rate==CodeRate::half&&
             (p.ofdm_pilot_stride==2||wider_data);
         const bool higher_order=(p.constellation==16||p.constellation==64)&&p.interleave_depth==2&&
             wider_data&&p.code_rate==CodeRate::half;
-        return (qpsk||higher_order)&&p.ofdm_receiver_memory_samples==1024&&p.ofdm_low_hz==300.&&
-            p.ofdm_high_hz==2700.&&p.ldpc_frame_bits==16200;
+        const bool full_radio_band=p.ofdm_low_hz==300.&&p.ofdm_high_hz==2700.;
+        const bool narrowed_fm_band=p.channel==Channel::fm&&p.ofdm_interleaved&&
+            p.ofdm_low_hz>=300.&&p.ofdm_high_hz<=2700.;
+        return (qpsk||higher_order)&&p.ofdm_receiver_memory_samples==1024&&
+            (full_radio_band||narrowed_fm_band)&&p.ldpc_frame_bits==16200;
     }
     if(p.constellation!=4||p.ofdm_pilot_stride!=2||!p.ofdm_interleaved||p.ofdm_receiver_memory_samples!=4096)
         return false;
@@ -282,7 +285,8 @@ void validate(const Profile& p) {
     if(p.acoustic_ofdm) {
         if(!p.capacity_mode||(p.channel!=Channel::wire&&p.channel!=Channel::fm&&
            p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short&&
-           !(p.channel==Channel::ssb&&p.ofdm_long_delay)&&!acoustic_ofdm::stationary_ssb_geometry(p)))
+           !(p.channel==Channel::ssb&&p.ofdm_long_delay)&&
+           !(acoustic_ofdm::stationary_radio_geometry(p)&&p.ofdm_receiver_memory_samples==4096)))
             throw Error("OFDM requires a supported cable, SSB, FM or acoustic capacity geometry");
         if(p.sample_rate!=48000)
             throw Error("Acoustic OFDM currently requires 48000 Hz processing audio");
@@ -301,9 +305,12 @@ void validate(const Profile& p) {
         if(!std::isfinite(p.ofdm_low_hz)||!std::isfinite(p.ofdm_high_hz)||p.ofdm_low_hz<100||
            p.ofdm_high_hz>20000||p.ofdm_high_hz-p.ofdm_low_hz<1000)
             throw Error("Invalid acoustic OFDM passband");
-        if(!short_transform&&!acoustic_ofdm::short_ssb_long_delay(p)&&
-           std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate)-
-           std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate)+1<512)
+        const auto active_bins=std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate)-
+            std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate)+1.;
+        if(acoustic_ofdm::short_radio_long_delay(p)&&active_bins<acoustic_ofdm::short_radio_minimum_active_bins)
+            throw Error("Fast narrow radio OFDM has insufficient held marker and calibration tones");
+        if(!short_transform&&!acoustic_ofdm::short_radio_long_delay(p)&&
+           active_bins<512)
             throw Error("Acoustic OFDM requires at least 512 active frequency bins");
     }
     if(p.ofdm_training_blocks!=16 && (!uses_short_acoustic_waveform(p)||
@@ -327,12 +334,12 @@ void validate(const Profile& p) {
         throw Error("Fast capacity LDPC rate must be 1/2, 2/3, 3/4, 7/9, 8/9 or 9/10");
     if(!p.interleave_depth||p.interleave_depth>16)throw Error("Fast LDPC interleave depth must be 1..16");
     const auto burst_geometry=(p.channel==Channel::wire&&p.ldpc_frame_bits==64800)||
-        (ssb_capacity_framing(p)&&(p.ldpc_frame_bits==64800||p.ldpc_frame_bits==16200));
+        (radio_audio_channel(p.channel)&&(p.ldpc_frame_bits==64800||p.ldpc_frame_bits==16200));
     if((p.burst_data_cycles||p.burst_parity_cycles)&&
        (!burst_geometry||!p.capacity_mode||p.modulation!=ModulationFamily::qam||
         !p.burst_data_cycles||p.burst_data_cycles>detail::max_burst_data_cycles||
         !p.burst_parity_cycles||p.burst_parity_cycles>detail::max_burst_parity_cycles))
-        throw Error("Fast cross-cycle erasure protection requires cable QAM with full LDPC frames or SSB QAM with full or short LDPC frames, and 1..32 data and 1..4 parity cycles");
+        throw Error("Fast cross-cycle erasure protection requires cable QAM with full LDPC frames or radio QAM with full or short LDPC frames, and 1..32 data and 1..4 parity cycles");
     if(small_ldpc_frame(p.ldpc_frame_bits)) {
         if(!p.acoustic_ofdm&&!fsk&&p.constellation!=4)throw Error("Small LDPC single carrier requires 4-QAM");
         const auto k=p.code_rate==CodeRate::half?p.ldpc_frame_bits/2:
@@ -470,7 +477,7 @@ Bytes profile_id(const Profile& p) {
         append(p.sample_rate);append(p.ofdm_fft_size);append(p.ofdm_pilot_stride);
         append(std::bit_cast<std::uint64_t>(p.ofdm_low_hz));
         append(std::bit_cast<std::uint64_t>(p.ofdm_high_hz));
-        if(p.channel==Channel::wire) {
+        if(p.channel==Channel::wire||(p.channel==Channel::fm&&acoustic_ofdm::stationary_radio_geometry(p))) {
             constexpr std::string_view verification="/staggered-held-timing/v1";
             out.insert(out.end(),verification.begin(),verification.end());
         }
@@ -481,7 +488,7 @@ Bytes profile_id(const Profile& p) {
         if(p.ofdm_long_delay) {
             constexpr std::string_view schedule="/long-delay-ofdm/v3";
             out.insert(out.end(),schedule.begin(),schedule.end());
-            if(p.channel==Channel::ssb) {
+            if(radio_audio_channel(p.channel)) {
                 constexpr std::string_view mapping="/split-nonce/v1";
                 out.insert(out.end(),mapping.begin(),mapping.end());
             }

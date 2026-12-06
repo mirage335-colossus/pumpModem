@@ -775,12 +775,13 @@ void fast_mode_visibility() {
         require(symbol_rate->visible_r()&&!text->visible_r(),"Fast modem page did not separate details from message controls");
         struct SnrDefault { const char* channel; const char* id; const char* bandwidth; bool acoustic; };
         for(const auto& [channel, id, bandwidth, acoustic]:{
+                SnrDefault{"fm","62","2.4",false},
                 SnrDefault{"ssb","62","2.4",false},
                 SnrDefault{"wire","62","18.0",false},
                 SnrDefault{"acoustic","25","17.5",true},
-                SnrDefault{"fm","20","2.4",false},
                 SnrDefault{"acoustic-short","22","17.5",true}}) {
             app.application.select(ui::Field::fast_profile,channel);refresh();
+            const bool fm=std::string_view(channel)=="fm";
             verify_ofdm();
             for(const auto item:{std::pair{profile,ui::Field::fast_profile},std::pair{expected_snr,ui::Field::fast_expected_snr},std::pair{symbol_rate,ui::Field::fast_symbol_rate}}) {
                 auto* widget=item.first;
@@ -807,15 +808,13 @@ void fast_mode_visibility() {
                     labels.push_back("Auto: Generous "+std::string(loss)+std::string(snr)+suffix);
                 };
                 if(ssb)generous("60","-00%bw ");
-                if(wire||ssb) {
-                    generous("50","-00%bw ");
-                    generous("40","-00%bw ");
-                }
-                if(ssb)generous("30","-00%bw ");
-                generous("20",wire||acoustic||ssb?"-00%bw ":"");
-                generous("10",wire||ssb?"-00%bw ":acoustic?"-20%bw ":"");
+                if(wire||ssb)generous("50","-00%bw ");
+                if(wire||ssb||fm)generous("40","-00%bw ");
+                if(ssb||fm)generous("30","-00%bw ");
+                generous("20","-00%bw ");
+                generous("10",acoustic?"-20%bw ":"-00%bw ");
                 for(const auto snr:{"0","-10","-20","-30"})
-                    generous(snr,wire?"-01%bw ":ssb?"-05%bw ":acoustic?"-40%bw ":"");
+                    generous(snr,ssb?"-05%bw ":acoustic?"-40%bw ":"-01%bw ");
                 require(state.options.size()==ids.size()&&expected_snr->size()==static_cast<int>(ids.size()+1),
                     "FLTK Expected did not show all channel choices");
                 for(std::size_t index=0;index<ids.size();++index) {
@@ -855,7 +854,21 @@ void fast_mode_visibility() {
                 app.application.select(ui::Field::fast_simulation,"live");
                 app.application.select(ui::Field::fast_source,"text");refresh();
             };
-            verify_snr();verify_details();
+            verify_snr();
+            if(fm) {
+                app.application.select_page(ui::Page::console);refresh();
+                auto* spread=field_widget.template operator()<NativeChoice>("Doppler / delay",true);
+                require(spread&&spread->visible_r()&&spread->active_r()&&spread->size()==3&&spread->value()==0&&
+                    spread->text(0)&&std::string_view(spread->text(0))=="None 0Hz 0ms"&&
+                    spread->text(1)&&std::string_view(spread->text(1))=="HF best 0.1Hz 0.5ms"&&
+                    spread->menu()[1].active(),"FLTK FM did not show exactly None and HF Best");
+                spread->picked(spread->menu()+1);refresh();
+                require(app.application.field(ui::Field::fast_sim_spread).selected=="hf-best"&&spread->value()==1,
+                    "FLTK did not synchronize the changed FM spread");
+                spread->picked(spread->menu());refresh();
+                app.application.select_page(ui::Page::fast_modem);refresh();
+            }
+            verify_details();
             if(std::string_view(channel)=="acoustic-short") {
                 app.application.select(ui::Field::fast_symbol_rate,"ofdm:8192");refresh();
                 require(app.application.field(ui::Field::fast_symbol_rate).selected=="ofdm:8192",

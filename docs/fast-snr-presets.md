@@ -83,7 +83,7 @@ physical SNR value.
 | --- | ---: | ---: |
 | Audio cable · QAM / LDPC | 62 dB | 18.0 kHz |
 | IC-7100 SSB · 2.4 kHz | 62 dB | 2.4 kHz |
-| IC-7100 FM · voice band | 20 dB | 2.4 kHz |
+| IC-7100 FM · voice band | 62 dB | 2.4 kHz |
 | Speakers / microphone | 25 dB | 17.5 kHz |
 | Speakers / mic · short | 22 dB | 17.5 kHz |
 
@@ -140,10 +140,11 @@ variation. The budget adds the residual error power to the padded ambient
 noise power, which may count some ambient noise twice.
 [Room measurement](validation.md#fast-acoustic-room-presets).
 
-Acoustic and FM start with 20% bandwidth loss. Acoustic `-00%bw`,
+Acoustic starts with 20% bandwidth loss. Acoustic `-00%bw`,
 `-20%bw` and `-40%bw` add zero, 20 and 40 percentage points, respectively,
-for total allowances of 20%, 40% and 60%. The FM labels omit the
-extra-bandwidth designation. SSB starts at 5%. Its `-00%bw` and `-05%bw`
+for total allowances of 20%, 40% and 60%. FM starts at 0.1%. Its
+`-00%bw` and `-01%bw` labels correspond to 0.1% and 1.1%. SSB starts at 5%.
+Its `-00%bw` and `-05%bw`
 labels correspond to total allowances of 5% and 10%. Audio cable starts at
 1%, and its `-00%bw` and `-01%bw` labels correspond to total allowances of
 1% and 2%.
@@ -155,8 +156,7 @@ waveforms use a fractional effective-bandwidth allowance.
 For a candidate occupying bandwidth `B` and reference bandwidth `W`, the
 noise-to-signal ratio is `n = (B/W) × 10^((m − s)/10) + e`. Here `s` is the
 displayed SNR. Acoustic channels use `m = 7` dB and `e = 10^(−19.6/10)`.
-Audio cable and SSB use `m = 4` dB and `e = 10^(−51/10)`. FM uses zero for both
-allowances. With `q` as the surviving
+Audio cable, SSB and FM use `m = 4` dB and `e = 10^(−51/10)`. With `q` as the surviving
 bandwidth fraction, the occupied-band design SNR is `10 log10(qB/(Wn))` dB.
 Short FSK uses the timing or tone-contrast calculation below for receiver
 admission.
@@ -701,34 +701,40 @@ local waveform. [Cross-cycle erasure protection](fast-capacity-codec.md#audio-ca
 
 ### IC-7100 FM
 
-Clean IC-7100 FM Auto at 20 dB uses the 300–2,700 Hz band, 16-QAM and
-rate-8/9 LDPC. Lower standalone SNR points use 4-QAM, with a half-rate
-300–1,300 Hz choice at 3 dB, a 1,800 Hz upper edge at 6 dB and the full
-300–2,700 Hz band at 10, 13 and 16 dB. All share the oscillator and
-zero-spread / zero-RF-shift admission envelope with 32,768-sample blocks,
-4,096 samples of receiver equalizer memory and one 64,800-bit LDPC frame
-per cycle. The earlier cyclic-prefix geometry estimated steady payloads
-of 369, 731, 1,437 and 4,958 bit/s, respectively.
-These selections use the declared SNR without an additional SNR allowance.
-Force Disable and the lower single-carrier choices retain their own decoder,
-marker and capacity admission rules. The resolver excludes the 10 dB FM
-single-carrier Auto point because the tested waveform failed all four DATA
-frames. Developer waveform controls can configure single-carrier settings
-under the GUI's 20 dB assumption.
+The Tested and Baseline Generous choices use the reported 62 dB audio-cable
+reference over 2.4 kHz. Expected describes modem input audio, including when
+it comes from an FM discriminator. RF carrier-to-noise and recovered audio
+quality depend on deviation, receiver filtering and the link. [FM channel model](channel-models.md#ic-7100-fm-qualification-paths)
 
-Previous-format native flat-noise tests at the declared SNR recovered authenticated sources
-and completed after physical quiet at 3, 6, 10 and 20 dB with the crystal
-clock/phase declaration. A 10 dB 24 kB source occupied 205 seconds of sampled
-input and used 1.82 seconds of synchronous receiver service. At 3 dB, two
-independently seeded transfers completed; the second used 200.53 seconds of
-sampled input. Matched missing-terminal noisy-tail controls at 3, 10 and 20 dB
-withheld the source after DATA acquisition, as did continuing-DATA controls
-at 10 and 20 dB. These bounded simulations are not physical-radio or general
-reliability qualification; FM below 3 dB remains single-carrier.
-The clean FM 0 dB Auto point is unavailable: a tested single-carrier
-candidate decoded its data but did not complete after modeled quiet, and
-the tested OFDM candidate failed admission. The result is specific to the
-tested waveforms and channel declarations.
+The spread choices are **None** for direct or line-of-sight operation and
+**HF Best** for the 0.1 Hz, 0.5 ms terrestrial declaration. For scale, 30 m of
+excess path length is about 0.1 µs of excess delay. Common satellite RF Doppler
+still has to be tracked by the radio. [AMSAT frequency corrections](https://www.amsat.org/wordpress/wp-content/uploads/2018/01/Getting-Ready-for-Fox-1D.pdf#page=7)
+
+Auto uses the recovered audio passband from 300 to 2700 Hz. The stationary
+choice uses 1024-QAM with rate-8/9 LDPC. It shares the cable and SSB
+per-tone equalizer and staggered held verification comb on a 1.465 Hz lattice. HF Best uses the
+prefix-free SSB tracking lattice with 5.859 Hz spacing, 64-QAM and
+half-rate LDPC at the Tested reference. The denser masked pilots give
+the local receiver samples for channel, timing and sample-clock tracking.
+Both routes use the same outer symbol masking, timing, framing and physical
+completion as their corresponding native Fast receiver families.
+
+Generous reserves 4 dB of reference noise, 51 dB of signal-to-error ratio
+and 0.1% bandwidth loss before carrier rounding. The 40, 30, 20 and 10 dB
+profiles use this same reserve. The 0, −10, −20 and −30 dB profiles add one
+percentage point of bandwidth loss. The selector uses the Tested waveform
+as the rate ceiling and considers the surviving-data and held-marker budgets,
+finite LDPC decision targets and servo bounds. Compact single-carrier
+4-QAM is available on links too weak for the OFDM fit. Menu choices outside
+the implemented sync and decoding envelope are disabled.
+
+Supported OFDM profiles spend cross-cycle parity on local sample-clock
+recovery after a half-second DATA interruption plus two transform intervals.
+The protection group is sized for sustained transfer. Compact low-rate
+profiles use the inner code and their own local tracking geometry. See
+[FM simulation results](validation.md#fast-ic-7100-fm-audio-and-repeater-checks)
+and [cross-cycle erasure protection](fast-capacity-codec.md#audio-cable-cross-cycle-erasure-protection).
 
 ### Speakers / microphone
 

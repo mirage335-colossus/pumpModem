@@ -25,7 +25,7 @@ constexpr long double moving_phase_variance=
 bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
     // This pilot tracker is exercised in a narrower envelope than the
     // general rate rule. Keep both the absolute and normalized limits.
-    if(detail::uses_fast_ssb_qam_tracking(p)) {
+    if(detail::uses_fast_radio_qam_tracking(p)) {
         const auto pilot_interval=(p.pilot_spacing_symbols+capacity_pilot_symbols)/p.symbol_rate;
         const auto delay_limit=p.symbol_rate==500.?.26/p.symbol_rate:.00055*(1.+100.*.5e-6);
         // B is twice the RMS Doppler. Bound the RMS phase across the
@@ -35,11 +35,13 @@ bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
     }
     if(detail::uses_narrow_acoustic_tracking(p)) {
         // The compact acoustic format passed HF Common with 1.2 times the
-        // delay and Doppler. The 1.5 times trial missed acquisition.
-        return delay<=.0024*(1.+100.*.5e-6)&&doppler<=1.2/(1.-100.*.5e-6);
+        // delay and Doppler. Keep the same phase excursion over the pilot
+        // interval when the symbol rate is reduced.
+        const auto doppler_limit=1.2*(p.symbol_rate/125.);
+        return delay<=.0024*(1.+100.*.5e-6)&&doppler<=doppler_limit/(1.-100.*.5e-6);
     }
     if(!detail::uses_local_qam_tracking(p))return false;
-    if(p.channel==Channel::ssb) {
+    if(radio_audio_channel(p.channel)) {
         if(p.constellation==4&&p.symbol_rate==175.)
             return delay<=.002*(1.+100.*.5e-6)&&doppler<=1./(1.-100.*.5e-6);
         if(p.constellation==4&&p.symbol_rate==125.)
@@ -49,14 +51,9 @@ bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
     return delay<=.001*(1.+100.*.5e-6)&&doppler<=.5/(1.-100.*.5e-6);
 }
 
-void validate_wire_spread(const Profile& p,const ChannelAssumptions& a) {
-    if(p.channel==Channel::wire&&(a.delay_ms>0.||a.doppler_hz>0.))
-        throw Error("Audio cable requires Doppler / delay spread None");
-}
-
 double ofdm_spread_delay_limit_ms(const Profile& p,double doppler_hz) {
     if(!p.acoustic_ofdm)return 0.;
-    if(acoustic_ofdm::short_ssb_long_delay(p))
+    if(acoustic_ofdm::short_radio_long_delay(p))
         // The shorter 5.859 Hz lattice retains five times the admitted
         // Doppler width. Keep its local inverse in the exercised delay band.
         return doppler_hz<=1.15?2.4:0.;
@@ -97,7 +94,6 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
     const Profile& p,const ChannelAssumptions& a) {
     validate(p);
     validate(a);
-    validate_wire_spread(p,a);
     const bool selective=a.selective_slow_depth>0.||a.selective_fast_depth>0.;
     const bool spread=a.delay_ms>0.||a.doppler_hz>0.;
     if(p.modulation==ModulationFamily::qam) {
@@ -195,21 +191,29 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
 }
 } // namespace
 
+void detail::validate_channel_spread(Channel channel,const ChannelAssumptions& a) {
+    if(channel==Channel::wire&&(a.delay_ms>0.||a.doppler_hz>0.))
+        throw Error("Audio cable requires Doppler / delay spread None");
+    if(channel==Channel::fm&&(a.delay_ms>.5||a.doppler_hz>.1))
+        throw Error("IC-7100 FM supports Doppler / delay spread None or HF Best (0.1 Hz, 0.5 ms)");
+}
+
 void validate_waveform_assumptions(const Profile& p,const ChannelAssumptions& a) {
-    validate_wire_spread(p,a);
+    detail::validate_channel_spread(p.channel,a);
     if(fsk::parallel::uses_bank(p)) (void)parallel_receiver_assumptions(p,a);
     else if(fsk::uses_active_training(p)) (void)fsk::active::active_receiver_bounds(p,a);
     else (void)checked_waveform_assumptions(p,a);
 }
 
 std::optional<ChannelBounds> detail::coherent_receiver_bounds(const Profile& p,const ChannelAssumptions& a) {
+    validate_channel_spread(p.channel,a);
     (void)checked_waveform_assumptions(p,a);
     if(p.modulation!=ModulationFamily::qam||p.acoustic_ofdm)return {};
     return coherent_admitted_bounds(p,requested_receiver_geometry(p,a));
 }
 
 ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const ChannelAssumptions& a) {
-    validate_wire_spread(p,a);
+    detail::validate_channel_spread(p.channel,a);
     if(fsk::parallel::uses_bank(p))return parallel_receiver_assumptions(p,a);
     if(fsk::uses_active_training(p)) {
         const auto bounds=fsk::active::active_receiver_bounds(p,a);

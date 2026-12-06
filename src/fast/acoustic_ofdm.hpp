@@ -6,22 +6,25 @@ namespace datapump::fast::acoustic_ofdm {
 inline constexpr double short_long_delay_low_hz=500.;
 inline constexpr double short_long_delay_high_hz=11000.;
 inline constexpr unsigned short_marker_tones=128;
-inline constexpr unsigned short_ssb_minimum_held_tones=64;
+inline constexpr unsigned short_radio_minimum_held_tones=64;
+// One bin in four is reserved for verification or calibration. Two of
+// every three of those bins carry held marker evidence.
+inline constexpr unsigned short_radio_minimum_active_bins=6*short_radio_minimum_held_tones;
 inline constexpr unsigned long_delay_marker_stride=8;
 inline bool matches_narrow_long_delay_band(const Profile& p) noexcept {
     return uses_short_acoustic_waveform(p)&&p.ofdm_low_hz==short_long_delay_low_hz&&
         p.ofdm_high_hz==short_long_delay_high_hz;
 }
-inline bool stationary_ssb_geometry(const Profile& p) noexcept {
-    return p.channel==Channel::ssb&&p.acoustic_ofdm&&!p.ofdm_long_delay&&
-        p.ofdm_fft_size==32768&&p.ofdm_receiver_memory_samples==4096&&
+inline bool stationary_radio_geometry(const Profile& p) noexcept {
+    return radio_audio_channel(p.channel)&&p.acoustic_ofdm&&!p.ofdm_long_delay&&
+        p.ofdm_fft_size==32768&&
         p.ofdm_low_hz>=300.&&p.ofdm_high_hz<=2700.&&p.ldpc_frame_bits==64800;
 }
-inline bool short_ssb_long_delay(const Profile& p) noexcept {
-    return p.channel==Channel::ssb&&p.acoustic_ofdm&&p.ofdm_long_delay&&p.ofdm_fft_size==8192;
+inline bool short_radio_long_delay(const Profile& p) noexcept {
+    return radio_audio_channel(p.channel)&&p.acoustic_ofdm&&p.ofdm_long_delay&&p.ofdm_fft_size==8192;
 }
 inline std::size_t long_delay_observation_count(const Profile& p) noexcept {
-    return short_ssb_long_delay(p)?(p.ofdm_interleaved?2U:1U):long_delay_data_observations;
+    return short_radio_long_delay(p)?(p.ofdm_interleaved?2U:1U):long_delay_data_observations;
 }
 bool enabled(const Profile&);
 std::size_t nonce_wire_bits(const Profile&);

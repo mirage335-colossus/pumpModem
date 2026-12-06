@@ -68,7 +68,7 @@ void check_generous_presets() {
     constexpr std::array references{
         Reference{Channel::wire,62.,18000.,false},
         Reference{Channel::ssb,62.,2400.,false},
-        Reference{Channel::fm,20.,2400.,false},
+        Reference{Channel::fm,62.,2400.,false},
         Reference{Channel::acoustic,25.,17500.,true},
         Reference{Channel::acoustic_short,22.,17500.,true},
     };
@@ -78,7 +78,8 @@ void check_generous_presets() {
         const auto& p=tested.profile;
         const bool wire=channel==Channel::wire;
         const bool ssb=channel==Channel::ssb;
-        const auto loss_percent=wire?1U:ssb?5U:20U;
+        const bool fm=channel==Channel::fm;
+        const auto loss_percent=wire?1.:ssb?5.:fm?.1:20.;
         const double survivor=1.-loss_percent/100.;
         require(!tested.generous&&tested.expected_snr_db==snr&&tested.reference_bandwidth_hz==reference,
             "Generous changed the Tested channel declaration");
@@ -99,9 +100,9 @@ void check_generous_presets() {
             require(fixed_budget.total_carriers==0&&fixed_budget.lost_carriers==0,
                 "Generous rounded single-carrier bandwidth to OFDM bins");
         }
-        const auto noise_margin=wire||ssb?4.:acoustic?7.:0.;
+        const auto noise_margin=acoustic?7.:4.;
         const auto ambient=modeled_bandwidth/reference*std::pow(10.,(noise_margin-snr)/10.);
-        const auto residual=acoustic?std::pow(10.,-19.6/10.):(wire||ssb)?std::pow(10.,-51./10.):0.;
+        const auto residual=std::pow(10.,(acoustic?-19.6:-51.)/10.);
         const auto usable=surviving_fraction*modeled_bandwidth;
         require(std::abs(fixed_budget.usable_bandwidth_hz-usable)<1e-8&&
             std::abs(fixed_budget.design_snr_db-10.*std::log10(usable/reference/(ambient+residual)))<1e-8&&
@@ -112,13 +113,18 @@ void check_generous_presets() {
         for(const auto [declared,extra]:std::array{std::pair{20.,0U},std::pair{10.,20U},
             std::pair{0.,40U},std::pair{-10.,40U},std::pair{-20.,40U},std::pair{-30.,40U}}) {
             const auto extra_loss=generous_additional_loss(channel,declared);
-            require(extra_loss==(wire?unsigned(declared<=0.):ssb?5U*unsigned(declared<=0.):extra),
+            require(extra_loss==((wire||fm)?unsigned(declared<=0.):ssb?5U*unsigned(declared<=0.):extra),
                 "Fast Expected frequency-loss menu changed");
             const auto budget=generous_budget(p,declared,extra_loss);
             require(budget.declared_snr_db==declared&&
-                budget.bandwidth_loss_percent==loss_percent+((wire||acoustic||ssb)?extra_loss:0)&&
+                budget.bandwidth_loss_percent==loss_percent+extra_loss&&
                 (extra==0?budget.capacity_bps<=previous:budget.capacity_bps<previous),
                 "Generous reference levels or loss increments increased the fixed-geometry capacity");
+            if(fm&&budget.total_carriers) {
+                require(budget.lost_carriers==std::max(1.,
+                    std::ceil(budget.total_carriers*(loss_percent+extra_loss)/100.)),
+                    "FM Generous did not round the fractional frequency allowance up to carriers");
+            }
             previous=budget.capacity_bps;
         }
     }
@@ -238,8 +244,6 @@ void check_generous_presets() {
     const auto compact=resolve_generous_snr_preset(shallow,0.,40,shorter);
     require(!compact.profile.acoustic_ofdm&&compact.profile.modulation==ModulationFamily::qam&&
         compact.profile.symbol_rate==125., "Short lost its compact QAM at 0 dB for shallow slow spread");
-    const auto fm=resolve_snr_preset(Channel::fm,20.,clean);
-    rejects([&]{resolve_generous_snr_preset(fm,0.,0,clean);});
     rejects([&]{generous_budget(tested.profile,22.,80);});
     rejects([&]{generous_budget(tested.profile,std::numeric_limits<double>::quiet_NaN(),0);});
 }
@@ -339,6 +343,86 @@ void check_ssb_expected_geometry() {
     require(lower.generous&&lower.generous->lost_carriers==41&&lower.profile.ofdm_long_delay,
         "SSB long-delay OFDM lost the baseline frequency-loss reserve");
     rejects([&]{(void)resolve_generous_snr_preset(delayed,10.,0,acoustic);});
+}
+
+void check_fm_expected_geometry() {
+    constexpr auto channel=Channel::fm;
+    constexpr double reference_snr=62.;
+    const auto band=expected_snr_reference_band(channel);
+    require(default_expected_snr(channel)==reference_snr&&band.lower_hz==300.&&band.upper_hz==2700.,
+        "FM lost its 62 dB reference in 2.4 kHz");
+
+    ChannelAssumptions direct;
+    const auto oscillator=tuning::parse_oscillator_preset("crystal");
+    direct.baseband_ppm=oscillator.clock_error_ppm;
+    direct.baseband_phase_rad_sqrt_s=oscillator.phase_noise_degrees_per_sqrt_second*std::numbers::pi/180.;
+    auto shallow=direct;
+    const auto spread=tuning::parse_fast_spread_preset("hf-best");
+    shallow.doppler_hz=spread.doppler_hz;
+    shallow.delay_ms=spread.delay_ms;
+
+    const auto check_passband=[&](const Profile& waveform) {
+        require(waveform.channel==channel&&waveform.capacity_mode&&!waveform.robust&&
+            occupied_lower_hz(waveform)>=band.lower_hz-1.e-8&&
+            occupied_upper_hz(waveform)<=band.upper_hz+1.e-8,
+            "FM waveform lost its own capacity codec or escaped its useful audio passband");
+    };
+    for(const auto& assumptions:{direct,shallow}) {
+        const auto tested=resolve_snr_preset(channel,reference_snr,assumptions);
+        const auto baseline=resolve_generous_snr_preset(tested,reference_snr,0,assumptions,
+            OfdmPolicy::automatic,true);
+        require(!tested.generous&&tested.expected_snr_db==reference_snr&&
+            tested.reference_bandwidth_hz==band.bandwidth_hz()&&
+            tested.profile.modulation==ModulationFamily::qam,
+            "FM Tested lost its high-SNR QAM reference");
+        require(baseline.generous&&baseline.generous->declared_snr_db==reference_snr&&
+            baseline.generous->bandwidth_loss_percent==.1&&
+            baseline.expected_snr_db<reference_snr,
+            "FM Baseline Generous lost the margin model derived from Tested");
+        for(const auto& setting:{tested,baseline}) {
+            check_passband(setting.profile);
+            validate_receiver_assumptions(setting.profile,assumptions);
+            validate_fast_expected_snr(setting.profile,setting.expected_snr_db,assumptions);
+        }
+        require(estimate_transmission(baseline.profile,true,50'000'000).source_bps<=
+            estimate_transmission(tested.profile,true,50'000'000).source_bps+1.e-8,
+            "FM baseline exceeded the sustained Tested rate");
+    }
+
+    const auto tested=resolve_snr_preset(channel,reference_snr,direct);
+    const auto repeater=resolve_snr_preset(channel,reference_snr,shallow);
+    const auto narrow=resolve_generous_snr_preset(repeater,10.,0,shallow);
+    require(narrow.profile.ofdm_interleaved&&narrow.profile.ofdm_high_hz<band.upper_hz&&
+        narrow.generous&&narrow.generous->total_carriers/6>=64+2*((narrow.generous->lost_carriers+11)/12),
+        "FM narrowed OFDM needs held markers after calibration and reserved carrier loss");
+    auto too_narrow=narrow.profile;
+    too_narrow.ofdm_high_hz=2200.;
+    rejects([&]{validate(too_narrow);});
+    auto excess_delay=direct;
+    excess_delay.delay_ms=spread.delay_ms+.01;
+    auto excess_doppler=direct;
+    excess_doppler.doppler_hz=spread.doppler_hz+.01;
+    for(const auto& assumptions:{excess_delay,excess_doppler}) {
+        rejects([&]{resolve_snr_preset(channel,reference_snr,assumptions);});
+        rejects([&]{resolve_generous_snr_preset(tested,40.,0,assumptions);});
+        rejects([&]{validate_receiver_assumptions(tested.profile,assumptions);});
+    }
+
+    for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled}) {
+        const auto options=expected_snr_options(channel,policy);
+        require(!options.empty()&&options.front()==reference_snr&&
+            std::is_sorted(options.begin(),options.end(),std::greater<>())&&
+            std::adjacent_find(options.begin(),options.end())==options.end(),
+            "FM Expected samples lost their 62 dB reference or descending order");
+        rejects([&]{resolve_snr_preset(channel,reference_snr+.1,policy);});
+        for(const auto snr:options) {
+            const auto setting=resolve_snr_preset(channel,snr,policy);
+            check_passband(setting.profile);
+            validate_fast_expected_snr(setting.profile,snr);
+            require(policy!=OfdmPolicy::disabled||(!setting.profile.acoustic_ofdm&&setting.profile.fsk_groups==1),
+                "FM Force Disable offered a multicarrier waveform");
+        }
+    }
 }
 
 void check_generous_fsk_presets() {
@@ -636,9 +720,10 @@ void check_acoustic_generous_coverage() {
 int main() {try {
     check_generous_presets();
     check_ssb_expected_geometry();
+    check_fm_expected_geometry();
     check_generous_fsk_presets();
     check_acoustic_generous_coverage();
-    for(const auto channel:{Channel::wire,Channel::acoustic,Channel::ssb,Channel::fm}) {
+    for(const auto channel:{Channel::wire,Channel::acoustic,Channel::ssb}) {
         const auto options=expected_snr_options(channel);
         const auto nominal=channel==Channel::wire?65.:channel==Channel::acoustic?13.:20.;
         const auto top=channel==Channel::ssb?62.:channel==Channel::acoustic?30.:nominal;
@@ -651,7 +736,7 @@ int main() {try {
             "SNR menu includes an unsupported lower operating margin or omits its supported upper bound");
         require(std::is_sorted(options.begin(),options.end(),std::greater<>()),"SNR menu is not descending");
         require(std::adjacent_find(options.begin(),options.end())==options.end(),"duplicate SNR options");
-        if(channel!=Channel::wire&&channel!=Channel::fm)
+        if(channel!=Channel::wire)
             require(profile_id(resolve_snr_preset(channel,nominal).profile)==profile_id(profile(channel)),"nominal profile changed");
         if(channel==Channel::ssb)for(double snr:{23.,26.,30.,33.,36.,40.})
             require(std::find(options.begin(),options.end(),snr)!=options.end(),"Strong SSB Expected SNR missing");
@@ -675,10 +760,10 @@ int main() {try {
             if(channel==Channel::ssb)
                 require(p.ldpc_frame_bits==(snr>=nominal&&snr<30.?16200U:64800U),"SSB SNR preset selected the wrong frame size");
             // The room point is independently chosen for measured echo
-            // tolerance. The SSB and FM transitions also change families.
+            // tolerance. The SSB transition also changes families.
             // Check monotonicity across comparable selections.
             require(actual<=previous+1e-7,"lower SNR increased bulk throughput within the preset family");
-            previous=(channel==Channel::ssb&&snr==nominal)||(channel==Channel::fm&&snr==3.)||
+            previous=(channel==Channel::ssb&&snr==nominal)||
                 (channel==Channel::acoustic&&snr==default_expected_snr(channel))?
                 std::numeric_limits<double>::infinity():actual;
             const auto shannon=preset.reference_bandwidth_hz*std::log2(1+std::pow(10.,snr/10.));
@@ -968,45 +1053,14 @@ int main() {try {
         rejects([&]{validate_receiver_assumptions(new_wire.profile,spread);});
         rejects([&]{validate_receiver_assumptions(wire_fsk,spread);});
     }
-    const auto clean_fm=resolve_snr_preset(Channel::fm,10.,clean).profile;
-    rejects([&]{resolve_snr_preset(Channel::fm,0.,clean,OfdmPolicy::automatic);});
-    rejects([&]{resolve_snr_preset(Channel::fm,0.,clean,OfdmPolicy::disabled);});
-    require(clean_fm.channel==Channel::fm&&clean_fm.acoustic_ofdm&&
-            clean_fm.constellation==4&&clean_fm.code_rate==CodeRate::half&&
-            clean_fm.interleave_depth==1&&clean_fm.ofdm_fft_size==32768&&
-            clean_fm.ofdm_receiver_memory_samples==4096&&clean_fm.ofdm_low_hz==300.&&clean_fm.ofdm_high_hz==2700.,
-        "Clean FM Auto lost its tested OFDM geometry");
-    validate_receiver_assumptions(clean_fm,clean);
-    rejects([&]{resolve_snr_preset(Channel::fm,10.,clean,OfdmPolicy::disabled);});
-    const auto fm_single_options=expected_snr_options(Channel::fm,OfdmPolicy::disabled);
-    require(std::ranges::find(fm_single_options,10.)==fm_single_options.end(),
-        "Failed FM single-carrier 10 dB remains an Auto option");
-    require(profile_id(clean_fm)!=profile_id(clean_wire),"FM OFDM omitted its channel identity");
-    for(const auto snr:{10.,13.,16.}) {
-        require(profile_id(resolve_snr_preset(Channel::fm,snr,clean).profile)==profile_id(clean_fm),
-            "Clean FM SNR choice lost its fixed OFDM geometry");
+    for(const auto snr:{3.,6.,10.,20.}) {
+        const auto fm=resolve_snr_preset(Channel::fm,snr,clean).profile;
+        require(fm.channel==Channel::fm&&fm.modulation==ModulationFamily::qam&&
+            profile_id(fm)!=profile_id(clean_wire),
+            "FM lost a previously usable flat-noise QAM point or its channel identity");
+        validate_receiver_assumptions(fm,clean);
+        validate_fast_expected_snr(fm,snr,clean);
     }
-    const auto narrow_fm=resolve_snr_preset(Channel::fm,3.,clean).profile;
-    const auto middle_fm=resolve_snr_preset(Channel::fm,6.,clean).profile;
-    const auto strong_fm=resolve_snr_preset(Channel::fm,20.,clean).profile;
-    require(narrow_fm.acoustic_ofdm&&narrow_fm.ofdm_low_hz==300.&&narrow_fm.ofdm_high_hz==1300.&&
-            narrow_fm.constellation==4&&narrow_fm.code_rate==CodeRate::half&&
-            middle_fm.acoustic_ofdm&&middle_fm.ofdm_low_hz==300.&&middle_fm.ofdm_high_hz==1800.&&
-            middle_fm.constellation==4&&middle_fm.code_rate==CodeRate::half&&
-            strong_fm.acoustic_ofdm&&strong_fm.ofdm_low_hz==300.&&strong_fm.ofdm_high_hz==2700.&&
-            strong_fm.constellation==16&&strong_fm.code_rate==CodeRate::eight_ninths,
-        "FM SNR presets lost their matched fixed OFDM geometries");
-    for(const auto snr:expected_snr_options(Channel::fm,OfdmPolicy::disabled))
-        require(!resolve_snr_preset(Channel::fm,snr,clean,OfdmPolicy::disabled).profile.acoustic_ofdm,
-            "FM Force Disable selected OFDM");
-    require(!resolve_snr_preset(Channel::fm,20.,wire_wider_clock).profile.acoustic_ofdm,
-        "Unqualified FM clock selected OFDM");
-    require(!resolve_snr_preset(Channel::fm,20.,wire_rf).profile.acoustic_ofdm,
-        "FM RF-offset declaration selected OFDM");
-    bool fm_diffuse_ofdm=false;
-    try {fm_diffuse_ofdm=resolve_snr_preset(Channel::fm,20.,wire_fade).profile.acoustic_ofdm;}
-    catch(const Error&) {}
-    require(!fm_diffuse_ofdm,"Diffuse FM declaration selected OFDM");
     const auto standard_ssb=profile(Channel::ssb);
     const auto strong_ssb=resolve_snr_preset(Channel::ssb,30.,clean).profile;
     require(profile_id(resolve_snr_preset(Channel::ssb,29.999,clean).profile)==profile_id(standard_ssb),
@@ -1197,7 +1251,7 @@ int main() {try {
         const auto manual=capacity_profile(channel);
         for(const auto effect:{0,1,2,3,4}) {
             ChannelAssumptions diffuse;
-            if(effect==0)diffuse.delay_ms=.5;
+            if(effect==0)diffuse.delay_ms=channel==Channel::fm?.51:.5;
             if(effect==1)diffuse.doppler_hz=.5;
             if(effect==2){diffuse.delay_ms=1.;diffuse.doppler_hz=.5;} // HF Typical point.
             if(effect==3)diffuse.selective_slow_depth=.1;
@@ -1437,26 +1491,24 @@ int main() {try {
         "Auto did not prefer tracked 4-QAM to binary FSK in the wider SSB envelope");
     ChannelAssumptions moderate=wider_ssb;
     moderate.delay_ms=6.;moderate.doppler_hz=10.;
-    for(const auto channel:{Channel::ssb,Channel::fm}) {
-        const auto fallback=resolve_snr_preset(channel,20.,moderate);
-        require(fallback.expected_snr_db==20.&&fallback.profile.modulation==ModulationFamily::fsk&&
-            fallback.profile.fsk_tones==2&&fallback.profile.fsk_spacing_hz==62.5&&
-            fallback.profile.symbol_rate==31.25,
-            "Radio HF Moderate did not select the qualified binary fallback");
-        if(channel==Channel::fm)rejects([&]{resolve_snr_preset(channel,19.,moderate);});
-        rejects([&]{validate_fast_expected_snr(fallback.profile,19.,moderate);});
-        auto worst=moderate;worst.delay_ms=7.;worst.doppler_hz=30.;
-        if(channel==Channel::ssb) {
-            const auto wide=resolve_snr_preset(channel,default_expected_snr(channel),worst).profile;
-            require(wide.modulation==ModulationFamily::fsk&&wide.fsk_spacing_hz==125.&&wide.fsk_groups==4,
-                "SSB HF Worst lost the four adjacent-pair waveform");
-            const auto single=resolve_snr_preset(channel,default_expected_snr(channel),worst,OfdmPolicy::disabled);
-            require(single.profile.fsk_groups==1&&single.profile.fsk_spacing_hz==125.,
-                "SSB HF Worst lost the selectable single wide pair");
-        } else rejects([&]{resolve_snr_preset(channel,20.,worst);});
-        worst.margin=2.;worst.baseband_ppm=0.;
-        rejects([&]{validate_receiver_assumptions(fallback.profile,worst);});
-    }
+    const auto ssb_fallback=resolve_snr_preset(Channel::ssb,20.,moderate);
+    require(ssb_fallback.expected_snr_db==20.&&ssb_fallback.profile.modulation==ModulationFamily::fsk&&
+        ssb_fallback.profile.fsk_tones==2&&ssb_fallback.profile.fsk_spacing_hz==62.5&&
+        ssb_fallback.profile.symbol_rate==31.25,
+        "SSB HF Moderate did not select the qualified binary fallback");
+    rejects([&]{validate_fast_expected_snr(ssb_fallback.profile,19.,moderate);});
+    auto ssb_worst=moderate;
+    ssb_worst.delay_ms=7.;
+    ssb_worst.doppler_hz=30.;
+    const auto wide=resolve_snr_preset(Channel::ssb,default_expected_snr(Channel::ssb),ssb_worst).profile;
+    require(wide.modulation==ModulationFamily::fsk&&wide.fsk_spacing_hz==125.&&wide.fsk_groups==4,
+        "SSB HF Worst lost the four adjacent-pair waveform");
+    const auto single=resolve_snr_preset(Channel::ssb,default_expected_snr(Channel::ssb),ssb_worst,OfdmPolicy::disabled);
+    require(single.profile.fsk_groups==1&&single.profile.fsk_spacing_hz==125.,
+        "SSB HF Worst lost the selectable single wide pair");
+    ssb_worst.margin=2.;
+    ssb_worst.baseband_ppm=0.;
+    rejects([&]{validate_receiver_assumptions(ssb_fallback.profile,ssb_worst);});
     auto fixed_ssb_excess=clean;
     fixed_ssb_excess.shift_ppm=1.;
     // This offset remains inside the audio band but exceeds the fixed SSB

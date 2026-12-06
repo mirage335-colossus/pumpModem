@@ -202,12 +202,15 @@ boundary after propagation. These values do not attenuate audio-DAC playback or
 change a physical receiver's gain.
 The independent Doppler/delay dropdown declares expected diffuse spread and
 receiver bounds. In software Simulation it selects a corresponding simplified
-channel model and bounds. Its presets are ordered **HF typical 0.5Hz 1ms**,
-**HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. Every nonzero preset uses
-the native Gaussian two-ray approximation with full 2σ Doppler width on both
-rays and the selected nominal differential delay. Admission retains a
-conservative diffuse envelope, which does not represent a universal worst
-realization. Gaussian receiver admission and simulation band checks reserve
+channel model and bounds. **IC-7100 FM** offers **None 0Hz 0ms** for direct
+line-of-sight and satellite paths, and **HF best 0.1Hz 0.5ms** for small terrestrial
+multipath on direct or repeater paths. The Fast test suite uses the choices
+for the selected channel. Where available the presets are ordered
+**HF typical 0.5Hz 1ms**, **HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**.
+Every nonzero preset uses the native Gaussian two-ray approximation with full
+2σ Doppler width on both rays and the selected nominal differential delay.
+Admission retains a conservative diffuse envelope with no claim of a universal
+worst realization. Gaussian receiver admission and simulation band checks reserve
 ±3B for spectral tails, where B = 2σ. The separate
 selective-AM dropdown starts at **None** for IC-7100 SSB and retains its
 existing None, slow, fast and Each percentage choices. Slow 0.1Hz and Fast

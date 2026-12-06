@@ -3,6 +3,9 @@
 #include "datapump/fast/modem.hpp"
 
 namespace datapump::fast::detail {
+// Check the declared spread before applying receiver search margins.
+void validate_channel_spread(Channel,const ChannelAssumptions&);
+
 inline bool supports_wide_wire_tracking(const Profile& p) {
     return p.channel==Channel::wire&&p.modulation==ModulationFamily::qam&&
         p.constellation<=256&&p.symbol_rate>=4000.;

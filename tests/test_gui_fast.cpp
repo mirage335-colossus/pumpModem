@@ -69,7 +69,7 @@ bool cable_tested_single_carrier_available() {
 }
 void policy_spread_recovery() {
     using F=ui::Field;using C=ui::Command;
-    for(const auto& [channel,snr]:{std::pair{"wire","62"},std::pair{"fm","20"}}) {
+    for(const auto* channel:{"wire","fm"}) {
         fast_ui::Controller controller([] {return false;});
         controller.select(F::fast_profile,channel);
         controller.edit(F::fast_text,"Spread recovery");
@@ -81,11 +81,11 @@ void policy_spread_recovery() {
             check(it!=options.end(),"Fast OFDM policy omitted Force Disable");
             return it->enabled;
         };
-        check(disabled()==(!wire||cable_tested_single_carrier_available()),
+        if(wire)check(disabled()==cable_tested_single_carrier_available(),
             "Clean single-carrier admission differed from the channel resolver");
         const auto initial_detail=controller.field(F::fast_detail).text;
         controller.select(F::fast_sim_spread,"sub9-best");
-        check_auto_snr(controller.field(F::fast_expected_snr),snr,reference);
+        check_auto_snr(controller.field(F::fast_expected_snr),"62",reference);
         if(wire) {
             const auto& spread=controller.field(F::fast_sim_spread);
             check(spread.options.size()==1&&spread.options.front().id=="none"&&spread.options.front().enabled&&
@@ -102,25 +102,28 @@ void policy_spread_recovery() {
                 "Selecting Audio Cable erased the retained acoustic spread");
             controller.close();continue;
         }
-        const auto spread_message=std::string(channel)+" spread did not enable Force Disable; constellation="+
-            controller.field(F::fast_constellation).selected+", status="+controller.field(F::fast_status).text;
-        check(disabled(),spread_message.c_str());
-        check(controller.field(F::fast_constellation).selected.ends_with("-FSK"),
-            "Spread declaration failed to resolve FSK");
-        controller.select(F::fast_ofdm,"disabled");
-        check(controller.field(F::fast_ofdm).selected=="disabled"&&
-              controller.enabled(C::fast_transmit),
-            "Spread FSK did not retain its Expected SNR with Force Disable");
-        check_auto_snr(controller.field(F::fast_expected_snr),snr,reference);
+        const auto& spread=controller.field(F::fast_sim_spread);
+        check(spread.options.size()==2&&spread.options[0].id=="none"&&spread.options[0].enabled&&
+            spread.options[1].id=="hf-best"&&spread.options[1].label=="HF best 0.1Hz 0.5ms"&&
+            spread.options[1].enabled&&spread.selected=="none"&&
+            controller.field(F::fast_detail).text==initial_detail&&controller.enabled(C::fast_transmit),
+            "FM did not offer exactly None and HF Best or accepted an unrelated spread");
+        controller.select(F::fast_sim_spread,"hf-best");
+        check(spread.selected=="hf-best"&&controller.enabled(C::fast_transmit),
+            "HF Best did not resolve a usable FM waveform");
+        check_auto_snr(controller.field(F::fast_expected_snr),"62","2.4");
+        controller.select(F::fast_profile,"ssb");
+        controller.select(F::fast_sim_spread,"aurora-worst");
+        controller.select(F::fast_profile,"fm");
+        check(spread.selected=="hf-best"&&controller.enabled(C::fast_transmit),
+            "Switching channels erased FM's retained spread or imported the SSB spread");
+        controller.select(F::fast_profile,"ssb");
+        check(spread.selected=="aurora-worst","Switching to FM erased the SSB spread");
+        controller.select(F::fast_profile,"fm");
         controller.select(F::fast_sim_spread,"none");
-        check(disabled()&&controller.enabled(C::fast_transmit)&&
-              controller.field(F::fast_detail).text.find("Single carrier")!=std::string::npos,
-            "Returning to clean declarations did not resolve the FM single-carrier default");
-        controller.select(F::fast_ofdm,"auto");
-        check(controller.field(F::fast_ofdm).selected=="auto"&&
-              controller.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos,
-            "Returning to OFDM Auto did not recover the clean SNR preset");
-        check_auto_snr(controller.field(F::fast_expected_snr),snr,reference);
+        check(spread.selected=="none"&&controller.enabled(C::fast_transmit)&&
+              controller.field(F::fast_detail).text==initial_detail,
+            "Returning to None did not restore the clean FM Tested preset");
         controller.close();
     }
 
@@ -149,17 +152,21 @@ void manual_qam_ofdm_policy() {
     fast_ui::Controller controller([] {return false;});
     controller.select(F::fast_profile,"fm");
     controller.edit(F::fast_text,"fox");
-    check(controller.field(F::fast_constellation).selected=="16"&&
-          controller.field(F::fast_expected_snr).selected=="20",
-        "FM did not start at its 20 dB Auto preset");
+    const auto details_match_policy=[&](std::string_view clean_details,std::string_view order) {
+        return controller.field(F::fast_detail).text.find(clean_details.find(" · OFDM · ")!=std::string::npos?
+            " · OFDM · "+std::string(order)+"-QAM · ":" · Single carrier · "+std::string(order)+"-QAM · ")!=
+            std::string::npos;
+    };
+    const auto clean_detail=controller.field(F::fast_detail).text;
+    check_auto_snr(controller.field(F::fast_expected_snr),"62","2.4");
 
     controller.select(F::fast_constellation,"4");
     const auto& detail=controller.field(F::fast_detail);
     check(controller.field(F::fast_constellation).selected=="4"&&
-          controller.field(F::fast_expected_snr).selected=="20"&&
+          controller.field(F::fast_expected_snr).selected=="62"&&
           detail.text.find("Manual waveform")!=std::string::npos&&
-          detail.text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
-        "Explicit FM 4-QAM did not select an admitted OFDM waveform");
+          details_match_policy(clean_detail,"4")&&controller.enabled(C::fast_transmit),
+        "Explicit FM 4-QAM did not select an admitted waveform");
 
     controller.select(F::fast_ofdm,"disabled");
     check(controller.field(F::fast_ofdm).selected=="disabled"&&
@@ -170,8 +177,8 @@ void manual_qam_ofdm_policy() {
     controller.select(F::fast_ofdm,"auto");
     check(controller.field(F::fast_ofdm).selected=="auto"&&
           controller.field(F::fast_constellation).selected=="4"&&
-          detail.text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
-        "Returning to Auto did not restore the manual FM 4-QAM OFDM waveform");
+          details_match_policy(clean_detail,"4")&&controller.enabled(C::fast_transmit),
+        "Returning to Auto did not restore the manual FM 4-QAM waveform");
 
     controller.select(F::fast_ofdm,"disabled");
     controller.select(F::fast_constellation,"16");
@@ -184,22 +191,18 @@ void manual_qam_ofdm_policy() {
     check(controller.field(F::fast_ofdm).selected=="auto"&&
           controller.field(F::fast_constellation).selected=="16"&&
           controller.field(F::fast_coding).selected=="half"&&
-          detail.text.find(" · OFDM · 16-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
+          details_match_policy(clean_detail,"16")&&controller.enabled(C::fast_transmit),
         "Returning to Auto discarded the constellation or coding edited while OFDM was disabled");
 
     controller.select(F::fast_constellation,"4");
     controller.select(F::fast_ofdm,"disabled");
     controller.select(F::fast_sim_spread,"sub9-best");
-    check(!controller.enabled(C::fast_transmit),"Manual FM QAM accepted an unsupported spread declaration");
+    check(controller.field(F::fast_sim_spread).selected=="none"&&controller.enabled(C::fast_transmit),
+        "Selecting an unavailable spread changed the manual FM waveform");
     controller.select(F::fast_ofdm,"auto");
     check(controller.field(F::fast_ofdm).selected=="auto"&&
-          controller.field(F::fast_constellation).selected=="4"&&!controller.enabled(C::fast_transmit),
-        "An unsupported manual QAM draft prevented restoring policy or lost the selected constellation");
-    controller.select(F::fast_sim_spread,"none");
-    check(controller.field(F::fast_ofdm).selected=="auto"&&
-          controller.field(F::fast_constellation).selected=="4"&&
-          detail.text.find(" · OFDM · 4-QAM · ")!=std::string::npos&&controller.enabled(C::fast_transmit),
-        "Clearing the spread did not restore the manual OFDM waveform on the same channel");
+          controller.field(F::fast_constellation).selected=="4"&&details_match_policy(clean_detail,"4")&&
+          controller.enabled(C::fast_transmit),"Unavailable spread prevented restoring OFDM Auto for manual FM QAM");
     controller.close();
 }
 void blocked_manual_qam_ofdm_policy() {
@@ -717,11 +720,11 @@ void fast_suite_controls() {
         check(simulation.field(F::fast_sim_margin).text==saved_margins[i]&&
               simulation.field(F::fast_sim_noise).text=="invalid shared noise",
               "The all-channel suite overwrote an independent declaration or shared simulation draft");
-        if(channels[i].id=="ssb")
+        if(channels[i].id=="ssb"||channels[i].id=="fm")
             for(const auto& spread:simulation.field(F::fast_sim_spread).options)
                 for(const auto& expected_profile:simulation.field(F::fast_expected_snr).options)
                     check(log().find(" · "+channels[i].label+" · "+spread.label+" · "+expected_profile.label+"\n")!=
-                          std::string::npos,"The suite omitted an SSB spread or Expected combination");
+                          std::string::npos,"The suite omitted a radio spread or Expected combination");
     }
     simulation.close();
 
@@ -1658,12 +1661,29 @@ void expected_profile_controls() {
         "Restoring OFDM Auto did not restore the SSB profile's four FSK pairs");
     controller.select(F::fast_sim_spread,"none");
     controller.select(F::fast_profile,"fm");
-    check_auto_snr(expected,"20","2.4");
-    check(expected.options.size()==short_menu.size()&&
-        std::ranges::none_of(expected.options,[](const ui::Option& option) {
-            return option.id=="generous:60"||option.id=="generous:50"||
-                option.id=="generous:40"||option.id=="generous:30";
-        }),"SSB Expected choices leaked into the FM profile");
+    check_auto_snr(expected,"62","2.4");
+    constexpr std::array fm_menu{
+        MenuRow{"manual","Manual"},MenuRow{"62","Auto: Tested 62dB SNR 2.4kHz bw"},
+        MenuRow{"generous-baseline","Auto: Baseline Generous 62dB SNR 2.4kHz bw"},
+        MenuRow{"generous:40","Auto: Generous -00%bw 40dB SNR 2.4kHz bw"},
+        MenuRow{"generous:30","Auto: Generous -00%bw 30dB SNR 2.4kHz bw"},
+        MenuRow{"generous:20","Auto: Generous -00%bw 20dB SNR 2.4kHz bw"},
+        MenuRow{"generous:10","Auto: Generous -00%bw 10dB SNR 2.4kHz bw"},
+        MenuRow{"generous:0","Auto: Generous -01%bw 0dB SNR 2.4kHz bw"},
+        MenuRow{"generous:-10","Auto: Generous -01%bw -10dB SNR 2.4kHz bw"},
+        MenuRow{"generous:-20","Auto: Generous -01%bw -20dB SNR 2.4kHz bw"},
+        MenuRow{"generous:-30","Auto: Generous -01%bw -30dB SNR 2.4kHz bw"}};
+    check(std::ranges::equal(expected.options,fm_menu,[](const ui::Option& option,const MenuRow& row) {
+        return option.id==row.first&&option.label==row.second;
+    }),"FM Expected choices differ from its specification");
+    for(const auto* spread:{"none","hf-best"}) {
+        controller.select(F::fast_sim_spread,spread);
+        controller.select(F::fast_expected_snr,"generous-baseline");
+        check(expected.selected=="generous-baseline"&&controller.enabled(C::fast_transmit)&&
+            generous_detail.find("Generous theoretical estimate · 62 dB declared")!=std::string::npos&&
+            generous_detail.find("0.1% bandwidth loss")!=std::string::npos,
+            "FM Baseline Generous did not use the 62 dB reference for the declared spread");
+    }
     controller.close();
 }
 
@@ -1820,7 +1840,7 @@ void snr_and_symbol_rate_controls() {
     }
     struct DefaultSnr {std::string_view channel;std::string_view id;std::string_view reference;};
     constexpr std::array snr_defaults{
-        DefaultSnr{"wire","62","18.0"},DefaultSnr{"ssb","62","2.4"},DefaultSnr{"fm","20","2.4"},
+        DefaultSnr{"wire","62","18.0"},DefaultSnr{"ssb","62","2.4"},DefaultSnr{"fm","62","2.4"},
         DefaultSnr{"acoustic","25","17.5"},DefaultSnr{"acoustic-short","22","17.5"}
     };
     for(const auto& preset:snr_defaults) {
@@ -2305,25 +2325,27 @@ void presentation_and_retention() {
         [](const auto& option){return option.label.find("APSK")!=std::string::npos;}),
         "Fast modulation choices still expose the retired APSK format");
     app.select(F::fast_profile,"fm");
-    check(app.field(F::fast_profile).selected=="fm"&&app.field(F::fast_constellation).selected=="16"&&
-        app.field(F::fast_coding).selected=="eight-ninths"&&app.field(F::fast_depth).selected=="1"&&
+    const auto fm_auto_detail=app.field(F::fast_detail).text;
+    check(app.field(F::fast_profile).selected=="fm"&&app.field(F::fast_expected_snr).selected=="62"&&
         app.field(F::fast_fec).selected=="sparse"&&app.field(F::fast_mono).checked&&
-        app.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos,
+        fm_auto_detail.find("Auto preset · 62 dB SNR (assumed) over 2400 Hz")!=std::string::npos,
         "FM radio capacity defaults differ from modem profile");
-    app.select(F::fast_ofdm,"disabled");
-    check(app.field(F::fast_expected_snr).selected=="20"&&
-          app.field(F::fast_detail).text.find("Single carrier")!=std::string::npos,
-        "FM Force Disable did not restore single-carrier geometry");
-    app.select(F::fast_ofdm,"auto");
-    check(app.field(F::fast_expected_snr).selected=="20"&&
-          app.field(F::fast_detail).text.find(" · OFDM · ")!=std::string::npos,
-        "FM OFDM Auto did not restore the preset");
+    if(std::ranges::any_of(app.field(F::fast_ofdm).options,[](const auto& option) {
+        return option.id=="disabled"&&option.enabled;
+    })) {
+        app.select(F::fast_ofdm,"disabled");
+        check(app.field(F::fast_expected_snr).selected=="62"&&
+              app.field(F::fast_detail).text.find("Single carrier")!=std::string::npos,
+            "FM Force Disable did not resolve its admitted single-carrier geometry");
+        app.select(F::fast_ofdm,"auto");
+        check(app.field(F::fast_detail).text==fm_auto_detail,"FM OFDM Auto did not restore the preset");
+    }
     app.select(F::fast_constellation,"4");app.select(F::fast_ofdm,"disabled");
-    check(app.field(F::fast_expected_snr).selected=="20"&&
+    check(app.field(F::fast_expected_snr).selected=="62"&&
           app.field(F::fast_detail).text.find("Manual waveform")!=std::string::npos&&
           app.field(F::fast_detail).text.find("Single carrier")!=std::string::npos,
         "FM manual waveform could not restore single-carrier geometry at the channel's SNR");
-    app.select(F::fast_ofdm,"auto");app.select(F::fast_expected_snr,"20");
+    app.select(F::fast_ofdm,"auto");app.select(F::fast_expected_snr,"62");
     app.select(F::fast_depth,"16");check(app.field(F::fast_depth).selected=="16","Fast radio LDPC depth choice ignored");
     check(std::none_of(app.field(F::fast_depth).options.begin(),app.field(F::fast_depth).options.end(),
         [](const auto& option){return option.id=="62"||option.id=="64";}),

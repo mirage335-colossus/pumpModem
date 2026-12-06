@@ -104,6 +104,61 @@ effects at its modeled input in software. A low actual signal level or room
 echo outside the declared end-to-end support can defeat a physical loopback
 at the same GUI settings. [Acoustic spread checks](validation.md#fast-acoustic-spread-trend-checks).
 
+### IC-7100 FM qualification paths
+
+The FM profile accepts **None 0Hz 0ms** for a direct or line-of-sight
+path and **HF best 0.1Hz 0.5ms** for short terrestrial multipath. The
+spread describes excess path delay and diffuse Doppler width. A line-of-sight
+satellite link can still have a substantial common Doppler shift from orbital
+motion. The receiver audio model assumes the radio has already tuned that RF
+shift. Different satellite paths can have different Dopplers when reflections
+are appreciable. [Two-ray LEO channel analysis](https://www.itu.int/dms_pub/itu-s/opb/jnl/S-JNL-VOL5.ISSUE2-2024-A18-PDF-E.pdf)
+
+The offline `fast_channel_probe --fm-link direct|repeater` fixture sends the
+canonical transmitter's PCM through a causal complex-envelope RF model. It uses
+bounded FM deviation (2.5 kHz for full-scale PCM by default), a one-pole IF
+with a nominal 9 kHz pole, and an ideal amplitude-insensitive phase
+discriminator. The transmitted deviation scales with the actual PCM level.
+HF Best adds a delayed Gaussian diffuse RF component on the first hop. Its
+mean echo power is 20 dB below the direct path by default.
+The ordinary two-diffuse-ray audio simulation remains an independent stress
+case. An optional constant RF tuning residual is applied on the first hop
+with `--fm-rf-offset-hz`. [NTIA limiter and discriminator analysis](https://its.ntia.gov/publications/download/81-87_ocr.pdf#page=10)
+
+The repeater route adds a 300–2700 Hz voice-band response before a second FM
+hop. Both routes end with 250–3200 Hz receive-audio shoulders. Optional key-up
+mute removes initial recovered PCM and preserves the signal timeline. These
+responses are engineering fixtures. The IC-7100 manual distinguishes its AF and
+9600 b/s DATA connections and gives separately adjustable USB modulation
+levels. An analog repeater may route audio through a flat or voice path. For
+example, the Motorola MTR3000 documents a 300–3000 Hz emphasis response and
+separate FM hum-and-noise figures. The model does not characterize individual
+radio filters, matched or mismatched voice emphasis, squelch logic, or a full
+satellite pass. [Icom full manual](https://www.icomjapan.com/support/manual/2288/)
+[Motorola MTR3000 specifications](https://www.motorolasolutions.com/content/dam/msi/docs/business/product_lines/mototrbo/repeaters/_documents/_static_files/mototrbo_repeater_brochure_low.pdf#page=11)
+
+`--fm-rf-cn-db` adds complex noise before each discriminator, specified in the
+modeled IF's noise-equivalent bandwidth for a unit-power unmodulated carrier.
+`--fm-af-snr-db` sets independent
+receiver PCM noise after the RF and audio response relative to nominal TX power
+in 2.4 kHz. Use `--noise-dbm-hz off` to isolate the RF fixture from additive
+audio noise. Omit `--fm-link` for an audio-only measurement. In this latter
+case `--fm-frequency-loss` can erase the rounded Generous OFDM carrier budget
+explicitly. The 62 dB Tested reference uses the reported audio cable SNR.
+The RF fixture supplies simulated evidence and does not claim an on-air SNR
+or qualification of an actual transceiver or repeater.
+Measurements of commodity land-mobile FM radios show a steep loss of
+demodulated SNR below the FM threshold. The separate RF and audio tests here
+let that behavior affect the discriminator without treating a calibrated
+audio SNR as a fixed RF sensitivity. [Rowe and Bece, 2025](https://arxiv.org/abs/2509.17286)
+
+Offline `--fm-expected` runs support generated attachments up to 5 MiB and
+3600 seconds of modeled audio, with optional interior DATA interruptions. A
+muted gap through the FM fixture removes modulation for the selected interval
+while the modeled RF carrier and configured noise continue.
+
+### Fast FSK
+
 The shared
 finite-window calculation and native FSK detector implement configuration
 admission. The single-group catalog is `4-31.25spacing_31.25rate-FSK` and

@@ -140,9 +140,10 @@ See [Fast mode](fast-mode.md) for the full peer/WAV contract. The FSK numeric
 engineering floor is 40.5 dB-Hz, equivalent to +6.698 dB in the 2.4 kHz SSB/FM
 reference band and −1.930 dB in the 17.5 kHz short-acoustic reference band.
 Admission converts known Expected SNR using its reference bandwidth and rejects
-levels below the conservative screen before source access. The GUI's SSB and
-FM profiles each use 20 dB over 2.4 kHz for both automatic and manual
-waveforms. Actual live C/N0 requires a measurement.
+levels below the conservative screen before source access. The standalone
+20 dB SSB and FM trials below used a 2.4 kHz reference. Current GUI Tested
+references and the derived settings appear in [Fast Expected presets](fast-snr-presets.md).
+Actual live C/N0 requires a measurement.
 The raw-clock pure check supports 20 ms/J=1 at 44.1, 48 and 96 kHz. Converted
 48 kHz supports only 5 ms/J=2, not 20 ms. The shared-reference Auto calculation
 is a pure geometry result and was not matched to the prior ordered noise-gate
@@ -814,8 +815,10 @@ The following table preserves the
 earlier Classic-to-64-QAM comparison and FM settings; its 8.69 kbit/s SSB
 estimate and the separate 10.58 kbit/s 256-QAM trial belong to previous
 geometries, not the adopted default. Its FM capacity column likewise predates
-the sixteen-symbol pilot revision: current FM finite 50 MB estimates are
-7,318.31 bit/s public and 7,311.24 bit/s keyed.
+the sixteen-symbol pilot revision. A later manual 64-QAM reference with
+that revision estimated 7,318.31 bit/s public and 7,311.24 bit/s keyed. See
+the [current FM validation](validation.md#fast-ic-7100-fm-audio-and-repeater-checks)
+for the present Auto waveform.
 
 | Profile | Classic public / keyed bit/s | 64-QAM capacity public / keyed bit/s | Speedup public / keyed |
 | --- | ---: | ---: | ---: |

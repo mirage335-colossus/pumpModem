@@ -21,7 +21,7 @@ inline bool uses_slowest_compact_qam(const Profile& p) noexcept {
 }
 
 inline bool uses_cabled_qam_eye(const Profile& p) noexcept {
-    if(uses_compact_cabled_qam(p))return p.symbol_rate==125.||uses_slowest_compact_qam(p);
+    if(uses_compact_cabled_qam(p))return p.symbol_rate>=narrow_fm_compact_qam_baud||uses_slowest_compact_qam(p);
     return (p.channel==Channel::wire||p.channel==Channel::ssb)&&p.modulation==ModulationFamily::qam&&p.capacity_mode&&
         !p.acoustic_ofdm&&p.constellation>=16;
 }
@@ -47,7 +47,7 @@ inline bool supports_slow_compact_qam(const Profile& p) noexcept {
 }
 
 inline bool uses_narrow_acoustic_tracking(const Profile& p) noexcept {
-    if(uses_compact_cabled_qam(p))return p.symbol_rate==125.;
+    if(uses_compact_cabled_qam(p))return p.symbol_rate>=narrow_fm_compact_qam_baud;
     return uses_short_acoustic_waveform(p) && p.capacity_mode &&
         p.modulation==ModulationFamily::qam && !p.acoustic_ofdm &&
         p.constellation==4 && p.sample_rate==48000 &&
@@ -58,25 +58,25 @@ inline bool uses_narrow_acoustic_tracking(const Profile& p) noexcept {
         p.pilot_spacing_symbols==16;
 }
 
-inline bool uses_fast_ssb_qam_tracking(const Profile& p) noexcept {
+inline bool uses_fast_radio_qam_tracking(const Profile& p) noexcept {
     const bool pilot_geometry=(p.symbol_rate==500.&&p.pilot_spacing_symbols==32)||
         (p.symbol_rate==750.&&p.pilot_spacing_symbols==16)||
         (p.symbol_rate==900.&&p.pilot_spacing_symbols==23);
-    return p.channel==Channel::ssb&&p.capacity_mode&&p.modulation==ModulationFamily::qam&&
+    return radio_audio_channel(p.channel)&&p.capacity_mode&&p.modulation==ModulationFamily::qam&&
         !p.acoustic_ofdm&&p.sample_rate==48000&&p.carrier_hz==1500.&&p.rolloff==.10&&
         p.constellation==4&&p.code_rate==CodeRate::half&&p.ldpc_frame_bits==16200&&
         p.interleave_depth==1&&p.marker_spacing_intervals==1&&pilot_geometry;
 }
 
 inline bool uses_local_qam_tracking(const Profile& p) noexcept {
-    if(uses_narrow_acoustic_tracking(p)||uses_fast_ssb_qam_tracking(p))return true;
-    const bool ssb_qam=(p.constellation==4&&p.symbol_rate>=125.&&p.symbol_rate<=250.)||
+    if(uses_narrow_acoustic_tracking(p)||uses_fast_radio_qam_tracking(p))return true;
+    const bool radio_qam=(p.constellation==4&&p.symbol_rate>=125.&&p.symbol_rate<=250.)||
         (p.constellation==16&&p.marker_spacing_intervals==1&&(p.symbol_rate==125.||p.symbol_rate==250.));
-    const bool tracked_ssb=p.channel==Channel::ssb&&p.carrier_hz==1500.&&ssb_qam;
+    const bool tracked_radio=radio_audio_channel(p.channel)&&p.carrier_hz==1500.&&radio_qam;
     const bool tracked_acoustic=(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
         p.sample_rate==48000&&p.carrier_hz==4000.&&p.symbol_rate==250.&&
         p.marker_spacing_intervals==1&&(p.constellation==4||p.constellation==16);
-    return (tracked_ssb||tracked_acoustic) && p.modulation==ModulationFamily::qam && !p.acoustic_ofdm &&
+    return (tracked_radio||tracked_acoustic) && p.modulation==ModulationFamily::qam && !p.acoustic_ofdm &&
         p.code_rate==CodeRate::half && p.interleave_depth==1 &&
         p.ldpc_frame_bits==16200 && p.pilot_spacing_symbols==16 &&
         p.rolloff==.10;

@@ -59,6 +59,7 @@ struct RejectionCase {
 
 std::string_view waveform_rejection(Channel channel,double delay_ms,double doppler_hz,std::string_view fallback) {
     if(channel==Channel::wire&&(delay_ms>0.||doppler_hz>0.))return "Doppler / delay spread None";
+    if(channel==Channel::fm&&(delay_ms>.5||doppler_hz>.1))return "Doppler / delay spread None or HF Best";
     return fallback;
 }
 
@@ -471,12 +472,12 @@ void qam_phase_engineering_boundary() {
 }
 
 void auto_spread_preset_uses_supported_waveforms() {
-    enum class Waveform { rejected, fsk, ssb_qam, acoustic };
+    enum class Waveform { rejected, radio_qam, acoustic };
     struct ChannelCase { Channel channel; Waveform stationary, moving; };
     constexpr std::array cases{
         ChannelCase{Channel::wire, Waveform::rejected, Waveform::rejected},
-        ChannelCase{Channel::ssb, Waveform::ssb_qam, Waveform::ssb_qam},
-        ChannelCase{Channel::fm, Waveform::fsk, Waveform::fsk},
+        ChannelCase{Channel::ssb, Waveform::radio_qam, Waveform::radio_qam},
+        ChannelCase{Channel::fm, Waveform::radio_qam, Waveform::radio_qam},
         ChannelCase{Channel::acoustic, Waveform::acoustic, Waveform::acoustic},
         ChannelCase{Channel::acoustic_short, Waveform::acoustic, Waveform::acoustic},
     };
@@ -495,13 +496,7 @@ void auto_spread_preset_uses_supported_waveforms() {
             const auto selected=resolve_snr_preset(item.channel,expected_snr,assumptions).profile;
             validate_waveform_assumptions(selected,assumptions);
             validate_receiver_assumptions(selected,assumptions);
-            if (expected==Waveform::fsk) {
-                require(selected.modulation==ModulationFamily::fsk&&
-                    selected.symbol_rate==31.25&&selected.fsk_tones==4,
-                    "Auto did not select the supported four-tone FSK profile");
-                const auto receipt=detail::fsk_compatibility(selected,assumptions);
-                require(receipt.admitted,"Auto FSK did not have an admitted finite-window receipt");
-            } else if (expected==Waveform::acoustic) {
+            if (expected==Waveform::acoustic) {
                 require(selected.modulation==ModulationFamily::qam&&selected.extended_training&&
                     receiver_assumption_bounds(selected,assumptions).admitted.delay_ms>=assumptions.delay_ms,
                     "Acoustic Auto lost its supported extended QAM timing for mild spread");
@@ -509,10 +504,10 @@ void auto_spread_preset_uses_supported_waveforms() {
                 require(selected.modulation==ModulationFamily::qam&&selected.acoustic_ofdm&&
                     selected.ofdm_fft_size==8192&&selected.ofdm_long_delay&&
                     selected.ofdm_pilot_stride==4&&selected.constellation==64&&selected.extended_training,
-                    "SSB Auto lost the mild-spread prefix-free QAM waveform");
+                    "Radio Auto lost the mild-spread prefix-free QAM waveform");
                 const auto single=resolve_snr_preset(item.channel,expected_snr,assumptions,OfdmPolicy::disabled).profile;
                 require(single.modulation==ModulationFamily::qam&&!single.acoustic_ofdm&&single.extended_training,
-                    "SSB Force Disable lost tracked single-carrier QAM");
+                    "Radio Force Disable lost tracked single-carrier QAM");
                 validate_receiver_assumptions(single,assumptions);
             }
             std::cout<<"auto_spread channel="<<channel_name(item.channel)

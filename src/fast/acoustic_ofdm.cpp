@@ -42,7 +42,7 @@ unsigned scaled_marker_errors(std::size_t bins,unsigned reference) {
     return static_cast<unsigned>(std::max<std::uint64_t>(1,scaled));
 }
 bool staggered_stationary_comb(const Profile& p) {
-    return p.channel==Channel::wire||stationary_ssb_geometry(p);
+    return p.channel==Channel::wire||stationary_radio_geometry(p);
 }
 Profile checked(Profile p) {
     validate(p);if(!p.acoustic_ofdm)throw Error("Acoustic OFDM engine requires its matching profile");return p;
@@ -88,7 +88,7 @@ struct Geometry {
         last(static_cast<std::size_t>(std::floor(p.ofdm_high_hz*n/p.sample_rate))),
         bps(std::countr_zero(p.constellation)),cycle_bits(0),cycle_intervals(fast::cycle_intervals(p)),blocks(0),
         nonce_bits(nonce_wire_bits(p)),stationary_nonce_diversity(diversified_stationary_nonce(p)),
-        nonce_parts(short_ssb_long_delay(p)?4:(p.ofdm_long_delay&&p.channel==Channel::ssb?2:1)),
+        nonce_parts(short_radio_long_delay(p)?4:(p.ofdm_long_delay&&radio_audio_channel(p.channel)?2:1)),
         data_observations(long_delay_observation_count(p)) {
         cycle_bits=cycle_intervals*physical_interval_bits;
         if(MovingOfdmSchedule::matches(p)) {
@@ -101,7 +101,7 @@ struct Geometry {
             blocks=moving->cycle_tiles();
             return;
         }
-        if(last<=first||last>=n/2||(!short_ssb_long_delay(p)&&last-first+1<512))
+        if(last<=first||last>=n/2||(!short_radio_long_delay(p)&&last-first+1<512))
             throw Error("Acoustic OFDM requires at least 512 active frequency bins");
         const auto stride=std::max<std::size_t>(2,std::min<std::size_t>(p.ofdm_pilot_stride,(last-first+1)/(2*signature_tones+2)));
         for(auto k=first;k<=last;++k) {
@@ -126,7 +126,7 @@ struct Geometry {
                 (((k-first)/stride)%2?verify:track).push_back(k);
             } else data.push_back(k);
         }
-        if(verify.size()<(short_ssb_long_delay(p)?short_ssb_minimum_held_tones:signature_tones))
+        if(verify.size()<(short_radio_long_delay(p)?short_radio_minimum_held_tones:signature_tones))
             throw Error("Acoustic OFDM has insufficient independent marker tones");
         wire_labels=(cycle_bits+bps-1)/bps;
         if(p.ofdm_long_delay) {
@@ -136,7 +136,7 @@ struct Geometry {
             const auto observations=p.ofdm_interleaved?2*wire_labels:wire_labels;
             blocks=(observations+data.size()-1)/data.size();
         }
-        if(p.ofdm_interleaved||short_ssb_long_delay(p)) {
+        if(p.ofdm_interleaved||short_radio_long_delay(p)) {
             // Start near the golden-ratio fraction to avoid a short periodic
             // walk through coded labels. Coprimality makes the map bijective.
             interleave_step=wire_labels*618/1000;
@@ -189,7 +189,7 @@ struct Geometry {
     }
 };
 std::size_t nonce_tiles(const Profile& p) {
-    return short_ssb_long_delay(p)?2*long_delay_nonce_tiles:(p.ofdm_long_delay?long_delay_nonce_tiles:1);
+    return short_radio_long_delay(p)?2*long_delay_nonce_tiles:(p.ofdm_long_delay?long_delay_nonce_tiles:1);
 }
 std::size_t first_nonce_tile(const Profile& p) {return acoustic_ofdm::preamble_symbols(p)-nonce_tiles(p);}
 void observe(const SymbolObserver& callback,C value) {if(callback)try{callback(static_cast<std::complex<float>>(value));}catch(...) {}}
@@ -208,7 +208,7 @@ std::size_t additional_training_blocks(const Profile& p) {
 
 bool enabled(const Profile& p){return p.acoustic_ofdm;}
 std::size_t nonce_wire_bits(const Profile& p) {
-    if(MovingOfdmSchedule::matches(p)||(p.ofdm_long_delay&&p.channel==Channel::ssb))
+    if(MovingOfdmSchedule::matches(p)||(p.ofdm_long_delay&&radio_audio_channel(p.channel)))
         return detail::extended_waveform_nonce_bits;
     if(!p.acoustic_ofdm||p.modulation!=ModulationFamily::qam||
        (!p.ofdm_interleaved&&!diversified_stationary_nonce(p)))return detail::waveform_nonce_bits;
@@ -519,11 +519,11 @@ struct Receiver::Impl {
     std::vector<C> decision_waveform;
     std::array<std::vector<OpeningReference>,3> opening_references;
     std::size_t opening_pair_offset=0;
-    std::size_t opening_confirmation_tiles() const {return short_ssb_long_delay(p)?2:1;}
+    std::size_t opening_confirmation_tiles() const {return short_radio_long_delay(p)?2:1;}
     std::size_t opening_window() const {return (2+opening_confirmation_tiles())*g.n+32;}
     std::size_t overlap_lookahead() const {return g.radius+(p.ofdm_long_delay?g.memory/2:0);}
-    bool tracks_ssb_origin() const {
-        return short_ssb_long_delay(p)&&p.constellation>4&&p.ofdm_pilot_stride==4&&!nonce_pending;
+    bool tracks_narrow_origin() const {
+        return short_radio_long_delay(p)&&p.constellation>4&&p.ofdm_pilot_stride==4&&!nonce_pending;
     }
     std::vector<std::size_t> signature,terminal_candidates,terminal_signature,alignment_signature;
     std::vector<std::size_t> marker_tones,noise_tones;
@@ -555,12 +555,12 @@ struct Receiver::Impl {
         if(p.ofdm_long_delay) {
             // Noise calibration and sign verification use separate known
             // tones, both outside the channel and clock tracking bank.
-            // The SSB band keeps two verification tones per noise tone to
+            // The radio band keeps two verification tones per noise tone to
             // meet the same held marker length with fewer active carriers.
-            const auto noise_stride=p.channel==Channel::ssb?3U:2U;
+            const auto noise_stride=radio_audio_channel(p.channel)?3U:2U;
             for(std::size_t i=0;i<g.verify.size();++i)
                 (i%noise_stride?marker_tones:noise_tones).push_back(g.verify[i]);
-            if(marker_tones.size()<(short_ssb_long_delay(p)?short_ssb_minimum_held_tones:signature_tones))
+            if(marker_tones.size()<(short_radio_long_delay(p)?short_radio_minimum_held_tones:signature_tones))
                 throw Error("Fast long-delay OFDM has insufficient independent held marker tones");
         }
         if(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short||staggered_stationary_comb(p)||p.ofdm_long_delay) {
@@ -569,8 +569,8 @@ struct Receiver::Impl {
                 if(!std::binary_search(g.track.begin(),g.track.end(),bin)&&
                    !std::binary_search(noise_tones.begin(),noise_tones.end(),bin))terminal_candidates.push_back(bin);
         }
-        if(short_ssb_long_delay(p)&&terminal_candidates.size()<signature_tones)
-            throw Error("Fast SSB OFDM has insufficient independent terminal tones");
+        if(short_radio_long_delay(p)&&terminal_candidates.size()<signature_tones)
+            throw Error("Fast narrowband OFDM has insufficient independent terminal tones");
         block=first_nonce_tile(p);
         next_search=opening_window();
     }
@@ -739,7 +739,7 @@ struct Receiver::Impl {
         // A 16-tile long-delay opening has room for a later pair
         // after a fade over the first two. Its own input window uses the
         // same thresholds, and the final three tiles remain independent.
-        if(!pending&&(p.channel==Channel::acoustic||p.channel==Channel::ssb)&&p.ofdm_long_delay&&
+        if(!pending&&(p.channel==Channel::acoustic||radio_audio_channel(p.channel))&&p.ofdm_long_delay&&
            p.ofdm_training_blocks==16&&scan_once_per_tile)
             try_pair(opening_references[2],8);
         next_search+=g.n/2;
@@ -860,7 +860,7 @@ struct Receiver::Impl {
         constexpr double center_gain=.005;
         const auto center_step_limit=.00045*g.n;
         const auto excess_delay=std::max(0.,std::abs(fit.delay_center)-g.memory/8.);
-        const auto center_step=short_ssb_long_delay(p)?
+        const auto center_step=short_radio_long_delay(p)?
             std::copysign(std::min(center_gain*excess_delay,center_step_limit),fit.delay_center):0.;
         // An audio input can change sample position abruptly at a stable
         // clock rate. Require two consecutive held-marker confirmations
@@ -868,7 +868,7 @@ struct Receiver::Impl {
         // agreeing within one path extent. Higher-order symbols need the
         // corrected aperture for reliable amplitude decisions.
         double origin_shift=0.;
-        if(tracks_ssb_origin()&&std::abs(fit.delay_center)>g.memory/4.) {
+        if(tracks_narrow_origin()&&std::abs(fit.delay_center)>g.memory/4.) {
             if(pending_origin_shift&&pending_origin_shift->first+1==block&&
                std::abs(fit.delay_center-pending_origin_shift->second)<=g.memory/8.) {
                 origin_shift=fit.delay_center;
@@ -1325,7 +1325,7 @@ struct Receiver::Impl {
         for(std::size_t lag=0;lag<aperture;++lag)equalizer[lag]=tap(lag,lag);
         for(std::size_t lag=1;lag<=aperture;++lag)
             equalizer[equalizer_size-lag]=tap(g.n-lag,lag);
-        if(short_ssb_long_delay(p)) {
+        if(short_radio_long_delay(p)) {
             // Use the noise-shrunk taps before inverting the response.
             // The signed interval excludes the comb's shared endpoint.
             double energy=std::norm(equalizer[0]),moment=0.;
@@ -1925,7 +1925,7 @@ struct Receiver::Impl {
         state.acquired=true;
         completion.arm(observed_tick(next_window));
     }
-    bool align_ssb_comb_origin(double first,WaveformDomain domain,std::vector<C>& observed,BlockFit& fit) {
+    bool align_narrow_comb_origin(double first,WaveformDomain domain,std::vector<C>& observed,BlockFit& fit) {
         // A shift by N/4 aliases on the fitting comb. It rotates the held
         // tones (1 mod 4) by a quarter turn. Screen those independently
         // addressed tones before fitting a displaced current aperture.
@@ -1983,7 +1983,7 @@ struct Receiver::Impl {
         }
         const auto marker=measure_marker(y,domain,block,signature,fit);
         bool present=gain_is_present(fit)&&marker.confirms(scaled_marker_errors(signature.size(),continuity_errors));
-        bool alignment_step=!present&&tracks_ssb_origin()&&align_ssb_comb_origin(first,domain,y,fit);
+        bool alignment_step=!present&&tracks_narrow_origin()&&align_narrow_comb_origin(first,domain,y,fit);
         if(alias_support>received)return;
         if(alignment_step)present=true;
         // At most one quarter wrong among the smallest bank of 128 random
@@ -2396,7 +2396,7 @@ struct Receiver::Impl {
         }
         const auto extra=repaired_data_lookahead();
         const auto history=std::max(grid_lock?std::max(g.radius+extra,g.n):g.radius+extra,
-            tracks_ssb_origin()?2*g.radius:0);
+            tracks_narrow_origin()?2*g.radius:0);
         const auto keep=locked?std::max(0.,next_window-history*1.001-32):pending?std::max(0.,candidate-g.radius-32):
             std::max(0.,static_cast<double>(next_search-opening_window())-g.memory);
         discard_audio(static_cast<std::uint64_t>(std::min<double>(received,keep)));

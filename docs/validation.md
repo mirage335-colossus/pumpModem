@@ -207,6 +207,103 @@ noise equivalent of frequency loss. Flat +20 and +10 dB also recovered
 at both independently selected clock extremes (+99 and −98 ppm). The
 admission and data tests apply to matched settings at both ends.
 
+## Fast IC-7100 FM audio and repeater checks
+
+The native Fast probe exercised the 62 dB audio reference across 2.4 kHz and
+all Expected tier labels for both legal FM spread declarations. Seed 8459
+carried the authenticated three-byte source `fox` with crystal clocks and
+each tier's modeled AF noise. The HF Best path used independent Gaussian
+diffuse rays across 0.5 ms at 0.1 Hz width. A successful row required exact
+authenticated bytes and physical completion. Disabled rows failed admission
+before any source or receiver work. The table reports rounded steady encoded
+source rate estimates from the 50 MB fixture. Native probe SHA-256
+`7ac0a7760a9112cc94dd455546afb89d9ab0066a115954a7382ba1bade6c0e35`.
+Manual with the inherited Tested waveform also completed on both RF fixtures.
+
+| Expected | None | HF Best |
+| --- | ---: | ---: |
+| Tested 62 dB | 13,061 bit/s | 2,242 bit/s |
+| Baseline Generous 62 dB | 11,423 bit/s | 2,242 bit/s |
+| Generous 40 dB | 11,423 bit/s | 2,242 bit/s |
+| Generous 30 dB | 9,001 bit/s | 1,545 bit/s |
+| Generous 20 dB | 4,373 bit/s | 699 bit/s |
+| Generous 10 dB | 1,997 bit/s | 200 bit/s |
+| Generous 0 dB | 37.4 bit/s | 19.2 bit/s |
+| Generous −10 dB | 6.17 bit/s | Disabled |
+| Generous −20 dB | Disabled | Disabled |
+| Generous −30 dB | Disabled | Disabled |
+
+The stationary profile uses 1024-QAM, a 32,768-point transform and rate-8/9
+LDPC. A matched 32 KiB direct RF test at 45 dB modeled IF C/N recovered
+256-QAM at rate 7/9 and 1024-QAM at rates 7/9 and 8/9. The latter gave the
+highest sustained rate among those successful candidates. In a paired 32 KiB
+holdout at 42 dB IF C/N, 1024-QAM recovered exact bytes while 4096-QAM did
+not authenticate. At 45 dB, both 4096-QAM and 16384-QAM failed to authenticate.
+The holdout included +750 Hz residual RF detuning and a 350 ms opening mute.
+Separate 32 KiB Baseline Generous audio at 45 dB with two contiguous
+erased bins completed. HF Best uses 5.859 Hz
+spacing and 64-QAM at rate 1/2 in the strongest tiers, with 16-QAM at 30 dB
+and 4-QAM at 20 dB. HF Best at 10 dB uses two separately masked observations
+on a narrower comb, with at least 64 held verification tones after reserving
+noise calibration and the modeled band loss. It completed in the diffuse AF
+and voice repeater fixtures.
+An independent 1,200-byte HF Best Generous 30 run with one erased bin also
+completed.
+
+At 0 dB HF Best, 125-baud compact 4-QAM missed acquisition in seed 1781
+although it passed seed 12467. The Rayleigh-average 90% symbol-decision
+screen gives about 9.31 dB per symbol before residual tracking error.
+The 64-baud candidate raises mean symbol energy by 2.91 dB while keeping
+the pilot interval, delay, and tracking fit within bounds. It recovered
+both nominal diffuse seeds and two independent Gaussian holdouts with
+20% extra delay and Doppler. At −10 dB with None, stationary 15.625-baud
+4-QAM recovered exact text in seeds 1781 and 8459. Further reduction in
+signal does not meet the implemented acquisition bounds. At −20 dB with
+the 4 dB reserve, (C/N_0) is about 9.8 dB-Hz in the 2.4 kHz reference.
+That gives about −2.1 dB per symbol at 15.625 baud, below the 6 dB stationary
+marker floor. The −10 dB stationary geometry supplies about 7.9 dB per
+symbol, below the diffuse screen even before accounting for pilot drift.
+[Rayleigh decision probability](https://web.stanford.edu/~dntse/papers/main.pdf#page=69)
+
+The two-hop voice repeater fixture passes recovered audio through a
+300–2700 Hz response between limiter-discriminator hops. The direct and
+repeater sweep at 45 dB modeled IF C/N used +750 Hz residual RF detuning
+and 350 ms opening mute. HF Best added a −18 dB delayed fading RF component.
+The 64 KiB Tested HF Best run recovered all bytes and completed with a
+half-second interruption in DATA at 100.03 seconds. Each supported RF
+fixture has its own RF noise and AF noise contributions.
+[RF and audio fixtures](channel-models.md#ic-7100-fm-qualification-paths)
+
+A 1 MiB high-entropy attachment on Tested None recovered all 1,048,576
+bytes and completed physically after 684.885 seconds of input, for
+12.248 kbit/s measured source goodput. The direct RF model used 50 dB
+IF C/N, separately added 62 dB reference AF noise, and erased 24,000
+samples across two OFDM blocks at 420.34 seconds. The receiver
+reconstructed one coding cycle after two inner LDPC frames failed,
+with no unrepaired cycle. The reviewed probe took 33.34 seconds of receiver
+work and detected the physical terminal after 67 ms of observed quiet.
+The run used seed 76129 and the same probe binary as the tier sweep above.
+The RF transfer results are controlled simulations. Actual IC-7100 audio
+response, repeater routing and satellite Doppler tracking remain outside
+this qualification.
+
+The native Fast group also ran existing acoustic coverage. Its three
+`fast_ofdm_presence` misses, `short_weak_cycle_tiles`,
+`current_auto3_keyed_file_no_spread`, and
+`current_auto0_keyed_file_no_spread`, reproduced in an isolated build of
+the unchanged starting commit `4e50b4b351e692b0cd84d3d83460ec5d9bc906cf`.
+In each case the receiver acquired and verified the terminal, then failed
+exact source recovery. The Short FSK missing-terminal checks for ambiguous
+noise, a foreign lock, and intermittent addressed pilots also reproduced
+their failures on the same unchanged commit.
+The two legacy FM FSK fixtures used spreads outside
+the new FM declaration envelope. Their replacement HF Best fixtures passed,
+including independent clock and phase perturbation. The updated configuration
+admission test also passed. The broad run used the earlier definitions for
+those three FM entries and passed 178 of 185 entries overall. The final build
+passed the FM probe checks, shared GUI and native FLTK checks. The broad
+run's real-time GUI loopback fixture also passed.
+
 ## Fast SSB sustained throughput and fixed passband tests
 
 The current stationary SSB reference retains 62 dB over 2.4 kHz. The

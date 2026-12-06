@@ -13,7 +13,7 @@ struct GenerousBudget {
     double design_snr_db;
     double usable_bandwidth_hz;
     double capacity_bps;
-    unsigned bandwidth_loss_percent;
+    double bandwidth_loss_percent;
     std::size_t lost_carriers,total_carriers;
 };
 // Expected SNR is an assumption over the ORIGINAL channel bandwidth. These

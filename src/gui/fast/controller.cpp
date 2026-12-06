@@ -67,9 +67,15 @@ constexpr std::array ssb_generous_choices{
     GenerousChoice{"generous:20",20}, GenerousChoice{"generous:10",10},
     GenerousChoice{"generous:0",0}, GenerousChoice{"generous:-10",-10},
     GenerousChoice{"generous:-20",-20}, GenerousChoice{"generous:-30",-30}};
+constexpr std::array fm_generous_choices{
+    GenerousChoice{"generous:40",40}, GenerousChoice{"generous:30",30},
+    GenerousChoice{"generous:20",20}, GenerousChoice{"generous:10",10},
+    GenerousChoice{"generous:0",0}, GenerousChoice{"generous:-10",-10},
+    GenerousChoice{"generous:-20",-20}, GenerousChoice{"generous:-30",-30}};
 std::span<const GenerousChoice> generous_choices(fast::Channel channel) {
     if(channel==fast::Channel::wire)return wire_generous_choices;
     if(channel==fast::Channel::ssb)return ssb_generous_choices;
+    if(channel==fast::Channel::fm)return fm_generous_choices;
     return generic_generous_choices;
 }
 std::string number(double value,int precision=1) {
@@ -589,8 +595,6 @@ struct Controller::Impl {
     }
     void sync_expected_options() {
         const auto channel=settings.profile.channel;
-        const bool shows_loss=channel==fast::Channel::wire||channel==fast::Channel::ssb||
-            channel==fast::Channel::acoustic||channel==fast::Channel::acoustic_short;
         const auto reference=number(fast::expected_snr_reference_band(channel).bandwidth_hz()/1000.);
         const auto tested=number(fast::default_expected_snr(channel),0);
         const auto label=[&](const std::string& name,const std::string& snr) {
@@ -606,13 +610,10 @@ struct Controller::Impl {
         };
         add(std::string(generous_baseline),label("Baseline Generous",tested));
         for(const auto& choice:generous_choices(channel)) {
-            std::string name="Generous";
-            if(shows_loss) {
-                const auto loss=fast::generous_additional_loss(channel,choice.snr_db);
-                name+=" -";
-                if(loss<10)name+='0';
-                name+=std::to_string(loss)+"%bw";
-            }
+            const auto loss=fast::generous_additional_loss(channel,choice.snr_db);
+            std::string name="Generous -";
+            if(loss<10)name+='0';
+            name+=std::to_string(loss)+"%bw";
             add(std::string(choice.id),label(name,std::to_string(choice.snr_db)));
         }
     }
@@ -655,7 +656,8 @@ struct Controller::Impl {
                 saved.numbers[i]=f(declaration_numbers[i]).text;
         }
         const auto retained=declarations.find(channel);
-        const bool radio=channel==fast::Channel::ssb;
+        const bool ssb=channel==fast::Channel::ssb;
+        const bool fm=channel==fast::Channel::fm;
         const bool wired=channel==fast::Channel::wire;
         const bool acoustic=channel==fast::Channel::acoustic||channel==fast::Channel::acoustic_short;
         const bool acoustic_short=channel==fast::Channel::acoustic_short;
@@ -666,16 +668,19 @@ struct Controller::Impl {
         };
         for(const auto& preset:tuning::spread_presets()) {
             if(wired&&preset.id!="none")continue;
+            if(fm&&preset.id!="none"&&preset.id!="hf-best")continue;
             add_spread(preset);
-            if((acoustic||radio)&&preset.id=="none")add_spread(tuning::fast_acoustic_worst_spread);
+            if((acoustic||ssb)&&preset.id=="none")add_spread(tuning::fast_acoustic_worst_spread);
             if(preset.id=="hf-midlatitude-moderate")add_spread(tuning::fast_hf_common_spread);
         }
-        const DeclarationDraft initial{{"crystal",radio||acoustic_short?"ic-7100":"crystal",
-            std::string(radio?tuning::fast_hf_common_spread.id:"none"),"off"},{"1","0"}};
+        const auto default_spread=ssb?tuning::fast_hf_common_spread.id:std::string_view("none");
+        const DeclarationDraft initial{{"crystal",ssb||acoustic_short?"ic-7100":"crystal",
+            std::string(default_spread),"off"},{"1","0"}};
         const auto& draft=retained==declarations.end()?initial:retained->second;
         for(std::size_t i=0;i<declaration_choices.size();++i)
             f(declaration_choices[i]).selected=draft.choices[i];
-        if(wired)spread.selected="none";
+        if(std::ranges::find(spread.options,spread.selected,&ui::Option::id)==spread.options.end())
+            spread.selected=default_spread;
         for(std::size_t i=0;i<declaration_numbers.size();++i)
             f(declaration_numbers[i]).text=draft.numbers[i];
         selected_channel=channel;
@@ -1402,9 +1407,10 @@ struct Controller::Impl {
                 std::to_string(p.burst_parity_cycles)+" parity cycles";
         if(expected_budget) {
             const auto& budget=*expected_budget;
+            const auto loss=budget.bandwidth_loss_percent;
             detail+="\nGenerous theoretical estimate · "+number(budget.declared_snr_db,0)+" dB declared · "+
                 number(budget.design_snr_db,2)+" dB design SNR · "+
-                std::to_string(budget.bandwidth_loss_percent)+"% bandwidth loss";
+                number(loss,loss==std::round(loss)?0:1)+"% bandwidth loss";
             if(budget.total_carriers>1)
                 detail+=" ("+std::to_string(budget.lost_carriers)+" of "+
                     std::to_string(budget.total_carriers)+" carriers budgeted lost)";
