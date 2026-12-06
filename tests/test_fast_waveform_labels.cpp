@@ -944,14 +944,20 @@ void ofdm_mapping(bool receive) {
         "Extended wire line blocks changed their fixed logical widths");
     require(profile_id(wire)!=profile_id(extended_wire),
         "Distinct cable line blocks used the same waveform identity");
-    const auto extended_bits=coded_interval(extended_wire);
-    std::array<float,physical_interval_bits> soft{};
-    std::ranges::transform(extended_bits,soft.begin(),[](auto bit){return bit?4.F:-4.F;});
-    std::vector<float> decoded(detail::line_input_bits(extended_wire));
-    detail::decode_line_interval(extended_wire,soft,decoded);
-    for(std::size_t i=0;i<decoded.size();++i)
-        require((decoded[i]>0)==bool((i/5+i/17)%2),"Extended wire line blocks did not recover the coded bits");
-    (void)verify_ofdm(extended_wire,extended_bits,private_waveform,cycle_intervals(extended_wire));
+    const auto wire_tested=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire));
+    const auto dense_wire=resolve_generous_snr_preset(wire_tested,50.,0,{}).profile;
+    require(dense_wire.constellation==16384&&dense_wire.extended_line_blocks,
+        "Fixture must exercise the 50 dB cable's 14-bit ciphertext labels");
+    for(const auto& candidate:std::array{extended_wire,dense_wire}) {
+        const auto extended_bits=coded_interval(candidate);
+        std::array<float,physical_interval_bits> soft{};
+        std::ranges::transform(extended_bits,soft.begin(),[](auto bit){return bit?4.F:-4.F;});
+        std::vector<float> decoded(detail::line_input_bits(candidate));
+        detail::decode_line_interval(candidate,soft,decoded);
+        for(std::size_t i=0;i<decoded.size();++i)
+            require((decoded[i]>0)==bool((i/5+i/17)%2),"Extended wire line blocks did not recover the coded bits");
+        (void)verify_ofdm(candidate,extended_bits,private_waveform,cycle_intervals(candidate));
+    }
     const auto bulk=resolve_snr_preset(Channel::acoustic,25.).profile;
     require(!uses_short_acoustic_waveform(bulk)&&bulk.acoustic_ofdm&&bulk.ofdm_fft_size==32768,
         "Fixture must exercise native full-band Bulk OFDM");

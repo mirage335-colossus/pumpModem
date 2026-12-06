@@ -166,7 +166,7 @@ void check_generous_presets() {
         const bool same_ofdm_family=p.acoustic_ofdm==base.acoustic_ofdm&&
             p.ofdm_fft_size==base.ofdm_fft_size&&p.ofdm_receiver_memory_samples==base.ofdm_receiver_memory_samples&&
             p.ofdm_interleaved==base.ofdm_interleaved&&p.ofdm_low_hz>=base.ofdm_low_hz&&p.ofdm_high_hz<=base.ofdm_high_hz;
-        const bool wire_ofdm=channel==Channel::wire&&p.acoustic_ofdm&&p.constellation<=4096&&
+        const bool wire_ofdm=channel==Channel::wire&&p.acoustic_ofdm&&p.constellation<=16384&&
             p.ofdm_low_hz>=band.lower_hz&&p.ofdm_high_hz<=band.upper_hz;
         require(generous.generous&&generous.expected_snr_db<=tested.expected_snr_db+1e-9&&p.channel==channel&&
             p.modulation==base.modulation&&(same_ofdm_family||wire_ofdm)&&
@@ -185,9 +185,18 @@ void check_generous_presets() {
         require(code_rate_value(p.code_rate)<surviving,
             "Generous left no coding reserve after accounting for lost carriers");
         if(channel==Channel::wire) {
+            const auto high=resolve_generous_snr_preset(tested,50.,0,clean);
             const auto cable=resolve_generous_snr_preset(tested,40.,0,clean);
+            const auto& fast=high.profile;
+            const auto rate=estimate_transmission(fast,true,50'000'000).source_bps;
+            require(fast.constellation==16384&&fast.code_rate==CodeRate::seven_ninths&&
+                fast.acoustic_ofdm&&fast.ofdm_fft_size==32768&&fast.ofdm_pilot_stride==16&&
+                fast.extended_line_blocks&&fast.burst_parity_cycles>=3&&high.generous->lost_carriers==123&&
+                rate>125'000.&&rate<high.generous->capacity_bps,
+                "50 dB cable did not select the qualified dense OFDM waveform with its reserves");
             require(cable.profile.extended_line_blocks&&cable.profile.acoustic_ofdm&&
-                cable.profile.burst_parity_cycles>=3&&cable.generous->lost_carriers==123,
+                cable.profile.constellation==4096&&cable.profile.burst_parity_cycles>=3&&
+                cable.generous->lost_carriers==123,
                 "40 dB cable failed to select the qualified bulk geometry with its physical reserves");
             require(estimate_transmission(cable.profile,true,50'000'000).source_bps>110'000.,
                 "40 dB cable dropped below the qualified sustained file-rate range");

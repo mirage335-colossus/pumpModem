@@ -49,6 +49,7 @@ constexpr double tested_ssb_snr_db=62.,nominal_ssb_snr_db=20.;
 constexpr double tested_fm_snr_db=62.,nominal_fm_snr_db=20.;
 constexpr unsigned tested_wire_qam_order=65536;
 constexpr unsigned tested_wire_ofdm_order=4096;
+constexpr unsigned wire_dense_ofdm_order=16384;
 // 4096-QAM survived the flat cable but lost a cycle in a 20% notch
 // holdout. The 1024-point constellation passed the same impaired input model.
 constexpr unsigned wire_qam_order_with_carrier_loss=1024;
@@ -1621,12 +1622,13 @@ double generous_qam_target_db(const Profile& p,double surviving_carriers) {
     // to the reduction in parity left for errors on the surviving carriers.
     const auto parity_reserve=10.*std::log10((1.-rate)/(surviving_carriers-rate));
     auto surviving_tone_floor=generous_qam_target_db(p);
-    if(acoustic_ofdm::stationary_radio_geometry(p)) {
-        // Fixed shoulders plus a contiguous notch leave uneven reliability
-        // on the surviving tones. Use a 90% ideal two-axis decision floor
-        // before charging the parity consumed by the missing tones. The
-        // fixed pilots avoid the single-carrier decision feedback path.
-        constexpr double decision_axis_distance=1.38;
+    const bool dense_wire=p.channel==Channel::wire&&p.constellation>=wire_dense_ofdm_order;
+    if(dense_wire||acoustic_ofdm::stationary_radio_geometry(p)) {
+        // Use the conservative square-QAM two-axis decision bound before
+        // charging the parity spent on missing tones. The radio shoulder and
+        // notch tests use a 90% floor. Dense cable labels use 95% because
+        // residual clock and equalizer error affect their closer spacing.
+        const auto decision_axis_distance=dense_wire?1.58:1.38;
         const auto decision_floor=10.*std::log10((p.constellation-1)*
             decision_axis_distance*decision_axis_distance/1.5);
         surviving_tone_floor=std::max(surviving_tone_floor,decision_floor);
@@ -1963,6 +1965,19 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             bulk.extended_line_blocks=true;
             if(delivered_source_rate(burst_protected_profile(bulk))>delivered_source_rate(best->profile))
                 consider(bulk);
+        }
+        if(base.constellation>=wire_dense_ofdm_order&&margins.bandwidth_loss_permille<=20) {
+            // Full-band stationary cable holdouts qualified this comb and
+            // rate with clock error, a notch and three seconds of loss.
+            // Apply the same channel budget and Tested ceilings to every
+            // declaration. The observations did not qualify a narrower comb.
+            auto dense=wide;
+            dense.constellation=wire_dense_ofdm_order;
+            dense.code_rate=CodeRate::seven_ninths;
+            dense.interleave_depth=16;
+            dense.extended_line_blocks=true;
+            if(!best||delivered_source_rate(burst_protected_profile(dense))>delivered_source_rate(best->profile))
+                consider(dense);
         }
     }
     if(radio_audio_channel(base.channel)&&!radio_spread&&!base.acoustic_ofdm&&allow_multicarrier) {

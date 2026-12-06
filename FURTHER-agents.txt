@@ -33,7 +33,21 @@ Please carefully ensure this does not otherwise more seriously, unnecessarily, i
 Higher Throughput Audio Cable
 =======================================
 
-Audio cable Channel profile... SNR 50dB... improving the bitrate throughput by a factor of a few... near the Shannon limit... if possible to do reasonably reliably, could be very useful, as transferring large files (ie. tens of megabytes) will be quite common and important.
+Audio cable Channel profile... SNR 50dB, 40dB... improving the bitrate throughput by a factor of a few... near the Shannon limit... if possible to do reasonably reliably, could be very useful, as transferring large files (ie. tens of megabytes) will be quite common and important.
+
+The Audio cable Channel profile is a unique case. If a short message was needed, the Speakers / microphone short Channel profile could have been used over the Audio cable with extremely excellent margins. The purpose of the Audio cable Channel profile really is just to transfer large files as quickly as possible.
+
+Audio quality over a loopback cable is usually quite good. There may be an error rate floor due to sample rate drift, etc, and a noise floor somewhat worse than would be expected from a direct short DAC to ADC connection, but this is usually due to inevitable slightly less than full power transmission, etc, to prevent distortion. External noise is very low, so the noise floor tends to resemble a mostly flat thermal noise floor.
+
+Direct connection between two computers with an Audio cable is usually done when a large file transfer is needed, time and paitence are usually short, as this is usually a working file that needs to get shared around for other software toolchains to process, etc.
+
+Frequency response loss margin has been removed from the Audio cable Channel profile specification for higher SNR Expected profiles.
+
+For the Audio cable Channel profile, interruption tolerance of 3seconds is only desirable for the longest of transmissions, more than 25MBytes - key click radio interference, or other strong external interference, is a non-issue. Losing the entire transfer and needing to restart because of sound effects from OS notifications, etc, is rare, and is the reason for this interruption tolerance. Shorter transfers are lower stakes, so less if any interruption tolerance is needed. In any case, a 50% longer transfer duration for interruption tolerance, most of the way to transmitting the data twice anyway, is obviously not worth it.
+
+OFDM may be too much less spectrally efficient for higher SNR Audio cable transfers, than a single carrier.
+
+Specialization of the Audio cable Channel profile towards large transfers, more than a few minutes, is justified. It will not be uncommon to want a ~25MByte file transferred in close to 15minutes, or a 5MByte file in just a few minutes.
 
 
 

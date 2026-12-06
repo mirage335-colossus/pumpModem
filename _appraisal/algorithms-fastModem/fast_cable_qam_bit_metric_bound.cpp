@@ -77,7 +77,7 @@ void report_rate(double snr_db, unsigned side) {
 }
 
 int main() {
-    for (const double snr_db : {35.85, 36., 38., 40.})
+    for (const double snr_db : {35.85, 36., 38., 40., 44.763, 44.807, 50.})
         for (const unsigned side : {32U, 64U, 128U, 256U})
             report_rate(snr_db, side);
 }

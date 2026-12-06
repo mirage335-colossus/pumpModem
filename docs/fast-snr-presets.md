@@ -541,10 +541,11 @@ The 0, −10, −20 and −30 dB choices show `-01%bw` and budget 2% total.
 All retain the cable's 18.0 kHz SNR reference, even when the modem selects
 a narrower occupied band.
 
-Generous can select a stationary OFDM waveform up to 4096-QAM, with 32,768
-samples per block and 4,096 samples of receiver equalizer memory. The pilot
-geometry and protected nonce are part of its cable waveform identity. Both
-peers need matching updated builds. For OFDM candidates, the resolver
+Generous can select stationary OFDM up to 16,384-QAM, with 32,768 samples
+per block and 4,096 samples of receiver equalizer memory. The 50 dB and
+Baseline Generous selections use the denser constellation. The pilot
+geometry and protected nonce are part of the cable waveform identity.
+Both peers need matching updated builds. For OFDM candidates, the resolver
 charges the code rate `R` to the surviving fraction `q`. It requires `R/q` to stay
 at or below the Tested rate and evaluates the payload density per surviving
 tone. The SNR budget also adds `10 log10((1−R)/(q−R))` dB as the fraction
@@ -565,6 +566,17 @@ the bulk schedule when it improves delivered file rate. At 40 dB, it uses
 4096-QAM at rate 7/9 with 20 source cycles and three repair cycles per full
 group. The 50 MB estimate is approximately 112.24 kbit/s. The bulk line
 geometry has a distinct waveform identity.
+
+The same calculation also evaluates a full-band 16,384-QAM waveform with
+rate-7/9 LDPC, 16 frames per cycle, and the 32,768-sample FFT with a pilot
+every 16 bins. It requires at most 2% calculated band loss and uses the
+conservative square-QAM two-axis floor for about 95% ideal symbol decisions.
+The finite-decoder allowance and the loss of parity to erased tones still
+apply. At 50 dB, the surviving tones have about 44.81 dB available after
+the noise and residual allowances. The calculated decision floor including
+the erased-tone charge is about 44.56 dB. This selects 22 source cycles
+and three repair cycles, for approximately 127.42 kbit/s over 50 MB.
+[50 dB cable validation](validation.md#fast-audio-cable-50-db-bulk-throughput).
 
 For stationary cabled OFDM the equalizer accepts its flat-path shortcut
 only when the fit error is below the lesser of 1% and the squared

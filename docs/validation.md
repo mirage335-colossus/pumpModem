@@ -1661,6 +1661,90 @@ terminal proof and observed-absence fallback.
 [Exact replay](../local-evidence/fast-wire40/g40-2m-final-live-replay.json) ·
 [Scratch terminal checks](../local-evidence/fast-wire40/terminal-step-cases.log).
 
+## Fast Audio Cable 50 dB bulk throughput
+
+The 50 dB Expected calculation previously selected the same full-band
+waveform as 40 dB, with a 112.24 kbit/s estimate for an encrypted 50 MB
+source. It now selects 16,384-QAM, rate-7/9 LDPC, a 32,768-sample FFT with
+a pilot every 16 bins, and 16 frames per cycle. Each full burst group has
+22 source cycles and three repair cycles. The estimate is 127.42 kbit/s,
+a 13.5% gain. The 18 kHz Shannon bound is 298.97 kbit/s at 50 dB and
+265.24 kbit/s with the 4 dB noise allowance, 51 dB residual allowance,
+and rounded loss of 123 of 12,288 tones. The new estimate is about 48%
+of the margin-adjusted bound. The waveform uses the existing receiver,
+differential line code and outer masking schedule.
+
+At 44.807 dB on a surviving tone, ideal uniform Gray 16,384-QAM has
+13.85 max-log bit-metric bits per complex use and about 96% correct hard
+decisions. The corresponding 65,536-QAM has 14.37 bits per use and only
+58% correct hard decisions. For 65,536-QAM at rate 8/9, the 1% loss leaves
+an ideal bound less than 0.02 bits per use above the required rate on
+surviving tones. This ignores finite blocks and equalizer error.
+[Bit-metric achievable rates](https://arxiv.org/abs/1709.10393) ·
+[Reproducible cable calculation](../_appraisal/algorithms-fastModem/fast_cable_qam_bit_metric_bound.cpp).
+
+In native holdouts, the 32,768-sample 16,384-QAM mode decoded exact
+authenticated 1 MiB sources at +99.003 and −98.169 ppm with a continuous
+causal 1% band stop and three seconds of strong additive noise. The
+receiver repaired one row and verified the physical terminal on each
+run. The 16,384-sample variant estimated 140.42 kbit/s but its negative
+clock holdout had uncorrectable rows before the interruption. With the
+same shortened FFT, rate-8/9 16,384-QAM failed inner decoding at both
+clock extremes. On the failing rate-7/9 run, keeping the opening
+equalizer fit recovered the file, despite every subsequent refresh fit
+reducing held time-domain residual. This identifies the refresh acceptance
+criterion as a receiver limit for the shorter FFT. Clock agreement alone
+did not predict reliable DATA decisions. A scratch check scored trial
+updates on the next tile's separately held bits. It recovered the 1 MiB
+interrupted case using all three repair rows. All trial updates were
+rejected on the stationary fixtures, so the result does not establish
+tracking of a changing response or sufficient reserve for the shorter FFT.
+[Refresh check](../local-evidence/fast-wire50/g50-16k-guard-negative.json).
+
+Single-carrier candidates missed
+acquisition with a 40 dB-deep notch, even when the flat versions decoded. The
+65,536-QAM, rate-9/10 Tested candidate passed in the flat simulator,
+including a 5 MiB interrupted holdout, but the 2 MiB physical cable test
+missed acquisition. It does not supply a higher Tested ceiling.
+
+The 20 MiB native simulation used the identical production waveform and
+the causal center notch. With +99.003 ppm clock error, a 44.807 dB
+reference before the notch, and a three-second additive disturbance at
+687.26 seconds, it recovered the exact authenticated file and verified
+the terminal. It delivered 125.12 kbit/s over 1,340.84 seconds of modeled
+input, with one repaired source cycle and a 2.01-second peak modeled
+backlog within the 17-second live queue allowance. The standalone probe's
+file and duration limits were raised for this one trial. Its compiled
+codec and receiver were the same as the application's.
+
+The rebuilt native probe also sent 2 MiB through the local 48 kHz analog
+cable with injected 50 dB test noise, +99.003 ppm of clock error and a
+three-second DATA mute. It recovered the exact authenticated bytes and
+verified the terminal after 167.30 seconds of captured input, or
+100.28 kbit/s including startup and the shortened final group. The
+receiver repaired one cycle. Capture did not clip and the live queue
+peaked at 1.80 seconds. The old preset ran over the same connector with
+the identical source, impairment settings and mute point at a fresh
+waveform epoch. It also verified the terminal, after 202.675 seconds at
+82.78 kbit/s. End-to-end goodput improved 21.1% for this 2 MiB workload.
+[New live receipt](../local-evidence/fast-wire50/g50-final-live.json) ·
+[Previous preset control](../local-evidence/fast-wire50/g50-2m-control-live.json).
+
+All ten admitted cable Expected choices completed in the native matrix.
+The −20 dB trial used observed loss of lock to complete. The −30 dB
+choice remained below admission. The 50 dB Force Disable control passed
+in both clock directions with the existing noise-equivalent loss model.
+[20 MiB receipt](../local-evidence/fast-wire50/g50-20m-causal.json) ·
+[Expected matrix](../local-evidence/fast-wire50/expected-matrix.tsv).
+
+The implementation was measured on source based on `fd39a213`. The
+binary and selector hashes identify the local tested build. The compact
+receipts in `local-evidence/fast-wire50/` retain the measured comparison
+and failed candidate evidence until a later cable qualification replaces
+them. Raw PCM was discarded after checking completion and capture health.
+[Previous probe hash](../local-evidence/fast-wire50/baseline.sha256) ·
+[Current build hashes](../local-evidence/fast-wire50/current-build.sha256).
+
 ## Fast Audio Cable 62 dB reference
 
 The 48 kHz native left-mono cable capture measured about 62.3 dB across
@@ -1797,6 +1881,10 @@ connected route and short raw waveform. The 51 dB Generous design budget
 below remains a separate preset parameter based on its earlier OFDM trial.
 
 ### Cable-specific noise, residual and bandwidth allowances
+
+These measurements establish the original Generous cable allowance. Later
+bulk schedules are covered in the [50 dB cable validation](#fast-audio-cable-50-db-bulk-throughput)
+and [40 dB cable validation](#fast-audio-cable-40-db-bulk-throughput).
 
 The revised Expected choices preserve the 18 kHz reference and apply 4 dB
 of extra noise to all Generous options. The first five use 1% lost bandwidth.
@@ -2143,7 +2231,7 @@ foreign-nonce rejection and retained the later quiet decision when a second,
 independently lockable transmission was present. [Original and corrected −20 dB receipts](../local-evidence/fast-cable-burst-baseline/) ·
 [Focused compact controls](../local-evidence/fast-cable-burst-baseline/raw-20-all-phase.log).
 
-The final integrated native matrix applied a full three-second interruption after
+The original integrated native matrix applied a full three-second interruption after
 acquisition for every enabled Generous choice. Each received the exact
 authenticated source and verified physical completion, with zero failed source
 cycles. The OFDM tests also erased the configured 1% or 2% carrier budget in a
