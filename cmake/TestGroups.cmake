@@ -54,6 +54,7 @@ set(_aliases
   "fast_ssb_common_first_marker_contract=test_fast_simulation"
   "fast_ssb_diffuse_terminal_contract=test_fast_simulation"
   "fast_ssb_wider_diffuse_terminal_contract=test_fast_simulation"
+  "fast_wire_generous_bulk=fast_channel_probe"
   "fast_ssb_narrow_ofdm_acquisition=fast_channel_probe"
   "fast_ssb_narrow_ofdm_clock_drift=fast_channel_probe"
   "fast_ssb_narrow_carrier_54=fast_channel_probe"

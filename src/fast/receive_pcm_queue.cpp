@@ -28,6 +28,16 @@ std::size_t receive_pcm_capacity(const Profile& profile) {
     // Coherent quiet scoring can prepare a new bounded workspace while live
     // PCM keeps arriving. Keep the existing reserve on these SC routes.
     if(ssb_capacity_framing(profile)||compact_acoustic_framing(profile))return 8*rate;
+    if(profile.extended_line_blocks) {
+        // Two partly erased bulk rows can arrive before the consumer has
+        // caught up from LDPC decoding the first. Keep one second per local
+        // frame, plus an ingress second, for this bounded burst. Capture
+        // stays within the same native stream and holds no search history.
+        const auto frames=profile.interleave_depth;
+        if(!frames||frames>16)
+            throw std::invalid_argument("Fast bulk cable capture requires 1..16 local LDPC frames");
+        return rate*(1+frames);
+    }
     if(profile.acoustic_ofdm) {
         // A full LDPC cycle is decoded synchronously while capture continues.
         // Use the same bounded per-frame burst allowance as the wire path,

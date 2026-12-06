@@ -1718,14 +1718,15 @@ void expected_profile_controls() {
     check(expected.selected=="generous-baseline"&&controller.enabled(C::fast_transmit)&&
         generous_detail.find("Generous theoretical estimate · 62 dB declared")!=std::string::npos&&
         generous_detail.find("1% bandwidth loss")!=std::string::npos&&
-        generous_detail.find("Burst repair · 11 source cycles + 3 parity cycles")!=std::string::npos,
+        generous_detail.find("Burst repair · 20 source cycles + 3 parity cycles")!=std::string::npos,
         "Cable Baseline Generous did not apply its modeled reserve at the new reference");
     for(const auto snr:{"50","40"}) {
         const auto id=std::string("generous:")+snr;
         controller.select(F::fast_expected_snr,id);
         check(expected.selected==id&&controller.enabled(C::fast_transmit)&&
             generous_detail.find(std::string("Generous theoretical estimate · ")+snr+" dB declared")!=std::string::npos&&
-            generous_detail.find("1% bandwidth loss")!=std::string::npos,
+            generous_detail.find("1% bandwidth loss")!=std::string::npos&&
+            generous_detail.find("Burst repair · 20 source cycles + 3 parity cycles")!=std::string::npos,
             "Audio Cable did not use its high-SNR Generous budget");
     }
     controller.select(F::fast_expected_snr,"generous:0");

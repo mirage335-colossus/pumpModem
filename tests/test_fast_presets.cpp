@@ -184,6 +184,14 @@ void check_generous_presets() {
             "Generous did not preserve the signal level of surviving Short OFDM tones");
         require(code_rate_value(p.code_rate)<surviving,
             "Generous left no coding reserve after accounting for lost carriers");
+        if(channel==Channel::wire) {
+            const auto cable=resolve_generous_snr_preset(tested,40.,0,clean);
+            require(cable.profile.extended_line_blocks&&cable.profile.acoustic_ofdm&&
+                cable.profile.burst_parity_cycles>=3&&cable.generous->lost_carriers==123,
+                "40 dB cable failed to select the qualified bulk geometry with its physical reserves");
+            require(estimate_transmission(cable.profile,true,50'000'000).source_bps>110'000.,
+                "40 dB cable dropped below the qualified sustained file-rate range");
+        }
         rejects([&]{resolve_generous_snr_preset(generous,tested.expected_snr_db,0,clean);});
     }
     const auto tested=resolve_snr_preset(Channel::acoustic_short,22.,clean);

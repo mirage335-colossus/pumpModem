@@ -199,6 +199,9 @@ void check_profile_caps() {
     require(receive_pcm_capacity(wire)==3*wire.sample_rate,"Wire capture lost its four-frame burst reserve");
     wire.interleave_depth=16;
     require(receive_pcm_capacity(wire)==9*wire.sample_rate,"Wire capture lost its maximum-depth bound");
+    wire.extended_line_blocks=true;
+    require(receive_pcm_capacity(wire)==17*wire.sample_rate,"Bulk wire capture lost its adjacent-row burst reserve");
+    wire.extended_line_blocks=false;
     wire.sample_rate=48001;
     wire.interleave_depth=3;
     require(receive_pcm_capacity(wire)==120003,"Wire capture rounded an odd frame reserve down");

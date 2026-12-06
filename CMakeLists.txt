@@ -350,6 +350,13 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   add_executable(fast_channel_probe tools/fast_channel_probe.cpp)
   target_include_directories(fast_channel_probe PRIVATE src)
   target_link_libraries(fast_channel_probe PRIVATE datapump_fast datapump)
+  add_test(NAME fast_wire_generous_bulk COMMAND fast_channel_probe
+    --channel wire --wire-expected generous:40 --spread none --encryption yes
+    --base-oscillator crystal --shift-oscillator off --wire-frequency-loss
+    --seed 7558 --waveform-epoch 1796574900 --source-bytes 262144
+    --tx-gap-at 47.1 --tx-gap-seconds 3 --tx-gap-noise-rms 0.4
+    --max-audio-seconds 130 --max-wall-seconds 90)
+  set_tests_properties(fast_wire_generous_bulk PROPERTIES LABELS fast TIMEOUT 100)
   add_test(NAME fast_ssb_narrow_ofdm_acquisition COMMAND fast_channel_probe
     --channel ssb --ssb-expected generous:20 --spread hf-best --ssb-many-ray
     --ssb-filter ripple --ssb-filter-highpass-hz 410 --ssb-filter-lowpass-hz 2520

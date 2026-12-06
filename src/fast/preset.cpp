@@ -175,11 +175,15 @@ Profile burst_protected_profile(Profile p) {
     // on the slow paths, where even a single extra row can take minutes.
     // FM has the same bulk priority, with a half-second disturbance budget
     // and two tiles to regain the tracked sample origin.
+    // A long, full-band cable transfer can amortize the same interruption
+    // reserve over more bytes. Keep three repairs even when two long rows
+    // cover 4.5 seconds, leaving an additional erasure for ordinary noise.
+    const bool bulk_wire=wire&&p.extended_line_blocks;
     const auto target_data_seconds=ssb||fm?
-        (seconds<=ssb_row_seconds/2.?2.*ssb_row_seconds:ssb_row_seconds):42.;
+        (seconds<=ssb_row_seconds/2.?2.*ssb_row_seconds:ssb_row_seconds):bulk_wire?120.:42.;
     p.burst_data_cycles=std::min(detail::max_burst_data_cycles,
         static_cast<unsigned>(std::ceil(target_data_seconds/seconds)));
-    p.burst_parity_cycles=parity;
+    p.burst_parity_cycles=bulk_wire?std::max(3U,parity):parity;
     return p;
 }
 double marker_esn0_db(const Profile& p,double cn0_db_hz) {
@@ -1949,6 +1953,17 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         auto wide=wire_ofdm_profile(true);
         apply_reference_framing(wide);
         search_qam(wide);
+        if(best&&best->profile.constellation>=1024&&
+           best->profile.ofdm_low_hz==wide.ofdm_low_hz&&best->profile.ofdm_high_hz==wide.ofdm_high_hz) {
+            // Keep the denser timing comb. More LDPC frames per row reduce
+            // padding and refresh overhead, and the longer Arbitrary blocks
+            // still reset the differential code each pair.
+            auto bulk=best->profile;
+            bulk.interleave_depth=16;
+            bulk.extended_line_blocks=true;
+            if(delivered_source_rate(burst_protected_profile(bulk))>delivered_source_rate(best->profile))
+                consider(bulk);
+        }
     }
     if(radio_audio_channel(base.channel)&&!radio_spread&&!base.acoustic_ofdm&&allow_multicarrier) {
         auto wide=stationary_radio_ofdm_profile(base.channel);

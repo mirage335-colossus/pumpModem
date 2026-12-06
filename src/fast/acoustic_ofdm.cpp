@@ -1533,6 +1533,13 @@ struct Receiver::Impl {
         const auto flat_residual=std::max(0.,observed_power-xy*flat_gain);
         impulse[dominant]=flat_gain;
         double residual=flat_residual;
+        // An apparently flat cable can still lose a narrow band. Charge a
+        // flat fit at most the squared distance from a unit-energy QAM
+        // point to its nearest decision boundary. The original one-percent
+        // shortcut can hide a full reserved notch at high constellation
+        // orders and give its erased tones the confidence of live ones.
+        const auto flat_limit=(stationary_wire_alignment()?std::min(.01,1.5/(p.constellation-1)):.01)
+            *observed_power;
         if(near_flat&&dominant>=transmit_pulse_radius) {
             // Compare two bounded flat-arrival fits on the training bank.
             // An unstructured long impulse fit can confuse the transmitted
@@ -1548,7 +1555,7 @@ struct Receiver::Impl {
             }
             const auto gain=shaped_x2>0.?shaped_xy/shaped_x2:0.;
             const auto shaped_residual=std::max(0.,observed_power-shaped_xy*gain);
-            if(shaped_residual<residual&&shaped_residual<.01*observed_power) {
+            if(shaped_residual<residual&&shaped_residual<flat_limit) {
                 impulse[dominant]=gain*pulse.front();
                 for(std::size_t j=1;j<pulse.size();++j)
                     impulse[dominant-j]=impulse[dominant+j]=gain*pulse[j];
@@ -1556,7 +1563,7 @@ struct Receiver::Impl {
                 matched_transmit_pulse=true;
             }
         }
-        if(residual<.01*observed_power)candidate+=fraction*period;
+        if(residual<flat_limit)candidate+=fraction*period;
         else {
             if(fraction!=0.) {
                 for(std::size_t i=g.memory;i<count;++i)observed[i]=sample_at(capture+i*period);
@@ -1673,14 +1680,22 @@ struct Receiver::Impl {
     bool fit_clock() {
         const auto first_ordinal=block-p.ofdm_training_blocks+opening_pair_offset;
         const auto strongest_arrival=candidate+.5*g.memory+opening_pair_offset*g.n;
+        const bool weighted=stationary_wire_alignment();
         std::vector<std::size_t> wire_clock_tones;
-        if(stationary_wire_alignment()) {
+        if(weighted) {
             wire_clock_tones.reserve(g.active.size()-g.verify.size());
             std::ranges::set_difference(g.active,g.verify,std::back_inserter(wire_clock_tones));
         }
-        const auto& tones=p.ofdm_long_delay?g.track:stationary_wire_alignment()?wire_clock_tones:g.active;
+        const auto& tones=p.ofdm_long_delay?g.track:weighted?wire_clock_tones:g.active;
         auto anchor=spectrum(strongest_arrival,1.,false);
-        for(auto k:tones)anchor[k]/=known(WaveformDomain::opening,first_ordinal,k);
+        std::vector<double> anchor_power(weighted?g.n:0);
+        if(weighted) {
+            for(auto k:tones) {
+                const auto symbol=known(WaveformDomain::opening,first_ordinal,k);
+                anchor_power[k]=std::norm(symbol);
+                anchor[k]*=std::conj(symbol);
+            }
+        } else for(auto k:tones)anchor[k]/=known(WaveformDomain::opening,first_ordinal,k);
         std::vector<C> cross(g.n);
         double xx=0,xy=0;
         // Stationary channels can fit the full remaining training span after
@@ -1689,8 +1704,15 @@ struct Receiver::Impl {
             p.ofdm_training_blocks-opening_pair_offset-1U;
         for(std::size_t i=1;i<clock_tiles;++i) {
             auto current=spectrum(strongest_arrival+i*g.n,1.,false);
-            for(auto k:tones)
-                cross[k]=current[k]/known(WaveformDomain::opening,first_ordinal+i,k)*std::conj(anchor[k]);
+            for(auto k:tones) {
+                const auto symbol=known(WaveformDomain::opening,first_ordinal+i,k);
+                // The noise variances after dividing out the two QAM
+                // symbols scale inversely with their powers. Weight the
+                // relative phase by the reciprocal of their sum so a
+                // near-origin label in either tile cannot dominate the fit.
+                cross[k]=(weighted?current[k]*std::conj(symbol)/(anchor_power[k]+std::norm(symbol)):
+                    current[k]/symbol)*std::conj(anchor[k]);
+            }
             const auto elapsed=static_cast<double>(i*g.n);
             const auto [delay,peak]=delay_fit(cross,tones,4.+elapsed*.00013);
             if(!std::isfinite(delay)||std::abs(peak)<1e-20)return false;

@@ -938,6 +938,20 @@ void ofdm_mapping(bool receive) {
     const auto wire_intervals=cycle_intervals(wire);
     require(acoustic_ofdm::nonce_observation_count(wire)==8,"Wire lost its protected nonce diversity");
     (void)verify_ofdm(wire,coded_interval(wire),private_waveform,wire_intervals);
+    auto extended_wire=wire;
+    extended_wire.extended_line_blocks=true;
+    require(detail::line_input_bits(wire)==1776&&detail::line_input_bits(extended_wire)==1944,
+        "Extended wire line blocks changed their fixed logical widths");
+    require(profile_id(wire)!=profile_id(extended_wire),
+        "Distinct cable line blocks used the same waveform identity");
+    const auto extended_bits=coded_interval(extended_wire);
+    std::array<float,physical_interval_bits> soft{};
+    std::ranges::transform(extended_bits,soft.begin(),[](auto bit){return bit?4.F:-4.F;});
+    std::vector<float> decoded(detail::line_input_bits(extended_wire));
+    detail::decode_line_interval(extended_wire,soft,decoded);
+    for(std::size_t i=0;i<decoded.size();++i)
+        require((decoded[i]>0)==bool((i/5+i/17)%2),"Extended wire line blocks did not recover the coded bits");
+    (void)verify_ofdm(extended_wire,extended_bits,private_waveform,cycle_intervals(extended_wire));
     const auto bulk=resolve_snr_preset(Channel::acoustic,25.).profile;
     require(!uses_short_acoustic_waveform(bulk)&&bulk.acoustic_ofdm&&bulk.ofdm_fft_size==32768,
         "Fixture must exercise native full-band Bulk OFDM");

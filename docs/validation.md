@@ -1569,6 +1569,98 @@ passed all 125 tests, including the paced Session, active acoustic FSK
 Session, native GUI Live and GUI loopback. The CLI, GUI and standalone
 Fast probe all rebuilt from the same source.
 
+## Fast Audio Cable 40 dB bulk throughput
+
+At the same 40 dB Expected declaration, the encrypted 50 MB estimate
+increased from 76.29 to 112.24 kbit/s. The ideal flat 18 kHz Gaussian
+capacity is 239.18 kbit/s at the declaration and 212.31 kbit/s with the
+Generous 4 dB ambient reserve, 51 dB residual allowance, and the rounded
+loss of 123 of 12,288 carriers. The selected estimate is 47% of the
+declared channel capacity and 53% of the margin-adjusted capacity.
+
+The selected 4096-QAM waveform keeps rate-7/9 LDPC and the denser
+stationary pilot comb. It uses 16 LDPC frames per cycle, the 48-label
+Arbitrary line blocks, and 20 source cycles plus three repair cycles per
+full group. The systematic part of a full group is 122.88 seconds. The
+remaining time and memory cost of waiting for that group is appropriate
+for long files, which are authenticated before publication. Each on-air
+observation retains its finite constellation and independent outer
+keystream coordinate.
+
+The 35.85 dB ideal uniform-Gray-QAM max-log calculation gives about
+11.32 bits per complex use for 4096-QAM and 11.35 for 16,384-QAM. The
+tested rate-8/9 4096-QAM waveforms exhausted their decoding margin with
+the reserved loss, including candidates that acquired and verified a
+terminal. A smaller FFT improved a calculated rate but lost inner
+frames before the interruption on some trials. Reducing framing and
+repair overhead proved more effective for this cable setting.
+[Bit-metric achievable rates](https://arxiv.org/abs/1709.10393) ·
+[Reproducible calculation](../_appraisal/algorithms-fastModem/fast_cable_qam_bit_metric_bound.cpp) ·
+[Code-rate comparison](../local-evidence/fast-wire40/alternative-code-rate.tsv).
+
+The old 1% flat-fit shortcut sometimes treated the reserved notch as a
+good part of the passband and assigned confident errors to its missing
+tones. Capping the shortcut at the squared nearest-decision radius
+recovered those matched Baseline, 50 dB and 40 dB cases. A separate
+matched 40 dB test on the wider-spaced pilot variant failed 41 inner
+frames with the previous clock fit. Weighting known training symbols
+recovered the same source with all inner frames converged. On the
+recorded 2 MiB cable test with a three-second mute, the same weighting
+preserved the source hash and completion tick, and reduced unconverged
+frames from 48 to 29.
+[Flat-fit comparison](../local-evidence/fast-wire40/flat-fit-repair-diagnostic.json) ·
+[Clock comparison](../local-evidence/fast-wire40/clock-and-confidence-controls.tsv).
+
+The bounded live PCM queue for the bulk schedule holds 17 seconds at
+depth 16. This covers the 12.46-second peak modeled backlog observed
+during the earlier five-MiB notch-and-outage replay under concurrent
+tests. The modem measures completion from processed samples and held
+symbols.
+
+The 20 MiB native simulation recovered exact private authenticated
+bytes at 110.16 kbit/s over 1,523.03 seconds of modeled input. It applied
+the margin-adjusted 35.82 dB SNR, the full 123-tone center notch, a
++99.003 ppm clock offset, and a three-second additive disturbance
+straddling the boundary between repair rows and the next source group.
+The receiver repaired one source cycle, verified the terminal, and
+used 0.122 seconds of receiver work per input second, with a 4.21-second
+peak modeled backlog. A second −98.169 ppm run with the same transmitted
+geometry and the previous opening clock fit delivered 110.13 kbit/s.
+All ten admitted Expected selections passed the native codec and
+waveform matrix. The −30 dB selection remained below acquisition
+admission. Both clock-extreme Force Disable checks also passed.
+[20 MiB receipt](../local-evidence/fast-wire40/weighted-p16-20MiB.json) ·
+[Opposite-clock control](../local-evidence/fast-wire40/p16-20MiB-opposite-clock.json) ·
+[Expected matrix](../local-evidence/fast-wire40/final-expected-matrix.tsv) ·
+[Focused regressions](../local-evidence/fast-wire40/focused-final.log).
+
+The final-build 1 MiB cable loopback used the local analog cable, Left
+mono, 100% app gain, injected 40 dB test noise, a −98.169 ppm modeled
+clock offset, and a three-second DATA mute. It recovered the exact
+authenticated file with a verified terminal in 122.95 seconds of input.
+It repaired one source cycle. Peak live backlog was 2.85 seconds and
+capture reported no clipping.
+A matched 2 MiB run with a three-second mute beginning at 106.4 seconds
+completed in 202.725 seconds. It repaired one source cycle, with a
+1.95-second capture backlog and no clipping. Both tests recovered the
+full authenticated source.
+[1 MiB loopback](../local-evidence/fast-wire40/g40-1m-weighted-live.json) ·
+[2 MiB loopback](../local-evidence/fast-wire40/g40-2m-weighted-live.json).
+
+The earlier 2 MiB trial reached all scheduled DATA intervals but had a
+roughly 24 ms audio drop and a 1,757-sample origin step inside the terminal.
+Held-marker evidence was insufficient. Its 245-second test cap gave
+about 42 seconds after the waveform, short of the 45-second observed
+unlock requirement. The retest used the same channel and mute location,
+a fresh waveform epoch, and a longer capture allowance. It verified the
+terminal without using that allowance. A bounded split-window prototype
+verified the damaged terminal on the original capture and rejected a
+synthetic foreign-nonce control. The released waveform uses the existing
+terminal proof and observed-absence fallback.
+[Initial live limit](../local-evidence/fast-wire40/g40-2m-final-live.json) ·
+[Exact replay](../local-evidence/fast-wire40/g40-2m-final-live-replay.json) ·
+[Scratch terminal checks](../local-evidence/fast-wire40/terminal-step-cases.log).
+
 ## Fast Audio Cable 62 dB reference
 
 The 48 kHz native left-mono cable capture measured about 62.3 dB across

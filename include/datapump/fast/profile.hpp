@@ -85,6 +85,8 @@ struct Profile {
     unsigned burst_parity_cycles=0;
     // Named Generous presets extend the pre-DATA schedule without changing FEC.
     bool generous_preamble=false;
+    // Full-frame cable QAM can use the longer Arbitrary line blocks.
+    bool extended_line_blocks=false;
 };
 inline constexpr unsigned preamble_reserve_fifths(const Profile& p) noexcept {
     return !p.generous_preamble?5:p.channel==Channel::acoustic_short?6:7;

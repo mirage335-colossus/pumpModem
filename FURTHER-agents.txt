@@ -30,6 +30,30 @@ Please carefully ensure this does not otherwise more seriously, unnecessarily, i
 
 
 
+Higher Throughput Audio Cable
+=======================================
+
+Audio cable Channel profile... SNR 40... improving the bitrate throughput by a factor of a few... near the Shannon limit... if possible to do reasonably reliably, could be very useful, as transferring large files (ie. tens of megabytes) will be quite common and important.
+
+
+
+Please get all expected profiles, to pass, with all of the improvements from the SSB Channel profile, as well as with all of the improvements from the Audio cable Channel profile, as well as with all of the improvements from the Speakers / microphone Channel profiles, as well as with all of the improvements from the FM Channel profile, appropriately integrated for all valid profiles.
+
+If the Generous profiles are failing, it is appropriate to test these profiles, and change the automatic decision algorithms to consistently make choices with the theoretical margins, experiments, simulations under additional noise, etc, so all the Generous profiles will parametrically follow tweaks made to repair the Tested profile under similar but slightly different failing conditions in future tests.
+
+Ideally, the tested profiles were tested to work well enough at some time, the generous profiles are now derived by margins followed by auto calculation based decisions about what configuration is sufficient for that situation, and corrections are made until all the generous profiles that practically can work do.
+
+
+Please ensure the transmission follows the rules: pure ciphertext transmitted only, valid constellation symbols only, avoiding repetition or plaintext, etc, which bypasses the outer keystream.
+
+Please ensure compatibility with the current configuration options, as well as the benefits of the equalizer, recovery, line coding, markers, receiver, etc, improvements made also applied broadly for the the not-short Speakers / microphone Channel profile.
+
+
+
+
+
+
+
 Memory Encryption
 =======================================
 
@@ -129,29 +153,6 @@ Please do not revive unnecessary code, which, given the improvements demonstrate
 Please rename the triple Robust Modem dropdown, add a single Robust Modem dropdown, and revive the single Robust Modem with the original Link planner, etc.
 
 
-
-
-
-
-
-Fast Modem Spread Resilience with Helper Carrier (DISCOURAGED)
-==============================================================================
-
-The simulation and development based on that may presently expect some consistency in the atmospheric, etc, conditions. That may not be the case.
-
-Please evaluate whether high/low pilot tones around the message/data modulated carrier, or joint detection of two message/data modulated carriers, can improve Fast Modem reception, or whether equalization keeping up with all power on a single carrier is indeed better.
-
-A slight disadvantage in all situations is not much of a concern, whereas a breaking failure in some situations, including merely theoretical situations, should be avoided.
-
-OFDM to reduce individual carrier modulation rate has apparently been successful for Fast Modem to greatly improve bit rate throughput under particularly extreme multipath from acoustic echo through using physical speakers/microphone in a reverberating room. Although it is crucially important to keep OFDM as a separate independent step, as an additional layer to use to divide whatever resilient transmission format is used as the default, this does seem to show that the power reduction from splitting up into separate subcarriers can be a worthwhile tradeoff for Fast Modem.
-
-Please obtain and contemplate the latest academic literature to review what modulation and or equalization is most resilient.
-
-It is important that the more resilient data transmission format appropriate for Fast Modem, whether equalization on a single powerful carrier, high/low continious pilot tones for amplitude/phase measurement, etc, to improve equalization, etc, and/or joint detection, etc, is chosen as the all-purpose default from which users can make minor, specific choices, such as SNR or directly changing the constellation density, or changing OFDM splitting, if necessary.
-
----
-
-All Fast Modem receiver paths that do not include the resilience improvements should be removed. There should be only one Fast Modem path.
 
 
 

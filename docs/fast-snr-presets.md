@@ -556,6 +556,25 @@ For explicit calculations above 2% loss, cable Generous OFDM uses a
 clock-extreme notch holdout while 1024-QAM 2/3 recovered it.
 [Bit-metric decoding analysis](https://arxiv.org/abs/0805.1327).
 
+When the full-band Generous calculation supports at least 1024-QAM, Auto
+also evaluates a bulk schedule with 16 LDPC frames per coding cycle and
+48-label Arbitrary line blocks. The differential comparison still resets
+every two labels. The schedule retains the full-band pilot comb and uses
+the existing SNR, parity and carrier-loss admission checks. Auto selects
+the bulk schedule when it improves delivered file rate. At 40 dB, it uses
+4096-QAM at rate 7/9 with 20 source cycles and three repair cycles per full
+group. The 50 MB estimate is approximately 112.24 kbit/s. The bulk line
+geometry has a distinct waveform identity.
+
+For stationary cabled OFDM the equalizer accepts its flat-path shortcut
+only when the fit error is below the lesser of 1% and the squared
+distance to the nearest QAM decision boundary. This can select the
+bounded impulse fit when aggregate training energy hides a narrow
+frequency-response null. The impulse fit measures the attenuated tones
+before they contribute to the first decoder cycle. Opening clock fits
+also weight the known QAM observations by their symbol energies, so a
+pair with a point close to the origin supplies less noisy phase evidence.
+
 When the cable OFDM calculation must narrow below half the original band
 to concentrate energy, it uses half-rate 4-QAM and targets at least 8.25 dB
 per surviving tone. The floor is calibrated against decoding at low signal
@@ -571,7 +590,10 @@ The automatic calculation gives a three-second interruption an additional
 largest number of cycles this 4.5-second interval can touch is bounded by
 `ceil(4.5 / T) + 1`, including both partially affected edges. This determines
 the repair count. The selector targets 42 seconds of systematic cycles per full
-group, rounding up to whole cycles within the 32-source-cycle limit. In a full
+group, rounding up to whole cycles within the 32-source-cycle limit. The
+full-band bulk schedule targets 120 seconds and reserves at least three
+repair cycles. Its longer groups can absorb an additional failed cycle
+beyond the modeled single interruption. In a full
 group, `N` source cycles and `P` repair cycles keep `N / (N + P)` of the
 cycle rate for source, with a further 32-byte per-cycle digest cost. Automatic
 ranking follows the independently decodable row rate after channel admission,

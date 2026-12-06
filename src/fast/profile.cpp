@@ -54,6 +54,11 @@ void append_framing_identity(Bytes& out,const Profile& p) {
         out.insert(out.end(),schedule.begin(),schedule.end());
         out.push_back(static_cast<std::uint8_t>(preamble_reserve_fifths(p)));
     }
+    if(p.extended_line_blocks) {
+        constexpr std::string_view schedule="/extended-arbitrary-line-blocks/v1";
+        out.insert(out.end(),schedule.begin(),schedule.end());
+        out.push_back(static_cast<std::uint8_t>(detail::line_label_block_length(p)));
+    }
 }
 }
 
@@ -90,6 +95,7 @@ void apply_fsk_mode(Profile& p,std::string_view id) {
     p.ofdm_long_delay=false;
     p.burst_data_cycles=0;
     p.burst_parity_cycles=0;
+    p.extended_line_blocks=false;
     p.modulation=ModulationFamily::fsk;p.fsk_tones=mode.tones;p.fsk_spacing_hz=mode.spacing_hz;
     p.fsk_groups=mode.groups;p.fsk_observations=1;
     p.fsk_minimum_hardware_rate=0;
@@ -255,6 +261,8 @@ void validate(const Profile& p) {
     const bool fsk=p.modulation==ModulationFamily::fsk;
     const bool bank=fsk::parallel::uses_bank(p);
     if(p.modulation!=ModulationFamily::qam&&!fsk)throw Error("Unknown Fast modulation family");
+    if(p.extended_line_blocks&&(p.channel!=Channel::wire||fsk||p.ldpc_frame_bits!=64800))
+        throw Error("Extended Fast line blocks require Audio cable QAM with full LDPC frames");
     if(!fsk::parallel::valid_observations(p))
         throw Error("Fast FSK diversity requires the qualified Short parallel bank schedule");
     if(fsk) {
