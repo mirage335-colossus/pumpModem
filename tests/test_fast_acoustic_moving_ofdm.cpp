@@ -41,26 +41,29 @@ constexpr std::uint64_t source_quota = 512 * 1024;
 constexpr double delay_ms = 6.;
 constexpr double doppler_hz = 10.;
 
-enum class Paths { direct, two, four, weak, late, room, eight, sixteen };
+enum class Paths { direct, two, four, weak, late, room, eight, sixteen, dense };
+enum class Notch { upper, center, lower };
 enum class Reception { complete, no_terminal, early_eof, busy_quiet, wrong_key, wrong_epoch,
-    continued, single_terminal_bank, timeout, foreign, occupied_noise, guards };
+    continued, single_terminal_bank, timeout, foreign, occupied_noise, guards, clean_signed_terminal };
 enum class Security { private_encryption, amateur_zeros, amateur_signature };
-constexpr std::array path_names{"direct", "two", "four", "weak", "late", "room", "eight", "sixteen"};
+constexpr std::array path_names{"direct", "two", "four", "weak", "late", "room", "eight", "sixteen", "dense"};
 constexpr std::array reception_names{"complete", "no-terminal", "early-eof", "busy-quiet",
-    "wrong-key", "wrong-epoch", "continued", "single-terminal-bank", "timeout", "foreign", "occupied-noise", "guards"};
+    "wrong-key", "wrong-epoch", "continued", "single-terminal-bank", "timeout", "foreign", "occupied-noise",
+    "guards", "clean-signed-terminal"};
 constexpr std::array security_names{"private", "amateur-zeros", "amateur-signature"};
 
 struct Options {
     bool short_profile = true;
     bool acoustic_worst = false;
     bool acoustic_worst_weak = false;
-    bool centered_notch = false;
+    Notch notch = Notch::upper;
     Paths paths = Paths::two;
     Reception reception = Reception::complete;
     std::uint64_t seed = 417;
     unsigned lead_ms = 631;
     std::optional<unsigned> depth;
     std::optional<std::size_t> bytes;
+    std::optional<Security> security;
     bool random_nonce = false;
     bool example_message = false;
 };
@@ -88,7 +91,8 @@ Options options(int argc, char** argv) {
             result.acoustic_worst = true;
             result.acoustic_worst_weak = true;
             result.paths = Paths::sixteen;
-        } else if (argument == "--centered-notch") result.centered_notch = true;
+        } else if (argument == "--centered-notch") result.notch = Notch::center;
+        else if (argument == "--lower-notch") result.notch = Notch::lower;
         else if (argument == "--random-nonce") result.random_nonce = true;
         else if (argument == "--example-message") result.example_message = true;
         else {
@@ -113,20 +117,85 @@ Options options(int argc, char** argv) {
                 const auto found = std::ranges::find(reception_names, value);
                 require(found != reception_names.end(), "unknown test reception case");
                 result.reception = static_cast<Reception>(found - reception_names.begin());
+            } else if (argument == "--security") {
+                const auto found = std::ranges::find(security_names, value);
+                require(found != security_names.end(), "unknown test security mode");
+                result.security = static_cast<Security>(found - security_names.begin());
             } else throw std::runtime_error("unknown moving OFDM test option");
         }
     }
     require(result.short_profile || !result.depth, "the depth override applies only to acoustic Short");
-    require(!result.centered_notch || result.acoustic_worst_weak, "the centered notch needs the weak Acoustic worst fixture");
+    require(result.notch == Notch::upper || result.acoustic_worst_weak,
+        "the notch placement needs the weak Acoustic worst fixture");
     if (result.acoustic_worst) {
         const bool negative = result.reception == Reception::wrong_key || result.reception == Reception::wrong_epoch;
-        require(result.short_profile && result.paths == Paths::sixteen && !result.depth &&
+        require(result.short_profile && (result.paths == Paths::sixteen || result.paths == Paths::dense) &&
+            !result.depth &&
             (result.reception == Reception::complete || negative),
-            "the Acoustic worst fixture uses the Short Auto profile and a sixteen-ray transfer");
+            "the Acoustic worst fixture uses the Short Auto profile and uniform diffuse paths");
     }
     require(!result.example_message || (result.acoustic_worst && !result.bytes),
         "the latency fixture uses Acoustic worst and the fixed example message");
     return result;
+}
+
+void clean_signed_terminal() {
+    const ChannelAssumptions assumptions{.baseband_ppm=100.,
+        .baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.,.delay_ms=35.,.doppler_hz=.5};
+    const auto profile=resolve_snr_preset(Channel::acoustic_short,22.,assumptions).profile;
+    const Bytes message(129,'a');
+    const auto source=prepare_xz_source(byte_source(message));
+    const auto signer=std::optional{AmateurKey::generate()};
+    const auto estimate=estimate_transmission(profile,false,source.encoded.size(),true,false,source.source_description());
+    const auto active=transmission_samples(profile,estimate.intervals);
+    const std::array cases{std::pair{2U,true},std::pair{3U,true},std::pair{7U,true},
+        std::pair{9U,true},std::pair{3U,false}};
+    for(const auto [seed,keep_terminal]:cases) {
+        WaveformSettings waveform;
+        waveform.epoch=1800000123;
+        waveform.nonce.emplace();
+        std::mt19937_64 random(seed);
+        for(auto& byte:*waveform.nonce)byte=static_cast<std::uint8_t>(random());
+        StreamEncoder encoder(profile,{},source.encoded,source.source_description(),SourceEncoding::xz,signer);
+        StreamDecoder decoder(profile,{},source_quota,SourceEncoding::xz,signer);
+        Transmitter transmitter(profile,[&](auto bits){return encoder.next_interval(bits);},{},waveform);
+        Receiver receiver(profile,[&](std::span<const float> bits,bool feedback) {
+            return decoder.push_interval(bits,feedback);
+        },{},{},{},assumptions,{},ReceiverInputModel::unknown,waveform);
+        std::array<float,1024> pcm;
+        const auto terminal_start=active-profile.ofdm_fft_size;
+        std::uint64_t transmitted=0;
+        while(const auto count=transmitter.read(pcm)) {
+            auto samples=std::span(pcm).first(count);
+            if(!keep_terminal&&transmitted+count>terminal_start) {
+                const auto terminal_offset=std::max(transmitted,terminal_start)-transmitted;
+                std::ranges::fill(samples.subspan(terminal_offset),0.f);
+            }
+            receiver.push(samples);
+            transmitted+=count;
+        }
+        pcm.fill(0);
+        for(auto left=end_silence_samples(profile);left&&!receiver.progress().physical_complete;) {
+            const auto count=std::min<std::uint64_t>(left,pcm.size());
+            receiver.push(std::span(pcm).first(count));
+            left-=count;
+        }
+        const auto tick=receiver.physical_completion_input_tick();
+        require(receiver.progress().intervals==estimate.intervals,
+            "clean signed source lost DATA intervals");
+        require(!decoder.result(),"clean signed source appeared before physical completion was committed");
+        if(!keep_terminal) {
+            require(!tick&&!receiver.progress().physical_complete,
+                "clean signed transfer completed during nominal drain without its terminal");
+            continue;
+        }
+        require(tick&&*tick>=active&&*tick<=estimate.samples,
+            "clean signed source missed its observed terminal");
+        decoder.finish(true);
+        const auto result=decoder.result();
+        require(result&&result->authenticated()&&std::ranges::equal(result->bytes(),message),
+            "clean signed transfer did not recover the exact authenticated source");
+    }
 }
 
 Profile fixture_profile(bool short_profile, std::optional<unsigned> depth) {
@@ -161,7 +230,7 @@ SimulationSettings fixture_effects(Channel channel, std::uint64_t seed, double m
 }
 
 bool uniform_diffuse(Paths paths) {
-    return paths == Paths::eight || paths == Paths::sixteen;
+    return paths == Paths::eight || paths == Paths::sixteen || paths == Paths::dense;
 }
 
 class DiffusePath {
@@ -177,6 +246,7 @@ public:
     }
 
     std::size_t tail_samples() const { return geometry_.lags[geometry_.count - 1]; }
+    std::size_t path_count() const { return geometry_.count; }
 
     void apply(std::span<std::complex<float>> pcm) {
         for (auto& input : pcm) {
@@ -197,15 +267,16 @@ public:
 private:
     struct Geometry {
         std::size_t count;
-        std::array<std::size_t, 16> lags;
-        std::array<double, 16> power;
+        std::array<std::size_t, 128> lags;
+        std::array<double, 128> power;
     };
 
     static Geometry geometry(Paths paths, double delay) {
         constexpr auto tail_samples = Schedule::delay_support;
         if (uniform_diffuse(paths)) {
             const auto last = static_cast<std::size_t>(std::floor(delay * Schedule::audio_rate / 1000.));
-            Geometry result{paths == Paths::eight ? 8U : 16U, {}, {}};
+            const std::size_t count = paths == Paths::dense ? 128 : paths == Paths::eight ? 8 : 16;
+            Geometry result{count, {}, {}};
             // Spread unit expected power over independent diffuse taps.
             for (std::size_t i = 0; i < result.count; ++i) {
                 result.lags[i] = i * last / (result.count - 1);
@@ -423,8 +494,10 @@ void transfer(const Options& option, Reception test, Security security = Securit
     std::optional<BandReject> notch;
     if (option.acoustic_worst_weak) {
         const auto width = profile.ofdm_high_hz - profile.ofdm_low_hz;
-        if (option.centered_notch)
+        if (option.notch == Notch::center)
             notch.emplace(profile.ofdm_low_hz + .3 * width, profile.ofdm_low_hz + .7 * width);
+        else if (option.notch == Notch::lower)
+            notch.emplace(50., profile.ofdm_low_hz + .4 * width);
         else notch.emplace(profile.ofdm_low_hz + .6 * width, 21000.);
     }
     const auto apply_path = [&](std::span<std::complex<float>> samples) {
@@ -534,7 +607,8 @@ void transfer(const Options& option, Reception test, Security security = Securit
     std::cout << "profile=" << channel_name(profile.channel) << " seed=" << option.seed
         << " paths=" << path_names[static_cast<unsigned>(option.paths)];
     if (uniform_diffuse(option.paths)) {
-        std::cout << " spread_margin=" << declaration.margin << " modeled_snr=" << modeled_snr
+        std::cout << " rays=" << diffuse->path_count() << " spread_margin=" << declaration.margin
+            << " modeled_snr=" << modeled_snr
             << " injected_delay_ms=" << 1000. * path_tail / rate
             << " injected_B_Hz=" << declaration.doppler_hz * declaration.margin;
     }
@@ -722,6 +796,10 @@ int main(int argc, char** argv) try {
     } else if (option.reception == Reception::guards) {
         for (const auto test : {Reception::complete, Reception::no_terminal, Reception::early_eof,
                  Reception::busy_quiet, Reception::wrong_key, Reception::wrong_epoch}) transfer(option, test);
+    } else if (option.reception == Reception::clean_signed_terminal) {
+        clean_signed_terminal();
+    } else if (option.security) {
+        transfer(option, option.reception, *option.security);
     } else if (option.example_message) {
         for (const auto security : {Security::private_encryption, Security::amateur_zeros, Security::amateur_signature})
             transfer(option, option.reception, security);

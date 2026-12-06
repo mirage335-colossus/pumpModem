@@ -335,6 +335,30 @@ staggered across the coding cycle. All four carry the same modulation and
 code under independent masks. The receiver combines their soft evidence
 and uses separate timing observations to limit confidence in weak or
 distorted bands.
+
+Long-delay acoustic opening tiles can verify any of their known tones
+outside the tracking and noise banks. The receiver ranks those witnesses
+using its channel prediction, as it does for the terminal. DATA still
+uses its dedicated held timing tones. For DATA equalization, both acoustic
+profiles can also use the preceding raw pilot estimate from an adjacent
+tile that passed held timing verification. The existing delay fit aligns
+it within four samples, and the receiver uses it only above a squared
+pilot coherence of 0.10. The current estimate supplies 60% of the blended
+response. The oscillator servo uses the raw current estimate. The inverse
+uses a 17-sample local delay-domain power average as a lower estimate of
+tap power while retaining stronger individual taps. This window spans
+0.35 ms at 48 kHz. The DATA prior applies only when the raw fit's
+RMS residual on the separate noise bank reaches 10% of its predicted
+RMS signal on that bank. Low-residual fits keep the ordinary
+single-tile inverse.
+No earlier observation contributes after a tile gap. The nonce, frame
+refresh and terminal retain their own current-tile fits. At the expected
+terminal coordinate the receiver can also use the raw-tile fit when it
+passes the stricter 16-of-256 sign limit and its held residual power is
+under a quarter of the predicted signal. This allows clean paths to
+verify the addressed terminal without noise amplification by the inverse.
+[Dense-path validation](validation.md#dense-path-receiver-follow-up).
+
 If a single strong opening tile is unavailable, two independent held tiles
 can corroborate the same candidate. The acoustic equalizer also combines
 sign counts from two or three individually qualified held tiles at that

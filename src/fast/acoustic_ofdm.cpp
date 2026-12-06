@@ -520,6 +520,8 @@ struct Receiver::Impl {
     std::array<float,physical_interval_bits> first_pending_interval{};
     std::size_t pending_intervals=0;
     std::vector<C> channel,equalizer,moving_reference;
+    std::vector<C> previous_data_response;
+    std::uint64_t previous_data_block=0;
     std::vector<double> variance,impulse,decision_input;
     std::vector<C> decision_waveform;
     std::array<std::vector<OpeningReference>,3> opening_references;
@@ -1321,24 +1323,42 @@ struct Receiver::Impl {
         }
     }
     void equalize_long_delay(double start,WaveformDomain domain,std::uint64_t ordinal,
-                             std::vector<C>& observed,BlockFit& fit) {
-        const auto noise=moving_bin_noise(observed,fit,domain,ordinal);
+                             std::vector<C>& observed,BlockFit& fit,bool coding_fit=false,
+                             std::optional<double> raw_noise_calibration={}) {
+        const auto noise=raw_noise_calibration?*raw_noise_calibration:moving_bin_noise(observed,fit,domain,ordinal);
         auto taps=fit.response;
         transform::fft(taps,true,fft_plan);
         const auto stride=p.ofdm_pilot_stride;
         const auto aperture=g.n/(2*stride);
         const auto tap_noise=2.*stride*stride*g.track.size()*noise/(g.n*g.n);
-        const auto tap=[&](std::size_t index,std::size_t lag) {
+        const auto extent=static_cast<std::ptrdiff_t>(aperture);
+        const auto lag_index=[](std::ptrdiff_t lag,std::size_t count) {
+            return lag<0?count-static_cast<std::size_t>(-lag):static_cast<std::size_t>(lag);
+        };
+        // A short delay neighbourhood supplies a power prior for dense
+        // paths. Keep stronger individual taps and pool only DATA fits.
+        constexpr std::ptrdiff_t half_pool=8;
+        auto pool_first=-extent;
+        auto pool_last=std::min(extent,pool_first+half_pool+1);
+        double pooled_power=0.;
+        if(coding_fit)for(auto lag=pool_first;lag<pool_last;++lag)
+            pooled_power+=std::norm(taps[lag_index(lag,g.n)]);
+        equalizer.assign(equalizer_size,{});
+        for(auto lag=-extent;lag<extent;++lag) {
             // An FFT window sees only N−|lag| samples of this block on
             // a delayed path. Correct that pilot bias after noise shrinkage.
-            const auto power=std::norm(taps[index]);
+            const auto index=lag_index(lag,g.n);
+            auto power=std::norm(taps[index]);
+            if(coding_fit) {
+                power=std::max(power,pooled_power/static_cast<double>(pool_last-pool_first));
+                if(pool_first<lag+1-half_pool)
+                    pooled_power-=std::norm(taps[lag_index(pool_first++,g.n)]);
+                if(pool_last<extent)
+                    pooled_power+=std::norm(taps[lag_index(pool_last++,g.n)]);
+            }
             const auto weight=std::max(0.,1.-tap_noise/std::max(power,1e-30));
-            return taps[index]*(weight/(1.-double(lag)/g.n));
-        };
-        equalizer.assign(equalizer_size,{});
-        for(std::size_t lag=0;lag<aperture;++lag)equalizer[lag]=tap(lag,lag);
-        for(std::size_t lag=1;lag<=aperture;++lag)
-            equalizer[equalizer_size-lag]=tap(g.n-lag,lag);
+            equalizer[lag_index(lag,equalizer_size)]=taps[index]*(weight/(1.-double(std::abs(lag))/g.n));
+        }
         if(short_radio_long_delay(p)) {
             // Use the noise-shrunk taps before inverting the response.
             // The signed interval excludes the comb's shared endpoint.
@@ -1756,14 +1776,20 @@ struct Receiver::Impl {
                 if(p.ofdm_long_delay)equalize_long_delay(first,WaveformDomain::opening,ordinal,observed,fit);
                 select_tracking_signatures(fit.response);
                 observe_opening_symbols(observed,fit);
-                const auto evidence=measure_marker(observed,WaveformDomain::opening,ordinal,signature,fit);
-                if(!evidence.confirms(scaled_marker_errors(signature.size(),errors))) {
+                // Every opening tone is independently addressed. Like a
+                // terminal, the opening can hold out the strongest known
+                // tones outside both the tracking and noise fits. DATA still
+                // verifies only its dedicated timing bank.
+                const auto& held=p.ofdm_long_delay&&!radio_audio_channel(p.channel)?
+                    terminal_signature:signature;
+                const auto evidence=measure_marker(observed,WaveformDomain::opening,ordinal,held,fit);
+                if(!evidence.confirms(scaled_marker_errors(held.size(),errors))) {
                     if(!p.ofdm_long_delay)continue;
-                    const auto per_tile_limit=scaled_marker_errors(signature.size(),corroboration_errors);
+                    const auto per_tile_limit=scaled_marker_errors(held.size(),corroboration_errors);
                     const bool corroborated=evidence.confirms(per_tile_limit)&&
                         ++corroborated_tiles>=corroboration_tiles;
                     if(!radio_audio_channel(p.channel)&&
-                       evidence.confirms(scaled_marker_errors(signature.size(),soft_evidence_errors))) {
+                       evidence.confirms(scaled_marker_errors(held.size(),soft_evidence_errors))) {
                         ++weak_tiles;
                         weak_errors+=evidence.errors;
                     }
@@ -1774,7 +1800,7 @@ struct Receiver::Impl {
                         // The combined fair-sign Hoeffding bound must beat the
                         // two-tile bound by a factor of four to cover the three
                         // possible pairs and one triple of held tiles.
-                        const auto signs_per_tile=2.*signature.size();
+                        const auto signs_per_tile=2.*held.size();
                         const auto two_tile_excess=signs_per_tile/2.-per_tile_limit;
                         const auto all_signs=weak_tiles*signs_per_tile;
                         const auto all_excess=all_signs/2.-weak_errors;
@@ -1999,6 +2025,35 @@ struct Receiver::Impl {
         }
         return false;
     }
+    std::vector<C> smooth_acoustic_data_channel(BlockFit& fit) const {
+        if(previous_data_response.empty()||previous_data_block!=block-1)return {};
+        std::vector<C> cross(g.n);
+        double prior_power=0.,present_power=0.;
+        for(auto k:g.track) {
+            cross[k]=fit.response[k]*std::conj(previous_data_response[k]);
+            prior_power+=std::norm(previous_data_response[k]);
+            present_power+=std::norm(fit.response[k]);
+        }
+        const auto [lag,corr]=delay_fit(cross,g.track,4.);
+        const auto coherent_power=std::norm(corr);
+        // Use the preceding raw estimate only when the pilots show a
+        // coherent response after phase and sample alignment. The previous
+        // tile contributes at most 40% of the fit, so a valid current
+        // response still dominates. Held marker and noise tones stay
+        // outside this estimate. The oscillator servo uses the raw fit.
+        if(!std::isfinite(coherent_power)||!std::isfinite(lag)||
+           prior_power<=1e-20||present_power<=1e-20||
+           !(coherent_power>.10*prior_power*present_power))return {};
+        auto raw=fit.response;
+        auto rotation=corr/std::abs(corr)*std::polar(1.,-2*pi*g.first*lag/g.n);
+        const auto step=std::polar(1.,-2*pi*lag/g.n);
+        for(auto k:g.active) {
+            fit.response[k]=.60*raw[k]+.40*previous_data_response[k]*rotation;
+            fit.response[g.n-k]=std::conj(fit.response[k]);
+            rotation*=step;
+        }
+        return raw;
+    }
     void process_block() {
         if(block==std::numeric_limits<std::uint64_t>::max())throw Error("Acoustic OFDM block counter exhausted");
         alias_support=0.;
@@ -2006,8 +2061,25 @@ struct Receiver::Impl {
         auto y=spectrum(first,period,!track_channel);
         const auto domain=refresh?WaveformDomain::frame:WaveformDomain::timing;
         auto fit=fit_block(y,domain,block);
+        const bool acoustic_data=p.ofdm_long_delay&&!refresh&&!nonce_pending&&
+            (p.channel==Channel::acoustic||p.channel==Channel::acoustic_short);
         if(p.ofdm_long_delay) {
-            equalize_long_delay(first,domain,block,y,fit);
+            std::optional<double> raw_noise_calibration;
+            bool coding_fit=false;
+            if(acoustic_data) {
+                raw_noise_calibration=moving_bin_noise(y,fit,domain,block);
+                double predicted_power=0.;
+                for(auto k:noise_tones)predicted_power+=std::norm(fit.response[k]);
+                // A raw estimator with less than ten percent RMS residual
+                // can resolve individual taps without a noise prior. Measure
+                // this on separate noise tones before doing any smoothing.
+                coding_fit=predicted_power>1e-20&&
+                    *raw_noise_calibration*noise_tones.size()>=.01*predicted_power;
+            }
+            auto raw=coding_fit?smooth_acoustic_data_channel(fit):std::vector<C>{};
+            if(!raw.empty())raw_noise_calibration.reset();
+            equalize_long_delay(first,domain,block,y,fit,coding_fit,raw_noise_calibration);
+            if(!raw.empty())fit.clock_response=std::move(raw);
             // Path gains can change between tiles. Choose verification
             // tones using the current fit from the separate tracking comb.
             signature=strongest(marker_tones,fit.response);
@@ -2075,16 +2147,29 @@ struct Receiver::Impl {
         if(refresh&&!present) {
             auto terminal_y=p.ofdm_long_delay?spectrum(first,period,false):y;
             auto terminal=fit_block(terminal_y,WaveformDomain::terminal,block);
-            if(p.ofdm_long_delay)equalize_long_delay(first,WaveformDomain::terminal,block,terminal_y,terminal);
-            if(p.ofdm_long_delay&&!terminal_candidates.empty())
-                terminal_signature=strongest(terminal_candidates,terminal.response);
-            const auto& end_signature=terminal_signature.empty()?signature:terminal_signature;
-            const bool narrow_terminal=gain_is_present(terminal)&&verify(terminal_y,WaveformDomain::terminal,block,
-                end_signature,terminal,scaled_marker_errors(end_signature.size(),continuity_errors));
-            // A terminal can itself be the first tile after an input-origin
-            // step. Its separate mixed-residue bank confirms the wide fit.
-            const auto aligned=fit_known_tile_alignment(terminal_y,WaveformDomain::terminal,block,terminal,narrow_terminal);
-            if(narrow_terminal||aligned) {
+            bool confirmed=false;
+            if(p.ofdm_long_delay&&!radio_audio_channel(p.channel)) {
+                // On a clean path the raw terminal can fit well even when
+                // inverting the transmit skirt produces ringing into the
+                // quiet tail. Use a stricter held check for the direct fit.
+                const auto held=strongest(terminal_candidates,terminal.response);
+                const auto proof=measure_marker(terminal_y,WaveformDomain::terminal,block,held,terminal);
+                confirmed=gain_is_present(terminal)&&proof.confirms(scaled_marker_errors(held.size(),signature_errors))&&
+                    proof.residual<.25*proof.signal;
+            }
+            if(!confirmed) {
+                if(p.ofdm_long_delay)equalize_long_delay(first,WaveformDomain::terminal,block,terminal_y,terminal);
+                if(p.ofdm_long_delay&&!terminal_candidates.empty())
+                    terminal_signature=strongest(terminal_candidates,terminal.response);
+                const auto& end_signature=terminal_signature.empty()?signature:terminal_signature;
+                const bool narrow_terminal=gain_is_present(terminal)&&verify(terminal_y,WaveformDomain::terminal,block,
+                    end_signature,terminal,scaled_marker_errors(end_signature.size(),continuity_errors));
+                // A terminal can be the first tile after an input-origin
+                // step. Its separate mixed-residue bank confirms the wide fit.
+                const auto aligned=fit_known_tile_alignment(terminal_y,WaveformDomain::terminal,block,terminal,narrow_terminal);
+                confirmed=narrow_terminal||aligned.has_value();
+            }
+            if(confirmed) {
                 ++state.symbols;
                 complete_at_terminal(observed_tick(next_window+(g.n+overlap_lookahead())*period+18));
                 return;
@@ -2096,6 +2181,12 @@ struct Receiver::Impl {
         // Only the current tile receives credit, and clock and equalizer
         // updates still require the strict signature.
         const bool corroborated=weak_evidence&&preceding_timing_evidence;
+        // A separately held timing check can qualify the raw DATA pilot
+        // snapshot for one adjacent coding fit. This does not steer the clock.
+        if(acoustic_data&&(present||weak_evidence)) {
+            previous_data_response=fit.clock_response;
+            previous_data_block=block;
+        }
         preceding_timing_evidence=present||weak_evidence;
         const auto past=observed_tick(next_window+g.n*period);
         if(present||corroborated) {
@@ -2486,10 +2577,13 @@ std::size_t Receiver::workspace_bytes()const {
         for(const auto& reference:bank)opening_bytes+=reference.spectrum.capacity()*sizeof(C);
     }
     const auto grid_bytes=rx.grid_lock?rx.grid_lock->workspace_bytes():0;
+    const auto data_fit_bytes=rx.p.ofdm_long_delay&&
+        (rx.p.channel==Channel::acoustic||rx.p.channel==Channel::acoustic_short)?
+        (rx.previous_data_response.capacity()+2*rx.g.n)*sizeof(C):0;
     return sizeof(Impl)+grid_bytes+(rx.pcm.capacity()+rx.cycle_soft.capacity())*sizeof(float)+
         (rx.equalizer.capacity()+rx.channel.capacity()+rx.moving_reference.capacity()+rx.decision_waveform.capacity()+
             std::max(15*rx.g.n,rx.equalizer_size+2*rx.g.n))*sizeof(C)+
-        (rx.variance.capacity()+rx.impulse.capacity()+rx.decision_input.capacity()+
+        data_fit_bytes+(rx.variance.capacity()+rx.impulse.capacity()+rx.decision_input.capacity()+
             rx.g.memory+1+3*rx.g.n)*sizeof(double)+rx.fft_plan.working_bytes()+opening_bytes+
         (rx.terminal_candidates.capacity()+rx.terminal_signature.capacity()+rx.alignment_signature.capacity()+rx.marker_tones.capacity()+
             rx.noise_tones.capacity())*sizeof(std::size_t);

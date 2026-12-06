@@ -4639,11 +4639,106 @@ pass its residual and weak sign gate. The aggregate sign bound charges all
 four possible pair or triple choices. In the previously missed upper-notch
 AMATEUR trial at seed `20261206`, combining 158 of 768 incorrect signs
 located the opening and recovered the exact source at the terminal.
-At 128 rays, seed `927154` with a lower notch reached the terminal
-and failed one Reed–Solomon cycle. Its matched 40-second opening control
-missed acquisition. A separate center-notch seed `934187` missed
-acquisition on both schedules. These individual results leave dense diffuse
-propagation limits open. [Matched diffuse trials](../local-evidence/fast-g10-latency/diffuse-holdouts.log).
+On that receiver, 128-ray seed `927154` with a lower notch reached
+the terminal and failed one Reed–Solomon cycle. Its matched 40-second
+opening control missed acquisition. A separate center-notch seed
+`934187` missed acquisition on both schedules.
+[Original matched trials](../local-evidence/fast-g10-latency/diffuse-holdouts.log).
+
+#### Dense-path receiver follow-up
+
+The later shared acoustic receiver uses more existing opening tones as
+held witnesses, a causal two-tile pilot estimate, and a local delay-tap
+power average for DATA. In the pinned 128-ray center-notch trial, the
+first verified opening check had 21 of 256 sign errors after using
+the wider witness bank, down from 66 on the matched old input.
+Opening verification alone reached the terminal but still lost a
+coding cycle. Averaging only with the preceding raw, timing-verified
+tile and preserving weak distributed taps recovered both original
+failures. The center-notch AMATEUR signed and lower-notch private
+messages verified exactly in 10.096 and 10.089 seconds from TX start
+respectively. A fresh 128-ray lower-notch private trial at `578193`
+completed in 10.092 seconds. Its matched old receiver missed acquisition.
+The trials used 42 ms delay, 0.60 Hz Doppler, the reserved 40% loss and
+the Generous noise and residual allowance. Using one-third prior and
+two-thirds current weight still lost one Reed–Solomon
+cycle on the pinned lower-notch sample. The selected 40% contribution
+keeps the current estimate dominant. Individual channel realizations
+do not define a general reception probability.
+[Dense and distributed-loss trials](../local-evidence/acoustic-expected-final/diffuse-pairs.log).
+
+On ten matched clean PCM transfers of a signed 129-byte message, the
+original receiver recovered seven and unconditional DATA averaging
+recovered six. The receiver now uses the DATA prior only above a 10% RMS
+residual measured on independent noise tones. This restored the lost
+DATA cycle. The three inherited failures decoded all six intervals but
+missed the terminal after the inverse increased residual at the quiet
+boundary. An independent raw terminal check recovered those three at
+the normal observed terminal coordinate. All ten matched inputs now
+recover the exact authenticated message and verify the terminal within
+the nominal playback tail. Four pinned nonces exercise both fixes in
+the native regression. With the terminal tile muted on the same
+waveform, the receiver still decodes all six intervals and withholds
+completion through the nominal tail.
+[Matched clean PCM replay](../local-evidence/acoustic-expected-final/clean-pcm-fixed.log) ·
+[Native regression](../tests/test_fast_acoustic_moving_ofdm.cpp).
+
+Two separated 20%-width frequency notches also exercised the receiver
+under the same combined 40% reserve. A fresh 64-ray trial at seed
+`915869` recovered the exact private message in 10.094 seconds, while
+the matched old receiver missed acquisition. A separate 16-ray draw
+passed on both receivers at 10.092 seconds. These are examples of
+distributed loss, including the FIR tail, across the selected band.
+
+The full-length Speakers / microphone 10 dB selection recovered a
+1,536-byte protected attachment through a 3-second DATA interruption
+starting 64 seconds into transmission, with 42 ms / 0.60 Hz spread
+and the reserved upper-band notch. The terminal was verified at
+84.33 seconds of input and no coding cycle failed. Both receivers passed
+the matched interruption. The selector retains the same settling,
+interleaving and parity schedule for both runs.
+[Baseline interruption](../local-evidence/acoustic-expected-final/bulk-gap-base.json) ·
+[Current interruption](../local-evidence/acoustic-expected-final/bulk-gap-current.json).
+
+The updated receiver passed all ten admitted Acoustic worst Expected
+cases at 42 ms and 0.60 Hz with 16 Gaussian rays. For each of Short and
+Bulk, Manual, Tested, Baseline Generous, Generous 20 dB and Generous
+10 dB recovered the exact authenticated source at the same physical
+terminal tick as the matched old receiver. Short carried the 122-byte
+text and Bulk carried a 1,536-byte attachment. The Generous cases used
+their explicit 20% or 40% upper-band notch and their full padded noise
+budget. The other eight cases, 0 through −30 dB on both channel profiles,
+rejected before transmission. The 60% loss reserve exceeds the current
+half-rate code's reserve. The [marker-band calculation](#complete-short-expected-and-spread-matrix)
+also rules out the existing acoustic geometry at 0 dB, even before
+tighter sensitivity at lower settings is considered.
+[Final matched Expected matrix and interruption](../local-evidence/acoustic-expected-final/final-matched-expected.tsv).
+
+The local analog speaker/microphone loopback recovered the exact
+private message and verified the terminal on all five admitted Short
+selections. Manual completed at 8.15 seconds of captured audio,
+Tested, Baseline Generous and Generous 20 dB at 8.175 seconds,
+and Generous 10 dB at 10.575 seconds. The Bulk Generous 10 dB
+selection recovered its 1,536-byte private attachment at 84.8 seconds
+of captured audio. The route used Left mono, the 35 ms / 0.5 Hz
+loopback overlay, and the declared Expected noise for the named SNR
+selections. All six captures had zero clipped samples. As in the
+ordinary GUI loopback, these live runs used the room path and applied
+no synthetic frequency notch.
+[Short 10 dB live](../local-evidence/acoustic-expected-final/room-short-generous-10.json) ·
+[Bulk 10 dB live](../local-evidence/acoustic-expected-final/room-bulk-generous-10.json).
+The rebuilt receiver repeated the protected Short 10 dB case at
+10.575 seconds with zero clipped samples after the clean-path fixes.
+[Final live repeat](../local-evidence/acoustic-expected-final/room-short-g10-final.json).
+
+The five representative signed native PCM checks also passed with the
+rebuilt receiver. They cover Audio cable, SSB, FM, Bulk acoustic and
+Short Acoustic worst. These checks use native configured audio waveforms.
+All 31 selected receiver and CLI checks passed. A separate run checked
+waveform labels, configuration admission and public-security behavior.
+[Current PCM checks](../local-evidence/acoustic-expected-final/final-cross-channel-pcm.tsv) ·
+[Receiver checks](../local-evidence/acoustic-expected-final/final-receiver-ctest.log) ·
+[Waveform and admission checks](../local-evidence/acoustic-expected-final/final-qualification-ctest.log).
 
 An inventory of 436 resolver selections, including 42 Manual starting
 configurations, changed only Short Acoustic worst Generous 10 dB.

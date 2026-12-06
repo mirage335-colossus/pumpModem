@@ -229,7 +229,11 @@ void check_generous_presets() {
     require(profile_id(resolve_snr_preset(tested.profile.channel,weak_long_delay.expected_snr_db,long_delay).profile)==
         profile_id(weak_long_delay.profile),"Explicit Short SNR did not select the same narrow acoustic waveform");
     rejects([&]{resolve_generous_snr_preset(spread_tested,10.,20,long_delay,OfdmPolicy::disabled);});
-    rejects([&]{resolve_generous_snr_preset(spread_tested,0.,40,long_delay);});
+    const auto bulk_long_delay=resolve_snr_preset(Channel::acoustic,25.,long_delay);
+    for(const auto declared:{0.,-10.,-20.,-30.}) {
+        rejects([&]{resolve_generous_snr_preset(spread_tested,declared,40,long_delay);});
+        rejects([&]{resolve_generous_snr_preset(bulk_long_delay,declared,40,long_delay);});
+    }
     auto shorter=long_delay;
     shorter.delay_ms=5.;
     shorter.doppler_hz=.05;
