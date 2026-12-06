@@ -845,3 +845,61 @@ would need to learn the same kinds of channel effects from addressed tones.
 [Cai et al.](https://doi.org/10.1016/j.phycom.2015.12.001),
 [Schmidt et al. (2024)](https://ijet.pl/index.php/ijet/article/view/10.24425-ijet.2024.152071),
 [Wang et al. (2026)](https://doi.org/10.1121/10.0046651).
+
+### SSB comparison at the Generous 20 dB noise density
+
+A later native experiment used the same 31.25-baud 4-FSK alphabet, with
+groups 250 Hz apart and separately addressed preambles, nonces and source
+intervals. A common causal SSB filter had 360 Hz and 2,640 Hz fourth-order
+shoulders. Each receive branch translated its own group to the nominal
+detector carrier after a fourth-order 85 Hz low-pass. The model used eight
+diffuse Gaussian paths at HF Best's 0.1 Hz and 0.5 ms, a crystal clock,
+and total C/N0 of 49.56 dB-Hz. The summed real PCM RMS was 0.212 for both
+four and eight equal-power groups. Their peaks were 0.600 and 0.831 of
+full scale respectively. All four and all eight authenticated 160-byte
+sources recovered in their respective runs. The eight-group case had one
+failed inner LDPC frame. The total transmission occupied 431.04 s, and
+physical completion took up to 522.67 sampled seconds. Some branches
+used lock-loss completion. Eight independently scheduled groups would
+give 56.1 steady encoded bit/s, with 23.8 payload bit/s over the transmit
+duration of this short test. The experiment verified each lane as a
+separate authenticated transfer.
+
+Four branches of the existing 62.5 Hz binary 31.25-baud alphabet also
+recovered four 160-byte sources under EME Focused's 6 Hz and 0.5 ms with
+the same reference power, noise density, filter and eight-ray model. This
+took 812.61 s of transmission and up to 904.19 sampled seconds for
+physical completion. The existing active calendar spends 28 of every 44
+symbols on timing and 16 on DATA. Splitting power among the branches
+raises the per-path acquisition burden while retaining that overhead.
+
+The shared 125 Hz binary receiver admits a different eight-pair SSB
+geometry. The nearest tones in adjacent pairs are 156.25 Hz apart on a
+31.25 Hz analysis grid. The shared 32 ms Hann spectrum still supplies
+five bins on either side of each pair center. On the nominal grid the
+adjacent tone's main lobe starts beyond those bins. The configured
+Doppler envelope leaves additional frequency clearance. All labels retain
+independent outer-keystream addresses. One missing pair erases one
+eighth of the interleaved opening rather than one quarter. The 32-cell
+marker has two separately addressed folds. For independent random hard
+labels the chance of at most three mismatches out of 16 for one pair is
+`697/65536`. Requiring seven of eight pairs in each fold gives a
+two-fold probability of `1.49 × 10^-26` for one wrong candidate in that
+ideal model. This calculation describes the marker's address check.
+Doppler, filter shoulders, and reliable completion require separate
+waveform tests.
+
+The eight-pair configuration recovered 2,048 authenticated bytes at
+2.4 ms differential delay and 8 Hz diffuse Doppler with eight Gaussian
+paths and 48.80 dB-Hz before losing a pair. The test removed the highest
+pair, used 520 Hz and 2,440 Hz causal shoulders, and muted 144,000 waveform
+samples during DATA starting at 377.2 s. All inner LDPC frames verified. The physical
+terminal completed 2.007 s after the DATA tail and delivered 21.53 bit/s
+over 761.13 sampled seconds. The steady encoded estimate is 25.72 bit/s.
+A separate 372-byte trial at the same joint spread corner lost a central
+pair, used the nominal shoulders and added three seconds of .20 RMS white
+PCM. It recovered the authenticated bytes and verified the terminal.
+These are native modeled tests with waveform identity
+`4f8e02c7a7fd82d0724bbd0246d77a9a8bd2027ec4a48b98b56f52b9cbb59f46`.
+They support the configured narrowband fallback envelope. On-air EME
+qualification remains open.

@@ -471,11 +471,11 @@ void qam_phase_engineering_boundary() {
 }
 
 void auto_spread_preset_uses_supported_waveforms() {
-    enum class Waveform { rejected, fsk, tracked_qam, acoustic };
+    enum class Waveform { rejected, fsk, ssb_qam, acoustic };
     struct ChannelCase { Channel channel; Waveform stationary, moving; };
     constexpr std::array cases{
         ChannelCase{Channel::wire, Waveform::rejected, Waveform::rejected},
-        ChannelCase{Channel::ssb, Waveform::tracked_qam, Waveform::tracked_qam},
+        ChannelCase{Channel::ssb, Waveform::ssb_qam, Waveform::ssb_qam},
         ChannelCase{Channel::fm, Waveform::fsk, Waveform::fsk},
         ChannelCase{Channel::acoustic, Waveform::acoustic, Waveform::acoustic},
         ChannelCase{Channel::acoustic_short, Waveform::acoustic, Waveform::acoustic},
@@ -506,10 +506,14 @@ void auto_spread_preset_uses_supported_waveforms() {
                     receiver_assumption_bounds(selected,assumptions).admitted.delay_ms>=assumptions.delay_ms,
                     "Acoustic Auto lost its supported extended QAM timing for mild spread");
             } else {
-                require(selected.modulation==ModulationFamily::qam&&!selected.acoustic_ofdm&&
-                    selected.constellation==16&&
-                    selected.symbol_rate==250.&&selected.extended_training,
-                    "Auto did not select the supported tracked QAM profile");
+                require(selected.modulation==ModulationFamily::qam&&selected.acoustic_ofdm&&
+                    selected.ofdm_fft_size==8192&&selected.ofdm_long_delay&&
+                    selected.constellation==4&&selected.extended_training,
+                    "SSB Auto lost the mild-spread prefix-free QAM waveform");
+                const auto single=resolve_snr_preset(item.channel,expected_snr,assumptions,OfdmPolicy::disabled).profile;
+                require(single.modulation==ModulationFamily::qam&&!single.acoustic_ofdm&&single.extended_training,
+                    "SSB Force Disable lost tracked single-carrier QAM");
+                validate_receiver_assumptions(single,assumptions);
             }
             std::cout<<"auto_spread channel="<<channel_name(item.channel)
                      <<" effect="<<(moving?"Doppler":"delay")<<" admitted=1\n";

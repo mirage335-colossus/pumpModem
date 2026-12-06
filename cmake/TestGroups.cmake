@@ -54,6 +54,8 @@ set(_aliases
   "fast_ssb_common_first_marker_contract=test_fast_simulation"
   "fast_ssb_diffuse_terminal_contract=test_fast_simulation"
   "fast_ssb_wider_diffuse_terminal_contract=test_fast_simulation"
+  "fast_ssb_narrow_ofdm_acquisition=fast_channel_probe"
+  "fast_ssb_narrow_ofdm_clock_drift=fast_channel_probe"
   "fast_native_session_transport_contract=test_fast_native_session_rate_contract"
   "fast_session_acoustic_fsk_active_tail=test_fast_session"
   "fast_session_parallel_fsk_preroll=test_fast_session"

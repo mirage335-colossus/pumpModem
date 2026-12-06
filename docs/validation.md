@@ -360,6 +360,145 @@ transfers. Each scenario still checks its own deadline and result. Shared
 and native GUI checks passed, including restoration of the four-pair SSB
 waveform when the carrier policy returns to Auto.
 
+## Fast SSB throughput under diffuse spread
+
+At Generous 20 dB, the previous 125-baud HF Best, Typical and Common
+presets delivered an estimated 37.40 bit/s. EME Focused used four binary
+FSK pairs at 12.86 bit/s. Native baseline transfers behind the tight
+520–2,440 Hz causal filter recovered the exact source after a three-second
+mute or noise burst on all four settings. The HF cases carried 896 bytes
+in about 300 seconds. EME carried 192 bytes in 350.61 seconds. The model
+used the same declared 2.4 kHz SNR, the same Generous margins and eight
+diffuse paths in all four cases.
+
+| Generous 20 dB spread | Selected waveform | Estimated sustained private payload | Previous estimate |
+| --- | --- | ---: | ---: |
+| HF Best 0.1 Hz / 0.5 ms | Prefix-free 4-QAM OFDM, one observation and cross-cycle repair | 334.13 bit/s | 37.40 bit/s |
+| HF Typical 0.5 Hz / 1 ms | Prefix-free 4-QAM OFDM, one observation and cross-cycle repair | 334.13 bit/s | 37.40 bit/s |
+| HF Common 1 Hz / 2 ms | Prefix-free 4-QAM OFDM, two independently masked observations | 200.25 bit/s | 37.40 bit/s |
+| EME Focused 6 Hz / 0.5 ms | 750-baud tracked 4-QAM with cross-cycle repair | 193.14 bit/s | 12.86 bit/s |
+
+The new OFDM receiver uses 5.859 Hz spacing and 8,192 samples per tile at
+48 kHz. Three independently addressed opening tiles must agree in the
+same rolling 0.683-second capture window. Two first-pass failures came
+from coarse correlation pairs during the masked preamble settling
+sequence. The third tile rejected those pairs in their matched replays.
+The short transform budgets for at least 64 independent held marker
+tones after carrier loss and verifies the terminal using a separate bank.
+
+In an independent HF Common 32 KiB case at 1.12 Hz / 2.24 ms, both the
+single- and dual-observation experiments lost tracking near 635 sampled
+seconds. Adjacent pilot responses changed too much for the conservative
+relative-phase update. A roughly 72 ppm residual advanced more than
+2,000 samples in this time, beyond the signed fitting aperture. The
+90-second degraded-lock fallback ended the incomplete transfer. The
+receiver now also uses the power centroid of the current fitted impulse
+response on each verified tile. This centers the equalizer when the
+paths decorrelate, and uses the existing fitting taps and oscillator
+state. Applying the correction to small offsets pushed nine Sub9
+transfers onto the 45-second loss-of-lock fallback. A 128-sample
+deadband covers the admitted 115.2-sample path extent. All 16 admitted
+Sub9 Best and Moderate controls recovered exact bytes and verified the
+terminal approximately 0.213 seconds after DATA with that deadband.
+The second observation remains useful for diversity. The
+single-observation choice budgets up to 1% within-tile Doppler leakage
+and transmits two repair rows at this geometry for a three-second DATA
+interruption. [Zhou and Huang, impulse-response timing tracking](https://doi.org/10.1109/TBC.2008.2007457) ·
+[Wu, Mei and Xu, sampling offset under time-variant channels](https://doi.org/10.1016/j.bdr.2024.100461).
+
+The matched HF Common replay with two observations recovered all 32 KiB
+in 1,421.40 sampled seconds after a three-second mute. An independent
+32 KiB test used the opposite clock sign at +99 ppm, 15% more than the
+declared delay and Doppler, tight filter shoulders and a three-second
+0.20 RMS noise burst. It recovered all bytes in 1,421.06 seconds. Both
+verified the terminal with zero failed LDPC frames and delivered about
+184.4 bit/s including acquisition. The HF Typical 32 KiB holdout at
+1.15 times the declared spread used a continuous causal notch erasing
+21 carriers, a fixed ripple filter and the same interference energy.
+It verified exact bytes and the terminal in 860.59 seconds, or
+304.61 bit/s, with zero failed LDPC frames. All three used eight
+diffuse Gaussian rays.
+
+The 64 KiB HF Best holdout used an asymmetric 410–2,520 Hz passband,
+10 dB of in-band ripple, eight rays and a full three-second 0.20 RMS
+noise burst. The initial centering receiver recovered exact authenticated
+bytes and verified the terminal with zero failed LDPC frames in 1,661.01
+seconds, or 315.64 bit/s. The final receiver passed a 32 KiB holdout with
+the same filter, spread, noise burst and clock in 860.33 seconds, or
+304.70 bit/s, with zero failed LDPC frames.
+The native clock regression uses the same clock direction and seed as
+the original HF Common failure, with a 20,000-byte source and the mute
+at 354.2 seconds. The earlier receiver ended at 710.40 sampled seconds.
+The final receiver completed in 904.19 seconds with exact bytes and
+zero failed LDPC frames.
+
+The physical HF Best checks used the ALC257 analog cable at 48 kHz,
+left-channel audio, and the current mixer settings, with the HF Best
+two-path and oscillator effects injected by the loopback test. The
+pre-servo control acquired but verified only 1,664 encoded bytes. The
+centering variant recovered the full 2,200-byte authenticated source
+after a three-second mute with a terminal in 147.15 seconds. A second
+centering run with a different seed recovered the source via fallback.
+The deadband run also recovered the exact source after the full mute,
+without capture clipping, using the fallback in 192.35 sampled seconds.
+The physical results cover that analog route, with the transceiver and
+on-air RF path outside the test.
+
+The final native probe (`81542ecd`) enumerated 169 spread and Expected
+combinations. It rejected 48 before generating PCM and refreshed the
+40 admitted combinations affected by the final OFDM receiver change.
+All 40 delivered the exact authenticated three-byte source through
+eight diffuse rays and the nominal fixed filter, with 144 successful
+LDPC frames and terminal detection 0.204–0.216 seconds after DATA.
+The eight updated EME cases and 73 previously tested cases retain their
+matching receiver paths and settings. These receipts cover all 121 admitted
+combinations at least once, with the longer outage tests documented
+separately. [Acceptance matrix](../local-evidence/ssb-spread-final.4F78jA/acceptance-81542ecd.tsv).
+
+The Generous 10 dB trials at the same reference bandwidth keep the
+lower-rate waveforms. Narrow OFDM either missed the opening or lost the
+terminal under the tighter fixed filters in the reduced-energy controls.
+The selector retains the separate acquisition floor and the admitted
+lower-rate QAM and FSK choices.
+
+Tracked SSB 4-QAM at 750 baud with 16 DATA symbols between pilot words
+raised the EME Focused estimate to 193.14 bit/s including outer repair.
+The production Generous 20 dB selector recovered 12,000 authenticated
+bytes at 158.90 bit/s through tight filter shoulders after a full
+three-second mute. It verified the terminal and all inner LDPC frames
+in 604.14 sampled seconds. An independent 3,500-byte transfer recovered
+the source through 10 dB of in-band ripple, a three-second .20 RMS noise
+burst and 10% more delay and Doppler (0.55 ms and 6.6 Hz). The same
+admitted profile recovered 4,600 bytes at HF Best with OFDM forced off
+and three seconds of mute. In the more severe combined 0.6 ms / 7.2 Hz
+ripple trial, opening acquisition failed. The scalar receiver's guard
+therefore limits the normalized delay and pilot-to-pilot RMS phase,
+alongside the 20.5 dB per-symbol acquisition floor and the separate
+finite-code budget. [ITU-R F.763 serial waveform reference](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.763-5-200501-P%21%21PDF-E.pdf) ·
+[ITU-R F.1487 diffuse test channels](https://www.itu.int/rec/R-REC-F.1487-0-200005-I).
+
+The eight-group 4-FSK experiment used the existing 31.25-baud alphabet
+and shared total transmit power. All eight independent authenticated
+160-byte lanes recovered in an HF Best test at 49.56 dB-Hz. Their
+existing independent framing gives about 56 bit/s steady. The binary
+FSK fallback for short-delay faster spread uses eight 125 Hz pairs and
+a common receiver and transfer calendar. It delivered 2,048 bytes at
+21.53 bit/s in an eight-ray test at the joint 2.4 ms / 8 Hz design corner
+with a whole pair removed, tight filter shoulders and a full three-second
+mute. It verified the terminal and zero LDPC frames failed. [Parallel
+FSK comparison and bounds](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md#ssb-comparison-at-the-generous-20-db-noise-density).
+
+The slow tracked 4-QAM, 16,200-bit half-rate code uses the inner
+code alone once the row reaches a minute. A three-second outage occupies
+at most 5% of each such row. Three Generous 30 dB controlled trials with
+1,100 bytes recovered through a full three-second outage and verified
+zero failed LDPC frames under HF Best, Typical and Common. A 1,500-byte
+Common holdout at +99 ppm and tight shoulders recovered after a mute at
+425 seconds, with zero failed LDPC frames. This saves two transmitted
+repair rows in those slow geometries. Faster tracked geometries retain
+cross-cycle repair derived from the full three-second outage and the
+local marker cadence. Both peers derive the schedule from the profile.
+
 ## Fast SSB higher SNR and tracked 16-QAM
 
 The IC-7100 SSB menu extends to +40 dB in its original 2.4 kHz reference

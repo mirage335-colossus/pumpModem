@@ -286,6 +286,41 @@ void check_ssb_expected_geometry() {
     shallow.doppler_hz=.5;
     const auto typical_reference=resolve_snr_preset(channel,expected,shallow);
     rejects([&]{resolve_generous_snr_preset(typical_reference,0.,5,shallow);});
+    for(const auto& spread:{tuning::parse_fast_spread_preset("hf-best"),
+                            tuning::parse_fast_spread_preset("hf-midlatitude-moderate"),
+                            tuning::fast_hf_common_spread}) {
+        auto mild=clean;
+        mild.delay_ms=spread.delay_ms;
+        mild.doppler_hz=spread.doppler_hz;
+        const auto tested=resolve_snr_preset(channel,expected,mild);
+        const auto generous=resolve_generous_snr_preset(tested,20.,0,mild);
+        const auto single_observation=spread.doppler_hz<1.;
+        require(generous.profile.acoustic_ofdm&&generous.profile.ofdm_fft_size==8192&&
+            generous.profile.ofdm_interleaved!=single_observation&&
+            generous.profile.burst_parity_cycles==(single_observation?2U:0U)&&
+            generous.generous&&generous.generous->lost_carriers==21&&
+            estimate_transmission(generous.profile,true,100000).source_bps>180.,
+            "SSB mild-spread Generous lost its faster OFDM and carrier-loss reserve");
+    }
+    const auto typical_single=resolve_snr_preset(channel,expected,shallow,OfdmPolicy::disabled);
+    const auto protected_inner=resolve_generous_snr_preset(typical_single,30.,0,shallow,OfdmPolicy::disabled).profile;
+    require(!protected_inner.acoustic_ofdm&&!protected_inner.burst_parity_cycles&&
+        protected_inner.ldpc_frame_bits==16200&&protected_inner.constellation==4,
+        "Slow SSB retained extra repair rows on its interruption-tolerant inner geometry");
+    auto eme=clean;
+    eme.delay_ms=.5;
+    eme.doppler_hz=6.;
+    const auto eme_reference=resolve_snr_preset(channel,expected,eme);
+    const auto eme_g20=resolve_generous_snr_preset(eme_reference,20.,0,eme).profile;
+    require(!eme_g20.acoustic_ofdm&&eme_g20.constellation==4&&eme_g20.symbol_rate==750.&&
+        eme_g20.burst_parity_cycles==2&&
+        profile_id(apply_symbol_rate_option(eme_g20,"auto"))==profile_id(eme_g20),
+        "SSB focused EME did not retain its qualified tracked waveform and repair reserve");
+    eme.margin=1.2;
+    const auto dense_reference=resolve_snr_preset(channel,expected,eme);
+    const auto eme_fallback=resolve_generous_snr_preset(dense_reference,20.,0,eme).profile;
+    require(eme_fallback.modulation==ModulationFamily::fsk&&eme_fallback.fsk_groups==8,
+        "SSB focused EME lost the faster FSK bank for stronger spread");
     auto acoustic=clean;
     acoustic.delay_ms=tuning::fast_acoustic_worst_spread.delay_ms;
     acoustic.doppler_hz=tuning::fast_acoustic_worst_spread.doppler_hz;

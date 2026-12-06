@@ -315,6 +315,7 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     const bool stationary_diversity=!p.ofdm_long_delay&&(staggered_comb||
         ((p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&p.constellation==4));
     const bool split_nonce=p.ofdm_long_delay&&p.channel==Channel::ssb;
+    const bool shorter_ssb=split_nonce&&n==8192;
     const auto minimum_data=active/2;
     const auto long_nonce_labels=(detail::extended_waveform_nonce_bits+width-1)/width;
     const bool extended_nonce=split_nonce||(p.ofdm_interleaved?
@@ -324,10 +325,11 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         detail::extended_waveform_nonce_bits:detail::waveform_nonce_bits);
     detail::encode_waveform_nonce(*settings.nonce,nonce_bits);
     const auto nonce_labels=(nonce_bits.size()+width-1)/width;
-    const auto labels_per_tile=split_nonce?nonce_labels/2:nonce_labels;
+    const auto nonce_parts=shorter_ssb?4:(split_nonce?2:1);
+    const auto labels_per_tile=nonce_labels/nonce_parts;
     const auto nonce_observations=stationary_diversity&&extended_nonce?
         std::max<std::size_t>(1,std::min<std::size_t>(8,data_bins.size()/(2*nonce_labels))):1;
-    const std::size_t nonce_tiles=p.ofdm_long_delay?6:1;
+    const std::size_t nonce_tiles=shorter_ssb?12:(p.ofdm_long_delay?6:1);
     const auto nonce_start=preamble-nonce_tiles;
     std::vector<std::vector<std::optional<std::size_t>>> nonce_positions(
         nonce_tiles,std::vector<std::optional<std::size_t>>(n));
@@ -341,26 +343,27 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         for(std::size_t observation=0;observation<labels_per_tile*nonce_observations;++observation) {
             const auto bin=nonce_bins[observation*nonce_bins.size()/(labels_per_tile*nonce_observations)];
             require(!positions[bin],"OFDM nonce observations reused a physical bin");
-            const auto half=split_nonce&&tile%2?labels_per_tile:0;
-            positions[bin]=(half+observation%labels_per_tile)*width;
+            const auto part=(tile%nonce_parts)*labels_per_tile;
+            positions[bin]=(part+observation%labels_per_tile)*width;
         }
     }
     if(p.ofdm_long_delay) {
         const auto training_samples=static_cast<std::size_t>(minimum_preamble_seconds(p))*p.sample_rate;
-        const auto data_tones=split_nonce?205U:acoustic_ofdm::matches_narrow_long_delay_band(p)?448U:747U;
+        const auto data_tones=shorter_ssb?102U:
+            (split_nonce?205U:(acoustic_ofdm::matches_narrow_long_delay_band(p)?448U:747U));
         require(nonce_start==std::max<std::size_t>(p.ofdm_training_blocks,(training_samples+n-1)/n)&&
             data_bins.size()==data_tones&&nonce_bits.size()==detail::extended_waveform_nonce_bits,
-            "Long-delay geometry lost its six-tile extended nonce or even-bin tracking lattice");
+            "Long-delay geometry lost its extended nonce or even-bin tracking lattice");
     }
     const auto wire_labels=(cycle_bits+width-1)/width;
-    constexpr std::size_t long_observations=4;
+    const std::size_t long_observations=shorter_ssb?(p.ofdm_interleaved?2:1):4;
     const auto group_width=data_bins.size()/long_observations;
     const auto blocks_per_cycle=p.ofdm_long_delay?
         (wire_labels+group_width-1)/group_width:p.ofdm_interleaved?
         (2*wire_labels+data_bins.size()-1)/data_bins.size():
         (cycle_bits+bits_per_block-1)/bits_per_block;
     const auto interleave_step=[&] {
-        if(!p.ofdm_interleaved)return std::size_t{};
+        if(!p.ofdm_interleaved&&!shorter_ssb)return std::size_t{};
         auto step=wire_labels*618/1000;
         while(std::gcd(step,wire_labels)!=1)++step;
         return step;
@@ -372,7 +375,7 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     std::vector<std::vector<std::size_t>> observation_bins(wire_labels);
     if(p.ofdm_long_delay) {
         // Spread each label from its unshifted location into every frequency
-        // group, staggering its time by a quarter of the cycle per group.
+        // group, distributing the observation times through the cycle.
         for(std::size_t serial=0;serial<wire_labels;++serial) {
             const auto label=serial*interleave_step%wire_labels;
             const auto frequency=serial%group_width;
@@ -421,7 +424,7 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
             require(times.size()==long_observations&&frequencies.size()==long_observations&&
                 std::ranges::adjacent_find(times)==times.end()&&
                 std::ranges::adjacent_find(frequencies)==frequencies.end(),
-                "Long-delay OFDM did not place four observations of each DATA label on distinct tiles and tones");
+                "Long-delay OFDM put its DATA observations on the same tile or frequency");
         }
     } else if(p.ofdm_interleaved) {
         for(std::size_t label=0;label<wire_labels;++label)
@@ -573,15 +576,19 @@ void check_ofdm_receive(const Profile& p,const Interval& expected,std::span<cons
 
 // Project selected cells into both FSK tones. This checks the actual analytic
 // output, not the transmitter's symbol observer, including each physical role.
-void parallel_fsk_mapping(Channel channel,unsigned observations) {
+void parallel_fsk_mapping(Channel channel,unsigned observations,bool dense_ssb=false) {
     namespace bank=datapump::fast::fsk::parallel;
     static_assert(bank::leading_samples==0);
     static_assert(bank::identity_leading_samples==bank::audio_rate/4);
     auto p=capacity_profile(channel);
-    apply_fsk_mode(p,channel==Channel::ssb?bank::ssb_mode_id:bank::mode_id);
+    apply_fsk_mode(p,dense_ssb?bank::ssb_dense_mode_id:channel==Channel::ssb?bank::ssb_mode_id:bank::mode_id);
     if(channel==Channel::acoustic)p.short_acoustic_waveform=true;
     p.fsk_observations=observations;
     const bank::Schedule schedule(p);
+    const unsigned ssb_groups=dense_ssb?8:4;
+    if(dense_ssb)require(schedule.groups()==8&&schedule.center(1)-schedule.center(0)==9&&
+        schedule.marker_size()==32&&schedule.data_size()==64&&schedule.nonce_size()==80,
+        "Dense SSB FSK lost its shared carrier or framing geometry");
     const auto bits=coded_interval(p);
     const WaveformSettings settings{fast_test::sequence_key(),first_epoch,{},first_nonce};
     const auto opening=detail::transmit_waveform(p,settings);
@@ -631,7 +638,7 @@ void parallel_fsk_mapping(Channel channel,unsigned observations) {
             if(domain==WaveformDomain::nonce) {
                 auto within=cell-bank::training_cells;
                 const auto bit=[&] {
-                    if(channel==Channel::ssb)return (within/8*4+lane)*8+within%8;
+                    if(channel==Channel::ssb)return (within/8*ssb_groups+lane)*8+within%8;
                     const auto logical_lane=(lane+15*(within/16))%32;
                     within%=16;
                     const auto byte=within/8;
@@ -643,7 +650,7 @@ void parallel_fsk_mapping(Channel channel,unsigned observations) {
                 const auto slot=offset/schedule.cadence_size()*schedule.data_size()+
                     offset%schedule.cadence_size()-schedule.marker_size();
                 const auto pair=slot/2;
-                const auto logical_lane=channel==Channel::ssb?(lane+pair)%4:
+                const auto logical_lane=channel==Channel::ssb?(lane+pair)%ssb_groups:
                     (lane+15*(slot/(physical_interval_bits/32)))%32;
                 const auto bit=(pair*2*schedule.groups()+2*logical_lane+slot%2+1)%physical_interval_bits;
                 expected^=bits[bit];
@@ -830,6 +837,17 @@ void ofdm_mapping(bool receive) {
     require(ssb.ofdm_long_delay&&ssb.ofdm_fft_size==16384,"SSB needs the narrow split-nonce OFDM fixture");
     (void)verify_ofdm(ssb,coded_interval(ssb),first,cycle_intervals(ssb));
 
+    auto shorter_ssb=ssb;
+    shorter_ssb.ofdm_fft_size=8192;
+    shorter_ssb.ofdm_receiver_memory_samples=1024;
+    (void)verify_ofdm(shorter_ssb,coded_interval(shorter_ssb),first,cycle_intervals(shorter_ssb));
+    auto single_observation_ssb=shorter_ssb;
+    single_observation_ssb.ofdm_interleaved=false;
+    require(profile_id(single_observation_ssb)!=profile_id(shorter_ssb),
+        "Both short SSB OFDM schedules used the same profile identity");
+    (void)verify_ofdm(single_observation_ssb,coded_interval(single_observation_ssb),first,
+        cycle_intervals(single_observation_ssb));
+
     const WaveformSettings private_waveform{fast_test::sequence_key(),first_epoch,{},first_nonce};
     auto ssb_stationary=profile(Channel::ssb);
     ssb_stationary.constellation=1024;
@@ -894,6 +912,7 @@ int main(int argc,char** argv) {
             parallel_fsk_mapping(Channel::acoustic_short,8);
             parallel_fsk_mapping(Channel::acoustic,1);
             parallel_fsk_mapping(Channel::ssb,1);
+            parallel_fsk_mapping(Channel::ssb,1,true);
         }
     } catch(const std::exception& error) {
         std::cerr<<error.what()<<'\n';

@@ -79,7 +79,8 @@ double interpolation_weight(double coordinate) {
 struct Geometry {
     std::size_t n,memory,radius,first,last,bps,cycle_bits,cycle_intervals,blocks;
     std::size_t wire_labels=0,interleave_step=0,long_delay_group_width=0,nonce_bits;
-    bool stationary_nonce_diversity=false,split_nonce=false;
+    bool stationary_nonce_diversity=false;
+    std::size_t nonce_parts,data_observations;
     std::vector<std::size_t> data,track,verify,active;
     std::optional<MovingOfdmSchedule> moving;
     explicit Geometry(const Profile& p):n(p.ofdm_fft_size),memory(p.ofdm_receiver_memory_samples),radius(2*memory),
@@ -87,7 +88,8 @@ struct Geometry {
         last(static_cast<std::size_t>(std::floor(p.ofdm_high_hz*n/p.sample_rate))),
         bps(std::countr_zero(p.constellation)),cycle_bits(0),cycle_intervals(fast::cycle_intervals(p)),blocks(0),
         nonce_bits(nonce_wire_bits(p)),stationary_nonce_diversity(diversified_stationary_nonce(p)),
-        split_nonce(p.ofdm_long_delay&&p.channel==Channel::ssb) {
+        nonce_parts(short_ssb_long_delay(p)?4:(p.ofdm_long_delay&&p.channel==Channel::ssb?2:1)),
+        data_observations(long_delay_observation_count(p)) {
         cycle_bits=cycle_intervals*physical_interval_bits;
         if(MovingOfdmSchedule::matches(p)) {
             moving.emplace(minimum_preamble_seconds(p),cycle_bits);
@@ -99,7 +101,8 @@ struct Geometry {
             blocks=moving->cycle_tiles();
             return;
         }
-        if(last<=first||last>=n/2||last-first+1<512)throw Error("Acoustic OFDM requires at least 512 active frequency bins");
+        if(last<=first||last>=n/2||(!short_ssb_long_delay(p)&&last-first+1<512))
+            throw Error("Acoustic OFDM requires at least 512 active frequency bins");
         const auto stride=std::max<std::size_t>(2,std::min<std::size_t>(p.ofdm_pilot_stride,(last-first+1)/(2*signature_tones+2)));
         for(auto k=first;k<=last;++k) {
             active.push_back(k);
@@ -123,16 +126,17 @@ struct Geometry {
                 (((k-first)/stride)%2?verify:track).push_back(k);
             } else data.push_back(k);
         }
-        if(verify.size()<signature_tones)throw Error("Acoustic OFDM has insufficient independent marker tones");
+        if(verify.size()<(short_ssb_long_delay(p)?short_ssb_minimum_held_tones:signature_tones))
+            throw Error("Acoustic OFDM has insufficient independent marker tones");
         wire_labels=(cycle_bits+bps-1)/bps;
         if(p.ofdm_long_delay) {
-            long_delay_group_width=data.size()/long_delay_data_observations;
+            long_delay_group_width=data.size()/data_observations;
             blocks=(wire_labels+long_delay_group_width-1)/long_delay_group_width;
         } else {
             const auto observations=p.ofdm_interleaved?2*wire_labels:wire_labels;
             blocks=(observations+data.size()-1)/data.size();
         }
-        if(p.ofdm_interleaved) {
+        if(p.ofdm_interleaved||short_ssb_long_delay(p)) {
             // Start near the golden-ratio fraction to avoid a short periodic
             // walk through coded labels. Coprimality makes the map bijective.
             interleave_step=wire_labels*618/1000;
@@ -145,10 +149,10 @@ struct Geometry {
         if(!interleaved())return (tile*data.size()+lane)*bps;
         if(long_delay_group_width) {
             const auto band=lane/long_delay_group_width;
-            if(band>=long_delay_data_observations)return cycle_bits;
+            if(band>=data_observations)return cycle_bits;
             // Every band carries the same common code with independently
             // addressed symbols. Stagger the intervals to span time fades.
-            const auto rotated=(tile+band*blocks/long_delay_data_observations)%blocks;
+            const auto rotated=(tile+band*blocks/data_observations)%blocks;
             const auto label=rotated*long_delay_group_width+lane%long_delay_group_width;
             if(label>=wire_labels)return cycle_bits;
             return ((std::uint64_t(label)*interleave_step)%wire_labels)*bps;
@@ -166,12 +170,12 @@ struct Geometry {
         return ((std::uint64_t(label)*interleave_step)%wire_labels)*bps;
     }
     std::size_t nonce_labels() const {return (nonce_bits+bps-1)/bps;}
-    // The narrow SSB band fits half of the 640-bit word in each tile.
-    // Three alternating tile pairs carry the whole word under fresh masks.
-    std::size_t nonce_labels_per_tile() const {return split_nonce?nonce_labels()/2:nonce_labels();}
+    // SSB divides the 640-bit word across two or four tiles according to
+    // the number of available tones. Each set uses new physical masks.
+    std::size_t nonce_labels_per_tile() const {return nonce_labels()/nonce_parts;}
     std::size_t nonce_label(std::size_t index,std::size_t tile) const {
         const auto count=nonce_labels_per_tile();
-        return index%count+(split_nonce?tile%2*count:0);
+        return index%count+tile%nonce_parts*count;
     }
     // Each observation has its own bin-addressed mask. Reserve at least half
     // the DATA bins for independent fill used by wide timing verification.
@@ -184,7 +188,9 @@ struct Geometry {
         return data[(label*data.size()/(nonce_labels_per_tile()*nonce_observations())+rotation)%data.size()];
     }
 };
-std::size_t nonce_tiles(const Profile& p) {return p.ofdm_long_delay?long_delay_nonce_tiles:1;}
+std::size_t nonce_tiles(const Profile& p) {
+    return short_ssb_long_delay(p)?2*long_delay_nonce_tiles:(p.ofdm_long_delay?long_delay_nonce_tiles:1);
+}
 std::size_t first_nonce_tile(const Profile& p) {return acoustic_ofdm::preamble_symbols(p)-nonce_tiles(p);}
 void observe(const SymbolObserver& callback,C value) {if(callback)try{callback(static_cast<std::complex<float>>(value));}catch(...) {}}
 std::uint64_t checked_product(std::uint64_t a,std::uint64_t b) {
@@ -475,6 +481,7 @@ struct Receiver::Impl {
         std::vector<C> response;
         std::vector<C> clock_response;
         double equalized_noise=0.;
+        double delay_center=0.;
     };
     struct MovingReceive {
         ShortBlockEqualizer equalizer;
@@ -512,7 +519,8 @@ struct Receiver::Impl {
     std::vector<C> decision_waveform;
     std::array<std::vector<OpeningReference>,3> opening_references;
     std::size_t opening_pair_offset=0;
-    std::size_t opening_window() const {return 3*g.n+32;}
+    std::size_t opening_confirmation_tiles() const {return short_ssb_long_delay(p)?2:1;}
+    std::size_t opening_window() const {return (2+opening_confirmation_tiles())*g.n+32;}
     std::size_t overlap_lookahead() const {return g.radius+(p.ofdm_long_delay?g.memory/2:0);}
     std::vector<std::size_t> signature,terminal_candidates,terminal_signature,alignment_signature;
     std::vector<std::size_t> marker_tones,noise_tones;
@@ -547,7 +555,7 @@ struct Receiver::Impl {
             const auto noise_stride=p.channel==Channel::ssb?3U:2U;
             for(std::size_t i=0;i<g.verify.size();++i)
                 (i%noise_stride?marker_tones:noise_tones).push_back(g.verify[i]);
-            if(marker_tones.size()<signature_tones)
+            if(marker_tones.size()<(short_ssb_long_delay(p)?short_ssb_minimum_held_tones:signature_tones))
                 throw Error("Fast long-delay OFDM has insufficient independent held marker tones");
         }
         if(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short||staggered_stationary_comb(p)||p.ofdm_long_delay) {
@@ -556,6 +564,8 @@ struct Receiver::Impl {
                 if(!std::binary_search(g.track.begin(),g.track.end(),bin)&&
                    !std::binary_search(noise_tones.begin(),noise_tones.end(),bin))terminal_candidates.push_back(bin);
         }
+        if(short_ssb_long_delay(p)&&terminal_candidates.size()<signature_tones)
+            throw Error("Fast SSB OFDM has insufficient independent terminal tones");
         block=first_nonce_tile(p);
         next_search=opening_window();
     }
@@ -634,23 +644,32 @@ struct Receiver::Impl {
     }
     bool adjacent_opening(const WaveformContext& waveform,std::uint64_t ordinal,
                           std::size_t offset,double initial_score) const {
-        // Validate one independently addressed opening tile in this same
-        // rolling capture window before committing to the longer fit.
-        const auto reference=opening(waveform,ordinal);
-        const auto reference_energy=std::transform_reduce(reference.begin(),reference.end(),0.,std::plus<>(),
-            [](C v){return std::norm(v);});
+        // Narrow SSB can produce accidental coarse pairs during the masked
+        // settling signal. Verify each adjacent address in the same rolling
+        // window before reserving the remaining preamble for this candidate.
         const auto radius=static_cast<int>(std::ceil(g.n*.0003))+2;
         const auto required=std::max(.012,std::min(.08,.25*initial_score));
-        for(int shift=-radius;shift<=radius;++shift) {
-            const auto window=std::span(pcm).subspan(static_cast<std::size_t>(static_cast<std::int64_t>(offset)+shift),g.n);
-            double cross=0.,energy=0.;
-            for(std::size_t i=0;i<g.n;++i) {
-                cross+=window[i]*reference[i].real();
-                energy+=window[i]*window[i];
+        for(std::size_t tile=1;tile<=opening_confirmation_tiles();++tile) {
+            const auto reference=opening(waveform,ordinal+tile);
+            const auto reference_energy=std::transform_reduce(reference.begin(),reference.end(),0.,std::plus<>(),
+                [](C v){return std::norm(v);});
+            const auto center=static_cast<std::int64_t>(offset+tile*g.n);
+            bool confirmed=false;
+            for(int shift=-radius;shift<=radius;++shift) {
+                const auto window=std::span(pcm).subspan(static_cast<std::size_t>(center+shift),g.n);
+                double cross=0.,energy=0.;
+                for(std::size_t i=0;i<g.n;++i) {
+                    cross+=window[i]*reference[i].real();
+                    energy+=window[i]*window[i];
+                }
+                if(energy>g.n*1e-12&&cross*cross>required*energy*reference_energy) {
+                    confirmed=true;
+                    break;
+                }
             }
-            if(energy>g.n*1e-12&&cross*cross>required*energy*reference_energy)return true;
+            if(!confirmed)return false;
         }
-        return false;
+        return true;
     }
     void search() {
         const auto start=next_search-opening_window();
@@ -685,7 +704,7 @@ struct Receiver::Impl {
                     const auto score=std::norm(correlation[i])/(reference.energy*power+1e-30);
                     if(score>highest) {highest=score;offset=i;}
                 }
-                if(highest>best&&adjacent_opening(reference.context,ordinal+1,start+offset+g.n-first,highest)) {
+                if(highest>best&&adjacent_opening(reference.context,ordinal,start+offset-first,highest)) {
                     best=highest;
                     double correction=0.;
                     if(offset>0&&offset+1<g.n) {
@@ -823,10 +842,24 @@ struct Receiver::Impl {
         return gain>.1&&gain<10.;
     }
     void track_clock(const BlockFit& fit) {
-        const auto correction=.8*fit.delay;
+        // Diffuse paths can decorrelate between tiles and leave the relative
+        // phase servo without an update. On narrow SSB keep the fitted
+        // delay distribution inside the unaliased comb aperture. This slow
+        // loop uses the current CIR only after independent signs verify it.
+        // One eighth of the fitting memory is 128 samples, which covers
+        // the 2.4 ms (115.2 samples) admitted path extent. Leave this range
+        // to the phase servo. At the combined 300 ppm opening and 120 ppm
+        // clock bounds, the 200-tile loop settles within about 820 samples
+        // of the window center, inside the signed 2048-sample aperture.
+        constexpr double center_gain=.005;
+        const auto center_step_limit=.00045*g.n;
+        const auto excess_delay=std::max(0.,std::abs(fit.delay_center)-g.memory/8.);
+        const auto center_step=short_ssb_long_delay(p)?
+            std::copysign(std::min(center_gain*excess_delay,center_step_limit),fit.delay_center):0.;
+        const auto correction=.8*fit.delay+center_step;
         next_window+=correction;
         period=std::clamp(period+.03*fit.delay/g.n,.999,1.001);
-        state.clock_error_ppm=(period-1)*1e6;
+        state.clock_error_ppm=(period-1+center_step/g.n)*1e6;
         if(track_channel) {
             moving_reference=fit.clock_response.empty()?fit.response:fit.clock_response;
             for(auto k:g.track)moving_reference[k]*=std::polar(1.,2*pi*k*correction/g.n);
@@ -835,7 +868,7 @@ struct Receiver::Impl {
     std::vector<std::size_t> strongest(std::span<const std::size_t> bins,
                                        std::span<const C> response={}) const {
         std::vector<std::size_t> order(bins.begin(),bins.end());
-        const auto count=signature_tones;
+        const auto count=std::min(signature_tones,order.size());
         std::partial_sort(order.begin(),order.begin()+static_cast<std::ptrdiff_t>(count),order.end(),[&](auto a,auto b){
             if(!response.empty())return std::norm(response[a])>std::norm(response[b]);
             return std::norm(channel[a])/variance[a]>std::norm(channel[b])/variance[b];
@@ -1271,6 +1304,18 @@ struct Receiver::Impl {
         for(std::size_t lag=0;lag<g.n/4;++lag)equalizer[lag]=tap(lag,lag);
         for(std::size_t lag=1;lag<=g.n/4;++lag)
             equalizer[equalizer_size-lag]=tap(g.n-lag,lag);
+        if(short_ssb_long_delay(p)) {
+            // Use the noise-shrunk taps before inverting the response.
+            // The signed interval excludes the comb's shared endpoint.
+            double energy=std::norm(equalizer[0]),moment=0.;
+            for(std::size_t lag=1;lag<g.n/4;++lag) {
+                const auto later=std::norm(equalizer[lag]);
+                const auto earlier=std::norm(equalizer[equalizer_size-lag]);
+                energy+=later+earlier;
+                moment+=double(lag)*(later-earlier);
+            }
+            if(energy>1e-20)fit.delay_center=moment/energy;
+        }
         transform::fft(equalizer,false,fft_plan);
         const auto bin_stride=equalizer_size/g.n;
         for(auto k:g.active)taps[k]=equalizer[k*bin_stride];
@@ -1679,8 +1724,9 @@ struct Receiver::Impl {
                 if(!evidence.confirms(scaled_marker_errors(signature.size(),errors))) {
                     // Two independently addressed held-out tiles can corroborate
                     // a weak opening at this same bounded servo candidate.
-                    // For random independent signs, <=48 of 256 mistakes twice
-                    // has Hoeffding bound exp(-100), before at most three pairs.
+                    // At the smallest held bank, <=24 of 128 wrong signs
+                    // twice has Hoeffding bound exp(-50), before at most
+                    // three pairs. The full bank has twice the exponent.
                     if(!p.ofdm_long_delay||
                        !evidence.confirms(scaled_marker_errors(signature.size(),corroboration_errors))||
                        ++corroborated_tiles<corroboration_tiles)continue;
@@ -1873,8 +1919,8 @@ struct Receiver::Impl {
         const auto marker=measure_marker(y,domain,block,signature,fit);
         bool present=gain_is_present(fit)&&marker.confirms(scaled_marker_errors(signature.size(),continuity_errors));
         bool alignment_step=false;
-        // For 256 independent random signs, at most 64 errors has
-        // Hoeffding bound exp(-32). Short stationary tiles can contribute
+        // At most one quarter wrong among the smallest bank of 128 random
+        // signs has Hoeffding bound exp(-16). Short stationary tiles contribute
         // that weaker coding evidence once their nonce fixes the schedule.
         // Clock and echo tracking still use the strong gate.
         const bool short_stationary_body=!p.ofdm_long_delay&&uses_short_acoustic_waveform(p)&&
@@ -1884,9 +1930,9 @@ struct Receiver::Impl {
         bool soft_evidence=present||weak_evidence;
         if(nonce_pending) {
             // Compare a 1/4 sign-error alternative with fair signs on the
-            // held-out bank. With six independently addressed tiles, dropping
-            // ineligible contributions costs at most 63 subsets in the
-            // random-sign bound 63 exp(-80). Clock updates use strong tiles.
+            // held-out bank. The longest split nonce has twelve independently
+            // addressed tiles, so the subset union bound is 4095 exp(-80).
+            // Clock updates use strong tiles.
             const auto timing_evidence=p.ofdm_long_delay&&soft_evidence&&gain_is_present(fit)?
                 std::max(0.,2.*signature.size()*std::log(1.5)-marker.errors*std::log(3.)):0.;
             acquire_nonce(y,present,timing_evidence,soft_evidence,fit);

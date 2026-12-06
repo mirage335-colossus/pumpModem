@@ -266,12 +266,13 @@ int cli_main(int argc,char** argv) {
             });
             if(mode==catalog.end())throw Error("Validated Fast FSK profile is absent from its catalog");
             parallel_fsk=fsk::parallel::matches(p)||fsk::parallel::matches_ssb(p);
-            const auto waveform_mode=fsk::parallel::matches_ssb(p)?fsk::parallel::ssb_mode_id:
+            const auto waveform_mode=fsk::parallel::matches_ssb_dense(p)?fsk::parallel::ssb_dense_mode_id:
+                fsk::parallel::matches_ssb(p)?fsk::parallel::ssb_mode_id:
                 parallel_fsk?fsk::parallel::mode_id:mode->id;
             modulation_configuration=",\"fsk_mode\":\""+std::string(waveform_mode)+"\",\"fsk_tones\":"+
                 std::to_string(p.fsk_tones)+",\"fsk_spacing_hz\":"+std::to_string(p.fsk_spacing_hz);
             if(parallel_fsk)modulation_configuration+=",\"fsk_groups\":"+std::to_string(p.fsk_groups)+
-                ",\"fsk_group_spacing_hz\":"+std::to_string(fsk::parallel::center_bin_step*fsk::parallel::bin_hz);
+                ",\"fsk_group_spacing_hz\":"+std::to_string(fsk::parallel::Schedule(p).center_step()*fsk::parallel::bin_hz);
         } else modulation_configuration=",\"constellation\":"+std::to_string(p.constellation);
         std::cout<<std::setprecision(std::numeric_limits<double>::max_digits10);
         std::cout<<"{\"profile\":\""<<channel_name(p.channel)<<"\",\"sample_rate\":"<<p.sample_rate<<",\"symbol_rate\":"<<(p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate)

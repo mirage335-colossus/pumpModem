@@ -344,9 +344,20 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(fast_regression PRIVATE datapump_fast datapump)
   add_executable(fast_cable_probe EXCLUDE_FROM_ALL tools/fast_cable_probe.cpp)
   target_link_libraries(fast_cable_probe PRIVATE datapump_fast datapump)
-  add_executable(fast_channel_probe EXCLUDE_FROM_ALL tools/fast_channel_probe.cpp)
+  add_executable(fast_channel_probe tools/fast_channel_probe.cpp)
   target_include_directories(fast_channel_probe PRIVATE src)
   target_link_libraries(fast_channel_probe PRIVATE datapump_fast datapump)
+  add_test(NAME fast_ssb_narrow_ofdm_acquisition COMMAND fast_channel_probe
+    --channel ssb --ssb-expected generous:20 --spread hf-best --ssb-many-ray
+    --ssb-filter ripple --ssb-filter-highpass-hz 410 --ssb-filter-lowpass-hz 2520
+    --seed 12467 --source-bytes 2200
+    --max-audio-seconds 240 --max-wall-seconds 45)
+  set_tests_properties(fast_ssb_narrow_ofdm_acquisition PROPERTIES LABELS fast TIMEOUT 60)
+  add_test(NAME fast_ssb_narrow_ofdm_clock_drift COMMAND fast_channel_probe
+    --channel ssb --ssb-expected generous:20 --spread ft8-disturbed --ssb-many-ray
+    --ssb-filter tight --margin 1.12 --seed 60631 --source-bytes 20000
+    --tx-gap-at 354.2 --tx-gap-seconds 3 --max-audio-seconds 1000 --max-wall-seconds 280)
+  set_tests_properties(fast_ssb_narrow_ofdm_clock_drift PROPERTIES LABELS fast TIMEOUT 300)
   add_executable(acoustic_known_symbols EXCLUDE_FROM_ALL tools/acoustic_known_symbols.cpp)
   target_link_libraries(acoustic_known_symbols PRIVATE datapump_fast datapump)
   add_executable(fast_short_ldpc_compare EXCLUDE_FROM_ALL tools/fast_short_ldpc_compare.cpp)

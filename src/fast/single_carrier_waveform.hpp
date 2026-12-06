@@ -58,8 +58,17 @@ inline bool uses_narrow_acoustic_tracking(const Profile& p) noexcept {
         p.pilot_spacing_symbols==16;
 }
 
+inline bool uses_fast_ssb_qam_tracking(const Profile& p) noexcept {
+    const bool pilot_geometry=(p.symbol_rate==500.&&p.pilot_spacing_symbols==32)||
+        (p.symbol_rate==750.&&p.pilot_spacing_symbols==16);
+    return p.channel==Channel::ssb&&p.capacity_mode&&p.modulation==ModulationFamily::qam&&
+        !p.acoustic_ofdm&&p.sample_rate==48000&&p.carrier_hz==1500.&&p.rolloff==.10&&
+        p.constellation==4&&p.code_rate==CodeRate::half&&p.ldpc_frame_bits==16200&&
+        p.interleave_depth==1&&p.marker_spacing_intervals==1&&pilot_geometry;
+}
+
 inline bool uses_local_qam_tracking(const Profile& p) noexcept {
-    if(uses_narrow_acoustic_tracking(p))return true;
+    if(uses_narrow_acoustic_tracking(p)||uses_fast_ssb_qam_tracking(p))return true;
     const bool ssb_qam=(p.constellation==4&&p.symbol_rate>=125.&&p.symbol_rate<=250.)||
         (p.constellation==16&&p.marker_spacing_intervals==1&&(p.symbol_rate==125.||p.symbol_rate==250.));
     const bool tracked_ssb=p.channel==Channel::ssb&&p.carrier_hz==1500.&&ssb_qam;

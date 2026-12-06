@@ -59,6 +59,8 @@ FskMode parse_fsk_mode(std::string_view id) {
         return {id,2,fsk::parallel::tone_spacing_hz,fsk::parallel::rate,fsk::parallel::group_count};
     if(id==fsk::parallel::ssb_mode_id)
         return {id,2,fsk::parallel::tone_spacing_hz,fsk::parallel::rate,fsk::parallel::ssb_group_count};
+    if(id==fsk::parallel::ssb_dense_mode_id)
+        return {id,2,fsk::parallel::tone_spacing_hz,fsk::parallel::rate,fsk::parallel::ssb_dense_group_count};
     throw Error("Unknown Fast FSK mode");
 }
 void apply_fsk_mode(Profile& p,std::string_view id) {
@@ -66,8 +68,9 @@ void apply_fsk_mode(Profile& p,std::string_view id) {
     const auto wide_binary=mode.symbol_rate==fsk::parallel::rate;
     if(mode.groups==fsk::parallel::group_count&&!fsk::parallel::supports_channel(p.channel))
         throw Error("Fast 125 Hz parallel FSK requires a Speakers/mic profile");
-    if(mode.groups==fsk::parallel::ssb_group_count&&p.channel!=Channel::ssb)
-        throw Error("Fast four-pair FSK requires an SSB profile");
+    if((mode.groups==fsk::parallel::ssb_group_count||mode.groups==fsk::parallel::ssb_dense_group_count)&&
+       p.channel!=Channel::ssb)
+        throw Error("Fast narrowband FSK banks require an SSB profile");
     if(wide_binary&&!fsk::parallel::supports_single_channel(p.channel))
         throw Error("Fast 125 Hz binary FSK requires an SSB or Speakers/mic profile");
     if(mode.groups==fsk::parallel::group_count)p.carrier_hz=fsk::parallel::carrier_hz;
@@ -202,8 +205,12 @@ bool supports_ofdm_interleaving(const Profile& p) noexcept {
 }
 bool supports_ofdm_long_delay(const Profile& p) noexcept {
     const bool full_band=p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.;
-    if(p.modulation!=ModulationFamily::qam||p.constellation!=4||!p.acoustic_ofdm||!p.ofdm_interleaved||
-       p.sample_rate!=48000||p.ofdm_receiver_memory_samples!=4096||p.ofdm_pilot_stride!=2)return false;
+    if(p.modulation!=ModulationFamily::qam||p.constellation!=4||!p.acoustic_ofdm||
+       p.sample_rate!=48000||p.ofdm_pilot_stride!=2)return false;
+    if(acoustic_ofdm::short_ssb_long_delay(p))
+        return p.ofdm_receiver_memory_samples==1024&&p.ofdm_low_hz==300.&&p.ofdm_high_hz==2700.&&
+            p.code_rate==CodeRate::half&&p.ldpc_frame_bits==16200&&p.interleave_depth==1;
+    if(!p.ofdm_interleaved||p.ofdm_receiver_memory_samples!=4096)return false;
     if(p.channel==Channel::ssb)
         return p.ofdm_fft_size==16384&&p.ofdm_low_hz==300.&&p.ofdm_high_hz==2700.&&
             p.code_rate==CodeRate::half&&(p.ldpc_frame_bits==16200||p.ldpc_frame_bits==64800);
@@ -287,7 +294,8 @@ void validate(const Profile& p) {
         if(!std::isfinite(p.ofdm_low_hz)||!std::isfinite(p.ofdm_high_hz)||p.ofdm_low_hz<100||
            p.ofdm_high_hz>20000||p.ofdm_high_hz-p.ofdm_low_hz<1000)
             throw Error("Invalid acoustic OFDM passband");
-        if(!short_transform&&std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate)-
+        if(!short_transform&&!acoustic_ofdm::short_ssb_long_delay(p)&&
+           std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate)-
            std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate)+1<512)
             throw Error("Acoustic OFDM requires at least 512 active frequency bins");
     }
@@ -381,7 +389,7 @@ Bytes profile_id(const Profile& p) {
         append(physical_interval_bits);
         if(bank) {
             append(schedule.groups());
-            append(schedule.single?0U:fsk::parallel::center_bin_step);
+            append(schedule.single?0:schedule.center_step());
             append(fsk::parallel::observation_samples);
             append(fsk::parallel::cell_samples);
             append(fsk::parallel::identity_leading_samples);

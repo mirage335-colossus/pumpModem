@@ -18,6 +18,15 @@ uses 1024-QAM at rate 8/9. With OFDM forced off under the same clean-clock
 declaration, the selected 1,900-baud profile leaves about 155 Hz unused at
 each edge of the nominal passband. Carrier-offset and passband performance
 depend on the physical radio setup.
+
+The shallow-spread SSB OFDM geometry uses a prefix-free 8,192-point FFT,
+5.859 Hz tone spacing and 1,024 samples of receive equalizer memory. The
+selector checks that the spacing is at least five times the declared
+diffuse Doppler width and keeps the qualified delay and tracking limits.
+For faster spread with short differential delay, the tracked 4-QAM
+receiver can use shorter pilot intervals. Its admission separately screens
+opening signal energy, interpolation error and frequency-dependent error
+left by a scalar channel fit. [IC-7100 SSB presets](fast-snr-presets.md#ic-7100-ssb).
 The [selective-AM diagnostics](channel-models.md) apply to explicit tests of
 the selected waveform. They provide no additional receiver qualification.
 
@@ -31,11 +40,17 @@ comparison in the same 48 kHz capture. Cross-pair coding has been checked
 with an entire pair missing. [Continuous-symbol validation](validation.md#fast-constellation-fsk-termination) ·
 [Four-pair SSB tests](validation.md#fast-ssb-sustained-throughput-and-fixed-passband-tests).
 
+The eight-pair fallback packs the same binary constellation at 281.25 Hz
+between pair centers, with at least 156.25 Hz between neighboring tones.
+Its tested joint limit is 2.4 ms of differential delay and 8 Hz of diffuse
+Doppler, including a complete pair erasure. Wider spread uses four pairs
+when their separate admission limits fit. [Parallel FSK research](../_ref/algorithms-fastModem/fast-diffuse-fsk-policy.md#ssb-comparison-at-the-generous-20-db-noise-density).
+
 Historical four-OFF
 schedule checks passed clean fixed-interval roundtrips for all seven former
 catalog modes, strict clean timing cases, source-codec controls and bounded
-seed-461 noise-change controls. Those checks do not qualify either current
-mode. A separate fresh noisy-prefix 16-wide
+seed-461 noise-change controls. Those checks predate the current
+modes. A separate fresh noisy-prefix 16-wide
 case initially failed its timing bound because the local window omitted the
 true origin; the matched union-window repair now passes that same case at
 17 samples, while clean-zero and noisy 7679-sample-prefix controls also pass
@@ -58,8 +73,8 @@ anchor and alarm values describe the prior rate and geometry, and do not
 qualify physical completion for the current modes. These are not diffuse HF or
 hardware qualification. The four-tone profile uses 31.25 Hz tone spacing;
 the two-tone profile uses 62.5 Hz. SSB now defaults to **HF common 1Hz 2ms**
-with selective AM set to **None**. The 20 dB Auto QPSK choice uses 175
-symbols/s for Common and 250 symbols/s for Typical. The Common rate passed
+with selective AM set to **None**. The earlier standalone 20 dB Auto QPSK
+choice used 175 symbols/s for Common and 250 symbols/s for Typical. The Common rate passed
 fresh native transfer and physical-completion trials with a held multipath
 marker verifier. [QPSK transfer evidence](validation.md#faster-common-qpsk-at-20-db).
 Two initial FSK simulations decoded all four
@@ -89,7 +104,7 @@ HF Common four-tone seed 111000 (391.808 seconds; 7.1652 seconds after tail;
 pilot control's 1.025-second Ryzen backlog was a model from an older noise
 snapshot, not a measured receiver backlog. These two local seeds are bounded
 controls; broader remote holdouts remain pending.
-independent Doppler/delay dropdown orders **HF typical 0.5Hz 1ms**, **HF common
+The Doppler/delay dropdown orders **HF typical 0.5Hz 1ms**, **HF common
 1Hz 2ms**, then **HF moderate 10Hz 6ms**. These are physical comparison
 conditions, not promises of communication success. The published
 high-latitude-moderate 10 Hz / 3 ms point is no longer a Fast preset. FT8 is a

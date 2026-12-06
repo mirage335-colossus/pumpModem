@@ -552,9 +552,13 @@ struct Receiver::Impl {
         for(unsigned n = 0; n < hann.size(); ++n)bins[n] = hann[n] * pcm[offset+n];
         transform.apply(bins, false);
         NoiseBins result{};
-        const auto begin=schedule.center(0)-bins_per_side;
-        const auto count=schedule.groups()*center_bin_step;
-        for(unsigned i=0;i<count;++i)result[i]=std::norm(bins[begin+i]);
+        // Read each lane's detector aperture from the shared transform.
+        // These apertures can overlap for the denser SSB placement.
+        for(unsigned lane=0;lane<schedule.groups();++lane) {
+            const auto begin=schedule.center(lane)-bins_per_side;
+            for(unsigned i=0;i<center_bin_step;++i)
+                result[lane*center_bin_step+i]=std::norm(bins[begin+i]);
+        }
         return result;
     }
 
@@ -668,9 +672,9 @@ struct Receiver::Impl {
             bad[lane]+=value==0.F||unsigned(value>0.F)!=wanted[lane];
             passed+=bad[lane]<=allowed;
         }
-        // A whole missing SSB pair still leaves three independently
-        // checked pairs. Both marker folds must meet this test.
-        return passed>=(schedule.ssb?ssb_group_count-1:1);
+        // Permit a whole missing SSB pair. Both independently addressed
+        // marker folds must retain all other pairs.
+        return passed>=(schedule.ssb?schedule.groups()-1:1);
     }
 
     template<class Scorer>
@@ -1128,7 +1132,7 @@ struct Receiver::Impl {
             const auto pred=clock.at(slot);
             const auto start=ticks(pred);
             const auto fold=schedule.marker_size()/2;
-            const auto allowed=schedule.ssb?6:single_marker_allowed_errors;
+            const auto allowed=schedule.ssb?schedule.marker_size()/10:single_marker_allowed_errors;
             const auto match=[&](double at,unsigned offset) {
                 Labels bad{};
                 for(unsigned i=offset;i<offset+fold;++i) {
@@ -1139,8 +1143,8 @@ struct Receiver::Impl {
                 return true;
             };
             // The second fold is disjoint from every fit sample. The one
-            // pair requires 56/64 in each fold, and SSB needs at least
-            // three pairs at 26/32 in each fold.
+            // pair requires 56/64 in each fold. The four- and eight-pair
+            // banks require 26/32 and 13/16 per retained pair respectively.
             if(match(pred,0)&&match(pred,fold))return pred;
             const auto rough=scan(subtract(start,radius),start+radius,coarse_step,
                 [&](auto at){return match(at,0);});

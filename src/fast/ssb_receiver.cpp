@@ -25,6 +25,14 @@ constexpr long double moving_phase_variance=
 bool bounded_diffuse_qam(const Profile& p,double delay,double doppler) {
     // This pilot tracker is exercised in a narrower envelope than the
     // general rate rule. Keep both the absolute and normalized limits.
+    if(detail::uses_fast_ssb_qam_tracking(p)) {
+        const auto pilot_interval=(p.pilot_spacing_symbols+capacity_pilot_symbols)/p.symbol_rate;
+        const auto delay_symbols=p.symbol_rate==750.?.4125*(1.+100.*.5e-6):.26;
+        // B is twice the RMS Doppler. Bound the RMS phase across the
+        // interpolation interval and the delay of each contributing ray.
+        // The 750-baud holdout passed 0.55 ms and 6.6 Hz with filter ripple.
+        return doppler*std::numbers::pi*pilot_interval<=.9&&delay*p.symbol_rate<=delay_symbols;
+    }
     if(detail::uses_narrow_acoustic_tracking(p)) {
         // The compact acoustic format passed HF Common with 1.2 times the
         // delay and Doppler. The 1.5 times trial missed acquisition.
@@ -48,6 +56,10 @@ void validate_wire_spread(const Profile& p,const ChannelAssumptions& a) {
 
 double ofdm_spread_delay_limit_ms(const Profile& p,double doppler_hz) {
     if(!p.acoustic_ofdm)return 0.;
+    if(acoustic_ofdm::short_ssb_long_delay(p))
+        // The shorter 5.859 Hz lattice retains five times the admitted
+        // Doppler width. Keep its local inverse in the exercised delay band.
+        return doppler_hz<=1.15?2.4:0.;
     if(p.ofdm_long_delay)
         // The two-bin tracking comb at 48 kHz / 8192 gives an
         // 85.33-ms delay aperture centered on the tracked arrival.
@@ -141,11 +153,16 @@ ReceiverAssumptionBounds parallel_receiver_assumptions(const Profile& p,const Ch
         (1.L-band::max_clock_ppm*.5e-6L);
     if(a.shift_hz!=0.||a.selective_slow_depth>0.||a.selective_fast_depth>0.)
         throw Error("Fast 125 Hz binary FSK requires unshifted audio without declared selective amplitude modulation");
-    if(geometry.requested.delay_ms>band::max_delay_ms||a.doppler_hz*a.margin>band::max_doppler_hz)
-        throw Error("Fast 125 Hz binary FSK supports up to 13.2 ms differential delay and 66 Hz Doppler width after margin");
+    const auto dense=band::matches_ssb_dense(p);
+    const auto delay_limit=dense?band::ssb_dense_max_delay_ms:band::max_delay_ms;
+    const auto doppler_limit=dense?band::ssb_dense_max_doppler_hz:band::max_doppler_hz;
+    if(geometry.requested.delay_ms>delay_limit||a.doppler_hz*a.margin>doppler_limit)
+        throw Error(dense?
+            "Fast eight-pair SSB FSK supports up to 2.4 ms differential delay and 8 Hz Doppler width after margin":
+            "Fast 125 Hz binary FSK supports up to 13.2 ms differential delay and 66 Hz Doppler width after margin");
     if(geometry.clock_ppm>clock_limit||detail::declared_phase_variance(a)>phase_variance)
         throw Error("Fast 125 Hz binary FSK supports up to 120 ppm relative clock and 0.6 degrees per root second phase diffusion after margin");
-    return {geometry.requested,{clock_limit,geometry.center*clock_limit*1.e-6,band::max_delay_ms},false};
+    return {geometry.requested,{clock_limit,geometry.center*clock_limit*1.e-6,delay_limit},false};
 }
 std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const RequestedReceiverGeometry& geometry) {
     const bool exercised_ssb_pilots=(p.constellation==1024&&p.pilot_spacing_symbols==256&&

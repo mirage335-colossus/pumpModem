@@ -18,6 +18,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/received_text.hpp"
+#include "../../fast/acoustic_ofdm.hpp"
 #include "../../fast/fsk_parallel.hpp"
 #include <algorithm>
 #include <array>
@@ -398,15 +399,21 @@ struct Controller::Impl {
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
         if(id==fast::fsk::parallel::constellation_id&&policy==fast::OfdmPolicy::automatic&&
            fast::fsk::parallel::supports_single_channel(channel)) {
-            auto bank=candidate;
-            fast::apply_fsk_mode(bank,channel==fast::Channel::ssb?fast::fsk::parallel::ssb_mode_id:
-                fast::fsk::parallel::mode_id);
-            try {
-                fast::validate_receiver_assumptions(bank,assumptions);
-                if(expected)fast::validate_fast_expected_snr(bank,*expected,assumptions);
-                return bank;
-            } catch(const Error&) {
-                // The selected FSK alphabet can still use a single carrier.
+            namespace bank_mode=fast::fsk::parallel;
+            const auto modes=channel==fast::Channel::ssb?
+                std::array{bank_mode::ssb_dense_mode_id,bank_mode::ssb_mode_id}:
+                std::array{bank_mode::mode_id,std::string_view{}};
+            for(const auto mode:modes) {
+                if(mode.empty())break;
+                auto bank=candidate;
+                fast::apply_fsk_mode(bank,mode);
+                try {
+                    fast::validate_receiver_assumptions(bank,assumptions);
+                    if(expected)fast::validate_fast_expected_snr(bank,*expected,assumptions);
+                    return bank;
+                } catch(const Error&) {
+                    // Try the smaller layout with the same constellation.
+                }
             }
         }
         fast::apply_fsk_mode(candidate,id);
@@ -1475,8 +1482,11 @@ struct Controller::Impl {
             f(F::fast_detail).text+=" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "+
                 (f(F::fast_encryption).selected=="private"?"Serpent + AES-CBC + HMAC":
                  f(F::fast_encryption).selected=="amateur_auth"?"AMATEUR zeros + Ed25519 authentication":"AMATEUR zeros");
-            if(p.ofdm_long_delay)f(F::fast_detail).text+=" · "+std::to_string(fast::long_delay_data_observations)+
-                " observations per coded label";
+            if(p.ofdm_long_delay) {
+                const auto observations=fast::acoustic_ofdm::long_delay_observation_count(p);
+                if(observations>1)f(F::fast_detail).text+=" · "+std::to_string(observations)+
+                    " observations per coded label";
+            }
             else if(p.ofdm_interleaved)f(F::fast_detail).text+=" · two observations per coded label";
             else if(p.fsk_observations>1)f(F::fast_detail).text+=" · "+std::to_string(p.fsk_observations)+
                 " observations per coded label";
