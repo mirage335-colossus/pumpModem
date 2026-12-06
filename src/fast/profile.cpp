@@ -195,6 +195,7 @@ double code_rate_value(CodeRate r) {
     case CodeRate::seven_eighths:return .875;
     case CodeRate::seven_ninths:return 7./9.;
     case CodeRate::five_sixths:return 5./6.;
+    case CodeRate::six_sevenths:return 6./7.;
     case CodeRate::eight_ninths:return 8./9.;
     case CodeRate::nine_tenths:return .9;
     }
@@ -208,6 +209,7 @@ std::string_view code_rate_name(CodeRate r) {
     case CodeRate::seven_eighths:return "7/8";
     case CodeRate::seven_ninths:return "7/9";
     case CodeRate::five_sixths:return "5/6";
+    case CodeRate::six_sevenths:return "6/7";
     case CodeRate::eight_ninths:return "8/9";
     case CodeRate::nine_tenths:return "9/10";
     }
@@ -215,9 +217,9 @@ std::string_view code_rate_name(CodeRate r) {
 }
 CodeRate parse_code_rate(std::string_view name) {
     for(auto r:{CodeRate::half,CodeRate::two_thirds,CodeRate::three_quarters,CodeRate::seven_eighths,
-                CodeRate::seven_ninths,CodeRate::five_sixths,CodeRate::eight_ninths,CodeRate::nine_tenths})
+                CodeRate::seven_ninths,CodeRate::five_sixths,CodeRate::six_sevenths,CodeRate::eight_ninths,CodeRate::nine_tenths})
         if(code_rate_name(r)==name)return r;
-    throw Error("Fast code rate must be 1/2, 2/3, 3/4, 7/8, 7/9, 5/6, 8/9 or 9/10");
+    throw Error("Fast code rate must be 1/2, 2/3, 3/4, 7/8, 7/9, 5/6, 6/7, 8/9 or 9/10");
 }
 bool supports_ofdm_interleaving(const Profile& p) noexcept {
     return p.acoustic_ofdm&&!acoustic_ofdm::MovingOfdmSchedule::matches(p);
@@ -352,10 +354,12 @@ void validate(const Profile& p) {
         throw Error("Fast QAM order must be a power of four from 4 through 4194304");
     if(p.code_rate==CodeRate::five_sixths&&(p.channel!=Channel::wire||p.acoustic_ofdm))
         throw Error("Fast rate-5/6 LDPC requires single-carrier Audio cable");
+    if(p.code_rate==CodeRate::six_sevenths&&!detail::uses_dense_cable_qam(p))
+        throw Error("Fast punctured rate-6/7 LDPC requires dense single-carrier Audio cable");
     if(p.code_rate!=CodeRate::half&&p.code_rate!=CodeRate::two_thirds&&p.code_rate!=CodeRate::three_quarters&&
-       p.code_rate!=CodeRate::seven_ninths&&p.code_rate!=CodeRate::five_sixths&&
+       p.code_rate!=CodeRate::seven_ninths&&p.code_rate!=CodeRate::five_sixths&&p.code_rate!=CodeRate::six_sevenths&&
        p.code_rate!=CodeRate::eight_ninths&&p.code_rate!=CodeRate::nine_tenths)
-        throw Error("Fast capacity LDPC rate must be 1/2, 2/3, 3/4, 7/9, 5/6, 8/9 or 9/10");
+        throw Error("Fast capacity LDPC rate must be 1/2, 2/3, 3/4, 7/9, 5/6, 6/7, 8/9 or 9/10");
     if(!p.interleave_depth||p.interleave_depth>16)throw Error("Fast LDPC interleave depth must be 1..16");
     const auto burst_geometry=(p.channel==Channel::wire&&p.ldpc_frame_bits==64800)||
         (radio_audio_channel(p.channel)&&(p.ldpc_frame_bits==64800||p.ldpc_frame_bits==16200));
@@ -372,7 +376,9 @@ void validate(const Profile& p) {
             p.code_rate==CodeRate::two_thirds?p.ldpc_frame_bits*2/3:p.ldpc_frame_bits*3/4;
         if((k/8)*p.interleave_depth<80)throw Error("Small LDPC cycle cannot hold the fixed bootstrap and source protection");
     }
-    if(!p.marker_spacing_intervals||p.marker_spacing_intervals>16)throw Error("Fast marker spacing must be 1..16 intervals");
+    if(!p.marker_spacing_intervals||(p.marker_spacing_intervals>16&&
+       !(p.marker_spacing_intervals==dense_cable_marker_spacing&&detail::uses_dense_cable_qam(p))))
+        throw Error("Fast marker spacing must be 1..16 intervals, or 64 for dense single-carrier Audio cable");
     if(p.pilot_spacing_symbols<16||p.pilot_spacing_symbols>1024)
         throw Error("Fast pilot spacing must be 16..1024 symbols");
     if(p.sample_rate<44100||p.sample_rate>192000)
@@ -530,6 +536,7 @@ Bytes profile_id(const Profile& p) {
     append(sync_symbols);
     append(p.pilot_spacing_symbols);
     append(detail::capacity_data_pilot_symbols(p));
+    if(const auto period=detail::capacity_data_pilot_period(p);period>1)append(period);
     append_framing_identity(out,p);
     return out;
 }

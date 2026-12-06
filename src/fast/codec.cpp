@@ -372,17 +372,18 @@ const Bytes& capacity_rotations(const Profile& p) {
     validate(p);
     const auto depth=p.interleave_depth,bps=modulation_bits_per_symbol(p);
     struct Cached {std::once_flag once;Bytes rotations;};
-    // The finite frame/depth/modulation grid bounds this cache (under 15 MiB).
-    // Normal use initializes only the selected depth/bit-width pair, before audio.
+    // The finite frame/depth/modulation grid bounds this cache. Normal use
+    // initializes only the selected geometry, before audio.
     // One-bit FSK occupies slot zero. The even bit widths 2..22 follow.
-    static std::array<std::array<std::array<Cached,12>,16>,5> cache;
-    const auto frame_slot=p.ldpc_frame_bits==64800?0:p.ldpc_frame_bits==16200?1:
-        p.ldpc_frame_bits==648?2:p.ldpc_frame_bits==1296?3:4;
+    static std::array<std::array<std::array<Cached,12>,16>,6> cache;
+    const auto frame_slot=p.code_rate==CodeRate::six_sevenths?5:p.ldpc_frame_bits==64800?0:
+        p.ldpc_frame_bits==16200?1:p.ldpc_frame_bits==648?2:p.ldpc_frame_bits==1296?3:4;
     auto& entry=cache[frame_slot][depth-1][bps/2];
     std::call_once(entry.once,[&] {
         std::array<std::array<unsigned,22>,16> counts{};
-        entry.rotations.resize(p.ldpc_frame_bits);
-        for(std::size_t column=0;column<p.ldpc_frame_bits;++column) {
+        const auto columns=ldpc::transmission_order(p.code_rate,p.ldpc_frame_bits).size();
+        entry.rotations.resize(columns);
+        for(std::size_t column=0;column<columns;++column) {
             auto best=std::numeric_limits<unsigned>::max();unsigned rotation=0;
             for(unsigned offset=0;offset<depth;++offset) {
                 const auto candidate=static_cast<unsigned>((column+offset)%depth);
@@ -409,11 +410,13 @@ Bytes capacity_encode(const Profile& p,std::span<const std::uint8_t> systematic)
     // Its fixed zero fill is LDPC-protected and checked independently of RS.
     rs.resize(capacity_info_bytes(p));
     const auto block_bytes=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;
-    Bytes wire(p.interleave_depth*p.ldpc_frame_bits);
+    const auto order=ldpc::transmission_order(p.code_rate,p.ldpc_frame_bits);
+    Bytes wire(p.interleave_depth*order.size());
     const auto& rotations=capacity_rotations(p);
     for(std::size_t block=0;block<p.interleave_depth;++block) {
-        const auto bits=ldpc::interleave(ldpc::encode(std::span(rs).subspan(block*block_bytes,block_bytes),p.code_rate,p.ldpc_frame_bits),p.ldpc_frame_bits);
-        for(std::size_t column=0;column<p.ldpc_frame_bits;++column)wire[column*p.interleave_depth+(block+rotations[column])%p.interleave_depth]=bits[column];
+        const auto bits=ldpc::encode(std::span(rs).subspan(block*block_bytes,block_bytes),p.code_rate,p.ldpc_frame_bits);
+        for(std::size_t column=0;column<order.size();++column)
+            wire[column*p.interleave_depth+(block+rotations[column])%p.interleave_depth]=bits[order[column]];
     }
     return wire;
 }
@@ -434,11 +437,13 @@ Bytes encode_capacity_wire(const Profile& p,std::span<const std::uint8_t> system
 Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapshot& stats,
                       std::size_t bootstrap_prefix=0,std::span<const int> known_area={}) {
     Bytes decoded;decoded.reserve(capacity_info_bytes(p));
+    const auto order=ldpc::transmission_order(p.code_rate,p.ldpc_frame_bits);
     const auto& rotations=capacity_rotations(p);
-    const auto decode_frame=[&](unsigned block,std::span<float> block_soft) {
-        for(std::size_t column=0;column<p.ldpc_frame_bits;++column)
-            block_soft[column]=wire[column*p.interleave_depth+(block+rotations[column])%p.interleave_depth];
-        auto input=ldpc::deinterleave(block_soft,p.ldpc_frame_bits);
+    const auto decode_frame=[&](unsigned block,std::vector<float>& input) {
+        // Scratch starts at zero. Every transmitted coordinate is rewritten
+        // per frame, and omitted parity remains an erasure for the mother code.
+        for(std::size_t column=0;column<order.size();++column)
+            input[order[column]]=wire[column*p.interleave_depth+(block+rotations[column])%p.interleave_depth];
         const auto alignment=impose_capacity_alignment_prior(p,block,input);
         std::vector<float> before_fill;
         if(bootstrap_prefix) {
@@ -547,11 +552,12 @@ Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapsho
 std::vector<std::pair<double,std::size_t>> rank_xz_final_padding(const Profile& profile,
     std::span<const float> soft,std::size_t width,std::size_t body_offset,std::uint64_t ordinal,bool signed_mode) {
     const auto frame_bits=ldpc::data_bits(profile.code_rate,profile.ldpc_frame_bits)&~std::size_t{7};
+    const auto order=ldpc::transmission_order(profile.code_rate,profile.ldpc_frame_bits);
     const auto& rotations=capacity_rotations(profile);
     std::vector<double> zero_gain(width),delimiter_bonus(width);
     for(unsigned frame=0;frame<profile.interleave_depth;++frame) {
-        for(std::size_t column=0;column<profile.ldpc_frame_bits;++column) {
-            const auto bit=ldpc::interleave_index(column,profile.ldpc_frame_bits);
+        for(std::size_t column=0;column<order.size();++column) {
+            const auto bit=order[column];
             if(bit>=frame_bits)continue;
             const auto systematic_byte=(frame*frame_bits+bit)/8;
             if(systematic_byte<body_offset||systematic_byte-body_offset>=width)continue;
@@ -606,7 +612,7 @@ std::size_t capacity_information_bytes(const Profile& p) {
 }
 std::size_t capacity_coded_bits(const Profile& p) {
     validate_codec_profile(p);
-    return p.interleave_depth*p.ldpc_frame_bits;
+    return p.interleave_depth*ldpc::transmission_order(p.code_rate,p.ldpc_frame_bits).size();
 }
 std::size_t cycle_intervals(const Profile& p) {
     validate_codec_profile(p);
@@ -1497,8 +1503,9 @@ std::optional<Bytes> retained_source_area(const StreamDecoder& decoder,std::uint
                  impl.plain.begin()+static_cast<std::ptrdiff_t>(begin+width));
 }
 std::size_t capacity_interleave_rotation(const Profile& p,std::size_t column) {
-    if(column>=p.ldpc_frame_bits)throw Error("Capacity interleave column outside fixed frame");
-    return capacity_rotations(p)[column];
+    const auto& rotations=capacity_rotations(p);
+    if(column>=rotations.size())throw Error("Capacity interleave column outside fixed frame");
+    return rotations[column];
 }
 Bytes capacity_whitening_mask(const Profile& p,std::size_t bits,std::uint64_t cycle,
                               const std::optional<Crypto>& key,std::span<const std::uint8_t> salt) {

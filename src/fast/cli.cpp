@@ -54,12 +54,12 @@ Matching local settings (no negotiation or received lengths):
                                     Single-group acoustic FSK uses a 4000 Hz nominal carrier
                                     Parallel mode uses 7250 Hz. The default reference for either 125 Hz mode is 22 dB in 17.5 kHz
                                     Conflicts with --qam; Expected SNR, if supplied, must support it
-  --code-rate 1/2|2/3|3/4|7/9|5/6|8/9|9/10
-                                    LDPC rates; 5/6 is single-carrier Audio cable only
+  --code-rate 1/2|2/3|3/4|7/9|5/6|6/7|8/9|9/10
+                                    5/6 and punctured 6/7 are cable-only LDPC rates
   --interleave 1..16                 Defaults: cable/radio 4, acoustic 8, acoustic-short 1
   --sample-rate 44100..192000        Default 48000 Hz
   --symbol-rate HZ --carrier HZ --rolloff N --amplitude N
-  --marker-spacing 1..16            Single-carrier capacity intervals per full marker (16)
+  --marker-spacing 1..16|64         64 intervals is for dense single-carrier Audio cable
   --pilot-spacing 16..1024           Single-carrier capacity data symbols per pilot group (256)
   --ofdm-fft 768 or 2048..32768 --ofdm-pilots 2..32
   --ofdm-equalizer-memory SAMPLES   OFDM receiver-only delay support
@@ -203,8 +203,11 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     s.profile.code_rate=parse_code_rate(a.get("code-rate",std::string(code_rate_name(s.profile.code_rate))));
     s.profile.symbol_rate=a.real("symbol-rate",s.profile.symbol_rate);s.profile.carrier_hz=a.real("carrier",s.profile.carrier_hz);
     s.profile.rolloff=a.real("rolloff",s.profile.rolloff);s.profile.amplitude=a.real("amplitude",s.profile.amplitude);
+    if(s.profile.channel==Channel::wire&&s.profile.constellation<4096&&
+       s.profile.marker_spacing_intervals==dense_cable_marker_spacing)
+        s.profile.marker_spacing_intervals=profile(channel).marker_spacing_intervals;
     const auto markers=a.integer("marker-spacing",s.profile.marker_spacing_intervals),pilots=a.integer("pilot-spacing",s.profile.pilot_spacing_symbols);
-    if(markers>16||pilots>1024)throw Error("Fast marker/pilot spacing exceeds local bound");
+    if(markers>dense_cable_marker_spacing||pilots>1024)throw Error("Fast marker/pilot spacing exceeds local bound");
     s.profile.marker_spacing_intervals=static_cast<unsigned>(markers);s.profile.pilot_spacing_symbols=static_cast<unsigned>(pilots);
     if(s.profile.acoustic_ofdm) {
         for(const auto* option:{"symbol-rate","carrier","rolloff","marker-spacing","pilot-spacing"})

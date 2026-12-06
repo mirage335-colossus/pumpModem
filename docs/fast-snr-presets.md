@@ -536,12 +536,18 @@ a narrower occupied band.
 For full-band dense single-carrier candidates, the receiver fits a bounded
 equalizer on the known opening and verifies it against independent symbols.
 The DATA servo uses pilots to update timing and gain. The 40 dB choice uses
-4096-QAM at rate 8/9, and 50 dB uses 65,536-QAM at DVB-S2 rate 5/6. The dense
-schedule sends eight DATA pilots per interval and places one Arbitrary anchor
-inside each full interval. Differential comparisons still reset every pair.
-Training, nonce and terminal retain their full observation sizes. The outer
-keystream masks every scheduled label after line coding, including pilots
-and repair rows. A tighter residual check governs the shorter DATA pilots.
+4096-QAM at rate 9/10, and 50 dB uses 65,536-QAM at rate 6/7, derived by
+omitting 1,800 parity positions from the DVB-S2 rate-5/6 frame. Both qualify
+against the same design and throughput budgets derived from Tested.
+On the dense schedule, eight independently addressed pilot symbols check four
+DATA intervals at a time, and a short frame marker arrives every 64 intervals.
+This leaves less than 0.64 seconds between frame markers at either rate and
+stages at most four physical intervals for phase correction. An incomplete
+last group uses its own held timing word before the terminal. Each physical
+interval retains its Arbitrary anchor and differential comparisons still reset
+every pair. Training, nonce and terminal retain their full observation sizes.
+The outer keystream masks every scheduled label after line coding, including
+pilots and repair rows. The eight-symbol pilots retain their residual check.
 The ideal independent Gaussian comparison is a design reference. Presence
 tests also exercise the actual matched filter and adaptive receiver under
 noise. Both peers need matching updated builds.
@@ -585,8 +591,9 @@ For an encoded source of up to 25,000,000 bytes within that group, the
 transmitter skips the outer repair suffix. Above that size it budgets a
 three-second interruption and 1.5 seconds for tracking recovery. This
 bounds the number of affected rows by `ceil(4.5 / T) + 1` for minimum row
-duration `T`. The 40 dB group sends two repairs and 50 dB sends three.
-That costs less than 1.2% airtime in a full group. The receiver follows
+duration `T`. This can select three repair rows even when older, slower
+settings needed two. Three repair rows cost about 1.2% airtime in a full
+group. The receiver follows
 the locally selected schedule and accepts a shortened group only after
 physical completion. More than the available repair rows can still be lost
 in a single group. Automatic compares delivered large-file rates after

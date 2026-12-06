@@ -34,6 +34,7 @@ constexpr std::size_t frame_fit_symbols=sync_symbols-capacity_pilot_symbols;
 std::size_t marker_size(const Profile& p,std::size_t index) { return index%p.marker_spacing_intervals==0 ? sync_symbols : 0; }
 constexpr std::size_t maximum_coherent_training_symbols=2048;
 constexpr std::size_t compact_carrier_lag=32;
+constexpr double dense_cable_reanchor_seconds=.20;
 std::size_t coherent_training_symbols(const Profile& p) {
     if(detail::uses_slowest_compact_qam(p))return detail::slowest_compact_qam_training_symbols;
     return p.symbol_rate==detail::slow_compact_qam_baud&&detail::supports_slow_compact_qam(p)?
@@ -132,7 +133,8 @@ SingleCarrierSchedule::SingleCarrierSchedule(const Profile& p,std::optional<Wave
     data_symbols((physical_interval_bits+bits_per_symbol-1)/bits_per_symbol),
     pilot_stride(spacing(p)),pilot_count(capacity_data_pilot_symbols(p)),
     marker_cadence(p.marker_spacing_intervals),
-    training_count(coherent_training_symbols(p)),waveform_(std::move(waveform)) {
+    training_count(coherent_training_symbols(p)),
+    pilot_period_(capacity_data_pilot_period(p)),waveform_(std::move(waveform)) {
     if(p.acoustic_ofdm)throw std::invalid_argument("single-carrier schedule requires a single-carrier profile");
 }
 std::size_t SingleCarrierSchedule::marker_symbols(std::size_t ordinal) const {
@@ -140,16 +142,19 @@ std::size_t SingleCarrierSchedule::marker_symbols(std::size_t ordinal) const {
 }
 std::size_t SingleCarrierSchedule::interval_symbols(std::size_t ordinal,std::size_t bits) const {
     const auto labels=(bits+bits_per_symbol-1)/bits_per_symbol;
-    return marker_symbols(ordinal)+labels+((labels+pilot_stride-1)/pilot_stride)*pilot_count_for_interval(bits);
+    return marker_symbols(ordinal)+labels+((labels+pilot_stride-1)/pilot_stride)*pilot_count_for_interval(ordinal,bits);
 }
 std::size_t SingleCarrierSchedule::total_interval_symbols(std::size_t count) const {
     if(!count)return 0;
     const auto markers=(count-1)/marker_cadence+1;
-    const auto payload=interval_symbols(0)-marker_span;
+    const auto pilots_per_interval=(data_symbols+pilot_stride-1)/pilot_stride;
+    const auto payload=data_symbols+pilots_per_interval*pilot_count;
     if(markers>std::numeric_limits<std::size_t>::max()/marker_span ||
        count>(std::numeric_limits<std::size_t>::max()-markers*marker_span)/payload)
         throw std::overflow_error("fast interval symbol count overflow");
-    return count*payload+markers*marker_span;
+    // The widened cable marker cadence is divisible by the pilot period.
+    const auto groups=count/pilot_period_;
+    return count*data_symbols+groups*pilots_per_interval*pilot_count+markers*marker_span;
 }
 Complex SingleCarrierSchedule::training_symbol(std::size_t k,const WaveformContext& waveform) const {
     return square_qam_point(constellation,waveform.label(WaveformDomain::opening,0,k,bits_per_symbol));
@@ -168,7 +173,7 @@ SingleCarrierSchedule::Position SingleCarrierSchedule::position(std::size_t ordi
     const auto marker_count=marker_symbols(ordinal);
     if(k<marker_count)return {Kind::marker,reference(WaveformDomain::frame)};
     const auto local=k-marker_count;
-    const auto count=pilot_count_for_interval(bits);
+    const auto count=pilot_count_for_interval(ordinal,bits);
     const auto group=local/(pilot_stride+count);
     const auto within=local%(pilot_stride+count);
     const auto start=group*pilot_stride;
@@ -302,9 +307,11 @@ std::uint64_t transmission_samples(const Profile& p,std::size_t count) {
     if(p.acoustic_ofdm)return acoustic_ofdm::transmission_samples(p,count);
     const auto overhead=preamble_symbols(p)-1+pulse_tail_symbols(p);
     const auto scheduled=total_interval_symbols(p,count);
-    if(count&&scheduled>std::numeric_limits<std::size_t>::max()-endpoint_symbols)
+    const auto final_pilot=count?detail::SingleCarrierSchedule(p).final_pilot_symbols(count):0;
+    const auto ending=count?endpoint_symbols+final_pilot:0;
+    if(scheduled>std::numeric_limits<std::size_t>::max()-ending)
         throw std::overflow_error("Fast terminator symbol count overflow");
-    const auto data=scheduled+(count?endpoint_symbols:0);
+    const auto data=scheduled+ending;
     if(data>std::numeric_limits<std::size_t>::max()-overhead)
         throw std::overflow_error("Fast transmission symbol count overflow");
     const auto samples=std::floor(static_cast<double>(data+overhead)*p.sample_rate/p.symbol_rate)+1;
@@ -397,9 +404,18 @@ struct Transmitter::Impl {
                 }
             }
             if(terminating) {
-                if(terminal_position>=endpoint_symbols)return false;
+                const auto final_pilot=schedule.final_pilot_symbols(interval_index);
+                if(terminal_position<final_pilot) {
+                    // These unused timing coordinates are distinct from
+                    // DATA, all other pilots, and the separately keyed terminal.
+                    const auto coordinate=schedule.interval_symbols(interval_index-1)+terminal_position++;
+                    output=detail::square_qam_point(config.constellation,transfer_waveform->label(detail::WaveformDomain::timing,
+                        interval_index-1,coordinate,schedule.bits_per_symbol));
+                    return true;
+                }
+                if(terminal_position>=final_pilot+endpoint_symbols)return false;
                 output=detail::square_qam_point(config.constellation,transfer_waveform->label(detail::WaveformDomain::terminal,
-                    interval_index,terminal_position++,schedule.bits_per_symbol));
+                    interval_index,terminal_position++-final_pilot,schedule.bits_per_symbol));
                 return true;
             }
         }
@@ -566,6 +582,7 @@ struct Receiver::Impl {
     std::vector<double> taps;
     std::array<float,physical_interval_bits> soft{};
     std::array<Complex,1024> capacity_group{};
+    std::size_t capacity_group_size=0;
     std::array<Complex,21> equalizer{};
     struct PilotChannel {
         Complex gain=0.;
@@ -841,7 +858,12 @@ struct Receiver::Impl {
         taps.resize(2*half+1);raw.resize(taps.size());
         for(std::size_t k=0;k<taps.size();++k)
             taps[k]=root_raised_cosine((static_cast<double>(k)-static_cast<double>(half))/sps,p.rolloff)/sps;
-        filtered.resize(static_cast<std::size_t>(std::ceil((sync_symbols+32+schedule.training_count)*sps))+64);
+        // An addressed marker waits until the late edge is observable.
+        // Retain its early edge as well as the ordinary filter/fit support.
+        const auto reanchor_history=detail::uses_dense_cable_qam(config)?
+            2*dense_cable_reanchor_seconds*processing_rate:0.;
+        filtered.resize(static_cast<std::size_t>(std::ceil(
+            (sync_symbols+32+schedule.training_count)*sps+reanchor_history))+64);
     }
     const detail::WaveformContext& waveform() const {
         return transfer_waveform?*transfer_waveform:candidates[candidate_index].context;
@@ -885,9 +907,9 @@ struct Receiver::Impl {
             pilot_reference_energy+=std::norm(pilot_word[k]);
         }
     }
-    void unmask_data(detail::WaveformDomain domain,std::size_t bits) {
+    void unmask_data(detail::WaveformDomain domain,std::size_t bits,std::size_t ordinal) {
         for(std::size_t offset=0;offset<bits;offset+=bps) {
-            const auto mask=waveform().label(domain,interval_index,offset/bps,bps);
+            const auto mask=waveform().label(domain,ordinal,offset/bps,bps);
             for(unsigned bit=0;bit<bps&&offset+bit<bits;++bit)
                 if((mask>>(bps-1-bit))&1U)soft[offset+bit]=-soft[offset+bit];
         }
@@ -918,7 +940,7 @@ struct Receiver::Impl {
         const auto tentative=provisional_nonce_pilots.has_value();
         if(tentative&&provisional_nonce_pilots->verified<provisional_nonce_pilots->minimum())
             return reject_nonce();
-        unmask_data(detail::WaveformDomain::nonce,detail::waveform_nonce_bits);
+        unmask_data(detail::WaveformDomain::nonce,detail::waveform_nonce_bits,interval_index);
         const auto evidence=std::span(soft).first(detail::waveform_nonce_bits);
         auto nonce=detail::decode_waveform_nonce(evidence);
         if(!nonce&&!tentative&&detail::uses_narrow_acoustic_tracking(config)&&
@@ -2024,18 +2046,19 @@ struct Receiver::Impl {
         for(std::size_t k=0;k<equalizer_size;++k)
             equalizer[k]+=mu*(target-actual)*std::conj(input[k])/power;
     }
-    void complete_capacity_group(std::size_t start,std::size_t available,double correction,std::size_t pilot_count) {
-        // The following known pilot gives an unambiguous phase endpoint. Keep
-        // only one bounded group, interpolate residual phase, then demap. The
-        // interval callback already waits for these pilots; no wire latency,
-        // source parsing or physical-end rule is changed by this refinement.
+    void demap_capacity_group(std::size_t start,std::size_t available,double correction,
+                              std::size_t pilot_count,std::size_t group_offset=0) {
+        // Keep only one bounded group. The independent timing word gives
+        // the endpoint for residual phase interpolation across its DATA.
         std::array<double,22> metrics{};
         auto evm=state.evm;
         const auto& point_observer=!transfer_waveform&&preamble_observer?preamble_observer:observer;
+        const auto count=capacity_group_size?capacity_group_size:available;
         for(std::size_t symbol_index=0;symbol_index<available;++symbol_index) {
-            const auto fraction=(static_cast<double>(symbol_index)+pilot_count*.5+1)/(available+pilot_count);
+            const auto index=group_offset+symbol_index;
+            const auto fraction=(static_cast<double>(index)+pilot_count*.5+1)/(count+pilot_count);
             const auto residual=group_phase_anchor*(1-fraction)+correction*fraction;
-            const auto value=capacity_group[symbol_index]*std::polar(1.,-residual);
+            const auto value=capacity_group[index]*std::polar(1.,-residual);
             const auto closest=square_qam_soft_demodulate(config.constellation,value,std::span<double>(metrics).first(bps));
             if(point_observer)try{point_observer(static_cast<std::complex<float>>(value));}catch(...){}
             const auto offset=(start+symbol_index)*bps;
@@ -2044,10 +2067,76 @@ struct Receiver::Impl {
             const auto error=std::norm(value-detail::square_qam_point(config.constellation,closest));
             evm=std::sqrt(.99*evm*evm+.01*error);
         }
-        const auto expected_pilot_energy=pilot_reference_energy;
-        const auto pilot_residual=std::max(0.,pilot_energy+expected_pilot_energy-2*std::abs(pilot_correlation))/expected_pilot_energy;
-        for(std::size_t k=0;k<pilot_count;++k)evm=std::sqrt(.99*evm*evm+.01*pilot_residual);
         state.evm=evm;
+    }
+    void observe_pilot_evm(double residual,std::size_t count) {
+        auto variance=state.evm*state.evm;
+        for(std::size_t k=0;k<count;++k)variance=.99*variance+.01*residual;
+        state.evm=std::sqrt(variance);
+    }
+    void complete_capacity_intervals(std::size_t ordinal_after_group,bool present,bool demapped,
+                                     double correction,std::size_t pilot_count) {
+        // Commit the staged intervals in their original order only after
+        // the following timing word independently confirms presence.
+        const auto intervals=capacity_group_size/schedule.data_symbols;
+        if(present&&marker_good) {
+            emit_pending_intervals();
+            for(std::size_t interval=0;interval<intervals;++interval) {
+                soft.fill(0);
+                if(demapped)demap_capacity_group(0,schedule.data_symbols,correction,pilot_count,
+                                                 interval*schedule.data_symbols);
+                if(std::none_of(soft.begin(),soft.end(),[](float f){return f!=0;}))++state.erased_intervals;
+                unmask_data(detail::WaveformDomain::data,physical_interval_bits,ordinal_after_group-intervals+interval);
+                sink(soft);++state.intervals;
+            }
+        } else {
+            state.erased_intervals+=intervals;
+            pending_absent_intervals+=intervals;
+        }
+        capacity_group_size=0;
+        soft.fill(0);
+    }
+    void observe_final_capacity_pilot(double first) {
+        constexpr auto count=capacity_pilot_symbols;
+        std::array<Complex,count> word{};
+        const auto prior=interval_index-1;
+        const auto offset=schedule.interval_symbols(prior);
+        for(std::size_t k=0;k<count;++k)
+            word[k]=reference(detail::WaveformDomain::timing,prior,offset+k);
+        double error,correction;
+        if(wire_feedback) {
+            // Freeze the feedback history for the optional word. Measured
+            // feedforward evidence, independent of the supplied decisions,
+            // must verify it before the receiver can advance.
+            auto history=*wire_feedback;
+            const auto end=first+(count-1)*clock_period;
+            const auto proof=predict_wire_word(history,word,end,clock_period,phase+count*frequency,frequency,gain);
+            if(!proof.prediction.present(count)||proof.error>.08)return;
+            error=proof.error;
+            correction=std::arg(proof.phase_correlation);
+            *wire_feedback=std::move(history);
+        } else {
+            Complex correlation=0.;
+            double energy=0.,reference_energy=0.;
+            for(std::size_t k=0;k<count;++k) {
+                std::array<Complex,21> input{};
+                const auto value=equalized(first+k*clock_period,input)*
+                    std::polar(1.,-frequency*static_cast<double>(k+1));
+                correlation+=value*std::conj(word[k]);
+                energy+=std::norm(value);
+                reference_energy+=std::norm(word[k]);
+            }
+            error=(energy+reference_energy-2*std::abs(correlation))/reference_energy;
+            if(error>.08||std::norm(correlation)<.4*reference_energy*energy)return;
+            correction=std::arg(correlation);
+        }
+        const auto span=capacity_group_size+count;
+        complete_capacity_intervals(interval_index,true,true,correction,count);
+        observe_pilot_evm(std::max(0.,error),count);
+        next_time+=(count-1)*clock_period;
+        observe_present_group(span);
+        next_time+=clock_period;
+        phase+=count*frequency+correction;
     }
     void observe_present_group(std::size_t symbol_count) noexcept {
         if(activity)activity->verified=true;
@@ -2110,7 +2199,8 @@ struct Receiver::Impl {
         };
         const auto protected_bits=transfer_waveform?physical_interval_bits:detail::waveform_nonce_bits;
         const auto data_count=(protected_bits+bps-1)/bps;
-        const auto pilot_count=schedule.pilot_count_for_interval(protected_bits);
+        const auto pilot_count=schedule.pilot_count_for_interval(interval_index,protected_bits);
+        const bool grouped=transfer_waveform&&schedule.pilot_period()>1;
         const auto marker_count=marker_size(config,interval_index);
         const auto stride=spacing(config);
         const auto local=position-marker_count;
@@ -2120,8 +2210,8 @@ struct Receiver::Impl {
         const auto available=std::min(stride,data_count-start);
         if(within==available)prepare_pilot(position,pilot_count);
         if(within<available) {
-            capacity_group[within]=value;
-            if(!use_local_pilots) {
+            capacity_group[grouped?capacity_group_size++:within]=value;
+            if(!use_local_pilots&&(!grouped||wire_feedback)) {
                 std::array<double,22> metrics;
                 const auto closest=square_qam_soft_demodulate(config.constellation,value,std::span<double>(metrics).first(bps));
                 adapt(detail::square_qam_point(config.constellation,closest),false);
@@ -2166,6 +2256,10 @@ struct Receiver::Impl {
                 }
                 capacity_pilot_present=capacity_group_present;
                 const auto demapped=pilot_error/expected_pilot_energy<=(compact_acoustic_framing(config)?.8:.3)&&!incoherent;
+                const auto pilot_correction=std::arg(pilot_correlation);
+                const auto tracked_symbols=(grouped?capacity_group_size:available)+pilot_count;
+                if(grouped)complete_capacity_intervals(interval_index+1,capacity_group_present,demapped,
+                                                       pilot_correction,pilot_count);
                 if(!demapped) {
                     const auto begin=std::min(start*bps,soft.size()),end=std::min((start+available)*bps,soft.size());
                     // Coherent acoustic pilots can have substantial residual
@@ -2184,12 +2278,13 @@ struct Receiver::Impl {
                 } else if(marker_good) {
                     // Known pilots carry unambiguous carrier evidence.
                     const auto correction=std::arg(pilot_correlation);
-                    complete_capacity_group(start,available,correction,pilot_count);
-                    if(capacity_group_present)observe_present_group(available+pilot_count);
+                    if(!grouped)demap_capacity_group(start,available,correction,pilot_count);
+                    observe_pilot_evm(std::max(0.,prediction_error),pilot_count);
+                    if(capacity_group_present)observe_present_group(tracked_symbols);
                     phase+=.8*correction;
                     const auto frequency_bound=slow_wire?pi/compact_carrier_lag:.06;
                     frequency=std::clamp(frequency+(compact_acoustic_framing(config)?.03:.15)*correction/
-                        static_cast<double>(available+pilot_count),-frequency_bound,frequency_bound);
+                        static_cast<double>(tracked_symbols),-frequency_bound,frequency_bound);
                     group_phase_anchor=.2*correction;
                     if(wire_feedback)
                         noise_variance=std::clamp(.8*noise_variance+.2*pilot_error/expected_pilot_energy,1e-9,.3);
@@ -2204,12 +2299,14 @@ struct Receiver::Impl {
                 complete_nonce();
                 return;
             }
-            if(std::none_of(soft.begin(),soft.end(),[](float f){return f!=0;}))++state.erased_intervals;
-            if(marker_good&&capacity_interval_present) {
-                unmask_data(detail::WaveformDomain::data,physical_interval_bits);
-                emit_pending_intervals();sink(soft);++state.intervals;
+            if(!grouped) {
+                if(std::none_of(soft.begin(),soft.end(),[](float f){return f!=0;}))++state.erased_intervals;
+                if(marker_good&&capacity_interval_present) {
+                    unmask_data(detail::WaveformDomain::data,physical_interval_bits,interval_index);
+                    emit_pending_intervals();sink(soft);++state.intervals;
+                }
+                else ++pending_absent_intervals;
             }
-            else ++pending_absent_intervals;
             capacity_interval_present=false;
             position=0;
             terminal_boundary_checked=false;
@@ -2279,14 +2376,18 @@ struct Receiver::Impl {
                 // frame word at this same boundary has fully arrived.
                 const auto first=next_time-(marker_size(config,interval_index)?
                     static_cast<double>(sync_symbols-1)*clock_period:0.);
-                const auto last=first+(endpoint_symbols-1)*clock_period;
+                const auto final_pilot=capacity_group_size?schedule.final_pilot_symbols(interval_index):0;
+                const auto last=first+(endpoint_symbols+final_pilot-1)*clock_period;
                 const auto filter_lookahead=(equalize_acoustic_terminator()||wire_feedback)?equalizer_size/2*.5:0.;
                 const auto timing_lookahead=local_tracking?local_endpoint_timing_steps*local_endpoint_timing_step:
                     endpoint_timing_steps*endpoint_timing_step;
                 const auto lookahead=(filter_lookahead+timing_lookahead)*clock_period;
                 if(static_cast<double>(sample)<=last+lookahead+18)break;
                 terminal_boundary_checked=true;
-                if(!coherent_stop.stop_requested()&&transfer_waveform&&verify_terminal(first)) {
+                if(final_pilot)observe_final_capacity_pilot(first);
+                if(!coherent_stop.stop_requested()&&transfer_waveform&&
+                   verify_terminal(first+final_pilot*clock_period)) {
+                    if(capacity_group_size)complete_capacity_intervals(interval_index,false,false,0.,0);
                     emit_pending_intervals();
                     state.physical_complete=!coherent_stop.stop_requested();
                     break;
@@ -2309,7 +2410,8 @@ struct Receiver::Impl {
                     const auto distance=dense_cable?
                         schedule.total_interval_symbols(config.marker_spacing_intervals):
                         schedule.interval_symbols(interval_index);
-                    const auto aperture=std::min(.5*distance*clock_period,.045*processing_rate);
+                    const auto seconds=dense_cable?dense_cable_reanchor_seconds:.045;
+                    const auto aperture=std::min(.5*distance*clock_period,seconds*processing_rate);
                     if(!frame_reanchor_ready&&correlation(end,frequency).quality<=.72&&
                        correlation(refine(end,.18*clock_period,frequency),frequency).quality<=.72)
                         frame_reanchor_ready=end+aperture+8*sps+18;

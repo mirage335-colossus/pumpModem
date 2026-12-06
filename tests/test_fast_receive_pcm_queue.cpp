@@ -69,6 +69,11 @@ void check_playback_profiles() {
     stages(capacity_profile(Channel::ssb),"Single-carrier SSB skipped PCM staging");
     stages(resolve_snr_preset(Channel::ssb,default_expected_snr(Channel::ssb)).profile,
         "Stationary SSB OFDM skipped PCM staging");
+    const ChannelAssumptions clean{};
+    const auto wire=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),clean);
+    stages(wire.profile,"Tested dense Audio cable skipped PCM staging");
+    for(const auto snr:{40.,50.})
+        stages(resolve_generous_snr_preset(wire,snr,0,clean).profile,"Generous dense Audio cable skipped PCM staging");
     for(const auto channel:{Channel::acoustic_short,Channel::wire,Channel::fm})
         require(!needs_playback_buffer(capacity_profile(channel)),"PCM staging changed another channel's playback path");
 }

@@ -6,7 +6,8 @@ namespace datapump::fast::ldpc {
 // DVB-S2/S2X normal/short frames plus 648/1296/1944-bit IEEE QC matrices.
 // The QC family's final k%8 information positions are fixed zero;
 // callers supply floor(k/8) bytes. DVB codes retain their original exact bits.
-// No BCH or puncturing. Frame size is selected locally by the profile.
+// No BCH. The profile fixes the mother frame size. Rate 6/7 transmits a
+// punctured DVB-S2 rate-5/6 codeword while encoding and decoding the full frame.
 inline constexpr std::size_t coded_bits = 64800;
 inline constexpr std::size_t short_coded_bits = 16200;
 inline constexpr unsigned default_iterations = 50;
@@ -32,4 +33,8 @@ bool valid_codeword(std::span<const std::uint8_t> bits, CodeRate rate, std::size
 std::size_t interleave_index(std::size_t transmitted_bit, std::size_t frame_bits = coded_bits);
 Bytes interleave(std::span<const std::uint8_t> bits, std::size_t frame_bits = coded_bits);
 std::vector<float> deinterleave(std::span<const float> soft, std::size_t frame_bits = coded_bits);
+
+// Mother-code positions in wire order, with punctured coordinates removed.
+// Receivers supply zero LLRs for those coordinates when restoring the full frame.
+std::span<const std::uint16_t> transmission_order(CodeRate rate, std::size_t frame_bits = coded_bits);
 }

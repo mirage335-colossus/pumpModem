@@ -78,12 +78,17 @@ Tracking and verification use separate observations of the addressed marker.
 ## 64,800-bit cycle geometry
 
 The capacity `interleave_depth` is the number of LDPC frames per coding cycle,
-from 1 through 16; the cable default is four. In this bulk family every LDPC frame has 64,800 coded
-bits. Supported information widths are 32,400 bits (1/2), 43,200 (2/3), 48,600 (3/4),
-50,400 (7/9), 54,000 (5/6), 57,600 (8/9), and 58,320 (9/10). Rate 7/9 uses a
-DVB-S2X matrix. The other six are DVB-S2. Rate 5/6 uses table B.9 and is limited
-to single-carrier Audio cable. The fixed-cycle codec also supports explicitly
-selected acoustic capacity modulation; the local channel is integrity-bound.
+from 1 through 16. This bulk family uses a 64,800-bit LDPC mother frame.
+Supported information widths are 32,400 bits (1/2), 43,200 (2/3), 48,600 (3/4),
+50,400 (7/9), 54,000 (5/6 and 6/7), 57,600 (8/9), and 58,320 (9/10).
+Rate 7/9 uses a DVB-S2X matrix. The other matrices are DVB-S2. Rates 5/6 and
+6/7 both use table B.9 for single-carrier Audio cable. Rate 6/7 omits one in
+every six accumulator parity positions, with a four-position initial offset.
+Each affected check retains an observed parity neighbor. The receiver restores
+those 1,800 positions with zero-confidence soft metrics. Both ends derive the
+same 63,000 transmitted positions from the local profile, and the outer
+keystream covers every transmitted label as usual.
+[Rate-compatible LDPC puncturing](https://doi.org/10.1109/TIT.2004.836667).
 
 A cycle concatenates the information areas of all its LDPC frames. Its outer RS
 word uses the largest even byte count that fits. An odd number of 3/4 frames
@@ -106,6 +111,7 @@ The four-frame, single-cycle layout has these capacities.
 | 3/4 | 24,300 | 76 | 24,224 | 0.3137% | 24,191 | 24,191 |
 | 7/9 | 25,200 | 76 | 25,124 | 0.3025% | 25,091 | 25,087 |
 | 5/6 | 27,000 | 84 | 26,916 | 0.3121% | 26,883 | 26,879 |
+| 6/7 | 27,000 | 84 | 26,916 | 0.3121% | 26,883 | 26,879 |
 | 8/9 | 28,800 | 88 | 28,712 | 0.3065% | 28,679 | 28,671 |
 | 9/10 | 29,160 | 88 | 29,072 | 0.3027% | 29,039 | 29,039 |
 

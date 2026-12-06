@@ -1,5 +1,6 @@
 #pragma once
 
+#include "single_carrier_waveform.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/fast/profile.hpp"
 #include "datapump/types.hpp"
@@ -16,9 +17,10 @@
 namespace datapump::fast::detail {
 
 inline bool needs_playback_buffer(const Profile& profile) noexcept {
-    // Bulk acoustic and SSB schedules can refill coded rows, including
-    // interleaved or outer parity rows, while audio is playing.
-    return profile.channel==Channel::acoustic||profile.channel==Channel::ssb;
+    // Keep full coding-row refills off the audio callback, including
+    // dense cable's interleaved LDPC and outer repair rows.
+    return profile.channel==Channel::acoustic||profile.channel==Channel::ssb||
+        uses_dense_cable_qam(profile);
 }
 
 // A producer owns modulation, encoding and generation telemetry. The audio

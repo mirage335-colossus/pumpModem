@@ -18,7 +18,7 @@ constexpr bool radio_audio_channel(Channel channel) noexcept {
 constexpr bool public_audio_transfer_profile(Channel channel) noexcept {
     return channel==Channel::wire || channel==Channel::acoustic;
 }
-enum class CodeRate { half, three_quarters, seven_eighths, seven_ninths, eight_ninths, nine_tenths, two_thirds, five_sixths };
+enum class CodeRate { half, three_quarters, seven_eighths, seven_ninths, eight_ninths, nine_tenths, two_thirds, five_sixths, six_sevenths };
 enum class ModulationFamily { qam, fsk };
 // Preserve the Arbitrary wire identifier and keep retired identifiers 2..4 invalid.
 enum class LineCode { automatic=0, arbitrary=1, none=5 };
@@ -28,6 +28,7 @@ enum class EndpointMarker { symbols, noise };
 // Public lower bound for native-device FSK filtering. Local profile hints may
 // raise this requirement but can never relax the fixed operating minimum.
 inline constexpr std::uint32_t fsk_public_minimum_hardware_rate=44100;
+inline constexpr unsigned dense_cable_marker_spacing=64;
 struct Profile {
     Channel channel=Channel::wire;
     // Capacity formats use Gray QAM, fixed cycles and explicit channel probes.

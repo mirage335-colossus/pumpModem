@@ -122,6 +122,7 @@ std::string coding_id(fast::CodeRate r) {
     case fast::CodeRate::seven_eighths:return "seven-eighths";
     case fast::CodeRate::seven_ninths:return "seven-ninths";
     case fast::CodeRate::five_sixths:return "five-sixths";
+    case fast::CodeRate::six_sevenths:return "six-sevenths";
     case fast::CodeRate::eight_ninths:return "eight-ninths";
     case fast::CodeRate::nine_tenths:return "nine-tenths";
     }
@@ -129,7 +130,8 @@ std::string coding_id(fast::CodeRate r) {
 }
 fast::CodeRate coding_rate(const std::string& id) {
     for(auto r:{fast::CodeRate::half,fast::CodeRate::two_thirds,fast::CodeRate::three_quarters,fast::CodeRate::seven_eighths,
-                fast::CodeRate::seven_ninths,fast::CodeRate::five_sixths,fast::CodeRate::eight_ninths,fast::CodeRate::nine_tenths})
+                fast::CodeRate::seven_ninths,fast::CodeRate::five_sixths,fast::CodeRate::six_sevenths,
+                fast::CodeRate::eight_ninths,fast::CodeRate::nine_tenths})
         if(coding_id(r)==id)return r;
     throw Error("Unknown Fast coding selection");
 }
@@ -481,6 +483,8 @@ struct Controller::Impl {
                settings.profile.ldpc_frame_bits==64800) {
                 auto& options=f(F::fast_coding).options;
                 options.insert(options.begin()+4,{"five-sixths","LDPC 5/6"});
+                if(settings.profile.extended_line_blocks&&settings.profile.constellation>=4096)
+                    options.insert(options.begin()+5,{"six-sevenths","LDPC 6/7"});
             }
             if(fast::small_ldpc_frame(settings.profile.ldpc_frame_bits)&&!settings.profile.acoustic_ofdm)
                 f(F::fast_constellation).options={{"4","4-QAM"}};
@@ -2256,6 +2260,12 @@ void Controller::select(F field,std::string id) {
                 }
                 candidate.modulation=fast::ModulationFamily::qam;
                 candidate.constellation=static_cast<unsigned>(std::stoul(id));
+                if(candidate.channel==fast::Channel::wire&&candidate.constellation<4096) {
+                    if(candidate.marker_spacing_intervals==fast::dense_cable_marker_spacing)
+                        candidate.marker_spacing_intervals=fast::profile(candidate.channel).marker_spacing_intervals;
+                    if(candidate.code_rate==fast::CodeRate::six_sevenths)
+                        candidate.code_rate=fast::CodeRate::five_sixths;
+                }
                 candidate=p.manual_qam_profile(candidate,p.ofdm_policy());
             }
             p.commit_profile(std::move(candidate));

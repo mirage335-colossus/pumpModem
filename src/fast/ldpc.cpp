@@ -119,6 +119,7 @@ const Graph& graph(CodeRate rate, std::size_t frame_bits) {
     case CodeRate::half: { static const auto g = make_graph<DVB_S2_TABLE_B4>(); return g; }
     case CodeRate::three_quarters: { static const auto g = make_graph<DVB_S2_TABLE_B7>(); return g; }
     case CodeRate::seven_ninths: { static const auto g = make_graph<DVB_S2X_TABLE_B10>(); return g; }
+    case CodeRate::six_sevenths:
     case CodeRate::five_sixths: { static const auto g = make_graph<DVB_S2_TABLE_B9>(); return g; }
     case CodeRate::eight_ninths: { static const auto g = make_graph<DVB_S2_TABLE_B10>(); return g; }
     case CodeRate::nine_tenths: { static const auto g = make_graph<DVB_S2_TABLE_B11>(); return g; }
@@ -267,5 +268,26 @@ std::vector<float> deinterleave(std::span<const float> soft, std::size_t frame_b
     std::vector<float> out(frame_bits);
     for (std::size_t i = 0; i < frame_bits; ++i) out[p[i]] = soft[i];
     return out;
+}
+std::span<const std::uint16_t> transmission_order(CodeRate rate, std::size_t frame_bits) {
+    if (rate != CodeRate::six_sevenths) return permutation(frame_bits);
+    if (frame_bits != coded_bits) throw Error("Fast rate-6/7 requires the 64800-bit mother frame");
+    using Mother = DVB_S2_TABLE_B9;
+    constexpr auto stride = 6U;
+    static_assert((Mother::N - Mother::K) % stride == 0);
+    // The accumulator parity at row r connects checks r and r+1. The
+    // omissions span five distinct residues per group of 30 checks, leaving
+    // each touched check with an observed parity neighbor and retaining the
+    // final degree-one parity node.
+    static const auto order = [] {
+        std::array<std::uint16_t, Mother::N - (Mother::N - Mother::K) / stride> indices{};
+        std::size_t next = 0;
+        for (const auto bit : permutation(coded_bits)) {
+            if (bit >= Mother::K && (bit - Mother::K) % stride == 3) continue;
+            indices[next++] = bit;
+        }
+        return indices;
+    }();
+    return order;
 }
 }

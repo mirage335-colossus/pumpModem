@@ -21,8 +21,19 @@ inline bool uses_dense_cable_qam(const Profile& p) noexcept {
         p.extended_line_blocks&&p.ldpc_frame_bits==64800&&p.constellation>=4096;
 }
 
+inline constexpr std::size_t dense_cable_pilot_symbols=8;
+inline constexpr std::size_t dense_cable_pilot_interval_count=4;
+static_assert(dense_cable_marker_spacing%dense_cable_pilot_interval_count==0);
+
 inline std::size_t capacity_data_pilot_symbols(const Profile& p) noexcept {
-    return uses_dense_cable_qam(p)?8:capacity_pilot_symbols;
+    return uses_dense_cable_qam(p)?dense_cable_pilot_symbols:capacity_pilot_symbols;
+}
+
+inline std::size_t capacity_data_pilot_period(const Profile& p) {
+    if(!uses_dense_cable_qam(p)||p.marker_spacing_intervals!=dense_cable_marker_spacing)return 1;
+    const auto bits=modulation_bits_per_symbol(p);
+    const auto labels=(physical_interval_bits+bits-1)/bits;
+    return p.pilot_spacing_symbols>=labels?dense_cable_pilot_interval_count:1;
 }
 
 inline bool uses_slowest_compact_qam(const Profile& p) noexcept {
@@ -113,11 +124,20 @@ public:
     const std::size_t data_symbols;
     const std::size_t pilot_stride;
     const std::size_t pilot_count; // Known symbols after each payload group.
-    // Bootstrap retains the full pilot word regardless of the DATA schedule.
-    std::size_t pilot_count_for_interval(std::size_t bits) const noexcept {
-        return bits==physical_interval_bits?pilot_count:capacity_pilot_symbols;
-    }
     const std::size_t marker_cadence;
+    // Use one whole pilot per group between full markers. Custom schedules
+    // with intra-interval pilots and legacy marker cadences are unchanged.
+    std::size_t pilot_period() const noexcept {return pilot_period_;}
+    // Bootstrap retains the full pilot word regardless of the DATA schedule.
+    std::size_t pilot_count_for_interval(std::size_t ordinal,std::size_t bits) const noexcept {
+        if(bits!=physical_interval_bits)return capacity_pilot_symbols;
+        return ordinal%pilot_period_==pilot_period_-1?pilot_count:0;
+    }
+    // Only the transmitter's locally counted final interval can shorten a
+    // group. The receiver tests this optional word on its existing calendar.
+    std::size_t final_pilot_symbols(std::size_t count) const noexcept {
+        return count&&!pilot_count_for_interval(count-1,physical_interval_bits)?capacity_pilot_symbols:0;
+    }
     static constexpr std::size_t marker_span=sync_symbols;
     const std::size_t training_count;
 
@@ -133,6 +153,7 @@ public:
                       std::size_t bits=physical_interval_bits) const;
 
 private:
+    const std::size_t pilot_period_;
     std::optional<WaveformContext> waveform_;
 };
 

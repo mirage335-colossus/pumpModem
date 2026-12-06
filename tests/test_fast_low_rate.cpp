@@ -246,7 +246,7 @@ void cable_compact_sensitivity(double declared_snr,double baud,std::uint64_t see
     const auto generous=resolve_generous_snr_preset(tested,declared_snr,1,assumptions);
     const auto& p=generous.profile;
     require(uses_compact_cabled_qam(p)&&p.symbol_rate==baud&&generous.generous&&
-        generous.generous->bandwidth_loss_percent==2,
+        generous.generous->bandwidth_loss_percent==1,
         "Low-SNR cable Expected did not select its compact geometry and loss budget");
     // Single-carrier applies the common loss allowance as a power penalty.
     // This is a stationary AWGN check at the calculated C/N0.

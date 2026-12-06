@@ -122,6 +122,29 @@ void interleaver() {
     check(digest(serialized) == "66d86cce87d998b41d6b992b5581cf1dc8987ddb4a59b561b46e4fce1e716255",
           "independent complete permutation fixture");
 }
+void puncturing() {
+    const auto rate = CodeRate::six_sevenths;
+    const auto order = ldpc::transmission_order(rate);
+    check(order.size() == 63000 && ldpc::data_bits(rate) == 54000, "rate-6/7 wire and mother sizes");
+    const auto ordinary = ldpc::transmission_order(CodeRate::five_sixths);
+    check(ordinary.size() == ldpc::coded_bits, "rate-5/6 still sends the full mother frame");
+    std::size_t next = 0;
+    for (std::size_t i = 0; i < ordinary.size(); ++i) {
+        const auto bit = ldpc::interleave_index(i);
+        check(ordinary[i] == bit, "rate-5/6 still uses the original interleaver");
+        // A group of thirty B.9 checks has five omitted parity residues.
+        const auto residue = bit % 30U;
+        if (bit >= 54000 && (residue == 3 || residue == 9 || residue == 15 || residue == 21 || residue == 27))
+            continue;
+        check(next < order.size() && order[next++] == bit, "isolated parity omissions preserve order and systematic bits");
+    }
+    check(next == order.size(), "all transmitted rate-6/7 positions accounted for");
+    const auto bytes = source(rate);
+    check(ldpc::encode(bytes, rate) == ldpc::encode(bytes, CodeRate::five_sixths), "same B.9 mother parity");
+    rejects([&] { ldpc::transmission_order(rate, ldpc::short_coded_bits); });
+    rejects([&] { ldpc::data_bits(rate, ldpc::short_coded_bits); });
+    rejects([&] { ldpc::decode(std::vector<float>(order.size()), rate); });
+}
 void short_frames() {
     constexpr auto n=ldpc::short_coded_bits;
     constexpr std::array short_rates{CodeRate::half,CodeRate::two_thirds,CodeRate::three_quarters};
@@ -230,19 +253,20 @@ void bpsk_noise(unsigned frames) {
 void qam_noise(unsigned order, CodeRate rate, double db) {
     // Independent reflected-Gray square-QAM and separable exact log-sum LLRs.
     // This verifies LDPC plus mixing against nonuniform QAM bit reliability.
-    const auto bytes = source(rate), code = ldpc::encode(bytes, rate), bits = ldpc::interleave(code);
+    const auto bytes = source(rate), code = ldpc::encode(bytes, rate);
+    const auto bits = ldpc::transmission_order(rate);
     const auto side = static_cast<unsigned>(std::sqrt(order));
     const auto axis_bits = static_cast<unsigned>(std::log2(side)); const auto bits_per_symbol = 2 * axis_bits;
     const double scale = std::sqrt(2. * (order - 1) / 3), n0 = std::pow(10., -db / 10), sigma = std::sqrt(n0 / 2);
     std::mt19937 random(94731); std::normal_distribution<double> gaussian;
-    std::vector<float> soft(bits.size()); std::vector<double> likelihood(side);
+    std::vector<float> soft(code.size()); std::vector<double> likelihood(side);
     unsigned raw_errors = 0;
     for (std::size_t symbol = 0; symbol < bits.size(); symbol += bits_per_symbol) {
         for (unsigned axis = 0; axis < 2; ++axis) {
             unsigned gray = 0;
             for (unsigned b = 0; b < axis_bits; ++b) {
                 const auto position = symbol + axis * axis_bits + b;
-                if (position < bits.size()) gray |= unsigned(bits[position]) << b;
+                if (position < bits.size()) gray |= unsigned(code[bits[position]]) << b;
             }
             unsigned binary = gray; for (unsigned shift = gray >> 1; shift; shift >>= 1) binary ^= shift;
             const double received = (2. * binary - side + 1) / scale + sigma * gaussian(random);
@@ -257,13 +281,14 @@ void qam_noise(unsigned order, CodeRate rate, double db) {
                 double p0 = 0, p1 = 0;
                 for (unsigned v = 0; v < side; ++v)
                     ((v ^ (v >> 1)) & (1U << b) ? p1 : p0) += likelihood[v];
-                soft[position] = static_cast<float>(std::clamp(std::log(std::max(p1, 1e-100) / std::max(p0, 1e-100)), -50., 50.));
-                raw_errors += (soft[position] > 0) != bool(bits[position]);
+                const auto mother = bits[position];
+                soft[mother] = static_cast<float>(std::clamp(std::log(std::max(p1, 1e-100) / std::max(p0, 1e-100)), -50., 50.));
+                raw_errors += (soft[mother] > 0) != bool(code[mother]);
             }
         }
     }
     const auto started = std::chrono::steady_clock::now();
-    const auto decoded = ldpc::decode(ldpc::deinterleave(soft), rate);
+    const auto decoded = ldpc::decode(soft, rate);
     const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     std::cout << "QAM=" << order << " K=" << ldpc::data_bits(rate) << " EsN0=" << db
               << " raw_errors=" << raw_errors << " iterations=" << decoded.iterations
@@ -355,7 +380,7 @@ int main(int argc, char** argv) {
     try {
         const unsigned frames = argc == 2 ? static_cast<unsigned>(std::stoul(argv[1])) : 12;
         check(frames > 0 && frames <= 10000, "bounded benchmark frame count");
-        fixtures(); interleaver(); short_frames(); small_frames(); invalid_and_bounded(); parallel_calls(); bpsk_noise(frames);
+        fixtures(); interleaver(); puncturing(); short_frames(); small_frames(); invalid_and_bounded(); parallel_calls(); bpsk_noise(frames);
         qam_noise(4, CodeRate::half, 2.);
         qam_noise(16, CodeRate::half, 7.);
         qam_noise(256, CodeRate::two_thirds, 20.);
@@ -364,6 +389,7 @@ int main(int argc, char** argv) {
         qam_noise(16384, CodeRate::eight_ninths, 40.);
         qam_noise(16384, CodeRate::nine_tenths, 42.);
         qam_noise(65536, CodeRate::five_sixths, 44.893);
+        qam_noise(65536, CodeRate::six_sevenths, 44.393);
         qam_noise(65536, CodeRate::nine_tenths, 48.);
         std::cout << "Fast LDPC tests passed\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

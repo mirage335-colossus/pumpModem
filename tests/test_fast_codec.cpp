@@ -1394,6 +1394,42 @@ void long_cable_burst() {
             "wide cable estimate lost the inclusive 25 MB repair threshold");
     }
 }
+
+void punctured_cable_roundtrip() {
+    auto p=capacity_profile(Channel::wire);
+    p.constellation=65536;
+    p.interleave_depth=16;
+    p.extended_line_blocks=true;
+    p.code_rate=CodeRate::six_sevenths;
+    p.burst_data_cycles=255;
+    p.burst_parity_cycles=3;
+    const auto intervals=cycle_intervals(p);
+    check(capacity_information_bytes(p)==16*6750&&capacity_coded_bits(p)==16*63000&&intervals==500,
+        "punctured cable retains B.9 information and emits only 63000 coded bits per frame");
+    rejects([&]{fast::testing::capacity_interleave_rotation(p,63000);},
+        "punctured cable interleave bounds use the transmitted frame extent");
+
+    const auto crypto=key();
+    Bytes source(capacity_source_bytes_per_cycle(p,true)+19);
+    std::mt19937 random(6107);
+    std::ranges::generate(source,[&] {return static_cast<std::uint8_t>(random());});
+    const auto wire=transmit(p,crypto,source);
+    check(wire.size()==3*intervals*physical_interval_bits&&
+          estimate_transmission(p,true,source.size()).intervals==3*intervals,
+        "punctured cable uses the same fixed interval geometry for airtime and source placement");
+
+    StreamDecoder rx(p,crypto);
+    const auto erased=(intervals+17)*physical_interval_bits;
+    feed(rx,std::span(wire).first(erased));
+    rx.push_interval(std::array<float,physical_interval_bits>{});
+    feed(rx,std::span(wire).subspan(erased+physical_interval_bits));
+    rx.finish(false);
+    check(!rx.result()&&!rx.snapshot().physical_end,"punctured cable does not complete at transport EOF");
+    rx.finish(true);
+    check(rx.result()&&rx.result()->authenticated()&&std::ranges::equal(rx.result()->bytes(),source)&&
+          !rx.snapshot().ldpc_failed_frames,
+        "punctured cable repairs a received interval erasure and authenticates the exact source");
+}
 }
 int main(int argc,char** argv) {
     try {
@@ -1418,6 +1454,9 @@ int main(int argc,char** argv) {
             wire_burst_repair();wire_burst_repair(true);wire_burst_public_text();long_cable_burst();
             std::cout<<"fast wire burst repair tests passed\n";return 0;
         }
+        if(argc>1 && std::string_view(argv[1])=="--punctured-cable") {
+            punctured_cable_roundtrip();return 0;
+        }
         capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);small_ldpc_contracts();capacity_alignment_fill_recovery();
         for(const bool long_delay:{false,true}) {
             short_bootstrap_fill_recovery(long_delay);
@@ -1432,6 +1471,7 @@ int main(int argc,char** argv) {
         wire_burst_repair(true);
         wire_burst_public_text();
         long_cable_burst();
+        punctured_cable_roundtrip();
         std::cout<<"fast fixed-cadence crypto/FEC/source tests passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

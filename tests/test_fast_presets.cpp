@@ -62,10 +62,13 @@ void check_single_carrier_training(const Profile& p) {
     const auto bits=std::countr_zero(p.constellation);
     const auto data=(physical_interval_bits+bits-1)/bits;
     const auto groups=(data+p.pilot_spacing_symbols-1)/p.pilot_spacing_symbols;
-    const auto pilots=p.channel==Channel::wire&&p.extended_line_blocks&&p.burst_data_cycles>32&&
-        p.constellation>=4096?8:capacity_pilot_symbols;
-    require(preamble_symbols(p)>0 && interval_symbols(p)==sync_symbols+data+groups*pilots,
+    const bool dense=p.channel==Channel::wire&&p.extended_line_blocks&&p.burst_data_cycles>32&&p.constellation>=4096;
+    const auto pilots=dense?8:capacity_pilot_symbols;
+    const bool grouped=dense&&p.marker_spacing_intervals==dense_cable_marker_spacing&&groups==1;
+    require(preamble_symbols(p)>0&&interval_symbols(p)==sync_symbols+data+(grouped?0:groups*pilots),
         "Capacity preset dropped common single-carrier training or tracking");
+    if(grouped)require(interval_symbols(p,3)==data+pilots,
+        "Dense cable preset did not retain its held DATA timing word");
     check_preamble_duration(p);
 }
 template<class F> void rejects(F f,std::source_location where=std::source_location::current()) {
@@ -192,17 +195,19 @@ void check_generous_presets() {
             const auto cable=resolve_generous_snr_preset(tested,40.,0,clean);
             const auto& fast=high.profile;
             const auto rate=estimate_transmission(fast,true,50'000'000).source_bps;
-            require(fast.constellation==65536&&fast.code_rate==CodeRate::five_sixths&&
+            require(fast.constellation==65536&&fast.code_rate==CodeRate::six_sevenths&&
                 !fast.acoustic_ofdm&&fast.extended_line_blocks&&fast.burst_data_cycles==255&&
+                fast.marker_spacing_intervals==dense_cable_marker_spacing&&
                 fast.burst_parity_cycles>=3&&high.generous->bandwidth_loss_percent==0.&&
-                rate>185'000.&&rate<high.generous->capacity_bps,
+                rate>215'000.&&rate<high.generous->capacity_bps,
                 "50 dB cable did not select the qualified dense single-carrier waveform");
             require(cable.profile.extended_line_blocks&&!cable.profile.acoustic_ofdm&&
-                cable.profile.constellation==4096&&cable.profile.code_rate==CodeRate::eight_ninths&&
+                cable.profile.constellation==4096&&cable.profile.code_rate==CodeRate::nine_tenths&&
+                cable.profile.marker_spacing_intervals==dense_cable_marker_spacing&&
                 cable.profile.burst_data_cycles==255&&cable.profile.burst_parity_cycles>=2&&
                 cable.generous->bandwidth_loss_percent==0.,
                 "40 dB cable failed to select the qualified bulk geometry with its physical reserves");
-            require(estimate_transmission(cable.profile,true,50'000'000).source_bps>150'000.,
+            require(estimate_transmission(cable.profile,true,50'000'000).source_bps>170'000.,
                 "40 dB cable dropped below the qualified sustained file-rate range");
         }
         rejects([&]{resolve_generous_snr_preset(generous,tested.expected_snr_db,0,clean);});
@@ -1166,6 +1171,7 @@ int main() {try {
     const auto new_wire=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),clean);
     require(!new_wire.profile.acoustic_ofdm&&new_wire.profile.constellation==65536&&
             new_wire.profile.interleave_depth==16&&new_wire.profile.amplitude==.126&&
+            new_wire.profile.marker_spacing_intervals==dense_cable_marker_spacing&&
             std::abs(occupied_bandwidth_hz(new_wire.profile)-18000.)<1e-6,
         "Tested cable lost the measured single-carrier geometry or 18 kHz passband");
     auto wire_fade=clean;wire_fade.delay_ms=.5;

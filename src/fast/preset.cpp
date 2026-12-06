@@ -119,7 +119,8 @@ double minimum_qam_cycle_seconds(const Profile& p) {
     // marker period may have one fewer marker than the first cycle.
     const detail::SingleCarrierSchedule schedule(p);
     const auto payload=schedule.interval_symbols(0)-schedule.marker_symbols(0);
-    return (intervals*payload+(intervals/schedule.marker_cadence)*schedule.marker_symbols(0))/p.symbol_rate;
+    const auto pilots=schedule.pilot_period()>1?intervals/schedule.pilot_period()*schedule.pilot_count:0;
+    return (intervals*payload+pilots+(intervals/schedule.marker_cadence)*schedule.marker_symbols(0))/p.symbol_rate;
 }
 Profile burst_protected_profile(Profile p) {
     p.burst_data_cycles=0;
@@ -945,6 +946,7 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         result.profile.code_rate=CodeRate::eight_ninths;
         result.profile.interleave_depth=16;
         result.profile.extended_line_blocks=true;
+        result.profile.marker_spacing_intervals=dense_cable_marker_spacing;
         result.profile.symbol_rate=canonical_frequency(result.profile.symbol_rate);
         result.profile.amplitude=.126;
         result.note="The 62 dB cable reference uses single-carrier QAM and rate-8/9 LDPC.";
@@ -2026,6 +2028,7 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         if(base.channel==Channel::wire&&base.extended_line_blocks) {
             geometry.interleave_depth=8;
             geometry.extended_line_blocks=false;
+            geometry.marker_spacing_intervals=profile(Channel::wire).marker_spacing_intervals;
         }
         // Two independently masked observations cover additional band loss
         // that exceeded the single-observation Bulk LDPC margin.
@@ -2043,9 +2046,15 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         // flat-cable candidates. Select with the same channel budget and
         // Tested ceilings, using delivered file rate to include repair.
         constexpr std::array choices{std::pair{4096U,CodeRate::eight_ninths},
-            std::pair{16384U,CodeRate::eight_ninths},std::pair{65536U,CodeRate::five_sixths}};
-        for(const auto [order,rate]:choices) {
-            if(order>base.constellation||code_rate_value(rate)>code_rate_value(base.code_rate))continue;
+            std::pair{4096U,CodeRate::nine_tenths},std::pair{16384U,CodeRate::eight_ninths},
+            std::pair{65536U,CodeRate::five_sixths},std::pair{65536U,CodeRate::six_sevenths},
+            std::pair{65536U,CodeRate::eight_ninths}};
+        for(const auto& [order,rate]:choices) {
+            // At a lower order, a higher code rate can still carry fewer
+            // information bits than Tested. Use the common source-rate and
+            // design-SNR checks, subject to the qualified rates per order.
+            if(order>base.constellation||(order==base.constellation&&
+               code_rate_value(rate)>code_rate_value(base.code_rate)))continue;
             auto dense=base;
             dense.constellation=order;
             dense.code_rate=rate;

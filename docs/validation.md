@@ -1571,7 +1571,7 @@ Fast probe all rebuilt from the same source.
 
 ## Fast Audio Cable full-band single-carrier transfers
 
-The current Audio cable presets use the established 18 kHz reference over
+The first full-band Audio cable presets used the established 18 kHz reference over
 300–18,300 Hz. At 40 and 50 dB, they reserve zero frequency loss while
 retaining 4 dB of ambient noise allowance and a 51 dB residual-error budget.
 The integrated design SNRs are 35.865 and 44.807 dB. Their corresponding
@@ -1672,6 +1672,146 @@ This validation uses native apps built from the changes based on
 until a later qualification replaces them. Raw captures were discarded
 after verifying delivery and replaying the timing diagnostic.
 [Native binary hashes](../local-evidence/fast-cable-capacity/native-binaries.sha256).
+
+### Dense Audio cable closer to the capacity bound
+
+The timing and coding comparison kept the 300–18,300 Hz band, 17,647.06 baud,
+2% rolloff and both Generous SNR allowances. Ideal Gaussian capacity over that
+band is 239.18 and 298.97 kbit/s at the declared 40 and 50 dB. With the 4 dB
+ambient reserve and 51 dB signal-to-residual-error allowance, the design ceilings
+are 214.46 and 267.92 kbit/s. The 40 dB adjusted ceiling is below the 222.22
+kbit/s required to send 25 decimal MB in 15 minutes.
+
+| Expected | Native single-carrier geometry | 5 MB estimate | 25 MB estimate | 50 MB estimate | Share of adjusted / raw ceiling at 50 MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 40 dB | 4096-QAM, LDPC 9/10 | 4 min 23 s | 18 min 56 s | 177.91 kbit/s | 83.0% / 74.4% |
+| 50 dB | 65,536-QAM, LDPC 6/7 | 3 min 33 s | 15 min 03 s | 223.93 kbit/s | 83.6% / 74.9% |
+
+These are native times for the stated **encoded** byte counts, including startup
+and the applicable repair suffix. They raise the 50 MB rates by 6.3% and 9.9%
+over the first full-band waveform. The 62 dB Tested and Baseline Generous
+references use the same new pilot schedule and retain rate 8/9. Baseline selects
+that rate through the same design calculation after applying its margins.
+[Native timing calculation](../local-evidence/fast-cable-near-limit/native-airtimes.tsv).
+
+The eight-symbol pilot verifies four intervals with the previous per-word
+residual threshold. The longest group is under 40 ms. At the admitted crystal
+phase diffusion of 0.5°/√s, its open-loop phase standard deviation is under
+0.10°, before interpolation from the pilot. The full markers are independently
+addressed every 64 intervals, less than 0.64 s apart at the evaluated rates.
+This leaves time for bounded reanchoring within the existing 1.5 s tracking
+reserve after an outage. A held timing word covers an incomplete group and
+does not by itself establish physical completion.
+[Pilot-assisted single-carrier phase estimation](https://doi.org/10.1155/2009/645615) ·
+[Joint carrier and sample-clock tracking](https://cris.tuni.fi/ws/portalfiles/portal/87872525/Estimating_and_Tracking_Wireless_Channels_Under_Carrier.pdf).
+
+Ideal max-log Gray-QAM supports 11.348 and 14.400 bits per complex symbol at
+the two design points. The chosen code rates carry 10.8 and 13.714 information
+bits per symbol before line, marker and source overhead. The 50 dB experiment
+omitted 1,800 evenly spaced parity positions in the B.9 accumulator. It
+recovered 16/16 independent decoder trials at the design point and at 0.5 dB
+and 1 dB below it. Omitting the same number of adjacent trailing parity
+positions failed 16/16 at the design point. Puncturing to approximately 7/8
+passed 16/16 there but failed 16/16 at 0.5 dB below. Assigning the strongest
+Gray bits to systematic positions also left 8/9 below usable margin at 50 dB.
+At 40 dB, 16,384-QAM with rate 7/9 recovered ideal symbols but acquired neither
+of two native crystal-extreme trials with the ideal hard-decision screen
+bypassed for that experiment. These checks bound the selected rates on the
+current receiver. A wider passband would require separate device
+qualification and a peer geometry beyond the present 44.1 kHz support.
+[Bit-metric bounds](../_appraisal/algorithms-fastModem/fast_cable_qam_bit_metric_bound.cpp) ·
+[Mapping of LDPC bits to modulation reliabilities](https://arxiv.org/abs/1404.2269) ·
+[Rate-compatible parity selection](https://doi.org/10.1109/TIT.2004.836667) ·
+[Cable frequency response measurements](cable-snr-live-study.md).
+
+The native bulk codec and grouped timing tests recovered authenticated data
+from an erased physical interval. A deliberately truncated terminal did not
+complete a transfer even when its separate held timing word recovered all
+of the last partial DATA group. Observed lock loss allowed the missing-terminal
+fallback to complete roughly 45 seconds after that truncation.
+
+A 1,024-sample deletion or 1,200-sample insertion after a full marker is a
+different test from broadband interference that leaves the PCM clock intact.
+At some positions the current dense receiver reanchored and verified the
+terminal but lost an LDPC row in a 512 KiB transfer, causing authentication to
+withhold the file. Shorter 32- or 48-interval marker periods did not recover the
+affected holdouts, and the old 40 dB rate-8/9 schedule with 16-interval markers
+also failed a matched deletion, with one failed LDPC frame. The current wide
+repair group can recover lost rows on eligible large transfers. A short
+transfer without that repair group can still require retransmitting.
+
+The current simulator completed every
+admitted Audio cable Expected selection, including the weak −20 dB fallback.
+The −30 dB preset remained below admission.
+[Expected simulation matrix](../local-evidence/fast-cable-near-limit/final-expected/expected-matrix.tsv).
+
+The 40 dB physical cable trial recovered 5,000,000 exact authenticated bytes
+with a verified terminal in 257.06 seconds, or 155.61 kbit/s. It used Left mono,
+100% application volume, injected 40 dB Expected test noise, and +99.003 ppm
+of modeled clock offset. All 720 LDPC frames passed. The corresponding design
+SNR simulation recovered 26,000,000 bytes in 1,180.85 seconds with −98.169 ppm
+and a three-second additive PCM disturbance near the end of the source.
+The outer code repaired one source row. Its peak modeled backlog was 4.16
+seconds, within the 17-second capture queue budget.
+[40 dB physical receipt](../local-evidence/fast-cable-near-limit/g40-5mb-live.json) ·
+[40 dB simulated interference receipt](../local-evidence/fast-cable-near-limit/g40-26mb-modeled.json).
+
+The initial 50 dB physical trial acquired and decoded 160 inner frames, then
+lost lock at a measured 3,072-sample (64 ms) PCM origin step. It withheld the
+output. The captured audio contains 61 unplanned quiet patches of 10–84 ms
+with RMS below 0.001, separate from the programmed three-second mute.
+Several fall at the 3.71-second coding-row cadence. Direct waveform generation
+performed row refills in the audio callback. An abbreviated native measurement
+found 55 ms to generate a 50 ms PCM block at a row transition. Dense Audio cable
+now uses the existing 400 ms producer buffer in the loopback and normal
+transmit paths.
+
+The dense receiver also reanchors its current addressed marker within half
+the marker period, capped at ±200 ms. It verifies the held tail independently
+and retains the measured clock slope and ciphertext ordinal. On the retained
+110-second capture prefix, it recovered the 64 ms step and a later 21.33 ms
+step. The original receiver stopped after 5,312 intervals, and the revised
+receiver delivered 10,940 on that prefix. The prefix did not contain the
+terminal. The full replay recovered the terminal and all 123,000 interval
+positions. It withheld the file after 289 unconverged LDPC frames exhausted
+the three-row repair budget. The 40 dB physical replay recovered the same
+authenticated bytes at the original receive-completion tick.
+[Initial physical receipt](../local-evidence/fast-cable-near-limit/g50-26mb-live.json) ·
+[Quiet interval times](../local-evidence/fast-cable-near-limit/g50-26mb-interior-quiet.tsv) ·
+[50 dB full replay](../local-evidence/fast-cable-near-limit/g50-26mb-replay.json) ·
+[40 dB full replay](../local-evidence/fast-cable-near-limit/g40-5mb-replay.json).
+
+The final buffered 50 dB physical trial delivered all 26,000,000 authenticated
+bytes and verified the terminal in 941.87 seconds of captured input, or
+220.84 kbit/s. It used Left mono, 100% application gain with the system
+playback mixer at 95%, injected 50 dB Expected test noise, and −98.169 ppm
+modeled clock error. Playback muted all 144,000 samples requested for the
+three-second disturbance. The same RMS check found three additional 20 ms
+quiet patches clustered within 100 ms around 168 seconds, compared with 61
+patches in the unbuffered attempt. The transfer used all three repair rows.
+There were 48 unconverged frames among 3,936. Capture peaked at 2.90 of the
+17-second queue budget, and no samples clipped. This qualifies that hardware
+run with no spare repair row under its combined disturbances.
+[Buffered physical receipt](../local-evidence/fast-cable-near-limit/g50-26mb-buffered-live.json) ·
+[Buffered quiet interval times](../local-evidence/fast-cable-near-limit/g50-26mb-buffered-interior-quiet.tsv) ·
+[Final native binary hashes](../local-evidence/fast-cable-near-limit/final-native-binaries.sha256).
+
+The final 62 dB Tested reference also delivered 1 MiB over the same physical
+cable with a verified terminal and all 176 LDPC frames decoded. The transfer
+took 62.65 seconds of captured input. It relied on the cable's measured noise
+floor and added no test noise. The raw captures were removed after replay
+and timing analysis. Their hashes and compact outcomes remain in the receipts.
+[62 dB Tested physical receipt](../local-evidence/fast-cable-near-limit/tested-1m-live.json).
+
+The focused native, GUI, transport and CLI checks passed. The three acoustic
+OFDM failures in the broader pass also reproduced on the unchanged baseline
+`46b2e394`, with acquisition and physical termination followed by bootstrap
+decode failure. Compact cable sensitivity passed after restoring the test's
+expected bandwidth loss to the current 1% declaration. Keep the compact
+receipts until subsequent cable qualification replaces them.
+[Focused checks](../local-evidence/fast-cable-near-limit/reanchor-focused-tests.log) ·
+[Session, GUI loopback and CLI](../local-evidence/fast-cable-near-limit/session-tests.log) ·
+[Unchanged acoustic baseline](../local-evidence/fast-cable-near-limit/baseline-ofdm/baseline-build-run-final.log).
 
 ## Fast Audio Cable 40 dB bulk throughput
 

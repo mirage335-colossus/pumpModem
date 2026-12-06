@@ -175,8 +175,9 @@ void dense_cable_pilot_absence() {
         *completion<cutoff+46ULL*p.sample_rate,"Dense cable did not preserve observed lock-loss timing");
 }
 
-void dense_cable_origin_step() {
-    const auto p=dense_cable_profile();
+void dense_cable_origin_step(bool insert=false) {
+    auto p=dense_cable_profile();
+    if(insert)p.marker_spacing_intervals=dense_cable_marker_spacing;
     const auto waveform=fixture_waveform();
     const auto cadence=p.marker_spacing_intervals;
     const auto count=3*cadence;
@@ -195,7 +196,10 @@ void dense_cable_origin_step() {
     const auto step=(preamble_symbols(p)+total_interval_symbols(p,cadence/2)+std::ceil(6.4/p.rolloff))*
         p.sample_rate/p.symbol_rate;
     const auto first=static_cast<std::size_t>(step);
-    constexpr std::size_t dropped=1024;
+    // The grouped case reproduces a 64 ms insertion measured in a cable
+    // capture. The legacy case retains the forward-clock deletion control.
+    const std::size_t dropped=insert?0:1024;
+    const std::size_t inserted=insert?3072:0;
     require(first+dropped<pcm.size(),"Dense cable origin step fell outside the waveform");
 
     std::vector<float> received;
@@ -205,15 +209,66 @@ void dense_cable_origin_step() {
     },{},{},{},ReceiverInputModel::unknown,waveform);
     rx.push(std::span(pcm).first(first));
     require(rx.progress().acquired&&!rx.progress().physical_complete,"Dense cable did not acquire before the origin step");
+    if(inserted)rx.push(std::vector<float>(inserted));
     rx.push(std::span(pcm).subspan(first+dropped));
     if(!rx.progress().physical_complete)rx.push(std::vector<float>(p.sample_rate/4));
     const auto completed=rx.physical_completion_input_tick();
-    require(completed&&*completed<=pcm.size()-dropped+p.sample_rate/4&&received.size()==source.size(),
+    require(completed&&*completed<=pcm.size()-dropped+inserted+p.sample_rate/4&&received.size()==source.size(),
         "Dense cable origin step did not recover its fixed ordinals and terminal");
     for(std::size_t j=cadence*physical_interval_bits;j<source.size();++j)
         require(received[j]!=0&&(received[j]>0)==bool(source[j]),
             "Dense cable did not recover the addressed DATA after the origin step");
     require(std::abs(rx.progress().clock_error_ppm)<10.,"Dense cable treated an input origin step as clock drift");
+}
+
+void grouped_cable_terminal() {
+    auto p=dense_cable_profile();
+    p.marker_spacing_intervals=dense_cable_marker_spacing;
+    p.generous_preamble=false;
+    const auto labels=(physical_interval_bits+11)/12;
+    require(interval_symbols(p,0)==labels+sync_symbols&&interval_symbols(p,1)==labels&&
+        interval_symbols(p,3)==labels+8&&interval_symbols(p,63)==labels+8&&
+        interval_symbols(p,64)==labels+sync_symbols,
+        "Dense cable pilot grouping changed the addressed frame boundaries");
+    require(total_interval_symbols(p,65)==65*labels+16*8+2*sync_symbols,
+        "Dense cable summed interval geometry does not match the schedule");
+
+    // Ending one interval short of a whole pilot group exercises the
+    // independently masked final timing word and the separate terminal.
+    constexpr std::size_t count=7;
+    std::mt19937 random(73285);
+    std::vector<std::uint8_t> source(count*physical_interval_bits);
+    for(auto& bit:source)bit=static_cast<std::uint8_t>(random()&1);
+    const auto waveform=fixture_waveform();
+    std::size_t next=0;
+    Transmitter tx(p,[&](std::span<std::uint8_t> output) {
+        if(next==source.size())return false;
+        std::copy_n(source.begin()+static_cast<std::ptrdiff_t>(next),output.size(),output.begin());
+        next+=output.size();
+        return true;
+    },{},waveform);
+    const auto predicted=transmission_samples(p,count);
+    std::vector<float> pcm(predicted+1);
+    require(tx.read(pcm)==predicted&&tx.finished(),"Dense cable airtime missed the final timing word");
+    const auto terminal=(preamble_symbols(p)+total_interval_symbols(p,count)+capacity_pilot_symbols+
+        pulse_tail_symbols(p)/2)*p.sample_rate/p.symbol_rate;
+    const auto cutoff=static_cast<std::size_t>(terminal+24*p.sample_rate/p.symbol_rate);
+    require(cutoff<predicted,"Dense cable missing-terminal cutoff fell outside the waveform");
+    for(const bool missing:{false,true}) {
+        std::vector<float> received;
+        Receiver rx(p,[&](std::span<const float> soft) {
+            received.insert(received.end(),soft.begin(),soft.end());
+        },{},{},{},ReceiverInputModel::unknown,waveform);
+        rx.push(std::span(pcm).first(missing?cutoff:predicted));
+        rx.push(std::vector<float>(p.sample_rate/4));
+        require(rx.progress().acquired&&received.size()==source.size(),
+            "Dense cable failed to deliver the last independently verified partial group");
+        for(std::size_t k=0;k<source.size();++k)
+            require(received[k]!=0&&(received[k]>0)==bool(source[k]),
+                "Dense cable recovered the wrong DATA before its terminal");
+        require(rx.progress().physical_complete!=missing,
+            "Dense cable used its final timing word as a substitute for the verified terminal");
+    }
 }
 
 void interrupted_marker(Profile p) {
@@ -362,6 +417,8 @@ int main() {try {
     noise_only(p);
     dense_cable_pilot_absence();
     dense_cable_origin_step();
+    dense_cable_origin_step(true);
+    grouped_cable_terminal();
     interrupted_marker(capacity_profile(Channel::fm));
     continuation_after_terminal(capacity_profile(Channel::fm));
     std::cout<<"Fast pilot presence tests passed\n";
