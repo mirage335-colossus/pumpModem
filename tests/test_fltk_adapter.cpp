@@ -526,8 +526,11 @@ void fast_mode_visibility() {
     find_fast_editor(*window);
     auto* file=field_widget.template operator()<NativeInput>("Source file");
     auto* tape_time=field_widget.template operator()<NativeInput>("Tape time (UTC)");
+    auto* mark_tape=find_button(*window,"Mark tape");
+    auto* fast_margin=field_widget.template operator()<NativeInput>("Search margin (x)");
+    auto* fast_shift=field_widget.template operator()<NativeInput>("Shift frequency (Hz)");
     require(selector&&security&&expected_snr&&profile&&symbol_rate&&text&&file&&choose&&transmit&&brightness&&regular,"Fast fixture lacks native controls");
-    require(tape_time,"Fast Console lacks an editable native tape-time field");
+    require(tape_time&&mark_tape&&fast_margin&&fast_shift,"Fast fixture lacks native tape or receiver controls");
     require(selector->value()==1&&app.application.field(ui::Field::fast_mode).selected=="robust"&&!find_button(*window,"Fast"),
         "Modem selector did not default to Robust Modem or retained the obsolete Fast toggle");
     app.application.toggle(ui::Field::fast_mode,true);
@@ -616,6 +619,9 @@ void fast_mode_visibility() {
             transmit->visible_r()&&brightness->visible_r()&&brightness->active_r()&&security->visible_r()&&
             app.application.field(ui::Field::fast_encryption).selected=="amateur_zeros"&&!regular->visible_r(),
             "Fast Modem selection did not show the default AMATEUR zeros interface");
+        require(app.application.field(ui::Field::fast_sim_spread).selected=="acoustic-worst"&&
+            app.application.field(ui::Field::fast_expected_snr).selected=="generous:10",
+            "Fast Console did not select the default Short acoustic spread and SNR");
         int minimum_width=0,minimum_height=0;
         window->get_size_range(&minimum_width,&minimum_height);
         require(minimum_width==ui::min_width&&minimum_height==ui::fast_min_height,
@@ -625,6 +631,9 @@ void fast_mode_visibility() {
         require(window->h()==ui::fast_min_height,
             "FLTK could not resize a large Fast window down to the supported compact height");
         require(tape_time->visible_r()&&tape_time->active_r(),"Fast compact Console hid its tape-time editor");
+        require(mark_tape->visible_r()&&!mark_tape->active_r()&&!mark_tape->value()&&
+            !fast_margin->visible_r()&&!fast_shift->visible_r(),
+            "Fast ordinary Console exposed an advanced setting");
         tape_time->value("2024-02-29 86399");tape_time->do_callback();refresh();
         require(app.application.field(ui::Field::fast_epoch).text=="2024-02-29 86399",
             "Native tape-time edits did not reach Fast Console settings");
@@ -695,7 +704,17 @@ void fast_mode_visibility() {
         app.application.select(ui::Field::fast_qr_brightness,"normal");refresh();verify_fast_page(ui::Page::console);
         capture_fast_layout(*window,"console-text");
         app.application.toggle(ui::Field::developer_mode,true);refresh();
+        require(mark_tape->active_r()&&fast_margin->visible_r()&&fast_shift->visible_r(),
+            "Fast Developer Console did not expose advanced settings");
+        mark_tape->value(1);mark_tape->do_callback();refresh();
+        require(app.application.field(ui::Field::fast_mark_tape).checked,"Native Mark tape did not turn on");
+        app.application.toggle(ui::Field::developer_mode,false);refresh();
+        require(!mark_tape->active_r()&&!mark_tape->value()&&!app.application.field(ui::Field::fast_mark_tape).checked,
+            "Leaving Developer mode retained native Mark tape");
+        app.application.toggle(ui::Field::developer_mode,true);refresh();
         capture_fast_layout(*window,"console-text-developer");
+        app.application.select(ui::Field::fast_sim_spread,"none");
+        app.application.select(ui::Field::fast_expected_snr,"22");
         verify_fast_page(ui::Page::fast_modem);
         capture_fast_layout(*window,"modem-details-developer");
         auto* line_coding=field_widget.template operator()<NativeChoice>("Line coding",true);
@@ -735,6 +754,8 @@ void fast_mode_visibility() {
                 [&](const Fl_Menu_Item& item){return item.label()&&option.label==item.label();});
             require(native_contains,"FLTK Modulation / QAM dropdown omitted an explicit FSK catalog choice");
         }
+        app.application.select(ui::Field::fast_sim_spread,"acoustic-worst");
+        app.application.select(ui::Field::fast_expected_snr,"generous:10");
         const auto mode_declaration=std::find_if(ui::console_screen().begin(),ui::console_screen().end(),[](const auto& c){
             return c.scope==ui::ScreenScope::fast&&c.field==ui::Field::fast_simulation;
         });
@@ -773,21 +794,30 @@ void fast_mode_visibility() {
         app.application.toggle(ui::Field::developer_mode,false);refresh();verify_fast_page(ui::Page::console);
         app.application.toggle(ui::Field::developer_mode,true);app.application.select_page(ui::Page::fast_modem);refresh();
         require(symbol_rate->visible_r()&&!text->visible_r(),"Fast modem page did not separate details from message controls");
-        struct SnrDefault { const char* channel; const char* id; const char* bandwidth; bool acoustic; };
-        for(const auto& [channel, id, bandwidth, acoustic]:{
-                SnrDefault{"fm","62","2.4",false},
-                SnrDefault{"ssb","62","2.4",false},
-                SnrDefault{"wire","62","18.0",false},
-                SnrDefault{"acoustic","25","17.5",true},
-                SnrDefault{"acoustic-short","22","17.5",true}}) {
+        struct SnrDefault { const char* channel; const char* tested; const char* selected; const char* bandwidth; bool acoustic; };
+        for(const auto& [channel, tested, selected, bandwidth, acoustic]:{
+                SnrDefault{"fm","62","generous:30","2.4",false},
+                SnrDefault{"ssb","62","generous:30","2.4",false},
+                SnrDefault{"wire","62","generous:40","18.0",false},
+                SnrDefault{"acoustic","25","generous:10","17.5",true},
+                SnrDefault{"acoustic-short","22","generous:10","17.5",true}}) {
             app.application.select(ui::Field::fast_profile,channel);refresh();
-            const bool fm=std::string_view(channel)=="fm";
+            const auto channel_id=std::string_view(channel);
+            const bool fm=channel_id=="fm";
+            const bool ssb=channel_id=="ssb";
+            const bool wire=channel_id=="wire";
+            require(app.application.field(ui::Field::fast_sim_spread).selected==
+                    (acoustic?"acoustic-worst":wire?"none":"hf-best"),
+                "FLTK did not select the channel's default spread");
             verify_ofdm();
             for(const auto item:{std::pair{profile,ui::Field::fast_profile},std::pair{expected_snr,ui::Field::fast_expected_snr},std::pair{symbol_rate,ui::Field::fast_symbol_rate}}) {
                 auto* widget=item.first;
-                require(widget->visible_r()&&widget->active_r(),"Fast profile/SNR/rate native dropdown is hidden or disabled");
+                const auto& state=app.application.field(item.second);
+                require(widget->visible_r()&&bool(widget->active_r())==state.enabled&&
+                    state.enabled==(item.second!=ui::Field::fast_symbol_rate),
+                    "FLTK did not reflect the editability of the Generous channel profile, SNR and rate");
                 fl_font(widget->textfont(),widget->textsize());
-                for(const auto& option:app.application.field(item.second).options) {
+                for(const auto& option:state.options) {
                     int width=0,height=0;fl_measure(option.label.c_str(),width,height,0);
                     if(width>widget->w()-28||height>widget->h())
                         throw std::runtime_error("Fast profile/SNR/rate choice clips at the native minimum window size: "+
@@ -795,14 +825,12 @@ void fast_mode_visibility() {
                             ", available "+std::to_string(widget->w()-28)+" x "+std::to_string(widget->h()));
                 }
             }
-            const auto verify_snr=[&] {
+            const auto verify_snr=[&](std::string_view selection) {
                 const auto& state=app.application.field(ui::Field::fast_expected_snr);
                 const std::string suffix=std::string("dB SNR ")+bandwidth+"kHz bw";
-                const bool wire=std::string_view(channel)=="wire";
-                const bool ssb=std::string_view(channel)=="ssb";
-                std::vector<std::string> ids{"manual",id,"generous-baseline"};
-                std::vector<std::string> labels{"Manual",std::string("Auto: Tested ")+id+suffix,
-                    std::string("Auto: Baseline Generous ")+id+suffix};
+                std::vector<std::string> ids{"manual",tested,"generous-baseline"};
+                std::vector<std::string> labels{"Manual",std::string("Auto: Tested ")+tested+suffix,
+                    std::string("Auto: Baseline Generous ")+tested+suffix};
                 const auto generous=[&](std::string_view snr,std::string_view loss) {
                     ids.push_back("generous:"+std::string(snr));
                     labels.push_back("Auto: Generous "+std::string(loss)+std::string(snr)+suffix);
@@ -826,8 +854,9 @@ void fast_mode_visibility() {
                 }
                 require(state.options[0].enabled&&state.options[1].enabled,
                     "FLTK Expected disabled Manual or Tested");
-                require(state.selected==id&&expected_snr->value()==1,
-                    "FLTK Expected did not select the channel's Tested default");
+                const auto index=std::ranges::find(ids,selection)-ids.begin();
+                require(state.selected==selection&&index<std::ssize(ids)&&state.options[index].enabled&&expected_snr->value()==index,
+                    "FLTK Expected did not select the admitted SNR choice");
             };
             const auto verify_details=[&] {
                 const auto& diagnostics=app.application.field(ui::Field::fast_diagnostics).text;
@@ -854,35 +883,38 @@ void fast_mode_visibility() {
                 app.application.select(ui::Field::fast_simulation,"live");
                 app.application.select(ui::Field::fast_source,"text");refresh();
             };
-            verify_snr();
+            verify_snr(selected);
             if(fm) {
                 app.application.select_page(ui::Page::console);refresh();
                 auto* spread=field_widget.template operator()<NativeChoice>("Doppler / delay",true);
-                require(spread&&spread->visible_r()&&spread->active_r()&&spread->size()==3&&spread->value()==0&&
+                require(spread&&spread->visible_r()&&spread->active_r()&&spread->size()==3&&spread->value()==1&&
                     spread->text(0)&&std::string_view(spread->text(0))=="None 0Hz 0ms"&&
                     spread->text(1)&&std::string_view(spread->text(1))=="HF best 0.1Hz 0.5ms"&&
                     spread->menu()[1].active(),"FLTK FM did not show exactly None and HF Best");
-                spread->picked(spread->menu()+1);refresh();
-                require(app.application.field(ui::Field::fast_sim_spread).selected=="hf-best"&&spread->value()==1,
-                    "FLTK did not synchronize the changed FM spread");
                 spread->picked(spread->menu());refresh();
+                require(app.application.field(ui::Field::fast_sim_spread).selected=="none"&&spread->value()==0,
+                    "FLTK did not synchronize the changed FM spread");
+                spread->picked(spread->menu()+1);refresh();
                 app.application.select_page(ui::Page::fast_modem);refresh();
             }
             verify_details();
-            if(std::string_view(channel)=="acoustic-short") {
+            if(channel_id=="acoustic-short") {
+                expected_snr->picked(expected_snr->menu()+1);refresh();
                 app.application.select(ui::Field::fast_symbol_rate,"ofdm:8192");refresh();
                 require(app.application.field(ui::Field::fast_symbol_rate).selected=="ofdm:8192",
                     "FLTK Short acoustic fixture did not select manual timing");
-                verify_snr();verify_details();verify_ofdm();
+                verify_snr(tested);verify_details();verify_ofdm();
                 expected_snr->picked(expected_snr->menu()+1);refresh();
                 require(app.application.field(ui::Field::fast_symbol_rate).selected=="auto",
                     "Picking the FLTK Tested choice did not restore Auto timing");
-                verify_snr();
+                verify_snr(tested);
             }
         }
         app.application.select(ui::Field::fast_profile,"wire");
         app.application.toggle(ui::Field::developer_mode,false);refresh();
         require(app.application.page()==ui::Page::console&&!symbol_rate->visible_r()&&text->visible_r(),"Hiding developer mode did not restore Fast Console");
+        require(!find_label(*window,"Doppler / delay",true)&&!fast_shift->visible_r()&&!fast_margin->visible_r(),
+            "Ordinary cable Console showed advanced receiver declarations");
         app.application.toggle(ui::Field::fast_mode,false);
         require(app.application.field(ui::Field::fast_mode).selected=="fast","Obsolete toggle changed the selected Fast Modem");
         std::vector<NativeBitmap*> plots;
@@ -943,6 +975,8 @@ void fast_mode_visibility() {
             "Native simulation selector moved the receiver declaration off Console");
         find_button(*window,"Console")->do_callback();refresh();
         require(shift->visible_r()&&shift->active_r(),"Console receiver declaration is not editable in Simulation");
+        require(!find_label(*window,"Doppler / delay",true),"Developer cable Console showed a Doppler control");
+        app.application.select(ui::Field::fast_expected_snr,"62");refresh();
         auto* shift_oscillator=field_widget.template operator()<NativeChoice>("Shift oscillator");
         const auto& oscillator_options=app.application.field(ui::Field::fast_sim_shift_oscillator).options;
         const auto gpsdo=std::find_if(oscillator_options.begin(),oscillator_options.end(),[](const auto& option){return option.id=="gpsdo-ocxo";});
@@ -2369,6 +2403,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
             "Unknown physical Fast loopback scenario");
     require(gain=="10"||gain=="30"||gain=="50"||gain=="75"||gain=="100",
             "Physical Fast loopback gain must be 10, 30, 50, 75, or 100 percent");
+    application.toggle(F::developer_mode,true);
     application.select(F::fast_simulation,"loopback");
     application.select(F::fast_profile,std::string(expected_profile));
     application.select(F::fast_volume,std::string(scenario_gain));
@@ -2377,13 +2412,12 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     application.edit(F::fast_sim_shift_hz,"0");
     application.select(F::fast_sim_spread,std::string(expected_spread));
     application.select(F::fast_sim_selective,"off");
+    application.select(F::fast_expected_snr,tested_id);
     if(wire_expected) {
-        application.toggle(F::developer_mode,true);
         application.select(F::fast_expected_snr,std::string(requested_expected));
         report<<"wire_auto_profile="<<application.field(F::fast_detail).text<<'\n';
     }
     if(auto_acoustic_scenario) {
-        application.toggle(F::developer_mode,true);
         application.select(F::fast_source,"text");
         application.select(F::fast_encryption,"amateur_zeros");
         application.select(F::fast_mono,"left");
@@ -2694,12 +2728,14 @@ void fast_live_acoustic_peer() {
     require(window,"Ordinary Live Fast check has no native window");
     auto& application=app.application;application.enable_service_completions(true);
     application.select(F::fast_mode,"fast");
+    application.toggle(F::developer_mode,true);
     application.select(F::fast_profile,"acoustic-short");
     application.select(F::fast_simulation,"live");
     application.select(F::fast_sim_baseband_oscillator,"crystal");
     application.select(F::fast_sim_shift_oscillator,"ic-7100");
     application.edit(F::fast_sim_shift_hz,"0");
     application.select(F::fast_sim_spread,"none");
+    application.select(F::fast_expected_snr,"22");
     application.select(F::fast_sim_selective,"off");
     application.select(F::fast_sim_margin,"1");
     application.select(F::fast_volume,"100");

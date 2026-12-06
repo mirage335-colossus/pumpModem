@@ -508,7 +508,8 @@ struct Receiver::Impl {
              tracker(p,settings,*g.moving,pulse,equalizer),next_tile(g.moving->preamble_tiles()),
              next_clock_tile(next_tile),next_terminal_trial(next_tile+g.blocks) {}
     };
-    Profile p;Geometry g;IntervalSink sink;SymbolObserver observer,input_observer;DiagnosticObserver diagnostic;ModemProgress state;
+    Profile p;Geometry g;IntervalSink sink;SymbolObserver observer,input_observer,preamble_observer;
+    DiagnosticObserver diagnostic;ModemProgress state;
     WaveformSettings settings;
     const bool track_channel;
     CompletionWatch completion;
@@ -547,9 +548,10 @@ struct Receiver::Impl {
     std::unique_ptr<MovingReceive> moving;
     std::stop_token stop_token;
     Impl(Profile config,IntervalSink target,SymbolObserver cb,SymbolObserver input,
-         DiagnosticObserver diag,WaveformSettings waveform,bool tracking,std::stop_token stop)
+         DiagnosticObserver diag,WaveformSettings waveform,bool tracking,std::stop_token stop,SymbolObserver preamble)
         :p(checked(config)),g(p),sink(std::move(target)),observer(std::move(cb)),
-         input_observer(std::move(input)),diagnostic(std::move(diag)),settings(std::move(waveform)),
+         input_observer(std::move(input)),preamble_observer(std::move(preamble)),
+         diagnostic(std::move(diag)),settings(std::move(waveform)),
          track_channel(tracking||p.ofdm_long_delay),completion(p.sample_rate),
          fft_plan(g.moving?1:std::max(4*g.n,std::bit_ceil(g.n+2*g.radius))),equalizer_size(std::bit_ceil(g.n+2*g.radius)),
          cycle_soft(g.cycle_bits),channel(g.moving?0:g.n),variance(g.moving?0:g.n,1),stop_token(stop) {
@@ -1679,13 +1681,14 @@ struct Receiver::Impl {
         quiet_band_energy=std::max(1e-20,std::min(residual,raw_noise*g.n*g.active.size()));
     }
     void observe_opening_symbols(std::span<const C> observed,const BlockFit& fit) const {
-        if(!observer)return;
+        const auto& opening_observer=preamble_observer?preamble_observer:observer;
+        if(!opening_observer)return;
         // A bounded scatter from the measured opening, before confirmation.
         const auto count=std::min<std::size_t>(128,g.data.size());
         for(std::size_t i=0;i<count;++i) {
             const auto k=g.data[i*g.data.size()/count];
             const auto h=block_response(fit,k);
-            if(std::norm(h)>1e-30)observe(observer,observed[k]/h);
+            if(std::norm(h)>1e-30)observe(opening_observer,observed[k]/h);
         }
     }
     double long_delay_opening_center() const {
@@ -2479,7 +2482,8 @@ struct Receiver::Impl {
     void process_moving() {
         auto& rx=*moving;
         if(!rx.lock) {
-            rx.lock=rx.tracker.advance(moving_capture(),[&](C value){observe(observer,value);});
+            const auto& opening_observer=preamble_observer?preamble_observer:observer;
+            rx.lock=rx.tracker.advance(moving_capture(),[&](C value){observe(opening_observer,value);});
             if(!rx.lock) {discard_audio(rx.tracker.oldest_input_needed());return;}
             state.acquired=true;
             completion.arm(observed_tick(rx.lock->clock.sample(rx.next_tile)));
@@ -2554,8 +2558,10 @@ std::size_t Transmitter::workspace_bytes()const {
         (impl_->short_transform?impl_->short_transform->working_bytes():0);
 }
 Receiver::Receiver(Profile p,IntervalSink s,SymbolObserver o,SymbolObserver i,
-                   DiagnosticObserver d,WaveformSettings settings,bool track_channel,std::stop_token stop)
-    :impl_(std::make_unique<Impl>(p,std::move(s),std::move(o),std::move(i),std::move(d),std::move(settings),track_channel,stop)){}
+                   DiagnosticObserver d,WaveformSettings settings,bool track_channel,std::stop_token stop,
+                   SymbolObserver preamble)
+    :impl_(std::make_unique<Impl>(p,std::move(s),std::move(o),std::move(i),std::move(d),std::move(settings),
+        track_channel,stop,std::move(preamble))){}
 Receiver::~Receiver()=default;
 void Receiver::push(std::span<const float> values){(void)consume(values);}
 std::size_t Receiver::consume(std::span<const float> values){return impl_->consume(values);}

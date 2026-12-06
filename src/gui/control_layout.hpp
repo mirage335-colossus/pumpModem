@@ -78,9 +78,9 @@ inline Rect overlay_control_rect(const OverlayPlacement& p,int width,int height)
 inline ControlLayout control_layout(const Control& c,const FieldState& state,int width,int height,
                                     std::span<const Control> controls=console_screen(),
                                     bool transmit_scope_visible=true,bool force_transmit_visible=false,
-                                    Rect page_viewport={}) {
+                                    Rect page_viewport={},FastAssumptionsVisibility assumptions_visible={}) {
     if(c.surface)return control_content_layout(c,state,overlay_control_rect(c.placement,width,height));
-    const DesktopLayout desktop(width,height,transmit_scope_visible,force_transmit_visible);
+    const DesktopLayout desktop(width,height,transmit_scope_visible,force_transmit_visible,assumptions_visible);
     ControlLayout out;
     out.popup_upward=c.open_upward;
     out.frame=desktop[c.slot];

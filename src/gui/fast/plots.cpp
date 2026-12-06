@@ -15,21 +15,27 @@ std::string number(double value,int precision=1) {
     std::ostringstream out;out<<std::fixed<<std::setprecision(precision)<<value;return out.str();
 }
 double finite_sample(float value) {return std::isfinite(value)?std::clamp(static_cast<double>(value),-1.,1.):0.;}
-bool preamble_tones(const fast::Diagnostics& d) {
-    return d.fsk_preamble_scores&&!d.acquired&&!d.constellation_count&&d.input_count;
-}
-bool input_view(const fast::Diagnostics& d) {
-    return (!d.transmitting&&!d.fsk&&!d.constellation_count)||preamble_tones(d);
-}
-bool older_points(const fast::Diagnostics& d) {
-    const bool input=input_view(d);
-    if(!(input?d.input_count:d.constellation_count))return false;
-    const auto last=input?d.input_sample:d.constellation_sample;
-    return d.samples>last&&d.samples-last>std::uint64_t{2}*d.sample_rate;
+enum class SymbolView {input,preamble,payload};
+SymbolView symbol_view(const fast::Diagnostics& d) {
+    if(!d.transmitting&&d.preamble_count&&(!d.constellation_count||d.preamble_sample>d.constellation_sample))
+        return SymbolView::preamble;
+    if(!d.transmitting&&!d.fsk&&!d.constellation_count)return SymbolView::input;
+    return SymbolView::payload;
 }
 std::span<const std::complex<float>> display_points(const fast::Diagnostics& d) {
-    if(input_view(d))return std::span(d.input_points).first(std::min(d.input_count,d.input_points.size()));
-    return std::span(d.constellation_points).first(std::min(d.constellation_count,d.constellation_points.size()));
+    switch(symbol_view(d)) {
+    case SymbolView::input:return std::span(d.input_points).first(std::min(d.input_count,d.input_points.size()));
+    case SymbolView::preamble:return std::span(d.preamble_points).first(std::min(d.preamble_count,d.preamble_points.size()));
+    case SymbolView::payload:return std::span(d.constellation_points).first(std::min(d.constellation_count,d.constellation_points.size()));
+    }
+    return {};
+}
+bool older_points(const fast::Diagnostics& d) {
+    if(display_points(d).empty())return false;
+    const auto view=symbol_view(d);
+    const auto last=view==SymbolView::input?d.input_sample:
+        view==SymbolView::preamble?d.preamble_sample:d.constellation_sample;
+    return d.samples>last&&d.samples-last>std::uint64_t{2}*d.sample_rate;
 }
 std::string input_scale(double value) {
     std::ostringstream out;out<<std::setprecision(2)<<value;return out.str();
@@ -87,7 +93,7 @@ bool FastPlots::update(std::shared_ptr<const fast::Diagnostics> diagnostics,bool
             if(next->history.size()==history_capacity)next->history.erase(next->history.begin());
             next->history.push_back(next->diagnostics->spectrum_db);
         }
-        const bool input=input_view(*next->diagnostics)&&!next->diagnostics->fsk;
+        const bool input=symbol_view(*next->diagnostics)==SymbolView::input;
         next->extent=input?1e-6:1.5;
         for(const auto point:display_points(*next->diagnostics)) {
             const auto maximum=std::max(std::abs(static_cast<double>(point.real())),std::abs(static_cast<double>(point.imag())));
@@ -105,11 +111,15 @@ std::string FastPlots::title(B id,bool loopback_test) const {
     const std::string test=loopback_test?"LOOPBACK TEST · ":"";
     if(id==B::fast_waveform)return test+prefix+direction+"waveform";
     if(id==B::fast_waterfall)return test+prefix+direction+"waterfall";
-    if(id==B::fast_constellation)return test+prefix+direction+
-        (d&&preamble_tones(*d)?"FSK preamble tone evidence":d&&input_view(*d)?"input I/Q":
-         d&&d->fsk?(d->transmitting?"FSK tone symbols":"FSK tone decisions"):
-         d&&d->acoustic_ofdm&&!d->transmitting&&!d->acquired&&d->constellation_count?"preamble candidate constellation":
-         d&&!d->transmitting?"equalized constellation":"constellation");
+    if(id==B::fast_constellation) {
+        if(!d)return test+"constellation";
+        const auto view=symbol_view(*d);
+        const auto label=d->fsk?(view==SymbolView::preamble?"FSK preamble tone contrast":
+            d->transmitting?"FSK mapped tone share":"FSK tone decision share"):
+            view==SymbolView::input?"input I/Q":
+            view==SymbolView::preamble?"preamble I/Q":d->transmitting?"constellation":"equalized constellation";
+        return test+prefix+direction+label;
+    }
     return {};
 }
 std::string FastPlots::caption(B id,unsigned width) const {
@@ -127,28 +137,32 @@ std::string FastPlots::caption(B id,unsigned width) const {
         return "0–"+number(d->sample_rate/2000.,0)+(width<340?"kHz · −120…0dBFS · ↑new":" kHz · −120…0 dBFS · newest at top");
     }
     if(id==B::fast_constellation) {
-        if(preamble_tones(*d))
-            return std::to_string(std::min(d->input_count,d->input_points.size()))+
-                " tone scores · normalized contrast · no lock yet";
-        if(d->acoustic_ofdm&&!d->transmitting&&!d->acquired&&d->constellation_count)
-            return std::to_string(std::min(d->constellation_count,d->constellation_points.size()))+
-                " preamble candidate points · I/Q ±"+number(frame_->extent)+" · no lock yet";
-        if(input_view(*d)&&d->input_count)return std::string(d->acoustic_ofdm?"Unsynchronized · sampled · auto ±":"Unsynchronized · auto ±")+input_scale(frame_->extent);
+        const auto view=symbol_view(*d);
+        const auto count=display_points(*d).size();
+        const bool retained=!frame_->active||frame_->stale||older_points(*d);
+        const auto acquisition=d->acquired?(retained?"Past acquisition":"Opening acquired"):
+            (retained?"Opening unverified":"Acquiring");
         if(d->fsk) {
-            if(!d->constellation_count) {
-                if(d->transmitting)return "Waiting for mapped FSK tone symbols";
-                return d->acquired?"Waiting for FSK DATA tone decisions":"Awaiting FSK synchronization";
-            }
-            return std::to_string(std::min(d->constellation_count,d->constellation_points.size()))+
-                (d->transmitting?" mapped tone symbols · normalized tone index":" tone decisions · normalized tone index")+
-                (!d->transmitting&&!d->acquired?" · reacquiring":"");
+            const auto order=width<360?"Low → high":d->fsk_groups>1?"Low → high per group":"Tones low → high";
+            if(view==SymbolView::preamble)
+                return std::string(acquisition)+" · "+order+" · Contrast 0–1";
+            if(!count)return d->transmitting?"Waiting for mapped FSK tones":d->acquired?
+                std::string(acquisition)+" · awaiting DATA tones":"Awaiting FSK synchronization";
+            const auto status=d->transmitting?"":retained?"":d->acquired?"Acquired · ":"Reacquiring · ";
+            return status+std::string(order)+" · "+std::to_string(count)+(d->transmitting?" symbol":" decision")+
+                (count==1?"":"s");
         }
-        if(!d->constellation_count)return d->transmitting?
-            "Waiting for mapped payload symbols":
-            d->acoustic_ofdm?"Awaiting OFDM synchronization":"Awaiting APSK synchronization";
-        return std::to_string(std::min(d->constellation_count,d->constellation_points.size()))+
-            (d->acoustic_ofdm?" sampled points · I/Q ±":" points · I/Q ±")+number(frame_->extent)+
-            (!d->transmitting&&!d->acquired?" · reacquiring":"");
+        if(view==SymbolView::input&&count) {
+            const auto status=d->acquired?acquisition:"Unsynchronized";
+            return std::string(status)+(d->acoustic_ofdm?" · sampled · auto ±":" · auto ±")+input_scale(frame_->extent);
+        }
+        if(view==SymbolView::preamble)
+            return std::string(acquisition)+" · "+std::to_string(count)+(count==1?" preamble point":" preamble points")+
+                " · I/Q ±"+number(frame_->extent);
+        if(!count)return d->transmitting?"Waiting for mapped payload symbols":
+            d->acquired?std::string(acquisition)+" · awaiting DATA":"Awaiting QAM synchronization";
+        return std::to_string(count)+(d->acoustic_ofdm?" sampled points · I/Q ±":" points · I/Q ±")+
+            number(frame_->extent)+(!d->transmitting&&!retained?(d->acquired?" · acquired":" · reacquiring"):"");
     }
     return {};
 }
@@ -160,8 +174,13 @@ BitmapSource FastPlots::source(B id) const {
         const bool color=preference&&request.supports_rgb24&&!request.monochrome;
         const auto trace=theme::data_rgb(color),grid=theme::grayscale(theme::grid),background=theme::grayscale(theme::background);
         const auto& d=frame->diagnostics;
-        std::vector<std::pair<int,int>> waveform(request.width,{-1,-1});
-        std::vector<std::vector<int>> points(request.height);
+        const bool fsk=d&&d->fsk&&id==B::fast_constellation;
+        const bool fsk_preamble=fsk&&symbol_view(*d)==SymbolView::preamble;
+        const unsigned tones=fsk?std::clamp(d->constellation,2U,4U):0;
+        std::vector<std::pair<int,int>> waveform(id==B::fast_waveform?request.width:0,{-1,-1});
+        std::vector<std::vector<int>> points(id==B::fast_constellation&&(!fsk||fsk_preamble)?request.height:0);
+        std::array<unsigned,4> decisions{};
+        unsigned decision_count=0;
         const double mid_x=(request.width-1)*.5,mid_y=(request.height-1)*.5;
         const auto waveform_y=[&](double sample) {return static_cast<int>(std::lround(mid_y*(1.-sample)));};
         if(d&&id==B::fast_waveform) {
@@ -183,14 +202,32 @@ BitmapSource FastPlots::source(B id) const {
         }
         const double aspect=std::isfinite(request.sample_aspect_ratio)&&request.sample_aspect_ratio>0?request.sample_aspect_ratio:1.;
         const double radius=std::max(0.,std::min(mid_x*aspect,mid_y)-3);
+        const double tone_width=tones?static_cast<double>(request.width)/tones:0.;
+        const auto tone_x=[&](unsigned tone) {return (tone+.5)*tone_width-.5;};
+        const auto tone_y=[&](double share) {return static_cast<int>(std::lround((request.height-1)*(1.-share)));};
         if(d&&id==B::fast_constellation)for(const auto point:display_points(*d)) {
             if(!std::isfinite(point.real())||!std::isfinite(point.imag()))continue;
-            const auto x=static_cast<int>(std::lround(mid_x+point.real()/frame->extent*radius/aspect));
-            const auto y=static_cast<int>(std::lround(mid_y-point.imag()/frame->extent*radius));
+            int x,y;
+            if(fsk) {
+                // FSK reports tone order, with a separate contrast during the opening.
+                const auto tone=static_cast<unsigned>(std::lround((finite_sample(point.real())+1.)*(tones-1)/2.));
+                if(!fsk_preamble) {
+                    ++decisions[tone];++decision_count;
+                    continue;
+                }
+                x=static_cast<int>(std::lround(tone_x(tone)));
+                y=tone_y(std::clamp(static_cast<double>(point.imag()),0.,1.));
+            } else {
+                x=static_cast<int>(std::lround(mid_x+point.real()/frame->extent*radius/aspect));
+                y=static_cast<int>(std::lround(mid_y-point.imag()/frame->extent*radius));
+            }
             for(int dy=-1;dy<=1;++dy)if(y+dy>=0&&y+dy<static_cast<int>(request.height))
                 for(int dx=-1;dx<=1;++dx)if(x+dx>=0&&x+dx<static_cast<int>(request.width))points[static_cast<std::size_t>(y+dy)].push_back(x+dx);
         }
         for(auto& row:points)std::sort(row.begin(),row.end());
+        std::array<int,4> tone_top{};
+        if(decision_count)for(unsigned tone=0;tone<tones;++tone)
+            tone_top[tone]=tone_y(static_cast<double>(decisions[tone])/decision_count);
         paint_rows(request,sink,color,[&](unsigned x,unsigned y) {
             if(id==B::fast_waterfall) {
                 const auto age=static_cast<std::size_t>(y)*history_capacity/request.height;
@@ -203,6 +240,14 @@ BitmapSource FastPlots::source(B id) const {
                 return color?theme::waterfall_palette[level]:theme::grayscale(level);
             }
             if(id==B::fast_waveform&&waveform[x].first>=0&&static_cast<int>(y)>=waveform[x].first&&static_cast<int>(y)<=waveform[x].second)return trace;
+            if(fsk) {
+                const auto tone=(2*x+1)*tones/(2*request.width);
+                if(fsk_preamble&&std::binary_search(points[y].begin(),points[y].end(),static_cast<int>(x)))return trace;
+                if(!fsk_preamble&&decisions[tone]&&std::abs(x-tone_x(tone))<=std::max(.5,tone_width/4.)&&
+                   static_cast<int>(y)>=tone_top[tone])return trace;
+                return y==0||y==request.height-1||std::abs(y-mid_y)<.6||
+                    (fsk_preamble&&std::abs(x-tone_x(tone))<.6)?grid:background;
+            }
             if(id==B::fast_constellation&&std::binary_search(points[y].begin(),points[y].end(),static_cast<int>(x)))return trace;
             const bool center=std::abs(static_cast<double>(y)-mid_y)<.6||
                 (id==B::fast_constellation&&std::abs(static_cast<double>(x)-mid_x)<.6);

@@ -65,6 +65,10 @@ struct Rect {
     bool operator==(const Rect&) const = default;
 };
 
+struct FastAssumptionsVisibility {
+    bool spread=true,selective=true,margin=true,shift=true;
+};
+
 // One shared desktop arrangement, in logical client coordinates. Adapters
 // retain native widget behavior and font drawing. Header/identity and modem
 // controls/status surround the tab viewport, so they persist across pages.
@@ -75,7 +79,8 @@ struct DesktopLayout {
     static constexpr int default_width = ui::default_width, default_height = ui::default_height;
     static constexpr int min_width = ui::min_width, min_height = ui::min_height;
     explicit DesktopLayout(int width = default_width, int height = default_height,
-                           bool transmit_scope_visible = true, bool force_transmit_visible = false) {
+                           bool transmit_scope_visible = true, bool force_transmit_visible = false,
+                           FastAssumptionsVisibility assumptions_visible = {}) {
         auto& out = *this;
         constexpr int tabs_y = 227, page_y = 259;
         const int page_bottom = height - 158;
@@ -144,12 +149,18 @@ struct DesktopLayout {
         // simulation or a duplex loopback test injects their selected effects.
         constexpr std::array fast_assumptions{Slot::fast_baseband_oscillator,Slot::fast_shift_oscillator,
             Slot::fast_spread,Slot::fast_selective,Slot::fast_margin,Slot::fast_shift_hz};
+        const std::array visible_assumptions{true,true,assumptions_visible.spread,assumptions_visible.selective,
+            assumptions_visible.margin,assumptions_visible.shift};
+        const auto visible_count=static_cast<int>(std::count(visible_assumptions.begin(),visible_assumptions.end(),true));
         constexpr int fast_assumption_gap=8;
-        const int fast_assumption_width=(fast_width-5*fast_assumption_gap)/6;
+        const int fast_assumption_width=(fast_width-(visible_count-1)*fast_assumption_gap)/visible_count;
+        int assumption_position=0;
         for(std::size_t i=0;i<fast_assumptions.size();++i) {
-            const int x=margin+static_cast<int>(i)*(fast_assumption_width+fast_assumption_gap);
-            out[fast_assumptions[i]]={x,height-130,
-                i+1==fast_assumptions.size()?width-margin-x:fast_assumption_width,field_height};
+            if(!visible_assumptions[i])continue;
+            const int x=margin+assumption_position*(fast_assumption_width+fast_assumption_gap);
+            ++assumption_position;
+            const int column_width=assumption_position==visible_count?width-margin-x:fast_assumption_width;
+            out[fast_assumptions[i]]={x,height-130,column_width,field_height};
         }
         out[Slot::fast_device]={margin,height-80,fast_wide_column,field_height};
         out[Slot::fast_profile]={margin+fast_wide_column+fast_gap,height-80,fast_wide_column,field_height};

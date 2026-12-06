@@ -551,11 +551,11 @@ void transfer(const Options& option, Reception test, Security security = Securit
     std::size_t preamble_points = 0;
     Receiver receiver(profile, [&](std::span<const float> soft, bool feedback) {
         return decoder.push_interval(soft, feedback);
-    }, [&](std::complex<float>) {
+    }, {}, {}, {}, declaration, {}, ReceiverInputModel::unknown, receiving, [&](std::complex<float>) {
         ++preamble_points;
         if(receiver_for_diagnostics&&!receiver_for_diagnostics->progress().acquired)
             saw_preamble_before_lock = true;
-    }, {}, {}, declaration, {}, ReceiverInputModel::unknown, receiving);
+    });
     receiver_for_diagnostics = &receiver;
     const auto capture_start = static_cast<double>(epoch) + .25 - static_cast<double>(lead_samples) / rate +
         (test == Reception::wrong_epoch ? 10. : 0.);

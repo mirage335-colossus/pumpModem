@@ -116,7 +116,8 @@ Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry
         },[&telemetry](std::complex<float> symbol) noexcept {telemetry.record_symbol(symbol);},
         [&telemetry](std::complex<float> input) noexcept {telemetry.record_input(input);},stop,settings.receiver_assumptions,
         std::move(native_input),ReceiverInputModel::unknown,
-        {settings.key,epoch,std::move(capture_clock),{},settings.mark_tape});
+        {settings.key,epoch,std::move(capture_clock),{},settings.mark_tape},
+        [&telemetry](std::complex<float> point) noexcept {telemetry.record_preamble(point);});
 }
 std::string first_cycle_timing_diagnostic(const fsk::Receiver& receiver,const Settings& settings,bool native_audio) {
     const auto timing=receiver.quiet_progress();

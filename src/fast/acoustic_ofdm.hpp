@@ -61,7 +61,7 @@ private:
 class Receiver {
 public:
     Receiver(Profile,IntervalSink,SymbolObserver,SymbolObserver,DiagnosticObserver,WaveformSettings,
-             bool track_channel=false,std::stop_token stop={});
+             bool track_channel=false,std::stop_token stop={},SymbolObserver preamble_observer={});
     ~Receiver();
     void push(std::span<const float>);
     std::size_t consume(std::span<const float>);

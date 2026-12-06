@@ -79,12 +79,16 @@ void measure_waveform(Diagnostics& frame) noexcept {
     frame.spectrum_db.fill(-120);
     spectrum(frame);
 }
+unsigned display_fsk_groups(const Profile& profile) noexcept {
+    if(profile.modulation!=ModulationFamily::fsk)return 0;
+    return fsk::parallel::uses_bank(profile)?profile.fsk_groups:1U;
+}
 Diagnostics metadata(const Profile& profile,bool tx,std::uint64_t stream) {
     Diagnostics result;
     result.stream_id=stream;result.sample_rate=profile.sample_rate;result.constellation=profile.constellation;
     result.transmitting=tx;result.acoustic_ofdm=profile.acoustic_ofdm;
     result.fsk=profile.modulation==ModulationFamily::fsk;
-    result.fsk_preamble_scores=!tx&&fsk::parallel::uses_bank(profile);
+    result.fsk_groups=display_fsk_groups(profile);
     return result;
 }
 }
@@ -101,9 +105,9 @@ std::shared_ptr<const Diagnostics> initial_diagnostics(const Profile& p,bool tx,
     }catch(...) {return {};}
 }
 Telemetry::Telemetry(const Profile& p,bool tx,std::uint64_t id) noexcept:
-    stream_id_(id),sample_rate_(p.sample_rate),constellation_(p.constellation),transmitting_(tx),
-    acoustic_ofdm_(p.acoustic_ofdm),fsk_(p.modulation==ModulationFamily::fsk),
-    fsk_preamble_scores_(!tx&&fsk::parallel::uses_bank(p)){}
+    stream_id_(id),sample_rate_(p.sample_rate),constellation_(p.constellation),
+    fsk_groups_(display_fsk_groups(p)),transmitting_(tx),
+    acoustic_ofdm_(p.acoustic_ofdm),fsk_(p.modulation==ModulationFamily::fsk){}
 void Telemetry::record_samples(std::span<const float> values) noexcept {
     for(const auto value:values) {
         waveform_[waveform_position_]=std::isfinite(value)?value:0;
@@ -129,6 +133,11 @@ void Telemetry::record_input(std::complex<float> value) noexcept {
         input_count_=std::min(input_count_+1,input_.size());
     }
 }
+void Telemetry::record_preamble(std::complex<float> value) noexcept {
+    if(!std::isfinite(value.real())||!std::isfinite(value.imag()))return;
+    preamble_sample_=samples_;
+    sample_batch(preamble_,preamble_count_,preamble_batch_seen_,value,0x6f70656e696e67ULL);
+}
 std::shared_ptr<const Diagnostics> Telemetry::publish(bool acquired,Clock::time_point now) noexcept {
     if(published_ && now-last_publication_<std::chrono::milliseconds(100))return {};
     try {
@@ -136,7 +145,9 @@ std::shared_ptr<const Diagnostics> Telemetry::publish(bool acquired,Clock::time_
         frame->stream_id=stream_id_;frame->revision=revision_+1;frame->samples=samples_;
         frame->sample_rate=sample_rate_;frame->constellation=constellation_;frame->transmitting=transmitting_;frame->acquired=acquired;
         frame->acoustic_ofdm=acoustic_ofdm_;frame->fsk=fsk_;
-        frame->fsk_preamble_scores=fsk_preamble_scores_;
+        frame->fsk_groups=fsk_groups_;
+        frame->preamble_sample=preamble_sample_;frame->preamble_count=preamble_count_;
+        std::copy_n(preamble_.begin(),preamble_count_,frame->preamble_points.begin());
         frame->constellation_sample=point_sample_;frame->input_sample=input_sample_;
         frame->waveform_count=waveform_count_;frame->constellation_count=point_count_;frame->input_count=input_count_;
         const auto first_sample=(waveform_position_+waveform_.size()-waveform_count_)%waveform_.size();
@@ -149,7 +160,7 @@ std::shared_ptr<const Diagnostics> Telemetry::publish(bool acquired,Clock::time_
         measure_waveform(*frame);
         // Empty later publications retain these points. The next observation
         // starts a new batch, without mixing in the preceding frequency sweep.
-        point_batch_seen_=0;input_batch_seen_=0;
+        point_batch_seen_=0;input_batch_seen_=0;preamble_batch_seen_=0;
         ++revision_;published_=true;last_publication_=now;
         return frame;
     }catch(...) {return {};}

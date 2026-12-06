@@ -21,7 +21,7 @@ struct StartupToneLimits {
 // Return the independently calibrated noise amplitude after a separate
 // addressed synchronization word verifies the opening proposal.
 std::optional<long double> confirm_startup_tones(const StreamStartup&,const AcquisitionConfig&,
-    StartupToneLimits,std::stop_token={});
+    StartupToneLimits,std::stop_token={},const SymbolObserver& preamble_observer={});
 
 class ConstellationTerminal {
 public:

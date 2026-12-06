@@ -254,13 +254,16 @@ void overlay_focus_policy() {
 }
 void popup_live_options() {
     Application app({});app.toggle(ui::Field::developer_mode,true);
+    app.select(ui::Field::fast_sim_spread,"none");
+    app.select(ui::Field::fast_expected_snr,"22");
     auto choice=declaration(ui::Field::fast_coding);choice.placement={20,40,0,0,300,30};
     app.select(choice.field,"two-thirds");
     require(app.field(choice.field).selected=="two-thirds","popup fixture could not select its starting rate");
     ui::OverlayDefinition overlay;overlay.controls={choice};app.show_overlay(overlay);
     framebuffer::Session session(app,false);session.resize({1200,1048,{6,18}});session.tick();click(session,24,44);
     key(session,surface::Key::down); // three-quarters, initially index one
-    app.select(ui::Field::fast_profile,"wire");session.tick();
+    app.select(ui::Field::fast_profile,"wire");
+    app.select(ui::Field::fast_expected_snr,"62");session.tick();
     require(std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[](const auto& p){return p.text=="LDPC 2/3";}),"open pixel popup did not refresh options");
     key(session,surface::Key::enter);
     require(app.field(choice.field).selected=="three-quarters","popup refresh lost selected option identity");app.close();
@@ -278,6 +281,8 @@ void overlay_keyboard_scope() {
 }
 void dropdown_chrome() {
     Application app({});app.toggle(ui::Field::developer_mode,true);
+    app.select(ui::Field::fast_sim_spread,"none");
+    app.select(ui::Field::fast_expected_snr,"22");
     auto choice=declaration(ui::Field::fast_coding);choice.label="Long dropdown label";
     choice.placement={20,100,0,0,80,30};choice.open_upward=true;
     const auto options=app.field(choice.field).options;require(options.size()>=2,"dropdown fixture has too few options");
@@ -318,6 +323,31 @@ ui::Rect mfd_key(const framebuffer::Session& session,unsigned number) {
 bool scene_text(const framebuffer::Session& session,std::string_view value) {
     return std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[&](const auto& p){return p.text.find(value)!=std::string::npos;});
 }
+void fast_console_visibility() {
+    Application app({});framebuffer::Session session(app,false);
+    session.resize({1200,800,{8,18}});session.tick();
+    const auto label_visible=[&](std::string_view label,bool enabled=true) {
+        return std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[&](const auto& p){
+            return p.kind==surface::Primitive::Kind::text&&p.text==label&&p.enabled==enabled;});
+    };
+    const auto& baseband=declaration(ui::Field::fast_sim_baseband_oscillator);
+    const auto frame=[&] {return app.control_layout(baseband,1200,800).frame;};
+    const auto ordinary=frame();
+    require(label_visible("Doppler / delay")&&!scene_text(session,"Search margin (x)")&&
+        !scene_text(session,"Shift frequency (Hz)")&&label_visible("Mark tape",false),"Fast ordinary acoustic visibility");
+    app.toggle(ui::Field::developer_mode,true);session.tick();
+    require(label_visible("Search margin (x)")&&label_visible("Shift frequency (Hz)")&&
+        label_visible("Mark tape")&&frame().w<ordinary.w,"Fast developer controls did not reflow the acoustic row");
+    app.select(ui::Field::fast_profile,"wire");session.tick();
+    require(!scene_text(session,"Doppler / delay"),"Audio cable exposed Doppler even in Developer mode");
+    app.toggle(ui::Field::developer_mode,false);session.tick();
+    require(!scene_text(session,"Search margin (x)")&&!scene_text(session,"Shift frequency (Hz)")&&
+        label_visible("Mark tape",false)&&frame().w>ordinary.w,"Fast ordinary cable controls did not reflow");
+    app.select(ui::Field::fast_profile,"ssb");session.tick();
+    require(label_visible("Doppler / delay")&&label_visible("Shift frequency (Hz)")&&
+        !scene_text(session,"Search margin (x)"),"Fast ordinary radio visibility");
+    app.close();
+}
 void bezel(framebuffer::Session& session,unsigned number) {session.press_mfd_button(number);session.tick();}
 void mfd_choose(framebuffer::Session& session,std::string_view bank,std::string_view label) {
     for(int i=0;i<3&&!mfd_status(session).starts_with(bank);++i)bezel(session,1);
@@ -340,10 +370,11 @@ void mfd_tuning_and_pages() {
     mfd_choose(session,"TUNE","Expected");
     const auto& snr=app.field(ui::Field::fast_expected_snr);
     require(snr.options.size()==9&&snr.options[0].id=="manual"&&snr.options[0].enabled&&
-            snr.options[1].id=="22"&&snr.options[1].enabled&&snr.selected=="22"&&
+            snr.options[1].id=="22"&&snr.options[1].enabled&&snr.selected=="generous:10"&&
             snr.options[1].label=="Auto: Tested 22dB SNR 17.5kHz bw"&&
             snr.options[2].label=="Auto: Baseline Generous 22dB SNR 17.5kHz bw",
         "MFD Fast Expected did not expose the Short channel choices");
+    app.select(ui::Field::fast_expected_snr,"22");session.tick();
     bezel(session,4);require(snr.selected=="manual","MFD Fast Expected did not step down to Manual");
     bezel(session,4);require(snr.selected=="manual","MFD Fast Expected wrapped at the Manual endpoint");
     bezel(session,5);require(snr.selected=="22","MFD Fast Expected did not step up to Tested");
@@ -464,7 +495,7 @@ void mfd_operating_subset() {
     struct Inventory {const char* modem;std::vector<std::string_view> tune,actions;};
     const Inventory inventories[]{
         {"fast",{"Fast Mdm","Chan profile","Expected","TX vol","Baseband oscillator","Shift oscillator",
-            "Doppler / delay","Selective AM","Search margin (x)","Shift frequency"},{"Clear RX","TX text","Cancel"}},
+            "Doppler / delay"},{"Clear RX","TX text","Cancel"}},
         {"robust",{"Robust Mdm","Rate","Carrier","Shift","Doppler","Target SNR","TX vol"},
             {"Clear RX","Helper","TX","TX noise","Cancel TX"}},
         {"legacy",{"Legacy Mdm","Modulation","Squelch","TX vol"},{"TX"}}
@@ -474,7 +505,10 @@ void mfd_operating_subset() {
         app.select(ui::Field::fast_mode,modem);app.toggle(ui::Field::developer_mode,developer);session.tick();
         for(const auto* bank:{"TUNE","ACTIONS"}) {
             for(int n=0;n<2&&!mfd_status(session).starts_with(bank);++n)bezel(session,1);
-            const auto& expected=std::string_view(bank)=="TUNE"?inventory.tune:inventory.actions;
+            auto expected=std::string_view(bank)=="TUNE"?inventory.tune:inventory.actions;
+            if(developer&&std::string_view(modem)=="fast"&&std::string_view(bank)=="TUNE") {
+                expected.push_back("Search margin (x)");expected.push_back("Shift frequency");
+            }
             const auto initial=mfd_status(session);std::vector<std::string> seen;
             do {
                 const auto value=mfd_status(session);
@@ -515,6 +549,6 @@ void mfd_operating_subset() {
 
 }
 int main() {
-    try{render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
+    try{render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

@@ -151,22 +151,25 @@ public:
     // samples per nominal symbol, on a free-running display-only cadence. It
     // has no acquired timing, gain or carrier correction and is not evidence
     // of payload symbols. Its exceptions cannot change receiver decisions.
-    // The raw-PCM FSK receiver instead reports (actual PCM,0) on that same
-    // display cadence; it has no separate receive-filter I/Q plane.
+    // The raw-PCM FSK receiver reports (actual PCM,0) on that display
+    // cadence. The parallel FSK backend retains its signed tone-score tap.
+    // preamble_observer receives bounded samples from an opening candidate.
+    // QAM reports fitted I/Q. FSK reports a tone index from -1 (lowest) to
+    // +1 (highest) and a nonnegative contrast in the imaginary component.
     // Capacity SC rates below 1000 baud may decimate internally before the
     // matched filter; callers still supply PCM and count time at
     // profile.sample_rate.
-    // Both callbacks use the same receiver dispatch and resilience. A plain
+    // All callbacks use the same receiver dispatch and resilience. A plain
     // interval sink cannot provide the optional validated coding-cycle receipt.
     Receiver(Profile profile, IntervalSink sink, SymbolObserver observer={},SymbolObserver input_observer={},
              std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown,
-             WaveformSettings waveform={});
+             WaveformSettings waveform={},SymbolObserver preamble_observer={});
     // Supplies validated coding-cycle feedback to the same receiver when the
     // local profile supports it.
     Receiver(Profile profile, ValidatedIntervalSink sink, SymbolObserver observer,SymbolObserver input_observer,
              std::stop_token stop,std::optional<ChannelAssumptions> assumptions={},
              std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown,
-             WaveformSettings waveform={});
+             WaveformSettings waveform={},SymbolObserver preamble_observer={});
     ~Receiver();
     Receiver(Receiver&&) noexcept;
     Receiver& operator=(Receiver&&) noexcept;
@@ -188,7 +191,7 @@ private:
     struct Impl;
     struct Tape;
     struct Carrier;
-    void initialize_standard(Profile,IntervalSink,SymbolObserver,SymbolObserver,const ReceiverAssumptionBounds&,
+    void initialize_standard(Profile,IntervalSink,SymbolObserver,SymbolObserver,SymbolObserver,const ReceiverAssumptionBounds&,
                              WaveformSettings,bool track_channel);
     std::unique_ptr<Impl> impl_;
     std::unique_ptr<acoustic_ofdm::Receiver> acoustic_;

@@ -19,7 +19,7 @@ struct AcousticReceiveProgress {
 class AcousticReceiver {
 public:
     AcousticReceiver(Profile,std::uint32_t sample_rate,bool native_pcm,ChannelAssumptions,IntervalSink,
-        SymbolObserver,SymbolObserver,std::stop_token,WaveformSettings waveform={});
+        SymbolObserver,SymbolObserver,std::stop_token,WaveformSettings waveform={},SymbolObserver preamble_observer={});
     ~AcousticReceiver();
     AcousticReceiver(AcousticReceiver&&) noexcept;
     AcousticReceiver& operator=(AcousticReceiver&&) noexcept;

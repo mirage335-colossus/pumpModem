@@ -236,7 +236,7 @@ struct Controller::Impl {
     std::vector<HistoryEntry> history;
     std::string current_history;
     bool selected=false,current_transmitting=false;
-    bool shellcode_mode=false,received_draft=false;
+    bool developer_mode=false,shellcode_mode=false,received_draft=false;
     std::chrono::steady_clock::time_point retry_after{};
     std::string estimate_key;
     std::optional<fast::TransmitEstimate> source_estimate;
@@ -373,7 +373,7 @@ struct Controller::Impl {
          simulation_validation_error(draft.simulation_validation_error),declarations(draft.declarations),
          profile_audio(draft.profile_audio),selecting_suite_case(true),expected_budget(draft.expected_budget),
          selected_channel(draft.selected_channel),manual_ofdm_profile(draft.manual_ofdm_profile),
-         manual_waveform(draft.manual_waveform),shellcode_mode(draft.shellcode_mode),
+         manual_waveform(draft.manual_waveform),developer_mode(draft.developer_mode),shellcode_mode(draft.shellcode_mode),
          simulation_only(draft.simulation_only),suite_preview(true) {
         for(auto field:suite_draft_fields)f(field)=draft.f(field);
         for(auto field:waveform_fields)f(field)=draft.f(field);
@@ -674,7 +674,8 @@ struct Controller::Impl {
             if((acoustic||ssb)&&preset.id=="none")add_spread(tuning::fast_acoustic_worst_spread);
             if(preset.id=="hf-midlatitude-moderate")add_spread(tuning::fast_hf_common_spread);
         }
-        const auto default_spread=ssb?tuning::fast_hf_common_spread.id:std::string_view("none");
+        const auto default_spread=acoustic?tuning::fast_acoustic_worst_spread.id:radio?"hf-best":"none";
+        const auto default_expected=wired?"generous:40":radio?"generous:30":"generous:10";
         const DeclarationDraft initial{{"crystal",radio?"ic-7100":"crystal",
             std::string(default_spread),"off"},{"1",ssb?"54000000":fm?"450000000":"0"}};
         const auto& draft=declarations.try_emplace(channel,initial).first->second;
@@ -691,14 +692,18 @@ struct Controller::Impl {
         // Profile selection and receiver declarations change independently of
         // whether the current mode injects those effects into a test.
         read_declaration();
-        try {commit_profile(resolved_preset(channel,ofdm_policy()).profile,false);}
-        catch(const std::exception& error) {
-            // Keep this draft blocked while displaying the new channel's
-            // clean Auto geometry, even if the retained OFDM policy fails.
-            preset_error=error.what();
-            commit_profile(fast::resolve_snr_preset(channel,snr).profile,false);
+        auto& expected=f(F::fast_expected_snr);
+        expected.selected=default_expected;
+        try {apply_expected(resolved_expected(channel,ofdm_policy(),expected.selected));}
+        catch(const Error&) {
+            // A saved declaration or OFDM override can rule out this default.
+            expected.selected=number(snr,0);
+            try {commit_profile(resolved_preset(channel,ofdm_policy()).profile,false);}
+            catch(const Error& error) {
+                preset_error=error.what();
+                commit_profile(fast::resolve_snr_preset(channel,snr).profile,false);
+            }
         }
-        f(F::fast_expected_snr).selected=number(snr,0);
         sync_expected_options();
         f(F::fast_symbol_rate).selected="auto";
         const auto saved=profile_audio.find(channel);
@@ -866,7 +871,7 @@ struct Controller::Impl {
             if(!displayed.empty())f(F::fast_epoch).text=displayed;
             tape_time_valid=true;settings.receive_epoch.reset();
             show_transmit_tape_time=false;
-        } else if(next.marked_tape_epoch&&tape_time_valid&&!settings.receive_epoch) {
+        } else if(developer_mode&&settings.mark_tape&&next.marked_tape_epoch&&tape_time_valid&&!settings.receive_epoch) {
             const auto displayed=format_tape_time(*next.marked_tape_epoch);
             if(!displayed.empty())f(F::fast_epoch).text=displayed;
         }
@@ -894,6 +899,7 @@ struct Controller::Impl {
         validate_expected(settings.profile,settings.expected_snr_db,assumptions);
         fast::validate_receiver_assumptions(settings.profile,assumptions);
         auto effective=settings;effective.device=f(F::fast_device).selected;effective.shellcode_mode=shellcode_mode;
+        effective.mark_tape=developer_mode&&settings.mark_tape;
         effective.simulation=include_simulation?std::optional<fast::SimulationSettings>(simulation_settings):std::nullopt;
         if(effective.simulation) {
             if(!simulation_validation_error.empty())throw Error(simulation_validation_error);
@@ -1498,7 +1504,7 @@ struct Controller::Impl {
             option.label=supports_disabled?"Force Disable":"Force Disable · unsupported at this SNR";
         }
         for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_ofdm,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,F::fast_terminator_marker,F::fast_preamble_marker,F::fast_source,F::fast_text,F::fast_file,F::fast_epoch})f(field).enabled=edit;
-        f(F::fast_mark_tape).enabled=edit&&!suite;
+        f(F::fast_mark_tape).enabled=edit&&!suite&&developer_mode;
         if(expected_budget)for(const auto field:waveform_fields)f(field).enabled=false;
         f(F::fast_exclusive).enabled=edit&&audio::exclusive_supported();
         const auto mode=f(F::fast_simulation).selected;
@@ -1513,6 +1519,10 @@ struct Controller::Impl {
         }
         for(const auto field:declaration_choices)f(field).enabled=edit;
         for(const auto field:declaration_numbers)f(field).enabled=edit;
+        const auto channel=settings.profile.channel;
+        f(F::fast_sim_spread).visible=channel!=fast::Channel::wire;
+        f(F::fast_sim_margin).visible=developer_mode;
+        f(F::fast_sim_shift_hz).visible=developer_mode||fast::radio_audio_channel(channel);
         refresh_status();
         f(F::fast_key).enabled=edit&&f(F::fast_encryption).selected=="private";
         f(F::fast_key_path).enabled=f(F::fast_encryption).selected=="private"||f(F::fast_encryption).selected=="amateur_auth";
@@ -1987,6 +1997,18 @@ void Controller::set_selected(bool selected) {
         if(current.listening&&!current.transmitting)p.session.cancel();
     }
 
+    ++p.revision;p.refresh();
+}
+void Controller::set_developer_mode(bool enabled) {
+    auto& p=*impl_;if(p.developer_mode==enabled)return;
+    p.developer_mode=enabled;
+    if(!enabled&&p.settings.mark_tape) {
+        p.settings.mark_tape=false;
+        p.f(F::fast_mark_tape).checked=false;
+        if(p.suite)p.suite->settings.mark_tape=false;
+        if(p.enabled(C::fast_cancel))activate(C::fast_cancel);
+        p.settings_changed();
+    }
     ++p.revision;p.refresh();
 }
 void Controller::set_shellcode_mode(bool enabled) {

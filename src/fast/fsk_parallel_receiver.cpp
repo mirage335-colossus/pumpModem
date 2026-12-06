@@ -424,7 +424,7 @@ struct Receiver::Impl {
     const unsigned expanded_nonce_phase_ms_limit;
     const double body_look;
     IntervalSink sink;
-    SymbolObserver symbols, preamble_observer;
+    SymbolObserver symbols, input_observer, preamble_observer;
     WaveformSettings settings;
     std::stop_token stop;
     Transform transform;
@@ -470,7 +470,7 @@ struct Receiver::Impl {
     std::array<bool,single_background_windows> single_band_history{};
     unsigned single_band_count = 0, single_band_next = 0, single_band_above = 0;
 
-    Impl(Profile p, IntervalSink intervals, SymbolObserver observer, SymbolObserver preamble,
+    Impl(Profile p, IntervalSink intervals, SymbolObserver observer, SymbolObserver input, SymbolObserver preamble,
          ChannelAssumptions assumptions,
          WaveformSettings waveform, std::stop_token token)
         :profile(std::move(p)), schedule(profile),
@@ -479,7 +479,8 @@ struct Receiver::Impl {
          core_nonce(short_bank&&supports_core_nonce(assumptions)),
          expanded_nonce_phase_ms_limit(core_nonce?expanded_nonce_phase_limit_ms(assumptions):0),
          body_look(short_bank&&mild_spread?wide_window_offset:core_nonce?body_look_bound(assumptions):0.),
-         sink(std::move(intervals)), symbols(std::move(observer)), preamble_observer(std::move(preamble)),
+         sink(std::move(intervals)), symbols(std::move(observer)), input_observer(std::move(input)),
+         preamble_observer(std::move(preamble)),
          settings(std::move(waveform)), stop(token) {
         if(!sink || !uses_bank(profile) || !valid_observations(profile) || profile.sample_rate != audio_rate)
             throw Error("Fast 125 Hz FSK requires fixed 48 kHz audio and an interval sink");
@@ -617,9 +618,15 @@ struct Receiver::Impl {
     }
 
     void publish_preamble(const Scores& scores) const {
-        if(!preamble_observer)return;
+        if(!preamble_observer&&!input_observer)return;
         for(unsigned lane=0;lane<schedule.groups();++lane) {
-            try {preamble_observer({scores[lane]/30.F,0.F});} catch(...) {}
+            const auto score=scores[lane];
+            if(input_observer)try {input_observer({score/30.F,0.F});} catch(...) {}
+            if(preamble_observer&&score!=0.F) {
+                // Scores are four times the log high/low power ratio.
+                const auto contrast=std::tanh(std::abs(score)/8.F);
+                try {preamble_observer({std::copysign(1.F,score),contrast});} catch(...) {}
+            }
         }
     }
 
@@ -854,7 +861,7 @@ struct Receiver::Impl {
             }
             if(stop.stop_requested())return false;
             opening_tick = found->midpoint();
-            if(preamble_observer)publish_preamble(observe(opening_tick,true));
+            if(preamble_observer||input_observer)publish_preamble(observe(opening_tick,true));
             next_held=0;
             narrow_held_errors.fill(0);
             bank_held_scores.fill({});
@@ -1594,10 +1601,10 @@ struct Receiver::Impl {
     }
 };
 
-Receiver::Receiver(Profile p, IntervalSink sink, SymbolObserver symbols, SymbolObserver preamble,
+Receiver::Receiver(Profile p, IntervalSink sink, SymbolObserver symbols, SymbolObserver input,
                    ChannelAssumptions assumptions,
-                   WaveformSettings settings, std::stop_token stop)
-    :impl_(std::make_unique<Impl>(std::move(p),std::move(sink),std::move(symbols),std::move(preamble),
+                   WaveformSettings settings, std::stop_token stop, SymbolObserver preamble)
+    :impl_(std::make_unique<Impl>(std::move(p),std::move(sink),std::move(symbols),std::move(input),std::move(preamble),
         assumptions,std::move(settings),stop)) {}
 Receiver::~Receiver() = default;
 std::size_t Receiver::consume(std::span<const float> samples) { return impl_->consume(samples); }

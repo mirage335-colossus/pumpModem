@@ -159,9 +159,10 @@ def check_fast_simulation(process, state):
     def control(label):
         return next(item for item in state["controls"] if item["label"] == label)
 
-    def event(kind, target, value=""):
+    def event(kind, target, value="", checked=False):
         nonlocal state
-        state = update_simulation_state(process, state, kind, target, value)
+        sequence = send_simulation_event(process, state, kind, target, value, checked)
+        state = wait_for_simulation_state(process, lambda updated: int(updated["ack"]) >= sequence)
 
     def open_tab(label):
         event(11, next(tab["id"] for tab in state["tabs"] if tab["label"] == label))
@@ -173,10 +174,42 @@ def check_fast_simulation(process, state):
     assert catalog()["selected"] == "robust"
     event(2, catalog()["id"], "fast")
     assert catalog()["selected"] == "fast" and simulation_ready(state)
+    assert control("Channel profile")["selected"] == "acoustic-short"
+    assert control("Doppler / delay")["selected"] == "acoustic-worst"
+    assert control("Expected")["selected"] == "generous:10"
+    for channel, spread, expected in (
+        ("wire", None, "generous:40"),
+        ("ssb", "hf-best", "generous:30"),
+        ("fm", "hf-best", "generous:30"),
+        ("acoustic", "acoustic-worst", "generous:10"),
+        ("acoustic-short", "acoustic-worst", "generous:10"),
+    ):
+        event(2, control("Channel profile")["id"], channel)
+        labels = {item["label"] for item in state["controls"]}
+        assert "Search margin (x)" not in labels
+        assert ("Shift frequency (Hz)" in labels) == (channel in ("ssb", "fm"))
+        assert ("Doppler / delay" in labels) == (spread is not None)
+        if spread is not None:
+            assert control("Doppler / delay")["selected"] == spread
+        snr = control("Expected")
+        assert snr["selected"] == expected and any(
+            option["id"] == expected and option["enabled"] for option in snr["options"]), snr
+        mark = control("Mark tape")
+        assert not mark["enabled"] and not mark["checked"]
     developer = control("Developer mode")
     assert not developer["checked"]
-    sequence = send_simulation_event(process, state, 3, developer["id"], checked=True)
-    state = wait_for_simulation_state(process, lambda updated: int(updated["ack"]) >= sequence)
+    event(3, developer["id"], checked=True)
+    assert control("Search margin (x)")["enabled"] and control("Shift frequency (Hz)")["enabled"]
+    assert control("Mark tape")["enabled"]
+    event(3, control("Mark tape")["id"], checked=True)
+    assert control("Mark tape")["checked"]
+    event(3, control("Developer mode")["id"], checked=False)
+    assert not control("Mark tape")["enabled"] and not control("Mark tape")["checked"]
+    event(3, control("Developer mode")["id"], checked=True)
+    event(2, control("Channel profile")["id"], "wire")
+    assert control("Shift frequency (Hz)")["enabled"]
+    assert all(item["label"] != "Doppler / delay" for item in state["controls"])
+    event(2, control("Channel profile")["id"], "acoustic-short")
     open_tab("Sim / live")
     route = control("Mode")
     assert route["selected"] == "simulation" and not route["enabled"], route
@@ -189,6 +222,7 @@ def check_fast_simulation(process, state):
     for label, value in (("Doppler / delay", "none"), ("Selective AM", "off"),
                          ("Baseband oscillator", "off"), ("Shift oscillator", "off")):
         event(2, control(label)["id"], value)
+    event(2, control("Expected")["id"], "22")
     snr = control("Expected")
     assert [(option["id"], option["label"]) for option in snr["options"]] == [
         ("manual", "Manual"),

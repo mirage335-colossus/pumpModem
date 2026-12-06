@@ -139,7 +139,7 @@ struct AcousticReceiver::Impl {
     const long double sample_resolution;
     const StartupToneLimits startup_limits;
     IntervalSink sink;
-    SymbolObserver input_observer;
+    SymbolObserver input_observer,preamble_observer;
     std::optional<ConstellationTerminal> terminal;
     double startup_carrier_hz=0.,tracked_carrier_offset_hz=0.;
     double startup_noise=0.;
@@ -149,7 +149,7 @@ struct AcousticReceiver::Impl {
     ActiveFskStream stream;
 
     Impl(Profile wire,std::uint32_t rate,bool native_pcm,ChannelAssumptions assumptions,IntervalSink intervals,
-        SymbolObserver symbols,SymbolObserver raw,std::stop_token token,WaveformSettings settings)
+        SymbolObserver symbols,SymbolObserver raw,std::stop_token token,WaveformSettings settings,SymbolObserver preamble)
         :profile(wire),waveform_settings(std::move(settings)),config(receive_config(rate,wire,assumptions)),stop(token),
          sample_resolution(native_pcm?0x1p-15L:0x1p-23L),
          startup_limits{config.maximum_path_ticks,
@@ -161,7 +161,7 @@ struct AcousticReceiver::Impl {
                  audio::Resampler::source_support_seconds(profile.sample_rate,profile.sample_rate,true)+3.L/profile.sample_rate,
                  assumptions.doppler_hz>0.,terminal_envelope(profile,assumptions),
                  uses_diffuse_tone_covariance(profile,assumptions)?assumptions.doppler_hz*assumptions.margin:0.},
-         sink(std::move(intervals)),input_observer(std::move(raw)),
+         sink(std::move(intervals)),input_observer(std::move(raw)),preamble_observer(std::move(preamble)),
          stream(config,hooks(std::move(symbols))) {
         if(!sink)throw Error("Fast continuous-symbol FSK requires an interval sink");
     }
@@ -225,7 +225,7 @@ struct AcousticReceiver::Impl {
             static_cast<long double>(candidate.public_first_max),0};
         if(!candidate.waveform||token.stop_requested())return {};
         const auto frequency=candidate.suggested_carrier_hz;
-        const auto noise=confirm_startup_tones(startup,config.acquisition,startup_limits,token);
+        const auto noise=confirm_startup_tones(startup,config.acquisition,startup_limits,token,preamble_observer);
         if(!noise)return {};
         startup_carrier_hz=frequency;
         startup_noise=static_cast<double>(*noise);
@@ -403,9 +403,10 @@ struct AcousticReceiver::Impl {
 };
 
 AcousticReceiver::AcousticReceiver(Profile profile,std::uint32_t rate,bool native_pcm,ChannelAssumptions assumptions,
-    IntervalSink sink,SymbolObserver symbols,SymbolObserver input,std::stop_token stop,WaveformSettings waveform)
+    IntervalSink sink,SymbolObserver symbols,SymbolObserver input,std::stop_token stop,WaveformSettings waveform,
+    SymbolObserver preamble)
     :impl_(std::make_unique<Impl>(profile,rate,native_pcm,assumptions,std::move(sink),std::move(symbols),std::move(input),stop,
-        std::move(waveform))) {}
+        std::move(waveform),std::move(preamble))) {}
 AcousticReceiver::~AcousticReceiver()=default;
 AcousticReceiver::AcousticReceiver(AcousticReceiver&&) noexcept=default;
 AcousticReceiver& AcousticReceiver::operator=(AcousticReceiver&&) noexcept=default;

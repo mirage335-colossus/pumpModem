@@ -256,7 +256,8 @@ digitized WAV files, `fast-rx --epoch N` accepts the exact unsigned waveform
 epoch in seconds when the recording has no `dpfe` chunk. An approximate
 recording time does not identify the original acquisition slot.
 
-**Mark tape** is unchecked by default. Enable it when recording and on the
+**Mark tape** is unchecked by default and requires Developer mode in Console.
+Enable it when recording and on the
 receiver during playback to acquire marked recordings with the Tape time
 field blank. A separate prefix carries the public UTC seconds, its check
 value, and Reed–Solomon parity. The prefix uses the selected constellation,

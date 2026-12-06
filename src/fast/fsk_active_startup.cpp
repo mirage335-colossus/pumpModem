@@ -458,10 +458,35 @@ bool valid_tone_model(const AcquisitionConfig& config,const StartupToneLimits& l
             (limits.moving_path&&config.tone_count==2&&limits.diffuse_width_hz>0.&&std::isfinite(limits.diffuse_width_hz)));
 }
 
+struct ToneObservation {
+    std::span<const float> samples{};
+    unsigned expected_tone=0;
+    Real expected_power=0.L;
+};
+
+void display_tone_observation(const ToneObservation& observed,std::span<const Affine> bases,
+                              const SymbolObserver& observer) {
+    auto winner=observed.expected_tone;
+    auto strongest=observed.expected_power;
+    Real runner_up=0.L;
+    for(unsigned rival=0;rival<bases.size();++rival) {
+        if(rival==observed.expected_tone)continue;
+        const auto power=observed_projection(bases[rival],observed.samples);
+        if(power>strongest) {
+            runner_up=strongest;strongest=power;winner=rival;
+        } else runner_up=std::max(runner_up,power);
+    }
+    if(strongest>runner_up) {
+        const auto index=2.F*winner/(bases.size()-1)-1.F;
+        const auto contrast=static_cast<float>((strongest-runner_up)/(strongest+runner_up));
+        try {observer({index,contrast});} catch(...) {}
+    }
+}
+
 } // namespace
 
 std::optional<long double> confirm_startup_tones(const StreamStartup& frame,const AcquisitionConfig& config,
-        StartupToneLimits limits,std::stop_token stop) {
+        StartupToneLimits limits,std::stop_token stop,const SymbolObserver& preamble_observer) {
     const auto& candidate=frame.candidate;
     if(stop.stop_requested()||!candidate.waveform||candidate.public_first_min>candidate.public_first_max||
        !valid_tone_model(config,limits))return {};
@@ -483,6 +508,7 @@ std::optional<long double> confirm_startup_tones(const StreamStartup& frame,cons
         bases[tone]=basis(config.center_hz+tone_offset_hz(tone,config.tone_count)+cfo,config.sample_rate,aperture);
         if(!orthogonalize(bases[tone]))return {};
     }
+    std::array<ToneObservation,calibration_blocks> observations;
     Real error=0.L;
     for(unsigned block=0;block<calibration_blocks;++block) {
         const auto at=std::floor(calibration_start+(block+.25L)*timing.slot);
@@ -492,7 +518,9 @@ std::optional<long double> confirm_startup_tones(const StreamStartup& frame,cons
             tone_bits(config.tone_count)));
         Real energy=0.L;
         for(const auto x:*observed)energy+=Real(x)*x;
-        error+=std::max(0.L,energy-observed_projection(bases[tone],*observed));
+        const auto expected_power=observed_projection(bases[tone],*observed);
+        error+=std::max(0.L,energy-expected_power);
+        if(preamble_observer)observations[block]={*observed,tone,expected_power};
     }
     const auto hour=std::floor(Real(candidate.public_first_min)/hour_ticks);
     const auto tail=1.e-5L/((hour+1.L)*(hour+2.L)*selectable_origins_per_hour);
@@ -513,6 +541,10 @@ std::optional<long double> confirm_startup_tones(const StreamStartup& frame,cons
     const auto thermal=noise_radius(analysis_noise,limits.sample_resolution,verified->positive_slots,2,
         std::log(1/tail));
     if(std::sqrt(verified->wanted_energy)<=required_multiple*thermal)return {};
+    // Evaluate the rival display tones once, after independent startup
+    // confirmation, using the already captured calibration apertures.
+    if(preamble_observer)for(const auto& observed:observations)
+        display_tone_observation(observed,std::span(bases).first(config.tone_count),preamble_observer);
     return sigma;
 }
 
@@ -675,7 +707,8 @@ std::size_t startup_tone_workspace_bound(const AcquisitionConfig& config) noexce
     constexpr auto bins=std::max(public_slots+active_startup_confirmation_slots,active_terminal_tone_symbols);
     constexpr auto core=3*data_samples_per_symbol/4;
     const auto aperture=fsk::symbol_samples_ceil(config.sample_rate);
-    return 4*config.tone_count*aperture*sizeof(Real)+bins*core*5*sizeof(double);
+    return 4*config.tone_count*aperture*sizeof(Real)+bins*core*5*sizeof(double)+
+        sizeof(std::array<ToneObservation,calibration_blocks>);
 }
 
 } // namespace datapump::fast::fsk::active

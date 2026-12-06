@@ -119,6 +119,7 @@ Application::Application(Launch options):launch(std::move(options)),impl_(std::m
     // Smoke runs exercise every page; ordinary launches start with the simpler view.
     impl_->developer_mode.checked=launch.smoke;
     impl_->controller.set_developer_mode(launch.smoke);
+    impl_->fast_controller.set_developer_mode(launch.smoke);
     impl_->shellcode_mode.visible=launch.smoke;
     const bool robust_required=launch.require_gpu||launch.finite_duplex;
     for(const auto& modem:Impl::modems) {
@@ -272,6 +273,7 @@ void Application::toggle(ui::Field field,bool value) {
         if(impl_->developer_mode.checked==value)return;
         impl_->developer_mode.checked=value;
         impl_->controller.set_developer_mode(value);
+        impl_->fast_controller.set_developer_mode(value);
         impl_->shellcode_mode.visible=value;
         if(!value)impl_->set_shellcode(false);
         if(!page_visible(page()))select_page(ui::Page::console);
@@ -361,9 +363,14 @@ void Application::dispatch(ui::Command command,std::uint64_t surface) {
 void Application::navigate(ui::Page page) {if(accepts_surface(0))select_page(page);}
 ui::ControlLayout Application::control_layout(const ui::Control& declaration,int width,int height,
         std::span<const ui::Control> declarations) const {
+    const ui::FastAssumptionsVisibility assumptions{
+        .spread=field(ui::Field::fast_sim_spread).visible,
+        .selective=impl_->developer_mode.checked,
+        .margin=field(ui::Field::fast_sim_margin).visible,
+        .shift=field(ui::Field::fast_sim_shift_hz).visible};
     return ui::control_layout(declaration,control(declaration).state,width,height,declarations,
                               field(ui::Field::transmit_scope).visible,field(ui::Field::force_transmit).visible,
-                              page_bounds(width,height));
+                              page_bounds(width,height),assumptions);
 }
 ui::Rect Application::page_bounds(int width,int height) const {
     if(impl_->fast_selected())return ui::fast_page_rect(width,height);

@@ -93,6 +93,18 @@ See [current architecture](robust-current.md) and
 Fast Modem opens to **Console**. **Sim / live** and **Modem details** are
 available in Developer mode. Turning Developer mode off returns an active
 Developer page to Console. Security and keyfile controls stay on Console.
+Ordinary launches select **Speakers / mic · short** with **Acoustic worst
+0.5Hz 35ms** and **Auto: Generous -20%bw 10dB SNR 17.5kHz bw**. The
+full-length Speakers / microphone profile uses the same spread and Expected
+selection. IC-7100 SSB and FM start at HF Best and Generous 30 dB. Audio cable
+uses no declared spread and starts at Generous 40 dB. Previously edited
+channel declarations are kept when switching profiles during a session.
+The channel opens on Tested if those declarations or a retained OFDM setting
+rule out the usual Generous default.
+
+**Search margin** appears in Developer mode. **Shift frequency** also
+appears with either IC-7100 channel. Audio cable hides **Doppler / delay**.
+
 Sim / live offers
 **Live audio** (the default), **Simulation**, and **Live loopback test**.
 Its **Test suite** panel runs the ordinary action for each combination in
@@ -166,7 +178,9 @@ automatic time search. A new live transmission replaces any entered replay time
 with its own informational epoch and restores automatic receive acquisition.
 Fast-generated WAV files retain their epoch in their `dpfe` chunk.
 
-**Mark tape** defaults to off. Enable it at both ends to send and receive the
+**Mark tape** starts unchecked and is available in Developer mode. Clearing
+Developer mode clears the mark setting and cancels any pending or active
+marked transmission. Enable it at both ends to send and receive the
 public tape timestamp before the ordinary keyed opening. The mark uses the
 selected constellation and symbol rate, and its airtime is included in the
 estimates. After the ordinary receiver completes the transfer, Console displays
@@ -331,12 +345,12 @@ See [Fast mode](fast-mode.md#fast-simulation) for operation and qualification li
 Fast Live and loopback waveform/waterfall snapshots follow captured PCM on a
 bounded display path independent of receiver acquisition and decoding. Loopback
 never substitutes generated playback samples for received plots. Input I/Q and
-equalized QAM points come from receiver progress and may lag capture. A provisional
-OFDM preamble constellation shows actual equalized points before marker verification
-and labels them **no lock yet**. The FSK bank shows normalized tone contrast
-from the opening fit and held cells, with the same **no lock yet** status.
-Once DATA decisions arrive, FSK plots their normalized tone indices.
-Retained decisions and constellation points are
+equalized QAM points come from receiver progress and may lag capture. QAM preamble
+observations have a separate plot state that distinguishes acquisition from a
+verified opening. The FSK preamble plot puts measured contrast on a 0–1 scale
+for each observed tone. Once DATA arrives, bars show each tone's share of the
+recent decisions. For parallel FSK, lower and upper tones are counted across
+all groups. Retained decisions and constellation points are
 identified by their receiver-sample age. During or
 after an eligible loopback test, **Last loopback signal SNR** compares a payload
 signal estimate near decoded receiver progress with microphone noise captured during the 250 ms

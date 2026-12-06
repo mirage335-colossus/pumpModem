@@ -189,6 +189,13 @@ void fast_responsive_geometry() {
         }
         check(previous.x+previous.w==width-margin,
             "Fast receiver assumptions must use the available Console width");
+        const DesktopLayout cable(width,height,true,false,{false,false,false,false});
+        for(const auto slot:{Slot::fast_spread,Slot::fast_selective,Slot::fast_margin,Slot::fast_shift_hz})
+            check(!drawable(cable[slot]),"Hidden Fast receiver assumptions must reserve no geometry");
+        const auto baseband=cable[Slot::fast_baseband_oscillator],shift_oscillator=cable[Slot::fast_shift_oscillator];
+        check(baseband.w>layout[Slot::fast_baseband_oscillator].w&&baseband.x==margin&&
+              baseband.x+baseband.w+8==shift_oscillator.x&&shift_oscillator.x+shift_oscillator.w==width-margin,
+            "Visible Fast receiver assumptions must use the width released by hidden controls");
         check(page_bottom+4==device.y-label_height,
             "Fast page clipping must leave a clear gap above persistent audio labels");
     }

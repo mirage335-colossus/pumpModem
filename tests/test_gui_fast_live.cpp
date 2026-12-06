@@ -164,6 +164,11 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
 }
 }
 namespace {
+void select_clean_tested(auto& gui,std::string_view id) {
+    using F=ui::Field;
+    gui.select(F::fast_sim_spread,"none");
+    gui.select(F::fast_expected_snr,std::string(id));
+}
 const std::string console_message="Continuous Fast console: café and exact bytes.;()\\&\n";
 const std::string restricted_message="Continuous Fast console_ caf__ and exact bytes._____\n";
 const std::string shellcode_message="Continuous Fast console: caf__ and exact bytes.;()\\&\n";
@@ -201,6 +206,7 @@ void communications_waveform() {
         }
         fast_ui::Controller controller([] {return true;});
         controller.select(F::fast_profile,"ssb");
+        controller.select(F::fast_expected_snr,"62");
         controller.select(F::fast_simulation,mode);
         controller.select(F::fast_sim_baseband_oscillator,"off");
         controller.select(F::fast_sim_shift_oscillator,"off");
@@ -317,6 +323,7 @@ void deselect_during_fsk_preflight_stops_monitor() {
     unsigned audio_handoffs=0;
     fast_ui::Controller controller([&]{++audio_handoffs;return true;});
     controller.select(F::fast_profile,"wire");
+    select_clean_tested(controller,"62");
     controller.select(F::fast_simulation,"loopback");
     controller.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
     controller.edit(F::fast_device,"fixture");controller.edit(F::fast_text,"fox");
@@ -509,6 +516,7 @@ void continuous_console() {
     }
     fast_ui::Controller controller([] {return true;});
     controller.select(F::fast_profile,"acoustic-short");
+    select_clean_tested(controller,"22");
     const auto initial_opens=fixture::capture_opens.load();
     controller.edit(F::fast_device,"fixture");
     const std::string original_tape_time="2024-02-29 86399";
@@ -673,7 +681,9 @@ void incomplete_history_reason() {
     fast::Session peer;
     configure_live_peer(peer,fast::Channel::acoustic_short);
     fast_ui::Controller controller([] {return true;});
-    controller.select(F::fast_profile,"acoustic-short");controller.edit(F::fast_device,"fixture");
+    controller.select(F::fast_profile,"acoustic-short");
+    select_clean_tested(controller,"22");
+    controller.edit(F::fast_device,"fixture");
     const auto wait=[&](auto predicate,const char* message) {
         const auto deadline=std::chrono::steady_clock::now()+30s;
         do {
@@ -787,7 +797,7 @@ void application_suite_loopback() {
     app.select_page(ui::Page::fast_simulation);
     app.select(F::fast_profile,"acoustic-short");
     app.select(F::fast_simulation,"loopback");
-    app.select(F::fast_sim_spread,"none");
+    select_clean_tested(app,"22");
     app.select(F::fast_sim_baseband_oscillator,"off");
     app.select(F::fast_sim_shift_oscillator,"off");
     app.select(F::fast_volume,"30");
@@ -848,7 +858,7 @@ void application_loopback() {
     app.enable_service_completions(true);
     app.toggle(F::developer_mode,true);
     app.select(F::fast_profile,"acoustic-short");
-    app.select(F::fast_sim_spread,"none");
+    select_clean_tested(app,"22");
     app.select(F::fast_sim_selective,"off");
     app.edit(F::fast_device,"fixture");
     app.start();
@@ -1134,6 +1144,7 @@ void application_loopback() {
     app.toggle(F::shellcode_mode,true);
     check(!app.enabled(C::fast_transmit),"Short acoustic enabled a public attachment in Shellcode mode");
     app.select(F::fast_profile,"acoustic");
+    select_clean_tested(app,"25");
     check(app.enabled(C::fast_transmit),"Full acoustic Shellcode session did not admit a public attachment");
     app.select_page(ui::Page::fast_simulation);app.select(F::fast_simulation,"loopback");app.select_page(ui::Page::console);
     const auto bulk=fast::resolve_snr_preset(fast::Channel::acoustic,fast::default_expected_snr(fast::Channel::acoustic)).profile;
@@ -1192,6 +1203,7 @@ void completion_between_polls() {
     configure_live_peer(peer,fast::Channel::acoustic_short);
     fast_ui::Controller controller([] {return true;});
     controller.select(F::fast_profile,"acoustic-short");
+    select_clean_tested(controller,"22");
     controller.edit(F::fast_device,"fixture");controller.edit(F::fast_text,"Next transmission");
     controller.activate(C::fast_listen);
     auto deadline=std::chrono::steady_clock::now()+45s;
@@ -1287,6 +1299,8 @@ int main(int argc,char** argv) {
             }
             fast_ui::Controller controller([] {return true;});
             controller.select(ui::Field::fast_profile,profile);
+            const auto channel=fast::parse_channel(profile);
+            select_clean_tested(controller,std::to_string(static_cast<int>(fast::default_expected_snr(channel))));
             std::string message="Live Fast plot check: café\nExact received bytes.";
             for(unsigned byte=0;byte<256;++byte)message+=static_cast<char>(byte);
             controller.edit(ui::Field::fast_device,"fixture");
@@ -1313,7 +1327,6 @@ int main(int argc,char** argv) {
             }
             unsynchronized_audio(controller);
             run_transfer(controller,false);
-            const auto channel=fast::parse_channel(profile);
             std::chrono::seconds receive_budget;
             {
                 std::lock_guard lock(fixture::mutex);

@@ -14,6 +14,7 @@ public:
     void poll();
     // Selected Fast mode keeps receiving until explicitly paused.
     void set_selected(bool selected);
+    void set_developer_mode(bool enabled);
     void set_shellcode_mode(bool enabled);
     void set_devices(const std::vector<audio::Device>& devices);
     void close();

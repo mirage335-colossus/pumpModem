@@ -129,7 +129,7 @@ void captured_pcm_and_receiver_points() {
     const auto first=capture.publish(now);
     require(first&&first->samples==768&&first->waveform_count==768&&first->spectrum_valid,
             "First capture window did not describe actual PCM");
-    receiver.record_symbol({1,2});receiver.record_input({3,4});
+    receiver.record_symbol({1,2});receiver.record_input({3,4});receiver.record_preamble({5,6});
     capture.record_receiver(receiver,256,true);
     capture.record_pcm(second_pcm);
     require(!capture.publish(now+99ms),"Captured display exceeded its publication cadence");
@@ -137,10 +137,11 @@ void captured_pcm_and_receiver_points() {
     require(second&&second->stream_id==stream&&second->revision==2&&second->samples==1536&&
             second->waveform_count==1024&&second->waveform.front()==.125f&&second->waveform[256]==.375f&&
             second->waveform.back()==.375f&&second->waveform_peak==.375f&&second->acquired&&
-            second->constellation_count==1&&second->input_count==1&&
+            second->constellation_count==1&&second->input_count==1&&second->preamble_count==1&&
             second->constellation_points.front()==std::complex<float>(1,2)&&
             second->input_points.front()==std::complex<float>(3,4)&&
-            second->constellation_sample==0&&second->input_sample==0&&first->samples==768,
+            second->preamble_points.front()==std::complex<float>(5,6)&&
+            second->constellation_sample==0&&second->input_sample==0&&second->preamble_sample==0&&first->samples==768,
             "Receiver points overwrote newer captured waveform or changed their observation coordinates");
     require(!capture.publish(now+200ms),"Capture display advanced without a new observation");
 }
@@ -284,10 +285,12 @@ std::vector<float> transmit(const Profile& p,const std::vector<Interval>& data,S
     return output;
 }
 struct Reception {std::vector<float> soft;ModemProgress progress;};
-Reception receive(const Profile& p,std::span<const float> pcm,SymbolObserver observer={},SymbolObserver input_observer={}) {
+Reception receive(const Profile& p,std::span<const float> pcm,SymbolObserver observer={},SymbolObserver input_observer={},
+                  SymbolObserver preamble_observer={}) {
     Reception result;
     Receiver receiver(p,[&](std::span<const float> interval){result.soft.insert(result.soft.end(),interval.begin(),interval.end());},
-        std::move(observer),std::move(input_observer),{},ReceiverInputModel::unknown,observer_waveform);
+        std::move(observer),std::move(input_observer),{},ReceiverInputModel::unknown,observer_waveform,
+        std::move(preamble_observer));
     for(std::size_t i=0;i<pcm.size();i+=197)receiver.push(pcm.subspan(i,std::min(std::size_t{197},pcm.size()-i)));
     std::array<float,2048> silence{};
     for(std::size_t left=p.sample_rate;left&&!receiver.progress().physical_complete;) {
@@ -376,6 +379,14 @@ void observers() {
     for(auto& sample:noisy)sample=.71f*sample+noise(rng);
     noisy.insert(noisy.begin(),73,0);
     const auto baseline=receive(p,noisy);
+    std::size_t preamble_points=0;
+    const auto with_preamble=receive(p,noisy,{},{},[&](auto point) {
+        if(std::isfinite(point.real())&&std::isfinite(point.imag()))++preamble_points;
+        throw std::runtime_error("preamble display failed");
+    });
+    require(preamble_points>0&&with_preamble.soft==baseline.soft&&
+            with_preamble.progress.physical_complete==baseline.progress.physical_complete,
+            "Single-carrier QAM opening observations were missing or changed receiver decisions");
     std::stop_source stop;
     std::vector<float> typed_soft;
     Receiver typed(p,[&](std::span<const float> interval,bool feedback) -> std::optional<ValidatedCapacityCycle> {
@@ -423,6 +434,32 @@ void observers() {
                 && baseline.progress.clock_error_ppm==result->progress.clock_error_ppm,"input observer changed receiver evidence or progress");
     }
 }
+void fsk_preamble() {
+    auto p=capacity_profile(Channel::wire);
+    apply_fsk_mode(p,fsk_modes().front().id);
+    Transmitter transmitter(p,[](std::span<std::uint8_t> bits) {std::ranges::fill(bits,0);return true;},{},observer_waveform);
+    Telemetry telemetry(p,false,next_diagnostics_stream_id());
+    Receiver receiver(p,[](std::span<const float>) {},{},
+        [&](auto point){telemetry.record_input(point);},{},ReceiverInputModel::unknown,observer_waveform,
+        [&](auto point){telemetry.record_preamble(point);});
+    std::array<float,2048> block{};
+    std::shared_ptr<const Diagnostics> frame;
+    auto now=Telemetry::Clock::time_point{};
+    const auto expected=static_cast<std::uint64_t>(std::ceil(preamble_symbols(p)*p.sample_rate/p.symbol_rate));
+    for(std::uint64_t consumed=0;consumed<expected&&(!frame||!frame->preamble_count);consumed+=block.size()) {
+        const auto count=transmitter.read(block);
+        const auto pcm=std::span<const float>(block).first(count);
+        receiver.push(pcm);telemetry.record_samples(pcm);
+        frame=telemetry.publish(receiver.progress().acquired,now);
+        now+=100ms;
+    }
+    require(frame&&frame->fsk&&frame->fsk_groups==1&&frame->preamble_count&&frame->input_count&&
+            !frame->constellation_count&&!receiver.progress().intervals,
+            "Single-carrier FSK did not publish independent opening observations during acquisition");
+    require(std::ranges::all_of(std::span(frame->preamble_points).first(frame->preamble_count),[](auto point) {
+        return std::abs(point.real())<=1.F&&point.imag()>0.F&&point.imag()<=1.F;
+    }),"Single-carrier FSK measured opening points were outside the tone-contrast display range");
+}
 void sessions() {
     Settings settings;settings.device="telemetry fixture";
     // Exercise the real three-second short-acoustic preamble without paying
@@ -466,5 +503,5 @@ void sessions() {
     other.close();await([&]{return other.ready_to_close();},"second diagnostic session did not close");
 }
 }
-int main(){try{collector();captured_pcm_and_receiver_points();noise_referenced_loopback();acoustic_batches();input_observations();observers();sessions();std::cout<<"fast immutable telemetry, waveform/spectrum and observer isolation passed\n";return 0;}
+int main(){try{collector();captured_pcm_and_receiver_points();noise_referenced_loopback();acoustic_batches();input_observations();observers();fsk_preamble();sessions();std::cout<<"fast immutable telemetry, waveform/spectrum and observer isolation passed\n";return 0;}
 catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

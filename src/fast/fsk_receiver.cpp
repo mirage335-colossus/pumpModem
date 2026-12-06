@@ -35,13 +35,13 @@ std::uint32_t validate_input_format(const Profile& wire,const ChannelAssumptions
 
 Receiver::Receiver(Profile p,IntervalSink sink,ChannelAssumptions a,SymbolObserver observer,SymbolObserver raw,
                    std::stop_token stop,std::optional<NativeReceiverInput> native,ReceiverInputModel model,
-                   WaveformSettings waveform) {
+                   WaveformSettings waveform,SymbolObserver preamble) {
     const auto rate=validate_input_format(p,a,native,stop,model);
     if(parallel::uses_bank(p))
         parallel_=std::make_unique<parallel::Receiver>(p,std::move(sink),std::move(observer),std::move(raw),
-            a,std::move(waveform),stop);
+            a,std::move(waveform),stop,std::move(preamble));
     else active_=std::make_unique<active::AcousticReceiver>(p,rate,native.has_value(),a,std::move(sink),
-            std::move(observer),std::move(raw),stop,std::move(waveform));
+            std::move(observer),std::move(raw),stop,std::move(waveform),std::move(preamble));
 }
 Receiver::~Receiver()=default;
 Receiver::Receiver(Receiver&&) noexcept=default;

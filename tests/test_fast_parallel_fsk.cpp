@@ -282,7 +282,7 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
     std::size_t erased_bits = 0;
     const auto expected_cycles = expected_intervals / cycle_intervals(profile);
     std::size_t preamble_points = 0;
-    bool unsliced_preamble = false, saw_preamble_before_acquisition = false;
+    bool raw_points = false, unsliced_preamble = false, saw_preamble_before_acquisition = false;
     Receiver receiver(profile, ValidatedIntervalSink([&](std::span<const float> interval, bool) {
         require(interval.size() == physical_interval_bits, "parallel FSK reported variable codec geometry");
         if(test == Case::bulk_timing_gap)erased_bits += std::ranges::count(interval, 0.F);
@@ -290,11 +290,13 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         if (result) ++verified;
         return result;
     }), {}, [&](std::complex<float> score) {
-        if(std::isfinite(score.real()) && std::abs(score.real())<=1.F && score.imag()==0.F) {
+        raw_points |= std::abs(score.real())<=1.F && score.real()!=0.F && score.imag()==0.F;
+    }, {}, assumptions, {}, ReceiverInputModel::unknown, receiving, [&](std::complex<float> point) {
+        if(std::abs(point.real())==1.F && point.imag()>0.F && point.imag()<=1.F) {
             ++preamble_points;
-            unsliced_preamble |= std::abs(score.real())<1.F && score.real()!=0.F;
+            unsliced_preamble |= point.imag()<1.F;
         }
-    }, {}, assumptions, {}, ReceiverInputModel::unknown, receiving);
+    });
 
     require(receiver.input_sample_rate() == bank::audio_rate &&
         receiver.input_model() == ReceiverInputModel::unknown,
@@ -361,8 +363,8 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         << " last_data=" << (progress.last_present_signal ? progress.last_present_signal->past_last : 0)
         << " failure=" << progress.failure << std::endl;
     if (test != Case::wrong_key && test != Case::cold_start)
-        require(saw_preamble_before_acquisition && (unsliced_preamble || bank::Schedule(profile).single),
-            "parallel FSK did not expose unsliced tone scores during preamble acquisition");
+        require(raw_points && saw_preamble_before_acquisition && unsliced_preamble,
+            "parallel FSK did not expose tone contrast and compatible input scores during preamble acquisition");
     require(!decoder.result() && !payload.physical_end,
         "parallel FSK exposed authenticated content before independent physical completion");
     require(consumed == observed.size() || progress.physical_complete,

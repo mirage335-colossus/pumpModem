@@ -57,7 +57,7 @@ class Receiver {
 public:
     Receiver(Profile,IntervalSink,ChannelAssumptions={},SymbolObserver={},SymbolObserver={},std::stop_token={},
              std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown,
-             WaveformSettings waveform={});
+             WaveformSettings waveform={},SymbolObserver preamble_observer={});
     ~Receiver();
     Receiver(Receiver&&) noexcept;
     Receiver& operator=(Receiver&&) noexcept;
