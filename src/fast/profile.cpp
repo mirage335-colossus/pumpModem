@@ -44,7 +44,8 @@ void append_framing_identity(Bytes& out,const Profile& p) {
         out.push_back(static_cast<std::uint8_t>(observations));
     }
     if(p.burst_parity_cycles) {
-        constexpr std::string_view schedule="/cross-cycle-erasure/v1";
+        const std::string_view schedule=detail::uses_long_cable_burst(p)?
+            "/cable-long-cross-cycle-erasure/v1":"/cross-cycle-erasure/v1";
         out.insert(out.end(),schedule.begin(),schedule.end());
         out.push_back(static_cast<std::uint8_t>(p.burst_data_cycles));
         out.push_back(static_cast<std::uint8_t>(p.burst_parity_cycles));
@@ -193,6 +194,7 @@ double code_rate_value(CodeRate r) {
     case CodeRate::three_quarters:return .75;
     case CodeRate::seven_eighths:return .875;
     case CodeRate::seven_ninths:return 7./9.;
+    case CodeRate::five_sixths:return 5./6.;
     case CodeRate::eight_ninths:return 8./9.;
     case CodeRate::nine_tenths:return .9;
     }
@@ -205,6 +207,7 @@ std::string_view code_rate_name(CodeRate r) {
     case CodeRate::three_quarters:return "3/4";
     case CodeRate::seven_eighths:return "7/8";
     case CodeRate::seven_ninths:return "7/9";
+    case CodeRate::five_sixths:return "5/6";
     case CodeRate::eight_ninths:return "8/9";
     case CodeRate::nine_tenths:return "9/10";
     }
@@ -212,9 +215,9 @@ std::string_view code_rate_name(CodeRate r) {
 }
 CodeRate parse_code_rate(std::string_view name) {
     for(auto r:{CodeRate::half,CodeRate::two_thirds,CodeRate::three_quarters,CodeRate::seven_eighths,
-                CodeRate::seven_ninths,CodeRate::eight_ninths,CodeRate::nine_tenths})
+                CodeRate::seven_ninths,CodeRate::five_sixths,CodeRate::eight_ninths,CodeRate::nine_tenths})
         if(code_rate_name(r)==name)return r;
-    throw Error("Fast code rate must be 1/2, 2/3, 3/4, 7/8, 7/9, 8/9 or 9/10");
+    throw Error("Fast code rate must be 1/2, 2/3, 3/4, 7/8, 7/9, 5/6, 8/9 or 9/10");
 }
 bool supports_ofdm_interleaving(const Profile& p) noexcept {
     return p.acoustic_ofdm&&!acoustic_ofdm::MovingOfdmSchedule::matches(p);
@@ -347,17 +350,22 @@ void validate(const Profile& p) {
         throw Error("Short Fast LDPC rate must be 1/2, 2/3 or 3/4");
     if(!fsk&&(p.constellation<4||p.constellation>4194304||!std::has_single_bit(p.constellation)||std::countr_zero(p.constellation)%2))
         throw Error("Fast QAM order must be a power of four from 4 through 4194304");
-    if(p.code_rate!=CodeRate::half&&p.code_rate!=CodeRate::two_thirds&&p.code_rate!=CodeRate::three_quarters&&p.code_rate!=CodeRate::seven_ninths&&
+    if(p.code_rate==CodeRate::five_sixths&&(p.channel!=Channel::wire||p.acoustic_ofdm))
+        throw Error("Fast rate-5/6 LDPC requires single-carrier Audio cable");
+    if(p.code_rate!=CodeRate::half&&p.code_rate!=CodeRate::two_thirds&&p.code_rate!=CodeRate::three_quarters&&
+       p.code_rate!=CodeRate::seven_ninths&&p.code_rate!=CodeRate::five_sixths&&
        p.code_rate!=CodeRate::eight_ninths&&p.code_rate!=CodeRate::nine_tenths)
-        throw Error("Fast capacity LDPC rate must be 1/2, 2/3, 3/4, 7/9, 8/9 or 9/10");
+        throw Error("Fast capacity LDPC rate must be 1/2, 2/3, 3/4, 7/9, 5/6, 8/9 or 9/10");
     if(!p.interleave_depth||p.interleave_depth>16)throw Error("Fast LDPC interleave depth must be 1..16");
     const auto burst_geometry=(p.channel==Channel::wire&&p.ldpc_frame_bits==64800)||
         (radio_audio_channel(p.channel)&&(p.ldpc_frame_bits==64800||p.ldpc_frame_bits==16200));
+    const auto max_burst_data=p.channel==Channel::wire?
+        detail::max_burst_data_cycles:detail::max_standard_burst_data_cycles;
     if((p.burst_data_cycles||p.burst_parity_cycles)&&
        (!burst_geometry||!p.capacity_mode||p.modulation!=ModulationFamily::qam||
-        !p.burst_data_cycles||p.burst_data_cycles>detail::max_burst_data_cycles||
+        !p.burst_data_cycles||p.burst_data_cycles>max_burst_data||
         !p.burst_parity_cycles||p.burst_parity_cycles>detail::max_burst_parity_cycles))
-        throw Error("Fast cross-cycle erasure protection requires cable QAM with full LDPC frames or radio QAM with full or short LDPC frames, and 1..32 data and 1..4 parity cycles");
+        throw Error("Fast cross-cycle erasure protection requires cable QAM with full LDPC frames (1..255 data cycles) or radio QAM with full or short LDPC frames (1..32 data cycles), and 1..4 parity cycles");
     if(small_ldpc_frame(p.ldpc_frame_bits)) {
         if(!p.acoustic_ofdm&&!fsk&&p.constellation!=4)throw Error("Small LDPC single carrier requires 4-QAM");
         const auto k=p.code_rate==CodeRate::half?p.ldpc_frame_bits/2:
@@ -521,7 +529,7 @@ Bytes profile_id(const Profile& p) {
     append(p.marker_spacing_intervals);
     append(sync_symbols);
     append(p.pilot_spacing_symbols);
-    append(capacity_pilot_symbols);
+    append(detail::capacity_data_pilot_symbols(p));
     append_framing_identity(out,p);
     return out;
 }

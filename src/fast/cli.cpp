@@ -54,7 +54,8 @@ Matching local settings (no negotiation or received lengths):
                                     Single-group acoustic FSK uses a 4000 Hz nominal carrier
                                     Parallel mode uses 7250 Hz. The default reference for either 125 Hz mode is 22 dB in 17.5 kHz
                                     Conflicts with --qam; Expected SNR, if supplied, must support it
-  --code-rate 1/2|2/3|3/4|7/9|8/9|9/10   LDPC rates; short acoustic permits a subset
+  --code-rate 1/2|2/3|3/4|7/9|5/6|8/9|9/10
+                                    LDPC rates; 5/6 is single-carrier Audio cable only
   --interleave 1..16                 Defaults: cable/radio 4, acoustic 8, acoustic-short 1
   --sample-rate 44100..192000        Default 48000 Hz
   --symbol-rate HZ --carrier HZ --rolloff N --amplitude N

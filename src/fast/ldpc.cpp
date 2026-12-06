@@ -119,6 +119,7 @@ const Graph& graph(CodeRate rate, std::size_t frame_bits) {
     case CodeRate::half: { static const auto g = make_graph<DVB_S2_TABLE_B4>(); return g; }
     case CodeRate::three_quarters: { static const auto g = make_graph<DVB_S2_TABLE_B7>(); return g; }
     case CodeRate::seven_ninths: { static const auto g = make_graph<DVB_S2X_TABLE_B10>(); return g; }
+    case CodeRate::five_sixths: { static const auto g = make_graph<DVB_S2_TABLE_B9>(); return g; }
     case CodeRate::eight_ninths: { static const auto g = make_graph<DVB_S2_TABLE_B10>(); return g; }
     case CodeRate::nine_tenths: { static const auto g = make_graph<DVB_S2_TABLE_B11>(); return g; }
     default: throw Error("Unsupported Fast LDPC rate");

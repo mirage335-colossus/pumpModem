@@ -18,7 +18,7 @@ constexpr bool radio_audio_channel(Channel channel) noexcept {
 constexpr bool public_audio_transfer_profile(Channel channel) noexcept {
     return channel==Channel::wire || channel==Channel::acoustic;
 }
-enum class CodeRate { half, three_quarters, seven_eighths, seven_ninths, eight_ninths, nine_tenths, two_thirds };
+enum class CodeRate { half, three_quarters, seven_eighths, seven_ninths, eight_ninths, nine_tenths, two_thirds, five_sixths };
 enum class ModulationFamily { qam, fsk };
 // Preserve the Arbitrary wire identifier and keep retired identifiers 2..4 invalid.
 enum class LineCode { automatic=0, arbitrary=1, none=5 };

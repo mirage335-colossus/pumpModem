@@ -406,7 +406,7 @@ int main(int argc,char** argv) {try {
         const std::string option=argv[i];
         if(option=="--help") {
             std::cout<<"fast_cable_probe [--offline | --replay PCM.f32] [--profile wire|acoustic|acoustic-short|ssb|fm] [--mode raw|codec] [--intervals N] [--bytes N]\n"
-                <<"  [--qam power-of-four:4..4194304] [--code-rate 1/2|2/3|3/4|7/9|8/9|9/10]\n"
+                <<"  [--qam power-of-four:4..4194304] [--code-rate 1/2|2/3|3/4|7/9|5/6|8/9|9/10]\n"
                 <<"  [--depth 1..16] [--marker-spacing 1..16] [--pilot-spacing 16..1024]\n"
                 <<"  [--amplitude 0..0.8] [--symbol-rate Hz] [--carrier Hz] [--rolloff 0.02..0.5] [--sample-rate Hz]\n"
                 <<"  [--seed N] [--device default] [--stereo] [--pre seconds] [--tail seconds>=6.5] [--quiet] [--require-success]\n"

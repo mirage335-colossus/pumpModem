@@ -62,6 +62,7 @@ namespace fft=datapump::modem::detail::search_fft;
 constexpr auto source_quota = 1ULL << 20;
 constexpr unsigned standard_fixture_bytes = 512 * 1024, gap_fixture_bytes = 2 * 1024 * 1024;
 constexpr unsigned extended_fixture_bytes = 5 * 1024 * 1024;
+constexpr unsigned long_cable_fixture_bytes = 30 * 1024 * 1024;
 constexpr auto decoder_quota = 256ULL * 1024 * 1024;
 constexpr auto large_estimate_bytes = 50'000'000ULL;
 constexpr std::string_view filename = "fast-test.bin";
@@ -70,6 +71,7 @@ constexpr std::size_t block_samples = 4096;
 constexpr std::size_t retained_capture_samples = 105*48000;
 constexpr double standard_audio_seconds = 600, standard_wall_seconds = 900;
 constexpr double extended_audio_seconds = 1200, extended_wall_seconds = 1500;
+constexpr double long_cable_audio_seconds = 1800, long_cable_wall_seconds = 2100;
 constexpr double radio_audio_seconds = 3600, radio_wall_seconds = 4200;
 
 struct TxGap {
@@ -145,7 +147,9 @@ struct Options {
     bool extended_fixture(Channel channel) const {
         return channel==Channel::wire||((channel==Channel::ssb||channel==Channel::fm)&&expected.has_value());
     }
+    bool long_cable_fixture(Channel channel) const {return channel==Channel::wire&&expected.has_value();}
     unsigned fixture_bytes(Channel channel) const {
+        if(long_cable_fixture(channel))return long_cable_fixture_bytes;
         if(extended_fixture(channel))return extended_fixture_bytes;
         return tx_gap?gap_fixture_bytes:standard_fixture_bytes;
     }
@@ -315,7 +319,7 @@ void usage() {
         "                                     IDs: manual, Tested SNR number, generous-baseline,\n"
         "                                     generous:50/40/20/10/0/-10/-20/-30\n"
         "  [--wire-frequency-loss]          In offline wire Generous tests, erase the reserved contiguous OFDM bins\n"
-        "                                     Wire fixtures support 5 MiB and 1200 audio/1500 wall seconds\n"
+        "                                     Wire Expected supports 30 MiB and 1800 audio/2100 wall seconds\n"
         "  [--ssb-expected ID]               Resolve an IC-7100 SSB GUI Expected choice, default spread ft8-disturbed\n"
         "                                     IDs: manual, Tested SNR number, generous-baseline,\n"
         "                                     generous:60/50/40/30/20/10/0/-10/-20/-30\n"
@@ -726,8 +730,8 @@ Options parse(int argc, char** argv) {
     if(o.expected) {
         const auto resolved=resolve_expected_choice(*o.expected,*o.assumptions,o.ofdm_policy);
         o.profile=resolved.profile;
-        if(o.ofdm_frequency_loss()&&(!resolved.generous||!o.profile.acoustic_ofdm))
-            throw Error("Explicit OFDM frequency loss requires a Generous OFDM choice");
+        if(o.ofdm_frequency_loss()&&(!resolved.generous||!o.profile.acoustic_ofdm||!resolved.generous->lost_carriers))
+            throw Error("Explicit OFDM frequency loss requires a Generous OFDM choice that reserves carriers for loss");
         if(expected_test_noise) {
             o.channel.expected_noise_snr_db=o.expected->declared_snr_db;
             o.channel.noise_dbm_hz.reset();
@@ -737,7 +741,8 @@ Options parse(int argc, char** argv) {
             if(resolved.generous&&(channel==Channel::wire||channel==Channel::ssb||channel==Channel::fm||
                                    o.acoustic_frequency_loss)) {
                 noise_snr=resolved.generous->design_snr_db;
-                o.expected->uses_noise_equivalent_loss=!o.ofdm_frequency_loss();
+                o.expected->uses_noise_equivalent_loss=!o.ofdm_frequency_loss()&&
+                    resolved.generous->bandwidth_loss_percent>0.;
             }
             if(o.ofdm_frequency_loss()) {
                 // Design SNR includes the rounded carrier loss. Undo that
@@ -809,8 +814,10 @@ Options parse(int argc, char** argv) {
     const auto fixture_limit=o.fixture_bytes(channel);
     const bool extended_radio=(channel==Channel::ssb||channel==Channel::fm)&&o.expected&&
         !o.live&&o.replay_capture.empty();
-    const auto audio_limit=extended_radio?radio_audio_seconds:extended_limits?extended_audio_seconds:standard_audio_seconds;
-    const auto wall_limit=extended_radio?radio_wall_seconds:extended_limits?extended_wall_seconds:standard_wall_seconds;
+    const auto audio_limit=extended_radio?radio_audio_seconds:o.long_cable_fixture(channel)?long_cable_audio_seconds:
+        extended_limits?extended_audio_seconds:standard_audio_seconds;
+    const auto wall_limit=extended_radio?radio_wall_seconds:o.long_cable_fixture(channel)?long_cable_wall_seconds:
+        extended_limits?extended_wall_seconds:standard_wall_seconds;
     if (o.max_audio_seconds < .05 || o.max_audio_seconds > audio_limit ||
         o.max_wall_seconds < .05 || o.max_wall_seconds > wall_limit ||
         !o.source_bytes || o.source_bytes > fixture_limit)

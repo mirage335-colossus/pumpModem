@@ -16,6 +16,15 @@ inline constexpr std::size_t slowest_compact_qam_training_symbols=448;
 inline constexpr std::size_t qam_activity_minimum_symbols=32;
 inline constexpr std::size_t qam_eye_observation_windows=16;
 
+inline bool uses_dense_cable_qam(const Profile& p) noexcept {
+    return p.channel==Channel::wire&&!p.acoustic_ofdm&&p.modulation==ModulationFamily::qam&&
+        p.extended_line_blocks&&p.ldpc_frame_bits==64800&&p.constellation>=4096;
+}
+
+inline std::size_t capacity_data_pilot_symbols(const Profile& p) noexcept {
+    return uses_dense_cable_qam(p)?8:capacity_pilot_symbols;
+}
+
 inline bool uses_slowest_compact_qam(const Profile& p) noexcept {
     return p.symbol_rate==slowest_compact_qam_baud&&uses_compact_cabled_qam(p);
 }
@@ -104,6 +113,10 @@ public:
     const std::size_t data_symbols;
     const std::size_t pilot_stride;
     const std::size_t pilot_count; // Known symbols after each payload group.
+    // Bootstrap retains the full pilot word regardless of the DATA schedule.
+    std::size_t pilot_count_for_interval(std::size_t bits) const noexcept {
+        return bits==physical_interval_bits?pilot_count:capacity_pilot_symbols;
+    }
     const std::size_t marker_cadence;
     static constexpr std::size_t marker_span=sync_symbols;
     const std::size_t training_count;

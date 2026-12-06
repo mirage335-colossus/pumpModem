@@ -96,12 +96,10 @@ bool meets_cn0_floor(double cn0,double minimum) {
 bool meets_tracked_qam_floor(unsigned constellation,double cn0) {
     return meets_cn0_floor(cn0,tracked_qam_minimum_cn0(constellation));
 }
-double source_information_rate(Profile p) {
+double source_information_rate(const Profile& p) {
     // Each physical row must meet its own decoder's information-rate bound.
     // Later repair rows reserve a burst, but do not lower the rate of the
-    // inner code that sees ordinary noise and frequency-selective losses.
-    p.burst_data_cycles=0;
-    p.burst_parity_cycles=0;
+    // inner code. Keep the public geometry selected for those source rows.
     const auto coding_cycle=cycle_intervals(p);
     const auto cadence=p.acoustic_ofdm?coding_cycle:
         std::lcm(coding_cycle,static_cast<std::size_t>(p.marker_spacing_intervals));
@@ -171,6 +169,21 @@ Profile burst_protected_profile(Profile p) {
     const auto parity=static_cast<unsigned>(std::ceil(outage_seconds/seconds))+1+fade_reserve;
     if(parity>detail::max_burst_parity_cycles)
         throw Error("The Fast coding cycle is too short for the configured interruption reserve");
+    if(wire&&p.extended_line_blocks) {
+        auto bulk=p;
+        bulk.burst_data_cycles=detail::max_burst_data_cycles;
+        bulk.burst_parity_cycles=1;
+        // Leave whole rows for bootstrap and final authentication. This
+        // fixed group can cover every file through the short-file cutoff.
+        if((bulk.burst_data_cycles-2)*capacity_source_bytes_per_cycle(bulk,true)>=
+           detail::cable_burst_threshold_bytes) {
+            const auto protected_rows=std::ceil(outage_seconds/minimum_qam_cycle_seconds(bulk))+1;
+            if(protected_rows<=detail::max_burst_parity_cycles) {
+                bulk.burst_parity_cycles=static_cast<unsigned>(protected_rows);
+                return bulk;
+            }
+        }
+    }
     // Amortize repair for sustained SSB when the inner rows already arrive
     // at least twice per 120-second group. Keep the shorter collection time
     // on the slow paths, where even a single extra row can take minutes.
@@ -182,7 +195,7 @@ Profile burst_protected_profile(Profile p) {
     const bool bulk_wire=wire&&p.extended_line_blocks;
     const auto target_data_seconds=ssb||fm?
         (seconds<=ssb_row_seconds/2.?2.*ssb_row_seconds:ssb_row_seconds):bulk_wire?120.:42.;
-    p.burst_data_cycles=std::min(detail::max_burst_data_cycles,
+    p.burst_data_cycles=std::min(detail::max_standard_burst_data_cycles,
         static_cast<unsigned>(std::ceil(target_data_seconds/seconds)));
     p.burst_parity_cycles=bulk_wire?std::max(3U,parity):parity;
     return p;
@@ -926,11 +939,12 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         throw Error("This single-carrier Auto preset is unsupported by complete-receiver tests; use OFDM Auto or select a manual waveform");
     if(c==Channel::wire&&expected>=tested_wire_snr_db&&
        assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
-        // The matched-power 2 MiB cable trial qualified this order, rate and
-        // depth with an injected 99 ppm offset and bounded live backlog.
+        // The wide single-carrier schedule uses a supervised equalizer,
+        // long LDPC rows and a locally bounded repair group.
         result.profile.constellation=tested_wire_qam_order;
         result.profile.code_rate=CodeRate::eight_ninths;
-        result.profile.interleave_depth=8;
+        result.profile.interleave_depth=16;
+        result.profile.extended_line_blocks=true;
         result.profile.symbol_rate=canonical_frequency(result.profile.symbol_rate);
         result.profile.amplitude=.126;
         result.note="The 62 dB cable reference uses single-carrier QAM and rate-8/9 LDPC.";
@@ -1453,7 +1467,6 @@ SnrPreset resolve_snr_preset(Channel c,double expected,const ChannelAssumptions&
 
 namespace {
 constexpr unsigned baseline_bandwidth_loss_percent=20;
-constexpr unsigned wire_baseline_bandwidth_loss_percent=1;
 constexpr unsigned ssb_baseline_bandwidth_loss_percent=5;
 constexpr double wire_noise_margin_db=4.;
 // The native 2 MiB cable run reported 0.25% decision-directed EVM,
@@ -1473,8 +1486,8 @@ GenerousMargins generous_margins(Channel channel,double declared,unsigned additi
     const bool wire=channel==Channel::wire;
     const bool ssb=channel==Channel::ssb;
     const bool fm=channel==Channel::fm;
-    const auto baseline_loss=fm?1U:10U*(wire?wire_baseline_bandwidth_loss_percent:
-        ssb?ssb_baseline_bandwidth_loss_percent:baseline_bandwidth_loss_percent);
+    const auto baseline_loss=wire?0U:fm?1U:10U*(ssb?ssb_baseline_bandwidth_loss_percent:
+        baseline_bandwidth_loss_percent);
     if(!std::isfinite(declared)||additional_loss>(999-baseline_loss)/10)
         throw Error("Fast Generous requires finite declared SNR and bandwidth loss below 100%");
     const auto noise_margin=acoustic?acoustic_noise_margin_db:wire_noise_margin_db;
@@ -1587,7 +1600,9 @@ double generous_qam_target_db(const Profile& p) {
     auto decoder_floor=decoder_snr(p.constellation,p.code_rate,p.channel);
     const bool coherent_cabled=(p.channel==Channel::wire||radio_audio_channel(p.channel))&&
         !p.acoustic_ofdm&&!uses_compact_cabled_qam(p)&&!detail::uses_local_qam_tracking(p);
-    if(coherent_cabled) {
+    const bool supervised_wire=p.channel==Channel::wire&&p.extended_line_blocks&&
+        p.constellation>=4096;
+    if(coherent_cabled&&!supervised_wire) {
         // The coherent receiver needs usable decisions to retain pilot and
         // equalizer lock before any cycle can benefit from error correction.
         // For square QAM, the large-constellation two-axis lower bound on
@@ -1691,7 +1706,7 @@ std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& marg
         acoustic_ofdm::short_radio_minimum_active_bins:512;
     const bool dense_comb=dense_stationary_acoustic_comb(p,assumptions);
     auto fraction=dense_comb?1.:surviving_fraction(margins.bandwidth_loss_permille/10.);
-    if(p.acoustic_ofdm&&!dense_comb)
+    if(p.acoustic_ofdm&&!dense_comb&&margins.bandwidth_loss_permille)
         fraction-=1./minimum_ofdm_bins; // bound the round-up of erased bins
     const bool cabled_ofdm=uses_stationary_cabled_ofdm(p);
     const auto decoder_target=generous_qam_target_db(p,cabled_ofdm?fraction:1.);
@@ -1767,8 +1782,7 @@ GenerousBudget generous_budget(const Profile& p,double declared_snr_db,unsigned 
         budget.total_carriers=p.fsk_groups;
     }
     if(budget.total_carriers)
-        budget.lost_carriers=std::max<std::size_t>(1,
-            (budget.total_carriers*margins.bandwidth_loss_permille+999)/1000);
+        budget.lost_carriers=(budget.total_carriers*margins.bandwidth_loss_permille+999)/1000;
 
     const auto fraction=surviving_fraction(budget);
     if(!(fraction>0.))
@@ -1823,7 +1837,7 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         p.preamble_marker=base.preamble_marker;
         p.extended_training=base.extended_training||p.extended_training;
     };
-    const auto consider=[&](Profile p) {
+    const auto consider=[&](Profile p,bool rank_delivered=false) {
         try {
             if(base.burst_parity_cycles||(base.channel==Channel::ssb&&tested.expected_snr_db>=tested_ssb_snr_db))
                 p=burst_protected_profile(std::move(p));
@@ -1901,7 +1915,8 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             // does not promote a different inner modem at a cost in ordinary
             // row failures, which could consume the interruption reserve.
             const auto candidate_rate=radio_audio_channel(p.channel)?delivered_source_rate(p):rate;
-            if(candidate_rate>best_rate) {
+            if(rank_delivered?(!best||delivered_source_rate(p)>delivered_source_rate(best->profile)):
+               candidate_rate>best_rate) {
                 best_rate=candidate_rate;
                 best=SnrPreset{p,admission_snr,reference,
                     "Theoretical reserve for "+number(budget.bandwidth_loss_percent,4)+
@@ -1953,6 +1968,9 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         // Keep the Tested constellation/rate and throughput ceilings while
         // letting the cable's stationary per-tone receiver model carrier loss.
         auto wide=wire_ofdm_profile(true);
+        // Removing the loss reserve does not by itself qualify a stronger
+        // inner code on this receiver. Rate 8/9 failed even on flat cable.
+        wide.code_rate=CodeRate::seven_ninths;
         apply_reference_framing(wide);
         search_qam(wide);
         if(best&&best->profile.constellation>=1024&&
@@ -2005,6 +2023,10 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
     if(base.modulation==ModulationFamily::qam&&(allow_multicarrier||!base.acoustic_ofdm)&&
        !(base.channel==Channel::wire&&!base.acoustic_ofdm&&best)) {
         auto geometry=base;
+        if(base.channel==Channel::wire&&base.extended_line_blocks) {
+            geometry.interleave_depth=8;
+            geometry.extended_line_blocks=false;
+        }
         // Two independently masked observations cover additional band loss
         // that exceeded the single-observation Bulk LDPC margin.
         if(waveform_channel(geometry)==Channel::acoustic&&additional_loss_percent>0&&
@@ -2013,6 +2035,24 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             geometry.interleave_depth=4;
         }
         search_qam(geometry);
+    }
+
+    if(base.channel==Channel::wire&&!base.acoustic_ofdm&&!margins.bandwidth_loss_permille&&
+       assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
+        // A supervised equalizer and independently held pilots support the
+        // flat-cable candidates. Select with the same channel budget and
+        // Tested ceilings, using delivered file rate to include repair.
+        constexpr std::array choices{std::pair{4096U,CodeRate::eight_ninths},
+            std::pair{16384U,CodeRate::eight_ninths},std::pair{65536U,CodeRate::five_sixths}};
+        for(const auto [order,rate]:choices) {
+            if(order>base.constellation||code_rate_value(rate)>code_rate_value(base.code_rate))continue;
+            auto dense=base;
+            dense.constellation=order;
+            dense.code_rate=rate;
+            dense.interleave_depth=16;
+            dense.extended_line_blocks=true;
+            consider(dense,true);
+        }
     }
 
     const auto rf_ppm=assumptions.shared_reference?assumptions.baseband_ppm:assumptions.shift_ppm;

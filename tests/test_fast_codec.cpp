@@ -316,7 +316,8 @@ void capacity_interleaver_balance() {
 void capacity_roundtrips() {
     const auto crypto=key();
     for(auto channel:{Channel::wire,Channel::acoustic_short})
-    for(auto rate:{CodeRate::half,CodeRate::two_thirds,CodeRate::three_quarters,CodeRate::seven_ninths,CodeRate::eight_ninths,CodeRate::nine_tenths})
+    for(auto rate:{CodeRate::half,CodeRate::two_thirds,CodeRate::three_quarters,CodeRate::seven_ninths,
+                   CodeRate::five_sixths,CodeRate::eight_ninths,CodeRate::nine_tenths})
     for(unsigned depth:{1U,4U})for(bool encrypted:{false,true}) {
         if(channel==Channel::wire&&depth!=1)continue;
         if(channel==Channel::acoustic_short&&rate!=CodeRate::half&&rate!=CodeRate::two_thirds&&rate!=CodeRate::three_quarters)continue;
@@ -1316,6 +1317,83 @@ void wire_burst_public_text() {
           !result->clipboard_allowed()&&!result->save_allowed()&&receiver.snapshot().repaired_burst_cycles==2,
         "wire repair keeps public AMATEUR text unauthenticated and preserves its export limit");
 }
+
+void long_cable_burst() {
+    auto p=capacity_profile(Channel::wire);
+    p.interleave_depth=1;
+    p.burst_data_cycles=35;
+    p.burst_parity_cycles=2;
+    const auto crypto=key();
+    const auto area=capacity_source_bytes_per_cycle(p,true);
+    const auto intervals=cycle_intervals(p);
+    const auto width=intervals*physical_interval_bits;
+    const auto transfer=[&](const Profile& profile,const Bytes& source) {
+        auto encoder=fast::testing::deterministic_encoder(profile,crypto,byte_source(source),7913,SourceEncoding::raw);
+        Bytes wire;
+        std::array<std::uint8_t,physical_interval_bits> bits{};
+        while(encoder.next_interval(bits))wire.insert(wire.end(),bits.begin(),bits.end());
+        check(wire.size()/physical_interval_bits==estimate_transmission(profile,true,source.size()).intervals,
+            "long cable estimate differs from physical row schedule");
+        return wire;
+    };
+    const auto feed_rows=[&](StreamDecoder& decoder,const Bytes& wire,std::span<const std::size_t> absent) {
+        const std::array<float,physical_interval_bits> erased{};
+        for(std::size_t row=0;row<wire.size()/width;++row) {
+            if(std::ranges::find(absent,row)!=absent.end()) {
+                for(std::size_t step=0;step<intervals;++step)decoder.push_interval(erased);
+            } else feed(decoder,std::span(wire).subspan(row*width,width));
+        }
+    };
+
+    // The completed first group must preserve a separate bootstrap and
+    // repair a data coordinate beyond the 32 legacy data points.
+    Bytes long_source(34*area+93,0x56);
+    const auto protected_wire=transfer(p,long_source);
+    check(protected_wire.size()==40*width,"wide cable full and final groups lost their repair rows");
+    StreamDecoder protected_rx(p,crypto);
+    feed_rows(protected_rx,protected_wire,std::array<std::size_t,2>{0,33});
+    protected_rx.finish(false);
+    check(!protected_rx.result(),"wide cable published a repaired source without physical completion");
+    protected_rx.finish(true);
+    check(protected_rx.result()&&protected_rx.result()->authenticated()&&
+          std::ranges::equal(protected_rx.result()->bytes(),long_source)&&
+          protected_rx.snapshot().repaired_burst_cycles==2,
+        "wide cable failed to reconstruct its opening and a nonlegacy data coordinate");
+
+    p.burst_data_cycles=255;
+    Bytes short_source(33*area+93,0xa6);
+    const auto unprotected_wire=transfer(p,short_source);
+    check(unprotected_wire.size()==35*width,"wide cable sent needless repairs for a first terminal group");
+    StreamDecoder good(p,crypto);
+    feed_rows(good,unprotected_wire,{});
+    good.finish(false);
+    check(!good.result(),"wide cable published an unprotected source at transport EOF");
+    good.finish(true);
+    check(good.result()&&good.result()->authenticated()&&
+          std::ranges::equal(good.result()->bytes(),short_source)&&!good.snapshot().repaired_burst_cycles,
+        "wide cable failed to accept exact authenticated data after a first group without repairs");
+
+    StreamDecoder lost_tail(p,crypto);
+    feed_rows(lost_tail,unprotected_wire,std::array<std::size_t,1>{34});
+    lost_tail.finish(true);
+    check(!lost_tail.result(),"wide cable accepted a truncated unprotected source after physical completion");
+
+    StreamDecoder limited(p,crypto,4*area);
+    feed_rows(limited,unprotected_wire,{});
+    check(limited.snapshot().decoding_stopped&&limited.snapshot().status=="Fast receive memory quota exceeded",
+        "wide cable retained an unbounded number of staged source rows before group completion");
+
+    p.interleave_depth=16;
+    const auto bulk_intervals=cycle_intervals(p);
+    const auto bulk_area=capacity_source_bytes_per_cycle(p,true);
+    for(const auto size:{25'000'000ULL,25'000'001ULL}) {
+        const auto data_cycles=2+(size+private_mac_bytes)/bulk_area;
+        check(data_cycles<=p.burst_data_cycles,"threshold fixture must fit in the first local group");
+        const auto expected=(data_cycles+(size>25'000'000ULL?p.burst_parity_cycles:0))*bulk_intervals;
+        check(estimate_transmission(p,true,size).intervals==expected,
+            "wide cable estimate lost the inclusive 25 MB repair threshold");
+    }
+}
 }
 int main(int argc,char** argv) {
     try {
@@ -1337,7 +1415,7 @@ int main(int argc,char** argv) {
             continue_after_damaged_cycle();std::cout<<"fast damaged-cycle continuation tests passed\n";return 0;
         }
         if(argc>1 && std::string_view(argv[1])=="--wire-burst-repair") {
-            wire_burst_repair();wire_burst_repair(true);wire_burst_public_text();
+            wire_burst_repair();wire_burst_repair(true);wire_burst_public_text();long_cable_burst();
             std::cout<<"fast wire burst repair tests passed\n";return 0;
         }
         capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);small_ldpc_contracts();capacity_alignment_fill_recovery();
@@ -1353,6 +1431,7 @@ int main(int argc,char** argv) {
         wire_burst_repair();
         wire_burst_repair(true);
         wire_burst_public_text();
+        long_cable_burst();
         std::cout<<"fast fixed-cadence crypto/FEC/source tests passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

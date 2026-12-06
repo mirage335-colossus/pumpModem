@@ -279,7 +279,23 @@ void single_carrier_mapping() {
         require(one!=two,"Equal single-carrier sources emitted the same DATA in different epochs");
     }
 
-    const auto protected_wire=resolve_snr_preset(Channel::wire,62.).profile;
+    const auto wire_tested=resolve_snr_preset(Channel::wire,62.);
+    for(const auto expected:{40.,50.}) {
+        const auto dense=resolve_generous_snr_preset(wire_tested,expected,0,{}).profile;
+        require(!dense.acoustic_ofdm&&detail::line_input_bits(dense)==2016,
+                "Fixture must exercise the full-interval cable line blocks");
+        const auto coded=coded_interval(dense);
+        std::array<float,physical_interval_bits> soft{};
+        std::ranges::transform(coded,soft.begin(),[](auto bit){return bit?4.F:-4.F;});
+        std::vector<float> decoded(detail::line_input_bits(dense));
+        detail::decode_line_interval(dense,soft,decoded);
+        for(std::size_t i=0;i<decoded.size();++i)
+            require((decoded[i]>0)==bool((i/5+i/17)%2),"Full cable line block did not recover the coded bits");
+        std::vector<unsigned> labels;
+        check_single_carrier_mapping(dense,coded,{fast_test::sequence_key(),first_epoch,{},first_nonce},labels);
+    }
+    auto protected_wire=wire_tested.profile;
+    protected_wire.burst_data_cycles=32;
     StreamEncoder encoder(protected_wire,std::nullopt,byte_source(datapump::Bytes{7,19,23}));
     std::array<std::uint8_t,physical_interval_bits> parity{};
     std::size_t intervals=0;
@@ -944,20 +960,7 @@ void ofdm_mapping(bool receive) {
         "Extended wire line blocks changed their fixed logical widths");
     require(profile_id(wire)!=profile_id(extended_wire),
         "Distinct cable line blocks used the same waveform identity");
-    const auto wire_tested=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire));
-    const auto dense_wire=resolve_generous_snr_preset(wire_tested,50.,0,{}).profile;
-    require(dense_wire.constellation==16384&&dense_wire.extended_line_blocks,
-        "Fixture must exercise the 50 dB cable's 14-bit ciphertext labels");
-    for(const auto& candidate:std::array{extended_wire,dense_wire}) {
-        const auto extended_bits=coded_interval(candidate);
-        std::array<float,physical_interval_bits> soft{};
-        std::ranges::transform(extended_bits,soft.begin(),[](auto bit){return bit?4.F:-4.F;});
-        std::vector<float> decoded(detail::line_input_bits(candidate));
-        detail::decode_line_interval(candidate,soft,decoded);
-        for(std::size_t i=0;i<decoded.size();++i)
-            require((decoded[i]>0)==bool((i/5+i/17)%2),"Extended wire line blocks did not recover the coded bits");
-        (void)verify_ofdm(candidate,extended_bits,private_waveform,cycle_intervals(candidate));
-    }
+    (void)verify_ofdm(extended_wire,coded_interval(extended_wire),private_waveform,cycle_intervals(extended_wire));
     const auto bulk=resolve_snr_preset(Channel::acoustic,25.).profile;
     require(!uses_short_acoustic_waveform(bulk)&&bulk.acoustic_ofdm&&bulk.ofdm_fft_size==32768,
         "Fixture must exercise native full-band Bulk OFDM");

@@ -146,11 +146,11 @@ for total allowances of 20%, 40% and 60%. FM starts at 0.1%. Its
 `-00%bw` and `-01%bw` labels correspond to 0.1% and 1.1%. SSB starts at 5%.
 Its `-00%bw` and `-05%bw`
 labels correspond to total allowances of 5% and 10%. Audio cable starts at
-1%, and its `-00%bw` and `-01%bw` labels correspond to total allowances of
-1% and 2%.
+0%, and its `-00%bw` and `-01%bw` labels correspond to total allowances of
+0% and 1%.
 **Baseline Generous** uses the Tested SNR and the selected channel's base
-allowance. OFDM rounds the loss up to whole active carriers, with a minimum
-of one. A parallel FSK bank rounds up in whole groups. Single-carrier
+allowance. OFDM rounds a positive loss allowance up to whole active carriers.
+A parallel FSK bank rounds up in whole groups. Single-carrier
 waveforms use a fractional effective-bandwidth allowance.
 
 Every Generous selection, including Baseline Generous, also extends its
@@ -505,28 +505,20 @@ Modem details displays this conflict when Auto selects the FSK fallback.
 and pre-playback noise. ADC and DAC distortion, residual clock error and
 receive equalization also affect the modem's usable margin.
 
-The Tested waveform uses 65,536-QAM single carrier at 17,647.06 symbols/s
-with rate-8/9 LDPC and eight 64,800-bit frames per cycle. It occupies
+The Tested waveform uses 65,536-QAM single carrier at 17,647.06 symbols/s,
+rate-8/9 LDPC and sixteen 64,800-bit frames per cycle. It occupies
 300–18,300 Hz with 2% root-raised-cosine rolloff. The 0.126 waveform amplitude
-reproduces the matched receive power at 100% application volume. Tested uses
-18 source cycles and three repair cycles per full group. Its 50 MB estimate
-is 159.55 kbit/s. The four-worker native cable receiver recovered the exact
-authenticated 2 MiB file with a three-second mute at 47 s and delivered 123.42 kbit/s
-including acquisition, repair and final delivery. The earlier per-cycle-only
-build reached 147.69 kbit/s in an undisturbed native GUI transfer, while its
-three-second outage lost two coding cycles. [Cable interruption validation](validation.md#three-second-audio-cable-interruptions).
+reproduces the matched receive power at 100% application volume.
 
 Audio cable permits only the **None** delay/Doppler declaration. This
 applies to Automatic and Manual modes, the controller suite and the native
 receiver. The selected Tested waveform and stationary cable OFDM require
 zero configured shift, at most 100 ppm of clock error and 0.5°/√s phase
-diffusion after margin. **Force Disable** retains the qualified single carrier
-at the Tested setting. Automatic single-carrier selection outside that
-operating point limits the search to 4096-QAM at rate 8/9 or lower. Manual
-controls allow other admitted geometries.
+diffusion after margin. **Force Disable** leaves the dense single-carrier
+candidates available. Manual controls allow other admitted geometries.
 
 Cable **Baseline Generous** uses the 62 dB reference, 4 dB of extra ambient
-noise (`3 + 1` dB), a 51 dB signal-to-residual-error ratio and 1%
+noise (`3 + 1` dB), a 51 dB signal-to-residual-error ratio and zero
 frequency-response loss. The residual budget subtracts a 1 dB margin from
 the roughly 52 dB equivalent of 0.25% decision-directed EVM in the earlier
 4096-QAM OFDM 2 MiB transfer. This estimates aggregate error on the measured
@@ -536,16 +528,28 @@ Decision errors can bias this EVM estimate, especially at lower SNR or
 with dense constellations. The idle PCM analysis supplies the independent
 reference here. [Mahmoud and Arslan, EVM and SNR in nondata-aided receivers](https://doi.org/10.1109/TWC.2009.080862).
 
-The 50, 40, 20 and 10 dB choices show `-00%bw` and keep the 1% allowance.
-The 0, −10, −20 and −30 dB choices show `-01%bw` and budget 2% total.
+The 50, 40, 20 and 10 dB choices show `-00%bw` and reserve no carrier loss.
+The 0, −10, −20 and −30 dB choices show `-01%bw` and budget 1% total.
 All retain the cable's 18.0 kHz SNR reference, even when the modem selects
 a narrower occupied band.
 
-Generous can select stationary OFDM up to 16,384-QAM, with 32,768 samples
-per block and 4,096 samples of receiver equalizer memory. The 50 dB and
-Baseline Generous selections use the denser constellation. The pilot
-geometry and protected nonce are part of the cable waveform identity.
-Both peers need matching updated builds. For OFDM candidates, the resolver
+For full-band dense single-carrier candidates, the receiver fits a bounded
+equalizer on the known opening and verifies it against independent symbols.
+The DATA servo uses pilots to update timing and gain. The 40 dB choice uses
+4096-QAM at rate 8/9, and 50 dB uses 65,536-QAM at DVB-S2 rate 5/6. The dense
+schedule sends eight DATA pilots per interval and places one Arbitrary anchor
+inside each full interval. Differential comparisons still reset every pair.
+Training, nonce and terminal retain their full observation sizes. The outer
+keystream masks every scheduled label after line coding, including pilots
+and repair rows. A tighter residual check governs the shorter DATA pilots.
+The ideal independent Gaussian comparison is a design reference. Presence
+tests also exercise the actual matched filter and adaptive receiver under
+noise. Both peers need matching updated builds.
+[Bit-metric rate analysis](https://arxiv.org/abs/1709.10393) ·
+[DVB-S2 table B.9](https://www.etsi.org/deliver/etsi_en/302300_302399/30230701/01.04.01_60/en_30230701v010401p.pdf#page=48).
+
+Generous also considers stationary OFDM, with 32,768 samples per block and
+4,096 samples of receiver equalizer memory. For OFDM candidates, the resolver
 charges the code rate `R` to the surviving fraction `q`. It requires `R/q` to stay
 at or below the Tested rate and evaluates the payload density per surviving
 tone. The SNR budget also adds `10 log10((1−R)/(q−R))` dB as the fraction
@@ -556,27 +560,6 @@ For explicit calculations above 2% loss, cable Generous OFDM uses a
 1024-QAM ceiling. At 20% loss, a 4096-QAM 2/3 candidate failed one modeled
 clock-extreme notch holdout while 1024-QAM 2/3 recovered it.
 [Bit-metric decoding analysis](https://arxiv.org/abs/0805.1327).
-
-When the full-band Generous calculation supports at least 1024-QAM, Auto
-also evaluates a bulk schedule with 16 LDPC frames per coding cycle and
-48-label Arbitrary line blocks. The differential comparison still resets
-every two labels. The schedule retains the full-band pilot comb and uses
-the existing SNR, parity and carrier-loss admission checks. Auto selects
-the bulk schedule when it improves delivered file rate. At 40 dB, it uses
-4096-QAM at rate 7/9 with 20 source cycles and three repair cycles per full
-group. The 50 MB estimate is approximately 112.24 kbit/s. The bulk line
-geometry has a distinct waveform identity.
-
-The same calculation also evaluates a full-band 16,384-QAM waveform with
-rate-7/9 LDPC, 16 frames per cycle, and the 32,768-sample FFT with a pilot
-every 16 bins. It requires at most 2% calculated band loss and uses the
-conservative square-QAM two-axis floor for about 95% ideal symbol decisions.
-The finite-decoder allowance and the loss of parity to erased tones still
-apply. At 50 dB, the surviving tones have about 44.81 dB available after
-the noise and residual allowances. The calculated decision floor including
-the erased-tone charge is about 44.56 dB. This selects 22 source cycles
-and three repair cycles, for approximately 127.42 kbit/s over 50 MB.
-[50 dB cable validation](validation.md#fast-audio-cable-50-db-bulk-throughput).
 
 For stationary cabled OFDM the equalizer accepts its flat-path shortcut
 only when the fit error is below the lesser of 1% and the squared
@@ -597,23 +580,17 @@ can use the Tested depth for higher sustained throughput.
 
 Tested and the wideband Generous choices derived from it use the same
 [cross-cycle erasure code](fast-capacity-codec.md#audio-cable-cross-cycle-erasure-protection).
-The automatic calculation gives a three-second interruption an additional
-1.5 seconds for tracking recovery. For minimum cycle duration `T`, the
-largest number of cycles this 4.5-second interval can touch is bounded by
-`ceil(4.5 / T) + 1`, including both partially affected edges. This determines
-the repair count. The selector targets 42 seconds of systematic cycles per full
-group, rounding up to whole cycles within the 32-source-cycle limit. The
-full-band bulk schedule targets 120 seconds and reserves at least three
-repair cycles. Its longer groups can absorb an additional failed cycle
-beyond the modeled single interruption. In a full
-group, `N` source cycles and `P` repair cycles keep `N / (N + P)` of the
-cycle rate for source, with a further 32-byte per-cycle digest cost. Automatic
-ranking follows the independently decodable row rate after channel admission,
-so row selection budgets for ordinary noise before allocating any repair
-cycles. The final airtime estimate includes the repair overhead and must fit
-within the Tested rate. More than `P` missing cycles in a group can still
-interrupt a transfer. The GUI shows the configured source and parity counts in **Burst
-repair**, and native `fast-info` reports them with the other fixed dimensions.
+The wide cable schedule stages up to 255 source cycles in one fixed group.
+For an encoded source of up to 25,000,000 bytes within that group, the
+transmitter skips the outer repair suffix. Above that size it budgets a
+three-second interruption and 1.5 seconds for tracking recovery. This
+bounds the number of affected rows by `ceil(4.5 / T) + 1` for minimum row
+duration `T`. The 40 dB group sends two repairs and 50 dB sends three.
+That costs less than 1.2% airtime in a full group. The receiver follows
+the locally selected schedule and accepts a shortened group only after
+physical completion. More than the available repair rows can still be lost
+in a single group. Automatic compares delivered large-file rates after
+qualifying the inner waveform against the Tested and channel bounds.
 [Coding delay and erasure bounds](https://arxiv.org/abs/1801.04241) ·
 [Simultaneous burst and isolated losses](https://arxiv.org/abs/2405.06621).
 

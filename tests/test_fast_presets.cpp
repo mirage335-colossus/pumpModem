@@ -62,7 +62,9 @@ void check_single_carrier_training(const Profile& p) {
     const auto bits=std::countr_zero(p.constellation);
     const auto data=(physical_interval_bits+bits-1)/bits;
     const auto groups=(data+p.pilot_spacing_symbols-1)/p.pilot_spacing_symbols;
-    require(preamble_symbols(p)>0 && interval_symbols(p)==sync_symbols+data+groups*capacity_pilot_symbols,
+    const auto pilots=p.channel==Channel::wire&&p.extended_line_blocks&&p.burst_data_cycles>32&&
+        p.constellation>=4096?8:capacity_pilot_symbols;
+    require(preamble_symbols(p)>0 && interval_symbols(p)==sync_symbols+data+groups*pilots,
         "Capacity preset dropped common single-carrier training or tracking");
     check_preamble_duration(p);
 }
@@ -106,7 +108,7 @@ void check_generous_presets() {
         const bool wire=channel==Channel::wire;
         const bool ssb=channel==Channel::ssb;
         const bool fm=channel==Channel::fm;
-        const auto loss_percent=wire?1.:ssb?5.:fm?.1:20.;
+        const auto loss_percent=wire?0.:ssb?5.:fm?.1:20.;
         const double survivor=1.-loss_percent/100.;
         require(!tested.generous&&!tested.profile.generous_preamble&&
             tested.expected_snr_db==snr&&tested.reference_bandwidth_hz==reference,
@@ -120,7 +122,7 @@ void check_generous_presets() {
             const double spacing=double(p.sample_rate)/p.ofdm_fft_size;
             const auto bins=std::floor(p.ofdm_high_hz/spacing)-std::ceil(p.ofdm_low_hz/spacing)+1.;
             const auto lost=std::ceil(loss_percent*bins/100.);
-            require(fixed_budget.total_carriers==bins&&fixed_budget.lost_carriers==lost&&lost>=1.,
+            require(fixed_budget.total_carriers==bins&&fixed_budget.lost_carriers==lost,
                 "Generous did not round the frequency loss up to complete active OFDM carriers");
             modeled_bandwidth=bins*spacing;
             surviving_fraction=(bins-lost)/bins;
@@ -177,7 +179,8 @@ void check_generous_presets() {
         validate_receiver_assumptions(p,clean);
         check_generous_preamble(p);
         const auto& budget=*generous.generous;
-        const auto surviving=1.-double(budget.lost_carriers)/budget.total_carriers;
+        const auto surviving=budget.total_carriers?1.-double(budget.lost_carriers)/budget.total_carriers:
+            1.-budget.bandwidth_loss_percent/100.;
         const auto marker_reserve=channel==Channel::acoustic_short||channel==Channel::wire?
             -10.*std::log10(surviving):0.;
         require(std::abs(generous.expected_snr_db-budget.design_snr_db-marker_reserve)<1e-8,
@@ -189,16 +192,17 @@ void check_generous_presets() {
             const auto cable=resolve_generous_snr_preset(tested,40.,0,clean);
             const auto& fast=high.profile;
             const auto rate=estimate_transmission(fast,true,50'000'000).source_bps;
-            require(fast.constellation==16384&&fast.code_rate==CodeRate::seven_ninths&&
-                fast.acoustic_ofdm&&fast.ofdm_fft_size==32768&&fast.ofdm_pilot_stride==16&&
-                fast.extended_line_blocks&&fast.burst_parity_cycles>=3&&high.generous->lost_carriers==123&&
-                rate>125'000.&&rate<high.generous->capacity_bps,
-                "50 dB cable did not select the qualified dense OFDM waveform with its reserves");
-            require(cable.profile.extended_line_blocks&&cable.profile.acoustic_ofdm&&
-                cable.profile.constellation==4096&&cable.profile.burst_parity_cycles>=3&&
-                cable.generous->lost_carriers==123,
+            require(fast.constellation==65536&&fast.code_rate==CodeRate::five_sixths&&
+                !fast.acoustic_ofdm&&fast.extended_line_blocks&&fast.burst_data_cycles==255&&
+                fast.burst_parity_cycles>=3&&high.generous->bandwidth_loss_percent==0.&&
+                rate>185'000.&&rate<high.generous->capacity_bps,
+                "50 dB cable did not select the qualified dense single-carrier waveform");
+            require(cable.profile.extended_line_blocks&&!cable.profile.acoustic_ofdm&&
+                cable.profile.constellation==4096&&cable.profile.code_rate==CodeRate::eight_ninths&&
+                cable.profile.burst_data_cycles==255&&cable.profile.burst_parity_cycles>=2&&
+                cable.generous->bandwidth_loss_percent==0.,
                 "40 dB cable failed to select the qualified bulk geometry with its physical reserves");
-            require(estimate_transmission(cable.profile,true,50'000'000).source_bps>110'000.,
+            require(estimate_transmission(cable.profile,true,50'000'000).source_bps>150'000.,
                 "40 dB cable dropped below the qualified sustained file-rate range");
         }
         rejects([&]{resolve_generous_snr_preset(generous,tested.expected_snr_db,0,clean);});
@@ -1161,7 +1165,7 @@ int main() {try {
     rejects([&]{resolve_snr_preset(Channel::wire,36.,wire_rf);});
     const auto new_wire=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),clean);
     require(!new_wire.profile.acoustic_ofdm&&new_wire.profile.constellation==65536&&
-            new_wire.profile.interleave_depth==8&&new_wire.profile.amplitude==.126&&
+            new_wire.profile.interleave_depth==16&&new_wire.profile.amplitude==.126&&
             std::abs(occupied_bandwidth_hz(new_wire.profile)-18000.)<1e-6,
         "Tested cable lost the measured single-carrier geometry or 18 kHz passband");
     auto wire_fade=clean;wire_fade.delay_ms=.5;

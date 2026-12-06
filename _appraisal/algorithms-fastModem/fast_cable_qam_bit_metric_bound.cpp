@@ -77,7 +77,9 @@ void report_rate(double snr_db, unsigned side) {
 }
 
 int main() {
-    for (const double snr_db : {35.85, 36., 38., 40., 44.763, 44.807, 50.})
+    // 35.95079 and 44.89269 are the 40 and 50 dB cable budgets at
+    // 17,647.06 symbols/s with 18 kHz occupied bandwidth and zero loss.
+    for (const double snr_db : {35.85, 35.95079, 36., 38., 40., 44.763, 44.807, 44.89269, 50.})
         for (const unsigned side : {32U, 64U, 128U, 256U})
             report_rate(snr_db, side);
 }

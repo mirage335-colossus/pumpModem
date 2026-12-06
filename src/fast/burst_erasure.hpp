@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/fast/outer_rs.hpp"
+#include "datapump/fast/profile.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,8 +13,14 @@
 
 namespace datapump::fast::detail {
 
-inline constexpr unsigned max_burst_data_cycles = 32;
+inline constexpr unsigned max_standard_burst_data_cycles = 32;
+inline constexpr unsigned max_burst_data_cycles = 255;
 inline constexpr unsigned max_burst_parity_cycles = 4;
+inline constexpr std::uint64_t cable_burst_threshold_bytes = 25'000'000;
+
+inline bool uses_long_cable_burst(const Profile& p) noexcept {
+    return p.channel == Channel::wire && p.burst_data_cycles > max_standard_burst_data_cycles;
+}
 
 namespace burst_erasure_detail {
 
@@ -28,8 +35,10 @@ inline void validate_geometry(std::size_t data_count, std::size_t parity_count,
 // Distinct data and parity points make every square Cauchy submatrix
 // invertible. XOR is subtraction in this field.
 inline std::uint16_t coefficient(unsigned parity, unsigned data) {
+    // New source points skip the original four repair points.
+    const auto data_point = data < max_standard_burst_data_cycles ? data : data + max_burst_parity_cycles;
     return outer_rs::detail::field().div(
-        1, static_cast<std::uint16_t>((max_burst_data_cycles + parity) ^ data));
+        1, static_cast<std::uint16_t>((max_standard_burst_data_cycles + parity) ^ data_point));
 }
 
 inline void add_scaled(Bytes& target, const Bytes& source, std::uint16_t factor) {
@@ -73,18 +82,15 @@ inline void invert(Matrix& matrix, unsigned width) {
 
 } // namespace burst_erasure_detail
 
-inline std::vector<Bytes> burst_parity(std::span<const Bytes> data, unsigned parity_count) {
-    const auto row_bytes = data.empty() ? 0 : data.front().size();
-    burst_erasure_detail::validate_geometry(data.size(), parity_count, row_bytes);
-    for (const auto& row : data)
-        if (row.size() != row_bytes) throw Error("Mismatched Fast burst repair row size");
-
-    std::vector<Bytes> parity(parity_count, Bytes(row_bytes));
+inline void accumulate_burst_parity(std::vector<Bytes>& parity, unsigned parity_count,
+                                    const Bytes& source, unsigned column) {
+    burst_erasure_detail::validate_geometry(column + 1, parity_count, source.size());
+    if (parity.empty()) parity.assign(parity_count, Bytes(source.size()));
+    else if (parity.size() != parity_count || parity.front().size() != source.size())
+        throw Error("Mismatched Fast burst repair row size");
     for (unsigned row = 0; row < parity_count; ++row)
-        for (unsigned column = 0; column < data.size(); ++column)
-            burst_erasure_detail::add_scaled(parity[row], data[column],
-                burst_erasure_detail::coefficient(row, column));
-    return parity;
+        burst_erasure_detail::add_scaled(parity[row], source,
+            burst_erasure_detail::coefficient(row, column));
 }
 
 // The caller supplies integrity-checked rows at their original timed positions.

@@ -14,9 +14,10 @@ using namespace datapump::fast;
 namespace {
 CodeRate parse_rate(std::string_view name) {
     if (name == "7/9") return CodeRate::seven_ninths;
+    if (name == "5/6") return CodeRate::five_sixths;
     if (name == "8/9") return CodeRate::eight_ninths;
     if (name == "9/10") return CodeRate::nine_tenths;
-    throw Error("Expected 7/9, 8/9 or 9/10");
+    throw Error("Expected 7/9, 5/6, 8/9 or 9/10");
 }
 double elapsed(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

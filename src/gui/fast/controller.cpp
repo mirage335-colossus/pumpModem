@@ -19,6 +19,7 @@
 #include "datapump/crypto.hpp"
 #include "datapump/received_text.hpp"
 #include "../../fast/acoustic_ofdm.hpp"
+#include "../../fast/burst_erasure.hpp"
 #include "../../fast/fsk_parallel.hpp"
 #include <algorithm>
 #include <array>
@@ -120,6 +121,7 @@ std::string coding_id(fast::CodeRate r) {
     case fast::CodeRate::three_quarters:return "three-quarters";
     case fast::CodeRate::seven_eighths:return "seven-eighths";
     case fast::CodeRate::seven_ninths:return "seven-ninths";
+    case fast::CodeRate::five_sixths:return "five-sixths";
     case fast::CodeRate::eight_ninths:return "eight-ninths";
     case fast::CodeRate::nine_tenths:return "nine-tenths";
     }
@@ -127,7 +129,7 @@ std::string coding_id(fast::CodeRate r) {
 }
 fast::CodeRate coding_rate(const std::string& id) {
     for(auto r:{fast::CodeRate::half,fast::CodeRate::two_thirds,fast::CodeRate::three_quarters,fast::CodeRate::seven_eighths,
-                fast::CodeRate::seven_ninths,fast::CodeRate::eight_ninths,fast::CodeRate::nine_tenths})
+                fast::CodeRate::seven_ninths,fast::CodeRate::five_sixths,fast::CodeRate::eight_ninths,fast::CodeRate::nine_tenths})
         if(coding_id(r)==id)return r;
     throw Error("Unknown Fast coding selection");
 }
@@ -475,6 +477,11 @@ struct Controller::Impl {
             f(F::fast_coding).options={{"half","LDPC 1/2"},{"two-thirds","LDPC 2/3"},{"three-quarters","LDPC 3/4"},{"seven-ninths","LDPC 7/9"},{"eight-ninths","LDPC 8/9"},{"nine-tenths","LDPC 9/10"}};
             if(settings.profile.ldpc_frame_bits!=64800&&settings.profile.channel!=fast::Channel::ssb)
                 f(F::fast_coding).options.resize(3);
+            if(settings.profile.channel==fast::Channel::wire&&!settings.profile.acoustic_ofdm&&
+               settings.profile.ldpc_frame_bits==64800) {
+                auto& options=f(F::fast_coding).options;
+                options.insert(options.begin()+4,{"five-sixths","LDPC 5/6"});
+            }
             if(fast::small_ldpc_frame(settings.profile.ldpc_frame_bits)&&!settings.profile.acoustic_ofdm)
                 f(F::fast_constellation).options={{"4","4-QAM"}};
             f(F::fast_depth).options={{"1","1 LDPC block"},{"2","2 LDPC blocks"},{"4","4 LDPC blocks"},{"8","8 LDPC blocks"},{"16","16 LDPC blocks"}};
@@ -1457,9 +1464,12 @@ struct Controller::Impl {
         auto& detail=f(F::fast_detail).text;
         detail+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+
             " bits · Steady modem payload: "+payload+" · excludes startup, quiet and compression";
-        if(p.burst_parity_cycles)
+        if(p.burst_parity_cycles) {
             detail+="\nBurst repair · "+std::to_string(p.burst_data_cycles)+" source cycles + "+
                 std::to_string(p.burst_parity_cycles)+" parity cycles";
+            if(fast::detail::uses_long_cable_burst(p))
+                detail+=" · for encoded cable transfers over 25 MB";
+        }
         if(expected_budget) {
             const auto& budget=*expected_budget;
             const auto loss=budget.bandwidth_loss_percent;

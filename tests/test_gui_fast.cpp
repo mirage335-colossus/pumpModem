@@ -456,7 +456,8 @@ void rate_and_spectrum_presentation() {
     const auto payload=fast_ui::expected_modem_bitrate(profile,false);
     check(payload>0&&payload<fast::gross_bitrate(profile)*fast::code_rate_value(profile.code_rate),
         "Displayed expected rate omitted outer parity, integrity or modem framing");
-    const auto systematic=(fast::capacity_information_bytes(profile)&~std::size_t{1})-2*fast::capacity_parity_symbols(profile);
+    const auto systematic=(fast::capacity_information_bytes(profile)&~std::size_t{1})-
+        2*fast::capacity_parity_symbols(profile)-(profile.burst_parity_cycles?32:0);
     const auto public_slots=systematic-32-1;
     const auto private_slots=((systematic-32)/16)*16-1;
     check(std::abs(fast_ui::expected_modem_bitrate(profile,true)/payload-
@@ -1698,7 +1699,7 @@ void expected_profile_controls() {
     controller.select(F::fast_profile,"wire");
     select_clean_tested(controller,"62");
     check_auto_snr(expected,"62","18.0");
-    check(generous_detail.find("Burst repair · 18 source cycles + 3 parity cycles")!=std::string::npos,
+    check(generous_detail.find("Burst repair · 255 source cycles + 3 parity cycles")!=std::string::npos,
         "The Tested Audio Cable detail did not report its cross-cycle repair geometry");
     constexpr std::array cable_menu{
         MenuRow{"manual","Manual"},MenuRow{"62","Auto: Tested 62dB SNR 18.0kHz bw"},
@@ -1717,23 +1718,23 @@ void expected_profile_controls() {
     controller.select(F::fast_expected_snr,"generous-baseline");
     check(expected.selected=="generous-baseline"&&controller.enabled(C::fast_transmit)&&
         generous_detail.find("Generous theoretical estimate · 62 dB declared")!=std::string::npos&&
-        generous_detail.find("1% bandwidth loss")!=std::string::npos&&
-        generous_detail.find("Burst repair · 22 source cycles + 3 parity cycles")!=std::string::npos,
+        generous_detail.find("0% bandwidth loss")!=std::string::npos&&
+        generous_detail.find("Burst repair · 255 source cycles + 3 parity cycles")!=std::string::npos,
         "Cable Baseline Generous did not apply its modeled reserve at the new reference");
-    for(const auto [snr,source_cycles]:std::array{std::pair{"50","22"},std::pair{"40","20"}}) {
+    for(const auto [snr,parity_cycles]:std::array{std::pair{"50","3"},std::pair{"40","2"}}) {
         const auto id=std::string("generous:")+snr;
-        const auto repair=std::string("Burst repair · ")+source_cycles+" source cycles + 3 parity cycles";
+        const auto repair=std::string("Burst repair · 255 source cycles + ")+parity_cycles+" parity cycles";
         controller.select(F::fast_expected_snr,id);
         check(expected.selected==id&&controller.enabled(C::fast_transmit)&&
             generous_detail.find(std::string("Generous theoretical estimate · ")+snr+" dB declared")!=std::string::npos&&
-            generous_detail.find("1% bandwidth loss")!=std::string::npos&&
+            generous_detail.find("0% bandwidth loss")!=std::string::npos&&
             generous_detail.find(repair)!=std::string::npos,
             "Audio Cable did not use its high-SNR Generous budget");
     }
     controller.select(F::fast_expected_snr,"generous:0");
     check(expected.selected=="generous:0"&&controller.enabled(C::fast_transmit)&&
-        generous_detail.find("2% bandwidth loss")!=std::string::npos,
-        "Audio Cable did not add the lower tiers' 1% bandwidth allowance to the baked reserve");
+        generous_detail.find("1% bandwidth loss")!=std::string::npos,
+        "Audio Cable did not apply the lower tiers' 1% bandwidth allowance");
     controller.select(F::fast_expected_snr,"generous:-20");
     check(expected.selected=="generous:-20"&&controller.enabled(C::fast_transmit)&&
         generous_detail.find(" · Single carrier · 4-QAM · 15.625 symbols/s")!=std::string::npos,

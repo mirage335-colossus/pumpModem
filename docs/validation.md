@@ -1569,6 +1569,110 @@ passed all 125 tests, including the paced Session, active acoustic FSK
 Session, native GUI Live and GUI loopback. The CLI, GUI and standalone
 Fast probe all rebuilt from the same source.
 
+## Fast Audio Cable full-band single-carrier transfers
+
+The current Audio cable presets use the established 18 kHz reference over
+300–18,300 Hz. At 40 and 50 dB, they reserve zero frequency loss while
+retaining 4 dB of ambient noise allowance and a 51 dB residual-error budget.
+The integrated design SNRs are 35.865 and 44.807 dB. Their corresponding
+Gaussian capacity ceilings are 214.46 and 267.92 kbit/s. Transferring
+25 decimal MB in 15 minutes needs 222.22 kbit/s.
+
+| Declared Expected | Single-carrier settings | 5 MB estimate | 25 MB estimate | 50 MB estimate | Share of adjusted bound |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 40 dB | 4096-QAM, LDPC 8/9 | 4 min 35 s | 20 min 04 s | 167.39 kbit/s | 78.1% |
+| 50 dB | 65,536-QAM, LDPC 5/6 | 3 min 51 s | 16 min 30 s | 203.79 kbit/s | 76.1% |
+
+These native estimates use encoded bytes and include startup and final
+group overhead, excluding any change in the number of bytes due to
+compression. The 50 MB estimates on the prior build were 112.24 and
+127.42 kbit/s. Both new candidates use 17,647 symbols/s, a trained
+equalizer with independently held verification, eight DATA pilots per
+interval, and 2,016 logical line bits per 2,048-bit physical interval.
+Their preamble and nonce retain the full observation geometry.
+[Timing calculation](../local-evidence/fast-cable-capacity/native-airtimes.tsv).
+
+The 65,536-QAM rate-8/9 code failed even with perfect symbol timing and
+independent Gray soft metrics at the 50 dB design point. Rate 5/6 using the
+DVB-S2 B.9 matrix recovered the same kind of test at both ideal noise
+seeds and after another 0.5 dB of ideal degradation. The flat 16,384-QAM
+short-FFT OFDM alternate passed the abbreviated tests, but failed the
+two 5 MB tests and the positive-clock interrupted test. Its independent
+refresh check reduced row failures without recovering that transfer.
+At 40 dB the shorter 4096-QAM OFDM candidate did complete in the
+5 MB tests. It delivered about 108 kbit/s with its earlier repair geometry.
+[Bit-metric bounds](../_appraisal/algorithms-fastModem/fast_cable_qam_bit_metric_bound.cpp) ·
+[Bit-metric formulation](https://arxiv.org/abs/1709.10393) ·
+[DVB-S2 normal-frame code](https://www.etsi.org/deliver/etsi_en/302300_302399/30230701/01.04.01_60/en_30230701v010401p.pdf#page=48) ·
+[OFDM comparison](../local-evidence/fast-cable-capacity/ofdm/selected-airtimes.tsv).
+
+The wide codec accepted exactly 25,000,000 encoded bytes with no repair
+suffix and repaired two consecutive missing source rows in the
+26,000,000-byte fixture. Those fixtures supply physical completion to the
+codec, so they provide a separate check of the coding and size contract.
+[Wide-group codec checks](../local-evidence/fast-cable-capacity/fec-codec-26m.txt).
+
+The native receiver recovered exact authenticated 26 MB files at both
+design points and verified the physical terminal. The 40 dB case used
+−98.169 ppm clock error and delivered 165.54 kbit/s in 1,256.50 seconds.
+The 50 dB case used +99.003 ppm and delivered 201.35 kbit/s in 1,033.03
+seconds. Each received three seconds of additive broadband PCM at 0.4
+RMS, repaired two source rows, and remained within the 17-second capture
+queue budget. These extended probes raised the test limits and linked
+the application's codec and receiver unchanged.
+[40 dB native receipt](../local-evidence/fast-cable-capacity/g40-26mb-modeled.json) ·
+[50 dB native receipt](../local-evidence/fast-cable-capacity/g50-26mb-modeled.json).
+
+The final probe also recovered both 30 MB files with the three-second
+disturbance crossing the first group's source-to-repair boundary. At
+40 dB and +99.003 ppm, it delivered 165.08 kbit/s over 1,453.84 seconds.
+At 50 dB and −98.169 ppm, it delivered 200.56 kbit/s over 1,196.67 seconds.
+Both verified the terminal and repaired one source row. Their peak modeled
+backlogs were 1.60 and 2.14 seconds. The final build separately passed
+every admitted Audio cable Expected selection. The −20 dB case completed by
+the observed loss-of-lock fallback, and −30 dB remained below admission.
+[40 dB boundary receipt](../local-evidence/fast-cable-capacity/g40-30mb-boundary-modeled.json) ·
+[50 dB boundary receipt](../local-evidence/fast-cable-capacity/g50-30mb-boundary-modeled.json) ·
+[Final Expected matrix](../local-evidence/fast-cable-capacity/expected-final/expected-matrix.tsv).
+
+The 62 dB Tested reference passed a 2 MiB live transfer at −98.169 ppm
+with zero failed LDPC frames and authenticated delivery at 164.06 kbit/s
+including startup. The first 50 dB live run lost timing lock after 1,055
+intervals. It reached physical timeout and correctly withheld the file.
+[Tested live receipt](../local-evidence/fast-cable-capacity/tested-final-2m-live.json) ·
+[Initial 50 dB live receipt](../local-evidence/fast-cable-capacity/g50-5mb-live.json).
+
+A fresh 2 MiB 50 dB case recovered the exact authenticated bytes with all
+336 inner frames and a verified terminal, at +99.003 ppm and with injected
+50 dB test noise. Replaying the same capture remained exact with the updated
+receiver. A controlled deletion of 1,024 samples reproduced the earlier
+stall in a separate native waveform. The shared SSB marker-recovery check
+also recovered that addressed marker on dense cable with a bounded local
+aperture, keeping the original interval ordinal and the fitted clock slope.
+The separate +1,200-sample insertion control passed at the opposite clock
+extreme. The original failed live run had no PCM capture to identify its
+specific discontinuity.
+[Fresh 50 dB live receipt](../local-evidence/fast-cable-capacity/g50-2mb-diagnostic.json) ·
+[Marker-recovery controls](../local-evidence/fast-cable-capacity/sc-origin/).
+
+The live 5 MB tests used Left mono, 100% application gain and noise keyed
+to their Expected declarations. At 40 dB with −98.169 ppm clock offset,
+goodput was 148.75 kbit/s over 268.90 seconds and all 720 inner frames
+passed. The final 50 dB test, at +99.003 ppm, delivered 178.04 kbit/s
+over 224.67 seconds with all 768 inner frames decoded. Both recovered
+exact authenticated files, verified the terminal and reported no clipped
+samples. The latter capture had no reported discontinuity. The separate
+insertion/deletion tests qualify the dense feedforward linear equalizer
+path's origin recovery.
+[40 dB live receipt](../local-evidence/fast-cable-capacity/g40-5mb-live.json) ·
+[Final 50 dB live receipt](../local-evidence/fast-cable-capacity/g50-5mb-final-live.json).
+
+This validation uses native apps built from the changes based on
+`8664170d`. Keep compact receipts to compare future cable regressions
+until a later qualification replaces them. Raw captures were discarded
+after verifying delivery and replaying the timing diagnostic.
+[Native binary hashes](../local-evidence/fast-cable-capacity/native-binaries.sha256).
+
 ## Fast Audio Cable 40 dB bulk throughput
 
 At the same 40 dB Expected declaration, the encrypted 50 MB estimate

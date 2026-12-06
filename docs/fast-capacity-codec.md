@@ -8,9 +8,10 @@ and fixed interval padding. The capacity and physical masks follow line coding
 and differential encoding. Every complete DATA block starts with a label, its
 exact duplicate, and a reflected label. This bounds unchanged-symbol runs and
 reserves a repeat within the DATA calendar before masking. The mapper uses
-blocks of at most 16 labels for ordinary QAM and OFDM, or at most 48 for FSK and
-the short bootstrap with frequent pilots. It resolves the constraint in the
-configured label alphabet. Differential encoding uses adjacent pairs with
+blocks of at most 16 labels for ordinary QAM and OFDM, or at most 48 for FSK,
+extended cable blocks, and the short bootstrap with frequent pilots. Dense
+single-carrier cable uses one block per interval, with 170 complete labels
+at 4096-QAM and 128 at 65,536-QAM. Differential encoding uses adjacent pairs with
 bounded state, adapting all label bits for FSK and only the two Gray sign bits
 for QAM. A common bit inversion in both unmasked observations cancels in the
 relative decision. For 2-FSK, a swap of the two tones complements both labels
@@ -78,9 +79,10 @@ Tracking and verification use separate observations of the addressed marker.
 
 The capacity `interleave_depth` is the number of LDPC frames per coding cycle,
 from 1 through 16; the cable default is four. In this bulk family every LDPC frame has 64,800 coded
-bits. Supported information widths are 32,400 bits (1/2), 43,200 (2/3), 48,600 (3/4), 50,400
-(7/9), 57,600 (8/9), and 58,320 (9/10). The 7/9 matrix is DVB-S2X; the other
-five are DVB-S2. The same fixed-cycle codec is usable by cable or explicitly
+bits. Supported information widths are 32,400 bits (1/2), 43,200 (2/3), 48,600 (3/4),
+50,400 (7/9), 54,000 (5/6), 57,600 (8/9), and 58,320 (9/10). Rate 7/9 uses a
+DVB-S2X matrix. The other six are DVB-S2. Rate 5/6 uses table B.9 and is limited
+to single-carrier Audio cable. The fixed-cycle codec also supports explicitly
 selected acoustic capacity modulation; the local channel is integrity-bound.
 
 A cycle concatenates the information areas of all its LDPC frames. Its outer RS
@@ -103,6 +105,7 @@ The four-frame, single-cycle layout has these capacities.
 | 2/3 | 21,600 | 68 | 21,532 | 0.3158% | 21,499 | 21,487 |
 | 3/4 | 24,300 | 76 | 24,224 | 0.3137% | 24,191 | 24,191 |
 | 7/9 | 25,200 | 76 | 25,124 | 0.3025% | 25,091 | 25,087 |
+| 5/6 | 27,000 | 84 | 26,916 | 0.3121% | 26,883 | 26,879 |
 | 8/9 | 28,800 | 88 | 28,712 | 0.3065% | 28,679 | 28,671 |
 | 9/10 | 29,160 | 88 | 29,072 | 0.3027% | 29,039 | 29,039 |
 
@@ -316,11 +319,23 @@ Each protected cycle reserves 32 systematic bytes for a SHA-256 digest binding
 its contents, physical cycle ordinal and source or repair role. The receiver
 uses those checks to classify unusable cycles as erasures and collects surviving
 rows at their original positions. Repaired source areas still pass their usual
-checks. A shortened last group carries the configured number of repair cycles.
+checks. A shortened last group normally carries the configured repair suffix.
 At physical finish, consistent verified repair roles identify the locally
 bounded shortened layout. If every repair role is absent, only the already
 verified data prefix is eligible. Source flags, final padding and the whole-source
 MAC or signature remain the publication checks for authenticated sources.
+
+High-rate cable can configure up to 255 source cycles per group. This
+amortizes the interruption reserve and lets about 25 MB of encoded data
+fit in a single group. When a transfer finishes in its first group and the
+transmitter counts at most 25,000,000 encoded source bytes before signatures
+or private authentication, it sends the physical terminal after DATA. Larger
+transfers send the configured repair suffix, including for the first and
+last groups. The receiver still follows the fixed local row schedule and
+processes a shortened group only after verified physical completion. Source
+compression can bring a larger original file within the encoded threshold.
+The wider Cauchy matrix uses additional data points outside the original
+repair coordinates, and its separate profile identity binds the new schedule.
 
 The codec covers every row of the first group with its bootstrap mask so the
 receiver can repair the bootstrap before learning the salt. Later groups use the
@@ -330,9 +345,12 @@ mask at its own physical ordinal. Repair sends parity in fresh addressed
 constellation labels. The profile binds the local group dimensions and packet
 coding version, so both peers use the matching waveform.
 
-The format bounds an active group to at most 32 source cycles and four repair
-cycles. A full group can release its verified source areas as soon as its last
-cycle is available. The terminal or scored timeout still governs file delivery.
+The standard format bounds an active group to at most 32 source cycles. Both
+formats allow up to four repair cycles. A full group can release its verified
+source areas as soon as its last cycle is available. In the wide cable format,
+first-group verified-byte progress can wait until that group completes or the
+physical terminal, while signal tracking and LDPC diagnostics continue. The
+terminal or scored timeout still governs file delivery.
 Protected reception assumes that preamble acquisition established a timed DATA
 calendar. An interruption that prevents acquisition or removes the receiver's
 sample-count reference falls outside the packet erasure model.
@@ -427,8 +445,12 @@ caller acts as one worker and joins the others before processing outer RS.
 Frame outputs, diagnostics and exceptions are aggregated in input order;
 parallel scheduling preserves the codewords and acceptance checks. Single-carrier
 cable without cross-cycle protection uses one decoder's scratch lifetime.
-The protected receiver stages at most one group's verified rows, with at most
-four residual and four solution rows during repair.
+The sender accumulates each repair row as its data rows are emitted. The
+protected receiver stages at most one group's verified rows, with at most
+four residual and four solution rows during repair. A wide cable group
+stages at most 259 rows, below 29 MiB at maximum coding depth and rate. Timed
+positions count toward the available local source-area quota with a bounded
+allowance for the opening and repair rows.
 Graphs, field tables, and interleave schedules are immutable shared data. Each
 used frame/depth/constellation tuple retains one frame-length byte schedule.
 The finite five-frame-family, 16-depth, 11-order cache is bounded below 15 MiB;
@@ -462,7 +484,10 @@ decoding.
 The focused `test_fast_codec --wire-burst-repair` case checks recovery of the
 erased bootstrap and source rows, shortened final groups, and an unobserved
 repair suffix. It also checks withholding at transport EOF and when too few
-verified rows remain.
+verified rows remain. Wide cable coverage also checks repair beyond the first
+32 data points, the exact 25 MB-estimator boundary, physical completion
+without a short first group's repair suffix, a lost final DATA row, and the
+receive quota before group retention.
 Acoustic channel tests cover rates 1/2, 2/3 and 3/4 at depths one and four in both
 integrity modes: independent continuation/final byte layout, mandatory final
 cycles, deferred padding interpretation, incomplete-file integrity failure, and

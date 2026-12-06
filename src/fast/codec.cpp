@@ -671,6 +671,9 @@ void ReceivedFile::save(const std::filesystem::path& path,bool shellcode_mode)co
 }
 
 namespace {
+bool omit_first_cable_repairs(const Profile& p,std::uint64_t encoded_bytes) {
+    return detail::uses_long_cable_burst(p)&&encoded_bytes<=detail::cable_burst_threshold_bytes;
+}
 TransmitEstimate estimate_with_trailer(const Profile& p,bool encrypted,std::uint64_t bytes,
                                       std::size_t trailer_size,bool mark_tape) {
     validate(p);
@@ -678,7 +681,8 @@ TransmitEstimate estimate_with_trailer(const Profile& p,bool encrypted,std::uint
     if(payload_bytes>xz_size_bound(attachment::source_limit(256ULL*1024*1024)))throw Error("Fast encoded source exceeds local memory budget");
     bytes+=trailer_size;
     const auto cycles=(combined_source_bootstrap(p,encrypted)?1:2)+bytes/capacity_source_bytes_per_cycle(p,encrypted);
-    const auto parity=p.burst_parity_cycles?
+    const auto parity=p.burst_parity_cycles&&
+        !(cycles<=p.burst_data_cycles&&omit_first_cable_repairs(p,payload_bytes))?
         (1+(cycles-1)/p.burst_data_cycles)*p.burst_parity_cycles:0;
     TransmitEstimate out;out.intervals=(cycles+parity)*cycle_intervals(p);
     out.samples=transmission_samples(p,out.intervals)+end_silence_samples(p);
@@ -806,9 +810,9 @@ struct StreamEncoder::Impl {
     Profile profile;std::optional<Crypto> crypto;std::optional<AmateurKey> signing_key;std::optional<Crypto> public_stream_key;SourceReader reader;std::function<Bytes(std::size_t)> random;Bytes salt;std::unique_ptr<ConfidentialityCbc> cipher;Bytes wire;
     OuterCipher bootstrap_cipher,transfer_cipher;
     std::size_t offset=0;std::uint64_t source_count=0,intervals=0,ordinal=0;
-    std::vector<Bytes> burst_source,burst_repair;
+    std::vector<Bytes> burst_repair;
     std::uint64_t burst_wire_ordinal=0;
-    unsigned burst_repair_offset=0;
+    unsigned burst_source_count=0,burst_repair_offset=0;
     bool first_burst_group=true;
     bool bootstrap=true,source_end=false,final_cycle=false;SourceEncoding source_encoding;
     DigestContext source_digest{nullptr,EVP_MD_CTX_free};Bytes authentication;std::size_t authentication_offset=0;
@@ -829,7 +833,6 @@ struct StreamEncoder::Impl {
     }
     ~Impl() {
         if(crypto&&!ordinal)OPENSSL_cleanse(wire.data(),wire.size());
-        cleanse_rows(burst_source);
         cleanse_rows(burst_repair);
     }
     bool amateur_signed() const noexcept {return !crypto&&signing_key.has_value();}
@@ -936,22 +939,30 @@ struct StreamEncoder::Impl {
             first_burst_group?bootstrap_cipher:transfer_cipher);
     }
     bool next_burst_cycle() {
-        if(burst_repair.empty()&&(final_cycle||burst_source.size()==profile.burst_data_cycles)) {
-            if(burst_source.empty())return false;
-            burst_repair=detail::burst_parity(burst_source,profile.burst_parity_cycles);
-            cleanse_rows(burst_source);
-            burst_repair_offset=0;
-        }
-        if(burst_repair.empty()) {
-            auto& row=burst_source.emplace_back();
-            (void)source_cycle(row);
-            emit_burst_row(row,0);
-        } else {
+        if(final_cycle||burst_source_count==profile.burst_data_cycles) {
+            if(!burst_source_count)return false;
+            // Only a transfer contained in the first group can omit repair.
+            // Its physical terminal leaves a locally bounded source prefix.
+            if(first_burst_group&&final_cycle&&omit_first_cable_repairs(profile,source_count)) {
+                cleanse_rows(burst_repair);
+                burst_source_count=0;
+                return false;
+            }
             emit_burst_row(burst_repair[burst_repair_offset],burst_repair_offset+1);
             if(++burst_repair_offset==burst_repair.size()) {
                 cleanse_rows(burst_repair);
+                burst_source_count=0;
+                burst_repair_offset=0;
                 first_burst_group=false;
             }
+        } else {
+            SecretBytes row;
+            (void)source_cycle(row.bytes);
+            // Accumulate while transmitting DATA so a long group does not
+            // retain source rows or pause for an end-of-group parity pass.
+            detail::accumulate_burst_parity(burst_repair,profile.burst_parity_cycles,
+                                            row.bytes,burst_source_count++);
+            emit_burst_row(row.bytes,0);
         }
         return true;
     }
@@ -1232,6 +1243,15 @@ struct StreamDecoder::Impl {
         if(burst_wire_ordinal==std::numeric_limits<std::uint64_t>::max())throw Error("Fast cycle counter exhausted");
         const auto index=burst_wire_ordinal++;
         const auto slot=burst_rows.size();
+        if(detail::uses_long_cable_burst(profile)) {
+            // Charge timed positions before retaining a long group's rows.
+            // At most the bounded local repair suffix and separate opening
+            // can be additional to the remaining fixed source-area quota.
+            const auto width=source_bytes_per_group(profile,crypto.has_value());
+            const auto separate_bootstrap=!bootstrap_received&&!combined_source_bootstrap(profile,crypto.has_value());
+            const auto row_limit=(quota-stats.spool_bytes)/width+profile.burst_parity_cycles+separate_bootstrap;
+            if(slot>=row_limit)throw Error("Fast receive memory quota exceeded");
+        }
         auto& row=burst_rows.emplace_back();
         if(std::ranges::all_of(soft,[](float llr){return llr==0.F;})) {
             // No LDPC work can recover an entirely absent word.

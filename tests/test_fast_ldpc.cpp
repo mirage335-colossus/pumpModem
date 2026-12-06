@@ -54,7 +54,8 @@ template<class Table> bool independent_syndrome(const Bytes& bits) {
     return true;
 }
 constexpr std::array rates{CodeRate::half, CodeRate::three_quarters, CodeRate::seven_ninths,
-                           CodeRate::eight_ninths, CodeRate::nine_tenths, CodeRate::two_thirds};
+                           CodeRate::eight_ninths, CodeRate::nine_tenths, CodeRate::two_thirds,
+                           CodeRate::five_sixths};
 void fixtures() {
     // Frozen SHA-256 of 64800 unpacked 0/1 code bits from the independently
     // compiled xdsopl encoder.hh at pinned commit 32357d8..., with source()'s
@@ -65,8 +66,9 @@ void fixtures() {
         "91bfdb7f3945900cbc08f59643a26930235bc36331052e66355e2d8b9899dbaf",
         "ee760163d51f6d37ef6377e785951f419eec865f089a37a5e07b7588b1f3a94d",
         "89e91cee15cbb4e8e01a8ac1de3cbad2b564e849416417dc62ee2b593220b0bb",
-        "4260e4c155f2dcc15812133d4a08ca5331ff7dea55fb93f0255402f8617642eb"};
-    constexpr std::array<std::size_t, 6> k{32400, 48600, 50400, 57600, 58320, 43200};
+        "4260e4c155f2dcc15812133d4a08ca5331ff7dea55fb93f0255402f8617642eb",
+        "f4223efb2494654dd166b6f086a75298e9f4a6c8f774b8d9fa17b4d3c011c370"};
+    constexpr std::array<std::size_t, rates.size()> k{32400, 48600, 50400, 57600, 58320, 43200, 54000};
     for (std::size_t r = 0; r < rates.size(); ++r) {
         const auto rate = rates[r]; const auto bytes = source(rate);
         check(ldpc::data_bits(rate) == k[r], "DVB K geometry");
@@ -78,7 +80,8 @@ void fixtures() {
             r == 2 ? independent_syndrome<DVB_S2X_TABLE_B10>(bits) :
             r == 3 ? independent_syndrome<DVB_S2_TABLE_B10>(bits) :
             r == 4 ? independent_syndrome<DVB_S2_TABLE_B11>(bits) :
-                     independent_syndrome<DVB_S2_TABLE_B6>(bits);
+            r == 5 ? independent_syndrome<DVB_S2_TABLE_B6>(bits) :
+                     independent_syndrome<DVB_S2_TABLE_B9>(bits);
         check(independent, "independent parity equations");
         std::vector<float> soft(bits.size());
         for (std::size_t b = 0; b < bits.size(); ++b) soft[b] = bits[b] ? 14.F : -14.F;
@@ -178,7 +181,7 @@ void short_frames() {
     check(ldpc::interleave_index(0,n)==12410&&ldpc::interleave_index(n-1,n)==1583&&
         digest(serialized)=="0c13ce492c31036c52f4477af11bfa28f63a7f67533bee135410270dded85111",
         "independent complete short permutation fixture");
-    for(const auto rate:{CodeRate::seven_eighths,CodeRate::seven_ninths,CodeRate::eight_ninths,CodeRate::nine_tenths})
+    for(const auto rate:{CodeRate::seven_eighths,CodeRate::seven_ninths,CodeRate::five_sixths,CodeRate::eight_ninths,CodeRate::nine_tenths})
         rejects([&]{ldpc::data_bits(rate,n);});
     for(const auto invalid:{std::size_t{0},n-1,n+1,ldpc::coded_bits+1}) {
         rejects([&]{ldpc::data_bits(CodeRate::half,invalid);});
@@ -360,6 +363,7 @@ int main(int argc, char** argv) {
         qam_noise(16384, CodeRate::seven_ninths, 37.8);
         qam_noise(16384, CodeRate::eight_ninths, 40.);
         qam_noise(16384, CodeRate::nine_tenths, 42.);
+        qam_noise(65536, CodeRate::five_sixths, 44.893);
         qam_noise(65536, CodeRate::nine_tenths, 48.);
         std::cout << "Fast LDPC tests passed\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

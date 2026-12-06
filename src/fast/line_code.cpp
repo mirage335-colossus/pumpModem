@@ -1,5 +1,7 @@
 #include "line_code.hpp"
+#include "burst_erasure.hpp"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace datapump::fast::detail {
@@ -89,6 +91,11 @@ bool use_differential_encoding(const Profile& p) noexcept {
     return p.differential_encoding!=DifferentialEncoding::disabled;
 }
 std::size_t line_label_block_length(const Profile& p) noexcept {
+    // Dense wire already has an independent timing observation in every
+    // interval. Keep one Arbitrary anchor and the same pairwise
+    // differential resets within each fixed DATA interval.
+    if(uses_long_cable_burst(p)&&p.extended_line_blocks&&!p.acoustic_ofdm&&p.constellation>=4096)
+        return physical_interval_bits/(std::bit_width(p.constellation)-1);
     // These waveforms supply independent timing observations. The longer
     // line blocks fit 1944 coded bits in one 2048-bit interval while
     // differential comparisons still reset after each pair of labels.
