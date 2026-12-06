@@ -7,9 +7,9 @@ APSK/convolutional operation is retired. Fast bounds every nonzero declared or
 injected spread before waveform generation or source access. Tracked SSB and
 acoustic QAM and the FSK receivers have separate geometry screens. The FSK
 catalog has two single-group 31.25-symbol/s modes and a 125 Hz,
-15.625-symbol/s binary mode that can use a single pair or a 32-pair bank
-on acoustic profiles. With a spread declaration, Auto evaluates coherent
-OFDM and tracked QAM against the channel bounds and uses FSK where the
+15.625-symbol/s binary mode. SSB can use the single pair. Acoustic profiles
+can use a single pair or a 32-pair bank. With a spread declaration, Auto
+evaluates coherent OFDM and tracked QAM against the channel bounds and uses FSK where the
 supported QAM alternatives lack the room delay reserve or give lower
 source throughput. Clean
 QAM candidates also face the exact asymptotic source-rate and marker
@@ -82,7 +82,7 @@ physical SNR value.
 | Channel profile | Tested and Baseline Generous SNR | Reference bandwidth |
 | --- | ---: | ---: |
 | Audio cable · QAM / LDPC | 62 dB | 18.0 kHz |
-| IC-7100 SSB · 2.4 kHz | 20 dB | 2.4 kHz |
+| IC-7100 SSB · 2.4 kHz | 62 dB | 2.4 kHz |
 | IC-7100 FM · voice band | 20 dB | 2.4 kHz |
 | Speakers / microphone | 25 dB | 17.5 kHz |
 | Speakers / mic · short | 22 dB | 17.5 kHz |
@@ -140,11 +140,13 @@ variation. The budget adds the residual error power to the padded ambient
 noise power, which may count some ambient noise twice.
 [Room measurement](validation.md#fast-acoustic-room-presets).
 
-Acoustic, SSB and FM start with 20% bandwidth loss. Acoustic `-00%bw`,
+Acoustic and FM start with 20% bandwidth loss. Acoustic `-00%bw`,
 `-20%bw` and `-40%bw` add zero, 20 and 40 percentage points, respectively,
-for total allowances of 20%, 40% and 60%. The radio labels omit the
-extra-bandwidth designation. Audio cable starts at 1%, and its `-00%bw`
-and `-01%bw` labels correspond to total allowances of 1% and 2%.
+for total allowances of 20%, 40% and 60%. The FM labels omit the
+extra-bandwidth designation. SSB starts at 5%. Its `-00%bw` and `-05%bw`
+labels correspond to total allowances of 5% and 10%. Audio cable starts at
+1%, and its `-00%bw` and `-01%bw` labels correspond to total allowances of
+1% and 2%.
 **Baseline Generous** uses the Tested SNR and the selected channel's base
 allowance. OFDM rounds the loss up to whole active carriers, with a minimum
 of one. A parallel FSK bank rounds up in whole groups. Single-carrier
@@ -153,7 +155,7 @@ waveforms use a fractional effective-bandwidth allowance.
 For a candidate occupying bandwidth `B` and reference bandwidth `W`, the
 noise-to-signal ratio is `n = (B/W) × 10^((m − s)/10) + e`. Here `s` is the
 displayed SNR. Acoustic channels use `m = 7` dB and `e = 10^(−19.6/10)`.
-Audio cable uses `m = 4` dB and `e = 10^(−51/10)`. SSB and FM use zero for both
+Audio cable and SSB use `m = 4` dB and `e = 10^(−51/10)`. FM uses zero for both
 allowances. With `q` as the surviving
 bandwidth fraction, the occupied-band design SNR is `10 log10(qB/(Wn))` dB.
 Short FSK uses the timing or tone-contrast calculation below for receiver
@@ -391,13 +393,10 @@ On the long **Speakers / microphone** profile, the 125 Hz constellation
 has a 22 dB admission floor in 17.5 kHz. The occupied-band calculation for
 ordinary 4-FSK on that profile caps its timing design level at about 38.35 dB-Hz.
 
-For SSB with **HF common 1Hz 2ms**, the 10 dB choice gives a 9.03 dB design
-SNR in 2.4 kHz, or 42.83 dB-Hz. Both OFDM policies select single-group
-4-FSK with 31.25 Hz tone spacing and 31.25 symbols/s. The steady public
-source rate is estimated at 4.53 bit/s, and 60 encoded public source bytes
-take about 258 seconds including the trailing reserve. At 0 dB the same
-calculation gives 32.83 dB-Hz and rejects ordinary FSK before receiver setup.
-These results are configuration estimates.
+Earlier SSB calculations at 10 dB and **HF common 1Hz 2ms** estimated
+4.53 bit/s with four-tone FSK. Those calculations used the former SSB
+reservations. Current automatic choices start from the 62 dB reference,
+with the margins described under [IC-7100 SSB](#ic-7100-ssb).
 
 ## Tested reference waveforms
 
@@ -614,6 +613,58 @@ increase from noiseless training to noise only in the quiet tail withheld
 completion after 16 seconds; this is a changing-noise availability limitation.
 These modeled checks are not a physical-cable or general reliability claim.
 
+### IC-7100 SSB
+
+The **Tested** and **Baseline Generous** labels declare 62 dB over the SSB
+reference band of 300–2,700 Hz. The existing Audio cable measurement supplies
+the 62 dB reference level. The IC-7100's 2.4 kHz SSB filter defines the nominal
+bandwidth. Usable SNR through that radio still depends on its filter response,
+gain, interference, propagation and oscillator error.
+[Cable interruption validation](validation.md#three-second-audio-cable-interruptions) ·
+[Icom IC-7100 specifications](https://www.icomjapan.com/lineup/products/129/).
+
+The **Expected** choices are listed in this order.
+
+```text
+Manual
+Auto: Tested 62dB SNR 2.4kHz bw
+Auto: Baseline Generous 62dB SNR 2.4kHz bw
+Auto: Generous -00%bw 20dB SNR 2.4kHz bw
+Auto: Generous -00%bw 10dB SNR 2.4kHz bw
+Auto: Generous -05%bw 0dB SNR 2.4kHz bw
+Auto: Generous -05%bw -10dB SNR 2.4kHz bw
+Auto: Generous -05%bw -20dB SNR 2.4kHz bw
+Auto: Generous -05%bw -30dB SNR 2.4kHz bw
+```
+
+All use the same SSB reference band. Baseline Generous applies the common
+4 dB ambient noise reserve, 51 dB signal-to-residual-error ratio and 5%
+frequency-response loss. The four lowest numbered choices add five
+percentage points of frequency-response loss. Every Fast spread remains
+in the SSB dropdown, including **Acoustic worst 0.5Hz 35ms**. The selected
+spread still constrains the waveform. The menu disables an Expected choice
+when the selector finds no admitted geometry.
+
+With spread **None**, Tested uses 256-QAM at 1,500 symbols/s, 0.10 roll-off,
+rate-3/4 64,800-bit LDPC at depth four and two repair rows per four DATA rows.
+The 1.65 kHz occupied bandwidth leaves room for radio-filter shoulders. The
+compact 4-QAM paths trade bandwidth and symbol rate for sensitivity when a
+lower flat-path Expected choice cannot sustain the full-length code. With
+**Acoustic worst**, the 16,384-point transform at 48 kHz gives 2.93 Hz tone
+spacing. Each symbol carries independently masked 4-QAM, with four coded
+observations across time and frequency. Strong Doppler uses a narrow FSK
+detector when the coherent QAM bounds no longer fit. See the measured
+[SSB validation](validation.md#ic-7100-ssb-62-db-reference-and-interruption-recovery).
+
+Supported protected SSB QAM choices reuse the cable's systematic
+cross-cycle code. Coding-cycle duration and the scheduled post-interruption
+marker opportunities determine the number of repair rows. This budgets
+for an interruption during established DATA. The receiver uses the timed
+positions of missing rows to reconstruct them after tracking returns.
+Reacquisition uses the continuing sample clock and local observations.
+Framing dimensions and physical completion remain governed by the matching
+local waveform. [Cross-cycle erasure protection](fast-capacity-codec.md#audio-cable-cross-cycle-erasure-protection).
+
 ### IC-7100 FM
 
 Clean IC-7100 FM Auto at 20 dB uses the 300–2,700 Hz band, 16-QAM and
@@ -689,9 +740,9 @@ gain it recovered the exact text with 22 decoded frames. Capture peaks were
 0.044 and 0.063, respectively, with no clipping. An earlier 16-QAM rate-2/3
 candidate at 15% acquired but did not finish. These are separate physical
 runs and do not quantify their true received SNR or failure probabilities.
-Above the GUI's 20 dB assumption, the standalone SSB presets include 23, 26,
-30, 33, 36 and 40 dB. The configured oscillator and spread still participate
-in admission and rate selection at these levels. Icom's HF preamp-on
+The standalone SSB presets include intermediate SNRs between the lower
+GUI choices and the 62 dB reference. The configured oscillator and spread
+still participate in admission and rate selection. Icom's HF preamp-on
 specification quotes a typical 0.15 µV sensitivity at 10 dB S/N in 2.4 kHz.
 At the same noise level, 40 dB
 S/N would require a signal 31.6 times larger in voltage, about 4.7 µV.
@@ -763,7 +814,14 @@ and flat noise density. Manual waveform settings use the same calculation.
 ## Current diffuse-channel rule
 
 Every nonzero configured or injected delay/Doppler spread is treated as
-diffuse. IC-7100 SSB can select narrow tracked 4-QAM (QPSK) or 16-QAM under a
+diffuse. Native simulations use Gaussian-scattered paths as a reproducible
+model of that condition. The simplified two-path tests give evidence for
+their fixed path powers and Doppler spectra. They leave coverage of other
+diffuse path distributions and nonstationary HF conditions open.
+[ITU-R F.1487](https://www.itu.int/rec/R-REC-F.1487-0-200005-I) ·
+[SSB channel-model research](../_ref/algorithms-fastModem/fast-ssb-gaussian-observability.md#qualification-boundaries-for-higher-order-radio-qam).
+
+IC-7100 SSB can select narrow tracked 4-QAM (QPSK) or 16-QAM under a
 supported spread declaration. HF Typical (0.5 Hz / 1 ms) uses 250 symbols/s
 for both orders. HF Common (1 Hz / 2 ms) uses 175 symbols/s for QPSK and 125
 for 16-QAM. The half-rate 16,200-bit profile uses a 1,500 Hz carrier,
@@ -886,7 +944,7 @@ The current admission rules above govern nonzero spread.
 
 ## Selection and limits
 
-At 30 dB and above with zero declared spread, the IC-7100 SSB preset can use
+From 30 dB up to the high-SNR reference, the standalone clean SSB presets can use
 64-QAM, rate-3/4 LDPC at 750 symbols/s and 0.50 rolloff. Admission to this Auto
 tier requires at most 100 ppm nominal relative audio clock, at most 0.5°/√s of
 baseband phase diffusion after margin, and zero differential RF oscillator

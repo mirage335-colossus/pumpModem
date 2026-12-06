@@ -115,18 +115,17 @@ bool standard_ssb_capacity_timing(const Profile& profile) noexcept;
 bool supports_short_ssb_frame(const Profile& profile) noexcept;
 bool supports_ofdm_interleaving(const Profile&) noexcept;
 bool supports_ofdm_long_delay(const Profile&) noexcept;
-// The two established compact single-carrier geometries can use the cable's
-// channel policy and identity without selecting its high-rate waveform.
+// Compact single-carrier geometries for flat cabled or SSB audio paths.
 namespace detail {
-inline constexpr double slowest_wire_qam_baud=15.625;
+inline constexpr double slowest_compact_qam_baud=15.625;
 }
-inline bool uses_compact_wire_qam(const Profile& p) noexcept {
-    if(p.channel!=Channel::wire||p.modulation!=ModulationFamily::qam||!p.capacity_mode||
+inline bool uses_compact_cabled_qam(const Profile& p) noexcept {
+    if((p.channel!=Channel::wire&&p.channel!=Channel::ssb)||p.modulation!=ModulationFamily::qam||!p.capacity_mode||
        p.acoustic_ofdm||p.compact_convolutional||p.robust||p.sample_rate!=48000||p.constellation!=4||
        p.ldpc_frame_bits!=1944||p.code_rate!=CodeRate::half||p.interleave_depth!=1||p.marker_spacing_intervals!=1)
         return false;
     return (p.symbol_rate==125.&&p.carrier_hz==1500.&&p.rolloff==.10&&p.pilot_spacing_symbols==16)||
-           ((p.symbol_rate==31.25||p.symbol_rate==detail::slowest_wire_qam_baud)&&p.carrier_hz==1800.&&
+           ((p.symbol_rate==31.25||p.symbol_rate==detail::slowest_compact_qam_baud)&&p.carrier_hz==1800.&&
             p.rolloff==.20&&p.pilot_spacing_symbols==32);
 }
 // The small LDPC family shares Short's compact markers.
@@ -135,12 +134,12 @@ inline bool small_ldpc_frame(unsigned bits) {return bits==648||bits==1296||bits=
 // The PHY also uses this predicate to select its short framing geometry.
 inline bool source_bootstrap_framing(const Profile& p) noexcept {
     return p.capacity_mode&&!p.acoustic_ofdm&&!p.compact_convolutional&&p.ldpc_frame_bits==1944&&
-        (p.modulation==ModulationFamily::fsk||uses_short_acoustic_waveform(p)||uses_compact_wire_qam(p));
+        (p.modulation==ModulationFamily::fsk||uses_short_acoustic_waveform(p)||uses_compact_cabled_qam(p));
 }
 inline bool compact_acoustic_framing(const Profile& p) {
     return p.modulation==ModulationFamily::qam&&
         (p.compact_convolutional||(uses_short_acoustic_waveform(p)&&p.capacity_mode&&small_ldpc_frame(p.ldpc_frame_bits))||
-         uses_compact_wire_qam(p));
+         uses_compact_cabled_qam(p));
 }
 void validate(const Profile& profile);
 std::string_view channel_name(Channel channel);

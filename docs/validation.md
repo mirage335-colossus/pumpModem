@@ -78,10 +78,139 @@ not change that result in a temporary matched probe. Only this named fixture
 allows one unconverged LDPC frame. Source-area integrity, exact authenticated
 content and terminal controls remain required. [Fixture settings](../tests/FastContracts.cmake).
 
+## IC-7100 SSB 62 dB reference and interruption recovery
+
+The 62 dB reference comes from the wired audio setup. The modeled SSB
+noise density uses 2.4 kHz as its reference bandwidth. Physical RF
+qualification remains open. The SSB selector uses 4 dB of noise reserve,
+a 51 dB signal-to-residual-error ratio and 5% baked-in frequency loss for
+Baseline Generous. Numbered rows at 0 dB and below add five percentage
+points of loss. The same budget applies across the 13 spread declarations.
+[Fast Modem bounds](../_appraisal/fastModem-bounds.md#ic-7100-ssb-24-khz) ·
+[IC-7100 filter specification](https://www.icomjapan.com/lineup/products/129/).
+
+**Choosing the flat waveform.** A 4,096-QAM full-band control recovered
+96,000 exact authenticated bytes in flat noise at both clock extremes.
+That waveform missed acquisition behind a synthetic causal bandpass with
+360 Hz and 2,640 Hz fourth-order Butterworth shoulders. At 1,500 baud it
+acquired but failed two LDPC frames. The narrower 256-QAM, 1,500-baud,
+rate-3/4 candidate decoded 38,000 bytes at +99 and −98 ppm behind the same
+filter, including the negative-clock holdout at 50 dB. Exact bytes and
+the physical endpoint were verified. A comparison at approximately ±7 Hz
+independent RF offset acquired but failed decoding. The tests support
+the filter reserve and the existing zero-independent-offset admission.
+
+On the physical ALC257 audio cable, the 128 KiB run on the initial servo
+lost DATA lock and reached the 90-second fallback before playback ended.
+It withheld the file. A second run confirmed the failure mechanism in
+recorded PCM. The first 15 addressed markers correlated above 0.9999 at
+the expected positions. The following markers arrived 1,024 samples
+(21.33 ms at 48 kHz) later and correlated above 0.99989 at that offset.
+After correcting that step, a later 2,116-sample step was visible. The
+signal was present throughout. The receiver now checks the current
+addressed marker within one marker span plus its clock allowance, capped
+at 45 ms. It preserves the frame number and measured clock slope.
+Both measured steps were recovered in the recorded prefix. A complete
+encrypted 12,000-byte synthetic PCM run with both injected steps also
+verified the terminal and all bytes. SSB playback now uses the same
+bounded producer buffer as Bulk acoustic to absorb encoder refill work.
+
+A later 128 KiB cable capture included the full three-second mute at
+184.55 s and continued through the end of playback. The older receiver
+withheld the incomplete source. The updated receiver replayed that exact
+48 kHz capture and recovered all 131,072 authenticated bytes with a
+verified terminal, all 1,595 intervals and zero failed LDPC frames. It
+used 0.182 receiver seconds per sampled second. The retained capture SHA-256
+was `48c6d6d49a0538e388e5d61cd32cfafc96c600ea0eeb11af08664d6a898cb317`.
+
+The fresh 128 KiB ALC257 loopback with the buffered transmitter and updated
+receiver also passed. The mute started at 184.55 s and covered all 144,000
+requested samples. The receiver verified all 131,072 bytes and the terminal
+in 378.02 sampled seconds, with zero failed LDPC frames, no clipping and a
+maximum capture backlog of 2,400 samples. Receiver processing took 0.202
+seconds per sampled second. The probe SHA-256 was
+`0c2ec8fe09aa8f03164fe43fadd93c6b5f282c499cdbd6710b78c2c9b927bb08`.
+
+The 256-QAM waveform also uses the
+key-independent radial-eye observation. A separate experiment completed
+an independently clocked foreign-key transfer and kept the earlier
+receiver pending throughout its 150-second active waveform. The silence,
+colored-noise and two-tone controls completed in 45.13, 89.93 and 89.93 s.
+
+**Delay and Doppler.** The SSB 16,384-sample OFDM tile gives 2.9297 Hz spacing.
+At the 0.5 Hz Acoustic Worst width this is 5.86 times the declared Doppler.
+A 2.4 kHz band provides 819 active bins. The receiver fits its delay and
+clock on the even-bin comb and verifies the 128-symbol marker with a
+separate comb. Generous 20 dB recovered exactly with 41 adjacent bins
+removed, 16 independently time-varying Gaussian paths, 0.575 Hz width and
+40.25 ms delay. Baseline also recovered with the same literal notch at
+nominal spread. Generous 10 dB reached a plausible opening pair but failed
+held-marker confirmation in two modeled seeds, so it remains disabled for
+Acoustic Worst. Both a 3-second mute across a coding-cycle boundary and a
+3-second additive interruption during DATA recovered exact 2,500-byte
+Tested transfers. Each case verified the physical terminal.
+
+The 125 Hz 2-FSK pair at 15.625 symbols/s uses a 32 ms observation in a
+64 ms symbol. That puts the observation 16 ms into the symbol, leaving
+2.8 ms before clock and timing uncertainty at the 13.2 ms design bound.
+At 66 Hz diffuse width the two tones remain separated by 1.89 times that
+width. At 5.55 dB over 2.4 kHz, HF Worst and Aurora Worst recovered
+authenticated three-byte text. An independent Aurora trial exercised the
+13.2 ms / 66 Hz envelope. A three-second mute spanning an Aurora timing
+marker erased 256 soft bits in one interval and the LDPC cycle recovered
+them. The two-ray model uses independent diffuse Gaussian paths. These
+checks qualify the modeled points and clock values tested.
+[ITU-R F.1487 HF channel models](https://www.itu.int/rec/R-REC-F.1487-0-200005-I).
+
+For the coherent SSB presets, the outer systematic code repairs complete
+erased rows in the scheduled positions. It reserves a three-second DATA
+outage plus two marker intervals for reacquisition and counts every coded
+row that time can overlap. For the 1,500-baud default this gives four DATA
+rows and two repair rows. The expected steady encoded-source rate is
+3.963 kbit/s. The shared codec continues to authenticate the complete
+source and waits for physical completion. OFDM and FSK use their existing
+inner interleaving and fixed cadence. All three waveforms mask constellation
+labels after coding and keep their equalizers at the receiver. OFDM tiles
+meet at the pulse-shaped boundary with independently addressed symbols.
+[Fast capacity codec](fast-capacity-codec.md#audio-cable-cross-cycle-erasure-protection) ·
+[Fong et al., streaming erasure codes](https://arxiv.org/abs/1801.04241).
+
+The 4+2 codec recovered an authenticated 2 MiB source with two whole
+consecutive rows erased after the initial generation. It withheld content
+at transport EOF. This was a direct codec check. A separate native
+sample-level test recovered 1 MiB in 2,261.57 seconds with three seconds
+of additive signal at 294.72 s, −98 ppm, exact authenticated bytes and
+a verified terminal. The added signal had normalized RMS 0.08997. The
+native receiver used 0.267 receiver seconds per sampled second on the
+test host. A 256 KiB rerun with the updated marker verification also
+completed under the same additive stimulus. The inner LDPC code recovered
+the corrupted data in these sample-level runs. The direct codec test
+demonstrated the separate outer repair path.
+
+The spread matrix evaluated Manual, Tested, Baseline Generous and all six
+numbered Generous choices. All 66 admitted cases delivered the exact
+authenticated three-byte source and verified physical completion on their
+matched waveform profiles. Each settled waveform was tested as selected
+across successive native builds. The other 51 cells were disabled before
+waveform generation by the signal, delay or Doppler budgets.
+
+| Expected choice | Admitted and decoded | Disabled |
+| --- | ---: | ---: |
+| Manual, Tested, Baseline or Generous 20 dB (each) | 13 | 0 |
+| Generous 10 dB | 12 | 1 |
+| Generous 0 or −10 dB (each) | 1 | 12 |
+| Generous −20 or −30 dB (each) | 0 | 13 |
+
+The +10 dB exception was Acoustic Worst. The 0 and −10 dB successes were
+flat-path compact 4-QAM. The 0 and −10 dB spectra used the calculated
+noise equivalent of frequency loss. Flat +20 and +10 dB also recovered
+at both independently selected clock extremes (+99 and −98 ppm). The
+admission and data tests apply to matched settings at both ends.
+
 ## Fast SSB higher SNR and tracked 16-QAM
 
 The IC-7100 SSB menu extends to +40 dB in its original 2.4 kHz reference
-band. Its default stays at 20 dB. At +26 dB and above, the supported HF Common
+band. The default in this earlier campaign was 20 dB. At +26 dB and above, the supported HF Common
 and HF Typical declarations select tracked 16-QAM with the existing fixed
 public markers, pilot words and physical quiet observer. Common and Typical
 16-QAM use 125 and 250 symbols/s respectively, half-rate 16,200-bit LDPC,

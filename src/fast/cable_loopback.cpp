@@ -21,7 +21,7 @@ std::uint64_t cable_completion_grace_samples(const Profile& profile) noexcept {
     // Allow the loss policy to observe the full interval on actual capture
     // after playback, with headroom for receiver scoring windows.
     const auto base=std::uint64_t(completion_degraded_seconds+2)*profile.sample_rate;
-    if(!uses_wire_qam_eye(profile))return base;
+    if(!uses_cabled_qam_eye(profile))return base;
     // A fresh eye classification can require replacing the previous
     // observation window. Reserve capture for it as well as the scored tail.
     const auto eye_symbols=qam_eye_observation_windows*qam_activity_window_symbols(profile);

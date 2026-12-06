@@ -775,9 +775,9 @@ void fast_mode_visibility() {
         require(symbol_rate->visible_r()&&!text->visible_r(),"Fast modem page did not separate details from message controls");
         struct SnrDefault { const char* channel; const char* id; const char* bandwidth; bool acoustic; };
         for(const auto& [channel, id, bandwidth, acoustic]:{
+                SnrDefault{"ssb","62","2.4",false},
                 SnrDefault{"wire","62","18.0",false},
                 SnrDefault{"acoustic","25","17.5",true},
-                SnrDefault{"ssb","20","2.4",false},
                 SnrDefault{"fm","20","2.4",false},
                 SnrDefault{"acoustic-short","22","17.5",true}}) {
             app.application.select(ui::Field::fast_profile,channel);refresh();
@@ -798,6 +798,7 @@ void fast_mode_visibility() {
                 const auto& state=app.application.field(ui::Field::fast_expected_snr);
                 const std::string suffix=std::string("dB SNR ")+bandwidth+"kHz bw";
                 const bool wire=std::string_view(channel)=="wire";
+                const bool ssb=std::string_view(channel)=="ssb";
                 std::vector<std::string> ids{"manual",id,"generous-baseline"};
                 std::vector<std::string> labels{"Manual",std::string("Auto: Tested ")+id+suffix,
                     std::string("Auto: Baseline Generous ")+id+suffix};
@@ -809,10 +810,10 @@ void fast_mode_visibility() {
                     generous("50","-00%bw ");
                     generous("40","-00%bw ");
                 }
-                generous("20",wire||acoustic?"-00%bw ":"");
-                generous("10",wire?"-00%bw ":acoustic?"-20%bw ":"");
+                generous("20",wire||acoustic||ssb?"-00%bw ":"");
+                generous("10",wire||ssb?"-00%bw ":acoustic?"-20%bw ":"");
                 for(const auto snr:{"0","-10","-20","-30"})
-                    generous(snr,wire?"-01%bw ":acoustic?"-40%bw ":"");
+                    generous(snr,wire?"-01%bw ":ssb?"-05%bw ":acoustic?"-40%bw ":"");
                 require(state.options.size()==ids.size()&&expected_snr->size()==static_cast<int>(ids.size()+1),
                     "FLTK Expected did not show all channel choices");
                 for(std::size_t index=0;index<ids.size();++index) {

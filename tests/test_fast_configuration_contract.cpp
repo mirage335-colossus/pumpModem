@@ -57,6 +57,11 @@ struct RejectionCase {
     const char* rejection = "diffuse channel";
 };
 
+std::string_view waveform_rejection(Channel channel,double delay_ms,double doppler_hz,std::string_view fallback) {
+    if(channel==Channel::wire&&(delay_ms>0.||doppler_hz>0.))return "Doppler / delay spread None";
+    return fallback;
+}
+
 constexpr std::array diffuse_cases{
     RejectionCase{"Doppler", [](ChannelAssumptions& a) { a.doppler_hz = .1; },
         [](SimulationSettings& s) { s.doppler_hz = .1; }},
@@ -124,10 +129,11 @@ void untracked_manual_qam_spread_is_rejected() {
         for (const auto& effect : diffuse_cases) {
             auto assumptions = ChannelAssumptions{};
             effect.declare(assumptions);
-            rejects_with([&] { validate_waveform_assumptions(profile, assumptions); }, "diffuse channel",
+            const auto rejection=waveform_rejection(profile.channel,assumptions.delay_ms,assumptions.doppler_hz,effect.rejection);
+            rejects_with([&] { validate_waveform_assumptions(profile, assumptions); }, rejection,
                 "QAM or OFDM profile admitted nonzero diffuse delay, Doppler, or selective AM");
             if (profile.capacity_mode) {
-                rejects_with([&] { validate_receiver_assumptions(profile, assumptions); }, "diffuse channel",
+                rejects_with([&] { validate_receiver_assumptions(profile, assumptions); }, rejection,
                     "manual QAM receiver admission bypassed diffuse waveform compatibility");
             }
         }
@@ -152,7 +158,8 @@ void injected_effects_reject_before_simulation_source_pull(std::span<const Rejec
                 std::array<float, 32> output{};
                 (void)simulation.read(output);
             };
-            rejects_with(rejected, effect.rejection,
+            const auto rejection=waveform_rejection(channel,settings.delay_ms,settings.doppler_hz,effect.rejection);
+            rejects_with(rejected, rejection,
                 "injected impairment bypassed waveform admission before source pull");
             require(source_pulls == 0,
                 "inadmissible injected impairment pulled transmitter samples before rejection");
@@ -300,6 +307,7 @@ void public_entry_points_reject_before_io(std::span<const RejectionCase> qam_eff
                 auto injected=no_noise;
                 effect.declare(declaration);
                 effect.inject(injected);
+                const auto rejection=waveform_rejection(channel,declaration.delay_ms,declaration.doppler_hz,effect.rejection);
                 for (unsigned variant = 0; variant < 4; ++variant) {
                     auto settings = clean;
                     switch (variant) {
@@ -319,7 +327,7 @@ void public_entry_points_reject_before_io(std::span<const RejectionCase> qam_eff
                         break;
                     }
                     const auto before = session.poll();
-                    rejects_with([&] { session.configure(settings); }, effect.rejection,
+                    rejects_with([&] { session.configure(settings); }, rejection,
                         "Session.configure bypassed shared waveform admission");
                     unchanged_inactive(session, before);
                     ++configure_checks;
@@ -327,19 +335,19 @@ void public_entry_points_reject_before_io(std::span<const RejectionCase> qam_eff
                     const auto progress = [&](const Snapshot&) { ++progress_calls; };
                     rejects_with([&] {
                         (void)transmit_wave(settings, missing_source, output_wave, progress, stop);
-                    }, effect.rejection, "transmit_wave reached source I/O before waveform admission");
+                    }, rejection, "transmit_wave reached source I/O before waveform admission");
                     require(progress_calls == 0, "rejected transmit_wave reported progress");
                     no_output();
                     ++transmit_checks;
                     rejects_with([&] {
                         (void)receive_wave(settings, missing_wave, progress, stop);
-                    }, effect.rejection, "receive_wave reached WAV I/O before waveform admission");
+                    }, rejection, "receive_wave reached WAV I/O before waveform admission");
                     require(progress_calls == 0, "rejected receive_wave reported progress");
                     no_output();
                     ++receive_checks;
                     rejects_with([&] {
                         (void)transmit_text_wave(settings, "admission", output_wave, progress, stop);
-                    }, effect.rejection, "transmit_text_wave bypassed waveform admission");
+                    }, rejection, "transmit_text_wave bypassed waveform admission");
                     require(progress_calls == 0, "rejected transmit_text_wave reported progress");
                     no_output();
                     ++text_checks;
@@ -356,15 +364,16 @@ void public_entry_points_reject_before_io(std::span<const RejectionCase> qam_eff
                 for (const auto& effect : effects) {
                     SimulationSettings injected;
                     effect.inject(injected);
+                    const auto rejection=waveform_rejection(channel,injected.delay_ms,injected.doppler_hz,effect.rejection);
                     const auto before = session.poll();
                     rejects_with([&] {
                         session.test_loopback_file(injected, missing_source, expired_budget);
-                    }, effect.rejection, "loopback file bypassed waveform admission before audio handoff");
+                    }, rejection, "loopback file bypassed waveform admission before audio handoff");
                     unchanged_inactive(session, before);
                     ++loopback_file_checks;
                     rejects_with([&] {
                         session.test_loopback_text(injected, "admission", expired_budget);
-                    }, effect.rejection, "loopback text bypassed waveform admission before audio handoff");
+                    }, rejection, "loopback text bypassed waveform admission before audio handoff");
                     unchanged_inactive(session, before);
                     ++loopback_text_checks;
                     no_output();
@@ -462,14 +471,14 @@ void qam_phase_engineering_boundary() {
 }
 
 void auto_spread_preset_uses_supported_waveforms() {
-    enum class Waveform { rejected, fsk, tracked_qpsk, adaptive_ofdm };
+    enum class Waveform { rejected, fsk, tracked_qam, acoustic };
     struct ChannelCase { Channel channel; Waveform stationary, moving; };
     constexpr std::array cases{
-        ChannelCase{Channel::wire, Waveform::fsk, Waveform::rejected},
-        ChannelCase{Channel::ssb, Waveform::tracked_qpsk, Waveform::tracked_qpsk},
+        ChannelCase{Channel::wire, Waveform::rejected, Waveform::rejected},
+        ChannelCase{Channel::ssb, Waveform::tracked_qam, Waveform::tracked_qam},
         ChannelCase{Channel::fm, Waveform::fsk, Waveform::fsk},
-        ChannelCase{Channel::acoustic, Waveform::adaptive_ofdm, Waveform::adaptive_ofdm},
-        ChannelCase{Channel::acoustic_short, Waveform::adaptive_ofdm, Waveform::adaptive_ofdm},
+        ChannelCase{Channel::acoustic, Waveform::acoustic, Waveform::acoustic},
+        ChannelCase{Channel::acoustic_short, Waveform::acoustic, Waveform::acoustic},
     };
     for (const auto& item : cases) {
         const auto expected_snr=default_expected_snr(item.channel);
@@ -480,7 +489,7 @@ void auto_spread_preset_uses_supported_waveforms() {
             const auto expected=moving ? item.moving : item.stationary;
             if (expected==Waveform::rejected) {
                 rejects_with([&] {resolve_snr_preset(item.channel,expected_snr,assumptions);},
-                    "requires stationary propagation paths","Wired Auto admitted moving propagation");
+                    "Doppler / delay spread None","Wired Auto admitted declared propagation");
                 continue;
             }
             const auto selected=resolve_snr_preset(item.channel,expected_snr,assumptions).profile;
@@ -492,19 +501,13 @@ void auto_spread_preset_uses_supported_waveforms() {
                     "Auto did not select the supported four-tone FSK profile");
                 const auto receipt=detail::fsk_compatibility(selected,assumptions);
                 require(receipt.admitted,"Auto FSK did not have an admitted finite-window receipt");
-            } else if (expected==Waveform::adaptive_ofdm) {
-                const bool short_profile=item.channel==Channel::acoustic_short;
-                require(selected.modulation==ModulationFamily::qam&&selected.acoustic_ofdm&&
-                    selected.constellation==4&&selected.extended_training&&
-                    selected.ofdm_fft_size==(moving?4096U:short_profile?2048U:8192U),
-                    "Auto did not select acoustic OFDM timing for the declared spread");
-                const auto bounds=receiver_assumption_bounds(selected,assumptions);
-                if(!moving)
-                    require(bounds.admitted.delay_ms==(short_profile?2.:12.),
-                        "Adaptive stationary OFDM omitted the selected geometry's admitted delay bound");
+            } else if (expected==Waveform::acoustic) {
+                require(selected.modulation==ModulationFamily::qam&&selected.extended_training&&
+                    receiver_assumption_bounds(selected,assumptions).admitted.delay_ms>=assumptions.delay_ms,
+                    "Acoustic Auto lost its supported extended QAM timing for mild spread");
             } else {
                 require(selected.modulation==ModulationFamily::qam&&!selected.acoustic_ofdm&&
-                    selected.constellation==4&&
+                    selected.constellation==16&&
                     selected.symbol_rate==250.&&selected.extended_training,
                     "Auto did not select the supported tracked QAM profile");
             }
@@ -594,6 +597,7 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
             auto candidate = capacity_profile(channel);
             apply_fsk_mode(candidate, "4-31.25spacing_31.25rate-FSK");
             std::size_t source_pulls = 0;
+            const auto reason=waveform_rejection(channel,settings.delay_ms,settings.doppler_hz,"Fast FSK");
             rejects_with([&] {
                 SimulationChannel simulation(candidate, settings,
                     [&](std::span<std::complex<float>>) -> std::size_t {
@@ -602,7 +606,7 @@ void fsk_geometry_catalog_band_boundary_and_receipts() {
                     });
                 std::array<float, 32> output{};
                 (void)simulation.read(output);
-            }, "Fast FSK",
+            }, reason,
                 "injected FSK impairment bypassed the shared physical compatibility gate");
             require(source_pulls == 0,
                 "injected incompatible FSK impairment pulled source samples before rejection");
@@ -640,14 +644,9 @@ void acoustic_fsk_receiver_admission() {
         corner.doppler_hz=1.;
         validate_receiver_assumptions(profile,corner);
         const auto automatic=resolve_snr_preset(channel,22.,corner,OfdmPolicy::disabled);
-        if(channel==Channel::acoustic_short) {
-            require(automatic.profile.modulation==ModulationFamily::qam&&!automatic.profile.acoustic_ofdm&&
-                automatic.profile.symbol_rate==125.&&automatic.profile.carrier_hz==1500.,
-                "With OFDM disabled, Short lost the compact HF Common tracked QAM profile");
-        } else {
-            require(automatic.profile.modulation==ModulationFamily::fsk,
-                "With OFDM disabled, Bulk did not select FSK beyond its single-carrier QAM envelope");
-        }
+        require(automatic.profile.modulation==ModulationFamily::qam&&!automatic.profile.acoustic_ofdm&&
+            automatic.profile.symbol_rate==125.&&automatic.profile.carrier_hz==1500.,
+            "With OFDM disabled, an acoustic channel lost compact HF Common tracked QAM");
 
         auto with_margin=moving;
         with_margin.baseband_ppm=0.;

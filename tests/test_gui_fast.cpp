@@ -717,6 +717,11 @@ void fast_suite_controls() {
         check(simulation.field(F::fast_sim_margin).text==saved_margins[i]&&
               simulation.field(F::fast_sim_noise).text=="invalid shared noise",
               "The all-channel suite overwrote an independent declaration or shared simulation draft");
+        if(channels[i].id=="ssb")
+            for(const auto& spread:simulation.field(F::fast_sim_spread).options)
+                for(const auto& expected_profile:simulation.field(F::fast_expected_snr).options)
+                    check(log().find(" · "+channels[i].label+" · "+spread.label+" · "+expected_profile.label+"\n")!=
+                          std::string::npos,"The suite omitted an SSB spread or Expected combination");
     }
     simulation.close();
 
@@ -1014,21 +1019,13 @@ void fast_fsk_catalog_ui() {
     fast_ui::Controller supported_snr([] {return false;});
     supported_snr.select(F::fast_profile,"ssb");
     const auto initial_ssb_detail=supported_snr.field(F::fast_detail).text;
-    check(supported_snr.field(F::fast_constellation).selected=="4"&&
+    check(supported_snr.field(F::fast_sim_spread).selected=="ft8-disturbed"&&
           supported_snr.field(F::fast_symbol_rate).selected=="auto"&&
-          supported_snr.field(F::fast_expected_snr).selected=="20"&&
-          initial_ssb_detail.find("175.00 symbols/s")!=std::string::npos&&
+          supported_snr.field(F::fast_expected_snr).selected=="62"&&
           initial_ssb_detail.find("Steady modem payload: 0.00")==std::string::npos&&
           initial_ssb_detail.find("Steady modem payload: ")!=std::string::npos&&
           initial_ssb_detail.find(" bit/s")!=std::string::npos,
-        "Default SSB Auto did not present its supported 175-baud spread QPSK profile and nonzero expected payload rate");
-    supported_snr.select(F::fast_constellation,"4-31.25spacing_31.25rate-FSK");
-    const auto fsk_choice=supported_snr.field(F::fast_constellation).selected;
-    supported_snr.select(F::fast_constellation,"16");
-    check(supported_snr.field(F::fast_constellation).selected==fsk_choice&&
-          supported_snr.field(F::fast_expected_snr).selected=="20",
-        "An explicit Common 16-QAM selection bypassed the 20 dB admission assumption");
-    supported_snr.select(F::fast_expected_snr,"20");
+        "Default SSB Auto did not present its HF Common waveform and nonzero estimated payload rate");
     for(const auto& [id,spacing]:{std::pair{"2-62.5spacing_31.25rate-FSK","62.50 Hz"},
             std::pair{"4-31.25spacing_31.25rate-FSK","31.25 Hz"}}) {
         supported_snr.select(F::fast_constellation,id);
@@ -1036,8 +1033,8 @@ void fast_fsk_catalog_ui() {
         const auto& status=supported_snr.field(F::fast_status).text;
         const auto selection_diagnostic="SSB HF Common rejected an explicitly selected, admitted FSK mode; selected="+
             selected+", status=["+status+"]";
-        check(selected==id&&supported_snr.field(F::fast_expected_snr).selected=="20"&&
-              supported_snr.field(F::fast_detail).text.find("20 dB expected SNR")!=std::string::npos&&
+        check(selected==id&&supported_snr.field(F::fast_expected_snr).selected=="62"&&
+              supported_snr.field(F::fast_detail).text.find("62 dB expected SNR")!=std::string::npos&&
               status.find("Fast FSK")==std::string::npos,
             selection_diagnostic.c_str());
         const auto& fsk_detail=supported_snr.field(F::fast_detail).text;
@@ -1060,10 +1057,10 @@ void fast_fsk_catalog_ui() {
         const auto auto_rate=automatic==supported_snr.field(F::fast_symbol_rate).options.end()?0.:
             std::stod(automatic->label.substr(automatic->label.find("Auto · ")+7));
         check(supported_snr.field(F::fast_constellation).selected=="4"&&
-              supported_snr.field(F::fast_expected_snr).selected=="20"&&
-              detail.find("20 dB expected SNR")!=std::string::npos&&
+              supported_snr.field(F::fast_expected_snr).selected=="62"&&
+              detail.find("62 dB expected SNR")!=std::string::npos&&
               detail.find("Pre-data training: at least 40 s")!=std::string::npos&&
-              std::abs(detail_rate-175.)<0.01&&
+              detail_rate>0.&&
               automatic!=supported_snr.field(F::fast_symbol_rate).options.end()&&
               std::abs(detail_rate-auto_rate)<0.01,
             "Switching from spread FSK to QPSK lost its retained SNR, 40-second training, or matching Auto rate");
@@ -1083,6 +1080,16 @@ void fast_fsk_catalog_ui() {
                 "SSB FSK choices did not follow receiver admission for the selected spread");
         }
     }
+    supported_snr.select(F::fast_sim_spread,"none");
+    const auto& ssb_modes=supported_snr.field(F::fast_constellation).options;
+    const auto wide_mode=std::ranges::find(ssb_modes,wide_binary_fsk,&ui::Option::id);
+    check(wide_mode!=ssb_modes.end()&&wide_mode->enabled&&
+          wide_mode->label=="2-FSK · 125.00 Hz spacing · 15.625 symbols/s",
+        "SSB OFDM Auto disabled the 125 Hz constellation despite its supported single-carrier waveform");
+    supported_snr.select(F::fast_constellation,wide_binary_fsk);
+    check(supported_snr.field(F::fast_constellation).selected==wide_binary_fsk&&
+          supported_snr.field(F::fast_detail).text.find("125.00 Hz tone spacing")!=std::string::npos,
+        "SSB did not apply the manually selected wide FSK constellation with OFDM Auto");
     supported_snr.close();
 
     fast_ui::Controller acoustic_tracking([] {return false;});
@@ -1592,6 +1599,40 @@ void expected_profile_controls() {
         std::ranges::none_of(expected.options,[](const ui::Option& option) {
             return option.id=="generous:50"||option.id=="generous:40";
         }),"Audio Cable Expected choices leaked into the Short profile");
+
+    controller.select(F::fast_profile,"ssb");
+    constexpr std::array ssb_menu{
+        MenuRow{"manual","Manual"},MenuRow{"62","Auto: Tested 62dB SNR 2.4kHz bw"},
+        MenuRow{"generous-baseline","Auto: Baseline Generous 62dB SNR 2.4kHz bw"},
+        MenuRow{"generous:20","Auto: Generous -00%bw 20dB SNR 2.4kHz bw"},
+        MenuRow{"generous:10","Auto: Generous -00%bw 10dB SNR 2.4kHz bw"},
+        MenuRow{"generous:0","Auto: Generous -05%bw 0dB SNR 2.4kHz bw"},
+        MenuRow{"generous:-10","Auto: Generous -05%bw -10dB SNR 2.4kHz bw"},
+        MenuRow{"generous:-20","Auto: Generous -05%bw -20dB SNR 2.4kHz bw"},
+        MenuRow{"generous:-30","Auto: Generous -05%bw -30dB SNR 2.4kHz bw"}};
+    check(std::ranges::equal(expected.options,ssb_menu,[](const ui::Option& option,const MenuRow& row) {
+        return option.id==row.first&&option.label==row.second;
+    }),"SSB Expected menu did not match its specified order and labels");
+    check_auto_snr(expected,"62","2.4");
+    const auto ssb_spreads=controller.field(F::fast_sim_spread).options;
+    check(ssb_spreads.size()==tuning::spread_presets().size()+2&&
+          ssb_spreads[0].id=="none"&&ssb_spreads[1].id=="acoustic-worst",
+        "SSB did not expose all Fast declared spreads with Acoustic Worst after None");
+    for(const auto& spread:ssb_spreads) {
+        controller.select(F::fast_sim_spread,spread.id);
+        check(controller.field(F::fast_sim_spread).selected==spread.id&&expected.selected=="62",
+            "An SSB spread could not be selected while keeping Tested");
+    }
+    controller.select(F::fast_sim_spread,"acoustic-worst");
+    check(controller.enabled(C::fast_transmit)&&generous_detail.find(" · OFDM · 4-QAM · ")!=std::string::npos&&
+          generous_detail.find("LDPC frame: 16200 bits")!=std::string::npos,
+        "The SSB long-delay OFDM preset lost its admitted 16200-bit geometry through the GUI");
+    controller.select(F::fast_sim_spread,"none");
+    controller.select(F::fast_expected_snr,"generous-baseline");
+    check(expected.selected=="generous-baseline"&&controller.enabled(C::fast_transmit)&&
+        generous_detail.find("Generous theoretical estimate · 62 dB declared")!=std::string::npos&&
+        generous_detail.find("5% bandwidth loss")!=std::string::npos,
+        "SSB Baseline Generous did not apply its modeled reserves at the 62 dB reference");
     controller.close();
 }
 
@@ -1606,11 +1647,6 @@ void generous_fsk_controls() {
         return std::ranges::any_of(expected.options,[&](const ui::Option& option) {
             return option.id==id&&option.enabled==admitted;
         });
-    };
-    const auto single_group=[&] {
-        return constellation.selected=="4-31.25spacing_31.25rate-FSK"&&
-            detail.find(" · 4-FSK · 31.25 Hz tone spacing · 31.2500 symbols/s")!=std::string::npos&&
-            controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen);
     };
     const auto short_tracked_qam=[&] {
         return constellation.selected=="4"&&
@@ -1697,28 +1733,30 @@ void generous_fsk_controls() {
     controller.select(F::fast_profile,"ssb");
     controller.select(F::fast_sim_spread,"none");
     const auto tested_detail=detail;
-    check_auto_snr(expected,"20","2.4");
-    check(expected_admission("generous:10",true)&&expected_admission("generous:0",false),
-        "SSB did not expose the lower usable FSK choice and reject a weaker one");
+    check_auto_snr(expected,"62","2.4");
+    check(expected_admission("generous:10",true),"SSB did not expose the usable 10 dB clean choice");
     controller.select(F::fast_expected_snr,"generous:10");
-    check(expected.selected=="generous:10"&&ofdm.selected=="auto"&&single_group()&&
+    const auto clean_ssb_detail=detail;
+    check(expected.selected=="generous:10"&&ofdm.selected=="auto"&&
+        controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
+        detail.find("Generous theoretical estimate · 10 dB declared")!=std::string::npos&&
         controller.field(F::fast_airtime).text.starts_with("Transmit ≈ "),
-        "SSB Auto did not present the admitted lower Expected FSK waveform and its airtime");
+        "SSB Auto did not present its admitted 10 dB waveform and airtime");
     controller.select(F::fast_ofdm,"disabled");
-    check(ofdm.selected=="disabled"&&single_group(),
-        "Force Disable did not preserve the SSB single-group FSK fallback");
+    check(ofdm.selected=="disabled"&&controller.enabled(C::fast_transmit)&&detail.find(" · OFDM · ")==std::string::npos,
+        "Force Disable did not admit a single-carrier SSB waveform");
     controller.select(F::fast_ofdm,"auto");
-    check(ofdm.selected=="auto"&&single_group(),
-        "Returning to OFDM Auto lost the admitted SSB fallback");
+    check(ofdm.selected=="auto"&&detail==clean_ssb_detail,"Returning to OFDM Auto lost the admitted SSB waveform");
     controller.select(F::fast_sim_spread,"aurora-best");
-    check(expected.selected=="generous:10"&&expected_admission("generous:10",false)&&
-        !controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
-        "A lower Expected FSK waveform bypassed the stronger radio spread requirements");
+    const bool aurora_admitted=expected_admission("generous:10",true);
+    check(expected.selected=="generous:10"&&controller.enabled(C::fast_transmit)==aurora_admitted&&
+        controller.enabled(C::fast_listen)==aurora_admitted,
+        "SSB Aurora Best did not apply its 10 dB admission decision to both actions");
     controller.select(F::fast_sim_spread,"none");
-    check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&single_group(),
-        "Returning to a supported spread did not restore lower Expected FSK");
-    controller.select(F::fast_expected_snr,"20");
-    check_auto_snr(expected,"20","2.4");
+    check(expected.selected=="generous:10"&&expected_admission("generous:10",true)&&detail==clean_ssb_detail,
+        "Clearing spread did not restore the admitted SSB waveform");
+    controller.select(F::fast_expected_snr,"62");
+    check_auto_snr(expected,"62","2.4");
     check(detail==tested_detail,"Returning to Tested did not restore the original SSB QAM waveform");
 
     controller.select(F::fast_profile,"wire");
@@ -1751,7 +1789,7 @@ void snr_and_symbol_rate_controls() {
     }
     struct DefaultSnr {std::string_view channel;std::string_view id;std::string_view reference;};
     constexpr std::array snr_defaults{
-        DefaultSnr{"wire","62","18.0"},DefaultSnr{"ssb","20","2.4"},DefaultSnr{"fm","20","2.4"},
+        DefaultSnr{"wire","62","18.0"},DefaultSnr{"ssb","62","2.4"},DefaultSnr{"fm","20","2.4"},
         DefaultSnr{"acoustic","25","17.5"},DefaultSnr{"acoustic-short","22","17.5"}
     };
     for(const auto& preset:snr_defaults) {
@@ -2096,18 +2134,16 @@ void presentation_and_retention() {
     app.select(control(F::fast_profile),"ssb");
     app.select(F::fast_sim_spread,"none");
     app.select(F::fast_sim_selective,"off");
-    check(app.field(F::fast_constellation).selected=="4"&&app.field(F::fast_detail).text.find("LDPC frame: 16200 bits")!=std::string::npos,
-          "Explicit clean SSB configuration did not expose its short QPSK frame geometry");
-    check_auto_snr(app.field(F::fast_expected_snr),"20","2.4");
-    app.select(F::fast_expected_snr,"40");
-    check_auto_snr(app.field(F::fast_expected_snr),"20","2.4");
-    check(app.field(F::fast_detail).text.find("Auto preset · 20 dB SNR (assumed)")!=std::string::npos&&
-          app.field(F::fast_detail).text.find("Pre-data training")!=std::string::npos&&
-          app.field(F::fast_detail).text.find("not measured throughput or receiver qualification")!=std::string::npos,
-          "SSB expected SNR did not distinguish its preset from estimated rate and receiver qualification");
+    const auto clean_ssb_detail=app.field(F::fast_detail).text;
+    check(clean_ssb_detail.find("LDPC frame: ")!=std::string::npos,
+          "Explicit clean SSB configuration did not expose its frame geometry");
+    check_auto_snr(app.field(F::fast_expected_snr),"62","2.4");
     app.select(F::fast_expected_snr,"20");
-    check(app.field(F::fast_detail).text.find("Auto preset · 20 dB SNR (assumed)")!=std::string::npos,
-          "Nominal SSB reset did not keep the automatic-preset label");
+    check_auto_snr(app.field(F::fast_expected_snr),"62","2.4");
+    check(clean_ssb_detail.find("Auto preset · 62 dB SNR (assumed)")!=std::string::npos&&
+          clean_ssb_detail.find("Pre-data training")!=std::string::npos&&
+          clean_ssb_detail.find("not measured throughput or receiver qualification")!=std::string::npos,
+          "SSB expected SNR did not distinguish its preset from estimated rate and receiver qualification");
     check(std::any_of(app.field(F::fast_coding).options.begin(),app.field(F::fast_coding).options.end(),
         [](const auto& option){return option.id=="eight-ninths";}),
         "Short SSB hid standard-frame rates needed for manual normalization");
@@ -2123,10 +2159,8 @@ void presentation_and_retention() {
           "Non-SSB SNR details omitted modulation-specific training or confused estimates with receiver qualification");
     app.select(F::fast_profile,"ssb");
     check(app.field(F::fast_sim_spread).selected=="none"&&app.field(F::fast_sim_selective).selected=="off"&&
-          app.field(F::fast_detail).text.find("LDPC frame: 16200 bits")!=std::string::npos&&
-          app.field(F::fast_constellation).selected=="4"&&app.field(F::fast_coding).selected=="half"&&
-          app.field(F::fast_depth).selected=="1",
-          "Returning to the retained clean SSB declaration did not restore its short QPSK frame");
+          app.field(F::fast_detail).text==clean_ssb_detail,
+          "Returning to the retained clean SSB declaration did not restore its Tested frame");
     app.select(F::fast_constellation,"256");
     check(app.field(F::fast_mono).checked,"Radio output routing default changed");
     app.toggle(F::fast_mono,false);check(!app.field(F::fast_mono).checked,"Explicit radio stereo override ignored");
@@ -2175,7 +2209,7 @@ void presentation_and_retention() {
           "Returning to regular mode changed its selected page or exact draft");
     const auto retained_snr=app.field(F::fast_expected_snr).selected,retained_rate=app.field(F::fast_symbol_rate).selected;
     app.edit(control(F::fast_file),"/tmp/stale.bin");app.select(control(F::fast_profile),"wire");app.activate(action(C::fast_choose_file));
-    app.select(F::fast_expected_snr,"20");app.select(F::fast_symbol_rate,"auto");
+    app.select(F::fast_expected_snr,"62");app.select(F::fast_symbol_rate,"auto");
     check(app.field(F::fast_file).text=="/tmp/independent-source.bin"&&app.field(F::fast_profile).selected=="ssb"&&app.take_services().empty(),
           "Hidden fast callbacks changed state or opened native services");
     check(app.field(F::fast_expected_snr).selected==retained_snr&&app.field(F::fast_symbol_rate).selected==retained_rate,

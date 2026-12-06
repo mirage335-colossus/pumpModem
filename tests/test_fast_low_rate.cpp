@@ -245,7 +245,7 @@ void cable_compact_sensitivity(double declared_snr,double baud,std::uint64_t see
     const auto tested=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),assumptions);
     const auto generous=resolve_generous_snr_preset(tested,declared_snr,1,assumptions);
     const auto& p=generous.profile;
-    require(uses_compact_wire_qam(p)&&p.symbol_rate==baud&&generous.generous&&
+    require(uses_compact_cabled_qam(p)&&p.symbol_rate==baud&&generous.generous&&
         generous.generous->bandwidth_loss_percent==2,
         "Low-SNR cable Expected did not select its compact geometry and loss budget");
     // Single-carrier applies the common loss allowance as a power penalty.
@@ -265,14 +265,14 @@ void cable_compact_sensitivity(double declared_snr,double baud,std::uint64_t see
     std::vector<std::complex<float>> foreign_samples;
     std::uint64_t source_at=0,nonce_first=0,nonce_past=0;
     if(foreign_nonce) {
-        require(baud==31.25||detail::uses_slowest_wire_qam(p),
+        require(baud==31.25||detail::uses_slowest_compact_qam(p),
             "The foreign nonce fixture requires a fixed compact opening");
         auto other=fixture;
         other.epoch=*fixture.epoch+1;
         foreign.emplace(p,[](std::span<std::uint8_t>){return false;},SymbolObserver{},other);
         const auto samples_per_symbol=static_cast<std::uint64_t>(p.sample_rate/baud);
         const auto filter_center=pulse_tail_symbols(p)/2;
-        const auto training=detail::uses_slowest_wire_qam(p)?detail::slowest_wire_qam_training_symbols:1024;
+        const auto training=detail::uses_slowest_compact_qam(p)?detail::slowest_compact_qam_training_symbols:1024;
         nonce_first=(training+sync_symbols+filter_center)*samples_per_symbol;
         nonce_past=(preamble_symbols(p)+filter_center)*samples_per_symbol;
     }
@@ -339,19 +339,20 @@ void cable_compact_sensitivity(double declared_snr,double baud,std::uint64_t see
         "Low-SNR cable transmission did not deliver exact authenticated bytes");
 }
 
-void cable_compact_foreign_data(double expected_snr,double baud) {
+void cabled_qam_foreign_data(double expected_snr,double baud,Channel channel=Channel::wire) {
     SimulationSettings model;
     model.baseband_ppm=100.;
     model.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
     model.seed=12467;
     const auto assumptions=channel_assumptions(model);
-    const auto tested=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),assumptions);
-    const auto generous=resolve_generous_snr_preset(tested,expected_snr,1,assumptions);
-    const auto& p=generous.profile;
-    require(detail::uses_wire_qam_eye(p)&&p.symbol_rate==baud,
+    const auto tested=resolve_snr_preset(channel,default_expected_snr(channel),assumptions);
+    const auto selected=expected_snr==tested.expected_snr_db?tested:
+        resolve_generous_snr_preset(tested,expected_snr,1,assumptions);
+    const auto& p=selected.profile;
+    require(detail::uses_cabled_qam_eye(p)&&p.symbol_rate==baud,
         "Unexpected cable sensitivity geometry");
     model.noise_dbm_hz=30.+10.*std::log10(model.transmit_watts)-model.path_loss_db-
-        generous.expected_snr_db-10.*std::log10(generous.reference_bandwidth_hz);
+        selected.expected_snr_db-10.*std::log10(selected.reference_bandwidth_hz);
     std::array<std::uint8_t,64> serpent{},aes{};
     serpent.fill(0x4e);
     aes.fill(0x9c);
@@ -469,16 +470,59 @@ void check_cable_compact_sensitivity() {
     cable_compact_sensitivity(-10.,125.,7558);
     cable_compact_sensitivity(-17.,31.25,12467);
     cable_compact_sensitivity(-17.,31.25,12467,true);
-    cable_compact_foreign_data(-10.,125.);
+    cabled_qam_foreign_data(-10.,125.);
 }
 
 void check_cable_slowest_sensitivity() {
-    const auto baud=detail::slowest_wire_qam_baud;
+    const auto baud=detail::slowest_compact_qam_baud;
     cable_compact_sensitivity(-20.,baud,12467);
     cable_compact_sensitivity(-20.,baud,7558);
     cable_compact_sensitivity(-20.,baud,12467,true);
     cable_compact_sensitivity(-20.,baud,7558,false,true);
-    cable_compact_foreign_data(-20.,baud);
+    cabled_qam_foreign_data(-20.,baud);
+}
+
+void ssb_marker_time_step() {
+    const auto p=resolve_snr_preset(Channel::ssb,default_expected_snr(Channel::ssb)).profile;
+    constexpr std::size_t intervals=12;
+    using Interval=std::array<std::uint8_t,physical_interval_bits>;
+    std::array<Interval,intervals> sent;
+    std::mt19937 random(12467);
+    for(auto& interval:sent)
+        std::ranges::generate(interval,[&]{return static_cast<std::uint8_t>(random()&1);});
+    std::size_t emitted=0,received=0;
+    Transmitter tx(p,[&](std::span<std::uint8_t> out) {
+        if(emitted==sent.size())return false;
+        std::ranges::copy(sent[emitted++],out.begin());
+        return true;
+    },{},waveform);
+    Receiver rx(p,[&](std::span<const float> soft) {
+        require(received<sent.size(),"SSB time step inserted a coding interval");
+        if(received>=4&&received!=6)for(std::size_t i=0;i<soft.size();++i)
+            require(sent[received][i]?soft[i]>0:soft[i]<0,
+                "SSB did not resume exact addressed DATA after the time step");
+        ++received;
+    },{},{},{},ReceiverInputModel::unknown,waveform);
+    std::array<float,4093> pcm{};
+    const std::array<float,2116> inserted{};
+    for(const auto [interval,samples]:{std::pair{2U,1024U},std::pair{6U,2116U}}) {
+        const auto change=static_cast<std::uint64_t>((preamble_symbols(p)+total_interval_symbols(p,interval)+100)*
+            p.sample_rate/p.symbol_rate);
+        while(tx.samples_generated()<change) {
+            const auto count=tx.read(std::span(pcm).first(std::min<std::uint64_t>(pcm.size(),change-tx.samples_generated())));
+            require(count>0,"SSB time step must occur in DATA");
+            rx.push(std::span(pcm).first(count));
+        }
+        rx.push(std::span(inserted).first(samples));
+    }
+    while(!tx.finished()) {
+        const auto count=tx.read(pcm);
+        rx.push(std::span(pcm).first(count));
+    }
+    pcm.fill(0.F);
+    rx.push(pcm);
+    require(rx.progress().physical_complete&&received==intervals,
+        "SSB time step lost its exact coding cadence or verified terminal");
 }
 
 void minimum_baud_bounds() {
@@ -522,8 +566,17 @@ int main(int argc,char** argv) {try {
         check_cable_slowest_sensitivity();
         return 0;
     }
+    if(argc==2&&std::string_view(argv[1])=="--ssb-foreign-data") {
+        cabled_qam_foreign_data(default_expected_snr(Channel::ssb),1500.,Channel::ssb);
+        return 0;
+    }
+    if(argc==2&&std::string_view(argv[1])=="--ssb-time-step") {
+        ssb_marker_time_step();
+        return 0;
+    }
     require(argc==1,"Unknown low-rate Fast fixture");
     minimum_baud_bounds();
+    ssb_marker_time_step();
     Profile p;
     // Both the historical 100-baud boundary and manually selected 500
     // baud must remain practical to stream with sparse pilots.

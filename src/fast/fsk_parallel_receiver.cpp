@@ -24,7 +24,6 @@ using Labels = std::array<unsigned, group_count>;
 using Scores = std::array<float, group_count>;
 using NoiseBins = std::array<double, group_count * center_bin_step>;
 static_assert(observation_samples == Transform::size);
-constexpr unsigned first_bin = center_bin(0) - bins_per_side;
 constexpr unsigned minimum_reference_windows = 4, reference_windows = 8;
 constexpr auto coarse_step = audio_rate * 4 / 1000;
 constexpr auto fine_step = audio_rate / 1000;
@@ -553,7 +552,7 @@ struct Receiver::Impl {
         for(unsigned n = 0; n < hann.size(); ++n)bins[n] = hann[n] * pcm[offset+n];
         transform.apply(bins, false);
         NoiseBins result{};
-        const auto begin=schedule.single?single_carrier_bin-bins_per_side:first_bin;
+        const auto begin=schedule.center(0)-bins_per_side;
         const auto count=schedule.groups()*center_bin_step;
         for(unsigned i=0;i<count;++i)result[i]=std::norm(bins[begin+i]);
         return result;

@@ -232,7 +232,7 @@ protection, erasure must include the complete opening cycle and every copy.
 settings estimates a conservative range for that opening, including an empty
 authenticated source cycle, terminal and drain.
 
-With Audio Cable cross-cycle protection, erase the complete first configured
+When the profile uses cross-cycle protection, erase the complete first configured
 group or the entire recording. Later parity rows in the first group can
 reconstruct the opening key. The conservative waveform range includes the
 preamble, the waveform nonce and `(burst_data_cycles + burst_parity_cycles) ×
@@ -369,15 +369,18 @@ the active waveform family and also offers manual symbol rate, constellation
 and coding controls.
 Channel profile and **Expected** sit below the diagnostic plots. Expected
 offers **Manual**, **Auto: Tested** and the calculated **Generous** choices.
-The Tested reference is 62 dB over 18.0 kHz for Audio cable, 20 dB over
-2.4 kHz each for IC-7100 SSB and FM, and 25 dB and 22 dB over 17.5 kHz for
-Speakers / microphone and Speakers / mic · short, respectively. Switching
+The Tested reference is 62 dB over 18.0 kHz for Audio cable, 62 dB over
+2.4 kHz for IC-7100 SSB, 20 dB over 2.4 kHz for IC-7100 FM, and 25 dB and
+22 dB over 17.5 kHz for Speakers / microphone and Speakers / mic · short,
+respectively. Switching
 channels applies the new Tested reference and automatic waveform. The app
 remembers each channel's playback choices. [Expected profiles](fast-snr-presets.md).
 The six receiver-assumption fields appear together in the compact Console row.
 Their drafts are retained independently for each channel profile. Audio cable
 offers only **None 0 Hz 0 ms** for Doppler / delay. This also bounds Manual
-operation and suite enumeration.
+operation and suite enumeration. IC-7100 SSB shows all Fast spread choices,
+including **Acoustic worst 0.5Hz 35ms**. The Expected menu disables a choice
+where the selected spread and margins leave no admitted waveform.
 
 In ordinary **Live audio**, enter a Message or Attach file, then transmit. Use
 text restores the retained draft. Sending pauses listening and resumes it
@@ -1001,17 +1004,22 @@ retains the original settings and measurement limits.
 
 ### Current fixed SSB dispatch
 
-Each supported fixed SSB configuration uses one direct coherent receiver path.
+Each fixed SSB waveform dispatches directly to its configured receiver.
 Shared preflight rejects unsupported requests before reading source data.
-There is no competing sparse-acquisition race or historical search fallback.
-The following routing and timing details record prior implementations and
-measurements only.
+Acquisition uses addressed preamble observations. After acquisition,
+tracking works forward at the configured timing positions and keeps
+confirmed gaps as erasures when reception resumes.
+Protected single-carrier QAM reuses the cable's cross-cycle coding to
+recover missing DATA rows within each configured group. The recovery budget
+starts once the preamble and waveform nonce have established the DATA schedule.
+[SSB Expected profiles](fast-snr-presets.md#ic-7100-ssb) ·
+[Cross-cycle erasure protection](fast-capacity-codec.md#audio-cable-cross-cycle-erasure-protection).
 
 ### Historical receiver routing (superseded)
 
 The routing claims in this subsection record earlier implementations only.
-They are superseded by the single current direct coherent path described above;
-they do not specify current dispatch, search, or fallback behavior.
+The current fixed-waveform dispatch governs receiver selection, search and
+recovery.
 
 Every capacity single-carrier profile transmits the same length of public
 training and sixteen-symbol pilot words, while baud, constellation, coding,

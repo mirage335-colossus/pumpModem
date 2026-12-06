@@ -16,8 +16,9 @@
 namespace datapump::fast::detail {
 
 inline bool needs_playback_buffer(const Profile& profile) noexcept {
-    // Bulk acoustic playback may refill from any of its QAM or FSK schedules.
-    return profile.channel==Channel::acoustic;
+    // Bulk acoustic and SSB schedules can refill coded rows, including
+    // interleaved or outer parity rows, while audio is playing.
+    return profile.channel==Channel::acoustic||profile.channel==Channel::ssb;
 }
 
 // A producer owns modulation, encoding and generation telemetry. The audio

@@ -89,6 +89,8 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
     const bool selective=a.selective_slow_depth>0.||a.selective_fast_depth>0.;
     const bool spread=a.delay_ms>0.||a.doppler_hz>0.;
     if(p.modulation==ModulationFamily::qam) {
+        if(p.channel==Channel::ssb&&uses_compact_cabled_qam(p)&&(selective||spread))
+            throw Error("Fast compact SSB QAM requires spread and selective amplitude modulation Off");
         const auto geometry=detail::qam_spread_bounds(a);
         const auto baud=p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate;
         if(baud>geometry.maximum_symbol_rate()||baud<geometry.minimum_symbol_rate()||
@@ -138,11 +140,11 @@ ReceiverAssumptionBounds parallel_receiver_assumptions(const Profile& p,const Ch
     constexpr long double phase_variance=static_cast<long double>(phase_limit)*phase_limit/
         (1.L-band::max_clock_ppm*.5e-6L);
     if(a.shift_hz!=0.||a.selective_slow_depth>0.||a.selective_fast_depth>0.)
-        throw Error("Fast parallel FSK requires unshifted acoustic audio without declared selective amplitude modulation");
+        throw Error("Fast 125 Hz binary FSK requires unshifted audio without declared selective amplitude modulation");
     if(geometry.requested.delay_ms>band::max_delay_ms||a.doppler_hz*a.margin>band::max_doppler_hz)
-        throw Error("Fast parallel FSK supports up to 13.2 ms differential delay and 66 Hz Doppler width after margin");
+        throw Error("Fast 125 Hz binary FSK supports up to 13.2 ms differential delay and 66 Hz Doppler width after margin");
     if(geometry.clock_ppm>clock_limit||detail::declared_phase_variance(a)>phase_variance)
-        throw Error("Fast parallel FSK supports up to 120 ppm relative clock and 0.6 degrees per root second phase diffusion after margin");
+        throw Error("Fast 125 Hz binary FSK supports up to 120 ppm relative clock and 0.6 degrees per root second phase diffusion after margin");
     return {geometry.requested,{clock_limit,geometry.center*clock_limit*1.e-6,band::max_delay_ms},false};
 }
 std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const RequestedReceiverGeometry& geometry) {
@@ -152,7 +154,7 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
     const auto frequency_reserve=tracked_wire?.1:0.;
     const auto maximum_rf=tracked_wire?30.01:0.;
     if(geometry.clock_ppm>clock_limit||geometry.rf_offset>maximum_rf)return {};
-    if(detail::uses_local_qam_tracking(p)||uses_compact_wire_qam(p)) {
+    if(detail::uses_local_qam_tracking(p)||uses_compact_cabled_qam(p)) {
         constexpr auto local_clock_limit=100./(1.-100.*.5e-6);
         if(geometry.clock_ppm>local_clock_limit)return {};
         return ChannelBounds{local_clock_limit,geometry.center*local_clock_limit*1e-6,geometry.requested.delay_ms};
@@ -210,7 +212,7 @@ ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const Chann
         const auto equalizer_span_ms=(p.ofdm_long_delay||a.delay_ms>0.||a.doppler_hz>0.)?
             ofdm_spread_delay_limit_ms(p,doppler):1000.*p.ofdm_receiver_memory_samples/p.sample_rate;
         if(clock_ppm>clock_limit||rf_offset>0.)
-            reject("the acoustic OFDM receiver","Choose a waveform with supported oscillator coverage.");
+            reject("the OFDM receiver","Choose a waveform with supported oscillator coverage.");
         return {requested,{clock_limit,center*clock_limit*1e-6,equalizer_span_ms},false};
     }
     const auto coherent=coherent_admitted_bounds(p,geometry);

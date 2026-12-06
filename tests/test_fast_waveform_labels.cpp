@@ -313,15 +313,17 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     std::array<std::uint8_t,detail::extended_waveform_nonce_bits> nonce_storage;
     const bool stationary_diversity=!p.ofdm_long_delay&&(p.channel==Channel::wire||
         ((p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&p.constellation==4));
+    const bool split_nonce=p.ofdm_long_delay&&p.channel==Channel::ssb;
     const auto minimum_data=active/2;
     const auto long_nonce_labels=(detail::extended_waveform_nonce_bits+width-1)/width;
-    const bool extended_nonce=p.ofdm_interleaved?
+    const bool extended_nonce=split_nonce||(p.ofdm_interleaved?
         minimum_data*width>=detail::extended_waveform_nonce_bits:
-        stationary_diversity&&minimum_data>=long_nonce_labels+2*acoustic_ofdm::short_marker_tones;
+        stationary_diversity&&minimum_data>=long_nonce_labels+2*acoustic_ofdm::short_marker_tones);
     auto nonce_bits=std::span(nonce_storage).first(extended_nonce?
         detail::extended_waveform_nonce_bits:detail::waveform_nonce_bits);
     detail::encode_waveform_nonce(*settings.nonce,nonce_bits);
     const auto nonce_labels=(nonce_bits.size()+width-1)/width;
+    const auto labels_per_tile=split_nonce?nonce_labels/2:nonce_labels;
     const auto nonce_observations=stationary_diversity&&extended_nonce?
         std::max<std::size_t>(1,std::min<std::size_t>(8,data_bins.size()/(2*nonce_labels))):1;
     const std::size_t nonce_tiles=p.ofdm_long_delay?6:1;
@@ -335,15 +337,16 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         const auto rotation=tile*nonce_bins.size()/nonce_tiles;
         std::rotate(nonce_bins.begin(),nonce_bins.begin()+rotation,nonce_bins.end());
         auto& positions=nonce_positions[tile];
-        for(std::size_t observation=0;observation<nonce_labels*nonce_observations;++observation) {
-            const auto bin=nonce_bins[observation*nonce_bins.size()/(nonce_labels*nonce_observations)];
+        for(std::size_t observation=0;observation<labels_per_tile*nonce_observations;++observation) {
+            const auto bin=nonce_bins[observation*nonce_bins.size()/(labels_per_tile*nonce_observations)];
             require(!positions[bin],"OFDM nonce observations reused a physical bin");
-            positions[bin]=(observation%nonce_labels)*width;
+            const auto half=split_nonce&&tile%2?labels_per_tile:0;
+            positions[bin]=(half+observation%labels_per_tile)*width;
         }
     }
     if(p.ofdm_long_delay) {
         const auto training_samples=static_cast<std::size_t>(minimum_preamble_seconds(p))*p.sample_rate;
-        const auto data_tones=acoustic_ofdm::matches_narrow_long_delay_band(p)?448U:747U;
+        const auto data_tones=split_nonce?205U:acoustic_ofdm::matches_narrow_long_delay_band(p)?448U:747U;
         require(nonce_start==std::max<std::size_t>(p.ofdm_training_blocks,(training_samples+n-1)/n)&&
             data_bins.size()==data_tones&&nonce_bits.size()==detail::extended_waveform_nonce_bits,
             "Long-delay geometry lost its six-tile extended nonce or even-bin tracking lattice");
@@ -814,6 +817,9 @@ void ofdm_mapping(bool receive) {
     const auto long_intervals=cycle_intervals(long_delay);
     const auto long_pcm=verify_ofdm(long_delay,long_bits,first,long_intervals);
     if(receive)check_ofdm_receive(long_delay,long_bits,long_pcm,first,long_intervals);
+    const auto ssb=resolve_snr_preset(Channel::ssb,default_expected_snr(Channel::ssb),spread).profile;
+    require(ssb.ofdm_long_delay&&ssb.ofdm_fft_size==16384,"SSB needs the narrow split-nonce OFDM fixture");
+    (void)verify_ofdm(ssb,coded_interval(ssb),first,cycle_intervals(ssb));
 
     const WaveformSettings private_waveform{fast_test::sequence_key(),first_epoch,{},first_nonce};
     // Pin the cable OFDM air format separately from the Tested selection.

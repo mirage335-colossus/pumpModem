@@ -142,6 +142,10 @@ For SSB, something closer to this may be more appropriate.
 
 Auto: Tested 62dB SNR 2.4kHz bw
 Auto: Baseline Generous 62dB SNR 2.4kHz bw
+Auto: Generous -00%bw 60dB SNR 2.4kHz bw
+Auto: Generous -00%bw 50dB SNR 2.4kHz bw
+Auto: Generous -00%bw 40dB SNR 2.4kHz bw
+Auto: Generous -00%bw 30dB SNR 2.4kHz bw
 Auto: Generous -00%bw 20dB SNR 2.4kHz bw
 Auto: Generous -00%bw 10dB SNR 2.4kHz bw
 Auto: Generous -05%bw 0dB SNR 2.4kHz bw
@@ -154,6 +158,12 @@ Baked in Generous margin (included in baseline, before any additional -##%bw):
 - 3dB + 1dB SNR marigin
 - 50dB and 1dB additional (ie. 51dB) Signal-to-Error-Ratio margin
 - 5% Frequency Response Loss margin
+
+These are estimated expected reasonable link budgets for Fast Modem use over SSB in practical scenarios:
+
+- 70dB SNR 2.4kHz bw (theoretical SSB line of sight VHF link budget)
+- 40dB SNR 2.4kHz bw (IC-7100 FM mode transceiver audio hum typical)
+- 20dB SNR 2.4kHz bw (HF 1.5kW Directional)
 
 
 

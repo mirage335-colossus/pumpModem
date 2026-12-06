@@ -19,7 +19,7 @@ constexpr std::array<FskMode,2> fsk_catalog{{
     {"4-31.25spacing_31.25rate-FSK",4,31.25,fsk::symbol_rate},
     {"2-62.5spacing_31.25rate-FSK",2,62.5,fsk::symbol_rate}
 }};
-constexpr std::array acoustic_fsk_catalog{
+constexpr std::array wide_fsk_catalog{
     fsk_catalog[0],fsk_catalog[1],
     FskMode{fsk::parallel::constellation_id,2,fsk::parallel::tone_spacing_hz,fsk::parallel::rate}
 };
@@ -50,23 +50,25 @@ void append_framing_identity(Bytes& out,const Profile& p) {
 
 const std::array<FskMode,2>& fsk_modes() noexcept {return fsk_catalog;}
 std::span<const FskMode> fsk_modes(Channel channel) noexcept {
-    if(fsk::parallel::supports_channel(channel))return acoustic_fsk_catalog;
+    if(fsk::parallel::supports_single_channel(channel))return wide_fsk_catalog;
     return fsk_catalog;
 }
 FskMode parse_fsk_mode(std::string_view id) {
-    for(const auto& mode:acoustic_fsk_catalog)if(mode.id==id)return mode;
+    for(const auto& mode:wide_fsk_catalog)if(mode.id==id)return mode;
     if(id==fsk::parallel::mode_id)
         return {id,2,fsk::parallel::tone_spacing_hz,fsk::parallel::rate,fsk::parallel::group_count};
     throw Error("Unknown Fast FSK mode");
 }
 void apply_fsk_mode(Profile& p,std::string_view id) {
     const auto mode=parse_fsk_mode(id);
-    const auto bank_constellation=mode.symbol_rate==fsk::parallel::rate;
-    if(bank_constellation&&!fsk::parallel::supports_channel(p.channel))
-        throw Error("Fast 125 Hz binary FSK requires a Speakers/mic profile");
+    const auto wide_binary=mode.symbol_rate==fsk::parallel::rate;
+    if(mode.groups>1&&!fsk::parallel::supports_channel(p.channel))
+        throw Error("Fast 125 Hz parallel FSK requires a Speakers/mic profile");
+    if(wide_binary&&!fsk::parallel::supports_single_channel(p.channel))
+        throw Error("Fast 125 Hz binary FSK requires an SSB or Speakers/mic profile");
     if(mode.groups>1)p.carrier_hz=fsk::parallel::carrier_hz;
-    else if(bank_constellation)p.carrier_hz=fsk::parallel::single_carrier_hz;
-    else if(fsk::parallel::uses_bank(p))p.carrier_hz=fsk::active::acoustic_center_hz;
+    else if(wide_binary||fsk::parallel::uses_bank(p))
+        p.carrier_hz=fsk::parallel::single_center_bin(p.channel)*fsk::parallel::bin_hz;
     p.capacity_mode=true;p.acoustic_ofdm=false;p.compact_convolutional=false;
     p.ofdm_interleaved=false;
     p.ofdm_long_delay=false;
@@ -102,7 +104,8 @@ bool standard_ssb_capacity_timing(const Profile& p) noexcept {
 }
 
 bool supports_short_ssb_frame(const Profile& p) noexcept {
-    return (p.channel==Channel::ssb&&detail::uses_local_qam_tracking(p)) ||
+    return (p.channel==Channel::ssb&&(detail::uses_local_qam_tracking(p)||
+            (p.ofdm_long_delay&&supports_ofdm_long_delay(p)))) ||
         (p.modulation==ModulationFamily::qam && p.constellation==4 && p.code_rate==CodeRate::half &&
             p.interleave_depth==1 && standard_ssb_capacity_timing(p));
 }
@@ -195,10 +198,13 @@ bool supports_ofdm_interleaving(const Profile& p) noexcept {
 }
 bool supports_ofdm_long_delay(const Profile& p) noexcept {
     const bool full_band=p.ofdm_low_hz==500.&&p.ofdm_high_hz==18000.;
-    return (p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
-        p.modulation==ModulationFamily::qam&&p.constellation==4&&p.acoustic_ofdm&&p.ofdm_interleaved&&
-        p.sample_rate==48000&&p.ofdm_fft_size==8192&&p.ofdm_receiver_memory_samples==4096&&
-        p.ofdm_pilot_stride==2&&(full_band||acoustic_ofdm::matches_narrow_long_delay_band(p));
+    if(p.modulation!=ModulationFamily::qam||p.constellation!=4||!p.acoustic_ofdm||!p.ofdm_interleaved||
+       p.sample_rate!=48000||p.ofdm_receiver_memory_samples!=4096||p.ofdm_pilot_stride!=2)return false;
+    if(p.channel==Channel::ssb)
+        return p.ofdm_fft_size==16384&&p.ofdm_low_hz==300.&&p.ofdm_high_hz==2700.&&
+            p.code_rate==CodeRate::half&&(p.ldpc_frame_bits==16200||p.ldpc_frame_bits==64800);
+    return (p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&p.ofdm_fft_size==8192&&
+        (full_band||acoustic_ofdm::matches_narrow_long_delay_band(p));
 }
 void validate(const Profile& p) {
     (void)channel_name(p.channel);(void)code_rate_value(p.code_rate);
@@ -234,11 +240,14 @@ void validate(const Profile& p) {
         if(!bank&&p.fsk_groups!=1)
             throw Error("Fast FSK group count does not fit the selected constellation");
         if(bank) {
-            const auto carrier=fsk::parallel::matches_single(p)?fsk::parallel::single_carrier_hz:fsk::parallel::carrier_hz;
+            if(fsk::parallel::matches(p)&&!fsk::parallel::supports_channel(p.channel))
+                throw Error("Fast 125 Hz parallel FSK requires a Speakers/mic profile");
+            const auto carrier=fsk::parallel::matches_single(p)?
+                fsk::parallel::single_center_bin(p.channel)*fsk::parallel::bin_hz:fsk::parallel::carrier_hz;
             if(p.sample_rate!=fsk::parallel::audio_rate||p.carrier_hz!=carrier||
                p.marker_spacing_intervals!=1||p.pilot_spacing_symbols!=fsk::parallel::data_cells||
                (p.fsk_minimum_hardware_rate!=0&&p.fsk_minimum_hardware_rate!=fsk::parallel::audio_rate))
-                throw Error("Fast 125 Hz binary FSK requires its fixed 48 kHz acoustic geometry");
+                throw Error("Fast 125 Hz binary FSK requires its fixed 48 kHz channel geometry");
         } else if((p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
                   p.carrier_hz!=fsk::active::acoustic_center_hz)
             throw Error("Fast acoustic FSK requires its nominal 4000 Hz carrier");
@@ -252,11 +261,12 @@ void validate(const Profile& p) {
     if(p.ofdm_interleaved&&!supports_ofdm_interleaving(p))
         throw Error("OFDM time/frequency interleaving requires the ordinary OFDM schedule");
     if(p.ofdm_long_delay&&!supports_ofdm_long_delay(p))
-        throw Error("Fast long-delay acoustic OFDM requires its fixed dense 4-QAM geometry");
+        throw Error("Fast long-delay OFDM requires a supported dense 4-QAM geometry");
     if(p.acoustic_ofdm) {
         if(!p.capacity_mode||(p.channel!=Channel::wire&&p.channel!=Channel::fm&&
-           p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short))
-            throw Error("OFDM requires a cable, FM or acoustic capacity profile");
+           p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short&&
+           !(p.channel==Channel::ssb&&p.ofdm_long_delay)))
+            throw Error("OFDM requires a supported cable, SSB, FM or acoustic capacity geometry");
         if(p.sample_rate!=48000)
             throw Error("Acoustic OFDM currently requires 48000 Hz processing audio");
         using Moving=acoustic_ofdm::MovingOfdmSchedule;
@@ -282,11 +292,11 @@ void validate(const Profile& p) {
        !p.acoustic_ofdm||p.ofdm_training_blocks<6||p.ofdm_training_blocks>16))
         throw Error("Short acoustic OFDM training must use 6..16 blocks");
     if(p.ldpc_frame_bits!=64800) {
-        const bool short_ssb=p.ldpc_frame_bits==16200 && supports_short_ssb_frame(p);
+        const bool short_ssb=p.ldpc_frame_bits==16200&&supports_short_ssb_frame(p);
         const bool short_acoustic=uses_short_acoustic_waveform(p) && p.capacity_mode &&
             (p.ldpc_frame_bits==16200 || small_ldpc_frame(p.ldpc_frame_bits));
         const bool short_fsk=fsk&&source_bootstrap_framing(p)&&p.ldpc_frame_bits==1944;
-        if(!short_ssb&&!short_acoustic&&!short_fsk&&!uses_compact_wire_qam(p)&&!detail::uses_local_qam_tracking(p))
+        if(!short_ssb&&!short_acoustic&&!short_fsk&&!uses_compact_cabled_qam(p)&&!detail::uses_local_qam_tracking(p))
             throw Error("Short LDPC frames require compact QAM, acoustic-short capacity, FSK source-bootstrap, or fixed 16200-bit local QAM geometry");
     }
     if(p.ldpc_frame_bits!=64800&&p.code_rate!=CodeRate::half&&
@@ -298,11 +308,13 @@ void validate(const Profile& p) {
        p.code_rate!=CodeRate::eight_ninths&&p.code_rate!=CodeRate::nine_tenths)
         throw Error("Fast capacity LDPC rate must be 1/2, 2/3, 3/4, 7/9, 8/9 or 9/10");
     if(!p.interleave_depth||p.interleave_depth>16)throw Error("Fast LDPC interleave depth must be 1..16");
+    const auto burst_geometry=(p.channel==Channel::wire&&p.ldpc_frame_bits==64800)||
+        (ssb_capacity_framing(p)&&(p.ldpc_frame_bits==64800||p.ldpc_frame_bits==16200));
     if((p.burst_data_cycles||p.burst_parity_cycles)&&
-       (p.channel!=Channel::wire||!p.capacity_mode||p.modulation!=ModulationFamily::qam||p.ldpc_frame_bits!=64800||
+       (!burst_geometry||!p.capacity_mode||p.modulation!=ModulationFamily::qam||
         !p.burst_data_cycles||p.burst_data_cycles>detail::max_burst_data_cycles||
         !p.burst_parity_cycles||p.burst_parity_cycles>detail::max_burst_parity_cycles))
-        throw Error("Fast cross-cycle erasure protection requires cable QAM with full LDPC frames and 1..32 data and 1..4 parity cycles");
+        throw Error("Fast cross-cycle erasure protection requires cable QAM with full LDPC frames or SSB QAM with full or short LDPC frames, and 1..32 data and 1..4 parity cycles");
     if(small_ldpc_frame(p.ldpc_frame_bits)) {
         if(!p.acoustic_ofdm&&!fsk&&p.constellation!=4)throw Error("Small LDPC single carrier requires 4-QAM");
         const auto k=p.code_rate==CodeRate::half?p.ldpc_frame_bits/2:
@@ -322,7 +334,7 @@ void validate(const Profile& p) {
     // receiver uses a separate 1024-symbol fit at 31.25 symbols/s.
     if(!fsk&&!p.acoustic_ofdm&&p.symbol_rate<64.&&
        !(p.symbol_rate==detail::slow_compact_qam_baud&&detail::supports_slow_compact_qam(p))&&
-       !detail::uses_slowest_wire_qam(p))
+       !detail::uses_slowest_compact_qam(p))
         throw Error("Fast coherent single-carrier rates below 64 symbols/s require a supported stationary compact 4-QAM geometry");
     if(!std::isfinite(p.rolloff)||p.rolloff<.02||p.rolloff>.5)
         throw Error("Fast RRC rolloff is outside the selected format's range");
@@ -450,6 +462,10 @@ Bytes profile_id(const Profile& p) {
         if(p.ofdm_long_delay) {
             constexpr std::string_view schedule="/long-delay-ofdm/v3";
             out.insert(out.end(),schedule.begin(),schedule.end());
+            if(p.channel==Channel::ssb) {
+                constexpr std::string_view mapping="/split-nonce/v1";
+                out.insert(out.end(),mapping.begin(),mapping.end());
+            }
         }
         append_framing_identity(out,p);
         return out;

@@ -33,6 +33,7 @@ enum class OfdmPolicy { automatic, disabled };
 
 SnrReferenceBand expected_snr_reference_band(Channel channel);
 double default_expected_snr(Channel channel);
+unsigned generous_additional_loss(Channel channel,double declared_snr_db) noexcept;
 // Ideal white-noise capacity over the occupied bandwidth, assuming the same
 // received signal power and flat noise density as in the reference band.
 double shannon_capacity_bps(const Profile&, double reference_snr_db);
@@ -50,7 +51,7 @@ SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db);
 SnrPreset resolve_snr_preset(Channel channel,double expected_snr_db,const ChannelAssumptions&,
                              OfdmPolicy policy=OfdmPolicy::automatic);
 // Theoretical margin model for the selected waveform. Frequency loss is in
-// percentage points beyond the common 20% loss. Only acoustic paths add loss.
+// percentage points beyond the channel's built-in frequency loss.
 GenerousBudget generous_budget(const Profile&,double declared_snr_db,unsigned additional_loss_percent);
 // Apply the Tested rate bound and declared margins. Search QAM before FSK and
 // restrict selection to a single carrier or tone group when OFDM is disabled.

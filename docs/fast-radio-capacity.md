@@ -2,29 +2,29 @@
 
 ## Current policy and qualification status
 
-Fixed SSB currently routes only through the existing **standard-ssb** backend
-when the complete request lies inside its coherent receiver envelope. Shared
-preflight rejects unsupported requests before source access; there is no forced
-sparse/search fallback, clipped coverage or receiver-side retry tail. The
-resilient-SSB and alternative dispatch findings below are historical routing
-evidence, not the current fixed-SSB path. See
-[validation](validation.md#fast-channel-defaults-and-receiver-consolidation--29-november-2026)
-for the current simulation and bounds checks.
+SSB uses the 300–2,700 Hz reference band. Auto selects the standard coherent
+receiver for clean and mild-spread QAM, the masked dense-OFDM receiver for
+long slow spread, or the local noncoherent FSK servo when delay, Doppler or
+signal level exceeds those QAM paths. The receiver resolves physical geometry
+before source access and continues on the configured timing schedule after a
+loss of lock. See [SSB qualification](validation.md#ic-7100-ssb-62-db-reference-and-interruption-recovery)
+for current simulation and audio checks.
 
-This guide preserves historical IC-7100 QAM/SSB investigations. Its former
-high-rate HF/EME spread rows and sparse/two-path passes do not qualify the
-current receiver. Every nonzero expected or injected delay/Doppler spread
-is diffuse. The narrow [tracked SSB QAM profiles](fast-snr-presets.md#current-diffuse-channel-rule)
-use local pilots and fixed bounds. Their Auto choices are QPSK from 20 dB and
-16-QAM from 26 dB. The high-rate flat-channel options require zero spread.
+Every nonzero expected or injected delay/Doppler spread is diffuse. The
+[tracked SSB QAM profiles](fast-snr-presets.md#current-diffuse-channel-rule)
+use local pilots and fixed bounds. Their legacy direct-SNR choices are
+4-QAM from 20 dB and 16-QAM from 26 dB. The high-rate SSB reference uses
+256-QAM at 1,500 symbols/s and leaves 375 Hz unused at each edge of the
+nominal 2.4 kHz passband. Carrier-offset and passband performance depend
+on the physical radio setup.
 The [selective-AM diagnostics](channel-models.md) apply to explicit tests of
 the selected waveform. They provide no additional receiver qualification.
 
-The supported FSK catalog contains `4-31.25spacing_31.25rate-FSK` and
-`2-62.5spacing_31.25rate-FSK`, both at 31.25 symbols/s. Current RF FSK uses
-continuous valid tones and local noncoherent timing and DATA projections.
-Its present admission allows up to 2 ms differential delay and 1 Hz diffuse
-Doppler, with additional oscillator and signal-level bounds.
+SSB FSK can use 4-FSK at 31.25 Hz spacing or 2-FSK at 62.5 Hz spacing,
+both at 31.25 symbols/s, or the 125 Hz binary pair at 15.625 symbols/s.
+The wider pair allows up to 13.2 ms differential delay and 66 Hz diffuse
+Doppler width after the declared margin. Its two tones use a local envelope
+comparison around a 1.5 kHz center in a native 48 kHz capture.
 [Continuous-symbol validation](validation.md#fast-constellation-fsk-termination).
 
 Historical four-OFF

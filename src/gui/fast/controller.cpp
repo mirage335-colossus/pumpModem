@@ -50,16 +50,16 @@ constexpr std::array suite_draft_fields{F::fast_profile,F::fast_expected_snr,F::
 constexpr std::size_t suite_result_room=8192;
 constexpr std::array suite_scopes{C::fast_suite_spreads,C::fast_suite_expected,C::fast_suite_channels};
 constexpr std::string_view generous_baseline="generous-baseline";
-struct GenerousChoice { std::string_view id; int snr_db; unsigned additional_loss; };
+struct GenerousChoice { std::string_view id; int snr_db; };
 constexpr std::array generic_generous_choices{
-    GenerousChoice{"generous:20",20,0}, GenerousChoice{"generous:10",10,20},
-    GenerousChoice{"generous:0",0,40}, GenerousChoice{"generous:-10",-10,40},
-    GenerousChoice{"generous:-20",-20,40}, GenerousChoice{"generous:-30",-30,40}};
+    GenerousChoice{"generous:20",20}, GenerousChoice{"generous:10",10},
+    GenerousChoice{"generous:0",0}, GenerousChoice{"generous:-10",-10},
+    GenerousChoice{"generous:-20",-20}, GenerousChoice{"generous:-30",-30}};
 constexpr std::array wire_generous_choices{
-    GenerousChoice{"generous:50",50,0}, GenerousChoice{"generous:40",40,0},
-    GenerousChoice{"generous:20",20,0}, GenerousChoice{"generous:10",10,0},
-    GenerousChoice{"generous:0",0,1}, GenerousChoice{"generous:-10",-10,1},
-    GenerousChoice{"generous:-20",-20,1}, GenerousChoice{"generous:-30",-30,1}};
+    GenerousChoice{"generous:50",50}, GenerousChoice{"generous:40",40},
+    GenerousChoice{"generous:20",20}, GenerousChoice{"generous:10",10},
+    GenerousChoice{"generous:0",0}, GenerousChoice{"generous:-10",-10},
+    GenerousChoice{"generous:-20",-20}, GenerousChoice{"generous:-30",-30}};
 std::span<const GenerousChoice> generous_choices(fast::Channel channel) {
     if(channel==fast::Channel::wire)return wire_generous_choices;
     return generic_generous_choices;
@@ -389,7 +389,8 @@ struct Controller::Impl {
                 return active;
         }
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
-        if(id==fast::fsk::parallel::constellation_id&&policy==fast::OfdmPolicy::automatic) {
+        if(id==fast::fsk::parallel::constellation_id&&policy==fast::OfdmPolicy::automatic&&
+           fast::fsk::parallel::supports_channel(channel)) {
             auto bank=candidate;
             fast::apply_fsk_mode(bank,fast::fsk::parallel::mode_id);
             try {
@@ -555,7 +556,7 @@ struct Controller::Impl {
             }();
             tested.profile=configured_profile(std::move(tested.profile));
             const auto snr=row==choices.end()?tested.expected_snr_db:static_cast<double>(row->snr_db);
-            const auto loss=row==choices.end()?0U:row->additional_loss;
+            const auto loss=row==choices.end()?0U:fast::generous_additional_loss(channel,snr);
             resolution.preset=fast::resolve_generous_snr_preset(tested,snr,loss,*settings.receiver_assumptions,policy,
                 id==generous_baseline);
         }catch(const Error& error) {
@@ -573,7 +574,7 @@ struct Controller::Impl {
     }
     void sync_expected_options() {
         const auto channel=settings.profile.channel;
-        const bool shows_loss=channel==fast::Channel::wire||
+        const bool shows_loss=channel==fast::Channel::wire||channel==fast::Channel::ssb||
             channel==fast::Channel::acoustic||channel==fast::Channel::acoustic_short;
         const auto reference=number(fast::expected_snr_reference_band(channel).bandwidth_hz()/1000.);
         const auto tested=number(fast::default_expected_snr(channel),0);
@@ -592,9 +593,10 @@ struct Controller::Impl {
         for(const auto& choice:generous_choices(channel)) {
             std::string name="Generous";
             if(shows_loss) {
+                const auto loss=fast::generous_additional_loss(channel,choice.snr_db);
                 name+=" -";
-                if(choice.additional_loss<10)name+='0';
-                name+=std::to_string(choice.additional_loss)+"%bw";
+                if(loss<10)name+='0';
+                name+=std::to_string(loss)+"%bw";
             }
             add(std::string(choice.id),label(name,std::to_string(choice.snr_db)));
         }
@@ -650,7 +652,7 @@ struct Controller::Impl {
         for(const auto& preset:tuning::spread_presets()) {
             if(wired&&preset.id!="none")continue;
             add_spread(preset);
-            if(acoustic&&preset.id=="none")add_spread(tuning::fast_acoustic_worst_spread);
+            if((acoustic||radio)&&preset.id=="none")add_spread(tuning::fast_acoustic_worst_spread);
             if(preset.id=="hf-midlatitude-moderate")add_spread(tuning::fast_hf_common_spread);
         }
         const DeclarationDraft initial{{"crystal",radio||acoustic_short?"ic-7100":"crystal",
@@ -1396,9 +1398,8 @@ struct Controller::Impl {
             detail+="\nShannon–Hartley ideal · "+capacity+" over "+
                 number(budget.usable_bandwidth_hz,1)+" Hz modeled usable bandwidth.";
         } else if(reference_snr) {
-            detail+="\nShannon–Hartley ideal · "+capacity+" over "+number(bandwidth,1)+" Hz occupied · "+
-                number(*reference_snr,0)+" dB over the "+number(reference,0)+" Hz reference band (expected SNR).";
-            detail+="\nAssumes flat noise and equal received signal power.";
+            detail+="\nShannon–Hartley ideal · "+capacity+" over "+number(bandwidth,1)+" Hz occupied · "
+                "Assumes flat noise and equal received signal power.";
         }
         if(manual_waveform) {
             if(reference_snr)

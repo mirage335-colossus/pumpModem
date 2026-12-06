@@ -31,6 +31,7 @@ inline constexpr int carrier_bin=232;
 inline constexpr double carrier_hz=carrier_bin*bin_hz;
 inline constexpr int single_carrier_bin=128;
 inline constexpr double single_carrier_hz=single_carrier_bin*bin_hz;
+inline constexpr int ssb_single_carrier_bin=48;
 inline constexpr int center_bin_step=11;
 inline constexpr auto training_cells=640U;
 inline constexpr unsigned nonce_bits_per_byte=8;
@@ -88,6 +89,12 @@ static_assert(cadences_per_interval*data_cells*group_count==physical_interval_bi
 constexpr bool supports_channel(Channel channel) noexcept {
     return channel==Channel::acoustic_short||channel==Channel::acoustic;
 }
+constexpr bool supports_single_channel(Channel channel) noexcept {
+    return supports_channel(channel)||channel==Channel::ssb;
+}
+constexpr int single_center_bin(Channel channel) noexcept {
+    return channel==Channel::ssb?ssb_single_carrier_bin:single_carrier_bin;
+}
 
 bool supports_mild_spread_recovery(const ChannelAssumptions&) noexcept;
 
@@ -115,10 +122,12 @@ constexpr int tone_bin(unsigned group,unsigned label) noexcept {
 }
 struct Schedule {
     explicit Schedule(const Profile& p) noexcept : single(matches_single(p)), observations(p.fsk_observations),
-        nonce_diversity(p.channel==Channel::acoustic && p.short_acoustic_waveform && matches(p) && observations==1) {}
+        nonce_diversity(p.channel==Channel::acoustic && p.short_acoustic_waveform && matches(p) && observations==1),
+        single_bin(single_center_bin(p.channel)) {}
     const bool single;
     const unsigned observations;
     const bool nonce_diversity;
+    const int single_bin;
     bool diverse() const noexcept {return observations==diversity_observations;}
     unsigned groups() const noexcept {return single?1U:group_count;}
     unsigned nonce_observations() const noexcept {return nonce_diversity?bulk_nonce_observations:observations;}
@@ -151,7 +160,7 @@ struct Schedule {
     unsigned interval_cadences() const noexcept {return single?single_cadences_per_interval:cadences_per_interval;}
     unsigned interval_size() const noexcept {return interval_cadences()*cadence_size();}
     unsigned late_timing() const noexcept {return single?single_late_timing_cell:late_timing_cell;}
-    int center(unsigned group) const noexcept {return single?single_carrier_bin:center_bin(group);}
+    int center(unsigned group) const noexcept {return single?single_bin:center_bin(group);}
     int tone(unsigned group,unsigned label) const noexcept {return center(group)+(label?2:-2);}
 };
 

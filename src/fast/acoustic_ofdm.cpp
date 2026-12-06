@@ -76,14 +76,15 @@ double interpolation_weight(double coordinate) {
 struct Geometry {
     std::size_t n,memory,radius,first,last,bps,cycle_bits,cycle_intervals,blocks;
     std::size_t wire_labels=0,interleave_step=0,long_delay_group_width=0,nonce_bits;
-    bool stationary_nonce_diversity=false;
+    bool stationary_nonce_diversity=false,split_nonce=false;
     std::vector<std::size_t> data,track,verify,active;
     std::optional<MovingOfdmSchedule> moving;
     explicit Geometry(const Profile& p):n(p.ofdm_fft_size),memory(p.ofdm_receiver_memory_samples),radius(2*memory),
         first(static_cast<std::size_t>(std::ceil(p.ofdm_low_hz*n/p.sample_rate))),
         last(static_cast<std::size_t>(std::floor(p.ofdm_high_hz*n/p.sample_rate))),
         bps(std::countr_zero(p.constellation)),cycle_bits(0),cycle_intervals(fast::cycle_intervals(p)),blocks(0),
-        nonce_bits(nonce_wire_bits(p)),stationary_nonce_diversity(diversified_stationary_nonce(p)) {
+        nonce_bits(nonce_wire_bits(p)),stationary_nonce_diversity(diversified_stationary_nonce(p)),
+        split_nonce(p.ofdm_long_delay&&p.channel==Channel::ssb) {
         cycle_bits=cycle_intervals*physical_interval_bits;
         if(MovingOfdmSchedule::matches(p)) {
             moving.emplace(minimum_preamble_seconds(p),cycle_bits);
@@ -134,7 +135,7 @@ struct Geometry {
             interleave_step=wire_labels*618/1000;
             while(std::gcd(interleave_step,wire_labels)!=1)++interleave_step;
         }
-        if(nonce_labels()>data.size())throw Error("OFDM lacks independent physical nonce coordinates");
+        if(nonce_labels_per_tile()>data.size())throw Error("OFDM lacks independent physical nonce coordinates");
     }
     bool interleaved() const {return interleave_step!=0;}
     std::size_t data_offset(std::size_t tile,std::size_t lane) const {
@@ -162,6 +163,13 @@ struct Geometry {
         return ((std::uint64_t(label)*interleave_step)%wire_labels)*bps;
     }
     std::size_t nonce_labels() const {return (nonce_bits+bps-1)/bps;}
+    // The narrow SSB band fits half of the 640-bit word in each tile.
+    // Three alternating tile pairs carry the whole word under fresh masks.
+    std::size_t nonce_labels_per_tile() const {return split_nonce?nonce_labels()/2:nonce_labels();}
+    std::size_t nonce_label(std::size_t index,std::size_t tile) const {
+        const auto count=nonce_labels_per_tile();
+        return index%count+(split_nonce?tile%2*count:0);
+    }
     // Each observation has its own bin-addressed mask. Reserve at least half
     // the DATA bins for independent fill used by wide timing verification.
     std::size_t nonce_observations() const {
@@ -170,7 +178,7 @@ struct Geometry {
     }
     std::size_t nonce_bin(std::size_t label,std::size_t tile,std::size_t tiles) const {
         const auto rotation=tile*data.size()/tiles;
-        return data[(label*data.size()/(nonce_labels()*nonce_observations())+rotation)%data.size()];
+        return data[(label*data.size()/(nonce_labels_per_tile()*nonce_observations())+rotation)%data.size()];
     }
 };
 std::size_t nonce_tiles(const Profile& p) {return p.ofdm_long_delay?long_delay_nonce_tiles:1;}
@@ -191,7 +199,8 @@ std::size_t additional_training_blocks(const Profile& p) {
 
 bool enabled(const Profile& p){return p.acoustic_ofdm;}
 std::size_t nonce_wire_bits(const Profile& p) {
-    if(MovingOfdmSchedule::matches(p))return detail::extended_waveform_nonce_bits;
+    if(MovingOfdmSchedule::matches(p)||(p.ofdm_long_delay&&p.channel==Channel::ssb))
+        return detail::extended_waveform_nonce_bits;
     if(!p.acoustic_ofdm||p.modulation!=ModulationFamily::qam||
        (!p.ofdm_interleaved&&!diversified_stationary_nonce(p)))return detail::waveform_nonce_bits;
     const auto first=std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate);
@@ -366,9 +375,10 @@ struct Transmitter::Impl {
             for(const auto k:g.track)spectrum[k]=symbol(p,context,WaveformDomain::timing,block,k);
             for(const auto k:g.verify)spectrum[k]=symbol(p,context,WaveformDomain::timing,block,k);
             for(const auto k:g.data)spectrum[k]=symbol(p,context,WaveformDomain::fill,block,k);
-            for(std::size_t i=0;i<g.nonce_labels()*g.nonce_observations();++i) {
-                const auto bin=g.nonce_bin(i,block-first_nonce_tile(p),nonce_tiles(p));
-                auto offset=(i%g.nonce_labels())*g.bps;
+            const auto tile=block-first_nonce_tile(p);
+            for(std::size_t i=0;i<g.nonce_labels_per_tile()*g.nonce_observations();++i) {
+                const auto bin=g.nonce_bin(i,tile,nonce_tiles(p));
+                auto offset=g.nonce_label(i,tile)*g.bps;
                 unsigned label=0;
                 for(std::size_t j=0;j<g.bps;++j,++offset)
                     label=(label<<1)|(offset<coded.size()?coded[offset]:0U);
@@ -529,10 +539,15 @@ struct Receiver::Impl {
         if(p.ofdm_long_delay) {
             // Noise calibration and sign verification use separate known
             // tones, both outside the channel and clock tracking bank.
+            // The SSB band keeps two verification tones per noise tone to
+            // meet the same held marker length with fewer active carriers.
+            const auto noise_stride=p.channel==Channel::ssb?3U:2U;
             for(std::size_t i=0;i<g.verify.size();++i)
-                (i%2?marker_tones:noise_tones).push_back(g.verify[i]);
+                (i%noise_stride?marker_tones:noise_tones).push_back(g.verify[i]);
+            if(marker_tones.size()<signature_tones)
+                throw Error("Fast long-delay OFDM has insufficient independent held marker tones");
         }
-        if(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short||p.channel==Channel::wire) {
+        if(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short||p.channel==Channel::wire||p.ofdm_long_delay) {
             terminal_candidates.reserve(g.active.size()-g.track.size());
             for(const auto bin:g.active)
                 if(!std::binary_search(g.track.begin(),g.track.end(),bin)&&
@@ -694,10 +709,10 @@ struct Receiver::Impl {
         const auto scan_stationary_fallback=(stationary_bulk_equalizer()||stationary_wire_alignment())&&scan_once_per_tile;
         if(!pending&&p.ofdm_training_blocks>=6&&(p.ofdm_long_delay||scan_stationary_fallback))
             try_pair(opening_references[1],2);
-        // Bulk's 16-tile long-delay opening has room for a later pair
+        // A 16-tile long-delay opening has room for a later pair
         // after a fade over the first two. Its own input window uses the
         // same thresholds, and the final three tiles remain independent.
-        if(!pending&&p.channel==Channel::acoustic&&p.ofdm_long_delay&&
+        if(!pending&&(p.channel==Channel::acoustic||p.channel==Channel::ssb)&&p.ofdm_long_delay&&
            p.ofdm_training_blocks==16&&scan_once_per_tile)
             try_pair(opening_references[2],8);
         next_search+=g.n/2;
@@ -771,8 +786,8 @@ struct Receiver::Impl {
         fit.response.resize(g.n);
         if(p.ofdm_long_delay) {
             // The FFT window is anchored near the strongest opening path.
-            // Recover the signed delay interval inside the 85.33 ms comb
-            // aperture and remove its periodic copy before interpolating.
+            // Recover the signed delay interval of the two-bin comb and
+            // remove its periodic copy before interpolating.
             for(std::size_t i=0;i<g.track.size();++i) {
                 const auto bin=g.track[i];
                 fit.response[bin]=2.*pilots[i];
@@ -958,7 +973,7 @@ struct Receiver::Impl {
         if(nonce_tile) {
             // Only the known timing and fill coordinates can fit or verify
             // this nonce tile. Its coded nonce stays entirely independent.
-            for(std::size_t i=0;i<g.nonce_labels()*g.nonce_observations();++i)
+            for(std::size_t i=0;i<g.nonce_labels_per_tile()*g.nonce_observations();++i)
                 excluded[g.nonce_bin(i,0,1)]=2;
             for(auto k:alignment_signature)if(excluded[k]==1)nonce_hold.push_back(k);
             if(nonce_hold.size()<signature_tones/2)return {};
@@ -1770,9 +1785,10 @@ struct Receiver::Impl {
             std::array<double,22> metrics{};
             const auto residuals=g.interleaved()?pilot_residuals(spectrum,g.verify,WaveformDomain::timing,fit):
                 std::vector<double>{};
-            for(std::size_t i=0;i<g.nonce_labels()*g.nonce_observations();++i) {
-                auto offset=(i%g.nonce_labels())*g.bps;
-                const auto k=g.nonce_bin(i,block-first_nonce_tile(p),nonce_tiles(p));
+            const auto tile=block-first_nonce_tile(p);
+            for(std::size_t i=0;i<g.nonce_labels_per_tile()*g.nonce_observations();++i) {
+                auto offset=g.nonce_label(i,tile)*g.bps;
+                const auto k=g.nonce_bin(i,tile,nonce_tiles(p));
                 const auto h=block_response(fit,k);
                 const auto power=std::norm(h);
                 const auto noise=g.interleaved()?bin_noise(k,g.verify,residuals,fit):

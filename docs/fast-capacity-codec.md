@@ -299,8 +299,9 @@ historical SplitMix64 masks describe earlier captures.
 
 ## Audio Cable cross-cycle erasure protection
 
-High-rate automatic cable profiles add a systematic packet erasure code across
-ordinary capacity cycles. A full group sends a locally configured number of
+High-rate automatic cable profiles and supported single-carrier SSB QAM
+profiles use this systematic packet erasure code across ordinary capacity
+cycles. A full group sends a locally configured number of
 source cycles, followed by its repair cycles. Each repair cycle contains a
 Cauchy-matrix combination of the group's source areas over GF(2¹⁶). The inner
 cycle still uses the usual shortened RS code and interleaved LDPC frames. With
@@ -331,7 +332,9 @@ cycles. A full group can release its verified source areas as soon as its last
 cycle is available. The terminal or scored timeout still governs file delivery.
 Protected reception assumes that preamble acquisition established a timed DATA
 calendar. An interruption that prevents acquisition or removes the receiver's
-sample-count reference falls outside the packet erasure model. [Automatic cable budget](fast-snr-presets.md#audio-cable).
+sample-count reference falls outside the packet erasure model.
+[Automatic cable budget](fast-snr-presets.md#audio-cable) ·
+[Automatic SSB budget](fast-snr-presets.md#ic-7100-ssb).
 
 ## Recovery limits and resource bounds
 
