@@ -29,6 +29,8 @@ add_test(NAME fast_acoustic_worst_weak
   COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst-weak --seed 1781 --lead-ms 739 --bytes 63)
 add_test(NAME fast_acoustic_worst_weak_holdout
   COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst-weak --centered-notch --seed 6421 --lead-ms 587 --bytes 63)
+add_test(NAME fast_acoustic_worst_generous_message
+  COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst-weak --seed 20261206 --example-message)
 add_test(NAME fast_acoustic_worst_weak_wrong_key
   COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst-weak --seed 1781 --lead-ms 739 --bytes 63 --case wrong-key)
 add_test(NAME fast_acoustic_moving_ofdm_room
@@ -45,7 +47,7 @@ set_tests_properties(fast_acoustic_moving_ofdm fast_acoustic_moving_ofdm_bulk
   fast_acoustic_moving_ofdm_guards fast_acoustic_moving_ofdm_continued
   fast_acoustic_moving_ofdm_four_ray fast_acoustic_moving_ofdm_eight_ray fast_acoustic_moving_ofdm_sixteen_ray
   fast_acoustic_moving_ofdm_room fast_acoustic_worst_sixteen_ray fast_acoustic_worst_weak
-  fast_acoustic_worst_weak_holdout fast_acoustic_worst_weak_wrong_key
+  fast_acoustic_worst_weak_holdout fast_acoustic_worst_generous_message fast_acoustic_worst_weak_wrong_key
   fast_acoustic_moving_ofdm_single_terminal_bank fast_acoustic_moving_ofdm_missing_terminal
   fast_acoustic_ofdm_foreign_lock fast_acoustic_ofdm_ambiguous PROPERTIES TIMEOUT 90)
 add_test(NAME fast_ssb_common_first_marker_contract COMMAND test_fast_simulation --ssb-first-marker)

@@ -5,12 +5,14 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <optional>
 
 namespace datapump::fast {
 namespace {
 constexpr std::uint64_t maximum_content=256ULL*1024*1024;
 constexpr std::uint64_t maximum_source=maximum_content+attachment::prefix_limit;
 constexpr std::uint64_t decoder_memory=64ULL*1024*1024;
+constexpr std::size_t small_source_limit=128;
 [[noreturn]] void fail(lzma_ret status) {
     if(status==LZMA_MEM_ERROR||status==LZMA_MEMLIMIT_ERROR)
         throw Error("Fast XZ compression memory limit exceeded");
@@ -21,31 +23,83 @@ struct Stream {
     lzma_stream value=LZMA_STREAM_INIT;
     ~Stream(){lzma_end(&value);}
 };
+void initialize_stream(lzma_stream& stream,bool low_context=false) {
+    lzma_options_lzma options{};
+    if(lzma_lzma_preset(&options,6))throw Error("Fast XZ compression profile unavailable");
+    options.dict_size=4U*1024*1024;
+    if(low_context)options.lc=options.lp=options.pb=0;
+    lzma_filter filters[]={{LZMA_FILTER_LZMA2,&options},{LZMA_VLI_UNKNOWN,nullptr}};
+    const auto status=lzma_stream_encoder(&stream,filters,LZMA_CHECK_CRC32);
+    if(status!=LZMA_OK)fail(status);
+}
+Bytes encode_small_source(std::span<const std::uint8_t> source,bool low_context,std::stop_token stop) {
+    if(stop.stop_requested())throw Error("Fast XZ compression cancelled");
+    Stream stream;
+    auto& state=stream.value;
+    initialize_stream(state,low_context);
+    Bytes result(static_cast<std::size_t>(xz_size_bound(source.size())));
+    state.next_in=source.data();state.avail_in=source.size();
+    state.next_out=result.data();state.avail_out=result.size();
+    const auto status=lzma_code(&state,LZMA_FINISH);
+    if(status!=LZMA_STREAM_END)fail(status);
+    result.resize(result.size()-state.avail_out);
+    return result;
+}
 struct Encoder {
     Stream stream;SourceReader reader;std::stop_token stop;
     std::array<std::uint8_t,16384> input{};
+    std::optional<Bytes> small_output;
+    std::size_t small_written=0;
     std::uint64_t quota,read_bytes=0;
-    bool eof=false,done=false;
+    bool initialized=false,eof=false,done=false;
     Encoder(SourceReader source,std::uint64_t limit,std::stop_token token):reader(std::move(source)),
         stop(token),quota(std::min(limit,maximum_source)) {
         if(!reader)throw Error("Missing Fast XZ source reader");
-        lzma_options_lzma options{};
-        if(lzma_lzma_preset(&options,6))throw Error("Fast XZ compression profile unavailable");
-        options.dict_size=4U*1024*1024;
-        lzma_filter filters[]={{LZMA_FILTER_LZMA2,&options},{LZMA_VLI_UNKNOWN,nullptr}};
-        const auto status=lzma_stream_encoder(&stream.value,filters,LZMA_CHECK_CRC32);
-        if(status!=LZMA_OK)fail(status);
+    }
+    std::size_t read_input(std::span<std::uint8_t> buffer) {
+        if(stop.stop_requested())throw Error("Fast XZ compression cancelled");
+        const auto count=reader(buffer);
+        if(count>buffer.size())throw Error("Fast source reader exceeded its buffer");
+        if(count>quota-read_bytes)throw Error("Fast source exceeds local storage quota");
+        read_bytes+=count;eof=count==0;
+        return count;
+    }
+    void initialize() {
+        // Ordinary large reads start streaming immediately. Fragmented inputs
+        // look ahead only far enough to distinguish a complete short source.
+        auto count=read_input(input);
+        const auto lookahead=std::span(input).first(small_source_limit+1);
+        while(count<lookahead.size()&&!eof)count+=read_input(lookahead.subspan(count));
+        if(eof) {
+            const auto source=std::span(input).first(count);
+            // Fewer contexts share statistics better over short inputs.
+            // Keep the ordinary stream if the low-context variant does not win.
+            auto standard=encode_small_source(source,false,stop);
+            auto low_context=encode_small_source(source,true,stop);
+            small_output=low_context.size()<standard.size()?std::move(low_context):std::move(standard);
+        } else {
+            auto& state=stream.value;
+            initialize_stream(state);
+            state.next_in=input.data();state.avail_in=count;
+        }
+        initialized=true;
     }
     std::size_t read(std::span<std::uint8_t> out) {
         if(done||out.empty())return 0;
+        if(!initialized)initialize();
+        if(small_output) {
+            if(stop.stop_requested())throw Error("Fast XZ compression cancelled");
+            const auto remaining=std::span(*small_output).subspan(small_written);
+            const auto count=std::min(out.size(),remaining.size());
+            std::copy_n(remaining.begin(),count,out.begin());
+            small_written+=count;done=small_written==small_output->size();
+            return count;
+        }
         auto& state=stream.value;state.next_out=out.data();state.avail_out=out.size();
         while(state.avail_out&&!done) {
             if(stop.stop_requested())throw Error("Fast XZ compression cancelled");
             if(!state.avail_in&&!eof) {
-                const auto count=reader(input);
-                if(count>input.size())throw Error("Fast source reader exceeded its buffer");
-                if(count>quota-read_bytes)throw Error("Fast source exceeds local storage quota");
-                read_bytes+=count;state.next_in=input.data();state.avail_in=count;eof=count==0;
+                state.avail_in=read_input(input);state.next_in=input.data();
             }
             const auto old_in=state.avail_in,old_out=state.avail_out;
             const auto status=lzma_code(&state,eof?LZMA_FINISH:LZMA_RUN);

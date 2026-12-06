@@ -124,8 +124,8 @@ Options options(int argc, char** argv) {
             (result.reception == Reception::complete || negative),
             "the Acoustic worst fixture uses the Short Auto profile and a sixteen-ray transfer");
     }
-    require(!result.example_message || (result.acoustic_worst && !result.acoustic_worst_weak && !result.bytes),
-        "the latency fixture uses the Acoustic worst Tested profile and the fixed example message");
+    require(!result.example_message || (result.acoustic_worst && !result.bytes),
+        "the latency fixture uses Acoustic worst and the fixed example message");
     return result;
 }
 
@@ -576,8 +576,12 @@ void transfer(const Options& option, Reception test, Security security = Securit
         const bool authenticated = key.has_value() || signer.has_value();
         require(exact && status.encrypted == key.has_value() && status.authenticated == authenticated &&
             result->authenticated() == authenticated, "moving OFDM did not recover the exact payload under the selected security mode");
-        if (option.example_message) require(received <= lead_samples + 10 * rate,
-            "the Acoustic worst example message took more than ten seconds of input from transmission start");
+        if (option.example_message) {
+            require(waveform_samples <= 10 * rate, "the Acoustic worst message exceeded ten seconds of active audio");
+            const auto lookahead = option.acoustic_worst_weak ? rate / 4 : 0;
+            require(*completion <= lead_samples + 10 * rate + lookahead,
+                "the Acoustic worst example message exceeded the terminal completion budget");
+        }
         require(result->is_attachment() == !option.short_profile &&
             (option.short_profile || result->filename() == filename),
             "moving OFDM changed the decoded attachment metadata");

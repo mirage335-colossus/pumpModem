@@ -4617,6 +4617,47 @@ noise and residual allowances give 0.625 dB integrated design SNR and
 2.844 dB per symbol on the narrower comb. Full width gives about 0.69 dB
 per symbol under the same loss budget.
 
+The compact Short schedule now sends 3.072 seconds before DATA. The
+122-byte example uses the shorter of two compatible CRC32 XZ encodings.
+At 156 bytes it and its authenticator fit in two coding cycles. The
+waveform takes **9.899 seconds of active audio** and **10.411 seconds
+including playback drain**. Private, AMATEUR signed and AMATEUR zeros
+recovered the exact example at roughly **10.09 seconds from transmission
+start** in the native 16-ray model with 42 ms delay, 0.60 Hz Doppler and
+the reserved 40% upper notch. Separate center and lower notches and a
+64-ray center-notch draw also completed. The local left-mono
+speaker/microphone run recovered the exact AMATEUR zeros example at
+**10.57 seconds from capture start**, with the 35 ms / 0.5 Hz overlay,
+the GUI loopback's 10 dB reference-noise setting, and zero clipped
+capture samples. This live route did not inject a frequency notch.
+[Example regression](../tests/test_fast_acoustic_moving_ofdm.cpp) ·
+[Live receipt](../local-evidence/fast-g10-latency/short-live-g10.json).
+
+The shared acoustic equalizer can pool two or three separately verified
+held opening tiles at the same timing origin. Every tile must independently
+pass its residual and weak sign gate. The aggregate sign bound charges all
+four possible pair or triple choices. In the previously missed upper-notch
+AMATEUR trial at seed `20261206`, combining 158 of 768 incorrect signs
+located the opening and recovered the exact source at the terminal.
+At 128 rays, seed `927154` with a lower notch reached the terminal
+and failed one Reed–Solomon cycle. Its matched 40-second opening control
+missed acquisition. A separate center-notch seed `934187` missed
+acquisition on both schedules. These individual results leave dense diffuse
+propagation limits open. [Matched diffuse trials](../local-evidence/fast-g10-latency/diffuse-holdouts.log).
+
+An inventory of 436 resolver selections, including 42 Manual starting
+configurations, changed only Short Acoustic worst Generous 10 dB.
+The 248 named admissions and 146 disabled configurations remained the same.
+The Bulk selection retained its longer opening and higher-duration coding
+policy. All admitted named profiles passed clean source-codec checks.
+Five representative PCM transfers completed with a verified terminal.
+These checks establish local configuration and codec compatibility.
+[Resolver delta](../local-evidence/fast-g10-latency/profile-inventory.diff) ·
+[Codec matrix](../local-evidence/fast-g10-latency/expected-codec.tsv) ·
+[PCM checks](../local-evidence/fast-g10-latency/physical-pcm.tsv).
+
+Earlier long-opening qualification follows.
+
 Opening verification originally failed on seed `1781` with 37, 35, and
 47 sign errors across three held 256-sign tiles. A single strong tile still
 qualifies under the 32-error continuity gate. Otherwise two independently
@@ -6396,6 +6437,8 @@ loss reserve rounds to 60%. The current half-rate OFDM and long-delay FSK
 options do not meet the selector's combined coding, timing and delay checks.
 The restored 10 dB Short choice completed with the noisier 40% notch model
 and on the real speaker/microphone path in 51.70 seconds from capture start.
+The subsequent compact schedule and its remaining propagation limits are
+reported in [Acoustic Worst at 10 dB Generous](#acoustic-worst-at-10-db-generous).
 
 The longer acoustic preset keeps its existing 40-second settling and file
 transfer geometry. Both of its distinct Acoustic worst waveforms completed

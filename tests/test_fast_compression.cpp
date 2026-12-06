@@ -32,7 +32,7 @@ void formats_and_bounds() {
         memory_limited=std::string(error.what()).find("memory limit")!=std::string::npos;
     }
     check(memory_limited,"Received XZ dictionary escaped fixed decoder memory cap");
-    for(const auto size:{0U,1U,16384U,65536U,100000U}) {
+    for(const auto size:{0U,1U,128U,129U,16384U,65536U,100000U}) {
         Bytes source(size);std::mt19937 rng(417);
         for(auto& b:source)b=static_cast<std::uint8_t>(rng());
         std::size_t position=0,max_request=0;
@@ -48,6 +48,7 @@ void formats_and_bounds() {
         check(prepared.source_bytes==source.size()&&prepared.encoded.size()<=xz_size_bound(size)&&
             prepared.encoded.capacity()<=xz_size_bound(size),"Prepared XZ source exceeded bounded storage");
         check(decode_xz(prepared.encoded,size)==source,"Prepared XZ source changed file bytes");
+        if(size<=129)check(encoded==prepared.encoded,"Fragmenting the source changed XZ selection at the small-source boundary");
         if(size)rejects([&]{decode_xz(encoded,size-1);},"Expansion escaped local output quota");
     }
     auto invalid=reference;invalid.pop_back();
@@ -64,6 +65,38 @@ void formats_and_bounds() {
     std::stop_source stop;stop.request_stop();
     rejects([&]{collect(xz_source(byte_source(original),1024,stop.get_token()));},"Cancelled compression continued");
     rejects([&]{prepare_xz_source(byte_source(original),1024,stop.get_token());},"Cancelled source preparation continued");
+}
+void small_sources() {
+    constexpr std::string_view message="the quick brown fox jumps over the lazy dog Lorem ipsum dolor sit amet, "
+        "consectetur adipiscing elit, sed do eiusmod tempor";
+    const Bytes source(message.begin(),message.end());
+    const auto prepared=prepare_xz_text(message,source.size());
+    check(prepared.source_bytes==122&&prepared.encoded.size()==156,"Short text did not select its smaller CRC32 XZ stream");
+    check(decode_xz(prepared.encoded,source.size())==source,"Short-source compression changed text bytes");
+    std::size_t position=0;
+    const auto fragmented=collect(xz_source([&](std::span<std::uint8_t> output) {
+        const auto n=std::min({output.size(),source.size()-position,std::size_t{3}});
+        std::copy_n(source.begin()+static_cast<std::ptrdiff_t>(position),n,output.begin());position+=n;return n;
+    },source.size()));
+    check(fragmented==prepared.encoded,"Partial source reads changed the short-text encoding");
+
+    // This periodic binary source is 148 bytes in the standard stream and
+    // 152 bytes in the low-context stream.
+    Bytes periodic(96);
+    for(std::size_t i=0;i<periodic.size();++i)periodic[i]=static_cast<std::uint8_t>((i%3)*32+(i*7)%37);
+    const auto standard=prepare_xz_source(byte_source(periodic),periodic.size()).encoded;
+    check(standard.size()==148&&decode_xz(standard,periodic.size())==periodic,
+        "A small binary input did not keep the smaller standard stream");
+    // Repeated ASCII has equal sizes but different context metadata.
+    const auto tie=unhex("fd377a585a0000016922de360200210114000000ffe7ec09e0005e00065d0020ee940000000000001437ce9e00011e5f91c6130f9042990d010000000001595a");
+    check(prepare_xz_text(std::string(95,'A')).encoded==tie,"An equal-size pair did not prefer the standard stream");
+
+    std::stop_source stop;
+    std::size_t calls=0;
+    rejects([&]{collect(xz_source([&](std::span<std::uint8_t> output) {
+        ++calls;output.front()=42;stop.request_stop();return 1U;
+    },128,stop.get_token()));},"Cancellation during fragmented short-source inspection was ignored");
+    check(calls==1,"Short-source inspection read again after cancellation");
 }
 void large_incompressible_preparation() {
     // At this size streaming LZMA2 chunk boundaries exceed the library
@@ -147,5 +180,5 @@ void physical_completion() {
     }
 }
 }
-int main(){try{formats_and_bounds();large_incompressible_preparation();source_domain_isolation();physical_completion();std::cout<<"Fast XZ streaming, bounded decoding and physical-end tests passed\n";}
+int main(){try{formats_and_bounds();small_sources();large_incompressible_preparation();source_domain_isolation();physical_completion();std::cout<<"Fast XZ streaming, bounded decoding and physical-end tests passed\n";}
 catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

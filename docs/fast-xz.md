@@ -7,9 +7,11 @@ before compression. XZ preserves arbitrary payload bytes,
 including NUL, trailing zeros, partial UTF-8 sequences in files, and empty files.
 
 The encoder uses LZMA2, preset 6 with a fixed 4 MiB dictionary, and the XZ CRC32
-check. This check is additional to Fast's existing protected source areas;
-public transfers remain unauthenticated and encrypted transfers still require
-matching key material. Both production peers must use this source format.
+check. For a complete input of up to 128 bytes, including any attachment
+prefix, it also encodes with a single LZMA2 context. It uses that encoding
+only when it is shorter. The XZ decoder reads the context properties from
+the LZMA2 stream. The CRC32 check supplements Fast's protected source
+areas. Both production peers use this source format.
 The fixed bootstrap digest/HMAC binds the locally selected source format by
 appending `/source/xz/v1` after the existing profile context and before the salt.
 This changes no dimensions and transmits no extra bits. Raw and XZ modes reject
@@ -23,10 +25,10 @@ unchanged. The XZ index contains block sizes, but these never become a modem
 length or an allocation request. XZ metadata never changes physical framing or allocation while
 receiving. The decoder first retains and verifies opaque fixed source areas,
 including explicit holes, under its local quota. It interprets source endpoints
-and decompresses only after the modem observes six seconds of fully scored
-physical absence. An XZ end marker, source checksum, EOF, cancellation or
-successful correction never produces that event. Invalid, truncated, trailing,
-or concatenated XZ streams cannot become completed files.
+and decompresses after the modem verifies the physical terminal or reaches its
+observed loss-of-lock fallback. An XZ end marker, source checksum, EOF,
+cancellation or successful correction never produces that event. Invalid,
+truncated, trailing, or concatenated XZ streams cannot become completed files.
 
 Each source read is at most 16 KiB. Encoding uses bounded codec workspace and
 prepares the compressed source in RAM before opening audio. Its storage is
@@ -49,8 +51,8 @@ An incompressible file exactly at the transmit quota can therefore need a larger
 receive quota, as with the existing raw coding format. No received source size
 increases either local quota.
 
-Actual transmission compresses the source once; the retained bytes determine
-exact airtime and feed playback. This includes the XZ container, local coding
+Actual transmission retains one compressed stream for exact airtime and
+playback. This includes the XZ container, local coding
 fill, modem framing and physical absence tail. Source byte counts and source
 goodput refer to original payload bytes, excluding an attachment prefix. Editing a source file after preparation does
 not change the transmitted bytes or airtime. A compose view may use the XZ

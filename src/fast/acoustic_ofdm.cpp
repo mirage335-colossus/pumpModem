@@ -1746,6 +1746,7 @@ struct Receiver::Impl {
             const auto attempts=p.ofdm_long_delay?
                 std::min<std::size_t>(3,p.ofdm_training_blocks-opening_pair_offset-2):1;
             unsigned corroborated_tiles=0;
+            unsigned weak_tiles=0,weak_errors=0;
             for(unsigned back=0;back<attempts;++back) {
                 const auto ordinal=block-1-back;
                 const auto first=candidate+((p.ofdm_training_blocks-1-back)*g.n+.5*g.memory)*period;
@@ -1757,14 +1758,30 @@ struct Receiver::Impl {
                 observe_opening_symbols(observed,fit);
                 const auto evidence=measure_marker(observed,WaveformDomain::opening,ordinal,signature,fit);
                 if(!evidence.confirms(scaled_marker_errors(signature.size(),errors))) {
-                    // Two independently addressed held-out tiles can corroborate
-                    // a weak opening at this same bounded servo candidate.
-                    // At the smallest held bank, <=24 of 128 wrong signs
-                    // twice has Hoeffding bound exp(-50), before at most
-                    // three pairs. The full bank has twice the exponent.
-                    if(!p.ofdm_long_delay||
-                       !evidence.confirms(scaled_marker_errors(signature.size(),corroboration_errors))||
-                       ++corroborated_tiles<corroboration_tiles)continue;
+                    if(!p.ofdm_long_delay)continue;
+                    const auto per_tile_limit=scaled_marker_errors(signature.size(),corroboration_errors);
+                    const bool corroborated=evidence.confirms(per_tile_limit)&&
+                        ++corroborated_tiles>=corroboration_tiles;
+                    if(!radio_audio_channel(p.channel)&&
+                       evidence.confirms(scaled_marker_errors(signature.size(),soft_evidence_errors))) {
+                        ++weak_tiles;
+                        weak_errors+=evidence.errors;
+                    }
+                    if(!corroborated) {
+                        if(weak_tiles<corroboration_tiles)continue;
+                        // Each independent held tile passed the residual and
+                        // individual sign gates at the same servo origin.
+                        // The combined fair-sign Hoeffding bound must beat the
+                        // two-tile bound by a factor of four to cover the three
+                        // possible pairs and one triple of held tiles.
+                        const auto signs_per_tile=2.*signature.size();
+                        const auto two_tile_excess=signs_per_tile/2.-per_tile_limit;
+                        const auto all_signs=weak_tiles*signs_per_tile;
+                        const auto all_excess=all_signs/2.-weak_errors;
+                        const auto two_tile_exponent=2.*corroboration_tiles*
+                            two_tile_excess*two_tile_excess/signs_per_tile;
+                        if(2.*all_excess*all_excess/all_signs<two_tile_exponent+2.*std::numbers::ln2)continue;
+                    }
                 }
 
                 // Estimate raw in-band noise from the independent observation

@@ -223,8 +223,10 @@ void bulk_short_waveform_reuse_preserves_framing_and_policy() {
         validate_receiver_assumptions(reused, assumptions);
         const auto short_minimum = minimum_preamble_seconds(reference);
         const auto bulk_minimum = minimum_preamble_seconds(reused);
-        require(bulk_minimum == std::max(20U, short_minimum),
-            "Bulk reused the Short preamble minimum");
+        const auto expected_bulk_minimum = reference.extended_training ? 40U :
+            std::max(20U, short_minimum);
+        require(bulk_minimum == expected_bulk_minimum,
+            "Bulk did not preserve its ordinary or extended preamble minimum");
         const auto baud = reused.acoustic_ofdm ? double(reused.sample_rate) / reused.ofdm_fft_size : reused.symbol_rate;
         require(preamble_symbols(reused) / baud >= bulk_minimum,
             "Bulk preamble ends before its minimum duration");

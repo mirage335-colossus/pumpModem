@@ -276,11 +276,14 @@ within the existing long-delay aperture. Milder spread presets keep their
 qualified waveforms. The compact cycle uses the existing 48-label Arbitrary line-code layout.
 It fits two 1,944-bit LDPC frames into two 2,048-bit physical intervals and
 keeps four independently masked observations of each coded label. The
-17.5 kHz waveform uses 12 DATA tiles per cycle. A Generous profile retains
-the extended opening, denser 16-label anchors and wider time separation
-when rounding the declared contiguous frequency loss to the four observation
-groups can consume at least half of them. The 10 dB Generous choice combines
-this reserve with its narrower band. [Short latency validation](validation.md#fast-acoustic-worst-short-message-latency).
+17.5 kHz waveform uses 12 DATA tiles per cycle. A Short Generous profile
+can use the compact schedule when at least two of its four frequency
+observations survive the rounded loss and the remaining marker, code and
+energy checks pass. The 10 dB choice retains 1,075 of 1,792 active tones
+after its modeled 40% loss and uses 19 DATA tiles per cycle. The Bulk
+selector retains its extended settling and coding schedule. Both endpoints
+using the compact 10 dB selection need its updated waveform schedule.
+[Short latency validation](validation.md#fast-acoustic-worst-short-message-latency).
 
 At the Tested reference, Short Auto gives the larger aperture priority for
 slow, delayed paths within its Doppler bound. For example,
@@ -333,10 +336,14 @@ code under independent masks. The receiver combines their soft evidence
 and uses separate timing observations to limit confidence in weak or
 distorted bands.
 If a single strong opening tile is unavailable, two independent held tiles
-can corroborate the same candidate. The receiver can also accumulate timing
-evidence over the six current nonce tiles. Weak evidence leaves the timing
-servo unchanged. Both checks use held marker tones outside the tracking and
-noise fits. [Short low-SNR validation](validation.md#acoustic-worst-at-10-db-generous).
+can corroborate the same candidate. The acoustic equalizer also combines
+sign counts from two or three individually qualified held tiles at that
+origin. Each tile must pass its residual test and its weak sign limit. The
+combined fair-sign bound budgets the three possible pairs and one triple
+against the existing two-tile bound. Nonce verification still evaluates
+the six addressed nonce tiles. These checks use held marker tones outside
+the tracking and noise fits.
+[Short low-SNR validation](validation.md#acoustic-worst-at-10-db-generous).
 Pilot-grid sampling and prefix-free interference analysis motivate this
 geometry. Finite-band observation, Gaussian Doppler tails, and individual
 path strengths still affect reception.

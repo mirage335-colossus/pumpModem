@@ -15,8 +15,8 @@ struct PreparedXzSource {
     bool attachment=false;
     SourceDescription source_description() const noexcept { return {source_bytes,attachment}; }
 };
-// Compress once into bounded immutable RAM before opening playback. This avoids
-// variable compression work stalling the live audio producer.
+// Prepare one bounded immutable XZ stream before opening playback. This keeps
+// variable compression work off the live audio producer.
 PreparedXzSource prepare_xz_source(SourceReader,std::uint64_t source_quota=256ULL*1024*1024,
                                   std::stop_token={});
 // Classify an existing Console attachment envelope without inserting a prefix.

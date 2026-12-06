@@ -431,8 +431,9 @@ Profile bulk_room_profile() {
     p.interleave_depth=4;
     return p;
 }
-Profile narrow_short_long_delay(Profile p) {
-    if(uses_fast_acoustic_opening(p))p.ofdm_training_blocks=profile(p.channel).ofdm_training_blocks;
+Profile narrow_short_long_delay(Profile p,bool keep_compact_opening) {
+    if(!keep_compact_opening&&uses_fast_acoustic_opening(p))
+        p.ofdm_training_blocks=profile(p.channel).ofdm_training_blocks;
     p.ofdm_low_hz=acoustic_ofdm::short_long_delay_low_hz;
     p.ofdm_high_hz=acoustic_ofdm::short_long_delay_high_hz;
     return p;
@@ -528,7 +529,7 @@ std::optional<Profile> acoustic_spread_ofdm(Channel channel,double expected,cons
             return {};
         };
         if(const auto full=select_rate(long_delay))return full;
-        if(short_profile)return select_rate(narrow_short_long_delay(long_delay));
+        if(short_profile)return select_rate(narrow_short_long_delay(long_delay,true));
         return {};
     };
     if(!room_snr)return long_delay_profile();
@@ -1667,11 +1668,12 @@ bool fit_stationary_acoustic_comb(Profile& p,std::size_t max_bins,unsigned loss_
 }
 
 std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& margins,
-                                          const ChannelAssumptions& assumptions) {
+                                          const ChannelAssumptions& assumptions,
+                                          bool keep_compact_opening=false) {
     if(p.ofdm_long_delay&&uses_short_acoustic_waveform(p)) {
         // Keep the FFT, equalizer memory, nonce and lower acoustic edge.
         // The narrower comb concentrates energy in the measured usable band.
-        return narrow_short_long_delay(p);
+        return narrow_short_long_delay(p,keep_compact_opening);
     }
     const bool compact_fm_ofdm=p.channel==Channel::fm&&
         acoustic_ofdm::short_radio_long_delay(p)&&p.ofdm_interleaved;
@@ -1825,10 +1827,13 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             if(uses_fast_acoustic_opening(p)) {
                 const auto observations=acoustic_ofdm::long_delay_observation_count(p);
                 const auto lost=(observations*budget.lost_carriers+budget.total_carriers-1)/budget.total_carriers;
-                // With only half the frequency observations left, keep the
-                // qualified extended training, wider time separation and
-                // denser soft line-code anchors.
-                if(2*lost>=observations)p.ofdm_training_blocks=profile(p.channel).ofdm_training_blocks;
+                // The compact schedule still has two independently
+                // addressed observations after a contiguous loss of up to
+                // half its four frequency observations. Validate marker
+                // support and code/energy reserve independently below.
+                // Bulk retains its established longer settling schedule.
+                if(2*lost>observations||(for_bulk&&2*lost==observations))
+                    p.ofdm_training_blocks=profile(p.channel).ofdm_training_blocks;
             }
             const bool cabled_ofdm=uses_stationary_cabled_ofdm(p);
             if(cabled_ofdm&&code_rate_value(p.code_rate)>surviving_fraction(budget)*code_rate_value(base.code_rate))
@@ -1931,7 +1936,7 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
                 p.code_rate=rate;
                 if(detail::uses_local_qam_tracking(p)!=detail::uses_local_qam_tracking(geometry))continue;
                 if(!consider(p)) {
-                    if(const auto narrow=narrow_generous_qam(p,margins,assumptions))consider(*narrow);
+                    if(const auto narrow=narrow_generous_qam(p,margins,assumptions,!for_bulk))consider(*narrow);
                 }
                 if(best_rate==tested_rate)return;
             }
