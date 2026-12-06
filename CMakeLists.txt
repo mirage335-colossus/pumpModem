@@ -365,7 +365,9 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   add_test(NAME gui_fast_loopback COMMAND test_gui_fast_live --loopback)
   add_test(NAME gui_fast_keygen COMMAND test_gui_fast_live --keygen-staging)
   set_tests_properties(gui_fast_live PROPERTIES LABELS "gui")
-  set_tests_properties(gui_fast_loopback PROPERTIES LABELS "gui;fast" TIMEOUT 180)
+  # The Bulk attachment alone uses about 174 seconds at real-time pace.
+  # Leave time for the Short transfers and suite with their own deadlines.
+  set_tests_properties(gui_fast_loopback PROPERTIES LABELS "gui;fast" TIMEOUT 300)
   # These tests feed sampled audio at real-time pace; parallel full-family
   # DSP tests can starve capture and create artificial overruns.
   set_tests_properties(gui_fast_live gui_fast_loopback PROPERTIES RUN_SERIAL TRUE)

@@ -97,6 +97,10 @@ QuietProgress Receiver::quiet_progress() const {
 std::uint64_t end_silence_samples(const Profile& p) {
     validate(p);
     if(parallel::matches_single(p))return std::uint64_t(p.sample_rate)*parallel::single_quiet_source_seconds;
+    if(parallel::matches_ssb(p)) {
+        const auto cadence=parallel::Schedule(p).cadence_size()*parallel::cell_samples;
+        return std::uint64_t(p.sample_rate)*(1U+(cadence+p.sample_rate-1U)/p.sample_rate);
+    }
     // A standalone WAV or simulated channel supplies actual post-marker
     // observations. The extra second covers path, clock and block support.
     return std::uint64_t(p.sample_rate)*(detail::physical_quiet_seconds+1);

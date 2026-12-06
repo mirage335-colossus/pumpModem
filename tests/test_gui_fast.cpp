@@ -1604,6 +1604,10 @@ void expected_profile_controls() {
     constexpr std::array ssb_menu{
         MenuRow{"manual","Manual"},MenuRow{"62","Auto: Tested 62dB SNR 2.4kHz bw"},
         MenuRow{"generous-baseline","Auto: Baseline Generous 62dB SNR 2.4kHz bw"},
+        MenuRow{"generous:60","Auto: Generous -00%bw 60dB SNR 2.4kHz bw"},
+        MenuRow{"generous:50","Auto: Generous -00%bw 50dB SNR 2.4kHz bw"},
+        MenuRow{"generous:40","Auto: Generous -00%bw 40dB SNR 2.4kHz bw"},
+        MenuRow{"generous:30","Auto: Generous -00%bw 30dB SNR 2.4kHz bw"},
         MenuRow{"generous:20","Auto: Generous -00%bw 20dB SNR 2.4kHz bw"},
         MenuRow{"generous:10","Auto: Generous -00%bw 10dB SNR 2.4kHz bw"},
         MenuRow{"generous:0","Auto: Generous -05%bw 0dB SNR 2.4kHz bw"},
@@ -1633,6 +1637,33 @@ void expected_profile_controls() {
         generous_detail.find("Generous theoretical estimate · 62 dB declared")!=std::string::npos&&
         generous_detail.find("5% bandwidth loss")!=std::string::npos,
         "SSB Baseline Generous did not apply its modeled reserves at the 62 dB reference");
+    for(const auto snr:{"60","50","40","30"}) {
+        const auto id=std::string("generous:")+snr;
+        controller.select(F::fast_expected_snr,id);
+        check(expected.selected==id&&controller.enabled(C::fast_transmit)&&
+            generous_detail.find(std::string("Generous theoretical estimate · ")+snr+" dB declared")!=std::string::npos&&
+            generous_detail.find("5% bandwidth loss")!=std::string::npos,
+            "SSB did not apply its model to a high-SNR Generous choice");
+    }
+    controller.select(F::fast_sim_spread,"aurora-worst");
+    controller.select(F::fast_expected_snr,"62");
+    controller.select(F::fast_ofdm,"disabled");
+    controller.select(F::fast_constellation,wide_binary_fsk);
+    check(controller.field(F::fast_constellation).selected==wide_binary_fsk&&
+        generous_detail.find("parallel groups")==std::string::npos,
+        "SSB did not retain the wide FSK constellation with OFDM disabled");
+    controller.select(F::fast_ofdm,"auto");
+    check(controller.field(F::fast_constellation).selected==wide_binary_fsk&&
+        generous_detail.find("4 parallel groups")!=std::string::npos&&controller.enabled(C::fast_transmit),
+        "Restoring OFDM Auto did not restore the SSB profile's four FSK pairs");
+    controller.select(F::fast_sim_spread,"none");
+    controller.select(F::fast_profile,"fm");
+    check_auto_snr(expected,"20","2.4");
+    check(expected.options.size()==short_menu.size()&&
+        std::ranges::none_of(expected.options,[](const ui::Option& option) {
+            return option.id=="generous:60"||option.id=="generous:50"||
+                option.id=="generous:40"||option.id=="generous:30";
+        }),"SSB Expected choices leaked into the FM profile");
     controller.close();
 }
 

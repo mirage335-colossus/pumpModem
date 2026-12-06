@@ -422,10 +422,12 @@ void cable_transport_bounds() {
         fast::detail::CableOptions options{profile,"fixture","fixture",audio::ChannelMode::left_mono,
             .1,0,false,5ULL*rate,std::chrono::steady_clock::now()+5s};
         options.completion_grace_samples=rate/10;
+        const auto source_samples=rate/2;
+        const auto captured_source_end=fast::detail::cable_capture_preroll(rate)+source_samples;
         fast::detail::CableCallbacks callbacks;
         std::uint64_t produced=0;
         callbacks.produce=[&](std::span<float> pcm) {
-            const auto count=static_cast<std::size_t>(std::min<std::uint64_t>(pcm.size(),rate/2-produced));
+            const auto count=static_cast<std::size_t>(std::min<std::uint64_t>(pcm.size(),source_samples-produced));
             std::fill_n(pcm.begin(),count,.1f);produced+=count;
             return fast::detail::CableProduced{count,false};
         };
@@ -437,8 +439,9 @@ void cable_transport_bounds() {
         std::stop_source stop;
         const auto result=fast::detail::run_cable_loopback(options,callbacks,stop);
         check(result.end==fast::detail::CableEnd::no_completion&&result.error.empty()&&
-              result.consumed_samples>rate*3/4&&result.consumed_samples<=rate*3/4+rate/10+4096&&
-              result.transmitted_samples>rate/2&&result.captured_samples>=result.consumed_samples&&
+              result.consumed_samples>captured_source_end&&
+              result.consumed_samples<=captured_source_end+options.completion_grace_samples+4096&&
+              result.transmitted_samples>source_samples&&result.captured_samples>=result.consumed_samples&&
               waited&&stop.stop_requested()&&fixture::active==0,
               "Source EOF was treated as receiver completion or failed to bound the physical quiet tail");
     }

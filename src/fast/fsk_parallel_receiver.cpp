@@ -58,7 +58,6 @@ constexpr unsigned nonce_phase_first = 600, nonce_phase_fold_cells = 8;
 constexpr unsigned diverse_nonce_phase_first = 564;
 constexpr unsigned single_opening_cells=96;
 constexpr unsigned single_held_start=192, single_held_end=384;
-constexpr unsigned single_marker_fold=single_marker_cells/2;
 constexpr unsigned single_marker_allowed_errors=8;
 static_assert(single_held_end<single_late_timing_cell);
 static_assert(single_late_timing_cell+single_opening_cells<training_cells);
@@ -153,9 +152,9 @@ unsigned expanded_nonce_phase_limit_ms(const ChannelAssumptions& assumptions) no
     return static_cast<unsigned>(std::clamp(available-delay,0.,double(maximum)));
 }
 
-double bank_tone_contrast(const NoiseBins& bins) {
+double bank_tone_contrast(const NoiseBins& bins,unsigned groups) {
     double tone=0., guard=0.;
-    for(unsigned lane=0;lane<group_count;++lane) {
+    for(unsigned lane=0;lane<groups;++lane) {
         const auto middle=bins_per_side+lane*center_bin_step;
         guard+=bins[middle];
         // Each legal tone is two bins from the center. A Hann aperture
@@ -300,9 +299,9 @@ std::uint64_t subtract(std::uint64_t tick, std::uint64_t amount) noexcept {
     return tick > amount ? tick - amount : 0;
 }
 
-Labels expected(const Waveform& waveform, Domain domain, std::uint64_t cell) {
+Labels expected(const Waveform& waveform, Domain domain, std::uint64_t cell,unsigned groups=group_count) {
     Labels result{};
-    for(unsigned lane = 0; lane < result.size(); ++lane)result[lane] = waveform.label(domain, cell, lane, 1);
+    for(unsigned lane=0;lane<groups;++lane)result[lane]=waveform.label(domain,cell,lane,1);
     return result;
 }
 
@@ -443,14 +442,15 @@ struct Receiver::Impl {
 
     std::uint64_t opening_first = 0, opening_last = 0;
     double opening_tick = 0.;
-    unsigned next_held = 0, held_errors = 0;
+    unsigned next_held = 0;
+    Labels narrow_held_errors{};
     static constexpr std::array bank_held_clock_ppm{
         -max_clock_ppm, -.5*max_clock_ppm, 0., .5*max_clock_ppm, max_clock_ppm};
     struct BankHeldScore {unsigned errors=0, good_cells=0;};
     std::array<BankHeldScore,bank_held_clock_ppm.size()> bank_held_scores{};
     std::array<BankHeldScore,bank_held_clock_ppm.size()> short_held_scores{};
-    unsigned single_nonce_next=0;
-    std::array<float,detail::waveform_nonce_bits> single_nonce_weights{};
+    unsigned narrow_nonce_next=0;
+    std::array<float,detail::extended_waveform_nonce_bits> narrow_nonce_weights{};
     std::optional<double> pending_timing;
     Clock clock;
     double initial_period = 1.;
@@ -473,8 +473,8 @@ struct Receiver::Impl {
          ChannelAssumptions assumptions,
          WaveformSettings waveform, std::stop_token token)
         :profile(std::move(p)), schedule(profile),
-         mild_spread(!schedule.single&&supports_mild_spread_recovery(assumptions)),
-         short_bank(!schedule.single&&uses_short_acoustic_waveform(profile)),
+         mild_spread(!schedule.narrow()&&supports_mild_spread_recovery(assumptions)),
+         short_bank(!schedule.narrow()&&uses_short_acoustic_waveform(profile)),
          core_nonce(short_bank&&supports_core_nonce(assumptions)),
          expanded_nonce_phase_ms_limit(core_nonce?expanded_nonce_phase_limit_ms(assumptions):0),
          body_look(short_bank&&mild_spread?wide_window_offset:core_nonce?body_look_bound(assumptions):0.),
@@ -498,7 +498,7 @@ struct Receiver::Impl {
         return schedule.first_data() + ordinal * schedule.cadence_size();
     }
     std::size_t capture_limit() const noexcept {
-        if(schedule.single)return single_pcm_limit;
+        if(schedule.narrow())return single_pcm_limit;
         if(schedule.diverse())return diverse_pcm_limit;
         return schedule.nonce_diversity?nonce_diversity_pcm_limit:pcm_limit;
     }
@@ -512,7 +512,7 @@ struct Receiver::Impl {
     }
     unsigned nonce_fold_size() const noexcept {return schedule.diverse()?diverse_fold_cells:nonce_phase_fold_cells;}
     unsigned late_reference_first() const noexcept {
-        return schedule.single?schedule.late_timing():
+        return schedule.narrow()?schedule.late_timing():
             mild_spread||core_nonce?nonce_phase_start():nonce_reference_cells.front();
     }
     std::uint64_t late_reference_start() const noexcept {
@@ -606,14 +606,14 @@ struct Receiver::Impl {
             const auto at=timing.at(ordinal);
             if(!ready(at,aperture) || stop.stop_requested())return {};
             const auto observed=observe(at,true,aperture);
-            const auto labels=expected(waveform,domain,ordinal);
-            for(unsigned lane=0; lane<group_count; ++lane) {
+            const auto labels=expected(waveform,domain,ordinal,schedule.groups());
+            for(unsigned lane=0;lane<schedule.groups();++lane) {
                 evidence[lane].scores[i/per_fold][i%per_fold]=observed[lane];
                 evidence[lane].labels[i/per_fold][i%per_fold]=labels[lane];
             }
         }
         Corrections corrections;
-        for(unsigned lane=0; lane<group_count; ++lane)
+        for(unsigned lane=0;lane<schedule.groups();++lane)
             corrections[lane]=calibrate_lane(evidence[lane],erase_unreliable);
         return corrections;
     }
@@ -626,7 +626,7 @@ struct Receiver::Impl {
     std::optional<Corrections> learn_payload_lanes(const Clock& timing,std::uint64_t slot,Aperture aperture) const {
         if(schedule.diverse())return learn_lanes(*stream,Domain::timing,timing,slot,
             diverse_payload_reference_cells,aperture,true);
-        return learn_lanes(*stream,Domain::timing,timing,slot,payload_reference_cells,aperture,short_bank);
+        return learn_lanes(*stream,Domain::timing,timing,slot,payload_reference_cells,aperture,short_bank||schedule.ssb);
     }
     float payload_score_scale(const Clock& timing,std::uint64_t slot,
         const Corrections& corrections,Aperture aperture) const {
@@ -661,6 +661,17 @@ struct Receiver::Impl {
         const auto observed=observe(at,short_bank);
         return short_bank?strongest_errors(observed,wanted,retained_lanes()):errors(observed,wanted);
     }
+    bool narrow_match(const Scores& observed,const Labels& wanted,Labels& bad,unsigned allowed) const noexcept {
+        unsigned passed=0;
+        for(unsigned lane=0;lane<schedule.groups();++lane) {
+            const auto value=observed[lane];
+            bad[lane]+=value==0.F||unsigned(value>0.F)!=wanted[lane];
+            passed+=bad[lane]<=allowed;
+        }
+        // A whole missing SSB pair still leaves three independently
+        // checked pairs. Both marker folds must meet this test.
+        return passed>=(schedule.ssb?ssb_group_count-1:1);
+    }
 
     template<class Scorer>
     std::optional<Fit> scan(std::uint64_t first, std::uint64_t last, unsigned step, Scorer&& score) const {
@@ -677,18 +688,16 @@ struct Receiver::Impl {
 
     std::optional<Fit> opening_fit(const Waveform& waveform, std::uint64_t anchor,
                                    std::uint64_t first, std::uint64_t last) const {
-        if(schedule.single) {
+        if(schedule.narrow()) {
             // A single lane needs more time, not a weaker addressed test.
             // Up to 14 wrong bits in 96 admit a wrong address with probability
             // below 2^-39 per tested offset before the independent held cells.
-            std::array<unsigned,single_opening_cells> labels{};
-            for(unsigned i=0;i<labels.size();++i)labels[i]=waveform.label(Domain::opening,anchor+i+1,0,1);
+            std::array<Labels,single_opening_cells> labels{};
+            for(unsigned i=0;i<labels.size();++i)labels[i]=expected(waveform,Domain::opening,anchor+i+1,schedule.groups());
             const auto match=[&](auto tick) {
-                unsigned bad=0;
+                Labels bad{};
                 for(unsigned i=0;i<labels.size();++i) {
-                    const auto value=observe(tick+(i+1)*cell_samples,false).front();
-                    bad+=value==0.F||unsigned(value>0.F)!=labels[i];
-                    if(bad>14)return false;
+                    if(!narrow_match(observe(tick+(i+1)*cell_samples,false),labels[i],bad,14))return false;
                 }
                 return true;
             };
@@ -777,7 +786,7 @@ struct Receiver::Impl {
     }
 
     bool find_opening() {
-        const auto last_offset=schedule.single?single_opening_cells:fit_cells.back();
+        const auto last_offset=schedule.narrow()?single_opening_cells:fit_cells.back();
         if(!ready(opening_last + last_offset*cell_samples))return false;
         const auto midpoint = std::midpoint(opening_first, opening_last);
         const auto hypotheses = detail::receive_waveforms(profile, settings,
@@ -816,18 +825,19 @@ struct Receiver::Impl {
             if(stop.stop_requested())return false;
             opening_tick = found->midpoint();
             if(preamble_observer)publish_preamble(observe(opening_tick,true));
-            next_held = held_errors = 0;
+            next_held=0;
+            narrow_held_errors.fill(0);
             bank_held_scores.fill({});
             short_held_scores.fill({});
             phase = State::held;
-            discard(window_at(schedule.single?opening_tick+single_held_start*cell_samples:
+            discard(window_at(schedule.narrow()?opening_tick+single_held_start*cell_samples:
                 bank_held_tick(bank_held_cells().front(),bank_held_clock_ppm.front())));
         }
         return true;
     }
 
     bool verify_held() {
-        if(schedule.single) {
+        if(schedule.narrow()) {
             const auto slot=single_held_start+next_held;
             const auto at=opening_tick+slot*cell_samples;
             if(!ready(at)) {
@@ -836,9 +846,7 @@ struct Receiver::Impl {
             }
             const auto scores=observe(at,false);
             publish_preamble(scores);
-            const auto value=scores.front();
-            held_errors+=value==0.F||unsigned(value>0.F)!=opening->label(Domain::opening,slot,0,1);
-            if(held_errors>24)retry();
+            if(!narrow_match(scores,expected(*opening,Domain::opening,slot,schedule.groups()),narrow_held_errors,24))retry();
             else if(slot+1==single_held_end) {
                 phase=State::late;
                 discard(late_reference_start());
@@ -903,7 +911,7 @@ struct Receiver::Impl {
     bool fit_clock() {
         const auto anchor=schedule.late_timing();
         const auto target = ticks(opening_tick + anchor*cell_samples);
-        const auto last_offset=schedule.single?single_opening_cells:fit_cells.back();
+        const auto last_offset=schedule.narrow()?single_opening_cells:fit_cells.back();
         if(!ready(target + clock_fit_radius + last_offset*cell_samples)) {
             discard(late_reference_start());
             return false;
@@ -920,8 +928,8 @@ struct Receiver::Impl {
         initial_period = clock.period;
         phase = State::nonce;
         const auto extra = nonce_edges();
-        single_nonce_next=0;
-        discard(window_at(clock.at(schedule.single?training_cells:late_reference_first())-extra));
+        narrow_nonce_next=0;
+        discard(window_at(clock.at(schedule.narrow()?training_cells:late_reference_first())-extra));
         return true;
     }
 
@@ -1043,25 +1051,29 @@ struct Receiver::Impl {
             if(schedule.single)
                 single_band_reference=std::max(single_band_reference,single_band_power(noise.measurements[i]));
             else
-                bank_tone_reference=std::max(bank_tone_reference,bank_tone_contrast(noise.measurements[i]));
+                bank_tone_reference=std::max(bank_tone_reference,bank_tone_contrast(noise.measurements[i],schedule.groups()));
         }
         phase=State::data;
     }
 
     bool establish_nonce() {
-        if(schedule.single) {
-            if(single_nonce_next<single_nonce_weights.size()) {
-                const auto slot=training_cells+single_nonce_next;
+        if(schedule.narrow()) {
+            if(narrow_nonce_next<schedule.nonce_size()) {
+                const auto slot=training_cells+narrow_nonce_next;
                 const auto at=clock.at(slot);
                 if(!ready(at))return false;
-                const auto value=observe(at,true).front();
-                const auto mask=opening->label(Domain::nonce,slot,0,1);
-                single_nonce_weights[single_nonce_next++]=mask?-value:value;
-                discard(window_at(single_nonce_next<single_nonce_weights.size()?clock.at(slot+1):
+                const auto observed=observe(at,true);
+                for(unsigned lane=0;lane<schedule.groups();++lane) {
+                    const auto mask=opening->label(Domain::nonce,slot,lane,1);
+                    narrow_nonce_weights[schedule.nonce_bit(narrow_nonce_next,lane)]=mask?-observed[lane]:observed[lane];
+                }
+                ++narrow_nonce_next;
+                discard(window_at(narrow_nonce_next<schedule.nonce_size()?clock.at(slot+1):
                     clock.at(schedule.first_data())-cadence_fit_radius));
                 return true;
             }
-            const auto nonce=detail::decode_waveform_nonce_gmd(single_nonce_weights,stop);
+            const auto count=schedule.nonce_size()*schedule.groups();
+            const auto nonce=detail::decode_waveform_nonce_gmd(std::span(narrow_nonce_weights).first(count),stop);
             if(stop.stop_requested())return false;
             if(!nonce)retry();
             else {
@@ -1109,30 +1121,30 @@ struct Receiver::Impl {
     }
 
     std::optional<double> verify_cadence(std::uint64_t slot, Domain domain, std::uint64_t radius) const {
-        if(schedule.single) {
-            std::array<unsigned,single_marker_cells> word{};
-            for(unsigned i=0;i<word.size();++i)word[i]=stream->label(domain,slot+i,0,1);
+        if(schedule.narrow()) {
+            std::array<Labels,single_marker_cells> word{};
+            for(unsigned i=0;i<schedule.marker_size();++i)word[i]=expected(*stream,domain,slot+i,schedule.groups());
             const auto period=clock.period*cell_samples;
             const auto pred=clock.at(slot);
             const auto start=ticks(pred);
+            const auto fold=schedule.marker_size()/2;
+            const auto allowed=schedule.ssb?6:single_marker_allowed_errors;
             const auto match=[&](double at,unsigned offset) {
-                unsigned bad=0;
-                for(unsigned i=offset;i<offset+single_marker_fold;++i) {
+                Labels bad{};
+                for(unsigned i=offset;i<offset+fold;++i) {
                     const auto instant=at+i*period;
                     if(!ready(instant)||stop.stop_requested())return false;
-                    const auto value=observe(instant,false).front();
-                    bad+=value==0.F||unsigned(value>0.F)!=word[i];
-                    if(bad>single_marker_allowed_errors)return false;
+                    if(!narrow_match(observe(instant,false),word[i],bad,allowed))return false;
                 }
                 return true;
             };
-            // The second 64-bit fold is disjoint from every fit sample.
-            // A wrong address passes both 8-error checks with probability
-            // below 2^-59 before the bounded timing-candidate count.
-            if(match(pred,0)&&match(pred,single_marker_fold))return pred;
+            // The second fold is disjoint from every fit sample. The one
+            // pair requires 56/64 in each fold, and SSB needs at least
+            // three pairs at 26/32 in each fold.
+            if(match(pred,0)&&match(pred,fold))return pred;
             const auto rough=scan(subtract(start,radius),start+radius,coarse_step,
                 [&](auto at){return match(at,0);});
-            if(rough&&match(rough->midpoint(),single_marker_fold))return rough->midpoint();
+            if(rough&&match(rough->midpoint(),fold))return rough->midpoint();
             return {};
         }
         std::array<Labels, diverse_fold_cells> nominated{}, held{};
@@ -1171,7 +1183,7 @@ struct Receiver::Impl {
     }
 
     std::optional<double> verify_adaptive_marker(std::uint64_t slot, Domain domain, std::uint64_t radius) const {
-        if(schedule.single)return {};
+        if(schedule.narrow())return {};
         std::array<Labels,diverse_fold_cells> nominated{},held{};
         const auto held_start=schedule.marker_size()-marker_fold_size();
         for(unsigned i=0; i<marker_fold_size(); ++i) {
@@ -1368,7 +1380,7 @@ struct Receiver::Impl {
             noise.upper[i]=std::min(noise.upper[i],multiplier*std::max(mean[i],1.e-16*window_energy));
         }
         if(schedule.single)single_band_reference=std::min(single_band_reference,tail_band_max);
-        else bank_tone_reference=std::min(bank_tone_reference,bank_tone_contrast(mean));
+        else bank_tone_reference=std::min(bank_tone_reference,bank_tone_contrast(mean,schedule.groups()));
         tail_sum.fill(0.);tail_count=0;tail_band_max=0.;
     }
 
@@ -1393,7 +1405,7 @@ struct Receiver::Impl {
     }
 
     bool bank_band_activity(const NoiseBins& bins) {
-        const auto contrast=bank_tone_contrast(bins);
+        const auto contrast=bank_tone_contrast(bins,schedule.groups());
         const bool tone_rich=contrast>4.*bank_tone_reference;
         const bool sustained_tone=contrast>2.*bank_tone_reference;
         if(disjoint_window) {
@@ -1452,7 +1464,7 @@ struct Receiver::Impl {
             auto terminal=interval_boundary?verify_cadence(slot,Domain::terminal,cadence_fit_radius):std::nullopt;
             if(!timing && !terminal && !stop.stop_requested())
                 timing=verify_adaptive_marker(slot,Domain::timing,cadence_fit_radius);
-            if(!schedule.single && interval_boundary && !timing && !terminal && !stop.stop_requested())
+            if(!schedule.narrow() && interval_boundary && !timing && !terminal && !stop.stop_requested())
                 terminal=verify_adaptive_marker(slot,Domain::terminal,cadence_fit_radius);
             if(stop.stop_requested())return false;
             if(terminal && !timing) {

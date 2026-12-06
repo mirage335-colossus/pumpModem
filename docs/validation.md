@@ -207,6 +207,159 @@ noise equivalent of frequency loss. Flat +20 and +10 dB also recovered
 at both independently selected clock extremes (+99 and −98 ppm). The
 admission and data tests apply to matched settings at both ends.
 
+## Fast SSB sustained throughput and fixed passband tests
+
+The current stationary SSB reference retains 62 dB over 2.4 kHz. The
+32,768-point FFT spaces tones by 1.465 Hz. Local equalization uses 4,096
+samples of memory at 48 kHz, with staggered pilots and a separate marker
+check. This waveform targets a stationary transceiver filter. Diffuse
+Doppler can mix adjacent tones and takes a different selection path. The
+IC-7100 specification gives 2.4 kHz at −6 dB and 3.4 kHz at −40 dB, with
+adjustable IF passband. The causal filter tests use several responses within
+and around the nominal width to examine the effect on acquisition and DATA.
+[Icom specifications](https://www.icomjapan.com/lineup/products/IC-7100EUR/) ·
+[OFDM intercarrier interference](https://doi.org/10.1109/26.747810).
+
+The 1024-QAM, rate-8/9 configuration delivers an estimated 13.06 kbit/s
+in steady state with 30 DATA rows and two repair rows. The previous estimate
+was 3.96 kbit/s. An ALC257 cable loopback recovered all 524,288 authenticated
+bytes in 366.00 seconds of sampled input (11.46 kbit/s) including a full
+three-second transmit mute at 151.70 s. A native 2 MiB trial saw 520 Hz and
+2,440 Hz fourth-order filter shoulders, a −98.17 ppm modeled audio clock and
+three seconds of normalized .13 RMS additive interference at 293.70 s.
+The receiver recovered all 2,097,152 authenticated bytes in 1,315.84 seconds
+of sampled input (12.75 kbit/s). Both runs verified the physical terminal
+and recovered a row with two failed LDPC frames. Receiver work consumed
+0.125 and 0.088 seconds per sampled second, respectively. Both used the
+stationary waveform from probe SHA-256
+`1422598d4b182cac6360640a5ae360666491ba8b83e35773fbee4aad8a0c7939`.
+The cable capture contained 17,569,200 samples without a reported
+discontinuity or clipping. Its SHA-256 was
+`411fe2062d3cd8a9e3a7a866d90e272d271332adf95c32827333747834a816c5`.
+These trials exercised a physical audio cable and a modeled SSB channel.
+On-air IC-7100 performance remains unmeasured.
+
+Two 512 KiB comparison runs at 4096-QAM used a tight 520–2,440 Hz
+response and an asymmetrically filtered response with a 10 dB dip,
+respectively. Each recovered the exact source and terminal after a
+three-second interruption. Both took 336.72 sampled seconds. Their
+modeled airtime at the same payload size was 343.65 s versus 372.32 s for
+1024-QAM. The 1024-QAM reference retains larger constellation spacing
+and multi-megabyte and physical-cable evidence.
+
+Single-carrier SSB recovery keeps the carrier slope already learned by the
+servo when fitting a recurring marker after a break. The current marker
+still has an independent held-symbol check. In a matched 166,000-byte
+simulation with the tighter filter and .30 RMS interference across three
+seconds, the former fit changed a stable +0.146 Hz estimate to +0.864 Hz
+on a damaged marker. Keeping the servo slope recovered the exact transfer
+with zero failed LDPC frames, down from 24. Two 128 KiB simulations with
+independent carrier offsets of +6.994 and −6.881 Hz and a three-second
+mute confirmed the exact source and physical terminal. The positive-offset
+matched comparison reduced failed frames from 20 to zero. The negative
+holdout recovered four missing frames with one outer repair row. The
+1024-QAM single-carrier configuration admits up to 7.1 Hz of independent
+carrier error with the exercised clock and phase envelope. Both frequency
+signs also completed through the production selector with its final
+100 ppm nominal clock and 7.250 Hz total frequency allowance, including
+the audio-clock term. Fractionally spaced equalization helps when the
+stationary filter broadens the pulse between nominal sample positions.
+[Gitlin and Weinstein](https://doi.org/10.1002/j.1538-7305.1981.tb00240.x).
+
+Across the severe-spread selections, four 125 Hz binary FSK pairs improve
+estimated sustained encoded throughput from 3.21 to 12.86 bit/s. An
+eight-ray Aurora Worst simulation at 15 dB over 2.4 kHz, with the tighter
+filter and the full 13.2 ms and 66 Hz modeled envelope, recovered the
+exact source and verified the terminal without a failed LDPC frame. Two
+additional trials erased a whole pair at different frequencies and added
+three seconds of interference over either a timing marker or DATA. Both
+recovered the source and terminal. The 218.75 Hz gap between the nearest
+adjacent-pair tones exceeds three times the 66 Hz design width. Gaussian
+Doppler has tails beyond that nominal width. HF channel measurements also
+show that delay and Doppler can vary substantially with propagation and
+location. [ITU-R F.1487](https://www.itu.int/rec/R-REC-F.1487-0-200005-I) ·
+[HamSCI HF channel measurements](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1723511/full).
+
+Stationary Generous OFDM charges the rounded carrier loss to the
+remaining LDPC parity and requires a 90% ideal two-axis symbol-decision
+floor on surviving tones. The common calculation uses the declared
+ambient margin and residual error before reducing the constellation,
+code rate or occupied band. With a continuous 8,193-tap FIR notch, the
+rounded 5% loss spans bins at or below −40 dB. High-SNR 1024-QAM at rate
+7/9 passed that test in multiple notch positions and filter shapes. A
+160,000-byte Generous 40 dB holdout added tight shoulders, an off-center
+notch and three seconds of additive PCM at .20 RMS. It repaired one row
+and recovered the exact authenticated source and terminal. Editing the
+same bins independently in every transform block creates discontinuities
+at tile boundaries. High-rate 1024-QAM failed that separate stress at
+Baseline Generous. The latter result limits the conclusions for abrupt,
+time-varying spectral loss.
+
+Compact SSB QAM uses the pilot interpolation bound for the declared
+Doppler. The receiver acquired the earlier Generous 0 dB HF Typical case
+in one of three trials, with two misses through the full preamble and
+tail. Compact SSB now requires 98% ideal opening-symbol decisions after
+charging the worst coherent gain over one pilot group. The lower bound
+`1 − (π × Doppler width × group duration)² / 2` follows from the
+second moment of diffuse Doppler. DATA keeps its separate interpolation
+reserve. This leaves the more slowly changing Sub9 Best, Sub9 Moderate
+and HF Best candidates while excluding the fragile 0.5 Hz point. The
+ideal decision fraction is an admission margin. It does not represent
+measured transfer probability.
+
+The 13 spread choices and 13 Expected choices produced 169 matrix cells
+with the default zero-independent-offset declaration. All 121 admitted
+cells recovered the exact authenticated three-byte source and verified
+physical completion in the modeled channel. The other 48 were rejected
+before waveform generation. Final probe SHA-256
+`337064e5be37e348a4d2ec3a4f8013be2119721b47b2a945cd0a581d70c16639`
+selected the same 121 waveform identities. The transfer receipts match
+those identities across the
+staged native builds, using a causal notch on applicable flat OFDM rows
+and up to 16 diffuse Gaussian paths on spread rows. This is a bounded
+functional matrix with separate large-payload holdouts.
+
+| Expected choice | Exact and physically complete | Disabled |
+| --- | ---: | ---: |
+| Manual, Tested, Baseline, 60, 50, 40, 30 or 20 dB (each) | 13 | 0 |
+| Generous 10 dB | 12 | 1 |
+| Generous 0 dB | 4 | 9 |
+| Generous −10 dB | 1 | 12 |
+| Generous −20 or −30 dB (each) | 0 | 13 |
+
+Acoustic Worst is the +10 dB exception. The 0 dB cases are None, Sub9 Best,
+Sub9 Moderate and HF Best. The −10 dB case is the flat compact waveform.
+An independent RF offset changes the candidate set. A 7.074 MHz reference
+with a 1 ppm declared relative radio-oscillator error keeps Tested,
+Baseline Generous and Generous 40 dB on the coherent single-carrier path.
+The same declaration can use 16-QAM at 1,900 baud with 64 DATA symbols
+between pilots for Generous 20 dB. The production selector uses rate 2/3,
+18 DATA rows and two repair rows, with an estimated steady 2.79 kbit/s.
+Both offset signs recovered 24,000 authenticated bytes through the nominal
+filter and verified the terminal with zero failed LDPC frames. The
+positive-offset trial included three seconds of .20 RMS noise and the
+negative-offset trial included a three-second mute. A 750-baud comparison
+with identical noise and filter conditions acquired at zero offset and
+missed acquisition at −6.881 Hz. The admitted waveform keeps the shorter
+pilot time interval.
+
+The broader Fast test run reproduced six acoustic cases on both the
+`d06a9205` baseline and the changed sources. Three Short FSK cases
+covering ambiguous activity, foreign lock and intermittent pilots had
+the same 45.42-second post-tail result. The absent-signal control passed.
+Short OFDM weak-bootstrap and the two Bulk OFDM Auto file cases at 0 and
+3 dB also reproduced the same LDPC failures on both builds. These results
+remain open acoustic qualification findings. The SSB waveform matrix
+uses separate native fixtures.
+
+Four stale test fixtures passed their focused reruns after accounting
+for the current capture preroll, cable spread admission and SSB playback
+buffering. The GUI loopback regression passed in 190.70 s after extending
+its aggregate watchdog to cover the 174.34 s Bulk attachment and the Short
+transfers. Each scenario still checks its own deadline and result. Shared
+and native GUI checks passed, including restoration of the four-pair SSB
+waveform when the carrier policy returns to Auto.
+
 ## Fast SSB higher SNR and tracked 16-QAM
 
 The IC-7100 SSB menu extends to +40 dB in its original 2.4 kHz reference

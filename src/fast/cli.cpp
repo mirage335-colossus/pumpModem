@@ -265,8 +265,9 @@ int cli_main(int argc,char** argv) {
                 return item.tones==p.fsk_tones&&item.spacing_hz==p.fsk_spacing_hz&&item.symbol_rate==p.symbol_rate;
             });
             if(mode==catalog.end())throw Error("Validated Fast FSK profile is absent from its catalog");
-            parallel_fsk=fsk::parallel::matches(p);
-            const auto waveform_mode=parallel_fsk?fsk::parallel::mode_id:mode->id;
+            parallel_fsk=fsk::parallel::matches(p)||fsk::parallel::matches_ssb(p);
+            const auto waveform_mode=fsk::parallel::matches_ssb(p)?fsk::parallel::ssb_mode_id:
+                parallel_fsk?fsk::parallel::mode_id:mode->id;
             modulation_configuration=",\"fsk_mode\":\""+std::string(waveform_mode)+"\",\"fsk_tones\":"+
                 std::to_string(p.fsk_tones)+",\"fsk_spacing_hz\":"+std::to_string(p.fsk_spacing_hz);
             if(parallel_fsk)modulation_configuration+=",\"fsk_groups\":"+std::to_string(p.fsk_groups)+

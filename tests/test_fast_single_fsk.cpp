@@ -1,4 +1,5 @@
 #include "datapump/fast/modem.hpp"
+#include "fast/cable_loopback.hpp"
 #include "fast/fsk_parallel.hpp"
 #include "fast/completion.hpp"
 
@@ -129,7 +130,8 @@ int main() try {
     const auto weaken=[&](std::span<float> samples) {
         for(auto& sample:samples)sample=.012F*sample+weak_noise(weak_noise_engine);
     };
-    constexpr unsigned preroll=7*bank::observation_samples+131;
+    // Use live capture's ambient lead and keep acquisition off the FFT grid.
+    const auto preroll=detail::cable_capture_preroll(bank::audio_rate)+131U;
     unsigned supplied=0;
     while(supplied<preroll) {
         const auto count=std::min(chunk.size(),std::size_t{preroll-supplied});

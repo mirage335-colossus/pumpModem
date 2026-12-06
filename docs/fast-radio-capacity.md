@@ -2,30 +2,34 @@
 
 ## Current policy and qualification status
 
-SSB uses the 300–2,700 Hz reference band. Auto selects the standard coherent
-receiver for clean and mild-spread QAM, the masked dense-OFDM receiver for
-long slow spread, or the local noncoherent FSK servo when delay, Doppler or
-signal level exceeds those QAM paths. The receiver resolves physical geometry
-before source access and continues on the configured timing schedule after a
-loss of lock. See [SSB qualification](validation.md#ic-7100-ssb-62-db-reference-and-interruption-recovery)
+SSB uses the 300–2,700 Hz reference band. Auto selects prefix-free OFDM with
+per-tone equalization for a strong stationary path, local coherent tracking
+for mild spread, dense OFDM for long slow spread, or a noncoherent FSK servo
+when the coherent paths exceed their delay, Doppler or signal bounds. The
+receiver resolves physical geometry before source access and continues on the
+configured timing schedule after a loss of lock. See [SSB qualification](validation.md#fast-ssb-sustained-throughput-and-fixed-passband-tests)
 for current simulation and audio checks.
 
 Every nonzero expected or injected delay/Doppler spread is diffuse. The
 [tracked SSB QAM profiles](fast-snr-presets.md#current-diffuse-channel-rule)
 use local pilots and fixed bounds. Their legacy direct-SNR choices are
-4-QAM from 20 dB and 16-QAM from 26 dB. The high-rate SSB reference uses
-256-QAM at 1,500 symbols/s and leaves 375 Hz unused at each edge of the
-nominal 2.4 kHz passband. Carrier-offset and passband performance depend
-on the physical radio setup.
+4-QAM from 20 dB and 16-QAM from 26 dB. The high-rate stationary reference
+uses 1024-QAM at rate 8/9. With OFDM forced off under the same clean-clock
+declaration, the selected 1,900-baud profile leaves about 155 Hz unused at
+each edge of the nominal passband. Carrier-offset and passband performance
+depend on the physical radio setup.
 The [selective-AM diagnostics](channel-models.md) apply to explicit tests of
 the selected waveform. They provide no additional receiver qualification.
 
 SSB FSK can use 4-FSK at 31.25 Hz spacing or 2-FSK at 62.5 Hz spacing,
 both at 31.25 symbols/s, or the 125 Hz binary pair at 15.625 symbols/s.
 The wider pair allows up to 13.2 ms differential delay and 66 Hz diffuse
-Doppler width after the declared margin. Its two tones use a local envelope
-comparison around a 1.5 kHz center in a native 48 kHz capture.
-[Continuous-symbol validation](validation.md#fast-constellation-fsk-termination).
+Doppler width after the declared margin. The four-pair version uses centers
+at 1,000, 1,343.75, 1,687.5 and 2,031.25 Hz, with a 218.75 Hz gap between
+the closest tones of adjacent pairs. Each pair uses a local envelope
+comparison in the same 48 kHz capture. Cross-pair coding has been checked
+with an entire pair missing. [Continuous-symbol validation](validation.md#fast-constellation-fsk-termination) ·
+[Four-pair SSB tests](validation.md#fast-ssb-sustained-throughput-and-fixed-passband-tests).
 
 Historical four-OFF
 schedule checks passed clean fixed-interval roundtrips for all seven former

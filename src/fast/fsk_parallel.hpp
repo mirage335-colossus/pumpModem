@@ -15,8 +15,10 @@ namespace datapump::fast::fsk::parallel {
 
 inline constexpr std::string_view constellation_id="2-125spacing_15.625rate-FSK";
 inline constexpr std::string_view mode_id="2-125spacing_15.625rate-32bank-FSK";
+inline constexpr std::string_view ssb_mode_id="2-125spacing_15.625rate-4bank-FSK";
 inline constexpr std::uint32_t audio_rate=48000;
 inline constexpr unsigned group_count=32;
+inline constexpr unsigned ssb_group_count=4;
 inline constexpr auto observation_samples=1536U;
 inline constexpr auto cell_samples=2*observation_samples;
 inline constexpr auto leading_samples=0U;
@@ -69,11 +71,17 @@ inline constexpr unsigned single_nonce_cells=detail::waveform_nonce_bits;
 inline constexpr unsigned single_marker_cells=128;
 inline constexpr unsigned single_data_cells=256;
 inline constexpr unsigned single_cadences_per_interval=physical_interval_bits/single_data_cells;
+inline constexpr unsigned ssb_marker_cells=64;
+inline constexpr unsigned ssb_data_cells=128;
+inline constexpr unsigned ssb_nonce_cells=detail::extended_waveform_nonce_bits/ssb_group_count;
 // After the terminal, the next continuation marker is preceded by a full
 // DATA group. Include its complete physical support and a device/tail second.
 inline constexpr auto single_quiet_source_seconds=1U+
     ((single_data_cells+single_marker_cells)*cell_samples+audio_rate-1)/audio_rate;
 static_assert(single_cadences_per_interval*single_data_cells==physical_interval_bits);
+static_assert(cadences_per_interval*ssb_data_cells*ssb_group_count==physical_interval_bits);
+static_assert(ssb_nonce_cells*ssb_group_count==detail::extended_waveform_nonce_bits);
+static_assert(ssb_nonce_cells%nonce_bits_per_byte==0);
 inline constexpr double max_delay_ms=13.2;
 inline constexpr double max_doppler_hz=66.;
 inline constexpr double max_clock_ppm=120.;
@@ -108,7 +116,15 @@ inline bool matches(const Profile& profile) noexcept {
 inline bool matches_single(const Profile& profile) noexcept {
     return has_bank_constellation(profile)&&profile.fsk_groups==1;
 }
-inline bool uses_bank(const Profile& profile) noexcept {return matches(profile)||matches_single(profile);}
+inline bool matches_ssb(const Profile& profile) noexcept {
+    return profile.channel==Channel::ssb&&has_bank_constellation(profile)&&profile.fsk_groups==ssb_group_count;
+}
+inline bool uses_bank(const Profile& profile) noexcept {
+    return matches(profile)||matches_single(profile)||matches_ssb(profile);
+}
+inline double nominal_carrier_hz(const Profile& p) noexcept {
+    return matches(p)?carrier_hz:single_center_bin(p.channel)*bin_hz;
+}
 inline bool valid_observations(const Profile& profile) noexcept {
     return profile.fsk_observations==1||(profile.fsk_observations==diversity_observations&&
         uses_short_acoustic_waveform(profile)&&matches(profile));
@@ -121,19 +137,27 @@ constexpr int tone_bin(unsigned group,unsigned label) noexcept {
     return center_bin(group)+(label?2:-2);
 }
 struct Schedule {
-    explicit Schedule(const Profile& p) noexcept : single(matches_single(p)), observations(p.fsk_observations),
+    explicit Schedule(const Profile& p) noexcept : single(matches_single(p)), ssb(matches_ssb(p)),
+        observations(p.fsk_observations),
         nonce_diversity(p.channel==Channel::acoustic && p.short_acoustic_waveform && matches(p) && observations==1),
         single_bin(single_center_bin(p.channel)) {}
-    const bool single;
+    const bool single, ssb;
     const unsigned observations;
     const bool nonce_diversity;
     const int single_bin;
+    bool narrow() const noexcept {return single||ssb;}
     bool diverse() const noexcept {return observations==diversity_observations;}
-    unsigned groups() const noexcept {return single?1U:group_count;}
+    unsigned groups() const noexcept {return single?1U:ssb?ssb_group_count:group_count;}
     unsigned nonce_observations() const noexcept {return nonce_diversity?bulk_nonce_observations:observations;}
-    unsigned nonce_size() const noexcept {return single?single_nonce_cells:nonce_observations()*nonce_cells;}
+    unsigned nonce_size() const noexcept {return single?single_nonce_cells:ssb?ssb_nonce_cells:nonce_observations()*nonce_cells;}
     unsigned nonce_bit(unsigned offset,unsigned lane) const noexcept {
         if(single)return offset;
+        if(ssb) {
+            // Keep each Reed–Solomon byte on one pair so a persistent
+            // carrier erasure affects only one quarter of the codeword.
+            const auto byte=offset/nonce_bits_per_byte;
+            return (byte*ssb_group_count+lane)*nonce_bits_per_byte+offset%nonce_bits_per_byte;
+        }
         lane=(lane+diversity_lane_step*(offset/nonce_cells))%group_count;
         offset%=nonce_cells;
         // Within each observation keep each Reed–Solomon byte on one
@@ -146,10 +170,15 @@ struct Schedule {
         return index*nonce_bits_per_byte+offset%nonce_bits_per_byte;
     }
     unsigned first_data() const noexcept {return training_cells+nonce_size();}
-    unsigned marker_size() const noexcept {return single?single_marker_cells:diverse()?diverse_timing_cells:timing_cells;}
-    unsigned data_size() const noexcept {return single?single_data_cells:observations*data_cells;}
+    unsigned marker_size() const noexcept {return single?single_marker_cells:ssb?ssb_marker_cells:diverse()?diverse_timing_cells:timing_cells;}
+    unsigned data_size() const noexcept {return single?single_data_cells:ssb?ssb_data_cells:observations*data_cells;}
     std::size_t data_bit(std::size_t data_cell,unsigned lane) const noexcept {
         if(single)return data_cell;
+        if(ssb) {
+            const auto pair=data_cell/2;
+            const auto logical=(lane+pair)%ssb_group_count;
+            return (pair*2*ssb_group_count+2*logical+data_cell%2+1)%physical_interval_bits;
+        }
         lane=(lane+diversity_lane_step*(data_cell/(physical_interval_bits/group_count)))%group_count;
         // The line code compares even positions with the preceding odd
         // positions. Keep both labels on one lane in successive cells.
@@ -159,8 +188,12 @@ struct Schedule {
     unsigned cadence_size() const noexcept {return marker_size()+data_size();}
     unsigned interval_cadences() const noexcept {return single?single_cadences_per_interval:cadences_per_interval;}
     unsigned interval_size() const noexcept {return interval_cadences()*cadence_size();}
-    unsigned late_timing() const noexcept {return single?single_late_timing_cell:late_timing_cell;}
-    int center(unsigned group) const noexcept {return single?single_bin:center_bin(group);}
+    unsigned late_timing() const noexcept {return narrow()?single_late_timing_cell:late_timing_cell;}
+    int center(unsigned group) const noexcept {
+        if(!narrow())return center_bin(group);
+        return single_bin+static_cast<int>(group)*center_bin_step-
+            static_cast<int>((groups()-1)*center_bin_step/2);
+    }
     int tone(unsigned group,unsigned label) const noexcept {return center(group)+(label?2:-2);}
 };
 

@@ -292,26 +292,27 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     // The addressed pilot grid keeps room for 128 held-out and 128 fitting
     // tones. Smaller OFDM profiles consequently use denser spacing.
     const auto stride=std::max<std::size_t>(2,std::min<std::size_t>(p.ofdm_pilot_stride,active/258));
-    std::vector<bool> wire_timing(n);
-    if(p.channel==Channel::wire) {
+    const bool staggered_comb=p.channel==Channel::wire||(p.channel==Channel::ssb&&!p.ofdm_long_delay);
+    std::vector<bool> stationary_timing(n);
+    if(staggered_comb) {
         std::size_t pair=0;
         for(auto track=first;track<=last;track+=2*stride,++pair) {
-            wire_timing[track]=true;
+            stationary_timing[track]=true;
             if(track+stride<=last)
-                wire_timing[std::min(track+stride+pair%stride,last)]=true;
+                stationary_timing[std::min(track+stride+pair%stride,last)]=true;
         }
     }
     const auto is_data_bin=[&](std::size_t bin) {
         // Long-delay tracking occupies the even bins, with independent
         // verification on the odd bins that are 1 modulo 4.
         if(p.ofdm_long_delay)return bin%4==3;
-        return p.channel==Channel::wire?!wire_timing[bin]:(bin-first)%stride!=0;
+        return staggered_comb?!stationary_timing[bin]:(bin-first)%stride!=0;
     };
     std::vector<std::size_t> data_bins;
     for(auto bin=first;bin<=last;++bin)if(is_data_bin(bin))data_bins.push_back(bin);
     const auto bits_per_block=data_bins.size()*width;
     std::array<std::uint8_t,detail::extended_waveform_nonce_bits> nonce_storage;
-    const bool stationary_diversity=!p.ofdm_long_delay&&(p.channel==Channel::wire||
+    const bool stationary_diversity=!p.ofdm_long_delay&&(staggered_comb||
         ((p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&p.constellation==4));
     const bool split_nonce=p.ofdm_long_delay&&p.channel==Channel::ssb;
     const auto minimum_data=active/2;
@@ -577,7 +578,7 @@ void parallel_fsk_mapping(Channel channel,unsigned observations) {
     static_assert(bank::leading_samples==0);
     static_assert(bank::identity_leading_samples==bank::audio_rate/4);
     auto p=capacity_profile(channel);
-    apply_fsk_mode(p,bank::mode_id);
+    apply_fsk_mode(p,channel==Channel::ssb?bank::ssb_mode_id:bank::mode_id);
     if(channel==Channel::acoustic)p.short_acoustic_waveform=true;
     p.fsk_observations=observations;
     const bank::Schedule schedule(p);
@@ -585,7 +586,10 @@ void parallel_fsk_mapping(Channel channel,unsigned observations) {
     const WaveformSettings settings{fast_test::sequence_key(),first_epoch,{},first_nonce};
     const auto opening=detail::transmit_waveform(p,settings);
     const auto protected_context=opening.with_nonce(first_nonce);
-    const auto nonce=detail::encode_waveform_nonce(first_nonce);
+    std::array<std::uint8_t,detail::extended_waveform_nonce_bits> nonce_memory{};
+    const auto nonce=std::span(nonce_memory).first(p.channel==Channel::ssb?
+        detail::extended_waveform_nonce_bits:detail::waveform_nonce_bits);
+    detail::encode_waveform_nonce(first_nonce,nonce);
     auto reader=[&bits,supplied=false](std::span<std::uint8_t> out) mutable {
         if(supplied)return false;
         supplied=true;
@@ -626,17 +630,22 @@ void parallel_fsk_mapping(Channel channel,unsigned observations) {
             unsigned expected=context.label(domain,cell,lane,1);
             if(domain==WaveformDomain::nonce) {
                 auto within=cell-bank::training_cells;
-                const auto logical_lane=(lane+15*(within/16))%32;
-                within%=16;
-                const auto byte=within/8;
-                const auto bit=byte==1&&logical_lane%8==7?nonce.size():
-                    (2*logical_lane-logical_lane/8+byte)*8+within%8;
+                const auto bit=[&] {
+                    if(channel==Channel::ssb)return (within/8*4+lane)*8+within%8;
+                    const auto logical_lane=(lane+15*(within/16))%32;
+                    within%=16;
+                    const auto byte=within/8;
+                    return byte==1&&logical_lane%8==7?nonce.size():
+                        (2*logical_lane-logical_lane/8+byte)*8+within%8;
+                }();
                 if(bit<nonce.size())expected^=nonce[bit];
             } else if(domain==WaveformDomain::data) {
                 const auto slot=offset/schedule.cadence_size()*schedule.data_size()+
                     offset%schedule.cadence_size()-schedule.marker_size();
-                const auto logical_lane=(lane+15*(slot/(physical_interval_bits/32)))%32;
-                const auto bit=((slot/2)*64+2*logical_lane+slot%2+1)%physical_interval_bits;
+                const auto pair=slot/2;
+                const auto logical_lane=channel==Channel::ssb?(lane+pair)%4:
+                    (lane+15*(slot/(physical_interval_bits/32)))%32;
+                const auto bit=(pair*2*schedule.groups()+2*logical_lane+slot%2+1)%physical_interval_bits;
                 expected^=bits[bit];
             }
             std::array<Scalar,2> projection{};
@@ -822,6 +831,17 @@ void ofdm_mapping(bool receive) {
     (void)verify_ofdm(ssb,coded_interval(ssb),first,cycle_intervals(ssb));
 
     const WaveformSettings private_waveform{fast_test::sequence_key(),first_epoch,{},first_nonce};
+    auto ssb_stationary=profile(Channel::ssb);
+    ssb_stationary.constellation=1024;
+    ssb_stationary.code_rate=CodeRate::eight_ninths;
+    ssb_stationary.ldpc_frame_bits=64800;
+    ssb_stationary.acoustic_ofdm=true;
+    ssb_stationary.ofdm_fft_size=32768;
+    ssb_stationary.ofdm_receiver_memory_samples=4096;
+    ssb_stationary.ofdm_pilot_stride=6;
+    ssb_stationary.ofdm_low_hz=300.;
+    ssb_stationary.ofdm_high_hz=2700.;
+    (void)verify_ofdm(ssb_stationary,coded_interval(ssb_stationary),private_waveform,cycle_intervals(ssb_stationary));
     // Pin the cable OFDM air format separately from the Tested selection.
     // A dense alphabet also tests the padded last nonce label.
     auto wire=profile(Channel::acoustic);
@@ -873,6 +893,7 @@ int main(int argc,char** argv) {
             parallel_fsk_mapping(Channel::acoustic_short,1);
             parallel_fsk_mapping(Channel::acoustic_short,8);
             parallel_fsk_mapping(Channel::acoustic,1);
+            parallel_fsk_mapping(Channel::ssb,1);
         }
     } catch(const std::exception& error) {
         std::cerr<<error.what()<<'\n';

@@ -30,7 +30,8 @@ struct Transmitter::Impl {
     const detail::WaveformContext opening;
     const detail::WireNonce nonce;
     const detail::WaveformContext protected_waveform;
-    const std::array<std::uint8_t,detail::waveform_nonce_bits> nonce_bits;
+    std::array<std::uint8_t,detail::extended_waveform_nonce_bits> nonce_memory{};
+    const std::span<std::uint8_t> nonce_bits;
     IntervalReader source;
     SymbolObserver observer;
     std::array<std::array<Tone,2>,group_count> tones;
@@ -46,12 +47,14 @@ struct Transmitter::Impl {
 
     Impl(Profile profile,IntervalReader reader,SymbolObserver callback,detail::WaveformContext context):
         schedule(profile),opening(std::move(context)),nonce(opening.transmit_nonce()),protected_waveform(opening.with_nonce(nonce)),
-        nonce_bits(detail::encode_waveform_nonce(nonce)),source(std::move(reader)),observer(std::move(callback)) {
+        nonce_bits(std::span(nonce_memory).first(schedule.ssb?detail::extended_waveform_nonce_bits:detail::waveform_nonce_bits)),
+        source(std::move(reader)),observer(std::move(callback)) {
         if(!source)throw Error("Missing Fast parallel FSK source");
         if(!uses_bank(profile)||!valid_observations(profile)||profile.sample_rate!=audio_rate||
-           profile.carrier_hz!=(schedule.single?schedule.center(0)*bin_hz:carrier_hz)||
+           profile.carrier_hz!=nominal_carrier_hz(profile)||
            !std::isfinite(profile.amplitude)||profile.amplitude<=0.||profile.amplitude>1.)
             throw Error("Invalid Fast parallel FSK transmit geometry");
+        detail::encode_waveform_nonce(nonce,nonce_bits);
         for(unsigned group=0;group<schedule.groups();++group) {
             const auto phase=tau*opening.label(detail::WaveformDomain::fill,0,group,phase_bits)/phase_count;
             for(unsigned label=0;label<2;++label) {

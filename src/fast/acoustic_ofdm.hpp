@@ -11,6 +11,11 @@ inline bool matches_narrow_long_delay_band(const Profile& p) noexcept {
     return uses_short_acoustic_waveform(p)&&p.ofdm_low_hz==short_long_delay_low_hz&&
         p.ofdm_high_hz==short_long_delay_high_hz;
 }
+inline bool stationary_ssb_geometry(const Profile& p) noexcept {
+    return p.channel==Channel::ssb&&p.acoustic_ofdm&&!p.ofdm_long_delay&&
+        p.ofdm_fft_size==32768&&p.ofdm_receiver_memory_samples==4096&&
+        p.ofdm_low_hz>=300.&&p.ofdm_high_hz<=2700.&&p.ldpc_frame_bits==64800;
+}
 bool enabled(const Profile&);
 std::size_t nonce_wire_bits(const Profile&);
 std::size_t nonce_observation_count(const Profile&);

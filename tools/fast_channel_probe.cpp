@@ -22,6 +22,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdint>
@@ -73,6 +74,18 @@ struct TxGap {
     double noise_rms;
 };
 
+struct SsbFilter {
+    std::string name;
+    double highpass_hz, lowpass_hz;
+    double notch_db=0.;
+};
+
+struct SsbOfdmOverride {
+    unsigned fft_size=32768, receiver_memory=4096, pilot_stride=6;
+    double low_hz=300., high_hz=2700.;
+    bool interleaved=false, long_delay=false;
+};
+
 struct ExpectedChoice {
     std::string id;
     Channel channel = Channel::acoustic_short;
@@ -101,6 +114,8 @@ struct Options {
     std::uint64_t seed = 417;
     std::optional<std::uint64_t> waveform_epoch;
     std::optional<TxGap> tx_gap;
+    std::optional<SsbFilter> ssb_filter;
+    double ssb_frequency_loss_position = .5;
     unsigned source_bytes = 384;
     double max_audio_seconds = 75, max_wall_seconds = 90, tx_gain = 1;
     bool encryption = true, live = false, profile_override = false, tx_gain_specified = false;
@@ -108,7 +123,7 @@ struct Options {
     bool bootstrap_gate = false, bootstrap_only = false;
     bool replay_paced = false;
     bool acoustic_many_ray = false, acoustic_frequency_loss = false;
-    bool wire_frequency_loss = false, ssb_frequency_loss = false, ssb_many_ray = false;
+    bool wire_frequency_loss = false, ssb_frequency_loss = false, ssb_loss_causal = false, ssb_many_ray = false;
 
     bool ofdm_frequency_loss() const {return wire_frequency_loss||ssb_frequency_loss;}
     bool many_ray() const {return acoustic_many_ray||ssb_many_ray;}
@@ -288,11 +303,17 @@ void usage() {
         "                                     Wire fixtures support 5 MiB and 1200 audio/1500 wall seconds\n"
         "  [--ssb-expected ID]               Resolve an IC-7100 SSB GUI Expected choice, default spread ft8-disturbed\n"
         "                                     IDs: manual, Tested SNR number, generous-baseline,\n"
-        "                                     generous:20/10/0/-10/-20/-30\n"
+        "                                     generous:60/50/40/30/20/10/0/-10/-20/-30\n"
         "                                     SSB Expected simulations support 5 MiB and 3600 audio/4200 wall seconds\n"
         "  [--ssb-frequency-loss]            In offline SSB Generous OFDM tests, erase the reserved contiguous bins\n"
+        "  [--ssb-frequency-loss-position 0..1] Place the SSB erasure from lower to upper edge (default 0.5)\n"
+        "  [--ssb-frequency-loss-causal]     Use a continuous causal band stop for the SSB erasure\n"
         "                                     Other SSB Generous simulations use noise-equivalent frequency loss\n"
         "  [--ssb-many-ray]                  Use 8 or 16 diffuse Gaussian paths across the selected SSB delay support\n"
+        "  [--ssb-filter off|nominal|tight|ripple] Apply a time-invariant receive filter in offline SSB simulation\n"
+        "                                     Fourth-order shoulders at 360/2640 Hz (nominal) or 520/2440 Hz (tight)\n"
+        "                                     Ripple adds a 10 dB in-band dip at 1750 Hz to the nominal response\n"
+        "  [--ssb-filter-highpass-hz Hz] [--ssb-filter-lowpass-hz Hz] Override each shoulder (0 bypasses that edge)\n"
         "  [--acoustic-many-ray]            Use 8 or 16 diffuse Gaussian paths in acoustic matrix tests\n"
         "  [--acoustic-frequency-loss]      Apply explicit Generous carrier loss where supported\n"
         "  --short-expected ID, --short-many-ray and --short-frequency-loss retain Short probe compatibility\n"
@@ -300,7 +321,10 @@ void usage() {
         "  [--bootstrap-gate]                Continue the short SSB trial only after a verified bootstrap\n"
         "  [--bootstrap-only]                Stop an offline gated trial at the first coding cycle\n"
         "  [--profile-override [--expected-snr dB] [--fsk-mode ID] [--constellation N] [--code-rate R] [--depth N]\n"
-        "     [--symbol-rate baud] [--pilot-spacing N] [--marker-spacing N] [--rolloff R] [--ldpc-bits 16200|64800]]\n"
+        "     [--symbol-rate baud] [--pilot-spacing N] [--marker-spacing N] [--rolloff R] [--ldpc-bits 16200|64800]\n"
+        "     [--ssb-ofdm-fft-size N] [--ssb-ofdm-memory N] [--ssb-ofdm-pilot-stride N]\n"
+        "     [--ssb-ofdm-low-hz Hz] [--ssb-ofdm-high-hz Hz] [--ssb-ofdm-interleaved|--ssb-ofdm-long-delay]\n"
+        "     [--ssb-burst-data N --ssb-burst-parity N]]\n"
         "  [--live (--device NAME | --capture-device NAME --playback-device NAME) [--tx-gain G]\n"
         "     [--retain-capture NEW_F32LE_PATH]]\n"
         "  --replay-capture F32LE_PATH          Replay retained mono PCM through the canonical receiver\n"
@@ -350,7 +374,9 @@ SnrPreset resolve_expected_choice(ExpectedChoice& expected,const ChannelAssumpti
         constexpr std::array allowed{20,10,0,-10,-20,-30};
         const auto declared=integer<int>(std::string_view(expected.id).substr(9),"Expected SNR");
         const bool wire=channel==Channel::wire;
-        if(std::ranges::find(allowed,declared)==allowed.end()&&!(wire&&(declared==50||declared==40)))
+        const bool stronger_wire=wire&&(declared==50||declared==40);
+        const bool stronger_ssb=channel==Channel::ssb&&declared>=30&&declared<=60&&declared%10==0;
+        if(std::ranges::find(allowed,declared)==allowed.end()&&!stronger_wire&&!stronger_ssb)
             throw Error("Unknown Fast GUI Generous SNR");
         expected.declared_snr_db=declared;
         additional_loss=generous_additional_loss(channel,declared);
@@ -367,6 +393,10 @@ Options parse(int argc, char** argv) {
     Channel channel = Channel::ssb;
     std::optional<double> expected_snr, symbol_rate, rolloff;
     std::optional<double> gap_at, gap_duration, gap_noise_rms;
+    std::optional<double> filter_highpass, filter_lowpass, ssb_loss_position;
+    std::optional<std::string> filter_name;
+    std::optional<SsbOfdmOverride> ofdm_override;
+    std::optional<unsigned> burst_data, burst_parity;
     std::optional<unsigned> constellation, depth, pilot_spacing, marker_spacing, ldpc_bits;
     std::optional<std::string> code_rate, fsk_mode;
     std::string assume_base = "off", assume_shift = "off", assume_spread = "none";
@@ -375,6 +405,10 @@ Options parse(int argc, char** argv) {
     const auto declared = [&]() -> ChannelAssumptions& {
         if(!o.assumptions)o.assumptions.emplace();
         return *o.assumptions;
+    };
+    const auto ofdm = [&]() -> SsbOfdmOverride& {
+        if(!ofdm_override)ofdm_override.emplace();
+        return *ofdm_override;
     };
     for (int i = 1; i < argc; ++i) {
         const std::string option = argv[i];
@@ -460,7 +494,21 @@ Options parse(int argc, char** argv) {
         else if (option == "--acoustic-frequency-loss" || option == "--short-frequency-loss") o.acoustic_frequency_loss=true;
         else if (option == "--wire-frequency-loss") o.wire_frequency_loss=true;
         else if (option == "--ssb-frequency-loss") o.ssb_frequency_loss=true;
+        else if (option == "--ssb-frequency-loss-position") ssb_loss_position=number(value(),"SSB frequency loss position");
+        else if (option == "--ssb-frequency-loss-causal") o.ssb_loss_causal=true;
         else if (option == "--ssb-many-ray") o.ssb_many_ray=true;
+        else if (option == "--ssb-filter") filter_name=value();
+        else if (option == "--ssb-filter-highpass-hz") filter_highpass=number(value(),"SSB filter high-pass edge");
+        else if (option == "--ssb-filter-lowpass-hz") filter_lowpass=number(value(),"SSB filter low-pass edge");
+        else if (option == "--ssb-ofdm-fft-size") ofdm().fft_size=integer<unsigned>(value(),"SSB OFDM FFT size");
+        else if (option == "--ssb-ofdm-memory") ofdm().receiver_memory=integer<unsigned>(value(),"SSB OFDM receiver memory");
+        else if (option == "--ssb-ofdm-pilot-stride") ofdm().pilot_stride=integer<unsigned>(value(),"SSB OFDM pilot stride");
+        else if (option == "--ssb-ofdm-low-hz") ofdm().low_hz=number(value(),"SSB OFDM lower band edge");
+        else if (option == "--ssb-ofdm-high-hz") ofdm().high_hz=number(value(),"SSB OFDM upper band edge");
+        else if (option == "--ssb-ofdm-interleaved") ofdm().interleaved=true;
+        else if (option == "--ssb-ofdm-long-delay") ofdm().long_delay=true;
+        else if (option == "--ssb-burst-data") burst_data=integer<unsigned>(value(),"SSB DATA row count");
+        else if (option == "--ssb-burst-parity") burst_parity=integer<unsigned>(value(),"SSB repair row count");
         else if (option == "--fsk-mode") fsk_mode = value();
         else if (option == "--expected-snr") expected_snr = number(value(), "expected SNR");
         else if (option == "--constellation") constellation = integer<unsigned>(value(), "constellation");
@@ -491,7 +539,34 @@ Options parse(int argc, char** argv) {
         else throw Error("unknown option: " + option);
     }
     const bool has_override = expected_snr || constellation || code_rate || depth ||
-        symbol_rate || pilot_spacing || marker_spacing || rolloff || ldpc_bits || fsk_mode;
+        symbol_rate || pilot_spacing || marker_spacing || rolloff || ldpc_bits || fsk_mode ||
+        ofdm_override || burst_data || burst_parity;
+    if(ssb_loss_position) {
+        if(!o.ssb_frequency_loss||*ssb_loss_position<0.||*ssb_loss_position>1.)
+            throw Error("SSB frequency-loss position requires --ssb-frequency-loss and a value from 0 to 1");
+        o.ssb_frequency_loss_position=*ssb_loss_position;
+    }
+    if(o.ssb_loss_causal&&!o.ssb_frequency_loss)
+        throw Error("Causal SSB frequency loss requires --ssb-frequency-loss");
+    if(filter_name||filter_highpass||filter_lowpass) {
+        if(channel!=Channel::ssb||o.live||!o.replay_capture.empty())
+            throw Error("The SSB receive filter requires offline SSB simulation");
+        const auto name=filter_name.value_or("nominal");
+        if(name!="off"&&name!="nominal"&&name!="tight"&&name!="ripple")
+            throw Error("SSB receive filter must be off, nominal, tight or ripple");
+        const auto highpass=filter_highpass.value_or(name=="off"?0.:name=="tight"?520.:360.);
+        const auto lowpass=filter_lowpass.value_or(name=="off"?0.:name=="tight"?2440.:2640.);
+        const auto valid_edge=[](double hz) {return hz==0.||(hz>=50.&&hz<=6000.);};
+        if(!valid_edge(highpass)||!valid_edge(lowpass)||(highpass>0.&&lowpass>0.&&highpass>=lowpass))
+            throw Error("SSB filter edges must be zero or inside 50..6000 Hz, with high-pass below low-pass");
+        if(highpass||lowpass||name=="ripple")
+            o.ssb_filter=SsbFilter{name,highpass,lowpass,name=="ripple"?10.:0.};
+    }
+    if(ofdm_override&&(channel!=Channel::ssb||fsk_mode||symbol_rate||pilot_spacing||rolloff||
+                       o.ofdm_policy==OfdmPolicy::disabled))
+        throw Error("An explicit SSB OFDM geometry requires SSB and compatible OFDM controls");
+    if((burst_data||burst_parity)&&(channel!=Channel::ssb||!burst_data||!burst_parity))
+        throw Error("Explicit SSB DATA and repair rows must be supplied together");
     if(channel==Channel::wire&&!spread_specified)o.spread="none";
     if(expected_channel==Channel::ssb&&!spread_specified)o.spread=tuning::fast_hf_common_spread.id;
     if(auto& expectation=o.expected) {
@@ -524,8 +599,12 @@ Options parse(int argc, char** argv) {
         assume_spread=o.spread;
         a.margin=o.channel.margin;
         a.shift_hz=o.channel.shift_hz;
-    } else if(o.many_ray()||o.acoustic_frequency_loss||o.ofdm_frequency_loss())
-        throw Error("Matrix effects require a matching Fast GUI Expected choice");
+    } else {
+        if(o.acoustic_many_ray||o.acoustic_frequency_loss||o.ofdm_frequency_loss())
+            throw Error("Matrix effects require a matching Fast GUI Expected choice");
+        if(o.ssb_many_ray&&(channel!=Channel::ssb||!o.profile_override||o.live||!o.replay_capture.empty()))
+            throw Error("SSB many-ray simulation requires an Expected choice or an offline SSB profile override");
+    }
     if(o.text_specified && o.source_bytes_specified)
         throw Error("--text and --source-bytes are mutually exclusive");
     if(o.text_specified && (o.text.empty() || o.text.size()>512*1024 || !valid_utf8(o.text)))
@@ -556,7 +635,7 @@ Options parse(int argc, char** argv) {
         a->doppler_hz=spread.doppler_hz;
         if(o.ssb_many_ray&&spread.doppler_hz<=0.)
             throw Error("--ssb-many-ray requires a declared nonzero Doppler width");
-        if(channel==Channel::ssb&&o.expected&&(spread.delay_ms>0.||spread.doppler_hz>0.))
+        if(channel==Channel::ssb&&(o.expected||o.ssb_many_ray)&&(spread.delay_ms>0.||spread.doppler_hz>0.))
             a->spread_evolution=SpreadEvolution::gaussian;
     }
     const auto snr = expected_snr.value_or(default_expected_snr(channel));
@@ -584,9 +663,25 @@ Options parse(int argc, char** argv) {
             o.channel.noise_dbm_hz=30.+10.*std::log10(o.channel.transmit_watts)-o.channel.path_loss_db-
                 noise_snr-10.*std::log10(resolved.reference_bandwidth_hz);
         }
-    } else o.profile = fsk_mode ? datapump::fast::profile(channel) :
+    } else o.profile = fsk_mode||ofdm_override ? datapump::fast::profile(channel) :
         resolve_snr_preset(channel,snr,o.assumptions.value_or(ChannelAssumptions{}),o.ofdm_policy).profile;
     if(fsk_mode)apply_fsk_mode(o.profile,*fsk_mode);
+    if(ofdm_override) {
+        const auto& config=*ofdm_override;
+        o.profile.acoustic_ofdm=true;
+        o.profile.ofdm_fft_size=config.fft_size;
+        o.profile.ofdm_receiver_memory_samples=config.receiver_memory;
+        o.profile.ofdm_pilot_stride=config.pilot_stride;
+        o.profile.ofdm_low_hz=config.low_hz;
+        o.profile.ofdm_high_hz=config.high_hz;
+        o.profile.ofdm_interleaved=config.interleaved||config.long_delay;
+        o.profile.ofdm_long_delay=config.long_delay;
+        o.profile.ldpc_frame_bits=64800;
+    }
+    if(burst_data) {
+        o.profile.burst_data_cycles=*burst_data;
+        o.profile.burst_parity_cycles=*burst_parity;
+    }
     if (constellation) o.profile.constellation = *constellation;
     if (code_rate) o.profile.code_rate = parse_code_rate(*code_rate);
     if (depth) o.profile.interleave_depth = *depth;
@@ -596,8 +691,10 @@ Options parse(int argc, char** argv) {
     if (rolloff) o.profile.rolloff = *rolloff;
     if (ldpc_bits) o.profile.ldpc_frame_bits = *ldpc_bits;
     else o.profile=normalize_ssb_frame_size(o.profile);
-    o.profile.ofdm_interleaved=o.profile.ofdm_interleaved&&supports_ofdm_interleaving(o.profile);
-    o.profile.ofdm_long_delay=o.profile.ofdm_long_delay&&supports_ofdm_long_delay(o.profile);
+    if(!ofdm_override) {
+        o.profile.ofdm_interleaved=o.profile.ofdm_interleaved&&supports_ofdm_interleaving(o.profile);
+        o.profile.ofdm_long_delay=o.profile.ofdm_long_delay&&supports_ofdm_long_delay(o.profile);
+    }
     if(!o.expected)validate_fast_expected_snr(o.profile,snr,o.assumptions.value_or(ChannelAssumptions{}));
     else if(o.expected->expected_snr_db)
         validate_fast_expected_snr(o.profile,*o.expected->expected_snr_db,*o.assumptions);
@@ -665,7 +762,9 @@ Options parse(int argc, char** argv) {
     o.spread = spread.id;
     o.channel.doppler_hz = spread.doppler_hz;
     o.channel.delay_ms = spread.delay_ms;
-    if(o.expected&&spread.doppler_hz>0.)o.channel.spread_evolution=SpreadEvolution::gaussian;
+    if(o.ssb_many_ray&&spread.doppler_hz<=0.)
+        throw Error("--ssb-many-ray requires an injected nonzero Doppler width");
+    if((o.expected||o.ssb_many_ray)&&spread.doppler_hz>0.)o.channel.spread_evolution=SpreadEvolution::gaussian;
     o.channel.seed = o.seed;
     o.profile.extended_training |= requires_extended_training(channel_assumptions(o.channel))||
         (o.assumptions&&requires_extended_training(*o.assumptions));
@@ -753,6 +852,20 @@ struct TxGapSamples {
     bool fully_applied() const {return affected==end-first;}
 };
 
+struct OfdmLossBand {
+    std::size_t active_first, active_count, first, count;
+    double bin_hz;
+
+    OfdmLossBand(const Profile& profile,const GenerousBudget& budget,double position)
+        : active_first(static_cast<std::size_t>(std::ceil(profile.ofdm_low_hz*profile.ofdm_fft_size/profile.sample_rate))),
+          active_count(budget.total_carriers),first(active_first),count(budget.lost_carriers),
+          bin_hz(static_cast<double>(profile.sample_rate)/profile.ofdm_fft_size) {
+        if(!count||count>=active_count||active_first+active_count>profile.ofdm_fft_size/2)
+            throw Error("Invalid OFDM carrier-loss fixture");
+        first+=static_cast<std::size_t>((active_count-count)*position);
+    }
+};
+
 // Ideal carrier erasure fixture. Transform each complete analytic OFDM tile
 // on the transmitter's grid, then send it through the canonical clock and
 // AWGN model. A causal hardware filter would also have transition and edge
@@ -760,15 +873,8 @@ struct TxGapSamples {
 class OfdmCarrierLoss {
     using Sample = std::complex<float>;
 public:
-    OfdmCarrierLoss(const Profile& profile,const GenerousBudget& budget)
-        : plan_(profile.ofdm_fft_size),tile_(profile.ofdm_fft_size),offset_(tile_.size()),
-          count_(budget.lost_carriers) {
-        const auto first_active=static_cast<std::size_t>(
-            std::ceil(profile.ofdm_low_hz*profile.ofdm_fft_size/profile.sample_rate));
-        if(!count_||count_>=budget.total_carriers||first_active+budget.total_carriers>tile_.size()/2)
-            throw Error("Invalid OFDM carrier-loss fixture");
-        first_=first_active+(budget.total_carriers-count_)/2;
-    }
+    OfdmCarrierLoss(const Profile& profile,OfdmLossBand band)
+        : plan_(profile.ofdm_fft_size),tile_(profile.ofdm_fft_size),offset_(tile_.size()),band_(band) {}
 
     template<class Emit>
     std::size_t read(std::span<Sample> output,Emit&& emit) {
@@ -778,10 +884,10 @@ public:
             if(count!=tile_.size())throw Error("Incomplete OFDM tile during carrier loss");
             fft::fft(tile_,false,plan_);
             const auto bins=std::span(tile_);
-            std::ranges::fill(bins.subspan(first_,count_),Sample{});
+            std::ranges::fill(bins.subspan(band_.first,band_.count),Sample{});
             // Preserve the erasure after the simulator projects the analytic
             // waveform to real audio, including any residual mirror leakage.
-            std::ranges::fill(bins.subspan(tile_.size()-first_-count_+1,count_),Sample{});
+            std::ranges::fill(bins.subspan(tile_.size()-band_.first-band_.count+1,band_.count),Sample{});
             fft::fft(tile_,true,plan_);
             offset_=0;
         }
@@ -791,7 +897,7 @@ public:
         return count;
     }
 
-    std::size_t first_bin() const {return first_;}
+    std::size_t first_bin() const {return band_.first;}
     std::size_t workspace_bytes() const {
         return tile_.capacity()*sizeof(Sample)+plan_.working_bytes();
     }
@@ -799,7 +905,184 @@ public:
 private:
     fft::FloatPlan plan_;
     std::vector<Sample> tile_;
-    std::size_t offset_,count_,first_=0;
+    std::size_t offset_;
+    OfdmLossBand band_;
+};
+
+// Linear, time-invariant alternative to the tile-aligned erasure. Tune the
+// symmetric windowed-sinc stop so the loss threshold is halfway between the
+// outer erased carrier centers and the adjacent retained carriers.
+class CausalOfdmBandStop {
+    using Sample = std::complex<float>;
+    static constexpr std::size_t fft_size=16384;
+public:
+    static constexpr std::size_t group_delay=4096;
+    static constexpr double loss_db=40.;
+
+    CausalOfdmBandStop(const Profile& p,OfdmLossBand band)
+        : band_(band),sample_rate_(p.sample_rate),plan_(fft_size),spectrum_(fft_size),
+          tile_(fft_size),history_(2*group_delay) {
+        const auto middle=(band_.first+.5*(band_.count-1))*band_.bin_hz;
+        const auto edge=.5*band_.count*band_.bin_hz;
+        auto narrow=edge;
+        auto wide=edge+6.*sample_rate_/group_delay;
+        const auto threshold=std::pow(10.,-loss_db/20.);
+        for(unsigned i=0;i<26;++i) {
+            const auto half_width=.5*(narrow+wide);
+            design(middle-half_width,middle+half_width);
+            const auto shoulder=std::max(response(middle-edge),response(middle+edge));
+            (shoulder>threshold?narrow:wide)=half_width;
+        }
+        cutoff_low_=middle-wide;
+        cutoff_high_=middle+wide;
+        design(cutoff_low_,cutoff_high_);
+        for(std::size_t k=band_.active_first;k<band_.active_first+band_.active_count;++k) {
+            const auto erased=std::abs(response(k*band_.bin_hz))<=threshold;
+            const auto reserved=k>=band_.first&&k-band_.first<band_.count;
+            if(erased!=reserved)
+                throw Error("Causal SSB notch cannot isolate the reserved carrier centers");
+        }
+        fft::fft(spectrum_,false,plan_);
+    }
+
+    template<class Emit>
+    std::size_t read(std::span<Sample> output,Emit&& emit) {
+        if(output.empty())return 0;
+        auto block=output.first(std::min(output.size(),tile_.size()-history_.size()));
+        std::size_t count=0;
+        if(!source_finished_) {
+            count=emit(block);
+            source_finished_=count==0;
+        }
+        if(source_finished_) {
+            count=std::min(tail_left_,block.size());
+            tail_left_-=count;
+            std::ranges::fill(block.first(count),Sample{});
+        }
+        if(!count)return 0;
+        const auto overlap=history_.size();
+        std::ranges::copy(history_,tile_.begin());
+        std::ranges::copy(block.first(count),tile_.begin()+overlap);
+        std::ranges::fill(std::span(tile_).subspan(overlap+count),Sample{});
+        std::copy_n(tile_.begin()+count,overlap,history_.begin());
+        fft::fft(tile_,false,plan_);
+        for(std::size_t i=0;i<tile_.size();++i)tile_[i]*=spectrum_[i];
+        fft::fft(tile_,true,plan_);
+        std::ranges::copy(std::span(tile_).subspan(overlap,count),block.begin());
+        return count;
+    }
+
+    std::size_t first_bin() const {return band_.first;}
+    double cutoff_low() const {return cutoff_low_;}
+    double cutoff_high() const {return cutoff_high_;}
+    std::size_t workspace_bytes() const {
+        return (spectrum_.capacity()+tile_.capacity()+history_.capacity())*sizeof(Sample)+plan_.working_bytes();
+    }
+
+private:
+    void design(double low_hz,double high_hz) {
+        constexpr auto pi=std::numbers::pi;
+        const auto low=low_hz/sample_rate_,high=high_hz/sample_rate_;
+        spectrum_[group_delay]=static_cast<float>(1.-2.*(high-low));
+        for(std::size_t n=1;n<=group_delay;++n) {
+            const auto x=pi*n/group_delay;
+            const auto window=.42+.5*std::cos(x)+.08*std::cos(2.*x);
+            const auto coefficient=-window*(std::sin(2.*pi*high*n)-std::sin(2.*pi*low*n))/(pi*n);
+            spectrum_[group_delay-n]=spectrum_[group_delay+n]=static_cast<float>(coefficient);
+        }
+    }
+
+    double response(double hz) const {
+        const auto omega=2.*std::numbers::pi*hz/sample_rate_;
+        double gain=spectrum_[group_delay].real();
+        for(std::size_t n=1;n<=group_delay;++n)gain+=2.*spectrum_[group_delay+n].real()*std::cos(omega*n);
+        return gain;
+    }
+
+    OfdmLossBand band_;
+    double sample_rate_,cutoff_low_=0.,cutoff_high_=0.;
+    fft::FloatPlan plan_;
+    std::vector<Sample> spectrum_,tile_,history_;
+    std::size_t tail_left_=2*group_delay;
+    bool source_finished_=false;
+};
+
+// A stationary analog-style fixture applied to receiver PCM after modeled
+// propagation. Each section keeps its state across block and quiet boundaries.
+// It also shapes channel noise, so the configured C/N0 is measured before it.
+class SsbReceiveFilter {
+public:
+    SsbReceiveFilter(const SsbFilter& config,double sample_rate):sample_rate_(sample_rate) {
+        constexpr std::array butterworth_q{.541196100146197,1.306562964876377};
+        for(auto q:butterworth_q) {
+            if(config.highpass_hz>0.)add_shoulder(config.highpass_hz,q,true);
+            if(config.lowpass_hz>0.)add_shoulder(config.lowpass_hz,q,false);
+        }
+        if(config.notch_db>0.) {
+            const auto omega=2.*std::numbers::pi*notch_hz/sample_rate_;
+            const auto middle=-2.*std::cos(omega);
+            const auto alpha=std::sin(omega)/(2.*notch_q);
+            const auto gain=std::pow(10.,-config.notch_db/40.);
+            add(1.+alpha*gain,middle,1.-alpha*gain,1.+alpha/gain,middle,1.-alpha/gain);
+        }
+    }
+
+    void process(std::span<float> samples) {
+        for(auto& sample:samples) {
+            double value=sample;
+            for(std::size_t index=0;index<count_;++index)value=sections_[index].process(value);
+            sample=static_cast<float>(value);
+        }
+    }
+
+    double power_response(double hz) const {
+        const auto z=std::polar(1.,-2.*std::numbers::pi*hz/sample_rate_);
+        const auto z2=z*z;
+        double power=1.;
+        for(std::size_t index=0;index<count_;++index) {
+            const auto& s=sections_[index];
+            power*=std::norm((s.b0+s.b1*z+s.b2*z2)/(1.+s.a1*z+s.a2*z2));
+        }
+        return power;
+    }
+
+    double average_power_response(double lo,double hi) const {
+        constexpr std::size_t points=512;
+        double sum=0.;
+        for(std::size_t i=0;i<points;++i)
+            sum+=power_response(lo+(hi-lo)*(i+.5)/points);
+        return sum/points;
+    }
+
+    static constexpr double notch_hz=1750.,notch_q=8.;
+
+private:
+    struct Biquad {
+        double b0,b1,b2,a1,a2;
+        double first=0.,second=0.;
+        double process(double input) {
+            const auto output=b0*input+first;
+            first=b1*input-a1*output+second;
+            second=b2*input-a2*output;
+            return output;
+        }
+    };
+
+    void add_shoulder(double hz,double q,bool highpass) {
+        const auto omega=2.*std::numbers::pi*hz/sample_rate_;
+        const auto c=std::cos(omega);
+        const auto alpha=std::sin(omega)/(2.*q);
+        const auto edge=(highpass?1.+c:1.-c)*.5;
+        add(edge,(highpass?-2.:2.)*edge,edge,1.+alpha,-2.*c,1.-alpha);
+    }
+
+    void add(double b0,double b1,double b2,double a0,double a1,double a2) {
+        sections_[count_++]={b0/a0,b1/a0,b2/a0,a1/a0,a2/a0};
+    }
+
+    double sample_rate_;
+    std::array<Biquad,5> sections_{};
+    std::size_t count_=0;
 };
 
 struct Probe {
@@ -825,9 +1108,11 @@ struct Probe {
     Transmitter tx;
     std::optional<datapump::fast::probe::AcousticMatrixChannel> matrix_channel;
     std::optional<OfdmCarrierLoss> ofdm_carrier_loss;
+    std::optional<CausalOfdmBandStop> causal_ofdm_loss;
     const std::uint64_t modeled_preroll;
     std::uint64_t modeled_preroll_remaining;
     SimulationChannel channel;
+    std::optional<SsbReceiveFilter> ssb_receive_filter;
     StreamDecoder decoder;
     Receiver receiver;
     Metrics digital, captured;
@@ -864,13 +1149,17 @@ struct Probe {
                   std::ranges::copy(bits,transmitted_prefix[prefix_sent++].begin());
               return true;
           },{},waveform),
-          matrix_channel(o.expected&&(acoustic_expected_channel(o.profile.channel)||o.ssb_many_ray)?
+          matrix_channel((o.expected&&acoustic_expected_channel(o.profile.channel))||o.ssb_many_ray?
               std::optional<datapump::fast::probe::AcousticMatrixChannel>(
               std::in_place,o.profile,o.channel,o.ssb_many_ray?std::nullopt:o.expected->budget,
               o.many_ray(),o.acoustic_frequency_loss,
               transmission_samples(o.profile,estimate.intervals)):std::nullopt),
-          ofdm_carrier_loss(o.ofdm_frequency_loss()?std::optional<OfdmCarrierLoss>(std::in_place,o.profile,
-              *o.expected->budget):std::nullopt),
+          ofdm_carrier_loss(o.ofdm_frequency_loss()&&!o.ssb_loss_causal?
+              std::optional<OfdmCarrierLoss>(std::in_place,o.profile,
+                  OfdmLossBand{o.profile,*o.expected->budget,o.ssb_frequency_loss_position}):std::nullopt),
+          causal_ofdm_loss(o.ssb_loss_causal?
+              std::optional<CausalOfdmBandStop>(std::in_place,o.profile,
+                  OfdmLossBand{o.profile,*o.expected->budget,o.ssb_frequency_loss_position}):std::nullopt),
           modeled_preroll(!o.live&&o.replay_capture.empty()&&fsk::parallel::uses_bank(o.profile)?
               datapump::fast::detail::cable_capture_preroll(o.profile.sample_rate):0),
           modeled_preroll_remaining(modeled_preroll),
@@ -889,7 +1178,8 @@ struct Probe {
                   return count;
               };
               const auto impaired=[&](std::span<std::complex<float>> samples) {
-                  const auto count=ofdm_carrier_loss?ofdm_carrier_loss->read(samples,emit):emit(samples);
+                  const auto count=ofdm_carrier_loss?ofdm_carrier_loss->read(samples,emit):
+                      causal_ofdm_loss?causal_ofdm_loss->read(samples,emit):emit(samples);
                   // Add the local interfering audio after a modeled carrier erasure.
                   if(tx_gap&&tx_gap->noise_rms>0.)tx_gap->apply(samples.first(count));
                   return count;
@@ -899,6 +1189,8 @@ struct Probe {
               (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation,
               o.replay_capture.empty()?
                 std::optional{simulation_source_data_end_sample(o.profile,estimate.intervals)+modeled_preroll}:std::nullopt),
+          ssb_receive_filter(o.ssb_filter?std::optional<SsbReceiveFilter>(std::in_place,*o.ssb_filter,
+              o.profile.sample_rate):std::nullopt),
           decoder(o.profile, key, decoder_quota, SourceEncoding::xz),
           receiver(make_receiver(o,stop.get_token())),intervals_per_cycle(o.profile.capacity_mode?cycle_intervals(o.profile):0),
           // Allow public pilot lookahead and, for cable, the actual capture
@@ -988,6 +1280,7 @@ struct Probe {
 
     std::size_t produce(std::span<float> out) {
         const auto n = channel.read(out);
+        if(ssb_receive_filter)ssb_receive_filter->process(out.first(n));
         digital.add(out.first(n));
         return n;
     }
@@ -1357,8 +1650,10 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     const auto& p = o.profile;
     const auto& c = o.channel;
     const auto& cr = probe.channel.report();
-    const auto matrix_tail_samples=probe.matrix_channel?static_cast<std::uint64_t>(std::ceil(
-        probe.matrix_channel->tail_samples()/(1.+cr.sample_clock_error_ppm*1e-6))):0;
+    const auto extra_source_tail=(probe.matrix_channel?probe.matrix_channel->tail_samples():0)+
+        (probe.causal_ofdm_loss?2*CausalOfdmBandStop::group_delay:0);
+    const auto extra_propagation_tail=static_cast<std::uint64_t>(std::ceil(
+        extra_source_tail/(1.+cr.sample_clock_error_ppm*1e-6)));
     const auto transport_finished=Clock::now();
     probe.record_memory("transport_stopped");
     const bool physical = run.end_reason == "physical_completion" && !probe.bootstrap_pending();
@@ -1441,10 +1736,10 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     std::cout << ",\"observed_quiet_after_tail_seconds\":";
     optional_json(elapsed_from_model_output(cr.quiet_start_sample));
     auto modeled_data_tail=o.replay_capture.empty()?cr.data_end_sample:std::nullopt;
-    // The separate matrix adds its impulse tail before clock conversion.
+    // Source-side fixture tails are added before clock conversion.
     // The earliest physical-completion guard continues to use the first path.
     if(modeled_data_tail) {
-        *modeled_data_tail+=matrix_tail_samples;
+        *modeled_data_tail+=extra_propagation_tail;
         if(*modeled_data_tail>cr.output_samples)modeled_data_tail.reset();
     }
     std::cout << ",\"modeled_data_tail_end_sample\":";
@@ -1485,7 +1780,8 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"ldpc_frames\":" << d.ldpc_frames
         << ",\"ldpc_failed_frames\":" << d.ldpc_failed_frames << ",\"ldpc_iterations\":" << d.ldpc_iterations
         << ",\"dsp_workspace_bytes\":" << (probe.channel.workspace_bytes() + probe.tx.workspace_bytes() +
-            probe.receiver.workspace_bytes()+(probe.ofdm_carrier_loss?probe.ofdm_carrier_loss->workspace_bytes():0))
+            probe.receiver.workspace_bytes()+(probe.ofdm_carrier_loss?probe.ofdm_carrier_loss->workspace_bytes():0)+
+            (probe.causal_ofdm_loss?probe.causal_ofdm_loss->workspace_bytes():0))
         << ",\"probe_pcm_workspace_bytes\":" << (run.fifo_bytes + block_samples*sizeof(float) +
             (run.retained_capture?run.retained_capture->workspace_bytes:0))
         << ",\"decoder_memory_quota_bytes\":" << decoder_quota << ",\"peak_decoder_spool_bytes\":" << probe.peak_spool_bytes
@@ -1498,8 +1794,22 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     else std::cout << "null";
     std::cout << ",\"digital_peak\":" << probe.digital.peak << ",\"digital_rms\":" << probe.digital.rms()
         << ",\"digital_clipped_samples\":" << probe.digital.clipped
-        << ",\"digital_nonfinite_samples\":" << probe.digital.nonfinite
-        << ",\"capture_statistics_scope\":\"receiver_input\""
+        << ",\"digital_nonfinite_samples\":" << probe.digital.nonfinite;
+    if(o.ssb_filter&&probe.ssb_receive_filter) {
+        const auto& config=*o.ssb_filter;
+        const auto& filter=*probe.ssb_receive_filter;
+        const auto band=expected_snr_reference_band(Channel::ssb);
+        std::cout << ",\"ssb_receive_filter\":{\"kind\":" << json_string(config.name)
+            << ",\"placement\":\"after_propagation_and_noise\""
+            << ",\"highpass_hz\":" << config.highpass_hz << ",\"lowpass_hz\":" << config.lowpass_hz
+            << ",\"notch_center_hz\":" << (config.notch_db>0.?SsbReceiveFilter::notch_hz:0.)
+            << ",\"notch_depth_db\":" << config.notch_db
+            << ",\"reference_band_noise_gain_db\":" << 10.*std::log10(filter.average_power_response(band.lower_hz,band.upper_hz))
+            << ",\"gain_at_300_hz_db\":" << 10.*std::log10(filter.power_response(300.))
+            << ",\"gain_at_1500_hz_db\":" << 10.*std::log10(filter.power_response(1500.))
+            << ",\"gain_at_2700_hz_db\":" << 10.*std::log10(filter.power_response(2700.)) << '}';
+    }
+    std::cout << ",\"capture_statistics_scope\":\"receiver_input\""
         << ",\"capture_statistics_samples\":" << probe.captured.count
         << ",\"capture_peak\":" << probe.captured.peak << ",\"capture_rms\":" << probe.captured.rms()
         << ",\"capture_clipped_samples\":" << probe.captured.clipped
@@ -1616,8 +1926,11 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     std::cout << ",\"cn0_db_hz\":";
     optional_json(cr.cn0_db_hz);
     const bool composed_paths=probe.matrix_channel&&probe.matrix_channel->path_count()>2;
+    const auto modeled_paths=probe.matrix_channel?probe.matrix_channel->path_count():
+        cr.spread_delay_ms>0.||cr.spread_doppler_hz>0.?2:1;
     std::cout << ",\"spread_delay_ms\":" << (composed_paths?c.delay_ms*c.margin:cr.spread_delay_ms)
         << ",\"spread_doppler_hz\":" << (composed_paths?c.doppler_hz*c.margin:cr.spread_doppler_hz)
+        << ",\"path_count\":" << modeled_paths
         << ",\"spread_evolution\":" << json_string(composed_paths||cr.spread_evolution==SpreadEvolution::gaussian?"gaussian":"fixed")
         << ",\"gaussian_doppler_width_hz\":" << (composed_paths?c.doppler_hz*c.margin:cr.gaussian_doppler_width_hz)
         << ",\"propagation_frequency_allowance_hz\":"
@@ -1626,7 +1939,7 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"nominal_signal_power\":" << cr.nominal_signal_power << ",\"sample_clock_error_ppm\":" << cr.sample_clock_error_ppm
         << ",\"shift_error_hz\":" << cr.shift_error_hz << ",\"clock_bound_ppm\":" << cr.clock_bound_ppm
         << ",\"frequency_bound_hz\":" << cr.frequency_bound_hz << ",\"propagation_tail_samples\":"
-        << cr.propagation_tail_samples+matrix_tail_samples << '}'
+        << cr.propagation_tail_samples+extra_propagation_tail << '}'
         << ",\"receiver_assumptions\":";
     if(o.assumptions) {
         const auto bounds=receiver_assumption_bounds(p,*o.assumptions);
@@ -1658,12 +1971,19 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
             << ",\"total_carriers\":" << choice.budget->total_carriers;
         const auto loss_model=probe.matrix_channel&&acoustic_expected_channel(choice.channel)?
             probe.matrix_channel->loss_model():
-            probe.ofdm_carrier_loss?"centered-ofdm-bin-erasure":
+            probe.causal_ofdm_loss?"causal-ofdm-band-stop":
+            probe.ofdm_carrier_loss?(o.ssb_frequency_loss_position==.5?"centered-ofdm-bin-erasure":"offset-ofdm-bin-erasure"):
             choice.uses_noise_equivalent_loss?"noise-equivalent-loss-budget":"none";
-        if(probe.ofdm_carrier_loss)
-            std::cout << ",\"first_erased_bin\":" << probe.ofdm_carrier_loss->first_bin();
-        const auto modeled_paths=cr.spread_delay_ms>0.||cr.spread_doppler_hz>0.?2:1;
-        std::cout << ",\"path_count\":" << (probe.matrix_channel?probe.matrix_channel->path_count():modeled_paths)
+        if(probe.ofdm_carrier_loss||probe.causal_ofdm_loss)
+            std::cout << ",\"first_erased_bin\":" << (probe.ofdm_carrier_loss?probe.ofdm_carrier_loss->first_bin():
+                probe.causal_ofdm_loss->first_bin())
+                << ",\"frequency_loss_position\":" << o.ssb_frequency_loss_position;
+        if(probe.causal_ofdm_loss)
+            std::cout << ",\"causal_loss_cutoff_low_hz\":" << probe.causal_ofdm_loss->cutoff_low()
+                << ",\"causal_loss_cutoff_high_hz\":" << probe.causal_ofdm_loss->cutoff_high()
+                << ",\"causal_loss_attenuation_db\":" << CausalOfdmBandStop::loss_db
+                << ",\"causal_loss_group_delay_samples\":" << CausalOfdmBandStop::group_delay;
+        std::cout << ",\"path_count\":" << modeled_paths
             << ",\"loss_model\":" << json_string(loss_model)
             << ",\"reserved_quiet_seconds\":" <<
                 double(detail::cable_completion_grace_samples(p))/p.sample_rate

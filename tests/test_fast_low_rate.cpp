@@ -345,7 +345,8 @@ void cabled_qam_foreign_data(double expected_snr,double baud,Channel channel=Cha
     model.baseband_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
     model.seed=12467;
     const auto assumptions=channel_assumptions(model);
-    const auto tested=resolve_snr_preset(channel,default_expected_snr(channel),assumptions);
+    const auto policy=channel==Channel::ssb?OfdmPolicy::disabled:OfdmPolicy::automatic;
+    const auto tested=resolve_snr_preset(channel,default_expected_snr(channel),assumptions,policy);
     const auto selected=expected_snr==tested.expected_snr_db?tested:
         resolve_generous_snr_preset(tested,expected_snr,1,assumptions);
     const auto& p=selected.profile;
@@ -382,7 +383,6 @@ void cabled_qam_foreign_data(double expected_snr,double baud,Channel channel=Cha
         {},{},{},assumptions,{},ReceiverInputModel::unknown,second);
     const auto intervals=estimate_transmission(p,true,text_first.size()).intervals;
     const auto data_tail=simulation_source_data_end_sample(p,intervals);
-    const auto baud_ticks=static_cast<std::size_t>(p.sample_rate/p.symbol_rate);
     SimulationChannel first_channel(p,model,[&](std::span<std::complex<float>> out){
         return first_tx.read_analytic(out);
     },ChannelPurpose::receiver_simulation,data_tail);
@@ -395,7 +395,8 @@ void cabled_qam_foreign_data(double expected_snr,double baud,Channel channel=Cha
     second_channel.reserve_quiet_observation(completion_grace);
     std::array<float,4093> pcm{};
     // Stop the original during DATA so its terminal is definitely absent.
-    const auto cut=(preamble_symbols(p)+total_interval_symbols(p,1)+pulse_tail_symbols(p)/2)*baud_ticks;
+    const auto cut=(preamble_symbols(p)+total_interval_symbols(p,1)+pulse_tail_symbols(p)/2)*
+        p.sample_rate/p.symbol_rate;
     auto prefix=static_cast<std::uint64_t>(cut/(1.+first_channel.report().sample_clock_error_ppm*1.e-6));
     std::vector<float> original;
     original.reserve(prefix);
@@ -482,8 +483,9 @@ void check_cable_slowest_sensitivity() {
     cabled_qam_foreign_data(-20.,baud);
 }
 
-void ssb_marker_time_step() {
-    const auto p=resolve_snr_preset(Channel::ssb,default_expected_snr(Channel::ssb)).profile;
+void ssb_marker_time_step(bool drop_samples) {
+    const auto p=resolve_snr_preset(Channel::ssb,default_expected_snr(Channel::ssb),
+        ChannelAssumptions{},OfdmPolicy::disabled).profile;
     constexpr std::size_t intervals=12;
     using Interval=std::array<std::uint8_t,physical_interval_bits>;
     std::array<Interval,intervals> sent;
@@ -513,7 +515,10 @@ void ssb_marker_time_step() {
             require(count>0,"SSB time step must occur in DATA");
             rx.push(std::span(pcm).first(count));
         }
-        rx.push(std::span(inserted).first(samples));
+        if(interval==6&&drop_samples) {
+            require(tx.read(std::span(pcm).first(samples))==samples,
+                "SSB capture time step must drop samples during DATA");
+        } else rx.push(std::span(inserted).first(samples));
     }
     while(!tx.finished()) {
         const auto count=tx.read(pcm);
@@ -567,16 +572,18 @@ int main(int argc,char** argv) {try {
         return 0;
     }
     if(argc==2&&std::string_view(argv[1])=="--ssb-foreign-data") {
-        cabled_qam_foreign_data(default_expected_snr(Channel::ssb),1500.,Channel::ssb);
+        cabled_qam_foreign_data(default_expected_snr(Channel::ssb),1900.,Channel::ssb);
         return 0;
     }
     if(argc==2&&std::string_view(argv[1])=="--ssb-time-step") {
-        ssb_marker_time_step();
+        ssb_marker_time_step(false);
+        ssb_marker_time_step(true);
         return 0;
     }
     require(argc==1,"Unknown low-rate Fast fixture");
     minimum_baud_bounds();
-    ssb_marker_time_step();
+    ssb_marker_time_step(false);
+    ssb_marker_time_step(true);
     Profile p;
     // Both the historical 100-baud boundary and manually selected 500
     // baud must remain practical to stream with sparse pilots.

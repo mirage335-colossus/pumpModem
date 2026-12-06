@@ -629,6 +629,10 @@ The **Expected** choices are listed in this order.
 Manual
 Auto: Tested 62dB SNR 2.4kHz bw
 Auto: Baseline Generous 62dB SNR 2.4kHz bw
+Auto: Generous -00%bw 60dB SNR 2.4kHz bw
+Auto: Generous -00%bw 50dB SNR 2.4kHz bw
+Auto: Generous -00%bw 40dB SNR 2.4kHz bw
+Auto: Generous -00%bw 30dB SNR 2.4kHz bw
 Auto: Generous -00%bw 20dB SNR 2.4kHz bw
 Auto: Generous -00%bw 10dB SNR 2.4kHz bw
 Auto: Generous -05%bw 0dB SNR 2.4kHz bw
@@ -645,21 +649,27 @@ in the SSB dropdown, including **Acoustic worst 0.5Hz 35ms**. The selected
 spread still constrains the waveform. The menu disables an Expected choice
 when the selector finds no admitted geometry.
 
-With spread **None**, Tested uses 256-QAM at 1,500 symbols/s, 0.10 roll-off,
-rate-3/4 64,800-bit LDPC at depth four and two repair rows per four DATA rows.
-The 1.65 kHz occupied bandwidth leaves room for radio-filter shoulders. The
-compact 4-QAM paths trade bandwidth and symbol rate for sensitivity when a
-lower flat-path Expected choice cannot sustain the full-length code. With
-**Acoustic worst**, the 16,384-point transform at 48 kHz gives 2.93 Hz tone
-spacing. Each symbol carries independently masked 4-QAM, with four coded
-observations across time and frequency. Strong Doppler uses a narrow FSK
-detector when the coherent QAM bounds no longer fit. See the measured
-[SSB validation](validation.md#ic-7100-ssb-62-db-reference-and-interruption-recovery).
+With spread **None** and a clean oscillator declaration, Tested uses
+prefix-free 1024-QAM OFDM at rate 8/9. A 32,768-point transform at 48 kHz
+gives 1.465 Hz tone spacing across 300–2,700 Hz. Staggered pilots track
+gain, phase and delay across the receiver passband. **Force Disable**
+uses single-carrier 1024-QAM at 1,900 symbols/s with a 0.10 roll-off and
+about 155 Hz left at each passband edge. The compact 4-QAM paths trade
+bandwidth and symbol rate for sensitivity at lower Expected settings.
+
+With **Acoustic worst**, the 16,384-point transform gives 2.93 Hz tone
+spacing. Independently masked 4-QAM observations spread coded evidence
+across time and frequency. At larger delay or Doppler, Auto can use four
+simultaneous 125 Hz binary FSK pairs at 15.625 symbols/s with an interleaved
+code. One pair remains available when the link budget favors fewer tones
+or OFDM is forced off. See the measured [SSB validation](validation.md#fast-ssb-sustained-throughput-and-fixed-passband-tests).
 
 Supported protected SSB QAM choices reuse the cable's systematic
 cross-cycle code. Coding-cycle duration and the scheduled post-interruption
-marker opportunities determine the number of repair rows. This budgets
-for an interruption during established DATA. The receiver uses the timed
+marker opportunities determine the number of repair rows. The stationary
+Tested OFDM choice has 30 DATA rows and two repair rows with 64,800-bit
+LDPC frames at depth two. This budgets for a three-second interruption
+during established DATA. The receiver uses the timed
 positions of missing rows to reconstruct them after tracking returns.
 Reacquisition uses the continuing sample clock and local observations.
 Framing dimensions and physical completion remain governed by the matching

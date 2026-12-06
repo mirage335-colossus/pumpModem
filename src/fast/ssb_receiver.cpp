@@ -89,8 +89,8 @@ std::optional<detail::FskCompatibility> checked_waveform_assumptions(
     const bool selective=a.selective_slow_depth>0.||a.selective_fast_depth>0.;
     const bool spread=a.delay_ms>0.||a.doppler_hz>0.;
     if(p.modulation==ModulationFamily::qam) {
-        if(p.channel==Channel::ssb&&uses_compact_cabled_qam(p)&&(selective||spread))
-            throw Error("Fast compact SSB QAM requires spread and selective amplitude modulation Off");
+        if(p.channel==Channel::ssb&&uses_compact_cabled_qam(p)&&spread&&!detail::uses_narrow_acoustic_tracking(p))
+            throw Error("Fast slow compact SSB QAM requires spread None");
         const auto geometry=detail::qam_spread_bounds(a);
         const auto baud=p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate;
         if(baud>geometry.maximum_symbol_rate()||baud<geometry.minimum_symbol_rate()||
@@ -148,6 +148,21 @@ ReceiverAssumptionBounds parallel_receiver_assumptions(const Profile& p,const Ch
     return {geometry.requested,{clock_limit,geometry.center*clock_limit*1.e-6,band::max_delay_ms},false};
 }
 std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const RequestedReceiverGeometry& geometry) {
+    const bool exercised_ssb_pilots=(p.constellation==1024&&p.pilot_spacing_symbols==256&&
+        p.interleave_depth==4&&p.code_rate==CodeRate::eight_ninths)||
+        (p.constellation==16&&p.pilot_spacing_symbols==64&&p.interleave_depth==1&&
+            (p.code_rate==CodeRate::half||p.code_rate==CodeRate::two_thirds));
+    const bool fast_ssb=p.channel==Channel::ssb&&p.capacity_mode&&
+        p.symbol_rate==1900.&&p.carrier_hz==1500.&&p.rolloff==.10&&
+        p.marker_spacing_intervals==1&&p.ldpc_frame_bits==64800&&exercised_ssb_pilots;
+    if(fast_ssb) {
+        // The narrowband carrier servo was exercised at both signs of the
+        // 7.074 MHz chip-reference error, including a mute during DATA.
+        constexpr auto ssb_clock_limit=100./(1.-100.*.5e-6);
+        constexpr double ssb_rf_limit=7.1;
+        if(geometry.clock_ppm>ssb_clock_limit||geometry.rf_offset>ssb_rf_limit)return {};
+        return ChannelBounds{ssb_clock_limit,ssb_rf_limit+geometry.center*ssb_clock_limit*1e-6,0.};
+    }
     constexpr double clock_limit=300./(1.-300.*.5e-6);
     const bool tracked_wire=detail::supports_wide_wire_tracking(p);
     const auto maximum_delay=tracked_wire?.5:0.;

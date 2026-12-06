@@ -57,16 +57,20 @@ FskMode parse_fsk_mode(std::string_view id) {
     for(const auto& mode:wide_fsk_catalog)if(mode.id==id)return mode;
     if(id==fsk::parallel::mode_id)
         return {id,2,fsk::parallel::tone_spacing_hz,fsk::parallel::rate,fsk::parallel::group_count};
+    if(id==fsk::parallel::ssb_mode_id)
+        return {id,2,fsk::parallel::tone_spacing_hz,fsk::parallel::rate,fsk::parallel::ssb_group_count};
     throw Error("Unknown Fast FSK mode");
 }
 void apply_fsk_mode(Profile& p,std::string_view id) {
     const auto mode=parse_fsk_mode(id);
     const auto wide_binary=mode.symbol_rate==fsk::parallel::rate;
-    if(mode.groups>1&&!fsk::parallel::supports_channel(p.channel))
+    if(mode.groups==fsk::parallel::group_count&&!fsk::parallel::supports_channel(p.channel))
         throw Error("Fast 125 Hz parallel FSK requires a Speakers/mic profile");
+    if(mode.groups==fsk::parallel::ssb_group_count&&p.channel!=Channel::ssb)
+        throw Error("Fast four-pair FSK requires an SSB profile");
     if(wide_binary&&!fsk::parallel::supports_single_channel(p.channel))
         throw Error("Fast 125 Hz binary FSK requires an SSB or Speakers/mic profile");
-    if(mode.groups>1)p.carrier_hz=fsk::parallel::carrier_hz;
+    if(mode.groups==fsk::parallel::group_count)p.carrier_hz=fsk::parallel::carrier_hz;
     else if(wide_binary||fsk::parallel::uses_bank(p))
         p.carrier_hz=fsk::parallel::single_center_bin(p.channel)*fsk::parallel::bin_hz;
     p.capacity_mode=true;p.acoustic_ofdm=false;p.compact_convolutional=false;
@@ -242,8 +246,7 @@ void validate(const Profile& p) {
         if(bank) {
             if(fsk::parallel::matches(p)&&!fsk::parallel::supports_channel(p.channel))
                 throw Error("Fast 125 Hz parallel FSK requires a Speakers/mic profile");
-            const auto carrier=fsk::parallel::matches_single(p)?
-                fsk::parallel::single_center_bin(p.channel)*fsk::parallel::bin_hz:fsk::parallel::carrier_hz;
+            const auto carrier=fsk::parallel::nominal_carrier_hz(p);
             if(p.sample_rate!=fsk::parallel::audio_rate||p.carrier_hz!=carrier||
                p.marker_spacing_intervals!=1||p.pilot_spacing_symbols!=fsk::parallel::data_cells||
                (p.fsk_minimum_hardware_rate!=0&&p.fsk_minimum_hardware_rate!=fsk::parallel::audio_rate))
@@ -265,7 +268,7 @@ void validate(const Profile& p) {
     if(p.acoustic_ofdm) {
         if(!p.capacity_mode||(p.channel!=Channel::wire&&p.channel!=Channel::fm&&
            p.channel!=Channel::acoustic&&p.channel!=Channel::acoustic_short&&
-           !(p.channel==Channel::ssb&&p.ofdm_long_delay)))
+           !(p.channel==Channel::ssb&&p.ofdm_long_delay)&&!acoustic_ofdm::stationary_ssb_geometry(p)))
             throw Error("OFDM requires a supported cable, SSB, FM or acoustic capacity geometry");
         if(p.sample_rate!=48000)
             throw Error("Acoustic OFDM currently requires 48000 Hz processing audio");
@@ -360,6 +363,7 @@ Bytes profile_id(const Profile& p) {
         if(bank) {
             std::string_view identity="datapump/fast/fsk/parallel/v2";
             if(schedule.single)identity="datapump/fast/fsk/single-125/v1";
+            else if(schedule.ssb)identity="datapump/fast/fsk/ssb-four-125/v1";
             else if(p.fsk_observations>1)identity="datapump/fast/fsk/parallel/v3";
             else if(schedule.nonce_diversity)identity="datapump/fast/fsk/parallel/v4";
             out.assign(identity.begin(),identity.end());
@@ -490,14 +494,17 @@ double gross_bitrate(const Profile& p) {
 double occupied_lower_hz(const Profile& p) {
     validate(p);
     if(p.acoustic_ofdm)return acoustic_ofdm::occupied_lower(p);
-    if(fsk::parallel::matches(p))return fsk::parallel::tone_bin(0U,0U)*fsk::parallel::bin_hz;
+    if(fsk::parallel::uses_bank(p))
+        return fsk::parallel::Schedule(p).tone(0,0)*fsk::parallel::bin_hz;
     return p.carrier_hz-(p.modulation==ModulationFamily::fsk?(p.fsk_tones-1)*p.fsk_spacing_hz/2:p.symbol_rate*(1+p.rolloff)/2);
 }
 double occupied_upper_hz(const Profile& p) {
     validate(p);
     if(p.acoustic_ofdm)return acoustic_ofdm::occupied_upper(p);
-    if(fsk::parallel::matches(p))
-        return fsk::parallel::tone_bin(fsk::parallel::group_count-1,1U)*fsk::parallel::bin_hz;
+    if(fsk::parallel::uses_bank(p)) {
+        const fsk::parallel::Schedule schedule(p);
+        return schedule.tone(schedule.groups()-1,1)*fsk::parallel::bin_hz;
+    }
     return p.carrier_hz+(p.modulation==ModulationFamily::fsk?(p.fsk_tones-1)*p.fsk_spacing_hz/2:p.symbol_rate*(1+p.rolloff)/2);
 }
 double occupied_bandwidth_hz(const Profile& p) {return occupied_upper_hz(p)-occupied_lower_hz(p);}

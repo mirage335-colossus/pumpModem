@@ -806,10 +806,12 @@ void fast_mode_visibility() {
                     ids.push_back("generous:"+std::string(snr));
                     labels.push_back("Auto: Generous "+std::string(loss)+std::string(snr)+suffix);
                 };
-                if(wire) {
+                if(ssb)generous("60","-00%bw ");
+                if(wire||ssb) {
                     generous("50","-00%bw ");
                     generous("40","-00%bw ");
                 }
+                if(ssb)generous("30","-00%bw ");
                 generous("20",wire||acoustic||ssb?"-00%bw ":"");
                 generous("10",wire||ssb?"-00%bw ":acoustic?"-20%bw ":"");
                 for(const auto snr:{"0","-10","-20","-30"})

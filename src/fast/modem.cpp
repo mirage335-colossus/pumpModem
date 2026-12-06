@@ -1558,7 +1558,7 @@ struct Receiver::Impl {
         std::optional<double> best;
         for(int k=-steps;k<=steps;++k) {
             const auto center=end+k*step;
-            const auto candidate=correlation<true>(center).quality;
+            const auto candidate=correlation<true>(center,frequency).quality;
             if(candidate>quality){quality=candidate;best=center;}
         }
         return best;
@@ -1587,7 +1587,11 @@ struct Receiver::Impl {
         const bool dense_ssb=config.channel==Channel::ssb&&config.constellation>=16;
         const bool recovering=dense_ssb&&!initial&&!marker_good&&data_anchor_initialized;
         const auto radius=(reanchor?.18:recovering?ssb_recovery_symbols():marker_good?.18:.5)*clock_period;
-        auto fitted=refine(reanchor.value_or(end),initial?.8:radius);
+        // The short marker can correct phase and timing after an interruption.
+        // Keep the carrier slope from training and tracked pilots. Refitting
+        // it on the noisy marker prefix can put the next pilot out of lock.
+        const auto tracked_slope=dense_ssb&&!initial?frequency:0.;
+        auto fitted=refine(reanchor.value_or(end),initial?.8:radius,tracked_slope);
         const auto old_period=clock_period;
         const auto old_frequency=frequency;
         const bool known_training=initial&&capacity_training_fit(fitted,clock_period).quality>.85;
@@ -1596,18 +1600,19 @@ struct Receiver::Impl {
             fitted=clock_end;
             clock_period=period;
         }
-        const auto fit=correlation(fitted);
+        const auto fit=correlation(fitted,tracked_slope);
         const auto fit_count=frame_fit_symbols;
         marker_present=fit.quality>((config.channel==Channel::acoustic||config.channel==Channel::acoustic_short)?.55:.72) && fit.energy>1e-12 && (initial || fit.energy>gain*gain*.06);
         marker_good=marker_present;
         double fitted_frequency=old_frequency;
-        auto fitted_phase=std::arg(fit.gain)+fitted_frequency*(sync_symbols-1-fit.center);
+        const auto center=tracked_slope==0.?fit.center:(fit_count-1)*.5;
+        auto fitted_phase=std::arg(fit.gain)+fitted_frequency*(sync_symbols-1-center);
         if(marker_good) {
             if(known_training) {
                 const auto trained=capacity_training_fit(fitted,clock_period);
                 fitted_phase=trained.phase;
                 fitted_frequency=trained.frequency;
-            } else if(initial||recovering) {
+            } else if(initial) {
                 // Obtain a provisional carrier slope from the independent
                 // prefix before inspecting the held-out tail.
                 Complex first=0.,last=0.;
@@ -2226,9 +2231,14 @@ struct Receiver::Impl {
                     // Hold just this marker until its bounded late aperture
                     // is observable. The filtered ring already retains the
                     // following DATA at either corrected timing.
-                    const auto aperture=std::min((sync_symbols+ssb_recovery_symbols())*clock_period,.045*processing_rate);
-                    if(!frame_reanchor_ready&&correlation(end).quality<=.72&&
-                       correlation(refine(end,.18*clock_period)).quality<=.72)
+                    // A hardware PCM time step is measured in seconds, not
+                    // symbols. Keep its aperture across SSB baud choices,
+                    // within half of this interval so adjacent marker
+                    // apertures cannot overlap.
+                    const auto interval=static_cast<double>(schedule.interval_symbols(interval_index));
+                    const auto aperture=std::min(.5*interval*clock_period,.045*processing_rate);
+                    if(!frame_reanchor_ready&&correlation(end,frequency).quality<=.72&&
+                       correlation(refine(end,.18*clock_period,frequency),frequency).quality<=.72)
                         frame_reanchor_ready=end+aperture+8*sps+18;
                     if(frame_reanchor_ready) {
                         if(static_cast<double>(sample)<=*frame_reanchor_ready)break;

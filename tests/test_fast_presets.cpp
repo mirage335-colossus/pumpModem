@@ -248,16 +248,44 @@ void check_ssb_expected_geometry() {
     const auto expected=default_expected_snr(channel);
     ChannelAssumptions clean;
     const auto reference=resolve_snr_preset(channel,expected,clean);
-    const auto& qam=reference.profile;
-    require(qam.constellation==256&&qam.symbol_rate==1500.&&qam.code_rate==CodeRate::three_quarters&&
-        qam.burst_data_cycles==4&&qam.burst_parity_cycles==2&&
+    const auto qam=resolve_snr_preset(channel,expected,clean,OfdmPolicy::disabled).profile;
+    require(qam.constellation==1024&&qam.symbol_rate==1900.&&qam.code_rate==CodeRate::eight_ninths&&
+        qam.burst_data_cycles>=8&&qam.burst_parity_cycles==2&&
         occupied_lower_hz(qam)>300.&&occupied_upper_hz(qam)<2700.,
         "SSB Tested lost its filter or interruption reserve");
+    require(reference.profile.acoustic_ofdm&&reference.profile.ofdm_fft_size==32768&&
+        reference.profile.constellation==1024&&reference.profile.burst_parity_cycles==2&&
+        profile_id(apply_symbol_rate_option(reference.profile,"auto"))==profile_id(reference.profile),
+        "SSB Auto lost its protected stationary OFDM geometry");
+    auto radio=clean;
+    radio.baseband_ppm=100.;
+    radio.shift_ppm=1.;
+    radio.shift_hz=7.074e6;
+    const auto tracked_radio=resolve_snr_preset(channel,expected,radio).profile;
+    require(profile_id(tracked_radio)==profile_id(qam),
+        "SSB Auto missed the coherent fallback for a supported RF offset");
+    validate_receiver_assumptions(tracked_radio,radio);
+    const auto lower_radio=resolve_generous_snr_preset(resolve_snr_preset(channel,expected,radio),20.,0,radio);
+    require(!lower_radio.profile.acoustic_ofdm&&lower_radio.profile.constellation==16&&
+        lower_radio.profile.symbol_rate==tracked_radio.symbol_rate&&lower_radio.profile.pilot_spacing_symbols==64,
+        "SSB Generous lost the lower-order coherent path with a supported RF offset");
+    radio.shift_hz=7.2e6;
+    rejects([&]{validate_receiver_assumptions(tracked_radio,radio);});
     for(const auto db:{0.,-10.}) {
         const auto compact=resolve_generous_snr_preset(reference,db,generous_additional_loss(channel,db),clean).profile;
         require(uses_compact_cabled_qam(compact)&&profile_id(apply_symbol_rate_option(compact,"auto"))==profile_id(compact),
             "SSB symmetric compact geometry changed when reopened with symbol rate Auto");
     }
+    auto shallow=clean;
+    shallow.delay_ms=.5;
+    shallow.doppler_hz=.1;
+    const auto shallow_reference=resolve_snr_preset(channel,expected,shallow);
+    require(uses_compact_cabled_qam(resolve_generous_snr_preset(shallow_reference,0.,5,shallow).profile),
+        "SSB compact QAM lost its qualified low-SNR shallow-spread opening");
+    shallow.delay_ms=1.;
+    shallow.doppler_hz=.5;
+    const auto typical_reference=resolve_snr_preset(channel,expected,shallow);
+    rejects([&]{resolve_generous_snr_preset(typical_reference,0.,5,shallow);});
     auto acoustic=clean;
     acoustic.delay_ms=tuning::fast_acoustic_worst_spread.delay_ms;
     acoustic.doppler_hz=tuning::fast_acoustic_worst_spread.doppler_hz;
@@ -354,12 +382,13 @@ void check_generous_fsk_presets() {
         for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled}) {
             const auto selected=resolve_generous_snr_preset(tested,10.,0,assumptions,policy);
             const auto& p=selected.profile;
-            require(p.channel==Channel::ssb&&!p.acoustic_ofdm&&p.fsk_groups==1,
-                "Lower SSB Generous escaped its admitted single-carrier geometry");
+            require(p.channel==Channel::ssb&&p.fsk_groups==1&&
+                (policy==OfdmPolicy::automatic||!p.acoustic_ofdm),
+                "Lower SSB Generous ignored the configured carrier policy");
             require(selected.generous&&selected.generous->declared_snr_db==10.&&
-                selected.generous->bandwidth_loss_percent==5&&selected.generous->total_carriers==0&&
-                selected.expected_snr_db<6.,
-                "Switching SSB to FSK discarded the Generous bandwidth-loss allowance");
+                selected.generous->bandwidth_loss_percent==5&&
+                (selected.generous->total_carriers>0)==p.acoustic_ofdm&&selected.expected_snr_db<=6.,
+                "Lower SSB Generous discarded the bandwidth-loss allowance");
             validate_fast_expected_snr(p,selected.expected_snr_db,assumptions);
             validate_receiver_assumptions(p,assumptions);
             require(estimate_transmission(p,false,60).seconds>0.,
@@ -1378,8 +1407,11 @@ int main() {try {
         auto worst=moderate;worst.delay_ms=7.;worst.doppler_hz=30.;
         if(channel==Channel::ssb) {
             const auto wide=resolve_snr_preset(channel,default_expected_snr(channel),worst).profile;
-            require(wide.modulation==ModulationFamily::fsk&&wide.fsk_spacing_hz==125.&&wide.carrier_hz==1500.,
-                "SSB HF Worst lost the wide pair");
+            require(wide.modulation==ModulationFamily::fsk&&wide.fsk_spacing_hz==125.&&wide.fsk_groups==4,
+                "SSB HF Worst lost the four adjacent-pair waveform");
+            const auto single=resolve_snr_preset(channel,default_expected_snr(channel),worst,OfdmPolicy::disabled);
+            require(single.profile.fsk_groups==1&&single.profile.fsk_spacing_hz==125.,
+                "SSB HF Worst lost the selectable single wide pair");
         } else rejects([&]{resolve_snr_preset(channel,20.,worst);});
         worst.margin=2.;worst.baseband_ppm=0.;
         rejects([&]{validate_receiver_assumptions(fallback.profile,worst);});

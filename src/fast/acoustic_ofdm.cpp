@@ -41,12 +41,15 @@ unsigned scaled_marker_errors(std::size_t bins,unsigned reference) {
     const auto scaled=(static_cast<std::uint64_t>(reference)*bins+signature_tones-1)/signature_tones;
     return static_cast<unsigned>(std::max<std::uint64_t>(1,scaled));
 }
+bool staggered_stationary_comb(const Profile& p) {
+    return p.channel==Channel::wire||stationary_ssb_geometry(p);
+}
 Profile checked(Profile p) {
     validate(p);if(!p.acoustic_ofdm)throw Error("Acoustic OFDM engine requires its matching profile");return p;
 }
 bool diversified_stationary_nonce(const Profile& p) {
     return p.acoustic_ofdm&&p.modulation==ModulationFamily::qam&&!p.ofdm_long_delay&&
-        (p.channel==Channel::wire||((p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
+        (staggered_stationary_comb(p)||((p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)&&
                                     p.constellation==4));
 }
 C qam(unsigned order,unsigned label) {
@@ -106,7 +109,7 @@ struct Geometry {
                 // independent lock verification and payload.
                 if(k%2==0)track.push_back(k);
                 else (k%4==1?verify:data).push_back(k);
-            } else if(p.channel==Channel::wire) {
+            } else if(staggered_stationary_comb(p)) {
                 const auto pair=(k-first)/(2*stride);
                 const auto offset=(k-first)%(2*stride);
                 const auto held=first+(2*pair+1)*stride;
@@ -547,7 +550,7 @@ struct Receiver::Impl {
             if(marker_tones.size()<signature_tones)
                 throw Error("Fast long-delay OFDM has insufficient independent held marker tones");
         }
-        if(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short||p.channel==Channel::wire||p.ofdm_long_delay) {
+        if(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short||staggered_stationary_comb(p)||p.ofdm_long_delay) {
             terminal_candidates.reserve(g.active.size()-g.track.size());
             for(const auto bin:g.active)
                 if(!std::binary_search(g.track.begin(),g.track.end(),bin)&&
@@ -845,7 +848,7 @@ struct Receiver::Impl {
         return p.channel==Channel::acoustic&&g.n==32768&&!track_channel;
     }
     bool stationary_wire_alignment() const {
-        return p.channel==Channel::wire&&!track_channel;
+        return staggered_stationary_comb(p)&&!track_channel;
     }
     bool stationary_alignment() const {
         // Only receivers with a persistent channel fit can compare the

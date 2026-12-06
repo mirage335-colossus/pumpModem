@@ -3,6 +3,7 @@
 #include "fast/fsk_schedule.hpp"
 #include "fast/playback_buffer.hpp"
 #include "fast/session_state.hpp"
+#include "datapump/fast/preset.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -65,8 +66,11 @@ void check_playback_profiles() {
     tones.fsk_observations=fsk::parallel::diversity_observations;
     stages(tones,"Bulk diversity FSK skipped PCM staging");
 
-    for(const auto channel:{Channel::acoustic_short,Channel::wire,Channel::fm,Channel::ssb})
-        require(!needs_playback_buffer(capacity_profile(channel)),"Bulk PCM staging changed another channel's playback path");
+    stages(capacity_profile(Channel::ssb),"Single-carrier SSB skipped PCM staging");
+    stages(resolve_snr_preset(Channel::ssb,default_expected_snr(Channel::ssb)).profile,
+        "Stationary SSB OFDM skipped PCM staging");
+    for(const auto channel:{Channel::acoustic_short,Channel::wire,Channel::fm})
+        require(!needs_playback_buffer(capacity_profile(channel)),"PCM staging changed another channel's playback path");
 }
 
 void check_playback_continuity() {

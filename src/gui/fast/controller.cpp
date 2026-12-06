@@ -60,8 +60,15 @@ constexpr std::array wire_generous_choices{
     GenerousChoice{"generous:20",20}, GenerousChoice{"generous:10",10},
     GenerousChoice{"generous:0",0}, GenerousChoice{"generous:-10",-10},
     GenerousChoice{"generous:-20",-20}, GenerousChoice{"generous:-30",-30}};
+constexpr std::array ssb_generous_choices{
+    GenerousChoice{"generous:60",60}, GenerousChoice{"generous:50",50},
+    GenerousChoice{"generous:40",40}, GenerousChoice{"generous:30",30},
+    GenerousChoice{"generous:20",20}, GenerousChoice{"generous:10",10},
+    GenerousChoice{"generous:0",0}, GenerousChoice{"generous:-10",-10},
+    GenerousChoice{"generous:-20",-20}, GenerousChoice{"generous:-30",-30}};
 std::span<const GenerousChoice> generous_choices(fast::Channel channel) {
     if(channel==fast::Channel::wire)return wire_generous_choices;
+    if(channel==fast::Channel::ssb)return ssb_generous_choices;
     return generic_generous_choices;
 }
 std::string number(double value,int precision=1) {
@@ -390,9 +397,10 @@ struct Controller::Impl {
         }
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
         if(id==fast::fsk::parallel::constellation_id&&policy==fast::OfdmPolicy::automatic&&
-           fast::fsk::parallel::supports_channel(channel)) {
+           fast::fsk::parallel::supports_single_channel(channel)) {
             auto bank=candidate;
-            fast::apply_fsk_mode(bank,fast::fsk::parallel::mode_id);
+            fast::apply_fsk_mode(bank,channel==fast::Channel::ssb?fast::fsk::parallel::ssb_mode_id:
+                fast::fsk::parallel::mode_id);
             try {
                 fast::validate_receiver_assumptions(bank,assumptions);
                 if(expected)fast::validate_fast_expected_snr(bank,*expected,assumptions);
@@ -1454,7 +1462,8 @@ struct Controller::Impl {
         f(F::fast_detail).text="Next: "+std::string(fast::channel_name(p.channel));
         if(waveform_ready) {
             const auto waveform=p.modulation==fast::ModulationFamily::fsk?
-                std::to_string(p.fsk_tones)+"-FSK · "+(fast::fsk::parallel::matches(p)?"32 parallel groups · ":"")+
+                std::to_string(p.fsk_tones)+"-FSK · "+(p.fsk_groups>1?
+                    std::to_string(p.fsk_groups)+" parallel groups · ":"")+
                     number(p.fsk_spacing_hz,2)+" Hz tone spacing · "+
                     number(p.symbol_rate,4)+" symbols/s":p.acoustic_ofdm?
                 "OFDM · "+std::to_string(p.constellation)+"-QAM · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · "+

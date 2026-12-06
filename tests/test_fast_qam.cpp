@@ -103,14 +103,15 @@ void sampled(unsigned order,unsigned sample_rate,double rolloff=.2,double ppm=0,
     require(interval_symbols(p,0)-interval_symbols(p,1)==sync_symbols,"sparse marker geometry");
     require(total_interval_symbols(p,37)==37*interval_symbols(p,1)+((36/marker_period)+1)*sync_symbols,"aggregate geometry");
     if(echo) {
-        // Even the former one-sample echo is a nonzero diffuse declaration.
-        // Its QAM trial must be rejected before constructing a transmitter.
+        // The cable profile rejects every nonzero spread before TX,
+        // including a delay of one sample.
         ChannelAssumptions assumptions;
         assumptions.delay_ms=1000./sample_rate;
         bool rejected=false;
         try { validate_waveform_assumptions(p,assumptions); }
         catch(const datapump::Error& error) {
-            rejected=std::string_view(error.what()).find("diffuse channel")!=std::string_view::npos;
+            rejected=std::string_view(error.what()).find("Audio cable requires Doppler / delay spread None")!=
+                std::string_view::npos;
         }
         require(rejected,"High-rate QAM admitted a diffuse one-sample echo trial");
         return;
