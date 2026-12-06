@@ -26,6 +26,7 @@ Usage: pump COMMAND [OPTIONS]
   keys         List named key entries (--keyfile PATH)
   devices      Enumerate local audio devices
   qr           Encode plaintext as QR (--text TEXT or --input PATH)
+  fast-keygen  Create a Fast private keyfile and matching .pub (--output PATH)
   fast-info    Show Fast modem profiles
   fast-tx      Transmit using Fast modem (--help for options)
   fast-rx      Receive a Fast WAV

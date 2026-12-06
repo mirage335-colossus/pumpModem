@@ -33,6 +33,7 @@
 #include <io.h>
 #else
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #ifdef __EMSCRIPTEN__
 #include <wasi/api.h>
@@ -86,6 +87,9 @@ constexpr std::array<std::string_view, 5> purpose_labels{
     "datapump/v1/fhss", "datapump/v1/mac"};
 constexpr std::size_t prefix_size = 48;
 constexpr std::size_t chunk_size = 65536;
+constexpr std::uint8_t keyring_external_pad=1;
+constexpr std::uint8_t keyring_used_audio=2;
+constexpr std::uint8_t keyring_has_extension=4;
 constexpr testing::KeyfilePolicy normal_policy{keyfile_header_bytes, minimum_keyfile_pad_bytes};
 
 template <std::size_t N> struct Secret {
@@ -330,6 +334,51 @@ void flush_file(File& output) {
     require(std::fclose(output.release()) == 0, "keyfile close failed");
 }
 
+// Paired keyfile generation rolls back an incomplete private output. Record
+// the file identity before any callbacks can move or replace the name.
+class KeyringRollback {
+public:
+    explicit KeyringRollback(const std::filesystem::path& path) noexcept : path_(path) {}
+    void arm(std::FILE* output) noexcept {
+#ifdef _WIN32
+        const auto handle=reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(output)));
+        armed_=GetFileInformationByHandle(handle,&created_)!=0;
+#else
+        armed_=::fstat(::fileno(output),&created_)==0;
+#endif
+    }
+    void commit() noexcept { armed_=false; }
+    ~KeyringRollback() {
+        if(!armed_)return;
+#ifdef _WIN32
+        const auto handle=CreateFileW(path_.c_str(),DELETE|FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(handle==INVALID_HANDLE_VALUE)return;
+        BY_HANDLE_FILE_INFORMATION current{};
+        if(GetFileInformationByHandle(handle,&current) &&
+           current.dwVolumeSerialNumber==created_.dwVolumeSerialNumber &&
+           current.nFileIndexHigh==created_.nFileIndexHigh && current.nFileIndexLow==created_.nFileIndexLow) {
+            FILE_DISPOSITION_INFO disposition{TRUE};
+            SetFileInformationByHandle(handle,FileDispositionInfo,&disposition,sizeof(disposition));
+        }
+        CloseHandle(handle);
+#else
+        struct stat current{};
+        if(::lstat(path_.c_str(),&current)==0 && current.st_dev==created_.st_dev && current.st_ino==created_.st_ino)
+            (void)::unlink(path_.c_str());
+#endif
+    }
+private:
+    const std::filesystem::path& path_;
+#ifdef _WIN32
+    BY_HANDLE_FILE_INFORMATION created_{};
+#else
+    struct stat created_{};
+#endif
+    bool armed_=false;
+};
+
 struct SecretBytes {
     Bytes bytes;
     explicit SecretBytes(std::size_t count):bytes(count){}
@@ -457,10 +506,11 @@ EntropyLanes timed_keyfile_entropy(const KeyfileGenerationOptions& options) {
 }
 KeyfileGenerationResult create_keyring_impl(const std::filesystem::path& path,const std::vector<std::string>& names,
                         const testing::KeyfilePolicy& policy,const std::optional<std::filesystem::path>& pad,
-                        const KeyfileGenerationOptions& generation) {
+                        const KeyfileGenerationOptions& generation,View authenticated_extension={}) {
     validate_policy(policy);
     require(!names.empty() && names.size()<=128,"keyring must contain 1..128 named key sets");
-    std::set<std::string> unique;std::size_t length=0;
+    require(authenticated_extension.size()<=keyring_extension_max_bytes,"keyring extension exceeds its storage limit");
+    std::set<std::string> unique;std::size_t length=authenticated_extension.size();
     for(const auto& name:names) {
         require(valid_key_name(name),"key names must be 1..64 bytes of printable UTF-8");
         require(unique.insert(name).second,"duplicate key name");
@@ -469,7 +519,9 @@ KeyfileGenerationResult create_keyring_impl(const std::filesystem::path& path,co
     const auto pad_length=pad_size(pad,policy);
     require(static_cast<bool>(generation.audio) || generation.allow_audio_fallback,"Keyfile generation requires fresh audio input");
     cancelled(generation.stop);
+    KeyringRollback rollback(path);
     auto output=exclusive_output(path);
+    if(!authenticated_extension.empty())rollback.arm(output.get());
     auto entropy=timed_keyfile_entropy(generation);
     SecretBytes plaintext(length);std::size_t offset=0,index=0;
     for(const auto& name:names) {
@@ -483,10 +535,14 @@ KeyfileGenerationResult create_keyring_impl(const std::filesystem::path& path,co
         const auto key=Crypto::from_independent_roots(serpent.bytes,aes.bytes);
         KeyringAccess::encode(key,std::span(plaintext.bytes).subspan(offset,KeyringAccess::bytes));offset+=KeyringAccess::bytes;
     }
+    std::copy(authenticated_extension.begin(),authenticated_extension.end(),
+        plaintext.bytes.begin()+static_cast<std::ptrdiff_t>(offset));
     std::array<std::uint8_t,prefix_size> prefix{};
     std::copy(cascade_ring_magic.begin(),cascade_ring_magic.end(),prefix.begin());
     put_u64(std::span(prefix).subspan(8,8),policy.header_bytes);
-    put_u64(std::span(prefix).subspan(16,8),pad_length);prefix[24]=static_cast<std::uint8_t>((pad?1:0)|(entropy.result.audio_used?2:0));
+    put_u64(std::span(prefix).subspan(16,8),pad_length);
+    prefix[24]=static_cast<std::uint8_t>((pad?keyring_external_pad:0)|
+        (entropy.result.audio_used?keyring_used_audio:0)|(!authenticated_extension.empty()?keyring_has_extension:0));
     put32(std::span(prefix).subspan(28,4),static_cast<std::uint32_t>(names.size()));
     system_random_fill(std::span(prefix).subspan(32,12));
     put32(std::span(prefix).subspan(44,4),static_cast<std::uint32_t>(length));
@@ -511,21 +567,28 @@ KeyfileGenerationResult create_keyring_impl(const std::filesystem::path& path,co
     const auto auth_input=keyfile_auth_input(prefix,encrypted);
     const auto tag=hmac_sha256(std::span(auth_key.bytes).first(32),auth_input);
     cancelled(generation.stop);write_exact(output.get(),encrypted);write_exact(output.get(),tag);flush_file(output);
+    rollback.commit();
     return entropy.result;
 }
 std::vector<KeyEntry> load_keyring_impl(const std::filesystem::path& path,const testing::KeyfilePolicy& policy,
-                                      const std::optional<std::filesystem::path>& pad) {
+                                      const std::optional<std::filesystem::path>& pad,
+                                      const KeyringExtensionReader& extension_reader={}) {
     validate_policy(policy);const auto length=regular_file_size(path);require(length>=prefix_size,"invalid keyfile length");
     std::ifstream input(path,std::ios::binary);require(static_cast<bool>(input),"cannot open keyfile");
     std::array<std::uint8_t,prefix_size> prefix{};read_exact(input,prefix);
     require(std::equal(cascade_ring_magic.begin(),cascade_ring_magic.end(),prefix.begin()),"unsupported keyfile format; generate a version 4 keyfile");
     constexpr auto entry_bytes=KeyringAccess::bytes;
     require(get_u64(std::span(prefix).subspan(8,8))==policy.header_bytes,"invalid keyfile header size");
-    require(prefix[24]<=3 && prefix[25]==0 && prefix[26]==0 && prefix[27]==0,"unsupported keyring flags");
+    constexpr auto allowed_flags=keyring_external_pad|keyring_used_audio|keyring_has_extension;
+    require((prefix[24]&~allowed_flags)==0 && prefix[25]==0 && prefix[26]==0 && prefix[27]==0,"unsupported keyring flags");
+    const bool has_extension=(prefix[24]&keyring_has_extension)!=0;
     const auto count=get32(std::span(prefix).subspan(28,4)),payload_length=get32(std::span(prefix).subspan(44,4));
-    require(count>=1 && count<=128 && payload_length>=count*(2+1+entry_bytes) && payload_length<=count*(2+64+entry_bytes),"invalid keyring dimensions");
+    const auto extension_bound=has_extension?keyring_extension_max_bytes:0;
+    require(count>=1 && count<=128 && payload_length>=count*(2+1+entry_bytes)+has_extension &&
+        payload_length<=count*(2+64+entry_bytes)+extension_bound,"invalid keyring dimensions");
     require(length==prefix_size+policy.header_bytes+payload_length+48,"invalid keyring length");
-    require(((prefix[24]&1U)!=0)==pad.has_value(),(prefix[24]&1U)?"this keyfile requires an optional external pad (CLI --pad)":"this keyfile does not use a pad");
+    const bool has_pad=(prefix[24]&keyring_external_pad)!=0;
+    require(has_pad==pad.has_value(),has_pad?"this keyfile requires an optional external pad (CLI --pad)":"this keyfile does not use a pad");
     const auto pad_length=pad_size(pad,policy);require(get_u64(std::span(prefix).subspan(16,8))==pad_length,"pad length does not match keyfile");
     Hash512 serpent_hash,aes_hash;serpent_hash.update(view(serpent_ring_hash_domain));aes_hash.update(view(aes_ring_hash_domain));
     serpent_hash.update(prefix);aes_hash.update(prefix);Secret<chunk_size> buffer;
@@ -554,7 +617,10 @@ std::vector<KeyEntry> load_keyring_impl(const std::filesystem::path& path,const 
         require(valid_key_name(name) && names.insert(name).second,"invalid or duplicate key identity");
         entries.push_back({name,KeyringAccess::decode(std::span(plaintext.bytes).subspan(offset,entry_bytes))});offset+=entry_bytes;
     }
-    require(offset==plaintext.bytes.size(),"trailing keyring data");return entries;
+    const auto extension=std::span<const std::uint8_t>(plaintext.bytes).subspan(offset);
+    require(has_extension==!extension.empty() && extension.size()<=extension_bound,"invalid keyring extension extent");
+    if(has_extension&&extension_reader)extension_reader(extension);
+    return entries;
 }
 
 } // namespace
@@ -855,11 +921,13 @@ Crypto load_keyfile(const std::filesystem::path& path,const std::optional<std::f
     return load_keyring_impl(path,normal_policy,pad).front().key;
 }
 KeyfileGenerationResult create_keyring(const std::filesystem::path& path,const std::vector<std::string>& names,
-                    const std::optional<std::filesystem::path>& pad,const KeyfileGenerationOptions& generation) {
-    return create_keyring_impl(path,names,normal_policy,pad,generation);
+                    const std::optional<std::filesystem::path>& pad,const KeyfileGenerationOptions& generation,
+                    View authenticated_extension) {
+    return create_keyring_impl(path,names,normal_policy,pad,generation,authenticated_extension);
 }
-std::vector<KeyEntry> load_keyring(const std::filesystem::path& path,const std::optional<std::filesystem::path>& pad) {
-    return load_keyring_impl(path,normal_policy,pad);
+std::vector<KeyEntry> load_keyring(const std::filesystem::path& path,const std::optional<std::filesystem::path>& pad,
+                    const KeyringExtensionReader& extension_reader) {
+    return load_keyring_impl(path,normal_policy,pad,extension_reader);
 }
 namespace testing {
 KeyfileGenerationResult create_keyfile(const std::filesystem::path& path,const KeyfilePolicy& policy,
@@ -872,12 +940,12 @@ Crypto load_keyfile(const std::filesystem::path& path,const KeyfilePolicy& polic
 }
 KeyfileGenerationResult create_keyring(const std::filesystem::path& path,const std::vector<std::string>& names,
                     const KeyfilePolicy& policy,const std::optional<std::filesystem::path>& pad,
-                    const KeyfileGenerationOptions& generation) {
-    return create_keyring_impl(path,names,policy,pad,generation);
+                    const KeyfileGenerationOptions& generation,View authenticated_extension) {
+    return create_keyring_impl(path,names,policy,pad,generation,authenticated_extension);
 }
 std::vector<KeyEntry> load_keyring(const std::filesystem::path& path,const KeyfilePolicy& policy,
-                    const std::optional<std::filesystem::path>& pad) {
-    return load_keyring_impl(path,policy,pad);
+                    const std::optional<std::filesystem::path>& pad,const KeyringExtensionReader& extension_reader) {
+    return load_keyring_impl(path,policy,pad,extension_reader);
 }
 } // namespace testing
 } // namespace datapump

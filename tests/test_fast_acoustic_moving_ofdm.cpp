@@ -392,7 +392,9 @@ void transfer(const Options& option, Reception test, Security security = Securit
             byte = static_cast<std::uint8_t>(fixture_random());
         source = prepare(longer);
     }
-    const auto estimate = estimate_transmission(profile, key.has_value(), source.encoded.size(), signer.has_value());
+    const auto description = source.source_description();
+    const auto estimate = estimate_transmission(profile, key.has_value(), source.encoded.size(), signer.has_value(),
+                                               false, description);
     const auto waveform_samples = transmission_samples(profile, estimate.intervals);
     require(estimate.intervals > 0 && waveform_samples + end_silence_samples(profile) == estimate.samples,
         "moving OFDM estimate disagrees with its complete wire geometry");
@@ -404,7 +406,7 @@ void transfer(const Options& option, Reception test, Security security = Securit
     const auto receive_samples = cut_terminal ? waveform_samples - terminal_samples + keep_terminal : waveform_samples;
     if (interruption_start) require(receive_samples > interruption_start + rate / 2,
         "continuation fixture has no later fully addressed DATA region");
-    auto encoder = signer ? StreamEncoder(profile, key, byte_source(std::move(source.encoded)), SourceEncoding::xz, signer) :
+    auto encoder = signer ? StreamEncoder(profile, key, std::move(source.encoded), description, SourceEncoding::xz, signer) :
         testing::deterministic_encoder(profile, key, byte_source(std::move(source.encoded)), option.seed, SourceEncoding::xz);
     Transmitter transmitter(profile, [&](std::span<std::uint8_t> out) { return encoder.next_interval(out); },
         {}, sending);

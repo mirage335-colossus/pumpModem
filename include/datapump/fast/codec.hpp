@@ -40,11 +40,15 @@ std::size_t capacity_source_bytes_per_cycle(const Profile&,bool encrypted);
 // GF(65536) parity symbols (two bytes each), rounded up to even at >=0.3%.
 std::size_t capacity_parity_symbols(const Profile&);
 struct TransmitEstimate { std::uint64_t intervals=0,samples=0; double seconds=0,source_bps=0; };
+struct SourceDescription { std::uint64_t bytes; bool attachment=false; };
 // Geometry of bytes supplied directly to StreamEncoder. Includes the private
 // whole-source MAC or the AMATEUR signature when selected. Production passes
 // encoded XZ bytes here. Use estimate_xz_transmission for original sources.
 TransmitEstimate estimate_transmission(const Profile&,bool encrypted,std::uint64_t encoded_bytes,
-                                       bool amateur_signed=false,bool mark_tape=false);
+                                       bool amateur_signed=false,bool mark_tape=false,
+                                       std::optional<SourceDescription> source={});
+TransmitEstimate estimate_transmission_upper_bound(const Profile&,bool encrypted,std::uint64_t encoded_bound,
+                                    bool amateur_signed,bool mark_tape,SourceDescription);
 
 std::size_t ciphertext_bytes(const Profile&);
 // In capacity mode there is one group per coding cycle; the returned area
@@ -113,6 +117,8 @@ public:
     StreamEncoder(Profile, const std::optional<Crypto>&, SourceReader,
                   SourceEncoding = SourceEncoding::raw,
                   const std::optional<AmateurKey>& = {});
+    StreamEncoder(Profile, const std::optional<Crypto>&, Bytes, SourceDescription,
+                 SourceEncoding, const std::optional<AmateurKey>&, bool mark_tape=false);
     ~StreamEncoder();
     StreamEncoder(StreamEncoder&&) noexcept;
     StreamEncoder& operator=(StreamEncoder&&) noexcept;

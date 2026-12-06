@@ -2,6 +2,7 @@
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/compression.hpp"
 #include "datapump/fast/ldpc.hpp"
+#include "datapump/fast/modem.hpp"
 #include "datapump/fast/outer_rs.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/stream_codec.hpp"
@@ -895,6 +896,53 @@ Profile short_fill_profile(bool long_delay) {
           "known-fill fixture uses a supported interleaved Short profile");
     return profile;
 }
+void signature_airtime() {
+    constexpr std::size_t footer=12,mandatory=footer+200,through_sqisign_v=620;
+    constexpr std::size_t through_falcon=2084,through_ml_dsa=4504,through_rsa=5016;
+    const auto profile=short_fill_profile(false);
+    const auto width=capacity_source_bytes_per_cycle(profile,false);
+    const auto plain_samples=[](const Profile& selected,std::size_t size) {
+        return estimate_transmission(selected,false,size).samples;
+    };
+    const auto fits=[&](const Profile& selected,std::size_t encoded,std::size_t trailer) {
+        const auto original=plain_samples(selected,encoded);
+        const auto active=original-end_silence_samples(selected);
+        return plain_samples(selected,encoded+trailer)<=original+active/10;
+    };
+    const auto check_trailer=[&](const Profile& selected,std::size_t encoded,std::size_t trailer,const char* message) {
+        const auto signed_estimate=estimate_transmission(selected,false,encoded,true,false,SourceDescription{encoded});
+        const auto reference=estimate_transmission(selected,false,encoded+trailer);
+        check(signed_estimate.samples==reference.samples&&signed_estimate.intervals==reference.intervals,message);
+    };
+
+    const auto mandatory_only=width-1;
+    check(!fits(profile,mandatory_only,mandatory),"mandatory SQIsign-I fixture exceeds the optional budget");
+    check_trailer(profile,mandatory_only,mandatory,"mandatory SQIsign-I stays even when its airtime exceeds 10 percent");
+
+    const auto no_falcon=84*width;
+    constexpr std::size_t falcon_without_sqisign_v=1676,rsa_without_later_pq=1132;
+    const auto baseline=plain_samples(profile,no_falcon);
+    check(fits(profile,no_falcon,falcon_without_sqisign_v)&&!fits(profile,no_falcon,through_falcon)&&
+          plain_samples(profile,no_falcon+through_falcon)<=baseline+baseline/10&&
+          fits(profile,no_falcon,rsa_without_later_pq)&&
+          plain_samples(profile,no_falcon+rsa_without_later_pq)>plain_samples(profile,no_falcon+through_sqisign_v),
+          "the active-waveform boundary distinguishes independent budgets, counted drain and premature RSA");
+    check_trailer(profile,no_falcon,through_sqisign_v,"optional signatures use the cumulative budget and RSA requires all PQ signatures");
+
+    const auto no_rsa=204*width;
+    check(fits(profile,no_rsa,through_ml_dsa)&&!fits(profile,no_rsa,through_rsa),
+          "all PQ signatures fit at this boundary while RSA exceeds the cumulative budget");
+    check_trailer(profile,no_rsa,through_ml_dsa,"all eligible PQ signatures fit while RSA crosses the threshold");
+
+    auto wire=capacity_profile(Channel::wire);
+    wire.interleave_depth=1;
+    wire.burst_data_cycles=3;
+    wire.burst_parity_cycles=2;
+    const auto rsa=capacity_source_bytes_per_cycle(wire,false)-4800;
+    check(fits(wire,rsa,through_rsa)&&plain_samples(wire,rsa+through_rsa)>plain_samples(wire,rsa+through_ml_dsa),
+          "fast wire fixture distinguishes RSA by airtime and all five signatures fit the 10 percent limit");
+    check_trailer(wire,rsa,through_rsa,"RSA is included when all PQ signatures and the full suite fit");
+}
 void short_bootstrap_fill_recovery(bool long_delay) {
     const auto profile=short_fill_profile(long_delay);
     const Bytes source{'f','o','x'};
@@ -965,12 +1013,20 @@ void short_public_final_padding_recovery(Profile profile) {
     const std::size_t body_offset=combined?32:0;
     const auto info_bits=ldpc::data_bits(profile.code_rate,profile.ldpc_frame_bits);
     const auto label_width=modulation_bits_per_symbol(profile);
-    const auto exercise=[&](const Bytes& source,const std::optional<AmateurKey>& credential,std::size_t source_areas) {
-        const auto encoded=prepare_xz_source(byte_source(source)).encoded;
-        const auto packed_bytes=encoded.size()+(credential?AmateurKey::signature_bytes:0);
+    const auto exercise=[&](const Bytes& source,const std::optional<AmateurKey>& credential,
+                            std::size_t signature_trailer_bytes,std::size_t source_areas) {
+        auto prepared=prepare_xz_source(byte_source(source));
+        const auto encoded_size=prepared.encoded.size();
+        const auto description=prepared.source_description();
+        const auto packed_bytes=encoded_size+signature_trailer_bytes;
         const auto delimiter=packed_bytes%(width-1)+1;
-        auto encoder=credential?StreamEncoder(profile,std::nullopt,byte_source(encoded),SourceEncoding::xz,credential):
-            fast::testing::deterministic_encoder(profile,std::nullopt,byte_source(encoded),1781,SourceEncoding::xz);
+        check(estimate_transmission(profile,false,encoded_size,credential.has_value(),false,description).samples==
+              estimate_transmission(profile,false,packed_bytes).samples,
+              "final-padding fixture uses the expected authentication trailer cadence");
+        auto encoder=credential?StreamEncoder(profile,std::nullopt,std::move(prepared.encoded),description,
+                                               SourceEncoding::xz,credential):
+            fast::testing::deterministic_encoder(profile,std::nullopt,byte_source(std::move(prepared.encoded)),1781,
+                                                  SourceEncoding::xz);
         Bytes wire;
         std::array<std::uint8_t,physical_interval_bits> interval{};
         while(encoder.next_interval(interval))wire.insert(wire.end(),interval.begin(),interval.end());
@@ -1031,7 +1087,7 @@ void short_public_final_padding_recovery(Profile profile) {
             StreamDecoder wrong(profile,std::nullopt,quota,SourceEncoding::xz,AmateurKey::generate());
             feed_damage(wrong);wrong.finish(true);
             check(!wrong.result()&&wrong.snapshot().status=="Fast AMATEUR signature verification failed",
-                  "a recovered checksummed area still requires the selected Ed25519 identity");
+                  "a recovered checksummed area still requires the selected authentication credential");
         }else if(!credential) {
             StreamDecoder interior(profile,std::nullopt,quota,SourceEncoding::xz);
             feed_damage(interior);feed(interior,std::span(wire).first(physical_interval_bits));interior.finish(true);
@@ -1074,13 +1130,16 @@ void short_public_final_padding_recovery(Profile profile) {
 
     const std::optional<AmateurKey> signer=AmateurKey::generate();
     const Bytes short_text{'f','o','x'};
-    exercise(short_text,{},combined?2:1);
-    exercise(short_text,signer,combined?3:1);
+    // Compact Short needs a slightly longer compressed body for the MAC to
+    // cross into a third source area and leave enough known fill to corrupt.
+    const Bytes compact_signed_text{'f','o','x','e','s'};
+    exercise(short_text,{},0,combined?2:1);
+    exercise(combined?compact_signed_text:short_text,signer,44,combined?3:1);
     if(!combined) {
         Bytes multi_area(180);
         std::mt19937 random(179);
         std::ranges::generate(multi_area,[&] {return static_cast<std::uint8_t>(random());});
-        exercise(multi_area,signer,2);
+        exercise(multi_area,signer,212,3);
     }
 }
 void compact_short_final_padding_recovery() {
@@ -1272,6 +1331,7 @@ int main(int argc,char** argv) {
         if(argc>1 && std::string_view(argv[1])=="--compact-final-padding") {
             compact_short_final_padding_recovery();return 0;
         }
+        if(argc>1 && std::string_view(argv[1])=="--signature-airtime") {signature_airtime();return 0;}
         if(argc>1 && std::string_view(argv[1])=="--parallel") {capacity_parallel_decode();return 0;}
         if(argc>1 && std::string_view(argv[1])=="--continuation") {
             continue_after_damaged_cycle();std::cout<<"fast damaged-cycle continuation tests passed\n";return 0;
@@ -1286,6 +1346,7 @@ int main(int argc,char** argv) {
             short_public_final_padding_recovery(short_fill_profile(long_delay));
         }
         compact_short_final_padding_recovery();
+        signature_airtime();
         continue_after_damaged_cycle();capacity_acoustic_contracts();capacity_ofdm_context();capacity_parallel_decode();
         streamed(1024);streamed(1024,false);
         private_source_authentication(SourceEncoding::raw);private_source_authentication(SourceEncoding::xz);

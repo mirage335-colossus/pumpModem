@@ -39,7 +39,8 @@ struct Runtime::Impl {
     struct Output {Type type;std::vector<std::byte> bytes;std::size_t offset=0;};
     struct Upload {gui::web::Event event;std::filesystem::path path;std::ofstream file;std::uint64_t size=0,written=0;};
     struct Save {std::uint64_t target;std::filesystem::path path;std::string name;};
-    struct Download {Save save;std::ifstream file;std::uint64_t size=0,sent=0;};
+    struct DownloadFile {std::string name;std::ifstream file;std::uint64_t size=0,sent=0;};
+    struct Download {std::uint64_t target;DownloadFile file;std::optional<DownloadFile> companion;bool started=false;};
     gui::Application application;
     gui::web::Bridge bridge;
     std::filesystem::path workspace;
@@ -102,29 +103,57 @@ struct Runtime::Impl {
         const auto result=bridge.accept(event);if(!result.accepted)throw Error(result.error);force_snapshot=true;
         if(event.kind==gui::web::EventKind::service && event.cancelled && upload && upload->event.target==event.target)upload.reset();
     }
+    static DownloadFile open_download(const std::filesystem::path& path,std::string name) {
+        if(!std::filesystem::is_regular_file(std::filesystem::symlink_status(path)))
+            throw Error("completed output is not a regular file");
+        const auto size=std::filesystem::file_size(path);
+        if(size>max_file_bytes)throw Error("output file exceeds worker quota");
+        DownloadFile file{std::move(name),std::ifstream(path,std::ios::binary),size};
+        if(!file.file)throw Error("cannot open completed output file");
+        return file;
+    }
     void completed_files() {
         for(auto& completion:application.take_service_completions()) {
             const auto found=saves.find(completion.id);if(found==saves.end())continue;
             Save save=std::move(found->second);saves.erase(found);
             if(!completion.error.empty()){file_end(save.target,completion.error);continue;}
-            const auto target=save.target;
+            std::optional<std::filesystem::path> companion;
             try {
-                const auto size=std::filesystem::file_size(save.path);
+                // Only the controller can mark a successfully generated pair. Its
+                // companion is fixed under the same authorized staged output.
+                if(completion.output==gui::ui::ServiceOutput::fast_key_pair) {
+                    companion=save.path;
+                    *companion+=".pub";
+                }
+                Download download{save.target,open_download(save.path,save.name),{}};
+                if(companion)download.companion=open_download(*companion,save.name+".pub");
+                const auto size=download.file.size+(download.companion?download.companion->size:0);
                 if(size>max_file_bytes || size>max_workspace_bytes-workspace_bytes)throw Error("output file exceeds worker quota");
-                workspace_bytes+=size;Download download{std::move(save),{},size,0};download.file.open(download.save.path,std::ios::binary);
-                if(!download.file)throw Error("cannot open completed output file");
-                Writer out;out.u64(download.save.target);out.text(download.save.name);out.u64(size);send(Type::file_begin,std::move(out));downloads.push_back(std::move(download));
-            }catch(const std::exception& error){file_end(target,error.what());}
+                downloads.push_back(std::move(download));workspace_bytes+=size;
+            }catch(const std::exception& error){
+                if(companion) {
+                    std::error_code ignored;
+                    std::filesystem::remove(save.path,ignored);
+                    std::filesystem::remove(*companion,ignored);
+                }
+                file_end(save.target,error.what());
+            }
         }
         // A bounded chunk per tick leaves capture, playback and UI polling
         // available during downloads. Completion is after bytes, not file size.
         if(!downloads.empty() && queued_bytes<256*1024) {
-            auto& item=downloads.front();const auto n=std::min<std::uint64_t>(65536,item.size-item.sent);
-            if(n) {
-                Writer out;out.u64(item.save.target);out.u64(item.sent);out.u32(static_cast<std::uint32_t>(n));const auto at=out.bytes.size();out.bytes.resize(at+static_cast<std::size_t>(n));
-                item.file.read(reinterpret_cast<char*>(out.bytes.data()+at),static_cast<std::streamsize>(n));if(item.file.gcount()!=static_cast<std::streamsize>(n)){file_end(item.save.target,"completed output file changed during export");downloads.pop_front();return;}
-                item.sent+=n;send(Type::file_chunk,std::move(out));
-            } else {Writer out;out.u64(item.save.target);out.text("");send(Type::file_end,std::move(out));downloads.pop_front();}
+            auto& item=downloads.front();auto& file=item.file;
+            const auto n=std::min<std::uint64_t>(65536,file.size-file.sent);
+            if(!item.started) {
+                Writer out;out.u64(item.target);out.text(file.name);out.u64(file.size);
+                send(Type::file_begin,std::move(out));item.started=true;
+            } else if(n) {
+                Writer out;out.u64(item.target);out.u64(file.sent);out.u32(static_cast<std::uint32_t>(n));const auto at=out.bytes.size();out.bytes.resize(at+static_cast<std::size_t>(n));
+                file.file.read(reinterpret_cast<char*>(out.bytes.data()+at),static_cast<std::streamsize>(n));if(file.file.gcount()!=static_cast<std::streamsize>(n)){file_end(item.target,"completed output file changed during export");downloads.pop_front();return;}
+                file.sent+=n;send(Type::file_chunk,std::move(out));
+            } else if(item.companion) {
+                file=std::move(*item.companion);item.companion.reset();item.started=false;
+            } else {file_end(item.target,"");downloads.pop_front();}
         }
     }
 };
@@ -144,7 +173,7 @@ void Runtime::accept(const Frame& frame,bool file_authority) {
         case Type::audio_error:{const auto generation=in.u64();const auto error=in.text(512);in.end();audio_endpoint().interrupted(generation,error);break;}
         case Type::audio_playback_error:{const auto generation=in.u64(),stream=in.u64();const auto error=in.text(512);in.end();audio_endpoint().playback_failed(generation,stream,error);break;}
         case Type::audio_cancelled:{const auto generation=in.u64(),stream=in.u64();in.end();audio_endpoint().playback_cancelled(generation,stream);break;}
-        case Type::reconnect:in.end();p.upload.reset();for(const auto& [id,save]:p.saves){(void)id;p.file_end(save.target,"File export cancelled by reconnection");}p.saves.clear();for(const auto& download:p.downloads)p.file_end(download.save.target,"File export cancelled by reconnection");p.downloads.clear();p.bridge.reconnect();p.force_snapshot=true;break;
+        case Type::reconnect:in.end();p.upload.reset();for(const auto& [id,save]:p.saves){(void)id;p.file_end(save.target,"File export cancelled by reconnection");}p.saves.clear();for(const auto& download:p.downloads)p.file_end(download.target,"File export cancelled by reconnection");p.downloads.clear();p.bridge.reconnect();p.force_snapshot=true;break;
         case Type::clock_ping:{const auto nonce=in.u64();const auto time=in.f64();in.end();if(!std::isfinite(time))throw Error("invalid clock probe");Writer out;out.u64(nonce);out.f64(time);out.f64(epoch_now());out.f64(epoch_now());p.send(Type::clock_reply,std::move(out));break;}
         case Type::upload_begin:{
             if(!file_authority)throw Error("file import requires the host file channel");

@@ -409,7 +409,7 @@ when every preceding area verified. It ranks the canonical pad positions
 using the soft observations and the XZ stream's four-byte alignment, then
 tries the best four at most. Each decode retains the existing Reed–Solomon,
 area checksum, canonical padding, and XZ checks. A signed transfer still
-requires the selected Ed25519 identity. The retry uses the configured
+requires the selected signing credential. The retry uses the configured
 coding dimensions, and transport EOF cannot trigger it.
 [Repeated payload failure checks](validation.md#fast-acoustic-worst-weak-payload-observations).
 

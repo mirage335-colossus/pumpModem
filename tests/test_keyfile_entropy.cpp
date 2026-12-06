@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <span>
@@ -155,6 +156,78 @@ void known_answer_and_isolation(const Files& files) {
     check(normal.stream(StreamPurpose::Dsss,epoch,0,64)!=changed_a.stream(StreamPurpose::Dsss,epoch,0,64),"AES OS entropy did not change AES waveform lane");
 }
 
+void authenticated_extension(const Files& files) {
+    const testing::KeyfilePolicy policy{4096,8193};
+    const auto path=files.path("extended.key");
+    Bytes extension(keyring_extension_max_bytes);
+    for(std::size_t i=0;i<extension.size();++i)extension[i]=static_cast<std::uint8_t>(i%251);
+
+    probe={};
+    const auto result=testing::create_keyring(path,{"Fixture"},policy,std::nullopt,audio_options(),extension);
+    check(result.audio_used && result.warning.empty(),"extension changed audio provenance");
+    assert_rounds();
+    check(probe.call==6,"extension changed the entropy collection requests");
+    const auto ordinary=testing::load_keyring(path,policy);
+    check(ordinary.size()==1 && ordinary.front().name=="Fixture","ordinary reader did not ignore the opaque extension");
+    same_key(ordinary.front().key,serpent_audio,aes_entry);
+
+    unsigned visits=0;
+    const KeyringExtensionReader read=[&](std::span<const std::uint8_t> got) {
+        ++visits;
+        check(std::ranges::equal(got,extension),"authenticated extension altered on round trip");
+    };
+    const auto extended=testing::load_keyring(path,policy,std::nullopt,read);
+    check(visits==1 && extended.size()==1,"authenticated extension was not delivered exactly once");
+    same_key(extended.front().key,serpent_audio,aes_entry);
+    check(testing::load_keyring(files.path("normal.key"),policy,std::nullopt,read).size()==1 && visits==1,
+        "ordinary keyring incorrectly triggered extension processing");
+
+    // The extension is the last part of the wrapped payload before the two
+    // authentication tags. Flip ciphertext while leaving the bounds intact.
+    const auto end=static_cast<std::streamoff>(std::filesystem::file_size(path));
+    const auto position=end-16-32-1;
+    std::fstream file(path,std::ios::in|std::ios::out|std::ios::binary);
+    file.seekg(position);char byte{};file.get(byte);
+    file.seekp(position);file.put(static_cast<char>(byte^1));file.close();
+    check(static_cast<bool>(file),"could not corrupt fixture extension ciphertext");
+    rejects([&]{(void)testing::load_keyring(path,policy,std::nullopt,read);},"modified keyring extension accepted");
+    check(visits==1,"extension parser ran before keyring authentication");
+
+    const auto cancelled=files.path("extended-cancelled.key");
+    auto options=audio_options();
+    std::stop_source stop;options.stop=stop.get_token();
+    options.audio=[&](AudioEntropySink&,std::stop_token){stop.request_stop();throw AudioEntropyUnavailable("cancelled source");};
+    probe={};
+    rejects([&]{(void)testing::create_keyring(cancelled,{"Fixture"},policy,std::nullopt,options,extension);},
+        "cancelled extension generation succeeded");
+    check(!std::filesystem::exists(cancelled),"cancelled extension generation left an incomplete output");
+    rejects([&]{(void)testing::create_keyring(path,{"Fixture"},policy,std::nullopt,audio_options(),extension);},
+        "extended keyring overwrite accepted");
+    check(std::filesystem::file_size(path)==static_cast<std::uintmax_t>(end),"failed generation removed or changed an existing keyring");
+
+    const auto renamed=files.path("moved-incomplete.key");
+    const auto replaced=files.path("replaced.key");
+    auto replacing=audio_options();
+    replacing.audio=[&](AudioEntropySink&,std::stop_token) {
+        std::filesystem::rename(replaced,renamed);
+        std::ofstream replacement(replaced,std::ios::binary);
+        replacement.write("owned elsewhere",15);replacement.close();
+        check(static_cast<bool>(replacement),"could not write replacement fixture");
+        throw Error("generation interrupted after path replacement");
+    };
+    probe={};
+    rejects_with([&]{(void)testing::create_keyring(replaced,{"Fixture"},policy,std::nullopt,replacing,extension);},
+        "generation interrupted after path replacement","path-replacement fixture did not reach the planned failure");
+    check(std::filesystem::file_size(replaced)==15,"rollback removed a replacement file it did not create");
+
+    const auto excessive=files.path("oversize-extension.key");
+    extension.push_back(0);
+    probe={};
+    rejects([&]{(void)testing::create_keyring(excessive,{"Fixture"},policy,std::nullopt,audio_options(),extension);},
+        "oversize extension accepted");
+    check(probe.call==0 && !std::filesystem::exists(excessive),"oversize extension reached keyfile creation");
+}
+
 void fallback_and_failures(const Files& files) {
     const testing::KeyfilePolicy policy{4096,8193};
     KeyfileGenerationOptions fallback;fallback.allow_audio_fallback=true;
@@ -233,6 +306,6 @@ extern "C" ssize_t __wrap_getrandom(void* buffer,std::size_t length,unsigned int
 }
 
 int main() {
-    try {Files files;known_answer_and_isolation(files);fallback_and_failures(files);std::cout<<"v4 keyfile entropy lane and failure tests passed\n";return 0;}
+    try {Files files;known_answer_and_isolation(files);authenticated_extension(files);fallback_and_failures(files);std::cout<<"v4 keyfile entropy lane, extension and failure tests passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

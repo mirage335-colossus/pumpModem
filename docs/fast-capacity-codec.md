@@ -34,9 +34,9 @@ retired codes using their matching historical revision.
 [ECMA-267 EFMPlus](https://www.ecma-international.org/wp-content/uploads/ECMA-267_3rd_edition_april_2001.pdf).
 
 The public **AMATEUR zeros** stream is reversible randomization with public
-material. It adds no secrecy. AMATEUR authentication appends one 64-byte
-Ed25519 signature over a domain-separated digest of the complete original
-encoded source and its fixed local context. Private Fast appends a 32-byte
+material. It adds no secrecy. AMATEUR authentication appends a bounded
+authentication trailer over the complete encoded source and its fixed local
+context. Private Fast appends a 32-byte
 complete-source HMAC-SHA256 within its encrypted stream. Verification occurs after scored
 physical completion and before decompression or attachment processing. A
 trusted receiver key is selected locally. The default policy limits public
@@ -112,7 +112,7 @@ standalone bootstrap cycle, then
 `floor((source_bytes + 32) / source_slots) + 1` source cycles. Public-zero
 mode emits a standalone bootstrap then
 `floor(source_bytes / source_slots) + 1` source cycles. AMATEUR authentication
-adds its 64-byte signature to the source-cycle count. An empty source still
+adds its authentication trailer to the source-cycle count. An empty source still
 gets an empty final source cycle, and a full source-slot boundary needs one
 additional empty final source cycle. This makes loss of the final cycle
 detectable. Public first-source short profiles carry source in their first
@@ -177,12 +177,15 @@ The 1,944-bit half-rate FSK profile has a 116-byte systematic area, an 80-byte
 encrypted source area and 79 source positions per cycle. The first cycle is now
 the separate bootstrap described above.
 
-AMATEUR authentication appends one 64-byte Ed25519 signature to the complete
-source stream. The signed value is a domain-separated digest of the encoded
-source and binds the profile, transfer salt, source encoding and original byte
-count. The receiver verifies after physical completion and before XZ
-decompression or attachment inspection. A receiver trusts its locally selected
-verification key. The received stream cannot supply its own trust key.
+AMATEUR authentication appends 32 bytes of MAC for text through 128 original
+bytes or at least 200 bytes of SQIsign-I signature for larger messages and all
+attachments. The 12-byte footer records the original byte count, attachment
+flag, algorithm set, format version, and a reserved byte. Trailer alignment is
+four bytes. The authenticated transcript covers the complete encoded source
+digest, profile, transfer salt, source encoding, and public-bundle identity,
+including the footer. Verification follows physical completion and precedes
+XZ decompression or attachment inspection. A receiver uses the locally
+selected trusted key. [Signature selection](fast-mode.md#integrity-physical-completion-and-bounded-storage).
 
 The first plaintext byte is a flag:
 

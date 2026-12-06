@@ -1,356 +1,537 @@
 #include "datapump/fast/amateur_key.hpp"
+#include "signature_backend.h"
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
-#include <openssl/bn.h>
 #include <openssl/rand.h>
-#include <array>
+#include <openssl/rsa.h>
+#include <openssl/x509.h>
 #include <algorithm>
-#include <cstdio>
+#include <array>
+#include <cerrno>
 #include <fstream>
-#include <memory>
-#include <string_view>
 #include <utility>
-#include <vector>
 
 #ifdef _WIN32
-#include <fcntl.h>
-#include <io.h>
 #include <sddl.h>
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
 namespace datapump::fast {
 namespace {
-constexpr std::array<std::uint8_t, 8> magic{'D','P','A','M','K','E','Y','1'};
+constexpr std::array<std::uint8_t, 8> magic{'D','P','A','M','K','E','Y','2'};
+constexpr std::array<std::uint8_t, 8> old_magic{'D','P','A','M','K','E','Y','1'};
 constexpr std::uint8_t signing_kind = 1;
 constexpr std::uint8_t verification_kind = 2;
-constexpr std::size_t raw_key_bytes = 32;
-constexpr std::size_t file_bytes = magic.size() + 1 + raw_key_bytes;
-
-struct PkeyDeleter {
-    void operator()(EVP_PKEY* key) const noexcept { EVP_PKEY_free(key); }
+constexpr std::size_t keyfile_limit = 16 * 1024;
+constexpr std::size_t rsa_public_limit = 1024;
+constexpr std::size_t rsa_private_limit = 4096;
+constexpr int rsa_bits = 4096;
+constexpr std::size_t mac_bytes = signature_max_bytes(SignatureAlgorithm::mac);
+constexpr std::array pq_algorithms{
+    SignatureAlgorithm::sqisign_i, SignatureAlgorithm::sqisign_v,
+    SignatureAlgorithm::falcon_1024, SignatureAlgorithm::ml_dsa_44,
 };
-using Pkey = std::shared_ptr<EVP_PKEY>;
-template<std::size_t Size>
-struct WipedArray {
-    std::array<std::uint8_t, Size> value{};
-    WipedArray() = default;
-    WipedArray(const WipedArray&) = delete;
-    WipedArray& operator=(const WipedArray&) = delete;
-    WipedArray(WipedArray&& other) noexcept : value(other.value) {
-        OPENSSL_cleanse(other.value.data(), other.value.size());
-    }
-    WipedArray& operator=(WipedArray&& other) noexcept {
-        if (this != &other) {
-            OPENSSL_cleanse(value.data(), value.size());
-            value = other.value;
-            OPENSSL_cleanse(other.value.data(), other.value.size());
-        }
-        return *this;
-    }
-    ~WipedArray() { OPENSSL_cleanse(value.data(), value.size()); }
+constexpr std::uint8_t empty_message = 0;
+
+using Pkey = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
+using PkeyContext = std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)>;
+using Digest = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
+
+struct SecretBytes {
+    Bytes bytes;
+    SecretBytes() = default;
+    explicit SecretBytes(Bytes input) : bytes(std::move(input)) {}
+    SecretBytes(const SecretBytes&) = delete;
+    SecretBytes& operator=(const SecretBytes&) = delete;
+    ~SecretBytes() { OPENSSL_cleanse(bytes.data(), bytes.size()); }
+};
+
+struct PqKey {
+    Bytes verification;
+    SecretBytes signing;
+    SecretBytes seed;
 };
 
 [[noreturn]] void key_error(const char* message) { throw Error(message); }
 
-struct BnDeleter { void operator()(BIGNUM* value) const noexcept { BN_free(value); } };
-using Bn = std::unique_ptr<BIGNUM, BnDeleter>;
-struct BnContextDeleter { void operator()(BN_CTX* value) const noexcept { BN_CTX_free(value); } };
-using BnContext = std::unique_ptr<BN_CTX, BnContextDeleter>;
-
-struct Point {
-    Bn x, y, z, t;
-};
-
-void require_bn(bool result) {
-    if (!result) key_error("Fast AMATEUR public key validation failed");
-}
-
-Bn new_bn() {
-    Bn value(BN_new());
-    if (!value) key_error("Fast AMATEUR public key validation allocation failed");
-    return value;
-}
-
-Bn from_decimal(const char* text) {
-    BIGNUM* raw = nullptr;
-    if (BN_dec2bn(&raw, text) == 0) key_error("Fast AMATEUR curve constant failed");
-    return Bn(raw);
-}
-
-Bn prime() {
-    Bn p = new_bn();
-    require_bn(BN_one(p.get()) && BN_lshift(p.get(), p.get(), 255) &&
-               BN_sub_word(p.get(), 19));
-    return p;
-}
-
-Point identity() {
-    Point result{new_bn(), new_bn(), new_bn(), new_bn()};
-    require_bn(BN_set_word(result.x.get(), 0) && BN_one(result.y.get()) &&
-               BN_one(result.z.get()) && BN_set_word(result.t.get(), 0));
-    return result;
-}
-
-Point add_points(const Point& left, const Point& right, const BIGNUM* p,
-                 const BIGNUM* d, BN_CTX* context) {
-    BN_CTX_start(context);
-    BIGNUM* a = BN_CTX_get(context); BIGNUM* b = BN_CTX_get(context);
-    BIGNUM* c = BN_CTX_get(context); BIGNUM* e = BN_CTX_get(context);
-    BIGNUM* f = BN_CTX_get(context); BIGNUM* g = BN_CTX_get(context);
-    BIGNUM* h = BN_CTX_get(context); BIGNUM* temporary = BN_CTX_get(context);
-    if (!temporary) { BN_CTX_end(context); key_error("Fast AMATEUR public key validation allocation failed"); }
-    Point output{new_bn(), new_bn(), new_bn(), new_bn()};
-    require_bn(BN_mod_sub(temporary, left.y.get(), left.x.get(), p, context) &&
-        BN_mod_sub(a, right.y.get(), right.x.get(), p, context) &&
-        BN_mod_mul(a, temporary, a, p, context) &&
-        BN_mod_add(temporary, left.y.get(), left.x.get(), p, context) &&
-        BN_mod_add(b, right.y.get(), right.x.get(), p, context) &&
-        BN_mod_mul(b, temporary, b, p, context) &&
-        BN_mod_mul(c, left.t.get(), right.t.get(), p, context) &&
-        BN_mod_mul(c, c, d, p, context) && BN_mod_lshift1(c, c, p, context) &&
-        BN_mod_mul(temporary, left.z.get(), right.z.get(), p, context) &&
-        BN_mod_lshift1(temporary, temporary, p, context) &&
-        BN_mod_sub(e, b, a, p, context) && BN_mod_sub(f, temporary, c, p, context) &&
-        BN_mod_add(g, temporary, c, p, context) && BN_mod_add(h, b, a, p, context) &&
-        BN_mod_mul(output.x.get(), e, f, p, context) &&
-        BN_mod_mul(output.y.get(), g, h, p, context) &&
-        BN_mod_mul(output.t.get(), e, h, p, context) &&
-        BN_mod_mul(output.z.get(), f, g, p, context));
-    BN_CTX_end(context);
-    return output;
-}
-
-Point multiply(const Point& point, const BIGNUM* scalar, const BIGNUM* p,
-               const BIGNUM* d, BN_CTX* context) {
-    Point result = identity();
-    for (int bit = BN_num_bits(scalar) - 1; bit >= 0; --bit) {
-        result = add_points(result, result, p, d, context);
-        if (BN_is_bit_set(scalar, bit)) result = add_points(result, point, p, d, context);
+datapump_fast_signature_id backend_id(SignatureAlgorithm algorithm) {
+    switch (algorithm) {
+    case SignatureAlgorithm::sqisign_i: return DATAPUMP_FAST_SQISIGN_I;
+    case SignatureAlgorithm::sqisign_v: return DATAPUMP_FAST_SQISIGN_V;
+    case SignatureAlgorithm::falcon_1024: return DATAPUMP_FAST_FALCON_1024;
+    case SignatureAlgorithm::ml_dsa_44: return DATAPUMP_FAST_ML_DSA_44;
+    default: key_error("Invalid Fast post-quantum signature algorithm");
     }
-    return result;
 }
 
-bool is_identity(const Point& point) {
-    return BN_is_zero(point.x.get()) && BN_cmp(point.y.get(), point.z.get()) == 0;
+datapump_fast_signature_sizes backend_sizes(SignatureAlgorithm algorithm) {
+    datapump_fast_signature_sizes sizes{};
+    if (datapump_fast_signature_get_sizes(backend_id(algorithm), &sizes) != 1 ||
+        !sizes.public_key || !sizes.private_key || sizes.signature != signature_max_bytes(algorithm))
+        key_error("Fast post-quantum signature backend is unavailable or has incompatible dimensions");
+    return sizes;
 }
 
-// RFC 8032 section 5.1.3 decodes x as +/-sqrt((y^2-1)/(d*y^2+1)). Requiring
-// canonical encodings and [L]A=identity, then rejecting the identity, admits
-// exactly the nonidentity prime-order subgroup and excludes mixed-order keys.
-void validate_ed25519_public(std::span<const std::uint8_t, raw_key_bytes> encoded) {
-    BnContext context(BN_CTX_new());
-    if (!context) key_error("Fast AMATEUR public key validation allocation failed");
-    Bn p = prime();
-    Bn y = new_bn();
-    std::array<std::uint8_t, raw_key_bytes> y_bytes{};
-    std::copy(encoded.begin(), encoded.end(), y_bytes.begin());
-    const bool x_odd = (y_bytes.back() & 0x80U) != 0;
-    y_bytes.back() &= 0x7fU;
-    require_bn(BN_lebin2bn(y_bytes.data(), y_bytes.size(), y.get()) != nullptr);
-    OPENSSL_cleanse(y_bytes.data(), y_bytes.size());
-    if (BN_cmp(y.get(), p.get()) >= 0) key_error("Noncanonical Fast AMATEUR public key encoding");
-
-    BN_CTX_start(context.get());
-    BIGNUM* y2 = BN_CTX_get(context.get()); BIGNUM* numerator = BN_CTX_get(context.get());
-    BIGNUM* denominator = BN_CTX_get(context.get()); BIGNUM* inverse = BN_CTX_get(context.get());
-    BIGNUM* x2 = BN_CTX_get(context.get());
-    BIGNUM* temporary = BN_CTX_get(context.get());
-    if (!temporary) { BN_CTX_end(context.get()); key_error("Fast AMATEUR public key validation allocation failed"); }
-    Bn x = new_bn();
-    Bn d = new_bn();
-    require_bn(BN_mod_sqr(y2, y.get(), p.get(), context.get()) &&
-               BN_mod_sub(numerator, y2, BN_value_one(), p.get(), context.get()));
-    Bn d_numerator = from_decimal("121665"); Bn d_denominator = from_decimal("121666");
-    require_bn(BN_mod_sub(d_numerator.get(), p.get(), d_numerator.get(), p.get(), context.get()) &&
-               BN_mod_inverse(inverse, d_denominator.get(), p.get(), context.get()) &&
-               BN_mod_mul(d.get(), d_numerator.get(), inverse, p.get(), context.get()) &&
-               BN_mod_mul(temporary, d.get(), y2, p.get(), context.get()) &&
-               BN_mod_add(denominator, temporary, BN_value_one(), p.get(), context.get()) &&
-               BN_mod_inverse(inverse, denominator, p.get(), context.get()) &&
-               BN_mod_mul(x2, numerator, inverse, p.get(), context.get()));
-    BIGNUM* root = BN_mod_sqrt(x.get(), x2, p.get(), context.get());
-    if (!root) { BN_CTX_end(context.get()); key_error("Fast AMATEUR public key is not a curve point"); }
-    const bool actual_odd = BN_is_odd(x.get());
-    if (BN_is_zero(x.get()) && x_odd) {
-        BN_CTX_end(context.get()); key_error("Noncanonical Fast AMATEUR public key sign bit");
-    }
-    if (actual_odd != x_odd) require_bn(BN_sub(x.get(), p.get(), x.get()));
-    BN_CTX_end(context.get());
-
-    Point point{new_bn(), new_bn(), new_bn(), new_bn()};
-    require_bn(BN_copy(point.x.get(), x.get()) && BN_copy(point.y.get(), y.get()) &&
-               BN_one(point.z.get()) && BN_mod_mul(point.t.get(), point.x.get(), point.y.get(), p.get(), context.get()));
-    Bn order = from_decimal("7237005577332262213973186563042994240857116359379907606001950938285454250989");
-    const auto prime_order = multiply(point, order.get(), p.get(), d.get(), context.get());
-    if (!is_identity(prime_order) || is_identity(point))
-        key_error("Fast AMATEUR public key must be a nonzero prime-subgroup point");
+std::span<const std::uint8_t> take(std::span<const std::uint8_t>& bytes, std::size_t count) {
+    if (count > bytes.size()) key_error("Invalid Fast signing keyfile extent");
+    const auto next = bytes.first(count);
+    bytes = bytes.subspan(count);
+    return next;
 }
 
-Pkey private_key(std::span<const std::uint8_t, raw_key_bytes> seed) {
-    EVP_PKEY* raw = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr,
-                                                  seed.data(), seed.size());
-    if (!raw) key_error("Cannot construct Fast AMATEUR signing key");
-    return Pkey(raw, PkeyDeleter{});
+std::span<const std::uint8_t> take_der(std::span<const std::uint8_t>& bytes, std::size_t limit) {
+    const auto length = take(bytes, 2);
+    const auto count = 256U * length[0] + length[1];
+    if (!count || count > limit) key_error("Invalid Fast RSA key extent");
+    return take(bytes, count);
 }
 
-Pkey public_key(std::span<const std::uint8_t, raw_key_bytes> bytes) {
-    validate_ed25519_public(bytes);
-    EVP_PKEY* raw = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr,
-                                                 bytes.data(), bytes.size());
-    if (!raw) key_error("Cannot construct Fast AMATEUR verification key");
-    return Pkey(raw, PkeyDeleter{});
+void append(Bytes& out, std::span<const std::uint8_t> bytes) {
+    out.insert(out.end(), bytes.begin(), bytes.end());
 }
 
-WipedArray<file_bytes> encode(std::uint8_t kind,
-                              std::span<const std::uint8_t, raw_key_bytes> key) {
-    WipedArray<file_bytes> bytes;
-    std::copy(magic.begin(), magic.end(), bytes.value.begin());
-    bytes.value[magic.size()] = kind;
-    std::copy(key.begin(), key.end(), bytes.value.begin() + magic.size() + 1);
+void append_der(Bytes& out, std::span<const std::uint8_t> bytes) {
+    out.push_back(static_cast<std::uint8_t>(bytes.size() >> 8));
+    out.push_back(static_cast<std::uint8_t>(bytes.size()));
+    append(out, bytes);
+}
+
+void import_raw(Bytes& dest, std::span<const std::uint8_t> bytes) {
+    if (std::ranges::all_of(bytes, [](auto value) { return value == 0; }))
+        key_error("Fast signing keyfile contains all-zero key material");
+    dest.assign(bytes.begin(), bytes.end());
+}
+
+Pkey generate_rsa() {
+    PkeyContext context(EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr), EVP_PKEY_CTX_free);
+    EVP_PKEY* generated = nullptr;
+    if (!context || EVP_PKEY_keygen_init(context.get()) != 1 ||
+        EVP_PKEY_CTX_set_rsa_keygen_bits(context.get(), rsa_bits) != 1)
+        key_error("Cannot initialize Fast RSA-4096 key generation");
+    const auto result = EVP_PKEY_keygen(context.get(), &generated);
+    Pkey key(generated, EVP_PKEY_free);
+    if (result != 1 || !key) key_error("Fast RSA-4096 key generation failed");
+    return key;
+}
+
+Bytes rsa_verification_der(const EVP_PKEY* key) {
+    const auto length = i2d_PUBKEY(key, nullptr);
+    if (length <= 0 || static_cast<std::size_t>(length) > rsa_public_limit)
+        key_error("Cannot encode Fast RSA verification key");
+    Bytes bytes(static_cast<std::size_t>(length));
+    auto cursor = bytes.data();
+    if (i2d_PUBKEY(key, &cursor) != length) key_error("Cannot encode Fast RSA verification key");
     return bytes;
 }
 
+void rsa_signing_der(const EVP_PKEY* key, SecretBytes& out) {
+    const auto length = i2d_PrivateKey(key, nullptr);
+    if (length <= 0 || static_cast<std::size_t>(length) > rsa_private_limit)
+        key_error("Cannot encode Fast RSA signing key");
+    out.bytes.resize(static_cast<std::size_t>(length));
+    auto cursor = out.bytes.data();
+    if (i2d_PrivateKey(key, &cursor) != length) key_error("Cannot encode Fast RSA signing key");
+}
+
+void validate_rsa(EVP_PKEY* key, bool signing) {
+    if (!key || EVP_PKEY_base_id(key) != EVP_PKEY_RSA || EVP_PKEY_get_bits(key) != rsa_bits)
+        key_error("Fast signing keyfile requires RSA-4096");
+    PkeyContext context(EVP_PKEY_CTX_new(key, nullptr), EVP_PKEY_CTX_free);
+    if (!context || EVP_PKEY_public_check(context.get()) != 1 ||
+        (signing && EVP_PKEY_pairwise_check(context.get()) != 1))
+        key_error("Fast signing keyfile has invalid RSA key material");
+}
+
+Pkey import_rsa(std::span<const std::uint8_t> encoded, bool signing) {
+    auto cursor = encoded.data();
+    const auto length = static_cast<long>(encoded.size());
+    Pkey result(signing ? d2i_PrivateKey(EVP_PKEY_RSA, nullptr, &cursor, length) :
+                         d2i_PUBKEY(nullptr, &cursor, length), EVP_PKEY_free);
+    if (cursor != encoded.data() + length) key_error("Invalid Fast RSA key encoding");
+    validate_rsa(result.get(), signing);
+    if (signing) {
+        SecretBytes canonical;
+        rsa_signing_der(result.get(), canonical);
+        if (canonical.bytes.size() != encoded.size() ||
+            CRYPTO_memcmp(canonical.bytes.data(), encoded.data(), encoded.size()) != 0)
+            key_error("Noncanonical Fast RSA signing key");
+    } else if (!std::ranges::equal(rsa_verification_der(result.get()), encoded)) {
+        key_error("Noncanonical Fast RSA verification key");
+    }
+    return result;
+}
+
+void group_mac(std::span<const std::uint8_t> secret, std::span<const std::uint8_t> message,
+               std::span<std::uint8_t, mac_bytes> out) {
+    std::size_t size = 0;
+    auto* result = EVP_Q_mac(nullptr, "HMAC", nullptr, "SHA256", nullptr, secret.data(), secret.size(),
+        message.data(), message.size(), out.data(), out.size(), &size);
+    if (!result || size != out.size()) key_error("Fast symmetric authentication failed");
+}
+
+void set_pss_parameters(EVP_PKEY_CTX* context) {
+    if (EVP_PKEY_CTX_set_rsa_padding(context, RSA_PKCS1_PSS_PADDING) != 1 ||
+        EVP_PKEY_CTX_set_rsa_mgf1_md(context, EVP_sha256()) != 1 ||
+        EVP_PKEY_CTX_set_rsa_pss_saltlen(context, 32) != 1)
+        key_error("Cannot initialize Fast RSA-PSS parameters");
+}
+
+// Identify the opened object before writing or invoking paired-file callbacks.
+// A failure must not remove a different file subsequently installed at path_.
+class KeyfileRollback {
+public:
+    explicit KeyfileRollback(const std::filesystem::path& path) noexcept : path_(path) {}
+    KeyfileRollback(const KeyfileRollback&) = delete;
+    KeyfileRollback& operator=(const KeyfileRollback&) = delete;
+#ifdef _WIN32
+    bool arm(HANDLE handle) noexcept {
+        armed_ = GetFileInformationByHandle(handle, &created_) != 0;
+        return armed_ && DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(),
+            &opened_, 0, FALSE, DUPLICATE_SAME_ACCESS) != 0;
+    }
+#else
+    bool arm(int fd) noexcept {
+        armed_ = fstat(fd, &created_) == 0;
+        if (!armed_) return false;
+#ifdef __EMSCRIPTEN__
+        opened_ = dup(fd);
+#else
+        opened_ = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+#endif
+        return opened_ >= 0;
+    }
+#endif
+    void commit() noexcept { armed_ = false; }
+    bool remove_owned() noexcept {
+        if (!std::exchange(armed_, false)) return true;
+#ifdef _WIN32
+        const auto handle = CreateFileW(path_.c_str(), DELETE | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            const auto error = GetLastError();
+            return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+        }
+        BY_HANDLE_FILE_INFORMATION current{};
+        bool removed = GetFileInformationByHandle(handle, &current) != 0;
+        if (removed && current.dwVolumeSerialNumber == created_.dwVolumeSerialNumber &&
+            current.nFileIndexHigh == created_.nFileIndexHigh &&
+            current.nFileIndexLow == created_.nFileIndexLow) {
+            FILE_DISPOSITION_INFO disposition{TRUE};
+            removed = SetFileInformationByHandle(handle, FileDispositionInfo, &disposition,
+                                                  sizeof(disposition)) != 0;
+        }
+        CloseHandle(handle);
+        return removed;
+#else
+        struct stat current{};
+        if (lstat(path_.c_str(), &current) != 0) return errno == ENOENT || errno == ENOTDIR;
+        if (current.st_dev != created_.st_dev || current.st_ino != created_.st_ino) return true;
+        return unlink(path_.c_str()) == 0 || errno == ENOENT;
+#endif
+    }
+    ~KeyfileRollback() {
+        (void)remove_owned();
+#ifdef _WIN32
+        if (opened_ != INVALID_HANDLE_VALUE) CloseHandle(opened_);
+#else
+        if (opened_ >= 0) close(opened_);
+#endif
+    }
+
+private:
+    const std::filesystem::path& path_;
+    // Retain the original handle until commit or rollback, so deletion and
+    // replacement at the pathname cannot recycle the recorded identity.
+#ifdef _WIN32
+    HANDLE opened_ = INVALID_HANDLE_VALUE;
+    BY_HANDLE_FILE_INFORMATION created_{};
+#else
+    int opened_ = -1;
+    struct stat created_{};
+#endif
+    bool armed_ = false;
+};
+
 void write_exclusive(const std::filesystem::path& path,
-                     std::span<const std::uint8_t> bytes, bool private_file) {
+                     std::span<const std::uint8_t> bytes, bool private_file,
+                     KeyfileRollback& rollback) {
 #ifdef _WIN32
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
     if (private_file) {
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 L"D:P(A;;FA;;;OW)", SDDL_REVISION_1, &descriptor, nullptr))
-            key_error("Cannot construct owner-only Fast AMATEUR key permissions");
+            key_error("Cannot construct owner-only Fast signing key permissions");
         attributes.lpSecurityDescriptor = descriptor;
     }
-    HANDLE handle = CreateFileW(path.c_str(), GENERIC_WRITE, 0,
+    HANDLE handle = CreateFileW(path.c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         private_file ? &attributes : nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (descriptor) LocalFree(descriptor);
-    if (handle == INVALID_HANDLE_VALUE)
-        key_error("Cannot exclusively create Fast AMATEUR keyfile");
-    int fd = _open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_BINARY | _O_WRONLY);
-    if (fd < 0) {
-        CloseHandle(handle);
-        DeleteFileW(path.c_str());
-        key_error("Cannot open Fast AMATEUR keyfile output");
-    }
-    std::FILE* file = _fdopen(fd, "wb");
-    if (!file) {
-        _close(fd);
-        DeleteFileW(path.c_str());
-        key_error("Cannot open Fast AMATEUR keyfile output");
-    }
+    if (handle == INVALID_HANDLE_VALUE) key_error("Cannot exclusively create Fast signing keyfile");
+    const auto transfer = [&] {
+        while (!bytes.empty()) {
+            DWORD count = 0;
+            if (!WriteFile(handle, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr) || !count)
+                return false;
+            bytes = bytes.subspan(count);
+        }
+        return FlushFileBuffers(handle) != 0;
+    };
+    const bool owned = rollback.arm(handle);
+    const bool written = owned && transfer();
+    const bool closed = CloseHandle(handle) != 0;
 #else
     const int mode = private_file ? 0600 : 0644;
     const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, mode);
-    if (fd < 0) key_error("Cannot exclusively create Fast AMATEUR keyfile");
-    std::FILE* file = fdopen(fd, "wb");
-    if (!file) {
-        close(fd);
-        unlink(path.c_str());
-        key_error("Cannot open Fast AMATEUR keyfile output");
-    }
+    if (fd < 0) key_error("Cannot exclusively create Fast signing keyfile");
+    const auto transfer = [&] {
+        while (!bytes.empty()) {
+            const auto count = write(fd, bytes.data(), bytes.size());
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) return false;
+            bytes = bytes.subspan(static_cast<std::size_t>(count));
+        }
+        return fsync(fd) == 0;
+    };
+    const bool owned = rollback.arm(fd);
+    const bool written = owned && transfer();
+    const bool closed = close(fd) == 0;
 #endif
-    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
-    ok = ok && std::fflush(file) == 0;
-    ok = std::fclose(file) == 0 && ok;
-    if (!ok) {
-#ifdef _WIN32
-        DeleteFileW(path.c_str());
-#else
-        unlink(path.c_str());
-#endif
-        key_error("Cannot write Fast AMATEUR keyfile");
-    }
-}
-
-WipedArray<file_bytes + 1> read_keyfile(const std::filesystem::path& path) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) key_error("Cannot open Fast AMATEUR keyfile");
-    WipedArray<file_bytes + 1> bytes;
-    input.read(reinterpret_cast<char*>(bytes.value.data()), bytes.value.size());
-    const auto count = input.gcount();
-    if (count != static_cast<std::streamsize>(file_bytes) || !input.eof())
-        key_error("Invalid Fast AMATEUR keyfile extent");
-    return bytes;
+    if (!owned) key_error("Cannot retain the newly created Fast signing keyfile identity");
+    if (!written || !closed) key_error("Cannot write Fast signing keyfile");
 }
 }
 
-AmateurKey::AmateurKey(std::shared_ptr<EVP_PKEY> key, bool signing) noexcept
-    : key_(std::move(key)), signing_(signing) {}
+struct AmateurKey::Impl {
+    SecretBytes mac;
+    std::array<PqKey, pq_algorithms.size()> pq;
+    Pkey rsa{nullptr, EVP_PKEY_free};
+    Bytes verification_file;
+    std::array<std::uint8_t, 32> fingerprint{};
+
+    void prepare_verification_file() {
+        verification_file.insert(verification_file.end(), magic.begin(), magic.end());
+        verification_file.push_back(verification_kind);
+        for (const auto& key : pq) append(verification_file, key.verification);
+        append_der(verification_file, rsa_verification_der(rsa.get()));
+        std::size_t length = 0;
+        if (EVP_Q_digest(nullptr, "SHA256", nullptr, verification_file.data(), verification_file.size(),
+                         fingerprint.data(), &length) != 1 || length != fingerprint.size())
+            key_error("Cannot compute Fast signing key identity");
+    }
+};
+
+AmateurKey::AmateurKey(std::shared_ptr<const Impl> key) noexcept : key_(std::move(key)) {}
 
 AmateurKey AmateurKey::generate() {
-    WipedArray<raw_key_bytes> seed;
-    if (RAND_bytes(seed.value.data(), static_cast<int>(seed.value.size())) != 1)
-        key_error("Fast AMATEUR signing key randomness unavailable");
-    Pkey key;
-    key = private_key(seed.value);
-    return AmateurKey(std::move(key), true);
+    auto material = std::make_shared<Impl>();
+    material->mac.bytes.resize(mac_bytes);
+    if (RAND_priv_bytes(material->mac.bytes.data(), static_cast<int>(mac_bytes)) != 1)
+        key_error("Fast signing key randomness unavailable");
+    for (std::size_t i = 0; i < pq_algorithms.size(); ++i) {
+        const auto algorithm = pq_algorithms[i];
+        const auto sizes = backend_sizes(algorithm);
+        auto& key = material->pq[i];
+        key.verification.resize(sizes.public_key);
+        key.signing.bytes.resize(sizes.private_key);
+        if (sizes.private_key_seed) {
+            key.seed.bytes.resize(sizes.private_key_seed);
+            if (RAND_priv_bytes(key.seed.bytes.data(), static_cast<int>(key.seed.bytes.size())) != 1 ||
+                datapump_fast_signature_keypair_from_seed(backend_id(algorithm), key.verification.data(),
+                    key.signing.bytes.data(), key.seed.bytes.data()) != 1)
+                key_error("Fast seeded post-quantum key generation failed");
+        } else if (datapump_fast_signature_keypair(backend_id(algorithm), key.verification.data(),
+                                                   key.signing.bytes.data()) != 1) {
+            key_error("Fast post-quantum key generation failed");
+        }
+    }
+    material->rsa = generate_rsa();
+    material->prepare_verification_file();
+    return AmateurKey(std::move(material));
 }
 
 AmateurKey AmateurKey::load(const std::filesystem::path& path) {
-    auto bytes = read_keyfile(path);
-    if (!std::equal(magic.begin(), magic.end(), bytes.value.begin()))
-        key_error("Unrecognized Fast AMATEUR keyfile");
-    const auto kind = bytes.value[magic.size()];
-    const auto raw = std::span<const std::uint8_t, raw_key_bytes>(bytes.value.data() + magic.size() + 1,
-                                                                  raw_key_bytes);
-    Pkey key;
-    if (kind == signing_kind) key = private_key(raw);
-    else if (kind == verification_kind) key = public_key(raw);
-    else key_error("Unknown Fast AMATEUR keyfile type");
-    return AmateurKey(std::move(key), kind == signing_kind);
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error))
+        key_error("Fast signing keyfile must be a regular file");
+    std::ifstream input;
+    input.rdbuf()->pubsetbuf(nullptr, 0);
+    input.open(path, std::ios::binary);
+    if (!input) key_error("Cannot open Fast signing keyfile");
+    SecretBytes encoded{Bytes(keyfile_limit + 1)};
+    input.read(reinterpret_cast<char*>(encoded.bytes.data()), encoded.bytes.size());
+    if (!input.eof() || input.bad()) key_error("Invalid Fast signing keyfile extent");
+    return decode(std::span(encoded.bytes).first(static_cast<std::size_t>(input.gcount())));
 }
 
-bool AmateurKey::can_sign() const noexcept { return signing_; }
+AmateurKey AmateurKey::decode(std::span<const std::uint8_t> bytes) {
+    if (bytes.size() > keyfile_limit) key_error("Invalid Fast signing keyfile extent");
+    const auto header = take(bytes, magic.size());
+    if (std::ranges::equal(header, old_magic))
+        key_error("Retired Fast Ed25519 keyfile. Generate a new Fast signing key pair");
+    if (!std::ranges::equal(header, magic)) key_error("Unrecognized Fast signing keyfile");
+    const auto kind = take(bytes, 1).front();
+    if (kind != signing_kind && kind != verification_kind) key_error("Unknown Fast signing keyfile type");
+
+    auto material = std::make_shared<Impl>();
+    for (std::size_t i = 0; i < pq_algorithms.size(); ++i) {
+        const auto sizes = backend_sizes(pq_algorithms[i]);
+        import_raw(material->pq[i].verification, take(bytes, sizes.public_key));
+    }
+    const auto rsa_public = take_der(bytes, rsa_public_limit);
+    material->rsa = import_rsa(rsa_public, false);
+    if (kind == signing_kind) {
+        import_raw(material->mac.bytes, take(bytes, mac_bytes));
+        for (std::size_t i = 0; i < pq_algorithms.size(); ++i) {
+            const auto algorithm = pq_algorithms[i];
+            const auto sizes = backend_sizes(algorithm);
+            auto& key = material->pq[i];
+            constexpr auto invalid_pair = "Fast post-quantum public and private keys do not match or are invalid";
+            if (sizes.private_key_seed) {
+                // Rebuild the signing state through the upstream key generator.
+                // The keyfile never supplies internal arithmetic state to the signer.
+                import_raw(key.seed.bytes, take(bytes, sizes.private_key_seed));
+                key.signing.bytes.resize(sizes.private_key);
+                Bytes verification(sizes.public_key);
+                if (datapump_fast_signature_keypair_from_seed(backend_id(algorithm), verification.data(),
+                        key.signing.bytes.data(), key.seed.bytes.data()) != 1 ||
+                    CRYPTO_memcmp(verification.data(), key.verification.data(), verification.size()) != 0)
+                    key_error(invalid_pair);
+            } else {
+                import_raw(key.signing.bytes, take(bytes, sizes.private_key));
+                if (datapump_fast_signature_keypair_matches(backend_id(algorithm), key.verification.data(),
+                                                           key.signing.bytes.data()) != 1)
+                    key_error(invalid_pair);
+            }
+        }
+        auto rsa_private = import_rsa(take_der(bytes, rsa_private_limit), true);
+        if (EVP_PKEY_eq(material->rsa.get(), rsa_private.get()) != 1)
+            key_error("Fast RSA public and private keys do not match");
+        material->rsa = std::move(rsa_private);
+    }
+    if (!bytes.empty()) key_error("Invalid Fast signing keyfile extent");
+    material->prepare_verification_file();
+    return AmateurKey(std::move(material));
+}
+
+bool AmateurKey::can_sign() const noexcept { return !key_->mac.bytes.empty(); }
+
+std::span<const std::uint8_t> AmateurKey::identity() const noexcept { return key_->fingerprint; }
+
+Bytes AmateurKey::encode_signing() const {
+    if (!can_sign()) key_error("Fast verification keyfile contains no signing material");
+    SecretBytes private_rsa;
+    rsa_signing_der(key_->rsa.get(), private_rsa);
+    SecretBytes output;
+    output.bytes.reserve(keyfile_limit);
+    append(output.bytes, key_->verification_file);
+    output.bytes[magic.size()] = signing_kind;
+    append(output.bytes, key_->mac.bytes);
+    for (const auto& key : key_->pq) append(output.bytes, key.seed.bytes.empty() ? key.signing.bytes : key.seed.bytes);
+    append_der(output.bytes, private_rsa.bytes);
+    if (output.bytes.size() > keyfile_limit) key_error("Fast signing keyfile exceeds its size limit");
+    return std::move(output.bytes);
+}
 
 void AmateurKey::save_signing(const std::filesystem::path& path) const {
-    if (!signing_) key_error("Fast AMATEUR verification key cannot be saved as signing material");
-    WipedArray<raw_key_bytes> seed;
-    std::size_t size = seed.value.size();
-    if (EVP_PKEY_get_raw_private_key(key_.get(), seed.value.data(), &size) != 1 || size != seed.value.size())
-        key_error("Cannot export Fast AMATEUR signing key");
-    auto bytes = encode(signing_kind, seed.value);
-    write_exclusive(path, bytes.value, true);
+    const SecretBytes output(encode_signing());
+    KeyfileRollback rollback(path);
+    write_exclusive(path, output.bytes, true, rollback);
+    rollback.commit();
 }
 
-void AmateurKey::save_verification(const std::filesystem::path& path) const {
-    WipedArray<raw_key_bytes> raw;
-    std::size_t size = raw.value.size();
-    if (EVP_PKEY_get_raw_public_key(key_.get(), raw.value.data(), &size) != 1 || size != raw.value.size())
-        key_error("Cannot export Fast AMATEUR verification key");
-    auto bytes = encode(verification_kind, raw.value);
-    write_exclusive(path, bytes.value, false);
+void AmateurKey::save_verification(const std::filesystem::path& path,
+                                  const std::function<void()>& paired_write) const {
+    KeyfileRollback rollback(path);
+    write_exclusive(path, key_->verification_file, false, rollback);
+    try {
+        if (paired_write) paired_write();
+    } catch (...) {
+        if (!rollback.remove_owned())
+            key_error("Fast paired write failed and the new verification file could not be removed");
+        throw;
+    }
+    rollback.commit();
 }
 
-Bytes AmateurKey::sign(std::span<const std::uint8_t> message) const {
-    if (!signing_) key_error("Fast AMATEUR verification key cannot sign");
-    EVP_MD_CTX* context = EVP_MD_CTX_new();
-    if (!context) key_error("Cannot allocate Fast AMATEUR signature state");
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> holder(context, EVP_MD_CTX_free);
-    if (EVP_DigestSignInit(context, nullptr, nullptr, nullptr, key_.get()) != 1)
-        key_error("Cannot initialize Fast AMATEUR signature");
-    Bytes signature(signature_bytes);
-    std::size_t size = signature.size();
-    if (EVP_DigestSign(context, signature.data(), &size, message.data(), message.size()) != 1 ||
-        size != signature_bytes)
-        key_error("Fast AMATEUR signing failed");
+void AmateurKey::save_pair(const std::filesystem::path& path) const {
+    auto verification_path = path;
+    verification_path += ".pub";
+    const SecretBytes output(encode_signing());
+    KeyfileRollback rollback(path);
+    write_exclusive(path, output.bytes, true, rollback);
+    try {
+        save_verification(verification_path);
+    } catch (...) {
+        if (!rollback.remove_owned())
+            key_error("Could not write the Fast .pub file or roll back the newly created signing keyfile");
+        throw;
+    }
+    rollback.commit();
+}
+
+Bytes AmateurKey::sign(SignatureAlgorithm algorithm, std::span<const std::uint8_t> message) const {
+    if (!can_sign()) key_error("Fast verification keyfile cannot sign");
+    const auto limit = signature_max_bytes(algorithm);
+    if (!limit) key_error("Unknown Fast signature algorithm");
+    Bytes signature(limit);
+    if (algorithm == SignatureAlgorithm::mac) {
+        group_mac(key_->mac.bytes, message, std::span<std::uint8_t, mac_bytes>(signature));
+        return signature;
+    }
+    std::size_t length = limit;
+    if (algorithm == SignatureAlgorithm::rsa_4096) {
+        Digest context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+        EVP_PKEY_CTX* parameters = nullptr;
+        if (!context || EVP_DigestSignInit(context.get(), &parameters, EVP_sha256(), nullptr, key_->rsa.get()) != 1)
+            key_error("Cannot initialize Fast RSA-PSS signature");
+        set_pss_parameters(parameters);
+        if (EVP_DigestSign(context.get(), signature.data(), &length, message.data(), message.size()) != 1)
+            key_error("Fast RSA-PSS signing failed");
+    } else {
+        const auto slot = static_cast<std::size_t>(algorithm) - 1;
+        const auto* input = message.empty() ? &empty_message : message.data();
+        if (datapump_fast_signature_sign(backend_id(algorithm), signature.data(), &length,
+                input, message.size(), key_->pq[slot].signing.bytes.data()) != 1)
+            key_error("Fast post-quantum signing failed");
+    }
+    if (!length || length > limit || (algorithm != SignatureAlgorithm::falcon_1024 && length != limit))
+        key_error("Fast signature backend returned an invalid signature width");
+    signature.resize(length);
     return signature;
 }
 
-bool AmateurKey::verify(std::span<const std::uint8_t> message,
+bool AmateurKey::verify(SignatureAlgorithm algorithm, std::span<const std::uint8_t> message,
                         std::span<const std::uint8_t> signature) const {
-    if (signature.size() != signature_bytes) return false;
-    EVP_MD_CTX* context = EVP_MD_CTX_new();
-    if (!context) key_error("Cannot allocate Fast AMATEUR verification state");
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> holder(context, EVP_MD_CTX_free);
-    if (EVP_DigestVerifyInit(context, nullptr, nullptr, nullptr, key_.get()) != 1)
-        key_error("Cannot initialize Fast AMATEUR verification");
-    const int result = EVP_DigestVerify(context, signature.data(), signature.size(),
-                                        message.data(), message.size());
-    if (result < 0) key_error("Fast AMATEUR verification failed internally");
-    return result == 1;
+    const auto limit = signature_max_bytes(algorithm);
+    if (signature.empty() || signature.size() > limit ||
+        (algorithm != SignatureAlgorithm::falcon_1024 && signature.size() != limit)) return false;
+    if (algorithm == SignatureAlgorithm::mac) {
+        if (!can_sign()) return false;
+        std::array<std::uint8_t, mac_bytes> expected{};
+        group_mac(key_->mac.bytes, message, expected);
+        const auto matches = CRYPTO_memcmp(signature.data(), expected.data(), expected.size()) == 0;
+        OPENSSL_cleanse(expected.data(), expected.size());
+        return matches;
+    }
+    if (algorithm == SignatureAlgorithm::rsa_4096) {
+        Digest context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+        EVP_PKEY_CTX* parameters = nullptr;
+        if (!context || EVP_DigestVerifyInit(context.get(), &parameters, EVP_sha256(), nullptr, key_->rsa.get()) != 1)
+            key_error("Cannot initialize Fast RSA-PSS verification");
+        set_pss_parameters(parameters);
+        return EVP_DigestVerify(context.get(), signature.data(), signature.size(),
+                                message.data(), message.size()) == 1;
+    }
+    const auto slot = static_cast<std::size_t>(algorithm) - 1;
+    const auto* input = message.empty() ? &empty_message : message.data();
+    return datapump_fast_signature_verify(backend_id(algorithm), signature.data(), signature.size(),
+                                          input, message.size(), key_->pq[slot].verification.data()) == 1;
 }
 }

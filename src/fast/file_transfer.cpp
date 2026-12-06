@@ -139,6 +139,8 @@ void check_settings(const Settings& s) {
     if(s.key&&s.amateur_key)throw Error("Fast confidentiality keys and AMATEUR authentication keys are separate modes");
     if(s.key&&!s.key->has_private_confidentiality())
         throw Error("Fast file confidentiality requires a private non-AMATEUR keyfile");
+    if(s.private_signing_key&&(!s.key||!s.private_signing_key->can_sign()))
+        throw Error("Fast private source authentication requires a confidential keyring with its signing secret");
     if(s.expected_snr_db) {
         const auto assumptions=s.receiver_assumptions.value_or(s.simulation?channel_assumptions(*s.simulation):ChannelAssumptions{});
         validate_fast_expected_snr(s.profile,*s.expected_snr_db,assumptions);
@@ -158,11 +160,13 @@ Profile wave_profile(const Settings& s) {
 }
 Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
     const auto profile=wave_profile(s);
-    const auto estimate=estimate_transmission(profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value(),s.mark_tape);
+    const auto source=input.source_description();
+    const auto estimate=estimate_transmission(profile,s.key.has_value(),input.encoded.size(),
+        s.amateur_key.has_value(),s.mark_tape,source);
     std::uint64_t generated=0;
-    const auto source_bytes=input.source_bytes;
+    StreamEncoder codec(profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,s.source_signing_key(),s.mark_tape);
+    if(stop.stop_requested())throw Error("Fast WAV transmission cancelled");
     const auto epoch=s.mark_tape?detail::tape_mark::current_epoch():detail::random_waveform_epoch();
-    StreamEncoder codec(profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
     Transmitter modem(profile,[&](auto bits){return codec.next_interval(bits);},{},{s.key,epoch,{},{},s.mark_tape});
     Writer writer(wave,profile.sample_rate,epoch);std::array<float,4096> block{};Snapshot result;result.transmitting=true;result.encrypted=s.key.has_value();result.estimated_seconds=estimate.seconds;
     result.waveform_epoch=epoch;
@@ -170,7 +174,7 @@ Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std
     while(!stop.stop_requested()) {
         const auto n=modem.read(block);if(!n)break;writer.write(std::span(block).first(n));
         generated+=n;result.transmit_fraction=std::min(.999,static_cast<double>(generated)/static_cast<double>(estimate.samples));
-        result.source_bytes=source_bytes;result.intervals=codec.intervals_emitted();++result.revision;
+        result.source_bytes=source.bytes;result.intervals=codec.intervals_emitted();++result.revision;
         if(progress)progress(result);
     }
     if(stop.stop_requested())throw Error("Fast WAV transmission cancelled");
@@ -198,7 +202,7 @@ Snapshot transmit_text_wave(const Settings& s,const std::string& text,const std:
     if(!s.key&&!s.amateur_key&&!s.permits_public_attachments()&&
        attachment::inspect({reinterpret_cast<const std::uint8_t*>(text.data()),text.size()}).prefix_bytes)
         throw Error("Fast attachment text requires authentication or Shellcode mode on a local audio profile");
-    return transmit_source_wave(s,prepare_xz_source(byte_source(Bytes(text.begin(),text.end())),s.quota_bytes,stop),wave,std::move(progress),stop);
+    return transmit_source_wave(s,prepare_xz_text(text,s.quota_bytes,stop),wave,std::move(progress),stop);
 }
 Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
     check_settings(settings);
@@ -219,7 +223,7 @@ Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave
     if(s.profile.modulation!=ModulationFamily::fsk)s.profile.sample_rate=input.rate;
     check_settings(s);
     if(s.simulation&&!s.receiver_assumptions)s.receiver_assumptions=channel_assumptions(*s.simulation);
-    StreamDecoder codec(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
+    StreamDecoder codec(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.source_signing_key(),s.shellcode_mode);
     Receiver modem(s.profile,[&](std::span<const float> bits,bool feedback){
         return codec.push_interval(bits,feedback);},{},{},stop,s.receiver_assumptions,{},
         ReceiverInputModel::unknown,{s.key,replay_epoch,{},{},s.mark_tape});

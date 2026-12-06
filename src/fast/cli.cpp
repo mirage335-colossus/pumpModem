@@ -4,6 +4,8 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/ldpc.hpp"
 #include "datapump/fast/preset.hpp"
+#include "datapump/fast/signing_keyfile.hpp"
+#include "datapump/audio_entropy.hpp"
 #include "datapump/runtime.hpp"
 #include "datapump/received_text.hpp"
 #include "fsk_parallel.hpp"
@@ -25,6 +27,8 @@ namespace {
 volatile std::sig_atomic_t interrupted=0;
 void on_interrupt(int){interrupted=1;}
 const char* help=R"(Fast QAM/LDPC and FSK text and file transfer (separate from regular mode)
+  pump fast-keygen --output KEY [--device DEVICE] [--pad PATH]
+  pump fast-keygen --output KEY --amateur-authentication
   pump fast-info [profile options]
   pump fast-tx (--text TEXT | --input FILE) (--output WAV | --device DEVICE)
   pump fast-rx --input WAV [--epoch N] [--save FILE]
@@ -60,18 +64,23 @@ Matching local settings (no negotiation or received lengths):
   --ofdm-equalizer-memory SAMPLES   OFDM receiver-only delay support
   --ofdm-low HZ --ofdm-high HZ      Acoustic OFDM defaults: FFT 32768, equalizer memory 4096, pilots 16
                                     Band 500..18000 Hz; 48000 Hz audio required
-  --estimate-bytes N                fast-info: estimate airtime for a local source size
+  --estimate-bytes N                fast-info: estimate airtime for N encoded source bytes
+  --estimate-original-bytes N       Original payload size for the signing policy, default N encoded bytes
+  --estimate-attachment             Estimate signing for an attachment, even below 129 original bytes
   --keyfile KEY                     Enable encryption using this keyfile
   --amateur-zeros                  Use the public zero encryption key
-  --amateur-keyfile KEY             Sign transmissions or verify against this trusted key
+  --amateur-keyfile KEY             Sign with a private bundle or verify asymmetric signatures with its .pub file
   --encrypt                        Require encryption and --keyfile
   --no-encryption                  Alias for --amateur-zeros
-  --key-name NAME [--pad PATH]       Existing named symmetric keyfile
+  --key-name NAME                    Select a named encryption key
+  --pad PATH                         External pad for a private keyring
   --quota-mb N                      Local storage quota, default 256 MiB
   --stereo                          Same waveform on both outputs
   --mono                            Left output only (default for every profile)
   --right-mono                      Right output only; left silent
   --json                            Machine-readable result
+
+Fast key generation writes the private keyfile and its matching .pub verification file.
 
 Every physical interval has 2048 inner-coded bits plus fixed sync/pilots.
 Public zero-key operation is the default. Files require encryption or a signing key.
@@ -89,8 +98,8 @@ Output routing is local; peers need not use the same --mono/--right-mono/--stere
 struct Args {
     std::map<std::string,std::string> values;
     Args(int argc,char** argv) {
-        const std::set<std::string> flags{"help","json","stereo","mono","right-mono","encrypt","no-encryption","amateur-zeros"};
-        const std::set<std::string> options{"input","text","output","save","epoch","keyfile","amateur-keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","ofdm-fft","ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots","expected-snr","delay-ms","doppler-hz","spread-margin"};
+        const std::set<std::string> flags{"help","json","stereo","mono","right-mono","encrypt","no-encryption","amateur-zeros","amateur-authentication","estimate-attachment"};
+        const std::set<std::string> options{"input","text","output","save","epoch","keyfile","amateur-keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","estimate-original-bytes","ofdm-fft","ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots","expected-snr","delay-ms","doppler-hz","spread-margin"};
         for(int i=2;i<argc;++i) {
             std::string name=argv[i];if(!name.starts_with("--"))throw Error("Expected a fast --option");name.erase(0,2);
             if(values.contains(name))throw Error("Duplicate fast option: "+name);
@@ -127,9 +136,34 @@ bool encryption_enabled(const Args& a) {
     if(a.has("amateur-zeros")&&a.has("amateur-keyfile"))throw Error("--amateur-zeros conflicts with --amateur-keyfile");
     if(a.has("keyfile")&&(a.has("amateur-zeros")||a.has("amateur-keyfile")||a.has("no-encryption")))throw Error("--keyfile conflicts with AMATEUR mode");
     if(a.has("encrypt")&&!a.has("keyfile"))throw Error("--encrypt requires --keyfile");
-    if(!a.has("keyfile")&&(a.has("key-name")||a.has("pad")))
-        throw Error("--key-name and --pad require --keyfile");
+    if(!a.has("keyfile")&&a.has("key-name"))throw Error("--key-name requires --keyfile");
+    if(!a.has("keyfile")&&!a.has("amateur-keyfile")&&a.has("pad"))
+        throw Error("--pad requires a private keyring");
     return !a.has("no-encryption") && a.has("keyfile");
+}
+std::optional<std::filesystem::path> pad_path(const Args& a) {
+    return a.has("pad")?std::optional<std::filesystem::path>(a.get("pad")):std::nullopt;
+}
+void generate_keyfiles(const Args& a) {
+    for(const auto& [option,value]:a.values) {
+        (void)value;
+        if(option!="output"&&option!="amateur-authentication"&&option!="device"&&option!="pad")
+            throw Error("--"+option+" is not valid for fast-keygen");
+    }
+    if(a.get("output").empty())throw Error("fast-keygen requires --output PATH");
+    const std::filesystem::path path=a.get("output");
+    if(a.has("amateur-authentication")) {
+        if(a.has("pad")||a.has("device"))throw Error("--device and --pad are only for private encryption keyrings");
+        AmateurKey::generate().save_pair(path);
+    } else {
+        KeyfileGenerationOptions generation;
+        generation.audio=audio::keyfile_audio_source(a.get("device","default"));
+        generation.allow_audio_fallback=true;
+        generation.progress=[](std::string_view stage){std::cerr<<stage<<"...\n";};
+        const auto result=create_signing_keyring(path,{"Fast"},pad_path(a),generation);
+        if(!result.warning.empty())std::cerr<<"WARNING: "<<result.warning<<'\n';
+    }
+    std::cout<<"Created Fast keyfile "<<a.get("output")<<" and verification file "<<a.get("output")<<".pub\n";
 }
 Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     Settings s;const auto channel=parse_channel(a.get("profile","wire"));
@@ -200,16 +234,17 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     else validate(s.profile);
     if(s.expected_snr_db)validate_fast_expected_snr(s.profile,*s.expected_snr_db,declaration);
     if(encryption_enabled(a)&&load_key) {
-        auto ring=load_keyring(a.get("keyfile"),a.has("pad")?std::optional<std::filesystem::path>(a.get("pad")):std::nullopt);
-        if(ring.empty())throw Error("Fast keyfile has no keys");
+        auto ring=load_signing_keyring(a.get("keyfile"),pad_path(a));
+        if(ring.entries.empty())throw Error("Fast keyfile has no keys");
         if(a.has("key-name")) {
-            auto it=std::find_if(ring.begin(),ring.end(),[&](const auto& entry){return entry.name==a.get("key-name");});
-            if(it==ring.end())throw Error("Requested fast key name not found");
+            auto it=std::find_if(ring.entries.begin(),ring.entries.end(),[&](const auto& entry){return entry.name==a.get("key-name");});
+            if(it==ring.entries.end())throw Error("Requested fast key name not found");
             s.key=it->key;
-        } else s.key=ring.front().key;
+        } else s.key=ring.entries.front().key;
+        s.private_signing_key=std::move(ring.signing_key);
     }
     if(a.has("amateur-keyfile")&&load_key) {
-        s.amateur_key=AmateurKey::load(a.get("amateur-keyfile"));
+        s.amateur_key=load_amateur_key(a.get("amateur-keyfile"),pad_path(a));
         if(transmitting&&!s.amateur_key->can_sign())
             throw Error("Fast transmission requires the signing half of the selected AMATEUR keyfile");
     }
@@ -244,10 +279,14 @@ void report(const Snapshot& s,bool json) {
 int cli_main(int argc,char** argv) {
     Args a(argc,argv);const std::string command=argv[1];
     if(a.has("help")){std::cout<<help;return 0;}
+    if(command=="fast-keygen"){generate_keyfiles(a);return 0;}
     if(command!="fast-info"&&command!="fast-tx"&&command!="fast-rx"&&command!="fast-listen")throw Error("Unknown fast command");
+    if(a.has("amateur-authentication"))throw Error("--amateur-authentication is only available for fast-keygen");
     if(a.has("epoch")&&command!="fast-rx")throw Error("--epoch is only available for fast-rx");
     const auto encrypted=encryption_enabled(a);
     if(command!="fast-info"&&a.has("estimate-bytes"))throw Error("--estimate-bytes is only available for fast-info");
+    if((a.has("estimate-original-bytes")||a.has("estimate-attachment"))&&!a.has("estimate-bytes"))
+        throw Error("Source estimate options require --estimate-bytes");
     if(command=="fast-tx") {
         if(a.has("input")==a.has("text")||a.has("output")==a.has("device")||a.has("save"))
             throw Error("fast-tx requires exactly one of --text/--input and exactly one of --output/--device");
@@ -330,8 +369,10 @@ int cli_main(int argc,char** argv) {
             std::cout<<",\"ldpc_frame_bits\":"<<p.ldpc_frame_bits;
         if(a.has("estimate-bytes")) {
             const auto signed_mode=a.has("amateur-keyfile");
-            const auto estimate=estimate_transmission(p,encrypted,a.integer("estimate-bytes",0),signed_mode);
-            std::cout<<",\"estimated_seconds\":"<<estimate.seconds<<",\"estimated_source_bps\":"<<estimate.source_bps
+            const auto encoded=a.integer("estimate-bytes",0);
+            const SourceDescription source{a.integer("estimate-original-bytes",encoded),a.has("estimate-attachment")};
+            const auto estimate=estimate_transmission(p,encrypted,encoded,signed_mode,false,source);
+            std::cout<<",\"estimated_seconds\":"<<estimate.seconds<<",\"estimated_source_bps\":"<<8.*static_cast<double>(source.bytes)/estimate.seconds
                 <<",\"estimated_intervals\":"<<estimate.intervals<<",\"estimated_samples\":"<<estimate.samples;
         }
         std::cout<<"}\n";return 0;

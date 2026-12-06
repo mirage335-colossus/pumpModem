@@ -465,8 +465,8 @@ reports if audio remains unavailable. Automatic listening retries after a short
 delay; a blocked transmission can be retried when regular work is idle.
 
 Fast offers private-key confidentiality and separate AMATEUR authentication.
-AMATEUR zeros uses public zero-valued material. AMATEUR authentication signs
-the complete source with Ed25519 using a separately trusted keyfile. Text and
+AMATEUR zeros uses public zero-valued material. AMATEUR authentication uses
+a separately trusted signing bundle to authenticate the complete source. Text and
 files use [streaming XZ source compression](fast-xz.md). QAM, OFDM and FSK
 use the same addressed keystream scheme for acquisition, tracking and
 completion. AMATEUR peers can reproduce these references using public
@@ -1271,8 +1271,8 @@ it cannot recover a wholly lost LDPC frame.
 Public mode has a 28,680-byte source area and a SHA-256 corruption check.
 Private mode has a 28,672-byte area encrypted with the Serpent/AES cascade,
 with an IV and truncated ciphertext check outside it. The complete encoded
-source carries one 32-byte private HMAC or one 64-byte AMATEUR signature when
-authentication is selected. Each source area contains the following fields.
+source carries a 32-byte confidential HMAC or a bounded AMATEUR authentication
+trailer when authentication is selected. Each source area contains the following fields.
 
 - A one-byte continuation (`0`) or final (`1`) flag.
 - Ordinary eight-bit source bytes.
@@ -1324,15 +1324,25 @@ authenticates the complete private source after physical completion. Missing,
 reordered or mixed-transfer areas fail the bounded source checks or the final
 MAC.
 
-AMATEUR authentication adds one 64-byte Ed25519 signature over a
-domain-separated digest of the complete original encoded source, transfer
-salt, profile, source encoding and source byte count. The receiver verifies
-with its locally trusted AMATEUR verification key after scored physical
-completion and before XZ decompression or attachment inspection. A transmitter
-cannot establish trust by including its own public key in received data.
-AMATEUR-authenticated files may be transferred and saved. The local audio
-Shellcode exception applies after scored physical completion and within the
-ordinary source quotas. [Export policy](security.md#cryptography-and-format-limits).
+AMATEUR authentication uses a 32-byte HMAC-SHA256 for text of at most 128
+original bytes. Larger messages and all attachments carry a 200-byte
+SQIsign-I signature. The sender then considers SQIsign-V, Falcon-1024, and
+ML-DSA-44 in that order. Each addition must keep the combined active waveform
+within 110% of the same unsigned transfer, including preamble, coding,
+padding and terminal. The silent playback drain contributes no signature
+allowance. RSA-4096 is considered last,
+after all four post-quantum signatures fit. A mandatory SQIsign-I signature
+is sent even when its overhead exceeds that budget. Falcon reserves its
+upstream maximum encoded width so the estimate and framing agree.
+
+The authentication footer describes the original source and every included
+algorithm. It is covered by the complete-source transcript and travels in the
+masked, error-corrected source stream. The receiver uses its local credential to
+verify every included signature after physical completion and before XZ
+decompression. The verification-only `.pub` file can receive public-key
+signed transfers. A MAC-only transfer requires the shared private signing
+credential. Authenticated files are eligible for saving under the existing
+receive rules. [Export policy](security.md#cryptography-and-format-limits).
 
 For public distribution of signed programs, carry the original signed artifact
 and verify its publisher signature separately after saving it. Fast's public
@@ -1519,6 +1529,13 @@ of those credentials. `--amateur-zeros` explicitly selects the default public
 zero-key stream. `--no-encryption` remains an alias for that option.
 `--encrypt` requires `--keyfile`. Private and AMATEUR credentials cannot be
 combined, and invalid keys never cause a public fallback.
+
+`pump fast-keygen --output sender.key --amateur-authentication` creates the
+AMATEUR signing bundle and `sender.key.pub`. Omit `--amateur-authentication`
+to generate a confidential Fast keyring with its own verification companion.
+The `.pub` can authenticate AMATEUR files and public-key signed messages
+through `--amateur-keyfile sender.key.pub`. Short AMATEUR MAC-only messages
+require the private signing bundle.
 
 `fast-listen` handles one reception. Ctrl+C or `--seconds N` cancels without
 manufacturing completion. `--qam`, `--code-rate`, `--rs`, `--interleave`, `--sample-rate`, `--quota-mb`,

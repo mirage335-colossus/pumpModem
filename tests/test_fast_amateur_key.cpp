@@ -1,4 +1,6 @@
 #include "datapump/fast/amateur_key.hpp"
+#include <openssl/crypto.h>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -14,24 +16,17 @@ namespace {
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
-template<class F> void rejects(F&& action, const char* message) {
-    try { action(); } catch (const Error&) { return; }
+
+template<class F> void rejects(F&& action, const char* message, std::string_view reason = {}) {
+    try { action(); }
+    catch (const Error& error) {
+        check(std::string_view(error.what()).find(reason) != std::string_view::npos,
+              "unexpected Fast signing key error");
+        return;
+    }
     throw std::runtime_error(message);
 }
-std::array<std::uint8_t, 32> key_bytes(std::string_view hex) {
-    if (hex.size() != 64) throw std::runtime_error("invalid key vector width");
-    std::array<std::uint8_t, 32> bytes{};
-    for (std::size_t i = 0; i < bytes.size(); ++i)
-        bytes[i] = static_cast<std::uint8_t>(std::stoul(std::string(hex.substr(i * 2, 2)), nullptr, 16));
-    return bytes;
-}
-Bytes signature_bytes(std::string_view hex) {
-    if (hex.size() != 128) throw std::runtime_error("invalid signature vector width");
-    Bytes bytes(64);
-    for (std::size_t i = 0; i < bytes.size(); ++i)
-        bytes[i] = static_cast<std::uint8_t>(std::stoul(std::string(hex.substr(i * 2, 2)), nullptr, 16));
-    return bytes;
-}
+
 struct Scratch {
     std::filesystem::path dir = std::filesystem::temp_directory_path() /
         ("datapump-fast-amateur-key-" + std::to_string(
@@ -39,89 +34,173 @@ struct Scratch {
     Scratch() { std::filesystem::create_directory(dir); }
     ~Scratch() { std::error_code ignored; std::filesystem::remove_all(dir, ignored); }
 };
+
+struct PrivateBytes {
+    Bytes bytes;
+    ~PrivateBytes() { OPENSSL_cleanse(bytes.data(), bytes.size()); }
+};
+
+Bytes read(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    check(input.good(), "test output keyfile exists");
+    return Bytes(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+}
 }
 
 int main() {
     try {
         Scratch scratch;
         const auto signing_path = scratch.dir / "signing.key";
-        const auto verification_path = scratch.dir / "verification.key";
-        const auto malformed_path = scratch.dir / "malformed.key";
-        const auto identity_path = scratch.dir / "identity.key";
-        const auto order_two_path = scratch.dir / "order-two.key";
-        const auto mixed_order_path = scratch.dir / "mixed-order.key";
-        const auto rfc_vector_path = scratch.dir / "rfc-vector.key";
+        const auto verification_path = scratch.dir / "signing.key.pub";
         const auto message = Bytes{0, 1, 2, 0xff, 'F', 'a', 's', 't'};
 
-        auto signing = AmateurKey::generate();
+        const auto signing = AmateurKey::generate();
+        const auto unrelated = AmateurKey::generate();
         check(signing.can_sign(), "generated key can sign");
-        const auto signature = signing.sign(message);
-        check(signature.size() == AmateurKey::signature_bytes, "signature has fixed width");
-        signing.save_signing(signing_path);
-        signing.save_verification(verification_path);
-        rejects([&] { signing.save_verification(verification_path); },
-                "keyfile save must refuse overwrite");
+        signing.save_pair(signing_path);
+        const auto loaded_signing = AmateurKey::load(signing_path);
+        const auto verifier = AmateurKey::load(verification_path);
+        check(loaded_signing.can_sign(), "restored private signing key can sign");
+        check(!verifier.can_sign(), "verification file contains no signing secret");
+        check(signing.identity().size() == 32 && std::ranges::equal(signing.identity(), loaded_signing.identity()) &&
+              std::ranges::equal(signing.identity(), verifier.identity()) &&
+              !std::ranges::equal(signing.identity(), unrelated.identity()),
+              "public bundle identity is canonical and key-specific");
+#ifndef _WIN32
+        using std::filesystem::perms;
+        const auto owner_only = std::filesystem::status(signing_path).permissions();
+        check((owner_only & (perms::group_all | perms::others_all)) == perms::none,
+              "private signing material has owner-only permissions");
+#endif
 
-        auto loaded_signing = AmateurKey::load(signing_path);
-        auto verifier = AmateurKey::load(verification_path);
-        check(loaded_signing.can_sign() && verifier.verify(message, signature),
-              "versioned keyfiles round trip");
-        check(!verifier.can_sign(), "verification file has no signing authority");
-        rejects([&] { verifier.sign(message); }, "verification key cannot sign");
-
-        auto changed_message = message;
-        changed_message.back() ^= 1;
-        check(!verifier.verify(changed_message, signature), "modified message rejected");
-        auto changed_signature = signature;
-        changed_signature.front() ^= 1;
-        check(!verifier.verify(message, changed_signature), "modified signature rejected");
-        check(!verifier.verify(message, std::span(signature).first(signature.size() - 1)),
-              "wrong signature length rejected");
-        check(!AmateurKey::generate().verify(message, signature), "unrelated key rejected");
-
-        std::filesystem::copy_file(verification_path, malformed_path);
-        {
-            std::ofstream output(malformed_path, std::ios::binary | std::ios::app);
-            output.put('x');
+        constexpr std::array algorithms{SignatureAlgorithm::mac, SignatureAlgorithm::sqisign_i,
+            SignatureAlgorithm::sqisign_v, SignatureAlgorithm::falcon_1024,
+            SignatureAlgorithm::ml_dsa_44, SignatureAlgorithm::rsa_4096};
+        for (const auto algorithm : algorithms) {
+            const auto signature = loaded_signing.sign(algorithm, message);
+            check(!signature.empty() && signature.size() <= signature_max_bytes(algorithm) &&
+                  (algorithm == SignatureAlgorithm::falcon_1024 || signature.size() == signature_max_bytes(algorithm)),
+                  "signature has its protocol width");
+            check(signing.verify(algorithm, message, signature),
+                  "the original private bundle verifies signatures from the restored private bundle");
+            check(verifier.verify(algorithm, message, signature) == (algorithm != SignatureAlgorithm::mac),
+                  "only asymmetric signatures verify using the .pub file");
+            rejects([&] { (void)verifier.sign(algorithm, message); }, "verification key cannot sign");
+            auto changed_message = message;
+            changed_message.back() ^= 1;
+            check(!loaded_signing.verify(algorithm, changed_message, signature), "modified message rejected");
+            auto changed_signature = signature;
+            changed_signature.front() ^= 1;
+            check(!loaded_signing.verify(algorithm, message, changed_signature), "modified signature rejected");
+            check(!loaded_signing.verify(algorithm, message, std::span(signature).first(signature.size() - 1)),
+                  "truncated signature rejected");
+            check(!unrelated.verify(algorithm, message, signature), "unrelated key rejected");
         }
-        rejects([&] { (void)AmateurKey::load(malformed_path); },
-                "oversized keyfile rejected");
 
-        const auto write_public_key = [](const std::filesystem::path& path,
-                                         const std::array<std::uint8_t, 32>& point) {
-            constexpr std::array<std::uint8_t, 8> header{'D','P','A','M','K','E','Y','1'};
-            std::ofstream output(path, std::ios::binary);
-            output.write(reinterpret_cast<const char*>(header.data()), header.size());
-            const std::uint8_t kind = 2;
-            output.put(static_cast<char>(kind));
-            output.write(reinterpret_cast<const char*>(point.data()), point.size());
-        };
-        std::array<std::uint8_t, 32> identity{};
-        identity[0] = 1;
-        write_public_key(identity_path, identity);
-        rejects([&] { (void)AmateurKey::load(identity_path); },
-                "identity point rejected as verification key");
-        std::array<std::uint8_t, 32> order_two{};
-        order_two.fill(0xff);
-        order_two.back() = 0x7f;
-        order_two[0] = 0xec;
-        write_public_key(order_two_path, order_two);
-        rejects([&] { (void)AmateurKey::load(order_two_path); },
-                "second low-order point rejected as verification key");
+        const auto encoded_public = read(verification_path);
+        auto invalid = encoded_public;
+        invalid.push_back(0);
+        rejects([&] { (void)AmateurKey::decode(invalid); }, "keyfile trailing bytes are rejected");
+        rejects([&] { (void)AmateurKey::decode(std::span(encoded_public).first(encoded_public.size() - 1)); },
+                "truncated verification keyfile is rejected");
+        invalid = encoded_public;
+        invalid[8] = 19;
+        rejects([&] { (void)AmateurKey::decode(invalid); }, "unknown kind is rejected");
+        invalid = encoded_public;
+        invalid[7] = '1';
+        rejects([&] { (void)AmateurKey::decode(invalid); }, "retired Ed25519 format is rejected with guidance",
+                "Generate a new Fast signing key pair");
 
-        write_public_key(mixed_order_path, key_bytes(
-            "cdb267ce40c5cd45306fa5d2f29731459387dbf9eb933b7bd5aed9a765b88d4d"));
-        rejects([&] { (void)AmateurKey::load(mixed_order_path); },
-                "mixed-order point rejected as verification key");
+        const PrivateBytes serialized{loaded_signing.encode_signing()};
+        check(std::ranges::equal(AmateurKey::decode(serialized.bytes).identity(), verifier.identity()),
+              "extended private keyfile consumers can load a bounded signing bundle");
+        rejects([&] { (void)verifier.encode_signing(); }, "public bundle cannot export private encoding");
+        PrivateBytes public_with_secrets{serialized.bytes};
+        public_with_secrets.bytes[8] = 2;
+        rejects([&] { (void)AmateurKey::decode(public_with_secrets.bytes); },
+                "verification bundles cannot carry trailing secret material");
 
-        write_public_key(rfc_vector_path, key_bytes(
-            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"));
-        auto rfc_verifier = AmateurKey::load(rfc_vector_path);
-        const auto rfc_signature = signature_bytes(
-            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
-            "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b");
-        check(rfc_verifier.verify({}, rfc_signature), "RFC 8032 Ed25519 vector verifies");
-        std::cout << "Fast AMATEUR Ed25519 key tests passed\n";
+        rejects([&] { signing.save_pair(signing_path); }, "key pair save must refuse existing private file");
+        const auto collision = scratch.dir / "collision.key";
+        const auto collision_public = scratch.dir / "collision.key.pub";
+        unrelated.save_verification(collision_public);
+        const auto before = read(collision_public);
+        rejects([&] { signing.save_pair(collision); }, "key pair save must refuse existing public companion");
+        check(!std::filesystem::exists(collision) && read(collision_public) == before,
+              "a failed pair write rolls back its private file and preserves the existing companion");
+
+        const auto undone = scratch.dir / "undo.pub";
+        rejects([&] {
+            signing.save_verification(undone, [] { throw Error("Paired write failed in test"); });
+        }, "paired-write failure is propagated");
+        check(!std::filesystem::exists(undone), "own public file is rolled back after paired-write failure");
+
+        const auto replaced = scratch.dir / "replaced.pub";
+        const auto renamed = scratch.dir / "renamed.pub";
+        rejects([&] {
+            signing.save_verification(replaced, [&] {
+                std::filesystem::rename(replaced, renamed);
+                signing.save_verification(replaced);
+                throw Error("Paired write failed after replacing path");
+            });
+        }, "paired-write failure is propagated when the public path changes");
+        check(read(replaced) == encoded_public && read(renamed) == encoded_public,
+              "rollback preserves a replacement with exactly the same verification keys");
+
+        // Fixed verification widths in DPAMKEY2 are the pinned upstream
+        // encodings. The final RSA field uses a bounded DER length prefix.
+        constexpr std::array pq_public_widths{83U, 169U, 1793U, 1312U};
+        constexpr auto mac_width = signature_max_bytes(SignatureAlgorithm::mac);
+        constexpr std::size_t seed_width = 48;
+        constexpr std::size_t seeded_algorithms = 3; // SQIsign-I, SQIsign-V, Falcon-1024
+        constexpr std::size_t ml_dsa_private_width = 2560;
+        const auto rsa_offset = encoded_public.size() + mac_width + seeded_algorithms * seed_width +
+            ml_dsa_private_width;
+        check(serialized.bytes.size() > rsa_offset + 2, "private bundle follows the seeded key layout");
+        const auto rsa_width = 256U * serialized.bytes[rsa_offset] + serialized.bytes[rsa_offset + 1];
+        check(serialized.bytes.size() == rsa_offset + 2 + rsa_width,
+              "private bundles serialize seeds instead of expanded secret fields");
+
+        const PrivateBytes unrelated_serialized{unrelated.encode_signing()};
+        for (std::size_t i = 0; i < seeded_algorithms; ++i) {
+            const auto seed_offset = encoded_public.size() + mac_width + i * seed_width;
+            const auto unrelated_seed_offset = before.size() + mac_width + i * seed_width;
+            PrivateBytes malformed{serialized.bytes};
+            constexpr std::string_view invalid_pair = "post-quantum public and private keys do not match";
+            // Corrupt only the seed. Both the advertised verification key and
+            // the other independently generated secrets remain unchanged.
+            malformed.bytes[seed_offset] ^= 1;
+            rejects([&] { (void)AmateurKey::decode(malformed.bytes); },
+                    "a damaged seed is rejected at import", invalid_pair);
+            std::copy_n(unrelated_serialized.bytes.begin() + unrelated_seed_offset, seed_width,
+                        malformed.bytes.begin() + seed_offset);
+            rejects([&] { (void)AmateurKey::decode(malformed.bytes); },
+                    "another valid seed cannot replace the original seed", invalid_pair);
+            std::fill_n(malformed.bytes.begin() + seed_offset, seed_width, 0);
+            rejects([&] { (void)AmateurKey::decode(malformed.bytes); },
+                    "a zero seed is rejected at import", "all-zero key material");
+        }
+        std::size_t public_offset = 9;
+        for (const auto width : pq_public_widths) {
+            PrivateBytes swapped{serialized.bytes};
+            std::copy_n(before.begin() + public_offset, width, swapped.bytes.begin() + public_offset);
+            rejects([&] { (void)AmateurKey::decode(swapped.bytes); },
+                    "a different post-quantum public key cannot be paired with the stored private key",
+                    "post-quantum public and private keys do not match");
+            public_offset += width;
+        }
+        PrivateBytes mismatched;
+        mismatched.bytes.reserve(before.size() + serialized.bytes.size() - encoded_public.size());
+        mismatched.bytes.insert(mismatched.bytes.end(), serialized.bytes.begin(),
+                                serialized.bytes.begin() + public_offset);
+        mismatched.bytes.insert(mismatched.bytes.end(), before.begin() + public_offset, before.end());
+        mismatched.bytes.insert(mismatched.bytes.end(), serialized.bytes.begin() + encoded_public.size(),
+                                serialized.bytes.end());
+        rejects([&] { (void)AmateurKey::decode(mismatched.bytes); },
+                "a different RSA public key cannot be paired with the stored private key",
+                "RSA public and private keys do not match");
+
+        std::cout << "Fast symmetric and asymmetric signing bundle tests passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

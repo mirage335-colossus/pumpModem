@@ -86,7 +86,7 @@ inline std::string integrity_label(const fast::Snapshot& snapshot) {
     const auto protection=snapshot.encrypted?
         (snapshot.authenticated?"Private keyfile · complete source authenticated":
             "Private keyfile · "+std::to_string(snapshot.checksum_groups)+" checksum-verified groups"):
-        snapshot.authenticated?"AMATEUR · Ed25519 verified complete source":
+        snapshot.authenticated?"AMATEUR · complete source authenticated":
         "Public data · "+std::to_string(snapshot.checksum_groups)+" checksum-verified groups";
     const auto damage=snapshot.failed_cycles?
         " · "+std::to_string(snapshot.failed_cycles)+(snapshot.failed_cycles==1?" damaged cycle":" damaged cycles"):std::string{};

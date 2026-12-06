@@ -484,6 +484,40 @@ with tempfile.TemporaryDirectory(prefix="datapump-file-contract-") as directory:
         assert not control("Cancel")["enabled"], "file import started a transmission"
         assert not control("Files in memory")["records"], "file import manufactured received content"
         event(4, control("Use text")["id"])
+
+        event(2, control("Security")["id"], "amateur_auth")
+        event(4, control("Generate keyfile…")["id"])
+        wait_for(lambda: (snapshot.get("service") or {}).get("kind") == "save_file")
+        target = int(snapshot["service"]["id"])
+        payload = (struct.pack("<IQQQIII", 1, int(snapshot["generation"]), int(snapshot["ack"]) + 1,
+                               target, 13, 0, 0) + string("sender.key") + string(""))
+        packet = frame(13, payload)
+        assert os.write(file_write, packet) == len(packet)
+        names, contents, sizes = [], [], []
+        deadline = time.monotonic() + 20
+        while True:
+            kind, payload = read_frame(process, deadline - time.monotonic())
+            if kind == 103:
+                raise AssertionError(payload[4:].decode())
+            if kind == 105:
+                item, name_size = struct.unpack_from("<QI", payload)
+                assert item == target and len(names) < 2
+                assert not contents or len(contents[-1]) == sizes[-1]
+                names.append(payload[12:12+name_size].decode())
+                sizes.append(struct.unpack_from("<Q", payload, 12+name_size)[0])
+                contents.append(bytearray())
+            elif kind == 106:
+                item, offset, count = struct.unpack_from("<QQI", payload)
+                assert item == target and contents and offset == len(contents[-1])
+                assert count == len(payload) - 20 and offset + count <= sizes[-1]
+                contents[-1].extend(payload[20:])
+            elif kind == 107:
+                assert payload == struct.pack("<QI", target, 0), payload
+                break
+        assert names == ["sender.key", "sender.key.pub"]
+        assert list(map(len, contents)) == sizes
+        assert contents[0].startswith(b"DPAMKEY2\x01") and contents[1].startswith(b"DPAMKEY2\x02")
+
         process.stdin.close()
         os.close(file_write)
         file_write = None

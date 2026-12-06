@@ -82,11 +82,20 @@ PreparedXzSource prepare_xz_source(SourceReader source,std::uint64_t quota,std::
     }
     return result;
 }
+PreparedXzSource prepare_xz_text(std::string_view text,std::uint64_t quota,std::stop_token stop) {
+    const auto bytes=std::span(reinterpret_cast<const std::uint8_t*>(text.data()),text.size());
+    const auto prefix_bytes=attachment::inspect(bytes).prefix_bytes;
+    auto result=prepare_xz_source(byte_source(Bytes(bytes.begin(),bytes.end())),quota,stop);
+    result.source_bytes-=prefix_bytes;
+    result.attachment=prefix_bytes!=0;
+    return result;
+}
 PreparedXzSource prepare_xz_attachment(SourceReader source,std::string_view filename,std::uint64_t quota,std::stop_token stop) {
     quota=std::min(quota,maximum_content);
     const auto prefix_bytes=attachment::prefix(filename).size();
     auto result=prepare_xz_source(attachment::source(std::move(source),filename,quota),attachment::source_limit(quota),stop);
     result.source_bytes-=prefix_bytes;
+    result.attachment=true;
     return result;
 }
 Bytes decode_xz(std::span<const std::uint8_t> source,std::uint64_t quota) {
@@ -132,14 +141,19 @@ std::uint64_t xz_size_bound(std::uint64_t bytes) {
     return bytes+6*(bytes/1024+1)+128;
 }
 TransmitEstimate estimate_xz_transmission(const Profile& profile,bool encrypted,SourceReader source,
-                                         std::uint64_t quota,std::stop_token stop,bool amateur_signed,bool mark_tape) {
+                                         std::uint64_t quota,std::stop_token stop,bool amateur_signed,bool mark_tape,
+                                         std::size_t attachment_prefix_bytes) {
+    if(attachment_prefix_bytes>attachment::prefix_limit)throw Error("Fast attachment prefix exceeds its local bound");
     std::uint64_t source_bytes=0,encoded_bytes=0;
     auto reader=xz_source([&](std::span<std::uint8_t> out) {
         const auto n=source(out);source_bytes+=n;return n;
     },quota,stop);
     std::array<std::uint8_t,16384> chunk{};
     while(const auto n=reader(chunk))encoded_bytes+=n;
-    auto result=estimate_transmission(profile,encrypted,encoded_bytes,amateur_signed,mark_tape);
+    if(source_bytes<attachment_prefix_bytes)throw Error("Fast attachment source is shorter than its prefix");
+    source_bytes-=attachment_prefix_bytes;
+    const SourceDescription description{source_bytes,attachment_prefix_bytes!=0};
+    auto result=estimate_transmission(profile,encrypted,encoded_bytes,amateur_signed,mark_tape,description);
     result.source_bps=8.*static_cast<double>(source_bytes)/result.seconds;
     return result;
 }

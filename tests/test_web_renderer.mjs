@@ -289,9 +289,10 @@ rowsRenderer.apply({...snapshot,controls:[hiddenWide]});assert.equal(retainedRow
 assert.equal(listView.input.scrollTop,45,'hidden layout polls lost the saved scroll position');
 rowsRenderer.apply({...snapshot,generation:'2',controls:[{...list,records:[]}]});rowsRenderer.apply({...snapshot,generation:'1',controls:[list]});assert.equal(rowsRenderer.views.get('2').rows.size,0,'old snapshots must not restore withdrawn rows');rowsRenderer.destroy();
 // A suspended Wasm export must not be reentered by feed or timer callbacks.
-let activeExports=0,tickCallback;const calls=[],workerMessages=[];
+let activeExports=0,tickCallback,mutationResult=-1,skipCompletion=false;const calls=[],workerMessages=[];
 const fakeRuntime={HEAPU8:new Uint8Array(4096),_malloc:()=>64,_free:()=>{},_datapump_web_output_size:()=>0,
-    ccall:async name=>{assert.equal(activeExports,0,'Asyncify exports overlapped');activeExports++;calls.push(name);await new Promise(resolve=>setTimeout(resolve,2));activeExports--;return 0;}};
+    _datapump_web_take_mutation_result:()=>{const result=mutationResult;mutationResult=-1;return result;},
+    ccall:async name=>{assert.equal(activeExports,0,'Asyncify exports overlapped');activeExports++;calls.push(name);await new Promise(resolve=>setTimeout(resolve,2));activeExports--;if(!skipCompletion)mutationResult=0;return name==='datapump_web_tick'?undefined:0;}};
 const workerContext={Uint8Array,Float32Array,Math,Number,String,Object,Promise,Error,URL:{createObjectURL:()=> 'blob:local',revokeObjectURL:()=>{}},Blob:class{},WebAssembly,
     setInterval:callback=>{tickCallback=callback;return 1;},clearInterval:()=>{},postMessage:m=>workerMessages.push(m),close:()=>{},
     importScripts:()=>{workerContext.createDataPump=async()=>fakeRuntime;}};
@@ -302,6 +303,9 @@ workerContext.onmessage({data:{type:'feed',id:1,bytes:encodeViewport(320,640)}})
 workerContext.onmessage({data:{type:'feed',id:2,bytes:encodeViewport(640,480)}});tickCallback();tickCallback();
 await new Promise(resolve=>setTimeout(resolve,20));assert.deepEqual(calls,['datapump_web_create','datapump_web_feed','datapump_web_feed','datapump_web_tick']);
 assert.equal(workerMessages.filter(m=>m.type==='accepted').length,2);assert.throws(()=>workerContext.fetch('https://invalid.test'));
+assert(!workerMessages.some(m=>m.type==='error'),'A native completion must survive a lost JavaScript return');
+skipCompletion=true;tickCallback();await new Promise(resolve=>setTimeout(resolve,10));
+assert(workerMessages.some(m=>m.type==='error'&&m.message.includes('datapump_web_tick failed')),'A missing native completion must stop the worker');
 // Parent-side checks authenticate the opaque frame by Window identity and nonce,
 // and never escalate presentation frames into audio/file service authority.
 const {createHostedFrontend}=await import('../web/hosted.mjs');
@@ -333,15 +337,15 @@ console.log('Record prefixes, serialized Asyncify dispatch and isolated-host aut
 const {boot:bootWasm}=await import('../web/wasm_client.mjs');
 for(const embedding of ['standalone','body','panel']) {
     const standalone=embedding==='standalone';
-    let sizeChanged;const forwarded=[];
-    const clientEnvironment={navigator:{},Blob,setTimeout,clearTimeout,addEventListener(){},
-        URL:{createObjectURL:()=> 'blob:fixture',revokeObjectURL(){}},
+    let sizeChanged,worker;const forwarded=[],blobs=new Map();
+    const clientEnvironment={navigator:{},Blob,setTimeout:(callback,delay)=>delay===60000?0:setTimeout(callback,delay),clearTimeout,addEventListener(){},
+        URL:{createObjectURL:blob=>{const url=`blob:fixture-${blobs.size}`;blobs.set(url,blob);return url;},revokeObjectURL(){}},
         ResizeObserver:class {constructor(callback){sizeChanged=callback;}observe(){}disconnect(){}},
-        Worker:class {postMessage(message){
+        Worker:class {constructor(){worker=this;}postMessage(message){
             if(message.type==='init')queueMicrotask(()=>this.onmessage({data:{type:'ready'}}));
             if(message.type==='feed'){forwarded.push(message.bytes);queueMicrotask(()=>this.onmessage({data:{type:'accepted',id:message.id}}));}
         }terminate(){}}};
-    const clientDocument={defaultView:clientEnvironment,createElement(tag){return new Node(this,tag);}};
+    const clientDocument={defaultView:clientEnvironment,createElement(tag){const n=new Node(this,tag);if(tag==='a')n.click=()=>{n.clicked=true;};return n;}};
     clientDocument.body=new Node(clientDocument,'body');clientDocument.root=clientDocument.body;
     const containingPanel=new Node(clientDocument,'section'),clientRoot=new Node(clientDocument,'main');
     if(embedding==='panel'){clientDocument.body.append(containingPanel);containingPanel.append(clientRoot);}else clientDocument.body.append(clientRoot);
@@ -350,6 +354,30 @@ for(const embedding of ['standalone','body','panel']) {
     assert.equal(clientDocument.body.classList.contains('dp-page'),standalone,'an embedded client must preserve the containing application layout');
     for(const [width,height] of [[1600,1200],[900,640],[1600,1200]])sizeChanged([{contentRect:{width,height}}]);
     assert.deepEqual(forwarded.map(bytes=>{const v=new DataView(bytes.buffer,bytes.byteOffset);return [v.getUint32(12,true),v.getUint32(16,true)];}),[[1600,1200],[900,640],[1600,1200]]);
+    if(standalone) {
+        const writer=(size,value)=>{const bytes=Buffer.alloc(size);if(size===8)bytes.writeBigUInt64LE(BigInt(value));else bytes.writeUInt32LE(value);return bytes;};
+        const feed=(kind,...parts)=>worker.onmessage({data:{type:'bytes',bytes:output(kind,Buffer.concat(parts))}});
+        const files=[['received.bin',['one']],['sender.key',['private','public']]];
+        for(const [index,[name,contents]] of files.entries()) {
+            const service={id:String(80+index),kind:'save_file',title:'Save fixture file',value:name};
+            client.renderer.apply({...snapshot,service});
+            client.renderer.services.children.find(item=>item.textContent==='Choose destination').dispatch('click');
+            assert.equal(new DataView(forwarded.at(-1).buffer).getUint32(4,true),13);
+            const id=writer(8,service.id);
+            for(const [fileIndex,content] of contents.entries()) {
+                const filename=Buffer.from(name+(fileIndex?'.pub':'')),data=Buffer.from(content);
+                feed(105,id,writer(4,filename.length),filename,writer(8,data.length));
+                feed(106,id,writer(8,0),writer(4,data.length),data);
+            }
+            assert.equal(clientRoot.children.filter(item=>item.tagName==='a'&&item.download.startsWith(name)).length,0);
+            feed(107,id,writer(4,0));
+            await new Promise(resolve=>setTimeout(resolve,0));
+            const links=clientRoot.children.filter(item=>item.tagName==='a'&&item.download.startsWith(name));
+            assert.deepEqual(links.map(item=>item.download),contents.length===2?[name,name+'.pub']:[name]);
+            assert.deepEqual(await Promise.all(links.map(item=>blobs.get(item.href).text())),contents);
+            assert(links[0].clicked&&(!links[1]||!links[1].clicked));
+        }
+    }
     await Promise.resolve();client.close();
 }
 console.log('Standalone and embedded viewport shell ownership and resize delivery passed');

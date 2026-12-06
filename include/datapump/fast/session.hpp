@@ -33,8 +33,8 @@ struct Settings {
     // Local choice: no private key selects the public zero-key cipher. Peers
     // must select the same mode. Receivers never fall back between modes.
     std::optional<Crypto> key;
-    // Optional independent Ed25519 credential for public zero-key operation.
-    // Transmitters need its private half and receivers need the trusted public half.
+    // Independent authentication credential for public zero-key operation.
+    // Transmitters need private signing material. Public credentials verify asymmetric signatures.
     std::optional<AmateurKey> amateur_key;
     std::string device="default";
     // Output routing is a local device choice; mono defaults to the left.
@@ -52,6 +52,11 @@ struct Settings {
     std::optional<std::uint64_t> receive_epoch;
     // Explicitly permit the public UTC tape timestamp opening.
     bool mark_tape=false;
+    // An independently generated signing bundle in a confidential Fast keyring.
+    std::optional<AmateurKey> private_signing_key;
+    const std::optional<AmateurKey>& source_signing_key() const noexcept {
+        return key?private_signing_key:amateur_key;
+    }
     bool permits_public_attachments() const noexcept {
         return shellcode_mode && public_audio_transfer_profile(profile.channel);
     }

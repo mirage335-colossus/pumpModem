@@ -75,7 +75,7 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::fast_mono,Command::none,"",Slot::fast_mono,"Choose Left mono, Right mono, or Stereo. Fast profiles start in Left mono. Mono devices use their sole channel."),
         placed(Kind::choice,Field::fast_volume,Command::none,"TX volume",Slot::fast_volume,transmit_volume_help),
         placed(Kind::toggle,Field::fast_exclusive,Command::none,"Exclusive",Slot::fast_exclusive,exclusive_audio_help),
-        placed(Kind::choice,Field::fast_encryption,Command::none,"Security",Slot::fast_encryption,"Private keyfile encrypts and authenticates. AMATEUR zeros randomizes public data. Audio cable and Speakers / microphone allow public files and longer clipboard text with Shellcode mode enabled. AMATEUR authentication uses an Ed25519 keyfile."),
+        placed(Kind::choice,Field::fast_encryption,Command::none,"Security",Slot::fast_encryption,"Private keyfile encrypts and authenticates. AMATEUR zeros randomizes public data. Audio cable and Speakers / microphone allow public files and longer clipboard text with Shellcode mode enabled. AMATEUR authentication uses a group MAC for short text and public-key signatures for larger messages and files."),
         placed(Kind::choice,Field::fast_key,Command::none,"Encryption key entry",Slot::fast_key),
         placed(Kind::action,Field::count,Command::fast_open_key,"Open keyfile…",Slot::fast_open_key),
         placed(Kind::action,Field::count,Command::fast_generate_key,"Generate keyfile…",Slot::fast_generate_key),

@@ -81,6 +81,17 @@ Bytes finish_source_digest(EVP_MD_CTX* context) {
         throw Error("Fast source digest finalization failed");
     return digest;
 }
+Bytes digest_source(std::span<const std::uint8_t> source) {
+    const auto digest=new_source_digest();
+    constexpr std::size_t chunk=256*1024;
+    for(std::size_t offset=0;offset<source.size();offset+=chunk) {
+        const auto part=source.subspan(offset,std::min(chunk,source.size()-offset));
+        if(EVP_DigestUpdate(digest.get(),part.data(),part.size())!=1)
+            throw Error("Fast source digest update failed");
+        execution::checkpoint();
+    }
+    return finish_source_digest(digest.get());
+}
 Bytes source_authentication_input(const char* authentication_domain,const Profile& p,
     std::span<const std::uint8_t> salt,SourceEncoding encoding,std::uint64_t source_bytes,
     std::span<const std::uint8_t> digest) {
@@ -89,8 +100,64 @@ Bytes source_authentication_input(const char* authentication_domain,const Profil
     append(input,label(encoding==SourceEncoding::xz?"/xz":"/raw"));
     ordinal_bytes(input,source_bytes);append(input,digest);return input;
 }
-constexpr const char* amateur_source_domain="DataPump/fast/amateur-ed25519/v1/source";
+constexpr const char* amateur_source_domain="DataPump/fast/amateur-auth/v2/source";
 constexpr const char* private_source_domain="DataPump/fast/capacity/v3/private/source-mac";
+constexpr const char* private_signing_domain="DataPump/fast/capacity/v4/private/source-mac";
+using SignatureSet=std::uint8_t;
+constexpr std::array signatures{SignatureAlgorithm::mac,SignatureAlgorithm::sqisign_i,SignatureAlgorithm::sqisign_v,
+    SignatureAlgorithm::falcon_1024,SignatureAlgorithm::ml_dsa_44,SignatureAlgorithm::rsa_4096};
+constexpr SignatureSet signature_bit(SignatureAlgorithm algorithm) {
+    return static_cast<SignatureSet>(1U<<static_cast<unsigned>(algorithm));
+}
+constexpr SignatureSet mac_only=signature_bit(SignatureAlgorithm::mac);
+constexpr SignatureSet required_asymmetric=signature_bit(SignatureAlgorithm::sqisign_i);
+constexpr SignatureSet all_post_quantum=required_asymmetric|signature_bit(SignatureAlgorithm::sqisign_v)|
+    signature_bit(SignatureAlgorithm::falcon_1024)|signature_bit(SignatureAlgorithm::ml_dsa_44);
+constexpr SignatureSet all_asymmetric=all_post_quantum|signature_bit(SignatureAlgorithm::rsa_4096);
+constexpr std::size_t authentication_footer_bytes=12;
+constexpr std::size_t signature_slot_bytes(SignatureAlgorithm algorithm) {
+    return signature_max_bytes(algorithm)+(algorithm==SignatureAlgorithm::falcon_1024?2U:0U);
+}
+constexpr std::size_t trailer_bytes(SignatureSet suite) {
+    auto size=authentication_footer_bytes;
+    for(const auto algorithm:signatures)if(suite&signature_bit(algorithm))size+=signature_slot_bytes(algorithm);
+    // Preserve the fixed final-area recovery alignment used by XZ.
+    return (size+3)&~std::size_t{3};
+}
+constexpr SignatureSet required_suite(SourceDescription source) {
+    return source.attachment||source.bytes>unauthenticated_export_limit?required_asymmetric:mac_only;
+}
+constexpr bool legal_suite(SourceDescription source,SignatureSet suite) {
+    if(required_suite(source)==mac_only)return suite==mac_only;
+    return (suite&required_asymmetric)&&!(suite&~all_asymmetric)&&
+        (!(suite&signature_bit(SignatureAlgorithm::rsa_4096))||(suite&all_post_quantum)==all_post_quantum);
+}
+Bytes authentication_footer(SourceDescription source,SignatureSet suite) {
+    Bytes footer;
+    ordinal_bytes(footer,source.bytes);
+    footer.push_back(source.attachment?1:0);
+    footer.push_back(suite);
+    footer.push_back(1); // The first hybrid trailer format.
+    footer.push_back(0);
+    return footer;
+}
+Bytes amateur_transcript(const Profile& profile,std::span<const std::uint8_t> salt,SourceEncoding encoding,
+                          std::span<const std::uint8_t> encoded,const AmateurKey& key,
+                          std::span<const std::uint8_t> footer) {
+    auto transcript=source_authentication_input(amateur_source_domain,profile,salt,encoding,encoded.size(),digest_source(encoded));
+    append(transcript,key.identity());
+    append(transcript,footer);
+    return transcript;
+}
+Bytes private_source_mac(const Profile& profile,std::span<const std::uint8_t> salt,SourceEncoding encoding,
+                         std::uint64_t size,std::span<const std::uint8_t> digest,const Crypto& crypto,
+                         const std::optional<AmateurKey>& signing_key) {
+    auto transcript=source_authentication_input(signing_key?private_signing_domain:private_source_domain,
+        profile,salt,encoding,size,digest);
+    if(!signing_key)return crypto.confidentiality_mac(transcript);
+    append(transcript,signing_key->identity());
+    return signing_key->sign(SignatureAlgorithm::mac,transcript);
+}
 bool same(std::span<const std::uint8_t> a,std::span<const std::uint8_t> b) {
     return a.size()==b.size() && CRYPTO_memcmp(a.data(),b.data(),a.size())==0;
 }
@@ -226,7 +293,7 @@ Bytes public_tag(const Profile& p,std::span<const std::uint8_t> salt,std::uint64
                  bool signed_mode=false) {
     auto canonical=label(source_bootstrap_framing(p)?"DataPump/fast/short-source/v1/public/group":
         domain(p,"DataPump/fast/capacity/v2/public/group"));
-    if(signed_mode)append(canonical,label("/amateur-signed/v1"));
+    if(signed_mode)append(canonical,label("/amateur-auth/v2"));
     if(source_bootstrap_framing(p))append(canonical,label(encoding==SourceEncoding::xz?"/source/xz/v1":"/source/raw/v1"));
     append(canonical,profile_id(p));append(canonical,salt);
     ordinal_bytes(canonical,ordinal);append(canonical,plain);return checksum(canonical);
@@ -249,7 +316,7 @@ Bytes bootstrap_tag(const Profile& p,const std::optional<Crypto>& crypto,std::sp
                     SourceEncoding encoding,bool signed_mode,std::span<const std::uint8_t> shredding_key) {
     SecretBytes canonical(label(crypto?"DataPump/fast/capacity/v4/private/bootstrap-credential":
         domain(p,"DataPump/fast/capacity/v2/public/bootstrap")));
-    if(signed_mode)append(canonical.bytes,label("/amateur-signed/v1"));
+    if(signed_mode)append(canonical.bytes,label("/amateur-auth/v2"));
     append(canonical.bytes,profile_id(p));
     if(encoding==SourceEncoding::xz)append(canonical.bytes,label("/source/xz/v1"));
     append(canonical.bytes,salt);
@@ -267,7 +334,7 @@ public:
         auto context=label(salt.empty()?"DataPump/fast/outer-ctr/v1/bootstrap":"DataPump/fast/outer-ctr/v1/transfer");
         if(!salt.empty()) {
             append(context,profile_id(p));
-            context.push_back(signed_mode?1:0);
+            context.push_back(signed_mode?2:0);
             append(context,salt);
         }
         static const auto zero_roots=Crypto::amateur();
@@ -502,7 +569,7 @@ std::vector<std::pair<double,std::size_t>> rank_xz_final_padding(const Profile& 
     }
     std::vector<std::pair<double,std::size_t>> ranks;
     const auto preceding=ordinal*(width-1);
-    const auto minimum=32+(signed_mode?AmateurKey::signature_bytes:0);
+    const auto minimum=32+(signed_mode?trailer_bytes(mac_only):0);
     double gain=0.;
     for(auto byte=width;byte>1;) {
         --byte;
@@ -603,12 +670,13 @@ void ReceivedFile::save(const std::filesystem::path& path,bool shellcode_mode)co
     }
 }
 
-TransmitEstimate estimate_transmission(const Profile& p,bool encrypted,std::uint64_t bytes,bool amateur_signed,bool mark_tape) {
+namespace {
+TransmitEstimate estimate_with_trailer(const Profile& p,bool encrypted,std::uint64_t bytes,
+                                      std::size_t trailer_size,bool mark_tape) {
     validate(p);
-    if(encrypted&&amateur_signed)throw Error("Fast supports one security mode at a time");
     const auto payload_bytes=bytes;
     if(payload_bytes>xz_size_bound(attachment::source_limit(256ULL*1024*1024)))throw Error("Fast encoded source exceeds local memory budget");
-    bytes+=encrypted?private_source_mac_bytes:amateur_signed?AmateurKey::signature_bytes:0;
+    bytes+=trailer_size;
     const auto cycles=(combined_source_bootstrap(p,encrypted)?1:2)+bytes/capacity_source_bytes_per_cycle(p,encrypted);
     const auto parity=p.burst_parity_cycles?
         (1+(cycles-1)/p.burst_data_cycles)*p.burst_parity_cycles:0;
@@ -620,8 +688,122 @@ TransmitEstimate estimate_transmission(const Profile& p,bool encrypted,std::uint
     return out;
 }
 
+struct SignaturePlan { SignatureSet suite; TransmitEstimate estimate; };
+std::uint64_t signed_sample_cap(const Profile& p,std::uint64_t encoded,bool mark_tape) {
+    const auto baseline=estimate_with_trailer(p,false,encoded,0,mark_tape).samples;
+    // The absolute estimate includes the playback drain. Only transmitted
+    // waveform samples contribute to the 10% signature allowance.
+    return baseline+(baseline-end_silence_samples(p))/10;
+}
+SignaturePlan plan_signatures(const Profile& p,std::uint64_t encoded,SourceDescription original,bool mark_tape) {
+    auto suite=required_suite(original);
+    auto duration=estimate_with_trailer(p,false,encoded,trailer_bytes(suite),mark_tape);
+    if(suite==mac_only)return {suite,duration};
+    const auto cap=signed_sample_cap(p,encoded,mark_tape);
+    for(const auto algorithm:{SignatureAlgorithm::sqisign_v,SignatureAlgorithm::falcon_1024,
+                              SignatureAlgorithm::ml_dsa_44,SignatureAlgorithm::rsa_4096}) {
+        if(algorithm==SignatureAlgorithm::rsa_4096&&suite!=all_post_quantum)break;
+        const auto candidate=static_cast<SignatureSet>(suite|signature_bit(algorithm));
+        const auto estimate=estimate_with_trailer(p,false,encoded,trailer_bytes(candidate),mark_tape);
+        if(estimate.samples<=cap) {
+            suite=candidate;
+            duration=estimate;
+        }
+    }
+    return {suite,duration};
+}
+
+Bytes make_amateur_trailer(const Profile& p,std::span<const std::uint8_t> salt,SourceEncoding encoding,
+                         std::span<const std::uint8_t> encoded,SourceDescription original,
+                         const AmateurKey& signer,bool mark_tape) {
+    const auto plan=plan_signatures(p,encoded.size(),original,mark_tape);
+    const auto footer=authentication_footer(original,plan.suite);
+    const auto transcript=amateur_transcript(p,salt,encoding,encoded,signer,footer);
+    const auto size=trailer_bytes(plan.suite);
+    Bytes trailer;
+    trailer.reserve(size);
+    for(const auto algorithm:signatures) {
+        if(!(signature_bit(algorithm)&plan.suite))continue;
+        const auto signature=signer.sign(algorithm,transcript);
+        const auto maximum=signature_max_bytes(algorithm);
+        const auto slot=signature_slot_bytes(algorithm);
+        const auto last=trailer.size()+slot;
+        if(algorithm==SignatureAlgorithm::falcon_1024) {
+            if(signature.empty()||signature.size()>maximum)throw Error("Invalid Fast Falcon signature size");
+            trailer.push_back(static_cast<std::uint8_t>(signature.size()>>8));
+            trailer.push_back(static_cast<std::uint8_t>(signature.size()));
+        } else if(signature.size()!=maximum)throw Error("Invalid Fast signature size");
+        append(trailer,signature);
+        trailer.resize(last);
+    }
+    trailer.resize(size-footer.size());
+    append(trailer,footer);
+    return trailer;
+}
+
+SourceDescription verify_amateur_trailer(const Profile& p,std::span<const std::uint8_t> salt,SourceEncoding encoding,
+                                        Bytes& source,const AmateurKey& verifier) {
+    if(source.size()<trailer_bytes(mac_only))throw Error("Fast AMATEUR authentication trailer missing");
+    const auto payload=std::span<const std::uint8_t>(source);
+    const auto footer=payload.last(authentication_footer_bytes);
+    SourceDescription original{0,footer[8]!=0};
+    for(const auto byte:footer.first(8))original.bytes=(original.bytes<<8)|byte;
+    const auto suite=footer[9];
+    if(footer[8]>1||footer[10]!=1||footer[11]!=0||!legal_suite(original,suite)||
+       (encoding==SourceEncoding::raw&&original.attachment))
+        throw Error("Invalid Fast AMATEUR authentication footer or signature suite");
+    const auto size=trailer_bytes(suite);
+    if(size>payload.size())throw Error("Truncated Fast AMATEUR signature suite");
+    if(suite==mac_only&&!verifier.can_sign())
+        throw Error("This Fast AMATEUR message requires the private group authentication key");
+    const auto body=payload.first(payload.size()-size);
+    const auto transcript=amateur_transcript(p,salt,encoding,body,verifier,footer);
+    auto slots=payload.subspan(body.size(),size-footer.size());
+    for(const auto algorithm:signatures) {
+        if(!(signature_bit(algorithm)&suite))continue;
+        const auto slot=slots.first(signature_slot_bytes(algorithm));
+        slots=slots.subspan(slot.size());
+        auto signature=slot;
+        if(algorithm==SignatureAlgorithm::falcon_1024) {
+            const std::size_t actual=(std::size_t(slot[0])<<8)|slot[1];
+            if(!actual||actual>slot.size()-2||std::ranges::any_of(slot.subspan(2+actual),[](auto b){return b!=0;}))
+                throw Error("Invalid Fast Falcon signature slot");
+            signature=slot.subspan(2,actual);
+        }
+        if(!verifier.verify(algorithm,transcript,signature))throw Error("Fast AMATEUR signature verification failed");
+    }
+    if(std::ranges::any_of(slots,[](auto b){return b!=0;}))throw Error("Invalid Fast AMATEUR authentication padding");
+    source.resize(body.size());
+    return original;
+}
+}
+
+TransmitEstimate estimate_transmission(const Profile& p,bool encrypted,std::uint64_t bytes,bool amateur_signed,
+                                       bool mark_tape,std::optional<SourceDescription> original) {
+    if(encrypted&&amateur_signed)throw Error("Fast supports one security mode at a time");
+    if(amateur_signed)return plan_signatures(p,bytes,original.value_or(SourceDescription{bytes}),mark_tape).estimate;
+    return estimate_with_trailer(p,encrypted,bytes,encrypted?private_source_mac_bytes:0,mark_tape);
+}
+
+TransmitEstimate estimate_transmission_upper_bound(const Profile& p,bool encrypted,std::uint64_t bytes,
+                                    bool amateur_signed,bool mark_tape,SourceDescription original) {
+    if(!amateur_signed||required_suite(original)==mac_only)
+        return estimate_transmission(p,encrypted,bytes,amateur_signed,mark_tape,original);
+    if(encrypted)throw Error("Fast supports one security mode at a time");
+    const auto cap=signed_sample_cap(p,bytes,mark_tape);
+    // At a smaller encoded size, a suite may fit just before an interval
+    // boundary and then become ineligible. A bound must cover that case.
+    auto low=trailer_bytes(required_asymmetric),high=trailer_bytes(all_asymmetric);
+    while(low<high) {
+        const auto middle=low+(high-low+1)/2;
+        if(estimate_with_trailer(p,false,bytes,middle,mark_tape).samples<=cap)low=middle;
+        else high=middle-1;
+    }
+    return estimate_with_trailer(p,false,bytes,low,mark_tape);
+}
+
 struct StreamEncoder::Impl {
-    Profile profile;std::optional<Crypto> crypto;std::optional<AmateurKey> amateur_key;std::optional<Crypto> public_stream_key;SourceReader reader;std::function<Bytes(std::size_t)> random;Bytes salt;std::unique_ptr<ConfidentialityCbc> cipher;Bytes wire;
+    Profile profile;std::optional<Crypto> crypto;std::optional<AmateurKey> signing_key;std::optional<Crypto> public_stream_key;SourceReader reader;std::function<Bytes(std::size_t)> random;Bytes salt;std::unique_ptr<ConfidentialityCbc> cipher;Bytes wire;
     OuterCipher bootstrap_cipher,transfer_cipher;
     std::size_t offset=0;std::uint64_t source_count=0,intervals=0,ordinal=0;
     std::vector<Bytes> burst_source,burst_repair;
@@ -634,24 +816,47 @@ struct StreamEncoder::Impl {
     std::uint64_t public_stream_offset=0;
     Impl(Profile p,const std::optional<Crypto>& c,SourceReader r,std::function<Bytes(std::size_t)> entropy,
          SourceEncoding encoding,const std::optional<AmateurKey>& signer):
-        profile(p),crypto(c),amateur_key(signer),reader(std::move(r)),random(std::move(entropy)),salt(random(transfer_salt_bytes)),
-        bootstrap_cipher(p,c,signer.has_value()),transfer_cipher(p,c,signer.has_value(),salt),
+        profile(p),crypto(c),signing_key(signer),reader(std::move(r)),random(std::move(entropy)),salt(random(transfer_salt_bytes)),
+        bootstrap_cipher(p,c,!c&&signer.has_value()),transfer_cipher(p,c,!c&&signer.has_value(),salt),
         source_encoding(encoding) {
-        validate_codec_profile(p);if(!reader)throw Error("Missing fast source reader");
+        validate_codec_profile(p);
         if(crypto&&!has_confidential_key(crypto))
             throw Error("Fast accepts only its public-zero mode or a non-AMATEUR keyfile");
         if(!crypto)public_stream_key=amateur_stream_key(salt);
-        if(amateur_key) {
-            if(crypto)throw Error("Fast AMATEUR authentication cannot be combined with non-AMATEUR encryption");
-            if(!amateur_key->can_sign())throw Error("Fast AMATEUR transmission requires a signing keyfile");
-        }
-        if(crypto||amateur_key)source_digest=new_source_digest();
+        if(signing_key&&!signing_key->can_sign())throw Error("Fast transmission requires a private signing keyfile");
+        if(crypto)source_digest=new_source_digest();
         (void)capacity_rotations(p);
     }
     ~Impl() {
         if(crypto&&!ordinal)OPENSSL_cleanse(wire.data(),wire.size());
         cleanse_rows(burst_source);
         cleanse_rows(burst_repair);
+    }
+    bool amateur_signed() const noexcept {return !crypto&&signing_key.has_value();}
+    void prepare_amateur(Bytes encoded,SourceDescription original,bool mark_tape) {
+        if(source_encoding==SourceEncoding::raw&&original.attachment)
+            throw Error("Fast signed attachments require XZ source framing");
+        authentication=make_amateur_trailer(profile,salt,source_encoding,encoded,original,*signing_key,mark_tape);
+        reader=byte_source(std::move(encoded));
+    }
+    void prepare_reader() {
+        if(!reader)throw Error("Missing fast source reader");
+        if(!amateur_signed())return;
+        // Direct API users can still provide a reader. Stage inputs locally
+        // before expensive signature operations so playback never waits at EOF.
+        Bytes encoded;
+        const auto bound=xz_size_bound(attachment::source_limit(256ULL*1024*1024));
+        while(const auto size=reader(input)) {
+            if(size>input.size()||size>bound-encoded.size())throw Error("Fast signed source exceeds its local bound");
+            append(encoded,std::span(input).first(size));
+        }
+        SourceDescription original{encoded.size()};
+        if(source_encoding==SourceEncoding::xz) {
+            const auto decoded=decode_xz(encoded,attachment::source_limit(256ULL*1024*1024));
+            const auto prefix=attachment::inspect(decoded).prefix_bytes;
+            original={decoded.size()-prefix,prefix!=0};
+        }
+        prepare_amateur(std::move(encoded),original,false);
     }
     bool next_source_byte(std::uint8_t& byte) {
         if(input_pos==input_size && !source_end) {
@@ -661,10 +866,8 @@ struct StreamEncoder::Impl {
                 source_end=true;
                 if(source_digest) {
                     const auto digest=finish_source_digest(source_digest.get());
-                    const auto transcript=source_authentication_input(crypto?private_source_domain:amateur_source_domain,
-                        profile,salt,source_encoding,source_count,digest);
-                    authentication=crypto?crypto->confidentiality_mac(transcript):amateur_key->sign(transcript);
-                    if(authentication.size()!=(crypto?private_source_mac_bytes:AmateurKey::signature_bytes))
+                    authentication=private_source_mac(profile,salt,source_encoding,source_count,digest,*crypto,signing_key);
+                    if(authentication.size()!=private_source_mac_bytes)
                         throw Error("Fast source authenticator has invalid width");
                 }
             } else if(source_digest && EVP_DigestUpdate(source_digest.get(),input.data(),input_size)!=1)
@@ -675,7 +878,7 @@ struct StreamEncoder::Impl {
                 xor_public_cipher(*public_stream_key,public_stream_offset,std::span(input).first(input_size));
                 public_stream_offset+=input_size;
             }
-            if(source_end && amateur_key) {
+            if(source_end && amateur_signed()) {
                 if(authentication.size()>std::numeric_limits<std::uint64_t>::max()-public_stream_offset)
                     throw Error("Fast AMATEUR cipher stream offset exhausted");
                 xor_public_cipher(*public_stream_key,public_stream_offset,authentication);
@@ -697,7 +900,7 @@ struct StreamEncoder::Impl {
             systematic.reserve(systematic_bytes(profile));
             append(systematic,salt);
             append(systematic,shredding_key.bytes);
-            append(systematic,bootstrap_tag(profile,crypto,salt,source_encoding,amateur_key.has_value(),shredding_key.bytes));
+            append(systematic,bootstrap_tag(profile,crypto,salt,source_encoding,amateur_signed(),shredding_key.bytes));
             systematic.resize(systematic_bytes(profile));
             bootstrap=false;
         } else {
@@ -710,7 +913,7 @@ struct StreamEncoder::Impl {
                 }
             }
             auto protected_area=cipher?seal(profile,*cipher,salt,ordinal,random(16),area):
-                public_seal(profile,salt,ordinal,area,source_encoding,amateur_key.has_value());
+                public_seal(profile,salt,ordinal,area,source_encoding,amateur_signed());
             if(combined) {
                 systematic=bootstrap?salt:Bytes(transfer_salt_bytes);
                 append(systematic,protected_area);
@@ -767,10 +970,16 @@ struct StreamEncoder::Impl {
 };
 StreamEncoder::StreamEncoder(Profile p,const std::optional<Crypto>& c,SourceReader r,SourceEncoding encoding,
                              const std::optional<AmateurKey>& signer):
-    impl_(std::make_unique<Impl>(p,c,std::move(r),random_bytes,encoding,signer)){}
+    impl_(std::make_unique<Impl>(p,c,std::move(r),random_bytes,encoding,signer)){impl_->prepare_reader();}
+StreamEncoder::StreamEncoder(Profile p,const std::optional<Crypto>& c,Bytes encoded,SourceDescription original,
+                             SourceEncoding encoding,const std::optional<AmateurKey>& signer,bool mark_tape):
+    impl_(std::make_unique<Impl>(p,c,SourceReader{},random_bytes,encoding,signer)){
+    if(impl_->amateur_signed())impl_->prepare_amateur(std::move(encoded),original,mark_tape);
+    else impl_->reader=byte_source(std::move(encoded));
+}
 StreamEncoder::StreamEncoder(Profile p,const std::optional<Crypto>& c,SourceReader r,std::function<Bytes(std::size_t)> random,
                              SourceEncoding encoding,const std::optional<AmateurKey>& signer):
-    impl_(std::make_unique<Impl>(p,c,std::move(r),std::move(random),encoding,signer)){}
+    impl_(std::make_unique<Impl>(p,c,std::move(r),std::move(random),encoding,signer)){impl_->prepare_reader();}
 StreamEncoder::~StreamEncoder()=default;
 StreamEncoder::StreamEncoder(StreamEncoder&&) noexcept=default;
 StreamEncoder& StreamEncoder::operator=(StreamEncoder&&) noexcept=default;
@@ -792,7 +1001,7 @@ struct StreamDecoder::Impl {
         DecodeSnapshot before_decode;
         std::vector<float> soft;
     };
-    Profile profile;std::optional<Crypto> crypto;std::optional<AmateurKey> amateur_key;std::optional<Crypto> public_stream_key;std::uint64_t quota;DecodeSnapshot stats;Bytes plain,valid_areas;
+    Profile profile;std::optional<Crypto> crypto;std::optional<AmateurKey> signing_key;std::optional<Crypto> public_stream_key;std::uint64_t quota;DecodeSnapshot stats;Bytes plain,valid_areas;
     std::vector<float> soft;Bytes salt,cycle_mask;std::unique_ptr<ConfidentialityCbc> cipher;std::uint64_t ordinal=0,cycles=0;
     OuterCipher bootstrap_cipher;
     std::optional<OuterCipher> transfer_cipher;
@@ -805,16 +1014,17 @@ struct StreamDecoder::Impl {
     std::optional<FailedFinalCandidate> failed_final;
     std::shared_ptr<const ReceivedFile> received;
     Impl(Profile p,const std::optional<Crypto>& c,std::uint64_t q,SourceEncoding encoding,
-         const std::optional<AmateurKey>& verifier,bool shellcode_mode):profile(p),crypto(c),amateur_key(verifier),quota(std::min<std::uint64_t>(q,256ULL*1024*1024)),
-        bootstrap_cipher(p,c,verifier.has_value()),logical_width(detail::line_input_bits(p)),
+         const std::optional<AmateurKey>& verifier,bool shellcode_mode):profile(p),crypto(c),signing_key(verifier),quota(std::min<std::uint64_t>(q,256ULL*1024*1024)),
+        bootstrap_cipher(p,c,!c&&verifier.has_value()),logical_width(detail::line_input_bits(p)),
         logical_cycle(cycle_intervals(p)*logical_width),
         public_attachments(shellcode_mode&&public_audio_transfer_profile(p.channel)),source_encoding(encoding) {
         validate_codec_profile(p);
         if(crypto&&!has_confidential_key(crypto))
             throw Error("Fast accepts only its public-zero mode or a non-AMATEUR keyfile");
         (void)capacity_rotations(p);
-        if(crypto&&amateur_key)throw Error("Fast AMATEUR authentication cannot be combined with non-AMATEUR encryption");
-        if(!crypto&&!amateur_key&&!public_attachments&&encoding==SourceEncoding::xz) {
+        if(crypto&&signing_key&&!signing_key->can_sign())
+            throw Error("Fast private reception requires the private source MAC key");
+        if(!crypto&&!signing_key&&!public_attachments&&encoding==SourceEncoding::xz) {
             const auto width=source_bytes_per_group(p,false);
             const auto areas=1+xz_size_bound(text_byte_limit)/(width-1);
             quota=std::min<std::uint64_t>(quota,areas*width);
@@ -823,6 +1033,7 @@ struct StreamDecoder::Impl {
         burst_rows.reserve(p.burst_data_cycles+p.burst_parity_cycles);
         stats.encrypted=has_confidential_key(crypto);
     }
+    bool amateur_signed() const noexcept {return !crypto&&signing_key.has_value();}
     ~Impl() {clear_soft();clear_burst_rows();}
     void clear_soft() {
         if(crypto&&stats.coding_cycles<=1)OPENSSL_cleanse(soft.data(),soft.size()*sizeof(float));
@@ -850,7 +1061,7 @@ struct StreamDecoder::Impl {
         const bool bootstrap=!bootstrap_received;
         const bool combined=combined_source_bootstrap(profile,crypto.has_value());
         const bool separate_bootstrap=bootstrap&&!combined;
-        const auto receiving=crypto?"Receiving private Fast areas; whole-source authentication pending":amateur_key?
+        const auto receiving=crypto?"Receiving private Fast areas; whole-source authentication pending":signing_key?
             "Receiving Fast areas; whole-source signature pending":"Receiving Fast AMATEUR zeros areas";
         constexpr unsigned groups=1;
         const auto width=source_bytes_per_group(profile,has_confidential_key(crypto));
@@ -926,7 +1137,7 @@ struct StreamDecoder::Impl {
             const auto key=opening.subspan(transfer_salt_bytes,key_bytes);
             const auto tag=opening.first(prefix_bytes).subspan(transfer_salt_bytes+key_bytes);
             salt.assign(opening.begin(),opening.begin()+transfer_salt_bytes);
-            if(!same(tag,bootstrap_tag(profile,crypto,salt,source_encoding,amateur_key.has_value(),key)) ||
+            if(!same(tag,bootstrap_tag(profile,crypto,salt,source_encoding,amateur_signed(),key)) ||
                std::ranges::any_of(opening.subspan(prefix_bytes),[](auto b){return b!=0;})) {
                 const auto why=crypto?"Fast bootstrap credential verification failed":"Fast public bootstrap checksum failed";
                 reject(why);fail(why);clear_soft();return std::nullopt;
@@ -951,7 +1162,7 @@ struct StreamDecoder::Impl {
                         body=body.subspan(transfer_salt_bytes);
                     }
                     auto area=cipher?open(profile,*cipher,salt,area_ordinal,body):
-                        public_open(profile,salt,area_ordinal,body,source_encoding,amateur_key.has_value());
+                        public_open(profile,salt,area_ordinal,body,source_encoding,amateur_signed());
                     if(area.size()!=width)throw Error("Invalid fixed fast source width");
                     std::copy(area.begin(),area.end(),plain.begin()+static_cast<std::ptrdiff_t>(area_ordinal*width));
                     valid_areas[static_cast<std::size_t>(area_ordinal)]=1;
@@ -970,7 +1181,7 @@ struct StreamDecoder::Impl {
         }
         clear_soft();
         if(bootstrap_received&&!transfer_cipher)
-            transfer_cipher.emplace(profile,crypto,amateur_key.has_value(),salt);
+            transfer_cipher.emplace(profile,crypto,amateur_signed(),salt);
         if(!want_feedback || rejected)return std::nullopt;
         try {
             return ValidatedCapacityCycle{source_cycle,
@@ -1055,7 +1266,7 @@ struct StreamDecoder::Impl {
         const auto width=source_bytes_per_group(profile,false);
         const std::size_t body_offset=source_bootstrap_framing(profile)?transfer_salt_bytes:0;
         const auto ranks=rank_xz_final_padding(profile,candidate.soft,width,body_offset,
-            candidate.ordinal,amateur_key.has_value());
+            candidate.ordinal,amateur_signed());
         for(const auto& [gain,delimiter]:ranks) {
             std::vector<int> known_area(width+body_offset,-1);
             std::fill_n(known_area.begin(),body_offset,0);
@@ -1078,7 +1289,7 @@ struct StreamDecoder::Impl {
                 const auto bytes=std::span(systematic);
                 if(std::ranges::any_of(bytes.first(body_offset),[](auto byte){return byte!=0;}))continue;
                 auto area=public_open(profile,salt,candidate.ordinal,bytes.subspan(body_offset),
-                    source_encoding,amateur_key.has_value());
+                    source_encoding,amateur_signed());
                 const bool canonical=area[0]==1&&area[delimiter]==0x80&&
                     std::ranges::all_of(std::span(area).subspan(delimiter+1),[](auto byte){return byte==0;});
                 if(canonical)std::copy(area.begin(),area.end(),plain.end()-static_cast<std::ptrdiff_t>(width));
@@ -1205,32 +1416,25 @@ void StreamDecoder::finish(bool physical_end) {
             if(impl_->stats.failed)return;
         }
         auto output=impl_->interpret();
-        if(impl_->crypto||impl_->amateur_key) {
-            const auto trailer_size=impl_->crypto?private_source_mac_bytes:AmateurKey::signature_bytes;
+        std::optional<SourceDescription> signed_source;
+        if(impl_->crypto) {
+            constexpr auto trailer_size=private_source_mac_bytes;
             if(output->data.size()<trailer_size)throw Error("Fast source authenticator is truncated");
             const auto source_size=output->data.size()-trailer_size;
-            auto digest=new_source_digest();
             const auto source=std::span<const std::uint8_t>(output->data).first(source_size);
-            constexpr std::size_t chunk=256*1024;
-            for(std::size_t offset=0;offset<source_size;offset+=chunk) {
-                const auto part=source.subspan(offset,std::min(chunk,source_size-offset));
-                if(EVP_DigestUpdate(digest.get(),part.data(),part.size())!=1)
-                    throw Error("Fast source digest update failed");
-                execution::checkpoint();
-            }
-            const auto source_hash=finish_source_digest(digest.get());
-            const auto transcript=source_authentication_input(impl_->crypto?private_source_domain:amateur_source_domain,
-                impl_->profile,impl_->salt,impl_->source_encoding,source_size,source_hash);
             const auto authentication=std::span<const std::uint8_t>(output->data).last(trailer_size);
-            if(impl_->crypto) {
-                if(!same(authentication,impl_->crypto->confidentiality_mac(transcript)))
-                    throw Error("Fast private source authentication failed");
-                private_source_verified=true;
-                impl_->stats.authenticated_groups=impl_->stats.checksum_groups;
-                impl_->stats.checksum_groups=0;
-            } else if(!impl_->amateur_key->verify(transcript,authentication))
-                throw Error("Fast AMATEUR signature verification failed");
+            if(!same(authentication,private_source_mac(impl_->profile,impl_->salt,impl_->source_encoding,
+                source_size,digest_source(source),*impl_->crypto,impl_->signing_key)))
+                throw Error("Fast private source authentication failed");
+            private_source_verified=true;
+            impl_->stats.authenticated_groups=impl_->stats.checksum_groups;
+            impl_->stats.checksum_groups=0;
             output->data.resize(source_size);output->authenticated=true;
+        } else if(impl_->amateur_signed()) {
+            signed_source=verify_amateur_trailer(impl_->profile,impl_->salt,impl_->source_encoding,
+                output->data,*impl_->signing_key);
+            if(signed_source->bytes>impl_->quota)throw Error("Fast signed source exceeds local source quota");
+            output->authenticated=true;
         }
         output->public_audio_profile=public_audio_transfer_profile(impl_->profile.channel);
         if(impl_->source_encoding==SourceEncoding::xz) {
@@ -1244,6 +1448,9 @@ void StreamDecoder::finish(bool physical_end) {
             if(content_bytes>impl_->quota)throw Error("Fast decoded content exceeds local source quota");
             output->filename=std::move(description.filename);output->prefix_bytes=description.prefix_bytes;
         }
+        if(signed_source&&(signed_source->bytes!=output->data.size()-output->prefix_bytes||
+                           signed_source->attachment!=(output->prefix_bytes!=0)))
+            throw Error("Fast authenticated source description does not match the payload");
         if(!output->authenticated && !output->prefix_bytes && output->data.size()>text_byte_limit)
             throw Error("Fast unauthenticated text exceeds the local presentation limit");
         impl_->received=std::shared_ptr<const ReceivedFile>(new ReceivedFile(std::move(output)));

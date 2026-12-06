@@ -77,6 +77,8 @@ void check_settings(const Settings& s) {
     if(s.key&&s.amateur_key)throw Error("Fast confidentiality keys and AMATEUR authentication keys are separate modes");
     if(s.key&&!s.key->has_private_confidentiality())
         throw Error("Fast file confidentiality requires a private non-AMATEUR keyfile");
+    if(s.private_signing_key&&(!s.key||!s.private_signing_key->can_sign()))
+        throw Error("Fast private source authentication requires a confidential keyring with its signing secret");
     if(s.receive_epoch&&!*s.receive_epoch)throw Error("Fast replay epoch must be nonzero");
     if(s.expected_snr_db) {
         const auto assumptions=s.receiver_assumptions.value_or(s.simulation?channel_assumptions(*s.simulation):ChannelAssumptions{});
@@ -301,7 +303,7 @@ struct Session::Impl {
         });
     }
     void receive(std::stop_token stop,const Settings& s,std::uint64_t stream_id) {
-        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
+        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.source_signing_key(),s.shellcode_mode);
         std::unique_ptr<Telemetry> telemetry;
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
         std::unique_ptr<Receiver> receiver;
@@ -440,7 +442,7 @@ struct Session::Impl {
     }
     void simulate(std::stop_token stop, const Settings& s, Transmitter& transmitter,
                   Telemetry& telemetry, const TransmitEstimate& estimate) {
-        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
+        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.source_signing_key(),s.shellcode_mode);
         const auto epoch=s.mark_tape?std::nullopt:std::optional{transmitter.waveform_epoch()};
         auto receiver=make_receiver(s,decoder,telemetry,stop,{},epoch);
         const auto preroll=fsk::parallel::uses_bank(s.profile)?detail::cable_capture_preroll(s.profile.sample_rate):0U;
@@ -523,7 +525,7 @@ struct Session::Impl {
         std::string filename;
         SourceHash expected_hash{};
         PreparedXzSource input;
-        if(text) input=prepare_xz_source(byte_source(Bytes(text->begin(),text->end())),s.quota_bytes,token);
+        if(text) input=prepare_xz_text(*text,s.quota_bytes,token);
         else {
             filename=attachment::filename_from_path(path);
             auto source=checked_file_source(path,s.quota_bytes);
@@ -537,9 +539,10 @@ struct Session::Impl {
             },filename,s.quota_bytes,token);
             expected_hash=digest.finish();
         }
-        if(!input.source_bytes)throw Error("Choose nonempty Fast loopback test text or file content");
-        const auto source_bytes=input.source_bytes;
-        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value(),s.mark_tape);
+        if(text?text->empty():!input.source_bytes)throw Error("Choose nonempty Fast loopback test text or file content");
+        const auto source=input.source_description();
+        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),
+            s.amateur_key.has_value(),s.mark_tape,source);
         auto budget=loopback_budget(s.profile,effects,estimate,s.mark_tape);
         if(requested_budget) {
             if(budget.audio_limit_samples>requested_budget->audio_limit_samples)
@@ -561,7 +564,9 @@ struct Session::Impl {
         if(Clock::now()>=deadline)
             throw Error("Fast loopback time limit reached during source preparation");
         preparation_guard=start_preparation_guard(deadline);
-        StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
+        StreamEncoder encoder(s.profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,s.source_signing_key(),s.mark_tape);
+        if(token.stop_requested()||Clock::now()>=deadline)
+            throw Error("Fast loopback ended during source preparation");
         const auto epoch=s.mark_tape?detail::tape_mark::current_epoch():detail::random_waveform_epoch();
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             return !token.stop_requested() && encoder.next_interval(bits);
@@ -571,7 +576,7 @@ struct Session::Impl {
         SimulationChannel channel(s.profile,effects,[&](std::span<std::complex<float>> output) {
             return token.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
         },ChannelPurpose::live_playback,data_end,s.transmit_gain);
-        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
+        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.source_signing_key(),s.shellcode_mode);
         std::unique_ptr<Telemetry> telemetry;
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
         std::atomic<detail::CaptureTelemetry*> capture_display_ptr=nullptr;
@@ -675,7 +680,7 @@ struct Session::Impl {
         if(end && decoded.complete && ((!s.key&&!s.amateur_key) || decoded.authenticated) && file &&
            (!s.mark_tape||receiver->progress().marked_tape_epoch==epoch)) {
             if(text)passed=detail::received_text_matches(*file,*text);
-            else if(file->is_attachment() && file->filename()==filename && file->size()==source_bytes) {
+            else if(file->is_attachment() && file->filename()==filename && file->size()==source.bytes) {
                 SourceDigest digest;
                 digest.append(file->bytes());
                 passed=digest.finish()==expected_hash;
@@ -700,7 +705,7 @@ struct Session::Impl {
             if(complete)out.marked_tape_epoch=receiver->progress().marked_tape_epoch;
             out.complete=complete;
             out.authenticated=complete&&decoded.authenticated;
-            out.source_bytes=complete?source_bytes:0;
+            out.source_bytes=complete?source.bytes:0;
             // Publish the actual decoded receive only after the bounded cable
             // test has proved physical completion, integrity and exact source
             // equality. Failed, cancelled and mismatched tests expose no file.
@@ -710,7 +715,7 @@ struct Session::Impl {
             else if(complete) {
                 out.transmit_fraction=1.;
                 out.status=std::string("Loopback test passed · exact selected ")+(text?"text":"file")+
-                    " received ("+std::to_string(source_bytes)+" bytes)";
+                    " received ("+std::to_string(source.bytes)+" bytes)";
             } else {
                 const auto reason=!transport.error.empty()?transport.error:
                     timed_out?std::string(cable_failure(detail::CableEnd::wall_limit)):
@@ -727,11 +732,13 @@ struct Session::Impl {
         });
     }
     void send(std::stop_token stop,const Settings& s,PreparedXzSource input,bool text,std::uint64_t stream_id) {
-        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value(),s.mark_tape);
-        const auto source_bytes=input.source_bytes;
+        const auto source=input.source_description();
+        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),
+            s.amateur_key.has_value(),s.mark_tape,source);
         update([&](auto& out){out.estimated_seconds=estimate.seconds;});
         Telemetry telemetry(s.profile,!s.simulation,stream_id);
-        StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
+        StreamEncoder encoder(s.profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,s.source_signing_key(),s.mark_tape);
+        if(stop.stop_requested())return;
         WaveformSettings waveform{s.key,{},{},{},s.mark_tape};
         if(s.simulation)waveform.epoch=s.mark_tape?detail::tape_mark::simulated_epoch():detail::random_waveform_epoch();
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
@@ -746,8 +753,8 @@ struct Session::Impl {
         // playback also keeps a short PCM reserve ahead of the device.
         auto silence=end_silence_samples(s.profile);
         struct Produced {
-            std::size_t samples=0,intervals=0;
-            std::uint64_t epoch=0;
+            std::size_t samples=0;
+            std::uint64_t intervals=0,epoch=0;
             std::shared_ptr<const Diagnostics> diagnostics;
         };
         using Buffer=detail::PlaybackBuffer<Produced>;
@@ -786,7 +793,7 @@ struct Session::Impl {
                     out.intervals=block.intervals;
                 }
                 out.transmit_fraction=std::min(.999,static_cast<double>(posted)/static_cast<double>(estimate.samples));
-                out.source_bytes=source_bytes;
+                out.source_bytes=source.bytes;
                 out.status=std::string("Transmitting fast ")+(s.key?"confidential ":s.amateur_key?"authenticated ":"public-zero ")+(text?"text":"file");
             });
             return next.samples;
@@ -870,7 +877,7 @@ struct Session::Impl {
             try {
                 if(cable)loopback(stop,s,*cable,stream_id,path,text,budget);
                 else if(!tx)receive(stop,s,stream_id);
-                else if(text)send(stop,s,prepare_xz_source(byte_source(Bytes(text->begin(),text->end())),s.quota_bytes,stop),true,stream_id);
+                else if(text)send(stop,s,prepare_xz_text(*text,s.quota_bytes,stop),true,stream_id);
                 else {
                     auto source=checked_file_source(path,s.quota_bytes);
                     send(stop,s,prepare_xz_attachment(std::move(source),attachment::filename_from_path(path),s.quota_bytes,stop),false,stream_id);

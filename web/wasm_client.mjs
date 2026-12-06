@@ -60,18 +60,26 @@ export async function boot({root,factorySource,wasmBytes,workletSource,workerSou
             await send(encodeUploadCommit(request.id));return {handled:true};
         }
         if(request.kind==='save_file') {
-            const received=new Promise((resolve,reject)=>downloads.set(request.id,{resolve,reject,size:null,position:0,chunks:[],filename:basename(request.value)}));
             if(signal.aborted)throw new Error('File export cancelled');
+            const filename=basename(request.value);
+            const received=new Promise((resolve,reject)=>downloads.set(request.id,{resolve,reject,filename,files:[],size:0}));
             try {
-                await send(encodeDownload(authorize(basename(request.value))));
-                const download=await received;
-                const blob=new environment.Blob(download.chunks,{type:'application/octet-stream'});
-                const url=environment.URL.createObjectURL(blob),link=node(document,'a','Download received file');
-                link.href=url;link.download=download.filename;link.rel='noopener';root.append(link);link.click();
+                await send(encodeDownload(authorize(filename)));
+                const files=await received;
+                const paired=files.length===2;
+                for(const [index,file] of files.entries()) {
+                    const blob=new environment.Blob(file.chunks,{type:'application/octet-stream'});
+                    const label=paired?(index===0?'Download private keyfile':'Download .pub verification file'):'Download received file';
+                    const url=environment.URL.createObjectURL(blob),link=node(document,'a',label);
+                    link.href=url;link.download=file.filename;link.rel='noopener';root.append(link);
+                    // A second automatic download can be blocked by the browser.
+                    if(index===0)link.click();
+                    environment.setTimeout(()=>{environment.URL.revokeObjectURL(url);link.remove();},60000);
+                }
                 // Keep a visible explicit retry link; offering a download is not
                 // proof that the user saved bytes to persistent device storage.
-                status.textContent='Download offered. Your browser controls where the file is saved.';
-                environment.setTimeout(()=>{environment.URL.revokeObjectURL(url);link.remove();},60000);
+                status.textContent=paired?'Private keyfile and .pub verification file are ready to download.':
+                    'Download offered. Your browser controls where the file is saved.';
                 return {handled:true};
             } finally {downloads.delete(request.id);}
         }
@@ -100,17 +108,22 @@ export async function boot({root,factorySource,wasmBytes,workletSource,workerSou
         else if(message.type==='closed')status.textContent=`Application closed (${message.result})`;
         else if(message.type==='file_begin') {
             const download=downloads.get(message.target);
-            if(!download||download.size!==null||message.size>maximumFile)throw new Error('Unexpected or excessive file export');
-            download.size=message.size;download.filename=basename(message.filename);
+            const previous=download?.files.at(-1);
+            if(!download||download.files.length===2||message.size>maximumFile-download.size||
+                (previous&&previous.position!==previous.size))throw new Error('Unexpected or excessive file export');
+            const filename=download.filename+(previous?'.pub':'');
+            if(message.filename!==filename)throw new Error('Unexpected file export name');
+            download.files.push({filename,size:message.size,position:0,chunks:[]});download.size+=message.size;
         } else if(message.type==='file_chunk') {
-            const download=downloads.get(message.target);
-            if(!download||download.size===null||message.position!==download.position||message.data.length>download.size-download.position)throw new Error('Invalid file export sequence');
-            download.chunks.push(message.data);download.position+=message.data.length;
+            const file=downloads.get(message.target)?.files.at(-1);
+            if(!file||message.position!==file.position||message.data.length>file.size-file.position)throw new Error('Invalid file export sequence');
+            file.chunks.push(message.data);file.position+=message.data.length;
         } else if(message.type==='file_end') {
             const download=downloads.get(message.target);if(!download)throw new Error('Unknown file export completion');
+            const file=download.files.at(-1);
             if(message.error)download.reject(new Error(message.error));
-            else if(download.size===null||download.position!==download.size)download.reject(new Error('Incomplete file export'));
-            else download.resolve(download);
+            else if(!file||file.position!==file.size)download.reject(new Error('Incomplete file export'));
+            else download.resolve(download.files);
         }
     });
     worker.onmessage=event=>{

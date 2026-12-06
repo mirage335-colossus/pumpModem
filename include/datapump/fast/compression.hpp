@@ -9,13 +9,20 @@ namespace datapump::fast {
 // the raw Fast coding API. Reader calls and scratch stay locally bounded.
 SourceReader xz_source(SourceReader,std::uint64_t source_quota=256ULL*1024*1024,
                        std::stop_token={});
-struct PreparedXzSource { Bytes encoded; std::uint64_t source_bytes=0; };
+struct PreparedXzSource {
+    Bytes encoded;
+    std::uint64_t source_bytes=0;
+    bool attachment=false;
+    SourceDescription source_description() const noexcept { return {source_bytes,attachment}; }
+};
 // Compress once into bounded immutable RAM before opening playback. This avoids
 // variable compression work stalling the live audio producer.
 PreparedXzSource prepare_xz_source(SourceReader,std::uint64_t source_quota=256ULL*1024*1024,
                                   std::stop_token={});
-// File payload quotas/counts exclude the bounded source envelope; encoding
-// storage includes it. Text continues to use prepare_xz_source without a prefix.
+// Classify an existing Console attachment envelope without inserting a prefix.
+PreparedXzSource prepare_xz_text(std::string_view,std::uint64_t source_quota=256ULL*1024*1024,
+                                std::stop_token={});
+// Attachment payload sizes exclude the bounded envelope; XZ bytes include it.
 PreparedXzSource prepare_xz_attachment(SourceReader,std::string_view filename,
     std::uint64_t content_quota=256ULL*1024*1024,std::stop_token={});
 // Decoding is invoked only after physical completion and coding/integrity checks.
@@ -27,5 +34,6 @@ std::uint64_t xz_size_bound(std::uint64_t source_bytes);
 // The returned airtime includes actual XZ bytes and physical end silence;
 // source_bps counts original source bytes, not XZ bytes.
 TransmitEstimate estimate_xz_transmission(const Profile&,bool encrypted,SourceReader,
-    std::uint64_t source_quota=256ULL*1024*1024,std::stop_token={},bool amateur_signed=false,bool mark_tape=false);
+    std::uint64_t source_quota=256ULL*1024*1024,std::stop_token={},bool amateur_signed=false,bool mark_tape=false,
+    std::size_t attachment_prefix_bytes=0);
 }

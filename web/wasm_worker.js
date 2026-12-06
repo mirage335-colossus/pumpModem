@@ -21,7 +21,8 @@ function flush() {
 }
 async function call(name,args=[],types=[]) {
     const result=await runtime.ccall(name,'number',types,args,{async:true});
-    if(result!==0)throw new Error(`C++ application ${name} failed`);
+    const completed=runtime._datapump_web_take_mutation_result();
+    if(completed!==0||(result!==undefined&&result!==0))throw new Error(`C++ application ${name} failed`);
 }
 async function process(message) {
     if(message.type==='init') {

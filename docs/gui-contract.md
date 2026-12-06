@@ -141,8 +141,10 @@ waveform. The policy persists while switching Fast channel profiles.
 
 Fast security offers private keyfile encryption, **AMATEUR zeros**, and
 **AMATEUR authentication**. AMATEUR authentication loads a locally trusted
-verification keyfile or a signing keyfile for transmission. The generated
-signing seed and public verification key are separate files. By default, Fast
+verification keyfile or a private signing bundle for transmission. Fast
+keyfile generation writes a separate `.pub` companion containing only
+verification keys. The private signing bundle is needed for MAC-only short
+AMATEUR messages. By default, Fast
 file transfer and saving require authentication, and unauthenticated clipboard
 exports are limited to 128 original bytes. **Shellcode mode** allows public
 attachments and copying larger received text when the transfer used **Audio

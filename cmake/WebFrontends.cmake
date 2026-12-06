@@ -37,7 +37,10 @@ if(DATAPUMP_BUILD_WASM)
     "${CMAKE_SOURCE_DIR}/third_party/qrcodegen/LICENSE"
     "${CMAKE_SOURCE_DIR}/third_party/xz/COPYING.0BSD"
     "${CMAKE_SOURCE_DIR}/third_party/botan/LICENSE"
-    "${CMAKE_SOURCE_DIR}/third_party/ldpc/LICENSE" "${CMAKE_SOURCE_DIR}/third_party/ldpc/WIFI-LICENSE")
+    "${CMAKE_SOURCE_DIR}/third_party/ldpc/LICENSE" "${CMAKE_SOURCE_DIR}/third_party/ldpc/WIFI-LICENSE"
+    "${CMAKE_SOURCE_DIR}/third_party/sqisign/LICENSE" "${CMAKE_SOURCE_DIR}/third_party/sqisign/NOTICE"
+    "${CMAKE_SOURCE_DIR}/third_party/fast-signatures/falcon1024/LICENSE"
+    "${CMAKE_SOURCE_DIR}/third_party/fast-signatures/ml-dsa/LICENSE")
   add_custom_command(OUTPUT "${_wasm_page}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/package-wasm.py"
       --javascript "$<TARGET_FILE:datapump-wasm>"

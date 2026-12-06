@@ -7,10 +7,11 @@ alignment or corrupted source area. It is not a bound on the DSP's raw marker
 candidate event, and it is not an authentication claim for public mode.
 
 Current AMATEUR authentication and private Fast add a whole-source check after
-the DSP's scored physical-completion event. The receiver verifies a 64-byte
-Ed25519 signature or a 32-byte HMAC-SHA256 over the complete encoded source and
-local transfer context before decompression, attachment inspection, or file exposure. The
-source digest does not select DSP geometry or completion. Public zero-key
+the DSP's scored physical-completion event. The receiver checks the matching
+AMATEUR MAC or signature suite, or the confidential 32-byte HMAC-SHA256, over
+the complete encoded source and local context before decompression, attachment
+inspection, or file exposure. The source digest does not select DSP geometry or
+completion. Public zero-key
 randomization and per-cycle checksums provide neither confidentiality nor
 sender authentication. The default policy requires private authentication or a
 valid signature to save files. Local unsigned text reception remains bounded to
@@ -20,34 +21,20 @@ The audio Shellcode exception retains source quotas and actual scored quiet.
 
 ## Three different decisions
 
-1. The selected DSP proposes waveform timing using locally fixed training.
-   Single-carrier acquisition uses locally fixed public training and independent
-   marker verification; the marker length and gate depend on the configured
-   waveform and receiver model. Acoustic OFDM uses a locally fixed training
-   count, normally 16 and 6–16 for automatic short profiles: two repeated blocks seed the sample
-   clock, `training_blocks - 3` independently phased full-band blocks fit the channel and noise,
-   and a separately seeded final block verifies the fitted channel. Its 128
-   verification tones supply 256 sign bits, allowing at most 16 disagreements
-   plus an energy residual check. The final block's other tones fit common
-   gain, phase and timing; its verification tones remain excluded from those
-   fits, and their selection uses only earlier training. Subsequent OFDM blocks
-   separate tracking pilots from verification pilots; tracking fits do not use
-   the verification tones. At the already established block ordinal, maintenance
-   permits at most 32 of 256 sign disagreements, with the same residual-energy
-   guard. This does not admit a new acquisition or search another boundary.
-   The ±24-sample maintenance timing search uses only tracking pilots, on a
-   0.15-sample grid before subgrid refinement, followed by one held-out check.
-   A full-band refresh block between coding cycles must pass that check using
-   the previous channel estimate before updating the estimate.
+1. The selected DSP proposes waveform timing using the configured, addressed
+   opening. Single-carrier acquisition verifies the markers independently.
+   Acoustic OFDM uses distinct opening tiles to fit relative clock drift,
+   channel response and noise, then verifies the fit on held-out evidence.
+   Subsequent OFDM tiles separate tracking and verification tones. A
+   full-band refresh fits the channel only after verification against the
+   previous estimate. Maintenance uses the established block ordinal.
    The [OFDM waveform specification](fast-acoustic-ofdm.md) defines these blocks.
    These provisional locks select only already configured, fixed 2,048-bit
    interval coordinates. They do not expose decoded bytes or authorize source
    completion.
-   SSB capacity uses a marker at every interval. Its 64-symbol short default
-   and 256-symbol unique option are both included in the local profile
-   context. Continuing channel fits use excluded marker witnesses. The
-   terminator supplies separate positive evidence at an interval boundary,
-   followed by independently scored physical absence.
+   The marker schedule follows the local waveform configuration.
+   Continuing channel fits use excluded marker witnesses. The terminator
+   supplies separate positive evidence at an interval boundary.
 2. Before the codec retains any source area, its first complete fixed coding
    cycle must decode and pass the bootstrap check. Public modes retain their
    configured 32-byte salt, public bootstrap checksum, or first-source layout.
@@ -73,8 +60,9 @@ The audio Shellcode exception retains source quotas and actual scored quiet.
    A failed bootstrap is fatal and cannot start another bootstrap. Later fixed
    headers in public first-source mode are canonical zero, and later source
    failures retain charged holes. See the [public first-source layout](fast-capacity-codec.md#first-source-short-single-carrier-public-layout).
-3. Even integrity-confirmed source areas remain opaque and unavailable as a
-   completed file until the DSP observes six seconds of fully scored absence.
+3. Even integrity-confirmed source areas remain opaque until the DSP verifies
+   the terminal or reaches its observed
+   [loss-of-lock fallback](fast-mode.md#integrity-physical-completion-and-bounded-storage).
    Only then does the codec interpret continuation/final flags and padding.
    Every earlier source cycle must have continuation flag zero; the last must
    have final flag one and a canonical `0x80` delimiter followed by zero fill.

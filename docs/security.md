@@ -34,12 +34,11 @@ wire format or cryptographic guarantees. See the
 Fast has three matching local security modes. Private keyfiles provide the
 Serpent-256/AES-256 confidentiality cascade and a complete-source HMAC-SHA256.
 **AMATEUR zeros** applies a public, deterministic zero-key stream to the
-complete source symbols, including FEC-protected bytes and the AMATEUR
-signature. This randomizes the transmitted source symbols while providing no
-secrecy or authenticity. **AMATEUR authentication** applies the same public
-zero-key stream and requires a complete-message Ed25519 signature. Public
-checksums detect channel errors but never establish trust. Mode mismatch or
-verification failure cannot downgrade to another mode.
+complete source symbols. **AMATEUR authentication** uses that public masking
+and also authenticates the source with a locally trusted signing bundle.
+Public checksums detect channel errors. Trust requires the configured
+credential and successful whole-source verification. A mode mismatch or
+failed verification blocks publication.
 
 Fast applies an additional addressed AES mask at the physical constellation
 mapper. The receiver checks the inferred UTC start second first, then the
@@ -52,19 +51,40 @@ separate same-key slots and the opening does not provide replay protection.
 Randomized DATA contexts and whole-source verification have separate roles.
 AMATEUR roots remain public. [Fast physical waveform](fast-mode.md#nonrepeating-waveform-and-outer-encryption).
 
-An AMATEUR signing keyfile is a small 41-byte `DPAMKEY1` file containing a
-versioned kind byte and one 32-byte Ed25519 seed or public key. Keep the seed
-private and distribute the separately saved public verification key through an
-already trusted channel. Imported public keys must canonically encode a nonzero
-point in the Ed25519 prime-order subgroup. The receiver accepts signatures
-against its locally selected verification key. Ed25519 signatures are 64 bytes
-and use the deterministic procedure in RFC 8032.
-[RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html)
+Fast's `DPAMKEY2` signing bundle includes an independently generated 32-byte
+HMAC key and SQIsign-I, SQIsign-V, Falcon-1024, ML-DSA-44 and RSA-4096 keypairs.
+For SQIsign and Falcon, the private file stores independent key-generation
+seeds. Loading it regenerates each key and matches its public bytes against
+the bundle before permitting signing.
+The companion `.pub` contains only their verification keys. Share it through
+an already trusted channel. A `.pub` holder can verify public-key signatures.
+The private bundle is required to authenticate an AMATEUR MAC-only message.
+New confidential Fast keyrings protect the same signing bundle inside their
+authenticated keyfile envelope. Signing key generation leaves the independent
+Serpent and AES roots, random header and pad entropy unchanged. Legacy
+`DPAMKEY1` credentials require regeneration.
 
-Fast authenticates a domain-separated digest over the complete original
-encoded source, transfer salt, profile, source encoding, and source byte count.
-The single private MAC or AMATEUR signature is checked after scored physical
-completion and before XZ decompression, attachment inspection, or file exposure.
+Fast verifies the authentication trailer after scored physical completion and
+before decompressing XZ or inspecting an attachment. The AMATEUR transcript
+binds the complete encoded source digest, both byte counts, attachment flag,
+profile, salt, encoding, locally trusted public-bundle identity, and included
+signature set. Every included authenticator must verify. The decoded body
+must match the authenticated original byte count and type before publication.
+Confidential transfers use only their encrypted whole-source MAC, including
+the independent MAC key in new Fast keyrings. Older confidential keyrings retain
+their existing domain-separated MAC derivation.
+
+SQIsign v3 follows the round-three submission and uses elliptic-curve
+isogenies. It is distinct from conventional elliptic-curve signatures such
+as Ed25519. Revised parameters account for improved isogeny algorithms.
+Published work reports physical power side channels against candidate signer
+implementations, including Round 3. Falcon-1024 is the pinned Falcon submission
+format. ML-DSA-44 is standardized in FIPS 204. RSA-PSS with a 4,096-bit key is
+a classical option. [SQIsign v3](https://sqisign.org/spec/sqisign-20260901.pdf) ·
+[Improved isogeny algorithms](https://eprint.iacr.org/2026/1486) ·
+[Power side-channel study](https://eprint.iacr.org/2026/2508) ·
+[NIST signature status](https://csrc.nist.gov/projects/digital-signatures).
+
 Each private transmission begins with a fresh 128-bit cryptoshredding key in
 its opening capacity cycle. Its keyfile-authenticated credential binds the
 value to the transfer, while the value is an additional input only to that

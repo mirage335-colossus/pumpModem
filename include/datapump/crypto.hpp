@@ -132,14 +132,21 @@ Crypto load_keyfile(const std::filesystem::path& path,
                     const std::optional<std::filesystem::path>& pad = std::nullopt);
 
 struct KeyEntry { std::string name; Crypto key; };
+inline constexpr std::size_t keyring_extension_max_bytes = 32 * 1024;
+// A present extension is delivered only after keyring authentication and
+// validation. The view is valid only during the call.
+using KeyringExtensionReader = std::function<void(std::span<const std::uint8_t>)>;
 // Version 4 stores independently derived cipher roots in an authenticated
 // cascade behind the 16 MiB random header. Older formats are rejected.
-// No plaintext key export is exposed.
+// The optional extension shares that protection. General keyring readers can
+// ignore it. The API exposes no plaintext export of the cipher roots.
 [[nodiscard]] KeyfileGenerationResult create_keyring(const std::filesystem::path& path, const std::vector<std::string>& names,
                     const std::optional<std::filesystem::path>& pad = std::nullopt,
-                    const KeyfileGenerationOptions& generation = {});
+                    const KeyfileGenerationOptions& generation = {},
+                    std::span<const std::uint8_t> authenticated_extension = {});
 std::vector<KeyEntry> load_keyring(const std::filesystem::path& path,
-                    const std::optional<std::filesystem::path>& pad = std::nullopt);
+                    const std::optional<std::filesystem::path>& pad = std::nullopt,
+                    const KeyringExtensionReader& extension_reader = {});
 
 namespace testing {
 // Explicit test fixture helpers. Production create/load never accept reduced
@@ -156,9 +163,11 @@ Crypto load_keyfile(const std::filesystem::path& path, const KeyfilePolicy& poli
 [[nodiscard]] KeyfileGenerationResult create_keyring(const std::filesystem::path& path, const std::vector<std::string>& names,
                     const KeyfilePolicy& policy,
                     const std::optional<std::filesystem::path>& pad = std::nullopt,
-                    const KeyfileGenerationOptions& generation = {});
+                    const KeyfileGenerationOptions& generation = {},
+                    std::span<const std::uint8_t> authenticated_extension = {});
 std::vector<KeyEntry> load_keyring(const std::filesystem::path& path, const KeyfilePolicy& policy,
-                    const std::optional<std::filesystem::path>& pad = std::nullopt);
+                    const std::optional<std::filesystem::path>& pad = std::nullopt,
+                    const KeyringExtensionReader& extension_reader = {});
 } // namespace testing
 
 } // namespace datapump

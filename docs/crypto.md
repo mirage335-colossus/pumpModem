@@ -175,6 +175,13 @@ Production keyfiles require a 16 MiB random header. A file containing one
 `Default` entry occupies 16,777,449 bytes. The optional pad must contain at
 least 1,073,741,825 bytes.
 
+Fast-generated confidential files set flag `0x04` and append a 1–32,768-byte
+opaque signing extension after the named entries, inside both existing
+authentication layers. The shared reader releases the extension only after
+verification. Other modem readers use the normal key entries and ignore the
+extension. The signing material is generated separately from the cipher roots,
+header, and optional pad. Older applications may reject the extension flag.
+
 Even-indexed header and pad bytes feed the Serpent wrapping derivation;
 odd-indexed bytes feed the AES derivation, with pad lengths framed in both.
 Separate SHA-512/HKDF-SHA512 domains derive the wrapping keys. Serpent-CTR is

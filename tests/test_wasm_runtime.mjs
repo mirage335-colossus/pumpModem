@@ -29,7 +29,9 @@ const module=await sandbox.createDataPump({noInitialRun:true,wasmBinary:new Uint
 const invoke=async(name,args=[])=>{
     phase=name;
     const result=await module.ccall(`datapump_web_${name}`,'number',args.map(()=> 'number'),args,{async:true});
-    assert.equal(result,0,`C++ ${name} failed: ${errors.join('\n')}`);
+    assert.equal(module._datapump_web_take_mutation_result(),0,`C++ ${name} failed: ${errors.join('\n')}`);
+    if(result!==undefined)assert.equal(result,0,`C++ ${name} failed: ${errors.join('\n')}`);
+    assert.equal(module._datapump_web_take_mutation_result(),-1,'Native mutation completion was replayed');
 };
 const text=value=>{const bytes=new TextEncoder().encode(value),result=Buffer.alloc(4+bytes.length);result.writeUInt32LE(bytes.length);result.set(bytes,4);return result;};
 const u32=value=>{const result=Buffer.alloc(4);result.writeUInt32LE(value>>>0);return result;};
@@ -138,6 +140,46 @@ assert.equal(control('Cancel')?.enabled,false,'File import started a transmissio
 assert.equal(control('Files in memory')?.records?.length||0,0,'File import manufactured a reception');
 await act(4,control('Use text').id);
 assert(snapshot.controls.some(item=>item.kind==='text'&&item.text===literal),'File import lost the saved composer draft');
+// The credential pair travels through one authorized staged save. The
+// worker must finish both file streams before it completes the service.
+await act(2,control('Security').id,'amateur_auth');
+await act(4,control('Generate keyfile…').id);
+await wait(()=>snapshot.service?.kind==='save_file');
+const keyService=BigInt(snapshot.service.id),keyStart=received.length;
+await send(frame(13,event(13,keyService,'sender.key')));
+const keyFrames=()=>received.slice(keyStart).filter(item=>item.type>=105&&item.type<=107);
+await wait(()=>keyFrames().some(item=>item.type===107),25000);
+const keys=[];
+for(const {type,bytes} of keyFrames()) {
+    assert.equal(bytes.readBigUInt64LE(),keyService);
+    if(type===105) {
+        const length=bytes.readUInt32LE(8);
+        keys.push({name:bytes.subarray(12,12+length).toString(),size:Number(bytes.readBigUInt64LE(12+length)),data:Buffer.alloc(0)});
+    } else if(type===106) {
+        const key=keys.at(-1);
+        assert.equal(bytes.readBigUInt64LE(8),BigInt(key.data.length));
+        assert.equal(bytes.readUInt32LE(16),bytes.length-20);
+        key.data=Buffer.concat([key.data,bytes.subarray(20)]);
+    } else assert.equal(bytes.readUInt32LE(8),0,bytes.subarray(12).toString());
+}
+assert.deepEqual(keys.map(key=>key.name),['sender.key','sender.key.pub']);
+assert(keys.every(key=>key.size===key.data.length));
+assert.equal(keys[0].data.subarray(0,9).toString(),'DPAMKEY2\x01');
+assert.equal(keys[1].data.subarray(0,9).toString(),'DPAMKEY2\x02');
+const reloadKey=async(key,loaded)=>{
+    await act(4,control('Open keyfile…').id);
+    await wait(()=>snapshot.service?.kind==='open_file');
+    const target=snapshot.service.id;
+    await send(frame(10,Buffer.concat([event(13,target,key.name),u64(key.size)])));
+    await send(frame(11,Buffer.concat([u64(target),u64(0),u32(key.size),key.data])));
+    await send(frame(12,u64(target)));
+    await wait(loaded,25000);
+};
+// Reception can replace the one-shot load notice. Compare the transmit
+// action after the open control is available again and loading has finished.
+await wait(()=>control('Transmit text')?.enabled);
+await reloadKey(keys[1],()=>control('Open keyfile…')?.enabled&&control('Transmit text')?.enabled===false);
+await reloadKey(keys[0],()=>control('Transmit text')?.enabled&&control('Security')?.selected==='amateur_auth');
 // Reject an unavailable file capability and complete its error, so a browser
 // waiting for an explicit save cannot hang or receive unrelated output bytes.
 await send(frame(13,event(13,'999999','received.bin')));flush();
@@ -147,4 +189,4 @@ assert(received.some(message=>message.type===107&&message.bytes.readBigUInt64LE(
 for(let i=0;i<50;i++){await tick();await new Promise(resolve=>setTimeout(resolve,2));}
 await module.ccall('datapump_web_destroy',null,[],[],{async:true});
 assert(!errors.some(error=>/Aborted|out of bounds|unreachable/i.test(error)),errors.join('\n'));
-console.log('Actual Wasm application initialization, task polling, literal edits, framed clock, bounded Fast file import, explicit native Robust worker requirement and revoked file capability passed; no network APIs available');
+console.log('Actual Wasm initialization, task polling, literal edits, framed clock, Fast file import and key pair export and reload, native Robust worker requirement, and revoked file capability passed; no network APIs available');

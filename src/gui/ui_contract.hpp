@@ -229,8 +229,10 @@ struct ServiceResult {
     // before consuming/exporting it. Existing native selectors need no event.
     bool track_completion = false;
 };
+enum class ServiceOutput { standard, fast_key_pair };
 struct ServiceCompletion {
     std::uint64_t id = 0;
     std::string error; // Empty only after the requested operation completed.
+    ServiceOutput output = ServiceOutput::standard;
 };
 }

@@ -43,6 +43,7 @@ if(MSVC)
   add_compile_options(/utf-8)
 endif()
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
+include(cmake/FastSignatureBackends.cmake)
 # Shared full-rate transmission output, also used by host/WASM providers and
 # offline audio rendering. It has no receiver or native-device dependency.
 add_library(datapump_background_noise STATIC src/background_noise.cpp src/audio_output.cpp)
@@ -166,7 +167,7 @@ endif()
 add_library(datapump_fft STATIC src/search_fft.cpp)
 target_link_libraries(datapump_fft PRIVATE datapump)
 add_library(datapump_fast STATIC src/fast/profile.cpp src/fast/preset.cpp src/fast/codec.cpp src/fast/compression.cpp src/fast/attachment.cpp
-  src/fast/amateur_key.cpp src/fast/line_code.cpp src/fast/sync_keystream.cpp
+  src/fast/amateur_key.cpp src/fast/signing_keyfile.cpp src/fast/line_code.cpp src/fast/sync_keystream.cpp
   src/fast/tape_mark.cpp src/fast/tape_mark_fsk.cpp src/fast/tape_mark_ofdm.cpp src/fast/tape_mark_single_carrier.cpp
   src/fast/modem.cpp src/fast/acoustic_ofdm.cpp src/fast/simulation.cpp src/fast/session.cpp src/fast/file_transfer.cpp src/fast/telemetry.cpp src/fast/ldpc.cpp
   src/fast/fsk_schedule.cpp src/fast/fsk_transmitter.cpp src/fast/fsk_compatibility.cpp src/fast/fsk_receiver.cpp
@@ -186,7 +187,7 @@ target_include_directories(datapump_fast PUBLIC include)
 target_include_directories(datapump_fast PRIVATE src third_party/xz/src/liblzma/api)
 # Crypto, GF(256), FFT and hardware primitives cross this boundary.
 # The boundary check below keeps Fast independent of other modem engines.
-target_link_libraries(datapump_fast PRIVATE datapump datapump_fft liblzma)
+target_link_libraries(datapump_fast PRIVATE datapump datapump_fft liblzma datapump_fast_signatures)
 add_custom_target(datapump_fast_boundary
   COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/fast_boundary.cmake
@@ -884,6 +885,10 @@ install(FILES third_party/xz/README.datapump.md DESTINATION share/doc/datapump R
 install(FILES third_party/ldpc/LICENSE DESTINATION share/doc/datapump RENAME LDPC-LICENSE)
 install(FILES third_party/ldpc/WIFI-LICENSE DESTINATION share/doc/datapump RENAME LDPC-WIFI-LICENSE)
 install(FILES third_party/botan/LICENSE DESTINATION share/doc/datapump RENAME BOTAN-LICENSE)
+install(FILES third_party/sqisign/LICENSE DESTINATION share/doc/datapump RENAME SQISIGN-LICENSE)
+install(FILES third_party/sqisign/NOTICE DESTINATION share/doc/datapump RENAME SQISIGN-NOTICE)
+install(FILES third_party/fast-signatures/falcon1024/LICENSE DESTINATION share/doc/datapump RENAME FALCON-LICENSE)
+install(FILES third_party/fast-signatures/ml-dsa/LICENSE DESTINATION share/doc/datapump RENAME ML-DSA-LICENSE)
 install(FILES third_party/ldpc/README.md DESTINATION share/doc/datapump RENAME LDPC-SOURCE.md)
 include(cmake/BuildInfo.cmake)
 include(cmake/TriadBench.cmake)
