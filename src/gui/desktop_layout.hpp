@@ -14,6 +14,7 @@ inline constexpr int body_growth_width = 1030;
 inline constexpr int margin = 16, field_height = 27, label_height = 16;
 inline constexpr int action_height = 29, compact_action_height = 20;
 inline constexpr int fast_page_top = 86, unslotted_top = 24, unslotted_row_spacing = 56, unslotted_height = 28;
+inline constexpr int fast_signal_row_height = 72;
 inline constexpr int transmit_scope_rows = 6, transmit_scope_row_height = 17;
 
 enum class Slot {
@@ -65,10 +66,6 @@ struct Rect {
     bool operator==(const Rect&) const = default;
 };
 
-struct FastAssumptionsVisibility {
-    bool spread=true,selective=true,margin=true,shift=true;
-};
-
 // One shared desktop arrangement, in logical client coordinates. Adapters
 // retain native widget behavior and font drawing. Header/identity and modem
 // controls/status surround the tab viewport, so they persist across pages.
@@ -79,8 +76,7 @@ struct DesktopLayout {
     static constexpr int default_width = ui::default_width, default_height = ui::default_height;
     static constexpr int min_width = ui::min_width, min_height = ui::min_height;
     explicit DesktopLayout(int width = default_width, int height = default_height,
-                           bool transmit_scope_visible = true, bool force_transmit_visible = false,
-                           FastAssumptionsVisibility assumptions_visible = {}) {
+                           bool transmit_scope_visible = true, bool force_transmit_visible = false) {
         auto& out = *this;
         constexpr int tabs_y = 227, page_y = 259;
         const int page_bottom = height - 158;
@@ -125,14 +121,13 @@ struct DesktopLayout {
         out[Slot::fast_open_key]={fast_open_key_x,compact_key_y,fast_key_action_width,field_height};
         out[Slot::fast_generate_key]={width-margin-fast_key_action_width,compact_key_y,fast_key_action_width,field_height};
         const int signals_width=(fast_width-fast_gap)*2/3;
-        int fast_plot_y=height-400,fast_plot_height=195;
-        if(compact_fast_console) {
-            // Preserve the lists, their actions and plot labels at the minimum
-            // height; extra height grows the plots before the lists.
-            fast_plot_y=std::max(compact_history_y+116,height-400);
-            fast_plot_height=std::min(195,std::max(100,height-203-fast_plot_y));
-        }
-        const int fast_history_height=std::max(54,fast_plot_y-compact_history_y-62);
+        // Keep one full wrapped signal row at the minimum height and give
+        // the browser more space before growing the plots at desktop sizes.
+        constexpr int fast_result_gap=60;
+        const int fast_min_history=fast_signal_row_height+2+std::clamp((height-fast_min_height)/2,0,48);
+        const int fast_plot_y=std::max(compact_history_y+fast_min_history+fast_result_gap,height-400);
+        const int fast_plot_height=std::clamp(height-197-fast_plot_y,0,195);
+        const int fast_history_height=fast_plot_y-compact_history_y-fast_result_gap;
         const int fast_result_actions_y=compact_history_y+fast_history_height+4;
         out[Slot::fast_history]={margin,compact_history_y,signals_width,fast_history_height};
         out[Slot::fast_files]={margin+signals_width+fast_gap,compact_history_y,fast_width-signals_width-fast_gap,fast_history_height};
@@ -149,18 +144,17 @@ struct DesktopLayout {
         // simulation or a duplex loopback test injects their selected effects.
         constexpr std::array fast_assumptions{Slot::fast_baseband_oscillator,Slot::fast_shift_oscillator,
             Slot::fast_spread,Slot::fast_selective,Slot::fast_margin,Slot::fast_shift_hz};
-        const std::array visible_assumptions{true,true,assumptions_visible.spread,assumptions_visible.selective,
-            assumptions_visible.margin,assumptions_visible.shift};
-        const auto visible_count=static_cast<int>(std::count(visible_assumptions.begin(),visible_assumptions.end(),true));
+        // Allow the oscillator and spread choices to display their units.
+        // Hidden controls leave their allocated column untouched.
+        constexpr std::array fast_assumption_percent{20,20,21,11,13,15};
         constexpr int fast_assumption_gap=8;
-        const int fast_assumption_width=(fast_width-(visible_count-1)*fast_assumption_gap)/visible_count;
-        int assumption_position=0;
+        const int fast_assumptions_width=fast_width-5*fast_assumption_gap;
+        int fast_assumption_x=margin;
         for(std::size_t i=0;i<fast_assumptions.size();++i) {
-            if(!visible_assumptions[i])continue;
-            const int x=margin+assumption_position*(fast_assumption_width+fast_assumption_gap);
-            ++assumption_position;
-            const int column_width=assumption_position==visible_count?width-margin-x:fast_assumption_width;
-            out[fast_assumptions[i]]={x,height-130,column_width,field_height};
+            const int column_width=i+1==fast_assumptions.size()?width-margin-fast_assumption_x:
+                fast_assumptions_width*fast_assumption_percent[i]/100;
+            out[fast_assumptions[i]]={fast_assumption_x,height-130,column_width,field_height};
+            fast_assumption_x+=column_width+fast_assumption_gap;
         }
         out[Slot::fast_device]={margin,height-80,fast_wide_column,field_height};
         out[Slot::fast_profile]={margin+fast_wide_column+fast_gap,height-80,fast_wide_column,field_height};

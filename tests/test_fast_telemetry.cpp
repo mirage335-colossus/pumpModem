@@ -457,8 +457,65 @@ void fsk_preamble() {
             !frame->constellation_count&&!receiver.progress().intervals,
             "Single-carrier FSK did not publish independent opening observations during acquisition");
     require(std::ranges::all_of(std::span(frame->preamble_points).first(frame->preamble_count),[](auto point) {
-        return std::abs(point.real())<=1.F&&point.imag()>0.F&&point.imag()<=1.F;
-    }),"Single-carrier FSK measured opening points were outside the tone-contrast display range");
+        return std::abs(point.real())<=1.F&&std::abs(point.imag())<=1.F;
+    }),"Single-carrier 4-FSK measured opening points were outside the fixed square coordinates");
+}
+void fsk_tone_spread() {
+    auto p=capacity_profile(Channel::wire);
+    apply_fsk_mode(p,fsk_modes().back().id);
+    auto bits=input();
+    bits.resize(1);
+    const auto pcm=transmit(p,bits);
+    require(pcm.size()>2*p.sample_rate,"Binary FSK fixture did not emit its settling span");
+    const auto clean=std::span<const float>(pcm).first(2*p.sample_rate);
+    std::vector<float> echo(clean.begin(),clean.end());
+    const auto lag=static_cast<std::size_t>(std::lround(p.sample_rate*.016));
+    for(auto tick=lag;tick<echo.size();++tick)echo[tick]+=0.8F*clean[tick-lag];
+    const auto observe=[&](std::span<const float> samples) {
+        std::size_t count=0;
+        double span=0.,leakage=0.;
+        Receiver receiver(p,[](std::span<const float>){},{},{},{},ReceiverInputModel::unknown,observer_waveform,
+            [&](auto point) {
+                if(std::abs(point.real())<=1.F&&point.imag()>=0.F&&point.imag()<=1.F) {
+                    ++count;
+                    span+=std::abs(point.real());
+                    leakage+=point.imag();
+                }
+            });
+        require(receiver.consume(samples)==samples.size(),"FSK settling fixture did not consume the observed prefix");
+        require(count>50&&!receiver.progress().acquired&&!receiver.progress().physical_complete&&
+                receiver.progress().opening.stage==OpeningStage::searching,
+            "FSK settling did not expose unverified measurements before the addressed timing candidate");
+        std::clog<<"FSK settling "<<count<<" points, mean separation "<<span/count<<", off-tone fraction "<<leakage/count<<'\n';
+        return std::pair{span/count,leakage/count};
+    };
+    const auto unobstructed=observe(clean),overlapped=observe(echo);
+    require(unobstructed.first>overlapped.first+.03&&overlapped.second>unobstructed.second+.03,
+        "An echo did not broaden the measured binary FSK scatter on fixed axes");
+
+    const auto baseline=receive(p,pcm);
+    std::vector<float> evidence;
+    bool timing_candidate=false,measured_data=false,legacy_data=false;
+    Receiver tapped(p,[&](std::span<const float> soft){evidence.insert(evidence.end(),soft.begin(),soft.end());},
+        [&](auto point){legacy_data|=std::abs(point.real())==1.F&&point.imag()==0.F;},
+        {},{},ReceiverInputModel::unknown,observer_waveform,{},[&](auto point) {
+            measured_data|=std::abs(point.real())<=1.F&&point.imag()>=0.F&&point.imag()<=1.F&&
+                (std::abs(point.real())<1.F||point.imag()>0.F);
+        });
+    for(std::size_t offset=0;offset<pcm.size();offset+=2048) {
+        tapped.push(std::span<const float>(pcm).subspan(offset,std::min<std::size_t>(2048,pcm.size()-offset)));
+        timing_candidate|=!tapped.progress().acquired&&tapped.progress().opening.stage==OpeningStage::timing_candidate;
+    }
+    std::array<float,2048> quiet{};
+    for(std::size_t left=p.sample_rate;left&&!tapped.progress().physical_complete;) {
+        const auto count=std::min(left,quiet.size());
+        tapped.push(std::span<const float>(quiet).first(count));
+        left-=count;
+    }
+    tapped.finish();
+    require(timing_candidate&&legacy_data&&measured_data&&evidence==baseline.soft&&
+            baseline.progress.physical_complete&&tapped.progress().physical_complete,
+        "Binary FSK display measurements lost a timing stage, replaced legacy points, or changed received evidence");
 }
 void sessions() {
     Settings settings;settings.device="telemetry fixture";
@@ -503,5 +560,5 @@ void sessions() {
     other.close();await([&]{return other.ready_to_close();},"second diagnostic session did not close");
 }
 }
-int main(){try{collector();captured_pcm_and_receiver_points();noise_referenced_loopback();acoustic_batches();input_observations();observers();fsk_preamble();sessions();std::cout<<"fast immutable telemetry, waveform/spectrum and observer isolation passed\n";return 0;}
+int main(){try{collector();captured_pcm_and_receiver_points();noise_referenced_loopback();acoustic_batches();input_observations();observers();fsk_preamble();fsk_tone_spread();sessions();std::cout<<"fast immutable telemetry, waveform/spectrum and observer isolation passed\n";return 0;}
 catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

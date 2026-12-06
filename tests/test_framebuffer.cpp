@@ -333,19 +333,37 @@ void fast_console_visibility() {
     const auto& baseband=declaration(ui::Field::fast_sim_baseband_oscillator);
     const auto frame=[&] {return app.control_layout(baseband,1200,800).frame;};
     const auto ordinary=frame();
+    const auto& shift=declaration(ui::Field::fast_sim_shift_hz);
     require(label_visible("Doppler / delay")&&!scene_text(session,"Search margin (x)")&&
         !scene_text(session,"Shift frequency (Hz)")&&label_visible("Mark tape",false),"Fast ordinary acoustic visibility");
     app.toggle(ui::Field::developer_mode,true);session.tick();
     require(label_visible("Search margin (x)")&&label_visible("Shift frequency (Hz)")&&
-        label_visible("Mark tape")&&frame().w<ordinary.w,"Fast developer controls did not reflow the acoustic row");
+        label_visible("Mark tape")&&frame()==ordinary,"Fast Developer mode moved an existing acoustic control");
+    const auto shift_frame=app.control_layout(shift,1200,800).frame;
     app.select(ui::Field::fast_profile,"wire");session.tick();
     require(!scene_text(session,"Doppler / delay"),"Audio cable exposed Doppler even in Developer mode");
     app.toggle(ui::Field::developer_mode,false);session.tick();
     require(!scene_text(session,"Search margin (x)")&&!scene_text(session,"Shift frequency (Hz)")&&
-        label_visible("Mark tape",false)&&frame().w>ordinary.w,"Fast ordinary cable controls did not reflow");
+        label_visible("Mark tape",false)&&frame()==ordinary,"Fast Audio cable selection moved an existing control");
     app.select(ui::Field::fast_profile,"ssb");session.tick();
     require(label_visible("Doppler / delay")&&label_visible("Shift frequency (Hz)")&&
-        !scene_text(session,"Search margin (x)"),"Fast ordinary radio visibility");
+        !scene_text(session,"Search margin (x)")&&app.control_layout(shift,1200,800).frame==shift_frame,
+        "Fast ordinary radio visibility or geometry changed");
+    auto& received=const_cast<ui::FieldState&>(app.field(ui::Field::fast_history));
+    const std::string message="RECEIVED · authenticated · 150 bytes · Help is on the way. The first team will approach from the south road and meet us at the gate before sunset.";
+    received.records={{"preview",{{.text=message,.x=5,.y=1,.w=-8,.h=ui::fast_signal_row_height-2,.wrap=true}}}};
+    for(const int height:{ui::fast_min_height,ui::fast_default_height}) {
+        session.resize({ui::min_width,height+22,{8,18}});session.tick();
+        const auto browser=app.control_layout(declaration(ui::Field::fast_history),ui::min_width,height).widget;
+        std::string rendered;int lines=0;
+        for(const auto& p:session.scene().primitives) {
+            if(p.kind!=surface::Primitive::Kind::text||!p.clip||*p.clip!=browser)continue;
+            require(p.bounds.y>=browser.y&&p.bounds.y+p.bounds.h<=browser.y+browser.h,
+                "Fast received preview extends below its browser");
+            rendered+=p.text;++lines;
+        }
+        require(rendered==message&&lines>=2,"A complete representative preview did not wrap in the Fast browser");
+    }
     app.close();
 }
 void bezel(framebuffer::Session& session,unsigned number) {session.press_mfd_button(number);session.tick();}

@@ -84,7 +84,7 @@ public:
     using Verify=std::function<bool(const AcquisitionCandidate&)>;
     using OpeningContexts=std::function<std::vector<detail::WaveformContext>()>;
 
-    PositiveFskAcquisition(AcquisitionConfig,Verify,OpeningContexts);
+    PositiveFskAcquisition(AcquisitionConfig,Verify,OpeningContexts,SymbolObserver preamble_observer={});
     ~PositiveFskAcquisition();
     PositiveFskAcquisition(PositiveFskAcquisition&&) noexcept;
     PositiveFskAcquisition& operator=(PositiveFskAcquisition&&) noexcept;
@@ -99,6 +99,7 @@ public:
     std::optional<AnalysisSupport> retained_support() const noexcept;
     std::size_t consume_tracking(std::span<const float>,const FskAnalysisStream::Observe&,std::stop_token={});
     bool acquired() const noexcept;
+    OpeningProgress opening_progress() const noexcept;
     std::uint64_t raw_samples_consumed() const noexcept;
     std::uint64_t baseband_count() const noexcept;
     std::uint64_t proposals_tested() const noexcept;

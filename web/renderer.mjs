@@ -221,7 +221,8 @@ export class Renderer {
                     const cell=record.cells[index];let node=row.children[index];if(!node)node=element(this.doc,'span');
                     text(node,cell.text);node.className=`dp-tone-${cell.tone}`;
                     node.style.fontWeight=cell.bold?'bold':'normal';node.style.fontSize=`${cell.fontSize||13}px`;
-                    if(Number.isFinite(cell.x))Object.assign(node.style,{position:'absolute',left:`${cell.x}px`,top:`${cell.y}px`,height:`${cell.h}px`,width:cell.w>0?`${cell.w}px`:`calc(100% - ${cell.x-cell.w}px)`,minWidth:cell.w>0?'0':'max-content',marginRight:cell.w<0?`${-cell.w}px`:'0'});
+                    node.style.whiteSpace=cell.wrap?'pre-wrap':'';node.style.overflowWrap=cell.wrap?'anywhere':'';
+                    if(Number.isFinite(cell.x))Object.assign(node.style,{position:'absolute',left:`${cell.x}px`,top:`${cell.y}px`,height:`${cell.h}px`,width:cell.w>0?`${cell.w}px`:`calc(100% - ${cell.x-cell.w}px)`,minWidth:cell.w>0||cell.wrap?'0':'max-content',marginRight:cell.w<0?`${-cell.w}px`:'0'});
                     cells.push(node);
                 }
                 children(row,cells);

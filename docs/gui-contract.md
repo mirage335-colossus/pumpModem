@@ -344,13 +344,20 @@ See [Fast mode](fast-mode.md#fast-simulation) for operation and qualification li
 
 Fast Live and loopback waveform/waterfall snapshots follow captured PCM on a
 bounded display path independent of receiver acquisition and decoding. Loopback
-never substitutes generated playback samples for received plots. Input I/Q and
-equalized QAM points come from receiver progress and may lag capture. QAM preamble
-observations have a separate plot state that distinguishes acquisition from a
-verified opening. The FSK preamble plot puts measured contrast on a 0–1 scale
-for each observed tone. Once DATA arrives, bars show each tone's share of the
-recent decisions. For parallel FSK, lower and upper tones are counted across
-all groups. Retained decisions and constellation points are
+never substitutes generated playback samples for received plots. Raw and fitted
+QAM observations come from receiver processing and may lag capture. The plot
+and status distinguish a timing candidate, a tracking fit during preamble
+verification, and a verified opening. The Console also shows available carrier
+and sample-clock estimates during preamble verification. A configured settling
+period can precede the receiver's first timing evidence.
+
+The FSK scatter uses the same fixed axes for preamble and DATA. Binary FSK
+places lower and upper tones on the left and right with energy outside the
+dominant tone on the vertical axis. Parallel FSK uses those axes for each
+pair and plots the energy at the intervening frequency as its leakage
+indicator. Four-tone FSK weights the four reference corners by measured tone
+energy. Interference, noise and timing errors can all broaden the scatter.
+Retained observations are
 identified by their receiver-sample age. During or
 after an eligible loopback test, **Last loopback signal SNR** compares a payload
 signal estimate near decoded receiver progress with microphone noise captured during the 250 ms
@@ -685,8 +692,11 @@ produced by shared code; native adapters do not compute modem or receive state.
 
 Fast uses an 800-logical-pixel default height and a 720-logical-pixel minimum.
 Its compact layout places the six receiver-declaration fields together in the
-Console row and covers Console, Simulation and Modem details, with profile,
-audio and action controls accessible across tabs. Both adapters apply the same
+Console row. Fields retain their positions and widths when Developer mode hides
+or reveals a setting. The Signals browser has room for a wrapped preview at
+the minimum height and grows at the ordinary height. The layout covers Console,
+Simulation and Modem details, with profile, audio and action controls accessible
+across tabs. Both adapters apply the same
 content-size limits through their native window sizing APIs.
 
 Robust uses a 1244×976 logical default and a 920-pixel minimum height. Legacy

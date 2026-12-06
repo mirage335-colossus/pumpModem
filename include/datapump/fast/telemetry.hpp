@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datapump/fast/profile.hpp"
+#include "datapump/fast/modem.hpp"
 #include <array>
 #include <chrono>
 #include <complex>
@@ -25,6 +25,7 @@ struct Diagnostics {
     std::uint32_t sample_rate=0;
     unsigned constellation=0,fsk_groups=0;
     bool transmitting=false,acquired=false,spectrum_valid=false,acoustic_ofdm=false,fsk=false;
+    OpeningProgress opening;
     std::optional<LoopbackSnrEstimate> last_loopback_snr;
     std::chrono::steady_clock::time_point captured_at{};
     // Local PCM coordinates of the last finite observations. These only tell
@@ -46,6 +47,7 @@ struct Diagnostics {
 
 std::uint64_t next_diagnostics_stream_id() noexcept;
 std::shared_ptr<const Diagnostics> initial_diagnostics(const Profile&,bool transmitting,std::uint64_t stream_id) noexcept;
+std::string_view opening_status(OpeningStage) noexcept;
 
 // One worker owns the collector; consumers only see immutable frames. Arrays
 // remain fixed for the stream lifetime. Symbol recording is an O(1) modem tap;
@@ -58,6 +60,7 @@ public:
     void record_symbol(std::complex<float>) noexcept;
     void record_input(std::complex<float>) noexcept;
     void record_preamble(std::complex<float>) noexcept;
+    void record_opening(OpeningProgress progress) noexcept {opening_=progress;}
     // Returns a new frame at most once per 100 ms, otherwise null. An allocation
     // failure drops diagnostic output only and cannot abort the transfer.
     std::shared_ptr<const Diagnostics> publish(bool acquired,Clock::time_point now=Clock::now()) noexcept;
@@ -68,6 +71,7 @@ private:
     std::uint32_t sample_rate_;
     unsigned constellation_,fsk_groups_;
     bool transmitting_,acoustic_ofdm_,fsk_,published_=false;
+    OpeningProgress opening_;
     Clock::time_point last_publication_{};
     std::array<float,1024> waveform_{};
     std::array<std::complex<float>,512> points_{};

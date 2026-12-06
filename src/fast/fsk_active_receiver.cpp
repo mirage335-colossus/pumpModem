@@ -1,6 +1,7 @@
 #include "fsk_active_receiver.hpp"
 
 #include "fsk_active_diffuse.hpp"
+#include "fsk_observation.hpp"
 #include "fsk_schedule.hpp"
 #include "fsk_active_startup.hpp"
 #include "phase_envelope.hpp"
@@ -29,6 +30,32 @@ constexpr double maximum_short_diffuse_delay_ms=11.;
 constexpr double maximum_short_diffuse_width_hz=55.;
 constexpr double maximum_extended_acoustic_clock_ppm=100./(1.-100.*.5e-6);
 constexpr double local_tone_frontend_support_ms=2.;
+
+std::array<Sample,4> tone_rotations(unsigned count,double carrier_hz) {
+    std::array<Sample,4> rotation{};
+    for(unsigned tone=0;tone<count;++tone)
+        rotation[tone]=std::polar(1.,-2.*std::numbers::pi*(tone_offset_hz(tone,count)+carrier_hz)/analysis_rate);
+    return rotation;
+}
+
+std::array<double,4> tone_powers(std::span<const Sample> input,std::span<const Sample> rotations) {
+    std::array<double,4> powers{};
+    for(unsigned tone=0;tone<rotations.size();++tone) {
+        Sample phase{1.},sum{};
+        for(const auto x:input) {
+            sum+=phase*x;
+            phase*=rotations[tone];
+        }
+        powers[tone]=std::norm(sum)/input.size();
+    }
+    return powers;
+}
+
+void observe_aperture(const SymbolObserver& observer,std::span<const Sample> input,std::span<const double> energies) {
+    double power=0.;
+    for(const auto value:input)power+=std::norm(value);
+    observe_tone_scatter(observer,energies,power);
+}
 
 bool is_radio(Channel channel) noexcept {
     return channel==Channel::ssb||channel==Channel::fm;
@@ -139,7 +166,7 @@ struct AcousticReceiver::Impl {
     const long double sample_resolution;
     const StartupToneLimits startup_limits;
     IntervalSink sink;
-    SymbolObserver input_observer,preamble_observer;
+    SymbolObserver input_observer,preamble_observer,scatter_observer;
     std::optional<ConstellationTerminal> terminal;
     double startup_carrier_hz=0.,tracked_carrier_offset_hz=0.;
     double startup_noise=0.;
@@ -149,7 +176,8 @@ struct AcousticReceiver::Impl {
     ActiveFskStream stream;
 
     Impl(Profile wire,std::uint32_t rate,bool native_pcm,ChannelAssumptions assumptions,IntervalSink intervals,
-        SymbolObserver symbols,SymbolObserver raw,std::stop_token token,WaveformSettings settings,SymbolObserver preamble)
+        SymbolObserver symbols,SymbolObserver raw,std::stop_token token,WaveformSettings settings,SymbolObserver preamble,
+        SymbolObserver scatter)
         :profile(wire),waveform_settings(std::move(settings)),config(receive_config(rate,wire,assumptions)),stop(token),
          sample_resolution(native_pcm?0x1p-15L:0x1p-23L),
          startup_limits{config.maximum_path_ticks,
@@ -162,6 +190,7 @@ struct AcousticReceiver::Impl {
                  assumptions.doppler_hz>0.,terminal_envelope(profile,assumptions),
                  uses_diffuse_tone_covariance(profile,assumptions)?assumptions.doppler_hz*assumptions.margin:0.},
          sink(std::move(intervals)),input_observer(std::move(raw)),preamble_observer(std::move(preamble)),
+         scatter_observer(std::move(scatter)),
          stream(config,hooks(std::move(symbols))) {
         if(!sink)throw Error("Fast continuous-symbol FSK requires an interval sink");
     }
@@ -179,6 +208,7 @@ struct AcousticReceiver::Impl {
         result.assess_pilot=[this](const auto& support,std::stop_token token) {return pilot(support,token);};
         result.interval=[this](auto weights) {publish(weights);};
         result.symbols=std::move(symbols);
+        result.preamble=preamble_observer;
         result.terminal=[this](const auto& support,std::stop_token token) {
             if(!terminal)return TerminalObservation{};
             const auto receipt=terminal->observe(support,token);
@@ -238,7 +268,6 @@ struct AcousticReceiver::Impl {
         const bool diffuse=startup_limits.terminal_envelope==TerminalEnvelope::diffuse;
         const auto core=diffuse?diffuse_tone_core:3*chips/4;
         const auto inset=(chips-core)/2;
-        constexpr auto tau=2.*std::numbers::pi;
         if(pilot.hint_tick<group_ticks||!support.preceding_positive||
            support.preceding_positive->reference_tick+group_ticks!=support.predicted.reference_tick)
             return {};
@@ -250,33 +279,26 @@ struct AcousticReceiver::Impl {
            extent>support.analysis.samples.size()-(first-support.analysis.first_tick))return {};
         const auto count=config.acquisition.tone_count;
         const auto width=tone_bits(count);
+        const auto first_data_group=config.startup_training_groups+detail::waveform_nonce_bits/(maximum_data_symbols*width);
+        const auto& display=support.group>first_data_group?scatter_observer:preamble_observer;
         const auto offset=first-support.analysis.first_tick;
         // Independent startup noise and the converter averaging ratio set
         // the score scale. The fitted diffuse envelope retains that noise floor.
         const auto variance=std::max(1.e-30,4*startup_noise*startup_noise*analysis_rate/config.acquisition.sample_rate);
         if(diffuse) {
             auto result=score_diffuse_tone_data(support.analysis.samples.subspan(offset,extent),
-                pilot.suggested_carrier_hz,variance,token);
+                pilot.suggested_carrier_hz,variance,token,display);
             if(result)record_data_aperture(*result,first,extent,observed);
             return result;
         }
-        std::array<Sample,4> rotation{};
-        for(unsigned tone=0;tone<count;++tone)
-            rotation[tone]=std::polar(1.,-tau*(tone_offset_hz(tone,count)+pilot.suggested_carrier_hz)/analysis_rate);
+        const auto rotation=tone_rotations(count,pilot.suggested_carrier_hz);
         DataDecision result;
         result.bit_count=maximum_data_symbols*width;
         for(unsigned symbol=0;symbol<maximum_data_symbols;++symbol) {
             if(token.stop_requested())return {};
             const auto input=support.analysis.samples.subspan(offset+symbol*chips,core);
-            std::array<double,4> energy{};
-            for(unsigned tone=0;tone<count;++tone) {
-                Sample phase{1.},sum{};
-                for(const auto x:input) {
-                    sum+=phase*x;
-                    phase*=rotation[tone];
-                }
-                energy[tone]=std::norm(sum)/core;
-            }
+            const auto energy=tone_powers(input,std::span(rotation).first(count));
+            if(display)observe_aperture(display,input,std::span(energy).first(count));
             for(unsigned bit=0;bit<width;++bit) {
                 std::array<double,2> best{};
                 for(unsigned tone=0;tone<count;++tone) {
@@ -300,7 +322,7 @@ struct AcousticReceiver::Impl {
     }
 
     std::optional<DataDecision> score_diffuse_tone_data(std::span<const Sample> observations,double carrier_hz,
-        double variance,std::stop_token token) const {
+        double variance,std::stop_token token,const SymbolObserver& display) const {
         constexpr auto core=diffuse_tone_core;
         double power=0.;
         for(unsigned symbol=0;symbol<maximum_data_symbols;++symbol)
@@ -315,6 +337,7 @@ struct AcousticReceiver::Impl {
             const auto step=-2.*std::numbers::pi*(tone_offset_hz(tone,2)+carrier_hz)/analysis_rate;
             for(std::size_t i=0;i<core;++i)derotation[tone][i]=std::polar(1.,step*i);
         }
+        const auto rotation=tone_rotations(2,carrier_hz);
         DataDecision result;
         result.bit_count=maximum_data_symbols;
         for(unsigned symbol=0;symbol<maximum_data_symbols;++symbol) {
@@ -326,8 +349,26 @@ struct AcousticReceiver::Impl {
             const auto difference=(scores[0]-scores[1])/power;
             if(!std::isfinite(difference))return {};
             result.soft[symbol]=static_cast<float>(std::clamp(difference,-30.,30.));
+            if(display) {
+                const auto energies=tone_powers(input,std::span(rotation).first(2));
+                observe_aperture(display,input,std::span(energies).first(2));
+            }
         }
         return result;
+    }
+
+    void observe_pilot(const StreamPilot& support,const PositivePilotProposal& proposed) const {
+        const auto tones=config.acquisition.tone_count;
+        const auto first=proposed.hint_tick+(chips-tone_observation_samples)/2;
+        const auto rotation=tone_rotations(tones,proposed.suggested_carrier_hz);
+        for(unsigned slot=0;slot<public_slots;slot+=2) {
+            const auto at=first+slot*chips;
+            if(at<support.analysis.first_tick||at-support.analysis.first_tick>support.analysis.samples.size()||
+               tone_observation_samples>support.analysis.samples.size()-(at-support.analysis.first_tick))break;
+            const auto input=support.analysis.samples.subspan(at-support.analysis.first_tick,tone_observation_samples);
+            const auto energies=tone_powers(input,std::span(rotation).first(tones));
+            observe_aperture(preamble_observer,input,std::span(energies).first(tones));
+        }
     }
 
     PilotAssessment pilot(const StreamPilot& support,std::stop_token token) {
@@ -342,6 +383,8 @@ struct AcousticReceiver::Impl {
              config.acquisition.center_hz},token,word);
         const auto allowance=ServoAllowance{0.,0.,0.,DataEvidencePolicy::local_complex_gain,true};
         if(!proposed||token.stop_requested())return {};
+        if(preamble_observer&&support.group<=config.startup_training_groups)
+            observe_pilot(support,*proposed);
         // Support includes the complete interval from early observable
         // arrivals through the allowed delayed arrival families. A single
         // spectral peak is never the transmitted clock.
@@ -396,7 +439,13 @@ struct AcousticReceiver::Impl {
             }
         }
         state=stream.progress();
-        if(state.acquired)state.carrier_error_hz=startup_carrier_hz+tracked_carrier_offset_hz;
+        if(state.acquired) {
+            state.carrier_error_hz=startup_carrier_hz+tracked_carrier_offset_hz;
+            if(state.opening.stage==OpeningStage::tracking) {
+                state.opening.carrier_error_hz=state.carrier_error_hz;
+                if(!config.independent_carrier)state.opening.clock_error_ppm=state.clock_error_ppm;
+            }
+        }
         observations.input_ticks=first+count;
         return count;
     }
@@ -404,9 +453,9 @@ struct AcousticReceiver::Impl {
 
 AcousticReceiver::AcousticReceiver(Profile profile,std::uint32_t rate,bool native_pcm,ChannelAssumptions assumptions,
     IntervalSink sink,SymbolObserver symbols,SymbolObserver input,std::stop_token stop,WaveformSettings waveform,
-    SymbolObserver preamble)
+    SymbolObserver preamble,SymbolObserver scatter)
     :impl_(std::make_unique<Impl>(profile,rate,native_pcm,assumptions,std::move(sink),std::move(symbols),std::move(input),stop,
-        std::move(waveform),std::move(preamble))) {}
+        std::move(waveform),std::move(preamble),std::move(scatter))) {}
 AcousticReceiver::~AcousticReceiver()=default;
 AcousticReceiver::AcousticReceiver(AcousticReceiver&&) noexcept=default;
 AcousticReceiver& AcousticReceiver::operator=(AcousticReceiver&&) noexcept=default;

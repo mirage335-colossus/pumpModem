@@ -6629,6 +6629,24 @@ Compact run and replay receipts under `local-evidence/fast-acoustic-worst/`
 retain the capture hashes. The raw captures were removed after replay.
 Retain the receipts until later qualification supersedes this evidence.
 
+## Fast preamble display and FSK symbol separation
+
+In the 40-second stationary bulk OFDM fixture, raw observations appeared
+at 2.22 seconds of input. The existing search nominated a timing candidate
+at 30.89 seconds. The receiver exposed its clock fit at 40.45 seconds and
+verified the opening at 41.13 seconds. Turning display observations on or
+off left the decoded soft values and physical completion tick identical.
+The wrong-key control displayed only raw input and never released a source.
+[Bulk OFDM display fixture](../tests/test_fast_acoustic_moving_ofdm.cpp).
+
+For the same two seconds of binary FSK settling PCM, adding a 16 ms echo
+at 0.8 times the direct amplitude reduced mean absolute tone balance from
+0.852 to 0.749 and lifted mean off-tone power from 0.113 to 0.180. The axes
+were fixed and both receptions were still searching. This isolates the
+effect of that echo on displayed separation and does not calibrate the
+scatter as a general ISI measurement.
+[Binary FSK display fixture](../tests/test_fast_telemetry.cpp).
+
 ## Fast Acoustic worst GUI loopback with synthetic spread
 
 The earlier physical Short probes exercised the declared waveform with

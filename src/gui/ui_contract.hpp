@@ -88,6 +88,7 @@ struct RecordCell {
     int x=0,y=0,w=-8,h=24,font_size=13;
     TextTone tone=TextTone::normal;
     bool bold=false;
+    bool wrap=false;
     bool operator==(const RecordCell&) const = default;
 };
 struct Record {

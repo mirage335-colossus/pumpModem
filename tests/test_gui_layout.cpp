@@ -116,7 +116,9 @@ void fast_responsive_geometry() {
         const DesktopLayout layout(width,height);
         const auto history=layout[Slot::fast_history];
         const auto plot=layout[Slot::fast_waveform];
-        check(history.y+history.h<=plot.y&&plot.y+plot.h<=layout[Slot::fast_snr].y&&
+        check(history.h>=fast_signal_row_height+2&&
+              (height<fast_default_height||history.h>=110)&&
+              history.y+history.h<=plot.y&&plot.y+plot.h<=layout[Slot::fast_snr].y&&
               layout[Slot::fast_status].y+layout[Slot::fast_status].h<=height-104,
             "Compact Fast Console lists, plots, and status must fit without crossing adjacent sections");
         const auto security=layout[Slot::fast_encryption],key=layout[Slot::fast_key];
@@ -177,7 +179,7 @@ void fast_responsive_geometry() {
         for(const auto slot:{Slot::fast_baseband_oscillator,Slot::fast_shift_oscillator,Slot::fast_spread,
                             Slot::fast_selective,Slot::fast_margin,Slot::fast_shift_hz}) {
             const auto assumption=layout[slot];
-            check(assumption.w>=185&&assumption.h==field_height&&!persistent_slot(slot)&&
+            check(assumption.w>=120&&assumption.h==field_height&&!persistent_slot(slot)&&
                   assumption.y-label_height>=status.y+status.h+4&&
                   assumption.y+assumption.h+7<=device.y-label_height&&
                   contains(viewport,assumption)&&contains(viewport,assumption.label_above()),
@@ -189,13 +191,9 @@ void fast_responsive_geometry() {
         }
         check(previous.x+previous.w==width-margin,
             "Fast receiver assumptions must use the available Console width");
-        const DesktopLayout cable(width,height,true,false,{false,false,false,false});
-        for(const auto slot:{Slot::fast_spread,Slot::fast_selective,Slot::fast_margin,Slot::fast_shift_hz})
-            check(!drawable(cable[slot]),"Hidden Fast receiver assumptions must reserve no geometry");
-        const auto baseband=cable[Slot::fast_baseband_oscillator],shift_oscillator=cable[Slot::fast_shift_oscillator];
-        check(baseband.w>layout[Slot::fast_baseband_oscillator].w&&baseband.x==margin&&
-              baseband.x+baseband.w+8==shift_oscillator.x&&shift_oscillator.x+shift_oscillator.w==width-margin,
-            "Visible Fast receiver assumptions must use the width released by hidden controls");
+        check(layout[Slot::fast_spread].w>=230&&layout[Slot::fast_baseband_oscillator].w>=220&&
+              layout[Slot::fast_shift_oscillator].w>=220,
+            "Fast oscillator and spread columns must have room for the default labels and units");
         check(page_bottom+4==device.y-label_height,
             "Fast page clipping must leave a clear gap above persistent audio labels");
     }

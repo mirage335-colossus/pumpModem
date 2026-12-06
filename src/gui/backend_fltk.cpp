@@ -30,6 +30,7 @@
 #include <FL/Fl_Text_Editor.H>
 #include <FL/filename.H>
 #include <FL/fl_draw.H>
+#include <FL/fl_utf8.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -425,6 +426,29 @@ private:
 Fl_Color text_color(ui::TextTone tone,bool enabled=true) {
     return theme::fltk_color(theme::text_rgb(tone,theme::color_enabled,enabled));
 }
+std::string split_wide_record_words(std::string_view label,int width) {
+    // FLTK wraps between words. Split a single token that is wider than
+    // the cell so it remains readable without widening the browser.
+    std::string result;
+    result.reserve(label.size());
+    while(!label.empty()) {
+        const auto word=label.substr(0,label.find_first_of(" \n"));
+        if(fl_width(word.data(),static_cast<int>(word.size()))<=width)result+=word;
+        else {
+            double used=0;
+            for(std::size_t i=0;i<word.size();) {
+                const auto length=std::min(word.size()-i,static_cast<std::size_t>(fl_utf8len1(word[i])));
+                const auto glyph=word.substr(i,length);
+                const auto advance=fl_width(glyph.data(),static_cast<int>(glyph.size()));
+                if(used>0&&used+advance>width) {result+='\n';used=0;}
+                result+=glyph;used+=advance;i+=length;
+            }
+        }
+        label.remove_prefix(word.size());
+        if(!label.empty()) {result+=label.front();label.remove_prefix(1);}
+    }
+    return result;
+}
 class NativeLiteralText : public Fl_Box {
 public:
     NativeLiteralText():Fl_Box(0,0,1,1) {}
@@ -465,9 +489,15 @@ class NativeRecords : public Fl_Scroll {
             for(std::size_t i=0;i<labels.size();++i) {
                 const auto& cell=value.cells[i];auto* label=labels[i];
                 const auto bounds=ui::record_cell_rect(cell,width);
-                label->resize(x+bounds.x,y+bounds.y,bounds.w,bounds.h);label->copy_label(cell.text.c_str());
+                label->resize(x+bounds.x,y+bounds.y,bounds.w,bounds.h);
                 label->labelfont(cell.bold?theme::bold_font:theme::font);label->labelsize(cell.font_size);label->labelcolor(text_color(cell.tone,value.enabled));
-                label->align(FL_ALIGN_LEFT|FL_ALIGN_TOP|FL_ALIGN_INSIDE|FL_ALIGN_CLIP);
+                auto alignment=FL_ALIGN_LEFT|FL_ALIGN_TOP|FL_ALIGN_INSIDE|FL_ALIGN_CLIP;
+                if(cell.wrap) {
+                    fl_font(label->labelfont(),label->labelsize());
+                    label->copy_label(split_wide_record_words(cell.text,bounds.w).c_str());
+                    alignment|=FL_ALIGN_WRAP;
+                } else label->copy_label(cell.text.c_str());
+                label->align(alignment);
             }
             redraw();Fl_Group::current(previous_group);
         }

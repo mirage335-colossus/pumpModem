@@ -32,6 +32,12 @@ void text_edits_and_record_layout() {
     require(measured==2&&width==644,"Record extent lost fixed bounds, text rounding or a zero-inset flexible cell");
     require(ui::record_cell_rect(record.cells[1],width).w==628&&ui::record_cell_rect(record.cells[0],width).w==400,
             "Shared horizontal extent changed the declared fixed/flexible cell geometry");
+    ui::Record preview{"preview",{{.text=std::string(160,'m'),.x=5,.w=-8,.h=70,.wrap=true}}};
+    const auto preview_width=ui::record_content_width(preview,720,[&](const auto&,std::size_t) {
+        ++measured;return 1200;
+    });
+    require(measured==2&&preview_width==720&&ui::record_cell_rect(preview.cells.front(),preview_width).w==707,
+            "Wrapped record expanded the list's horizontal extent");
 }
 void record_scroll() {
     ui::RecordScroll scroll;

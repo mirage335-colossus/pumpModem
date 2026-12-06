@@ -1,6 +1,7 @@
 #include "fast/controller.hpp"
 #include "application.hpp"
 #include "bitmap.hpp"
+#include "theme.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/audio_entropy.hpp"
 #include "datapump/fast/codec.hpp"
@@ -1152,10 +1153,33 @@ void application_loopback() {
     const auto bulk_airtime=fast::estimate_transmission(bulk,false,512).seconds;
     const auto bulk_budget=std::max(60s,std::chrono::ceil<std::chrono::seconds>(
         std::chrono::duration<double>(bulk_airtime))+12s);
+    const auto& constellation=find_bitmap(B::fast_constellation);
+    bool saw_opening_preview=false;
+    std::string last_opening_caption;
     app.activate(C::fast_transmit);
-    wait([&]{return app.field(F::fast_files).records.size()==1&&
-                    app.field(F::fast_sim_status).text.find("Loopback test passed")!=std::string::npos;},
+    wait([&]{
+        if(!saw_opening_preview) {
+            const auto plot=app.bitmap(constellation);
+            last_opening_caption=plot.caption;
+            for(const auto stage:{fast::OpeningStage::timing_candidate,fast::OpeningStage::tracking}) {
+                const auto label=fast::opening_status(stage);
+                if(!plot.caption.starts_with(label)||plot.title.find("Live RX preamble I/Q")==std::string::npos||
+                   app.field(F::fast_snr).text.find(label)==std::string::npos)continue;
+                const auto pixels=render(plot.source);
+                saw_opening_preview=std::ranges::any_of(pixels,[](auto intensity){return intensity>theme::grid;});
+                if(saw_opening_preview) {
+                    check(app.field(F::fast_files).records.empty()&&!app.enabled(C::fast_save),
+                          "Long acoustic loopback exposed the attachment during opening verification");
+                    break;
+                }
+            }
+        }
+        return app.field(F::fast_files).records.size()==1&&
+            app.field(F::fast_sim_status).text.find("Loopback test passed")!=std::string::npos;
+    },
          "Application did not publish the completed public audio loopback attachment",bulk_budget);
+    if(!saw_opening_preview)throw Error("Long acoustic loopback did not show provisional preamble I/Q and stage text before verification: "+
+        last_opening_caption);
     check(app.enabled(C::fast_save)&&!app.enabled(C::fast_copy_signal),
           "Application attachment did not use the Files/Save actions");
     const auto destination=std::filesystem::temp_directory_path()/

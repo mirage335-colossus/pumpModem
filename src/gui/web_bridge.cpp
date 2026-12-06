@@ -257,7 +257,9 @@ struct Bridge::Impl {
                 first_cell=false;
                 out<<"{\"text\":"<<json_string(cell.text)<<",\"tone\":"<<static_cast<int>(cell.tone)
                    <<",\"bold\":"<<(cell.bold?"true":"false")<<",\"fontSize\":"<<cell.font_size
-                   <<",\"x\":"<<cell.x<<",\"y\":"<<cell.y<<",\"w\":"<<cell.w<<",\"h\":"<<cell.h<<'}';
+                   <<",\"x\":"<<cell.x<<",\"y\":"<<cell.y<<",\"w\":"<<cell.w<<",\"h\":"<<cell.h;
+                if(cell.wrap)out<<",\"wrap\":true";
+                out<<'}';
             }
             out<<"]}";
         }

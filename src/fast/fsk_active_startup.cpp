@@ -1,6 +1,7 @@
 #include "fsk_active_startup.hpp"
 
 #include "fsk_active_diffuse.hpp"
+#include "fsk_observation.hpp"
 #include "fsk_schedule.hpp"
 
 #include <algorithm>
@@ -461,26 +462,16 @@ bool valid_tone_model(const AcquisitionConfig& config,const StartupToneLimits& l
 struct ToneObservation {
     std::span<const float> samples{};
     unsigned expected_tone=0;
-    Real expected_power=0.L;
+    Real expected_power=0.L,total_power=0.L;
 };
 
 void display_tone_observation(const ToneObservation& observed,std::span<const Affine> bases,
                               const SymbolObserver& observer) {
-    auto winner=observed.expected_tone;
-    auto strongest=observed.expected_power;
-    Real runner_up=0.L;
-    for(unsigned rival=0;rival<bases.size();++rival) {
-        if(rival==observed.expected_tone)continue;
-        const auto power=observed_projection(bases[rival],observed.samples);
-        if(power>strongest) {
-            runner_up=strongest;strongest=power;winner=rival;
-        } else runner_up=std::max(runner_up,power);
-    }
-    if(strongest>runner_up) {
-        const auto index=2.F*winner/(bases.size()-1)-1.F;
-        const auto contrast=static_cast<float>((strongest-runner_up)/(strongest+runner_up));
-        try {observer({index,contrast});} catch(...) {}
-    }
+    std::array<double,max_tones> powers{};
+    for(unsigned tone=0;tone<bases.size();++tone)
+        powers[tone]=static_cast<double>(tone==observed.expected_tone?observed.expected_power:
+            observed_projection(bases[tone],observed.samples));
+    observe_tone_scatter(observer,std::span(powers).first(bases.size()),static_cast<double>(observed.total_power));
 }
 
 } // namespace
@@ -520,7 +511,7 @@ std::optional<long double> confirm_startup_tones(const StreamStartup& frame,cons
         for(const auto x:*observed)energy+=Real(x)*x;
         const auto expected_power=observed_projection(bases[tone],*observed);
         error+=std::max(0.L,energy-expected_power);
-        if(preamble_observer)observations[block]={*observed,tone,expected_power};
+        if(preamble_observer)observations[block]={*observed,tone,expected_power,energy};
     }
     const auto hour=std::floor(Real(candidate.public_first_min)/hour_ticks);
     const auto tail=1.e-5L/((hour+1.L)*(hour+2.L)*selectable_origins_per_hour);

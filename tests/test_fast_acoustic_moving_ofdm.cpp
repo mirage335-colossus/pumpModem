@@ -44,12 +44,12 @@ constexpr double doppler_hz = 10.;
 enum class Paths { direct, two, four, weak, late, room, eight, sixteen, dense };
 enum class Notch { upper, center, lower };
 enum class Reception { complete, no_terminal, early_eof, busy_quiet, wrong_key, wrong_epoch,
-    continued, single_terminal_bank, timeout, foreign, occupied_noise, guards, clean_signed_terminal };
+    continued, single_terminal_bank, timeout, foreign, occupied_noise, guards, clean_signed_terminal, opening_display };
 enum class Security { private_encryption, amateur_zeros, amateur_signature };
 constexpr std::array path_names{"direct", "two", "four", "weak", "late", "room", "eight", "sixteen", "dense"};
 constexpr std::array reception_names{"complete", "no-terminal", "early-eof", "busy-quiet",
     "wrong-key", "wrong-epoch", "continued", "single-terminal-bank", "timeout", "foreign", "occupied-noise",
-    "guards", "clean-signed-terminal"};
+    "guards", "clean-signed-terminal", "opening-display"};
 constexpr std::array security_names{"private", "amateur-zeros", "amateur-signature"};
 
 struct Options {
@@ -137,6 +137,70 @@ Options options(int argc, char** argv) {
     require(!result.example_message || (result.acoustic_worst && !result.bytes),
         "the latency fixture uses Acoustic worst and the fixed example message");
     return result;
+}
+
+void stationary_opening_display() {
+    auto p=profile(Channel::acoustic);
+    p.extended_training=true;
+    require(p.acoustic_ofdm&&!p.ofdm_long_delay&&!Schedule::matches(p)&&minimum_preamble_seconds(p)==40,
+        "opening display fixture requires the long stationary OFDM geometry");
+    WaveformSettings waveform{fast_test::sequence_key(13),1800000123};
+    waveform.nonce.emplace();
+    std::ranges::fill(*waveform.nonce,17);
+    const auto expected_intervals=cycle_intervals(p);
+    std::uint64_t interval=0;
+    std::mt19937_64 random(93219);
+    Transmitter transmitter(p,[&](auto bits) {
+        if(interval==expected_intervals)return false;
+        ++interval;
+        for(auto& bit:bits)bit=random()&1;
+        return true;
+    },{},waveform);
+
+    std::vector<float> received,control;
+    std::uint64_t copied=0,raw_at=0,candidate_at=0,fit_at=0,acquired_at=0;
+    Receiver* inspected=nullptr;
+    Receiver viewer(p,[&](auto bits){received.insert(received.end(),bits.begin(),bits.end());},{},
+        [&](auto value) {
+            if(!raw_at&&std::abs(value)>1e-8&&inspected->progress().opening.stage==OpeningStage::searching)raw_at=copied;
+        },{},ReceiverInputModel::unknown,waveform,[&](auto value) {
+            if(!std::isfinite(std::abs(value)))return;
+            const auto& progress=inspected->progress();
+            if(progress.acquired)return;
+            if(!candidate_at&&progress.opening.stage==OpeningStage::timing_candidate)candidate_at=copied;
+            if(!fit_at&&progress.opening.stage==OpeningStage::tracking&&progress.opening.clock_error_ppm)fit_at=copied;
+        });
+    inspected=&viewer;
+    Receiver untouched(p,[&](auto bits){control.insert(control.end(),bits.begin(),bits.end());},
+        {},{},{},ReceiverInputModel::unknown,waveform);
+    auto wrong_waveform=waveform;
+    wrong_waveform.key=fast_test::sequence_key(29);
+    std::size_t foreign_intervals=0,foreign_raw=0;
+    Receiver wrong(p,[&](auto){++foreign_intervals;},{},[&](auto){++foreign_raw;},
+        {},ReceiverInputModel::unknown,wrong_waveform,[](auto){});
+    const auto feed=[&](std::span<const float> samples) {
+        copied+=samples.size();
+        viewer.push(samples);untouched.push(samples);wrong.push(samples);
+        if(!acquired_at&&viewer.progress().acquired)acquired_at=copied;
+    };
+    std::array<float,8192> block;
+    while(const auto count=transmitter.read(block))feed(std::span(block).first(count));
+    block.fill(0.);
+    for(std::size_t left=end_silence_samples(p);left;) {
+        const auto count=std::min(left,block.size());
+        feed(std::span(block).first(count));left-=count;
+    }
+    const auto seconds=[&](auto at){return double(at)/p.sample_rate;};
+    std::cout<<"Stationary bulk OFDM opening observed at "<<seconds(raw_at)<<" s; timing "<<seconds(candidate_at)
+        <<" s; fit "<<seconds(fit_at)<<" s; acquired "<<seconds(acquired_at)<<" s\n";
+    require(raw_at&&raw_at<p.sample_rate*5&&raw_at<candidate_at&&candidate_at<fit_at&&fit_at<acquired_at,
+        "stationary opening display skipped its raw, timed or fitted stages before acquisition");
+    require(received.size()==expected_intervals*physical_interval_bits&&received==control&&
+            viewer.progress().physical_complete&&viewer.physical_completion_input_tick()==untouched.physical_completion_input_tick(),
+        "stationary opening display changed DATA or terminal timing");
+    require(foreign_raw&&!foreign_intervals&&!wrong.progress().acquired&&!wrong.progress().physical_complete&&
+            wrong.progress().opening.stage==OpeningStage::searching,
+        "unaddressed audio did not stay visible and unverified");
 }
 
 void clean_signed_terminal() {
@@ -798,6 +862,8 @@ int main(int argc, char** argv) try {
                  Reception::busy_quiet, Reception::wrong_key, Reception::wrong_epoch}) transfer(option, test);
     } else if (option.reception == Reception::clean_signed_terminal) {
         clean_signed_terminal();
+    } else if (option.reception == Reception::opening_display) {
+        stationary_opening_display();
     } else if (option.security) {
         transfer(option, option.reception, *option.security);
     } else if (option.example_message) {

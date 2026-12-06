@@ -101,7 +101,7 @@ const std::vector<Control>& screen() {
         placed(Kind::label,Field::fast_progress,Command::none,"",Slot::fast_progress),
         plot(Bitmap::fast_waveform,"Fast waveform",Slot::fast_waveform,"Actual recent PCM at the audio sample rate. The fixed vertical range is −1 to +1; dense samples retain their minimum and maximum. RMS is the recent audio level in dBFS; CLIPPING marks samples reaching full scale."),
         plot(Bitmap::fast_waterfall,"Fast waterfall",Slot::fast_waterfall,"Actual 512-sample Hann FFT, 256 bins from DC to Nyquist. Fixed −120 to 0 dBFS scale. Newest frame at top; at most 96 frames retained."),
-        plot(Bitmap::fast_constellation,"Fast constellation",Slot::fast_constellation_plot,"QAM shows input I/Q before acquisition, then available preamble and equalized symbol observations. FSK shows measured tone contrast during the preamble, then the share of recent tone decisions ordered low to high. For parallel FSK, lower and upper tones are counted across all groups. The waveform plot shows PCM amplitude. Retained or stalled plots are labeled."),
+        plot(Bitmap::fast_constellation,"Fast constellation",Slot::fast_constellation_plot,"QAM shows raw input while searching, then fitted I/Q. FSK plots received tone measurements on fixed axes. Clear symbols cluster near their reference crosses and blurred symbols spread between them. In binary FSK, the lower tone is left, the upper tone is right, and leakage rises vertically. Parallel FSK uses the same scale for each pair. The caption shows the current opening stage or labels retained observations."),
         placed(Kind::label,Field::fast_rate,Command::none,"",Slot::fast_rate),
         placed(Kind::label,Field::fast_tracking,Command::none,"",Slot::fast_tracking),
         placed(Kind::label,Field::fast_correction,Command::none,"",Slot::fast_correction),
@@ -109,7 +109,7 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::label,Field::fast_detail,Command::none,"",Slot::fast_detail);c.font_size=12;return c;}(),
         [] {auto c=placed(Kind::list,Field::fast_history,Command::none,"Signals",Slot::fast_history);
             c.help="Received bytes outside the restricted ASCII set appear as underscores, including Copy and Paste as message. Newlines are allowed in both modes. Developer Shellcode mode permits additional printable ASCII text.";
-            c.list_row_height=54;c.follow_tail=true;c.activate_record=Command::fast_copy_signal;c.activate_on_select=true;c.empty_text="No received signals";return c;}(),
+            c.list_row_height=fast_signal_row_height;c.follow_tail=true;c.activate_record=Command::fast_copy_signal;c.activate_on_select=true;c.empty_text="No received signals";return c;}(),
         [] {auto c=placed(Kind::list,Field::fast_files,Command::none,"Files in memory",Slot::fast_files);c.list_row_height=36;c.activate_record=Command::fast_save;c.empty_text="No received files";return c;}(),
         placed(Kind::action,Field::count,Command::fast_copy_signal,"Copy selected",Slot::fast_copy_signal),
         placed(Kind::action,Field::count,Command::fast_paste_signal,"Paste as message",Slot::fast_paste_signal),

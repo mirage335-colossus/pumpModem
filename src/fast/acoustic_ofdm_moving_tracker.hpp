@@ -105,28 +105,37 @@ public:
     // The caller supplies the capture clock of the newest sample using the
     // same WaveformSettings as every Fast PHY. The scan advances only forward.
     // A held candidate is observed for the fixed remainder of its preamble.
-    template<class Observe>
-    std::optional<MovingOfdmLock> advance(MovingOfdmCapture capture, Observe&& observe) {
+    std::optional<MovingOfdmLock> advance(MovingOfdmCapture capture,const SymbolObserver& fitted,
+                                         const SymbolObserver& preview,const SymbolObserver& input,
+                                         OpeningProgress& opening) {
         for(;;) {
             if(candidate_) {
                 const auto origin = candidate_->ordinal;
                 constexpr auto last_anchor = 42;
                 const auto ready = candidate_->sample + (last_anchor + 2) * n + search_size + StaticRoomConditioner::halo/2;
-                if(capture.end() < ready) return {};
+                if(capture.end() < ready) {
+                    preview_candidate(capture,preview);
+                    return {};
+                }
                 const auto resume=candidate_->sample+(MovingOfdmSchedule::bootstrap_tiles+2)*n;
-                auto lock = confirm(capture, origin, observe);
+                auto lock = confirm(capture,origin,fitted,opening);
                 candidate_.reset();
                 if(lock) {
                     history_.clear();
                     return lock;
                 }
+                opening={};
                 next_search_ = std::max(next_search_,resume);
             }
             if(next_search_ < capture.first_sample) next_search_ = capture.first_sample;
             if(next_search_ > capture.end() || capture.end() - next_search_ < search_size) return {};
             const auto start = next_search_;
             next_search_ += n / 2;
-            propose(capture, start);
+            propose(capture,start,input);
+            if(candidate_) {
+                opening={OpeningStage::timing_candidate,{},{}};
+                next_preview_=start;
+            }
         }
     }
 
@@ -317,9 +326,41 @@ private:
         return {middle, selected + fraction};
     }
 
-    void propose(MovingOfdmCapture capture, std::uint64_t start) {
+    static void display_point(const SymbolObserver& observer,Complex value) {
+        if(observer)try {observer(static_cast<std::complex<float>>(value));} catch(...) {}
+    }
+
+    void preview_candidate(MovingOfdmCapture capture,const SymbolObserver& preview) {
+        if(!preview||capture.end()<next_preview_||capture.end()-candidate_->sample<n)return;
+        const auto relative=(capture.end()-candidate_->sample)/n-1;
+        const auto start=candidate_->sample+relative*n;
+        const auto at=start-capture.first_sample;
+        if(start<capture.first_sample||at>capture.pcm.size()||capture.pcm.size()-at<n)return;
+        next_preview_=capture.end()+schedule_.audio_rate/4;
+        Tile observed;
+        std::ranges::copy(capture.pcm.subspan(at,n),observed.begin());
+        tile_transform_.apply(observed,false);
+        const auto reference=labels(candidate_->waveform,Domain::opening,candidate_->ordinal+relative);
+        // Even bins are the timing pilots. Display only the intervening
+        // received bins, so a perfect pilot fit alone cannot look clean.
+        for(auto k=first_bin+1;k<schedule_.last_bin();k+=2) {
+            const auto h=.5*(observed[k-1]/reference[k-1]+observed[k+1]/reference[k+1]);
+            if(std::norm(h)>1e-30)display_point(preview,observed[k]/h);
+        }
+    }
+
+    void propose(MovingOfdmCapture capture,std::uint64_t start,const SymbolObserver& input) {
         const auto window=observe(capture,start);
         if(window.energy.back()<1e-12)return;
+        if(input&&start>=next_input_preview_) {
+            // The ongoing scan already has a frequency-domain window.
+            // Before timing nomination it is an unsynchronized observation.
+            next_input_preview_=start+schedule_.audio_rate/10;
+            for(auto k=first_bin;k<=schedule_.last_bin();k+=2) {
+                const auto bin=(k*search_size+n/2)/n;
+                display_point(input,window.frequency[bin]/double(search_size));
+            }
+        }
         double best=.038;
         for(std::size_t i=0;i<MovingOfdmSchedule::bootstrap_banks;++i)
             propose_bank(capture,start,window,i,best);
@@ -534,9 +575,8 @@ private:
         return true;
     }
 
-    template<class Observe>
-    std::optional<MovingOfdmLock> confirm(MovingOfdmCapture capture, std::uint64_t origin,
-                                          Observe& observe) {
+    std::optional<MovingOfdmLock> confirm(MovingOfdmCapture capture,std::uint64_t origin,
+                                         const SymbolObserver& fitted,OpeningProgress& opening) {
         constexpr std::size_t sparse_path_limit=4;
         constexpr double sparse_path_floor=.025;
         auto initial=fit_opening(capture,origin,sparse_path_limit,sparse_path_floor);
@@ -544,7 +584,8 @@ private:
         initial->raw_noise_variance=initial->real_noise_variance=noise_floor(capture,initial->clock,origin);
         auto diffuse=*initial;
         refine_clock(capture,diffuse,origin);
-        if(confirm_address(capture,diffuse,origin,observe))return diffuse;
+        opening={OpeningStage::tracking,{},(diffuse.clock.period-1.)*1e6};
+        if(confirm_address(capture,diffuse,origin,fitted))return diffuse;
         // A four-path fit can miss a densely scattered channel. A final
         // retry admits weaker path candidates from the same opening
         // observation. The independent marker thresholds stay fixed.
@@ -558,16 +599,19 @@ private:
                 tested=dense->path_count;
                 dense->raw_noise_variance=dense->real_noise_variance=noise_floor(capture,dense->clock,origin);
                 refine_clock(capture,*dense,origin);
-                if(confirm_address(capture,*dense,origin,observe))return dense;
+                opening.clock_error_ppm=(dense->clock.period-1.)*1e6;
+                if(confirm_address(capture,*dense,origin,fitted))return dense;
             }
         }
-        if(fit_stationary(capture,*initial,origin)&&confirm_address(capture,*initial,origin,observe))return initial;
+        if(fit_stationary(capture,*initial,origin)) {
+            opening.clock_error_ppm=(initial->clock.period-1.)*1e6;
+            if(confirm_address(capture,*initial,origin,fitted))return initial;
+        }
         return {};
     }
 
-    template<class Observe>
     bool confirm_address(MovingOfdmCapture capture,MovingOfdmLock& lock,std::uint64_t origin,
-                         Observe& observe) {
+                         const SymbolObserver& fitted) {
         Equalizer::Output output;
         // Hold three independent markers out of every fitted observation.
         // Require two across distinct fades; one deep fade can erase a bank.
@@ -584,7 +628,7 @@ private:
             for(std::size_t i = 0; i < 128; ++i) {
                 const auto k=first_bin+i*(schedule_.last_bin()-first_bin)/127;
                 // Publish measured held points even if this candidate fails.
-                observe(tile[k]);
+                display_point(fitted,tile[k]);
                 std::array<double, 2> soft{};
                 const auto recovered = square_qam_soft_demodulate(4, tile[k], soft);
                 const auto expected = lock.waveform.label(Domain::opening, origin+bank.relative, k, 2);
@@ -666,6 +710,7 @@ private:
     ShortTileTransform tile_transform_;
     Plan plan_{search_size};
     std::uint64_t next_search_ = 0;
+    std::uint64_t next_preview_ = 0,next_input_preview_ = 0;
     std::optional<Proposal> candidate_;
     std::array<std::vector<ReferencePair>,MovingOfdmSchedule::bootstrap_banks> references_;
     std::vector<ClockObservation> history_;

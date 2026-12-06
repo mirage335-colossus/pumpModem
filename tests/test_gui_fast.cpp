@@ -2399,12 +2399,16 @@ void presentation_and_retention() {
     check(app.field(F::fast_text).text.size()==fast::text_byte_limit,"Invalid or oversized UTF-8 edit replaced the retained draft");
     app.edit(F::fast_text,fast_text);
     check(app.field(F::fast_profile).selected=="ssb"&&app.field(F::fast_constellation).selected=="256","Fast profile did not retain local selections");
-    for(const auto size:{ui::Rect{0,0,ui::min_width,ui::min_height},ui::Rect{0,0,ui::default_width,ui::default_height}}) {
+    for(const auto size:{ui::Rect{0,0,ui::min_width,ui::fast_min_height},
+                         ui::Rect{0,0,ui::default_width,ui::fast_default_height}}) {
         for(const auto& c:ui::console_screen())if(c.scope==ui::ScreenScope::fast) {
             const auto geometry=app.control_layout(c,size.w,size.h);const auto r=geometry.frame;
             check(r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.x+r.w<=size.w&&r.y+r.h<=size.h,"Fast layout escaped desktop bounds");
-            if(c.kind==ui::Kind::bitmap&&c.bitmap!=ui::Bitmap::fast_qr)check(geometry.widget.w>=300&&geometry.widget.h>=140&&geometry.has_caption,
+            if(c.kind==ui::Kind::bitmap&&c.bitmap!=ui::Bitmap::fast_qr)check(r.h>=100&&geometry.widget.w>=300&&geometry.widget.h>=70&&geometry.has_caption,
                 "Fast live plots lost useful dimensions or their metadata captions");
+            if(c.field==F::fast_history)check(c.list_row_height==ui::fast_signal_row_height&&
+                geometry.widget.h>=c.list_row_height+2&&(size.h==ui::fast_min_height||geometry.widget.h>=110),
+                "Fast Signals lost its full wrapped row or room at the default height");
         }
         const auto occupied=[&](const ui::Control& c) {
             const auto geometry=app.control_layout(c,size.w,size.h);auto r=geometry.frame;
@@ -2546,74 +2550,73 @@ void live_plot_presentation() {
     auto fsk_data=std::make_shared<fast::Diagnostics>(*data);++fsk_data->revision;fsk_data->fsk=true;
     fsk_data->constellation=2;fsk_data->fsk_groups=1;
     fsk_data->constellation_points[0]={-1.F,0.F};fsk_data->constellation_points[1]={1.F,0.F};
-    fsk_data->constellation_points[2]={1.F,0.F};
+    fsk_data->constellation_points[2]={-.25F,.5F};
     fsk_plots.update(fsk_data,true,start);
-    check(fsk_plots.title(B::fast_constellation)=="Live RX FSK tone decision share"&&
-          fsk_plots.caption(B::fast_constellation)=="Acquired · Tones low → high · 3 decisions"&&
+    check(fsk_plots.title(B::fast_constellation)=="Live RX FSK constellation"&&
+          fsk_plots.caption(B::fast_constellation)=="Opening verified · Tone balance · Leakage ↑"&&
           fsk_plots.caption(B::fast_waveform).find("RMS")!=std::string::npos,
-          "FSK display confused tone-index decisions with measured amplitude or changed waveform amplitude reporting");
+          "FSK display did not identify tone measurements separately from audio amplitude");
     const auto fsk_request=full_bitmap_request(65,65);
-    const auto histogram=paint(fsk_plots.source(B::fast_constellation),fsk_request).pixels();
-    const auto colored=[&](const auto& pixels,unsigned x,unsigned y) {
+    const auto colored=[](const auto& pixels,unsigned x,unsigned y) {
         return pixels[(y*65+x)*3]>180;
     };
-    check(!colored(histogram,16,28)&&colored(histogram,48,28)&&colored(histogram,16,54)&&colored(histogram,48,54),
-          "The higher tone's two of three FSK decisions did not produce the taller right-hand bar");
+    const auto scatter=paint(fsk_plots.source(B::fast_constellation),fsk_request).pixels();
+    check(colored(scatter,5,58)&&colored(scatter,59,58)&&colored(scatter,25,32)&&!colored(scatter,32,32),
+          "FSK DATA did not render clean and blurred tone measurements at their actual positions");
     fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
     fsk_data->constellation_count=0;fsk_data->input_count=0;
     fsk_plots.update(fsk_data,true,start);
-    check(fsk_plots.caption(B::fast_constellation)=="Opening acquired · awaiting DATA tones",
-          "Acquired FSK training was presented as DATA tone decisions");
+    check(fsk_plots.caption(B::fast_constellation)=="Opening verified · awaiting DATA",
+          "Verified FSK training was presented as DATA before observations arrived");
     fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;fsk_data->acquired=false;
     fsk_plots.update(fsk_data,true,start);
-    check(fsk_plots.caption(B::fast_constellation)=="Awaiting FSK synchronization",
+    check(fsk_plots.caption(B::fast_constellation)=="Searching for preamble",
           "Empty FSK plot was mislabeled as acquired");
     const auto empty_fsk=paint(fsk_plots.source(B::fast_constellation),fsk_request);
     fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
     fsk_data->input_count=1;fsk_data->input_points[0]={.7F,0.F};
     fsk_plots.update(fsk_data,true,start);
-    check(fsk_plots.title(B::fast_constellation)=="Live RX FSK tone decision share"&&
-          fsk_plots.caption(B::fast_constellation)=="Awaiting FSK synchronization"&&
-          paint(fsk_plots.source(B::fast_constellation),fsk_request).pixels()==empty_fsk.pixels(),
-          "Unsynchronized FSK PCM appeared in the tone decision plot");
+    check(paint(fsk_plots.source(B::fast_constellation),fsk_request).pixels()==empty_fsk.pixels(),
+          "Free-running FSK PCM was presented as a measured tone symbol");
     fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
     fsk_data->fsk_groups=32;fsk_data->preamble_count=2;
-    fsk_data->preamble_points[0]={-1.F,.75F};fsk_data->preamble_points[1]={1.F,.25F};
+    fsk_data->opening.stage=fast::OpeningStage::timing_candidate;
+    fsk_data->preamble_points[0]={-.25F,.5F};fsk_data->preamble_points[1]={0.F,.75F};
     fsk_plots.update(fsk_data,true,start);
-    const auto contrast=paint(fsk_plots.source(B::fast_constellation),fsk_request).pixels();
-    check(fsk_plots.title(B::fast_constellation)=="Live RX FSK preamble tone contrast"&&
-          fsk_plots.caption(B::fast_constellation)=="Acquiring · Low → high per group · Contrast 0–1"&&
-          fsk_plots.caption(B::fast_constellation,340)=="Acquiring · Low → high · Contrast 0–1"&&
-          colored(contrast,16,16)&&!colored(contrast,48,16)&&colored(contrast,48,48),
-          "Parallel FSK preamble evidence was hidden or presented as locked DATA");
+    const auto preamble=paint(fsk_plots.source(B::fast_constellation),fsk_request).pixels();
+    check(fsk_plots.caption(B::fast_constellation)=="Preamble timing candidate · Tone balance · Leakage ↑"&&
+          fsk_plots.caption(B::fast_constellation,340)=="Preamble timing candidate · Leakage ↑"&&
+          colored(preamble,25,32)&&colored(preamble,32,19)&&!colored(preamble,5,58),
+          "Parallel FSK preamble measurements did not use the same fixed axes as DATA");
     fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
     fsk_data->fsk_groups=1;fsk_data->constellation=4;fsk_data->acquired=true;fsk_data->preamble_count=4;
-    for(unsigned i=0;i<4;++i)fsk_data->preamble_points[i]={2.F*i/3.F-1.F,.75F};
+    fsk_data->preamble_points[0]={-1.F,-1.F};fsk_data->preamble_points[1]={1.F,-1.F};
+    fsk_data->preamble_points[2]={1.F,1.F};fsk_data->preamble_points[3]={-1.F,1.F};
     fsk_plots.update(fsk_data,true,start);
     const auto training=paint(fsk_plots.source(B::fast_constellation),fsk_request).pixels();
-    check(fsk_plots.caption(B::fast_constellation)=="Opening acquired · Tones low → high · Contrast 0–1"&&
-          colored(training,8,16)&&colored(training,24,16)&&colored(training,40,16)&&colored(training,56,16),
-          "Acquired single-carrier FSK preamble hid its four observed tones");
+    check(fsk_plots.caption(B::fast_constellation)=="Opening verified · Tone balance"&&
+          colored(training,7,57)&&colored(training,57,57)&&colored(training,57,7)&&colored(training,7,7),
+          "Four-tone preamble observations did not render at their ideal corners");
     auto reacquiring=std::make_shared<fast::Diagnostics>(*fsk_data);++reacquiring->revision;
     reacquiring->samples+=1024;reacquiring->constellation_count=1;
     reacquiring->constellation_sample=reacquiring->samples-1024;reacquiring->preamble_sample=reacquiring->samples;
-    reacquiring->acquired=false;
+    reacquiring->acquired=false;reacquiring->opening.stage=fast::OpeningStage::tracking;
     fsk_plots.update(reacquiring,true,start);
-    check(fsk_plots.title(B::fast_constellation)=="Live RX FSK preamble tone contrast"&&
-          fsk_plots.caption(B::fast_constellation).starts_with("Acquiring"),
-          "Retained DATA obscured a newer FSK opening candidate");
+    check(fsk_plots.title(B::fast_constellation)=="Live RX FSK constellation"&&
+          fsk_plots.caption(B::fast_constellation).starts_with("Tracking preamble"),
+          "Retained DATA obscured a newer fitted FSK opening");
     reacquiring=std::make_shared<fast::Diagnostics>(*reacquiring);++reacquiring->revision;
     reacquiring->samples+=3*reacquiring->sample_rate;
     fsk_plots.update(reacquiring,true,start);
-    check(fsk_plots.title(B::fast_constellation)=="Last RX FSK preamble tone contrast"&&
+    check(fsk_plots.title(B::fast_constellation)=="Last RX FSK constellation"&&
           fsk_plots.caption(B::fast_constellation).starts_with("Opening unverified"),
           "Expired FSK opening evidence remained labeled live");
     fsk_data=std::make_shared<fast::Diagnostics>(*fsk_data);++fsk_data->revision;
     fsk_data->stream_id=20;fsk_data->input_count=0;fsk_data->constellation_count=1;fsk_data->transmitting=true;
     fsk_plots.update(fsk_data,true,start);
-    check(fsk_plots.title(B::fast_constellation)=="Live TX FSK mapped tone share"&&
-          fsk_plots.caption(B::fast_constellation)=="Tones low → high · 1 symbol",
-          "Transmitted FSK symbols were presented as measured I/Q amplitude or power");
+    check(fsk_plots.title(B::fast_constellation)=="Live TX FSK constellation"&&
+          fsk_plots.caption(B::fast_constellation)=="Mapped tones",
+          "Transmitted FSK symbols were presented as measured tone energy");
     for(const auto id:{B::fast_waveform,B::fast_waterfall,B::fast_constellation}) {
         const auto source=plots.source(id);
         for(const auto format:{PixelFormat::gray8,PixelFormat::rgb24,PixelFormat::mono1}) {
@@ -2659,7 +2662,7 @@ void live_plot_presentation() {
     auto next=std::make_shared<fast::Diagnostics>(*data);next->stream_id=18;next->revision=0;next->waveform_count=0;next->constellation_count=0;next->spectrum_valid=false;
     next->acquired=false;
     plots.update(next,true,start+std::chrono::seconds(21));
-    check(plots.history_size()==0&&plots.caption(B::fast_constellation).find("Awaiting")!=std::string::npos,
+    check(plots.history_size()==0&&plots.caption(B::fast_constellation)=="Searching for preamble",
         "Unacquired new session fabricated spectrum or constellation observations");
     next=std::make_shared<fast::Diagnostics>(*data);next->stream_id=18;next->revision=1;
     plots.update(next,true,start+std::chrono::seconds(22));check(plots.history_size()==1,"New stream failed to start fresh waterfall history");
@@ -2759,11 +2762,18 @@ void unsynchronized_plot_presentation() {
     next->constellation_count=1;next->constellation_points[0]={.7F,.7F};next->input_points[0]={100,100};
     auto candidate=std::make_shared<fast::Diagnostics>(*next);candidate->acoustic_ofdm=true;candidate->acquired=false;
     candidate->constellation_count=0;candidate->preamble_count=1;candidate->preamble_points[0]={.7F,.7F};
+    candidate->opening.stage=fast::OpeningStage::tracking;
     plots.update(candidate,true);
     check(plots.title(B::fast_constellation)=="Live RX preamble I/Q"&&
-          plots.caption(B::fast_constellation).find("Acquiring · 1 preamble point · I/Q")!=std::string::npos,
+          plots.caption(B::fast_constellation).find("Tracking preamble · 1 preamble point · I/Q")!=std::string::npos,
           "Acoustic OFDM preamble observations were hidden or mislabeled as an acquired constellation");
-    ++next->revision;
+    auto rejected=std::make_shared<fast::Diagnostics>(*candidate);++rejected->revision;
+    rejected->opening={};rejected->input_sample=rejected->preamble_sample+1;
+    plots.update(rejected,true);
+    check(plots.title(B::fast_constellation)=="Live RX input I/Q"&&
+          plots.caption(B::fast_constellation).starts_with("Unsynchronized"),
+          "A rejected QAM candidate obscured newer searching observations");
+    next->revision=rejected->revision+1;
     plots.update(next,true);
     check(plots.title(B::fast_constellation)=="Live RX equalized constellation"&&
           plots.caption(B::fast_constellation).find("1 points · I/Q ±1.5")!=std::string::npos,

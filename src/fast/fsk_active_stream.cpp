@@ -200,7 +200,7 @@ struct ActiveFskStream::Impl {
         timing(clock),pilot(config.acquisition.tone_count),completion_watch(config.acquisition.sample_rate),
         acquisition(config.acquisition,[this](const AcquisitionCandidate& candidate) {
             return accept_startup(candidate);
-        },hooks.openings) {}
+        },hooks.openings,hooks.preamble) {}
 
     // The underlying proposal API predates stop-aware verification. Borrow
     // the current synchronous consume token only during that call.
@@ -233,6 +233,7 @@ struct ActiveFskStream::Impl {
         if(interrupted||completed)return;
         interrupted=true;
         state.failure=failure;
+        state.opening={};
         completion_watch.interrupt();
         reset_terminal();
         soft.fill(0.F);
@@ -261,7 +262,8 @@ struct ActiveFskStream::Impl {
                             ++tick;
                         }
                         state.acquired=true;
-                    }
+                        state.opening.stage=OpeningStage::tracking;
+                    } else state.opening=acquisition.opening_progress();
                 } else {
                     count=acquisition.consume_tracking(block,[this](auto tick,Sample value) {
                         value=ActiveFskStream::derotate(value,tick,carrier_hz);

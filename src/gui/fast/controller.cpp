@@ -819,7 +819,8 @@ struct Controller::Impl {
                 const auto filename=received_text(capture.file->filename());
                 files.records.push_back({entry.id,{{filename+" · "+std::to_string(capture.file->size())+" bytes",5,1,-8,26,12}},true,true});
             }
-            signals.records.push_back({entry.id,{{std::move(label),5,1,-8,26,12}},true,
+            signals.records.push_back({entry.id,{{std::move(label),5,1,-8,ui::fast_signal_row_height-2,12,
+                ui::TextTone::normal,false,true}},true,
                 capture.file&&!capture.file->is_attachment()&&capture.file->size()<=fast::text_byte_limit});
         }
     }
@@ -1618,24 +1619,33 @@ struct Controller::Impl {
             f(F::fast_progress).text+=" · "+number(snapshot.transmit_fraction*100,1)+"% · "+number(snapshot.estimated_seconds)+" s estimated total";
         const auto now=fast::Telemetry::Clock::now();
         const auto& input=snapshot.diagnostics;
+        const bool current_rx=input&&snapshot.active&&!input->transmitting&&
+            (fresh_input(*input,now)||(snapshot.simulated&&input->waveform_count));
+        std::string opening;
+        if(current_rx&&!snapshot.intervals) {
+            opening=input->acquired?"Opening verified · awaiting DATA":fast::opening_status(input->opening.stage);
+            if(input->opening.carrier_error_hz&&std::isfinite(*input->opening.carrier_error_hz))
+                opening+=" · carrier "+number(*input->opening.carrier_error_hz,2)+" Hz";
+            if(input->opening.clock_error_ppm&&std::isfinite(*input->opening.clock_error_ppm))
+                opening+=" · clock "+number(*input->opening.clock_error_ppm,1)+" ppm";
+        }
         if(const auto measured=loopback_signal_snr(snapshot,now)) {
             const auto age=static_cast<double>(input->samples-measured->observation_sample)/input->sample_rate;
             f(F::fast_snr).text="Last loopback signal SNR ≈ "+number(measured->db)+" dB · "+
                 number(measured->reference_bandwidth_hz/1000)+" kHz ref · "+number(age)+" s of capture ago";
-        } else if(input && snapshot.active && fresh_input(*input,now)) {
+        } else if(current_rx) {
             f(F::fast_snr).text="Input RMS "+number(20*std::log10(std::max(1e-6,static_cast<double>(input->waveform_rms))))+" dBFS";
-            if(!input->acquired)f(F::fast_snr).text+=" · No Fast signal acquired";
+            if(!opening.empty())f(F::fast_snr).text+=" · "+opening;
         } else f(F::fast_snr).text="Receive level —";
         if(waveform_ready) describe_waveform(p);
         else f(F::fast_diagnostics).text="Waveform unavailable";
         f(F::fast_tracking).text=snapshot.intervals&&(!snapshot.transmitting||snapshot.simulated||snapshot.loopback_test)?
             "RX EVM "+number(snapshot.evm*100,2)+"% · carrier "+number(snapshot.carrier_error_hz,2)+" Hz\nClock error "+number(snapshot.clock_error_ppm,2)+" ppm":
             "RX tracking · awaiting received intervals";
-        if(const auto& d=snapshot.diagnostics;d&&!d->transmitting&&!snapshot.intervals&&d->waveform_count) {
+        if(!opening.empty()) {
             const auto dbfs=[](double amplitude) {return number(20*std::log10(std::max(1e-6,amplitude)),0);};
-            f(F::fast_tracking).text="Input RMS "+dbfs(d->waveform_rms)+" dBFS · peak "+dbfs(d->waveform_peak)+" dBFS"+
-                (d->waveform_peak>=.999?" · CLIPPING":"")+"\n"+
-                (d->acquired?"Modem synchronized · awaiting first interval":"No modem lock · check input, level and matching profile");
+            f(F::fast_tracking).text="Input RMS "+dbfs(input->waveform_rms)+" dBFS · peak "+dbfs(input->waveform_peak)+" dBFS"+
+                (input->waveform_peak>=.999?" · CLIPPING":"")+"\n"+opening;
         }
         f(F::fast_correction).text="RS: "+std::to_string(snapshot.corrected_bytes)+" corrected bytes · "+std::to_string(snapshot.erased_bytes)+" erasures";
         f(F::fast_correction).text+="\nLDPC: "+std::to_string(snapshot.ldpc_frames)+" blocks · "+std::to_string(snapshot.ldpc_failed_frames)+" unconverged · "+std::to_string(snapshot.ldpc_changed_bits)+" changed bits";

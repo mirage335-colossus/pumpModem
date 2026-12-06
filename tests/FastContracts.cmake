@@ -39,6 +39,8 @@ add_test(NAME fast_acoustic_worst_dense_center
     --seed 934187 --example-message --security amateur-signature)
 add_test(NAME fast_acoustic_worst_clean_signed_terminal
   COMMAND test_fast_acoustic_moving_ofdm --case clean-signed-terminal)
+add_test(NAME fast_acoustic_ofdm_opening_display
+  COMMAND test_fast_acoustic_moving_ofdm --case opening-display)
 add_test(NAME fast_acoustic_worst_weak_wrong_key
   COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst-weak --seed 1781 --lead-ms 739 --bytes 63 --case wrong-key)
 add_test(NAME fast_acoustic_moving_ofdm_room
@@ -58,7 +60,7 @@ set_tests_properties(fast_acoustic_moving_ofdm fast_acoustic_moving_ofdm_bulk
   fast_acoustic_worst_weak_holdout fast_acoustic_worst_generous_message fast_acoustic_worst_dense_lower
   fast_acoustic_worst_dense_center fast_acoustic_worst_clean_signed_terminal fast_acoustic_worst_weak_wrong_key
   fast_acoustic_moving_ofdm_single_terminal_bank fast_acoustic_moving_ofdm_missing_terminal
-  fast_acoustic_ofdm_foreign_lock fast_acoustic_ofdm_ambiguous PROPERTIES TIMEOUT 90)
+  fast_acoustic_ofdm_foreign_lock fast_acoustic_ofdm_ambiguous fast_acoustic_ofdm_opening_display PROPERTIES TIMEOUT 90)
 add_test(NAME fast_ssb_common_first_marker_contract COMMAND test_fast_simulation --ssb-first-marker)
 set_tests_properties(fast_ssb_common_first_marker_contract PROPERTIES TIMEOUT 60)
 add_test(NAME fast_ssb_diffuse_terminal_contract COMMAND test_fast_simulation --ssb-diffuse-terminal)

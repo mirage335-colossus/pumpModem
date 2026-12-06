@@ -594,12 +594,13 @@ struct ListView : theme::RevBox {
             while(row.cells.size()>record.cells.size()) {delete row.cells.back();row.cells.pop_back();}
             while(row.cells.size()<record.cells.size()) {
                 auto* text=new theme::RevText(row.button,"",{&theme::rev_disabled_text});
-                text->style->text.wrap=Wrap::False;text->style->overflow=Overflow::Hide;
+                text->style->overflow=Overflow::Hide;
                 text->style->scroll=Scroll::None;row.cells.push_back(text);
             }
             for(std::size_t i=0;i<record.cells.size();++i) {
                 const auto& cell=record.cells[i];auto* text=row.cells[i];text->content=cell.text;
                 text->style->text.size=Px(cell.font_size);text->style->text.weight=cell.bold?700:400;
+                text->style->text.wrap=cell.wrap?Wrap::BreakWord:Wrap::False;
                 const auto foreground=theme::text_rgb(cell.tone,color,record.enabled);
                 text->style->text.color=theme::rev_color(foreground);
             }

@@ -424,7 +424,7 @@ struct Receiver::Impl {
     const unsigned expanded_nonce_phase_ms_limit;
     const double body_look;
     IntervalSink sink;
-    SymbolObserver symbols, input_observer, preamble_observer;
+    SymbolObserver symbols, input_observer, preamble_observer, scatter_observer;
     WaveformSettings settings;
     std::stop_token stop;
     Transform transform;
@@ -443,6 +443,10 @@ struct Receiver::Impl {
     std::uint64_t opening_first = 0, opening_last = 0;
     bool tape_opening = false;
     double opening_tick = 0.;
+    std::array<float,observation_samples> preview_pcm{};
+    std::uint64_t next_preview_tick=0;
+    std::optional<std::uint64_t> preview_tick;
+    std::size_t preview_fill=0;
     unsigned next_held = 0;
     Labels narrow_held_errors{};
     static constexpr std::array bank_held_clock_ppm{
@@ -471,6 +475,7 @@ struct Receiver::Impl {
     unsigned single_band_count = 0, single_band_next = 0, single_band_above = 0;
 
     Impl(Profile p, IntervalSink intervals, SymbolObserver observer, SymbolObserver input, SymbolObserver preamble,
+         SymbolObserver scatter,
          ChannelAssumptions assumptions,
          WaveformSettings waveform, std::stop_token token)
         :profile(std::move(p)), schedule(profile),
@@ -480,7 +485,7 @@ struct Receiver::Impl {
          expanded_nonce_phase_ms_limit(core_nonce?expanded_nonce_phase_limit_ms(assumptions):0),
          body_look(short_bank&&mild_spread?wide_window_offset:core_nonce?body_look_bound(assumptions):0.),
          sink(std::move(intervals)), symbols(std::move(observer)), input_observer(std::move(input)),
-         preamble_observer(std::move(preamble)),
+         preamble_observer(std::move(preamble)), scatter_observer(std::move(scatter)),
          settings(std::move(waveform)), stop(token) {
         if(!sink || !uses_bank(profile) || !valid_observations(profile) || profile.sample_rate != audio_rate)
             throw Error("Fast 125 Hz FSK requires fixed 48 kHz audio and an interval sink");
@@ -588,16 +593,7 @@ struct Receiver::Impl {
         noise.freeze();
     }
 
-    Scores observe(double at, bool normalize, Aperture aperture = Aperture::narrow) const {
-        const auto wide = aperture == Aperture::wide;
-        const auto extent=look_offset();
-        auto bins = powers(window_at(wide ? at-extent : at));
-        if(wide) {
-            // Two offset Hann powers retain the 31.25 Hz bin grid and the
-            // 32 ms coherent length of either transform.
-            const auto late = powers(window_at(at+extent));
-            for(unsigned bin = 0; bin < bins.size(); ++bin)bins[bin] += late[bin];
-        }
+    Scores score_bins(const NoiseBins& bins,bool normalize,Aperture aperture,const SymbolObserver& scatter={}) const {
         constexpr unsigned inner_bins=tone_bin(0,1)-center_bin(0);
         const auto limit=aperture==Aperture::tone_core?inner_bins:bins_per_side;
         Scores scores{};
@@ -611,22 +607,68 @@ struct Receiver::Impl {
             }
             // Add a private lane floor to keep near-noise observations soft
             // without biasing the hard tone decision.
-            const auto floor = normalize ? std::max(1.e-30, (wide ? 1. : .5) * reference) : 1.e-30;
+            const auto floor = normalize ? std::max(1.e-30, (aperture==Aperture::wide ? 1. : .5) * reference) : 1.e-30;
             scores[lane] = static_cast<float>(std::clamp(4. * std::log((high + floor) / (low + floor)), -30., 30.));
+            if(scatter) {
+                // Tonal evidence on either side of the pair center provides
+                // the horizontal position. The center FFT bin observes
+                // power in the gap independently.
+                const auto pair_power=low+high;
+                const auto center=bins[middle];
+                if(pair_power+center>0.) {
+                    const auto balance=pair_power>0.?(high-low)/pair_power:0.;
+                    try {scatter({static_cast<float>(balance),static_cast<float>(center/(pair_power+center))});}
+                    catch(...) {}
+                }
+            }
         }
         return scores;
     }
 
-    void publish_preamble(const Scores& scores) const {
-        if(!preamble_observer&&!input_observer)return;
+    Scores observe(double at, bool normalize, Aperture aperture = Aperture::narrow,
+                   const SymbolObserver& scatter={}) const {
+        const auto wide = aperture == Aperture::wide;
+        const auto extent=look_offset();
+        auto bins = powers(window_at(wide ? at-extent : at));
+        if(wide) {
+            // Two offset Hann powers retain the 31.25 Hz bin grid and the
+            // 32 ms coherent length of either transform.
+            const auto late = powers(window_at(at+extent));
+            for(unsigned bin = 0; bin < bins.size(); ++bin)bins[bin] += late[bin];
+        }
+        return score_bins(bins,normalize,aperture,scatter);
+    }
+
+    void publish_input(const Scores& scores) const {
+        if(!input_observer)return;
         for(unsigned lane=0;lane<schedule.groups();++lane) {
-            const auto score=scores[lane];
-            if(input_observer)try {input_observer({score/30.F,0.F});} catch(...) {}
-            if(preamble_observer&&score!=0.F) {
-                // Scores are four times the log high/low power ratio.
-                const auto contrast=std::tanh(std::abs(score)/8.F);
-                try {preamble_observer({std::copysign(1.F,score),contrast});} catch(...) {}
+            try {input_observer({scores[lane]/30.F,0.F});} catch(...) {}
+        }
+    }
+
+    void preview_preamble(std::uint64_t first,std::span<const float> samples) {
+        if(!preamble_observer||phase==State::idle||phase==State::data)return;
+        if(!preview_tick) {
+            auto start=std::max(first,next_preview_tick);
+            if(opening) {
+                const auto nominal=phase==State::nonce?clock.at(0):opening_tick;
+                const auto period=(phase==State::nonce?clock.period:1.)*cell_samples;
+                const auto origin=nominal+observation_samples/2.;
+                const auto ordinal=std::max(0.,std::ceil((start-origin)/period));
+                start=ticks(origin+ordinal*period);
             }
+            preview_tick=start;
+        }
+        const auto at=*preview_tick+preview_fill;
+        if(at<first||at-first>=samples.size())return;
+        const auto count=std::min(preview_pcm.size()-preview_fill,samples.size()-(at-first));
+        std::copy_n(samples.begin()+(at-first),count,preview_pcm.begin()+preview_fill);
+        preview_fill+=count;
+        if(preview_fill==preview_pcm.size()) {
+            (void)score_bins(powers(preview_pcm),true,Aperture::narrow,preamble_observer);
+            preview_fill=0;
+            next_preview_tick=*preview_tick+audio_rate/4;
+            preview_tick.reset();
         }
     }
 
@@ -771,6 +813,9 @@ struct Receiver::Impl {
         opening.reset();
         stream.reset();
         noise.reset();
+        state.opening={};
+        preview_fill=0;
+        preview_tick.reset();
         phase = State::idle;
         idle_scan = past();
         discard(idle_scan);
@@ -854,6 +899,8 @@ struct Receiver::Impl {
             }
             discard(idle_scan);
             phase=State::idle;
+            preview_fill=0;
+            preview_tick.reset();
         } else {
             if(!proposed_by_tape&&!qualify_quiet_reference(*found)) {
                 retry();
@@ -861,7 +908,11 @@ struct Receiver::Impl {
             }
             if(stop.stop_requested())return false;
             opening_tick = found->midpoint();
-            if(preamble_observer||input_observer)publish_preamble(observe(opening_tick,true));
+            state.opening.stage=OpeningStage::timing_candidate;
+            preview_fill=0;
+            preview_tick.reset();
+            if(preamble_observer||input_observer)
+                publish_input(observe(opening_tick,true,Aperture::narrow,preamble_observer));
             next_held=0;
             narrow_held_errors.fill(0);
             bank_held_scores.fill({});
@@ -881,11 +932,12 @@ struct Receiver::Impl {
                 discard(window_at(at));
                 return false;
             }
-            const auto scores=observe(at,false);
-            publish_preamble(scores);
+            const auto scores=observe(at,false,Aperture::narrow,preamble_observer);
+            publish_input(scores);
             if(!narrow_match(scores,expected(*opening,Domain::opening,slot,schedule.groups()),narrow_held_errors,24))retry();
             else if(slot+1==single_held_end) {
                 phase=State::late;
+                state.opening.stage=OpeningStage::tracking;
                 discard(late_reference_start());
             } else {
                 ++next_held;
@@ -901,9 +953,12 @@ struct Receiver::Impl {
         }
         const auto labels=expected(*opening,Domain::opening,ordinal);
         const auto primary=std::ranges::find(held_cells,ordinal)!=held_cells.end();
+        const SymbolObserver no_scatter;
         for(std::size_t i=0;i<bank_held_scores.size();++i) {
-            const auto scores=observe(bank_held_tick(ordinal,bank_held_clock_ppm[i]),short_bank);
-            if(bank_held_clock_ppm[i]==0.)publish_preamble(scores);
+            const bool display=bank_held_clock_ppm[i]==0.;
+            const auto scores=observe(bank_held_tick(ordinal,bank_held_clock_ppm[i]),short_bank,
+                Aperture::narrow,display?preamble_observer:no_scatter);
+            if(display)publish_input(scores);
             const auto bad=short_bank?strongest_errors(scores,labels,retained_lanes()):errors(scores,labels);
             if(primary) {
                 bank_held_scores[i].errors+=bad;
@@ -939,6 +994,7 @@ struct Receiver::Impl {
             if(!primary&&!additional)retry();
             else {
                 phase=State::late;
+                state.opening.stage=OpeningStage::tracking;
                 discard(late_reference_start());
             }
         }
@@ -964,6 +1020,9 @@ struct Receiver::Impl {
         clock = {anchor, fitted->midpoint(), std::clamp(fitted_period, rate_low, rate_high)};
         initial_period = clock.period;
         phase = State::nonce;
+        state.opening.clock_error_ppm=clock.ppm();
+        preview_fill=0;
+        preview_tick.reset();
         const auto extra = nonce_edges();
         narrow_nonce_next=0;
         discard(window_at(clock.at(schedule.narrow()?training_cells:late_reference_first())-extra));
@@ -1328,7 +1387,7 @@ struct Receiver::Impl {
             for(unsigned k = 0; k < schedule.data_size(); ++k) {
                 if(stop.stop_requested())return;
                 const auto physical=slot+schedule.marker_size()+k;
-                const auto observed=observe(timing.at(physical),true,aperture);
+                const auto observed=observe(timing.at(physical),true,aperture,scatter_observer);
                 for(unsigned lane = 0; lane < schedule.groups(); ++lane) {
                     const auto mask = stream->label(Domain::data,physical,lane,1);
                     const auto value=scale*corrections[lane].apply(observed[lane]);
@@ -1592,6 +1651,7 @@ struct Receiver::Impl {
                 state.failure = "Fast parallel FSK observed nonfinite input";
                 break;
             }
+            preview_preamble(past(),fresh);
             pcm.insert(pcm.end(),fresh.begin(),fresh.end());
             consumed += count;
             while(!stop.stop_requested() && advance()) {}
@@ -1603,9 +1663,9 @@ struct Receiver::Impl {
 
 Receiver::Receiver(Profile p, IntervalSink sink, SymbolObserver symbols, SymbolObserver input,
                    ChannelAssumptions assumptions,
-                   WaveformSettings settings, std::stop_token stop, SymbolObserver preamble)
+                   WaveformSettings settings, std::stop_token stop, SymbolObserver preamble, SymbolObserver scatter)
     :impl_(std::make_unique<Impl>(std::move(p),std::move(sink),std::move(symbols),std::move(input),std::move(preamble),
-        assumptions,std::move(settings),stop)) {}
+        std::move(scatter),assumptions,std::move(settings),stop)) {}
 Receiver::~Receiver() = default;
 std::size_t Receiver::consume(std::span<const float> samples) { return impl_->consume(samples); }
 void Receiver::finish() noexcept { impl_->phase = Impl::State::stopped; }

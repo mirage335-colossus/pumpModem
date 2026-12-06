@@ -22,6 +22,8 @@ Preamble Margins
 =======================================
 Fast Modem. Preamble margin for generous profiles should expand beyond what has been configured thus far, proven, etc, to 20% longer duration (ie. 1.2x) for short Channel profile and 40% (ie. 1.4x) longer duration for non-short Channel profiles.
 
+Please carefully ensure this does not otherwise more seriously, unnecessarily, inappropriately, etc, degrade expected margins, servo locking, reliability, throughput, etc.
+
 
 
 

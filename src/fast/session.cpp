@@ -111,13 +111,18 @@ void check_format(const Settings& s,const audio::StreamFormat& f,bool native_cap
 Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry& telemetry,std::stop_token stop,
                        std::optional<NativeReceiverInput> native_input={},std::optional<std::uint64_t> epoch={},
                        std::shared_ptr<const std::atomic<double>> capture_clock={}) {
+    const SymbolObserver measure_symbol=[&telemetry](std::complex<float> symbol) noexcept {
+        telemetry.record_symbol(symbol);
+    };
+    const bool fsk=settings.profile.modulation==ModulationFamily::fsk;
     return Receiver(settings.profile,[&decoder](std::span<const float> interval,bool feedback) {
             return decoder.push_interval(interval,feedback);
-        },[&telemetry](std::complex<float> symbol) noexcept {telemetry.record_symbol(symbol);},
+        },fsk?SymbolObserver{}:measure_symbol,
         [&telemetry](std::complex<float> input) noexcept {telemetry.record_input(input);},stop,settings.receiver_assumptions,
         std::move(native_input),ReceiverInputModel::unknown,
         {settings.key,epoch,std::move(capture_clock),{},settings.mark_tape},
-        [&telemetry](std::complex<float> point) noexcept {telemetry.record_preamble(point);});
+        [&telemetry](std::complex<float> point) noexcept {telemetry.record_preamble(point);},
+        fsk?measure_symbol:SymbolObserver{});
 }
 std::string first_cycle_timing_diagnostic(const fsk::Receiver& receiver,const Settings& settings,bool native_audio) {
     const auto timing=receiver.quiet_progress();
@@ -251,6 +256,7 @@ struct Session::Impl {
                          const SimulationReport* simulation = nullptr, std::uint64_t estimated_samples = 0,
                          detail::CaptureTelemetry* capture_display = nullptr) {
         const auto dsp=receiver.progress();const auto coding=decoder.snapshot();
+        telemetry.record_opening(dsp.opening);
         std::shared_ptr<const Diagnostics> diagnostics;
         if(capture_display)capture_display->record_receiver(telemetry,samples.size(),dsp.acquired,dsp.last_present_signal);
         else {
@@ -267,7 +273,9 @@ struct Session::Impl {
             out.evm=dsp.evm;out.carrier_error_hz=dsp.carrier_error_hz;out.clock_error_ppm=dsp.clock_error_ppm;
             auto status=coding.decoding_stopped?"File decoding stopped: "+coding.status:
                 coding.failed_cycles?"Receiving fast stream with missing data; continuing decoding":
-                dsp.acquired?"Receiving fast stream; content pending":"Listening for Fast modem training";
+                dsp.acquired?"Receiving fast stream; content pending":
+                dsp.opening.stage!=OpeningStage::searching?std::string(opening_status(dsp.opening.stage)):
+                "Listening for Fast modem training";
             if(!out.timing_diagnostic.empty())status+=". "+out.timing_diagnostic;
             out.status=out.loopback_test?"Loopback test · "+status:simulation?"Simulation · "+status:status;
             out.receiver_backend=receiver.backend_name();

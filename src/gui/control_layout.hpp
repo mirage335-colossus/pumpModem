@@ -78,9 +78,9 @@ inline Rect overlay_control_rect(const OverlayPlacement& p,int width,int height)
 inline ControlLayout control_layout(const Control& c,const FieldState& state,int width,int height,
                                     std::span<const Control> controls=console_screen(),
                                     bool transmit_scope_visible=true,bool force_transmit_visible=false,
-                                    Rect page_viewport={},FastAssumptionsVisibility assumptions_visible={}) {
+                                    Rect page_viewport={}) {
     if(c.surface)return control_content_layout(c,state,overlay_control_rect(c.placement,width,height));
-    const DesktopLayout desktop(width,height,transmit_scope_visible,force_transmit_visible,assumptions_visible);
+    const DesktopLayout desktop(width,height,transmit_scope_visible,force_transmit_visible);
     ControlLayout out;
     out.popup_upward=c.open_upward;
     out.frame=desktop[c.slot];
@@ -125,12 +125,13 @@ inline Rect record_cell_rect(const RecordCell& cell,int row_width) {
     return {cell.x,cell.y,cell.w>0?cell.w:std::max(1,row_width-cell.x+cell.w),cell.h};
 }
 // A list has one horizontal content extent for all rows. Fixed cells retain
-// their declared width; remaining-width cells expand to expose their full
-// native text plus the declared trailing inset. Toolkits only measure glyphs.
+// their width. Flexible cells expand to fit unwrapped text or wrap in the
+// available width. Toolkits only measure glyphs.
 template<class Measure> int record_content_width(const Record& record,int minimum,Measure&& measure) {
     int width=std::max(1,minimum);
     for(std::size_t index=0;index<record.cells.size();++index) {
         const auto& cell=record.cells[index];
+        if(cell.wrap&&cell.w<=0)continue;
         const int extent=cell.w>0?cell.w:static_cast<int>(std::ceil(measure(cell,index)))-cell.w;
         width=std::max(width,cell.x+extent);
     }

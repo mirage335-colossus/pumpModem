@@ -254,6 +254,10 @@ def check_fast_simulation(process, state):
 
     if not complete(state):
         state = wait_for_simulation_state(process, complete)
+    signals = control("Signals")
+    preview = next(cell for record in signals["records"] for cell in record["cells"]
+                   if cell["text"].endswith("3 bytes · Lab"))
+    assert preview["wrap"] and preview["h"] >= 68, "Fast Signals dropped wrapping or row height during projection"
     event(2, catalog()["id"], "robust")
     assert catalog()["selected"] == "robust"
     if not simulation_ready(state):

@@ -3,6 +3,7 @@
 #include "fsk_active_data.hpp"
 #include "fsk_active_geometry.hpp"
 #include "fsk_active_word.hpp"
+#include "fsk_observation.hpp"
 #include "fsk_schedule.hpp"
 
 #include <algorithm>
@@ -49,6 +50,7 @@ struct ToneSnapshot {
 struct Peak {
     std::uint64_t hint{}, deadline{};
     double strength{},contrast{},score{},carrier_offset{};
+    unsigned frequency_index{};
     std::optional<detail::WaveformContext> waveform;
 };
 
@@ -168,6 +170,7 @@ struct PositiveFskAcquisition::Impl {
     FskAnalysisStream converter;
     const unsigned delay,drift,following_ticks,following_drift;
     OpeningContexts opening_contexts;
+    SymbolObserver preamble_observer;
     struct Opening {detail::WaveformContext waveform; std::array<unsigned,opening_symbols> tones;};
     std::vector<Opening> openings;
     std::uint64_t next_context_refresh{};
@@ -186,13 +189,13 @@ struct PositiveFskAcquisition::Impl {
     std::uint64_t tested=0,baseband_ticks=0,first_support_tick=0;
     bool verified=false;
 
-    Impl(AcquisitionConfig c,Verify v,OpeningContexts contexts):
+    Impl(AcquisitionConfig c,Verify v,OpeningContexts contexts,SymbolObserver preamble):
         config(c),verify(std::move(v)),converter(config.sample_rate,config.center_hz),
         delay(static_cast<unsigned>(std::ceil(config.delay_support_ms*acquisition_analysis_rate/1000.))),
         drift(static_cast<unsigned>(clock_displacement((opening_symbols+pilot_word_size)*slot,config.clock_bound_ppm))),
         following_ticks(config.following_symbols*slot),
         following_drift(static_cast<unsigned>(clock_displacement(following_ticks,config.clock_bound_ppm))),
-        opening_contexts(std::move(contexts)),
+        opening_contexts(std::move(contexts)),preamble_observer(std::move(preamble)),
         history(history_samples+following_ticks+following_drift),
         pending(maximum_pending+config.following_symbols+(following_drift+slot-1)/slot) {
         const auto grid=frequency_grid(config.carrier_half_span_hz);
@@ -244,7 +247,23 @@ struct PositiveFskAcquisition::Impl {
         for(unsigned f=0;f<frequencies;++f)for(unsigned tone=0;tone<config.tone_count;++tone)
             window.tones[f][tone]=std::norm(correlation[f][tone])/core;
         survey(first);
+        if(preamble_observer) {
+            const auto* candidate=opening_candidate();
+            const bool due=candidate?(first-candidate->hint-core_offset)%slot==0:baseband_ticks%(slot/2)==0;
+            if(due) {
+                // Settling symbols already have real discriminator values,
+                // even before the addressed opening gives them a clock.
+                const auto frequency=candidate?candidate->frequency_index:frequencies/2;
+                observe_tone_scatter(preamble_observer,std::span(window.tones[frequency])
+                    .first(config.tone_count),window.power);
+            }
+        }
         advance(stop);
+    }
+
+    const Peak* opening_candidate() const noexcept {
+        if(pending_count)return &pending[pending_first];
+        return proposal?&*proposal:nullptr;
     }
 
     void survey(std::uint64_t current_window) {
@@ -287,6 +306,7 @@ struct PositiveFskAcquisition::Impl {
                 best.contrast=contrast;
                 best.score=score;
                 best.carrier_offset=offsets[f];
+                best.frequency_index=f;
                 best.waveform=opening.waveform;
             }
         }
@@ -332,9 +352,10 @@ struct PositiveFskAcquisition::Impl {
     }
 };
 
-PositiveFskAcquisition::PositiveFskAcquisition(AcquisitionConfig config,Verify verify,OpeningContexts contexts) {
+PositiveFskAcquisition::PositiveFskAcquisition(AcquisitionConfig config,Verify verify,OpeningContexts contexts,
+                                               SymbolObserver preamble) {
     check_config(config,verify&&contexts);
-    impl_=std::make_unique<Impl>(config,std::move(verify),std::move(contexts));
+    impl_=std::make_unique<Impl>(config,std::move(verify),std::move(contexts),std::move(preamble));
 }
 PositiveFskAcquisition::~PositiveFskAcquisition()=default;
 PositiveFskAcquisition::PositiveFskAcquisition(PositiveFskAcquisition&&) noexcept=default;
@@ -352,6 +373,11 @@ std::size_t PositiveFskAcquisition::consume_tracking(std::span<const float> pcm,
     return impl_->converter.consume(pcm,observe,stop);
 }
 bool PositiveFskAcquisition::acquired() const noexcept {return impl_->verified;}
+OpeningProgress PositiveFskAcquisition::opening_progress() const noexcept {
+    if(const auto* candidate=impl_->opening_candidate())
+        return {OpeningStage::timing_candidate,candidate->carrier_offset,{}};
+    return {};
+}
 std::uint64_t PositiveFskAcquisition::raw_samples_consumed() const noexcept {return impl_->converter.raw_samples_consumed();}
 std::uint64_t PositiveFskAcquisition::baseband_count() const noexcept {return impl_->converter.baseband_count();}
 std::uint64_t PositiveFskAcquisition::proposals_tested() const noexcept {return impl_->tested;}

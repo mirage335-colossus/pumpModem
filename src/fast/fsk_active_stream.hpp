@@ -101,6 +101,7 @@ struct StreamHooks {
     // weights indicate zero, and zero is an unknown position.
     IntervalSink interval;
     SymbolObserver symbols;
+    SymbolObserver preamble;
     // Optional pair. Verify a closing marker from its complete supported
     // PCM interval. A new candidate resets the marker-specific verification.
     std::function<TerminalObservation(const StreamTerminal&,std::stop_token)> terminal;

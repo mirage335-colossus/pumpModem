@@ -523,6 +523,8 @@ struct Receiver::Impl {
     std::vector<C> channel,equalizer,moving_reference;
     std::vector<C> previous_data_response;
     std::uint64_t previous_data_block=0;
+    std::uint64_t next_opening_preview=0;
+    std::size_t opening_preview_after=0;
     std::vector<double> variance,impulse,decision_input;
     std::vector<C> decision_waveform;
     std::array<std::vector<OpeningReference>,3> opening_references;
@@ -759,6 +761,11 @@ struct Receiver::Impl {
         if(!pending&&p.ofdm_long_delay&&p.ofdm_training_blocks>=12&&scan_once_per_tile) {
             const auto late_pair=p.ofdm_training_blocks>=16?8U:6U;
             try_pair(opening_references[2],late_pair);
+        }
+        if(pending) {
+            state.opening={OpeningStage::timing_candidate,{},{}};
+            next_opening_preview=0;
+            opening_preview_after=opening_pair_offset;
         }
         next_search+=g.n/2;
     }
@@ -1651,6 +1658,7 @@ struct Receiver::Impl {
     }
     void reject_opening() {
         locked=false;pending=false;
+        state.opening={};
         context.reset();
         moving_reference.clear();
         block=first_nonce_tile(p);
@@ -1680,8 +1688,8 @@ struct Receiver::Impl {
             residual+=std::norm(observed[bin]-expected[bin]*gain*std::polar(1.,-2*pi*bin*delay/g.n));
         quiet_band_energy=std::max(1e-20,std::min(residual,raw_noise*g.n*g.active.size()));
     }
-    void observe_opening_symbols(std::span<const C> observed,const BlockFit& fit) const {
-        const auto& opening_observer=preamble_observer?preamble_observer:observer;
+    void observe_opening_symbols(std::span<const C> observed,const BlockFit& fit,
+                                 const SymbolObserver& opening_observer) const {
         if(!opening_observer)return;
         // A bounded scatter from the measured opening, before confirmation.
         const auto count=std::min<std::size_t>(128,g.data.size());
@@ -1689,6 +1697,36 @@ struct Receiver::Impl {
             const auto k=g.data[i*g.data.size()/count];
             const auto h=block_response(fit,k);
             if(std::norm(h)>1e-30)observe(opening_observer,observed[k]/h);
+        }
+    }
+    void preview_opening_candidate() {
+        if(!preamble_observer||received<next_opening_preview||stop_token.stop_requested())return;
+        const auto head=candidate+.5*g.memory;
+        const auto available=(static_cast<double>(received)-head-1.)/g.n;
+        if(available<1.)return;
+        const auto tile=static_cast<std::size_t>(std::min(available,double(p.ofdm_training_blocks)))-1;
+        if(tile<opening_preview_after)return;
+        const auto start=head+tile*g.n;
+        if(start<static_cast<double>(first))return;
+        const auto index=static_cast<std::uint64_t>(std::llround(start))-first;
+        if(index>pcm.size()||pcm.size()-index<g.n)return;
+        next_opening_preview=received+p.sample_rate/4;
+        opening_preview_after=tile+1;
+        // Show one newly captured tile at the nominated timing. Isolate this
+        // coarse pilot fit from the later fractional clock and channel solve.
+        const auto capture=std::span(pcm).subspan(index,g.n);
+        std::vector<C> observed(capture.begin(),capture.end());
+        transform::fft(observed,false,fft_plan);
+        const auto ordinal=block-p.ofdm_training_blocks+tile;
+        const auto count=std::min<std::size_t>(128,g.data.size());
+        for(std::size_t i=0;i<count;++i) {
+            const auto k=g.data[i*g.data.size()/count];
+            const auto near=std::lower_bound(g.track.begin()+1,g.track.end()-1,k);
+            const auto lower=near[-1],upper=*near;
+            const auto fraction=(double(k)-lower)/(upper-lower);
+            const auto h=(1.-fraction)*observed[lower]/known(WaveformDomain::opening,ordinal,lower)+
+                fraction*observed[upper]/known(WaveformDomain::opening,ordinal,upper);
+            if(std::norm(h)>1e-30)observe(preamble_observer,observed[k]/h);
         }
     }
     double long_delay_opening_center() const {
@@ -1758,12 +1796,14 @@ struct Receiver::Impl {
     }
     void acquire() {
         pending=false;
+        const auto& opening_observer=preamble_observer?preamble_observer:observer;
         if(track_channel) {
             // Start at nominal clock if changes in the opening channel
             // make the common clock fit unreliable. The per-tile servo
             // refines the result from fresh channel observations.
             period=1.;
-            (void)fit_clock();
+            const bool clock_fitted=fit_clock();
+            if(clock_fitted)state.opening={OpeningStage::tracking,{},(period-1)*1e6};
             if(p.ofdm_long_delay)candidate+=long_delay_opening_center()*period;
             const auto errors=p.ofdm_long_delay?continuity_errors:signature_errors;
             const auto attempts=p.ofdm_long_delay?
@@ -1778,7 +1818,7 @@ struct Receiver::Impl {
                 const auto raw_bin_noise=moving_bin_noise(observed,fit,WaveformDomain::opening,ordinal);
                 if(p.ofdm_long_delay)equalize_long_delay(first,WaveformDomain::opening,ordinal,observed,fit);
                 select_tracking_signatures(fit.response);
-                observe_opening_symbols(observed,fit);
+                observe_opening_symbols(observed,fit,opening_observer);
                 // Every opening tone is independently addressed. Like a
                 // terminal, the opening can hold out the strongest known
                 // tones outside both the tracking and noise fits. DATA still
@@ -1819,6 +1859,7 @@ struct Receiver::Impl {
                 quiet_band_energy=raw_noise*g.n*g.active.size();
                 moving_reference=fit.clock_response.empty()?std::move(fit.response):std::move(fit.clock_response);
                 locked=true;
+                state.opening.stage=OpeningStage::tracking;
                 next_window=candidate+p.ofdm_training_blocks*g.n*period;
                 state.clock_error_ppm=(period-1)*1e6;state.symbols=block;
                 return;
@@ -1826,6 +1867,7 @@ struct Receiver::Impl {
             return reject_opening();
         }
         if(!fit_clock()||!fit_channel())return reject_opening();
+        state.opening={OpeningStage::tracking,{},(period-1)*1e6};
         auto check=strongest(g.active);
         if(check.size()>signature_tones)check.resize(signature_tones);
         const auto verification_start=candidate+(p.ofdm_training_blocks-1)*g.n*period;
@@ -1855,7 +1897,7 @@ struct Receiver::Impl {
             } else {
                 const auto aligned=fit_known_tile_alignment(verification,WaveformDomain::opening,block-1,opening_fit,false);
                 if(!aligned) {
-                    observe_opening_symbols(verification,opening_fit);
+                    observe_opening_symbols(verification,opening_fit,opening_observer);
                     return reject_opening();
                 }
                 opening_fit=*aligned;
@@ -1863,7 +1905,7 @@ struct Receiver::Impl {
                 correction=aligned->delay;
             }
         }
-        observe_opening_symbols(verification,opening_fit);
+        observe_opening_symbols(verification,opening_fit,opening_observer);
         const auto corrected_start=verification_start+correction*period;
         // The initial lookahead may not contain the entire shifted tile.
         // In that case keep the original observed aperture and model the
@@ -1983,6 +2025,7 @@ struct Receiver::Impl {
         for(auto& bank:opening_references)bank.clear();
         nonce_pending=false;
         state.acquired=true;
+        state.opening={};
         completion.arm(observed_tick(next_window));
     }
     bool align_narrow_comb_origin(double first,WaveformDomain domain,std::vector<C>& observed,BlockFit& fit) {
@@ -2102,6 +2145,7 @@ struct Receiver::Impl {
             marker.confirms(scaled_marker_errors(signature.size(),soft_evidence_errors));
         bool soft_evidence=present||weak_evidence;
         if(nonce_pending) {
+            if(soft_evidence)observe_opening_symbols(y,fit,preamble_observer);
             // Compare a 1/4 sign-error alternative with fair signs on the
             // held-out bank. The longest split nonce has twelve independently
             // addressed tiles, so the subset union bound is 4095 exp(-80).
@@ -2109,6 +2153,7 @@ struct Receiver::Impl {
             const auto timing_evidence=p.ofdm_long_delay&&soft_evidence&&gain_is_present(fit)?
                 std::max(0.,2.*signature.size()*std::log(1.5)-marker.errors*std::log(3.)):0.;
             acquire_nonce(y,present,timing_evidence,soft_evidence,fit);
+            if(locked&&!state.acquired&&present)state.opening.clock_error_ppm=state.clock_error_ppm;
             return;
         }
         if(refresh) {
@@ -2483,9 +2528,11 @@ struct Receiver::Impl {
         auto& rx=*moving;
         if(!rx.lock) {
             const auto& opening_observer=preamble_observer?preamble_observer:observer;
-            rx.lock=rx.tracker.advance(moving_capture(),[&](C value){observe(opening_observer,value);});
+            rx.lock=rx.tracker.advance(moving_capture(),opening_observer,preamble_observer,input_observer,state.opening);
             if(!rx.lock) {discard_audio(rx.tracker.oldest_input_needed());return;}
             state.acquired=true;
+            state.clock_error_ppm=(rx.lock->clock.period-1.)*1e6;
+            state.opening={};
             completion.arm(observed_tick(rx.lock->clock.sample(rx.next_tile)));
         }
         while((!rx.terminal||rx.next_tile<*rx.terminal)&&moving_solve_next()) {}
@@ -2513,7 +2560,10 @@ struct Receiver::Impl {
                 process_block();
             } else if(pending) {
                 const auto center_allowance=p.ofdm_long_delay?g.n/8:0;
-                if(received<candidate+(p.ofdm_training_blocks*g.n+overlap_lookahead()+center_allowance)*1.001+20)break;
+                if(received<candidate+(p.ofdm_training_blocks*g.n+overlap_lookahead()+center_allowance)*1.001+20) {
+                    preview_opening_candidate();
+                    break;
+                }
                 acquire();
             } else {
                 if(received<next_search)break;

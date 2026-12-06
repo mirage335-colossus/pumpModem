@@ -363,14 +363,9 @@ void Application::dispatch(ui::Command command,std::uint64_t surface) {
 void Application::navigate(ui::Page page) {if(accepts_surface(0))select_page(page);}
 ui::ControlLayout Application::control_layout(const ui::Control& declaration,int width,int height,
         std::span<const ui::Control> declarations) const {
-    const ui::FastAssumptionsVisibility assumptions{
-        .spread=field(ui::Field::fast_sim_spread).visible,
-        .selective=impl_->developer_mode.checked,
-        .margin=field(ui::Field::fast_sim_margin).visible,
-        .shift=field(ui::Field::fast_sim_shift_hz).visible};
     return ui::control_layout(declaration,control(declaration).state,width,height,declarations,
                               field(ui::Field::transmit_scope).visible,field(ui::Field::force_transmit).visible,
-                              page_bounds(width,height),assumptions);
+                              page_bounds(width,height));
 }
 ui::Rect Application::page_bounds(int width,int height) const {
     if(impl_->fast_selected())return ui::fast_page_rect(width,height);

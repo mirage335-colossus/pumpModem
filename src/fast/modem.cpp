@@ -902,6 +902,7 @@ struct Receiver::Impl {
     void reject_nonce() {
         clear_nonce_observations();
         locked=state.acquired=false;
+        state.opening={};
         wire_feedback.reset();
         clock_period=sps;
         equalizer.fill(0);
@@ -923,7 +924,10 @@ struct Receiver::Impl {
         }
         if(nonce) {
             clear_nonce_observations();
-            if(tentative)state.acquired=true;
+            if(tentative) {
+                state.acquired=true;
+                state.opening={};
+            }
             transfer_waveform.emplace(waveform().with_nonce(*nonce));
             // The chosen transfer context is sufficient for all later
             // ordinals. Recovery stays on the current timing calendar.
@@ -1033,6 +1037,9 @@ struct Receiver::Impl {
             if(quality>threshold&&quality>best_quality) {
                 best_quality=quality;best_time=end;best_candidate=candidate_index;best_opening_frequency=proposal_frequency;
                 if(!candidate_until)candidate_until=end+sps;
+                state.opening={OpeningStage::timing_candidate,{},{}};
+                if(detail::uses_slowest_compact_qam(config))
+                    state.opening.carrier_error_hz=proposal_frequency*config.symbol_rate/(2*pi);
             }
         }
     }
@@ -1413,6 +1420,10 @@ struct Receiver::Impl {
         state.acquired=true;locked=true;position=sync_symbols;
         state.clock_error_ppm=(clock_period/sps-1)*1e6;
         state.carrier_error_hz=frequency*config.symbol_rate/(2*pi);
+        if(initial&&trained) {
+            state.opening.clock_error_ppm=state.clock_error_ppm;
+            state.opening.carrier_error_hz=state.carrier_error_hz;
+        }
         soft.fill(0);
     }
     bool wire_feedback_eligible() const {
@@ -1520,6 +1531,8 @@ struct Receiver::Impl {
         locked=state.acquired=true;position=sync_symbols;
         state.clock_error_ppm=(clock_period/sps-1)*1e6;
         state.carrier_error_hz=frequency*config.symbol_rate/(2*pi);
+        state.opening.clock_error_ppm=state.clock_error_ppm;
+        state.opening.carrier_error_hz=state.carrier_error_hz;
         soft.fill(0);
         return true;
     }
@@ -1590,6 +1603,8 @@ struct Receiver::Impl {
             // The opening admits demapping of the fixed nonce only.
             // DATA lock starts with an independently observed frame or pilot.
             state.acquired=false;
+            if(locked)state.opening.stage=OpeningStage::tracking;
+            else state.opening={};
             return;
         }
         if(marker_good)state.acquired=true;
@@ -1597,6 +1612,7 @@ struct Receiver::Impl {
         if(marker_good) {
             data_anchor_initialized=true;
             activity->verified=true;
+            state.opening={};
         }
     }
     void accept_marker_impl(double end,bool initial,std::optional<double> reanchor) {
@@ -1709,6 +1725,10 @@ struct Receiver::Impl {
         state.acquired=true;locked=true;position=sync_symbols;
         state.clock_error_ppm=(clock_period/sps-1)*1e6;
         state.carrier_error_hz=frequency*config.symbol_rate/(2*pi);
+        if(initial) {
+            if(known_training)state.opening.clock_error_ppm=state.clock_error_ppm;
+            state.opening.carrier_error_hz=state.carrier_error_hz;
+        }
         soft.fill(0);
     }
     template<class Known>
@@ -1910,7 +1930,10 @@ struct Receiver::Impl {
                 // missed marker. The first good word establishes an endpoint
                 // only. No timing search can jump a public group or interval.
                 marker_good=capacity_interval_present=true;
-                if(!acquiring_nonce)state.acquired=data_anchor_initialized=true;
+                if(!acquiring_nonce) {
+                    state.acquired=data_anchor_initialized=true;
+                    state.opening={};
+                }
                 const auto nv=current.residual+previous_channel.residual;
                 const auto scale=4.*std::numbers::sqrt2/nv;
                 const auto phase_span=phase_slope*(available+count);
@@ -2403,7 +2426,7 @@ struct Receiver::Tape {
     detail::tape_mark::Scanner scanner;
     std::optional<NativeReceiverInput> native;
     ValidatedIntervalSink sink;
-    SymbolObserver observer,input_observer,preamble_observer;
+    SymbolObserver observer,input_observer,preamble_observer,fsk_scatter;
     WaveformSettings waveform;
     std::unique_ptr<Receiver> active;
     std::uint64_t offset=0,seen=0,acquisition_deadline=0;
@@ -2417,11 +2440,11 @@ struct Receiver::Tape {
 
     Tape(Profile p,ChannelAssumptions a,std::stop_token token,std::uint32_t rate,ChannelBounds bound,
          std::optional<NativeReceiverInput> raw,ValidatedIntervalSink callback,SymbolObserver iq,
-         SymbolObserver input,SymbolObserver preamble,WaveformSettings w)
+         SymbolObserver input,SymbolObserver preamble,SymbolObserver scatter,WaveformSettings w)
         :profile(p),assumptions(a),stop(token),input_rate(rate),
          scanner(at_capture_rate(profile,rate),bound.frequency_hz,bound.delay_ms,stop,w.epoch),
          native(std::move(raw)),sink(std::move(callback)),observer(std::move(iq)),input_observer(std::move(input)),
-         preamble_observer(std::move(preamble)),
+         preamble_observer(std::move(preamble)),fsk_scatter(std::move(scatter)),
          waveform(std::move(w)) {
         if(waveform.epoch) {
             // A pasted time can identify an older recording without a mark.
@@ -2430,7 +2453,7 @@ struct Receiver::Tape {
             addressed.mark_tape=false;
             acquisition_deadline=std::numeric_limits<std::uint64_t>::max();
             active=std::make_unique<Receiver>(profile,sink,observer,input_observer,
-                stop,assumptions,native,ReceiverInputModel::unknown,std::move(addressed),preamble_observer);
+                stop,assumptions,native,ReceiverInputModel::unknown,std::move(addressed),preamble_observer,fsk_scatter);
         }
     }
 
@@ -2462,7 +2485,7 @@ struct Receiver::Tape {
         acquisition_deadline=seen+static_cast<std::uint64_t>(std::ceil(
             input_rate*(2.+1.25*preamble_symbols(profile)/baud)));
         active=std::make_unique<Receiver>(profile,sink,observer,input_observer,
-            stop,assumptions,native,ReceiverInputModel::unknown,std::move(addressed),preamble_observer);
+            stop,assumptions,native,ReceiverInputModel::unknown,std::move(addressed),preamble_observer,fsk_scatter);
         active->push(scanner.handoff());
         refresh();
         if(state.acquired)scanner.release();
@@ -2511,7 +2534,7 @@ struct Receiver::Carrier {
     WaveformSettings waveform;
     std::optional<NativeReceiverInput> native;
     ValidatedIntervalSink sink;
-    SymbolObserver observer,input_observer,preamble_observer;
+    SymbolObserver observer,input_observer,preamble_observer,fsk_scatter;
     std::unique_ptr<Receiver> active;
     std::optional<detail::ssb_carrier::Translation> translator;
     std::uint64_t captured=0,offset=0,opening=0,deadline=0;
@@ -2525,21 +2548,27 @@ struct Receiver::Carrier {
 
     Carrier(const Profile& p,ChannelAssumptions a,std::uint32_t input_rate,std::stop_token token,
             WaveformSettings w,std::optional<NativeReceiverInput> input,ValidatedIntervalSink callback,
-            SymbolObserver iq,SymbolObserver raw,SymbolObserver preamble)
+            SymbolObserver iq,SymbolObserver raw,SymbolObserver preamble,SymbolObserver scatter)
         :profile(p),residual(centered(a)),rate(input_rate),stop(token),acquisition(p,rate,a,w,token),
          waveform(std::move(w)),native(std::move(input)),sink(std::move(callback)),
-         observer(std::move(iq)),input_observer(std::move(raw)),preamble_observer(std::move(preamble)) {
+         observer(std::move(iq)),input_observer(std::move(raw)),preamble_observer(std::move(preamble)),
+         fsk_scatter(std::move(scatter)) {
         active=ordinary(waveform);
     }
 
     std::unique_ptr<Receiver> ordinary(WaveformSettings address) const {
         return std::make_unique<Receiver>(profile,sink,observer,input_observer,stop,residual,
-            native,ReceiverInputModel::unknown,std::move(address),preamble_observer);
+            native,ReceiverInputModel::unknown,std::move(address),preamble_observer,fsk_scatter);
     }
 
     void refresh() {
         state=active->progress();
         state.carrier_error_hz+=carrier_hz;
+        if(state.opening.carrier_error_hz)*state.opening.carrier_error_hz+=carrier_hz;
+        else if(translator&&captured<deadline&&!state.acquired&&state.failure.empty()) {
+            if(state.opening.stage==OpeningStage::searching)state.opening.stage=OpeningStage::timing_candidate;
+            state.opening.carrier_error_hz=carrier_hz;
+        }
         if(auto& signal=state.last_present_signal;signal) {
             signal->first+=offset;
             signal->past_last+=offset;
@@ -2654,9 +2683,9 @@ const fsk::Receiver* detail::ReceiverDiagnostics::fsk(const Receiver& receiver) 
 
 Receiver::Receiver(Profile p,IntervalSink sink,SymbolObserver observer,SymbolObserver input_observer,
                    std::optional<NativeReceiverInput> native_input,ReceiverInputModel model,WaveformSettings waveform,
-                   SymbolObserver preamble_observer)
+                   SymbolObserver preamble_observer,SymbolObserver fsk_scatter)
     : Receiver(p,validated_sink(std::move(sink)),std::move(observer),std::move(input_observer),{},{},native_input,model,
-        std::move(waveform),std::move(preamble_observer)) {}
+        std::move(waveform),std::move(preamble_observer),std::move(fsk_scatter)) {}
 void Receiver::initialize_standard(Profile p,IntervalSink sink,SymbolObserver observer,SymbolObserver input_observer,
                                   SymbolObserver preamble_observer,
                                   const ReceiverAssumptionBounds&,WaveformSettings waveform,bool track_channel) {
@@ -2670,7 +2699,7 @@ void Receiver::initialize_standard(Profile p,IntervalSink sink,SymbolObserver ob
 Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,SymbolObserver input_observer,
                    std::stop_token stop,std::optional<ChannelAssumptions> assumptions,
                    std::optional<NativeReceiverInput> native_input,ReceiverInputModel model,WaveformSettings waveform,
-                   SymbolObserver preamble_observer)
+                   SymbolObserver preamble_observer,SymbolObserver fsk_scatter)
     : stop_(stop) {
     validate(p);
     input_sample_rate_=p.sample_rate;
@@ -2685,14 +2714,16 @@ Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,
         const auto bounds=receiver_assumption_bounds(p,declared);
         if(native_input)input_sample_rate_=fsk::validate_input_format(p,declared,native_input,stop,model);
         tape_=std::make_unique<Tape>(p,declared,stop,input_sample_rate_,bounds.requested,std::move(native_input),
-            std::move(sink),std::move(observer),std::move(input_observer),std::move(preamble_observer),std::move(waveform));
+            std::move(sink),std::move(observer),std::move(input_observer),std::move(preamble_observer),
+            std::move(fsk_scatter),std::move(waveform));
         return;
     }
     if(assumptions&&assumptions->ssb_capture_offset_hz>0.) {
         (void)receiver_assumption_bounds(p,*assumptions);
         if(native_input)input_sample_rate_=fsk::validate_input_format(p,Carrier::centered(*assumptions),native_input,stop,model);
         carrier_=std::make_unique<Carrier>(p,*assumptions,input_sample_rate_,stop,std::move(waveform),
-            std::move(native_input),std::move(sink),std::move(observer),std::move(input_observer),std::move(preamble_observer));
+            std::move(native_input),std::move(sink),std::move(observer),std::move(input_observer),
+            std::move(preamble_observer),std::move(fsk_scatter));
         return;
     }
     // All public callbacks share complete-path admission, including callers
@@ -2700,7 +2731,8 @@ Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,
     if(p.modulation==ModulationFamily::fsk) {
         auto submit=IntervalSink([callback=std::move(sink)](std::span<const float> soft) {(void)callback(soft,false);});
         fsk_=std::make_unique<fsk::Receiver>(p,std::move(submit),assumptions.value_or(ChannelAssumptions{}),
-            std::move(observer),std::move(input_observer),stop,native_input,model,std::move(waveform),std::move(preamble_observer));
+            std::move(observer),std::move(input_observer),stop,native_input,model,std::move(waveform),
+            std::move(preamble_observer),std::move(fsk_scatter));
         input_sample_rate_=fsk_->input_sample_rate();
         return;
     }

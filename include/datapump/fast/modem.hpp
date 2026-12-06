@@ -61,6 +61,13 @@ using SymbolObserver = std::function<void(std::complex<float>)>;
 struct ReceivedSignalRange {
     std::uint64_t first,past_last;
 };
+enum class OpeningStage { searching, timing_candidate, tracking };
+// Current display evidence during opening verification. A fit can expire or
+// fail verification without the receiver ever setting acquired.
+struct OpeningProgress {
+    OpeningStage stage=OpeningStage::searching;
+    std::optional<double> carrier_error_hz,clock_error_ppm;
+};
 struct ModemProgress {
     bool acquired = false;
     bool physical_complete = false;
@@ -70,6 +77,7 @@ struct ModemProgress {
     double evm = 0;
     double carrier_error_hz = 0;
     double clock_error_ppm = 0;
+    OpeningProgress opening;
     // Display-only support of the last present payload, in input PCM samples.
     // Filter lookahead and the callback's delivery time are outside this range.
     std::optional<ReceivedSignalRange> last_present_signal;
@@ -154,8 +162,9 @@ public:
     // The raw-PCM FSK receiver reports (actual PCM,0) on that display
     // cadence. The parallel FSK backend retains its signed tone-score tap.
     // preamble_observer receives bounded samples from an opening candidate.
-    // QAM reports fitted I/Q. FSK reports a tone index from -1 (lowest) to
-    // +1 (highest) and a nonnegative contrast in the imaginary component.
+    // QAM reports fitted I/Q. FSK reports normalized tone measurements.
+    // The separate fsk_scatter tap uses the same coordinates during DATA,
+    // leaving the original FSK symbol observer's decided tone index intact.
     // Capacity SC rates below 1000 baud may decimate internally before the
     // matched filter; callers still supply PCM and count time at
     // profile.sample_rate.
@@ -163,13 +172,13 @@ public:
     // interval sink cannot provide the optional validated coding-cycle receipt.
     Receiver(Profile profile, IntervalSink sink, SymbolObserver observer={},SymbolObserver input_observer={},
              std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown,
-             WaveformSettings waveform={},SymbolObserver preamble_observer={});
+             WaveformSettings waveform={},SymbolObserver preamble_observer={},SymbolObserver fsk_scatter={});
     // Supplies validated coding-cycle feedback to the same receiver when the
     // local profile supports it.
     Receiver(Profile profile, ValidatedIntervalSink sink, SymbolObserver observer,SymbolObserver input_observer,
              std::stop_token stop,std::optional<ChannelAssumptions> assumptions={},
              std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown,
-             WaveformSettings waveform={},SymbolObserver preamble_observer={});
+             WaveformSettings waveform={},SymbolObserver preamble_observer={},SymbolObserver fsk_scatter={});
     ~Receiver();
     Receiver(Receiver&&) noexcept;
     Receiver& operator=(Receiver&&) noexcept;

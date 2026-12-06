@@ -681,6 +681,44 @@ void fast_mode_visibility() {
             }
         };
         verify_fast_page(ui::Page::console);
+        auto* signals_browser=field_widget.template operator()<NativeRecords>("Signals",true);
+        auto* fast_baseband=field_widget.template operator()<NativeChoice>("Baseband oscillator",true);
+        auto* fast_spread=field_widget.template operator()<NativeChoice>("Doppler / delay",true);
+        require(signals_browser&&fast_baseband&&fast_spread,"Native Fast Console omitted Signals or receiver declarations");
+        const auto widget_rect=[](const Fl_Widget& widget) {
+            return ui::Rect{widget.x(),widget.y(),widget.w(),widget.h()};
+        };
+        const auto minimum_baseband=widget_rect(*fast_baseband);
+        const auto initial_size=std::array{window->w(),window->h()};
+        const std::string preview="RECEIVED · authenticated · 150 bytes · Help is on the way. The first team will approach from the south road and meet us at the gate before sunset.";
+        ui::FieldState preview_state;
+        preview_state.records={{"preview",{{.text=preview,.x=5,.y=1,.w=-8,.h=ui::fast_signal_row_height-2,.font_size=12,.wrap=true}}}};
+        for(const int height:{ui::fast_min_height,ui::fast_default_height}) {
+            window->size(ui::min_width,height);refresh();
+            fl_font(fast_spread->textfont(),fast_spread->textsize());
+            require(fl_width(fast_spread->text(fast_spread->value()))<=fast_spread->w()-28,
+                "The selected Acoustic worst declaration clips at minimum native width");
+            signals_browser->apply(preview_state);Fl::flush();
+            auto* row=record_widget(*signals_browser,preview);
+            require(row&&row->children()==1&&!signals_browser->hscrollbar.visible()&&
+                signals_browser->h()>=ui::fast_signal_row_height+2,
+                "Fast Signals needs horizontal scrolling or clips a wrapped preview row");
+            auto* label=row->child(0);
+            fl_font(label->labelfont(),label->labelsize());
+            int width=label->w(),text_height=0;fl_measure(label->label(),width,text_height,0);
+            require((label->align()&FL_ALIGN_WRAP)&&text_height>fl_height()&&text_height<=label->h(),
+                "A representative Fast message did not wrap within its native preview");
+            capture_fast_layout(*window,"console-signal-preview");
+            auto token_state=preview_state;
+            auto& token=token_state.records.front().cells.front().text;
+            token=std::string(160,'W');
+            signals_browser->apply(token_state);Fl::flush();
+            auto displayed=std::string(label->label());
+            require(std::erase(displayed,'\n')>0&&displayed==token&&!signals_browser->hscrollbar.visible(),
+                "An overlong signal token failed to wrap at a glyph boundary");
+        }
+        signals_browser->apply(app.application.field(ui::Field::fast_history));
+        window->size(initial_size[0],initial_size[1]);refresh();
         capture_fast_layout(*window,"console-qr-off");
         fl_font(security->textfont(),security->textsize());
         for(const auto& option:app.application.field(ui::Field::fast_encryption).options) {
@@ -706,6 +744,8 @@ void fast_mode_visibility() {
         app.application.toggle(ui::Field::developer_mode,true);refresh();
         require(mark_tape->active_r()&&fast_margin->visible_r()&&fast_shift->visible_r(),
             "Fast Developer Console did not expose advanced settings");
+        require(widget_rect(*fast_baseband)==minimum_baseband,
+            "Native Fast baseband dropdown moved or resized on a Developer mode toggle");
         mark_tape->value(1);mark_tape->do_callback();refresh();
         require(app.application.field(ui::Field::fast_mark_tape).checked,"Native Mark tape did not turn on");
         app.application.toggle(ui::Field::developer_mode,false);refresh();

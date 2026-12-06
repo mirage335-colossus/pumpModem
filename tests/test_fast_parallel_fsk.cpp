@@ -282,20 +282,26 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
     std::size_t erased_bits = 0;
     const auto expected_cycles = expected_intervals / cycle_intervals(profile);
     std::size_t preamble_points = 0;
-    bool raw_points = false, unsliced_preamble = false, saw_preamble_before_acquisition = false;
+    bool raw_points=false,unsliced_preamble=false,saw_preamble_before_acquisition=false;
+    bool saw_timing_candidate=false,saw_clock_fit=false,legacy_data_points=false,unsliced_data_points=false;
     Receiver receiver(profile, ValidatedIntervalSink([&](std::span<const float> interval, bool) {
         require(interval.size() == physical_interval_bits, "parallel FSK reported variable codec geometry");
         if(test == Case::bulk_timing_gap)erased_bits += std::ranges::count(interval, 0.F);
         auto result = decoder.push_interval_with_feedback(interval);
         if (result) ++verified;
         return result;
-    }), {}, [&](std::complex<float> score) {
+    }), [&](std::complex<float> point) {
+        legacy_data_points |= std::abs(point.real())==1.F && point.imag()==0.F;
+    }, [&](std::complex<float> score) {
         raw_points |= std::abs(score.real())<=1.F && score.real()!=0.F && score.imag()==0.F;
     }, {}, assumptions, {}, ReceiverInputModel::unknown, receiving, [&](std::complex<float> point) {
-        if(std::abs(point.real())==1.F && point.imag()>0.F && point.imag()<=1.F) {
+        if(std::abs(point.real())<=1.F && point.imag()>=0.F && point.imag()<=1.F) {
             ++preamble_points;
-            unsliced_preamble |= point.imag()<1.F;
+            unsliced_preamble |= std::abs(point.real())<.99F || point.imag()>.01F;
         }
+    }, [&](std::complex<float> point) {
+        unsliced_data_points |= std::abs(point.real())<=1.F && point.imag()>=0.F && point.imag()<=1.F &&
+            (std::abs(point.real())<1.F || point.imag()>0.F);
     });
 
     require(receiver.input_sample_rate() == bank::audio_rate &&
@@ -337,6 +343,9 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         }
         const auto n = receiver.consume(block);
         saw_preamble_before_acquisition |= preamble_points>0 && !receiver.progress().acquired;
+        saw_timing_candidate |= !receiver.progress().acquired &&
+            receiver.progress().opening.stage==OpeningStage::timing_candidate;
+        saw_clock_fit |= !receiver.progress().acquired && receiver.progress().opening.clock_error_ppm.has_value();
         require(n <= block.size(), "parallel FSK consumed input it never observed");
         consumed += n;
         if(continuation_deadline && !resumed_at) {
@@ -363,8 +372,9 @@ std::optional<std::uint64_t> check_receive(const Profile& profile, const Channel
         << " last_data=" << (progress.last_present_signal ? progress.last_present_signal->past_last : 0)
         << " failure=" << progress.failure << std::endl;
     if (test != Case::wrong_key && test != Case::cold_start)
-        require(raw_points && saw_preamble_before_acquisition && unsliced_preamble,
-            "parallel FSK did not expose tone contrast and compatible input scores during preamble acquisition");
+        require(raw_points && saw_preamble_before_acquisition && unsliced_preamble && saw_timing_candidate &&
+                saw_clock_fit && legacy_data_points && unsliced_data_points,
+            "parallel FSK did not show pre-verified timing and measured scatter alongside legacy points");
     require(!decoder.result() && !payload.physical_end,
         "parallel FSK exposed authenticated content before independent physical completion");
     require(consumed == observed.size() || progress.physical_complete,

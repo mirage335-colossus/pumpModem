@@ -97,6 +97,14 @@ std::uint64_t next_diagnostics_stream_id() noexcept {
     if(!id)id=next_stream.fetch_add(1,std::memory_order_relaxed);
     return id;
 }
+std::string_view opening_status(OpeningStage stage) noexcept {
+    switch(stage) {
+    case OpeningStage::timing_candidate:return "Preamble timing candidate";
+    case OpeningStage::tracking:return "Tracking preamble";
+    case OpeningStage::searching:return "Searching for preamble";
+    }
+    return "Searching for preamble";
+}
 std::shared_ptr<const Diagnostics> initial_diagnostics(const Profile& p,bool tx,std::uint64_t id) noexcept {
     try {
         auto frame=std::make_shared<Diagnostics>(metadata(p,tx,id));
@@ -145,6 +153,7 @@ std::shared_ptr<const Diagnostics> Telemetry::publish(bool acquired,Clock::time_
         frame->stream_id=stream_id_;frame->revision=revision_+1;frame->samples=samples_;
         frame->sample_rate=sample_rate_;frame->constellation=constellation_;frame->transmitting=transmitting_;frame->acquired=acquired;
         frame->acoustic_ofdm=acoustic_ofdm_;frame->fsk=fsk_;
+        frame->opening=opening_;
         frame->fsk_groups=fsk_groups_;
         frame->preamble_sample=preamble_sample_;frame->preamble_count=preamble_count_;
         std::copy_n(preamble_.begin(),preamble_count_,frame->preamble_points.begin());
