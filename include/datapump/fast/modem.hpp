@@ -21,6 +21,13 @@ namespace acoustic_ofdm { class Transmitter; class Receiver; }
 namespace fsk { class Transmitter; class Receiver; }
 namespace detail { struct ReceiverDiagnostics; }
 
+// Local PCM evidence from the independent tape timestamp correlator. The
+// suggested tick is relative to the ordinary receiver's first input sample.
+struct TapeHandoff {
+    std::uint64_t opening_input_tick;
+    std::vector<float> ambient_pcm;
+};
+
 // An explicitly supplied epoch is a local acquisition hint for paired
 // simulations and waveform files. Live audio uses a bounded wall-clock search.
 struct WaveformSettings {
@@ -31,6 +38,9 @@ struct WaveformSettings {
     std::shared_ptr<const std::atomic<double>> capture_clock{};
     // Deterministic paired fixtures can supply the normally random field.
     std::optional<std::array<std::uint8_t,16>> nonce{};
+    // Add or acquire the separate public timestamp mark before keyed training.
+    bool mark_tape = false;
+    std::shared_ptr<const TapeHandoff> tape_handoff{};
 };
 
 inline constexpr std::size_t sync_symbols = 64;
@@ -66,6 +76,7 @@ struct ModemProgress {
     // Static diagnostic for a receiver that cannot consume more of the burst.
     // End of input, cancellation and physical completion leave this empty.
     std::string_view failure;
+    std::optional<std::uint64_t> marked_tape_epoch;
 };
 
 // Local input provenance, never part of the wire profile or codec identity.
@@ -95,6 +106,7 @@ std::size_t preamble_symbols(const Profile& profile);
 // Exact transmit waveform length from local geometry, including any active
 // terminal waveform and excluding the subsequent silence.
 std::uint64_t transmission_samples(const Profile& profile, std::size_t interval_count);
+std::uint64_t tape_mark_samples(const Profile& profile);
 // Nominal trailing silence included by waveform and transport adapters.
 // A verified terminal can complete before this silence. Loss-of-lock fallback
 // uses the receiver's observed samples, independently of this duration.
@@ -126,6 +138,8 @@ private:
     std::unique_ptr<Impl> impl_;
     std::unique_ptr<acoustic_ofdm::Transmitter> acoustic_;
     std::unique_ptr<fsk::Transmitter> fsk_;
+    std::vector<std::complex<float>> tape_mark_;
+    std::size_t tape_mark_read_=0;
     enum class Output { unset, pcm, analytic };
     Output output_ = Output::unset;
     std::uint64_t epoch_ = 0;
@@ -172,11 +186,13 @@ public:
 private:
     friend struct detail::ReceiverDiagnostics;
     struct Impl;
+    struct Tape;
     void initialize_standard(Profile,IntervalSink,SymbolObserver,SymbolObserver,const ReceiverAssumptionBounds&,
                              WaveformSettings,bool track_channel);
     std::unique_ptr<Impl> impl_;
     std::unique_ptr<acoustic_ofdm::Receiver> acoustic_;
     std::unique_ptr<fsk::Receiver> fsk_;
+    std::unique_ptr<Tape> tape_;
     std::stop_token stop_;
     bool standard_ssb_ = false;
     std::uint32_t input_sample_rate_ = 0;

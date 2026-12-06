@@ -807,6 +807,8 @@ void application_suite_loopback() {
     };
     wait([&] {return fixture::capture_active==1&&app.enabled(C::fast_suite_spreads);},
          "Loopback suite did not start with ordinary background capture",10s);
+    app.toggle(F::fast_suite_noise,true);
+    check(app.field(F::fast_suite_noise).checked,"Live loopback did not allow the test-suite noise setting");
     const auto previous_opens=fixture::capture_opens.load();
     app.activate(C::fast_suite_spreads);
     const auto& log=app.field(F::fast_suite_log).text;
@@ -819,7 +821,9 @@ void application_suite_loopback() {
           "The suite changed the normal Signals record, audio ownership or gain");
     check(log.find("Waveform epoch: ")!=std::string::npos&&log.find("Channel seed: ")!=std::string::npos&&
           log.find("Receiver: acquired · Physical completion: yes · LDPC failed: ")!=std::string::npos&&
-          log.find("Loopback audio: TX ")!=std::string::npos&&log.find("Peak RX backlog: ")!=std::string::npos,
+          log.find("Loopback audio: TX ")!=std::string::npos&&log.find("Peak RX backlog: ")!=std::string::npos&&
+          log.find("Suite flat noise: cryptographically random · 22 dB over 17500 Hz")!=std::string::npos&&
+          log.find("Added noise: ")!=std::string::npos,
           "The loopback suite did not report the replay epoch and audio/receiver outcome");
     check(app.enabled(C::fast_cancel),"Live suite became uncancellable after its first completed case");
     app.activate(C::fast_cancel);

@@ -10,6 +10,7 @@
 #include "simulation_details.hpp"
 #include "ssb_receiver.hpp"
 #include "sync_keystream.hpp"
+#include "tape_mark.hpp"
 #include "telemetry.hpp"
 #include "../audio_rates.hpp"
 #include "datapump/fast/codec.hpp"
@@ -112,7 +113,8 @@ Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry
             return decoder.push_interval(interval,feedback);
         },[&telemetry](std::complex<float> symbol) noexcept {telemetry.record_symbol(symbol);},
         [&telemetry](std::complex<float> input) noexcept {telemetry.record_input(input);},stop,settings.receiver_assumptions,
-        std::move(native_input),ReceiverInputModel::unknown,{settings.key,epoch,std::move(capture_clock)});
+        std::move(native_input),ReceiverInputModel::unknown,
+        {settings.key,epoch,std::move(capture_clock),{},settings.mark_tape});
 }
 std::string first_cycle_timing_diagnostic(const fsk::Receiver& receiver,const Settings& settings,bool native_audio) {
     const auto timing=receiver.quiet_progress();
@@ -163,7 +165,7 @@ bool detail::received_text_matches(const ReceivedFile& file,std::string_view tex
     }
     return std::ranges::equal(std::as_bytes(file.bytes()),std::as_bytes(std::span(text)));
 }
-LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effects,const TransmitEstimate& estimate) {
+LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effects,const TransmitEstimate& estimate,bool mark_tape) {
     auto effective_profile=p;
     const auto assumptions=channel_assumptions(effects);
     if(requires_extended_training(assumptions)||detail::selective_am_active(effects))
@@ -172,7 +174,8 @@ LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effect
     const auto preroll=detail::cable_capture_preroll(effective_profile.sample_rate);
     auto source_samples=estimate.samples;
     if(effective_profile.extended_training!=p.extended_training) {
-        const auto extended_waveform=transmission_samples(effective_profile,estimate.intervals);
+        const auto extended_waveform=transmission_samples(effective_profile,estimate.intervals)+
+            (mark_tape?tape_mark_samples(effective_profile):0);
         const auto extended_quiet=end_silence_samples(effective_profile);
         if(extended_waveform>std::numeric_limits<std::uint64_t>::max()-extended_quiet)
             throw Error("Fast loopback extended-training estimate overflow");
@@ -283,6 +286,7 @@ struct Session::Impl {
             out.physical_complete=end;out.complete=result.complete;out.source_bytes=result.source_bytes;
             out.receiver_backend=receiver.backend_name();
             out.physical_completion_input_tick=end?receiver.physical_completion_input_tick():std::nullopt;
+            if(end&&result.complete)out.marked_tape_epoch=receiver.progress().marked_tape_epoch;
             out.encrypted=result.encrypted;out.authenticated=result.authenticated;
             record_decode_metrics(out,result);
             out.file=decoder.result();out.status=result.status;
@@ -437,10 +441,12 @@ struct Session::Impl {
     void simulate(std::stop_token stop, const Settings& s, Transmitter& transmitter,
                   Telemetry& telemetry, const TransmitEstimate& estimate) {
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
-        auto receiver=make_receiver(s,decoder,telemetry,stop,{},transmitter.waveform_epoch());
+        const auto epoch=s.mark_tape?std::nullopt:std::optional{transmitter.waveform_epoch()};
+        auto receiver=make_receiver(s,decoder,telemetry,stop,{},epoch);
         const auto preroll=fsk::parallel::uses_bank(s.profile)?detail::cable_capture_preroll(s.profile.sample_rate):0U;
         auto preroll_remaining=preroll;
-        const auto data_end=simulation_source_data_end_sample(s.profile,estimate.intervals)+preroll;
+        const auto data_end=simulation_source_data_end_sample(s.profile,estimate.intervals)+preroll+
+            (s.mark_tape?tape_mark_samples(s.profile):0);
         SimulationChannel channel(s.profile,*s.simulation,[&](std::span<std::complex<float>> output) {
             if(stop.stop_requested())return std::size_t{0};
             if(preroll_remaining) {
@@ -533,8 +539,8 @@ struct Session::Impl {
         }
         if(!input.source_bytes)throw Error("Choose nonempty Fast loopback test text or file content");
         const auto source_bytes=input.source_bytes;
-        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value());
-        auto budget=loopback_budget(s.profile,effects,estimate);
+        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value(),s.mark_tape);
+        auto budget=loopback_budget(s.profile,effects,estimate,s.mark_tape);
         if(requested_budget) {
             if(budget.audio_limit_samples>requested_budget->audio_limit_samples)
                 throw Error("The selected Fast source exceeds its preflight loopback audio budget");
@@ -556,14 +562,15 @@ struct Session::Impl {
             throw Error("Fast loopback time limit reached during source preparation");
         preparation_guard=start_preparation_guard(deadline);
         StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
-        const auto epoch=detail::random_waveform_epoch();
+        const auto epoch=s.mark_tape?detail::tape_mark::current_epoch():detail::random_waveform_epoch();
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             return !token.stop_requested() && encoder.next_interval(bits);
-        },{},{s.key,epoch});
-        const auto data_end=simulation_source_data_end_sample(s.profile,estimate.intervals);
+        },{},{s.key,epoch,{},{},s.mark_tape});
+        const auto data_end=simulation_source_data_end_sample(s.profile,estimate.intervals)+
+            (s.mark_tape?tape_mark_samples(s.profile):0);
         SimulationChannel channel(s.profile,effects,[&](std::span<std::complex<float>> output) {
             return token.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
-        },ChannelPurpose::live_playback,data_end);
+        },ChannelPurpose::live_playback,data_end,s.transmit_gain);
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
         std::unique_ptr<Telemetry> telemetry;
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
@@ -612,7 +619,7 @@ struct Session::Impl {
             std::optional<NativeReceiverInput> native_input;
             if(fsk)native_input=NativeReceiverInput{format.capture_transport};
             auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,token,
-                std::move(native_input),epoch));
+                std::move(native_input),s.mark_tape?std::nullopt:std::optional{epoch}));
             telemetry=std::move(prepared_telemetry);
             capture_display=std::move(prepared_display);
             receiver=std::move(prepared_receiver);
@@ -665,7 +672,8 @@ struct Session::Impl {
         const auto decoded=decoder.snapshot();
         const auto file=decoder.result();
         bool passed=false;
-        if(end && decoded.complete && ((!s.key&&!s.amateur_key) || decoded.authenticated) && file) {
+        if(end && decoded.complete && ((!s.key&&!s.amateur_key) || decoded.authenticated) && file &&
+           (!s.mark_tape||receiver->progress().marked_tape_epoch==epoch)) {
             if(text)passed=detail::received_text_matches(*file,*text);
             else if(file->is_attachment() && file->filename()==filename && file->size()==source_bytes) {
                 SourceDigest digest;
@@ -689,6 +697,7 @@ struct Session::Impl {
             out.capture_sample_rate=transport.capture_sample_rate;
             out.physical_complete=physical;
             out.physical_completion_input_tick=physical?receiver->physical_completion_input_tick():std::nullopt;
+            if(complete)out.marked_tape_epoch=receiver->progress().marked_tape_epoch;
             out.complete=complete;
             out.authenticated=complete&&decoded.authenticated;
             out.source_bytes=complete?source_bytes:0;
@@ -718,13 +727,13 @@ struct Session::Impl {
         });
     }
     void send(std::stop_token stop,const Settings& s,PreparedXzSource input,bool text,std::uint64_t stream_id) {
-        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value());
+        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value(),s.mark_tape);
         const auto source_bytes=input.source_bytes;
         update([&](auto& out){out.estimated_seconds=estimate.seconds;});
         Telemetry telemetry(s.profile,!s.simulation,stream_id);
         StreamEncoder encoder(s.profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
-        WaveformSettings waveform{s.key,{}};
-        if(s.simulation)waveform.epoch=detail::random_waveform_epoch();
+        WaveformSettings waveform{s.key,{},{},{},s.mark_tape};
+        if(s.simulation)waveform.epoch=s.mark_tape?detail::tape_mark::simulated_epoch():detail::random_waveform_epoch();
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             if(stop.stop_requested())return false;
             return encoder.next_interval(bits);

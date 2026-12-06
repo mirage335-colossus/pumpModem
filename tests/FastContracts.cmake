@@ -79,6 +79,13 @@ add_test(NAME fast_native_session_transport_contract
 set_tests_properties(fast_native_session_transport_contract PROPERTIES TIMEOUT 30)
 add_test(NAME fast_session_acoustic_fsk_active_tail COMMAND test_fast_session --acoustic-fsk-active-tail)
 add_test(NAME fast_session_parallel_fsk_preroll COMMAND test_fast_session --parallel-fsk-preroll)
+add_test(NAME fast_session_marked_tape COMMAND test_fast_session --marked-tape)
+set_tests_properties(fast_session_marked_tape PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+add_executable(test_fast_tape_pcm tests/test_fast_tape_pcm.cpp)
+target_include_directories(test_fast_tape_pcm PRIVATE src)
+target_link_libraries(test_fast_tape_pcm PRIVATE datapump_fast datapump)
+add_test(NAME fast_tape_pcm COMMAND test_fast_tape_pcm)
+set_tests_properties(fast_tape_pcm PROPERTIES TIMEOUT 120)
 set_tests_properties(fast_session_parallel_fsk_preroll PROPERTIES TIMEOUT 180)
 set_tests_properties(fast_session_acoustic_fsk_active_tail PROPERTIES TIMEOUT 160 RUN_SERIAL TRUE)
 add_executable(test_fast_fsk_schedule_contract

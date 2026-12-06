@@ -105,6 +105,13 @@ numeric SNR assumption. Unavailable cases are logged with their reason.
 Cancel stops the active test and leaves later cases unstarted. The suite
 restores the original selections when it ends.
 
+**Add Expected SNR noise** starts unchecked. Enable it to add a flat
+cryptographically random noise floor during a Simulation or Live loopback
+suite. The injection uses the SNR and reference bandwidth shown in each
+Expected choice, before any Generous margin. Manual cases have no named SNR
+and skip the injection. The log records the injection separately from the
+existing simulated link budget and any measured loopback input SNR.
+
 Each suite button shows the estimated total audio duration for its scope and
 the current source. Unavailable configurations contribute no audio. Text uses
 its compressed size and attachments use an upper bound from their size. The
@@ -155,8 +162,18 @@ start listening. Match the waveform profile, sample rate and private keyfile
 settings at both ends. Clearing the field restores the live receiver's normal
 automatic time search. A new live transmission replaces any entered replay time
 with its own informational epoch and restores automatic receive acquisition.
-The epoch stays local. Fast-generated WAV files retain their epoch in their
-`dpfe` chunk.
+Fast-generated WAV files retain their epoch in their `dpfe` chunk.
+
+**Mark tape** defaults to off. Enable it at both ends to send and receive the
+public tape timestamp before the ordinary keyed opening. The mark uses the
+selected constellation and symbol rate, and its airtime is included in the
+estimates. After the ordinary receiver completes the transfer, Console displays
+the received time as informational metadata.
+A displayed time does not pin the receiver to that epoch for the next
+recorded transfer. Entering a time manually still pins the receive epoch
+until it is cleared. It can acquire an unmarked recording directly and can
+check for a matching mark when the checkbox is on. Content still follows
+the normal authentication requirements.
 
 Digitized recordings without a `dpfe` chunk can also be decoded with
 `fast-rx --epoch N`, where `N` is the matching unsigned waveform epoch in
@@ -179,18 +196,31 @@ transmission.
 
 Ordinary Live uses the selected audio device and clean application
 PCM. The compact Console row declares Baseband and Shift oscillator bounds,
-Doppler/delay spread, selective AM, receiver search margin, and RF Shift
-coordinate. Oscillator, spread, margin and RF shift declarations bound the
-receiver and inform Auto profile selection in every mode. They are not physical
-measurements or radio controls. Sim / live configures
+Doppler/delay spread, receiver search margin, and RF Shift coordinate.
+Developer mode reveals the selective AM dropdown in that row. Audio cable
+and both microphone profiles start with Free-running crystal at Baseband
+and Shift, a 1× search margin, and zero Shift frequency.
+
+IC-7100 SSB and FM start with Free-running crystal at Baseband and a 3× RF
+search margin. SSB starts at 54 MHz with CB SSB / ATS Mini V4 SSB at Shift,
+for a pre-tune RF allowance of ±6.48 kHz. While the SSB oscillator follows
+its default, Shift frequencies above 54 MHz use the IC-7100 model. FM starts
+at 450 MHz with the IC-7100 model, for a pre-tune allowance of ±1.35 kHz.
+The radio tunes the signal into its passband before Fast receives the audio.
+Fast applies the tuned-audio clock and spread bounds at 1×. Console shows
+the pre-tune RF allowance alongside the audio bandwidth. Each channel
+remembers explicit oscillator, spread, margin, and Shift edits when switching
+profiles.
+
+Sim / live configures
 assumed transmit power (W), path loss (dB), and receiver noise density (dBm/Hz
 or Off); only software Simulation injects those link-budget effects. In
 Simulation, the locally emitted Fast waveform passes through the Fast native
 sampled channel and Fast receiver. Simulation or an explicitly started loopback
-test injects the selected oscillator, RF shift, spread and AM effects into the
-waveform. The search margin applies to receiver bounds.
-The Shift frequency is an RF coordinate for the oscillator model; it leaves the
-Fast audio carrier and passband fixed. Simulation results are labeled separately
+test applies the selected audio oscillator, spread and AM effects. Cable and
+acoustic test modes can also inject the declared RF translation effect. The
+IC-7100 profiles instead exercise the audio after RF tuning, including the
+declared audio clock and spread. Simulation results are labeled separately
 from live audio results. A simulation begins from a local transmission and
 retains the channel's delayed tail. The receiver verifies terminal and lock-loss
 evidence without opening hardware audio. Mode changes alter effect injection and audio ownership, not the
@@ -212,7 +242,7 @@ Every nonzero preset uses the native Gaussian two-ray approximation with full
 Admission retains a conservative diffuse envelope with no claim of a universal
 worst realization. Gaussian receiver admission and simulation band checks reserve
 ±3B for spectral tails, where B = 2σ. The separate
-selective-AM dropdown starts at **None** for IC-7100 SSB and retains its
+Developer selective-AM dropdown starts at **None** and retains its
 existing None, slow, fast and Each percentage choices. Slow 0.1Hz and Fast
 1Hz are diagnostic effects in manual Simulation and explicit loopback only.
 Each applies both. They do not change expected spread, Auto selection, ordinary

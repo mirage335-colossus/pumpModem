@@ -1,4 +1,5 @@
 #include "datapump/fast/simulation.hpp"
+#include "datapump/background_noise.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/resampler.hpp"
@@ -42,6 +43,23 @@ double propagation_frequency_allowance(const SimulationSettings& settings) {
 
 double relative_clock_bound(const ChannelAssumptions& settings) {
     return settings.baseband_ppm / (1 - settings.baseband_ppm * .5e-6);
+}
+
+double nominal_signal_power(const Profile& profile) {
+    // Unit-energy mapper reference. Short source/marker mixes can have a
+    // different actual RMS, and physical capture adds its own response.
+    return profile.acoustic_ofdm ? std::pow(profile.amplitude / 4.5, 2)
+                                 : .5 * profile.amplitude * profile.amplitude;
+}
+
+double expected_noise_variance(const Profile& profile, double snr_db) {
+    const auto bandwidth = expected_snr_reference_band(profile.channel).bandwidth_hz();
+    // Refer the requested in-band mean square to the whole real-sample Nyquist band.
+    const auto variance = nominal_signal_power(profile) * (.5 * profile.sample_rate / bandwidth) *
+        std::pow(10., -snr_db / 10.);
+    if (!std::isfinite(variance) || variance <= 0 || !std::isfinite(3 * variance))
+        throw Error("Fast Expected test noise must have positive finite variance and bounded peak");
+    return variance;
 }
 
 std::uint64_t random_seed() {
@@ -97,6 +115,8 @@ void validate(const Profile& profile, const SimulationSettings& settings, Channe
     if (purpose == ChannelPurpose::receiver_simulation && settings.noise_dbm_hz)
         validate_fast_cn0(profile, 30 + 10 * std::log10(settings.transmit_watts) -
             settings.path_loss_db - *settings.noise_dbm_hz,assumptions);
+    if (settings.expected_noise_snr_db)
+        (void)expected_noise_variance(profile,*settings.expected_noise_snr_db);
 
     const double clock = relative_clock_bound(assumptions) * 1e-6;
     const double shift = settings.shift_hz * relative_shift_ppm(assumptions) * 1e-6 /
@@ -190,12 +210,14 @@ struct SimulationChannel::Impl {
 
     std::mt19937_64 phase_rng, noise_rng;
     std::normal_distribution<double> phase_normal, noise_normal;
+    std::optional<background_noise::Generator> expected_noise;
+    std::optional<double> expected_noise_pcm_limit;
     Complex rotation{1, 0}, rotation_step{1, 0};
     double phase_sigma = 0, noise_sigma = 0;
     bool rotate = false;
 
     Impl(const Profile& profile, const SimulationSettings& settings, Source read, ChannelPurpose purpose,
-         std::optional<std::uint64_t> source_data_end_sample)
+         std::optional<std::uint64_t> source_data_end_sample, double playback_gain)
         : source(std::move(read)), source_data_end(source_data_end_sample), sample_rate(profile.sample_rate) {
         const auto assumptions=channel_assumptions(settings);
 
@@ -203,13 +225,8 @@ struct SimulationChannel::Impl {
         report.seed = settings.seed ? *settings.seed : random_seed();
         report.spread_evolution = assumptions.spread_evolution;
         report.propagation_frequency_allowance_hz = propagation_frequency_allowance(settings);
-        // These are the emitted PCM power references for unit-energy mapper
-        // symbols. Receiver noise is normalized to this reference; link loss
-        // and TX watts determine the receiver C/N0, not a pre-playback PCM gain.
-        // Short source/marker mixes can have different actual RMS.
-        report.nominal_signal_power = profile.acoustic_ofdm
-            ? std::pow(profile.amplitude / 4.5, 2)
-            : .5 * profile.amplitude * profile.amplitude;
+        // Link loss and TX watts determine receiver C/N0 rather than PCM gain.
+        report.nominal_signal_power = nominal_signal_power(profile);
         if (report.link_budget_applied) {
             report.received_power_dbm = 30 + 10 * std::log10(settings.transmit_watts) - settings.path_loss_db;
         }
@@ -218,6 +235,25 @@ struct SimulationChannel::Impl {
             report.noise_variance = report.nominal_signal_power * (.5 * sample_rate) *
                 std::pow(10., -*report.cn0_db_hz / 10);
             noise_sigma = std::sqrt(report.noise_variance);
+        }
+        if (settings.expected_noise_snr_db) {
+            const auto variance = expected_noise_variance(profile,*settings.expected_noise_snr_db);
+            if (purpose == ChannelPurpose::live_playback) {
+                if (!std::isfinite(playback_gain) || playback_gain <= 0)
+                    throw Error("Fast Expected test noise requires a positive finite playback gain");
+                const auto peak = std::sqrt(3 * variance);
+                expected_noise_pcm_limit = 1. / std::max(1.,playback_gain);
+                // Reserve a fixed common scale for unit-range clean PCM and
+                // the bounded uniform noise. Do not compress signal peaks or
+                // vary gain between blocks. Leave converter rounding headroom.
+                constexpr double headroom = .95;
+                report.expected_noise_mix_gain = headroom * *expected_noise_pcm_limit / (1. + peak);
+            }
+            const auto mix = report.expected_noise_mix_gain;
+            report.expected_noise_snr_db = settings.expected_noise_snr_db;
+            report.expected_noise_variance = variance * mix * mix;
+            expected_noise.emplace(background_noise::Config{.mode=background_noise::Mode::RelativeWatts,
+                .value=report.expected_noise_variance,.reference_mean_square=1.,.reference_watts=1.});
         }
 
         std::mt19937_64 clock_rng(report.seed ^ 0x23797a38a4b61f5dULL);
@@ -451,7 +487,12 @@ struct SimulationChannel::Impl {
             } else {
                 break;
             }
-            const double pcm = propagate(value).real() + (noise_sigma == 0 ? 0. : noise_sigma * noise_normal(noise_rng));
+            double pcm = propagate(value).real() + (noise_sigma == 0 ? 0. : noise_sigma * noise_normal(noise_rng));
+            if (expected_noise) {
+                pcm = report.expected_noise_mix_gain * pcm + expected_noise->real();
+                if (expected_noise_pcm_limit && std::abs(pcm) > *expected_noise_pcm_limit)
+                    throw Error("Fast Expected test signal exceeded the reserved playback headroom");
+            }
             if (!in_range(pcm, -std::numeric_limits<float>::max(), std::numeric_limits<float>::max()))
                 throw Error("Fast simulation produced nonfinite PCM");
             sample = static_cast<float>(pcm);
@@ -479,13 +520,14 @@ struct SimulationChannel::Impl {
 };
 
 SimulationChannel::SimulationChannel(const Profile& profile, const SimulationSettings& settings, Source source,
-                                     ChannelPurpose purpose,std::optional<std::uint64_t> source_data_end_sample)
+                                     ChannelPurpose purpose,std::optional<std::uint64_t> source_data_end_sample,
+                                     double playback_gain)
 {
     validate(profile,settings,purpose);
     if(!source)throw Error("Fast simulation requires an emitted source");
     if(source_data_end_sample&&!*source_data_end_sample)
         throw Error("Fast simulation DATA endpoint requires a nonempty waveform");
-    impl_=std::make_unique<Impl>(profile,settings,std::move(source),purpose,source_data_end_sample);
+    impl_=std::make_unique<Impl>(profile,settings,std::move(source),purpose,source_data_end_sample,playback_gain);
 }
 SimulationChannel::~SimulationChannel() = default;
 SimulationChannel::SimulationChannel(SimulationChannel&&) noexcept = default;

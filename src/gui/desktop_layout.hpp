@@ -33,12 +33,12 @@ enum class Slot {
     fhss_list, fhss_apply, fhss_list_status,
     fast_profile, fast_expected_snr, fast_symbol_rate, fast_constellation, fast_coding, fast_fec, fast_depth, fast_device, fast_mono, fast_encryption,
     fast_pure_ciphertext, fast_line_code, fast_differential, fast_timing_marker, fast_terminator_marker, fast_preamble_marker,
-    fast_key, fast_open_key, fast_generate_key, fast_text, fast_file, fast_epoch, fast_choose_file,
+    fast_key, fast_open_key, fast_generate_key, fast_text, fast_file, fast_epoch, fast_mark_tape, fast_choose_file,
     fast_transmit, fast_cancel, fast_save, fast_progress, fast_rate, fast_tracking,
     fast_correction, fast_auth, fast_detail, fast_ofdm, fast_history, fast_status, fast_volume, fast_exclusive,
     fast_waveform, fast_waterfall, fast_constellation_plot, fast_airtime, fast_diagnostics, fast_snr, fast_files, fast_use_text, fast_copy_signal, fast_paste_signal, fast_qr, fast_qr_brightness,
     fast_baseband_oscillator, fast_shift_oscillator, fast_spread, fast_selective, fast_margin, fast_shift_hz,
-    fast_suite_frame, fast_suite_title, fast_suite_status, fast_suite_spreads, fast_suite_expected, fast_suite_channels, fast_suite_log,
+    fast_suite_frame, fast_suite_title, fast_suite_status, fast_suite_noise, fast_suite_spreads, fast_suite_expected, fast_suite_channels, fast_suite_log,
     legacy_profile, legacy_carrier, legacy_squelch, legacy_transcript, legacy_text, legacy_transmit, legacy_waterfall, legacy_status, legacy_device, legacy_volume, legacy_exclusive, legacy_mono,
     symbol_burst, symbol_burst_random, wrong_key_admission, count
 };
@@ -110,6 +110,7 @@ struct DesktopLayout {
         out[Slot::fast_transmit]={margin+250,compact_source_y,144,action_height};
         out[Slot::fast_cancel]={margin+404,compact_source_y,144,action_height};
         out[Slot::fast_epoch]={margin+562,compact_source_y+9,192,24};
+        out[Slot::fast_mark_tape]={margin+764,compact_source_y+9,112,24};
         // Keep the whole security row clear of the received-list headings.
         constexpr int fast_security_width=274,fast_key_action_width=140,fast_key_gap=12;
         const int fast_key_x=margin+fast_security_width+fast_key_gap;
@@ -198,8 +199,11 @@ struct DesktopLayout {
         const int suite_bottom=fast_page_bottom-8;
         out[Slot::fast_suite_frame]={margin,suite_y,fast_width,std::max(0,suite_bottom-suite_y)};
         constexpr int suite_title_width=128, suite_title_y=suite_y+suite_inset;
+        constexpr int suite_noise_width=210;
         out[Slot::fast_suite_title]={suite_x,suite_title_y,suite_title_width,20};
-        out[Slot::fast_suite_status]={suite_x+suite_title_width,suite_title_y,std::max(0,suite_width-suite_title_width),20};
+        out[Slot::fast_suite_status]={suite_x+suite_title_width,suite_title_y,
+            std::max(0,suite_width-suite_title_width-suite_gap-suite_noise_width),20};
+        out[Slot::fast_suite_noise]={suite_x+suite_width-suite_noise_width,suite_title_y,suite_noise_width,20};
         constexpr int suite_actions_y=suite_title_y+28;
         // Both first-row actions need room for a duration after their scope.
         const int spreads_width=(suite_width-suite_gap)*44/100;

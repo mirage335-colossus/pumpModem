@@ -27,5 +27,5 @@ std::uint64_t xz_size_bound(std::uint64_t source_bytes);
 // The returned airtime includes actual XZ bytes and physical end silence;
 // source_bps counts original source bytes, not XZ bytes.
 TransmitEstimate estimate_xz_transmission(const Profile&,bool encrypted,SourceReader,
-    std::uint64_t source_quota=256ULL*1024*1024,std::stop_token={},bool amateur_signed=false);
+    std::uint64_t source_quota=256ULL*1024*1024,std::stop_token={},bool amateur_signed=false,bool mark_tape=false);
 }

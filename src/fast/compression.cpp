@@ -132,14 +132,14 @@ std::uint64_t xz_size_bound(std::uint64_t bytes) {
     return bytes+6*(bytes/1024+1)+128;
 }
 TransmitEstimate estimate_xz_transmission(const Profile& profile,bool encrypted,SourceReader source,
-                                         std::uint64_t quota,std::stop_token stop,bool amateur_signed) {
+                                         std::uint64_t quota,std::stop_token stop,bool amateur_signed,bool mark_tape) {
     std::uint64_t source_bytes=0,encoded_bytes=0;
     auto reader=xz_source([&](std::span<std::uint8_t> out) {
         const auto n=source(out);source_bytes+=n;return n;
     },quota,stop);
     std::array<std::uint8_t,16384> chunk{};
     while(const auto n=reader(chunk))encoded_bytes+=n;
-    auto result=estimate_transmission(profile,encrypted,encoded_bytes,amateur_signed);
+    auto result=estimate_transmission(profile,encrypted,encoded_bytes,amateur_signed,mark_tape);
     result.source_bps=8.*static_cast<double>(source_bytes)/result.seconds;
     return result;
 }

@@ -10,6 +10,7 @@
 #include "../src/fast/line_code.hpp"
 #include "../src/fast/single_carrier_waveform.hpp"
 #include "../src/fast/sync_keystream.hpp"
+#include "../src/fast/tape_mark.hpp"
 #include "../src/search_fft.hpp"
 
 #include <algorithm>
@@ -102,6 +103,45 @@ void address_separation() {
         require(tx.label(WaveformDomain::data,15,address,2)==(reference[i-1]&3U),
             "A two-bit label is not bounded to its four constellation points");
     }
+}
+
+void tape_marks_do_not_change_ciphertext() {
+    constexpr std::uint64_t early=1577836951,late=1767225600;
+    const auto short_qam=resolve_snr_preset(Channel::acoustic_short,-6).profile;
+    const auto wide_ofdm=resolve_snr_preset(Channel::acoustic_short,22).profile;
+    auto fsk=capacity_profile(Channel::acoustic_short);
+    apply_fsk_mode(fsk,fsk_modes().front().id);
+    const auto key=fast_test::sequence_key();
+    for(const auto& profile:{short_qam,wide_ofdm,fsk}) {
+        const auto length=tape_mark_samples(profile);
+        const auto ordinary=[&](bool marked,std::uint64_t epoch) {
+            const auto intervals=cycle_intervals(profile);
+            std::size_t sent=0;
+            Transmitter tx(profile,[&](auto bits){
+                if(sent==intervals)return false;
+                std::ranges::fill(bits,0);
+                ++sent;
+                return true;
+            },{},{key,epoch,{},first_nonce,marked});
+            std::vector<std::complex<float>> pcm((marked?length:0)+profile.sample_rate/2);
+            const auto written=tx.read_analytic(pcm);
+            require(written==pcm.size(),"Tape mark did not preserve the ordinary waveform length");
+            return pcm;
+        };
+        const auto first=ordinary(true,early),second=ordinary(true,late);
+        require(std::ranges::equal(std::span(first).subspan(length),ordinary(false,early))&&
+            std::ranges::equal(std::span(second).subspan(length),ordinary(false,late)),
+            "Marked mode changed the ordinary ciphertext symbols after the public mark");
+        require(!std::ranges::equal(std::span(first).subspan(length),std::span(second).subspan(length)),
+            "Different tape timestamps reused an ordinary opening waveform");
+    }
+    const auto bits=detail::tape_mark::timestamp_bits(early,32);
+    std::vector<float> soft(bits.size());
+    std::ranges::transform(bits,soft.begin(),[](auto bit){return bit?1.F:-1.F;});
+    for(unsigned byte=0;byte<8;++byte)soft[byte*8]*=-1;
+    require(detail::tape_mark::timestamp_from_soft(soft)==early,"Tape timestamp failed error correction");
+    std::ranges::fill(soft,0.F);
+    require(!detail::tape_mark::timestamp_from_soft(soft),"An empty tape timestamp observation was accepted");
 }
 
 void nonce_word() {
@@ -908,6 +948,7 @@ int main(int argc,char** argv) {
         const std::string_view mode=argc==2?argv[1]:"all";
         require(argc<=2&&(mode=="all"||mode=="contexts"||mode=="mapping"||mode=="acoustic-projection"),"Unknown waveform check mode");
         address_separation();
+        tape_marks_do_not_change_ciphertext();
         nonce_word();
         if(mode!="contexts"&&mode!="acoustic-projection") {
             single_carrier_mapping();

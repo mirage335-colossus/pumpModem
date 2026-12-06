@@ -121,12 +121,13 @@ void fast_responsive_geometry() {
             "Compact Fast Console lists, plots, and status must fit without crossing adjacent sections");
         const auto security=layout[Slot::fast_encryption],key=layout[Slot::fast_key];
         const auto open=layout[Slot::fast_open_key],generate=layout[Slot::fast_generate_key];
-        const auto tape_time=layout[Slot::fast_epoch],composer=layout[Slot::fast_text];
+        const auto tape_time=layout[Slot::fast_epoch],mark_tape=layout[Slot::fast_mark_tape],composer=layout[Slot::fast_text];
         const auto cancel=layout[Slot::fast_cancel],qr=layout[Slot::fast_qr];
         check(tape_time.w>=180&&tape_time.h>=24&&tape_time.x>=cancel.x+cancel.w+10&&
-              tape_time.x+tape_time.w+12<=qr.x&&tape_time.label_above().y>=composer.y+composer.h&&
+              tape_time.x+tape_time.w<mark_tape.x&&mark_tape.x+mark_tape.w+12<=qr.x&&
+              mark_tape.y==tape_time.y&&mark_tape.h==tape_time.h&&tape_time.label_above().y>=composer.y+composer.h&&
               tape_time.y+tape_time.h<security.label_above().y,
-            "Fast Console tape time must fit among the composer, source actions, QR and security row");
+            "Fast Console tape time and mark must fit among the composer, source actions, QR and security row");
         const Control list{Kind::list,Field::fast_history,Command::none,Bitmap::none,Page::console,0,"Signals"};
         const auto history_label=control_content_layout(list,{},history).label;
         check(security.x==margin&&security.w>=270&&key.w>=500&&open.w>=140&&generate.w>=140&&
@@ -151,12 +152,16 @@ void fast_responsive_geometry() {
         Control suite_frame{Kind::label};suite_frame.slot=suite_frame.panel=Slot::fast_suite_frame;
         const auto suite=control_layout(suite_frame,{},width,height,{&suite_frame,1},true,false,viewport);
         const auto suite_title=layout[Slot::fast_suite_title],suite_status=layout[Slot::fast_suite_status];
+        const auto suite_noise=layout[Slot::fast_suite_noise];
         const auto suite_spreads=layout[Slot::fast_suite_spreads],suite_expected=layout[Slot::fast_suite_expected];
         const auto suite_channels=layout[Slot::fast_suite_channels],suite_log=layout[Slot::fast_suite_log];
         check(suite.border&&!suite.has_label&&contains(viewport,suite.frame)&&ordinary.y+ordinary.h<suite.frame.y,
               "Fast test suite must have a separate frame below the ordinary action");
-        for(const auto part:{suite_title,suite_status,suite_spreads,suite_expected,suite_channels,suite_log,suite_log.label_above()})
+        for(const auto part:{suite_title,suite_status,suite_noise,suite_spreads,suite_expected,suite_channels,suite_log,suite_log.label_above()})
             check(contains(suite.frame,part),"Fast test suite control escaped the frame");
+        check(suite_status.x+suite_status.w<suite_noise.x&&suite_status.y==suite_noise.y&&
+              suite_noise.y+suite_noise.h<suite_spreads.y,
+            "The suite noise toggle overlapped the status or scope buttons");
         check(suite_spreads.y==suite_expected.y&&suite_spreads.x+suite_spreads.w<suite_expected.x&&
               suite_expected.y+suite_expected.h<suite_channels.y&&suite_channels.y+suite_channels.h<suite_log.label_above().y&&
               suite_spreads.w>=290&&suite_expected.w>=510&&suite_channels.w>=730&&suite_log.h>=148,

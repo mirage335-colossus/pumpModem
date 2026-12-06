@@ -441,6 +441,7 @@ struct Receiver::Impl {
     std::optional<std::uint64_t> completion;
 
     std::uint64_t opening_first = 0, opening_last = 0;
+    bool tape_opening = false;
     double opening_tick = 0.;
     unsigned next_held = 0;
     Labels narrow_held_errors{};
@@ -485,6 +486,7 @@ struct Receiver::Impl {
         for(unsigned i = 0; i < hann.size(); ++i)
             hann[i] = .5 - .5 * std::cos(2. * std::numbers::pi * i / hann.size());
         pcm.reserve(capture_limit());
+        seed_tape_opening();
     }
 
     std::uint64_t past() const noexcept { return pcm_first + pcm.size(); }
@@ -546,10 +548,9 @@ struct Receiver::Impl {
         pcm_first = until;
     }
 
-    NoiseBins powers(std::uint64_t first) const {
+    NoiseBins powers(std::span<const float, observation_samples> samples) const {
         Spectrum bins{};
-        const auto offset = first - pcm_first;
-        for(unsigned n = 0; n < hann.size(); ++n)bins[n] = hann[n] * pcm[offset+n];
+        for(unsigned n = 0; n < hann.size(); ++n)bins[n] = hann[n] * samples[n];
         transform.apply(bins, false);
         NoiseBins result{};
         // Read each lane's detector aperture from the shared transform.
@@ -560,6 +561,30 @@ struct Receiver::Impl {
                 result[lane*center_bin_step+i]=std::norm(bins[begin+i]);
         }
         return result;
+    }
+
+    NoiseBins powers(std::uint64_t first) const {
+        return powers(std::span(pcm).subspan(first-pcm_first).first<observation_samples>());
+    }
+
+    void seed_tape_opening() {
+        const auto handoff=std::exchange(settings.tape_handoff,{});
+        if(!handoff||!settings.epoch||handoff->opening_input_tick>onset_search_radius)return;
+        constexpr auto radius=2*cell_samples;
+        opening_first=subtract(handoff->opening_input_tick,radius);
+        opening_last=handoff->opening_input_tick+radius;
+        tape_opening=true;
+        phase=State::opening;
+
+        // Timestamp symbols are active audio. Measure the same FFT-bin
+        // reference as idle acquisition only on real samples before them.
+        const auto windows=std::min<std::size_t>(reference_windows,handoff->ambient_pcm.size()/observation_samples);
+        if(windows<minimum_reference_windows)return;
+        const auto ambient=std::span(handoff->ambient_pcm).last(windows*observation_samples);
+        if(!std::ranges::all_of(ambient,[](float value){return std::isfinite(value);}))return;
+        for(std::size_t window=0;window<windows;++window)
+            noise.observe(powers(ambient.subspan(window*observation_samples).first<observation_samples>()));
+        noise.freeze();
     }
 
     Scores observe(double at, bool normalize, Aperture aperture = Aperture::narrow) const {
@@ -792,6 +817,7 @@ struct Receiver::Impl {
     bool find_opening() {
         const auto last_offset=schedule.narrow()?single_opening_cells:fit_cells.back();
         if(!ready(opening_last + last_offset*cell_samples))return false;
+        const bool proposed_by_tape=std::exchange(tape_opening,false);
         const auto midpoint = std::midpoint(opening_first, opening_last);
         const auto hypotheses = detail::receive_waveforms(profile, settings,
             double(submitted_past-midpoint) / audio_rate);
@@ -814,15 +840,15 @@ struct Receiver::Impl {
             // Update the ambient reference before the untested starts.
             // This avoids rescanning a sustained change in noise level.
             constexpr auto reference_span=reference_windows*observation_samples;
-            const auto reference_first=idle_scan-reference_span;
-            if(available(reference_first,reference_span)) {
+            const auto reference_first=subtract(idle_scan,reference_span);
+            if(!proposed_by_tape&&idle_scan>=reference_span&&available(reference_first,reference_span)) {
                 for(auto tick=reference_first;tick<idle_scan;tick+=observation_samples)
                     noise.observe(powers(tick));
             }
             discard(idle_scan);
             phase=State::idle;
         } else {
-            if(!qualify_quiet_reference(*found)) {
+            if(!proposed_by_tape&&!qualify_quiet_reference(*found)) {
                 retry();
                 return true;
             }
@@ -1429,18 +1455,25 @@ struct Receiver::Impl {
         auto& first=*absence_window;
         while(available(first,observation_samples) && !stop.stop_requested()) {
             const auto bins=powers(first);
-            lower_tail_reference(bins);
-            const auto count=schedule.groups()*center_bin_step;
-            bool peak=false;
-            for(unsigned i=0;i<count;++i)peak|=bins[i]>noise.upper[i];
-            const bool band=schedule.single?single_band_activity(bins):bank_band_activity(bins);
             using Lock=detail::CompletionWatch::Lock;
+            auto evidence=Lock::possible;
+            if(noise.ready()) {
+                lower_tail_reference(bins);
+                const auto count=schedule.groups()*center_bin_step;
+                bool peak=false;
+                for(unsigned i=0;i<count;++i)peak|=bins[i]>noise.upper[i];
+                const bool band=schedule.single?single_band_activity(bins):bank_band_activity(bins);
+                if(!peak&&!band)evidence=Lock::unlocked;
+            }
+            // With no measured reference, these actual apertures still
+            // distinguish held tone transitions from unconfirmed lock.
+            // They cannot supply evidence for the shorter quiet fallback.
             // A contaminated reference must not suppress physically held
             // tone decisions; the detector still requires tone contrast and
             // sustained transitions before it confirms lock.
             static const NoiseBins no_noise{};
             const bool held=tone_hold.observe(bins,no_noise,schedule.groups());
-            const auto evidence=held?Lock::locked:peak||band?Lock::possible:Lock::unlocked;
+            if(held)evidence=Lock::locked;
             if(completion_watch.observe(first+observation_samples,evidence)) {
                 finish(first+observation_samples);
                 return;

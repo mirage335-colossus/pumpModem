@@ -6,6 +6,7 @@
 #include "datapump/fast/preset.hpp"
 #include "simulation_details.hpp"
 #include "sync_keystream.hpp"
+#include "tape_mark.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -157,12 +158,12 @@ Profile wave_profile(const Settings& s) {
 }
 Snapshot transmit_source_wave(const Settings& s,PreparedXzSource input,const std::filesystem::path& wave,ProgressCallback progress,std::stop_token stop) {
     const auto profile=wave_profile(s);
-    const auto estimate=estimate_transmission(profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value());
+    const auto estimate=estimate_transmission(profile,s.key.has_value(),input.encoded.size(),s.amateur_key.has_value(),s.mark_tape);
     std::uint64_t generated=0;
     const auto source_bytes=input.source_bytes;
-    const auto epoch=detail::random_waveform_epoch();
+    const auto epoch=s.mark_tape?detail::tape_mark::current_epoch():detail::random_waveform_epoch();
     StreamEncoder codec(profile,s.key,byte_source(std::move(input.encoded)),SourceEncoding::xz,s.amateur_key);
-    Transmitter modem(profile,[&](auto bits){return codec.next_interval(bits);},{},{s.key,epoch});
+    Transmitter modem(profile,[&](auto bits){return codec.next_interval(bits);},{},{s.key,epoch,{},{},s.mark_tape});
     Writer writer(wave,profile.sample_rate,epoch);std::array<float,4096> block{};Snapshot result;result.transmitting=true;result.encrypted=s.key.has_value();result.estimated_seconds=estimate.seconds;
     result.waveform_epoch=epoch;
     const auto start=std::chrono::steady_clock::now();
@@ -221,7 +222,7 @@ Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave
     StreamDecoder codec(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.amateur_key,s.shellcode_mode);
     Receiver modem(s.profile,[&](std::span<const float> bits,bool feedback){
         return codec.push_interval(bits,feedback);},{},{},stop,s.receiver_assumptions,{},
-        ReceiverInputModel::unknown,{s.key,replay_epoch});
+        ReceiverInputModel::unknown,{s.key,replay_epoch,{},{},s.mark_tape});
     Snapshot result;result.listening=true;result.encrypted=s.key.has_value();std::array<float,4096> block{};std::uint64_t samples=0;
     result.waveform_epoch=replay_epoch;
     result.receiver_backend=modem.backend_name();
@@ -241,6 +242,7 @@ Snapshot receive_wave(const Settings& settings,const std::filesystem::path& wave
     modem.finish();result.physical_complete=!stop.stop_requested()&&modem.progress().physical_complete;
     if(result.physical_complete)result.physical_completion_input_tick=modem.physical_completion_input_tick();
     codec.finish(result.physical_complete);const auto c=codec.snapshot();result.complete=c.complete;result.file=codec.result();result.source_bytes=c.source_bytes;
+    if(result.physical_complete&&result.complete)result.marked_tape_epoch=modem.progress().marked_tape_epoch;
     result.encrypted=c.encrypted;result.authenticated=c.authenticated;result.authenticated_groups=c.authenticated_groups;result.checksum_groups=c.checksum_groups;
     result.decoding_stopped=c.decoding_stopped;result.coding_cycles=c.coding_cycles;
     result.failed_cycles=c.failed_cycles;result.verified_bytes=c.verified_bytes;

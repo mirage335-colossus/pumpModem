@@ -249,12 +249,42 @@ Fast Console's **Tape time (UTC)** field displays the transmitter epoch as
 `YYYY-MM-DD N`, with `N` in decimal seconds after UTC midnight. Write that
 value on the cassette label. Enter it on the receiving computer and wait for
 Fast to start listening before playing the tape into the selected audio input.
-Use the same profile, sample rate and private keyfile
-settings. Clearing the editable epoch restores automatic live search. The epoch
-is local acquisition information and is not transmitted in the waveform. For
+Use the same profile, sample rate and private keyfile settings. With Mark tape
+off, clearing the editable epoch restores automatic live search. The epoch
+stays local in the default waveform. For
 digitized WAV files, `fast-rx --epoch N` accepts the exact unsigned waveform
 epoch in seconds when the recording has no `dpfe` chunk. An approximate
 recording time does not identify the original acquisition slot.
+
+**Mark tape** is unchecked by default. Enable it when recording and on the
+receiver during playback to acquire marked recordings with the Tape time
+field blank. A separate prefix carries the public UTC seconds, its check
+value, and Reed–Solomon parity. The prefix uses the selected constellation,
+symbol rate, and carrier geometry. QAM marks carry the timestamp code as
+quarter-turn differences from fresh constellation points. FSK marks use the
+configured tones. Some geometries send extra observations of the timestamp
+code to tolerate fades and delay spread.
+
+Differential QAM observations remove a phase common to a symbol pair. A change
+in the channel between the two observations still rotates or attenuates the
+decision. The receiver scores the current region and combines independent
+timestamp observations before checking the fixed word. [Blind OFDM timing
+and waveform assumptions](https://www.mins.ee.ethz.ch/pubs/files/synch.pdf)
+
+The prefix adds airtime. The ordinary keyed opening, nonce, markers, and
+DATA follow in their existing format. Each uses its ordinary waveform
+address and the epoch for that transmission. Recordings from different UTC
+seconds therefore use different keyed acquisition sequences.
+
+The receiver checks a mark before using it to acquire the recorded stream.
+The public UTC value is an untrusted hint. Source authentication and physical
+completion still govern when content is accepted. The GUI shows the recovered
+time without pinning the next acquisition to it, so the monitor can rearm
+during the ordinary tail between recorded bursts. A manually entered UTC time
+can still acquire an unmarked recording directly. With Mark tape enabled,
+the receiver also checks for a mark with the entered time. It can keep
+listening for a later mark while it waits for the corresponding keyed
+opening. Publishing a source still requires the ordinary receive checks.
 
 Cryptoshredding depends on removing every recoverable opening copy. It does not
 erase other recordings, recovered plaintext, a retained key, or copies created

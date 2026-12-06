@@ -1,4 +1,5 @@
 #include "ssb_receiver.hpp"
+#include "datapump/fast/simulation.hpp"
 #include "acoustic_ofdm.hpp"
 #include "fsk_active_receiver.hpp"
 #include "fsk_compatibility.hpp"
@@ -190,6 +191,23 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
     return ChannelBounds{clock_limit,maximum_rf+geometry.center*clock_limit*1e-6+frequency_reserve,maximum_delay};
 }
 } // namespace
+
+TunedRadioAudio tuned_radio_audio(SimulationSettings declaration) {
+    const auto requested=channel_assumptions(declaration);
+    validate(requested);
+    const auto relative_ppm=requested.shared_reference?requested.baseband_ppm:requested.shift_ppm;
+    const auto tuning_allowance_hz=requested.shift_hz*relative_ppm*requested.margin*1.e-6;
+
+    // The radio must center the signal before its narrow IF and audio
+    // filters. Its RF planning allowance does not describe residual PCM
+    // offset or expand the nominal clock and propagation declarations.
+    declaration.shift_hz=0.;
+    declaration.shift_ppm=0.;
+    declaration.shift_phase_rad_sqrt_s=0.;
+    declaration.shared_reference=false;
+    declaration.margin=1.;
+    return {declaration,tuning_allowance_hz};
+}
 
 void detail::validate_channel_spread(Channel channel,const ChannelAssumptions& a) {
     if(channel==Channel::wire&&(a.delay_ms>0.||a.doppler_hz>0.))

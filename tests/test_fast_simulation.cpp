@@ -374,6 +374,73 @@ void live_playback_excludes_synthetic_link_budget() {
         "Receiver simulation stopped applying its declared receiver noise");
 }
 
+void expected_test_noise() {
+    struct Case { Channel channel; double snr, playback_gain; ChannelPurpose purpose; };
+    const std::array cases{
+        Case{Channel::wire,36.,1.,ChannelPurpose::receiver_simulation},
+        Case{Channel::ssb,-10.,1.75,ChannelPurpose::live_playback},
+    };
+    for (const auto& fixture : cases) {
+        const auto p = profile(fixture.channel);
+        const auto bandwidth = expected_snr_reference_band(fixture.channel).bandwidth_hz();
+        SimulationSettings config;
+        config.seed = 1729;
+        config.noise_dbm_hz.reset();
+        config.expected_noise_snr_db = fixture.snr;
+        SimulationChannel first(p, config, impulse(), fixture.purpose, {}, fixture.playback_gain);
+        SimulationChannel second(p, config, impulse(), fixture.purpose, {}, fixture.playback_gain);
+        const auto samples = collect(first,137);
+        const auto other_samples = collect(second,4096);
+        const auto& report = first.report();
+        require(report.expected_noise_snr_db == fixture.snr && report.noise_variance == 0 && !report.cn0_db_hz,
+            "Fast Expected test noise changed the configured link-budget noise or its declared SNR");
+        require(samples.size() == other_samples.size() && samples != other_samples && report.quiet_start_sample &&
+                report.quiet_start_sample == second.report().quiet_start_sample,
+            "Fast test noise reused a stream or changed the sampled source and quiet schedule");
+        const auto output_signal_power = report.nominal_signal_power * report.expected_noise_mix_gain *
+            report.expected_noise_mix_gain;
+        const auto in_band_noise = report.expected_noise_variance * bandwidth / (.5 * p.sample_rate);
+        require(std::abs(10. * std::log10(output_signal_power / in_band_noise) - fixture.snr) < 1.e-10,
+            "Fast Expected test noise was not calibrated in the named reference bandwidth");
+        if (fixture.purpose == ChannelPurpose::live_playback) {
+            require(report.expected_noise_mix_gain < 1. && std::ranges::all_of(samples,[&](float sample) {
+                return std::abs(sample) * fixture.playback_gain < 1.;
+            }),"Fast low-SNR test mix overflowed PCM at the selected playback gain");
+        } else require(report.expected_noise_mix_gain == 1.,"Fast software test mix applied physical headroom");
+
+        // The delayed path is Off, leaving an independent uniform sequence
+        // in this observed no-signal window. Tolerances are ample for > 250k
+        // samples without revealing or fixing the cryptographic seed.
+        const auto quiet = std::span(samples).subspan(*report.quiet_start_sample);
+        const auto [mean, energy, lag] = [&] {
+            double sum=0., power=0., adjacent=0.;
+            float previous=0;
+            for (const auto sample : quiet) {
+                sum += sample;
+                power += static_cast<double>(sample) * sample;
+                adjacent += static_cast<double>(sample) * previous;
+                previous = sample;
+            }
+            const auto count = static_cast<double>(quiet.size());
+            return std::array{sum / count, power / count, adjacent / count};
+        }();
+        require(std::abs(mean) < .015 * std::sqrt(report.expected_noise_variance) &&
+                std::abs(energy / report.expected_noise_variance - 1.) < .025 &&
+                std::abs(lag) < .015 * report.expected_noise_variance,
+            "Fast Expected test noise failed its measured mean, power or white lag-one check");
+    }
+
+    auto config = SimulationSettings{};
+    config.noise_dbm_hz.reset();
+    config.expected_noise_snr_db = std::numeric_limits<double>::quiet_NaN();
+    bool rejected=false;
+    try { SimulationChannel channel(profile(Channel::wire),config,impulse()); }
+    catch(const Error& error) {
+        rejected=std::string_view(error.what()).find("Expected test noise")!=std::string_view::npos;
+    }
+    require(rejected,"Fast Expected test noise accepted a nonfinite named SNR");
+}
+
 void continuous_noise_and_oscillators() {
     auto p = profile(Channel::ssb);
     SimulationSettings config;
@@ -814,6 +881,10 @@ void compact_fading_rejection() {
 } // namespace
 
 int main(int argc,char** argv) try {
+    if(argc==2&&std::string_view(argv[1])=="--expected-test-noise") {
+        expected_test_noise();
+        return 0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--ssb-first-marker") {
         ssb_common_first_marker();
         return 0;
@@ -842,6 +913,7 @@ int main(int argc,char** argv) try {
     selective_am_effects();
     gaussian_spread_continuity();
     live_playback_excludes_synthetic_link_budget();
+    expected_test_noise();
     continuous_noise_and_oscillators();
     measured_clock_and_shift();
     encrypted_session();

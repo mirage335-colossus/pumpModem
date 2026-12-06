@@ -7,6 +7,7 @@
 #include "../src/fast/fsk_parallel.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/compression.hpp"
+#include "datapump/fast/file_transfer.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/audio.hpp"
@@ -262,7 +263,7 @@ void text_audio_roundtrip() {
         check(rejected&&!rx.active()&&rx.poll().file==received.file,"oversized text disturbed a completed reception");
     }
 }
-void tape_replay_epoch() {
+void tape_replay_epoch(bool mark_enabled=false) {
     constexpr std::uint64_t recorded_epoch=1767225600;
     const std::string text="Recorded Fast transmission";
     fast::Settings settings;
@@ -270,6 +271,7 @@ void tape_replay_epoch() {
     settings.key=fast_test::sequence_key();
     settings.profile=fast::resolve_snr_preset(fast::Channel::acoustic_short,-6).profile;
     settings.receive_epoch=recorded_epoch;
+    settings.mark_tape=mark_enabled;
     fast::StreamEncoder encoder(settings.profile,settings.key,
         fast::xz_source(fast::byte_source(Bytes(text.begin(),text.end()))),fast::SourceEncoding::xz);
     fast::Transmitter transmitter(settings.profile,[&](auto bits){return encoder.next_interval(bits);},
@@ -288,6 +290,79 @@ void tape_replay_epoch() {
     check(result.waveform_epoch==recorded_epoch&&result.physical_complete&&result.authenticated&&result.file&&
           std::ranges::equal(result.file->bytes(),Bytes(text.begin(),text.end())),
           "Replay did not recover the authenticated source and selected epoch from PCM");
+}
+void marked_tape_replay() {
+    constexpr std::array<std::uint64_t,2> epochs{1767225600,1577836951};
+    constexpr std::array<std::string_view,2> messages{"First marked tape source", "Second marked tape source"};
+    fast::Settings settings;
+    settings.device="fixture";
+    settings.key=fast_test::sequence_key();
+    settings.profile=fast::resolve_snr_preset(fast::Channel::acoustic_short,-6).profile;
+    settings.mark_tape=true;
+    std::vector<float> recording(settings.profile.sample_rate/4);
+    {
+        // An isolated timestamp must not occupy the receiver until an ordinary
+        // preamble arrives. Begin the first actual recording immediately after it.
+        fast::Transmitter orphan(settings.profile,[](auto){return false;},
+            {},{settings.key,1749000000,{},{},true});
+        const auto lead=recording.size();
+        recording.resize(lead+fast::tape_mark_samples(settings.profile));
+        check(orphan.read(std::span(recording).subspan(lead))==recording.size()-lead,
+            "Could not build orphan tape timestamp fixture");
+        recording.resize(recording.size()+settings.profile.sample_rate/8);
+    }
+    for(std::size_t n=0;n<epochs.size();++n) {
+        const auto message=messages[n];
+        fast::StreamEncoder encoder(settings.profile,settings.key,
+            fast::xz_source(fast::byte_source(Bytes(message.begin(),message.end()))),fast::SourceEncoding::xz);
+        fast::Transmitter transmitter(settings.profile,[&](auto bits){return encoder.next_interval(bits);},
+            {},{settings.key,epochs[n],{},{},true});
+        std::array<float,4096> block;
+        while(const auto count=transmitter.read(block))
+            recording.insert(recording.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
+        recording.resize(recording.size()+fast::end_silence_samples(settings.profile));
+    }
+    fixture::reset(std::move(recording),true,false,false,false,false,20ms);
+    fixture::capture_may_block=true;
+    fast::Session receiver;
+    receiver.configure(settings);
+    for(std::size_t n=0;n<epochs.size();++n) {
+        // Rearm on the same sample stream, without setting an epoch from the
+        // first recording. The native GUI rearms its monitor in the same way.
+        receiver.listen();
+        await_cable([&]{return !receiver.active();},"Marked tape playback did not complete");
+        const auto result=receiver.poll();
+        const auto message=messages[n];
+        if(!result.complete)throw Error("Marked tape playback failed: "+result.status+" ("+result.error+")");
+        check(result.marked_tape_epoch==epochs[n]&&result.physical_complete&&result.authenticated&&result.file&&
+              std::ranges::equal(result.file->bytes(),Bytes(message.begin(),message.end())),
+              "Marked tape lost its public time or published a mismatched source");
+    }
+
+    const auto path=std::filesystem::temp_directory_path()/("datapump-marked-tape-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".wav");
+    struct Cleanup {std::filesystem::path path;~Cleanup(){std::error_code error;std::filesystem::remove(path,error);}} cleanup{path};
+    const auto written=fast::transmit_text_wave(settings,"Marked WAV",path);
+    {
+        // Remove the container epoch while leaving the PCM bytes identical.
+        std::fstream file(path,std::ios::in|std::ios::out|std::ios::binary);
+        std::array<char,4> tag{};
+        file.seekg(36);file.read(tag.data(),tag.size());
+        check(file&&std::string_view(tag.data(),tag.size())=="dpfe","Marked WAV fixture lacks its epoch chunk");
+        file.seekp(36);file.write("JUNK",4);
+        check(bool(file),"Could not remove the marked WAV fixture's epoch metadata");
+    }
+    const auto recovered=fast::receive_wave(settings,path);
+    check(recovered.complete&&recovered.physical_complete&&recovered.authenticated&&recovered.file&&
+        recovered.marked_tape_epoch==written.waveform_epoch&&
+        std::ranges::equal(recovered.file->bytes(),Bytes{'M','a','r','k','e','d',' ','W','A','V'}),
+        "Native WAV replay did not acquire the marked time directly from audio");
+    settings.mark_tape=false;
+    settings.receive_epoch=written.waveform_epoch;
+    const auto ignored=fast::receive_wave(settings,path);
+    check(!ignored.marked_tape_epoch&&ignored.complete&&ignored.physical_complete&&ignored.authenticated,
+        "Manual Tape time did not acquire the ordinary waveform after an ignored mark");
+    tape_replay_epoch(true);
 }
 void damaged_cycle_continues() {
     fast::Settings s;s.device="fixture";s.profile=fast::capacity_profile(fast::Channel::wire);
@@ -808,6 +883,7 @@ int main(int argc,char** argv) try {
         text_audio_roundtrip();tape_replay_epoch();damaged_cycle_continues();
         cable_test();
     } else if(argc==2&&std::string_view(argv[1])=="--tape-replay")tape_replay_epoch();
+    else if(argc==2&&std::string_view(argv[1])=="--marked-tape")marked_tape_replay();
     else if(argc==2&&std::string_view(argv[1])=="--cable")cable_test();
     else if(argc==2&&std::string_view(argv[1])=="--radio-cable-admission")radio_cable_admission();
     else if(argc==2&&std::string_view(argv[1])=="--acoustic-fsk-active-tail")acoustic_fsk_active_tail_session();

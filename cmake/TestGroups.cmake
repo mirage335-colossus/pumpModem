@@ -62,6 +62,7 @@ set(_aliases
   "fast_native_session_transport_contract=test_fast_native_session_rate_contract"
   "fast_session_acoustic_fsk_active_tail=test_fast_session"
   "fast_session_parallel_fsk_preroll=test_fast_session"
+  "fast_session_marked_tape=test_fast_session"
   "gui_self_check=datapump-gui" "gui_workflow=datapump-gui"
   "tui_self_check=datapump-tui" "tui_terminal=datapump_tui_adapter_test"
   "tui_paste_boundaries=datapump_tui_adapter_test" "tui_winconsole=test_winconsole"

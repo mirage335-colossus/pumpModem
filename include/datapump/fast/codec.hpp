@@ -44,7 +44,7 @@ struct TransmitEstimate { std::uint64_t intervals=0,samples=0; double seconds=0,
 // whole-source MAC or the AMATEUR signature when selected. Production passes
 // encoded XZ bytes here. Use estimate_xz_transmission for original sources.
 TransmitEstimate estimate_transmission(const Profile&,bool encrypted,std::uint64_t encoded_bytes,
-                                       bool amateur_signed=false);
+                                       bool amateur_signed=false,bool mark_tape=false);
 
 std::size_t ciphertext_bytes(const Profile&);
 // In capacity mode there is one group per coding cycle; the returned area

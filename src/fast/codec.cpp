@@ -603,7 +603,7 @@ void ReceivedFile::save(const std::filesystem::path& path,bool shellcode_mode)co
     }
 }
 
-TransmitEstimate estimate_transmission(const Profile& p,bool encrypted,std::uint64_t bytes,bool amateur_signed) {
+TransmitEstimate estimate_transmission(const Profile& p,bool encrypted,std::uint64_t bytes,bool amateur_signed,bool mark_tape) {
     validate(p);
     if(encrypted&&amateur_signed)throw Error("Fast supports one security mode at a time");
     const auto payload_bytes=bytes;
@@ -614,6 +614,7 @@ TransmitEstimate estimate_transmission(const Profile& p,bool encrypted,std::uint
         (1+(cycles-1)/p.burst_data_cycles)*p.burst_parity_cycles:0;
     TransmitEstimate out;out.intervals=(cycles+parity)*cycle_intervals(p);
     out.samples=transmission_samples(p,out.intervals)+end_silence_samples(p);
+    if(mark_tape)out.samples+=tape_mark_samples(p);
     out.seconds=static_cast<double>(out.samples)/p.sample_rate;
     out.source_bps=8.0*static_cast<double>(payload_bytes)/out.seconds;
     return out;

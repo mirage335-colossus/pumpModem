@@ -240,6 +240,8 @@ double waveform_clock_seconds() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
+std::uint64_t reserve_waveform_epoch() {return next_live_epoch();}
+
 WaveformContext transmit_waveform(const Profile& profile,const WaveformSettings& settings) {
     if(settings.nonce&&!settings.epoch)throw Error("A fixed Fast waveform nonce requires an explicit local epoch");
     return {profile,settings,settings.epoch?*settings.epoch:next_live_epoch()};

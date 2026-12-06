@@ -38,7 +38,21 @@ struct SimulationSettings {
     // Legacy saved choices remain readable; every nonzero Fast spread now
     // uses a zero-mean diffuse Gaussian realization rather than a specular ray.
     SpreadEvolution spread_evolution = SpreadEvolution::fixed;
+    // Independent cryptographic white noise for an explicit test. This is
+    // the named Expected SNR in the profile's reference band, before any
+    // Generous allowances. A normal simulation or playback leaves it empty.
+    std::optional<double> expected_noise_snr_db;
 };
+
+struct TunedRadioAudio {
+    SimulationSettings effects;
+    double rf_tuning_allowance_hz;
+};
+
+// Plan the external radio tuning range and derive the centered audio model
+// for the SSB and FM voice-band profiles. Numeric raw-audio stress settings
+// retain their original interpretation unless explicitly converted here.
+TunedRadioAudio tuned_radio_audio(SimulationSettings declaration);
 
 // Receiver-side coverage intentionally excludes the simulator-only selective
 // AM diagnostic depths. Those depths affect emitted audio and capture bounds,
@@ -78,6 +92,11 @@ struct SimulationReport {
     // selective-AM allowance. This is an engineering tail convention, not a
     // guaranteed spectral bound or a receiver success declaration.
     double propagation_frequency_allowance_hz = 0;
+    // The independent Expected test noise remains separate from the simulated
+    // link budget. Its variance is in emitted PCM units after mix attenuation.
+    std::optional<double> expected_noise_snr_db;
+    double expected_noise_variance = 0;
+    double expected_noise_mix_gain = 1;
 };
 
 void validate(const Profile& profile, const SimulationSettings& settings,
@@ -95,8 +114,8 @@ std::uint64_t simulation_source_data_end_sample(const Profile&,std::size_t inter
 // The source supplies the whole analytic audio waveform, including its pulse
 // tail. Its real part is the modem's ordinary PCM. A zero read ends the source.
 // Receiver simulation adds link-budget noise at the receiver boundary after
-// propagation. Live playback applies only selected waveform impairments: it
-// adds no synthetic path loss or receiver noise. Both modes preserve channel
+// propagation. Live playback omits the simulated link budget. Both modes
+// can add the independent explicit Expected test noise and preserve channel
 // tails and a separately sampled quiet interval. Its two-path Gaussian model
 // is an approximation; waveform admission covers a larger arbitrary diffuse
 // power-delay/support and Doppler-moment class independently of a sampled fit.
@@ -105,9 +124,10 @@ public:
     using Source = std::function<std::size_t(std::span<std::complex<float>>)>;
 
     // The optional exclusive source DATA endpoint is in transmitter samples.
+    // Live Expected test noise reserves headroom for the downstream volume.
     SimulationChannel(const Profile& profile, const SimulationSettings& settings, Source source,
                       ChannelPurpose purpose = ChannelPurpose::receiver_simulation,
-                      std::optional<std::uint64_t> source_data_end_sample = {});
+                      std::optional<std::uint64_t> source_data_end_sample = {}, double playback_gain = 1.);
     ~SimulationChannel();
     SimulationChannel(SimulationChannel&&) noexcept;
     SimulationChannel& operator=(SimulationChannel&&) noexcept;

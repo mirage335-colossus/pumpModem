@@ -29,6 +29,25 @@ filter-decay tails. Receivers that score quiet receive the modeled post-transmit
 interval. Continuous-symbol FSK receives its legal-tone terminal through the same
 propagation path. Simulation runs entirely in software.
 
+The Fast test suite can enable **Add Expected SNR noise** for Simulation or
+Live loopback. The setting starts off. Manual has no named SNR and receives
+no added test noise. Each enabled case uses fresh cryptographic white noise
+from the native AES-CTR generator. Its variance is calibrated from the
+nominal waveform power, the SNR printed in the Expected label, and that
+channel's reference bandwidth. The variance across the real PCM Nyquist
+band is the in-band variance multiplied by the Nyquist bandwidth divided by
+the reference bandwidth. The named SNR enters this formula before the
+Generous profile's allowances. These settings leave the ordinary simulation
+link budget independent.
+
+Live loopback reserves fixed sample headroom for the bounded uniform noise
+and selected playback gain. The same attenuation applies to the signal and
+the injected noise. Ambient capture noise, converter filtering, and the
+audio path's frequency response can change the resulting measured SNR.
+The suite reports the input SNR and added PCM noise level separately. Noise
+settings do not carry over to ordinary communications or subsequent runs
+with the option off.
+
 Fast channel labels use the compact `label #Hz #ms` format to preserve GUI
 space. On both speaker/microphone profiles, Fast's Doppler/delay dropdown shows
 **Acoustic worst 0.5Hz 35ms** immediately after **None 0Hz 0ms**. The new
@@ -103,6 +122,60 @@ responses, along with the real input noise. Simulation applies the selected
 effects at its modeled input in software. A low actual signal level or room
 echo outside the declared end-to-end support can defeat a physical loopback
 at the same GUI settings. [Acoustic spread checks](validation.md#fast-acoustic-spread-trend-checks).
+
+### Radio tuning and recovered audio
+
+The IC-7100 SSB and FM profiles process audio delivered by an externally tuned
+radio. The GUI uses these default RF tuning assumptions.
+
+| Profile | Frequency | Oscillator model | Relative error before margin | Planning range at 3× |
+| --- | ---: | --- | ---: | ---: |
+| IC-7100 SSB | 54 MHz | CB SSB / ATS Mini V4, ±20 ppm/radio | ±2.16 kHz | ±6.48 kHz |
+| IC-7100 FM | 450 MHz | IC-7100, ±0.5 ppm/radio | ±450 Hz | ±1.35 kHz |
+
+Above 54 MHz, SSB defaults to the IC-7100 oscillator model. An explicit
+oscillator choice takes precedence.
+The RF planning range sums the two independent endpoint tolerances and
+applies the selected margin. The radio must bring the signal into its
+receive passband before the Fast audio receiver can acquire. Icom specifies
+the IC-7100 SSB filter at 2.4 kHz and FM selectivity at 12 kHz in the wider
+setting. [Icom IC-7100 specifications](https://www.icomjapan.com/lineup/products/IC-7100EUR/)
+
+Both the live receiver declaration and the GUI's diagnostic audio channel
+use the centered recovered-audio model at the nominal clock and diffuse
+spread. Applying 3× to the audio crystal would increase its 100 ppm
+relative bound to 300 ppm, beyond the tested 100 ppm stationary and 120 ppm
+moving OFDM envelopes. The RF planning allowance does not certify residual
+tuning or lock outside those audio limits. It also does not tune the radio.
+Explicit numerical native simulation continues to accept a directly modeled
+audio translation where its selected waveform can support it.
+
+Fine tuning matters for narrow SSB OFDM. A centered HF Best 4-QAM setup with
+5.859 Hz carrier spacing acquired at both signs of 0.5 Hz residual translation
+and failed at both signs of 5 Hz. For a rectangular observation, the latter
+offset leaves about 2.75% of each carrier's power in the intended FFT bin.
+A 4-FSK setup completed at both signs of 5 Hz in two modeled channel
+realizations. One used the 45-second fallback after
+missing the terminal. These probes kept the declaration at the nominal crystal
+bound and injected the residual after modulation. They establish test points
+for those waveforms only. Icom provides 1 Hz RIT steps as a fine tuning option.
+[Receiver checks](validation.md#fast-expected-test-noise-and-tuned-radio-defaults)
+[IC-7100 manual](https://www.icomamerica.com/api/download.php?fl=JTJGdXBsb2FkcyUyRnN1cHBvcnQlMkZtYW51YWwlMkZJQy03MTAwX0VOR19GTV81LnBkZg%3D%3D&post_id=2288#page=99)
+
+A centered audio probe at each named SNR recovered exact authenticated
+`fox` text and reached physical completion in every admitted automatic row.
+It used a crystal audio reference and deterministic white noise over 2.4 kHz,
+with seed 33317 and no injected RF translation. This checks the recovered
+audio model. It leaves external tuning and hardware behavior unverified.
+
+| Profile and spread | Admitted and verified | Disabled by admission |
+| --- | ---: | --- |
+| SSB, HF Common | 8 | 0, −10, −20, −30 dB |
+| FM, None | 8 | −20, −30 dB |
+| FM, HF Best | 7 | −10, −20, −30 dB |
+
+The probe binary SHA-256 was
+`640d165f336445facb72981091f23c9a681581f3960e307fabe05fb0159aa677`.
 
 ### IC-7100 FM qualification paths
 

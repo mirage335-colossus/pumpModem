@@ -533,6 +533,54 @@ void damaged_reception_presentation() {
         "Damaged reception hid the explicit cancellation state");
 }
 const ui::Control& control(ui::Field field);
+void fast_channel_defaults() {
+    using F=ui::Field;using C=ui::Command;
+    fast_ui::Controller controller([] {return false;});
+    controller.edit(F::fast_text,"Check channel defaults");
+    for(const auto* channel:{"acoustic-short","ssb","fm","acoustic","wire"}) {
+        controller.select(F::fast_profile,channel);
+        const std::string_view name=channel;
+        const bool ssb=name=="ssb",fm=name=="fm",radio=ssb||fm;
+        check(controller.field(F::fast_sim_baseband_oscillator).selected=="crystal"&&
+              controller.field(F::fast_sim_shift_oscillator).selected==(ssb?"cb-ssb":fm?"ic-7100":"crystal")&&
+              controller.field(F::fast_sim_margin).text==(radio?"3":"1")&&
+              controller.field(F::fast_sim_shift_hz).text==(ssb?"54000000":fm?"450000000":"0")&&
+              controller.enabled(C::fast_transmit),
+            "A Fast channel has incorrect oscillator defaults or its default declarations blocked transmission");
+        check((controller.field(F::fast_diagnostics).text.find(ssb?"RF tuning allowance ±6.48 kHz":
+                  fm?"RF tuning allowance ±1.35 kHz":"RF tuning allowance")!=std::string::npos)==radio,
+            "The radio preset did not report the pre-tune RF allowance separately from audio");
+    }
+    controller.select(F::fast_profile,"ssb");
+    controller.edit(F::fast_sim_shift_hz,"54000001");
+    check(controller.field(F::fast_sim_shift_oscillator).selected=="ic-7100",
+        "SSB default did not switch immediately above 54 MHz");
+    controller.select(F::fast_profile,"acoustic-short");
+    controller.select(F::fast_profile,"ssb");
+    controller.select(F::fast_sim_shift_hz,"54000000");
+    check(controller.field(F::fast_sim_shift_oscillator).selected=="cb-ssb",
+        "SSB default stayed latched to IC-7100 when returning to 54 MHz after a profile switch");
+    controller.select(F::fast_sim_shift_oscillator,"ic-7100");
+    controller.edit(F::fast_sim_shift_hz,"53000000");
+    check(controller.field(F::fast_sim_shift_oscillator).selected=="ic-7100",
+        "An explicit SSB oscillator reverted to the default when Shift changed");
+    controller.select(F::fast_sim_shift_oscillator,"cb-ssb");
+    controller.edit(F::fast_sim_margin,"2");
+    controller.edit(F::fast_sim_shift_hz,"145000000");
+    controller.select(F::fast_simulation,"loopback");
+    controller.select(F::fast_simulation,"live");
+    controller.select(F::fast_profile,"fm");
+    check(controller.field(F::fast_sim_shift_oscillator).selected=="ic-7100"&&
+          controller.field(F::fast_sim_margin).text=="3"&&
+          controller.field(F::fast_sim_shift_hz).text=="450000000",
+        "An editable SSB declaration changed the separate FM defaults");
+    controller.select(F::fast_profile,"ssb");
+    check(controller.field(F::fast_sim_shift_oscillator).selected=="cb-ssb"&&
+          controller.field(F::fast_sim_margin).text=="2"&&
+          controller.field(F::fast_sim_shift_hz).text=="145000000",
+        "Reopening SSB erased the deliberate local oscillator overrides");
+    controller.close();
+}
 void fast_suite_controls() {
     using F=ui::Field;using C=ui::Command;
     const auto estimated_seconds=[](std::string_view label) {
@@ -560,6 +608,9 @@ void fast_suite_controls() {
     check(editor.page==ui::Page::fast_simulation&&editor.panel==ui::Slot::fast_suite_frame&&
           editor.kind==ui::Kind::text&&editor.multiline&&editor.scrollable&&!editor.read_only,
           "Fast test suite log is not an editable, scrollable multiline field in its Sim / live panel");
+    const auto& noise=control(F::fast_suite_noise);
+    check(noise.kind==ui::Kind::toggle&&noise.page==editor.page&&noise.panel==editor.panel,
+        "The Expected noise checkbox is missing from the test suite panel");
     for(const auto command:{C::fast_suite_spreads,C::fast_suite_expected,C::fast_suite_channels}) {
         const auto& controls=ui::console_screen();
         check(std::ranges::any_of(controls,[&](const auto& item) {
@@ -592,6 +643,10 @@ void fast_suite_controls() {
     simulation.select(F::fast_sim_baseband_oscillator,"off");
     simulation.select(F::fast_sim_shift_oscillator,"off");
     simulation.edit(F::fast_sim_noise,"off");
+    simulation.select(F::fast_expected_snr,"generous-baseline");
+    check(simulation.field(F::fast_expected_snr).selected=="generous-baseline"&&
+          simulation.field(F::fast_suite_noise).enabled&&!simulation.field(F::fast_suite_noise).checked,
+        "The suite noise must be available in Simulation and start off");
     for(const auto command:{C::fast_suite_spreads,C::fast_suite_expected,C::fast_suite_channels})
         check(simulation.command_label(command).ends_with(" · select source"),
               "Fast suite action offered an estimate without a source");
@@ -650,9 +705,11 @@ void fast_suite_controls() {
     simulation.edit(F::fast_text,"fox");
     const auto log=[&]() -> const std::string& {return simulation.field(F::fast_suite_log).text;};
     simulation.edit(F::fast_suite_log,"Operator note\n");
+    simulation.toggle(F::fast_suite_noise,true);
     simulation.activate(C::fast_suite_spreads);
-    check(simulation.enabled(C::fast_cancel)&&!simulation.enabled(C::fast_suite_expected),
-          "The Fast suite could not be cancelled or allowed another suite to start");
+    check(simulation.enabled(C::fast_cancel)&&!simulation.enabled(C::fast_suite_expected)&&
+          !simulation.field(F::fast_suite_noise).enabled,
+          "The Fast suite did not lock its starting settings or allow cancellation");
     wait(simulation,[&] {return log().find("Executable SHA-256")!=std::string::npos;},
          "Fast test suite did not log its executable identity");
     simulation.edit(F::fast_suite_log,"Edited operator note\n"+log());
@@ -675,6 +732,10 @@ void fast_suite_controls() {
     check(log().find("Waveform epoch: ")!=std::string::npos&&log().find("Channel seed: ")!=std::string::npos&&
           log().find("Receiver: acquired · Physical completion: yes · LDPC failed: ")!=std::string::npos,
           "The simulated suite did not report the replay epoch and receiver outcome");
+    check(log().find("Suite flat noise: cryptographically random · 62 dB over 18000 Hz")!=std::string::npos&&
+          log().find("Added noise: ")!=std::string::npos&&simulation.field(F::fast_suite_noise).checked&&
+          simulation.field(F::fast_suite_noise).enabled,
+        "The suite did not use the named Generous SNR or retain its test-only noise setting");
     check(simulation.field(F::fast_sim_spread).selected=="none"&&simulation.field(F::fast_expected_snr).selected==expected&&
           simulation.field(F::fast_profile).selected=="wire"&&simulation.field(F::fast_detail).text==waveform&&
           simulation.field(F::fast_text).text=="fox"&&audio_requests==0&&!simulation.enabled(C::fast_cancel),
@@ -690,6 +751,10 @@ void fast_suite_controls() {
         simulation.select(F::fast_profile,channel.id);
         const auto margin="1."+std::to_string(saved_margins.size()+1);
         simulation.edit(F::fast_sim_margin,margin);
+        if(channel.id=="ssb") {
+            simulation.select(F::fast_sim_shift_oscillator,"cb-ssb");
+            simulation.edit(F::fast_sim_shift_hz,"145000000");
+        }
         saved_margins.push_back(margin);
         matrix_size+=simulation.field(F::fast_sim_spread).options.size()*simulation.field(F::fast_expected_snr).options.size();
     }
@@ -720,6 +785,11 @@ void fast_suite_controls() {
         check(simulation.field(F::fast_sim_margin).text==saved_margins[i]&&
               simulation.field(F::fast_sim_noise).text=="invalid shared noise",
               "The all-channel suite overwrote an independent declaration or shared simulation draft");
+        if(channels[i].id=="ssb") {
+            check(simulation.field(F::fast_sim_shift_hz).text=="145000000"&&
+                  simulation.field(F::fast_sim_shift_oscillator).selected=="cb-ssb",
+                "The all-channel suite lost an explicit SSB oscillator override");
+        }
         if(channels[i].id=="ssb"||channels[i].id=="fm")
             for(const auto& spread:simulation.field(F::fast_sim_spread).options)
                 for(const auto& expected_profile:simulation.field(F::fast_expected_snr).options)
@@ -776,10 +846,15 @@ void fast_simulation_controls() {
     using F=ui::Field;using C=ui::Command;
     Application app({.simulation=true});
     app.select(F::fast_mode,"fast");
+    check(!app.control(control(F::fast_sim_selective)).visible&&
+          app.control(control(F::fast_mark_tape)).visible&&!app.field(F::fast_mark_tape).checked,
+        "Ordinary Fast must hide selective AM and offer the unchecked tape marker");
     auto tabs=app.tab_layout(ui::default_width,ui::default_height);
     check(std::none_of(tabs.begin(),tabs.end(),[](const auto& tab){return tab.page==ui::Page::fast_simulation&&tab.visible;}),
           "Fast simulation tab must be hidden outside Developer mode");
     app.toggle(F::developer_mode,true);
+    check(app.control(control(F::fast_sim_selective)).visible,
+        "Developer mode did not reveal the selective AM control on the Console");
     tabs=app.tab_layout(ui::default_width,ui::default_height);
     check(std::any_of(tabs.begin(),tabs.end(),[](const auto& tab){return tab.page==ui::Page::fast_simulation&&tab.visible;}),
           "Fast Sim / live tab is hidden in Developer mode");
@@ -790,7 +865,11 @@ void fast_simulation_controls() {
     const auto& mode=control(F::fast_simulation);
     check(app.control(mode).visible&&app.field(F::fast_simulation).selected=="live",
           "Fast page did not default to live audio with a visible mode selector");
+    app.toggle(control(F::fast_suite_noise),true);
+    check(!app.field(F::fast_suite_noise).enabled&&!app.field(F::fast_suite_noise).checked,
+        "The Expected noise checkbox allowed injection in Live communications");
     app.select(F::fast_sim_spread,"none");
+    app.select(F::fast_sim_shift_oscillator,"ic-7100");
     app.select(F::fast_sim_selective,"slow-5");
     check(app.field(F::fast_simulation).selected=="live"&&
           std::string_view(control(F::fast_sim_selective).help).find("Select None for Live audio")!=std::string_view::npos&&
@@ -1310,12 +1389,14 @@ void simulation_profile_revalidation() {
     check(!controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
           "Live accepted an invalid numeric receiver declaration");
     for(const auto* channel:{"wire","ssb","fm","acoustic"}) {
+        const std::string_view id=channel;
         controller.select(F::fast_profile,channel);
         controller.select(F::fast_sim_spread,"none");
         controller.select(F::fast_sim_selective,"off");
         controller.select(F::fast_sim_baseband_oscillator,"off");
         controller.select(F::fast_sim_shift_oscillator,"ic-7100");
-        check(controller.field(F::fast_sim_margin).text=="1"&&controller.enabled(C::fast_transmit),
+        check(controller.field(F::fast_sim_margin).text==(id=="ssb"||id=="fm"?"3":"1")&&
+              controller.enabled(C::fast_transmit),
               "A profile switch lost its valid independent receiver draft");
     }
     controller.select(F::fast_profile,"acoustic-short");
@@ -2126,6 +2207,11 @@ void presentation_and_retention() {
     check(tape_time_presentation.visible&&tape_time_control.kind==ui::Kind::text&&
           tape_time_control.byte_limit==16&&tape_time_control.label=="Tape time (UTC)",
           "Fast Console omitted its bounded cassette-time editor");
+    const auto& mark_tape_control=control(F::fast_mark_tape);
+    check(app.control(mark_tape_control).visible&&mark_tape_control.kind==ui::Kind::toggle&&
+          !app.field(F::fast_mark_tape).checked,"Mark tape did not start unchecked beside the tape time");
+    app.toggle(mark_tape_control,true);
+    check(app.field(F::fast_mark_tape).checked,"Mark tape could not be opted into from Console");
     app.edit(F::fast_epoch,"2026-02-29 1");
     check(!app.enabled(C::fast_listen),
           "Invalid cassette date remained eligible for receiving");
@@ -2134,6 +2220,9 @@ void presentation_and_retention() {
     app.edit(F::fast_epoch,"2024-02-29 86399");
     check(app.enabled(C::fast_listen)&&app.field(F::fast_epoch).text=="2024-02-29 86399",
           "Valid leap-day and seconds were rejected");
+    app.toggle(mark_tape_control,false);
+    check(!app.field(F::fast_mark_tape).checked&&app.field(F::fast_epoch).text=="2024-02-29 86399",
+        "Disabling Mark tape discarded the manually entered time");
     app.edit(F::fast_epoch,"");
     check(app.enabled(C::fast_listen),"Blank cassette time did not restore automatic live acquisition");
     const auto option_enabled=[&](F field,std::string_view id) {
@@ -2944,6 +3033,6 @@ void robust_native_settings() {
 }
 }
 int main() {
-    try {policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_suite_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();generous_fsk_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
+    try {policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_channel_defaults();fast_suite_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();generous_fsk_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -13,6 +13,7 @@
 #include "fast/ssb_receiver.hpp"
 #include "fast/fsk_receiver.hpp"
 #include "fast/fsk_schedule.hpp"
+#include "fast/tape_mark.hpp"
 #include "channel_random_process.hpp"
 #include "fast_short_matrix_channel.hpp"
 #include "search_fft.hpp"
@@ -134,7 +135,7 @@ struct Options {
     bool encryption = true, live = false, profile_override = false, tx_gain_specified = false;
     bool text_specified = false, source_bytes_specified = false;
     bool bootstrap_gate = false, bootstrap_only = false;
-    bool replay_paced = false;
+    bool replay_paced = false, mark_tape = false;
     bool acoustic_many_ray = false, acoustic_frequency_loss = false;
     bool wire_frequency_loss = false, ssb_frequency_loss = false, ssb_loss_causal = false, ssb_many_ray = false;
     bool fm_frequency_loss = false;
@@ -174,6 +175,7 @@ std::uint64_t splitmix(std::uint64_t x) {
 
 WaveformSettings diagnostic_waveform(const Options& options,const std::optional<Crypto>& key) {
     WaveformSettings waveform{key,options.waveform_epoch};
+    waveform.mark_tape=options.mark_tape;
     if(!options.live&&options.replay_capture.empty()) {
         std::array<std::uint8_t,16> nonce{};
         for(std::size_t i=0;i<nonce.size();++i)
@@ -333,6 +335,8 @@ void usage() {
         "  [--fm-rf-cn-db dB]               RF carrier/noise in the modeled IF, independently of modem input noise\n"
         "  [--fm-rf-offset-hz Hz]           Constant residual RF tuning error on the first hop\n"
         "  [--fm-af-snr-db dB]              Override post-discriminator AWGN relative to nominal TX power in 2.4 kHz\n"
+        "  [--expected-test-noise]          Use the GUI suite's cryptographic noise at the named Expected SNR\n"
+        "  [--mark-tape]                    Transmit a public tape mark and acquire its time from PCM\n"
         "  [--fm-frequency-loss]            Erase the reserved Generous OFDM bins in offline FM audio-only simulation\n"
         "  [--fm-echo-db dB] [--fm-deviation-hz Hz] [--fm-keyup-ms ms]  Echo/path power, deviation and opening mute\n"
         "  [--acoustic-many-ray]            Use 8 or 16 diffuse Gaussian paths in acoustic matrix tests\n"
@@ -424,7 +428,7 @@ Options parse(int argc, char** argv) {
     std::optional<unsigned> constellation, depth, pilot_spacing, marker_spacing, ldpc_bits;
     std::optional<std::string> code_rate, fsk_mode;
     std::string assume_base = "off", assume_shift = "off", assume_spread = "none";
-    bool manual_noise=false, spread_specified=false;
+    bool manual_noise=false, spread_specified=false, expected_test_noise=false;
     std::optional<Channel> expected_channel;
     const auto declared = [&]() -> ChannelAssumptions& {
         if(!o.assumptions)o.assumptions.emplace();
@@ -488,6 +492,7 @@ Options parse(int argc, char** argv) {
             else o.channel.noise_dbm_hz = number(noise, "noise density");
         } else if (option == "--seed") o.seed = integer<std::uint64_t>(value(), "seed");
         else if (option == "--waveform-epoch") o.waveform_epoch = integer<std::uint64_t>(value(),"waveform epoch");
+        else if (option == "--mark-tape") o.mark_tape = true;
         else if (option == "--source-bytes") {
             o.source_bytes = integer<unsigned>(value(), "source byte count");
             o.source_bytes_specified = true;
@@ -529,6 +534,7 @@ Options parse(int argc, char** argv) {
         else if (option == "--fm-rf-cn-db") fm_rf_cn=number(value(),"FM RF carrier/noise");
         else if (option == "--fm-rf-offset-hz") fm_rf_offset=number(value(),"FM RF tuning error");
         else if (option == "--fm-af-snr-db") o.fm_af_snr_db=number(value(),"FM audio SNR");
+        else if (option == "--expected-test-noise") expected_test_noise=true;
         else if (option == "--fm-frequency-loss") o.fm_frequency_loss=true;
         else if (option == "--fm-echo-db") fm_echo=number(value(),"FM RF echo");
         else if (option == "--fm-deviation-hz") fm_deviation=number(value(),"FM RF deviation");
@@ -709,13 +715,19 @@ Options parse(int argc, char** argv) {
         if(channel==Channel::ssb&&(o.expected||o.ssb_many_ray)&&(spread.delay_ms>0.||spread.doppler_hz>0.))
             a->spread_evolution=SpreadEvolution::gaussian;
     }
+    if(expected_test_noise&&(!o.expected||o.expected->id=="manual"||!o.replay_capture.empty()||
+       manual_noise||o.acoustic_frequency_loss||o.ofdm_frequency_loss()))
+        throw Error("Expected test noise requires a named Expected test without a separate noise or frequency-loss override");
     const auto snr = expected_snr.value_or(default_expected_snr(channel));
     if(o.expected) {
         const auto resolved=resolve_expected_choice(*o.expected,*o.assumptions,o.ofdm_policy);
         o.profile=resolved.profile;
         if(o.ofdm_frequency_loss()&&(!resolved.generous||!o.profile.acoustic_ofdm))
             throw Error("Explicit OFDM frequency loss requires a Generous OFDM choice");
-        if(o.live||!o.replay_capture.empty())o.channel.noise_dbm_hz.reset();
+        if(expected_test_noise) {
+            o.channel.expected_noise_snr_db=o.expected->declared_snr_db;
+            o.channel.noise_dbm_hz.reset();
+        } else if(o.live||!o.replay_capture.empty())o.channel.noise_dbm_hz.reset();
         else if(!manual_noise) {
             auto noise_snr=resolved.expected_snr_db;
             if(resolved.generous&&(channel==Channel::wire||channel==Channel::ssb||channel==Channel::fm||
@@ -789,7 +801,7 @@ Options parse(int argc, char** argv) {
             throw Error("TX gap start and positive duration must fit the selected audio limit");
         o.tx_gap=TxGap{*gap_at,*gap_duration,gap_noise_rms.value_or(0.)};
     }
-    const auto extended_limits=o.extended_fixture(channel)||o.tx_gap.has_value();
+    const auto extended_limits=o.extended_fixture(channel)||o.tx_gap.has_value()||o.channel.expected_noise_snr_db.has_value();
     const auto fixture_limit=o.fixture_bytes(channel);
     const bool extended_radio=(channel==Channel::ssb||channel==Channel::fm)&&o.expected&&
         !o.live&&o.replay_capture.empty();
@@ -816,7 +828,10 @@ Options parse(int argc, char** argv) {
     if(!o.replay_capture.empty()&&!o.waveform_epoch)
         throw Error("capture replay requires its original waveform epoch");
     if(o.live&&o.waveform_epoch)throw Error("explicit waveform epochs are for offline probes");
-    if(!o.live&&!o.waveform_epoch)o.waveform_epoch=splitmix(o.seed^0x3b9a30edfa43cd96ULL);
+    if(o.mark_tape&&(!o.replay_capture.empty()||o.tx_gap||o.acoustic_frequency_loss||o.ofdm_frequency_loss()))
+        throw Error("Tape mark probe requires a new transmission without diagnostic DATA edits");
+    if(!o.live&&!o.waveform_epoch)o.waveform_epoch=o.mark_tape?
+        detail::tape_mark::simulated_epoch():splitmix(o.seed^0x3b9a30edfa43cd96ULL);
     if(o.assumptions)validate_receiver_assumptions(o.profile,*o.assumptions);
     if (o.base_oscillator != "off") {
         const auto base = tuning::parse_oscillator_preset(o.base_oscillator);
@@ -1339,7 +1354,7 @@ struct Probe {
     Probe(const Options& o, const Bytes& input, const std::optional<Crypto>& key, PreparedXzSource xz,
           std::stop_source& stop)
         : options(o), source(input), encoded_bytes(xz.encoded.size()), encoded_hash(digest(xz.encoded)),
-          estimate(estimate_transmission(o.profile, o.encryption, encoded_bytes)),
+          estimate(estimate_transmission(o.profile, o.encryption, encoded_bytes,false,o.mark_tape)),
           tx_gap(TxGapSamples::for_transfer(o,estimate.intervals)),
           waveform(diagnostic_waveform(o,key)),
           encoder(datapump::fast::testing::deterministic_encoder(o.profile, key, byte_source(std::move(xz.encoded)),
@@ -1354,7 +1369,7 @@ struct Probe {
               std::optional<datapump::fast::probe::AcousticMatrixChannel>(
               std::in_place,o.profile,o.channel,o.ssb_many_ray?std::nullopt:o.expected->budget,
               o.many_ray(),o.acoustic_frequency_loss,
-              transmission_samples(o.profile,estimate.intervals)):std::nullopt),
+              transmission_samples(o.profile,estimate.intervals)+(o.mark_tape?tape_mark_samples(o.profile):0)):std::nullopt),
           ofdm_carrier_loss(o.ofdm_frequency_loss()&&!o.ssb_loss_causal?
               std::optional<OfdmCarrierLoss>(std::in_place,o.profile,
                   OfdmLossBand{o.profile,*o.expected->budget,o.ssb_frequency_loss_position}):std::nullopt),
@@ -1393,7 +1408,9 @@ struct Probe {
           },
               (o.live||!o.replay_capture.empty())?ChannelPurpose::live_playback:ChannelPurpose::receiver_simulation,
               o.replay_capture.empty()?
-                std::optional{simulation_source_data_end_sample(o.profile,estimate.intervals)+modeled_preroll}:std::nullopt),
+                std::optional{simulation_source_data_end_sample(o.profile,estimate.intervals)+modeled_preroll+
+                (o.mark_tape?tape_mark_samples(o.profile):0)}:std::nullopt,
+              o.tx_gain),
           ssb_receive_filter(o.ssb_filter?std::optional<ProbeAudioFilter>(std::in_place,*o.ssb_filter,
               o.profile.sample_rate):std::nullopt),
           decoder(o.profile, key, decoder_quota, SourceEncoding::xz),
@@ -1401,7 +1418,7 @@ struct Probe {
           // Allow public pilot lookahead and, for cable, the actual capture
           // preroll. This is a probe budget only, outside the receiver.
           bootstrap_limit_samples(o.bootstrap_gate?transmission_samples(o.profile,intervals_per_cycle)+
-              o.profile.sample_rate/(o.live?2:4)+modeled_preroll:0),
+              o.profile.sample_rate/(o.live?2:4)+modeled_preroll+(o.mark_tape?tape_mark_samples(o.profile):0):0),
           receiver_stop(stop) {
         if(o.expected)
             channel.reserve_quiet_observation(detail::cable_completion_grace_samples(o.profile));
@@ -1454,7 +1471,9 @@ struct Probe {
             receiver_stage="receiver_dsp";
             return feedback?std::move(event):std::nullopt;
         };
-        return Receiver(o.profile,submit,{},{},stop,o.assumptions,{},ReceiverInputModel::unknown,waveform);
+        auto receive_waveform=waveform;
+        if(o.mark_tape)receive_waveform.epoch.reset();
+        return Receiver(o.profile,submit,{},{},stop,o.assumptions,{},ReceiverInputModel::unknown,std::move(receive_waveform));
     }
 
     const ModemProgress& progress() const {
@@ -2118,8 +2137,9 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     }
     std::cout << "]}";
     write_fsk_acquisition_json(probe.receiver);
-    std::cout << ",\"waveform_epoch\":" << probe.tx.waveform_epoch()
-        << ",\"profile\":{\"channel\":" << json_string(channel_name(p.channel));
+    std::cout << ",\"waveform_epoch\":" << probe.tx.waveform_epoch() << ",\"marked_tape_epoch\":";
+    optional_json(probe.progress().marked_tape_epoch);
+    std::cout << ",\"profile\":{\"channel\":" << json_string(channel_name(p.channel));
     if(waveform_channel(p)!=p.channel)
         std::cout << ",\"waveform_channel\":" << json_string(channel_name(waveform_channel(p)));
     std::cout << ",\"identity_sha256\":" << json_string(digest(profile_id(p)))
@@ -2158,6 +2178,9 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     if(cr.link_budget_applied)std::cout << cr.received_power_dbm;else std::cout << "null";
     std::cout << ",\"cn0_db_hz\":";
     optional_json(cr.cn0_db_hz);
+    if(cr.expected_noise_snr_db)
+        std::cout << ",\"expected_test_noise_snr_db\":" << *cr.expected_noise_snr_db
+            << ",\"expected_test_noise_variance\":" << cr.expected_noise_variance;
     if(o.fm_af_snr_db)std::cout << ",\"fm_af_snr_override_db\":" << *o.fm_af_snr_db;
     const bool composed_paths=probe.matrix_channel&&probe.matrix_channel->path_count()>2;
     const auto modeled_paths=probe.matrix_channel?probe.matrix_channel->path_count():

@@ -9,7 +9,7 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
     switch(slot) {
     case Slot::fast_profile:case Slot::fast_expected_snr:case Slot::fast_volume:
     case Slot::fast_baseband_oscillator:case Slot::fast_shift_oscillator:case Slot::fast_spread:
-    case Slot::fast_selective:case Slot::fast_margin:case Slot::fast_shift_hz:case Slot::fast_epoch:
+    case Slot::fast_selective:case Slot::fast_margin:case Slot::fast_shift_hz:case Slot::fast_epoch:case Slot::fast_mark_tape:
         c.purpose=ControlPurpose::operating_parameter;break;
     case Slot::clear:case Slot::fast_transmit:case Slot::fast_cancel:
         c.purpose=ControlPurpose::operation;break;
@@ -24,6 +24,8 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
     default:break;
     }
     switch(slot) {
+    case Slot::fast_selective:
+        c.developer_only=true;break;
     case Slot::fast_symbol_rate:case Slot::fast_constellation:case Slot::fast_coding:
     case Slot::fast_depth:case Slot::fast_fec:case Slot::fast_progress:case Slot::fast_rate:
     case Slot::fast_tracking:case Slot::fast_correction:case Slot::fast_auth:case Slot::fast_detail:case Slot::fast_ofdm:
@@ -48,7 +50,8 @@ Control suite(Kind kind,Field field,Command command,const char* label,Slot slot,
     auto c=placed(kind,field,command,label,slot,help);
     c.page=Page::fast_simulation;c.panel=Slot::fast_suite_frame;
     if(slot==Slot::fast_suite_frame)c.instance=1;
-    c.purpose=kind==Kind::action?ControlPurpose::operation:ControlPurpose::presentation;
+    c.purpose=kind==Kind::action?ControlPurpose::operation:
+        kind==Kind::toggle?ControlPurpose::setup:ControlPurpose::presentation;
     return c;
 }
 }
@@ -91,7 +94,9 @@ const std::vector<Control>& screen() {
         placed(Kind::action,Field::count,Command::fast_transmit,"Transmit text",Slot::fast_transmit),
         placed(Kind::action,Field::count,Command::fast_cancel,"Cancel",Slot::fast_cancel),
         [] {auto c=placed(Kind::text,Field::fast_epoch,Command::none,"Tape time (UTC)",Slot::fast_epoch,
-            "Format YYYY-MM-DD N (UTC), where N is seconds since midnight. Write the transmit time on the recording label and enter it here when replaying. Blank uses live time.");c.byte_limit=16;return c;}(),
+            "Format YYYY-MM-DD N (UTC), where N is seconds since midnight. Enter the recorded time for manual replay. An automatically displayed time is informational.");c.byte_limit=16;return c;}(),
+        placed(Kind::toggle,Field::fast_mark_tape,Command::none,"Mark tape",Slot::fast_mark_tape,
+            "Send and receive a public tape timestamp so a receiver can follow a recording. Treat that time as untrusted metadata. You can still enter Tape time manually."),
         placed(Kind::action,Field::count,Command::fast_save,"Save selected…",Slot::fast_save),
         placed(Kind::label,Field::fast_progress,Command::none,"",Slot::fast_progress),
         plot(Bitmap::fast_waveform,"Fast waveform",Slot::fast_waveform,"Actual recent PCM at the audio sample rate. The fixed vertical range is −1 to +1; dense samples retain their minimum and maximum. RMS is the recent audio level in dBFS; CLIPPING marks samples reaching full scale."),
@@ -128,15 +133,15 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::fast_sim_baseband_oscillator,Command::none,"Baseband oscillator",Slot::fast_baseband_oscillator,
             "Declared relative oscillator bound for receiver search and automatic transmission settings. Values describe both ends, not measured device performance or hardware control. Simulation and explicit loopback tests also inject the selected model; ordinary Live transmission stays clean."),
         placed(Kind::choice,Field::fast_sim_shift_oscillator,Command::none,"Shift oscillator",Slot::fast_shift_oscillator,
-            "Declared RF translation oscillator bound, using an independent reference or the Baseband reference. This informs receiver search and automatic transmission settings. Test modes can inject the model; it does not tune a radio."),
+            "Declares the RF oscillator bound. SSB defaults to CB/ATS through 54 MHz and IC-7100 above 54 MHz until you choose an oscillator. FM defaults to IC-7100. On radio profiles this sets the allowance before tuning."),
         placed(Kind::choice,Field::fast_sim_spread,Command::none,"Doppler / delay",Slot::fast_spread,
             "Sets the expected Doppler width and differential delay. IC-7100 FM offers None for line of sight and HF best for short-range multipath. Auto assumes diffuse fading for nonzero spread. Simulation and explicit loopback apply the selected spread."),
         placed(Kind::choice,Field::fast_sim_selective,Command::none,"Selective AM",Slot::fast_selective,
             "Applies independent frequency-selective amplitude variation in Simulation and explicit loopback. Slow uses 0.1Hz, Fast uses 1Hz, and Each applies both. Selecting an effect uses at least 40 seconds of public training before data. Select None for Live audio."),
         placed(Kind::text,Field::fast_sim_margin,Command::none,"Search margin (x)",Slot::fast_margin,
-            "Expands the declared oscillator and spread bounds for receiver search only. One leaves the selected bounds unchanged. Larger bounds can require more receiver processing; the margin does not change the transmitted waveform or injected test severity."),
+            "On IC-7100 profiles this expands the pre-tune RF allowance. Fast receives already tuned audio at the declared clock and spread bounds. Other profiles expand audio receiver search."),
         placed(Kind::text,Field::fast_sim_shift_hz,Command::none,"Shift frequency (Hz)",Slot::fast_shift_hz,
-            "RF frequency coordinate used only to convert the declared shift oscillator error to a frequency bound. It does not change the Fast audio carrier or passband, and does not tune a radio."),
+            "Converts the declared shift oscillator error to a frequency allowance. Tune the radio separately to bring the signal into its passband."),
         [] {auto c=placed(Kind::label,Field::fast_sim_status,Command::none,"",Slot::none);
             c.page=Page::fast_simulation;c.row=2;c.stretch=3;c.purpose=ControlPurpose::presentation;return c;}(),
         [] {auto c=placed(Kind::action,Field::count,Command::fast_transmit,"Transmit",Slot::none);
@@ -147,6 +152,8 @@ const std::vector<Control>& screen() {
         suite(Kind::label,Field::count,Command::none,"",Slot::fast_suite_frame),
         suite(Kind::label,Field::count,Command::none,"Test suite",Slot::fast_suite_title),
         suite(Kind::label,Field::fast_suite_status,Command::none,"",Slot::fast_suite_status),
+        suite(Kind::toggle,Field::fast_suite_noise,Command::none,"Add Expected SNR noise",Slot::fast_suite_noise,
+            "Add flat cryptographically random noise at each case's named Expected SNR in Simulation or Live loopback. Manual has no named SNR."),
         suite(Kind::action,Field::count,Command::fast_suite_spreads,"All spreads",Slot::fast_suite_spreads,
             "Run the selected mode for each Doppler / delay choice with the current Expected and channel profile. "
             "The estimate covers transmitted or simulated audio. Setup, processing, and extra receive waiting can add time. "

@@ -11,6 +11,7 @@
 #include "sync_keystream.hpp"
 #include "ssb_inverse.hpp"
 #include "ssb_receiver.hpp"
+#include "tape_mark.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -2299,6 +2300,11 @@ struct Transmitter::Pending {
     WaveformSettings waveform;
 };
 
+std::uint64_t tape_mark_samples(const Profile& profile) {
+    validate(profile);
+    return detail::tape_mark::sample_count(profile);
+}
+
 Transmitter::Transmitter(Profile p,IntervalReader source,SymbolObserver observer,WaveformSettings waveform) {
     validate(p);
     if(!source)throw Error("Fast transmitter requires an interval source");
@@ -2312,6 +2318,7 @@ void Transmitter::initialize() {
     auto& [p,source,observer,waveform]=*pending_;
     auto context=detail::transmit_waveform(p,waveform);
     epoch_=context.epoch();
+    if(waveform.mark_tape)tape_mark_=detail::tape_mark::encode(p,epoch_);
     if(p.modulation==ModulationFamily::fsk) {
         fsk_=std::make_unique<fsk::Transmitter>(p,std::move(source),std::move(observer),std::move(context));
     } else if(p.acoustic_ofdm) {
@@ -2329,20 +2336,158 @@ std::size_t Transmitter::read(std::span<float> out) {
     if(output_==Output::analytic)throw Error("Fast transmitter already supplies analytic audio");
     initialize();
     output_=Output::pcm;
-    if(fsk_)return fsk_->read(out);
-    return acoustic_?acoustic_->read(out):impl_->read(out);
+    const auto mark=std::min(out.size(),tape_mark_.size()-tape_mark_read_);
+    for(std::size_t i=0;i<mark;++i)out[i]=tape_mark_[tape_mark_read_+i].real();
+    tape_mark_read_+=mark;
+    out=out.subspan(mark);
+    if(out.empty())return mark;
+    if(fsk_)return mark+fsk_->read(out);
+    return mark+(acoustic_?acoustic_->read(out):impl_->read(out));
 }
 std::size_t Transmitter::read_analytic(std::span<std::complex<float>> out) {
     if(out.empty())return 0;
     if(output_==Output::pcm)throw Error("Fast transmitter already supplies real PCM");
     initialize();
     output_=Output::analytic;
-    if(fsk_)return fsk_->read_analytic(out);
-    return acoustic_?acoustic_->read_analytic(out):impl_->read(out);
+    const auto mark=std::min(out.size(),tape_mark_.size()-tape_mark_read_);
+    std::ranges::copy(std::span(tape_mark_).subspan(tape_mark_read_,mark),out.begin());
+    tape_mark_read_+=mark;
+    out=out.subspan(mark);
+    if(out.empty())return mark;
+    if(fsk_)return mark+fsk_->read_analytic(out);
+    return mark+(acoustic_?acoustic_->read_analytic(out):impl_->read(out));
 }
 bool Transmitter::finished() const{if(pending_)return false;if(fsk_)return fsk_->finished();return acoustic_?acoustic_->finished():impl_->done;}
-std::uint64_t Transmitter::samples_generated() const{if(pending_)return 0;if(fsk_)return fsk_->samples_generated();return acoustic_?acoustic_->samples_generated():impl_->sample;}
-std::size_t Transmitter::workspace_bytes() const{if(pending_)return sizeof(Pending);if(fsk_)return fsk_->workspace_bytes();if(acoustic_)return acoustic_->workspace_bytes();return sizeof(Impl)+impl_->pulse.workspace_bytes()+static_cast<std::size_t>(2*impl_->pulse_radius+4)*sizeof(std::pair<std::uint64_t,Complex>);}
+std::uint64_t Transmitter::samples_generated() const {
+    if(pending_)return 0;
+    if(fsk_)return tape_mark_read_+fsk_->samples_generated();
+    return tape_mark_read_+(acoustic_?acoustic_->samples_generated():impl_->sample);
+}
+std::size_t Transmitter::workspace_bytes() const {
+    if(pending_)return sizeof(Pending);
+    const auto mark=tape_mark_.capacity()*sizeof(std::complex<float>);
+    if(fsk_)return mark+fsk_->workspace_bytes();
+    if(acoustic_)return mark+acoustic_->workspace_bytes();
+    return mark+sizeof(Impl)+impl_->pulse.workspace_bytes()+
+        static_cast<std::size_t>(2*impl_->pulse_radius+4)*sizeof(std::pair<std::uint64_t,Complex>);
+}
+
+struct Receiver::Tape {
+    Profile profile;
+    ChannelAssumptions assumptions;
+    std::stop_token stop;
+    std::uint32_t input_rate;
+    detail::tape_mark::Scanner scanner;
+    std::optional<NativeReceiverInput> native;
+    ValidatedIntervalSink sink;
+    SymbolObserver observer,input_observer;
+    WaveformSettings waveform;
+    std::unique_ptr<Receiver> active;
+    std::uint64_t offset=0,seen=0,acquisition_deadline=0;
+    std::optional<std::uint64_t> mark_epoch;
+    ModemProgress state;
+
+    static Profile at_capture_rate(Profile profile,std::uint32_t rate) {
+        profile.sample_rate=rate;
+        return profile;
+    }
+
+    Tape(Profile p,ChannelAssumptions a,std::stop_token token,std::uint32_t rate,ChannelBounds bound,
+         std::optional<NativeReceiverInput> raw,ValidatedIntervalSink callback,SymbolObserver iq,
+         SymbolObserver input,WaveformSettings w)
+        :profile(p),assumptions(a),stop(token),input_rate(rate),
+         scanner(at_capture_rate(profile,rate),bound.frequency_hz,bound.delay_ms,stop,w.epoch),
+         native(std::move(raw)),sink(std::move(callback)),observer(std::move(iq)),input_observer(std::move(input)),
+         waveform(std::move(w)) {
+        if(waveform.epoch) {
+            // A pasted time can identify an older recording without a mark.
+            // Keep the mark scanner available for a marked recording at that UTC.
+            auto addressed=waveform;
+            addressed.mark_tape=false;
+            acquisition_deadline=std::numeric_limits<std::uint64_t>::max();
+            active=std::make_unique<Receiver>(profile,sink,observer,input_observer,
+                stop,assumptions,native,ReceiverInputModel::unknown,std::move(addressed));
+        }
+    }
+
+    std::uint64_t input_tick(std::uint64_t sample) const noexcept {
+        return sample+offset;
+    }
+
+    void refresh() {
+        state=active->progress();
+        state.marked_tape_epoch=mark_epoch;
+        if(auto& signal=state.last_present_signal;signal) {
+            signal->first=input_tick(signal->first);
+            signal->past_last=input_tick(signal->past_last);
+        }
+    }
+
+    void start_addressed_receiver() {
+        auto addressed=waveform;
+        mark_epoch=scanner.hit()->epoch;
+        addressed.epoch=mark_epoch;
+        addressed.mark_tape=false;
+        offset=scanner.handoff_origin();
+        if(fsk::parallel::uses_bank(profile)) {
+            const auto ambient=scanner.ambient();
+            addressed.tape_handoff=std::make_shared<TapeHandoff>(TapeHandoff{
+                scanner.addressed_opening()-offset,{ambient.begin(),ambient.end()}});
+        }
+        const auto baud=profile.acoustic_ofdm?double(profile.sample_rate)/profile.ofdm_fft_size:profile.symbol_rate;
+        acquisition_deadline=seen+static_cast<std::uint64_t>(std::ceil(
+            input_rate*(2.+1.25*preamble_symbols(profile)/baud)));
+        active=std::make_unique<Receiver>(profile,sink,observer,input_observer,
+            stop,assumptions,native,ReceiverInputModel::unknown,std::move(addressed));
+        active->push(scanner.handoff());
+        refresh();
+        if(state.acquired)scanner.release();
+        else scanner.continue_after_mark();
+    }
+
+    std::size_t consume(std::span<const float> samples) {
+        std::size_t used=0;
+        while(!samples.empty()&&!stop.stop_requested()) {
+            if(state.acquired) {
+                used+=active->consume(samples);
+                refresh();
+                break;
+            }
+            const auto limit=active?std::min<std::uint64_t>(samples.size(),acquisition_deadline-seen):samples.size();
+            auto count=scanner.consume(samples.first(limit));
+            if(active) {
+                const auto observed=active->consume(samples.first(count));
+                refresh();
+                if(state.acquired)count=observed;
+            }
+            seen+=count;used+=count;samples=samples.subspan(count);
+            if(state.acquired) {
+                scanner.release();
+                if(state.physical_complete||!state.failure.empty())break;
+                continue;
+            }
+            // An orphan public mark must not obscure a later recording while
+            // the addressed receiver waits for the original keyed opening.
+            if(scanner.hit())start_addressed_receiver();
+            else if(active&&(seen>=acquisition_deadline||!state.failure.empty())) {
+                active.reset();state={};mark_epoch.reset();
+            } else if(!count)break;
+        }
+        return used;
+    }
+
+};
+
+fsk::Receiver* detail::ReceiverDiagnostics::fsk(Receiver& receiver) noexcept {
+    if(receiver.tape_&&receiver.tape_->active)return fsk(*receiver.tape_->active);
+    return receiver.fsk_.get();
+}
+
+const fsk::Receiver* detail::ReceiverDiagnostics::fsk(const Receiver& receiver) noexcept {
+    if(receiver.tape_&&receiver.tape_->active)return fsk(std::as_const(*receiver.tape_->active));
+    return receiver.fsk_.get();
+}
+
 Receiver::Receiver(Profile p,IntervalSink sink,SymbolObserver observer,SymbolObserver input_observer,
                    std::optional<NativeReceiverInput> native_input,ReceiverInputModel model,WaveformSettings waveform)
     : Receiver(p,validated_sink(std::move(sink)),std::move(observer),std::move(input_observer),{},{},native_input,model,std::move(waveform)) {}
@@ -2366,6 +2511,14 @@ Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,
     if(model!=ReceiverInputModel::unknown)
         throw Error("Fast uses one synchronous receiver; ideal timing reference opt-ins are unsupported");
     if(!sink)throw std::invalid_argument("fast receiver requires an interval sink");
+    if(waveform.mark_tape) {
+        const auto declared=assumptions.value_or(ChannelAssumptions{});
+        const auto bounds=receiver_assumption_bounds(p,declared);
+        if(native_input)input_sample_rate_=fsk::validate_input_format(p,declared,native_input,stop,model);
+        tape_=std::make_unique<Tape>(p,declared,stop,input_sample_rate_,bounds.requested,std::move(native_input),
+            std::move(sink),std::move(observer),std::move(input_observer),std::move(waveform));
+        return;
+    }
     // All public callbacks share complete-path admission, including callers
     // without an explicit declaration. Keep their previous search defaults.
     if(p.modulation==ModulationFamily::fsk) {
@@ -2390,16 +2543,25 @@ Receiver& Receiver::operator=(Receiver&&) noexcept=default;
 void Receiver::push(std::span<const float> samples){(void)consume(samples);}
 std::size_t Receiver::consume(std::span<const float> samples) {
     if(stop_.stop_requested())return 0;
+    if(tape_)return tape_->consume(samples);
     if(fsk_)return fsk_->consume(samples);
     if(impl_)return impl_->consume(samples);
     return acoustic_->consume(samples);
 }
-void Receiver::finish(){if(fsk_)fsk_->finish();if(acoustic_)acoustic_->finish();if(impl_)impl_->eof=true;}
+void Receiver::finish() {
+    if(tape_&&tape_->active)tape_->active->finish();
+    if(fsk_)fsk_->finish();
+    if(acoustic_)acoustic_->finish();
+    if(impl_)impl_->eof=true;
+}
 const ModemProgress& Receiver::progress() const {
+    if(tape_)return tape_->state;
     if(fsk_)return fsk_->progress();
     return acoustic_?acoustic_->progress():impl_->state;
 }
 std::size_t Receiver::workspace_bytes() const {
+    if(tape_)return sizeof(Tape)+tape_->scanner.workspace_bytes()+
+        (tape_->active?tape_->active->workspace_bytes():0);
     if(fsk_)return fsk_->workspace_bytes();
     if(acoustic_)return acoustic_->workspace_bytes();
     const auto direct=impl_?sizeof(Impl)+(impl_->raw.capacity()+impl_->filtered.capacity())*sizeof(Complex)+
@@ -2409,12 +2571,17 @@ std::size_t Receiver::workspace_bytes() const {
     return direct;
 }
 std::string_view Receiver::backend_name() const noexcept {
+    if(tape_)return tape_->active?tape_->active->backend_name():"tape-mark";
     if(fsk_)return fsk_->backend_name();
     if(acoustic_)return "acoustic-ofdm";
     if(impl_&&impl_->wire_feedback)return "wire-decision-feedback";
     return standard_ssb_?"standard-ssb":"standard-fast";
 }
 std::optional<std::uint64_t> Receiver::physical_completion_input_tick() const noexcept {
+    if(tape_) {
+        const auto tick=tape_->active?tape_->active->physical_completion_input_tick():std::nullopt;
+        return tick?std::optional{tape_->input_tick(*tick)}:std::nullopt;
+    }
     if(fsk_)return fsk_->physical_completion_input_tick();
     if(acoustic_)return acoustic_->physical_completion_input_tick();
     return impl_?impl_->completion_input_tick:std::nullopt;

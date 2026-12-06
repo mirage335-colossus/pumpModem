@@ -27,7 +27,7 @@ struct LoopbackBudget {
 };
 // Uses a local prepared-source estimate, including the waveform's terminal audio.
 // The session independently recomputes this budget before transmitting.
-LoopbackBudget loopback_budget(const Profile&,const SimulationSettings&,const TransmitEstimate&);
+LoopbackBudget loopback_budget(const Profile&,const SimulationSettings&,const TransmitEstimate&,bool mark_tape=false);
 struct Settings {
     Profile profile;
     // Local choice: no private key selects the public zero-key cipher. Peers
@@ -50,6 +50,8 @@ struct Settings {
     bool shellcode_mode=false;
     // Local acquisition hint for recorded audio replay. Empty uses live UTC.
     std::optional<std::uint64_t> receive_epoch;
+    // Explicitly permit the public UTC tape timestamp opening.
+    bool mark_tape=false;
     bool permits_public_attachments() const noexcept {
         return shellcode_mode && public_audio_transfer_profile(profile.channel);
     }
@@ -76,6 +78,8 @@ struct Snapshot {
     double elapsed_seconds=0,goodput_bps=0,evm=0,carrier_error_hz=0,clock_error_ppm=0;
     // Public waveform acquisition epoch, including the live TX value for tape replay.
     std::optional<std::uint64_t> waveform_epoch;
+    // Untrusted public tape time, released only with the complete source.
+    std::optional<std::uint64_t> marked_tape_epoch;
     std::string_view receiver_backend;
     std::optional<std::uint64_t> physical_completion_input_tick;
     std::string status="Fast mode ready",error;

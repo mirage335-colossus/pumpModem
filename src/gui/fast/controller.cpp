@@ -41,6 +41,7 @@ namespace {
 constexpr std::array declaration_choices{F::fast_sim_baseband_oscillator,F::fast_sim_shift_oscillator,
     F::fast_sim_spread,F::fast_sim_selective};
 constexpr std::array declaration_numbers{F::fast_sim_margin,F::fast_sim_shift_hz};
+constexpr double cb_ssb_maximum_hz=54'000'000.;
 constexpr std::array simulation_budget_fields{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise};
 constexpr std::array waveform_fields{F::fast_symbol_rate,F::fast_constellation,F::fast_coding,
     F::fast_fec,F::fast_depth,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,
@@ -174,10 +175,12 @@ struct Controller::Impl {
     fast::Session session;
     fast::Settings settings;
     fast::SimulationSettings declared_effects,simulation_settings;
+    std::optional<double> rf_tuning_allowance_hz;
     std::string declaration_error,preset_error,simulation_validation_error;
     struct DeclarationDraft {
         std::array<std::string,declaration_choices.size()> choices;
         std::array<std::string,declaration_numbers.size()> numbers;
+        bool shift_oscillator_explicit=false;
     };
     std::map<fast::Channel,DeclarationDraft> declarations;
     struct AudioDraft {
@@ -305,7 +308,8 @@ struct Controller::Impl {
         f(F::fast_sim_noise).text="-174";
         f(F::fast_sim_noise).options={{"-174","−174 dBm/Hz"},{"off","Off"}};
         f(F::fast_sim_margin).options={{"1","1×"},{"3","3×"}};
-        f(F::fast_sim_shift_hz).options={{"0","0 Hz"},{"30000000","30 MHz"},{"5800000000","5.8 GHz"}};
+        f(F::fast_sim_shift_hz).options={{"0","0 Hz"},{"30000000","30 MHz"},{"54000000","54 MHz"},
+            {"450000000","450 MHz"},{"5800000000","5.8 GHz"}};
         for(const auto& preset:tuning::oscillator_presets()) {
             if(preset.baseband_supported)
                 f(F::fast_sim_baseband_oscillator).options.push_back({std::string(preset.id),std::string(preset.name)});
@@ -367,7 +371,7 @@ struct Controller::Impl {
     // session owns no audio, and the log, history and plots are not copied.
     explicit Impl(const Impl& draft)
         :settings(draft.settings),declared_effects(draft.declared_effects),simulation_settings(draft.simulation_settings),
-         declaration_error(draft.declaration_error),preset_error(draft.preset_error),
+         rf_tuning_allowance_hz(draft.rf_tuning_allowance_hz),declaration_error(draft.declaration_error),preset_error(draft.preset_error),
          simulation_validation_error(draft.simulation_validation_error),declarations(draft.declarations),
          profile_audio(draft.profile_audio),selecting_suite_case(true),expected_budget(draft.expected_budget),
          selected_channel(draft.selected_channel),manual_ofdm_profile(draft.manual_ofdm_profile),
@@ -655,12 +659,11 @@ struct Controller::Impl {
             for(std::size_t i=0;i<declaration_numbers.size();++i)
                 saved.numbers[i]=f(declaration_numbers[i]).text;
         }
-        const auto retained=declarations.find(channel);
         const bool ssb=channel==fast::Channel::ssb;
         const bool fm=channel==fast::Channel::fm;
+        const bool radio=ssb||fm;
         const bool wired=channel==fast::Channel::wire;
         const bool acoustic=channel==fast::Channel::acoustic||channel==fast::Channel::acoustic_short;
-        const bool acoustic_short=channel==fast::Channel::acoustic_short;
         auto& spread=f(F::fast_sim_spread);
         spread.options.clear();
         const auto add_spread=[&](const tuning::SpreadPreset& preset) {
@@ -674,9 +677,9 @@ struct Controller::Impl {
             if(preset.id=="hf-midlatitude-moderate")add_spread(tuning::fast_hf_common_spread);
         }
         const auto default_spread=ssb?tuning::fast_hf_common_spread.id:std::string_view("none");
-        const DeclarationDraft initial{{"crystal",ssb||acoustic_short?"ic-7100":"crystal",
-            std::string(default_spread),"off"},{"1","0"}};
-        const auto& draft=retained==declarations.end()?initial:retained->second;
+        const DeclarationDraft initial{{"crystal",ssb?"cb-ssb":fm?"ic-7100":"crystal",
+            std::string(default_spread),"off"},{radio?"3":"1",ssb?"54000000":fm?"450000000":"0"}};
+        const auto& draft=declarations.try_emplace(channel,initial).first->second;
         for(std::size_t i=0;i<declaration_choices.size();++i)
             f(declaration_choices[i]).selected=draft.choices[i];
         if(std::ranges::find(spread.options,spread.selected,&ui::Option::id)==spread.options.end())
@@ -865,6 +868,9 @@ struct Controller::Impl {
             if(!displayed.empty())f(F::fast_epoch).text=displayed;
             tape_time_valid=true;settings.receive_epoch.reset();
             show_transmit_tape_time=false;
+        } else if(next.marked_tape_epoch&&tape_time_valid&&!settings.receive_epoch) {
+            const auto displayed=format_tape_time(*next.marked_tape_epoch);
+            if(!displayed.empty())f(F::fast_epoch).text=displayed;
         }
         const auto& message=next.error.empty()||next.cancelled?next.status:next.error;
         if(next.status!=snapshot.status||next.error!=snapshot.error||next.active!=snapshot.active)
@@ -879,6 +885,11 @@ struct Controller::Impl {
         snapshot=next;
         record_snapshot();++revision;
     }
+    std::optional<double> suite_noise_snr() const {
+        if(!suite||!f(F::fast_suite_noise).checked||f(F::fast_simulation).selected=="live"||
+           f(F::fast_expected_snr).selected=="manual")return {};
+        return expected_budget?expected_budget->declared_snr_db:fast::default_expected_snr(settings.profile.channel);
+    }
     fast::Settings effective_settings(bool include_simulation) const {
         if(!receiver_ready())throw Error(declaration_error.empty()?"Select receiver channel assumptions":declaration_error);
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
@@ -886,7 +897,10 @@ struct Controller::Impl {
         fast::validate_receiver_assumptions(settings.profile,assumptions);
         auto effective=settings;effective.device=f(F::fast_device).selected;effective.shellcode_mode=shellcode_mode;
         effective.simulation=include_simulation?std::optional<fast::SimulationSettings>(simulation_settings):std::nullopt;
-        if(effective.simulation&&!simulation_validation_error.empty())throw Error(simulation_validation_error);
+        if(effective.simulation) {
+            if(!simulation_validation_error.empty())throw Error(simulation_validation_error);
+            effective.simulation->expected_noise_snr_db=suite_noise_snr();
+        }
         if(f(F::fast_simulation).selected!="live")effective.receive_epoch.reset();
         if(f(F::fast_encryption).selected!="private")effective.key.reset();
         if(f(F::fast_encryption).selected!="amateur_auth")effective.amateur_key.reset();
@@ -895,16 +909,18 @@ struct Controller::Impl {
     PendingLoopback loopback_request() const {
         if(!simulation_validation_error.empty())throw Error(simulation_validation_error);
         auto effective=effective_settings(false);
-        const auto effects_assumptions=fast::channel_assumptions(simulation_settings);
+        auto effects=simulation_settings;
+        effects.expected_noise_snr_db=suite_noise_snr();
+        const auto effects_assumptions=fast::channel_assumptions(effects);
         const auto declared_assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
         if(fast::requires_extended_training(effects_assumptions)||
            fast::requires_extended_training(declared_assumptions))
             effective.profile.extended_training=true;
-        fast::validate(effective.profile,simulation_settings,fast::ChannelPurpose::live_playback);
+        fast::validate(effective.profile,effects,fast::ChannelPurpose::live_playback);
         const bool text_source=f(F::fast_source).selected=="text";
         const auto& source=f(text_source?F::fast_text:F::fast_file).text;
         if(source.empty())throw Error("Loopback test requires nonempty Console text or a selected file");
-        PendingLoopback request{std::move(effective),simulation_settings,text_source,
+        PendingLoopback request{std::move(effective),std::move(effects),text_source,
             text_source?source:std::string(),text_source?std::filesystem::path{}:path_from_text(source)};
         if(request.settings.profile.modulation==fast::ModulationFamily::fsk) {
             if(text_source) {
@@ -937,18 +953,18 @@ struct Controller::Impl {
         if(request.text_source) {
             estimate=fast::estimate_xz_transmission(request.settings.profile,request.settings.key.has_value(),
                 checked_source(fast::byte_source(Bytes(request.text.begin(),request.text.end()))),
-                request.settings.quota_bytes,stop,request.settings.amateur_key.has_value());
+                request.settings.quota_bytes,stop,request.settings.amateur_key.has_value(),request.settings.mark_tape);
         } else {
             const auto filename=fast::attachment::filename_from_path(request.path);
             auto attachment_source=fast::attachment::source(fast::file_source(request.path),filename,request.settings.quota_bytes);
             estimate=fast::estimate_xz_transmission(request.settings.profile,request.settings.key.has_value(),
                 checked_source(std::move(attachment_source)),fast::attachment::source_limit(request.settings.quota_bytes),stop,
-                request.settings.amateur_key.has_value());
+                request.settings.amateur_key.has_value(),request.settings.mark_tape);
         }
         if(stop.stop_requested())throw Error("Fast loopback preflight cancelled");
         if(std::chrono::steady_clock::now()>=deadline)
             throw Error("Fast loopback source preparation exceeded the 1200-second deadline");
-        request.budget=fast::loopback_budget(request.settings.profile,request.channel,estimate);
+        request.budget=fast::loopback_budget(request.settings.profile,request.channel,estimate,request.settings.mark_tape);
         const auto derived_deadline=request_started+
             std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                 std::chrono::duration<double>(request.budget->wall_limit_seconds));
@@ -984,7 +1000,7 @@ struct Controller::Impl {
         } catch(const std::invalid_argument&) {} catch(const std::out_of_range&) {}
         throw Error(std::string(name)+" must be a finite number");
     }
-    fast::SimulationSettings read_effects() const {
+    fast::SimulationSettings read_effects(double shift_hz) const {
         fast::SimulationSettings value;
         const auto baseband_off=f(F::fast_sim_baseband_oscillator).selected=="off";
         const auto baseband=baseband_off?tuning::OscillatorPreset{"off","Off",0,0,true}:
@@ -1009,17 +1025,26 @@ struct Controller::Impl {
             if(selective.starts_with("fast-")||selective.starts_with("each-"))value.selective_fast_depth=depth;
         }
         value.margin=simulation_number(F::fast_sim_margin,"Search margin");
-        value.shift_hz=simulation_number(F::fast_sim_shift_hz,"Shift frequency");
+        value.shift_hz=shift_hz;
         return value;
     }
     void read_declaration() {
         resolved_presets.clear();
         generous_presets.clear();
         settings.receiver_assumptions.reset();
+        rf_tuning_allowance_hz.reset();
         declaration_error.clear();
         preset_error.clear();
         try {
-            auto value=read_effects();
+            const auto shift_hz=simulation_number(F::fast_sim_shift_hz,"Shift frequency");
+            if(selected_channel==fast::Channel::ssb&&!declarations.at(*selected_channel).shift_oscillator_explicit)
+                f(F::fast_sim_shift_oscillator).selected=shift_hz>cb_ssb_maximum_hz?"ic-7100":"cb-ssb";
+            auto value=read_effects(shift_hz);
+            if(selected_channel==fast::Channel::ssb||selected_channel==fast::Channel::fm) {
+                auto tuned=fast::tuned_radio_audio(std::move(value));
+                value=std::move(tuned.effects);
+                rf_tuning_allowance_hz=tuned.rf_tuning_allowance_hz;
+            }
             auto assumptions=fast::channel_assumptions(value);
             // Live declarations describe service requirements. Explicit
             // diagnostics exercise the synthetic selective-AM filter.
@@ -1293,7 +1318,13 @@ struct Controller::Impl {
         entry<<"Baseband: "<<option_label(F::fast_sim_baseband_oscillator)<<" · Shift oscillator: "
             <<option_label(F::fast_sim_shift_oscillator)<<" · Selective AM: "<<option_label(F::fast_sim_selective)
             <<" · Search margin: "<<f(F::fast_sim_margin).text<<" · Shift: "<<f(F::fast_sim_shift_hz).text<<" Hz\n";
-        entry<<"Source: "<<option_label(F::fast_source)<<" · Security: "<<option_label(F::fast_encryption);
+        if(rf_tuning_allowance_hz)entry<<radio_tuning_note()<<'\n';
+        if(const auto snr=suite_noise_snr())entry<<"Suite flat noise: cryptographically random · "<<number(*snr,0)<<" dB over "
+            <<number(fast::expected_snr_reference_band(profile.channel).bandwidth_hz(),0)<<" Hz\n";
+        else if(f(F::fast_suite_noise).checked&&f(F::fast_simulation).selected!="live")
+            entry<<"Suite flat noise: off for Manual (no named Expected SNR)\n";
+        entry<<"Source: "<<option_label(F::fast_source)<<" · Security: "<<option_label(F::fast_encryption)
+            <<" · Mark tape: "<<(settings.mark_tape?"on":"off");
         if(live_audio_mode())entry<<" · Device: "<<option_label(F::fast_device)<<" · Routing: "<<option_label(F::fast_mono)
             <<" · Volume: "<<option_label(F::fast_volume)<<" · Exclusive: "<<(settings.exclusive?"yes":"no");
         else entry<<" · Transmit power: "<<f(F::fast_sim_tx_power).text<<" W · Path loss: "
@@ -1315,7 +1346,13 @@ struct Controller::Impl {
         if(run.started) {
             result+="\nElapsed: "+number(snapshot.elapsed_seconds,2)+" s · Intervals: "+std::to_string(snapshot.intervals);
             if(snapshot.waveform_epoch)result+=" · Waveform epoch: "+std::to_string(*snapshot.waveform_epoch);
-            if(snapshot.simulation)result+=" · Channel seed: "+std::to_string(snapshot.simulation->seed);
+            if(snapshot.marked_tape_epoch)result+=" · Received tape time: "+format_tape_time(*snapshot.marked_tape_epoch);
+            if(snapshot.simulation) {
+                result+=" · Channel seed: "+std::to_string(snapshot.simulation->seed);
+                const auto& report=*snapshot.simulation;
+                if(report.expected_noise_snr_db&&report.expected_noise_variance>0.)
+                    result+=" · Added noise: "+number(10.*std::log10(report.expected_noise_variance),1)+" dBFS RMS";
+            }
             if(const auto snr=loopback_signal_snr(snapshot))
                 result+=" · Received SNR: "+number(snr->db)+" dB over "+number(snr->reference_bandwidth_hz,0)+" Hz";
             if(receive_test) {
@@ -1386,6 +1423,10 @@ struct Controller::Impl {
             test=std::string("LIVE AUDIO · ")+(snapshot.error.empty()?snapshot.status:snapshot.error);
         else test="LIVE AUDIO · no active audio session.";
     }
+    std::string radio_tuning_note() const {
+        return "Pre-tune RF allowance ±"+number(rf_tuning_allowance_hz.value_or(0.),0)+
+            " Hz · tuned audio uses 1× clock and spread bounds";
+    }
     void describe_waveform(const fast::Profile& p) {
         const auto payload=expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).selected=="private"));
         const auto bandwidth=fast::occupied_bandwidth_hz(p);
@@ -1399,6 +1440,8 @@ struct Controller::Impl {
         if(!capacity.empty())diagnostics+=" · Shannon–Hartley "+capacity;
         if(manual_waveform)diagnostics+=" · Manual waveform";
         diagnostics+=" · BW "+number(bandwidth,0)+" Hz";
+        if(rf_tuning_allowance_hz)
+            diagnostics+=" · RF tuning allowance ±"+number(*rf_tuning_allowance_hz/1000.,2)+" kHz";
         auto& detail=f(F::fast_detail).text;
         detail+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+
             " bits · Steady modem payload: "+payload+" · excludes startup, quiet and compression";
@@ -1450,12 +1493,15 @@ struct Controller::Impl {
             option.label=supports_disabled?"Force Disable":"Force Disable · unsupported at this SNR";
         }
         for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_ofdm,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,F::fast_terminator_marker,F::fast_preamble_marker,F::fast_source,F::fast_text,F::fast_file,F::fast_epoch})f(field).enabled=edit;
+        f(F::fast_mark_tape).enabled=edit&&!suite;
         if(expected_budget)for(const auto field:waveform_fields)f(field).enabled=false;
         f(F::fast_exclusive).enabled=edit&&audio::exclusive_supported();
         const auto mode=f(F::fast_simulation).selected;
         const bool simulated=mode=="simulation";
         f(F::fast_simulation).enabled=edit&&!simulation_only;
         f(F::fast_suite_log).enabled=!closing;
+        f(F::fast_suite_noise).enabled=edit&&!suite&&mode!="live";
+        f(F::fast_suite_noise).disabled_text=mode=="live"?"Simulation and Live loopback only":"";
         for(const auto field:simulation_budget_fields) {
             f(field).enabled=edit&&simulated;
             f(field).disabled_text=simulated?"":"Simulation only";
@@ -1532,10 +1578,10 @@ struct Controller::Impl {
             if(waveform_ready&&mode!="loopback"&&size&&*size<=settings.quota_bytes)try {
                 if(f(F::fast_text).visible)source_estimate=fast::estimate_xz_transmission(p,f(F::fast_encryption).selected=="private",
                     fast::byte_source(Bytes(f(F::fast_text).text.begin(),f(F::fast_text).text.end())),settings.quota_bytes,
-                    {},f(F::fast_encryption).selected=="amateur_auth");
+                    {},f(F::fast_encryption).selected=="amateur_auth",settings.mark_tape);
                 else {
                     source_estimate=fast::estimate_transmission(p,f(F::fast_encryption).selected=="private",
-                        attachment_encoded_upper_bound(),f(F::fast_encryption).selected=="amateur_auth");
+                        attachment_encoded_upper_bound(),f(F::fast_encryption).selected=="amateur_auth",settings.mark_tape);
                     source_estimate->source_bps=8.*static_cast<double>(*size)/source_estimate->seconds;
                 }
             }catch(const Error&) {} // A draft estimate cannot interrupt reception.
@@ -1745,11 +1791,11 @@ void Controller::calculate_suite_estimates() const {
         for(const auto& [profile,effects]:waveforms) {
             if(public_attachment_text&&(!p.shellcode_mode||!fast::public_audio_transfer_profile(profile.channel)))continue;
             try {
-                const auto estimate=fast::estimate_transmission(profile,security=="private",encoded_size,security=="amateur_auth");
+                const auto estimate=fast::estimate_transmission(profile,security=="private",encoded_size,security=="amateur_auth",p.settings.mark_tape);
                 if(loopback&&is_text) {
                     // Exact size lets us exclude cases that fail loopback
                     // preflight before any audio. A file bound cannot do this.
-                    try {seconds+=fast::loopback_budget(profile,effects,estimate).estimated_seconds;}
+                    try {seconds+=fast::loopback_budget(profile,effects,estimate,p.settings.mark_tape).estimated_seconds;}
                     catch(const Error&) {continue;}
                 } else if(loopback)seconds+=std::min(estimate.seconds,static_cast<double>(fast::max_loopback_audio_seconds));
                 else seconds+=estimate.seconds;
@@ -2181,6 +2227,8 @@ void Controller::select(F field,std::string id) {
         }
         else if(field==F::fast_sim_baseband_oscillator||field==F::fast_sim_shift_oscillator||
                 field==F::fast_sim_spread) {
+            if(field==F::fast_sim_shift_oscillator&&p.selected_channel==fast::Channel::ssb)
+                p.declarations.at(*p.selected_channel).shift_oscillator_explicit=true;
             p.f(field).selected=std::move(id);p.declaration_changed();
             ++p.revision;p.refresh();return;
         }
@@ -2216,6 +2264,14 @@ void Controller::select(F field,std::string id) {
 void Controller::toggle(F field,bool value) {
     auto& p=*impl_;
     if(field==F::fast_mono) {select(field,value?"left":"stereo");return;}
+    if(field==F::fast_mark_tape&&p.f(field).enabled&&p.f(field).checked!=value) {
+        p.settings.mark_tape=value;p.f(field).checked=value;
+        p.invalidate_source_estimates();
+        p.settings_changed();++p.revision;p.refresh();return;
+    }
+    if(field==F::fast_suite_noise&&p.f(field).enabled&&p.f(field).checked!=value) {
+        p.f(field).checked=value;++p.revision;p.refresh();return;
+    }
     if(field==F::fast_exclusive&&p.f(field).enabled&&p.f(field).checked!=value) {
         p.settings.exclusive=value;p.f(field).checked=value;
         p.settings_changed();++p.revision;p.refresh();return;

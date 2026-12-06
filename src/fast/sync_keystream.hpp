@@ -35,6 +35,7 @@ private:
 };
 
 std::uint64_t random_waveform_epoch();
+std::uint64_t reserve_waveform_epoch();
 double waveform_clock_seconds();
 WaveformContext transmit_waveform(const Profile&,const WaveformSettings&);
 std::vector<WaveformContext> receive_waveforms(const Profile&,const WaveformSettings&,

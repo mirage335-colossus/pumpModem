@@ -1,6 +1,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
+#include "datapump/fast/simulation.hpp"
 #include "datapump/tuning.hpp"
 #include <algorithm>
 #include <array>
@@ -425,6 +426,60 @@ void check_fm_expected_geometry() {
     }
 }
 
+void check_tuned_radio_declarations() {
+    const auto crystal=tuning::parse_oscillator_preset("crystal");
+    const auto radians=std::numbers::pi/180.;
+    struct RadioDeclaration {
+        Channel channel;
+        std::string_view oscillator;
+        double rf_hz;
+        double allowance_hz;
+    };
+    constexpr std::array defaults{
+        RadioDeclaration{Channel::ssb,"cb-ssb",54e6,6480.},
+        RadioDeclaration{Channel::fm,"ic-7100",450e6,1350.}};
+    for(const auto& [channel,oscillator,rf_hz,allowance_hz]:defaults) {
+        const auto radio=tuning::parse_oscillator_preset(oscillator);
+        const auto spread=channel==Channel::ssb?tuning::fast_hf_common_spread:tuning::parse_fast_spread_preset("hf-best");
+        SimulationSettings declaration;
+        declaration.baseband_ppm=crystal.clock_error_ppm;
+        declaration.baseband_phase_rad_sqrt_s=crystal.phase_noise_degrees_per_sqrt_second*radians;
+        declaration.shift_ppm=radio.clock_error_ppm;
+        declaration.shift_phase_rad_sqrt_s=radio.phase_noise_degrees_per_sqrt_second*radians;
+        declaration.shift_hz=rf_hz;
+        declaration.margin=3.;
+        declaration.delay_ms=spread.delay_ms;
+        declaration.doppler_hz=spread.doppler_hz;
+        declaration.noise_dbm_hz.reset();
+        declaration.seed=417;
+
+        const auto tuned=tuned_radio_audio(declaration);
+        const auto& audio=tuned.effects;
+        require(std::abs(tuned.rf_tuning_allowance_hz-allowance_hz)<1.e-8&&audio.shift_hz==0.&&
+            audio.shift_ppm==0.&&audio.shift_phase_rad_sqrt_s==0.&&audio.margin==1.&&
+            audio.baseband_ppm==declaration.baseband_ppm&&
+            audio.baseband_phase_rad_sqrt_s==declaration.baseband_phase_rad_sqrt_s&&
+            audio.delay_ms==spread.delay_ms&&audio.doppler_hz==spread.doppler_hz&&audio.seed==declaration.seed,
+            "The radio tuning allowance changed nominal audio clock, spread, or simulation settings");
+
+        const auto assumptions=channel_assumptions(audio);
+        const auto tested=resolve_snr_preset(channel,default_expected_snr(channel),assumptions);
+        const auto baseline=resolve_generous_snr_preset(tested,default_expected_snr(channel),0,assumptions,
+            OfdmPolicy::automatic,true);
+        require(tested.profile.acoustic_ofdm&&baseline.profile.acoustic_ofdm,
+            "Centered radio audio could not use its Tested and Baseline Generous waveforms");
+        for(const auto& setting:{tested,baseline}) {
+            const auto bounds=receiver_assumption_bounds(setting.profile,assumptions);
+            require(bounds.requested.frequency_hz<1.,"RF tuning range leaked into audio admission");
+            SimulationChannel simulation(setting.profile,audio,[](auto){return 0;},ChannelPurpose::live_playback);
+            require(simulation.report().shift_error_hz==0.&&simulation.report().spread_delay_ms==spread.delay_ms&&
+                simulation.report().spread_doppler_hz==spread.doppler_hz,
+                "RF tuning range leaked into sampled audio or removed the declared diffuse spread");
+            rejects([&]{validate(setting.profile,declaration,ChannelPurpose::live_playback);});
+        }
+    }
+}
+
 void check_generous_fsk_presets() {
     const ChannelAssumptions clean;
     auto common=clean;
@@ -721,6 +776,7 @@ int main() {try {
     check_generous_presets();
     check_ssb_expected_geometry();
     check_fm_expected_geometry();
+    check_tuned_radio_declarations();
     check_generous_fsk_presets();
     check_acoustic_generous_coverage();
     for(const auto channel:{Channel::wire,Channel::acoustic,Channel::ssb}) {

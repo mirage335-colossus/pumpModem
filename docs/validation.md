@@ -68,6 +68,38 @@ physical erasure on tape remain unqualified. [Opening regression](../tests/test_
 [audio replay](../tests/test_fast_session.cpp), [Console lifecycle](../tests/test_gui_fast_live.cpp),
 [native adapter](../tests/test_fltk_adapter.cpp).
 
+The Mark tape waveform check compares the ordinary opening following the
+public mark with ordinary output generated using the same epoch and nonce.
+It also checks that different tape times produce different keyed openings.
+The native marked PCM fixture recovers the exact authenticated source and
+UTC on single-carrier QAM, OFDM, and active 4-FSK. The 4-FSK fixture preserves
+one 48 kHz wire profile at actual 44.1 and 96 kHz capture rates. A mismatched
+manual time produces no source. The mock Session receives two marked
+recordings on one stream after an orphan mark, decodes a WAV with its local
+epoch chunk removed, and receives an older unmarked recording with a pasted
+UTC. [Waveform checks](../tests/test_fast_waveform_labels.cpp)
+[Native mark handoff](../tests/test_fast_tape_pcm.cpp)
+
+The narrow 8,192-sample OFDM tape check initially lost too much of one
+timestamp tile pair under SSB HF Common spread at the named 20 dB SNR.
+Two independent observations repaired that loss while retaining the existing
+carrier geometry and payload schedule. The final `0d1212f437050a00` probe
+recovered the exact UTC and authenticated `fox` with a physical terminal in
+all four HF Common runs, including two fresh noise realizations for seed
+8459 and holdout seeds 8460 and 8461. FM Tested HF Best passed the same
+marked receive path. The SSB marker adds 1.365 seconds of audio.
+
+The integrated 125 Hz FSK check recovered exact authenticated DATA on all
+four bank layouts with automatic and manually pinned UTC. A wrong pinned
+time produced no source. With the terminal deliberately removed, the same
+wide-bank DATA completed in 47 seconds of observed tail when genuine
+pre-mark ambient was available. Without that ambient reference, the receiver
+stayed pending at 47 seconds and completed through the 90-second unconfirmed
+lock bound. The 24.576-second active binary mark processed 96 kHz noise-only
+input in 0.524 seconds per input second after fill on the Ryzen 5 PRO 5650U,
+with no false timestamps or locks. The scanner retained 19.1 MB and its
+tone projection used about 2.37 MB of temporary storage per scan.
+
 The updated binary Fast acoustic-short HF Worst fixture (seed 417, 48 kHz,
 7 ms delay spread, 30 Hz diffuse Doppler, 30.45098 dB in 2.5 kHz) reproduced
 one unconverged LDPC frame in the first private source area. The opening
@@ -206,6 +238,55 @@ flat-path compact 4-QAM. The 0 and −10 dB spectra used the calculated
 noise equivalent of frequency loss. Flat +20 and +10 dB also recovered
 at both independently selected clock extremes (+99 and −98 ppm). The
 admission and data tests apply to matched settings at both ends.
+
+## Fast Expected test noise and tuned radio defaults
+
+The native probe used the suite's cryptographic noise at the displayed
+Expected SNR, the crystal audio model, and the existing recovered-audio
+spread bounds. Seed 8459 selected the ordinary channel effects. The injected
+noise was fresh for each run. The 394 cases crossed every spread choice with
+every named Expected choice for each channel. Each run used private `fox` text
+and required exact authenticated bytes and observed physical completion.
+Two EME Focused acoustic runs needed 670.08 seconds of modeled audio. Their
+initial 600-second probe limit expired during DATA. Both completed at the
+longer limit. Probe binaries were `aa1a6f699b2246af8` and `c41244f056e435cd`
+(initial SHA-256 digits).
+
+| Channel | Spread choices | Passed | Disabled by waveform admission |
+| --- | ---: | ---: | ---: |
+| IC-7100 SSB | 13 | 108 | 48 |
+| IC-7100 FM | 2 | 15 | 5 |
+| Audio cable | 1 | 9 | 1 |
+| Speakers / microphone | 13 | 58 | 46 |
+| Speakers / microphone short | 13 | 58 | 46 |
+
+All 248 admitted rows passed in the tested geometries. The injected noise uses
+nominal PCM power and the configured reference bandwidth. Actual ambient noise,
+radio tuning, and hardware filter response are separate effects. The mock
+Live loopback GUI suite also verified its own named-SNR checkbox, receipt and
+source data. [Channel assumptions and noise model](channel-models.md)
+
+Physical speaker-to-microphone checks used the default PipeWire analog input
+and output, Left mono, 100% application volume, and the named-SNR test noise.
+Short Tested passed None and Acoustic Worst in 5.30 s and 47.93 s of captured
+audio. Bulk Tested passed None in 167.90 s. Bulk Tested Acoustic Worst verified
+its terminal after 111.77 s, but lost one LDPC frame and failed its capacity
+Reed–Solomon cycle. Both a noise-off control and a repeat with fresh named
+noise completed after 111.78 s with no failed LDPC frames. The marked Short
+Tested None run recovered the transmitted UTC and exact authenticated text
+in 5.58 s. These are single-room observations with the selected synthetic
+spread added before playback. The initial probe binary SHA-256 was
+`8c372867645bf41d642094b72c61999f248d51deab424ded37e2e34efc025f40`.
+
+A separate SSB HF Best probe shifted the analytic audio by known residuals
+through the canonical receiver. It used 20 dB over 2.4 kHz, the crystal
+clock declaration, and authenticated `fox` text. The narrow 8,192-sample
+4-QAM OFDM geometry recovered at 0 and both signs of 0.5 Hz for seed 12467.
+At both signs of 5 Hz it acquired no intervals. The 31.25 Hz-spaced 4-FSK
+geometry recovered at both signs of 5 Hz for seeds 12467 and 417. One +5 Hz
+trial missed the terminal and completed after 45.04 seconds of separate
+modeled noise. The FSK carrier correction reached the declared ±0.15 Hz
+bound. These offsets were diagnostic stress points outside the declaration.
 
 ## Fast IC-7100 FM audio and repeater checks
 
