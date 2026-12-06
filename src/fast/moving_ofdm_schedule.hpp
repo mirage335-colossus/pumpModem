@@ -37,14 +37,17 @@ public:
         return profile.acoustic_ofdm && profile.ofdm_fft_size == samples_per_tile;
     }
 
-    MovingOfdmSchedule(std::size_t minimum_preamble_seconds, std::size_t cycle_bits)
+    MovingOfdmSchedule(const Profile& profile, std::size_t cycle_bits)
         : cycle_bits_(cycle_bits) {
-        const auto minimum = minimum_preamble_seconds * audio_rate;
+        const auto minimum = minimum_preamble_seconds(profile) * audio_rate;
         const auto tile_count = (minimum + samples_per_tile - 1) / samples_per_tile;
         const auto minimum_bootstrap = bootstrap_tiles + bootstrap_settling_tiles +
             (bootstrap_banks - 1) * bootstrap_cadence;
         const auto all_tiles = tile_count < minimum_bootstrap ? minimum_bootstrap : tile_count;
-        preamble_tiles_ = ((all_tiles + cadence - 1) / cadence) * cadence;
+        const auto baseline_groups = (all_tiles + cadence - 1) / cadence;
+        // Preserve the tile phase at DATA and keep the existing bootstrap
+        // banks contiguous after the added independently addressed settling.
+        preamble_tiles_ = with_preamble_reserve(profile, baseline_groups) * cadence;
     }
 
     std::size_t last_bin() const noexcept { return last_occupied_bin; }

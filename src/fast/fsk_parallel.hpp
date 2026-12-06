@@ -150,12 +150,14 @@ struct Schedule {
     explicit Schedule(const Profile& p) noexcept : single(matches_single(p)), ssb(matches_ssb(p)),
         observations(p.fsk_observations),
         nonce_diversity(p.channel==Channel::acoustic && p.short_acoustic_waveform && matches(p) && observations==1),
-        single_bin(single_center_bin(p.channel)),ssb_groups(ssb?p.fsk_groups:0) {}
+        single_bin(single_center_bin(p.channel)),ssb_groups(ssb?p.fsk_groups:0),
+        preamble_extension(with_preamble_reserve(p,training_cells+nonce_size())-training_cells-nonce_size()) {}
     const bool single, ssb;
     const unsigned observations;
     const bool nonce_diversity;
     const int single_bin;
     const unsigned ssb_groups;
+    const unsigned preamble_extension;
     bool narrow() const noexcept {return single||ssb;}
     bool diverse() const noexcept {return observations==diversity_observations;}
     unsigned groups() const noexcept {return single?1U:ssb?ssb_groups:group_count;}
@@ -183,7 +185,8 @@ struct Schedule {
         const auto index=2*lane-lane/nonce_lanes_per_block+byte;
         return index*nonce_bits_per_byte+offset%nonce_bits_per_byte;
     }
-    unsigned first_data() const noexcept {return training_cells+nonce_size();}
+    unsigned training_size() const noexcept {return training_cells+preamble_extension;}
+    unsigned first_data() const noexcept {return training_size()+nonce_size();}
     unsigned marker_size() const noexcept {
         return single?single_marker_cells:ssb?ssb_marker_cells*ssb_group_count/ssb_groups:
             diverse()?diverse_timing_cells:timing_cells;
@@ -207,7 +210,7 @@ struct Schedule {
     unsigned cadence_size() const noexcept {return marker_size()+data_size();}
     unsigned interval_cadences() const noexcept {return single?single_cadences_per_interval:cadences_per_interval;}
     unsigned interval_size() const noexcept {return interval_cadences()*cadence_size();}
-    unsigned late_timing() const noexcept {return narrow()?single_late_timing_cell:late_timing_cell;}
+    unsigned late_timing() const noexcept {return (narrow()?single_late_timing_cell:late_timing_cell)+preamble_extension;}
     int center_step() const noexcept {
         return ssb_groups==ssb_dense_group_count?ssb_dense_center_bin_step:center_bin_step;
     }

@@ -568,6 +568,9 @@ void fast_channel_defaults() {
         check(controller.field(F::fast_sim_spread).selected==spread_id&&expected.selected==expected_id&&
               row!=expected.options.end()&&row->enabled&&row->label==expected_label,
             "A Fast channel did not select its admitted default spread and Expected choice");
+        check(controller.field(F::fast_detail).text.find(name=="acoustic-short"?
+                  "20% Generous reserve, rounded up":"40% Generous reserve, rounded up")!=std::string::npos,
+            "Fast Modem details omitted the scheduled preamble reserve");
         check(controller.field(F::fast_sim_baseband_oscillator).selected=="crystal"&&
               controller.field(F::fast_sim_shift_oscillator).selected==(radio?"ic-7100":"crystal")&&
               controller.field(F::fast_sim_margin).text=="1"&&

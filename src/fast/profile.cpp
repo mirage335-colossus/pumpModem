@@ -49,6 +49,11 @@ void append_framing_identity(Bytes& out,const Profile& p) {
         out.push_back(static_cast<std::uint8_t>(p.burst_data_cycles));
         out.push_back(static_cast<std::uint8_t>(p.burst_parity_cycles));
     }
+    if(p.modulation==ModulationFamily::qam&&p.generous_preamble) {
+        constexpr std::string_view schedule="/generous-preamble/v1";
+        out.insert(out.end(),schedule.begin(),schedule.end());
+        out.push_back(static_cast<std::uint8_t>(preamble_reserve_fifths(p)));
+    }
 }
 }
 
@@ -412,7 +417,7 @@ Bytes profile_id(const Profile& p) {
             append(fsk::parallel::observation_samples);
             append(fsk::parallel::cell_samples);
             append(fsk::parallel::identity_leading_samples);
-            append(fsk::parallel::training_cells);
+            append(schedule.training_size());
             append(schedule.nonce_size());
             append(schedule.interval_cadences());
             append(schedule.marker_size());
@@ -426,7 +431,7 @@ Bytes profile_id(const Profile& p) {
                 for(unsigned label=0;label<p.fsk_tones;++label)
                     append(schedule.tone(group,label));
         } else {
-            append(fsk::active_settling_symbols);append(fsk::active_training_groups);
+            append(fsk::active_settling_symbols);append(fsk::active_practice_groups(p));
             append(fsk::active_opening_symbols);
             append(fsk::active_group_symbols-fsk::data_per_group);
             append(fsk::data_per_group);

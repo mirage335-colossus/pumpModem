@@ -2096,7 +2096,7 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
     return *best;
 }
 
-SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_snr_db,
+static SnrPreset resolve_generous_unextended(const SnrPreset& tested,double declared_snr_db,
                                     unsigned additional_loss_percent,const ChannelAssumptions& assumptions,
                                     OfdmPolicy policy,bool baseline) {
     // Explicit stationary delay has its own numerical reference.
@@ -2142,6 +2142,16 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
     validate_receiver_assumptions(shared.profile,assumptions);
     validate_fast_expected_snr(shared.profile,shared.expected_snr_db,assumptions);
     return shared;
+}
+
+SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_snr_db,
+                                    unsigned additional_loss_percent,const ChannelAssumptions& assumptions,
+                                    OfdmPolicy policy,bool baseline) {
+    if(tested.profile.generous_preamble)throw Error("Fast Generous must start from the Tested preset");
+    auto preset=resolve_generous_unextended(tested,declared_snr_db,additional_loss_percent,assumptions,policy,baseline);
+    // Apply this after choosing the waveform and any Short-to-Bulk reuse.
+    preset.profile.generous_preamble=true;
+    return preset;
 }
 
 Profile normalize_ssb_frame_size(Profile p) noexcept {

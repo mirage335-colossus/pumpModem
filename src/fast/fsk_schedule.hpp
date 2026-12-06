@@ -29,6 +29,7 @@ inline constexpr std::size_t active_terminal_tone_symbols=192;
 inline constexpr std::size_t active_startup_confirmation_slots=48;
 static_assert(active_startup_confirmation_slots<=active_startup_maximum_following_symbols);
 inline constexpr std::size_t active_opening_symbols=48;
+unsigned active_practice_groups(const Profile&) noexcept;
 std::array<unsigned,active_opening_symbols> active_opening_word(const detail::WaveformContext&,unsigned tones);
 std::array<unsigned,active::pilot_word_size> active_pilot_word(const detail::WaveformContext&,std::uint64_t group,unsigned tones);
 std::array<unsigned,active_terminal_tone_symbols> active_terminal_word(const detail::WaveformContext&,std::uint64_t closing_group,unsigned tones);
@@ -97,7 +98,7 @@ public:
     bool active_training() const noexcept {return true;}
 
 private:
-    unsigned tones_;
+    unsigned tones_,practice_groups_;
     double carrier_hz_,spacing_hz_;
 };
 

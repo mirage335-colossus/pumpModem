@@ -1559,7 +1559,12 @@ struct Controller::Impl {
             else if(p.fsk_observations>1)f(F::fast_detail).text+=" · "+std::to_string(p.fsk_observations)+
                 " observations per coded label";
         } else f(F::fast_detail).text+=" · waveform unavailable";
-        if(waveform_ready||p.extended_training)
+        if(waveform_ready&&p.generous_preamble) {
+            const auto baud=p.acoustic_ofdm?static_cast<double>(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate;
+            const auto extra=20*(fast::preamble_reserve_fifths(p)-5);
+            f(F::fast_detail).text+="\nPre-data training: "+number(fast::preamble_symbols(p)/baud,3)+
+                " s · "+std::to_string(extra)+"% Generous reserve, rounded up";
+        } else if(waveform_ready||p.extended_training)
             f(F::fast_detail).text+="\nPre-data training: at least "+
                 std::to_string(fast::minimum_preamble_seconds(p))+" s";
         if(!waveform_ready&&mode!="loopback")f(F::fast_detail).text+="\nReceiver assumptions need correction before starting.";

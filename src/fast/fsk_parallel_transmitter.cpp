@@ -102,7 +102,7 @@ struct Transmitter::Impl {
         using Domain=detail::WaveformDomain;
         auto domain=Domain::timing;
         if(terminal_start)domain=Domain::terminal;
-        else if(cell<training_cells)domain=Domain::opening;
+        else if(cell<schedule.training_size())domain=Domain::opening;
         else if(cell<schedule.first_data())domain=Domain::nonce;
         else if(data_position%schedule.cadence_size()>=schedule.marker_size())domain=Domain::data;
         const auto& waveform=cell<schedule.first_data()?opening:protected_waveform;
@@ -112,7 +112,7 @@ struct Transmitter::Impl {
             if(domain==Domain::nonce) {
                 // Each observation is masked at its own absolute cell and
                 // group, including the rotated Reed–Solomon observations.
-                const auto index=schedule.nonce_bit(cell-training_cells,group);
+                const auto index=schedule.nonce_bit(cell-schedule.training_size(),group);
                 if(index<nonce_bits.size())label^=nonce_bits[index];
             } else if(domain==Domain::data) {
                 const auto slot=data_position/schedule.cadence_size()*schedule.data_size()+

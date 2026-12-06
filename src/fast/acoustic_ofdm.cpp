@@ -28,6 +28,7 @@ namespace transform=datapump::modem::detail::search_fft;
 constexpr double pi=std::numbers::pi;
 constexpr std::size_t signature_tones=short_marker_tones;
 constexpr std::size_t long_delay_nonce_tiles=6;
+constexpr std::size_t reserve_opening_lead_tiles=4;
 constexpr unsigned signature_errors=16;
 // The continuity gate can also accept one long-delay opening tile after
 // the adjacent correlation checks. Channel fits exclude verification tones.
@@ -92,7 +93,7 @@ struct Geometry {
         data_observations(long_delay_observation_count(p)) {
         cycle_bits=cycle_intervals*physical_interval_bits;
         if(MovingOfdmSchedule::matches(p)) {
-            moving.emplace(minimum_preamble_seconds(p),cycle_bits);
+            moving.emplace(p,cycle_bits);
             for(auto k=first;k<=last;++k) {
                 active.push_back(k);
                 if(moving->payload_bin(k))data.push_back(k);
@@ -183,15 +184,17 @@ struct Geometry {
         return !moving&&stationary_nonce_diversity&&nonce_bits==detail::extended_waveform_nonce_bits&&!long_delay_group_width?
             std::max<std::size_t>(1,std::min<std::size_t>(8,data.size()/(2*nonce_labels()))):1;
     }
-    std::size_t nonce_bin(std::size_t label,std::size_t tile,std::size_t tiles) const {
-        const auto rotation=tile*data.size()/tiles;
+    std::size_t nonce_bin(std::size_t label,std::size_t tile,std::size_t nominal_tiles) const {
+        // Extra observations use the midpoints between the original rotations.
+        // Hold each of the original observations at its own frequency offset.
+        const auto step=tile<nominal_tiles?2*tile:2*(tile-nominal_tiles)+1;
+        const auto rotation=step*data.size()/(2*nominal_tiles);
         return data[(label*data.size()/(nonce_labels_per_tile()*nonce_observations())+rotation)%data.size()];
     }
 };
-std::size_t nonce_tiles(const Profile& p) {
+std::size_t nominal_nonce_tiles(const Profile& p) {
     return short_radio_long_delay(p)?2*long_delay_nonce_tiles:(p.ofdm_long_delay?long_delay_nonce_tiles:1);
 }
-std::size_t first_nonce_tile(const Profile& p) {return acoustic_ofdm::preamble_symbols(p)-nonce_tiles(p);}
 void observe(const SymbolObserver& callback,C value) {if(callback)try{callback(static_cast<std::complex<float>>(value));}catch(...) {}}
 std::uint64_t checked_product(std::uint64_t a,std::uint64_t b) {
     if(b&&a>std::numeric_limits<std::uint64_t>::max()/b)throw Error("Acoustic OFDM duration overflow");
@@ -204,10 +207,21 @@ std::size_t additional_training_blocks(const Profile& p) {
     if(uses_fast_acoustic_opening(p)) {
         // Independently verified nonce tiles also exercise the timing servo
         // and settle the hardware before the first data tile.
-        required_blocks-=nonce_tiles(p);
+        required_blocks-=nominal_nonce_tiles(p);
     }
     return required_blocks>p.ofdm_training_blocks?
         static_cast<std::size_t>(required_blocks-p.ofdm_training_blocks):0;
+}
+std::size_t baseline_preamble_tiles(const Profile& p) {
+    return p.ofdm_training_blocks+additional_training_blocks(p)+nominal_nonce_tiles(p);
+}
+std::size_t first_nonce_tile(const Profile& p) {
+    // The compact long-delay opening already counts nonce observations
+    // toward the servo preamble. Keep its access to the original time
+    // interval and use the reserve for more independently masked evidence.
+    const auto preamble=uses_fast_acoustic_opening(p)?baseline_preamble_tiles(p):
+        acoustic_ofdm::preamble_symbols(p);
+    return preamble-nominal_nonce_tiles(p);
 }
 }
 
@@ -259,8 +273,8 @@ std::uint64_t transmission_samples(const Profile& p,std::size_t intervals) {
 std::size_t interval_symbols(const Profile& p,std::size_t){Geometry g(p);return (g.blocks+g.cycle_intervals-1)/g.cycle_intervals;}
 std::size_t preamble_symbols(const Profile& p){
     if(MovingOfdmSchedule::matches(p))
-        return MovingOfdmSchedule(minimum_preamble_seconds(p),0).preamble_tiles();
-    return p.ofdm_training_blocks+additional_training_blocks(p)+nonce_tiles(p);
+        return MovingOfdmSchedule(p,0).preamble_tiles();
+    return static_cast<std::size_t>(with_preamble_reserve(p,baseline_preamble_tiles(p)));
 }
 std::size_t pulse_tail_symbols(const Profile&){return 0;}
 double occupied_lower(const Profile& p){return std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate)*p.sample_rate/p.ofdm_fft_size;}
@@ -391,7 +405,7 @@ struct Transmitter::Impl {
             for(const auto k:g.data)spectrum[k]=symbol(p,context,WaveformDomain::fill,block,k);
             const auto tile=block-first_nonce_tile(p);
             for(std::size_t i=0;i<g.nonce_labels_per_tile()*g.nonce_observations();++i) {
-                const auto bin=g.nonce_bin(i,tile,nonce_tiles(p));
+                const auto bin=g.nonce_bin(i,tile,nominal_nonce_tiles(p));
                 auto offset=g.nonce_label(i,tile)*g.bps;
                 unsigned label=0;
                 for(std::size_t j=0;j<g.bps;++j,++offset)
@@ -527,8 +541,10 @@ struct Receiver::Impl {
     std::size_t opening_preview_after=0;
     std::vector<double> variance,impulse,decision_input;
     std::vector<C> decision_waveform;
-    std::array<std::vector<OpeningReference>,3> opening_references;
+    std::array<std::vector<OpeningReference>,4> opening_references;
     std::size_t opening_pair_offset=0;
+    bool reserve_opening_pending=false;
+    std::uint64_t reserve_opening_last_search=0;
     std::size_t opening_confirmation_tiles() const {return short_radio_long_delay(p)?2:1;}
     std::size_t opening_window() const {return (2+opening_confirmation_tiles())*g.n+32;}
     std::size_t overlap_lookahead() const {return g.radius+(p.ofdm_long_delay?g.memory/2:0);}
@@ -598,7 +614,8 @@ struct Receiver::Impl {
         return ref;
     }
     void prepare_opening_references(std::vector<OpeningReference>& bank,std::uint64_t ordinal,double seconds_ago) {
-        auto possibilities=detail::receive_waveforms(p,settings,seconds_ago);
+        auto possibilities=reserve_opening_pending?std::vector<WaveformContext>{*context}:
+            detail::receive_waveforms(p,settings,seconds_ago);
         std::vector<OpeningReference> next;
         next.reserve(possibilities.size());
         for(auto& possibility:possibilities) {
@@ -711,19 +728,39 @@ struct Receiver::Impl {
         // room path can have a weak strongest tap. Let a full band lower
         // the one-lag floor while preserving exponent 24, then require an
         // independently addressed adjacent match and the usual held proof.
-        const auto peak_floor=p.ofdm_long_delay&&p.constellation==4&&!radio_audio_channel(p.channel)?
+        const auto ordinary_floor=p.ofdm_long_delay&&p.constellation==4&&!radio_audio_channel(p.channel)?
             std::min(ordinary_peak_floor,24./g.active.size()):ordinary_peak_floor;
-        const auto try_pair=[&](std::vector<OpeningReference>& bank,std::size_t pair_offset) {
-            const auto ordinal=first_ordinal+pair_offset;
+        const bool reserve_pair=p.generous_preamble&&p.ofdm_long_delay&&!radio_audio_channel(p.channel)&&
+            first_ordinal>=reserve_opening_lead_tiles;
+        // Charge the fourth address to the same union bound. Its fixed
+        // half-tile cadence adds no more trials than each original address.
+        const auto peak_floor=ordinary_floor+(reserve_pair?std::log(4./3.)/g.active.size():0.);
+        const bool reserve_pending=reserve_opening_pending;
+        const auto late_pair=p.ofdm_training_blocks>=16?8U:6U;
+        bool nominated=false;
+        const auto try_pair=[&](std::vector<OpeningReference>& bank,std::size_t ordinal,bool reserve=false) {
+            const auto pair_offset=static_cast<double>(ordinal)-first_ordinal;
+            const auto predicted=candidate+.5*g.memory+pair_offset*g.n;
+            // A different arrival of the same burst can move the peak by
+            // the admitted delay support, plus drift through these tiles.
+            const auto tolerance=g.memory+(reserve_opening_lead_tiles+pair_offset)*g.n*.0003;
+            std::size_t first_offset=0,last_offset=g.n;
+            if(reserve_pending) {
+                first_offset=static_cast<std::size_t>(std::clamp(std::ceil(predicted-tolerance-start),0.,double(g.n)));
+                last_offset=static_cast<std::size_t>(std::clamp(std::floor(predicted+tolerance-start)+1.,0.,double(g.n)));
+                if(first_offset>=last_offset)return;
+            }
             const auto historical=(received-start-g.n/2+ordinal*g.n)/static_cast<double>(p.sample_rate);
             prepare_opening_references(bank,ordinal,historical);
+            // The two pairs see different points in a fade. Test each
+            // ordinary pair on its own evidence before using the reserve.
             double best=peak_floor;
             for(const auto& reference:bank) {
                 for(std::size_t i=0;i<work.size();++i)correlation[i]=work[i]*std::conj(reference.spectrum[i]);
                 transform::fft(correlation,true,fft_plan);
                 auto highest=best;
                 std::size_t offset=0;
-                for(std::size_t i=0;i<g.n;++i) {
+                for(std::size_t i=first_offset;i<last_offset;++i) {
                     const auto power=energy[i+g.n]-energy[i];
                     if(power<=g.n*1e-12)continue;
                     const auto score=std::norm(correlation[i])/(reference.energy*power+1e-30);
@@ -741,28 +778,41 @@ struct Receiver::Impl {
                     }
                     // Keep candidate in the original training coordinates.
                     candidate=static_cast<double>(start+offset)+correction-.5*g.memory-pair_offset*g.n;
-                    opening_pair_offset=pair_offset;
+                    opening_pair_offset=ordinal>=first_ordinal?ordinal-first_ordinal:0;
                     context=reference.context;
                     pending=true;
+                    nominated=true;
+                    reserve_opening_pending=reserve;
                 }
             }
         };
-        try_pair(opening_references[0],0);
+        try_pair(opening_references[0],first_ordinal);
         // Long-delay and stationary bulk training have independent later
         // opening tiles. The stationary fallback uses every other half-tile
         // window, still covering each sample offset once. Both scans reuse
         // the current input FFT.
         const auto scan_once_per_tile=(start/(g.n/2))%2==0;
         const auto scan_stationary_fallback=(stationary_bulk_equalizer()||stationary_wire_alignment())&&scan_once_per_tile;
-        if(!pending&&p.ofdm_training_blocks>=6&&(p.ofdm_long_delay||scan_stationary_fallback))
-            try_pair(opening_references[1],2);
+        if((!pending||reserve_pending)&&!nominated&&p.ofdm_training_blocks>=6&&(p.ofdm_long_delay||scan_stationary_fallback))
+            try_pair(opening_references[1],first_ordinal+2);
         // A late independent pair covers a fade over both earlier pairs.
         // Keep three subsequent tiles available for verification.
-        if(!pending&&p.ofdm_long_delay&&p.ofdm_training_blocks>=12&&scan_once_per_tile) {
-            const auto late_pair=p.ofdm_training_blocks>=16?8U:6U;
-            try_pair(opening_references[2],late_pair);
-        }
-        if(pending) {
+        if((!pending||reserve_pending)&&!nominated&&p.ofdm_long_delay&&p.ofdm_training_blocks>=12&&scan_once_per_tile)
+            try_pair(opening_references[2],first_ordinal+late_pair);
+        // Use two independently addressed reserve tiles for a candidate
+        // before the usual training. Keep the clock fit, held checks and
+        // nonce in their usual apertures from the nominated later boundary.
+        if(!pending&&reserve_pair&&scan_once_per_tile)
+            try_pair(opening_references[3],first_ordinal-reserve_opening_lead_tiles,true);
+        if(nominated) {
+            if(reserve_opening_pending) {
+                // Keep this early peak as a fallback while the original
+                // pairs arrive in order. Never revisit earlier PCM windows.
+                const auto last_pair=p.ofdm_training_blocks>=12?late_pair:p.ofdm_training_blocks>=6?2U:0U;
+                const auto drift=(reserve_opening_lead_tiles+last_pair)*g.n*.0003;
+                reserve_opening_last_search=static_cast<std::uint64_t>(std::ceil(std::max(0.,
+                    candidate+last_pair*g.n+1.5*g.memory+drift+opening_window())));
+            }
             state.opening={OpeningStage::timing_candidate,{},{}};
             next_opening_preview=0;
             opening_preview_after=opening_pair_offset;
@@ -1658,6 +1708,7 @@ struct Receiver::Impl {
     }
     void reject_opening() {
         locked=false;pending=false;
+        reserve_opening_pending=false;
         state.opening={};
         context.reset();
         moving_reference.clear();
@@ -1960,7 +2011,7 @@ struct Receiver::Impl {
             const auto tile=block-first_nonce_tile(p);
             for(std::size_t i=0;i<g.nonce_labels_per_tile()*g.nonce_observations();++i) {
                 auto offset=g.nonce_label(i,tile)*g.bps;
-                const auto k=g.nonce_bin(i,tile,nonce_tiles(p));
+                const auto k=g.nonce_bin(i,tile,nominal_nonce_tiles(p));
                 const auto h=block_response(fit,k);
                 const auto power=std::norm(h);
                 const auto noise=g.interleaved()?bin_noise(k,g.verify,residuals,fit):
@@ -2005,7 +2056,7 @@ struct Receiver::Impl {
                 if(nonce)next_window+=aligned->delay*period;
             }
         } else {
-            if(!present&&nonce_tiles(p)==1)return reject_opening();
+            if(!present&&nominal_nonce_tiles(p)==1)return reject_opening();
             if(soft_evidence)demap(observed,fit);
             if(present) {
                 nonce_timing_evidence=nonce_timing_threshold;
@@ -2559,6 +2610,15 @@ struct Receiver::Impl {
                 if(received<next_window+(g.n+overlap_lookahead()+extra)*period+18||received<alias_support)break;
                 process_block();
             } else if(pending) {
+                if(reserve_opening_pending&&next_search<=reserve_opening_last_search) {
+                    if(received<next_search) {
+                        preview_opening_candidate();
+                        break;
+                    }
+                    search();
+                    continue;
+                }
+                reserve_opening_pending=false;
                 const auto center_allowance=p.ofdm_long_delay?g.n/8:0;
                 if(received<candidate+(p.ofdm_training_blocks*g.n+overlap_lookahead()+center_allowance)*1.001+20) {
                     preview_opening_candidate();
@@ -2573,7 +2633,8 @@ struct Receiver::Impl {
         const auto extra=repaired_data_lookahead();
         const auto history=std::max(grid_lock?std::max(g.radius+extra,g.n):g.radius+extra,
             tracks_narrow_origin()?2*g.radius:0);
-        const auto keep=locked?std::max(0.,next_window-history*1.001-32):pending?std::max(0.,candidate-g.radius-32):
+        const auto provisional_delay=reserve_opening_pending?g.memory+std::ceil((reserve_opening_lead_tiles+8)*g.n*.0003):0.;
+        const auto keep=locked?std::max(0.,next_window-history*1.001-32):pending?std::max(0.,candidate-g.radius-32-provisional_delay):
             std::max(0.,static_cast<double>(next_search-opening_window())-g.memory);
         discard_audio(static_cast<std::uint64_t>(std::min<double>(received,keep)));
     }

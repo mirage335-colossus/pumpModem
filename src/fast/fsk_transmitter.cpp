@@ -124,7 +124,7 @@ struct Transmitter::Impl {
             tone=active_training_tone(waveform,symbol-practice_first,schedule.tones());
         } else {
             const auto group=(symbol-practice_first)/active_group_symbols;
-            const auto& context=group==active_training_groups+schedule.nonce_groups()?waveform:data_waveform;
+            const auto& context=symbol<schedule.startup_symbols()+active::pilot_word_size?waveform:data_waveform;
             tone=label_to_tone(context.label(detail::WaveformDomain::timing,group,position.index,width));
         }
         const auto frequency=schedule.tone_frequency(tone);

@@ -23,6 +23,17 @@ std::size_t checked_product(std::size_t a,std::size_t b) {
 
 }
 
+unsigned active_practice_groups(const Profile& p) noexcept {
+    const auto bits_per_group=active::tone_bits(p.fsk_tones)*data_per_group;
+    const auto nonce_groups=detail::waveform_nonce_bits/bits_per_group;
+    const auto base=active_settling_symbols+active_opening_symbols+
+        (active_training_groups+nonce_groups)*active_group_symbols;
+    const auto extra=with_preamble_reserve(p,base)-base;
+    // Every added group provides a fresh addressed pilot to the timing
+    // servo. Keep the initial fit and the protected nonce intact.
+    return active_training_groups+(extra+active_group_symbols-1)/active_group_symbols;
+}
+
 std::array<unsigned,active_opening_symbols> active_opening_word(const detail::WaveformContext& waveform,
         unsigned tones) {
     std::array<unsigned,active_opening_symbols> word{};
@@ -87,7 +98,7 @@ Schedule::Schedule(const Profile& p):
     bits_per_symbol(checked_bits(p)),
     data_symbols((physical_interval_bits+bits_per_symbol-1)/bits_per_symbol),
     groups_per_interval((data_symbols+data_per_group-1)/data_per_group),
-    tones_(p.fsk_tones),carrier_hz_(p.carrier_hz),spacing_hz_(p.fsk_spacing_hz) {}
+    tones_(p.fsk_tones),practice_groups_(active_practice_groups(p)),carrier_hz_(p.carrier_hz),spacing_hz_(p.fsk_spacing_hz) {}
 
 std::size_t Schedule::interval_symbols() const noexcept {
     return data_symbols+groups_per_interval*active::pilot_word_size;
@@ -107,7 +118,7 @@ std::size_t Schedule::initial_settling_symbols() const noexcept {
     return active_settling_symbols;
 }
 std::size_t Schedule::startup_symbols() const noexcept {
-    return initial_settling_symbols()+preamble_symbols()+(active_training_groups+nonce_groups())*active_group_symbols;
+    return initial_settling_symbols()+preamble_symbols()+(practice_groups_+nonce_groups())*active_group_symbols;
 }
 std::size_t Schedule::nonce_groups() const noexcept {
     static_assert(detail::waveform_nonce_bits%(2*data_per_group)==0);
@@ -144,13 +155,13 @@ Schedule::Position Schedule::settling_position(std::size_t symbol_within) const 
 Schedule::Position Schedule::training_position(std::size_t symbol_within) const {
     constexpr auto known=active::pilot_word_size;
     constexpr auto group_size=known+data_per_group;
-    if(symbol_within>=(active_training_groups+nonce_groups())*group_size)
+    if(symbol_within>=(practice_groups_+nonce_groups())*group_size)
         throw Error("Fast active FSK training symbol is out of range");
     const auto slot=symbol_within%group_size;
     if(slot<known)return {Kind::sync,slot,0,false,false};
     const auto group=symbol_within/group_size;
-    if(group>=active_training_groups)
-        return {Kind::nonce,(group-active_training_groups)*data_per_group+slot-known,0,false,false};
+    if(group>=practice_groups_)
+        return {Kind::nonce,(group-practice_groups_)*data_per_group+slot-known,0,false,false};
     return {Kind::preamble,slot-known,0,false,false};
 }
 double Schedule::tone_frequency(unsigned tone) const {

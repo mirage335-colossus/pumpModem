@@ -42,7 +42,12 @@ std::size_t coherent_training_symbols(const Profile& p) {
 }
 std::size_t emitted_training_symbols(const Profile& p) {
     const auto words=std::ceil(minimum_preamble_seconds(p)*p.symbol_rate/sync_symbols);
-    return std::max(coherent_training_symbols(p), static_cast<std::size_t>(words)*sync_symbols);
+    const auto training=std::max(coherent_training_symbols(p),static_cast<std::size_t>(words)*sync_symbols);
+    if(!p.generous_preamble)return training;
+    // Preserve the marker, nonce and bounded coherent fit. Send the reserve
+    // as fresh addressed symbols ahead of that fit so the channel can settle.
+    const auto opening=detail::SingleCarrierSchedule(p).interval_symbols(0,detail::waveform_nonce_bits);
+    return with_preamble_reserve(p,training+opening)-opening;
 }
 constexpr unsigned table_resolution = 2048;
 constexpr std::size_t endpoint_symbols=64;

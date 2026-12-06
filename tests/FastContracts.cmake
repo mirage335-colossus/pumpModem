@@ -13,6 +13,8 @@ target_include_directories(test_fast_acoustic_moving_ofdm PRIVATE src)
 target_link_libraries(test_fast_acoustic_moving_ofdm PRIVATE datapump_fast datapump)
 add_test(NAME fast_acoustic_moving_ofdm COMMAND test_fast_acoustic_moving_ofdm)
 add_test(NAME fast_acoustic_moving_ofdm_bulk COMMAND test_fast_acoustic_moving_ofdm --bulk --seed 1781)
+add_test(NAME fast_acoustic_moving_ofdm_bulk_reserve
+  COMMAND test_fast_acoustic_moving_ofdm --bulk --seed 1781 --preamble-reserve)
 add_test(NAME fast_acoustic_moving_ofdm_guards
   COMMAND test_fast_acoustic_moving_ofdm --short --paths direct --random-nonce --case guards)
 add_test(NAME fast_acoustic_moving_ofdm_continued
@@ -31,6 +33,12 @@ add_test(NAME fast_acoustic_worst_weak_holdout
   COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst-weak --centered-notch --seed 6421 --lead-ms 587 --bytes 63)
 add_test(NAME fast_acoustic_worst_generous_message
   COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst-weak --seed 20261206 --example-message)
+add_test(NAME fast_acoustic_worst_late_nonce_gap
+  COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst --paths sixteen
+    --preamble-reserve --late-nonce-gap --seed 1781 --example-message --security private)
+add_test(NAME fast_acoustic_worst_bulk_opening_eof
+  COMMAND test_fast_acoustic_moving_ofdm --bulk --acoustic-worst --paths sixteen
+    --preamble-reserve --case opening-eof --seed 1781 --bytes 1 --security private)
 add_test(NAME fast_acoustic_worst_dense_lower
   COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst-weak --paths dense --lower-notch
     --seed 927154 --example-message --security private)
@@ -41,6 +49,8 @@ add_test(NAME fast_acoustic_worst_clean_signed_terminal
   COMMAND test_fast_acoustic_moving_ofdm --case clean-signed-terminal)
 add_test(NAME fast_acoustic_ofdm_opening_display
   COMMAND test_fast_acoustic_moving_ofdm --case opening-display)
+add_test(NAME fast_acoustic_ofdm_opening_display_reserve
+  COMMAND test_fast_acoustic_moving_ofdm --case opening-display --preamble-reserve)
 add_test(NAME fast_acoustic_worst_weak_wrong_key
   COMMAND test_fast_acoustic_moving_ofdm --acoustic-worst-weak --seed 1781 --lead-ms 739 --bytes 63 --case wrong-key)
 add_test(NAME fast_acoustic_moving_ofdm_room
@@ -53,14 +63,17 @@ add_test(NAME fast_acoustic_ofdm_foreign_lock
   COMMAND test_fast_acoustic_moving_ofdm --case foreign)
 add_test(NAME fast_acoustic_ofdm_ambiguous
   COMMAND test_fast_acoustic_moving_ofdm --paths direct --case occupied-noise)
-set_tests_properties(fast_acoustic_moving_ofdm fast_acoustic_moving_ofdm_bulk
+set_tests_properties(fast_acoustic_moving_ofdm fast_acoustic_moving_ofdm_bulk fast_acoustic_moving_ofdm_bulk_reserve
   fast_acoustic_moving_ofdm_guards fast_acoustic_moving_ofdm_continued
   fast_acoustic_moving_ofdm_four_ray fast_acoustic_moving_ofdm_eight_ray fast_acoustic_moving_ofdm_sixteen_ray
   fast_acoustic_moving_ofdm_room fast_acoustic_worst_sixteen_ray fast_acoustic_worst_weak
-  fast_acoustic_worst_weak_holdout fast_acoustic_worst_generous_message fast_acoustic_worst_dense_lower
+  fast_acoustic_worst_weak_holdout fast_acoustic_worst_generous_message fast_acoustic_worst_late_nonce_gap
+  fast_acoustic_worst_bulk_opening_eof
+  fast_acoustic_worst_dense_lower
   fast_acoustic_worst_dense_center fast_acoustic_worst_clean_signed_terminal fast_acoustic_worst_weak_wrong_key
   fast_acoustic_moving_ofdm_single_terminal_bank fast_acoustic_moving_ofdm_missing_terminal
-  fast_acoustic_ofdm_foreign_lock fast_acoustic_ofdm_ambiguous fast_acoustic_ofdm_opening_display PROPERTIES TIMEOUT 90)
+  fast_acoustic_ofdm_foreign_lock fast_acoustic_ofdm_ambiguous fast_acoustic_ofdm_opening_display
+  fast_acoustic_ofdm_opening_display_reserve PROPERTIES TIMEOUT 90)
 add_test(NAME fast_ssb_common_first_marker_contract COMMAND test_fast_simulation --ssb-first-marker)
 set_tests_properties(fast_ssb_common_first_marker_contract PROPERTIES TIMEOUT 60)
 add_test(NAME fast_ssb_diffuse_terminal_contract COMMAND test_fast_simulation --ssb-diffuse-terminal)
@@ -312,6 +325,10 @@ target_include_directories(test_fast_fsk_codec_contract PRIVATE src)
 target_link_libraries(test_fast_fsk_codec_contract PRIVATE datapump_fast datapump)
 add_test(NAME fast_fsk_codec_contract COMMAND test_fast_fsk_codec_contract)
 add_test(NAME fast_fsk_binary_codec_contract COMMAND test_fast_fsk_codec_contract --mode=1)
+add_test(NAME fast_fsk_short_preamble_reserve COMMAND test_fast_fsk_codec_contract --mode=0
+  --preamble-reserve --encrypted=keyed)
+add_test(NAME fast_fsk_radio_preamble_reserve COMMAND test_fast_fsk_codec_contract --channel=ssb --mode=1
+  --preamble-reserve --encrypted=keyed)
 add_test(NAME fast_fsk_radio_diffuse_4 COMMAND test_fast_fsk_codec_contract --channel=ssb --mode=0
   --seed=122075 --delay-ms=1 --doppler-hz=.5 --snr-2500-db=21.8227123 --encrypted=keyed)
 add_test(NAME fast_fsk_radio_diffuse_2 COMMAND test_fast_fsk_codec_contract --channel=ssb --mode=1
@@ -404,10 +421,11 @@ target_link_libraries(test_fast_parallel_fsk PRIVATE datapump_fast datapump)
 add_test(NAME fast_parallel_fsk COMMAND test_fast_parallel_fsk)
 add_test(NAME fast_parallel_fsk_bulk_nonce COMMAND test_fast_parallel_fsk --bulk-nonce)
 add_test(NAME fast_parallel_fsk_acoustic_onset COMMAND test_fast_parallel_fsk --acoustic-onset-transient)
+add_test(NAME fast_parallel_fsk_preamble_reserve COMMAND test_fast_parallel_fsk --preamble-reserve)
 add_test(NAME fast_parallel_fsk_aurora_notch COMMAND test_fast_parallel_fsk --aurora nominal 11.9888)
 add_test(NAME fast_parallel_fsk_aurora_holdout COMMAND test_fast_parallel_fsk --aurora holdout 10.608139)
 set_tests_properties(fast_parallel_fsk fast_parallel_fsk_bulk_nonce fast_parallel_fsk_acoustic_onset
-  fast_parallel_fsk_aurora_notch fast_parallel_fsk_aurora_holdout PROPERTIES TIMEOUT 90)
+  fast_parallel_fsk_preamble_reserve fast_parallel_fsk_aurora_notch fast_parallel_fsk_aurora_holdout PROPERTIES TIMEOUT 90)
 foreach(geometry IN ITEMS severe moderate clustered)
   add_test(NAME fast_parallel_fsk_diversity_${geometry}
     COMMAND test_fast_parallel_fsk --diversity ${geometry} 0.55)

@@ -26,7 +26,7 @@ inline unsigned expected_fsk_tone(const datapump::fast::fsk::Schedule& schedule,
     if(symbol<practice)
         return fsk::label_to_tone(opening.label(Domain::opening,0,symbol,width));
     const auto group=(symbol-practice)/fsk::active_group_symbols;
-    const auto first_data=fsk::active_training_groups+schedule.nonce_groups();
+    const auto first_data=(schedule.startup_symbols()-practice)/fsk::active_group_symbols;
     if(position.kind==Kind::sync)
         return fsk::label_to_tone((group<=first_data?opening:stream).label(Domain::timing,group,position.index,width));
     if(position.kind==Kind::preamble)

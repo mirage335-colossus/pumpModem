@@ -83,7 +83,17 @@ struct Profile {
     // A value of zero in both fields selects the ordinary capacity schedule.
     unsigned burst_data_cycles=0;
     unsigned burst_parity_cycles=0;
+    // Named Generous presets extend the pre-DATA schedule without changing FEC.
+    bool generous_preamble=false;
 };
+inline constexpr unsigned preamble_reserve_fifths(const Profile& p) noexcept {
+    return !p.generous_preamble?5:p.channel==Channel::acoustic_short?6:7;
+}
+// Counts are bounded by the validated preamble geometry. Call with the actual
+// baseline count and use the backend's own indivisible unit (symbol or block).
+inline constexpr std::uint64_t with_preamble_reserve(const Profile& p,std::uint64_t count) noexcept {
+    return (count*preamble_reserve_fifths(p)+4)/5;
+}
 inline constexpr Channel waveform_channel(const Profile& p) noexcept {
     return p.channel==Channel::acoustic&&p.short_acoustic_waveform?Channel::acoustic_short:p.channel;
 }

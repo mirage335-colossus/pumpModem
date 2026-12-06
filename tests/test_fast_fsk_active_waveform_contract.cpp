@@ -19,10 +19,12 @@ void check(bool condition,const char* message) {
     if(!condition)throw Error(message);
 }
 
-void waveform(Channel channel,std::uint32_t rate,std::size_t mode) {
+void waveform(Channel channel,std::uint32_t rate,std::size_t mode,bool reserve=false) {
     auto profile=fast::profile(channel);
     apply_fsk_mode(profile,fsk_modes()[mode].id);
     profile.sample_rate=rate;
+    const fsk::Schedule base(profile);
+    profile.generous_preamble=reserve;
     const fsk::Schedule schedule(profile);
     const auto fixture=fast_test::fsk_waveform_fixture();
     const auto opening_context=datapump::fast::detail::transmit_waveform(profile,fixture);
@@ -31,6 +33,12 @@ void waveform(Channel channel,std::uint32_t rate,std::size_t mode) {
     const auto startup=schedule.startup_symbols();
     const auto opening=schedule.initial_settling_symbols()+schedule.preamble_symbols();
     const auto known=fsk::active::pilot_word_size;
+    if(reserve) {
+        const auto minimum=(base.startup_symbols()*(channel==Channel::acoustic_short?6:7)+4)/5;
+        check(startup>=minimum&&startup-minimum<fsk::active_group_symbols&&
+            schedule.nonce_groups()==base.nonce_groups()&&schedule.initial_settling_symbols()==base.initial_settling_symbols(),
+            "Active FSK reserve did not add whole practice groups before the fixed nonce");
+    }
     check(fsk::symbol_tick(rate,startup+known)>=40ULL*rate&&end_silence_samples(profile)>=6ULL*rate,
         "Active acoustic FSK does not meet its startup or terminal timing contract");
     const auto groups=physical_interval_bits/(schedule.bits_per_symbol*fsk::data_per_group);
@@ -55,7 +63,7 @@ void waveform(Channel channel,std::uint32_t rate,std::size_t mode) {
     const auto closing_first=startup+schedule.interval_symbols();
     const auto marker=closing_first+known;
     const auto terminal=fsk::symbol_tick(rate,marker+fsk::active_terminal_tone_symbols);
-    const auto closing_group=fsk::active_training_groups+schedule.nonce_groups()+groups;
+    const auto closing_group=(startup-opening)/fsk::active_group_symbols+groups;
     const auto terminal_word=fsk::active_terminal_word(data_context,closing_group,schedule.tones());
     check(fsk::data_transmission_samples(profile,1)==fsk::symbol_tick(rate,closing_first)&&
           transmission_samples(profile,1)==terminal,"Active format lost its local source sample estimates");
@@ -166,6 +174,8 @@ int main() try {
         waveform(Channel::acoustic_short,48000,mode);
         waveform(Channel::wire,48000,mode);
     }
+    waveform(Channel::acoustic_short,48000,0,true);
+    waveform(Channel::wire,48000,1,true);
     std::cout<<"Fast active FSK phase and waveform contract passed\n";
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';

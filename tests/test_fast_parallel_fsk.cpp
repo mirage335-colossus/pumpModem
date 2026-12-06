@@ -226,8 +226,11 @@ ModeledCapture simulate(const Profile& profile, const SimulationSettings& effect
 
     ModeledCapture capture;
     std::array<float, 4079> block;
+    const auto preamble_extension=bank::Schedule(profile).preamble_extension*bank::cell_samples;
+    const auto sample_budget=(profile.fsk_groups==1?1200U:profile.fsk_observations==1?180U:240U)*bank::audio_rate+
+        preamble_extension;
     while (const auto count = channel.read(block)) {
-        require(capture.pcm.size() + count <= (profile.fsk_groups==1?1200U:profile.fsk_observations==1?180U:240U) * bank::audio_rate,
+        require(capture.pcm.size() + count <= sample_budget,
             "parallel FSK simulator exceeded its local public-geometry fixture bound");
         capture.pcm.insert(capture.pcm.end(), block.begin(), block.begin() + count);
     }
@@ -981,6 +984,40 @@ void cold_start_fails_closed() {
     }
 }
 
+void generous_preamble() {
+    const std::array cases{std::pair{Channel::acoustic_short,true},std::pair{Channel::acoustic_short,false},
+        std::pair{Channel::acoustic,false},std::pair{Channel::ssb,false}};
+    for(const auto [channel,single]:cases) {
+        SimulationSettings effects;
+        effects.seed=929;
+        effects.baseband_ppm=100.;
+        effects.delay_ms=channel==Channel::ssb?1.:6.;
+        effects.doppler_hz=channel==Channel::ssb?.5:10.;
+        effects.spread_evolution=SpreadEvolution::gaussian;
+        const auto received_power=30.+10.*std::log10(effects.transmit_watts)-effects.path_loss_db;
+        effects.noise_dbm_hz=received_power-expected_snr-10.*std::log10(reference_bandwidth);
+        auto profile=capacity_profile(channel);
+        apply_fsk_mode(profile,single?"2-125spacing_15.625rate-FSK":
+            channel==Channel::ssb?bank::ssb_mode_id:bank::mode_id);
+        if(channel==Channel::acoustic_short&&!single)profile.fsk_observations=bank::diversity_observations;
+        // Use the shared Short geometry under the full-length policy as
+        // one real 1.4x case, including its special nonce diversity.
+        if(channel==Channel::acoustic)profile.short_acoustic_waveform=true;
+        const bank::Schedule base(profile);
+        profile.generous_preamble=true;
+        const bank::Schedule extended(profile);
+        require(extended.first_data()==(base.first_data()*(channel==Channel::acoustic_short?6:7)+4)/5&&
+            extended.interval_size()==base.interval_size()&&extended.nonce_size()==base.nonce_size(),
+            "parallel FSK reserve changed a fixed nonce or payload interval");
+        const auto assumptions=receiver_assumptions_for_effects(profile,effects);
+        const std::optional<Crypto> key=fast_test::sequence_key();
+        const Bytes source{'F','S','K'};
+        const auto burst=transmit(profile,key,*effects.seed,source);
+        const auto capture=simulate(profile,effects,burst,false);
+        check_receive(profile,assumptions,key,burst.intervals,capture,Case::complete,source);
+    }
+}
+
 void scenarios() {
     auto profile = capacity_profile(Channel::acoustic_short);
     apply_fsk_mode(profile, bank::mode_id);
@@ -1188,6 +1225,8 @@ int main(int argc, char* argv[]) {
             reference_recovery();
         } else if(argc==2&&std::string_view(argv[1])=="--cold-start") {
             cold_start_fails_closed();
+        } else if(argc==2&&std::string_view(argv[1])=="--preamble-reserve") {
+            generous_preamble();
         } else {
             require((argc == 3 || argc == 4) &&
                 (std::string_view(argv[1]) == "--aurora"||std::string_view(argv[1]) == "--diversity"),

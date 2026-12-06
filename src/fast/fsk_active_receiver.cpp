@@ -98,7 +98,7 @@ StreamConfig receive_config(std::uint32_t rate,const Profile& profile,const Chan
         static_cast<unsigned>(maximum_room_support);
     return {{rate,1000.*support/analysis_rate,carrier,clock,profile.fsk_tones,
              active_startup_confirmation_slots,profile.carrier_hz},
-        support,active_training_groups,local_tones};
+        support,active_practice_groups(profile),local_tones};
 }
 
 }

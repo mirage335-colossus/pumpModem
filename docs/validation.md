@@ -6482,6 +6482,78 @@ live tests; then distill the conclusions and remove redundant captures.
 [Baseline identities](../local-evidence/acoustic-audit-2026-12-05/baseline.sha256) ·
 [Integrated identities](../local-evidence/acoustic-audit-2026-12-05/integrated.sha256).
 
+## Fast Generous preamble reserve
+
+The reserve is rounded up from the previous physical pre-DATA length in
+each waveform's own timing units. An audit of 872 selections across the
+five channel profiles, Auto and Force Disable found 392 admitted Generous
+selections with the new reserve, 162 admitted Tested or Manual selections
+with identical waveform identities and airtime, and 318 unchanged
+rejections. The selected SNR and bandwidth budgets, DATA schedule and
+steady payload rates matched across the audit. All 248 admitted named Auto
+selections recovered authenticated 128- and 129-byte sources in the
+production codecs using ideal soft decisions. The native propagation
+checks cover representative geometry and channel combinations.
+[Preset behavior](fast-snr-presets.md) ·
+[Resolver audit](../local-evidence/fast-generous-preamble/expected-inventory-summary.tsv) ·
+[Codec audit](../local-evidence/fast-generous-preamble/auto-named-expected-codec.tsv) ·
+[Native propagation](../local-evidence/fast-generous-preamble/representative-propagation.tsv).
+
+At Acoustic worst and Generous 10 dB, the Short preamble increased from
+3.072 to 3.755 seconds. The first candidate moved the whole nonce window
+later and missed acquisition in the built-in speaker/microphone loopback,
+while the previous build recovered the same 122 bytes in 10.575 seconds
+with injected 10 dB test noise. Replay of one miss found a valid clock and
+held opening, followed by only two usable nonce tiles during the fade.
+The final schedule keeps the original six observation times and adds four
+independently masked observations. The final live run recovered the full
+authenticated message and verified its terminal in 11.275 seconds of
+captured PCM at 100% app gain, Left mono, with the same 35 ms and 0.5 Hz
+Gaussian loopback model and 10 dB test noise.
+[Previous live](../local-evidence/fast-generous-preamble/short-control-baseline-noisy.json) ·
+[First extended live](../local-evidence/fast-generous-preamble/short-g10-live-retry.json) ·
+[Final live](../local-evidence/fast-generous-preamble/short-final-live.json) ·
+[Final replay](../local-evidence/fast-generous-preamble/short-final-live-final-replay.json).
+
+The matching full-length profile increased from 41.131 to 57.685 seconds
+before DATA. The first live capture showed that the early reserve pair
+could lead the receiver to a weaker arrival. The receiver now holds that
+candidate provisionally while each regular pair is tested as it arrives
+within the declared delay and clock range. The pairs can see different
+parts of a fade, so each uses its own evidence. Same-epoch replay of the
+previously failed capture recovered all 1,536 authenticated bytes with a
+verified terminal at 101.376 seconds. A fresh live trial with injected
+10 dB test noise, Left mono and 100% app gain authenticated the same
+source length and verified its terminal at 101.4 seconds. The final
+receiver reproduced both fresh live captures' completion ticks. A
+separate 16-ray test used 42 ms of delay, 0.6 Hz of Doppler spread,
+an upper-band erasure and a three-second mute within DATA. It recovered
+all 1,536 authenticated bytes at the verified terminal.
+[Prior capture receipt](../local-evidence/fast-generous-preamble/bulk-g10-live.json) ·
+[Final replay](../local-evidence/fast-generous-preamble/bulk-g10-live-final-replay.json) ·
+[Final live](../local-evidence/fast-generous-preamble/bulk-final-live.json) ·
+[Fresh live replay](../local-evidence/fast-generous-preamble/bulk-final-live-final-replay.json) ·
+[Three-second interruption](../local-evidence/fast-generous-preamble/bulk-acoustic-worst-g10-3s-gap.json).
+
+Both versions failed the SSB Generous 40 dB None stress fixture that
+combined a literal center-band erasure with a tuned residual offset at
+the 54 Hz boundary. The corresponding noise-equivalent fixture passed.
+The final marked-tape fixture recovered the timestamp and exact Short
+message both at the GUI's injected 10 dB and with stronger 0.625 dB
+design-equivalent noise. The original and intermediate build missed
+the timestamp on the latter fixture. The live results cover the local
+acoustic route and these configured realizations.
+They give no reliability percentage or field qualification for every
+Expected and spread combination. Keep the compact receipts until
+equivalent validation supersedes them.
+[SSB literal notch](../local-evidence/fast-generous-preamble/ssb-none-g40-literal-notch-candidate.json) ·
+[SSB noise-equivalent](../local-evidence/fast-generous-preamble/followup-propagation.tsv) ·
+[Marked tape](../local-evidence/fast-generous-preamble/short-tape-matched-final-design.json) ·
+[Focused regressions](../local-evidence/fast-generous-preamble/final-ctest.log) ·
+[Final acoustic regressions](../local-evidence/fast-generous-preamble/final-acoustic-ctest.log) ·
+[Acoustic Worst matrix](../local-evidence/fast-generous-preamble/acoustic-worst-final.tsv) ·
+[Truncated opening](../local-evidence/fast-generous-preamble/bulk-opening-eof-ctest.log).
+
 ## Fast Acoustic worst short-message latency
 
 The Short Tested 22 dB preset was measured with the 122-byte fox and Lorem

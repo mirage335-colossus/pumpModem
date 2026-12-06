@@ -63,6 +63,7 @@ struct Options {
     bool busy_quiet_control=false;
     bool expect_no_acquisition=false;
     bool allow_one_unconverged_ldpc_frame=false;
+    bool preamble_reserve=false;
     enum class Encryption { both,public_only,keyed_only } encryption=Encryption::both;
 };
 
@@ -82,6 +83,7 @@ Options options(int argc,char** argv) {
         else if(arg=="--busy-quiet-control")out.busy_quiet_control=true;
         else if(arg=="--expect-no-acquisition")out.expect_no_acquisition=true;
         else if(arg=="--allow-one-unconverged-ldpc-frame")out.allow_one_unconverged_ldpc_frame=true;
+        else if(arg=="--preamble-reserve")out.preamble_reserve=true;
         else if(arg.starts_with("--sample-rate=")) {
             unsigned rate=0;const auto v=value("--sample-rate=");
             const auto parsed=std::from_chars(v.data(),v.data()+v.size(),rate);
@@ -110,7 +112,8 @@ Options options(int argc,char** argv) {
             "--noise-dbm-hz=dBm/Hz OR --snr-2500-db=dB --encrypted=public|keyed|both "
             "--delay-ms=ms --doppler-hz=Hz --clock-ppm=ppm --phase-deg=degrees/sqrt(s) "
             "--selective-slow=fraction --selective-fast=fraction --seed=N --omit-terminal-control "
-            "--overlap-terminal-control --busy-quiet-control --allow-one-unconverged-ldpc-frame (input model: unknown)");
+            "--overlap-terminal-control --busy-quiet-control --allow-one-unconverged-ldpc-frame "
+            "--preamble-reserve (input model: unknown)");
     }
     if(out.noise_dbm_hz&&out.snr_2500_db)
         throw Error("Use either --noise-dbm-hz or --snr-2500-db, not both");
@@ -125,6 +128,7 @@ void run(const Options& option,bool encrypted,TerminalControl control=TerminalCo
     auto p=capacity_profile(option.channel);
     apply_fsk_mode(p,fsk_modes()[option.mode].id);
     p.sample_rate=option.sample_rate;
+    p.generous_preamble=option.preamble_reserve;
     // Keep the bounded weak-SNR fixture below local audio headroom before
     // either effect admission or SimulationChannel noise normalization.
     p.amplitude=.001;
@@ -302,8 +306,12 @@ void run(const Options& option,bool encrypted,TerminalControl control=TerminalCo
     };
     const auto waveform_end=observed_end(transmitted);
     // Active binary needs roughly 460 seconds of audio for two private DATA
-    // intervals, startup and scored quiet. Keep the other fixtures at 360.
-    const auto sample_budget=(active&&encrypted&&p.fsk_tones==2?std::uint64_t{470}:360)*p.sample_rate;
+    // intervals, startup and scored quiet. Charge any scheduled reserve
+    // separately so the ordinary fixture's body and quiet bounds stay fixed.
+    auto base=p;
+    base.generous_preamble=false;
+    const auto extra=waveform_end-observed_end(transmission_samples(base,intervals));
+    const auto sample_budget=(active&&encrypted&&p.fsk_tones==2?std::uint64_t{470}:360)*p.sample_rate+extra;
     check(waveform_end+quiet<=sample_budget,
           "FSK fixture exceeds its declared audio sample budget");
     const auto marker_cutoff=observed_end(closing_end);

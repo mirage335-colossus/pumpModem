@@ -230,8 +230,13 @@ void bulk_short_waveform_reuse_preserves_framing_and_policy() {
         const auto baud = reused.acoustic_ofdm ? double(reused.sample_rate) / reused.ofdm_fft_size : reused.symbol_rate;
         require(preamble_symbols(reused) / baud >= bulk_minimum,
             "Bulk preamble ends before its minimum duration");
-        require((profile_id(reused) == profile_id(reference)) == (bulk_minimum == short_minimum),
-            "Bulk reuse did not bind the unchanged or adjusted preamble in the addressed waveform identity");
+        auto unreserved_bulk=reused,unreserved_short=reference;
+        unreserved_bulk.generous_preamble=false;
+        unreserved_short.generous_preamble=false;
+        require(5*preamble_symbols(reused)>=7*preamble_symbols(unreserved_bulk)&&
+                5*preamble_symbols(reference)>=6*preamble_symbols(unreserved_short)&&
+                profile_id(reused)!=profile_id(reference),
+            "Bulk reuse did not bind its larger Generous preamble reserve in the addressed waveform identity");
         require(public_audio_transfer_profile(reused.channel) &&
                 !public_audio_transfer_profile(reference.channel),
             "Short waveform reuse changed the local Bulk audio transfer policy");

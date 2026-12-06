@@ -19,10 +19,16 @@ namespace {
 void require(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
 void check_preamble_duration(const Profile& p) {
     const auto required=minimum_preamble_seconds(p);
+    const auto scaled=[&](std::size_t count) {
+        const auto fifths=!p.generous_preamble?5U:p.channel==Channel::acoustic_short?6U:7U;
+        return (count*fifths+4)/5;
+    };
     constexpr unsigned physical_nonce_bits=480;
     if(p.modulation==ModulationFamily::fsk) {
         const auto nonce_groups=physical_nonce_bits/(modulation_bits_per_symbol(p)*16U);
-        const auto expected=750U+48U+(12U+nonce_groups)*(28U+16U);
+        constexpr auto group=28U+16U;
+        const auto baseline=750U+48U+(12U+nonce_groups)*group;
+        const auto expected=baseline+((scaled(baseline)-baseline+group-1)/group)*group;
         require(preamble_symbols(p)==expected&&expected/p.symbol_rate>=required,
             "FSK acquisition changed settling, opening, training or nonce duration");
         return;
@@ -32,7 +38,7 @@ void check_preamble_duration(const Profile& p) {
         const auto minimum_samples=static_cast<std::uint64_t>(required)*p.sample_rate;
         const auto training=std::max<std::uint64_t>(p.ofdm_training_blocks,(minimum_samples+block-1)/block);
         const auto symbols=preamble_symbols(p);
-        require(symbols==training+1,"OFDM preamble differs from fixed training plus one nonce block");
+        require(symbols==scaled(training+1),"OFDM preamble differs from fixed training plus one nonce block");
         return;
     }
     const auto bps=modulation_bits_per_symbol(p);
@@ -42,8 +48,12 @@ void check_preamble_duration(const Profile& p) {
     const std::size_t fit_symbols=p.symbol_rate==31.25?1024:2048;
     const auto training=std::max(fit_symbols,static_cast<std::size_t>(
         std::ceil(required*p.symbol_rate/sync_symbols))*sync_symbols);
-    require(preamble_symbols(p)==training+sync_symbols+nonce_labels+nonce_pilots,
+    require(preamble_symbols(p)==scaled(training+sync_symbols+nonce_labels+nonce_pilots),
         "single-carrier preamble differs from fixed training, opening marker and nonce schedule");
+}
+auto unreserved_id(Profile p) {
+    p.generous_preamble=false;
+    return profile_id(p);
 }
 void check_single_carrier_training(const Profile& p) {
     if(p.acoustic_ofdm)return;
@@ -59,6 +69,22 @@ void check_single_carrier_training(const Profile& p) {
 template<class F> void rejects(F f,std::source_location where=std::source_location::current()) {
     bool rejected=false;try {f();}catch(const Error&){rejected=true;}
     if(!rejected)throw std::runtime_error("invalid preset/rate accepted at line "+std::to_string(where.line()));
+}
+void check_generous_preamble(const Profile& p) {
+    auto base=p;
+    base.generous_preamble=false;
+    const auto baseline=preamble_symbols(base);
+    const auto fifths=p.channel==Channel::acoustic_short?6U:7U;
+    const auto expected=(baseline*fifths+4)/5;
+    require(p.generous_preamble&&preamble_symbols(p)==expected&&profile_id(p)!=profile_id(base),
+        "Generous QAM preamble did not gain its rounded, addressed reserve");
+    const auto intervals=3*cycle_intervals(base);
+    require(total_interval_symbols(p,intervals)==total_interval_symbols(base,intervals)&&gross_bitrate(p)==gross_bitrate(base),
+        "Generous preamble reserve changed the steady payload schedule");
+    const auto delta=transmission_samples(p,intervals)-transmission_samples(base,intervals);
+    const auto samples=static_cast<double>(expected-baseline)*(p.acoustic_ofdm?p.ofdm_fft_size:p.sample_rate/p.symbol_rate);
+    require(std::abs(static_cast<double>(delta)-samples)<=1.,
+        "Generous airtime changed by more than its preamble reserve");
 }
 void check_generous_presets() {
     struct Reference {
@@ -82,7 +108,8 @@ void check_generous_presets() {
         const bool fm=channel==Channel::fm;
         const auto loss_percent=wire?1.:ssb?5.:fm?.1:20.;
         const double survivor=1.-loss_percent/100.;
-        require(!tested.generous&&tested.expected_snr_db==snr&&tested.reference_bandwidth_hz==reference,
+        require(!tested.generous&&!tested.profile.generous_preamble&&
+            tested.expected_snr_db==snr&&tested.reference_bandwidth_hz==reference,
             "Generous changed the Tested channel declaration");
         const auto fixed_budget=generous_budget(p,snr,0);
         require(fixed_budget.declared_snr_db==snr&&fixed_budget.bandwidth_loss_percent==loss_percent,
@@ -148,6 +175,7 @@ void check_generous_presets() {
             "Generous escaped the exact Tested waveform family or receiver bounds");
         validate_fast_expected_snr(p,generous.expected_snr_db,clean);
         validate_receiver_assumptions(p,clean);
+        check_generous_preamble(p);
         const auto& budget=*generous.generous;
         const auto surviving=1.-double(budget.lost_carriers)/budget.total_carriers;
         const auto marker_reserve=channel==Channel::acoustic_short||channel==Channel::wire?
@@ -163,6 +191,12 @@ void check_generous_presets() {
     require(narrowed.profile.acoustic_ofdm&&narrowed.profile.ofdm_interleaved&&
         occupied_bandwidth_hz(narrowed.profile)<occupied_bandwidth_hz(tested.profile),
         "Generous weak Short declaration did not narrow within Tested OFDM geometry");
+    check_generous_preamble(narrowed.profile);
+    const ChannelAssumptions acoustic_worst{.delay_ms=35.,.doppler_hz=.5};
+    for(const auto channel:{Channel::acoustic_short,Channel::acoustic}) {
+        const auto reference=resolve_snr_preset(channel,default_expected_snr(channel),acoustic_worst);
+        check_generous_preamble(resolve_generous_snr_preset(reference,10.,20,acoustic_worst).profile);
+    }
 
     const auto lower=resolve_generous_snr_preset(tested,0.,40,clean);
     const auto& carrier=lower.profile;
@@ -213,11 +247,11 @@ void check_generous_presets() {
     const auto spread_tested=resolve_snr_preset(tested.profile.channel,22.,long_delay);
     for(const auto declared:{22.,20.}) {
         const auto expected=resolve_generous_snr_preset(spread_tested,declared,0,long_delay);
-        require(expected.profile.ofdm_long_delay&&profile_id(expected.profile)==profile_id(spread_tested.profile)&&
+        require(expected.profile.ofdm_long_delay&&unreserved_id(expected.profile)==profile_id(spread_tested.profile)&&
             expected.expected_snr_db<declared,
             "Acoustic worst Generous did not admit the Tested long-delay waveform at the reduced design SNR");
         const auto modeled=resolve_snr_preset(tested.profile.channel,expected.expected_snr_db,long_delay);
-        require(profile_id(modeled.profile)==profile_id(expected.profile),
+        require(profile_id(modeled.profile)==unreserved_id(expected.profile),
             "Explicit Short SNR cannot select the supported long-delay waveform");
     }
     const auto weak_long_delay=resolve_generous_snr_preset(spread_tested,10.,20,long_delay);
@@ -227,7 +261,7 @@ void check_generous_presets() {
         weak_long_delay.generous->lost_carriers==717,
         "Acoustic Worst did not narrow the qualified long-delay waveform for 40% loss");
     require(profile_id(resolve_snr_preset(tested.profile.channel,weak_long_delay.expected_snr_db,long_delay).profile)==
-        profile_id(weak_long_delay.profile),"Explicit Short SNR did not select the same narrow acoustic waveform");
+        unreserved_id(weak_long_delay.profile),"Explicit Short SNR did not select the same narrow acoustic waveform");
     rejects([&]{resolve_generous_snr_preset(spread_tested,10.,20,long_delay,OfdmPolicy::disabled);});
     const auto bulk_long_delay=resolve_snr_preset(Channel::acoustic,25.,long_delay);
     for(const auto declared:{0.,-10.,-20.,-30.}) {
@@ -502,7 +536,7 @@ void check_generous_fsk_presets() {
     const auto short_tested=resolve_snr_preset(Channel::acoustic_short,22.,common);
     const auto common_bank=resolve_generous_snr_preset(short_tested,20.,0,common);
     require(short_tested.profile.modulation==ModulationFamily::fsk&&short_tested.profile.fsk_groups==32&&
-        profile_id(common_bank.profile)==profile_id(short_tested.profile),
+        unreserved_id(common_bank.profile)==profile_id(short_tested.profile),
         "HF Common did not retain its room-qualified 32-pair bank at 20 dB");
     const auto single_reference=resolve_snr_preset(Channel::acoustic_short,22.,common,OfdmPolicy::disabled);
     require(single_reference.profile.modulation==ModulationFamily::qam&&!single_reference.profile.acoustic_ofdm&&
@@ -514,7 +548,7 @@ void check_generous_fsk_presets() {
     apply_fsk_mode(fsk_reference.profile,"4-31.25spacing_31.25rate-FSK");
     for(const auto policy:{OfdmPolicy::automatic,OfdmPolicy::disabled}) {
         const auto selected=resolve_generous_snr_preset(short_tested,10.,20,common,policy);
-        require(profile_id(selected.profile)==profile_id(single_reference.profile),
+        require(unreserved_id(selected.profile)==profile_id(single_reference.profile),
             "HF Common did not retain compact QAM when 40% loss excluded the bank");
         const auto fsk=resolve_generous_snr_preset(fsk_reference,10.,20,common,policy);
         const auto& p=fsk.profile;
@@ -727,7 +761,7 @@ void check_acoustic_generous_coverage() {
             validate_fast_expected_snr(forced.profile,forced.expected_snr_db,assumptions);
             for(const auto& [snr,loss]:std::array{std::pair{20.,0U},std::pair{10.,20U}}) {
                 const auto selected=resolve_generous_snr_preset(forced,snr,loss,assumptions,OfdmPolicy::disabled);
-                require(profile_id(selected.profile)==profile_id(forced.profile),
+                require(unreserved_id(selected.profile)==profile_id(forced.profile),
                     "Bulk HF Common Force Disable Generous lost the Tested compact waveform");
             }
         }
@@ -750,7 +784,7 @@ void check_acoustic_generous_coverage() {
             validate_receiver_assumptions(bulk_result->profile,assumptions);
             const auto& p=bulk_result->profile;
             if(spread.id=="ft8-disturbed"&&(baseline||bulk_snr==20.||bulk_snr==10.)) {
-                require(profile_id(p)==profile_id(bulk_tested.profile),
+                require(unreserved_id(p)==profile_id(bulk_tested.profile),
                     "Bulk HF Common Generous changed the qualified compact 4-QAM waveform");
             }
             if(p.ofdm_long_delay&&uses_short_acoustic_waveform(p)) {

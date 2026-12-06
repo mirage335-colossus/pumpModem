@@ -81,11 +81,14 @@ private:
 };
 
 StreamConfig validated(StreamConfig config,const StreamHooks& hooks) {
+    Profile maximum_startup;
+    maximum_startup.fsk_tones=2;
+    maximum_startup.generous_preamble=true;
     if(!hooks.acquire||!hooks.assess_pilot||!hooks.interval||
        bool(hooks.terminal)!=bool(hooks.interrupt_terminal)||
        config.maximum_path_ticks>maximum_data_memory*data_samples_per_symbol||
        !supported_tone_count(config.acquisition.tone_count)||
-       config.startup_training_groups>fsk::active_training_groups||
+       config.startup_training_groups>fsk::active_practice_groups(maximum_startup)||
        config.acquisition.following_symbols>fsk::active_startup_maximum_following_symbols||
        config.acquisition.sample_rate<fsk_public_minimum_hardware_rate||
        config.acquisition.sample_rate>192000||

@@ -88,7 +88,10 @@ void address_separation() {
     const auto other_key=WaveformContext(profile,{fast_test::sequence_key(4),first_epoch},first_epoch);
     const auto public_context=WaveformContext(profile,{},first_epoch);
     const auto other_profile=WaveformContext(resolve_snr_preset(Channel::acoustic,25.).profile,settings,first_epoch);
-    for(const auto* context:{&other_epoch,&other_key,&public_context,&other_profile})
+    auto reserved_profile=profile;
+    reserved_profile.generous_preamble=true;
+    const auto reserved_context=WaveformContext(reserved_profile,settings,first_epoch);
+    for(const auto* context:{&other_epoch,&other_key,&public_context,&other_profile,&reserved_context})
         require(reference!=labels(*context,WaveformDomain::data,15,504),
             "The physical mask ignored its epoch, key, or profile domain");
     const auto post_start=labels(tx.with_nonce(first_nonce),WaveformDomain::data,15,504);
@@ -369,7 +372,12 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
     const auto labels_per_tile=nonce_labels/nonce_parts;
     const auto nonce_observations=stationary_diversity&&extended_nonce?
         std::max<std::size_t>(1,std::min<std::size_t>(8,data_bins.size()/(2*nonce_labels))):1;
-    const std::size_t nonce_tiles=shorter_ssb?12:(p.ofdm_long_delay?6:1);
+    const std::size_t nominal_nonce_tiles=shorter_ssb?12:(p.ofdm_long_delay?6:1);
+    const auto training_samples=static_cast<std::size_t>(minimum_preamble_seconds(p))*p.sample_rate;
+    const auto minimum_tiles=(training_samples+n-1)/n;
+    const auto minimum_training=uses_fast_acoustic_opening(p)?minimum_tiles-nominal_nonce_tiles:minimum_tiles;
+    const auto baseline=std::max<std::size_t>(p.ofdm_training_blocks,minimum_training)+nominal_nonce_tiles;
+    const auto nonce_tiles=nominal_nonce_tiles+(uses_fast_acoustic_opening(p)?preamble-baseline:0);
     const auto nonce_start=preamble-nonce_tiles;
     std::vector<std::vector<std::optional<std::size_t>>> nonce_positions(
         nonce_tiles,std::vector<std::optional<std::size_t>>(n));
@@ -377,7 +385,8 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         auto nonce_bins=data_bins;
         // Rotate a fresh bank so rounding an earlier offset cannot shift a
         // later observation. The known opening context lasts through this bank.
-        const auto rotation=tile*nonce_bins.size()/nonce_tiles;
+        const auto step=tile<nominal_nonce_tiles?2*tile:2*(tile-nominal_nonce_tiles)+1;
+        const auto rotation=step*nonce_bins.size()/(2*nominal_nonce_tiles);
         std::rotate(nonce_bins.begin(),nonce_bins.begin()+rotation,nonce_bins.end());
         auto& positions=nonce_positions[tile];
         for(std::size_t observation=0;observation<labels_per_tile*nonce_observations;++observation) {
@@ -388,12 +397,10 @@ std::vector<float> verify_ofdm(const Profile& p,const Interval& bits,const Wavef
         }
     }
     if(p.ofdm_long_delay) {
-        const auto training_samples=static_cast<std::size_t>(minimum_preamble_seconds(p))*p.sample_rate;
-        const auto minimum_tiles=(training_samples+n-1)/n;
-        const auto minimum_training=uses_fast_acoustic_opening(p)?minimum_tiles-nonce_tiles:minimum_tiles;
+        const auto fifths=p.generous_preamble?(p.channel==Channel::acoustic_short?6:7):5;
         const auto data_tones=shorter_ssb?(p.ofdm_pilot_stride==4?204U:102U):
             (split_nonce?205U:(acoustic_ofdm::matches_narrow_long_delay_band(p)?448U:747U));
-        require(nonce_start==std::max<std::size_t>(p.ofdm_training_blocks,minimum_training)&&
+        require(preamble==(baseline*fifths+4)/5&&
             data_bins.size()==data_tones&&nonce_bits.size()==detail::extended_waveform_nonce_bits,
             "Long-delay geometry lost its extended nonce or pilot lattice");
     }
@@ -716,7 +723,7 @@ void parallel_fsk_mapping(Channel channel,unsigned observations,bool dense_ssb=f
     }
 }
 
-void moving_ofdm_mapping(Channel channel) {
+void moving_ofdm_mapping(Channel channel,bool reserve=false) {
     using Schedule=acoustic_ofdm::MovingOfdmSchedule;
     auto p=capacity_profile(channel);
     p.constellation=4;
@@ -729,8 +736,13 @@ void moving_ofdm_mapping(Channel channel) {
     p.ofdm_low_hz=500.;
     p.ofdm_high_hz=18000.;
     const auto count=cycle_intervals(p),cycle_bits=count*physical_interval_bits;
-    const Schedule schedule(minimum_preamble_seconds(p),cycle_bits);
+    const auto baseline=Schedule(p,cycle_bits).preamble_tiles();
+    p.generous_preamble=reserve;
+    const Schedule schedule(p,cycle_bits);
     const auto preamble=schedule.preamble_tiles(),cycle=schedule.cycle_tiles();
+    const auto fifths=reserve?(channel==Channel::acoustic_short?6:7):5;
+    require(preamble==Schedule::cadence*((baseline/Schedule::cadence*fifths+4)/5),
+        "Moving OFDM reserve shifted the DATA cadence or missed the extended duration");
     const auto total=preamble+cycle+Schedule::terminal_tiles;
     const auto bits=coded_interval(p);
     const WaveformSettings settings{fast_test::sequence_key(),first_epoch,{},first_nonce};
@@ -761,6 +773,8 @@ void moving_ofdm_mapping(Channel channel) {
     require(tx.read_analytic(extra)==0&&tx.finished(),"Moving OFDM emitted after the terminal");
     std::vector<std::size_t> tiles{0,preamble-1,preamble,preamble+1,preamble+2,
         preamble+cycle-1,preamble+cycle,total-1};
+    if(reserve)for(const auto tile:{std::size_t{1},baseline/2,schedule.bootstrap_origin(0)-1})
+        tiles.push_back(tile);
     for(std::size_t bank=0;bank<3;++bank)
         for(const auto t:Schedule::nonce_tiles)tiles.push_back(schedule.bootstrap_origin(bank)+t);
     std::map<std::size_t,std::vector<std::complex<float>>> raw;
@@ -960,7 +974,7 @@ int main(int argc,char** argv) {
         }
         if(mode!="contexts") {
             moving_ofdm_mapping(Channel::acoustic_short);
-            moving_ofdm_mapping(Channel::acoustic);
+            moving_ofdm_mapping(Channel::acoustic,true);
             parallel_fsk_mapping(Channel::acoustic_short,1);
             parallel_fsk_mapping(Channel::acoustic_short,8);
             parallel_fsk_mapping(Channel::acoustic,1);

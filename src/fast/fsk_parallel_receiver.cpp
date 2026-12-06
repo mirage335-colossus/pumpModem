@@ -516,12 +516,12 @@ struct Receiver::Impl {
     unsigned error_divisor() const noexcept {return schedule.diverse()?diverse_error_divisor:short_error_divisor;}
     unsigned marker_fold_size() const noexcept {return schedule.diverse()?diverse_fold_cells:terminal_fold_cells;}
     unsigned nonce_phase_start() const noexcept {
-        return schedule.diverse()?diverse_nonce_phase_first:nonce_phase_first;
+        return (schedule.diverse()?diverse_nonce_phase_first:nonce_phase_first)+schedule.preamble_extension;
     }
     unsigned nonce_fold_size() const noexcept {return schedule.diverse()?diverse_fold_cells:nonce_phase_fold_cells;}
     unsigned late_reference_first() const noexcept {
         return schedule.narrow()?schedule.late_timing():
-            mild_spread||core_nonce?nonce_phase_start():nonce_reference_cells.front();
+            mild_spread||core_nonce?nonce_phase_start():nonce_reference_cells.front()+schedule.preamble_extension;
     }
     std::uint64_t late_reference_start() const noexcept {
         const auto lookback = clock_fit_radius + nonce_edges() +
@@ -534,6 +534,12 @@ struct Receiver::Impl {
     std::span<const unsigned> bank_held_cells() const noexcept {
         return schedule.diverse()?std::span<const unsigned>(diverse_held_cells):
             short_bank?std::span<const unsigned>(short_held_cells):std::span<const unsigned>(held_cells);
+    }
+    // Spread the same number of independent witnesses across the longer
+    // opening. Keep the narrow run contiguous for its ordinal-by-ordinal
+    // error counter and move all late fit/nonce support together.
+    unsigned held_ordinal(unsigned slot) const noexcept {
+        return slot+(schedule.narrow()?single_held_start:slot)*schedule.preamble_extension/training_cells;
     }
     bool ready(double clock_tick) const noexcept {
         return available(window_at(clock_tick), observation_samples);
@@ -918,8 +924,8 @@ struct Receiver::Impl {
             bank_held_scores.fill({});
             short_held_scores.fill({});
             phase = State::held;
-            discard(window_at(schedule.narrow()?opening_tick+single_held_start*cell_samples:
-                bank_held_tick(bank_held_cells().front(),bank_held_clock_ppm.front())));
+            discard(window_at(schedule.narrow()?opening_tick+held_ordinal(single_held_start)*cell_samples:
+                bank_held_tick(held_ordinal(bank_held_cells().front()),bank_held_clock_ppm.front())));
         }
         return true;
     }
@@ -927,14 +933,15 @@ struct Receiver::Impl {
     bool verify_held() {
         if(schedule.narrow()) {
             const auto slot=single_held_start+next_held;
-            const auto at=opening_tick+slot*cell_samples;
+            const auto ordinal=held_ordinal(slot);
+            const auto at=opening_tick+ordinal*cell_samples;
             if(!ready(at)) {
                 discard(window_at(at));
                 return false;
             }
             const auto scores=observe(at,false,Aperture::narrow,preamble_observer);
             publish_input(scores);
-            if(!narrow_match(scores,expected(*opening,Domain::opening,slot,schedule.groups()),narrow_held_errors,24))retry();
+            if(!narrow_match(scores,expected(*opening,Domain::opening,ordinal,schedule.groups()),narrow_held_errors,24))retry();
             else if(slot+1==single_held_end) {
                 phase=State::late;
                 state.opening.stage=OpeningStage::tracking;
@@ -946,13 +953,14 @@ struct Receiver::Impl {
             return true;
         }
         const auto cells=bank_held_cells();
-        const auto ordinal = cells[next_held];
+        const auto slot=cells[next_held];
+        const auto ordinal=held_ordinal(slot);
         if(!ready(bank_held_tick(ordinal,bank_held_clock_ppm.back()))) {
             discard(window_at(bank_held_tick(ordinal,bank_held_clock_ppm.front())));
             return false;
         }
         const auto labels=expected(*opening,Domain::opening,ordinal);
-        const auto primary=std::ranges::find(held_cells,ordinal)!=held_cells.end();
+        const auto primary=std::ranges::find(held_cells,slot)!=held_cells.end();
         const SymbolObserver no_scatter;
         for(std::size_t i=0;i<bank_held_scores.size();++i) {
             const bool display=bank_held_clock_ppm[i]==0.;
@@ -975,7 +983,7 @@ struct Receiver::Impl {
         const unsigned allowed_errors = short_bank?held_cells.size()*retained_lanes()/error_divisor():
             mild_spread?20:16;
         if(++next_held != cells.size()) {
-            discard(window_at(bank_held_tick(cells[next_held],bank_held_clock_ppm.front())));
+            discard(window_at(bank_held_tick(held_ordinal(cells[next_held]),bank_held_clock_ppm.front())));
         } else {
             const bool primary= !schedule.diverse()&&std::ranges::any_of(bank_held_scores,[&](const auto& score) {
                 return score.errors<=allowed_errors&&score.good_cells>=5;
@@ -1025,30 +1033,31 @@ struct Receiver::Impl {
         preview_tick.reset();
         const auto extra = nonce_edges();
         narrow_nonce_next=0;
-        discard(window_at(clock.at(schedule.narrow()?training_cells:late_reference_first())-extra));
+        discard(window_at(clock.at(schedule.narrow()?schedule.training_size():late_reference_first())-extra));
         return true;
     }
 
     std::optional<detail::WireNonce> decode_nonce(const Clock& timing, Aperture aperture,
                                                   bool extended=false) const {
-        if(!ready(timing.at(training_cells),aperture) || !ready(timing.at(schedule.first_data()-1),aperture))
+        const auto first=schedule.training_size();
+        if(!ready(timing.at(first),aperture) || !ready(timing.at(schedule.first_data()-1),aperture))
             return {};
         std::array<Scores,diverse_nonce_cells> observations{};
-        for(unsigned ordinal = training_cells; ordinal < schedule.first_data(); ++ordinal) {
+        for(unsigned ordinal=first;ordinal<schedule.first_data();++ordinal) {
             if(stop.stop_requested())return {};
-            observations[ordinal-training_cells]=observe(timing.at(ordinal),true,aperture);
+            observations[ordinal-first]=observe(timing.at(ordinal),true,aperture);
         }
         std::optional<Corrections> calibration;
         if(short_bank)
-            calibration=learn_lanes(*opening,Domain::opening,timing,0,nonce_reference_cells,aperture,true);
+            calibration=learn_lanes(*opening,Domain::opening,timing,schedule.preamble_extension,nonce_reference_cells,aperture,true);
         const auto decode=[&](bool correct) -> std::optional<detail::WireNonce> {
             std::array<float,detail::waveform_nonce_bits> weights{};
-            for(unsigned ordinal=training_cells; ordinal<schedule.first_data(); ++ordinal) {
+            for(unsigned ordinal=first;ordinal<schedule.first_data();++ordinal) {
                 for(unsigned lane=0; lane<group_count; ++lane) {
-                    const auto bit=schedule.nonce_bit(ordinal-training_cells,lane);
+                    const auto bit=schedule.nonce_bit(ordinal-first,lane);
                     if(bit==weights.size()||(short_bank&&calibration&&(*calibration)[lane].erased()))continue;
                     const auto mask=opening->label(Domain::nonce,ordinal,lane,1);
-                    auto value=observations[ordinal-training_cells][lane];
+                    auto value=observations[ordinal-first][lane];
                     if(correct)value=(*calibration)[lane].apply(value);
                     if(schedule.nonce_observations()>1)weights[bit]+=mask?-value:value;
                     else weights[bit]=mask?-value:value;
@@ -1059,13 +1068,13 @@ struct Receiver::Impl {
             return detail::decode_waveform_nonce(weights);
         };
         if(const auto nonce=decode(false))return nonce;
-        if(!short_bank)calibration=learn_lanes(*opening,Domain::opening,timing,0,nonce_reference_cells,aperture);
+        if(!short_bank)calibration=learn_lanes(*opening,Domain::opening,timing,schedule.preamble_extension,nonce_reference_cells,aperture);
         if(calibration)return decode(true);
         return {};
     }
 
     std::optional<NoncePhase> measure_nonce_phase(const Clock& timing, Aperture aperture) const {
-        const auto corrections=learn_lanes(*opening,Domain::opening,timing,0,nonce_reference_cells,aperture);
+        const auto corrections=learn_lanes(*opening,Domain::opening,timing,schedule.preamble_extension,nonce_reference_cells,aperture);
         if(!corrections)return {};
         NoncePhase result{timing,0,0.};
         // These two addressed folds are separate from the opening gates,
@@ -1155,7 +1164,7 @@ struct Receiver::Impl {
     bool establish_nonce() {
         if(schedule.narrow()) {
             if(narrow_nonce_next<schedule.nonce_size()) {
-                const auto slot=training_cells+narrow_nonce_next;
+                const auto slot=schedule.training_size()+narrow_nonce_next;
                 const auto at=clock.at(slot);
                 if(!ready(at))return false;
                 const auto observed=observe(at,true);

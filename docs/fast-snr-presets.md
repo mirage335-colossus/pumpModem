@@ -153,6 +153,29 @@ allowance. OFDM rounds the loss up to whole active carriers, with a minimum
 of one. A parallel FSK bank rounds up in whole groups. Single-carrier
 waveforms use a fractional effective-bandwidth allowance.
 
+Every Generous selection, including Baseline Generous, also extends its
+resolved pre-DATA waveform by at least 20% for Speakers / mic · short
+and at least 40% for every other channel profile. The full-length
+acoustic profile uses 40% even when it selects a Short waveform. The
+schedule rounds up to a legal symbol, OFDM block or FSK training group.
+The application shows the resulting training duration in Modem details.
+The optional tape timestamp precedes the waveform counted here.
+
+The extra QAM symbols give the audio and radio paths more time to settle.
+The receiver fits the current channel over a bounded window. In the compact
+long-delay acoustic opening, the reserve adds frequency- and time-diverse
+nonce observations while preserving the original observation times. The
+full-length long-delay opening keeps an early timing candidate available
+while checking the regular opening on its own evidence. Active FSK
+uses the extra groups for live timing updates. All added symbols use the
+existing outer keystream and independent coordinates. The SNR, bandwidth
+and coding reserves are calculated as before. Payload rate after the
+preamble stays the same.
+Match the build and settings at both ends when using the extended
+preamble. For an earlier Generous recording, use the matching prior build.
+[Block-by-block Doppler handling in acoustic OFDM](https://www.mit.edu/~millitsa/resources/pdfs/shengli-joe.pdf#page=1) ·
+[Recent delay-scale channel estimation comparison](https://arxiv.org/abs/2508.21373).
+
 For a candidate occupying bandwidth `B` and reference bandwidth `W`, the
 noise-to-signal ratio is `n = (B/W) × 10^((m − s)/10) + e`. Here `s` is the
 displayed SNR. Acoustic channels use `m = 7` dB and `e = 10^(−19.6/10)`.

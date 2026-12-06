@@ -44,12 +44,13 @@ constexpr double doppler_hz = 10.;
 enum class Paths { direct, two, four, weak, late, room, eight, sixteen, dense };
 enum class Notch { upper, center, lower };
 enum class Reception { complete, no_terminal, early_eof, busy_quiet, wrong_key, wrong_epoch,
-    continued, single_terminal_bank, timeout, foreign, occupied_noise, guards, clean_signed_terminal, opening_display };
+    continued, single_terminal_bank, timeout, foreign, occupied_noise, guards, clean_signed_terminal, opening_display,
+    opening_eof };
 enum class Security { private_encryption, amateur_zeros, amateur_signature };
 constexpr std::array path_names{"direct", "two", "four", "weak", "late", "room", "eight", "sixteen", "dense"};
 constexpr std::array reception_names{"complete", "no-terminal", "early-eof", "busy-quiet",
     "wrong-key", "wrong-epoch", "continued", "single-terminal-bank", "timeout", "foreign", "occupied-noise",
-    "guards", "clean-signed-terminal", "opening-display"};
+    "guards", "clean-signed-terminal", "opening-display", "opening-eof"};
 constexpr std::array security_names{"private", "amateur-zeros", "amateur-signature"};
 
 struct Options {
@@ -66,6 +67,8 @@ struct Options {
     std::optional<Security> security;
     bool random_nonce = false;
     bool example_message = false;
+    bool preamble_reserve = false;
+    bool late_nonce_gap = false;
 };
 
 void require(bool condition, std::string_view message) {
@@ -95,6 +98,8 @@ Options options(int argc, char** argv) {
         else if (argument == "--lower-notch") result.notch = Notch::lower;
         else if (argument == "--random-nonce") result.random_nonce = true;
         else if (argument == "--example-message") result.example_message = true;
+        else if (argument == "--preamble-reserve") result.preamble_reserve = true;
+        else if (argument == "--late-nonce-gap") result.late_nonce_gap = true;
         else {
             require(i + 1 < argc, "missing test option value");
             const std::string_view value = argv[++i];
@@ -128,22 +133,26 @@ Options options(int argc, char** argv) {
     require(result.notch == Notch::upper || result.acoustic_worst_weak,
         "the notch placement needs the weak Acoustic worst fixture");
     if (result.acoustic_worst) {
-        const bool negative = result.reception == Reception::wrong_key || result.reception == Reception::wrong_epoch;
-        require(result.short_profile && (result.paths == Paths::sixteen || result.paths == Paths::dense) &&
-            !result.depth &&
-            (result.reception == Reception::complete || negative),
-            "the Acoustic worst fixture uses the Short Auto profile and uniform diffuse paths");
+        const bool short_negative = result.reception == Reception::wrong_key || result.reception == Reception::wrong_epoch;
+        const bool bulk_negative = result.reception == Reception::opening_eof && !result.acoustic_worst_weak;
+        require((result.paths == Paths::sixteen || result.paths == Paths::dense) && !result.depth &&
+            (result.short_profile ? result.reception == Reception::complete || short_negative : bulk_negative),
+            "the Acoustic worst fixture requires uniform diffuse paths and a matching reception case");
     }
     require(!result.example_message || (result.acoustic_worst && !result.bytes),
         "the latency fixture uses Acoustic worst and the fixed example message");
     return result;
 }
 
-void stationary_opening_display() {
+void stationary_opening_display(bool reserve) {
     auto p=profile(Channel::acoustic);
     p.extended_training=true;
     require(p.acoustic_ofdm&&!p.ofdm_long_delay&&!Schedule::matches(p)&&minimum_preamble_seconds(p)==40,
         "opening display fixture requires the long stationary OFDM geometry");
+    const auto baseline=preamble_symbols(p);
+    p.generous_preamble=reserve;
+    require(preamble_symbols(p)==(baseline*(reserve?7:5)+4)/5,
+        "stationary Bulk OFDM preamble did not round its requested reserve to whole tiles");
     WaveformSettings waveform{fast_test::sequence_key(13),1800000123};
     waveform.nonce.emplace();
     std::ranges::fill(*waveform.nonce,17);
@@ -456,9 +465,9 @@ void transfer(const Options& option, Reception test, Security security = Securit
             const auto generous = resolve_generous_snr_preset(tested, 10., 20, declaration);
             profile = generous.profile;
             expected_snr = generous.expected_snr_db;
-            require(profile.ofdm_low_hz == tested.profile.ofdm_low_hz &&
+            require(profile.generous_preamble && profile.ofdm_low_hz == tested.profile.ofdm_low_hz &&
                 profile.ofdm_high_hz < tested.profile.ofdm_high_hz,
-                "the weak Acoustic worst profile did not concentrate its transmit power");
+                "the weak Acoustic worst profile lost its preamble reserve or concentrated passband");
             const auto width = profile.ofdm_high_hz - profile.ofdm_low_hz;
             const auto reference = expected_snr_reference_band(channel_profile).bandwidth_hz();
             // Air-channel noise includes the padded ambient PSD and the
@@ -481,14 +490,31 @@ void transfer(const Options& option, Reception test, Security security = Securit
         profile = *qam;
         if (option.depth) profile.interleave_depth = *option.depth;
     }
+    if (option.preamble_reserve) profile.generous_preamble = true;
     validate_fast_expected_snr(profile, expected_snr, declaration);
     validate_receiver_assumptions(profile, declaration);
     const auto rate = static_cast<std::uint64_t>(profile.sample_rate);
+    auto baseline = profile;
+    baseline.generous_preamble = false;
+    const auto baseline_tiles = preamble_symbols(baseline);
+    const auto cadence = Schedule::matches(profile) ? Schedule::cadence : 1;
+    const auto fifths = profile.generous_preamble ? (option.short_profile ? 6 : 7) : 5;
+    require(preamble_symbols(profile) == cadence * ((baseline_tiles / cadence * fifths + 4) / 5),
+        "OFDM did not scale the actual pre-DATA airtime with its required tile cadence");
+    const auto baseline_preamble_samples = baseline_tiles * profile.ofdm_fft_size;
     const auto preamble_samples = preamble_symbols(profile) * profile.ofdm_fft_size;
+    const auto nonce_gap_begin = (baseline_tiles - 2) * profile.ofdm_fft_size;
+    if (option.late_nonce_gap) require(profile.generous_preamble && uses_fast_acoustic_opening(profile),
+        "late nonce outage requires the compact long-delay preamble reserve");
+    const auto intervals_per_cycle = cycle_intervals(profile);
+    require(transmission_samples(profile, intervals_per_cycle) ==
+        transmission_samples(baseline, intervals_per_cycle) + preamble_samples - baseline_preamble_samples,
+        "OFDM preamble reserve changed the DATA or terminal duration");
     const auto minimum_preamble = (uses_fast_acoustic_opening(profile) ? 3 : 40) * rate;
     const auto preamble_rounding = option.acoustic_worst ?
         (uses_fast_acoustic_opening(profile) ? 1 : 7) * profile.ofdm_fft_size : rate / 10;
-    require(preamble_samples >= minimum_preamble && preamble_samples < minimum_preamble + preamble_rounding,
+    require(baseline_preamble_samples >= minimum_preamble &&
+        baseline_preamble_samples < minimum_preamble + preamble_rounding,
         "moving OFDM preamble missed the configured minimum airtime");
     const auto terminal_samples = (option.acoustic_worst ? 1 : Schedule::terminal_tiles) * profile.ofdm_fft_size;
 
@@ -538,7 +564,15 @@ void transfer(const Options& option, Reception test, Security security = Securit
         test == Reception::busy_quiet || test == Reception::timeout;
     const auto keep_terminal = test == Reception::single_terminal_bank ?
         Schedule::terminal_bank_tiles * Schedule::samples_per_tile : 0;
-    const auto receive_samples = cut_terminal ? waveform_samples - terminal_samples + keep_terminal : waveform_samples;
+    auto receive_samples = cut_terminal ? waveform_samples - terminal_samples + keep_terminal : waveform_samples;
+    if (test == Reception::opening_eof) {
+        require(profile.generous_preamble && profile.ofdm_long_delay && !option.short_profile,
+            "opening EOF requires the full-length Generous long-delay opening");
+        // End before the ordinary opening begins. The additional pair
+        // can nominate a timing origin while the nonce is entirely absent.
+        constexpr auto nonce_tiles = 6;
+        receive_samples = preamble_samples - (profile.ofdm_training_blocks + nonce_tiles) * profile.ofdm_fft_size;
+    }
     if (interruption_start) require(receive_samples > interruption_start + rate / 2,
         "continuation fixture has no later fully addressed DATA region");
     auto encoder = signer ? StreamEncoder(profile, key, std::move(source.encoded), description, SourceEncoding::xz, signer) :
@@ -585,6 +619,11 @@ void transfer(const Options& option, Reception test, Security security = Securit
         const auto available = std::min<std::uint64_t>(out.size(), receive_samples - emitted);
         if (available) {
             const auto count = transmitter.read_analytic(out.first(available));
+            if (option.late_nonce_gap && emitted + count > nonce_gap_begin && emitted < preamble_samples) {
+                const auto from = std::max(emitted, nonce_gap_begin) - emitted;
+                const auto to = std::min(emitted + count, preamble_samples) - emitted;
+                std::fill(out.begin() + from, out.begin() + to, std::complex<float>{});
+            }
             if (interruption_start && emitted + count > interruption_start &&
                 emitted < interruption_start + rate / 2) {
                 const auto from = std::max(emitted, interruption_start) - emitted;
@@ -612,6 +651,7 @@ void transfer(const Options& option, Reception test, Security security = Securit
     StreamDecoder decoder(profile, receiving.key, source_quota, SourceEncoding::xz, signer);
     Receiver* receiver_for_diagnostics = nullptr;
     bool saw_preamble_before_lock = false;
+    bool saw_timing_candidate = false;
     std::size_t preamble_points = 0;
     Receiver receiver(profile, [&](std::span<const float> soft, bool feedback) {
         return decoder.push_interval(soft, feedback);
@@ -647,6 +687,7 @@ void transfer(const Options& option, Reception test, Security security = Securit
         received += count;
         capture_clock->store(capture_start + static_cast<double>(received - 1) / rate, std::memory_order_relaxed);
         receiver.push(std::span<const float>(pcm).first(count));
+        saw_timing_candidate |= receiver.progress().opening.stage == OpeningStage::timing_candidate;
         if (receiver.progress().physical_complete) break;
     }
 
@@ -715,9 +756,11 @@ void transfer(const Options& option, Reception test, Security security = Securit
         require(exact && status.encrypted == key.has_value() && status.authenticated == authenticated &&
             result->authenticated() == authenticated, "moving OFDM did not recover the exact payload under the selected security mode");
         if (option.example_message) {
-            require(waveform_samples <= 10 * rate, "the Acoustic worst message exceeded ten seconds of active audio");
+            const auto added_preamble = preamble_samples - baseline_preamble_samples;
+            const auto active_budget = 10 * rate + added_preamble;
+            require(waveform_samples <= active_budget, "the Acoustic worst message exceeded its adjusted active audio budget");
             const auto lookahead = option.acoustic_worst_weak ? rate / 4 : 0;
-            require(*completion <= lead_samples + 10 * rate + lookahead,
+            require(*completion <= lead_samples + active_budget + lookahead,
                 "the Acoustic worst example message exceeded the terminal completion budget");
         }
         require(result->is_attachment() == !option.short_profile &&
@@ -726,9 +769,12 @@ void transfer(const Options& option, Reception test, Security security = Securit
     } else {
         require(!progress.physical_complete && !completion && !result && !status.authenticated,
             "moving OFDM accepted incomplete or incorrectly addressed input");
-        const bool wrong_address = test == Reception::wrong_key || test == Reception::wrong_epoch;
-        require(progress.acquired != wrong_address, "negative case failed to exercise the expected acquisition decision");
-        if (!wrong_address) require(progress.intervals > 0, "negative case did not reach the DATA stage");
+        const bool no_lock = test == Reception::wrong_key || test == Reception::wrong_epoch ||
+            test == Reception::opening_eof;
+        require(progress.acquired != no_lock, "negative case failed to exercise the expected acquisition decision");
+        if (!no_lock) require(progress.intervals > 0, "negative case did not reach the DATA stage");
+        if (test == Reception::opening_eof) require(saw_timing_candidate && !progress.intervals,
+            "truncated reserve failed to exercise the provisional candidate without DATA");
         if (test == Reception::continued) require(progress.intervals > initial_intervals,
             "loss of lock masked later addressed DATA");
     }
@@ -863,7 +909,7 @@ int main(int argc, char** argv) try {
     } else if (option.reception == Reception::clean_signed_terminal) {
         clean_signed_terminal();
     } else if (option.reception == Reception::opening_display) {
-        stationary_opening_display();
+        stationary_opening_display(option.preamble_reserve);
     } else if (option.security) {
         transfer(option, option.reception, *option.security);
     } else if (option.example_message) {
