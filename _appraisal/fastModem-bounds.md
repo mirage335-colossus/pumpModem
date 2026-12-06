@@ -70,6 +70,49 @@ Fast Modem needs some new rules.
 
 
 
+### New Rules for Signing
+
+Fast Modem AMATEUR signing keys should no longer use ECC, and symmetric, post-quantum asymmetric, and/or possibly RSA-4096, should be used instead. There are rumors of algebraic break or other imminent break against BQP, particularly ECC.
+
+Signing keys must not use up or otherwise reduce entropy needed for Serpent.
+
+Private keyfiles should include symmetric signing keys.
+
+Private and public keyfiles should include signing keys for signatures using, SQIsign-I, SQIsign-V, Falcon-1024, ML-DSA-44, RSA-4096.
+
+For smaller messages, up to 128bytes, symmetric signature alone may be transmitted, with the disadvantage that receivers without the private keys will be unable to authenticate and download or copy to clipboard, etc, larger files, messages.
+
+For messages larger than 128bytes, SQIsign-I signature must always be transmitted.
+
+For files, SQIsign-I signature must always be transmitted.
+
+SQIsign-V signature should be transmitted, in addition to other signatures, if this does not increase transmit duration from transmit duration without signatures, by more than 10%.
+
+Falcon-1024 signature should be transmitted, in addition to other signatures, if this does not increase transmit duration from transmit duration without signatures, by more than 10%.
+
+ML-DSA-44 signature should be transmitted, in addition to other signatures, if this does not increase transmit duration from transmit duration without signatures, by more than 10%.
+
+RSA-4096 signature should be transmitted, in addition to other signatures, if SQIsign-I, SQIsign-V, Falcon-1024, ML-DSA-44 signatures, would also have been transmitted, and if this does not increase transmit duration from transmit duration without signatures, by more than 10%.
+
+
+Encrypted non-AMATEUR transmissions, which already require having the private key at both ends, may rely on the symmetric signature, and are excempt from transmitting the onerous asymmetric signatures in any case.
+
+
+The receiver should also use these signatures if transmitted.
+
+
+Keyfile generation should now also generate a '.pub' keyfile. Cryptoshredding is not needed, and this would only include signature verification authentication public keys.
+
+
+Adding megabits of extra transfer to lower bitrate throughput profiles, etc, however, is absolutely not practical.
+
+Given that Data Pump usually indeed assumes a closed group, usually replacing the asymmetric signature with a symmetric signature will be of little consequence.
+
+
+These signing keyfile rules of course apply only to Fast Modem, and excepting the keyfile using a shared format, not necessarily other Data Pump modems, etc.
+
+
+
 ## New Rules for Channel profiles and Expected profiles
 
 
