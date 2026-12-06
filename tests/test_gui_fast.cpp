@@ -542,28 +542,24 @@ void fast_channel_defaults() {
         const std::string_view name=channel;
         const bool ssb=name=="ssb",fm=name=="fm",radio=ssb||fm;
         check(controller.field(F::fast_sim_baseband_oscillator).selected=="crystal"&&
-              controller.field(F::fast_sim_shift_oscillator).selected==(ssb?"cb-ssb":fm?"ic-7100":"crystal")&&
-              controller.field(F::fast_sim_margin).text==(radio?"3":"1")&&
+              controller.field(F::fast_sim_shift_oscillator).selected==(radio?"ic-7100":"crystal")&&
+              controller.field(F::fast_sim_margin).text=="1"&&
               controller.field(F::fast_sim_shift_hz).text==(ssb?"54000000":fm?"450000000":"0")&&
               controller.enabled(C::fast_transmit),
             "A Fast channel has incorrect oscillator defaults or its default declarations blocked transmission");
-        check((controller.field(F::fast_diagnostics).text.find(ssb?"RF tuning allowance ±6.48 kHz":
-                  fm?"RF tuning allowance ±1.35 kHz":"RF tuning allowance")!=std::string::npos)==radio,
+        check((controller.field(F::fast_diagnostics).text.find(ssb?"RF tuning allowance ±54 Hz":
+                  fm?"RF tuning allowance ±450 Hz":"RF tuning allowance")!=std::string::npos)==radio,
             "The radio preset did not report the pre-tune RF allowance separately from audio");
     }
     controller.select(F::fast_profile,"ssb");
     controller.edit(F::fast_sim_shift_hz,"54000001");
     check(controller.field(F::fast_sim_shift_oscillator).selected=="ic-7100",
-        "SSB default did not switch immediately above 54 MHz");
+        "SSB did not retain the IC-7100 oscillator above 54 MHz");
     controller.select(F::fast_profile,"acoustic-short");
     controller.select(F::fast_profile,"ssb");
-    controller.select(F::fast_sim_shift_hz,"54000000");
-    check(controller.field(F::fast_sim_shift_oscillator).selected=="cb-ssb",
-        "SSB default stayed latched to IC-7100 when returning to 54 MHz after a profile switch");
-    controller.select(F::fast_sim_shift_oscillator,"ic-7100");
     controller.edit(F::fast_sim_shift_hz,"53000000");
     check(controller.field(F::fast_sim_shift_oscillator).selected=="ic-7100",
-        "An explicit SSB oscillator reverted to the default when Shift changed");
+        "SSB did not retain the IC-7100 oscillator below 54 MHz after a profile switch");
     controller.select(F::fast_sim_shift_oscillator,"cb-ssb");
     controller.edit(F::fast_sim_margin,"2");
     controller.edit(F::fast_sim_shift_hz,"145000000");
@@ -571,7 +567,7 @@ void fast_channel_defaults() {
     controller.select(F::fast_simulation,"live");
     controller.select(F::fast_profile,"fm");
     check(controller.field(F::fast_sim_shift_oscillator).selected=="ic-7100"&&
-          controller.field(F::fast_sim_margin).text=="3"&&
+          controller.field(F::fast_sim_margin).text=="1"&&
           controller.field(F::fast_sim_shift_hz).text=="450000000",
         "An editable SSB declaration changed the separate FM defaults");
     controller.select(F::fast_profile,"ssb");
@@ -1389,13 +1385,12 @@ void simulation_profile_revalidation() {
     check(!controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_listen),
           "Live accepted an invalid numeric receiver declaration");
     for(const auto* channel:{"wire","ssb","fm","acoustic"}) {
-        const std::string_view id=channel;
         controller.select(F::fast_profile,channel);
         controller.select(F::fast_sim_spread,"none");
         controller.select(F::fast_sim_selective,"off");
         controller.select(F::fast_sim_baseband_oscillator,"off");
         controller.select(F::fast_sim_shift_oscillator,"ic-7100");
-        check(controller.field(F::fast_sim_margin).text==(id=="ssb"||id=="fm"?"3":"1")&&
+        check(controller.field(F::fast_sim_margin).text=="1"&&
               controller.enabled(C::fast_transmit),
               "A profile switch lost its valid independent receiver draft");
     }

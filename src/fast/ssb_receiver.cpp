@@ -192,15 +192,15 @@ std::optional<ChannelBounds> coherent_admitted_bounds(const Profile& p,const Req
 }
 } // namespace
 
-TunedRadioAudio tuned_radio_audio(SimulationSettings declaration) {
+TunedRadioAudio tuned_radio_audio(Channel channel,SimulationSettings declaration) {
     const auto requested=channel_assumptions(declaration);
     validate(requested);
     const auto relative_ppm=requested.shared_reference?requested.baseband_ppm:requested.shift_ppm;
     const auto tuning_allowance_hz=requested.shift_hz*relative_ppm*requested.margin*1.e-6;
 
-    // The radio must center the signal before its narrow IF and audio
-    // filters. Its RF planning allowance does not describe residual PCM
-    // offset or expand the nominal clock and propagation declarations.
+    // Audio correction is separate from RF tuning and the sample clock.
+    declaration.ssb_capture_offset_hz=channel==Channel::ssb?
+        std::min(tuning_allowance_hz,ssb_capture_offset_limit_hz):0.;
     declaration.shift_hz=0.;
     declaration.shift_ppm=0.;
     declaration.shift_phase_rad_sqrt_s=0.;
@@ -232,6 +232,20 @@ std::optional<ChannelBounds> detail::coherent_receiver_bounds(const Profile& p,c
 
 ReceiverAssumptionBounds receiver_assumption_bounds(const Profile& p,const ChannelAssumptions& a) {
     detail::validate_channel_spread(p.channel,a);
+    validate(a);
+    if(a.ssb_capture_offset_hz>0.) {
+        if(p.channel!=Channel::ssb||a.shift_hz!=0.)
+            throw Error("Fast captured SSB offset requires the SSB profile and its separate RF planning controls");
+        auto centered=a;
+        centered.ssb_capture_offset_hz=0.;
+        auto bounds=receiver_assumption_bounds(p,centered);
+        bounds.requested.frequency_hz+=a.ssb_capture_offset_hz;
+        bounds.admitted.frequency_hz+=a.ssb_capture_offset_hz;
+        const auto sideband=bounds.requested.frequency_hz+3.*a.doppler_hz*a.margin;
+        if(occupied_lower_hz(p)<=sideband||occupied_upper_hz(p)+sideband>=p.sample_rate*.5)
+            throw Error("Fast SSB carrier search exceeds the sampled audio band");
+        return bounds;
+    }
     if(fsk::parallel::uses_bank(p))return parallel_receiver_assumptions(p,a);
     if(fsk::uses_active_training(p)) {
         const auto bounds=fsk::active::active_receiver_bounds(p,a);

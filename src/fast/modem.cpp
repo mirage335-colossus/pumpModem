@@ -11,6 +11,7 @@
 #include "sync_keystream.hpp"
 #include "ssb_inverse.hpp"
 #include "ssb_receiver.hpp"
+#include "ssb_carrier.hpp"
 #include "tape_mark.hpp"
 #include <algorithm>
 #include <array>
@@ -2478,13 +2479,153 @@ struct Receiver::Tape {
 
 };
 
+struct Receiver::Carrier {
+    Profile profile;
+    ChannelAssumptions residual;
+    std::uint32_t rate;
+    std::stop_token stop;
+    detail::ssb_carrier::Acquisition acquisition;
+    WaveformSettings waveform;
+    std::optional<NativeReceiverInput> native;
+    ValidatedIntervalSink sink;
+    SymbolObserver observer,input_observer;
+    std::unique_ptr<Receiver> active;
+    std::optional<detail::ssb_carrier::Translation> translator;
+    std::uint64_t captured=0,offset=0,opening=0,deadline=0;
+    double carrier_hz=0.,nomination_score=0.;
+    ModemProgress state;
+
+    static ChannelAssumptions centered(ChannelAssumptions value) noexcept {
+        value.ssb_capture_offset_hz=0.;
+        return value;
+    }
+
+    Carrier(const Profile& p,ChannelAssumptions a,std::uint32_t input_rate,std::stop_token token,
+            WaveformSettings w,std::optional<NativeReceiverInput> input,ValidatedIntervalSink callback,
+            SymbolObserver iq,SymbolObserver raw)
+        :profile(p),residual(centered(a)),rate(input_rate),stop(token),acquisition(p,rate,a,w,token),
+         waveform(std::move(w)),native(std::move(input)),sink(std::move(callback)),
+         observer(std::move(iq)),input_observer(std::move(raw)) {
+        active=ordinary(waveform);
+    }
+
+    std::unique_ptr<Receiver> ordinary(WaveformSettings address) const {
+        return std::make_unique<Receiver>(profile,sink,observer,input_observer,stop,residual,
+            native,ReceiverInputModel::unknown,std::move(address));
+    }
+
+    void refresh() {
+        state=active->progress();
+        state.carrier_error_hz+=carrier_hz;
+        if(auto& signal=state.last_present_signal;signal) {
+            signal->first+=offset;
+            signal->past_last+=offset;
+        }
+    }
+
+    void choose() {
+        const auto& result=*acquisition.proposal();
+        opening=acquisition.opening_tick();
+        offset=std::max(acquisition.history_tick(),opening-std::min<std::uint64_t>(opening,rate*2/5));
+        carrier_hz=result.offset_hz;
+        nomination_score=result.score;
+        auto addressed=waveform;
+        addressed.epoch=result.epoch;
+        translator.emplace(rate,carrier_hz);
+        const auto translate=[&](detail::ssb_carrier::Translation& mixer,std::span<const float> remaining) {
+            std::vector<float> out;
+            out.reserve(remaining.size());
+            while(!remaining.empty()&&!stop.stop_requested()) {
+                const auto count=std::min(remaining.size(),detail::ssb_carrier::Translation::maximum_block);
+                const auto block=mixer.push(remaining.first(count));
+                out.insert(out.end(),block.begin(),block.end());
+                remaining=remaining.subspan(count);
+            }
+            return out;
+        };
+        const auto corrected=translate(*translator,acquisition.history().subspan(offset-acquisition.history_tick()));
+        if(fsk::parallel::uses_bank(profile)) {
+            const auto local=opening-offset;
+            std::vector<float> ambient;
+            if(addressed.tape_handoff) {
+                // The actual ambient preceded the tape mark. Its spectrum is
+                // independent of the received mark and the keyed transmission.
+                const auto recorded=std::span(addressed.tape_handoff->ambient_pcm);
+                detail::ssb_carrier::Translation reference(rate,carrier_hz);
+                ambient=translate(reference,recorded.last(std::min<std::size_t>(recorded.size(),rate/5)));
+            } else {
+                const auto quiet_end=std::min<std::uint64_t>(corrected.size(),local-std::min<std::uint64_t>(local,rate/25));
+                const auto quiet_size=std::min<std::uint64_t>(quiet_end,rate/5);
+                const auto quiet=std::span(corrected).subspan(quiet_end-quiet_size,quiet_size);
+                ambient.assign(quiet.begin(),quiet.end());
+            }
+            addressed.tape_handoff=std::make_shared<TapeHandoff>(TapeHandoff{local,std::move(ambient)});
+        }
+        const auto baud=profile.acoustic_ofdm?double(profile.sample_rate)/profile.ofdm_fft_size:profile.symbol_rate;
+        deadline=captured+static_cast<std::uint64_t>(std::ceil(rate*(2.+1.25*preamble_symbols(profile)/baud)));
+        active=ordinary(std::move(addressed));
+        active->push(corrected);
+        refresh();
+    }
+
+    std::size_t forward(std::span<const float> samples) {
+        if(!translator)return active->consume(samples);
+        std::size_t used=0;
+        while(!samples.empty()&&!stop.stop_requested()) {
+            const auto count=std::min(samples.size(),detail::ssb_carrier::Translation::maximum_block);
+            const auto in=samples.first(count);
+            if(!std::ranges::all_of(in,[](float v){return std::isfinite(v);}))
+                throw Error("Fast SSB carrier tracking received nonfinite audio");
+            const auto corrected=translator->push(in);
+            used+=count;samples=samples.subspan(count);
+            if(active->consume(corrected)!=corrected.size()||active->progress().physical_complete||
+               !active->progress().failure.empty())break;
+        }
+        return used;
+    }
+
+    std::size_t consume(std::span<const float> samples) {
+        std::size_t used=0;
+        const auto batch_end=captured+samples.size();
+        while(!samples.empty()&&!stop.stop_requested()) {
+            if(state.physical_complete||(!state.failure.empty()&&state.acquired))break;
+            if(state.acquired) {
+                used+=forward(samples);
+                refresh();
+                break;
+            }
+            auto count=acquisition.consume(samples,batch_end);
+            const auto forwarded=forward(samples.first(count));
+            refresh();
+            if(state.acquired)count=forwarded;
+            captured+=count;used+=count;samples=samples.subspan(count);
+            if(state.acquired) {
+                acquisition.release();
+                continue;
+            }
+            if(acquisition.proposal()) {
+                const auto& proposed=*acquisition.proposal();
+                // A disjoint opening window can supply stronger evidence while
+                // the earlier nomination still awaits full keyed verification.
+                const bool newer=acquisition.opening_tick()>opening+rate/5&&proposed.score>nomination_score;
+                if(!translator||!state.failure.empty()||captured>=deadline||newer)choose();
+                if(state.acquired)acquisition.release();
+                else acquisition.advance();
+            } else if(!count)break;
+        }
+        return used;
+    }
+};
+
 fsk::Receiver* detail::ReceiverDiagnostics::fsk(Receiver& receiver) noexcept {
     if(receiver.tape_&&receiver.tape_->active)return fsk(*receiver.tape_->active);
+    if(receiver.carrier_)return fsk(*receiver.carrier_->active);
     return receiver.fsk_.get();
 }
 
 const fsk::Receiver* detail::ReceiverDiagnostics::fsk(const Receiver& receiver) noexcept {
     if(receiver.tape_&&receiver.tape_->active)return fsk(std::as_const(*receiver.tape_->active));
+    if(receiver.carrier_)return fsk(std::as_const(*receiver.carrier_->active));
     return receiver.fsk_.get();
 }
 
@@ -2519,6 +2660,13 @@ Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,
             std::move(sink),std::move(observer),std::move(input_observer),std::move(waveform));
         return;
     }
+    if(assumptions&&assumptions->ssb_capture_offset_hz>0.) {
+        (void)receiver_assumption_bounds(p,*assumptions);
+        if(native_input)input_sample_rate_=fsk::validate_input_format(p,Carrier::centered(*assumptions),native_input,stop,model);
+        carrier_=std::make_unique<Carrier>(p,*assumptions,input_sample_rate_,stop,std::move(waveform),
+            std::move(native_input),std::move(sink),std::move(observer),std::move(input_observer));
+        return;
+    }
     // All public callbacks share complete-path admission, including callers
     // without an explicit declaration. Keep their previous search defaults.
     if(p.modulation==ModulationFamily::fsk) {
@@ -2544,24 +2692,29 @@ void Receiver::push(std::span<const float> samples){(void)consume(samples);}
 std::size_t Receiver::consume(std::span<const float> samples) {
     if(stop_.stop_requested())return 0;
     if(tape_)return tape_->consume(samples);
+    if(carrier_)return carrier_->consume(samples);
     if(fsk_)return fsk_->consume(samples);
     if(impl_)return impl_->consume(samples);
     return acoustic_->consume(samples);
 }
 void Receiver::finish() {
     if(tape_&&tape_->active)tape_->active->finish();
+    if(carrier_)carrier_->active->finish();
     if(fsk_)fsk_->finish();
     if(acoustic_)acoustic_->finish();
     if(impl_)impl_->eof=true;
 }
 const ModemProgress& Receiver::progress() const {
     if(tape_)return tape_->state;
+    if(carrier_)return carrier_->state;
     if(fsk_)return fsk_->progress();
     return acoustic_?acoustic_->progress():impl_->state;
 }
 std::size_t Receiver::workspace_bytes() const {
     if(tape_)return sizeof(Tape)+tape_->scanner.workspace_bytes()+
         (tape_->active?tape_->active->workspace_bytes():0);
+    if(carrier_)return sizeof(Carrier)+carrier_->acquisition.workspace_bytes()+carrier_->active->workspace_bytes()+
+        (carrier_->translator?carrier_->translator->workspace_bytes():0);
     if(fsk_)return fsk_->workspace_bytes();
     if(acoustic_)return acoustic_->workspace_bytes();
     const auto direct=impl_?sizeof(Impl)+(impl_->raw.capacity()+impl_->filtered.capacity())*sizeof(Complex)+
@@ -2572,12 +2725,17 @@ std::size_t Receiver::workspace_bytes() const {
 }
 std::string_view Receiver::backend_name() const noexcept {
     if(tape_)return tape_->active?tape_->active->backend_name():"tape-mark";
+    if(carrier_)return carrier_->active->backend_name();
     if(fsk_)return fsk_->backend_name();
     if(acoustic_)return "acoustic-ofdm";
     if(impl_&&impl_->wire_feedback)return "wire-decision-feedback";
     return standard_ssb_?"standard-ssb":"standard-fast";
 }
 std::optional<std::uint64_t> Receiver::physical_completion_input_tick() const noexcept {
+    if(carrier_) {
+        const auto tick=carrier_->active->physical_completion_input_tick();
+        return tick?std::optional{*tick+carrier_->offset}:std::nullopt;
+    }
     if(tape_) {
         const auto tick=tape_->active?tape_->active->physical_completion_input_tick():std::nullopt;
         return tick?std::optional{tape_->input_tick(*tick)}:std::nullopt;

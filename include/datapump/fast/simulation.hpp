@@ -42,6 +42,9 @@ struct SimulationSettings {
     // the named Expected SNR in the profile's reference band, before any
     // Generous allowances. A normal simulation or playback leaves it empty.
     std::optional<double> expected_noise_snr_db;
+    double ssb_capture_offset_hz = 0;
+    // Absent uses two independently drawn endpoint errors within the bound.
+    std::optional<double> ssb_capture_error_hz;
 };
 
 struct TunedRadioAudio {
@@ -49,10 +52,9 @@ struct TunedRadioAudio {
     double rf_tuning_allowance_hz;
 };
 
-// Plan the external radio tuning range and derive the centered audio model
-// for the SSB and FM voice-band profiles. Numeric raw-audio stress settings
-// retain their original interpretation unless explicitly converted here.
-TunedRadioAudio tuned_radio_audio(SimulationSettings declaration);
+// Separate RF planning from captured audio. SSB can translate the audio
+// by the local receive aperture. FM detuning acts before the discriminator.
+TunedRadioAudio tuned_radio_audio(Channel,SimulationSettings declaration);
 
 // Receiver-side coverage intentionally excludes the simulator-only selective
 // AM diagnostic depths. Those depths affect emitted audio and capture bounds,

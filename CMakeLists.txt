@@ -180,6 +180,7 @@ add_library(datapump_fast STATIC src/fast/profile.cpp src/fast/preset.cpp src/fa
   src/fast/coherent_quiet_observer.cpp
   src/fast/receive_pcm_queue.cpp src/fast/cable_loopback.cpp
   src/fast/ssb_inverse.cpp src/fast/ssb_quiet.cpp
+  src/fast/ssb_carrier.cpp src/fast/ssb_ofdm_carrier.cpp src/fast/ssb_fsk_carrier.cpp src/fast/ssb_qam_carrier.cpp
   src/fast/ssb_receiver.cpp)
 target_include_directories(datapump_fast PUBLIC include)
 target_include_directories(datapump_fast PRIVATE src third_party/xz/src/liblzma/api)
@@ -354,6 +355,13 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     --seed 12467 --source-bytes 2200
     --max-audio-seconds 240 --max-wall-seconds 45)
   set_tests_properties(fast_ssb_narrow_ofdm_acquisition PROPERTIES LABELS fast TIMEOUT 60)
+  foreach(offset IN ITEMS 54 -54)
+    add_test(NAME fast_ssb_narrow_carrier_${offset} COMMAND fast_channel_probe
+      --channel ssb --ssb-expected generous:20 --spread hf-best --seed 8459 --text fox
+      --ssb-capture-offset-hz 54 --ssb-audio-offset-hz ${offset} --expected-test-noise
+      --max-audio-seconds 100 --max-wall-seconds 45)
+    set_tests_properties(fast_ssb_narrow_carrier_${offset} PROPERTIES LABELS fast TIMEOUT 60)
+  endforeach()
   add_test(NAME fast_ssb_narrow_ofdm_clock_drift COMMAND fast_channel_probe
     --channel ssb --ssb-expected generous:20 --spread ft8-disturbed --ssb-many-ray
     --ssb-filter tight --margin 1.12 --seed 60631 --source-bytes 65536
@@ -361,9 +369,11 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   set_tests_properties(fast_ssb_narrow_ofdm_clock_drift PROPERTIES LABELS fast TIMEOUT 300)
   add_test(NAME fast_fm_direct_radio COMMAND fast_channel_probe
     --channel fm --fm-expected 62 --spread none --fm-link direct --fm-rf-cn-db 55 --fm-keyup-ms 300
+    --fm-rf-offset-hz -450
     --seed 12467 --source-bytes 1200 --max-audio-seconds 120 --max-wall-seconds 30)
   add_test(NAME fast_fm_voice_repeater COMMAND fast_channel_probe
     --channel fm --fm-expected 62 --spread hf-best --fm-link repeater --fm-rf-cn-db 55 --fm-keyup-ms 350
+    --fm-rf-offset-hz 450
     --seed 12467 --source-bytes 1200 --max-audio-seconds 120 --max-wall-seconds 30)
   set_tests_properties(fast_fm_direct_radio fast_fm_voice_repeater PROPERTIES LABELS fast TIMEOUT 45)
   add_test(NAME fast_fm_diffuse_acquisition COMMAND fast_channel_probe

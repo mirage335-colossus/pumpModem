@@ -325,6 +325,7 @@ void usage() {
         "  [--ssb-frequency-loss-causal]     Use a continuous causal band stop for the SSB erasure\n"
         "                                     Other SSB Generous simulations use noise-equivalent frequency loss\n"
         "  [--ssb-many-ray]                  Use 8 or 16 diffuse Gaussian paths across the selected SSB delay support\n"
+        "  [--ssb-capture-offset-hz Hz] [--ssb-audio-offset-hz Hz]  Receiver aperture and optional fixed simulated SSB audio shift\n"
         "  [--ssb-filter off|nominal|tight|ripple] Apply a time-invariant receive filter in offline SSB simulation\n"
         "                                     Fourth-order shoulders at 360/2640 Hz (nominal) or 520/2440 Hz (tight)\n"
         "                                     Ripple adds a 10 dB in-band dip at 1750 Hz to the nominal response\n"
@@ -527,6 +528,8 @@ Options parse(int argc, char** argv) {
         else if (option == "--ssb-frequency-loss-position") ssb_loss_position=number(value(),"SSB frequency loss position");
         else if (option == "--ssb-frequency-loss-causal") o.ssb_loss_causal=true;
         else if (option == "--ssb-many-ray") o.ssb_many_ray=true;
+        else if (option == "--ssb-capture-offset-hz") o.channel.ssb_capture_offset_hz=number(value(),"SSB capture offset bound");
+        else if (option == "--ssb-audio-offset-hz") o.channel.ssb_capture_error_hz=number(value(),"SSB captured audio translation");
         else if (option == "--ssb-filter") filter_name=value();
         else if (option == "--ssb-filter-highpass-hz") filter_highpass=number(value(),"SSB filter high-pass edge");
         else if (option == "--ssb-filter-lowpass-hz") filter_lowpass=number(value(),"SSB filter low-pass edge");
@@ -695,6 +698,7 @@ Options parse(int argc, char** argv) {
         throw Error("--replay-paced requires --replay-capture");
     constexpr double radians = std::numbers::pi / 180;
     if(auto& a=o.assumptions) {
+        a->ssb_capture_offset_hz=o.channel.ssb_capture_offset_hz;
         if(assume_base!="off") {
             const auto base=tuning::parse_oscillator_preset(assume_base);
             if(!base.baseband_supported)throw Error("the declared baseband oscillator only describes an RF reference");
@@ -2171,6 +2175,7 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"baseband_phase_rad_sqrt_s\":" << c.baseband_phase_rad_sqrt_s
         << ",\"shift_phase_rad_sqrt_s\":" << c.shift_phase_rad_sqrt_s
         << ",\"shared_reference\":" << c.shared_reference << ",\"shift_hz\":" << c.shift_hz
+        << ",\"ssb_capture_offset_hz\":" << c.ssb_capture_offset_hz
         << ",\"spread\":" << json_string(o.spread) << ",\"delay_ms\":" << c.delay_ms << ",\"doppler_hz\":" << c.doppler_hz
         << ",\"margin\":" << c.margin << ",\"selective_slow_depth\":" << c.selective_slow_depth
         << ",\"selective_fast_depth\":" << c.selective_fast_depth

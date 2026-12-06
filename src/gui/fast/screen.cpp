@@ -133,15 +133,15 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::fast_sim_baseband_oscillator,Command::none,"Baseband oscillator",Slot::fast_baseband_oscillator,
             "Declared relative oscillator bound for receiver search and automatic transmission settings. Values describe both ends, not measured device performance or hardware control. Simulation and explicit loopback tests also inject the selected model; ordinary Live transmission stays clean."),
         placed(Kind::choice,Field::fast_sim_shift_oscillator,Command::none,"Shift oscillator",Slot::fast_shift_oscillator,
-            "Declares the RF oscillator bound. SSB defaults to CB/ATS through 54 MHz and IC-7100 above 54 MHz until you choose an oscillator. FM defaults to IC-7100. On radio profiles this sets the allowance before tuning."),
+            "Declares the RF oscillator bound. SSB and FM default to the IC-7100 model, ±0.5 ppm per radio."),
         placed(Kind::choice,Field::fast_sim_spread,Command::none,"Doppler / delay",Slot::fast_spread,
             "Sets the expected Doppler width and differential delay. IC-7100 FM offers None for line of sight and HF best for short-range multipath. Auto assumes diffuse fading for nonzero spread. Simulation and explicit loopback apply the selected spread."),
         placed(Kind::choice,Field::fast_sim_selective,Command::none,"Selective AM",Slot::fast_selective,
             "Applies independent frequency-selective amplitude variation in Simulation and explicit loopback. Slow uses 0.1Hz, Fast uses 1Hz, and Each applies both. Selecting an effect uses at least 40 seconds of public training before data. Select None for Live audio."),
         placed(Kind::text,Field::fast_sim_margin,Command::none,"Search margin (x)",Slot::fast_margin,
-            "On IC-7100 profiles this expands the pre-tune RF allowance. Fast receives already tuned audio at the declared clock and spread bounds. Other profiles expand audio receiver search."),
+            "The default is 1×. On IC-7100 profiles this scales the RF tuning allowance. For other profiles it scales the audio receiver bounds."),
         placed(Kind::text,Field::fast_sim_shift_hz,Command::none,"Shift frequency (Hz)",Slot::fast_shift_hz,
-            "Converts the declared shift oscillator error to a frequency allowance. Tune the radio separately to bring the signal into its passband."),
+            "Converts the declared shift oscillator error to a frequency allowance. SSB defaults to 54 MHz and FM defaults to 450 MHz. Tune the radio to bring the signal into its passband."),
         [] {auto c=placed(Kind::label,Field::fast_sim_status,Command::none,"",Slot::none);
             c.page=Page::fast_simulation;c.row=2;c.stretch=3;c.purpose=ControlPurpose::presentation;return c;}(),
         [] {auto c=placed(Kind::action,Field::count,Command::fast_transmit,"Transmit",Slot::none);

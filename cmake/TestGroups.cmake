@@ -56,6 +56,8 @@ set(_aliases
   "fast_ssb_wider_diffuse_terminal_contract=test_fast_simulation"
   "fast_ssb_narrow_ofdm_acquisition=fast_channel_probe"
   "fast_ssb_narrow_ofdm_clock_drift=fast_channel_probe"
+  "fast_ssb_narrow_carrier_54=fast_channel_probe"
+  "fast_ssb_narrow_carrier_-54=fast_channel_probe"
   "fast_fm_direct_radio=fast_channel_probe"
   "fast_fm_voice_repeater=fast_channel_probe"
   "fast_fm_diffuse_acquisition=fast_channel_probe"

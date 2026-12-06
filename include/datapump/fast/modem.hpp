@@ -187,12 +187,14 @@ private:
     friend struct detail::ReceiverDiagnostics;
     struct Impl;
     struct Tape;
+    struct Carrier;
     void initialize_standard(Profile,IntervalSink,SymbolObserver,SymbolObserver,const ReceiverAssumptionBounds&,
                              WaveformSettings,bool track_channel);
     std::unique_ptr<Impl> impl_;
     std::unique_ptr<acoustic_ofdm::Receiver> acoustic_;
     std::unique_ptr<fsk::Receiver> fsk_;
     std::unique_ptr<Tape> tape_;
+    std::unique_ptr<Carrier> carrier_;
     std::stop_token stop_;
     bool standard_ssb_ = false;
     std::uint32_t input_sample_rate_ = 0;

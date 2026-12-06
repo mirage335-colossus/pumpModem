@@ -201,16 +201,14 @@ Developer mode reveals the selective AM dropdown in that row. Audio cable
 and both microphone profiles start with Free-running crystal at Baseband
 and Shift, a 1× search margin, and zero Shift frequency.
 
-IC-7100 SSB and FM start with Free-running crystal at Baseband and a 3× RF
-search margin. SSB starts at 54 MHz with CB SSB / ATS Mini V4 SSB at Shift,
-for a pre-tune RF allowance of ±6.48 kHz. While the SSB oscillator follows
-its default, Shift frequencies above 54 MHz use the IC-7100 model. FM starts
-at 450 MHz with the IC-7100 model, for a pre-tune allowance of ±1.35 kHz.
-The radio tunes the signal into its passband before Fast receives the audio.
-Fast applies the tuned-audio clock and spread bounds at 1×. Console shows
-the pre-tune RF allowance alongside the audio bandwidth. Each channel
-remembers explicit oscillator, spread, margin, and Shift edits when switching
-profiles.
+IC-7100 SSB and FM start with Free-running crystal at Baseband, the IC-7100
+±0.5 ppm per radio model at Shift, and a 1× RF search margin. SSB starts at
+54 MHz for a ±54 Hz relative tuning allowance. FM starts at 450 MHz for
+±450 Hz. Console shows the RF tuning allowance alongside the audio bandwidth.
+The SSB servo follows carrier offset in captured audio and shows the measured
+correction separately from the operator's Shift setting. Each channel retains
+its oscillator, spread, margin, and Shift edits across reception and profile
+changes.
 
 Sim / live configures
 assumed transmit power (W), path loss (dB), and receiver noise density (dBm/Hz
@@ -219,8 +217,8 @@ Simulation, the locally emitted Fast waveform passes through the Fast native
 sampled channel and Fast receiver. Simulation or an explicitly started loopback
 test applies the selected audio oscillator, spread and AM effects. Cable and
 acoustic test modes can also inject the declared RF translation effect. The
-IC-7100 profiles instead exercise the audio after RF tuning, including the
-declared audio clock and spread. Simulation results are labeled separately
+IC-7100 SSB exercises a captured-audio carrier offset and both radio profiles
+exercise their declared audio clock and spread. Simulation results are labeled separately
 from live audio results. A simulation begins from a local transmission and
 retains the channel's delayed tail. The receiver verifies terminal and lock-loss
 evidence without opening hardware audio. Mode changes alter effect injection and audio ownership, not the

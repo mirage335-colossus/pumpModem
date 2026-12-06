@@ -128,38 +128,35 @@ at the same GUI settings. [Acoustic spread checks](validation.md#fast-acoustic-s
 The IC-7100 SSB and FM profiles process audio delivered by an externally tuned
 radio. The GUI uses these default RF tuning assumptions.
 
-| Profile | Frequency | Oscillator model | Relative error before margin | Planning range at 3× |
-| --- | ---: | --- | ---: | ---: |
-| IC-7100 SSB | 54 MHz | CB SSB / ATS Mini V4, ±20 ppm/radio | ±2.16 kHz | ±6.48 kHz |
-| IC-7100 FM | 450 MHz | IC-7100, ±0.5 ppm/radio | ±450 Hz | ±1.35 kHz |
+| Profile | Frequency | Oscillator model | Default range at 1× |
+| --- | ---: | --- | ---: |
+| IC-7100 SSB | 54 MHz | IC-7100, ±0.5 ppm/radio | ±54 Hz |
+| IC-7100 FM | 450 MHz | IC-7100, ±0.5 ppm/radio | ±450 Hz |
 
-Above 54 MHz, SSB defaults to the IC-7100 oscillator model. An explicit
-oscillator choice takes precedence.
-The RF planning range sums the two independent endpoint tolerances and
-applies the selected margin. The radio must bring the signal into its
-receive passband before the Fast audio receiver can acquire. Icom specifies
-the IC-7100 SSB filter at 2.4 kHz and FM selectivity at 12 kHz in the wider
+The RF planning range sums the endpoint tolerances and applies the selected
+margin. Larger declarations can require external coarse tuning. Captured SSB
+audio uses up to 60 Hz of that range for local acquisition. The receiver
+searches existing keyed opening observations and uses the proposed carrier
+offset to translate one native-rate audio stream. The ordinary receiver
+verifies that stream with its full opening and held references, and its
+timing servo follows the recovered audio sample clock. The RF Shift field
+stores the operator's setting. Console shows the measured audio correction
+separately. Fast receives audio from the radio, which controls the RF passband.
+Icom specifies a 2.4 kHz SSB filter and 12 kHz FM selectivity in the wider
 setting. [Icom IC-7100 specifications](https://www.icomjapan.com/lineup/products/IC-7100EUR/)
 
-Both the live receiver declaration and the GUI's diagnostic audio channel
-use the centered recovered-audio model at the nominal clock and diffuse
-spread. Applying 3× to the audio crystal would increase its 100 ppm
-relative bound to 300 ppm, beyond the tested 100 ppm stationary and 120 ppm
-moving OFDM envelopes. The RF planning allowance does not certify residual
-tuning or lock outside those audio limits. It also does not tune the radio.
-Explicit numerical native simulation continues to accept a directly modeled
-audio translation where its selected waveform can support it.
+SSB simulation and explicit loopback can apply the captured audio offset with
+the declared spread and nominal baseband clock. The waveform transmitted in
+ordinary Live keeps its fixed, separately addressed ciphertext symbols. For
+replay with a public tape mark, the timestamp finder searches the captured
+offset with the existing public timestamp code. The recovered UTC then
+identifies the ordinary keyed waveform for carrier acquisition and tracking.
 
-Fine tuning matters for narrow SSB OFDM. A centered HF Best 4-QAM setup with
-5.859 Hz carrier spacing acquired at both signs of 0.5 Hz residual translation
-and failed at both signs of 5 Hz. For a rectangular observation, the latter
-offset leaves about 2.75% of each carrier's power in the intended FFT bin.
-A 4-FSK setup completed at both signs of 5 Hz in two modeled channel
-realizations. One used the 45-second fallback after
-missing the terminal. These probes kept the declaration at the nominal crystal
-bound and injected the residual after modulation. They establish test points
-for those waveforms only. Icom provides 1 Hz RIT steps as a fine tuning option.
-[Receiver checks](validation.md#fast-expected-test-noise-and-tuned-radio-defaults)
+FM RF detuning acts before the discriminator. In the native FM fixture it
+contributes a constant discriminator term which the receive audio filter
+removes. The modem still follows the sample clock in the recovered audio. A
+signed RF offset requires observations from the radio, such as its receive
+tuning interface. The IC-7100 supports 1 Hz readout with receive-only RIT.
 [IC-7100 manual](https://www.icomamerica.com/api/download.php?fl=JTJGdXBsb2FkcyUyRnN1cHBvcnQlMkZtYW51YWwlMkZJQy03MTAwX0VOR19GTV81LnBkZg%3D%3D&post_id=2288#page=99)
 
 A centered audio probe at each named SNR recovered exact authenticated

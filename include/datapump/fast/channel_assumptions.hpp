@@ -22,9 +22,14 @@ struct ChannelAssumptions {
     double selective_fast_depth = 0;
     double margin = 1;
     SpreadEvolution spread_evolution = SpreadEvolution::fixed;
+    // Common SSB translation to remove before the regular receiver. This
+    // is an absolute captured-audio bound after RF planning margin.
+    double ssb_capture_offset_hz = 0;
 
     bool operator==(const ChannelAssumptions&) const = default;
 };
+
+inline constexpr double ssb_capture_offset_limit_hz = 60.;
 
 void validate(const ChannelAssumptions&);
 inline bool requires_extended_training(const ChannelAssumptions& a) noexcept {

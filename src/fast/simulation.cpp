@@ -78,7 +78,7 @@ ChannelAssumptions channel_assumptions(const SimulationSettings& settings) noexc
     return {settings.baseband_ppm, settings.baseband_phase_rad_sqrt_s, settings.shift_ppm,
         settings.shift_phase_rad_sqrt_s, settings.shared_reference, settings.shift_hz, settings.delay_ms,
         settings.doppler_hz, 0., 0., settings.margin,
-        law};
+        law,settings.ssb_capture_offset_hz};
 }
 
 void validate(const ChannelAssumptions& settings) {
@@ -95,7 +95,8 @@ void validate(const ChannelAssumptions& settings) {
         !in_range(settings.doppler_hz, 0, 1000) ||
         !in_range(settings.selective_slow_depth, 0, 1) ||
         !in_range(settings.selective_fast_depth, 0, 1) ||
-        !in_range(settings.margin, 1, 3))
+        !in_range(settings.margin, 1, 3) ||
+        !in_range(settings.ssb_capture_offset_hz,0,ssb_capture_offset_limit_hz))
         throw Error("Fast channel assumptions are outside the supported ranges");
 }
 
@@ -105,6 +106,10 @@ void validate(const Profile& profile, const SimulationSettings& settings, Channe
         throw Error("Fast selective-AM depths are outside the supported ranges");
     const auto assumptions=channel_assumptions(settings);
     (void)receiver_assumption_bounds(profile,assumptions);
+    if(settings.ssb_capture_error_hz&&
+       (!in_range(*settings.ssb_capture_error_hz,-settings.ssb_capture_offset_hz,settings.ssb_capture_offset_hz)||
+        profile.channel!=Channel::ssb))
+        throw Error("The simulated Fast SSB frequency error exceeds the declared capture offset");
     if (purpose == ChannelPurpose::receiver_simulation &&
         (!in_range(settings.transmit_watts, 1e-9, 1e9) ||
          !in_range(settings.path_loss_db, 0, 300) ||
@@ -120,7 +125,7 @@ void validate(const Profile& profile, const SimulationSettings& settings, Channe
 
     const double clock = relative_clock_bound(assumptions) * 1e-6;
     const double shift = settings.shift_hz * relative_shift_ppm(assumptions) * 1e-6 /
-        (1 - settings.baseband_ppm * .5e-6);
+        (1 - settings.baseband_ppm * .5e-6)+settings.ssb_capture_offset_hz;
     const double spread = propagation_frequency_allowance(settings);
     const auto low = occupied_lower_hz(profile) * (1 - clock);
     const auto high = occupied_upper_hz(profile) * (1 + clock);
@@ -301,9 +306,14 @@ struct SimulationChannel::Impl {
             }
             report.shift_error_hz = settings.shift_hz * relative * 1e-6 / rx_scale;
         }
+        if(settings.ssb_capture_offset_hz>0.) {
+            const auto local=endpoint(settings.ssb_capture_offset_hz,shift_rng);
+            const auto remote=endpoint(settings.ssb_capture_offset_hz,shift_rng);
+            report.shift_error_hz=settings.ssb_capture_error_hz.value_or(remote-local);
+        }
         const double audio_center = (occupied_lower_hz(profile) + occupied_upper_hz(profile)) * .5;
         report.frequency_bound_hz = (audio_center * settings.baseband_ppm + settings.shift_hz * shift_ppm) *
-            1e-6 * settings.margin / (1 - settings.baseband_ppm * .5e-6);
+            1e-6 * settings.margin / (1 - settings.baseband_ppm * .5e-6)+settings.ssb_capture_offset_hz;
         const auto shift_diffusion = settings.shift_hz == 0 || settings.shared_reference
             ? 0. : settings.shift_phase_rad_sqrt_s;
         const auto phase_diffusion = std::hypot(settings.baseband_phase_rad_sqrt_s, shift_diffusion);

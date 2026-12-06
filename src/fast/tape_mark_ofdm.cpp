@@ -1,4 +1,5 @@
 #include "tape_mark.hpp"
+#include "datapump/resampler.hpp"
 #include "search_fft.hpp"
 #include "short_tile_transform.hpp"
 #include "single_carrier_waveform.hpp"
@@ -84,11 +85,11 @@ struct AxisEvidence {
     double angle() const {return .5*std::arg(-direction);}
 };
 
-AxisEvidence axis(const Prefix& prefix,const PairSpectra& spectra,std::size_t pair) {
+AxisEvidence axis(const Prefix& prefix,const PairSpectra& spectra,std::size_t pair,int shift=0) {
     AxisEvidence result;
     const auto count=prefix.lanes(pair);
     for(std::size_t lane=0;lane<count;++lane) {
-        const auto k=prefix.carrier(lane,count);
+        const auto k=static_cast<std::size_t>(static_cast<std::ptrdiff_t>(prefix.carrier(lane,count))+shift);
         const auto product=spectra.second[k]*std::conj(spectra.first[k]);
         const auto magnitude=std::abs(product);
         const auto sum=std::norm(spectra.first[k])+std::norm(spectra.second[k]);
@@ -104,6 +105,42 @@ AxisEvidence axis(const Prefix& prefix,const PairSpectra& spectra,std::size_t pa
     return result;
 }
 
+void include(AxisEvidence& combined,const AxisEvidence& measured) {
+    combined.direction+=measured.direction;
+    combined.mean+=measured.mean;
+    combined.weight+=measured.weight;
+}
+
+bool plausible_timestamp(const AxisEvidence& evidence) {
+    // Independently phased noise falls as 1/sqrt(number of tones). A
+    // sustained tone can have an axis but lacks balanced bit polarities.
+    return evidence.score()>=std::max(.16,3.5/std::sqrt(std::max(1.,evidence.weight)))&&
+        std::abs(evidence.mean)<=.65*evidence.weight;
+}
+
+void accumulate_timestamp(const Prefix& prefix,const PairSpectra& spectra,std::size_t pair,
+                           int shift,double phase,std::span<float,word_bits> soft) {
+    const auto measured=axis(prefix,spectra,pair,shift).angle();
+    // Independent fades still leave a half-turn ambiguity for each pair.
+    const auto angle=phase+std::remainder(measured-phase,std::numbers::pi);
+    const auto derotate=std::polar(1.,-angle);
+    const auto count=prefix.lanes(pair);
+    for(std::size_t lane=0;lane<count;++lane) {
+        const auto k=static_cast<std::size_t>(static_cast<std::ptrdiff_t>(prefix.carrier(lane,count))+shift);
+        const auto x=spectra.first[k],y=spectra.second[k];
+        const auto energy=std::norm(x)+std::norm(y);
+        if(energy<=std::numeric_limits<double>::min())continue;
+        const auto evidence=(derotate*y*std::conj(x)).imag()/std::sqrt(energy);
+        soft[prefix.bit(pair,lane)]+=static_cast<float>(evidence);
+    }
+}
+
+std::optional<std::uint64_t> timestamp_either_polarity(std::span<float,word_bits> soft,std::stop_token stop) {
+    if(const auto epoch=timestamp_from_soft(soft,stop))return epoch;
+    for(auto& value:soft)value=-value;
+    return timestamp_from_soft(soft,stop);
+}
+
 struct Candidate {
     std::size_t origin=0;
     AxisEvidence axis;
@@ -117,24 +154,117 @@ std::optional<std::uint64_t> decode_candidate(const Prefix& prefix,const Search&
         if(search.stop.stop_requested())return {};
         const auto origin=candidate.origin+2*pair*prefix.samples_per_tile;
         spectra.read(search.pcm,origin,frequency,prefix.rate,transform,search.stop);
-        const auto measured=axis(prefix,spectra,pair).angle();
-        // The blind axis has a half-turn ambiguity. Keep that choice
-        // consistent across moving and independently faded tile pairs.
-        const auto angle=expected+std::remainder(measured-expected,std::numbers::pi);
-        const auto derotate=std::polar(1.,-angle);
-        const auto count=prefix.lanes(pair);
-        for(std::size_t lane=0;lane<count;++lane) {
-            const auto k=prefix.carrier(lane,count);
-            const auto x=spectra.first[k],y=spectra.second[k];
-            const auto energy=std::norm(x)+std::norm(y);
-            if(energy<=std::numeric_limits<double>::min())continue;
-            const auto evidence=(derotate*y*std::conj(x)).imag()/std::sqrt(energy);
-            soft[prefix.bit(pair,lane)]+=static_cast<float>(evidence);
+        accumulate_timestamp(prefix,spectra,pair,0,expected,soft);
+    }
+    return timestamp_either_polarity(soft,search.stop);
+}
+
+struct WideCandidate {
+    std::size_t origin;
+    double fractional_bin,score;
+};
+
+std::vector<float> narrow_pcm(std::span<const float> pcm,std::uint32_t rate,unsigned factor,std::stop_token stop) {
+    std::vector<float> result((pcm.size()+factor-1)/factor);
+    audio::Resampler resampler(rate,rate/factor);
+    std::size_t consumed=0,produced=0;
+    while(!resampler.finished()) {
+        if(stop.stop_requested())return {};
+        const auto progress=resampler.process(pcm.subspan(consumed),std::span(result).subspan(produced),true);
+        consumed+=progress.consumed;
+        produced+=progress.produced;
+        if(!progress.consumed&&!progress.produced&&!resampler.finished())return {};
+    }
+    result.resize(produced);
+    return result;
+}
+
+std::optional<Detection> decode_wide_ssb(const Prefix& prefix,const Search& search,std::size_t last) {
+    // Widen SSB carrier acquisition on the receive side. Downsample the
+    // narrow audio band once. The tile duration and every bin coordinate
+    // are unchanged. Integer shifts then reindex a fractional FFT, so their
+    // number does not multiply transform work.
+    const auto spacing=prefix.rate/prefix.samples_per_tile;
+    const auto limit=std::min(search.frequency_bound_hz,ssb_capture_offset_limit_hz+.5);
+    const auto highest=prefix.first_bin+prefix.tones-1;
+    const unsigned factor=highest*spacing+limit<.35*prefix.rate/4.?4U:1U;
+    const auto length=prefix.samples_per_tile/factor;
+    const auto projected_rate=prefix.rate/factor;
+    if(highest>=length/2)return {};
+    const auto max_shift=static_cast<int>(std::min({std::ceil(limit/spacing+.5),
+        double(prefix.first_bin-1),double(length/2-1-highest)}));
+    const auto lookback=2*prefix.pairs*length;
+    auto input=search.pcm;
+    std::vector<float> projected;
+    if(factor>1) {
+        projected=narrow_pcm(search.pcm,static_cast<std::uint32_t>(prefix.rate),factor,search.stop);
+        if(projected.empty())return {};
+        input=projected;
+    }
+    if(input.size()<lookback)return {};
+    const auto earliest=(search.first_origin+factor/2)/factor;
+    const auto latest=std::min((last+factor/2)/factor,input.size()-lookback);
+    if(earliest>latest)return {};
+    const auto count=std::min(timing_candidates,latest-earliest+1);
+    const auto probe_pairs=std::min(prefix.pairs,std::size_t{2});
+    const Transform transform(length);
+    std::vector<PairSpectra> spectra;
+    spectra.reserve(prefix.pairs);
+    for(std::size_t i=0;i<prefix.pairs;++i)spectra.emplace_back(length);
+    constexpr std::array fractions{0.,-1./3.,1./3.};
+    std::vector<WideCandidate> candidates;
+    candidates.reserve(count*fractions.size());
+    const auto read=[&](std::size_t origin,double fraction,std::size_t pairs) {
+        for(std::size_t pair=0;pair<pairs;++pair) {
+            if(search.stop.stop_requested())return;
+            spectra[pair].read(input,origin+2*pair*length,fraction*spacing,projected_rate,transform,search.stop);
+        }
+    };
+    const auto within=[&](int shift,double fraction) {
+        return std::abs((shift+fraction)*spacing)<=limit+.55*spacing;
+    };
+    for(std::size_t i=0;i<count;++i) {
+        const auto origin=earliest+(count==1?0:i*(latest-earliest)/(count-1));
+        for(const auto fraction:fractions) {
+            read(origin,fraction,probe_pairs);
+            if(search.stop.stop_requested())return {};
+            double score=0.;
+            for(int shift=-max_shift;shift<=max_shift;++shift) {
+                if(!within(shift,fraction))continue;
+                AxisEvidence combined;
+                for(std::size_t pair=0;pair<probe_pairs;++pair)
+                    include(combined,axis(prefix,spectra[pair],pair,shift));
+                if(plausible_timestamp(combined))score=std::max(score,combined.score());
+            }
+            if(score>0.)candidates.push_back({origin,fraction,score});
         }
     }
-    if(const auto epoch=timestamp_from_soft(soft,search.stop))return epoch;
-    for(auto& value:soft)value=-value;
-    return timestamp_from_soft(soft,search.stop);
+    std::ranges::sort(candidates,[](const auto& a,const auto& b){return a.score>b.score;});
+    struct ShiftFit {int bins;AxisEvidence evidence;};
+    std::vector<ShiftFit> shifts;
+    shifts.reserve(2*max_shift+1);
+    for(const auto& candidate:std::span(candidates).first(std::min(candidates.size(),decode_candidates))) {
+        read(candidate.origin,candidate.fractional_bin,prefix.pairs);
+        if(search.stop.stop_requested())return {};
+        shifts.clear();
+        for(int shift=-max_shift;shift<=max_shift;++shift) {
+            if(!within(shift,candidate.fractional_bin))continue;
+            AxisEvidence combined;
+            for(std::size_t pair=0;pair<prefix.pairs;++pair)
+                include(combined,axis(prefix,spectra[pair],pair,shift));
+            if(plausible_timestamp(combined))shifts.push_back({shift,combined});
+        }
+        std::ranges::sort(shifts,[](const auto& a,const auto& b){return a.evidence.score()>b.evidence.score();});
+        for(const auto& fit:shifts) {
+            if(search.stop.stop_requested())return {};
+            std::array<float,word_bits> soft{};
+            for(std::size_t pair=0;pair<prefix.pairs;++pair)
+                accumulate_timestamp(prefix,spectra[pair],pair,fit.bins,fit.evidence.angle(),soft);
+            if(const auto epoch=timestamp_either_polarity(soft,search.stop))
+                return Detection{*epoch,std::clamp(candidate.origin*factor,search.first_origin,last),fit.evidence.score()};
+        }
+    }
+    return {};
 }
 
 void shape(const Prefix& prefix,std::vector<std::complex<float>>& result) {
@@ -209,6 +339,9 @@ std::optional<Detection> decode_ofdm(const Profile& p,const Search& search) {
     if(search.pcm.size()<prefix.samples()||search.first_origin>search.last_origin||
        search.first_origin>search.pcm.size()-prefix.samples())return {};
     const auto last=std::min(search.last_origin,search.pcm.size()-prefix.samples());
+    const auto spacing=prefix.rate/prefix.samples_per_tile;
+    if(p.channel==Channel::ssb&&search.frequency_bound_hz>=spacing)
+        return decode_wide_ssb(prefix,search,last);
     const auto range=last-search.first_origin;
     const auto count=std::min(timing_candidates,range+1);
     const Transform transform(prefix.samples_per_tile);
@@ -221,20 +354,11 @@ std::optional<Detection> decode_ofdm(const Profile& p,const Search& search) {
         AxisEvidence combined;
         for(std::size_t pair=0;pair<std::min(prefix.pairs,std::size_t{2});++pair) {
             spectra.read(search.pcm,origin+2*pair*prefix.samples_per_tile,0.,prefix.rate,transform,search.stop);
-            const auto measured=axis(prefix,spectra,pair);
-            combined.direction+=measured.direction;
-            combined.mean+=measured.mean;
-            combined.weight+=measured.weight;
+            include(combined,axis(prefix,spectra,pair));
         }
-        // For independent phases the normalized second moment falls as
-        // 1/sqrt(number of tones). A continuous tone can have a strong
-        // axis but cannot supply plausible evidence for both polarities.
-        if(combined.score()>=std::max(.16,3.5/std::sqrt(std::max(1.,combined.weight)))&&
-           std::abs(combined.mean)<=.65*combined.weight)
-            candidates.push_back({origin,combined});
+        if(plausible_timestamp(combined))candidates.push_back({origin,combined});
     }
     std::ranges::sort(candidates,[](const Candidate& a,const Candidate& b){return a.axis.score()>b.axis.score();});
-    const auto spacing=prefix.rate/prefix.samples_per_tile;
     const auto limit=std::max(0.,search.frequency_bound_hz);
     for(const auto& candidate:std::span(candidates).first(std::min(candidates.size(),decode_candidates))) {
         if(search.stop.stop_requested())return {};

@@ -9,6 +9,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <queue>
@@ -109,6 +110,45 @@ std::vector<Complex> baseband(std::span<const float> pcm,const Profile& p,std::u
     while(!real.finished()) {
         if(stop.stop_requested())return {};
         if(!push({},{},true).produced&&!real.finished())throw Error("Fast tape mark resampler drain stalled");
+    }
+    return result;
+}
+
+std::vector<double> shifted_filter_centers(std::span<const Complex> spectrum,double rate,
+        double baud,double bound) {
+    const auto size=spectrum.size();
+    const auto midpoint=static_cast<double>(size/2);
+    const auto bins_per_hz=static_cast<double>(size)/rate;
+    std::vector<double> power(size+1);
+    for(std::size_t i=0;i<size;++i) {
+        const auto bin=spectrum[(i+size/2)%size];
+        if(!std::isfinite(bin.real())||!std::isfinite(bin.imag()))return {};
+        power[i+1]=power[i]+std::norm(std::complex<double>(bin));
+    }
+    const auto band_power=[&](double low,double high) {
+        const auto first=static_cast<std::size_t>(std::clamp(std::ceil(midpoint+low*bins_per_hz),0.,double(size)));
+        const auto past=static_cast<std::size_t>(std::clamp(std::ceil(midpoint+high*bins_per_hz),0.,double(size)));
+        return (power[past]-power[first])/std::max<std::size_t>(1,past-first);
+    };
+    struct Center {double frequency,score;};
+    const auto steps=std::clamp(static_cast<unsigned>(std::ceil(2*bound/(.08*baud))),1U,512U);
+    std::vector<Center> candidates;
+    for(unsigned i=0;i<=steps;++i) {
+        const auto frequency=-bound+2*bound*i/steps;
+        const auto inner=band_power(frequency-.5*baud,frequency+.5*baud);
+        const auto lower=band_power(frequency-baud,frequency-.6*baud);
+        const auto upper=band_power(frequency+.6*baud,frequency+baud);
+        // A concentrated occupied band proposes a receive filter center.
+        // Compare its neighboring noise floors and retain separated guesses.
+        candidates.push_back({frequency,inner-.5*(lower+upper)});
+    }
+    std::ranges::sort(candidates,std::greater<>(),&Center::score);
+    std::vector<double> result;
+    for(const auto& candidate:candidates) {
+        if(std::abs(candidate.frequency)<=.04*baud)continue;
+        if(std::ranges::any_of(result,[&](auto other){return std::abs(other-candidate.frequency)<.10*baud;}))continue;
+        result.push_back(candidate.frequency);
+        if(result.size()==5)break;
     }
     return result;
 }
@@ -251,7 +291,15 @@ std::optional<Detection> decode_single_carrier(const Profile& p,const Search& se
     const auto crop=bounded.first_origin>padding?bounded.first_origin-padding:0;
     const auto end=bounded.last_origin+g.span;
     const auto past=end+std::min(padding,search.pcm.size()-end);
-    const auto rate=static_cast<std::uint32_t>(std::ceil(double(p.sample_rate)/g.grid_step));
+    const bool wide_ssb=p.channel==Channel::ssb&&std::isfinite(search.frequency_bound_hz)&&
+        search.frequency_bound_hz>1.;
+    const auto bound=wide_ssb?std::min(search.frequency_bound_hz,500.):0.;
+    auto grid_step=g.grid_step;
+    // Preserve the shifted occupied band before any narrow-band filtering.
+    // The normal 750 samples/s slowest-radio grid already admits ±54 Hz.
+    const auto edge=.5*(1.+p.rolloff)*p.symbol_rate+bound;
+    while(wide_ssb&&grid_step>1&&double(p.sample_rate)/grid_step<4*edge)grid_step/=2;
+    const auto rate=static_cast<std::uint32_t>(std::ceil(double(p.sample_rate)/grid_step));
     const auto ratio=double(rate)/p.sample_rate;
     const auto sps=g.sps*ratio;
     const auto half=static_cast<std::size_t>(std::ceil(g.radius*sps));
@@ -263,13 +311,15 @@ std::optional<Detection> decode_single_carrier(const Profile& p,const Search& se
     const fft::FloatPlan fft_plan(size,search.stop);
     fft::fft(input,false,fft_plan,search.stop);
     std::vector<Complex> match(size);
+    std::vector<float> pulse(2*half+1);
+    for(std::size_t i=0;i<pulse.size();++i)
+        pulse[i]=static_cast<float>(root_raised_cosine((double(i)-half)/sps,p.rolloff)/sps);
     const auto apply_match=[&](double frequency) {
         std::ranges::fill(match,Complex{});
         const auto angular=2*pi*frequency/rate;
-        for(std::size_t i=0;i<2*half+1;++i) {
+        for(std::size_t i=0;i<pulse.size();++i) {
             const auto tick=double(i)-half;
-            const auto pulse=static_cast<float>(root_raised_cosine(tick/sps,p.rolloff)/sps);
-            match[i]=frequency==0.?Complex{pulse,0}:std::polar(1.f,static_cast<float>(angular*tick))*pulse;
+            match[i]=frequency==0.?Complex{pulse[i],0}:std::polar(1.f,static_cast<float>(angular*tick))*pulse[i];
         }
         fft::fft(match,false,fft_plan,search.stop);
         fft::multiply_spectra(match,match,input,search.stop);
@@ -277,6 +327,13 @@ std::optional<Detection> decode_single_carrier(const Profile& p,const Search& se
         return find_timestamp(std::span(match).subspan(half,unpadded),sps,g.radius,ratio,crop,bounded);
     };
     if(auto found=apply_match(0.))return found;
+    if(wide_ssb) {
+        for(const auto center:shifted_filter_centers(input,rate,p.symbol_rate,bound)) {
+            if(search.stop.stop_requested())return {};
+            if(auto found=apply_match(center))return found;
+        }
+        return {};
+    }
     // A sizable admitted offset can skew the sampled matched-filter eye.
     // Try two bounded recenterings only after the nominal receiver misses.
     const auto shift=std::min(search.frequency_bound_hz,.30*p.symbol_rate)/2;

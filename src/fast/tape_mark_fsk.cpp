@@ -29,6 +29,12 @@ constexpr unsigned bank_cell_ticks = 2 * active_cell_ticks;
 constexpr unsigned maximum_origins = 129;
 constexpr double fine_timing_seconds = .002;
 constexpr double carrier_step_hz = 1.6;
+// Half a wide active step loses about 0.13 dB in a 24 ms aperture.
+// The wider 125 Hz pair already combines three spectral projections per tone.
+constexpr double wide_active_step_hz = 7.8125;
+constexpr double wide_single_step_hz = bank::bin_hz / 2.;
+constexpr int wide_bank_shift_bins = 2;
+constexpr double wide_carrier_bound_hz = wide_bank_shift_bins * bank::bin_hz;
 constexpr double energy_floor = 1.e-24;
 using SoftWord = std::array<float, word_bits>;
 constexpr unsigned bank_look_samples = bank::audio_rate * 4 / 1000;
@@ -216,12 +222,14 @@ std::optional<Detection> decode_single(const Profile& p, const Geometry& geometr
     constexpr unsigned bank_look_ticks = analysis_rate * 4 / 1000;
     const auto look = geometry.parallel ? bank_look_ticks : 0U;
     const auto spacing = p.fsk_spacing_hz;
-    const auto carrier_steps = geometry.parallel ? 0 :
-        static_cast<int>(std::ceil(search.frequency_bound_hz / carrier_step_hz));
+    const auto wide = search.frequency_bound_hz > 4.;
+    const auto step = wide ? (geometry.parallel ? wide_single_step_hz : wide_active_step_hz) : carrier_step_hz;
+    const auto carrier_steps = geometry.parallel && !wide ? 0 :
+        static_cast<int>(std::ceil(search.frequency_bound_hz / step));
     Candidate candidate;
     std::array<std::array<std::vector<Complex>, 3>, 4> projections;
     for (int shift = -carrier_steps; shift <= carrier_steps && !search.stop.stop_requested(); ++shift) {
-        const auto cfo = std::clamp(shift * carrier_step_hz, -search.frequency_bound_hz, search.frequency_bound_hz);
+        const auto cfo = std::clamp(shift * step, -search.frequency_bound_hz, search.frequency_bound_hz);
         const auto bins = geometry.parallel ? 3U : 1U;
         for (unsigned tone = 0; tone < geometry.tones; ++tone) {
             const auto frequency = (tone - (geometry.tones - 1) * .5) * spacing + cfo;
@@ -259,39 +267,48 @@ struct BankPower {
     double low = 0., high = 0., reference = 0.;
 };
 
-using BankWindow = std::array<BankPower, bank::group_count>;
-
+template<int MaxShift, unsigned MaxGroups>
 class BankSpectrum {
 public:
-    explicit BankSpectrum(const Geometry& geometry) : geometry_(geometry) {
+    using LanePowers = std::array<BankPower, MaxGroups>;
+    using Window = std::array<LanePowers, 2 * MaxShift + 1>;
+
+    BankSpectrum(const Geometry& geometry, int shifts) : geometry_(geometry), shifts_(shifts) {
         for (unsigned i = 0; i < window_.size(); ++i)
             window_[i] = .5 - .5 * std::cos(tau * i / (window_.size() - 1));
     }
 
-    void observe(std::span<const float, bank::observation_samples> pcm, BankWindow& result) const {
+    void observe(std::span<const float, bank::observation_samples> pcm, Window& result) const {
         std::array<Complex, bank::observation_samples> spectrum;
         for (unsigned i = 0; i < pcm.size(); ++i)
             spectrum[i] = window_[i] * pcm[i];
         transform_.apply(spectrum, false);
-        for (unsigned lane = 0; lane < geometry_.groups; ++lane) {
-            const auto center = geometry_.schedule.center(lane);
-            result[lane] = {.reference = std::norm(spectrum[center])};
-            for (int distance = 1; distance <= 4; ++distance) {
-                result[lane].high += std::norm(spectrum[center + distance]);
-                result[lane].low += std::norm(spectrum[center - distance]);
+        for (int shift = -shifts_; shift <= shifts_; ++shift) {
+            auto& powers = result[shift + MaxShift];
+            for (unsigned lane = 0; lane < geometry_.groups; ++lane) {
+                const auto center = geometry_.schedule.center(lane) + shift;
+                powers[lane] = {.reference = std::norm(spectrum[center])};
+                for (int distance = 1; distance <= 4; ++distance) {
+                    powers[lane].high += std::norm(spectrum[center + distance]);
+                    powers[lane].low += std::norm(spectrum[center - distance]);
+                }
             }
         }
     }
 
 private:
     const Geometry& geometry_;
+    int shifts_;
     acoustic_ofdm::ThreePlaneTileTransform<512> transform_;
     std::array<double, bank::observation_samples> window_{};
 };
 
+template<int MaxShift, unsigned MaxGroups>
 std::optional<Detection> decode_bank(const Geometry& geometry, const Search& search,
                                     std::span<const std::size_t> origins) {
-    const BankSpectrum detector(geometry);
+    const auto shifts = std::min(MaxShift, static_cast<int>(std::ceil(search.frequency_bound_hz / bank::bin_hz)));
+    const BankSpectrum<MaxShift, MaxGroups> detector(geometry, shifts);
+    using BankWindow = typename BankSpectrum<MaxShift, MaxGroups>::Window;
     constexpr unsigned first_core = (bank::cell_samples - bank::observation_samples) / 2;
     // A symbol-overlapping timing grid reuses most FFT apertures. Cache only
     // the small set of tone-band powers, never the raw spectra. Off-grid
@@ -322,22 +339,28 @@ std::optional<Detection> decode_bank(const Geometry& geometry, const Search& sea
     };
     Candidate candidate;
     for (const auto origin : origins) {
-        SoftWord soft{};
+        std::array<SoftWord, 2 * MaxShift + 1> soft{};
         for (unsigned cell = 0; cell < geometry.cells(); ++cell) {
             if (search.stop.stop_requested()) return {};
             const auto first = origin + cell * bank::cell_samples + first_core;
             BankWindow early{}, late{};
             const auto& a = observe(first - bank_look_samples, early);
             const auto& b = observe(first + bank_look_samples, late);
-            for (unsigned lane = 0; lane < geometry.groups; ++lane) {
-                const auto high = a[lane].high + b[lane].high;
-                const auto low = a[lane].low + b[lane].low;
-                const auto reference = a[lane].reference + b[lane].reference;
-                soft[geometry.bit(cell, lane)] =
-                    static_cast<float>((high - low) / (high + low + reference + energy_floor));
+            for (int shift = -shifts; shift <= shifts; ++shift) {
+                const auto index = shift + MaxShift;
+                for (unsigned lane = 0; lane < geometry.groups; ++lane) {
+                    const auto& early_power = a[index][lane];
+                    const auto& late_power = b[index][lane];
+                    const auto high = early_power.high + late_power.high;
+                    const auto low = early_power.low + late_power.low;
+                    const auto reference = early_power.reference + late_power.reference;
+                    soft[index][geometry.bit(cell, lane)] =
+                        static_cast<float>((high - low) / (high + low + reference + energy_floor));
+                }
             }
         }
-        candidate.consider(soft, origin, search.stop);
+        for (int shift = -shifts; shift <= shifts; ++shift)
+            candidate.consider(soft[shift + MaxShift], origin, search.stop);
     }
     return candidate.result(search.stop);
 }
@@ -361,15 +384,19 @@ std::vector<std::complex<float>> encode_fsk(const Profile& p, std::uint64_t epoc
 
 std::optional<Detection> decode_fsk(const Profile& p, const Search& search) {
     const auto needed = fsk_samples(p);
+    const auto wide = p.channel == Channel::ssb && search.frequency_bound_hz > 4.;
     if (search.first_origin > search.last_origin || search.last_origin > search.pcm.size() ||
         needed > search.pcm.size() - search.last_origin ||
         search.last_origin - search.first_origin > 2 * p.sample_rate ||
         !std::isfinite(search.frequency_bound_hz) || search.frequency_bound_hz < 0. ||
-        search.frequency_bound_hz > 4. || search.stop.stop_requested())
+        search.frequency_bound_hz > (wide ? wide_carrier_bound_hz : 4.) || search.stop.stop_requested())
         return {};
     const Geometry geometry(p);
     const auto origins = origin_grid(search, p.sample_rate);
-    if (geometry.groups > 1) return decode_bank(geometry, search, origins);
+    if (geometry.groups > 1) {
+        if (wide) return decode_bank<wide_bank_shift_bins, bank::ssb_dense_group_count>(geometry, search, origins);
+        return decode_bank<0, bank::group_count>(geometry, search, origins);
+    }
     // The local mark decoder reads at most one prefix and its requested
     // uncertainty span, regardless of how much newer PCM the caller has.
     auto bounded = search;

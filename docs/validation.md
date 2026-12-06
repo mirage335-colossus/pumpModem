@@ -288,6 +288,65 @@ trial missed the terminal and completed after 45.04 seconds of separate
 modeled noise. The FSK carrier correction reached the declared ±0.15 Hz
 bound. These offsets were diagnostic stress points outside the declaration.
 
+## Fast radio carrier acquisition
+
+The IC-7100 defaults use ±0.5 ppm per radio and 1×. The recovered-audio
+SSB receiver now searches the separate ±54 Hz carrier envelope at the
+54 MHz default. The shared receive translator uses a six-millisecond
+quadrature lookahead at native sample rate, followed by the ordinary
+clock and waveform trackers. Across a sampled 240–2,760 Hz analysis grid
+at 44.1, 48, 96, and 192 kHz, the FIR's largest calculated image amplitude
+was 0.000173 of the desired signal. This calculation assumes an ideal
+translator input. The RF filter and analog noise remain link properties.
+
+Matched single-carrier private transfers completed at ±54 Hz for 15.625,
+125, 900, and 1,900 baud. Two separate noisy 125-baud controls started
+at ±53.25 Hz and changed toward ±53.85 Hz from 44 to 68 seconds of the waveform,
+with approximately ±91 ppm sample-clock error. Both returned exact
+authenticated bytes and a verified terminal after 80.29 seconds of sampled
+audio. Those controls cover the stated 0.025 Hz/s ramps. The Console's
+carrier readout can include the acquired offset and available residual
+tracking estimates. The editable Shift value remains the operator's RF
+coordinate.
+
+The SSB matrix exercised all 156 named Expected and spread combinations
+with the declared ±54 Hz audio aperture. Each admitted row used one edge
+of that aperture, balanced across signs. All 108 admitted rows recovered
+exact authenticated bytes and a verified terminal, including 74 QAM and 34
+FSK rows. The remaining 48 stayed disabled by the existing sensitivity
+admission. Five 10 dB single-pair FSK rows stalled before acquisition on the
+initial coarse detector. Requiring independent opening evidence and a minimum
+tone contrast rejected weak nominees before they could hold the timing fit.
+The hardened detector completed all five under fresh named test noise.
+
+Separate many-ray HF Best cases used a 410–2,520 Hz ripple filter, a two-second
+DATA mute, and a 2,200-byte authenticated source. Both ±54 Hz trials recovered
+exact bytes and verified the terminal at 95.45 seconds of modeled input.
+One physical audio loopback used the host's active headphone output and
+external input with a +54 Hz software translation. The receiver measured
++53.9996 Hz, recovered exact authenticated `fox`, and verified its terminal
+after 78.175 seconds. Peak capture backlog was 1,200 of 384,000 samples,
+and the captured samples stayed below clipping. The route exercised the PCM
+and native queue without an IC-7100 RF path.
+
+Automatic SSB tape acquisition also uses the captured carrier range. Linked
+tests recovered the exact UTC and authenticated payload with the terminal at
+both ±54 Hz and at +26.7 Hz on HF Common OFDM, and at +54 Hz on the 15.625-baud
+QAM profile. A 125-baud QAM transfer passed at −54 Hz. Native FSK checks
+covered active 4-FSK at +54 Hz and a four-group bank at −54 Hz with eight
+Gaussian rays at 55 Hz/11 ms. The 96 kHz active binary FSK mark check took
+at most 35 ms for a 125 ms region in its tested fixtures.
+
+The 450 MHz FM default has ±450 Hz of modeled RF detuning before the
+discriminator. Every admitted named FM row completed at both offset signs
+in a 40-trial matrix. The 30 passing trials required exact authenticated
+bytes and verified physical completion. The 10 rejected trials correspond
+to five pre-existing admission-disabled rows at the 40.5 dB-Hz timing floor.
+The fixtures used direct None and repeater HF Best, 48 dB IF C/N, 350 ms key-up
+mute, seed 8459, the crystal clock, and independent named-SNR audio noise.
+The probe SHA-256 was `0cb21abbac91c4e4c4c02231dd19668b2f09dcaa7e17edb6d8938e9ac72e7e4a`.
+Actual IC-7100 RF and hardware tuning remain unqualified.
+
 ## Fast IC-7100 FM audio and repeater checks
 
 The native Fast probe exercised the 62 dB audio reference across 2.4 kHz and

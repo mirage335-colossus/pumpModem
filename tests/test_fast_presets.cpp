@@ -436,8 +436,8 @@ void check_tuned_radio_declarations() {
         double allowance_hz;
     };
     constexpr std::array defaults{
-        RadioDeclaration{Channel::ssb,"cb-ssb",54e6,6480.},
-        RadioDeclaration{Channel::fm,"ic-7100",450e6,1350.}};
+        RadioDeclaration{Channel::ssb,"ic-7100",54e6,54.},
+        RadioDeclaration{Channel::fm,"ic-7100",450e6,450.}};
     for(const auto& [channel,oscillator,rf_hz,allowance_hz]:defaults) {
         const auto radio=tuning::parse_oscillator_preset(oscillator);
         const auto spread=channel==Channel::ssb?tuning::fast_hf_common_spread:tuning::parse_fast_spread_preset("hf-best");
@@ -447,19 +447,21 @@ void check_tuned_radio_declarations() {
         declaration.shift_ppm=radio.clock_error_ppm;
         declaration.shift_phase_rad_sqrt_s=radio.phase_noise_degrees_per_sqrt_second*radians;
         declaration.shift_hz=rf_hz;
-        declaration.margin=3.;
+        declaration.margin=1.;
         declaration.delay_ms=spread.delay_ms;
         declaration.doppler_hz=spread.doppler_hz;
         declaration.noise_dbm_hz.reset();
         declaration.seed=417;
 
-        const auto tuned=tuned_radio_audio(declaration);
+        const auto tuned=tuned_radio_audio(channel,declaration);
         const auto& audio=tuned.effects;
+        const auto search_hz=channel==Channel::ssb?allowance_hz:0.;
         require(std::abs(tuned.rf_tuning_allowance_hz-allowance_hz)<1.e-8&&audio.shift_hz==0.&&
             audio.shift_ppm==0.&&audio.shift_phase_rad_sqrt_s==0.&&audio.margin==1.&&
             audio.baseband_ppm==declaration.baseband_ppm&&
             audio.baseband_phase_rad_sqrt_s==declaration.baseband_phase_rad_sqrt_s&&
-            audio.delay_ms==spread.delay_ms&&audio.doppler_hz==spread.doppler_hz&&audio.seed==declaration.seed,
+            audio.delay_ms==spread.delay_ms&&audio.doppler_hz==spread.doppler_hz&&audio.seed==declaration.seed&&
+            std::abs(audio.ssb_capture_offset_hz-search_hz)<1.e-8,
             "The radio tuning allowance changed nominal audio clock, spread, or simulation settings");
 
         const auto assumptions=channel_assumptions(audio);
@@ -470,14 +472,22 @@ void check_tuned_radio_declarations() {
             "Centered radio audio could not use its Tested and Baseline Generous waveforms");
         for(const auto& setting:{tested,baseline}) {
             const auto bounds=receiver_assumption_bounds(setting.profile,assumptions);
-            require(bounds.requested.frequency_hz<1.,"RF tuning range leaked into audio admission");
+            require(bounds.requested.frequency_hz>=search_hz&&bounds.requested.frequency_hz<search_hz+1.,
+                "Radio audio missed its bounded carrier and sample-clock envelope");
             SimulationChannel simulation(setting.profile,audio,[](auto){return 0;},ChannelPurpose::live_playback);
-            require(simulation.report().shift_error_hz==0.&&simulation.report().spread_delay_ms==spread.delay_ms&&
+            require(std::abs(simulation.report().shift_error_hz)<=search_hz&&simulation.report().spread_delay_ms==spread.delay_ms&&
                 simulation.report().spread_doppler_hz==spread.doppler_hz,
                 "RF tuning range leaked into sampled audio or removed the declared diffuse spread");
             rejects([&]{validate(setting.profile,declaration,ChannelPurpose::live_playback);});
         }
     }
+    SimulationSettings vhf;
+    vhf.shift_hz=145e6;
+    vhf.shift_ppm=1.;
+    const auto tuning=tuned_radio_audio(Channel::ssb,vhf);
+    require(std::abs(tuning.rf_tuning_allowance_hz-145.)<1.e-8&&
+            tuning.effects.ssb_capture_offset_hz==ssb_capture_offset_limit_hz,
+        "SSB must distinguish the declared VHF RF allowance from the captured-audio aperture");
 }
 
 void check_generous_fsk_presets() {

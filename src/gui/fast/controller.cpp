@@ -41,7 +41,6 @@ namespace {
 constexpr std::array declaration_choices{F::fast_sim_baseband_oscillator,F::fast_sim_shift_oscillator,
     F::fast_sim_spread,F::fast_sim_selective};
 constexpr std::array declaration_numbers{F::fast_sim_margin,F::fast_sim_shift_hz};
-constexpr double cb_ssb_maximum_hz=54'000'000.;
 constexpr std::array simulation_budget_fields{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise};
 constexpr std::array waveform_fields{F::fast_symbol_rate,F::fast_constellation,F::fast_coding,
     F::fast_fec,F::fast_depth,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,
@@ -180,7 +179,6 @@ struct Controller::Impl {
     struct DeclarationDraft {
         std::array<std::string,declaration_choices.size()> choices;
         std::array<std::string,declaration_numbers.size()> numbers;
-        bool shift_oscillator_explicit=false;
     };
     std::map<fast::Channel,DeclarationDraft> declarations;
     struct AudioDraft {
@@ -677,8 +675,8 @@ struct Controller::Impl {
             if(preset.id=="hf-midlatitude-moderate")add_spread(tuning::fast_hf_common_spread);
         }
         const auto default_spread=ssb?tuning::fast_hf_common_spread.id:std::string_view("none");
-        const DeclarationDraft initial{{"crystal",ssb?"cb-ssb":fm?"ic-7100":"crystal",
-            std::string(default_spread),"off"},{radio?"3":"1",ssb?"54000000":fm?"450000000":"0"}};
+        const DeclarationDraft initial{{"crystal",radio?"ic-7100":"crystal",
+            std::string(default_spread),"off"},{"1",ssb?"54000000":fm?"450000000":"0"}};
         const auto& draft=declarations.try_emplace(channel,initial).first->second;
         for(std::size_t i=0;i<declaration_choices.size();++i)
             f(declaration_choices[i]).selected=draft.choices[i];
@@ -1037,11 +1035,9 @@ struct Controller::Impl {
         preset_error.clear();
         try {
             const auto shift_hz=simulation_number(F::fast_sim_shift_hz,"Shift frequency");
-            if(selected_channel==fast::Channel::ssb&&!declarations.at(*selected_channel).shift_oscillator_explicit)
-                f(F::fast_sim_shift_oscillator).selected=shift_hz>cb_ssb_maximum_hz?"ic-7100":"cb-ssb";
             auto value=read_effects(shift_hz);
             if(selected_channel==fast::Channel::ssb||selected_channel==fast::Channel::fm) {
-                auto tuned=fast::tuned_radio_audio(std::move(value));
+                auto tuned=fast::tuned_radio_audio(*selected_channel,std::move(value));
                 value=std::move(tuned.effects);
                 rf_tuning_allowance_hz=tuned.rf_tuning_allowance_hz;
             }
@@ -1424,8 +1420,10 @@ struct Controller::Impl {
         else test="LIVE AUDIO · no active audio session.";
     }
     std::string radio_tuning_note() const {
-        return "Pre-tune RF allowance ±"+number(rf_tuning_allowance_hz.value_or(0.),0)+
-            " Hz · tuned audio uses 1× clock and spread bounds";
+        auto note="RF tuning allowance ±"+number(rf_tuning_allowance_hz.value_or(0.),0)+" Hz";
+        if(declared_effects.ssb_capture_offset_hz>0.)
+            note+=" · SSB audio acquisition ±"+number(declared_effects.ssb_capture_offset_hz,0)+" Hz";
+        return note;
     }
     void describe_waveform(const fast::Profile& p) {
         const auto payload=expected_modem_rate_label(expected_modem_bitrate(p,f(F::fast_encryption).selected=="private"));
@@ -1441,7 +1439,9 @@ struct Controller::Impl {
         if(manual_waveform)diagnostics+=" · Manual waveform";
         diagnostics+=" · BW "+number(bandwidth,0)+" Hz";
         if(rf_tuning_allowance_hz)
-            diagnostics+=" · RF tuning allowance ±"+number(*rf_tuning_allowance_hz/1000.,2)+" kHz";
+            diagnostics+=" · RF tuning allowance ±"+number(*rf_tuning_allowance_hz,0)+" Hz";
+        if(p.channel==fast::Channel::ssb&&rf_tuning_allowance_hz&&*rf_tuning_allowance_hz>fast::ssb_capture_offset_limit_hz)
+            diagnostics+=" · SSB audio ±"+number(declared_effects.ssb_capture_offset_hz,0)+" Hz";
         auto& detail=f(F::fast_detail).text;
         detail+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+
             " bits · Steady modem payload: "+payload+" · excludes startup, quiet and compression";
@@ -2227,8 +2227,6 @@ void Controller::select(F field,std::string id) {
         }
         else if(field==F::fast_sim_baseband_oscillator||field==F::fast_sim_shift_oscillator||
                 field==F::fast_sim_spread) {
-            if(field==F::fast_sim_shift_oscillator&&p.selected_channel==fast::Channel::ssb)
-                p.declarations.at(*p.selected_channel).shift_oscillator_explicit=true;
             p.f(field).selected=std::move(id);p.declaration_changed();
             ++p.revision;p.refresh();return;
         }
