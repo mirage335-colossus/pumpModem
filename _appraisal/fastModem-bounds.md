@@ -66,6 +66,9 @@ Fast Modem needs some new rules.
 - Authentication of a message / file is all or nothing. The error correction code is expected to repair lost transmitted data due to interference, including encrypted bit flips, etc. Separate authentication of smaller blocks just unnecessarily adds more bits to transmit, which should be avoided.
 
 
+- There is exactly one and only one exception to the pure ciphertext rule. A checkbox 'Mark tape' next to the Tape time text field, may, ONLY if checked, transmit and receive, in plaintext, the Tape time timestamp. The purpose is to automatically receive messages and files from continiously playing back a magnetic tape audio recording into a Fast Modem receiver. Inputting the timestamp to begin reception by pasting into the editable Tape time GUI field must remain supported. This is the only case in which non-ciphertext transmission is at all permitted for Fast Modem. The default is not checked (not allowed).
+
+
 
 ## New Rules for Channel profiles and Expected profiles
 
