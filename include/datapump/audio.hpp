@@ -44,6 +44,9 @@ public:
     // Nominal unity at the ordinary capture volume, on the combined gain
     // scale if the provider also controls a preceding input stage.
     virtual std::optional<double> capture_unity_gain_db() {return {};}
+    // Maximum calibrated gain of the ordinary capture volume on the same
+    // combined scale. The preceding input stage stays at its current gain.
+    virtual std::optional<double> capture_maximum_gain_db() {return {};}
     // A confirmed weak opening can use a mapped input boost if ordinary
     // capture volume has reached its ceiling. The boost must fit the limit.
     virtual std::optional<double> raise_acquisition_gain_db(double target,double) {return set_gain_db(target);}

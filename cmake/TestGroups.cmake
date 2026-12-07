@@ -46,6 +46,7 @@ set(_aliases
   "fast_exclusive_preamble_gain=test_fast_session"
   "fast_wire_preamble_gain_evidence=test_fast_modem"
   "fast_exclusive_loopback_gain=test_fast_session"
+  "fast_exclusive_high_start_gain=test_fast_session"
   "fast_cable_slowest_sensitivity=test_fast_low_rate"
   "fast_parallel_fsk_bulk_nonce=test_fast_parallel_fsk"
   "fast_parallel_fsk_acoustic_onset=test_fast_parallel_fsk"

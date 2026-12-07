@@ -3128,7 +3128,8 @@ void exclusive_capture_gain() {
     check(f::state.gain_writes==std::vector<unsigned>{4,4}&&f::state.gain_elements[3].value==original&&
           f::state.gain_opens==1&&f::state.gain_closes==1&&f::state.gain_locked_ids.empty(),
           "capture exit failed to restore gain and release ALSA controls");
-    check(!retained->gain_db()&&!retained->set_gain_db(3.),"retained reference allowed gain writes on a closed device");
+    check(!retained->gain_db()&&!retained->capture_maximum_gain_db()&&!retained->set_gain_db(3.),
+        "retained reference exposed gain control on a closed device");
     retained.reset();
 
     configure();
@@ -3221,6 +3222,23 @@ void exclusive_capture_gain() {
     check(f::state.gain_elements[0].value==original&&f::state.gain_elements[1].value==external_boost.value&&
           f::state.gain_elements[2].value==internal_boost.value&&f::state.gain_locked_ids.empty(),
         "capture exit did not restore both gain stages or left the mixer locked");
+
+    configure_boost("analog-input-mic");
+    const std::array<long,2> split_maximum{31,8};
+    f::state.gain_elements.front().value=split_maximum;
+    capture(true,true,[&](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&gain->gain_db()==58.5,"high start fixture did not put the captured channel at its ceiling");
+        const auto maximum=gain->capture_maximum_gain_db();
+        check(maximum==58.5&&f::state.gain_writes.empty(),"maximum gain did not account for the selected boost");
+        check(gain->set_gain_db(*maximum)==maximum&&f::state.gain_writes==std::vector<unsigned>{1}&&
+              f::state.gain_elements[0].value==std::array<long,2>{31,31}&&
+              f::state.gain_elements[1].value==external_boost.value&&f::state.gain_elements[2].value==internal_boost.value,
+              "maximum gain did not align both capture channels while preserving their existing boost");
+    });
+    check(f::state.gain_elements[0].value==split_maximum&&f::state.gain_writes==std::vector<unsigned>{1,1}&&
+          f::state.gain_elements[1].value==external_boost.value&&f::state.gain_elements[2].value==internal_boost.value,
+          "capture exit did not restore the starting levels after a high start");
 
     configure_boost("analog-input-mic");
     constexpr std::array<long,2> balanced{12,12};

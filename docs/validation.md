@@ -3144,6 +3144,84 @@ and APSK. The physical gain measurements cover one Linux cable path.
 [Native checks](../local-evidence/fast-exclusive-preamble-gain/ctest-final.log) ·
 [Modeled settings](../local-evidence/fast-exclusive-preamble-gain/model/results.tsv).
 
+## Fast Exclusive high-start capture
+
+The shared capture controller can set both ordinary microphone channels to
+their hardware maximum once per supported Exclusive capture. The
+calibrated ALSA total includes the current separate microphone boost, which
+the maximum read and ordinary write preserve. The Windows implementation
+uses the verified hardware dB range. The controller keeps its original
+per-channel restoration and external ownership behavior.
+
+The idle target uses the approximately −80 dBFS full-input cable reference
+and −60 dBFS room reference from earlier measurements as engineering
+starting points. Adding 26 dB gives −54 and −34 dBFS respectively.
+The controller evaluates DC-removed ADC-wide RMS only during a stable,
+noise-like interval. An ordinary gain allowance of 26 dB above calibrated
+unity corresponds to about 20× amplitude for noise ahead of a linear gain
+stage. Noise from the converter can scale less. Known clipping takes
+priority. The same capture policy applies in normal reception and in
+loopback.
+[Earlier cable noise measurement](../local-evidence/fast-cable-wider/common-noise-default-44100.txt) ·
+[Acoustic reference](#fast-acoustic-room-presets).
+
+An initial Linux System default quiet-input test started at about 2%
+ordinary volume, reached +30 dB at startup, and mistook slowly varying
+background for signal. It raised the separate boost as far as +60 dB
+combined even with playback off. The correction checks rate-scaled
+sample differences against a 180 Hz reference and requires sufficient
+absolute variation before adding upstream boost. This rejects slow bias
+settling with a trace of converter noise. A corrected quiet capture
+reached +30 dB at startup on the same ALC257 input and stayed there without
+raising the separate boost. The quiet RMS was about −62 dBFS.
+[Initial quiet trace](../local-evidence/fast-exclusive-high-start/initial/physical-1-0-1-idle.log) ·
+[Quiet trace after the motion check](../local-evidence/fast-exclusive-high-start/band-qualified/physical-1-0-1-idle.log).
+
+The first motion-gated replay of the weak 8% playback fixture remained
+at +30 dB and failed 16 LDPC frames. An ordinary gain request that
+could not move the maximum had put the controller into the overload
+rearm path. High-start now keeps that ordinary gain limit separate from
+real clipping. New corroborated band activity can retry even when the
+input did not provide six quiet windows. The regression also covers
+radio profiles that use local ambient evidence without an absolute
+target. The final matched weak test reached ordinary +30 dB before
+playback and used +10 dB of separate boost on the incoming signal by
+0.80 s after opening. It recovered the exact authenticated text with a
+verified terminal and zero failed LDPC frames. The final quiet control
+held ordinary +30 dB throughout. Both inputs returned to their paired
+initial settings on closure.
+[Weak failure before the retry repair](../local-evidence/fast-exclusive-high-start/band-qualified/physical-1-0-.08-text.log) ·
+[Final weak trace](../local-evidence/fast-exclusive-high-start/physical-1-0-.08-text.log) ·
+[Final idle trace](../local-evidence/fast-exclusive-high-start/physical-1-0-1-idle.log).
+
+Starting from a middle mixer position, the final 1 MiB loopback first
+reached +30 dB and then reduced to +22.5 dB under overload. It
+recovered the exact authenticated file, verified the terminal, and
+reported zero failed LDPC frames. Both mixer settings were restored.
+[Final physical sweep](../local-evidence/fast-exclusive-high-start/physical-final.log).
+
+A saturated +60 dB combined start also recovered exact text through
+the full cable and the Short waveforms after overload protection backed
+down the hardware. This used one wired Linux path for both waveforms.
+The Linux paired-control fixture and scripted Windows endpoint test
+passed max alignment, preservation of independent boost where present,
+and restoration. The Windows build used the SDK and ran under Wine with
+host audio disabled.
+[Cable clipping trace](../local-evidence/fast-exclusive-high-start/band-qualified/physical-63-3-1-text.log) ·
+[Short clipping trace](../local-evidence/fast-exclusive-high-start/band-qualified/physical-short-63-3-1-text.log) ·
+[Linux fixture](../local-evidence/fast-exclusive-high-start/linux-alsa-capture-gain.log) ·
+[Windows fixture](../local-evidence/fast-exclusive-high-start/windows-contract.log).
+
+Fifteen focused native tests passed before the final retry correction.
+All nine affected checks passed after it, including the policy, native
+Session, hardware stub, and live GUI reconfiguration. The eleven
+selectable cable Expected simulations and the four acoustic and radio
+holdouts matched the previous waveform identities, audio durations,
+and receive outcomes.
+[Final affected tests](../local-evidence/fast-exclusive-high-start/ctest-final.log) ·
+[Broader regressions](../local-evidence/fast-exclusive-high-start/ctest-qualified.log) ·
+[Modeled results](../local-evidence/fast-exclusive-high-start/model/results.tsv).
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

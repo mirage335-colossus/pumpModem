@@ -48,6 +48,7 @@ inline std::optional<fast::LoopbackSnrEstimate> loopback_signal_snr(const fast::
     fast::Telemetry::Clock::time_point now=fast::Telemetry::Clock::now()) {
     const auto& d=snapshot.diagnostics;
     if(!snapshot.loopback_test || snapshot.cancelled || snapshot.capture_gain_adjustments ||
+       !snapshot.capture_gain_startup_status.empty() ||
        !d || d->transmitting || !d->acquired ||
        !d->sample_rate || !d->last_loopback_snr || d->last_loopback_snr->observation_sample>d->samples ||
        (snapshot.active && !fresh_input(*d,now)))return std::nullopt;

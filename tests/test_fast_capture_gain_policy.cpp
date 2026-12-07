@@ -116,6 +116,163 @@ void prelock_recovery() {
     check(after_transient.observe(signal,-16.)==-4.,"Earlier clipping permanently suppressed a new weak opening");
 }
 
+void high_start_background() {
+    const auto quiet=[](double measured_dbfs) {
+        const auto rms=std::pow(10.,measured_dbfs/20.);
+        return CaptureGainObservation{.samples=4800,.peak=4.*rms,.rms=rms,.lag_correlation=.01,.unity_db=0.};
+    };
+    CaptureGainPolicy policy(false,-54.);
+    policy.enable_high_start();
+    auto current=30.;
+    for(const double target:{24.,18.,16.}) {
+        const auto observation=quiet(-70.+current);
+        hold(policy,observation,current,5);
+        const auto adjustment=policy.observe(observation,current);
+        check(adjustment&&std::abs(*adjustment-target)<.001&&!policy.reducing_clipping(),
+            "Stable idle RMS failed to approach the channel target from above");
+        policy.applied(current,target);
+        current=target;
+        hold(policy,quiet(-70.+current),current,3);
+    }
+    check(policy.startup_status()=="Lowered idle gain","High-start ambient trim lost its diagnostic");
+    hold(policy,quiet(-54.),current,20);
+
+    CaptureGainPolicy relative(true);
+    const auto low=quiet(-65.);
+    hold(relative,low,32.,5);
+    check(relative.observe(low,32.)==26.,"Idle gain exceeded the relative 26 dB allowance");
+    relative.applied(32.,32.);
+    hold(relative,low,32.,20);
+
+    CaptureGainPolicy interrupted(true,-54.);
+    hold(interrupted,quiet(-41.),30.,5);
+    hold(interrupted,{},30.,3);
+    hold(interrupted,quiet(-41.),30.,5);
+    auto interruption=quiet(-41.);
+    interruption.fitting_opening=true;
+    hold(interrupted,interruption,30.,3);
+    hold(interrupted,quiet(-41.),30.,5);
+    check(interrupted.observe(quiet(-41.),30.)==24.,"Input or fit gap did not restart quiet calibration");
+    interrupted.applied(30.,24.);
+
+    CaptureGainPolicy converter_floor(true,-54.);
+    const auto fixed=quiet(-45.);
+    hold(converter_floor,fixed,30.,5);
+    check(converter_floor.observe(fixed,30.)==24.,"Converter floor fixture did not start ambient trim");
+    converter_floor.applied(30.,24.);
+    hold(converter_floor,fixed,24.,8);
+    check(converter_floor.observe(fixed,24.)==18.,"Converter floor fixture did not reach the ambiguous level");
+    converter_floor.applied(24.,18.);
+    hold(converter_floor,fixed,18.,30);
+
+    CaptureGainPolicy low_frequency(true,-54.);
+    auto bias=quiet(-42.);
+    bias.lag_correlation=.99;
+    bias.band_motion=.10;
+    hold(low_frequency,bias,30.,5);
+    check(low_frequency.observe(bias,30.)==24.&&!low_frequency.acquisition_limit_db(),
+        "Correlated out-of-band input attempted weak-signal boost instead of idle trim");
+    low_frequency.applied(30.,24.);
+    hold(low_frequency,bias,24.,3);
+    bias.peak=.25;
+    hold(low_frequency,bias,24.,10);
+
+    CaptureGainPolicy attenuation_only(true,-54.);
+    const auto excessive=quiet(-46.);
+    hold(attenuation_only,excessive,0.,5);
+    check(attenuation_only.observe(excessive,0.)==-6.,"Excessive idle noise at unity did not receive a small backoff");
+    attenuation_only.applied(0.,-6.);
+    hold(attenuation_only,quiet(-52.),-6.,20);
+    CaptureGainPolicy preserve_unity(true,-54.);
+    hold(preserve_unity,quiet(-49.),0.,20);
+
+    CaptureGainPolicy protected_opening(true,-54.);
+    auto ambiguous=quiet(-42.);
+    ambiguous.lag_correlation=.07;
+    hold(protected_opening,ambiguous,30.,20);
+    auto fitting=quiet(-42.);
+    fitting.fitting_opening=true;
+    hold(protected_opening,fitting,30.,20);
+    fitting.fitting_opening=false;
+    fitting.preamble_seconds_remaining=1.;
+    hold(protected_opening,fitting,30.,20);
+    fitting.preamble_seconds_remaining.reset();
+    hold(protected_opening,fitting,30.,20);
+    fitting.acquired=true;
+    hold(protected_opening,fitting,30.,20);
+}
+
+void high_start_weak_opening() {
+    CaptureGainPolicy policy(true,-54.);
+    const auto signal=CaptureGainObservation{.samples=4800,.peak=.12,.rms=.03,.lag_correlation=.30,.unity_db=0.,
+        .band_motion=12.,.band_motion_rms=.020};
+    hold(policy,signal,30.,1);
+    const auto target=policy.observe(signal,30.);
+    check(target&&*target>40.&&policy.acquisition_limit_db()>40.,
+        "An already-present weak opening at ordinary maximum could not request protected upstream boost");
+    policy.applied(30.,40.);
+    const CaptureGainObservation clipped{.samples=4800,.near_peak_samples=480,.clipped_samples=260,.peak=1.};
+    hold(policy,clipped,40.,3);
+    check(policy.observe(clipped,40.)==34.&&policy.reducing_clipping(),
+        "High-start recovery suppressed severe clipping protection");
+    policy.applied(40.,34.);
+
+    CaptureGainPolicy resumed(true,-54.);
+    hold(resumed,signal,30.,1);
+    auto flat=signal;
+    flat.lag_correlation=.01;
+    hold(resumed,flat,30.,1);
+    hold(resumed,signal,30.,1);
+    check(resumed.observe(signal,30.).has_value(),"Unstructured interruption did not restart the weak-signal check");
+
+    CaptureGainPolicy weak_motion(true,-54.);
+    auto bias=signal;
+    bias.band_motion_rms=.001;
+    hold(weak_motion,bias,30.,1);
+    check(weak_motion.observe(bias,30.).has_value()&&!weak_motion.acquisition_limit_db(),
+        "Relative motion without enough absolute motion authorized upstream boost");
+    weak_motion.applied(30.,30.);
+    hold(weak_motion,bias,30.,20);
+    hold(weak_motion,signal,30.,1);
+    check(weak_motion.observe(signal,30.).has_value()&&weak_motion.acquisition_limit_db(),
+        "A real opening could not replace weak motion at the ordinary maximum");
+
+    CaptureGainPolicy unconfirmed_motion(true,-54.);
+    auto low_bias=bias;
+    low_bias.peak=.008;
+    low_bias.rms=.002;
+    hold(unconfirmed_motion,low_bias,30.,1);
+    check(unconfirmed_motion.observe(low_bias,30.).has_value()&&!unconfirmed_motion.acquisition_limit_db(),
+        "Unconfirmed low motion did not test the ordinary gain stage");
+    unconfirmed_motion.applied(30.,30.);
+    hold(unconfirmed_motion,signal,30.,1);
+    check(unconfirmed_motion.observe(signal,30.).has_value()&&unconfirmed_motion.acquisition_limit_db(),
+        "An ordinary no-op before background confirmation blocked a subsequent real opening");
+
+    CaptureGainPolicy rise(true,-54.);
+    const CaptureGainObservation quiet{.samples=4800,.peak=.004,.rms=.001,.lag_correlation=.01,.unity_db=0.,
+        .band_motion=2.,.band_motion_rms=.001};
+    hold(rise,quiet,30.,2);
+    auto rising=signal;
+    rising.band_motion_rms=.003;
+    hold(rise,rising,30.,1);
+    check(rise.observe(rising,30.).has_value()&&rise.acquisition_limit_db(),
+        "A verified ambient rise did not use the lower absolute motion threshold");
+
+    CaptureGainPolicy radio(true);
+    hold(radio,quiet,26.,12);
+    auto unconfirmed=quiet;
+    unconfirmed.lag_correlation=.30;
+    hold(radio,unconfirmed,26.,1);
+    check(radio.observe(unconfirmed,26.).has_value()&&!radio.acquisition_limit_db(),
+        "Radio high-start did not test ordinary gain on a level-ambiguous candidate");
+    radio.applied(26.,26.);
+    hold(radio,unconfirmed,26.,12);
+    hold(radio,signal,26.,1);
+    check(radio.observe(signal,26.).has_value()&&radio.acquisition_limit_db(),
+        "Radio high-start did not recover from an ordinary no-op after a corroborated opening");
+}
+
 void accepted_trial() {
     CaptureGainPolicy policy;
     const auto baseline=signal(.48,.026);
@@ -145,9 +302,9 @@ void quality_regression() {
     check(policy.observe(baseline,10.)==10.75,"A new signal received no gain trial after a quiet gap");
     policy.applied(10.,10.);
     hold(policy,baseline,10.,45);
-    check(policy.trial_status()=="No safe hardware gain step","A hardware no-op was reported as measured EVM");
+    check(policy.trial_status()=="Gain held at hardware limit","A hardware no-op was reported as measured EVM");
     hold(policy,{4800,0,0,.01},10.,20);
-    check(policy.trial_status()=="No safe hardware gain step","The receive tail obscured the hardware limit");
+    check(policy.trial_status()=="Gain held at hardware limit","The receive tail obscured the hardware limit");
 }
 
 void baseline_outlier() {
@@ -431,7 +588,7 @@ void preamble_feedback() {
             "Buffered preamble EVM contaminated the comparison");
         for(int i=0;i<3;++i)feed(.024,true);
         check(control->attempted_limits==std::vector{.75,.40}&&
-              feedback.trial_status()=="No safe hardware gain step",
+              feedback.trial_status()=="Gain held at hardware limit",
             "Verified DATA received the larger preamble hardware allowance");
     };
     run(false);
@@ -444,6 +601,8 @@ int main() try {
     coarse_gain_steps();
     headroom();
     prelock_recovery();
+    high_start_background();
+    high_start_weak_opening();
     accepted_trial();
     quality_regression();
     baseline_outlier();

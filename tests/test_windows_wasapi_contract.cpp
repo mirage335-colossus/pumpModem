@@ -273,11 +273,38 @@ void check_fine_capture_gain() {
         "fine rollback restores the first channel without a master write");
 }
 
+void check_maximum_capture_gain() {
+    using datapump::audio::detail::WasapiCaptureGain;
+    const datapump::audio::detail::wasapi::ComApartment capture_apartment;
+    volume.channel_count=2;
+    volume.master=20.f;
+    volume.channels={20.f,7.f};
+    auto gain=WasapiCaptureGain::acquire(&endpoint);
+    check(gain&&gain->gain_db()==20.,"high start fixture did not put the captured channel at its ceiling");
+    const auto writes=volume.writes;
+    const auto maximum=gain->capture_maximum_gain_db();
+    check(maximum==20.&&volume.writes==writes,"maximum query reports the calibrated endpoint ceiling without a write");
+    check(gain->set_gain_db(*maximum)==maximum&&volume.channels==std::array{20.f,20.f}&&volume.writes==writes+1,
+        "maximum gain aligns both endpoint channels when one is already at the ceiling");
+    gain->close();
+    check(volume.master==20.f&&volume.channels==std::array{20.f,7.f}&&!gain->capture_maximum_gain_db(),
+        "close restores the original input balance and revokes the maximum capability");
+
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    volume.channels[1]=8.f;
+    const auto external_writes=volume.writes;
+    check(gain&&!gain->set_gain_db(*maximum)&&volume.writes==external_writes,
+        "maximum gain respects an external change on the other input channel");
+    gain->close();
+    check(volume.channels==std::array{20.f,8.f},"close keeps the external gain");
+}
+
 int main() {
     try {
         check_pcm_and_clock();
         check_capture_gain();
         check_fine_capture_gain();
+        check_maximum_capture_gain();
         std::puts("Windows WASAPI format, clock and gain contracts passed");
         return 0;
     } catch(const std::exception& e) {

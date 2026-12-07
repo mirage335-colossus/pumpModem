@@ -291,6 +291,11 @@ public:
         const auto unity=std::clamp(0L,volume_.minimum_db,volume_.maximum_db);
         return (unity+(boost_?boost_->db:0))/100.;
     }
+    std::optional<double> capture_maximum_gain_db() override {
+        const std::lock_guard lock(mutex_);
+        if(!tuning_)return {};
+        return (volume_.maximum_db+(boost_?boost_->db:0))/100.;
+    }
     std::optional<double> step_fine_gain_db(int direction,double maximum_step_db) override {
         const std::lock_guard lock(mutex_);
         if(!tuning_||(direction!=1&&direction!=-1)||!std::isfinite(maximum_step_db)||maximum_step_db<=0)

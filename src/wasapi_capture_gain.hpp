@@ -180,6 +180,11 @@ public:
         if(!tuning_)return {};
         return std::clamp(0.f,minimum_,maximum_);
     }
+    std::optional<double> capture_maximum_gain_db() override {
+        const std::lock_guard lock(mutex_);
+        if(!tuning_)return {};
+        return step(maximum_);
+    }
 
     std::optional<double> step_fine_gain_db(int direction,double maximum_step_db) override {
         const std::lock_guard lock(mutex_);

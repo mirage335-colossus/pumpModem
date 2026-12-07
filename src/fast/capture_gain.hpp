@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <mutex>
+#include <numbers>
 
 namespace datapump::fast::detail {
 
@@ -28,16 +29,19 @@ class CaptureGainFeedback {
     };
     struct Energy {
         double sum=0.,squares=0.,lag1=0.,lag2=0.;
+        double reference_motion=0.,motion_at_48khz=0.;
     };
 public:
     CaptureGainFeedback(std::weak_ptr<audio::CaptureGain> control,std::uint32_t rate,bool coherent,
-                        double fine_limit_db=.75)
-        :control_(std::move(control)),rate_(rate),coherent_(coherent),fine_limit_db_(fine_limit_db) {}
+                        double fine_limit_db=.75,std::optional<double> ambient_target_dbfs={})
+        :control_(std::move(control)),rate_(rate),coherent_(coherent),fine_limit_db_(fine_limit_db),
+        policy_(false,ambient_target_dbfs) {}
 
-    void record_input(std::span<const float> samples) {
+    void record_input(std::span<const float> samples,std::uint32_t hardware_rate=0) {
         CaptureGainObservation block;
         Energy energy;
         double previous=0.,previous2=0.;
+        double motion=0.;
         std::array<RepeatedPeak,2> rails{};
         for(float sample:samples) {
             const auto level=std::abs(sample);
@@ -48,6 +52,7 @@ public:
             block.peak=std::max(block.peak,static_cast<double>(level));
             rails[sample<0].include(level);
             const double x=sample;
+            if(block.samples>1)motion+=(x-previous)*(x-previous);
             energy.sum+=x;
             energy.squares+=x*x;
             energy.lag1+=x*previous;
@@ -55,6 +60,13 @@ public:
             previous2=previous;
             previous=x;
         }
+        const auto raw_rate=hardware_rate?hardware_rate:rate_;
+        // The first difference rejects DC. Compare its power against the
+        // response of a 180 Hz sinusoid, below Fast's audio passbands.
+        const auto reference=2.*std::sin(std::numbers::pi*180./raw_rate);
+        const auto rate_scale=raw_rate/48000.;
+        energy.reference_motion=motion/(reference*reference);
+        energy.motion_at_48khz=motion*rate_scale*rate_scale;
         std::lock_guard guard(mutex_);
         input_.samples+=block.samples;
         input_.near_peak_samples+=block.near_peak_samples;
@@ -64,6 +76,8 @@ public:
         energy_.squares+=energy.squares;
         energy_.lag1+=energy.lag1;
         energy_.lag2+=energy.lag2;
+        energy_.reference_motion+=energy.reference_motion;
+        energy_.motion_at_48khz+=energy.motion_at_48khz;
         for(std::size_t i=0;i<rails.size();++i)rails_[i].include(rails[i].level,rails[i].count);
     }
 
@@ -103,11 +117,24 @@ public:
         try {
             const auto before=control->gain_db();
             if(!before||!std::isfinite(*before)) {released_=true;return {};}
+            const bool first=!initial_db_;
             if(!initial_db_)initial_db_=before;
             auto observation=take(control->attenuated_clip_level());
             if(!observation.acquired)observation.unity_db=control->capture_unity_gain_db();
-            if(const auto target=policy_.observe(observation,*before)) {
-                const bool preamble=policy_.preamble_adjustment();
+            std::optional<double> maximum;
+            if(first&&!observation.acquired&&!observation.fresh_signal&&!observation.fitting_opening&&
+               !observation.preamble_seconds_remaining) {
+                if(const auto limit=control->capture_maximum_gain_db();
+                   limit&&std::isfinite(*limit)&&*limit>=*before) {
+                    policy_.enable_high_start();
+                    // A stream may already be active. Give the existing
+                    // overload protection priority over the initial raise.
+                    if(observation.peak<.70&&!observation.clipped_samples)maximum=limit;
+                }
+            }
+            const auto target=maximum?maximum:policy_.observe(observation,*before);
+            if(target) {
+                const bool preamble=!maximum&&policy_.preamble_adjustment();
                 if(preamble) {
                     // Loading the mixer state can wait in a driver. Recheck
                     // the capture frontier just before attempting a write.
@@ -118,17 +145,22 @@ public:
                     }
                 }
                 auto after=std::optional<double>{};
-                if(policy_.reducing_clipping())after=control->reduce_overload_db(*target);
+                if(maximum)after=control->set_gain_db(*target);
+                else if(policy_.reducing_clipping())after=control->reduce_overload_db(*target);
                 else if(policy_.fine_adjustment())
                     after=control->step_fine_gain_db(*target>*before?1:-1,preamble?.75:fine_limit_db_);
                 else if(const auto limit=policy_.acquisition_limit_db())after=control->raise_acquisition_gain_db(*target,*limit);
                 else after=control->set_gain_db(*target);
                 if(!after||!std::isfinite(*after)) {released_=true;return {};}
-                policy_.applied(*before,*after);
-                if(*after!=*before) {
-                    ++adjustments_;
+                if(maximum)started_high_=*after>=*maximum-.01;
+                else policy_.applied(*before,*after);
+                const bool changed=*after!=*before;
+                if(changed)++adjustments_;
+                if(changed||maximum) {
                     std::lock_guard guard(mutex_);
                     // Exclude queued or device-buffered pre-change observations.
+                    // The initial write can align the other channel without
+                    // changing the first channel's reported dB.
                     // Receiver data keep their original physical coordinates.
                     settle_until_=queued_+(preamble?rate_/2:rate_/4);
                     if(preamble)preamble_changed_at_=Clock::now();
@@ -152,6 +184,10 @@ public:
         return coherent_?policy_.trial_status():std::string_view{};
     }
     std::string_view preamble_trial_status() const noexcept {return policy_.preamble_trial_status();}
+    std::string_view startup_status() const noexcept {
+        const auto status=policy_.startup_status();
+        return status.empty()&&started_high_?"Started at maximum capture volume":status;
+    }
 
 private:
     // Call under mutex_. Charge the latest delivered PCM, delivery age and
@@ -176,6 +212,8 @@ private:
             if(variance>0.) {
                 value.rms=std::sqrt(variance/value.samples);
                 value.lag_correlation=std::max(std::abs(energy_.lag1-dc),std::abs(energy_.lag2-dc))/variance;
+                value.band_motion=energy_.reference_motion/variance;
+                value.band_motion_rms=std::sqrt(energy_.motion_at_48khz/value.samples);
             }
         }
         energy_={};
@@ -237,7 +275,7 @@ private:
     const std::uint32_t rate_;
     const bool coherent_;
     const double fine_limit_db_;
-    bool released_=false;
+    bool released_=false,started_high_=false;
     std::optional<double> initial_db_;
     std::uint64_t adjustments_=0;
     CaptureGainPolicy policy_;

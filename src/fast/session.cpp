@@ -111,6 +111,16 @@ void check_format(const Settings& s,const audio::StreamFormat& f,bool native_cap
             throw Error("Fast FSK audio endpoint format is unavailable under the 44100 Hz public minimum and qualified input-filter requirement");
     }
 }
+std::optional<double> idle_noise_target_dbfs(Channel channel) {
+    // Representative quiet PCM levels are roughly −80 dBFS on the measured
+    // cable and −60 dBFS in the acoustic checks. Allow 26 dB above them.
+    switch(channel) {
+    case Channel::wire:return -54.;
+    case Channel::acoustic:
+    case Channel::acoustic_short:return -34.;
+    default:return {};
+    }
+}
 Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry& telemetry,std::stop_token stop,
                        std::optional<NativeReceiverInput> native_input={},std::optional<std::uint64_t> epoch={},
                        std::shared_ptr<const std::atomic<double>> capture_clock={},bool preamble_gain_feedback=false) {
@@ -258,6 +268,7 @@ struct Session::Impl {
             out.capture_gain_adjustments=feedback.adjustments();
             out.capture_gain_trial_status=feedback.trial_status();
             out.capture_preamble_gain_trial_status=feedback.preamble_trial_status();
+            out.capture_gain_startup_status=feedback.startup_status();
         });
     }
     static void record_decode_metrics(Snapshot& out,const DecodeSnapshot& coding) {
@@ -354,8 +365,8 @@ struct Session::Impl {
                 options.exclusive=s.exclusive;
                 if(s.exclusive) {
                     options.request_capture_gain=true;
-                    options.capture_monitor=[&](std::span<const float> samples,std::uint32_t) {
-                        if(capture_gain)capture_gain->record_input(samples);
+                    options.capture_monitor=[&](std::span<const float> samples,std::uint32_t hardware_rate) {
+                        if(capture_gain)capture_gain->record_input(samples,hardware_rate);
                     };
                 }
                 options.resampling_band=detail::wire_resampling_band(s.profile);
@@ -408,7 +419,8 @@ struct Session::Impl {
                         auto prepared_gain=tune_capture?
                             std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
                                 s.profile.modulation==ModulationFamily::qam,
-                                detail::uses_dense_cable_qam(s.profile)?.40:.75):nullptr;
+                                detail::uses_dense_cable_qam(s.profile)?.40:.75,
+                                idle_noise_target_dbfs(s.profile.channel)):nullptr;
                         capture_callback_may_block.store(format.capture_callback_may_block,std::memory_order_release);
                         {
                             std::lock_guard lock(setup_mutex);
@@ -652,8 +664,8 @@ struct Session::Impl {
             if(capture_gain)capture_gain->record_queued(pcm.size());
             return true;
         };
-        if(s.exclusive)callbacks.capture_monitor=[&](std::span<const float> pcm,std::uint32_t) {
-            if(capture_gain)capture_gain->record_input(pcm);
+        if(s.exclusive)callbacks.capture_monitor=[&](std::span<const float> pcm,std::uint32_t hardware_rate) {
+            if(capture_gain)capture_gain->record_input(pcm,hardware_rate);
         };
         callbacks.publish_display=[&] {
             if(auto* display=capture_display_ptr.load(std::memory_order_acquire))publish_capture(*display);
@@ -686,7 +698,8 @@ struct Session::Impl {
                 std::move(native_input),s.mark_tape?std::nullopt:std::optional{epoch},{},tune_capture));
             if(tune_capture)
                 capture_gain=std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
-                    s.profile.modulation==ModulationFamily::qam,detail::uses_dense_cable_qam(s.profile)?.40:.75);
+                    s.profile.modulation==ModulationFamily::qam,detail::uses_dense_cable_qam(s.profile)?.40:.75,
+                    idle_noise_target_dbfs(s.profile.channel));
             telemetry=std::move(prepared_telemetry);
             capture_display=std::move(prepared_display);
             receiver=std::move(prepared_receiver);

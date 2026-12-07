@@ -838,8 +838,24 @@ input settings. [Windows endpoint volume](https://learn.microsoft.com/en-us/wind
 
 The receiver measures signal energy, peaks and clipping before resampling.
 Mixer percentages describe the device's control position. The controller
-uses calibrated dB and PCM headroom. A heavily attenuated input can move
-toward the provider's nominal capture unity before any signal arrives.
+uses calibrated dB and PCM headroom. On a supported Exclusive capture,
+it first sets the ordinary input volume to its calibrated maximum on both
+channels if the arriving samples leave headroom. This gives weak signals
+full ordinary input sensitivity while the receiver searches. The separate
+Linux microphone boost follows the weak-input and overload rules below.
+Providers without a calibrated maximum can still move a heavily attenuated
+input toward nominal unity.
+
+After a stable, noise-like idle floor has been observed, the controller can
+back down toward a 26 dB allowance above the local ordinary gain at unity.
+It also compares clear idle PCM against approximate targets of −54 dBFS
+for cable and −34 dBFS for speakers and microphone, based on representative
+quiet measurements. These wideband RMS targets are estimates from specific
+devices and rooms. Weak-signal gain recovery also checks sample variation
+above the low-frequency bias region before raising a separate input boost.
+The waterfall displays the samples at the applied hardware gain. Clipping
+and measured symbol-error comparisons govern gain when a signal arrives.
+
 Before lock, a weak, sustained signal can also raise gain. Structure in
 the PCM, energy above the observed ambient level and a settled response
 to a known gain change help distinguish weak input from converter noise.
@@ -882,9 +898,8 @@ blocks. This keeps the time available for gain settling elsewhere in the
 audio or radio path.
 
 The gain readout and loopback report distinguish a measured trial with no
-clear symbol-error improvement from a control that has no safe hardware
-step. A mixer percentage alone cannot tell which outcome applies. Symbol
-error includes residual inter-symbol interference, noise and distortion.
+clear symbol-error improvement from a gain held at the hardware limit.
+Symbol error includes residual inter-symbol interference, noise and distortion.
 
 Each automatic gain adjustment sets both hardware input channels to the same
 attainable level, including when the modem uses Left mono. A mono input with
@@ -892,14 +907,16 @@ one hardware volume control uses that control. The capture session restores
 each channel's original setting on closure when it still owns the change.
 An external mixer edit on either channel takes precedence. Gain control runs
 outside PCM delivery and decoding. Loopback
-reports the first and last observed gain and the number of adjustments. A
-gain change invalidates the fixed-gain loopback SNR estimate.
+reports the first and last observed gain and the number of adjustments.
+The fixed-gain loopback SNR estimate requires stable input controls,
+including when startup aligns a split stereo pair.
 [Live loopback validation](validation.md#fast-exclusive-live-loopback-gain) ·
 [Paired gain validation](validation.md#fast-exclusive-paired-microphone-gain) ·
 [Audio cable overload validation](validation.md#fast-exclusive-cable-upstream-overload) ·
 [Weak-start gain validation](validation.md#fast-exclusive-weak-start-and-fine-gain) ·
 [Fixed-gain symbol-error comparison](validation.md#fast-exclusive-fixed-gain-symbol-error) ·
-[Preamble fine gain validation](validation.md#fast-exclusive-preamble-fine-gain).
+[Preamble fine gain validation](validation.md#fast-exclusive-preamble-fine-gain) ·
+[High-start capture validation](validation.md#fast-exclusive-high-start-capture).
 
 Transmit power, path loss, and receiver noise density (or Off) remain Simulation
 link-budget controls. They are separate from the Console receiver declarations.

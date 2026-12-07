@@ -581,6 +581,10 @@ void rate_and_spectrum_presentation() {
     check(!fast_ui::loopback_signal_snr(simultaneous,now),
         "Loopback SNR compared signal and pre-test noise after a hardware gain change");
     simultaneous.capture_gain_adjustments=0;
+    simultaneous.capture_gain_startup_status="Started at maximum capture volume";
+    check(!fast_ui::loopback_signal_snr(simultaneous,now),
+        "Loopback SNR assumed the other channel stayed fixed when startup matched the first channel's gain");
+    simultaneous.capture_gain_startup_status={};
     check(!fast_ui::loopback_signal_snr(simultaneous,now+std::chrono::seconds(3)),
         "Stalled capture displayed a current loopback SNR");
     d->transmitting=true;

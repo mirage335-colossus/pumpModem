@@ -95,7 +95,9 @@ std::string number(double value,int precision=1) {
 std::string bandwidth_khz(double hz) {
     return number(hz/1000.,std::fmod(hz,100.)==0.?1:2);
 }
-void append_capture_gain_trial_status(std::string& label,const fast::Snapshot& capture) {
+void append_capture_gain_status(std::string& label,const fast::Snapshot& capture) {
+    if(!capture.capture_gain_startup_status.empty())
+        label.append(" · ").append(capture.capture_gain_startup_status);
     if(!capture.capture_preamble_gain_trial_status.empty())
         label.append(" · Preamble gain ").append(capture.capture_preamble_gain_trial_status);
     if(!capture.capture_gain_trial_status.empty())
@@ -869,7 +871,7 @@ struct Controller::Impl {
             if(capture.capture_gain_db&&capture.capture_gain_db!=capture.capture_gain_start_db)
                 label+=" → "+number(*capture.capture_gain_db,1);
             label+=" dB · "+std::to_string(capture.capture_gain_adjustments)+" gain changes";
-            append_capture_gain_trial_status(label,capture);
+            append_capture_gain_status(label,capture);
         }
         return label;
     }
@@ -1463,7 +1465,7 @@ struct Controller::Impl {
                             if(snapshot.capture_gain_db)
                                 result+=" · "+number(*snapshot.capture_gain_db,1)+" dB last during capture";
                             result+=" · "+std::to_string(snapshot.capture_gain_adjustments)+" hardware adjustments";
-                            append_capture_gain_trial_status(result,snapshot);
+                            append_capture_gain_status(result,snapshot);
                         } else result+="automatic control unavailable";
                     }
                 }
@@ -1738,7 +1740,7 @@ struct Controller::Impl {
             auto& level=f(F::fast_snr).text;
             if(snapshot.capture_gain_active&&snapshot.capture_gain_db) {
                 level+=" · Auto input gain "+number(*snapshot.capture_gain_db,1)+" dB";
-                append_capture_gain_trial_status(level,snapshot);
+                append_capture_gain_status(level,snapshot);
             } else level+=" · Auto input gain unavailable";
         }
         if(waveform_ready) describe_waveform(p);

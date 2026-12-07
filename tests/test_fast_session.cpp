@@ -45,6 +45,7 @@ std::size_t offset=0,capture_limit=0;
 bool hold=false,record=false,loopback=false,pace_playback=false,capture_may_block=false;
 bool model_capture_gain=false,expose_capture_gain=false;
 std::optional<double> capture_unity_gain;
+std::optional<double> capture_maximum_gain;
 float capture_adc_noise=0.F;
 bool playback_active=false;
 std::chrono::milliseconds block_period=50ms;
@@ -55,7 +56,7 @@ void reset(std::vector<float> samples={},bool pause=false,bool record_output=fal
     input=std::move(samples);offset=0;capture_limit=0;hold=pause;record=record_output;
     loopback=loop;pace_playback=paced;playback_active=false;capture_may_block=false;
     model_capture_gain=false;expose_capture_gain=false;capture_gain_requested=false;
-    capture_unity_gain.reset();capture_adc_noise=0.F;
+    capture_unity_gain.reset();capture_maximum_gain.reset();capture_adc_noise=0.F;
     capture_gain_db=0.;capture_gain_changes=0;capture_fine_gain_changes=0;clipped_capture_samples=0;
     capture_device.clear();playback_device.clear();
     block_period=period;fail_playback=fail;output.clear();
@@ -86,6 +87,7 @@ public:
         return apply(target);
     }
     std::optional<double> capture_unity_gain_db() override {return unity_;}
+    std::optional<double> capture_maximum_gain_db() override {return maximum_;}
     std::optional<double> step_fine_gain_db(int direction,double maximum_step_db) override {
         std::lock_guard lock(mutex_);
         if(!open_)return {};
@@ -101,13 +103,14 @@ public:
         fixture::capture_gain_db=original_;
     }
 private:
-    static double apply(double target) {
-        const auto level=std::clamp(std::round(2.*target)/2.,-15.,15.);
+    double apply(double target) {
+        const auto level=std::clamp(std::round(2.*target)/2.,-15.,maximum_.value_or(15.));
         if(fixture::capture_gain_db.exchange(level)!=level)++fixture::capture_gain_changes;
         return level;
     }
     const double original_=fixture::capture_gain_db.load();
     const std::optional<double> unity_=fixture::capture_unity_gain;
+    const std::optional<double> maximum_=fixture::capture_maximum_gain;
     std::mutex mutex_;
     bool open_=true;
 };
@@ -612,6 +615,58 @@ void exclusive_loopback_gain() {
     std::cout<<"Exclusive loopback capture gain: "<<starting_gain<<" to "<<*result.capture_gain_db
              <<" dB during capture, restored to "<<fixture::capture_gain_db.load()<<" dB after "
              <<result.capture_gain_adjustments<<" adjustments\n";
+}
+void exclusive_high_start_gain() {
+    if(!audio::exclusive_supported())return;
+    const Bytes message{'H','i','g','h',' ','g','a','i','n'};
+    fast::Settings settings;
+    settings.exclusive=true;
+    settings.key=fast_test::sequence_key();
+    settings.profile=fast::resolve_snr_preset(fast::Channel::acoustic_short,-6).profile;
+    settings.receive_epoch=1767225600;
+    const auto rate=settings.profile.sample_rate;
+    fast::StreamEncoder encoder(settings.profile,settings.key,
+        fast::xz_source(fast::byte_source(message)),fast::SourceEncoding::xz);
+    fast::Transmitter transmitter(settings.profile,[&](auto bits){return encoder.next_interval(bits);},
+        {},{settings.key,*settings.receive_epoch});
+    std::vector<float> waveform;
+    std::array<float,4096> block;
+    float peak=0.;
+    while(const auto count=transmitter.read(block)) {
+        for(const auto sample:std::span(block).first(count))peak=std::max(peak,std::abs(sample));
+        waveform.insert(waveform.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
+    }
+    check(peak>0.F,"High-start fixture could not generate a weak preamble");
+    const auto path=.16F/(peak*static_cast<float>(std::pow(10.,15./20.)));
+    for(auto& sample:waveform)sample*=path;
+    for(const auto initial:{-15.,0.,15.}) {
+        fixture::reset(initial==0.?std::vector<float>(rate/2):std::vector<float>{});
+        fixture::input.insert(fixture::input.end(),waveform.begin(),waveform.end());
+        fixture::model_capture_gain=true;
+        fixture::expose_capture_gain=true;
+        fixture::capture_gain_db=initial;
+        fixture::capture_unity_gain=0.;
+        fixture::capture_maximum_gain=15.;
+        fixture::capture_adc_noise=.00017F;
+        fast::Session session;
+        session.configure(settings);
+        session.listen();
+        fast::Snapshot startup;
+        await([&] {
+            startup=session.poll();
+            return startup.capture_gain_startup_status=="Started at maximum capture volume";
+        },"Exclusive reception did not initialize to the hardware's maximum from all starts");
+        check(!startup.receiver_acquired&&startup.capture_gain_start_db==initial&&startup.capture_gain_db==15.,
+            "Exclusive initial raise was late or lost the original gain");
+        await_cable([&]{return !session.active();},"High-start Exclusive capture did not finish");
+        const auto result=session.poll();
+        check(result.complete&&result.physical_complete&&result.authenticated&&result.file&&
+              std::ranges::equal(result.file->bytes(),message)&&fixture::capture_gain_db==initial&&
+              fixture::clipped_capture_samples==0,
+            "High-start Exclusive capture lost the weak source or failed to restore its mixer");
+        std::cout<<"Exclusive startup "<<initial<<" to "<<*startup.capture_gain_db
+                 <<" dB before acquisition · exact authenticated source\n";
+    }
 }
 void exclusive_preamble_gain() {
     if(!audio::exclusive_supported())return;
@@ -1253,6 +1308,7 @@ int main(int argc,char** argv) try {
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-capture-gain")exclusive_capture_gain();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-capture-weak-start")exclusive_capture_weak_start();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-loopback-gain")exclusive_loopback_gain();
+    else if(argc==2&&std::string_view(argv[1])=="--exclusive-high-start-gain")exclusive_high_start_gain();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-preamble-gain")exclusive_preamble_gain();
     else return 2;
     std::cout<<"Fast Session checks passed\n";
